@@ -84,6 +84,10 @@ Assistant, Stream Deck or your own scripts. Examples in the [Handbook](docs/HAND
 (`mosquitto_pub`, retained, `centurion/<key>`) pass `SensorValues` on to Grafana or Home Assistant; `--interval S`
 repeats.
 
+For systems without a graphical session, `centurion-export prometheus --headless`
+reads CPU temperature, AC status and available battery charge from sysfs.
+It uses the same stdout or textfile output and requires no root privileges.
+
 ## Boot services
 
 Enable only what you use. Nothing does anything until you set the matching
