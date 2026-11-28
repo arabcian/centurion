@@ -33,8 +33,8 @@ static std::optional<QList<int>> ask(QDBusConnection &client, const char *servic
                                               QStringLiteral("com.feralinteractive.GameMode"), QStringLiteral("ListGames"));
     QEventLoop loop;
     QDBusMessage reply;
-    auto *w = new QDBusPendingCallWatcher(client.asyncCall(msg, 3000));
-    QObject::connect(w, &QDBusPendingCallWatcher::finished, [&](QDBusPendingCallWatcher *d) { reply = d->reply(); loop.quit(); });
+    QDBusPendingCallWatcher w(client.asyncCall(msg, 3000));
+    QObject::connect(&w, &QDBusPendingCallWatcher::finished, [&](QDBusPendingCallWatcher *d) { reply = d->reply(); loop.quit(); });
     QTimer::singleShot(5000, &loop, &QEventLoop::quit);
     loop.exec();
     return gamemodereply::clientPids(reply);
