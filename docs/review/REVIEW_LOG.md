@@ -45,6 +45,10 @@ Python static testleri kaynakta metin arıyor (≈441 assert); bunları kıran b
 - Aşama 12d (scenes, scenestab, lightingtab, coolingpage, fancurvedialog): TAMAMLANDI — bulgu yok.
 - Aşama 13 (netpage, netfirewall, backuppage, bootpage, sleeppage, kernelparamspage): TAMAMLANDI — bulgu yok.
 - Aşama 14 (healthtab, diagreportview, systemdiagnostics, advanceddiagnostics, systools, diagnostictools, klogpage, smartpage): TAMAMLANDI — F14.1 bilgi.
+- Oturum 4 (2026-11-28, ayrı görevler, `FOLLOWUP_TASKS.md`): yerel klon yine sığ ve eskiydi; `--unshallow` sonrası uzak dala
+  ileri sarıldı. main'deki `4bc2069` / `c0d4d3f` önceden biliniyor (HANDOVER 3b). Başlangıç (7b250a6): cargo test 739 / 0 / 9,
+  clippy temiz, ctest 77/77, python 45/45.
+- Görev 2 / F14.1: TAMAMLANDI — `dbfafa1`; sonrası 739 / 0 / 9, clippy temiz, ctest 77/77, python 45/45.
 - Aşama 15: kalan ~110 GUI dosyası (~19.7k satır) yalnızca risk kalıplarıyla tarandı (satır satır okunmadı); F15.1 bilgi. Son rapor: `docs/review/FINAL_REPORT.md`.
 
 ## Başlangıç durumu (2026-11-28, commit 123c3c7, dal experimental)
@@ -448,7 +452,7 @@ Oturum 3, kalan modüller:
 | F12.1 | `gui/src/optimizetab.cpp` | 17 `QMessageBox` başlık/metni ve durum satırlarının bir kısmı (~40 `QStringLiteral`) `tr()` dışında: Türkçe arayüzde İngilizce görünüyor (ör. "Save preset", "Applied: %1 file(s) written"). Dosyanın geri kalanı çevrilmiş (527 TS girdisi). Hata düzeltmesi değil, çeviri işi; ayrı görev olarak önerilir. | Bilgi | yok | hayır |
 | F12.2 | `gui/src/optimizetab.cpp` (A/B, başlatıcı algılama, ntsync onay kutuları) | `tune.json` yazılamazsa durum satırı hata gösteriyor ama onay kutusu işaretli kalıyor (yoğunluk ayarı aynı durumda geri dönüyor). Ayrıca okunamayan / bozuk `tune.json` bu kutulardan biri değiştirilince yalnızca o anahtarla yeniden yazılıyor. | Bilgi | çok düşük | hayır |
 | F12.3 | `gui/src/cosearchdialog.cpp:636` `blockingReset` | Kapanış sinyalinde (SIGTERM → `app.quit()`, `canQuit` atlanır) arama sürüyorsa yıkıcı stok sıfırlamayı engelleyerek yapıyor: 15 sn'lik `waitForFinished` dolarsa yığındaki `QProcess` yıkıcısı (root kill'i reddedince) helper bitene dek bekler; ayrıca `privileged` kayıt defterini (kira / çakışma) atlıyor. Bilinçli: çıkışta eğri stokta kalsın diye. | Bilgi | düşük | evet (eğri sıfırlama sırası) |
-| F14.1 | `gui/src/systemdiagnostics.cpp:1257` `kernelConfig` | `/boot/config-*` yoksa `/proc/config.gz` zcat ile GUI iş parçacığında okunuyor (`systools` S18 yenilemesinden): en çok ~3,6 sn donma. | Bilgi | düşük | hayır |
+| F14.1 | `gui/src/systemdiagnostics.cpp:1257` `kernelConfig` | `/boot/config-*` yoksa `/proc/config.gz` zcat ile GUI iş parçacığında okunuyor (`systools` S18 yenilemesinden): en çok ~3,6 sn donma. **Düzeltildi (oturum 4, `dbfafa1`)**: iki çağıran (`systools` S18 sayfası, `advancedhealth` H18 "radio" triage'ı) yalnızca `kernelConfig()`'i `QThreadPool`'da okuyor, raporu GUI iş parçacığında kuruyor (`kernelDeps` → `diagsrc::pciName`'in korumasız `static` önbelleği yüzünden). Otomatik test yok (CI'da `/boot/config-*` var, `/proc/config.gz` sabit yol); scratchpad'de sahte 2,5 sn'lik zcat ile elle ölçüldü: doğrudan çağrıda olay döngüsü 0 tık, iş parçacığında 50 tık, yapılandırma aynı. | Bilgi | düşük | hayır |
 | F15.1 | `gui/src/firstrunwizard.cpp:122` | Yorum "takılan systemd tek bekleyiş" diyor ama her birim için sırayla `waitForFinished(2000)`: N birim takılırsa N×2 sn. Yalnızca ilk çalıştırma sihirbazı. | Bilgi | çok düşük | hayır |
 | F11.2 | `gui/src/mainwindow.cpp` `runSafeMode` | `centurion-safe-mode` PATH'te aranıyor (kullanıcı süreci; `privileged.cpp` pkexec için PATH kullanmıyor). Kullanıcının kendi PATH'i olduğu için yetki sınırı yok; yalnızca tutarlılık notu. | Bilgi | yok | hayır |
 

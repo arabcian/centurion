@@ -34,6 +34,7 @@ Hepsi önce/sonra tüm doğrulamalar yeşilken, ayrı commit'lerle. "Onaylı" = 
 | F8.1, F8.3 | `63d5077` `14b08ad` | trafik defteri geri okuma, sayım hatasında kural yeniden yükleme (F8.3 onaylı) |
 | F9.4 | `06941f4` | health_nvme nvme-cli'yi yalnızca `trusted_path`'ten (onaylı) |
 | UI-1 | `5469208` | Experimental: renkli / nötr gezinme ikonu tercihi (kullanıcı isteği) |
+| F14.1 | `dbfafa1` | S18: çekirdek yapılandırması (zcat) GUI iş parçacığı dışında okunuyor (oturum 4, ayrı görev) |
 
 İnceleme dışı GUI işleri (oturum 2, kullanıcı isteği): `4dd0c89`, `bfb3ee9`, `c0d4d3f` (HANDOVER 3b).
 
@@ -47,8 +48,9 @@ F10.1, F11.1, F11.2, F12.1–F12.3, F14.1, F15.1).
 
 - **F12.1 çeviri:** optimizetab'da (ve aynı kalıpla ryzentab / inteltab günlük metinlerinde) `tr()` dışında kalan mesaj kutusu ve
   durum metinleri; Türkçe arayüzde İngilizce görünüyorlar.
-- **F14.1:** S18 teşhisinde `/proc/config.gz` açılırken zcat GUI iş parçacığında en çok ~3,6 sn bekletiyor (yalnızca
-  `/boot/config-*` yoksa). Bir iş parçacığına taşınabilir.
+- **F14.1:** S18 teşhisinde `/proc/config.gz` açılırken zcat GUI iş parçacığında en çok ~3,6 sn bekletiyordu (yalnızca
+  `/boot/config-*` yoksa). **Yapıldı (oturum 4, `dbfafa1`)**: yapılandırma `QThreadPool`'da okunuyor, rapor GUI iş
+  parçacığında kuruluyor.
 
 ## 4. Ölü kod adayları (silinmedi)
 
