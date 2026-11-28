@@ -35,6 +35,7 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusArgument>
+#include <QDBusObjectPath>
 #include <QDBusPendingCallWatcher>
 #include <QStandardPaths>
 #include <QCoreApplication>
@@ -724,12 +725,22 @@ void SceneEngine::requestRuleGameMode() {
         }
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1) { complete(std::nullopt); return; }
         const auto arg = reply.arguments().first().value<QDBusArgument>();
-        if (arg.currentSignature() != QStringLiteral("a(is)")) { complete(std::nullopt); return; }
+        const auto signature = arg.currentSignature();
+        if (signature != QStringLiteral("a(io)") && signature != QStringLiteral("a(is)")) {
+            complete(std::nullopt); return;
+        }
         QList<int> pids;
         arg.beginArray();
         while (!arg.atEnd()) {
-            int pid = 0; QString path;
-            arg.beginStructure(); arg >> pid >> path; arg.endStructure();
+            int pid = 0;
+            arg.beginStructure();
+            arg >> pid;
+            if (signature == QStringLiteral("a(io)")) {
+                QDBusObjectPath path; arg >> path;
+            } else {
+                QString path; arg >> path;
+            }
+            arg.endStructure();
             if (pid <= 1 || pids.size() >= 4096) { complete(std::nullopt); return; }
             pids.append(pid);
         }
