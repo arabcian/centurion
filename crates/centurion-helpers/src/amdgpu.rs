@@ -172,6 +172,19 @@ pub fn parse_fan_curve(text: &str) -> Option<FanCurveBounds> {
 /// (`  1 3D_FULL_SCREEN *:` or ` 1 3D_FULL_SCREEN :` / ` 0 BOOTUP_DEFAULT*:`).
 pub fn parse_profiles(text: &str) -> Vec<(u32, String, bool)> {
     let clean: String = text.chars().filter(|&c| c != '\0').collect();
+    let valid = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    // Some SMU 13 parts (e.g. RX 7700S) print one header row of "<index> <NAME>[*]" pairs above a
+    // per-parameter table, with no ':' anywhere in it.
+    for l in clean.lines() {
+        let t: Vec<&str> = l.split_whitespace().collect();
+        if t.len() < 4 || t.len() % 2 != 0 || l.contains(':') { continue; }
+        let row: Option<Vec<(u32, String, bool)>> = t.chunks(2).map(|p| {
+            let name = p[1].trim_end_matches('*');
+            (valid(name) && p[1].matches('*').count() <= 1).then_some(())?;
+            Some((p[0].parse::<u32>().ok()?, name.to_owned(), p[1].ends_with('*')))
+        }).collect();
+        if let Some(row) = row.filter(|r| r.iter().filter(|p| p.2).count() <= 1) { return row; }
+    }
     let mut out = Vec::new();
     for l in clean.lines() {
         let t = l.trim();
@@ -691,6 +704,42 @@ mod tests {
         assert_eq!(parse_fan_value("FAN_MINIMUM_PWM:\n35\nOD_RANGE:\nMINIMUM_PWM: 35 100\n"), Some((35, (35, 100))));
         let c = parse_fan_curve("OD_FAN_CURVE:\n0: 0C 0%\n1: 45C 40%\nOD_RANGE:\nFAN_CURVE(hotspot temp): 25C 100C\nFAN_CURVE(fan speed): 35% 100%\n").unwrap();
         assert_eq!(c, (vec![(0, 0), (45, 40)], (25, 100), (35, 100)));
+    }
+
+    /// Checked-in LACT captures (tests/fixtures/amdgpu): expectations read off the raw files.
+    #[test]
+    fn lact_fixture_snapshots() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/amdgpu/snapshots");
+        let read = |gpu: &str, card: &str, f: &str| std::fs::read_to_string(root.join(gpu).join(card).join("device").join(f)).unwrap();
+        let names = |p: Vec<(u32, String, bool)>| p.into_iter().map(|(i, n, a)| format!("{i}{n}{}", if a { "*" } else { "" })).collect::<Vec<_>>();
+        let seven = ["0BOOTUP_DEFAULT", "13D_FULL_SCREEN", "2POWER_SAVING", "3VIDEO", "4VR", "5COMPUTE", "6CUSTOM"];
+        let with = |active: usize, extra: &[&str]| { let mut v: Vec<String> = seven.iter().chain(extra).map(|s| s.to_string()).collect(); v[active].push('*'); v };
+        assert_eq!(names(parse_profiles(&read("rx6600xt", "card0", "pp_power_profile_mode"))), with(0, &[]));
+        assert_eq!(names(parse_profiles(&read("rx6800m", "card1", "pp_power_profile_mode"))), with(0, &[]));
+        assert_eq!(names(parse_profiles(&read("rx7700s", "card1", "pp_power_profile_mode"))), with(0, &["7WINDOW_3D"]));
+        assert_eq!(names(parse_profiles(&read("rx7800xt", "card1", "pp_power_profile_mode"))), with(5, &["7WINDOW_3D"]));
+        assert_eq!(names(parse_profiles(&read("rx9070", "card1", "pp_power_profile_mode"))), with(1, &["7WINDOW_3D"]));
+
+        let t = parse_od(&read("rx7800xt", "card1", "pp_od_clk_voltage"));
+        assert_eq!(t.sclk, vec![(0, 500, None), (1, 2660, None)]);
+        assert_eq!(t.mclk, vec![(0, 97, None), (1, 1300, None)]);
+        assert_eq!(t.voltage_offset, Some(-100));
+        let t = parse_od(&read("rx9070", "card1", "pp_od_clk_voltage"));
+        assert_eq!(t.mclk, vec![(0, 97, None), (1, 1259, None)]);
+        assert_eq!((t.voltage_offset, t.sclk_offset), (Some(0), Some(0)));
+        let t = parse_od(&read("phoenix", "card1", "pp_od_clk_voltage"));
+        assert_eq!(t.sclk, vec![(0, 800, None), (1, 2700, None)]);
+        assert!(t.mclk.is_empty() && t.voltage_offset.is_none());
+        let t = parse_od(&read("rx6800m", "card1", "pp_od_clk_voltage"));
+        assert_eq!(t.voltage_offset, Some(-82));
+        assert!(t.sclk.is_empty() && t.mclk.is_empty());
+        let t = parse_od(&read("rx7700s", "card1", "pp_od_clk_voltage"));     // empty capture: nothing invented
+        assert!(t.sclk.is_empty() && t.mclk.is_empty() && t.curve.is_empty() && t.voltage_offset.is_none());
+
+        let c = parse_fan_curve(&read("rx7800xt", "card1", "gpu_od/fan_ctrl/fan_curve")).unwrap();
+        assert_eq!(c, (vec![(0, 0); 5], (25, 100), (35, 100)));
+        let c = parse_fan_curve(&read("rx9070", "card1", "gpu_od/fan_ctrl/fan_curve")).unwrap();
+        assert_eq!(c, (vec![(40, 25), (50, 40), (60, 60), (70, 80), (80, 100)], (25, 100), (15, 100)));
     }
 
     /// Real dumps: CENTURION_AMDGPU_SNAPSHOTS=<dir with */card*/device/pp_od_clk_voltage> cargo test
