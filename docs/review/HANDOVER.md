@@ -1,7 +1,9 @@
-# Kod incelemesi — devir tablosu (2026-11-28)
+# Kod incelemesi — devir tablosu (2026-11-28, oturum 2 sonu)
 
 Yeni oturum buradan devam eder. Ayrıntılı bulgular, okunan dosyalar ve ölü kod listesi `docs/review/REVIEW_LOG.md`'de.
-Dal: `experimental`. Bu belgenin yazıldığı andaki son kod commit'i: `netguard: traffic accounting that cannot start no longer blocks a reload` (oturum 2).
+Dal: `experimental`. Oturum 2 sonunda `main` (`c0d4d3f`, experimental'ın merge'ü) ile `experimental` aynı koddan; fark yalnızca bu devir
+belgesini güncelleyen son commit (yalnızca experimental'da). experimental'ın son kod commit'i `bfb3ee9`. Başka araçlar (Codex) da `main`'e commit atıyor: başlarken iki dalı
+da `git fetch` et, `git log origin/experimental..origin/main` ile main'de fazladan commit var mı bak, varsa kullanıcıya sor.
 
 ## 1. Kurallar (kullanıcının talimatı, özet)
 
@@ -24,12 +26,28 @@ Dal: `experimental`. Bu belgenin yazıldığı andaki son kod commit'i: `netguar
 |---|---|---|
 | Rust test | `cargo test --workspace --locked` | 739 geçti / 0 kaldı / 9 atlandı |
 | Clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` | temiz |
-| GUI | `cmake -S gui -B build -DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON -DCENTURION_SANITIZE=ON -DCENTURION_LTO=OFF && cmake --build build --parallel && QT_QPA_PLATFORM=offscreen ASAN_OPTIONS=detect_leaks=0 ctest --test-dir build --output-on-failure` | 77/77 |
+| GUI | `cmake -S gui -B build -DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON -DCENTURION_SANITIZE=ON -DCENTURION_LTO=OFF && cmake --build build -j3 && QT_QPA_PLATFORM=offscreen ASAN_OPTIONS=detect_leaks=0 ctest --test-dir build --output-on-failure -j2` | 77/77 |
 | Python | `grep -oE "run: python3 .*" .github/workflows/ci.yml \| sed 's/^run: //'` ile çıkan 45 komutun hepsi | 45/45 |
 | cargo-deny | kurulu değil, çalıştırılmadı | — |
 
 Ortam notları: Qt6 paketleri CI'daki apt listesiyle kurulur (yeni konteynerde yeniden gerekir). GUI derlemesini `-j3` ile çalıştır: sınırsız `--parallel` ASAN'lı derlemede 16 GB'ı aşıp OOM'a düşüyor. Helper binary'leri
-`init()` içinde Lenovo dışı makineyi reddettiği için uçtan uca çalıştırılamaz; testler birim düzeyinde. ctest ~220 sn.
+`init()` içinde Lenovo dışı makineyi reddettiği için uçtan uca çalıştırılamaz; testler birim düzeyinde. ctest seri ~5 dk, `-j2` ~2 dk.
+Bellek: bir derleme bitmeden ikincisini başlatma (eski `--parallel` derlemesi arka planda kalıp OOM'a yol açtı).
+
+GUI ekran görüntüsü (gerçek MainWindow, sahte donanım; `docs/REAL-SHELL-FIXTURE.md`). ASAN'lı derleme sandbox'ta
+LeakSanitizer yüzünden çöküyor, ayrı sanitizer'sız derleme gerekir; başlatıcı kök kullanıcıyı reddeder:
+
+```bash
+cmake -S gui -B /tmp/build-plain -DCMAKE_BUILD_TYPE=Release -DCENTURION_SANITIZE=OFF -DCENTURION_LTO=OFF -DCENTURION_BUILD_TESTS=OFF
+cmake --build /tmp/build-plain -j3 --target centurion
+apt-get install -y bubblewrap; useradd -M shotuser; mkdir -p /tmp/shots && chmod 777 /tmp/shots
+chmod o+rx /home/user /home/user/centurion; chmod -R o+rx /tmp/build-plain
+runuser -u shotuser -- python3 tools/real_shell_fixture.py /tmp/build-plain/centurion /tmp/shots/<yeni-ad> \
+  --fixture amd-nvidia --mode experimental --lang en --size 1280x800 --theme graphite
+```
+
+Çıktıda `page-00.png` Overview, `page-02.png` CPU Curve, `page-03.png` GPU Curve; sıra `manifest.json`'da. Her çalıştırma
+yeni bir klasör ister.
 
 ## 3. Tamamlanan aşamalar
 
@@ -48,7 +66,7 @@ Ortam notları: Qt6 paketleri CI'daki apt listesiyle kurulur (yeni konteynerde y
 | 7 backup/sysadmin/fstab/tarscan | tamam | F7.1, F7.2, F7.3 (onaylı; F7.3 için önce davranışı değiştirmeyen taşıma commit'i); F7.5 (onaylı, oturum 2) |
 | 8 netguard/firewall/traffic/wifi | tamam | F8.1 (`63d5077`), F8.3 (onaylı, `14b08ad`); oturum 2'de ayrıca F6.10 (`dfb8f08`), F7.5 (`b9c7027`) |
 
-Bu oturumda onayla uygulananlar:
+Oturum 1'de onayla uygulananlar (oturum 2'dekiler REVIEW_LOG "Oturum 2'de onayla uygulanan eski bulgular" ve Aşama 8 tablosunda):
 
 | # | Değişiklik | Test |
 |---|---|---|
@@ -59,11 +77,25 @@ Bu oturumda onayla uygulananlar:
 | F7.2 | `fstabcheck::udev_unescape` bayt düzeyinde çözüp UTF-8'e çeviriyor | `udev_names_keep_their_utf8` (önce kırmızıydı) |
 | F7.3 | `config_restore_root`: `tune-boot.json` → `tune::clean_values`, `intel-uv-boot.json` → `boot_within_gui_floor`; geçemeyen atlanır, `refused` alanında listelenir, Backup sayfası loglar | `restored_boot_files_pass_the_save_checks` (önce derlenmiyordu) |
 
+## 3b. Oturum 2'deki GUI işleri (inceleme dışı, kullanıcı isteği)
+
+| Commit | Ne |
+|---|---|
+| `4dd0c89` | main'deki `4bc2069` (GPU Curve, Ryzen, Overview takiplerinin geri alınması) experimental'a cherry-pick |
+| `bfb3ee9` | CPU Curve (`ryzentab.cpp`) 58cfc83 öncesine: CCD tabloları yan yana, renkli başlıklar. Overview (`hometab.cpp`) b5ec3cb öncesine: System / Platform & Firmware alt sekmeleri yok, tek liste; butonlu satırlarda (System, Memory) etiket dikeyde ortalı. TR çevirisinden yetim "Platform && Firmware" silindi |
+| `c0d4d3f` (main) | experimental → main merge; ağaç experimental ile aynı |
+
+Kullanıcının bu sayfalar için kararı: CPU Curve ve Overview 27 Kasım düzeninde kalacak. 12b/12c aşamalarında `ryzentab` ve
+`hometab` incelenirken bu düzeni (sekmesiz CCD kartları, alt sekmesiz donanım listesi) değiştirme.
+
 ## 4. Açık kalanlar (karar / test gerektiren)
 
 | # | Yer | Konu | Ne gerekiyor |
 |---|---|---|---|
-| F5.7 | `nvreg.rs:83` | `RegistryDwords` anahtarında `,` izni | Kapandı: kullanıcı "dokunma" dedi |
+| UI-1 | `experimentalui.h`, `mainwindow.cpp` (d4b9eed) | Soldaki gezinme ikonları: kullanıcı "renklendirme bu haliyle kalsın" dedi; şu anki tek renkli (nötr) hâl korundu. Kullanıcının gönderdiği CPU Curve görüntüsünde ikonlar renkliydi | Kullanıcıya teyit et; renkli isteniyorsa d4b9eed'in ikon kısmını geri al |
+
+| # | Yer | Konu | Ne gerekiyor |
+|---|---|---|---|
 | F7.5 not | `sysadmin.rs` udev | `TAG+="uaccess"` hâlâ kabul ediliyor (testte izinli örnek) | Kullanıcı yalnızca MODE/OWNER/GROUP istedi; gerekirse sor |
 | F8.4 | `netguard.rs:1432` | Açılışta sayım hatası `start_error`'ı eziyor | Test yazılamıyor; bilgi |
 | F6.2 | `autotune.rs:1455` | `joint_pass` sonrası `seen` için model yok; ulaşılabilir girdi bulunamadı | Kanıt yoksa dokunma |
@@ -93,4 +125,4 @@ Bu oturumda onayla uygulananlar:
 > Centurion kod incelemesine `experimental` dalında devam et. Önce `docs/review/HANDOVER.md` ve
 > `docs/review/REVIEW_LOG.md`'yi oku; kurallar ve kırmızı çizgiler orada (bölüm 1). Doğrulama ortamını kur
 > (bölüm 2) ve başlangıç durumunu yeniden ölç. Aşama 9'un kalanından başla, aşamalar arasında onay beklemeden ilerle;
-> kırmızı çizgi bulgularını ve bölüm 4'teki soruları bana sor.
+> kırmızı çizgi bulgularını ve bölüm 4'teki soruları (önce UI-1) bana sor.

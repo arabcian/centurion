@@ -30,6 +30,8 @@ Python static testleri kaynakta metin arıyor (≈441 assert); bunları kıran b
   F8.2/F8.4–F8.6 bilgi.
 - Aşama 9 (teşhis / sağlık): KISMEN — kök yolları okundu, kod değişikliği yok; F6.6 kapandı (ulaşılamıyor), F9.1–F9.3 bilgi.
   Kalan: aşağıda "Okunan dosyalar / Aşama 9"da yalnızca taranan diye geçen modüller satır satır okunmadı.
+- Oturum 2, inceleme dışı GUI işleri (kullanıcı isteği): `4dd0c89` (main'deki revert cherry-pick), `bfb3ee9` (CPU Curve ve
+  Overview 27 Kasım düzenine), `c0d4d3f` experimental → main merge. Ayrıntı ve açık soru UI-1: `HANDOVER.md` 3b ve 4.
 
 ## Başlangıç durumu (2026-11-28, commit 123c3c7, dal experimental)
 
