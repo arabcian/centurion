@@ -43,7 +43,7 @@ Yok. Bütün kırmızı çizgi soruları cevaplandı. Değişiklik önerilmeden 
 tablolarında (F2.5, F3.5, F4.4, F5.2, F5.3, F5.5–F5.8, F6.2, F6.4, F6.6–F6.8, F6.11, F7.4, F8.2, F8.4–F8.6, F9.1–F9.3, F9.5,
 F10.1, F11.1, F11.2, F12.1–F12.3, F14.1, F15.1).
 
-İstenirse ayrı iş olarak yapılabilecekler:
+İstenirse ayrı iş olarak yapılabilecekler (ayrıntı ve başlangıç metni: `FOLLOWUP_TASKS.md`):
 
 - **F12.1 çeviri:** optimizetab'da (ve aynı kalıpla ryzentab / inteltab günlük metinlerinde) `tr()` dışında kalan mesaj kutusu ve
   durum metinleri; Türkçe arayüzde İngilizce görünüyorlar.

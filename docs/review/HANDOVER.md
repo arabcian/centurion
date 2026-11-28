@@ -123,6 +123,9 @@ Kullanıcının bu sayfalar için kararı: CPU Curve ve Overview 27 Kasım düze
 
 ## 6. Yeni oturum için başlangıç metni
 
+Ayrı görevler (F12.1, F14.1, Aşama 15 derin okuma) için başlangıç metni ve ayrıntılar: `docs/review/FOLLOWUP_TASKS.md`.
+
+
 > Centurion kod incelemesine `experimental` dalında devam et. Önce `docs/review/HANDOVER.md` ve
 > `docs/review/REVIEW_LOG.md`'yi oku; kurallar ve kırmızı çizgiler orada (bölüm 1). Doğrulama ortamını kur
 > (bölüm 2) ve başlangıç durumunu yeniden ölç. İnceleme planı tamamlandı; son rapor `docs/review/FINAL_REPORT.md`. İstenirse Aşama 15'i satır satır oku ya da F12.1 / F14.1'i ayrı görev olarak yap;
