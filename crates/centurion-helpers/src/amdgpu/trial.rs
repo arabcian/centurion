@@ -46,10 +46,6 @@ fn put_all(card: &Card, file: &str, commands: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn current_cap(card: &Card) -> Option<i64> {
-    read_trimmed(&cap_path(card)?).ok()?.parse().ok()
-}
-
 fn current_profile(card: &Card) -> Option<(u32, String)> {
     parse_profiles(&read(card, "pp_power_profile_mode")?)
         .into_iter().find(|p| p.2).map(|p| (p.0, p.1))
@@ -117,7 +113,7 @@ impl Rollback {
                     .map(|(key, _)| *key).ok_or("invalid fan attribute")?
             };
             let before = current_fan(card, file).ok_or_else(|| format!("{file}: previous setting unavailable"))?;
-            let restore = fan_commands(card, &Map::from_iter([(key.to_owned(), before.clone())]))
+            let restore = fan_commands(card, &Map::from_iter([(key.to_owned(), before.clone())]), false)
                 .ok().and_then(|commands| commands.into_iter().next()).map_or_else(Vec::new, |(_, cmds)| cmds);
             fans.push(Fan { file: file.to_owned(), before, restore });
         }
@@ -387,10 +383,10 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
             }
             let settings = req["settings"].as_object().ok_or("missing GPU settings")?;
             let owner = caller()?;
-            let id = read_trimmed(Path::new("/proc/sys/kernel/random/uuid"))
-                .map_err(|e| format!("cannot create GPU trial id: {e}"))?;
             let mut armed = None;
             let applied = apply(&card, settings, |backup| {
+                let id = read_trimmed(Path::new("/proc/sys/kernel/random/uuid"))
+                    .map_err(|e| format!("cannot create GPU trial id: {e}"))?;
                 let trial = Trial {
                     id, owner, path: card.dev.clone(), incarnation: card.incarnation.clone(),
                     pci_id: card.pci_id.clone(),
@@ -411,7 +407,7 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
                     Ok(json!({"ok": false, "error": error, "restored": trial.restored}))
                 }
                 (Err(error), None) => Err(error),
-                (Ok(_), None) => Err("AMD GPU trial was not armed".into()),
+                (Ok(done), None) => Ok(json!({"ok": true, "no_changes": true, "applied": done})),
             }
         }
         Some("keep" | "revert") => {

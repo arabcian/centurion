@@ -998,6 +998,16 @@ void AmdGpuTab::apply(const QJsonObject &settings) {
                    theme::DANGER);
             return;
         }
+        if (r.json.value(QStringLiteral("no_changes")).toBool()) {
+            setBusy(false);
+            QStringList details;
+            for (const auto &line : r.json.value(QStringLiteral("applied")).toArray())
+                details << line.toString();
+            status(details.isEmpty() ? tr("The requested settings are already active.")
+                                     : details.join(QStringLiteral(" · ")),
+                   details.isEmpty() ? theme::OK : theme::WARN);
+            return;
+        }
         const QString id = r.json.value(QStringLiteral("trial")).toString();
         const qint64 deadline = r.json.value(QStringLiteral("deadline_ms")).toInteger(-1);
         if (id.isEmpty() || deadline < 0) {

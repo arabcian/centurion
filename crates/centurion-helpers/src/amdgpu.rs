@@ -261,6 +261,10 @@ fn cap_path(card: &Card) -> Option<PathBuf> {
     canonical_in_sysfs(&path).filter(|real| real.starts_with(&card.dev))
 }
 
+fn current_cap(card: &Card) -> Option<i64> {
+    read_trimmed(&cap_path(card)?).ok()?.parse().ok()
+}
+
 fn set_cap(card: &Card, uw: i64) -> Result<(), String> {
     card.recheck()?;
     let path = cap_path(card).ok_or("power1_cap missing")?;
@@ -402,16 +406,18 @@ const FAN_VALUES: &[(&str, &str)] = &[
 ];
 
 /// Fan writes as (file, [commands]) after validating every value.
-fn fan_commands(card: &Card, f: &Map<String, Value>) -> Result<Vec<(String, Vec<String>)>, String> {
+fn fan_commands(card: &Card, f: &Map<String, Value>, skip_unchanged: bool) -> Result<Vec<(String, Vec<String>)>, String> {
     let mut out = Vec::new();
     for (key, file) in FAN_VALUES {
         let Some(v) = f.get(*key).filter(|v| !v.is_null()) else { continue };
         let v = v.as_bool().map(i64::from).or_else(|| int(v)).ok_or_else(|| format!("fan.{key} is not a number"))?;
         let rel = format!("{FAN_DIR}/{file}");
-        let (_, range) = read(card, &rel).as_deref().and_then(parse_fan_value)
+        let (current, range) = read(card, &rel).as_deref().and_then(parse_fan_value)
             .ok_or_else(|| format!("fan.{key}: not supported by this GPU"))?;
         check(&format!("fan.{key}"), v, Some(range), (i64::MIN, i64::MAX))?;
-        out.push((rel, vec![v.to_string(), "c".into()]));
+        if !skip_unchanged || current != v {
+            out.push((rel, vec![v.to_string(), "c".into()]));
+        }
     }
     if let Some(v) = f.get("curve").filter(|v| !v.is_null()) {
         let want = pairs(v)?;
@@ -470,7 +476,7 @@ fn apply(
     let manual_profile = profile.as_ref().is_some_and(|p| p.1 != "BOOTUP_DEFAULT");
     let profile_needs_manual = manual_profile && !owned;
     let profile_blocked = manual_profile && owned && profile.as_ref().is_some_and(|p| !p.2);
-    let profile_write = profile.as_ref()
+    let mut profile_write = profile.as_ref()
         .filter(|p| profile_needs_manual || (!manual_profile && !p.2))
         .map(|p| p.0);
     let cap_uw = match s.get("power_cap_w").filter(|v| !v.is_null()) {
@@ -484,7 +490,7 @@ fn apply(
             };
             let uw = (w * 1e6).round() as i64;
             check("power limit (µW)", uw, Some((lo, hi)), (1, 1_000_000_000))?;
-            Some(uw)
+            (current_cap(card) != Some(uw)).then_some(uw)
         }
     };
     let od_text = read(card, "pp_od_clk_voltage").unwrap_or_default();
@@ -493,7 +499,7 @@ fn apply(
     if !od.is_empty() && od_text.trim_matches(|c: char| c == '\0' || c.is_whitespace()).is_empty() {
         return Err("overdrive is not enabled (amdgpu.ppfeaturemask needs bit 0x4000)".into());
     }
-    let fan = match s.get("fan").and_then(Value::as_object) { Some(f) => fan_commands(card, f)?, None => Vec::new() };
+    let fan = match s.get("fan").and_then(Value::as_object) { Some(f) => fan_commands(card, f, true)?, None => Vec::new() };
 
     // ── everything validated: write ──
     let od_present = !od_text.trim_matches(|c: char| c == '\0' || c.is_whitespace()).is_empty();
@@ -504,14 +510,38 @@ fn apply(
     let od_write = od_present && (!od.is_empty() || Path::new(&marker).exists());
     let prev_level = if has_level { read(card, LEVEL_FILE) } else { None };
     let prev = prev_level.as_deref().map(str::trim).filter(|level| PERF_LEVELS.contains(level));
+    // An Overdrive commit can affect driver state. Only omit a profile
+    // selection when there is no such commit and its manual mode is already set.
+    if !od_write && prev == Some("manual") && profile.as_ref().is_some_and(|p| p.2) {
+        profile_write = None;
+    }
     let uses_manual = has_level && (od_write || profile_write.is_some());
     let went_manual = uses_manual && prev != Some("manual");
+    let final_level = if !has_level { None }
+        else if owned { if went_manual { prev } else { None } }
+        else if profile_needs_manual { Some("manual") }
+        else if level.is_some() { level }
+        else if went_manual { prev.or(Some("auto")) } else { None };
+    let current = if went_manual { Some("manual") } else { prev };
+    let final_level = final_level.filter(|&value| Some(value) != current);
+    let mut done = Vec::new();
+    if profile_blocked {
+        done.push("power profile unchanged: Optimizations manages this GPU's DPM level".into());
+    }
+    if owned && level.is_some_and(|level| Some(level) != prev) {
+        done.push("performance level unchanged: Optimizations manages this GPU's DPM level".into());
+    }
+    if !od_write && cap_uw.is_none() && fan.is_empty() && profile_write.is_none()
+        && !went_manual && final_level.is_none()
+    {
+        card.recheck()?;
+        return Ok(done);
+    }
     let backup = trial::Rollback::capture(
         card, od_write.then_some(&table), &fan, cap_uw.is_some(),
-        profile_write.is_some(), has_level && (uses_manual || (!owned && level.is_some())),
+        profile_write.is_some(), uses_manual || final_level.is_some(),
     )?;
     arm(backup)?;
-    let mut done = Vec::new();
     if went_manual { put(card, LEVEL_FILE, "manual")?; }
     if od_write {
         // Start from stock so the request is the whole state.
@@ -536,22 +566,9 @@ fn apply(
         put(card, "pp_power_profile_mode", &idx.to_string())?;
         done.push(format!("power profile {}", profile.as_ref().map_or(String::new(), |p| p.1.to_lowercase())));
     }
-    if profile_blocked {
-        done.push("power profile unchanged: Optimizations manages this GPU's DPM level".into());
-    }
-    if has_level {
-        let want = if owned { if went_manual { prev } else { None } }
-                   else if profile_needs_manual { Some("manual") }
-                   else if level.is_some() { level }
-                   else if went_manual { prev.or(Some("auto")) } else { None };
-        let current = if went_manual { Some("manual") } else { prev };
-        if let Some(value) = want.filter(|&value| Some(value) != current) {
-            put(card, LEVEL_FILE, value)?;
-            done.push(format!("performance level {value}"));
-        }
-        if owned && level.is_some_and(|level| Some(level) != prev) {
-            done.push("performance level unchanged: Optimizations manages this GPU's DPM level".into());
-        }
+    if let Some(value) = final_level {
+        put(card, LEVEL_FILE, value)?;
+        done.push(format!("performance level {value}"));
     }
     Ok(done)
 }
