@@ -13,13 +13,21 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QObject>
+#include <QVersionNumber>
 
 class ComboPopupDefer final : public QObject {
 public:
     using QObject::QObject;
 
+    // Qt 6.11 creates popup internals outside the deferred event path on some
+    // platforms. Prefer Qt's native handling until the optimization is revalidated.
+    static bool enabled() {
+        return QVersionNumber::fromString(QString::fromLatin1(qVersion())) < QVersionNumber(6, 11);
+    }
+
 protected:
     bool eventFilter(QObject *obj, QEvent *e) override {
+        if (!enabled()) return false;
         const QEvent::Type type = e->type();
         if (type != QEvent::StyleChange && type != QEvent::FontChange && type != QEvent::Show) return false;
         auto *combo = qobject_cast<QComboBox *>(obj);
