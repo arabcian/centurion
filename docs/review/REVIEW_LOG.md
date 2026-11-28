@@ -43,6 +43,7 @@ Python static testleri kaynakta metin arıyor (≈441 assert); bunları kıran b
 - Aşama 12b (cosearchdialog, ryzentab, inteltab): TAMAMLANDI — kod değişikliği yok, F12.3 bilgi (kırmızı çizgi 2 alanı).
 - Aşama 12c (hometab, nvidiatab, curvepage, amdgputab, fwattrtab): TAMAMLANDI — bulgu yok.
 - Aşama 12d (scenes, scenestab, lightingtab, coolingpage, fancurvedialog): TAMAMLANDI — bulgu yok.
+- Aşama 13 (netpage, netfirewall, backuppage, bootpage, sleeppage, kernelparamspage): TAMAMLANDI — bulgu yok.
 
 ## Başlangıç durumu (2026-11-28, commit 123c3c7, dal experimental)
 
@@ -207,6 +208,10 @@ eşleşmesi), `curvepage.cpp` (eğri bekçisi sıfırlamaları), `amdgputab.cpp`
 
 Aşama 12d: `scenes.cpp` (adım planı, helper zinciri, kullanıcı komutu onayı ve başlatma, ekran aracı), `scenestab.cpp` (süreçler,
 fan okumaları), `coolingpage.cpp`, `fancurvedialog.cpp` (fan tablosu oku / yaz), `lightingtab.cpp` (helper çağrısı yok; tarandı).
+
+Aşama 13: `netpage.cpp` (kullanıcı / kök istekleri, kural içe aktarma zinciri), `backuppage.cpp` (akışlı helper süreci, iptal,
+age-keygen), `bootpage.cpp` (pstore temizleme, uçuş kaydedici aralığı), `sleeppage.cpp` (uyandırma kaynakları, uyku teşhisi),
+`kernelparamspage.cpp` (ksnap), `netfirewall.cpp` (helper çağrısı yok; tarandı). Yerleşim kodu tarandı.
 
 Aşama 11: `gui/src` privileged.{h,cpp}, main.cpp, mainwindow.cpp (yaşam döngüsü, işlem gözlemi, kapanış/gizleme, güvenli mod;
 yerleşim kodu tarandı), dbusapi.cpp, unlock.cpp, prewrite.cpp, sysadmin.cpp, userhelper.cpp, telemetryservice.cpp,
@@ -481,4 +486,4 @@ Aşama 10: yok.
 
 Aşama 11: yok.
 
-Aşama 12a–12d: yok.
+Aşama 12a–13: yok.
