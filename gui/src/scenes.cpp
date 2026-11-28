@@ -1,4 +1,5 @@
 #include "scenes.h"
+#include "gamemodereply.h"
 #include "sceneoutcome.h"
 #include "sceneplanfields.h"
 #include "fwattrtab.h"
@@ -724,27 +725,9 @@ void SceneEngine::requestRuleGameMode() {
             return;
         }
         if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1) { complete(std::nullopt); return; }
-        const auto arg = reply.arguments().first().value<QDBusArgument>();
-        const auto signature = arg.currentSignature();
-        if (signature != QStringLiteral("a(io)") && signature != QStringLiteral("a(is)")) {
-            complete(std::nullopt); return;
-        }
-        QList<int> pids;
-        arg.beginArray();
-        while (!arg.atEnd()) {
-            int pid = 0;
-            arg.beginStructure();
-            arg >> pid;
-            if (signature == QStringLiteral("a(io)")) {
-                QDBusObjectPath path; arg >> path;
-            } else {
-                QString path; arg >> path;
-            }
-            arg.endStructure();
-            if (pid <= 1 || pids.size() >= 4096) { complete(std::nullopt); return; }
-            pids.append(pid);
-        }
-        arg.endArray();
+        const auto decoded = gamemodereply::clientPids(reply);
+        if (!decoded) { complete(std::nullopt); return; }
+        const QList<int> pids = *decoded;
         if (pids.isEmpty()) { complete(QSet<QString>{}); return; }
         QThreadPool::globalInstance()->start([pids, complete] {
             auto sample = scanRuleGameClients(pids);

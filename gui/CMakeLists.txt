@@ -535,5 +535,10 @@ if(CENTURION_BUILD_TESTS)
         target_compile_definitions(centurion-notify-test PRIVATE QT_NO_KEYWORDS)
         add_test(NAME notify COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-notify-test>)
+        add_executable(centurion-gamemodereply-test tests/gamemodereply_test.cpp src/gamemodereply.h)
+        target_link_libraries(centurion-gamemodereply-test PRIVATE Qt6::DBus)
+        target_compile_definitions(centurion-gamemodereply-test PRIVATE QT_NO_KEYWORDS)
+        add_test(NAME gamemodereply COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
+                 -- $<TARGET_FILE:centurion-gamemodereply-test>)
     endif()
 endif()
