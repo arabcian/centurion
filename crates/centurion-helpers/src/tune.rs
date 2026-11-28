@@ -3577,9 +3577,15 @@ fn forked_firmware_write(
         unsafe {
             // Keep only the firmware lock so the child cannot hold the
             // helper's reply pipe or its other locks open if the device stalls.
-            for fd in 0..4096 {
-                if fd != lock_fd {
-                    libc::close(fd);
+            // close_range (5.9+) reaches every descriptor whatever RLIMIT_NOFILE allows; the loop is the fallback.
+            let closed = lock_fd > 0
+                && libc::syscall(libc::SYS_close_range, 0u32, (lock_fd - 1) as u32, 0u32) == 0
+                && libc::syscall(libc::SYS_close_range, (lock_fd + 1) as u32, u32::MAX, 0u32) == 0;
+            if !closed {
+                for fd in 0..4096 {
+                    if fd != lock_fd {
+                        libc::close(fd);
+                    }
                 }
             }
             let fd = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
@@ -3796,6 +3802,8 @@ pub fn describe() -> Value { describe_with(false) }
 /// builds its rows, which it does from a full describe).
 pub fn describe_with(light: bool) -> Value {
     let debugfs = debugfs_snapshot();
+    // One /proc walk per describe, not one per IRQ row (the light poll runs every 4 s).
+    let irqbalance = irqbalance_running();
     let rows: Vec<Value> = TUNABLES.iter().filter(|t| vendor_ok(t)).map(|t| {
         if light && slow_to_read(t) { return json!({"key": t.key, "cached": true}); }
         let fs = files(t);
@@ -3818,7 +3826,7 @@ pub fn describe_with(light: bool) -> Value {
             row["available"] = json!(false);
         }
         if !light { row["help"] = json!(t.help); }
-        if matches!(t.target, Target::Irq | Target::DeviceIrq(_)) && irqbalance_running() {
+        if matches!(t.target, Target::Irq | Target::DeviceIrq(_)) && irqbalance {
             row["conflict"] = json!("irqbalance is running: it would undo this setting within seconds. Applying a CCD stops it; restoring starts it again.");
         }
         row
@@ -3841,6 +3849,46 @@ pub fn describe_with(light: bool) -> Value {
         m.insert("shadows".into(), SHADOWS.iter().map(|(g, w, k)| json!({"global": g, "when": w, "keys": k})).collect());
     }
     Value::Object(m)
+}
+
+/// Known keys with values that validate against *this* machine; knobs this machine lacks are not stored.
+#[allow(clippy::type_complexity)] // as in tune-helper, where it came from
+pub fn clean_values(values: &Map<String, Value>) -> Result<(Map<String, Value>, Vec<Value>), Vec<Value>> {
+    let mut clean = Map::new();
+    let mut rejected = Vec::new();
+    let mut dropped = Vec::new();
+    for (k, v) in values {
+        match find(k) {
+            // Not present right now (a CCD parked, SMT off, another pstate mode, a device asleep): kept, so the
+            // stored preset stays whole -- apply_values skips it while it is absent. Dropping it made a scene's
+            // "replace" treat the key as left over and put it back to its original. A choice is checked against
+            // live options, which an absent row has none of: kept as given if it has a value's shape.
+            Some(t) if files(t).is_empty() && !t.debugfs => match validate(t, v) {
+                Ok(s) => { clean.insert(k.clone(), json!(s)); }
+                Err(_) if t.kind == Kind::Choice && options(t).is_empty()
+                    && v.as_str().map(str::trim).is_some_and(|s| !s.is_empty() && s.len() <= 64
+                        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_+-.".contains(&b))) => {
+                    clean.insert(k.clone(), json!(v.as_str().unwrap().trim()));
+                }
+                // As before for an absent row: left out, not fatal; now reported.
+                Err(e) => dropped.push(json!({"key": k, "error": format!("not available here and not storable: {e}")})),
+            },
+            Some(t) => match validate(t, v) {
+                Ok(s) => { clean.insert(k.clone(), json!(s)); }
+                Err(e) => rejected.push(json!({"key": k, "error": e})),
+            },
+            None if RETIRED_KEYS.contains(&k.as_str()) => {}
+            None => rejected.push(json!({"key": k, "error": "unknown key"})),
+        }
+    }
+    if !rejected.is_empty() { return Err(rejected); }
+    // Values the safety audit refuses are never stored (reported, not fatal:
+    // one bad legacy key must not block a whole batch of scene presets).
+    for i in crate::autotune::audit(&clean, &crate::autotune::AuditCtx::live()).into_iter().filter(|i| i.reject) {
+        clean.remove(&i.key);
+        dropped.push(json!({"key": i.key, "error": format!("refused by the safety audit: {}", i.msg)}));
+    }
+    Ok((clean, dropped))
 }
 
 #[cfg(test)]
@@ -4245,6 +4293,38 @@ mod tests {
         assert!(is_irq_file(Path::new("/proc/irq/42/smp_affinity_list")));
         assert!(!is_irq_file(Path::new("/proc/irq/default_smp_affinity")));
         assert!(!is_irq_file(Path::new("/proc/irq/1/../2/smp_affinity_list")));
+    }
+
+    #[test]
+    fn stalled_writer_keeps_no_high_descriptor() {
+        // A pipe's write end at fd 5000: while the child blocks (FIFO without a reader) it must not hold it.
+        const HIGH: i32 = 5000;
+        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) };
+        if lim.rlim_max <= HIGH as u64 { return; }
+        if lim.rlim_cur <= HIGH as u64 {
+            let raised = libc::rlimit { rlim_cur: HIGH as u64 + 1, rlim_max: lim.rlim_max };
+            if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } != 0 { return; }
+        }
+        let dir = std::env::temp_dir().join(format!("centurion-fd-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let fifo = dir.join("config");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let mut p = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe2(p.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) }, 0);
+        assert_eq!(unsafe { libc::dup2(p[1], HIGH) }, HIGH);
+        unsafe { libc::close(p[1]); }
+        let guard = lock_firmware_writer(&dir.join("lock")).unwrap();
+        let writer = std::thread::spawn(move || forked_firmware_write(&fifo, b"x", None, &guard).err().map(|e| e.kind()));
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        unsafe { libc::close(HIGH); }  // the parent's copy; only the child's could keep the pipe open now
+        let mut b = [0u8; 1];
+        let n = unsafe { libc::read(p[0], b.as_mut_ptr().cast(), 1) };
+        assert_eq!(n, 0, "the stalled child still holds fd {HIGH}");
+        assert_eq!(writer.join().unwrap(), Some(std::io::ErrorKind::TimedOut));
+        unsafe { libc::close(p[0]); }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

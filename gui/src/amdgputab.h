@@ -7,14 +7,16 @@
 //   min/max clocks + voltage offset (Navi2x/RDNA3/APUs) · clock offset (RDNA4)
 // plus performance level, power profile, power limit and PMFW fan settings.
 // Writes go through amdgpu-helper; every Apply is a trial that reverts to
-// the previous settings unless confirmed within REVERT_SECONDS.
+// the previous settings unless confirmed before the helper deadline.
 #include "amdgpu.h"
 #include <QJsonObject>
+#include <QVariantMap>
 #include <QWidget>
 
 class QCheckBox;
 class QComboBox;
 class QFrame;
+class QFile;
 class QGridLayout;
 class QLabel;
 class QPushButton;
@@ -35,6 +37,9 @@ protected:
     void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;
 
+private Q_SLOTS:
+    void ppdPropertiesChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated);
+
 private:
     using Pair = QPair<QSpinBox *, QSpinBox *>;
     const amdgpu::Card *card() const;
@@ -45,12 +50,20 @@ private:
     void fill(const QJsonObject &s);
     void updateBanner();
     void pollLive();
+    void toggleRecording();
+    void stopRecording();
+    void recordSample(const amdgpu::Card &card, const amdgpu::Live *sample, qint64 bootTime);
     void frequencyOverview();
+    void processVram();
+    void refreshPpd();
+    void completePpdRead(const QString &owner, const QVariantMap &properties, const QString &error);
+    void togglePpdDpm();
+    void updatePpdButton();
 
-    void apply(const QJsonObject &settings, bool trial);
+    void apply(const QJsonObject &settings);
     void resetCard();
-    void startTrial();
-    void endTrial(bool keep);
+    void updateTrialCountdown();
+    void endTrial(bool keep, bool nextStep = false);
     void undervoltStep();
     void applyPreset(int which);
 
@@ -67,7 +80,8 @@ private:
     amdgpu::Live lastLive_;
     QString lastLiveTime_;
     qint64 lastLiveBootMs_ = -1;
-    QJsonObject before_;   // settings before the trial apply (the revert target)
+    QString trialId_;
+    qint64 trialDeadlineMs_ = -1;
 
     QComboBox *cardCombo_, *presetCombo_, *profileCombo_;
     QLabel *kindLabel_, *banner_, *live_, *status_, *stableLabel_;
@@ -75,11 +89,22 @@ private:
     QWidget *form_ = nullptr;
     QFrame *trialBar_;
     QLabel *trialLabel_;
+    QPushButton *recordButton_;
+    QFile *recording_ = nullptr;
+    bool recordingJson_ = false;
     QPushButton *applyBtn_, *resetBtn_, *uvBtn_;
     QTimer *liveTimer_, *trialTimer_;
-    int trialLeft_ = 0;
+    QLabel *ppdLabel_;
+    QPushButton *ppdButton_;
+    QString ppdOwner_;
+    std::optional<bool> ppdDpmEnabled_;
+    std::optional<bool> ppdExpected_;
+    QString ppdExpectedOwner_;
+    bool ppdReading_ = false;
+    bool ppdChanging_ = false;
+    bool ppdRefreshPending_ = false;
     bool busy_ = false;
-    bool reverting_ = false;  // the running apply is a trial revert: verify by read-back
+    bool vramPending_ = false;
     bool dpmPending_ = false; // at most one read worker, including after dialog closure
 
     // Form (null when the card lacks the control)

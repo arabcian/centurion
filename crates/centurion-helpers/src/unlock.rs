@@ -81,16 +81,22 @@ fn write_private(p: &str, body: &[u8]) -> Result<(), String> {
         let _ = std::fs::remove_file(&tmp);
         return Err(format!("{p}: {e}"));
     }
+    // The rename itself survives a power cut only once the directory is synced (as in write_root_file).
+    if let Some(dir) = std::path::Path::new(p).parent() {
+        if let Ok(d) = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_CLOEXEC).open(dir) { let _ = d.sync_all(); }
+    }
     Ok(())
 }
 
 /// Reads a root-owned 0600 file (no symlink).
 fn read_private(p: &str) -> Option<Value> {
+    let limit = if p == APPROVED_FILE { 8 * 1024 * 1024 } else { 4096 };
     let f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(p).ok()?;
     let m = f.metadata().ok()?;
-    if !m.is_file() || m.uid() != 0 || m.mode() & 0o077 != 0 || m.len() > 4096 { return None; }
+    if !m.is_file() || m.uid() != 0 || m.mode() & 0o077 != 0 || m.len() > limit { return None; }
     let mut s = String::new();
-    (&f).take(4096).read_to_string(&mut s).ok()?;
+    (&f).take(limit + 1).read_to_string(&mut s).ok()?;
+    if s.len() as u64 > limit { return None; }
     serde_json::from_str(&s).ok()
 }
 
@@ -98,9 +104,9 @@ fn read_private(p: &str) -> Option<Value> {
 pub struct Failures { pub count: u32, pub until: u64 }
 
 impl Failures {
-    fn load() -> Failures {
-        let v = read_private(STATE_FILE).unwrap_or(Value::Null);
-        Failures { count: v["failures"].as_u64().unwrap_or(0) as u32, until: v["until"].as_u64().unwrap_or(0) }
+    fn load() -> Failures { Failures::from_value(&read_private(STATE_FILE).unwrap_or(Value::Null)) }
+    fn from_value(v: &Value) -> Failures {
+        Failures { count: v["failures"].as_u64().unwrap_or(0).min(u64::from(u32::MAX)) as u32, until: v["until"].as_u64().unwrap_or(0) }
     }
     fn save(&self) -> Result<(), String> {
         crate::secure_dir(STATE_DIR)?;
@@ -164,6 +170,9 @@ enum Verdict { Allow, Approve(String) }
 fn decide(pin_set: bool, grant: Option<&Value>, uid: u32, chain: impl Fn(i32, u64) -> bool, req: &Value,
           approved: impl Fn(&str) -> bool) -> Result<Verdict, &'static str> {
     if !pin_set { return Err("no unlock PIN is set: set one in Centurion (the lock button), then unlock to write new values"); }
+    // The root-owned approval belongs to the authenticated uid and survives GUI restarts.
+    // A manual apply can request approval too: replay an existing entry before checking the PIN grant.
+    if req["scene"] == true && approved(&payload_digest(req)) { return Ok(Verdict::Allow); }
     let Some(g) = grant else { return Err("Centurion is locked: unlock it with your PIN (the lock button) to write new values") };
     let (Some(gpid), Some(gstart), Some(guid)) = (g["pid"].as_i64(), g["start"].as_u64(), g["uid"].as_u64()) else {
         return Err("Centurion is locked: unlock it with your PIN");
@@ -178,8 +187,7 @@ fn decide(pin_set: bool, grant: Option<&Value>, uid: u32, chain: impl Fn(i32, u6
     }
     let d = payload_digest(req);
     if req["approve"] == true && window_open { return Ok(Verdict::Approve(d)); }
-    if approved(&d) { Ok(Verdict::Allow) }
-    else { Err("this scene step has values that were not approved yet: apply the scene (or profile) once from the unlocked Centurion window") }
+    Err("this scene step has values that were not approved yet: apply the scene (or profile) once from the unlocked Centurion window")
 }
 
 fn approved_list(uid: u32) -> Vec<String> {
@@ -189,8 +197,13 @@ fn approved_list(uid: u32) -> Vec<String> {
 
 fn approve(uid: u32, d: String) -> Result<(), String> {
     let _l = crate::helper_lock(LOCK_NAME)?;
-    let mut all = read_private(APPROVED_FILE).filter(Value::is_object).unwrap_or_else(|| json!({}));
-    let mut list = approved_list(uid);
+    let mut all = match read_private(APPROVED_FILE).filter(Value::is_object) {
+        Some(store) => store,
+        None if !std::path::Path::new(APPROVED_FILE).try_exists().map_err(|e| e.to_string())? => json!({}),
+        None => return Err("existing scene approvals could not be read".into()),
+    };
+    let mut list: Vec<String> = all[uid.to_string()].as_array().into_iter().flatten()
+        .filter_map(|value| value.as_str().map(str::to_owned)).collect();
     list.retain(|x| *x != d);
     list.push(d);
     if list.len() > MAX_APPROVED { list.drain(..list.len() - MAX_APPROVED); }
@@ -296,7 +309,7 @@ pub fn set_pin(pin: &str) -> Value {
 }
 
 fn unhex(s: &str) -> Vec<u8> {
-    if s.len() % 2 != 0 { return Vec::new(); }
+    if s.len() % 2 != 0 || !s.is_ascii() { return Vec::new(); }
     (0..s.len()).step_by(2).map_while(|i| u8::from_str_radix(&s[i..i + 2], 16).ok()).collect()
 }
 
@@ -319,6 +332,18 @@ mod tests {
         assert_ne!(a, digest(b"salt", "1234", 11));
         assert_eq!(unhex(&hex(&a)), a.to_vec());
         assert!(same(&a, &a) && !same(&a, &a[..31]));
+    }
+
+    #[test]
+    fn non_ascii_digest_text_is_invalid_not_a_panic() {
+        assert!(unhex("aéb").is_empty());  // 4 bytes: the 2-byte pair would split é
+    }
+
+    #[test]
+    fn huge_failure_count_stays_disabled() {
+        let f = Failures::from_value(&json!({"failures": 4_294_967_296u64, "until": 7}));
+        assert!(f.disabled(), "{f:?}");
+        assert_eq!(Failures::from_value(&Value::Null), Failures::default());
     }
 
     #[test]
@@ -367,6 +392,10 @@ mod tests {
         // Later, automatically or with the window closed: accepted because it was approved.
         assert_eq!(decide(true, Some(&closed), 1000, gui, &step, known), Ok(Verdict::Allow));
         assert_eq!(decide(true, Some(&open), 1000, gui, &step, known), Ok(Verdict::Allow));
+        assert_eq!(decide(true, None, 1000, gui, &step, known), Ok(Verdict::Allow));
+        assert_eq!(decide(true, None, 1000, gui, &user_started, known), Ok(Verdict::Allow));
+        assert!(decide(true, None, 1000, gui, &edited, known).is_err());
+        assert!(decide(true, None, 1001, gui, &step, none).is_err());
         // Someone edited the file: new values, not approved, refused even while the window is open.
         assert!(decide(true, Some(&closed), 1000, gui, &edited, known).is_err());
         assert!(decide(true, Some(&open), 1000, gui, &edited, known).is_err());

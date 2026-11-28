@@ -33,6 +33,9 @@
 #include <QVBoxLayout>
 #include <QSplitter>
 #include <QScrollArea>
+#include <QStackedWidget>
+#include <QTabWidget>
+#include <QResizeEvent>
 #include <cmath>
 
 using namespace lighting;
@@ -340,6 +343,54 @@ void KeyboardView::keyPressEvent(QKeyEvent *e) {
 
 // ── tab ─────────────────────────────────────────────────────────────────────
 
+namespace {
+class LightingWorkspace final : public QStackedWidget {
+public:
+    LightingWorkspace(QSplitter *splitter, QGroupBox *keyboard, QScrollArea *effects,
+                      const QString &effectsTitle)
+        : splitter_(splitter), keyboard_(keyboard), effects_(effects), effectsTitle_(effectsTitle),
+          tabs_(new QTabWidget) {
+        tabs_->setDocumentMode(true);
+        addWidget(splitter_);
+        addWidget(tabs_);
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QStackedWidget::resizeEvent(event);
+        const int minimumWidth = keyboard_->minimumSizeHint().width()
+                               + effects_->widget()->minimumSizeHint().width()
+                               + splitter_->handleWidth() + theme::GAP_M;
+        if (width() < minimumWidth && currentWidget() == splitter_) {
+            wideSizes_ = splitter_->sizes();
+            tabs_->addTab(keyboard_, keyboard_->title());
+            tabs_->addTab(effects_, effectsTitle_);
+            tabs_->setCurrentIndex(compactTab_);
+            setCurrentWidget(tabs_);
+        } else if (width() >= minimumWidth && currentWidget() == tabs_) {
+            compactTab_ = tabs_->currentIndex();
+            tabs_->removeTab(1);
+            tabs_->removeTab(0);
+            splitter_->addWidget(keyboard_);
+            splitter_->addWidget(effects_);
+            splitter_->setStretchFactor(0, 7);
+            splitter_->setStretchFactor(1, 3);
+            splitter_->setSizes(wideSizes_);
+            setCurrentWidget(splitter_);
+        }
+    }
+
+private:
+    QSplitter *splitter_;
+    QGroupBox *keyboard_;
+    QScrollArea *effects_;
+    QString effectsTitle_;
+    QTabWidget *tabs_;
+    QList<int> wideSizes_;
+    int compactTab_ = 0;
+};
+} // namespace
+
 LightingTab::LightingTab(QWidget *parent) : QWidget(parent) {
     buildUi();
     brightDebounce_ = new QTimer(this);
@@ -547,7 +598,7 @@ void LightingTab::buildUi() {
         work->setStretchFactor(1, 3);
         work->setSizes({750, 350});
         experimentalui::rememberSplitter(work, QStringLiteral("ui/studio/lighting_split"));
-        root->addWidget(work, 1);
+        root->addWidget(new LightingWorkspace(work, kbBox, effectsScroll, fxBox->title()), 1);
         delete mid; // no widgets are owned by the unused layout in Experimental
     } else {
         mid->addWidget(fxBox);
@@ -573,7 +624,8 @@ void LightingTab::buildUi() {
     redo_->setToolTip(tr("Redo a draft effect change; nothing is written to the keyboard."));
     connect(undo_, &QPushButton::clicked, this, [this] { stepEditHistory(-1); });
     connect(redo_, &QPushButton::clicked, this, [this] { stepEditHistory(1); });
-    bottom->addWidget(budget_);
+    if (theme::experimentalEnabled()) root->addWidget(budget_);
+    else bottom->addWidget(budget_);
     bottom->addStretch(1);
     bottom->addWidget(undo_);
     bottom->addWidget(redo_);
@@ -586,7 +638,7 @@ void LightingTab::buildUi() {
     root->addWidget(status_);
 
     // ── wiring ──
-    connect(elevate_, &QPushButton::clicked, this, [this] { reload(true); });
+    connect(elevate_, &QPushButton::clicked, this, [this] { grantAdmin(); });
     connect(reloadBtn_, &QPushButton::clicked, this, [this] {
         if (confirmDiscard()) reload(false);
     });
@@ -780,21 +832,38 @@ void LightingTab::reload(bool elevate) {
     setBusy(true);
     QJsonObject req{{"op", "state"}};
     if (editProfile_ >= MIN_PROFILE && editProfile_ != active_) req["profile"] = editProfile_;
-    run(req, this, [this](const privileged::Result &r) {
+    run(req, this, [this, elevate](const privileged::Result &r) {
         if (r.reached && r.json.value("ok").toBool()) {
+            if (elevate) adminGranted_ = true;
             showBanner({}, false);
             applyState(r.json);
         } else if (r.reached && r.json.value("denied").toBool()) {
-            showBanner("No access to the keyboard controller yet: the udev rule applies after the next login "
-                       "(or replug). Until then lighting goes through administrator rights.", true);
+            adminGranted_ = false;
+            showBanner("No direct access to the keyboard controller: lighting goes through administrator rights.", true);
         } else if (r.reached && r.json.contains("present") && !r.json.value("present").toBool()) {
             showBanner("The Spectrum keyboard controller is not responding.", false);
         } else {
+            adminGranted_ = false;
             showBanner("Could not read the keyboard: " + r.message(), true);
         }
         setBusy(false);
         Q_EMIT stateChanged();
-    }, elevate);
+    }, elevate || adminGranted_);
+}
+
+void LightingTab::grantAdmin() {
+    if (busy_ && ready_) return;
+    if (!confirmDiscard()) return;  // reading the keyboard again replaces the unapplied draft
+    reload(true);
+}
+
+void LightingTab::releaseAdmin() {
+    if (!adminGranted_) return;
+    adminGranted_ = false;
+    ready_ = false;  // the shown state is no longer backed by access; the draft stays until the next read
+    setBusy(busy_);
+    showBanner(tr("Administrator rights released. Use them again to read or change the keyboard."), true);
+    Q_EMIT stateChanged();
 }
 
 void LightingTab::applyState(const QJsonObject &j) {
@@ -847,7 +916,7 @@ void LightingTab::sendSet(const QJsonObject &fields, const QString &what) {
         filling_ = false;
         showStatus(what + ".", theme::OK);
         Q_EMIT stateChanged();
-    });
+    }, adminGranted_);
 }
 
 void LightingTab::activateProfile(int p) {
@@ -859,7 +928,7 @@ void LightingTab::activateProfile(int p) {
         active_ = editProfile_ = p;
         showStatus(QStringLiteral("Profile %1 active.").arg(p), theme::OK);
         reload(false);  // loads that profile's effects (and emits stateChanged)
-    });
+    }, adminGranted_);
 }
 
 void LightingTab::setBrightness(int b) {
@@ -884,7 +953,7 @@ void LightingTab::write() {
         showStatus(tr("Profile %1 sent (%2 / %3 bytes); independent readback not verified.").arg(p).arg(r.json.value("bytes").toInt()).arg(REPORT_LEN), theme::OK);
         refreshAll();
         Q_EMIT stateChanged();
-    });
+    }, adminGranted_);
 }
 
 void LightingTab::factoryReset() {
@@ -902,7 +971,7 @@ void LightingTab::factoryReset() {
         resetEditHistory();
         showStatus(QStringLiteral("Profile %1 reset to factory defaults.").arg(p), theme::OK);
         reload(false);
-    });
+    }, adminGranted_);
 }
 
 // ── editing ─────────────────────────────────────────────────────────────────

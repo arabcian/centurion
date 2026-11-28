@@ -2,7 +2,7 @@
 //! Runs as the user (never through pkexec); reads the session bus with dbus-send, so nothing new is
 //! linked and no port is opened.
 //!
-//!   centurion-export prometheus [FILE] [--interval S]
+//!   centurion-export prometheus [FILE] [--headless] [--interval S]
 //!       Prometheus text format, one gauge per value (centurion_cpu_temp_c …). FILE is replaced
 //!       atomically (node_exporter's textfile collector: FILE = <dir>/centurion.prom), else stdout.
 //!   centurion-export mqtt HOST [--topic PREFIX] [--interval S] [-- MOSQUITTO_PUB_ARGS…]
@@ -10,7 +10,8 @@
 //!       arguments after `--` go to mosquitto_pub as they are (-p PORT, -u USER, …). Keep a password in
 //!       mosquitto_pub's config file (~/.config/mosquitto_pub): every local user can read `-P` in `ps`.
 //!
-//! Once by default; with --interval S it repeats every S seconds. Exit 1 when Centurion is not running.
+//! --headless reads CPU temperature, AC and battery status without the GUI.
+//! Once by default; with --interval S it repeats every S seconds. Exit 1 when the selected source is unavailable.
 
 use std::process::Command;
 
@@ -48,8 +49,39 @@ fn prometheus_text(values: &[(String, f64)]) -> String {
     values.iter().map(|(k, v)| { let m = metric_name(k); format!("# TYPE {m} gauge\n{m} {v}\n") }).collect()
 }
 
-fn prometheus(file: Option<&str>) -> Result<(), String> {
-    let text = prometheus_text(&sensor_values()?);
+fn headless_values() -> Result<Vec<(String, f64)>, String> {
+    use centurion_helpers::{bench, power, read_trimmed};
+    let mut values = Vec::new();
+    if let Some(temp) = bench::cpu_temp_c().filter(|v| v.is_finite()) {
+        values.push(("cpu_temp_c".into(), temp));
+    }
+    if let Some(ac) = power::on_ac() {
+        values.push(("on_ac".into(), if ac { 1.0 } else { 0.0 }));
+    }
+    let mut batteries = Vec::new();
+    for entry in std::fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten() {
+        let path = entry.path();
+        let read = |file| read_trimmed(&path.join(file)).ok();
+        if read("type").as_deref() != Some("Battery") || read("scope").as_deref() == Some("Device")
+            || read("present").as_deref() == Some("0") { continue; }
+        if let Some(capacity) = read("capacity").and_then(|s| s.parse::<u8>().ok()).filter(|&v| v <= 100) {
+            batteries.push((entry.file_name(), capacity));
+        }
+    }
+    batteries.sort();
+    if let [(_, capacity)] = batteries.as_slice() {
+        values.push(("battery_percent".into(), f64::from(*capacity)));
+    } else {
+        for (name, capacity) in batteries {
+            values.push((format!("battery_{}_percent", name.to_string_lossy()), f64::from(capacity)));
+        }
+    }
+    if values.is_empty() { Err("no readable headless sensors".into()) } else { Ok(values) }
+}
+
+fn prometheus(file: Option<&str>, headless: bool) -> Result<(), String> {
+    let values = if headless { headless_values()? } else { sensor_values()? };
+    let text = prometheus_text(&values);
     let Some(file) = file else { print!("{text}"); return Ok(()) };
     let tmp = format!("{file}.tmp");
     std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file)).map_err(|e| format!("{file}: {e}"))
@@ -66,7 +98,7 @@ fn mqtt(host: &str, topic: &str, extra: &[String]) -> Result<(), String> {
 }
 
 fn usage() -> ! {
-    eprintln!("usage: centurion-export prometheus [FILE] [--interval S]\n       centurion-export mqtt HOST [--topic PREFIX] [--interval S] [-- MOSQUITTO_PUB_ARGS...]");
+    eprintln!("usage: centurion-export prometheus [FILE] [--headless] [--interval S]\n       centurion-export mqtt HOST [--topic PREFIX] [--interval S] [-- MOSQUITTO_PUB_ARGS...]");
     std::process::exit(2);
 }
 
@@ -78,18 +110,20 @@ fn main() {
     };
     let mut pos = Vec::new();
     let (mut interval, mut topic) = (0u64, "centurion".to_owned());
+    let mut headless = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
+            "--headless" => headless = true,
             "--interval" => interval = it.next().and_then(|s| s.parse().ok()).filter(|&s| s > 0).unwrap_or_else(|| usage()),
             "--topic" => topic = it.next().cloned().unwrap_or_else(|| usage()),
             _ => pos.push(a.as_str()),
         }
     }
     let run = || match pos.as_slice() {
-        ["prometheus"] => prometheus(None),
-        ["prometheus", file] => prometheus(Some(file)),
-        ["mqtt", host] => mqtt(host, &topic, extra),
+        ["prometheus"] => prometheus(None, headless),
+        ["prometheus", file] => prometheus(Some(file), headless),
+        ["mqtt", host] if !headless => mqtt(host, &topic, extra),
         _ => usage(),
     };
     loop {

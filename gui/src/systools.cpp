@@ -32,6 +32,7 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -213,6 +214,42 @@ QString pciLinks() {
             out += QCoreApplication::translate("systools", "    note: a lower speed at idle is normal; check again under load.\n");
     }
     return out.isEmpty() ? QStringLiteral("(no PCIe link information)\n") : out;
+}
+
+QString drmInventory() {
+    const QDir drm(QStringLiteral("/sys/class/drm"));
+    const QRegularExpression cardName(QStringLiteral("^card[0-9]+$"));
+    QStringList lines;
+    for (const auto &name : drm.entryList(QDir::Dirs | QDir::System | QDir::NoDotAndDotDot)) {
+        if (!cardName.match(name).hasMatch()) continue;
+        const QString device = drm.filePath(name + QStringLiteral("/device/"));
+        const QString driver = QFileInfo(QFileInfo(device + "driver").symLinkTarget()).fileName();
+        const QString slot = QFileInfo(QFileInfo(device).canonicalFilePath()).fileName();
+        lines << QStringLiteral("%1  %2  %3").arg(name, slot, driver);
+        for (const auto *field : {"vendor", "device", "subsystem_vendor", "subsystem_device",
+                                  "revision", "boot_vga", "power/runtime_status"}) {
+            const QString value = readFile(device + QLatin1String(field)).trimmed();
+            if (!value.isEmpty()) lines << QStringLiteral("    %1  %2").arg(QString::fromLatin1(field), value);
+        }
+        const auto connectors = drm.entryList({name + QStringLiteral("-*")}, QDir::Dirs | QDir::System);
+        if (!connectors.isEmpty())
+            lines << QCoreApplication::translate("systools", "    DRM connectors   %1").arg(connectors.join(QStringLiteral(", ")));
+        // AMD memory and firmware attributes can be unavailable in runtime suspend.
+        if (driver != QLatin1String("amdgpu") ||
+            readFile(device + "power/runtime_status").trimmed() != QLatin1String("active")) continue;
+        QStringList details;
+        const QString bios = readFile(device + "vbios_version").trimmed();
+        if (!bios.isEmpty()) details << QStringLiteral("    VBIOS  %1").arg(bios);
+        for (const auto *region : {"vram", "vis_vram", "gtt"}) {
+            const auto key = QStringLiteral("mem_info_%1_total").arg(QString::fromLatin1(region));
+            bool ok = false;
+            const auto bytes = readFile(device + key).trimmed().toULongLong(&ok);
+            if (ok) details << QStringLiteral("    %1  %2 MiB").arg(QString::fromLatin1(region)).arg(bytes / 1048576);
+        }
+        if (readFile(device + "power/runtime_status").trimmed() == QLatin1String("active")) lines << details;
+    }
+    return lines.isEmpty() ? QCoreApplication::translate("systools", "No DRM cards found.\n")
+                           : lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
 }
 
 // Kernel taint flags, bit 0 first (include/linux/kernel.h, admin-guide/tainted-kernels.rst).
@@ -928,6 +965,7 @@ private:
         const QStringList c = spec_.cmds.at(i);
         const QString shown = c.join(QLatin1Char(' '));
         if (c.first() == QLatin1String("@file")) { out_ += "$ cat " + c.at(1) + '\n' + readFile(c.at(1)) + '\n'; step(i + 1); return; }
+        if (c.first() == QLatin1String("@drm")) { out_ += QStringLiteral("$ DRM inventory (sysfs)\n") + drmInventory() + '\n'; step(i + 1); return; }
         if (c.first() == QLatin1String("@pcilink")) { out_ += QStringLiteral("$ PCIe links (sysfs)\n") + pciLinks() + '\n'; step(i + 1); return; }
         if (c.first() == QLatin1String("@glob")) {
             const QString pat = c.at(1);
@@ -1222,8 +1260,8 @@ void addPages(QTabWidget *tabs) {
         {QT_TRANSLATE_NOOP("systools", "SMART Details"), QT_TRANSLATE_NOOP("systools", "Drive health (root): smartctl -a, or nvme smart-log, for every disk."), {}, "smart", false, true},
         {QT_TRANSLATE_NOOP("systools", "NVIDIA"), QT_TRANSLATE_NOOP("systools", "nvidia-smi -q: the full driver/GPU report. Wakes the dGPU if it is powered down."),
          {{"@file", "/proc/driver/nvidia/version"}, {"nvidia-smi", "-q"}}, nullptr, false, true},
-        {QT_TRANSLATE_NOOP("systools", "Graphics"), QT_TRANSLATE_NOOP("systools", "Vulkan and OpenGL drivers as games see them (may wake the dGPU)."),
-         {{"vulkaninfo", "--summary"}, {"glxinfo", "-B"}}, nullptr, false, true},
+        {QT_TRANSLATE_NOOP("systools", "Graphics"), QT_TRANSLATE_NOOP("systools", "DRM devices, driver and memory details, followed by Vulkan and OpenGL diagnostics (may wake the dGPU)."),
+         {{"@drm"}, {"vulkaninfo", "--summary"}, {"glxinfo", "-B"}}, nullptr, false, true},
         {QT_TRANSLATE_NOOP("systools", "Kernel"), QT_TRANSLATE_NOOP("systools", "Kernel version, boot command line and loaded modules."),
          {{"uname", "-a"}, {"@file", "/proc/cmdline"}, {"lsmod"}}, nullptr, false, true},
         {QT_TRANSLATE_NOOP("systools", "Battery"), QT_TRANSLATE_NOOP("systools", "Every power supply as the kernel reports it (capacity, cycles, charge limits)."),

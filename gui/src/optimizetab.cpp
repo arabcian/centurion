@@ -1,3 +1,4 @@
+#include "unlock.h"
 #include <QUuid>
 #include "autotuneprogress.h"
 #include "autotunehistory.h"
@@ -8,6 +9,8 @@
 #include "abverify.h"
 #include "insights.h"
 #include "optimizetab.h"
+#include <QResizeEvent>
+#include <QTabBar>
 #include "abcoverage.h"
 #include "profilediff.h"
 #include "frametime.h"
@@ -126,9 +129,9 @@ QString OptimizeTab::helperPathForDescribe() { return helperPath(); }
 // asks for the password there only).
 static QString helperForOp(const QString &op) {
     static const QStringList profileOps{"snapshot", "apply_preset", "release", "prune", "restore", "restore_keys", "restore_defaults", "boost", "isolate_join", "tool"};
-    // What root applies at every boot (and the preset store) goes through tune-admin-helper: the administrator
-    // password every time (crates/centurion-helpers/src/bin/tune-helper.rs ADMIN_OPS).
-    static const QStringList adminOps{"set_boot", "preset_save", "preset_delete", "calibrate_on_boot", "wakeup_set", "set_wireless_pm_lock", "pin_set"};
+    // What root applies at every boot and the unlock PIN go through tune-admin-helper: the administrator password
+    // every time (crates/centurion-helpers/src/bin/tune-helper.rs ADMIN_OPS). The preset store needs the unlocked window.
+    static const QStringList adminOps{"set_boot", "calibrate_on_boot", "wakeup_set", "set_wireless_pm_lock", "pin_set"};
     if (adminOps.contains(op)) return privileged::helperPath(QStringLiteral("tune-admin-helper"));
     return privileged::helperPath(profileOps.contains(op) ? QStringLiteral("tune-profile-helper") : QStringLiteral("tune-helper"));
 }
@@ -370,6 +373,31 @@ static QLabel *muted(const QString &t) {
     return l;
 }
 
+// The two action groups retain their order when the available row becomes narrow.
+class AdaptiveActionRows final : public QWidget {
+public:
+    AdaptiveActionRows() : first(new QHBoxLayout), second(new QHBoxLayout),
+        groups(new QBoxLayout(QBoxLayout::LeftToRight, this)) {
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        groups->setContentsMargins(0, 0, 0, 0);
+        groups->setSpacing(theme::GAP_S);
+        first->setSpacing(theme::GAP_XS);
+        second->setSpacing(theme::GAP_XS);
+        groups->addLayout(first, 1);
+        groups->addLayout(second);
+    }
+    QHBoxLayout *first;
+    QHBoxLayout *second;
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QWidget::resizeEvent(event);
+        const int natural = first->sizeHint().width() + second->sizeHint().width() + groups->spacing();
+        groups->setDirection(event->size().width() < natural ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    }
+private:
+    QBoxLayout *groups;
+};
+
 OptimizeTab::OptimizeTab(QWidget *parent) : QWidget(parent) {
     // Before anything (a login scene) applies a preset by name.
     radioRepaired_ = repairRadioFill();
@@ -418,7 +446,13 @@ void OptimizeTab::buildUi() {
     conflictRow->addWidget(conflictBanner_, 1);
     auto *sourceInspector = new QPushButton(tr("Sources & Conflicts…"));
     connect(sourceInspector, &QPushButton::clicked, this, &OptimizeTab::sourceWorkspace);
-    conflictRow->addWidget(sourceInspector); root->addLayout(conflictRow);
+    if (theme::experimentalEnabled()) {
+        // The conflict text gets its own line; the inspector joins the Wi-Fi row below (one row, not two).
+        sourceInspector->setText(sourceInspector->text().replace(QLatin1Char('&'), QLatin1String("&&")));  // no mnemonic
+        root->addLayout(conflictRow);
+    } else {
+        conflictRow->addWidget(sourceInspector); root->addLayout(conflictRow);
+    }
 
     // Drift banner: hidden until DriftWatch finds a setting changed behind Centurion's back.
     driftBar_ = new QFrame;
@@ -452,7 +486,15 @@ void OptimizeTab::buildUi() {
         "Power management of Wi-Fi and Bluetooth chips (802.11 power save, PCIe ASPM, runtime PM, USB autosuspend) has been\n"
         "unreliable on Linux for many years, and several drivers and firmwares (notably some MediaTek adapters) misbehave when\n"
         "the radio or its link is put to sleep. The price is a little more idle power."));
-    root->addWidget(wirelessLock_);
+    if (theme::experimentalEnabled()) {
+        auto *wirelessRow = new QHBoxLayout;
+        wirelessRow->addWidget(wirelessLock_);
+        wirelessRow->addStretch(1);
+        wirelessRow->addWidget(sourceInspector);
+        root->addLayout(wirelessRow);
+    } else {
+        root->addWidget(wirelessLock_);
+    }
     connect(wirelessLock_, &QCheckBox::toggled, this, [this](bool on) {
         auto revert = [this, on] { const QSignalBlocker b(wirelessLock_); wirelessLock_->setChecked(!on); };
         if (busy_) { revert(); return; }
@@ -512,6 +554,20 @@ void OptimizeTab::buildUi() {
     });
     pl->addWidget(presetCombo_, 0, 0);
     pl->addWidget(bLoad, 0, 1);
+    auto *applySaved = new QPushButton(tr("Apply preset"));
+    connect(applySaved, &QPushButton::clicked, this, [this] {
+        if (busy_) return;
+        const QString name = presetCombo_->currentData().toString();
+        const auto values = presetObject(name).value("values").toObject();
+        if (values.isEmpty()) return;
+        if (storeFresh(name, values)) applyNamedPreset(name);
+        else if (QMessageBox::question(this, tr("Approve preset"),
+                     tr("Approve and apply the saved values of '%1'?").arg(name)) == QMessageBox::Yes)
+            approvePreset(name, values, [this, name] { applyNamedPreset(name); });
+    });
+    applySaved->setToolTip(tr("Apply the selected preset's approved values. Works while the window is locked; "
+                              "a preset that was never approved asks for approval first."));
+    pl->addWidget(applySaved, 1, 4);
     pl->addWidget(bSave, 0, 2);
     pl->addWidget(bDel, 0, 3);
     pl->addItem(new QSpacerItem(0, 0, QSizePolicy::Expanding), 0, 4);
@@ -519,7 +575,7 @@ void OptimizeTab::buildUi() {
     pl->addWidget(gameBtn_, 0, 5);
     pl->addWidget(bootBtn_, 0, 6);
     pl->addWidget(bootClear_, 0, 7);
-    pl->addWidget(summary, 1, 0, 1, 5);
+    pl->addWidget(summary, 1, 0, 1, 4);
     bootLabel_ = muted({});
     bootLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     pl->addWidget(bootLabel_, 1, 5, 1, 3);
@@ -1000,53 +1056,95 @@ void OptimizeTab::buildUi() {
                            static_cast<QWidget *>(bLoad), static_cast<QWidget *>(bSave),
                            static_cast<QWidget *>(bDel), static_cast<QWidget *>(gameBtn_),
                            static_cast<QWidget *>(bootBtn_), static_cast<QWidget *>(bootClear_),
-                           static_cast<QWidget *>(summary), static_cast<QWidget *>(bootLabel_)})
+                           static_cast<QWidget *>(summary), static_cast<QWidget *>(bootLabel_),
+                           static_cast<QWidget *>(applySaved)})
             pl->removeWidget(w);
         while (QLayoutItem *item = pl->takeAt(0)) delete item;
         // Everything now lives in column 0: let it, not the old column 4, take the width.
         pl->setColumnStretch(4, 0);
         pl->setColumnStretch(0, 1);
 
-        auto *presetLine = new QHBoxLayout;
-        presetLine->setSpacing(5);
-        for (QWidget *w : {static_cast<QWidget *>(presetCombo_),
-                           static_cast<QWidget *>(bLoad), static_cast<QWidget *>(bSave),
-                           static_cast<QWidget *>(bDel), static_cast<QWidget *>(gameBtn_),
-                           static_cast<QWidget *>(bootBtn_), static_cast<QWidget *>(bootClear_)})
-            presetLine->addWidget(w);
-        presetLine->setStretch(0, 1);
-        pl->addLayout(presetLine, 0, 0);
+        auto *workflowTabs = new QTabBar;
+        workflowTabs->setExpanding(false);
+        workflowTabs->setUsesScrollButtons(false);
+        workflowTabs->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        workflowTabs->setDocumentMode(true);
+        workflowTabs->addTab(pbox->title());
+        workflowTabs->addTab(tr("Autotune"));
+        auto *workflowHeader = new QHBoxLayout;
+        workflowHeader->setSpacing(theme::GAP_M);
+        workflowHeader->addWidget(workflowTabs);
+        workflowHeader->addWidget(calLabel_, 1);
+        root->addLayout(workflowHeader);
+
+        auto *preset = new QWidget;
+        auto *presetPage = new QVBoxLayout(preset);
+        presetPage->setContentsMargins(0, 0, 0, 0);
+        presetPage->setSpacing(theme::GAP_XS);
+        pbox->setTitle({});
+        pbox->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
+        pbox->setStyleSheet(QStringLiteral("QGroupBox#box_purple { padding: %1px %2px; }")
+                             .arg(theme::GAP_XS).arg(theme::GAP_S));
+        pl->setContentsMargins(0, 0, 0, 0);
+        pl->addWidget(preset, 0, 0);
+
+        auto *presetLine = new AdaptiveActionRows;
+        presetLine->first->addWidget(presetCombo_, 1);
+        presetLine->first->addWidget(bLoad);
+        presetLine->first->addWidget(applySaved);
+        presetLine->first->addWidget(bSave);
+        presetLine->second->addWidget(gameBtn_);
+        presetLine->second->addWidget(bootBtn_);
+        presetLine->second->addWidget(bootClear_);
+        presetLine->second->addSpacing(theme::GAP_M);
+        presetLine->second->addWidget(bDel);
+        presetPage->addWidget(presetLine);
         auto *presetInfo = new QHBoxLayout;
         presetInfo->addWidget(summary, 1);
         presetInfo->addWidget(bootLabel_);
-        pl->addLayout(presetInfo, 1, 0);
+        presetPage->addLayout(presetInfo);
 
-        auto *separator = new QFrame;
-        separator->setFrameShape(QFrame::HLine);
-        separator->setObjectName(QStringLiteral("expInlineDivider"));
-        pl->addWidget(separator, 2, 0);
-        // Hide the advanced Autotune toolchain until the user needs it.
-        // Calibration status stays visible even while closed. The original
-        // controls remain in the layout (no mirrored/duplicated state).
+        auto *autoPage = new QWidget;
+        auto *autoLayout = new QVBoxLayout(autoPage);
+        autoLayout->setContentsMargins(theme::GAP_XS, 0, theme::GAP_XS, 0);
+        autoLayout->setSpacing(theme::GAP_XS);
+        pl->addWidget(autoPage, 0, 0);
+        autoPage->hide();
+        auto *mainActions = new AdaptiveActionRows;
+        auto *advanced = new AdaptiveActionRows;
+        int index = 0;
+        while (auto *item = autoRow->takeAt(0)) {
+            if (auto *control = item->widget()) {
+                if (index < 4) mainActions->first->addWidget(control, qobject_cast<QComboBox *>(control) ? 1 : 0);
+                else if (index < 7) mainActions->second->addWidget(control);
+                else if (index < 9) advanced->first->addWidget(control);
+                else advanced->second->addWidget(control);
+            }
+            ++index;
+            delete item;
+        }
+        delete autoRow;
+        autoBtn_->setObjectName(QStringLiteral("btnAccent"));
+        autoLayout->addWidget(mainActions);
         auto *showAuto = new QToolButton;
         showAuto->setObjectName(QStringLiteral("expDisclosure"));
         showAuto->setText(tr("AUTOTUNE  ·  Goals, custom weights and calibration"));
         showAuto->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         showAuto->setArrowType(Qt::RightArrow);
         showAuto->setCheckable(true);
-        auto toggleAuto = [autoRow, showAuto](bool expanded) {
-            for (int i = 0; i < autoRow->count(); ++i)
-                if (QWidget *control = autoRow->itemAt(i)->widget())
-                    control->setVisible(expanded);
-            showAuto->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
-        };
-        connect(showAuto, &QToolButton::toggled, this, toggleAuto);
-        pl->addWidget(showAuto, 3, 0);
-        pl->addLayout(autoRow, 4, 0);
-        autoBtn_->setObjectName(QStringLiteral("btnAccent"));
-        pl->addWidget(calLabel_, 5, 0);
-        toggleAuto(false);
-        pl->setVerticalSpacing(3);
+        autoLayout->addWidget(showAuto);
+        autoLayout->addWidget(advanced);
+        advanced->hide();
+        connect(showAuto, &QToolButton::toggled, advanced, [advanced,showAuto](bool open) {
+            advanced->setVisible(open);
+            showAuto->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+        });
+        // Keep the existing controls and their signal connections when switching tabs.
+        pl->setVerticalSpacing(theme::GAP_XS);
+        connect(workflowTabs, &QTabBar::currentChanged, pbox, [preset, autoPage](int index) {
+            preset->setVisible(index == 0);
+            autoPage->setVisible(index == 1);
+        });
         root->addWidget(pbox);
     } else {
         root->addWidget(pbox);
@@ -1108,6 +1206,8 @@ void OptimizeTab::buildUi() {
     connect(draftBtn, &QPushButton::clicked, this, &OptimizeTab::draftWorkspace);
     bar->addWidget(draftBtn);
     applyBtn_ = new QPushButton(QCoreApplication::translate("OptimizeTab", "Apply checked"));
+    applyBtn_->setEnabled(unlock::Manager::instance().unlocked());
+    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, &OptimizeTab::refreshEditorLock);
     applyBtn_->setObjectName("btnAccent");
     applyBtn_->setMinimumWidth(132);
     connect(applyBtn_, &QPushButton::clicked, this, [this] { applySelected(); });
@@ -2111,7 +2211,7 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
     r.revert->setVisible(saved);
     for (QWidget *w : {static_cast<QWidget *>(r.include), static_cast<QWidget *>(r.name), static_cast<QWidget *>(r.combo),
                        static_cast<QWidget *>(r.spin)})
-        if (w) w->setEnabled(r.available && r.shadowedBy.isEmpty());
+        if (w) w->setEnabled(unlock::Manager::instance().unlocked() && r.available && r.shadowedBy.isEmpty());
     if (!r.available) r.include->setChecked(false);
     markRow(r);
 }
@@ -2286,7 +2386,7 @@ void OptimizeTab::applyShadows() {
         if (!r.shadowedBy.isEmpty()) { const QSignalBlocker b(r.include); r.include->setChecked(false); }
         for (QWidget *w : {static_cast<QWidget *>(r.include), static_cast<QWidget *>(r.name), static_cast<QWidget *>(r.combo),
                            static_cast<QWidget *>(r.spin)})
-            if (w) w->setEnabled(r.available && r.shadowedBy.isEmpty());
+            if (w) w->setEnabled(unlock::Manager::instance().unlocked() && r.available && r.shadowedBy.isEmpty());
         r.include->setToolTip(r.shadowedBy.isEmpty() ? tr("Include in Apply, Save and boot preset")
                                                      : tr("Controlled by \"%1\" while that row is checked; uncheck it to set this one").arg(r.shadowedBy));
         markRow(r);
@@ -3085,6 +3185,15 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
         QStringList notLoaded;
         Fill f;
         loadPresetObject(d.value("preset").toObject(), &notLoaded, true, &f);
+        // Autotune never decides a radio (Wi-Fi / Bluetooth / WWAN are the user's choice): never leave one checked.
+        for (Row &r : rows_) {
+            if (!r.userSwitch || !r.include || !r.include->isChecked()) continue;
+            const QSignalBlocker b(r.include);
+            r.include->setChecked(false);
+            r.touched = false;
+            setEditorValue(r, r.current);
+            markRow(r);
+        }
         loadedPreset_ = d.value("name").toString();
         finishHistory(QStringLiteral("staged"),d,code,notLoaded);
         autoExploreBtn_->setEnabled(mode == QLatin1String("fast") && d.value("explore_available").toBool());
@@ -3895,6 +4004,7 @@ static bool verifiedAutotunePreset(const QString &name, const QJsonObject &value
 // ── apply / restore ─────────────────────────────────────────────────────────
 
 void OptimizeTab::applySelected(const QString &home) {
+    if (!unlock::Manager::instance().unlocked()) return;
     QJsonObject values = collectValues();
     if (!home.isEmpty()) for (const Row &r : rows_) if (r.home != home) values.remove(r.key);
     // An Autotune preset never sets System tools rows; one saved by an older version may still hold some
@@ -4005,8 +4115,9 @@ void OptimizeTab::applySelected(const QString &home) {
     applyValues(values, loadedPreset_, autoPreset && highRisk);
 }
 
-void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, bool requireVerified) {
+void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, bool requireVerified, bool approvedPreset) {
     QJsonObject req{{"op", "apply"}, {"mode", "manual"}, {"values", values}};
+    if (approvedPreset) req = QJsonObject{{"op", "apply_preset"}, {"mode", "manual"}};
     if (validPresetName(preset)) req["preset"] = preset;
     if (requireVerified) req["require_verified"] = true;
     runOp(req, "Apply", [this, values](const QJsonObject &res) {
@@ -4056,20 +4167,14 @@ bool OptimizeTab::applyNamedPreset(const QString &name) {
     if (busy_) return false;
     const QJsonObject p = presetObject(name);
     if (p.isEmpty()) return false;
-    QJsonObject values;
-    const QJsonObject all = p.value("values").toObject();
-    for (auto it = all.begin(); it != all.end(); ++it) {
-        const Row *r = nullptr;
-        for (const Row &x : rows_) if (x.key == it.key()) r = &x;
-        const QString raw = it->isString() ? it->toString() : QString::number(it->toVariant().toLongLong());
-        const QString v = isCcdRoleKey(it.key()) ? canonicalCcd(raw) : raw;
-        if (r && validFor(*r, v)) values[it.key()] = v;
+    const auto all = p.value("values").toObject();
+    if (all.isEmpty() || !storeFresh(name, all)) {
+        showStatus(tr("The saved preset needs approval before it can be applied."), theme::WARN);
+        return false;
     }
-    if (values.isEmpty()) return false;
     loadPresetObject(p, nullptr);
     loadedPreset_ = name;
-    // Like Apply checked after loading it: the preset's rows, every other row at its boot-guard default.
-    applyValues(collectValues(), name);
+    applyValues(all, name, false, true);
     return true;
 }
 
@@ -4415,15 +4520,32 @@ QWidget *OptimizeTab::homePage(const QString &home) {
     barLayout->addLayout(controls);
     lay->addWidget(bar);
     updateHomeBootStatuses();
+    holder->setEnabled(!busy_);
+    homeApply_.insert(home, apply);
+    refreshEditorLock();
     return holder;
+}
+
+void OptimizeTab::refreshEditorLock() {
+    const bool unlocked = unlock::Manager::instance().unlocked();
+    const QString lockedHint = unlocked ? QString()
+        : tr("Locked: unlock to write edited values. An approved preset can still be applied with \"Apply preset\".");
+    if (applyBtn_) { applyBtn_->setEnabled(unlocked && !busy_); applyBtn_->setToolTip(lockedHint); }
+    for (QPushButton *button : std::as_const(homeApply_)) { button->setEnabled(unlocked && !busy_); button->setToolTip(lockedHint); }
+    for (const Row &r : rows_) {
+        const bool enabled = unlocked && r.available && r.shadowedBy.isEmpty();
+        for (QWidget *editor : {static_cast<QWidget *>(r.include), static_cast<QWidget *>(r.combo),
+                                static_cast<QWidget *>(r.spin)})
+            if (editor) editor->setEnabled(enabled);
+    }
 }
 
 void OptimizeTab::setBusy(bool b) {
     busy_ = b;
     if (b) { ++opGen_; readbackStale_ = true; }
     groups_->setEnabled(!b);
-    applyBtn_->setEnabled(!b);
     for (QWidget *h : std::as_const(homeHolders_)) h->setEnabled(!b);
+    refreshEditorLock();
     gameBtn_->setEnabled(!b);
     bootBtn_->setEnabled(!b);
     restoreBtn_->setEnabled(!b && active_);

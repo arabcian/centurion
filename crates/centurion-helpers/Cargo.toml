@@ -7,6 +7,7 @@ description = "Centurion privileged root helpers (pkexec targets)"
 license = "GPL-3.0-or-later"
 
 [dependencies]
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
 centurion-spectrum = { path = "../centurion-spectrum" }
@@ -23,7 +24,7 @@ path = "src/bin/tune-helper.rs"
 name = "tune-profile-helper"
 path = "src/bin/tune-profile-helper.rs"
 
-#   tune-admin-helper    only what root applies at every boot, and the unlock PIN (password every time)
+#   tune-admin-helper    what root applies at every boot, and the unlock PIN (password every time)
 [[bin]]
 name = "tune-admin-helper"
 path = "src/bin/tune-admin-helper.rs"

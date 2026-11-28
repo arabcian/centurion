@@ -1,3 +1,4 @@
+#include "unlock.h"
 #include "navigationtargets.h"
 #include "nvidiatab.h"
 #include "vfcoverage.h"
@@ -40,6 +41,7 @@
 #include <QSlider>
 #include <QSplitter>
 #include <QScrollArea>
+#include <QFontDatabase>
 #include <QGridLayout>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -284,7 +286,18 @@ static QSpinBox *spin(int lo, int hi, const QString &suffix, int w) {
 }
 
 NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
-    auto *root = new QVBoxLayout(this);
+    QWidget *workspace = this;
+    if (theme::experimentalEnabled()) {
+        auto *outer = new QVBoxLayout(this);
+        outer->setContentsMargins(0, 0, 0, 0);
+        auto *scroll = new QScrollArea;
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        workspace = new QWidget;
+        scroll->setWidget(workspace);
+        outer->addWidget(scroll);
+    }
+    auto *root = new QVBoxLayout(workspace);
     trial_ = new TrialBar(QStringLiteral("nvidia/trial"));
     root->addWidget(trial_);
     root->setContentsMargins(8, 6, 8, 6);
@@ -294,13 +307,19 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     auto *status = new QGroupBox("GPU Status");
     auto *sv = new QVBoxLayout(status);
     auto *stats = new QHBoxLayout;
-    temp_ = lbl("Temp: -- °C", theme::ACCENT, true);
-    power_ = lbl("Power: -- W", theme::WARN, true);
-    clock_ = lbl("Clock: -- MHz", theme::INFO, true);
-    memClock_ = lbl("Mem Clock: -- MHz", theme::OK, true);
-    hotspot_ = lbl("Hotspot: -- °C", theme::DANGER, true);
-    vram_ = lbl("VRAM: -- °C", theme::PURPLE, true);
+    const bool experimental = theme::experimentalEnabled();
+    temp_ = lbl("Temp: -- °C", experimental ? theme::FG_DIM : theme::ACCENT, !experimental);
+    power_ = lbl("Power: -- W", experimental ? theme::FG_DIM : theme::WARN, !experimental);
+    clock_ = lbl("Clock: -- MHz", experimental ? theme::FG_DIM : theme::INFO, !experimental);
+    memClock_ = lbl("Mem Clock: -- MHz", experimental ? theme::FG_DIM : theme::OK, !experimental);
+    hotspot_ = lbl("Hotspot: -- °C", experimental ? theme::FG_DIM : theme::DANGER, !experimental);
+    vram_ = lbl("VRAM: -- °C", experimental ? theme::FG_DIM : theme::PURPLE, !experimental);
     throttle_ = lbl("Limit: --", theme::FG_DIM);
+    if (experimental) {
+        const QFont numeric = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        for (auto *value : {temp_, hotspot_, vram_, power_, clock_, memClock_})
+            value->setFont(numeric);
+    }
     throttle_->setToolTip(tr("Why the GPU is not boosting higher right now (NVML clock event reasons).\n"
                           "power = at the power limit · thermal = temperature limit · — = boosting freely.\n"
                           "While undervolting: 'power' at the same clocks with less power means the UV works."));
@@ -324,6 +343,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     connect(bDef, &QPushButton::clicked, this, &NvidiaTab::toggleDefault);
     auto *bApplyProf = new QPushButton("Apply Profile");
     bApplyProf->setToolTip(tr("Apply the selected saved profile to the GPU as-is"));
+    bApplyProf->setToolTip(tr("Apply the saved profile. Available while the GUI is locked."));
     connect(bApplyProf, &QPushButton::clicked, this, [this] {
         const QString n = profiles_->currentText().remove(STAR);
         if (!n.isEmpty()) applyNamedProfile(n);
@@ -709,11 +729,17 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
                       readCurve();  // memory offset comes back from NVML
                   });
     });
-    ch2->addWidget(readBtn_);
-    ch2->addWidget(bValidate);
-    ch2->addWidget(bApply);
-    ch2->addWidget(resetBtn_);
-    ch2->addWidget(bResetAll);
+    auto *curveActions = ch2;
+    if (experimental) {
+        curveActions = new QHBoxLayout;
+        curveActions->setSpacing(theme::GAP_XS);
+        curveActions->addStretch();
+        cvl->addLayout(curveActions);
+    }
+    for (auto *button : {readBtn_, bValidate, bApply}) curveActions->addWidget(button);
+    if (experimental) curveActions->addSpacing(theme::GAP_S);
+    curveActions->addWidget(resetBtn_);
+    curveActions->addWidget(bResetAll);
 
     if (theme::experimentalEnabled()) {
         // Give the actual V/F graph the full page width. The former right
@@ -725,12 +751,16 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         root->addWidget(ctl);
     }
     actionButtons_ = {bSave, bDef, bApplyProf, bDel, bLock, bUnlock, bCap, bUncap, readBtn_, bValidate, bApply, resetBtn_, bResetAll};
+    for (auto *button : {bSave, bDef, bLock, bCap, bApply}) button->setProperty("requiresUnlock", true);
+    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { setBusy(busy_); });
+    setBusy(false);
 
     log_ = new QPlainTextEdit;
     log_->setObjectName("terminal");
     log_->setReadOnly(true);
     log_->setMinimumHeight(log_->fontMetrics().lineSpacing() * 3 + 8);
     log_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    if (theme::experimentalEnabled()) log_->setMaximumHeight(log_->minimumHeight() + theme::GAP_S);
     log_->setMaximumBlockCount(1000);
     if (theme::experimentalEnabled()) {
         root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  Driver output"), log_));
@@ -908,7 +938,7 @@ void NvidiaTab::syncPowerMizer() {
         if (pm->supported & (1u << id)) powerMizer_->addItem(QString::fromLatin1(LABELS[id]), QString::fromLatin1(key));
     for (const auto &[id, key] : MODES)
         if (id == pm->current) powerMizer_->setCurrentIndex(powerMizer_->findData(QString::fromLatin1(key)));
-    powerMizer_->setEnabled(powerMizer_->count() > 1);
+    powerMizer_->setEnabled(!busy_ && unlock::Manager::instance().unlocked() && powerMizer_->count() > 1);
 }
 
 void NvidiaTab::log(const QString &s) {
@@ -919,13 +949,16 @@ void NvidiaTab::log(const QString &s) {
 
 void NvidiaTab::setBusy(bool b) {
     busy_ = b;
-    for (QPushButton *p : std::as_const(actionButtons_)) p->setEnabled(!b);
-    vf_->setEnabled(!b);
-    flattenSpin_->setEnabled(!b);
-    coreSpin_->setEnabled(!b && !curveModified_);
-    pointSpin_->setEnabled(!b && !vf_->selection().isEmpty());
+    const bool canEdit = !b && unlock::Manager::instance().unlocked();
+    for (QPushButton *p : std::as_const(actionButtons_))
+        p->setEnabled(p->property("requiresUnlock").toBool() ? canEdit : !b);
+    powerMizer_->setEnabled(canEdit && powerMizer_->count() > 1);
+    vf_->setEnabled(canEdit);
+    flattenSpin_->setEnabled(canEdit);
+    coreSpin_->setEnabled(canEdit && !curveModified_);
+    pointSpin_->setEnabled(canEdit && !vf_->selection().isEmpty());
     profiles_->setEnabled(!b);
-    for (auto *spin : {coreCapSpin_, capCompSpin_, memSpin_, lockMinSpin_, lockMaxSpin_}) spin->setEnabled(!b);
+    for (auto *spin : {coreCapSpin_, capCompSpin_, memSpin_, lockMinSpin_, lockMaxSpin_}) spin->setEnabled(canEdit);
     updateCurveHistory();
 }
 
@@ -992,7 +1025,10 @@ bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, cons
         }
         setBusy(false);
         if (r.ok()) {
-            for (const QString &line : r.json.value("message").toString().split('\n', Qt::SkipEmptyParts)) log(line);
+            // First line is the result; any further line is a helper warning (e.g. no V3 base tuples, no lock
+            // read-back). Mark those so they are not mistaken for errors or for part of the result.
+            const QStringList lines = r.json.value("message").toString().split('\n', Qt::SkipEmptyParts);
+            for (qsizetype i = 0; i < lines.size(); ++i) log(i == 0 ? lines[i] : QStringLiteral("ℹ️ ") + lines[i]);
             if (!okMsg.isEmpty()) log("✔ " + okMsg);
         } else {
             log("✘ " + failMsg + ": " + r.message());
@@ -1096,8 +1132,8 @@ NvidiaTab::CurveDraft NvidiaTab::curveDraft() const {
     return {pointOffsets_, coreOffset_, flatFrom_, flatMhz_, coreCapSpin_->value(), curveModified_};
 }
 void NvidiaTab::updateCurveHistory() {
-    if (undoCurveBtn_) undoCurveBtn_->setEnabled(!busy_ && !undoCurve_.isEmpty());
-    if (redoCurveBtn_) redoCurveBtn_->setEnabled(!busy_ && !redoCurve_.isEmpty());
+    if (undoCurveBtn_) undoCurveBtn_->setEnabled(!busy_ && unlock::Manager::instance().unlocked() && !undoCurve_.isEmpty());
+    if (redoCurveBtn_) redoCurveBtn_->setEnabled(!busy_ && unlock::Manager::instance().unlocked() && !redoCurve_.isEmpty());
 }
 void NvidiaTab::clearCurveHistory() {
     undoCurve_.clear(); redoCurve_.clear(); updateCurveHistory();
@@ -1151,7 +1187,7 @@ void NvidiaTab::updateCoreOffsetUi() {
         coreSpin_->setValue(CORE_MIN - 1);
         theme::setLiveSheet(coreSpin_, [] { return QStringLiteral("QSpinBox { color:%1; font-weight:600; }").arg(theme::DANGER); });
     } else {
-        coreSpin_->setEnabled(!busy_);
+        coreSpin_->setEnabled(!busy_ && unlock::Manager::instance().unlocked());
         coreSpin_->setSpecialValueText(QString());
         coreSpin_->setRange(CORE_MIN, CORE_MAX);
         coreSpin_->setValue(coreOffset_);
@@ -1199,7 +1235,7 @@ void NvidiaTab::onSelectionChanged() {
         voltLabel_->setText(QStringLiteral("Voltage: %1 mV").arg(p.x()));
         freqLabel_->setText(QStringLiteral("Freq: %1 MHz").arg(p.y()));
         offLabel_->setText(QStringLiteral("Offset: %1 MHz").arg(offsetOf(idx)));
-        pointSpin_->setEnabled(!busy_);
+        pointSpin_->setEnabled(!busy_ && unlock::Manager::instance().unlocked());
         pointSpin_->setValue(offsetOf(idx));
         // setPoints() announces the selection after every edit; only a real change of
         // the selection may overwrite the index typed into the Flatten box.

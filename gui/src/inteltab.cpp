@@ -1,3 +1,4 @@
+#include "unlock.h"
 #include "navigationtargets.h"
 #include "inteltab.h"
 #include "uvtransitions.h"
@@ -19,6 +20,7 @@
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
+#include <QFontDatabase>
 #include <QScrollArea>
 #include <QTabWidget>
 #include <QTimer>
@@ -698,16 +700,14 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         auto *work = new QTabWidget;
         work->setObjectName(QStringLiteral("intelWorkflows"));
         work->setDocumentMode(true);
-        // Two equal columns; boxes on one row share its height (a grid cell stretches its widget), so a box
-        // that gains rows with the hardware (Arrow Lake planes, turbo groups) grows its neighbour with it.
-        // A row taller than the window scrolls with the page.
+        // Keep cards top-aligned and give spare height to the bottom of the page.
         auto makePage = [work](const QString &label, const QList<QList<QWidget *>> &rows) {
             auto *scroll = new QScrollArea;
             scroll->setFrameShape(QFrame::NoFrame);
             scroll->setWidgetResizable(true);
             auto *page = new QWidget;
             auto *grid = new QGridLayout(page);
-            grid->setContentsMargins(5, 7, 5, 7);
+            grid->setContentsMargins(theme::GAP_XS, theme::GAP_S, theme::GAP_XS, theme::GAP_S);
             grid->setHorizontalSpacing(8);
             grid->setVerticalSpacing(8);
             grid->setColumnStretch(0, 1);
@@ -715,11 +715,11 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
             int r = 0;
             for (const QList<QWidget *> &row : rows) {
                 for (QWidget *w : row) w->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // widths from the grid only
-                if (row.size() == 1) grid->addWidget(row[0], r, 0, 1, 2);
-                else { grid->addWidget(row[0], r, 0); grid->addWidget(row[1], r, 1); }
-                grid->setRowStretch(r, 1);  // the rows fill the page: every tab's boxes end on the same line
+                if (row.size() == 1) grid->addWidget(row[0], r, 0, 1, 2, Qt::AlignTop);
+                else { grid->addWidget(row[0], r, 0, Qt::AlignTop); grid->addWidget(row[1], r, 1, Qt::AlignTop); }
                 ++r;
             }
+            grid->setRowStretch(r, 1);
             scroll->setWidget(page);
             work->addTab(scroll, label);
         };
@@ -768,7 +768,15 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     al->addWidget(bBoot);
     al->addWidget(bApply);
     root->addWidget(aBox);
-    buttons_ = {bRead, bReset, bApply, bBoot, bClear, bTs};
+    buttons_ = {bRead, bReset, bApply, bBoot, bClear, bTs, bProbe, bSave};
+    for (auto *button : {bApply, bBoot, bClear, bTs, bProbe, bSave}) button->setProperty("requiresUnlock", true);
+    auto refreshLock = [this, vBox, xBox, lBox, dBox](bool unlocked) {
+        for (auto *group : {vBox, xBox, lBox, dBox}) group->setEnabled(unlocked);
+        setBusy(busy_);
+    };
+    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, refreshLock);
+    refreshLock(unlock::Manager::instance().unlocked());
+    setBusy(false);
 
     auto *logBox = box("Output / Log", "box_grey");
     auto *ll = new QVBoxLayout(logBox);
@@ -1231,7 +1239,16 @@ void IntelTab::updateCpuTable(const QJsonObject &s) {
     cpuTable_->setRowCount(cur.size());
     auto cell = [this](int row, int col, const QString &text) {
         auto *it = cpuTable_->item(row, col);
-        if (!it) { it = new QTableWidgetItem; it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter); cpuTable_->setItem(row, col, it); }
+        if (!it) {
+            it = new QTableWidgetItem;
+            it->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            if (theme::experimentalEnabled()) {
+                QFont font;
+                font.setFamily(QFontDatabase::systemFont(QFontDatabase::FixedFont).family());
+                it->setFont(font);
+            }
+            cpuTable_->setItem(row, col, it);
+        }
         it->setText(text);
     };
     for (int row = 0; row < cur.size(); ++row) {
@@ -1290,7 +1307,8 @@ void IntelTab::resetLimits() {
 
 void IntelTab::setBusy(bool b) {
     busy_ = b;
-    for (QPushButton *p : std::as_const(buttons_)) p->setEnabled(!b);
+    for (QPushButton *p : std::as_const(buttons_))
+        p->setEnabled(!b && (!p->property("requiresUnlock").toBool() || unlock::Manager::instance().unlocked()));
 }
 
 void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObject &)> then) {

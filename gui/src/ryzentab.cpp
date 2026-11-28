@@ -1,8 +1,12 @@
+#include "unlock.h"
+#include "mainwindow.h"
+#include "scenes.h"
 #include "navigationtargets.h"
 #include <algorithm>
 #include <QFontMetrics>
 #include "cosearchdialog.h"
 #include "ryzentab.h"
+#include "slotmap.h"
 #include "profilediff.h"
 #include "ryzenprofilediff.h"
 #include "cpustress.h"
@@ -26,6 +30,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -189,6 +194,11 @@ ryzen::Layout ryzen::detect() {
             return std::any_of(parked.begin(), parked.end(), [&](int c) { return g.contains(c); }); }))
         groups << parked;
     if (dirty) saveTopoCache(info);
+    // Present CPUs that are offline without belonging to the parked CCD: their cores are missing from
+    // the lists below, which shifts every later core's position (= its assumed SMU slot).
+    if (!online.isEmpty())
+        for (int c : expandCpuList(pp::readText(sys.filePath("present")).value_or(QString())))
+            if (!online.contains(c) && !parked.contains(c)) out.offline << c;
     // Order by L3 id (the die order the SMU's CO slots follow). Offline CPUs take their id from
     // the per-boot record, so a parked CCD keeps its place even in a freshly started GUI.
     auto keyOf = [&](const QList<int> &g) {
@@ -220,7 +230,7 @@ ryzen::Layout ryzen::detect() {
         out.parked.insert(ccd);
         const int n = parked.size(), cores = n > SLOTS_PER_CCD ? n / 2 : n;
         for (int i = 0; i < cores; ++i)
-            out.cores[ccd].append({n > SLOTS_PER_CCD ? QList<int>{parked[i], parked[i + cores]} : QList<int>{parked[i]}, std::nullopt});
+            out.cores[ccd].append({n > SLOTS_PER_CCD ? QList<int>{parked[i], parked[i + cores]} : QList<int>{parked[i]}, std::nullopt, std::nullopt});
     }
     for (int ccd = 0; ccd < groups.size(); ++ccd) {
         if (out.parked.contains(ccd)) continue;
@@ -242,10 +252,23 @@ ryzen::Layout ryzen::detect() {
             bool ok = false;
             int hp = pp::readText(sys.filePath(QStringLiteral("cpu%1/acpi_cppc/highest_perf").arg(cpus.first())))
                          .value_or(QString()).toInt(&ok);
-            out.cores[ccd].append({cpus, ok ? std::optional(hp) : std::nullopt});
+            bool idOk = false;
+            const int coreId = pp::readText(sys.filePath(QStringLiteral("cpu%1/topology/core_id").arg(cpus.first()))).value_or(QString()).toInt(&idOk);
+            out.cores[ccd].append({cpus, ok ? std::optional(hp) : std::nullopt, idOk ? std::optional(coreId) : std::nullopt});
         }
     }
     return out;
+}
+
+QString ryzen::slotMappingProblem(const Layout &layout) {
+    std::vector<slotmap::CoreIds> ccds;
+    for (auto it = layout.cores.cbegin(); it != layout.cores.cend(); ++it) {
+        if (layout.parked.contains(it.key())) continue;
+        slotmap::CoreIds ids;
+        for (const PhysCore &c : it.value()) ids.push_back(c.coreId);
+        ccds.push_back(std::move(ids));
+    }
+    return QString::fromStdString(slotmap::problem(ccds, std::vector<int>(layout.offline.cbegin(), layout.offline.cend())));
 }
 
 QString ryzen::profilesDir() {
@@ -317,6 +340,10 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     verified_->setVisible(false);
     pl->addWidget(verified_);
     connect(profileCombo_, &QComboBox::currentTextChanged, this, &RyzenTab::updateVerified);
+    auto *applySaved = new QPushButton(tr("Apply profile"));
+    applySaved->setToolTip(tr("Apply the saved profile. New or changed offsets need a one-time approval while unlocked."));
+    connect(applySaved, &QPushButton::clicked, this, [this] { applyNamedProfile(profileCombo_->currentText()); });
+    pl->addWidget(applySaved);
     pl->addWidget(bLoad);
     pl->addWidget(bSave);
     pl->addWidget(bDel);
@@ -372,6 +399,10 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         reloadProfiles();  // the search saves its result as a profile
     });
     al->addWidget(coSearch);
+    auto *previewAll = new QPushButton(tr("Preview"));
+    previewAll->setToolTip(tr("Check the all-core setting without sending an SMU command."));
+    connect(previewAll, &QPushButton::clicked, this, [this] { applyAllCore({}, true); });
+    al->addWidget(previewAll);
     auto *bAll = new QPushButton("Apply All-Core");
     bAll->setObjectName("btnAccent");
     bAll->setFixedWidth(APPLY_W);
@@ -430,6 +461,12 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         if (on && isVisible()) startMsrStream(); else { stopMsrStream(); showMsr({}); }
     });
     hdr->addWidget(msrOn_);
+    recordButton_ = new QPushButton(tr("Record telemetry…"));
+    recordButton_->setToolTip(tr("Record VID, power and SMU limits from the visible monitor."));
+    recordButton_->setEnabled(msrOn_->isChecked());
+    connect(msrOn_, &QCheckBox::toggled, recordButton_, &QPushButton::setEnabled);
+    connect(recordButton_, &QPushButton::clicked, this, &RyzenTab::toggleRecording);
+    hdr->addWidget(recordButton_);
     auto *bClear = new QPushButton("Clear");
     bClear->setToolTip("Empty every per-core field and untick Disable (nothing is sent)");
     auto *bCores = new QPushButton("Apply Per-Core");
@@ -437,10 +474,24 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     bCores->setFixedWidth(APPLY_W);
     connect(bClear, &QPushButton::clicked, this, &RyzenTab::clearCores);
     connect(bCores, &QPushButton::clicked, this, [this] { applyPerCore(); });
+    auto *previewCores = new QPushButton(tr("Preview"));
+    previewCores->setToolTip(tr("Check the per-core settings without sending an SMU command."));
+    connect(previewCores, &QPushButton::clicked, this, [this] { applyPerCore({}, true); });
     hdr->addWidget(bClear);
+    hdr->addWidget(previewCores);
     hdr->addWidget(bCores);
     cl->addLayout(hdr);
-    applyButtons_ = {bAll, bReset, bCores, coSearch};
+    applyButtons_ = {bReset, applySaved, bAll, bCores, coSearch, previewAll, previewCores};
+    connect(profileCombo_, &QComboBox::currentTextChanged, this, [this] { setBusy(busy_); });
+    applySaved->setProperty("savedProfileAction", true);
+    auto refreshLock = [this, acBox, coreBox, bSave](bool unlocked) {
+        acBox->setEnabled(unlocked);
+        coreBox->setEnabled(unlocked);
+        bSave->setEnabled(unlocked);
+        setBusy(busy_);
+    };
+    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, refreshLock);
+    refreshLock(unlock::Manager::instance().unlocked());
 
     const char *const accents[] = {theme::OK, theme::ACCENT, theme::PURPLE, theme::INFO};
     auto *cards = new QHBoxLayout;
@@ -686,10 +737,11 @@ void RyzenTab::fillCcd(int ccd) {
 
 void RyzenTab::setBusy(bool b) {
     busy_ = b;
-    for (QPushButton *p : std::as_const(applyButtons_)) p->setEnabled(!b);
+    for (QPushButton *p : std::as_const(applyButtons_))
+        p->setEnabled(!b && (!p->property("savedProfileAction").toBool() || !profileCombo_->currentText().isEmpty()));
 }
 
-bool RyzenTab::applyAllCore(std::function<void()> then) {
+bool RyzenTab::applyAllCore(std::function<void()> then, bool preview) {
     const QString t = coall_->text().trimmed();
     bool ok = false;
     const int v = t.toInt(&ok);
@@ -700,7 +752,7 @@ bool RyzenTab::applyAllCore(std::function<void()> then) {
     }
     QJsonObject params = namedProfile();
     params["value"] = v;
-    runOp("set_coall", params, std::move(then));
+    runOp("set_coall", params, std::move(then), preview);
     return true;
 }
 
@@ -713,7 +765,7 @@ void RyzenTab::revertTrial() {
     applyReset();
 }
 
-bool RyzenTab::applyPerCore(std::function<void()> then) {
+bool RyzenTab::applyPerCore(std::function<void()> then, bool preview) {
     QJsonArray entries;
     QStringList problems;
     int skipped = 0, parkedSkipped = 0;
@@ -740,22 +792,49 @@ bool RyzenTab::applyPerCore(std::function<void()> then) {
     if (skipped) log(QStringLiteral("Skipping %1 disabled slot(s).").arg(skipped));
     QJsonObject params = namedProfile();
     params["entries"] = entries;
-    runOp("set_coper_batch", params, std::move(then));
+    runOp("set_coper_batch", params, std::move(then), preview);
     return true;
 }
 
-void RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function<void()> then) {
+void RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function<void()> then, bool preview) {
     if (busy_) { log("Previous operation still running, please wait.", "err"); return; }
     log("Sending '" + op + "' via pkexec... (you may be prompted for a password)", "cmd");
     setBusy(true);
-    if (op == QLatin1String("reset")) trial_->cancel();
-    privileged::run(helperPath(), QJsonObject{{"op", op}, {"params", params}}, this,
-        [this, then, op](const privileged::Result &r) {
+    if (!preview && op == QLatin1String("reset")) trial_->cancel();
+    // A separate operation also makes older helpers reject the preview safely.
+    QJsonObject request{{"op", preview ? QStringLiteral("preview") : op}, {"params", params}};
+    if (preview) request["action"] = op;
+    privileged::run(helperPath(), request, this,
+        [this, then, op, preview](const privileged::Result &r) {
             setBusy(false);
+            if (preview) {
+                if (!r.ok()) {
+                    log(tr("Preview failed. %1").arg(r.message()), "err");
+                    return;
+                }
+                const auto plan = r.json.value("plan").toObject();
+                if (!r.json.value("dry_run").toBool() || plan.isEmpty()) {
+                    log(tr("The helper did not return a preview."), "err");
+                    return;
+                }
+                QStringList lines;
+                if (plan.contains("all_core"))
+                    lines << tr("All-core offset %1").arg(plan.value("all_core").toInt());
+                if (plan.value("reset_first").toBool())
+                    lines << tr("Reset all offsets to 0 before applying the per-core values.");
+                for (const auto &entry : plan.value("entries").toArray()) {
+                    const auto core = entry.toObject();
+                    lines << tr("CCD%1/S%2: offset %3").arg(core.value("ccd").toInt())
+                                .arg(core.value("core").toInt()).arg(core.value("coper").toInt());
+                }
+                log(tr("Preview for %1. No SMU commands sent.").arg(r.json.value("family").toString()), "cmd");
+                QMessageBox::information(this, tr("Curve Optimizer preview"), lines.join(QLatin1Char('\n')));
+                return;
+            }
             if (r.ok() && (op == QLatin1String("set_coall") || op == QLatin1String("set_coper_batch")))
                 trial_->offer([this] { revertTrial(); });
             if (!r.reached) { log(r.error, "err"); return; }
-            if (r.ok()) log("Operation applied successfully.", "ok");
+            if (r.ok()) log(tr("The SMU acknowledged the command. Live offsets were not read back."), "ok");
             else log("Operation failed: " + (r.message().isEmpty() ? QStringLiteral("see per-core results below") : r.message()), "err");
             const QJsonArray results = r.json.value("results").toArray();
             for (const auto &v : results) {
@@ -765,6 +844,20 @@ void RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function
                     o.value("ok").toBool() ? "ok" : "err");
             }
             if (results.isEmpty() && r.json.contains("message")) log(r.json.value("message").toString());
+            if (!r.ok()) {
+                for (const auto &entry : r.json.value("rollback").toArray()) {
+                    const auto step = entry.toObject();
+                    const QString target = step.contains("coall")
+                        ? tr("All cores")
+                        : tr("CCD%1/S%2").arg(step.value("ccd").toInt()).arg(step.value("core").toInt());
+                    log(tr("Rollback · %1 · %2").arg(target, step.value("message").toString()),
+                        step.value("ok").toBool() ? "cmd" : "err");
+                }
+                const QString note = r.json.value("note").toString();
+                if (!note.isEmpty()) log(note, "cmd");
+                if (r.json.value("state").toString() == QLatin1String("unknown"))
+                    log(tr("The current Curve Optimizer state is unknown."), "err");
+            }
             if (r.ok() && then) then();
         }, PKEXEC_TIMEOUT_MS);
 }
@@ -910,15 +1003,17 @@ bool RyzenTab::applyNamedProfile(const QString &name) {
     profileCombo_->setCurrentIndex(i);
     if (!loadProfile()) return false;
 
-    bool anyCore = false;
-    for (Slot *s : activeSlots()) anyCore |= parse(*s).first == Parse::Ok;
-    const bool hasCoall = !coall_->text().trimmed().isEmpty();
-    // A per-core batch resets every core to 0 first (ryzen-co-helper), so an all-core value sent
-    // before it would be overwritten at once: the all-core offset goes out only without per-core values.
-    if (anyCore) return applyPerCore();
-    if (hasCoall) return applyAllCore();
-    log("Profile '" + name + "' contains no offsets to apply.", "err");
-    return false;
+    auto *main = qobject_cast<MainWindow *>(window());
+    if (!main || !main->scenes() || trial_->running()) return false;
+    setBusy(true);
+    const QPointer<RyzenTab> self(this);
+    main->scenes()->applyCpuProfile(name, false, [self](bool ok, const QString &message) {
+        if (!self) return;
+        self->setBusy(false);
+        self->log(message, ok ? "ok" : "err");
+        if (!ok) QMessageBox::warning(self, tr("Apply profile"), message);
+    });
+    return true;
 }
 
 // ── parked CCD (Optimizations → Park a CCD) ─────────────────────────────────
@@ -1294,6 +1389,96 @@ void RyzenTab::showMsr(const QJsonObject &s) {
     monLbl_->setText(text);
 }
 
+void RyzenTab::toggleRecording() {
+    if (recording_) {
+        stopRecording();
+        log(tr("Ryzen recording saved."), "ok");
+        return;
+    }
+    if (!msrStream_ || !msrGotSample_) {
+        log(tr("Wait for the VID + power monitor to receive a sample before recording."), "err");
+        return;
+    }
+    const auto name = QStringLiteral("centurion-ryzen-%1.csv")
+        .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
+    const auto jsonFilter = tr("JSON Lines files (*.jsonl)");
+    QString selectedFilter;
+    auto path = QFileDialog::getSaveFileName(this, tr("Record Ryzen telemetry"),
+        QDir::home().filePath(name), tr("CSV files (*.csv)") + QStringLiteral(";;") + jsonFilter, &selectedFilter, QFileDialog::DontConfirmOverwrite);
+    if (path.isEmpty() || !isVisible() || !msrOn_->isChecked() || !msrStream_) return;
+    const bool json = path.endsWith(QLatin1String(".jsonl"), Qt::CaseInsensitive)
+        || (selectedFilter == jsonFilter && QFileInfo(path).suffix().isEmpty());
+    if (QFileInfo(path).suffix().isEmpty()) path += json ? QStringLiteral(".jsonl") : QStringLiteral(".csv");
+    auto *file = new QFile(path, this);
+    const QByteArray header = "utc,sample,stream_ms,metric,cpu_or_limit,value,limit,unit\n";
+    if (!file->open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
+        (!json && (file->write(header) != header.size() || !file->flush()))) {
+        log(tr("Could not create the Ryzen recording. %1").arg(file->errorString()), "err");
+        delete file;
+        return;
+    }
+    recording_ = file;
+    recordingJson_ = json;
+    recordingSample_ = 0;
+    recordButton_->setText(tr("Stop recording"));
+    log(tr("Recording Ryzen telemetry."), "ok");
+}
+
+void RyzenTab::stopRecording() {
+    if (!recording_) return;
+    delete recording_;
+    recording_ = nullptr;
+    recordButton_->setText(tr("Record telemetry…"));
+}
+
+void RyzenTab::recordSample(const QJsonObject &sample) {
+    if (!recording_) return;
+    const QString stamp = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+    if (recordingJson_) {
+        auto row = sample;
+        row.insert(QStringLiteral("utc"), stamp);
+        row.insert(QStringLiteral("sample"), static_cast<qint64>(++recordingSample_));
+        const QByteArray line = QJsonDocument(row).toJson(QJsonDocument::Compact) + '\n';
+        if (recording_->write(line) != line.size() || !recording_->flush()) {
+            const QString error = recording_->errorString();
+            stopRecording();
+            log(tr("Ryzen recording stopped. %1").arg(error), "err");
+        }
+        return;
+    }
+    const QString sequence = QString::number(++recordingSample_);
+    const auto number = [](const QJsonValue &v) {
+        return v.isDouble() ? QString::number(v.toDouble(), 'g', 15) : QString();
+    };
+    const QString elapsed = number(sample.value("t_ms"));
+    QByteArray rows;
+    const auto append = [&](const QString &metric, QString label, const QJsonValue &value,
+                            const QJsonValue &limit, QString unit) {
+        label.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+        unit.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+        const QStringList row{stamp, sequence, elapsed, metric, '"' + label + '"',
+                              number(value), number(limit), '"' + unit + '"'};
+        rows += row.join(QLatin1Char(',')).toUtf8() + '\n';
+    };
+    append(QStringLiteral("package_power"), {}, sample.value("pkg_w"), {}, QStringLiteral("W"));
+    const auto cpus = sample.value("cpus").toObject();
+    for (auto it = cpus.begin(); it != cpus.end(); ++it) {
+        const auto cpu = it.value().toObject();
+        append(QStringLiteral("core_vid"), it.key(), cpu.value("v"), {}, QStringLiteral("V"));
+        append(QStringLiteral("core_power"), it.key(), cpu.value("w"), {}, QStringLiteral("W"));
+    }
+    for (const auto &entry : sample.value("pm").toObject().value("limits").toArray()) {
+        const auto limit = entry.toObject();
+        append(QStringLiteral("smu_limit"), limit.value("name").toString(), limit.value("value"),
+               limit.value("limit"), limit.value("unit").toString());
+    }
+    if (recording_->write(rows) != rows.size() || !recording_->flush()) {
+        const QString error = recording_->errorString();
+        stopRecording();
+        log(tr("Ryzen recording stopped. %1").arg(error), "err");
+    }
+}
+
 void RyzenTab::startMsrStream() {
     if (msrStream_ || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
     QString pkexec;
@@ -1321,6 +1506,7 @@ void RyzenTab::startMsrStream() {
                 continue;
             }
             msrGotSample_ = true;
+            recordSample(o);
             showMsr(o);
         }
         if (p->bytesAvailable() > (1 << 20)) p->readAll();  // runaway without newlines: drop
@@ -1331,6 +1517,7 @@ void RyzenTab::startMsrStream() {
         p->deleteLater();
         if (!self || msrStream_ != p) return;  // tab gone, or stopped on purpose
         msrStream_ = nullptr;
+        if (!msrGotSample_) stopRecording();
         if (!msrGotSample_ && (code == 126 || code == 127)) {
             showMsr({{"error", code == 126 ? QStringLiteral("authorization dismissed") : QStringLiteral("polkit did not authorize the monitor")}});
             return;  // no re-prompt loop; untick and tick again to retry
@@ -1341,7 +1528,10 @@ void RyzenTab::startMsrStream() {
     });
     connect(p, &QProcess::errorOccurred, p, [self, this, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
-        if (self && msrStream_ == p) msrStream_ = nullptr;
+        if (self && msrStream_ == p) {
+            msrStream_ = nullptr;
+            stopRecording();
+        }
         p->deleteLater();
     });
     p->start();
@@ -1350,6 +1540,7 @@ void RyzenTab::startMsrStream() {
 }
 
 void RyzenTab::stopMsrStream() {
+    stopRecording();
     if (!msrStream_) return;
     QProcess *p = msrStream_;
     msrStream_ = nullptr;

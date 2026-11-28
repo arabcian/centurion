@@ -17,19 +17,23 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QFile;
 class QScrollArea;
 
 namespace ryzen {
-struct PhysCore { QList<int> cpus; std::optional<int> highestPerf; };
+struct PhysCore { QList<int> cpus; std::optional<int> highestPerf; std::optional<int> coreId; };  // coreId: topology/core_id
 struct Layout {
     int ccdCount = 0;
     QMap<int, QList<PhysCore>> cores;  // per CCD, ascending logical-CPU order
     QSet<int> parked;                  // CCDs parked by Optimizations (from tune-helper's park record)
     QMap<int, int> l3Kib;              // per CCD: L3 size (KiB) - hardware identity, e.g. the V-Cache die
+    QList<int> offline;                // present CPUs that are offline and not part of a parked CCD
 };
 /// CPUs of the CCD parked by Optimizations, if the park is still in effect.
 QList<int> parkedCpus();
 Layout detect();
+/// Empty when each core's list position is its SMU slot (CO Search relies on it); else why it is not.
+QString slotMappingProblem(const Layout &layout);
 QString profilesDir();
 }
 
@@ -73,9 +77,9 @@ private:
     void setCoreMode(bool allCcds);
     void fillCcd(int ccd);
     void clearCores();
-    bool applyAllCore(std::function<void()> then = {});
-    bool applyPerCore(std::function<void()> then = {});
-    void runOp(const QString &op, const QJsonObject &params, std::function<void()> then = {});
+    bool applyAllCore(std::function<void()> then = {}, bool preview = false);
+    bool applyPerCore(std::function<void()> then = {}, bool preview = false);
+    void runOp(const QString &op, const QJsonObject &params, std::function<void()> then = {}, bool preview = false);
     void setBusy(bool b);
     void log(const QString &msg, const QString &level = "info");
 
@@ -108,6 +112,13 @@ private:
     void stopMsrStream();
     void showMsr(const QJsonObject &s);
     class QTimer *monTimer_ = nullptr;
+    void toggleRecording();
+    void stopRecording();
+    void recordSample(const QJsonObject &sample);
+    QPushButton *recordButton_ = nullptr;
+    QFile *recording_ = nullptr;
+    bool recordingJson_ = false;
+    quint64 recordingSample_ = 0;
     QCheckBox *msrOn_ = nullptr;
     QLabel *monLbl_ = nullptr;
     QMap<int, QLabel *> ccdTemps_;

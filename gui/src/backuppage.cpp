@@ -43,6 +43,8 @@
 #include <QSet>
 #include <QSaveFile>
 #include <QScrollBar>
+#include <QScrollArea>
+#include <QTabWidget>
 #include <QItemSelectionModel>
 #include <QShowEvent>
 #include <QSpinBox>
@@ -202,7 +204,8 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     autoNote_->setProperty("role", "muted");
     ar->addWidget(autoNote_, 1);
     cv->addLayout(ar);
-    v->addWidget(cb);
+    const bool experimental = theme::experimentalEnabled();
+    if (!experimental) v->addWidget(cb);
 
     // ── System image ──
     auto *sb = new QGroupBox(QStringLiteral("System Image (tar of /)"));
@@ -351,7 +354,21 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     remindNote_->setProperty("role", "muted");
     rm->addWidget(remindNote_, 1);
     sv->addLayout(rm);
-    v->addWidget(sb, 3);
+    if (experimental) {
+        auto *forms = new QTabWidget;
+        forms->setDocumentMode(true);
+        for (auto *form : {cb, sb}) {
+            auto *scroll = new QScrollArea;
+            scroll->setFrameShape(QFrame::NoFrame);
+            scroll->setWidgetResizable(true);
+            scroll->setWidget(form);
+            forms->addTab(scroll, form->title());
+            form->setTitle({});
+        }
+        v->addWidget(forms, 3);
+    } else {
+        v->addWidget(sb, 3);
+    }
 
     // ── Archives ──
     list_ = new QTreeWidget;
@@ -398,6 +415,8 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     log_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     log_->setMinimumHeight(fontMetrics().lineSpacing() * 4 + 12);
     log_->setMaximumHeight(fontMetrics().lineSpacing() * 12 + 24);
+    if (experimental)
+        log_->setFixedHeight(fontMetrics().lineSpacing() * 3 + theme::GAP_S);
     v->addWidget(log_);
 
     for (QLineEdit *e : {cfgDir_, sysDir_})
@@ -443,7 +462,10 @@ void BackupPage::pruneAuto(const QString &dir, int keep) {
     for (const QFileInfo &fi : QDir(dir).entryInfoList(QDir::Files, QDir::Time))
         if (isConfigName(fi.fileName()) && fi.fileName().endsWith(QLatin1String("-auto.tar.gz"))) autos << fi;
     for (int i = keep; i < autos.size(); ++i)
-        if (QFile::remove(autos.at(i).absoluteFilePath())) log(QStringLiteral("removed old automatic backup ") + autos.at(i).fileName(), theme::MUTED);
+        if (QFile::remove(autos.at(i).absoluteFilePath())) {
+            QFile::remove(autos.at(i).absoluteFilePath() + QStringLiteral(".RESTORE.txt"));  // its hand-restore guide
+            log(QStringLiteral("removed old automatic backup ") + autos.at(i).fileName(), theme::MUTED);
+        }
 }
 
 void BackupPage::autoTick() {
@@ -912,6 +934,8 @@ void BackupPage::configRestore() {
                 run({{"op", "config_restore_root"}, {"archive", archive}}, true, QStringLiteral("Restoring system files (waiting for the password)…"),
                     [this, userPart](const QJsonObject &s) {
                         if (!s.value("ok").toBool()) { finished(QStringLiteral("Nothing was restored: ") + str(s, "error"), false); return; }
+                        for (const QJsonValue &r : s.value("refused").toArray())
+                            log(QStringLiteral("not restored (fails the check its save would run): ") + r.toString());
                         userPart(num(s, "files"));
                     });
             });

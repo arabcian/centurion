@@ -74,6 +74,7 @@
 #![allow(clippy::type_complexity)]
 
 use centurion_helpers::autotune;
+use centurion_helpers::tune::clean_values;
 use centurion_helpers::tune::{self, TUNABLES};
 use centurion_helpers::*;
 use serde_json::{json, Map, Value};
@@ -117,10 +118,12 @@ const PRESET_DIR: &str = "/etc/centurion/presets";
 fn profile_role() -> bool { env!("CARGO_BIN_NAME") == "tune-profile-helper" }
 fn admin_role() -> bool { env!("CARGO_BIN_NAME") == "tune-admin-helper" }
 
-/// Ops that change what root applies at every boot, and the unlock PIN. Through pkexec only tune-admin-helper
-/// serves them (com.centurion.tune.admin: the administrator password every time); root callers without pkexec
-/// (centurion-calibrate, the boot service) still reach them through tune-helper.
-const ADMIN_OPS: &[&str] = &["set_boot", "preset_save", "preset_delete", "calibrate_on_boot", "wakeup_set", "set_wireless_pm_lock", "pin_set"];
+/// Ops that change what root applies at every boot (boot preset, boot calibration, wake sources, wireless power
+/// lock) and the unlock PIN: through pkexec only tune-admin-helper serves them (com.centurion.tune.admin: the
+/// administrator password every time); root callers without pkexec (centurion-calibrate, the boot service) still
+/// reach them through tune-helper. The preset store (preset_save/preset_delete) goes through tune-helper like
+/// every other new value: password-free in polkit, refused unless the window was unlocked with the PIN.
+const ADMIN_OPS: &[&str] = &["set_boot", "calibrate_on_boot", "wakeup_set", "set_wireless_pm_lock", "pin_set"];
 
 /// The unlock PIN's own ops (centurion_helpers::unlock), served by every role.
 const UNLOCK_OPS: &[&str] = &["pin_status", "unlock", "lock"];
@@ -517,7 +520,7 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
     let kept: Map<String, Value>;
     let values = if shadowed.is_empty() { values } else {
         for (k, g) in &shadowed {
-            results.push(json!({"key": k, "ok": true, "skipped": format!("controlled by {g} in the same preset")}));
+            results.push(json!({"key": k, "ok": true, "controlled_by": g, "skipped": format!("controlled by {g} in the same preset")}));
         }
         kept = values.iter().filter(|(k, _)| !shadowed.iter().any(|(s, _)| s == k)).map(|(k, v)| (k.clone(), v.clone())).collect();
         &kept
@@ -594,6 +597,9 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
         // Files this row should hold its value in afterwards: written ones and those already at it.
         let mut checks: Vec<(PathBuf, String)> = Vec::new();
         let mut row_stamps = StorageStamps::new();
+        // Recorded paths that are aliases (not canonical) and the canonical file they name: resolved once per row,
+        // not once per baseline entry for every planned file. Rows recorded in this loop are canonical already.
+        let mut aliases: Option<std::collections::HashSet<PathBuf>> = None;
         for (f, data) in plan {
             if tune::scoped_storage(t) {
                 let Some(stamp) = tune::storage_stamp(t, &f) else { errs.push("storage target identity unavailable".into()); continue };
@@ -602,7 +608,9 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
                         errs.push("replacement storage target differs from preflight".into()); continue;
                     }
                 }
-                if st.baseline.iter().any(|(_, p, _)| p != &f && p.canonicalize().ok().as_ref() == Some(&f)) {
+                let aliases = aliases.get_or_insert_with(|| st.baseline.iter()
+                    .filter_map(|(_, p, _)| p.canonicalize().ok().filter(|c| c != p)).collect());
+                if aliases.contains(&f) {
                     errs.push("legacy alias overlaps a current storage target; original preserved".into()); continue;
                 }
                 if recorded.contains(&f) && st.storage_stamps.get(&f) != Some(&stamp) {
@@ -1164,27 +1172,56 @@ fn guard_after(mut out: Value, base: autotune::Pressure) -> Value {
     out
 }
 
-/// Detached child: samples PSI at 1 Hz for GUARD_SECS; if the verdict trips,
-/// restores exactly `keys` (unless someone changed them meanwhile). Returns
-/// true in the parent when the child started.
+/// Internal op of the detached guard (see spawn_guard). Never served through pkexec.
+const GUARD_OP: &str = "guard_run";
+
+/// The guard's job as a request: the keys, the pressure sampled before the apply, and each key's value right after it.
+fn guard_request(keys: &[String], base: &autotune::Pressure, applied: &[(String, Option<String>)]) -> Value {
+    json!({"op": GUARD_OP, "keys": keys, "base": [base.io_full10, base.mem_full10, base.allocstall],
+           "applied": applied.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>()})
+}
+
+fn guard_payload(req: &Value) -> Option<(Vec<String>, autotune::Pressure, Vec<(String, Option<String>)>)> {
+    let keys: Vec<String> = req["keys"].as_array()?.iter().map(|k| k.as_str().map(str::to_owned)).collect::<Option<_>>()?;
+    if keys.is_empty() || keys.len() > TUNABLES.len() || !keys.iter().all(|k| tune::find(k).is_some() && autotune::guarded(k)) { return None; }
+    let b = req["base"].as_array().filter(|b| b.len() == 3)?;
+    let base = autotune::Pressure { io_full10: b[0].as_f64()?, mem_full10: b[1].as_f64()?, allocstall: b[2].as_u64()? };
+    let applied = req["applied"].as_array()?.iter().map(|e| {
+        let k = e[0].as_str().filter(|k| keys.iter().any(|x| x == k))?.to_owned();
+        let v = match &e[1] { Value::Null => None, Value::String(v) => Some(v.clone()), _ => return None };
+        Some((k, v))
+    }).collect::<Option<Vec<_>>>()?;
+    (applied.len() == keys.len()).then_some((keys, base, applied))
+}
+
+/// Starts the detached guard: this binary again, with the job on stdin. A bare fork() of this process (as before)
+/// may copy it while another thread (a run_tool reader) holds the allocator lock; the child's first allocation then
+/// deadlocks and no rollback ever happens. Returns true when the guard started.
 fn spawn_guard(keys: &[String], base: autotune::Pressure) -> bool {
+    use std::io::Write;
+    use std::os::unix::process::CommandExt;
     if let Some(pid) = fs::read_to_string(GUARD_PID).ok().and_then(|s| s.trim().parse::<i32>().ok()).filter(|p| *p > 1) {
         // Only a guard of ours: /proc/<pid>/comm is the helper's own name.
         let comm = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
         if comm.trim().starts_with("tune-") { unsafe { libc::kill(pid, libc::SIGTERM); } }
     }
     let applied: Vec<(String, Option<String>)> = keys.iter().map(|k| (k.clone(), tune::find(k).and_then(tune::current))).collect();
-    let pid = unsafe { libc::fork() };
-    if pid != 0 { return pid > 0; }
-    // Child: own session, no inherited descriptors (stdout pipe of pkexec, the tune lock).
-    unsafe {
-        libc::setsid();
-        let null = libc::open(b"/dev/null\0".as_ptr() as *const libc::c_char, libc::O_RDWR);
-        if null >= 0 { for fd in 0..3 { libc::dup2(null, fd); } }
-        let fds: Vec<i32> = fs::read_dir("/proc/self/fd").into_iter().flatten().flatten()
-            .filter_map(|e| e.file_name().to_str()?.parse().ok()).filter(|&fd| fd > 2).collect();
-        for fd in fds { libc::close(fd); }
-    }
+    let req = guard_request(keys, &base, &applied).to_string();
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let mut cmd = std::process::Command::new(exe);
+    // Own session; no inherited descriptors but the request pipe (everything else is close-on-exec).
+    cmd.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").current_dir("/")
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    unsafe { cmd.pre_exec(|| { libc::setsid(); Ok(()) }); }
+    let Ok(mut child) = cmd.spawn() else { return false };
+    let sent = child.stdin.take().is_some_and(|mut w| w.write_all(req.as_bytes()).is_ok());
+    if !sent { kill_reap(&mut child); }
+    sent
+}
+
+/// The guard itself (GUARD_OP): samples PSI at 1 Hz for GUARD_SECS; if the verdict trips, restores exactly `keys`
+/// (unless someone changed them meanwhile).
+fn guard_run(keys: &[String], base: autotune::Pressure, applied: &[(String, Option<String>)]) {
     let _ = write_root_file(GUARD_PID, std::process::id().to_string().as_bytes());
     let mut window = Vec::with_capacity(autotune::GUARD_SECS);
     let mut verdict = None;
@@ -1224,7 +1261,6 @@ fn spawn_guard(keys: &[String], base: autotune::Pressure) -> bool {
         tune::write_debugfs_snapshot();
     }
     let _ = fs::remove_file(GUARD_PID);
-    unsafe { libc::_exit(0) }
 }
 
 fn restore_confirmed(r: &Value) -> bool {
@@ -1438,45 +1474,6 @@ fn op_isolate_join(req: &Value) -> Value {
            Err(e) => json!({"ok": false, "error": e}),
         }
     })
-}
-
-/// Known keys with values that validate against *this* machine; knobs this machine lacks are not stored.
-fn clean_values(values: &Map<String, Value>) -> Result<(Map<String, Value>, Vec<Value>), Vec<Value>> {
-    let mut clean = Map::new();
-    let mut rejected = Vec::new();
-    let mut dropped = Vec::new();
-    for (k, v) in values {
-        match tune::find(k) {
-            // Not present right now (a CCD parked, SMT off, another pstate mode, a device asleep): kept, so the
-            // stored preset stays whole -- apply_values skips it while it is absent. Dropping it made a scene's
-            // "replace" treat the key as left over and put it back to its original. A choice is checked against
-            // live options, which an absent row has none of: kept as given if it has a value's shape.
-            Some(t) if tune::files(t).is_empty() && !t.debugfs => match tune::validate(t, v) {
-                Ok(s) => { clean.insert(k.clone(), json!(s)); }
-                Err(_) if t.kind == tune::Kind::Choice && tune::options(t).is_empty()
-                    && v.as_str().map(str::trim).is_some_and(|s| !s.is_empty() && s.len() <= 64
-                        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_+-.".contains(&b))) => {
-                    clean.insert(k.clone(), json!(v.as_str().unwrap().trim()));
-                }
-                // As before for an absent row: left out, not fatal; now reported.
-                Err(e) => dropped.push(json!({"key": k, "error": format!("not available here and not storable: {e}")})),
-            },
-            Some(t) => match tune::validate(t, v) {
-                Ok(s) => { clean.insert(k.clone(), json!(s)); }
-                Err(e) => rejected.push(json!({"key": k, "error": e})),
-            },
-            None if tune::RETIRED_KEYS.contains(&k.as_str()) => {}
-            None => rejected.push(json!({"key": k, "error": "unknown key"})),
-        }
-    }
-    if !rejected.is_empty() { return Err(rejected); }
-    // Values the safety audit refuses are never stored (reported, not fatal:
-    // one bad legacy key must not block a whole batch of scene presets).
-    for i in autotune::audit(&clean, &autotune::AuditCtx::live()).into_iter().filter(|i| i.reject) {
-        clean.remove(&i.key);
-        dropped.push(json!({"key": i.key, "error": format!("refused by the safety audit: {}", i.msg)}));
-    }
-    Ok((clean, dropped))
 }
 
 fn preset_name(s: &str) -> Option<String> {
@@ -1789,6 +1786,13 @@ fn run() -> Value {
         }
         _ => {}
     }
+    if op == GUARD_OP {
+        // Started by spawn_guard only: root, never through pkexec (pkexec always sets PKEXEC_UID).
+        if std::env::var_os("PKEXEC_UID").is_some() || !is_root() { return json!({"ok": false, "error": "internal op"}); }
+        let Some((keys, base, applied)) = guard_payload(&req) else { return json!({"ok": false, "error": "invalid guard request"}) };
+        guard_run(&keys, base, &applied);
+        return json!({"ok": true});
+    }
     if profile_role() && !PROFILE_OPS.contains(&op) {
         return json!({"ok": false, "error": format!("'{op}' is not available in tune-profile-helper (it needs tune-helper)")});
     }
@@ -1816,6 +1820,9 @@ fn run() -> Value {
     } else { None };
     let out = match op {
         "snapshot" => json!({"ok": true}),
+        // A scene's own command line: nothing is written by root; the gate above (unlock.rs) is the point. The GUI
+        // runs the command (as the user) only after this accepts it, so an edited scene file cannot launch a new one.
+        "scene_command" => json!({"ok": true}),
         "apply" => op_apply(&req),
         "apply_preset" => op_apply_preset(&req, false),
         "apply_scene_preset" => op_apply_preset(&req, true),
@@ -1947,6 +1954,15 @@ mod tests {
         }
     }
     #[test]
+    fn boot_ops_need_the_password_and_the_preset_store_the_pin() {
+        for op in ["set_boot", "calibrate_on_boot", "wakeup_set", "set_wireless_pm_lock", "pin_set"] {
+            assert!(ADMIN_OPS.contains(&op), "{op} must need the administrator password (tune-admin-helper)");
+        }
+        for op in ["preset_save", "preset_delete"] {
+            assert!(!ADMIN_OPS.contains(&op) && !PROFILE_OPS.contains(&op), "{op} must stay in tune-helper, behind the PIN");
+        }
+    }
+    #[test]
     fn profile_role_cannot_take_values() {
         for op in ["apply", "set_boot", "wakeup_set", "set_wireless_pm_lock", "guard_reset", "preset_save", "preset_delete", "calibrate_on_boot", "pstore_clear", "flight_interval"] {
             assert!(!PROFILE_OPS.contains(&op), "{op} must stay tune-helper only");
@@ -1997,6 +2013,18 @@ mod tests {
         // Outside the row's range: still left out, now reported instead of vanishing.
         assert!(!clean.contains_key("cpu.max_freq_ccd1"));
         assert!(dropped.iter().any(|d| d["key"] == "cpu.max_freq_ccd1"));
+    }
+    #[test]
+    fn guard_request_round_trips_and_is_bounded() {
+        let base = autotune::Pressure { io_full10: 1.5, mem_full10: 0.25, allocstall: 42 };
+        let keys = vec!["vm.swappiness".to_owned(), "vm.dirty_ratio".to_owned()];
+        let applied = vec![(keys[0].clone(), Some("10".to_owned())), (keys[1].clone(), None)];
+        let (k, b, a) = guard_payload(&guard_request(&keys, &base, &applied)).unwrap();
+        assert_eq!((k, b, a), (keys.clone(), base, applied.clone()));
+        // Only guarded, known keys; every key with its applied value.
+        assert!(guard_payload(&guard_request(&["cpu.epp".to_owned()], &base, &[("cpu.epp".to_owned(), None)])).is_none());
+        assert!(guard_payload(&guard_request(&keys, &base, &applied[..1])).is_none());
+        assert!(guard_payload(&json!({"op": GUARD_OP, "keys": keys, "base": [1.0], "applied": []})).is_none());
     }
     #[test]
     fn preset_names() {

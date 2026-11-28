@@ -2472,16 +2472,14 @@ fn main() {
             cal.add(&it.key, &it.reference, v, it.phase, Some(m), ( false, t, &kernel));
         }
         // Saved after every knob: an interrupted run keeps what it measured.
-        let _ = centurion_helpers::secure_dir(centurion_helpers::defaults::DIR);
-        let _ = centurion_helpers::write_root_file(calib::FILE, &serde_json::to_vec(&cal.to_json()).unwrap());
+        let _ = cal.save();
     }
     let restore_errors = j.restore();
     if let Some(b) = ballast { b.stop(); }
     centurion_helpers::autotune::evidence_taint(&ev0);
     eprintln!();
-    let _ = centurion_helpers::secure_dir(centurion_helpers::defaults::DIR);
     // die() skips destructors: the teardown (fan lock, scene power context, hold) runs first.
-    if let Err(e) = centurion_helpers::write_root_file(calib::FILE, &serde_json::to_vec(&cal.to_json()).unwrap()) { drop(td); die(&format!("save: {e}")); }
+    if let Err(e) = cal.save() { drop(td); die(&format!("save: {e}")); }
     if !restore_errors.is_empty() { drop(td); die(&format!("restoration incomplete: {}", restore_errors.join("; "))); }
     if STOP.load(Ordering::SeqCst) { println!("interrupted: measured knobs are saved, everything is restored"); }
     let (left, _) = plan(rounds, scale, ram, &None, "both", &cal, &disk, battery_now);
