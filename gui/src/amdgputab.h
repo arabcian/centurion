@@ -50,6 +50,7 @@ private:
     void updateBanner();
     void pollLive();
     void frequencyOverview();
+    void processVram();
     void refreshPpd();
     void completePpdRead(const QString &owner, const QVariantMap &properties, const QString &error);
     void togglePpdDpm();
@@ -96,6 +97,7 @@ private:
     bool ppdChanging_ = false;
     bool ppdRefreshPending_ = false;
     bool busy_ = false;
+    bool vramPending_ = false;
     bool dpmPending_ = false; // at most one read worker, including after dialog closure
 
     // Form (null when the card lacks the control)

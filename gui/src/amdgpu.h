@@ -72,6 +72,16 @@ bool sameDevice(const Card &c);
 bool runtimeActive(const Card &c);
 std::optional<std::vector<topologyfields::Dpm>> readDpm(const Card &c, bool memory);
 
+struct ProcessVram {
+    QString pid, name;
+    std::optional<quint64> residentBytes;
+};
+struct ProcessSnapshot {
+    QList<ProcessVram> processes;
+    bool partial = false;
+};
+std::optional<ProcessSnapshot> readProcessVram(const Card &c);
+
 QByteArray readFile(const QString &path);
 
 } // namespace amdgpu

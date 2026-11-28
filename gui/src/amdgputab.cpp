@@ -31,6 +31,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -209,6 +210,9 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     navigationtargets::mark(frequencies, QStringLiteral("amd.frequency"), QStringLiteral("Frequency overview"), QStringLiteral("DPM VRAM frekans inceleme"));
     connect(frequencies, &QPushButton::clicked, this, &AmdGpuTab::frequencyOverview);
     liveRow->addWidget(frequencies);
+    auto *processes = new QPushButton(tr("VRAM by process…"));
+    connect(processes, &QPushButton::clicked, this, &AmdGpuTab::processVram);
+    liveRow->addWidget(processes);
     outer->addLayout(liveRow);
 
     auto *ppdRow = new QHBoxLayout;
@@ -828,6 +832,61 @@ void AmdGpuTab::pollLive() {
     if (l.junctionC) p << QStringLiteral("hotspot %1 °C").arg(*l.junctionC, 0, 'f', 0);
     if (l.fanRpm) p << QStringLiteral("fan %1 rpm").arg(*l.fanRpm);
     live_->setText(p.isEmpty() ? QStringLiteral("—") : p.join(QStringLiteral("   ·   ")));
+}
+
+void AmdGpuTab::processVram() {
+    if (!card()) return;
+    if (vramPending_) {
+        QMessageBox::information(this, tr("VRAM by process"), tr("A VRAM snapshot is still being read."));
+        return;
+    }
+    const Card selected = *card();
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("VRAM by process — %1").arg(selected.label));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *summary = new QLabel(tr("Reading a snapshot…"));
+    summary->setWordWrap(true);
+    layout->addWidget(summary);
+    auto *table = new QTableWidget(0, 3);
+    table->setHorizontalHeaderLabels({tr("PID"), tr("Process"), tr("Resident VRAM")});
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    layout->addWidget(table);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    vramPending_ = true;
+    auto snapshot = std::make_shared<std::optional<ProcessSnapshot>>();
+    auto *worker = QThread::create([selected, snapshot] { *snapshot = readProcessVram(selected); });
+    connect(&dialog, &QDialog::finished, worker, &QThread::requestInterruption);
+    connect(worker, &QThread::finished, this, [this] { vramPending_ = false; });
+    connect(worker, &QThread::finished, &dialog, [selected, snapshot, summary, table] {
+        if (!*snapshot || !sameDevice(selected) || (!selected.integrated && !runtimeActive(selected))) {
+            summary->setText(tr("GPU inactive or process information unavailable."));
+            return;
+        }
+        const auto &result = **snapshot;
+        const QString scope = tr("Processes readable by your user. Shared buffers may appear under several processes.");
+        summary->setText(result.partial ? tr("Snapshot incomplete. %1").arg(scope)
+            : result.processes.isEmpty() ? tr("No readable processes found for this GPU.") : scope);
+        for (const auto &entry : result.processes) {
+            const int row = table->rowCount();
+            table->insertRow(row);
+            table->setItem(row, 0, new QTableWidgetItem(entry.pid));
+            table->setItem(row, 1, new QTableWidgetItem(entry.name.isEmpty() ? tr("Unknown") : entry.name));
+            const QString memory = entry.residentBytes
+                ? tr("%1 MiB").arg(QLocale().toString(double(*entry.residentBytes) / 1048576.0, 'f', 1))
+                : tr("Unavailable");
+            table->setItem(row, 2, new QTableWidgetItem(memory));
+        }
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+    dialog.resize(650, 460);
+    dialog.exec();
 }
 
 void AmdGpuTab::frequencyOverview() {

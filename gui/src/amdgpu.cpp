@@ -1,10 +1,17 @@
 #include "amdgpu.h"
 #include "platformprofile.h"
 #include <QDir>
+#include <QDirIterator>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QRegularExpression>
+#include <QSet>
+#include <QThread>
+#include <algorithm>
+#include <limits>
+#include <utility>
 #include <sys/stat.h>
 
 namespace amdgpu {
@@ -227,6 +234,100 @@ Live readLive(const Card &c) {
         if (auto v = integer(c.hwmon + '/' + QLatin1String(p))) { l.powerW = *v / 1e6; break; }
     l.fanRpm = i(c.hwmon + "/fan1_input");
     return l;
+}
+
+// procfs identifies a process by PID and start time. Names may contain spaces
+// or parentheses, so start at the end of the parenthesized comm field.
+static QByteArray processStart(const QString &base) {
+    const auto stat = readFile(base + QStringLiteral("/stat"));
+    const auto end = stat.lastIndexOf(')');
+    return end < 0 ? QByteArray() : stat.mid(end + 1).trimmed().split(' ').value(19);
+}
+
+static std::optional<quint64> memoryBytes(const QByteArray &field) {
+    const auto parts = field.simplified().split(' ');
+    bool ok = false;
+    const auto value = parts.value(0).toULongLong(&ok);
+    const auto unit = parts.value(1);
+    if (!ok || parts.size() > 2) return {};
+    const quint64 scale = unit.isEmpty() ? 1 : unit == "KiB" ? 1024 : unit == "MiB" ? 1048576 : 0;
+    if (!scale || value > std::numeric_limits<quint64>::max() / scale) return {};
+    return value * scale;
+}
+
+std::optional<ProcessSnapshot> readProcessVram(const Card &c) {
+    const auto active = [&c] { return c.integrated ? sameDevice(c) : runtimeActive(c); };
+    if (!active()) return {};
+    const QByteArray slot = QFileInfo(c.devicePath).fileName().toLatin1();
+    QSet<QString> nodes;
+    const QDir drm(c.devicePath + QStringLiteral("/drm"));
+    for (const auto &node : drm.entryList({QStringLiteral("card*"), QStringLiteral("renderD*")},
+                                          QDir::Dirs | QDir::System)) {
+        nodes.insert(QStringLiteral("/dev/dri/") + node);
+    }
+    if (nodes.isEmpty()) return {};
+
+    QElapsedTimer timer;
+    timer.start();
+    const auto stop = [&timer] { return timer.hasExpired(2000) || QThread::currentThread()->isInterruptionRequested(); };
+    ProcessSnapshot result;
+    QDirIterator processes(QStringLiteral("/proc"), QDir::Dirs | QDir::NoDotAndDotDot);
+    while (processes.hasNext() && !stop()) {
+        const QString base = processes.next();
+        const QString pid = processes.fileName();
+        bool pidOk = false;
+        pid.toUInt(&pidOk);
+        if (!pidOk) continue;
+        const auto start = processStart(base);
+        if (start.isEmpty()) continue;
+        QHash<quint64, std::optional<quint64>> clients;
+        QDirIterator fds(base + QStringLiteral("/fd"), QDir::Files | QDir::System | QDir::NoDotAndDotDot);
+        while (fds.hasNext() && !stop()) {
+            const QString fd = fds.next();
+            if (!nodes.contains(QFileInfo(fd).symLinkTarget())) continue;
+            if (!active()) return {};
+            const auto info = readFile(base + QStringLiteral("/fdinfo/") + fds.fileName());
+            if (info.size() >= 65536) continue;
+            QByteArray driver, device;
+            bool clientOk = false;
+            quint64 client = 0;
+            std::optional<quint64> resident, legacy;
+            for (const auto &line : info.split('\n')) {
+                const auto colon = line.indexOf(':');
+                if (colon < 0) continue;
+                const QByteArray key = line.left(colon), value = line.mid(colon + 1).trimmed();
+                if (key == "drm-driver") driver = value;
+                else if (key == "drm-pdev") device = value;
+                else if (key == "drm-client-id") client = value.toULongLong(&clientOk);
+                else if (key == "drm-resident-vram") resident = memoryBytes(value);
+                else if (key == "drm-memory-vram") legacy = memoryBytes(value);
+            }
+            if (driver != "amdgpu" || device != slot || !clientOk) continue;
+            auto &bytes = clients[client];
+            if (const auto value = resident ? resident : legacy)
+                bytes = std::max(bytes.value_or(0), *value);
+        }
+        // A stopped scan may have missed more descriptors from this process.
+        if (stop()) break;
+        if (clients.isEmpty()) continue;
+        const QString name = QString::fromUtf8(readFile(base + QStringLiteral("/comm")).trimmed());
+        if (processStart(base) != start) continue;
+        std::optional<quint64> total = 0;
+        for (const auto &bytes : std::as_const(clients)) {
+            if (!bytes || *bytes > std::numeric_limits<quint64>::max() - *total) {
+                total.reset();
+                break;
+            }
+            *total += *bytes;
+        }
+        result.processes.append(ProcessVram{pid, name, total});
+    }
+    result.partial = stop();
+    if (!active()) return {};
+    std::stable_sort(result.processes.begin(), result.processes.end(), [](const auto &left, const auto &right) {
+        return left.residentBytes > right.residentBytes;
+    });
+    return result;
 }
 
 } // namespace amdgpu
