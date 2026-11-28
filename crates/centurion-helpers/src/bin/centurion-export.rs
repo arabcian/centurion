@@ -10,7 +10,9 @@
 //!       arguments after `--` go to mosquitto_pub as they are (-p PORT, -u USER, …). Keep a password in
 //!       mosquitto_pub's config file (~/.config/mosquitto_pub): every local user can read `-P` in `ps`.
 //!
-//! --headless reads CPU temperature, AC, battery and active AMD GPU sensors without the GUI.
+//! --headless reads CPU temperature, AC, battery and active AMD GPU sensors without the GUI,
+//! plus per-process amdgpu VRAM and engine busy time from /proc/<pid>/fdinfo (only processes this
+//! user may read; engine time is a counter: rate() / drm-engine-capacity gives utilisation).
 //! Once by default; with --interval S it repeats every S seconds. Exit 1 when the selected source is unavailable.
 
 use std::process::Command;
@@ -170,11 +172,110 @@ fn amd_gpu_metrics() -> String {
     text
 }
 
+/// One DRM client as /proc/<pid>/fdinfo/<fd> describes it (drm-usage-stats.rst).
+#[derive(Debug, Default, PartialEq)]
+struct DrmClient {
+    pdev: String,
+    client: u64,
+    vram: Option<u64>,
+    engines: std::collections::BTreeMap<String, u64>,
+    capacity: std::collections::BTreeMap<String, u64>,
+}
+
+fn engine_name_ok(n: &str) -> bool { !n.is_empty() && n.len() <= 32 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') }
+
+/// "1234 KiB" -> bytes. Units per drm-usage-stats: none, KiB, MiB.
+fn memory_bytes(v: &str) -> Option<u64> {
+    let mut it = v.split_whitespace();
+    let n: u64 = it.next()?.parse().ok()?;
+    let mul = match it.next() { None => 1, Some("KiB") => 1 << 10, Some("MiB") => 1 << 20, _ => return None };
+    if it.next().is_some() { return None; }
+    n.checked_mul(mul)
+}
+
+/// Only amdgpu clients with a drm-client-id are kept; malformed values are dropped, never guessed.
+fn parse_fdinfo(text: &str) -> Option<DrmClient> {
+    let (mut driver, mut c, mut have_id, mut resident, mut legacy) = (false, DrmClient::default(), false, None, None);
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once(':') else { continue };
+        let v = v.trim();
+        match k {
+            "drm-driver" => driver = v == "amdgpu",
+            "drm-pdev" => c.pdev = v.to_owned(),
+            "drm-client-id" => { if let Ok(id) = v.parse() { c.client = id; have_id = true; } }
+            "drm-resident-vram" => resident = memory_bytes(v),
+            "drm-memory-vram" => legacy = memory_bytes(v),
+            _ => if let Some(name) = k.strip_prefix("drm-engine-capacity-") {
+                if let (true, Ok(n)) = (engine_name_ok(name), v.parse::<u64>()) { if n > 0 { c.capacity.insert(name.to_owned(), n); } }
+            } else if let Some(name) = k.strip_prefix("drm-engine-") {
+                if let (true, Some(ns)) = (engine_name_ok(name), v.strip_suffix(" ns").and_then(|n| n.trim().parse::<u64>().ok())) {
+                    c.engines.insert(name.to_owned(), ns);
+                }
+            },
+        }
+    }
+    c.vram = resident.or(legacy);
+    (driver && have_id && !c.pdev.is_empty()).then_some(c)
+}
+
+fn label(v: &str) -> String { v.chars().take(64).flat_map(|ch| match ch { '\\' => vec!['\\', '\\'], '"' => vec!['\\', '"'], '\n' => vec!['\\', 'n'], c if c.is_control() => vec![], c => vec![c] }).collect() }
+
+/// Per-process amdgpu usage. A process whose start time changes during the scan (pid reuse) is
+/// dropped; duplicated descriptors of one DRM client are counted once.
+fn amd_process_metrics(proc_root: &std::path::Path, max_processes: usize) -> String {
+    use std::collections::BTreeMap;
+    let start = |pid: &std::path::Path| std::fs::read_to_string(pid.join("stat")).ok()
+        .and_then(|s| s.rsplit_once(')').and_then(|(_, r)| r.split_whitespace().nth(19).map(str::to_owned)));
+    let mut rows: Vec<(u32, String, String, DrmClient)> = Vec::new();
+    let mut entries: Vec<_> = std::fs::read_dir(proc_root).into_iter().flatten().flatten()
+        .filter_map(|e| e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()).map(|p| (p, e.path()))).collect();
+    entries.sort_by_key(|e| e.0);
+    let mut processes = 0;
+    for (pid, base) in entries {
+        if processes >= max_processes { break; }
+        let Some(before) = start(&base) else { continue };
+        let mut clients: BTreeMap<(String, u64), DrmClient> = BTreeMap::new();
+        for fd in std::fs::read_dir(base.join("fdinfo")).into_iter().flatten().flatten() {
+            let Ok(text) = std::fs::read_to_string(fd.path()) else { continue };
+            if text.len() >= 65536 { continue; }
+            if let Some(c) = parse_fdinfo(&text) { clients.entry((c.pdev.clone(), c.client)).or_insert(c); }
+        }
+        if clients.is_empty() { continue; }
+        let comm = std::fs::read_to_string(base.join("comm")).unwrap_or_default().trim_end().to_owned();
+        if start(&base).as_deref() != Some(before.as_str()) { continue; }
+        processes += 1;
+        for ((pdev, _), c) in clients { rows.push((pid, comm.clone(), pdev, c)); }
+    }
+    let mut vram: BTreeMap<(u32, String, String), u64> = BTreeMap::new();
+    let mut busy: BTreeMap<(u32, String, String, String), u64> = BTreeMap::new();
+    let mut cap: BTreeMap<(String, String), u64> = BTreeMap::new();
+    for (pid, comm, pdev, c) in rows {
+        if let Some(b) = c.vram { *vram.entry((pid, comm.clone(), pdev.clone())).or_default() += b; }
+        for (e, ns) in c.engines { let v = busy.entry((pid, comm.clone(), pdev.clone(), e)).or_default(); *v = v.saturating_add(ns); }
+        for (e, n) in c.capacity { cap.entry((pdev.clone(), e)).or_insert(n); }
+    }
+    let mut t = String::new();
+    if !vram.is_empty() {
+        t.push_str("# TYPE centurion_gpu_process_vram_bytes gauge\n");
+        for ((pid, comm, pdev), b) in vram { t.push_str(&format!("centurion_gpu_process_vram_bytes{{pci=\"{}\",pid=\"{pid}\",comm=\"{}\"}} {b}\n", label(&pdev), label(&comm))); }
+    }
+    if !busy.is_empty() {
+        t.push_str("# TYPE centurion_gpu_process_engine_seconds_total counter\n");
+        for ((pid, comm, pdev, e), ns) in busy { t.push_str(&format!("centurion_gpu_process_engine_seconds_total{{pci=\"{}\",pid=\"{pid}\",comm=\"{}\",engine=\"{e}\"}} {}\n", label(&pdev), label(&comm), ns as f64 / 1e9)); }
+    }
+    if !cap.is_empty() {
+        t.push_str("# TYPE centurion_gpu_engine_capacity gauge\n");
+        for ((pdev, e), n) in cap { t.push_str(&format!("centurion_gpu_engine_capacity{{pci=\"{}\",engine=\"{e}\"}} {n}\n", label(&pdev))); }
+    }
+    t
+}
+
 fn prometheus(file: Option<&str>, headless: bool) -> Result<(), String> {
     let values = if headless { headless_values()? } else { sensor_values()? };
     let mut text = prometheus_text(&values);
     if headless {
         text.push_str(&amd_gpu_metrics());
+        text.push_str(&amd_process_metrics(std::path::Path::new("/proc"), 256));
         if text.is_empty() { return Err("no readable headless sensors".into()); }
     }
     let Some(file) = file else { print!("{text}"); return Ok(()) };
@@ -239,5 +340,42 @@ mod tests {
         let v = parse_reply(reply);
         assert_eq!(v, vec![("cpu_temp_c".into(), 45.5), ("power_BAT-0_w".into(), 12.0)]);
         assert_eq!(prometheus_text(&v), "# TYPE centurion_cpu_temp_c gauge\ncenturion_cpu_temp_c 45.5\n# TYPE centurion_power_BAT_0_w gauge\ncenturion_power_BAT_0_w 12\n");
+    }
+
+    #[test]
+    fn fdinfo_parsing_keeps_only_well_formed_amdgpu_fields() {
+        let t = "pos:\t0\ndrm-driver:\tamdgpu\ndrm-pdev:\t0000:65:00.0\ndrm-client-id:\t42\ndrm-memory-vram:\t2048 KiB\n\
+                 drm-resident-vram:\t4 MiB\ndrm-engine-gfx:\t1500000000 ns\ndrm-engine-compute:\tbad ns\ndrm-engine-capacity-gfx:\t2\n";
+        let c = parse_fdinfo(t).unwrap();
+        assert_eq!(c.client, 42);
+        assert_eq!(c.vram, Some(4 << 20));                         // resident preferred over legacy
+        assert_eq!(c.engines.get("gfx"), Some(&1_500_000_000));
+        assert!(!c.engines.contains_key("compute"));
+        assert_eq!(c.capacity.get("gfx"), Some(&2));
+        assert!(!c.engines.contains_key("capacity-gfx"));
+        assert!(parse_fdinfo(&t.replace("amdgpu", "i915")).is_none());
+        assert!(parse_fdinfo(&t.replace("drm-client-id:\t42\n", "")).is_none());
+        assert_eq!(memory_bytes("1 GiB"), None);
+        assert_eq!(memory_bytes("7"), Some(7));
+    }
+
+    #[test]
+    fn process_metrics_dedupe_clients_and_escape_labels() {
+        let root = std::env::temp_dir().join(format!("centurion-export-proc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let p = root.join("1234");
+        std::fs::create_dir_all(p.join("fdinfo")).unwrap();
+        std::fs::write(p.join("stat"), "1234 (a) b) S 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 777 20\n").unwrap();
+        std::fs::write(p.join("comm"), "ga\"me\n").unwrap();
+        let fd = "drm-driver: amdgpu\ndrm-pdev: 0000:65:00.0\ndrm-client-id: 9\ndrm-resident-vram: 1 KiB\ndrm-engine-gfx: 2000000000 ns\n";
+        std::fs::write(p.join("fdinfo/5"), fd).unwrap();
+        std::fs::write(p.join("fdinfo/6"), fd).unwrap();          // same client through a dup'd fd
+        std::fs::write(p.join("fdinfo/7"), "drm-driver: amdgpu\n").unwrap();
+        let t = amd_process_metrics(&root, 8);
+        assert!(t.contains("centurion_gpu_process_vram_bytes{pci=\"0000:65:00.0\",pid=\"1234\",comm=\"ga\\\"me\"} 1024\n"), "{t}");
+        assert!(t.contains("engine=\"gfx\"} 2\n"), "{t}");
+        assert!(!t.contains("capacity"));
+        assert_eq!(amd_process_metrics(&root, 0), "");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
