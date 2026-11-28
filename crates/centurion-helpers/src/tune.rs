@@ -3554,6 +3554,9 @@ fn write_with_timeout(p: PathBuf, data: String) -> Result<(), String> {
     forked_firmware_write(&p, data.as_bytes(), None, &guard).map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
+thread_local! { static TEST_FAIL_ISOLATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+
 fn forked_firmware_write(
     path: &Path,
     bytes: &[u8],
@@ -3567,6 +3570,10 @@ fn forked_firmware_write(
     let path = std::ffi::CString::new(path.as_os_str().as_bytes())
         .map_err(|_| Error::new(ErrorKind::InvalidInput, "bad path"))?;
     let lock_fd = guard.as_raw_fd();
+    #[cfg(test)]
+    let force_isolation_failure = TEST_FAIL_ISOLATION.with(|f| f.get());
+    #[cfg(not(test))]
+    let force_isolation_failure = false;
     // The child can start in a multithreaded process. Prepare data before
     // forking and use only async-signal-safe operations in the child.
     let pid = unsafe { libc::fork() };
@@ -3580,7 +3587,8 @@ fn forked_firmware_write(
             // Fail closed if complete descriptor isolation is unavailable.
             // A bounded close loop cannot cover inherited descriptors above
             // a lowered RLIMIT_NOFILE. Preserve only the firmware lock.
-            if (lock_fd > 0
+            if force_isolation_failure
+                || (lock_fd > 0
                 && libc::syscall(libc::SYS_close_range, 0u32, (lock_fd - 1) as u32, 0u32) != 0)
                 || libc::syscall(libc::SYS_close_range, lock_fd as u32 + 1, u32::MAX, 0u32) != 0
             {
@@ -4306,6 +4314,17 @@ mod tests {
             return;
         }
         use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        // This process is private: raise the soft descriptor limit as far as the hard limit allows.
+        // Below 5001 even the hard limit cannot hold a descriptor above the old 4096 close loop,
+        // so the property cannot be exercised here; say so instead of failing on the environment.
+        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        assert_eq!(unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) }, 0);
+        if lim.rlim_max < 5001 {
+            eprintln!("SKIPPED: RLIMIT_NOFILE hard limit {} < 5001; high-descriptor case not testable", lim.rlim_max);
+            return;
+        }
+        lim.rlim_cur = lim.rlim_cur.max(5100.min(lim.rlim_max));
+        assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &lim) }, 0);
         let dir = std::env::temp_dir().join(format!("centurion-fd-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let fifo = dir.join("config");
@@ -4331,7 +4350,11 @@ mod tests {
         let task = format!("/proc/self/task/{tid}/children");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         loop {
-            let children = std::fs::read_to_string(&task).unwrap();
+            // /proc/<pid>/task/<tid>/children needs CONFIG_PROC_CHILDREN; without it, give the fork time instead.
+            let Ok(children) = std::fs::read_to_string(&task) else {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                break;
+            };
             if children.split_whitespace().next().is_some() { break; }
             assert!(std::time::Instant::now() < deadline, "firmware child did not start");
             std::thread::yield_now();
@@ -4347,6 +4370,23 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(writer.join().unwrap(), Some(std::io::ErrorKind::TimedOut));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_descriptor_isolation_writes_nothing() {
+        let dir = std::env::temp_dir().join(format!("centurion-iso-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let target = dir.join("attr");
+        std::fs::write(&target, b"old").unwrap();
+        let guard = lock_firmware_writer(&dir.join("lock")).unwrap();
+        TEST_FAIL_ISOLATION.with(|f| f.set(true));
+        let err = forked_firmware_write(&target, b"new", None, &guard).unwrap_err();
+        TEST_FAIL_ISOLATION.with(|f| f.set(false));
+        assert_eq!(err.raw_os_error(), Some(libc::EIO));
+        assert_eq!(std::fs::read(&target).unwrap(), b"old", "write happened despite failed isolation");
+        // Control: without the injected failure the same call succeeds (lock fd may be any number, incl. 0).
+        forked_firmware_write(&target, b"new", None, &guard).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
 
