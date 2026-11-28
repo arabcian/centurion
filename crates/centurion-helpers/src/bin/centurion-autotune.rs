@@ -158,7 +158,8 @@ fn goal_cmd(args: &[String]) {
 fn write_atomic(file: &Path, body: &[u8]) -> std::io::Result<()> {
     let dir = file.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(".{}.tmp", file.file_name().and_then(|n| n.to_str()).unwrap_or("x")));
+    // Per process, like autotune's write_replace: two --save runs at once do not share a temp file.
+    let tmp = dir.join(format!(".{}.tmp{}", file.file_name().and_then(|n| n.to_str()).unwrap_or("x"), std::process::id()));
     std::fs::write(&tmp, body)?;
     std::fs::rename(&tmp, file)
 }
