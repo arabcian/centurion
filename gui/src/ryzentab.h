@@ -17,6 +17,7 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QFile;
 class QScrollArea;
 
 namespace ryzen {
@@ -111,6 +112,12 @@ private:
     void stopMsrStream();
     void showMsr(const QJsonObject &s);
     class QTimer *monTimer_ = nullptr;
+    void toggleRecording();
+    void stopRecording();
+    void recordSample(const QJsonObject &sample);
+    QPushButton *recordButton_ = nullptr;
+    QFile *recording_ = nullptr;
+    quint64 recordingSample_ = 0;
     QCheckBox *msrOn_ = nullptr;
     QLabel *monLbl_ = nullptr;
     QMap<int, QLabel *> ccdTemps_;

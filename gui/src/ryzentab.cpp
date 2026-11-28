@@ -30,6 +30,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -460,6 +461,12 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         if (on && isVisible()) startMsrStream(); else { stopMsrStream(); showMsr({}); }
     });
     hdr->addWidget(msrOn_);
+    recordButton_ = new QPushButton(tr("Record CSV…"));
+    recordButton_->setToolTip(tr("Record VID, power and SMU limits from the visible monitor."));
+    recordButton_->setEnabled(msrOn_->isChecked());
+    connect(msrOn_, &QCheckBox::toggled, recordButton_, &QPushButton::setEnabled);
+    connect(recordButton_, &QPushButton::clicked, this, &RyzenTab::toggleRecording);
+    hdr->addWidget(recordButton_);
     auto *bClear = new QPushButton("Clear");
     bClear->setToolTip("Empty every per-core field and untick Disable (nothing is sent)");
     auto *bCores = new QPushButton("Apply Per-Core");
@@ -1382,6 +1389,78 @@ void RyzenTab::showMsr(const QJsonObject &s) {
     monLbl_->setText(text);
 }
 
+void RyzenTab::toggleRecording() {
+    if (recording_) {
+        stopRecording();
+        log(tr("Ryzen recording saved."), "ok");
+        return;
+    }
+    if (!msrStream_ || !msrGotSample_) {
+        log(tr("Wait for the VID + power monitor to receive a sample before recording."), "err");
+        return;
+    }
+    const auto name = QStringLiteral("centurion-ryzen-%1.csv")
+        .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
+    const auto path = QFileDialog::getSaveFileName(this, tr("Record Ryzen telemetry"),
+        QDir::home().filePath(name), tr("CSV files (*.csv)"), nullptr, QFileDialog::DontConfirmOverwrite);
+    if (path.isEmpty() || !isVisible() || !msrOn_->isChecked() || !msrStream_) return;
+    auto *file = new QFile(path, this);
+    const QByteArray header = "utc,sample,stream_ms,metric,cpu_or_limit,value,limit,unit\n";
+    if (!file->open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
+        file->write(header) != header.size() || !file->flush()) {
+        log(tr("Could not create the Ryzen recording. %1").arg(file->errorString()), "err");
+        delete file;
+        return;
+    }
+    recording_ = file;
+    recordingSample_ = 0;
+    recordButton_->setText(tr("Stop recording"));
+    log(tr("Recording Ryzen telemetry."), "ok");
+}
+
+void RyzenTab::stopRecording() {
+    if (!recording_) return;
+    delete recording_;
+    recording_ = nullptr;
+    recordButton_->setText(tr("Record CSV…"));
+}
+
+void RyzenTab::recordSample(const QJsonObject &sample) {
+    if (!recording_) return;
+    const QString stamp = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+    const QString sequence = QString::number(++recordingSample_);
+    const auto number = [](const QJsonValue &v) {
+        return v.isDouble() ? QString::number(v.toDouble(), 'g', 15) : QString();
+    };
+    const QString elapsed = number(sample.value("t_ms"));
+    QByteArray rows;
+    const auto append = [&](const QString &metric, QString label, const QJsonValue &value,
+                            const QJsonValue &limit, QString unit) {
+        label.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+        unit.replace(QLatin1Char('"'), QStringLiteral("\"\""));
+        const QStringList row{stamp, sequence, elapsed, metric, '"' + label + '"',
+                              number(value), number(limit), '"' + unit + '"'};
+        rows += row.join(QLatin1Char(',')).toUtf8() + '\n';
+    };
+    append(QStringLiteral("package_power"), {}, sample.value("pkg_w"), {}, QStringLiteral("W"));
+    const auto cpus = sample.value("cpus").toObject();
+    for (auto it = cpus.begin(); it != cpus.end(); ++it) {
+        const auto cpu = it.value().toObject();
+        append(QStringLiteral("core_vid"), it.key(), cpu.value("v"), {}, QStringLiteral("V"));
+        append(QStringLiteral("core_power"), it.key(), cpu.value("w"), {}, QStringLiteral("W"));
+    }
+    for (const auto &entry : sample.value("pm").toObject().value("limits").toArray()) {
+        const auto limit = entry.toObject();
+        append(QStringLiteral("smu_limit"), limit.value("name").toString(), limit.value("value"),
+               limit.value("limit"), limit.value("unit").toString());
+    }
+    if (recording_->write(rows) != rows.size() || !recording_->flush()) {
+        const QString error = recording_->errorString();
+        stopRecording();
+        log(tr("Ryzen recording stopped. %1").arg(error), "err");
+    }
+}
+
 void RyzenTab::startMsrStream() {
     if (msrStream_ || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
     QString pkexec;
@@ -1409,6 +1488,7 @@ void RyzenTab::startMsrStream() {
                 continue;
             }
             msrGotSample_ = true;
+            recordSample(o);
             showMsr(o);
         }
         if (p->bytesAvailable() > (1 << 20)) p->readAll();  // runaway without newlines: drop
@@ -1419,6 +1499,7 @@ void RyzenTab::startMsrStream() {
         p->deleteLater();
         if (!self || msrStream_ != p) return;  // tab gone, or stopped on purpose
         msrStream_ = nullptr;
+        if (!msrGotSample_) stopRecording();
         if (!msrGotSample_ && (code == 126 || code == 127)) {
             showMsr({{"error", code == 126 ? QStringLiteral("authorization dismissed") : QStringLiteral("polkit did not authorize the monitor")}});
             return;  // no re-prompt loop; untick and tick again to retry
@@ -1429,7 +1510,10 @@ void RyzenTab::startMsrStream() {
     });
     connect(p, &QProcess::errorOccurred, p, [self, this, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
-        if (self && msrStream_ == p) msrStream_ = nullptr;
+        if (self && msrStream_ == p) {
+            msrStream_ = nullptr;
+            stopRecording();
+        }
         p->deleteLater();
     });
     p->start();
@@ -1438,6 +1522,7 @@ void RyzenTab::startMsrStream() {
 }
 
 void RyzenTab::stopMsrStream() {
+    stopRecording();
     if (!msrStream_) return;
     QProcess *p = msrStream_;
     msrStream_ = nullptr;
