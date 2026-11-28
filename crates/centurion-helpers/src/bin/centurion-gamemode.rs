@@ -744,8 +744,9 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
     if let Some(p) = s["platform_profile"].as_str().filter(|p| !p.is_empty() && p.len() <= 32) {
         let r = pkexec_helper(&format!("{HELPER_DIR}/legion-profile-helper"),
                               &json!({"profile": p, "handler": platform_profile_node()}))
-            .and_then(|v| if v["ok"] == true { Ok(v["effective"].as_str().unwrap_or(p).to_owned()) }
-                          else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) });
+            .and_then(|v| if v["ok"] != true { Err(v["error"].as_str().unwrap_or("failed").to_owned()) }
+                          else { v["effective"].as_str().map(str::to_owned).ok_or_else(|| format!(
+                              "profile written but not verified: {}", v["readback_error"].as_str().unwrap_or("no readback"))) });
         line("power profile", r);
     }
 
