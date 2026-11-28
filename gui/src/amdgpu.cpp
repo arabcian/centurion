@@ -10,6 +10,7 @@
 #include <QSet>
 #include <QThread>
 #include <algorithm>
+#include <chrono>
 #include <limits>
 #include <utility>
 #include <sys/stat.h>
@@ -255,7 +256,19 @@ static std::optional<quint64> memoryBytes(const QByteArray &field) {
     return value * scale;
 }
 
-std::optional<ProcessSnapshot> readProcessVram(const Card &c) {
+namespace {
+using Clock = std::chrono::steady_clock;
+struct ClientSample {
+    QMap<QString, quint64> counters;
+    Clock::time_point at;
+};
+struct ProcessSample {
+    QByteArray start;
+    QMap<quint64, ClientSample> clients;
+};
+using Samples = QMap<QString, ProcessSample>;
+
+std::optional<ProcessSnapshot> scanProcesses(const Card &c, Samples &samples) {
     const auto active = [&c] { return c.integrated ? sameDevice(c) : runtimeActive(c); };
     if (!active()) return {};
     const QByteArray slot = QFileInfo(c.devicePath).fileName().toLatin1();
@@ -281,6 +294,7 @@ std::optional<ProcessSnapshot> readProcessVram(const Card &c) {
         const auto start = processStart(base);
         if (start.isEmpty()) continue;
         QHash<quint64, std::optional<quint64>> clients;
+        ProcessSample sample{start, {}};
         QDirIterator fds(base + QStringLiteral("/fd"), QDir::Files | QDir::System | QDir::NoDotAndDotDot);
         while (fds.hasNext() && !stop()) {
             const QString fd = fds.next();
@@ -292,6 +306,7 @@ std::optional<ProcessSnapshot> readProcessVram(const Card &c) {
             bool clientOk = false;
             quint64 client = 0;
             std::optional<quint64> resident, legacy;
+            ClientSample engineSample{{}, Clock::now()};
             for (const auto &line : info.split('\n')) {
                 const auto colon = line.indexOf(':');
                 if (colon < 0) continue;
@@ -301,8 +316,19 @@ std::optional<ProcessSnapshot> readProcessVram(const Card &c) {
                 else if (key == "drm-client-id") client = value.toULongLong(&clientOk);
                 else if (key == "drm-resident-vram") resident = memoryBytes(value);
                 else if (key == "drm-memory-vram") legacy = memoryBytes(value);
+                else if (key.startsWith("drm-engine-") && !key.startsWith("drm-engine-capacity-")) {
+                    const auto name = key.mid(11);
+                    const auto fields = value.simplified().split(' ');
+                    bool ok = false;
+                    const auto ns = fields.value(0).toULongLong(&ok);
+                    if (!name.isEmpty() && name.size() <= 64 && ok && fields.size() == 2 && fields[1] == "ns")
+                        engineSample.counters.insert(QString::fromLatin1(name), ns);
+                }
             }
             if (driver != "amdgpu" || device != slot || !clientOk) continue;
+            // Keep a single coherent observation per DRM client (duplicated FDs
+            // must not multiply time). A client with no counters stays visible.
+            if (!sample.clients.contains(client)) sample.clients.insert(client, engineSample);
             auto &bytes = clients[client];
             if (const auto value = resident ? resident : legacy)
                 bytes = std::max(bytes.value_or(0), *value);
@@ -320,7 +346,8 @@ std::optional<ProcessSnapshot> readProcessVram(const Card &c) {
             }
             *total += *bytes;
         }
-        result.processes.append(ProcessVram{pid, name, total});
+        samples.insert(pid, sample);
+        result.processes.append(ProcessVram{pid, name, total, {}});
     }
     result.partial = stop();
     if (!active()) return {};
@@ -328,6 +355,46 @@ std::optional<ProcessSnapshot> readProcessVram(const Card &c) {
         return left.residentBytes > right.residentBytes;
     });
     return result;
+}
+
+} // namespace
+
+std::optional<ProcessSnapshot> readProcessVram(const Card &c) {
+    Samples before, after;
+    auto first = scanProcesses(c, before);
+    if (!first || first->partial || QThread::currentThread()->isInterruptionRequested()) return first;
+    // Sleep in short interruptible slices, never on the GUI thread.
+    for (int i = 0; i < 10; ++i) {
+        if (QThread::currentThread()->isInterruptionRequested()) return {};
+        QThread::msleep(50);
+    }
+    auto second = scanProcesses(c, after);
+    if (!second || second->partial) return second;
+    for (auto &entry : second->processes) {
+        const auto a = before.constFind(entry.pid), b = after.constFind(entry.pid);
+        if (a == before.cend() || b == after.cend() || a->start != b->start ||
+            a->clients.keys() != b->clients.keys()) continue;
+        QMap<QString, double> usage;
+        QSet<QString> invalid;
+        for (auto it = b->clients.cbegin(); it != b->clients.cend(); ++it) {
+            const auto old = a->clients.constFind(it.key());
+            const double elapsed = std::chrono::duration<double, std::nano>(it->at - old->at).count();
+            for (auto counter = it->counters.cbegin(); counter != it->counters.cend(); ++counter) {
+                const auto prev = old->counters.constFind(counter.key());
+                if (elapsed <= 0 || prev == old->counters.cend() || counter.value() < prev.value()) {
+                    invalid.insert(counter.key());
+                    continue;
+                }
+                usage[counter.key()] += 100.0 * double(counter.value() - prev.value()) / elapsed;
+            }
+            for (auto prev = old->counters.cbegin(); prev != old->counters.cend(); ++prev)
+                if (!it->counters.contains(prev.key())) invalid.insert(prev.key());
+        }
+        for (const auto &key : invalid) usage.remove(key);
+        entry.engineUsage = usage;
+    }
+    if (!sameDevice(c) || (!c.integrated && !runtimeActive(c))) return {};
+    return second;
 }
 
 } // namespace amdgpu

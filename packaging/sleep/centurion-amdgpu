@@ -1,0 +1,7 @@
+#!/bin/sh
+# Root-only helper; no GUI, pkexec, or system-bus activation needed.
+case "$1" in
+    pre) @LIBEXEC@/amdgpu-helper --sleep-pre ;;
+    post) @LIBEXEC@/amdgpu-helper --sleep-post ;;
+esac
+exit 0

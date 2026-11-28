@@ -16,6 +16,16 @@ fn main() {
             return;
         }
     }
+    if let [flag] = args.as_slice() {
+        if matches!(flag.as_str(), "--sleep-pre" | "--sleep-post") {
+            watchdog(120);
+            if let Err(error) = amdgpu::sleep(flag == "--sleep-pre") {
+                wlog::log("amdgpu sleep", &error);
+                std::process::exit(1);
+            }
+            return;
+        }
+    }
     if !args.is_empty() || unsafe { libc::geteuid() } != 0 {
         std::process::exit(finish(json!({"ok": false, "error": "invalid AMD GPU helper invocation"})));
     }

@@ -33,7 +33,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 mod trial;
-pub use trial::run_worker;
+pub use trial::{run_worker, sleep};
 
 pub const MAX_REQUEST: usize = 16 * 1024;
 const PERF_LEVELS: &[&str] = &[

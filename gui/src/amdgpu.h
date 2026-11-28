@@ -75,6 +75,7 @@ std::optional<std::vector<topologyfields::Dpm>> readDpm(const Card &c, bool memo
 struct ProcessVram {
     QString pid, name;
     std::optional<quint64> residentBytes;
+    QMap<QString, double> engineUsage; // percent of one engine, not capacity-normalized
 };
 struct ProcessSnapshot {
     QList<ProcessVram> processes;

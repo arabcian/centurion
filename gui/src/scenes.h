@@ -18,6 +18,7 @@
 #include <QElapsedTimer>
 #include <QJsonObject>
 #include <QMap>
+#include <QSet>
 #include <QVector>
 #include <QObject>
 #include <QStringList>
@@ -58,10 +59,17 @@ struct Scene {
     bool operator==(const Scene &) const = default;
 };
 
+struct Rule {
+    QString process, scene; // exact /proc comm; first matching rule wins
+    bool gameMode = false; // any registered Feral GameMode client, optional comm filter
+    bool operator==(const Rule &) const = default;
+};
+
 struct Auto {
     bool enabled = false;
     QString onAc, onBattery;       // scene names; empty = leave as is
     bool paused = false;           // no automatic scene changes (power source, login, game); manual Apply still works
+    QList<Rule> rules; // opt-in, AC only, platform-profile-only scenes
     bool onResume = false;         // after waking from suspend, reapply the scene for the current power source (needs `enabled`)
 };
 
@@ -180,6 +188,23 @@ private:
     void resumePass();
     void applyForSource(bool onAc, const QString &why = QStringLiteral("power"), const QString &expectedGeneration = {});
     void startupApply();
+    void ruleTick();
+    void retuneRules();
+    void requestRuleGameMode();
+    void requestRuleProcesses();
+    bool ruleProcessPending_ = false, ruleProcessFailed_ = false;
+    std::optional<QSet<QString>> ruleProcesses_;
+    QElapsedTimer ruleProcessSample_;
+    quint64 ruleObservationEpoch_ = 0;
+    bool ruleGamePending_ = false, ruleGameFailed_ = false;
+    std::optional<QSet<QString>> ruleGameProcesses_;
+    QElapsedTimer ruleGameSample_, ruleDecisionSample_;
+    QString ruleSampleGeneration_;
+    QTimer *ruleTimer_ = nullptr;
+    QString ruleCandidate_, ruleOwner_, ruleBase_, ruleProfile_, ruleBaseProfile_;
+    QString rulePendingBase_, rulePendingProfile_, rulePendingBaseProfile_;
+    bool rulePending_ = false, rulePendingRestore_ = false;
+    int ruleReads_ = 0;
     void gpuDeferredFire();
     void helper(const QString &name, const QJsonObject &req, Done done,
                 std::function<QString(const QJsonObject &)> describe = {}, std::uint64_t cpuLease = 0);

@@ -221,10 +221,13 @@ src_install() {
 	_centurion_subst packaging/sleep/centurion-intel-uv "${T}"/50-centurion-intel-uv
 	exeinto /usr/lib/elogind/system-sleep
 	doexe "${T}"/50-centurion-intel-uv
+	_centurion_subst packaging/sleep/centurion-amdgpu "${T}"/centurion-amdgpu
+	newexe "${T}"/centurion-amdgpu 60-centurion-amdgpu
 	newexe packaging/sleep/centurion-sleep-log 40-centurion-sleep-log
 	: "$(systemd_get_sleepdir)"
 	exeinto "${_#"${EPREFIX}"}"
 	doexe packaging/sleep/centurion-sleep-log
+	doexe "${T}"/centurion-amdgpu
 
 	_centurion_subst packaging/udev/90-centurion-dgpu.rules "${T}"/90-centurion-dgpu.rules
 	udev_dorules "${T}"/90-centurion-dgpu.rules

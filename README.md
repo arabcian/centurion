@@ -85,7 +85,11 @@ Assistant, Stream Deck or your own scripts. Examples in the [Handbook](docs/HAND
 repeats.
 
 For systems without a graphical session, `centurion-export prometheus --headless`
-reads CPU temperature, AC status and available battery charge from sysfs.
+reads CPU temperature, AC status, available battery charge and active AMD GPU
+metrics from sysfs (usage, VRAM, power, fan, labeled temperatures and clocks).
+GPU metrics use a `pci` label, e.g. `centurion_gpu_busy_percent{pci="0000:03:00.0"}`.
+Inactive or unreadable GPUs/sensors are omitted; runtime power transitions may race
+a read. The exporter never explicitly wakes a GPU or changes power settings.
 It uses the same stdout or textfile output and requires no root privileges.
 
 ## Boot services

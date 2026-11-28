@@ -448,6 +448,33 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
     resume_->setToolTip("Firmware and the EC can reset limits during sleep. After a wake the scene for the current power source is "
                         "applied again (5 s after waking, once more 30 s later). Needs automatic switching; honours Pause and running games.");
     ag->addWidget(resume_, 3, 0, 1, 4);
+    auto *rules = new QPushButton(tr("Process / GameMode rules…"));
+    ag->addWidget(rules, 4, 0, 1, 4);
+    connect(rules, &QPushButton::clicked, this, [this] {
+        auto a = eng_->autoConfig();
+        QStringList rows;
+        for (const auto &r : a.rules)
+            rows << (r.gameMode ? QStringLiteral("gamemode") : QStringLiteral("process")) + QLatin1Char('|') + r.process + QLatin1Char('|') + r.scene;
+        bool ok = false;
+        const auto text = QInputDialog::getMultiLineText(this, tr("Automatic scene rules"),
+            tr("One rule per line: process|comm|Scene or gamemode|comm|Scene (empty comm = any GameMode client).\n"
+               "First match wins. AC only; automatic switching and an active platform-profile-only AC scene are required.\n"
+               "Use exact Linux comm names (at most 15 UTF-8 bytes). Rules cannot restore arbitrary scene components."), rows.join(QLatin1Char('\n')), &ok);
+        if (!ok) return;
+        a.rules.clear();
+        for (const auto &line : text.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            const auto parts = line.split(QLatin1Char('|'));
+            if (parts.size() != 3 || (parts[0] != QStringLiteral("process") && parts[0] != QStringLiteral("gamemode")) ||
+                (parts[0] == QStringLiteral("process") && parts[1].isEmpty()) || parts[1].toUtf8().size() > 15 ||
+                !scenes::validName(parts[2]) || !scenes::load(parts[2]) || a.rules.size() >= 32) {
+                setStatus(tr("Invalid rule or more than 32 rules; no changes saved."), theme::DANGER); return;
+            }
+            a.rules.append(scenes::Rule{parts[1], parts[2], parts[0] == QStringLiteral("gamemode")});
+        }
+        QString err;
+        if (!eng_->setAuto(a, &err)) { setStatus(tr("Could not save rules: %1").arg(err), theme::DANGER); return; }
+        setStatus(tr("Automatic scene rules saved."), theme::OK);
+    });
     pause_ = new QPushButton;
     pause_->setCheckable(true);
     pause_->setToolTip("Pause every automatic scene change (power source, login, game scene). Apply still works.");

@@ -10,7 +10,7 @@
 //!       arguments after `--` go to mosquitto_pub as they are (-p PORT, -u USER, …). Keep a password in
 //!       mosquitto_pub's config file (~/.config/mosquitto_pub): every local user can read `-P` in `ps`.
 //!
-//! --headless reads CPU temperature, AC and battery status without the GUI.
+//! --headless reads CPU temperature, AC, battery and active AMD GPU sensors without the GUI.
 //! Once by default; with --interval S it repeats every S seconds. Exit 1 when the selected source is unavailable.
 
 use std::process::Command;
@@ -76,12 +76,107 @@ fn headless_values() -> Result<Vec<(String, f64)>, String> {
             values.push((format!("battery_{}_percent", name.to_string_lossy()), f64::from(capacity)));
         }
     }
-    if values.is_empty() { Err("no readable headless sensors".into()) } else { Ok(values) }
+    Ok(values)
+}
+
+/// Use PCI addresses rather than DRM card numbers, which may change on rebind.
+/// Missing or inactive sensors are omitted, never represented by a false zero.
+fn amd_gpu_metrics() -> String {
+    use centurion_helpers::read_trimmed;
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+
+    fn identity(path: &Path) -> Option<(u64, u64)> {
+        let m = std::fs::metadata(path).ok()?;
+        Some((m.dev(), m.ino()))
+    }
+    fn pci_address(s: &str) -> bool {
+        let b = s.as_bytes();
+        b.len() == 12 && b.iter().enumerate().all(|(i, c)| match i {
+            4 | 7 => *c == b':',
+            10 => *c == b'.',
+            _ => c.is_ascii_hexdigit(),
+        })
+    }
+    let mut metrics: BTreeMap<&str, Vec<(String, f64)>> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for entry in std::fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(n) = name.to_str().and_then(|n| n.strip_prefix("card")) else { continue };
+        if n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) { continue; }
+        let link = entry.path().join("device");
+        let Ok(dev) = link.canonicalize() else { continue };
+        let Some(pci) = dev.file_name().and_then(|n| n.to_str()).filter(|n| pci_address(n)) else { continue };
+        let Some(id) = identity(&dev) else { continue };
+        let read = |p: &Path| read_trimmed(p).ok();
+        let active = || {
+            link.canonicalize().ok().as_ref() == Some(&dev) && identity(&dev) == Some(id)
+                && std::fs::read_link(dev.join("driver")).ok().and_then(|p| p.file_name().map(|n| n == "amdgpu")) == Some(true)
+                && read(&dev.join("power/runtime_status")).as_deref() == Some("active")
+        };
+        if !active() || read(&dev.join("vendor")).as_deref() != Some("0x1002") || !seen.insert(pci.to_owned()) { continue; }
+        let mut sample = BTreeMap::new();
+        let mut add = |key, path: &Path, scale: f64, min: f64, max: f64| {
+            // A runtime transition can still race a sysfs read. Do not explicitly wake the device.
+            if !active() { return; }
+            if let Some(v) = read(path).and_then(|s| s.parse::<i64>().ok()).map(|v| v as f64 / scale)
+                .filter(|v| *v >= min && *v <= max) {
+                sample.entry(key).or_insert(v);
+            }
+        };
+        for (key, file, max) in [
+            ("gpu_busy_percent", "gpu_busy_percent", 100.0),
+            ("gpu_memory_busy_percent", "mem_busy_percent", 100.0),
+            ("gpu_vram_used_bytes", "mem_info_vram_used", f64::MAX),
+            ("gpu_vram_total_bytes", "mem_info_vram_total", f64::MAX),
+        ] { add(key, &dev.join(file), 1.0, 0.0, max); }
+        for hw in std::fs::read_dir(dev.join("hwmon")).into_iter().flatten().flatten() {
+            let h = hw.path();
+            if !active() || read(&h.join("name")).as_deref() != Some("amdgpu") { continue; }
+            add("gpu_power_w", &h.join("power1_average"), 1e6, 0.0, f64::MAX);
+            add("gpu_power_w", &h.join("power1_input"), 1e6, 0.0, f64::MAX);
+            add("gpu_power_cap_w", &h.join("power1_cap"), 1e6, 0.0, f64::MAX);
+            add("gpu_fan_rpm", &h.join("fan1_input"), 1.0, 0.0, f64::MAX);
+            for e in std::fs::read_dir(&h).into_iter().flatten().flatten() {
+                let name = e.file_name();
+                let Some(stem) = name.to_str().and_then(|n| n.strip_suffix("_label")) else { continue };
+                if !active() { break; }
+                let (key, scale, min) = match read(&e.path()).as_deref() {
+                    Some("edge") => ("gpu_edge_temp_c", 1000.0, -273.15),
+                    Some("junction") => ("gpu_junction_temp_c", 1000.0, -273.15),
+                    Some("mem") => ("gpu_memory_temp_c", 1000.0, -273.15),
+                    Some("sclk") => ("gpu_core_clock_hz", 1.0, 0.0),
+                    Some("mclk") => ("gpu_memory_clock_hz", 1.0, 0.0),
+                    _ => continue,
+                };
+                add(key, &h.join(format!("{stem}_input")), scale, min, f64::MAX);
+            }
+        }
+        if !active() { continue; }
+        for (key, value) in sample {
+            metrics.entry(key).or_default().push((pci.to_owned(), value));
+        }
+    }
+    let mut text = String::new();
+    for (key, mut samples) in metrics {
+        samples.sort_by(|a, b| a.0.cmp(&b.0));
+        let name = metric_name(key);
+        text.push_str(&format!("# TYPE {name} gauge\n"));
+        for (pci, value) in samples {
+            text.push_str(&format!("{name}{{pci=\"{pci}\"}} {value}\n"));
+        }
+    }
+    text
 }
 
 fn prometheus(file: Option<&str>, headless: bool) -> Result<(), String> {
     let values = if headless { headless_values()? } else { sensor_values()? };
-    let text = prometheus_text(&values);
+    let mut text = prometheus_text(&values);
+    if headless {
+        text.push_str(&amd_gpu_metrics());
+        if text.is_empty() { return Err("no readable headless sensors".into()); }
+    }
     let Some(file) = file else { print!("{text}"); return Ok(()) };
     let tmp = format!("{file}.tmp");
     std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file)).map_err(|e| format!("{file}: {e}"))

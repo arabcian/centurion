@@ -355,6 +355,26 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         },tr("Compared by recorded CCD / CCX / slot, not by array order. All-core and per-core values are separate. Matching slot numbers do not establish matching physical CPUs or stability."));
     });
     pl->addWidget(compareProfiles);
+    auto *liveEvidence = new QPushButton(tr("Live CO verification status…"));
+    liveEvidence->setToolTip(tr("Check whether live hardware verification is available. No SMU commands are sent."));
+    connect(liveEvidence, &QPushButton::clicked, this, [this] {
+        if (busy_) return;
+        setBusy(true);
+        privileged::run(helperPath(), QJsonObject{{"op", "readback_status"}}, this,
+            [this](const privileged::Result &r) {
+                setBusy(false);
+                if (!r.ok()) {
+                    QMessageBox::warning(this, tr("Live CO verification"),
+                        tr("Verification status unavailable: %1").arg(r.message()));
+                    return;
+                }
+                // A status response is never a hardware snapshot or profile match.
+                QMessageBox::information(this, tr("Live CO verification"),
+                    tr("Live hardware profile comparison is unavailable. Saved profiles and mailbox acknowledgements are not live offsets.\n\n%1")
+                        .arg(r.json.value("reason").toString()));
+            });
+    });
+    pl->addWidget(liveEvidence);
     top->addWidget(profBox, 1);
 
     auto *resetBox = box("Global", "box_grey");

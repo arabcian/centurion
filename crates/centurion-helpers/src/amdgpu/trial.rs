@@ -240,6 +240,318 @@ struct Trial {
     deadline_ms: i64,
     backup: Rollback,
     restored: Option<Vec<Restored>>,
+    #[serde(default)]
+    resume: Option<Resume>,
+}
+
+// The root-owned approval is valid for one boot and one device incarnation.
+// A pre-sleep observation is required; post alone must never replay stale state.
+#[derive(Serialize, Deserialize)]
+struct Resume {
+    boot: String,
+    path: PathBuf,
+    incarnation: String,
+    pci_id: String,
+    settings: Map<String, Value>,
+    observed: Value,
+    armed: Option<String>,
+}
+
+fn approval_path(slot: &str) -> String { format!("/run/centurion/amdgpu-approved-{slot}.json") }
+
+fn save_approval(path: &str, approval: &Resume) -> Result<(), String> {
+    let bytes = serde_json::to_vec(approval).map_err(|e| e.to_string())?;
+    if bytes.len() > STATE_LIMIT as usize { return Err("AMD GPU approval too large".into()); }
+    crate::write_root_file(path, &bytes)
+}
+
+fn active(dev: &Path) -> bool {
+    read_trimmed(&dev.join("power/runtime_status")).is_ok_and(|s| s == "active")
+}
+
+// No D-Bus activation or service start from a sleep hook. Conservatively
+// defer even to PPD installations with the DPM action disabled while running.
+fn owner_name(name: &str) -> bool {
+    let name = name.strip_suffix(" (deleted)").unwrap_or(name);
+    matches!(name, "lact" | "lact-daemon" | "power-profiles-" | "power-profiles-daemon"
+        | "tuned" | "tuned-ppd" | "corectrl" | "corectrl_helper" | "tlp"
+        | "asusctl" | "asusd" | "ryzenadj" | "amdgpu-clocks" | "radeon-profile"
+        | "radeon-profile-daemon" | "radeon-profile-" | "gamemoded" | "centurion-gamemode")
+}
+
+fn external_owner() -> Result<bool, String> {
+    let entries = std::fs::read_dir("/proc").map_err(|e| e.to_string())?;
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !entry.file_name().to_string_lossy().bytes().all(|b| b.is_ascii_digit()) { continue; }
+        let path = entry.path();
+        let name = match read_trimmed(&path.join("comm")) {
+            Ok(name) => name,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        if owner_name(&name) { return Ok(true); }
+        // comm is limited to 15 bytes and can be renamed. Also inspect the
+        // executable and service cgroup (including script-based daemons).
+        match std::fs::read_link(path.join("exe")) {
+            Ok(exe) if exe.file_name().is_some_and(|n| owner_name(&n.to_string_lossy())) => return Ok(true),
+            Ok(_) => {},
+            // Kernel threads and exited processes have no executable.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+            Err(e) => return Err(e.to_string()),
+        }
+        match read_trimmed(&path.join("cgroup")) {
+            Ok(groups) if groups.lines().any(|line| line.split('/').any(|part|
+                part.strip_suffix(".service").is_some_and(owner_name))) => return Ok(true),
+            Ok(_) => {},
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Ok(false)
+}
+
+// A post-sleep difference is not proof of a driver reset. Permit replay only
+// for the narrow controls with identifiable stock values. OD/fan defaults
+// cannot be established non-destructively here, and apply() can reset OD even
+// when only another control differs. Leave these approvals untouched on drift.
+fn plausible_resume_reset(card: &Card, saved: &Resume, live: &Value) -> Result<(), String> {
+    let expected = saved.observed.as_object().ok_or("invalid approved observations")?;
+    let current = live.as_object().ok_or("invalid live observations")?;
+    if expected.len() != current.len() || expected.keys().any(|k| !current.contains_key(k)) {
+        return Err("GPU observation layout changed".into());
+    }
+    if expected.keys().any(|k| k == "od" || k.starts_with(FAN_DIR)) {
+        return Err("OD/fan resume drift has no verified reset baseline".into());
+    }
+    for (key, before) in expected {
+        let now = &current[key];
+        if now == before { continue; }
+        let stock = match key.as_str() {
+            "level" => now.as_str() == Some("auto"),
+            "profile" => now.get(1).and_then(Value::as_str) == Some("BOOTUP_DEFAULT"),
+            "cap" => card.hwmon.as_ref().and_then(|hw| read_trimmed(&hw.join("power1_cap_default")).ok())
+                .and_then(|v| v.parse::<i64>().ok()).is_some_and(|v| now.as_i64() == Some(v)),
+            _ => false,
+        };
+        if !stock { return Err(format!("ambiguous GPU resume drift: {key}")); }
+    }
+    Ok(())
+}
+
+fn resume_allowed(card: &Card) -> Result<(), String> {
+    if let Some(reason) = crate::bootguard::should_skip() { return Err(reason); }
+    if crate::calibration_hold().is_some()
+        || crate::calctx::recovery_exists(crate::calctx::SCENE_JOURNAL)
+        || crate::calctx::recovery_exists("/run/centurion/calibrate-fan.json")
+        || (crate::calctx::recovery_exists("/run/centurion/calibrate.json")
+            && !crate::read_root_file("/run/centurion/calibrate.json", 8 << 20)
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                .is_some_and(|v| v.as_array().is_some_and(|a| a.is_empty()))) {
+        return Err("calibration or recovery pending".into());
+    }
+    if !active(&card.dev) { return Err("GPU is not runtime active".into()); }
+    if tune_owns_level(card) || external_owner()? { return Err("another GPU settings owner is active".into()); }
+    // An unreadable optimization journal cannot establish that the card is free.
+    let state = "/run/centurion/tune/state.json";
+    match std::fs::symlink_metadata(state) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+        _ => {
+            let v: Value = serde_json::from_str(&crate::read_root_file(state, 8 << 20)
+                .ok_or("unreadable Optimizations state")?).map_err(|e| e.to_string())?;
+            if !v["baseline"].is_array() { return Err("invalid Optimizations state".into()); }
+        }
+    }
+    card.recheck()
+}
+
+// Observe only controls included in the approved request, plus the complete
+// OD table when the helper would reset it. Profile names protect against
+// driver-specific index changes. Never infer values from an absent readback.
+const OD_KEYS: &[&str] = &["sclk_states", "mclk_states", "sclk_min", "sclk_max", "mclk_min", "mclk_max",
+    "vddc_curve", "sclk_offset", "voltage_offset"];
+
+fn observe(card: &Card, settings: &Map<String, Value>) -> Result<Value, String> {
+    if !active(&card.dev) { return Err("GPU is not runtime active".into()); }
+    let mut out = Map::new();
+    if OD_KEYS.iter().any(|k| settings.contains_key(*k)) || Path::new(&od_marker(card)).exists() {
+        let raw = read(card, "pp_od_clk_voltage").ok_or("OD readback unavailable")?;
+        let table = parse_od(&raw);
+        if od_settings(&table).is_empty() { return Err("OD readback empty".into()); }
+        out.insert("od".into(), json!(od_values(table)));
+    }
+    if settings.contains_key("perf_level") || out.contains_key("od") || settings.contains_key("profile") {
+        let level = read_trimmed(&card.dev.join(LEVEL_FILE)).map_err(|e| e.to_string())?;
+        if !PERF_LEVELS.contains(&level.as_str()) { return Err("unknown performance level".into()); }
+        out.insert("level".into(), json!(level));
+    }
+    if settings.contains_key("profile") {
+        let (id, name) = current_profile(card).ok_or("profile readback unavailable")?;
+        if name == "CUSTOM" { return Err("CUSTOM profile not replayable".into()); }
+        out.insert("profile".into(), json!([id, name]));
+    }
+    if settings.contains_key("power_cap_w") {
+        out.insert("cap".into(), json!(current_cap(card).ok_or("cap readback unavailable")?));
+    }
+    if let Some(fan) = settings.get("fan").and_then(Value::as_object) {
+        for (key, file) in FAN_VALUES.iter().copied().chain([("curve", "fan_curve")]) {
+            if fan.contains_key(key) {
+                let rel = format!("{FAN_DIR}/{file}");
+                out.insert(rel.clone(), current_fan(card, &rel).ok_or("fan readback unavailable")?);
+            }
+        }
+    }
+    card.recheck()?;
+    Ok(Value::Object(out))
+}
+
+fn candidate(card: &Card, settings: &Map<String, Value>) -> Result<Resume, String> {
+    resume_allowed(card)?;
+    let boot = crate::bootguard::boot_id();
+    if boot.is_empty() { return Err("boot identity unavailable".into()); }
+    let observed = observe(card, settings)?;
+    let mut replay = settings.clone();
+    if let Some(od) = observed.get("od") {
+        let table: OdTable = serde_json::from_value(od.clone()).map_err(|e| e.to_string())?;
+        let actual = od_settings(&table);
+        // A partial OD request resets the rest to stock. Do not infer that
+        // those omitted controls are independently approved for replay.
+        if OD_KEYS.iter().any(|key| settings.get(*key) != actual.get(*key)) {
+            return Err("OD request does not match complete readback".into());
+        }
+    }
+    if let Some(profile) = observed.get("profile") {
+        if settings.get("profile") != profile.get(0) { return Err("profile readback mismatch".into()); }
+    }
+    if let Some(cap) = observed.get("cap") {
+        if settings.get("power_cap_w").and_then(Value::as_f64).map(|w| (w * 1e6).round() as i64) != cap.as_i64() {
+            return Err("cap readback mismatch".into());
+        }
+    }
+    if let Some(fan) = settings.get("fan").and_then(Value::as_object) {
+        for (key, file) in FAN_VALUES.iter().copied().chain([("curve", "fan_curve")]) {
+            if let Some(want) = fan.get(key) {
+                let normalized = want.as_bool().map(|b| json!(i64::from(b))).unwrap_or_else(|| want.clone());
+                if observed.get(format!("{FAN_DIR}/{file}").as_str()) != Some(&normalized) { return Err("fan readback mismatch".into()); }
+            }
+        }
+    }
+    if let Some(level) = observed.get("level") {
+        // Non-default profiles intentionally force manual, as in apply().
+        let manual = observed.get("profile").is_some_and(|p| p[1] != "BOOTUP_DEFAULT");
+        if manual && level != "manual" { return Err("profile requires manual mode".into()); }
+        if !manual && settings.get("perf_level").is_some_and(|v| v != level) { return Err("level readback mismatch".into()); }
+        replay.insert("perf_level".into(), level.clone());
+    }
+    // Only validated values matching live readback are replayed.
+    Ok(Resume { boot, path: card.dev.clone(), incarnation: card.incarnation.clone(),
+        pci_id: card.pci_id.clone(), settings: replay, observed, armed: None })
+}
+
+fn sleep_card(slot_name: &str, pre: bool, token: &str) -> Result<(), String> {
+    use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
+    let lock_path = format!("/run/centurion/amdgpu-{slot_name}.lock");
+    let lock = std::fs::OpenOptions::new().create(true).read(true).write(true).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(lock_path).map_err(|e| e.to_string())?;
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err("GPU operation busy".into());
+    }
+    let approval = approval_path(slot_name);
+    let raw = crate::read_root_file(&approval, STATE_LIMIT).ok_or("invalid approval record")?;
+    let mut saved: Resume = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let was_armed = saved.armed.as_deref() == Some(token);
+    // Consume the pre-sleep token before any possible write (including on error).
+    saved.armed = None;
+    save_approval(&approval, &saved)?;
+    if !pre && !was_armed { return Ok(()); }
+    if saved.boot.is_empty() || saved.boot != crate::bootguard::boot_id()
+        || slot(&saved.path) != Some(slot_name) { return Err("stale GPU approval".into()); }
+    let path = state_path(slot_name);
+    if read_state(&path)?.is_some() { return Err("GPU trial or rollback record present".into()); }
+    let dev = canonical_in_sysfs(&saved.path).filter(|p| *p == saved.path).ok_or("GPU missing")?;
+    if !active(&dev) { return Err("GPU is not runtime active".into()); }
+    let card = resolve_device(dev)?;
+    if card.incarnation != saved.incarnation || card.pci_id != saved.pci_id { return Err("GPU identity changed".into()); }
+    resume_allowed(&card)?;
+    let live = observe(&card, &saved.settings)?;
+    if pre {
+        if live != saved.observed { return Err("GPU settings changed since confirmation".into()); }
+        saved.armed = Some(token.to_owned());
+        return save_approval(&approval, &saved);
+    }
+    if live == saved.observed { return Ok(()); }
+    plausible_resume_reset(&card, &saved, &live)?;
+    if let Some(profile) = saved.observed.get("profile") {
+        let id = profile[0].as_u64().ok_or("invalid saved profile")?;
+        let name = profile[1].as_str().ok_or("invalid saved profile")?;
+        if !read(&card, "pp_power_profile_mode").is_some_and(|s| parse_profiles(&s).iter()
+            .any(|p| u64::from(p.0) == id && p.1 == name)) { return Err("GPU profile layout changed".into()); }
+    }
+    let mut armed = None;
+    let result = apply(&card, &saved.settings, |backup| {
+        resume_allowed(&card)?;
+        if observe(&card, &saved.settings)? != live { return Err("GPU state changed while preparing resume".into()); }
+        let trial = Trial {
+            id: read_trimmed(Path::new("/proc/sys/kernel/random/uuid")).map_err(|e| e.to_string())?,
+            owner: 0, path: card.dev.clone(), incarnation: card.incarnation.clone(), pci_id: card.pci_id.clone(),
+            deadline_ms: boot_ms()? + SECONDS * 1000, backup, restored: None, resume: None,
+        };
+        spawn_worker(slot_name, &trial)?;
+        save_state(&path, &trial)?;
+        armed = Some(trial);
+        Ok(())
+    }).and_then(|_| {
+        if observe(&card, &saved.settings)? != saved.observed { return Err("resume readback differs from confirmation".into()); }
+        Ok(())
+    });
+    match result {
+        Ok(()) => { if armed.is_some() { remove_state(&path)?; } Ok(()) },
+        Err(error) => {
+            if let Some(mut trial) = armed { rollback(&path, &mut trial)?; }
+            remove_state(&approval)?;
+            Err(error)
+        }
+    }
+}
+
+pub fn sleep(pre: bool) -> Result<(), String> {
+    if unsafe { libc::geteuid() } != 0 || std::env::var_os("PKEXEC_UID").is_some() {
+        return Err("internal AMD GPU operation".into());
+    }
+    crate::secure_dir("/run/centurion")?;
+    // Globally consume the cycle token before acquiring any lock. If either
+    // hook is interrupted or busy, a subsequent cycle cannot reuse its token.
+    const CYCLE: &str = "/run/centurion/amdgpu-sleep-cycle";
+    let token = if pre {
+        let token = read_trimmed(Path::new("/proc/sys/kernel/random/uuid")).map_err(|e| e.to_string())?;
+        crate::write_root_file(CYCLE, token.as_bytes())?;
+        token
+    } else {
+        let token = crate::read_root_file(CYCLE, 128);
+        remove_state(CYCLE)?;
+        let Some(token) = token else { return Ok(()); };
+        token
+    };
+    // Same lock used by tune-helper, so an Optimizations transaction cannot
+    // start while we inspect ownership or replay. Card locks are nested below it.
+    crate::secure_dir("/run/centurion/tune")?;
+    use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
+    let tune = std::fs::OpenOptions::new().create(true).read(true).write(true).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open("/run/centurion/tune/lock")
+        .map_err(|e| e.to_string())?;
+    if unsafe { libc::flock(tune.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err("Optimizations transaction busy".into());
+    }
+    for entry in std::fs::read_dir("/run/centurion").map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        let Some(slot_name) = name.to_str().and_then(|n| n.strip_prefix("amdgpu-approved-")).and_then(|n| n.strip_suffix(".json")) else { continue };
+        if slot(Path::new(slot_name)) != Some(slot_name) { continue; }
+        if let Err(e) = sleep_card(slot_name, pre, &token) {
+            crate::wlog::log("amdgpu sleep", &format!("{slot_name}: {e}"));
+        }
+    }
+    Ok(())
 }
 
 fn boot_ms() -> Result<i64, String> {
@@ -309,6 +621,9 @@ fn spawn_worker(slot: &str, trial: &Trial) -> Result<(), String> {
 
 fn rollback(path: &str, trial: &mut Trial) -> Result<(), String> {
     if trial.restored.is_some() { return Ok(()); }
+    if let Some(name) = slot(&trial.path) {
+        if let Err(e) = remove_state(&approval_path(name)) { crate::wlog::log("amdgpu resume", &e); }
+    }
     let card = canonical_in_sysfs(&trial.path).filter(|p| *p == trial.path)
         .and_then(|p| resolve_device(p).ok())
         .filter(|card| card.incarnation == trial.incarnation && card.pci_id == trial.pci_id);
@@ -384,14 +699,16 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
             let settings = req["settings"].as_object().ok_or("missing GPU settings")?;
             let owner = caller()?;
             let mut armed = None;
+            let resume_eligible = resume_allowed(&card).is_ok();
             let applied = apply(&card, settings, |backup| {
                 let id = read_trimmed(Path::new("/proc/sys/kernel/random/uuid"))
                     .map_err(|e| format!("cannot create GPU trial id: {e}"))?;
                 let trial = Trial {
                     id, owner, path: card.dev.clone(), incarnation: card.incarnation.clone(),
                     pci_id: card.pci_id.clone(),
-                    deadline_ms: boot_ms()? + SECONDS * 1000, backup, restored: None,
+                    deadline_ms: boot_ms()? + SECONDS * 1000, backup, restored: None, resume: None,
                 };
+                remove_state(&approval_path(slot_name))?;
                 // The worker cannot read this record before we release the device lock.
                 spawn_worker(slot_name, &trial)?;
                 save_state(&path, &trial)?;
@@ -399,9 +716,16 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
                 Ok(())
             });
             match (applied, armed) {
-                (Ok(done), Some(trial)) => Ok(json!({
-                    "ok": true, "applied": done, "trial": trial.id, "deadline_ms": trial.deadline_ms,
-                })),
+                (Ok(done), Some(mut trial)) => {
+                    if resume_eligible {
+                        trial.resume = candidate(&card, settings).ok();
+                        // Failure to record a candidate must not compromise the existing undo journal.
+                        if trial.resume.is_some() {
+                            if let Err(e) = save_state(&path, &trial) { crate::wlog::log("amdgpu resume", &e); }
+                        }
+                    }
+                    Ok(json!({"ok": true, "applied": done, "trial": trial.id, "deadline_ms": trial.deadline_ms}))
+                },
                 (Err(error), Some(mut trial)) => {
                     rollback(&path, &mut trial).map_err(|undo| format!("{error}; rollback: {undo}"))?;
                     Ok(json!({"ok": false, "error": error, "restored": trial.restored}))
@@ -413,7 +737,7 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
         Some("keep" | "revert") => {
             let mut trial = existing.ok_or("no matching AMD GPU trial")?;
             if req["trial"].as_str() != Some(trial.id.as_str())
-                || trial.owner != caller()? || trial.incarnation != card.incarnation || trial.path != card.dev
+                || trial.owner != caller()? || trial.incarnation != card.incarnation || trial.path != card.dev || trial.pci_id != card.pci_id
             {
                 return Err("no matching AMD GPU trial".into());
             }
@@ -422,8 +746,18 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
                     rollback(&path, &mut trial)?;
                     return Ok(json!({"ok": false, "error": "the AMD GPU trial expired", "restored": trial.restored}));
                 }
+                let mut resume_approved = false;
+                if req["resume"] == true {
+                    if let Some(saved) = trial.resume.take() {
+                        if resume_allowed(&card).is_ok() && observe(&card, &saved.settings).ok().as_ref() == Some(&saved.observed) {
+                            // Save before deleting the undo journal; if deletion fails the
+                            // pending journal prevents replay, and the worker can still undo.
+                            resume_approved = save_approval(&approval_path(slot_name), &saved).is_ok();
+                        }
+                    }
+                }
                 remove_state(&path)?;
-                return Ok(json!({"ok": true}));
+                return Ok(json!({"ok": true, "resume_approved": resume_approved}));
             }
             rollback(&path, &mut trial)?;
             Ok(json!({"ok": true, "restored": trial.restored}))
@@ -432,6 +766,7 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
             if existing.is_some_and(|trial| trial.restored.is_none()) {
                 return Err("revert or keep the pending AMD GPU trial before resetting".into());
             }
+            remove_state(&approval_path(slot_name))?;
             Ok(json!({"ok": true, "applied": reset(&card)?}))
         }
         _ => Err("unknown AMD GPU operation".into()),

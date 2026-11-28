@@ -1,6 +1,8 @@
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "amdgputab.h"
+#include <algorithm>
+#include "platformprofile.h"
 #include <utility>
 #include "charts.h"
 #include <QDateTime>
@@ -211,7 +213,7 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     navigationtargets::mark(frequencies, QStringLiteral("amd.frequency"), QStringLiteral("Frequency overview"), QStringLiteral("DPM VRAM frekans inceleme"));
     connect(frequencies, &QPushButton::clicked, this, &AmdGpuTab::frequencyOverview);
     liveRow->addWidget(frequencies);
-    auto *processes = new QPushButton(tr("VRAM by process…"));
+    auto *processes = new QPushButton(tr("GPU usage by process…"));
     connect(processes, &QPushButton::clicked, this, &AmdGpuTab::processVram);
     liveRow->addWidget(processes);
     recordButton_ = new QPushButton(tr("Record telemetry…"));
@@ -257,14 +259,18 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     auto *tb = new QHBoxLayout(trialBar_);
     trialLabel_ = new QLabel;
     tb->addWidget(trialLabel_, 1);
-    auto *keep = new QPushButton(QStringLiteral("Keep"));
+    auto *keep = new QPushButton(tr("Keep"));
+    auto *keepResume = new QPushButton(tr("Keep + resume"));
+    keepResume->setToolTip(tr("Keep these settings and allow safe reapplication after sleep in this boot only."));
     keep->setObjectName("btnAccent");
     auto *revert = new QPushButton(QStringLiteral("Revert now"));
     tb->addWidget(keep);
+    tb->addWidget(keepResume);
     tb->addWidget(revert);
     trialBar_->hide();
     outer->addWidget(trialBar_);
     connect(keep, &QPushButton::clicked, this, [this] { endTrial(true); });
+    connect(keepResume, &QPushButton::clicked, this, [this] { endTrial(true, false, true); });
     connect(revert, &QPushButton::clicked, this, [this] { endTrial(false); });
     trialTimer_ = new QTimer(this);
     trialTimer_->setInterval(1000);
@@ -942,17 +948,18 @@ void AmdGpuTab::processVram() {
     }
     const Card selected = *card();
     QDialog dialog(this);
-    dialog.setWindowTitle(tr("VRAM by process — %1").arg(selected.label));
+    dialog.setWindowTitle(tr("GPU usage by process — %1").arg(selected.label));
     auto *layout = new QVBoxLayout(&dialog);
     auto *summary = new QLabel(tr("Reading a snapshot…"));
     summary->setWordWrap(true);
     layout->addWidget(summary);
-    auto *table = new QTableWidget(0, 3);
-    table->setHorizontalHeaderLabels({tr("PID"), tr("Process"), tr("Resident VRAM")});
+    auto *table = new QTableWidget(0, 4);
+    table->setHorizontalHeaderLabels({tr("PID"), tr("Process"), tr("Resident VRAM"), tr("Engine usage")});
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     layout->addWidget(table);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     layout->addWidget(buttons);
@@ -969,7 +976,7 @@ void AmdGpuTab::processVram() {
             return;
         }
         const auto &result = **snapshot;
-        const QString scope = tr("Processes readable by your user. Shared buffers may appear under several processes.");
+        const QString scope = tr("Processes readable by your user. Shared buffers and clients may appear under several processes. Engine usage is relative to one engine and can exceed 100%; unavailable counters are not zero.");
         summary->setText(result.partial ? tr("Snapshot incomplete. %1").arg(scope)
             : result.processes.isEmpty() ? tr("No readable processes found for this GPU.") : scope);
         for (const auto &entry : result.processes) {
@@ -981,11 +988,15 @@ void AmdGpuTab::processVram() {
                 ? tr("%1 MiB").arg(QLocale().toString(double(*entry.residentBytes) / 1048576.0, 'f', 1))
                 : tr("Unavailable");
             table->setItem(row, 2, new QTableWidgetItem(memory));
+            QStringList engines;
+            for (auto it = entry.engineUsage.cbegin(); it != entry.engineUsage.cend(); ++it)
+                engines << QStringLiteral("%1: %2%").arg(it.key(), QLocale().toString(it.value(), 'f', 1));
+            table->setItem(row, 3, new QTableWidgetItem(engines.isEmpty() ? tr("Unavailable") : engines.join(QStringLiteral(" · "))));
         }
     });
     connect(worker, &QThread::finished, worker, &QObject::deleteLater);
     worker->start();
-    dialog.resize(650, 460);
+    dialog.resize(850, 460);
     dialog.exec();
 }
 
@@ -1039,7 +1050,8 @@ void AmdGpuTab::frequencyOverview() {
         struct Capture {
             std::optional<std::vector<topologyfields::Dpm>> core, memory;
             qint64 captured = -1;
-            QString utc;
+            QString utc, perfMode;
+            QByteArray profileTable;
             bool valid = false;
         };
         auto result = std::make_shared<Capture>();
@@ -1047,9 +1059,19 @@ void AmdGpuTab::frequencyOverview() {
         const auto started = bootMs();
         auto *worker = QThread::create([selected, result] {
             if (runtimeActive(selected)) {
-                result->core = readDpm(selected, false);
-                result->memory = readDpm(selected, true);
-                result->valid = runtimeActive(selected);
+                const QString modePath = selected.dev + QStringLiteral("/power_dpm_force_performance_level");
+                const auto before = pp::readText(modePath);
+                if (before && !before->isEmpty() && runtimeActive(selected)) {
+                    result->core = readDpm(selected, false);
+                    result->memory = readDpm(selected, true);
+                    if (runtimeActive(selected)) {
+                        const auto raw = readFile(selected.dev + QStringLiteral("/pp_power_profile_mode"));
+                        if (raw.size() < 65536 && runtimeActive(selected)) result->profileTable = raw;
+                    }
+                    const auto after = runtimeActive(selected) ? pp::readText(modePath) : std::nullopt;
+                    result->valid = after == before && runtimeActive(selected);
+                    result->perfMode = *before;
+                }
             }
             result->captured = bootMs();
             result->utc = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
@@ -1066,16 +1088,23 @@ void AmdGpuTab::frequencyOverview() {
             const auto *current = card();
             if (!result->valid || !current || current->name != selected.name || current->devicePath != selected.devicePath ||
                 current->incarnation != selected.incarnation || !sameDevice(selected)) {
-                dpmText->setText(tr("GPU inactive or identity unavailable")); return;
+                dpmText->setText(tr("GPU inactive, identity unavailable or performance mode changed/unreadable")); return;
             }
             QStringList lines;
+            lines << tr("Performance mode: %1").arg(result->perfMode);
+            lines << tr("Read-only: the active marker is instantaneous, not the enabled-state mask. The previous mask cannot be restored from this snapshot.");
             for (bool memory : {false, true}) {
                 lines << (memory ? tr("Memory DPM states") : tr("Core DPM states"));
                 const auto &states = memory ? result->memory : result->core;
                 if (!states) { lines << tr("Unavailable, inactive or unrecognized DPM format."); continue; }
                 for (const auto &state : *states) lines << tr("State %1: %2 MHz %3").arg(state.index).arg(state.mhz)
-                    .arg(state.active ? tr("(driver-marked active)") : QString());
+                    .arg(state.active ? tr("(driver-marked active at capture)") : QString());
+                if (std::none_of(states->cbegin(), states->cend(), [](const auto &s) { return s.active; }))
+                    lines << tr("No active state marked by the driver.");
             }
+            lines << tr("Driver power profile table (raw, read-only):");
+            lines << (result->profileTable.isEmpty() ? tr("Unavailable") : QString::fromUtf8(result->profileTable));
+            lines << tr("CUSTOM parameters are not decoded or writable; a model-specific layout and recoverable previous values are required.");
             lines << tr("Snapshot time: %1").arg(result->utc);
             dpmText->setText(lines.join(QLatin1Char('\n')));
         });
@@ -1205,13 +1234,14 @@ void AmdGpuTab::updateTrialCountdown() {
                          .arg((remaining + 999) / 1000));
 }
 
-void AmdGpuTab::endTrial(bool keep, bool nextStep) {
+void AmdGpuTab::endTrial(bool keep, bool nextStep, bool resume) {
     if (busy_ || trialId_.isEmpty() || !card()) return;
     const Card selected = *card();
     setBusy(true);
     trialBar_->setEnabled(false);
     auto req = gpuRequest(selected, keep ? QStringLiteral("keep") : QStringLiteral("revert"));
     req[QStringLiteral("trial")] = trialId_;
+    if (keep && resume && !nextStep) req[QStringLiteral("resume")] = true;
     privileged::run(privileged::helperPath(HELPER), req, this, [this, selected, keep, nextStep](const privileged::Result &r) {
         trialBar_->setEnabled(true);
         const auto fields = r.json.value(QStringLiteral("restored"));
@@ -1250,7 +1280,9 @@ void AmdGpuTab::endTrial(bool keep, bool nextStep) {
         if (kept.contains(QStringLiteral("power_cap_w"))) summary += QStringLiteral("%1%2 W").arg(summary.isEmpty() ? "" : ", ").arg(kept.value(QStringLiteral("power_cap_w")).toInt());
         QSettings(storePath(), QSettings::IniFormat).setValue(QStringLiteral("amdgpu/stable/") + selected.pciId, summary);
         stableLabel_->setText(tr("Last kept: %1").arg(summary));
-        status(tr("Kept. Save it as a profile to reuse it."), theme::OK);
+        status(r.json.value(QStringLiteral("resume_approved")).toBool()
+            ? tr("Kept. Eligible for safe resume reapplication this boot.")
+            : tr("Kept. Automatic resume reapplication is not enabled for this trial."), theme::OK);
         if (nextStep) undervoltStep();
     });
 }

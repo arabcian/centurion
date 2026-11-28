@@ -63,7 +63,7 @@ private:
     void apply(const QJsonObject &settings);
     void resetCard();
     void updateTrialCountdown();
-    void endTrial(bool keep, bool nextStep = false);
+    void endTrial(bool keep, bool nextStep = false, bool resume = false);
     void undervoltStep();
     void applyPreset(int which);
 

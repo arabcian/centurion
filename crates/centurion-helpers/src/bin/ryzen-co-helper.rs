@@ -6,6 +6,8 @@
 //!   {"op": "reset"}
 //!   {"op": "preview", "action": "set_coall", "params": {"value": -20}}
 //!       Also accepts set_coper_batch and reset. Validates without opening the SMU.
+//!   {"op": "readback_status"}
+//!       CPU identification only; no mailbox commands, no inferred live values.
 //!   {"op": "probe"}
 //!       read-only: detected family, SMU transport, kernel lockdown, allowed offset range (no CO write).
 //!   {"op": "monitor_stream", "params": {"interval_ms": n, "limits": bool}}   ("limits": + PM table head, see pmtable)
@@ -55,6 +57,20 @@ fn require_int(v: Option<&Value>, name: &str, lo: i64, hi: i64) -> Result<i64, I
 
 fn open_smu() -> Result<Smu, Value> {
     Smu::open().map_err(|e| json!({"ok": false, "error": e, "message": e}))
+}
+
+fn readback_status() -> Value {
+    let spec = match smu::host_spec() {
+        Ok(s) => s,
+        Err(e) => return json!({"ok": false, "error": e, "live_readback": false}),
+    };
+    let reason = match spec.family {
+        smu::Family::FireRange => "Mobile Fire Range read opcode and physical slot mapping are not verified; desktop Granite Ridge is not sufficient evidence.",
+        smu::Family::StrixHalo => "Reference Strix Halo firmware returned a constant invalid CO margin; no verified replacement read opcode.",
+        _ => "No Centurion-verified live CO read transport, firmware and slot mapping combination.",
+    };
+    json!({"ok": true, "family": spec.name, "live_readback": false,
+        "physical_slot_map_verified": false, "verification": "unavailable", "reason": reason})
 }
 
 fn op_probe(_: &Map<String, Value>) -> Result<Value, Invalid> {
@@ -142,7 +158,8 @@ fn preview(op: &str, params: &Map<String, Value>) -> Result<Value, Invalid> {
         }
         _ => return Err(Invalid("preview supports only Curve Optimizer writes".into())),
     };
-    Ok(json!({"ok": true, "dry_run": true, "family": spec.name, "op": op, "plan": plan}))
+    Ok(json!({"ok": true, "dry_run": true, "family": spec.name, "op": op, "plan": plan,
+        "live_readback": false, "physical_slot_map_verified": false}))
 }
 
 fn op_set_coper_batch(p: &Map<String, Value>) -> Result<Value, Invalid> {
@@ -152,7 +169,10 @@ fn op_set_coper_batch(p: &Map<String, Value>) -> Result<Value, Invalid> {
 
     // The SMU cannot be read back, so the value to restore is the caller's "prev" (the last applied
     // offset it knows of) and otherwise 0 = stock.
-    let prevs: Vec<Option<i64>> = entries.iter().map(|e| e.get("prev").and_then(Value::as_i64).filter(|v| (CO_MIN..=CO_MAX).contains(v))).collect();
+    let prevs: Vec<Option<i64>> = entries.iter().zip(&validated).map(|(e, &(ccd, ccx, core, _))| {
+        e.get("prev").and_then(Value::as_i64)
+            .filter(|&v| smu.spec().check_coper(ccd, ccx, core, v).is_ok())
+    }).collect();
     // Stock first: cores the batch does not name must not keep the previous profile's offsets.
     // ("reset": false opts out.) Rolling back then means all-core 0, since the old state is gone.
     let reset_first = reset_before_batch(p);
@@ -266,6 +286,7 @@ fn run() -> Value {
         Some(Value::Object(m)) => m,
         _ => return json!({"ok": false, "error": "params must be a JSON object"}),
     };
+    if op == "readback_status" { return readback_status(); }
     if op == "preview" {
         let action = obj["action"].as_str().unwrap_or("");
         return preview(action, params).unwrap_or_else(|Invalid(m)|
@@ -319,7 +340,9 @@ fn run() -> Value {
 /// A failed write can leave the hardware different from its last recorded state.
 fn failure_state(out: &Value) -> Option<Value> {
     match out["state"].as_str() {
-        Some("original") => None,
+        // Caller-supplied rollback values are not hardware evidence and can
+        // differ from the last acknowledged record. Invalidate that record.
+        Some("original") => Some(json!({"state": "unknown"})),
         Some("stock") => Some(json!({"state": "reset"})),
         Some(_) => Some(json!({"state": "unknown"})),
         None if out.get("applied").is_some() => Some(json!({"state": "unknown"})),
@@ -418,7 +441,7 @@ mod state_tests {
 
     #[test]
     fn failed_writes_never_leave_a_stale_stock_record() {
-        assert_eq!(failure_state(&json!({"ok": false, "state": "original"})), None);
+        assert_eq!(failure_state(&json!({"ok": false, "state": "original"})), Some(json!({"state": "unknown"})));
         assert_eq!(failure_state(&json!({"ok": false, "state": "stock"})), Some(json!({"state": "reset"})));
         for st in ["unknown", "partial_original"] {
             assert_eq!(failure_state(&json!({"ok": false, "state": st})), Some(json!({"state": "unknown"})));
