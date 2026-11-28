@@ -16,6 +16,7 @@
 class QCheckBox;
 class QComboBox;
 class QFrame;
+class QFile;
 class QGridLayout;
 class QLabel;
 class QPushButton;
@@ -49,6 +50,9 @@ private:
     void fill(const QJsonObject &s);
     void updateBanner();
     void pollLive();
+    void toggleRecording();
+    void stopRecording();
+    void recordSample(const amdgpu::Card &card, const amdgpu::Live *sample, qint64 bootTime);
     void frequencyOverview();
     void processVram();
     void refreshPpd();
@@ -85,6 +89,8 @@ private:
     QWidget *form_ = nullptr;
     QFrame *trialBar_;
     QLabel *trialLabel_;
+    QPushButton *recordButton_;
+    QFile *recording_ = nullptr;
     QPushButton *applyBtn_, *resetBtn_, *uvBtn_;
     QTimer *liveTimer_, *trialTimer_;
     QLabel *ppdLabel_;
