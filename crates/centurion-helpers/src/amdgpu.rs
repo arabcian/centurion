@@ -377,13 +377,19 @@ fn od_marker(card: &Card) -> String {
     format!("/run/centurion/amdgpu-od-{slot}")
 }
 
-/// The Optimizations row "iGPU DPM level" (gpu.amdgpu_dpm) is applied: it is in tune-helper's baseline.
-/// That row then owns power_dpm_force_performance_level. Both this helper and that row used to write the
-/// file, each undoing the other (every apply here ended with "auto" unless told otherwise).
-fn tune_owns_level() -> bool {
+const LEVEL_FILE: &str = "power_dpm_force_performance_level";
+
+/// Optimizations records the canonical sysfs path of each device it changed.
+/// A baseline for one Radeon must not claim the performance level of another.
+fn tune_owns_level(card: &Card) -> bool {
+    let Some(path) = canonical_in_sysfs(&card.dev.join(LEVEL_FILE)) else { return false };
     crate::read_root_file("/run/centurion/tune/state.json", 8 << 20)
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .is_some_and(|v| v["baseline"].as_array().is_some_and(|b| b.iter().any(|e| e[0] == "gpu.amdgpu_dpm")))
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .is_some_and(|state| state["baseline"].as_array().is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry[0] == "gpu.amdgpu_dpm" && entry[1].as_str().map(Path::new) == Some(path.as_path())
+            })
+        }))
 }
 
 const FAN_DIR: &str = "gpu_od/fan_ctrl";
@@ -438,7 +444,7 @@ fn apply(
     s: &Map<String, Value>,
     arm: impl FnOnce(trial::Rollback) -> Result<(), String>,
 ) -> Result<Vec<String>, String> {
-    let has_level = card.dev.join("power_dpm_force_performance_level").exists();
+    let has_level = card.dev.join(LEVEL_FILE).exists();
     let level = match s.get("perf_level").and_then(Value::as_str) {
         None => None,
         Some(l) if PERF_LEVELS.contains(&l) => Some(l),
@@ -460,8 +466,13 @@ fn apply(
     };
     // A profile only sticks under `manual`. The default profile does not need
     // it, so "auto + BOOTUP_DEFAULT" (the stock state) stays auto.
-    let profile_needs_manual = profile.as_ref().is_some_and(|p| p.1 != "BOOTUP_DEFAULT");
-    let profile_write = profile.as_ref().filter(|p| !p.2 || profile_needs_manual).map(|p| p.0);
+    let owned = has_level && tune_owns_level(card);
+    let manual_profile = profile.as_ref().is_some_and(|p| p.1 != "BOOTUP_DEFAULT");
+    let profile_needs_manual = manual_profile && !owned;
+    let profile_blocked = manual_profile && owned && profile.as_ref().is_some_and(|p| !p.2);
+    let profile_write = profile.as_ref()
+        .filter(|p| profile_needs_manual || (!manual_profile && !p.2))
+        .map(|p| p.0);
     let cap_uw = match s.get("power_cap_w").filter(|v| !v.is_null()) {
         None => None,
         Some(v) => {
@@ -491,17 +502,17 @@ fn apply(
     // fan curve or the power limit on a stock table.
     let marker = od_marker(card);
     let od_write = od_present && (!od.is_empty() || Path::new(&marker).exists());
-    let prev_level = if has_level { read(card, "power_dpm_force_performance_level").map(|s| s.trim().to_owned()) } else { None };
-    let went_manual = has_level && (od_write || profile_write.is_some());
+    let prev_level = if has_level { read(card, LEVEL_FILE) } else { None };
+    let prev = prev_level.as_deref().map(str::trim).filter(|level| PERF_LEVELS.contains(level));
+    let uses_manual = has_level && (od_write || profile_write.is_some());
+    let went_manual = uses_manual && prev != Some("manual");
     let backup = trial::Rollback::capture(
         card, od_write.then_some(&table), &fan, cap_uw.is_some(),
-        profile_write.is_some(), has_level && (went_manual || level.is_some()),
+        profile_write.is_some(), has_level && (uses_manual || (!owned && level.is_some())),
     )?;
     arm(backup)?;
     let mut done = Vec::new();
-    if went_manual {
-        put(card, "power_dpm_force_performance_level", "manual")?;
-    }
+    if went_manual { put(card, LEVEL_FILE, "manual")?; }
     if od_write {
         // Start from stock so the request is the whole state.
         put(card, "pp_od_clk_voltage", "r")?;
@@ -525,22 +536,21 @@ fn apply(
         put(card, "pp_power_profile_mode", &idx.to_string())?;
         done.push(format!("power profile {}", profile.as_ref().map_or(String::new(), |p| p.1.to_lowercase())));
     }
+    if profile_blocked {
+        done.push("power profile unchanged: Optimizations manages this GPU's DPM level".into());
+    }
     if has_level {
-        // One owner for the performance level: while the Optimizations row is applied its value is put
-        // back after our own detour through `manual`; otherwise the request's level, and without one
-        // the level that was set before (not a blanket "auto").
-        let owned = tune_owns_level();
-        let prev = prev_level.as_deref().filter(|l| PERF_LEVELS.contains(l));
-        let want = if profile_needs_manual { Some("manual") }
-                   else if owned { if went_manual { prev } else { None } }
-                   else if let Some(l) = level { Some(l) }
+        let want = if owned { if went_manual { prev } else { None } }
+                   else if profile_needs_manual { Some("manual") }
+                   else if level.is_some() { level }
                    else if went_manual { prev.or(Some("auto")) } else { None };
-        if let Some(w) = want {
-            put(card, "power_dpm_force_performance_level", w)?;
-            done.push(format!("performance level {w}"));
+        let current = if went_manual { Some("manual") } else { prev };
+        if let Some(value) = want.filter(|&value| Some(value) != current) {
+            put(card, LEVEL_FILE, value)?;
+            done.push(format!("performance level {value}"));
         }
-        if owned && !profile_needs_manual && level.is_some_and(|l| Some(l) != prev) {
-            done.push("performance level left as it is: the Optimizations row \"iGPU DPM level\" is applied and owns it".into());
+        if owned && level.is_some_and(|level| Some(level) != prev) {
+            done.push("performance level unchanged: Optimizations manages this GPU's DPM level".into());
         }
     }
     Ok(done)
@@ -553,10 +563,9 @@ fn reset(card: &Card) -> Result<Vec<String>, String> {
         Ok(()) => log.push(field.to_owned()),
         Err(error) => errors.push(format!("{field}: {error}")),
     };
-    let level_file = "power_dpm_force_performance_level";
-    let has_level = card.dev.join(level_file).exists();
-    let prev = read(card, level_file);
-    let manual = if has_level { put(card, level_file, "manual") } else { Ok(()) };
+    let has_level = card.dev.join(LEVEL_FILE).exists();
+    let prev = read(card, LEVEL_FILE);
+    let manual = if has_level { put(card, LEVEL_FILE, "manual") } else { Ok(()) };
     if manual.is_ok() {
         let od_file = "pp_od_clk_voltage";
         if read(card, od_file).is_some_and(|text| !text.trim_matches(|c: char| c == '\0' || c.is_whitespace()).is_empty()) {
@@ -589,8 +598,8 @@ fn reset(card: &Card) -> Result<Vec<String>, String> {
     }
     if has_level {
         let previous = prev.as_deref().map(str::trim).filter(|level| PERF_LEVELS.contains(level));
-        let back = if tune_owns_level() { previous.unwrap_or("auto") } else { "auto" };
-        record(&format!("performance level {back}"), put(card, level_file, back));
+        let back = if tune_owns_level(card) { previous.unwrap_or("auto") } else { "auto" };
+        record(&format!("performance level {back}"), put(card, LEVEL_FILE, back));
     }
     if errors.is_empty() { Ok(log) } else { Err(errors.join("; ")) }
 }

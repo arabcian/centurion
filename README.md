@@ -39,6 +39,12 @@ Tabs appear only when the hardware, driver or tool behind them exists.
 | **Lighting** *(Spectrum, or 4-zone RGB)* | Spectrum keyboards: per-key RGB on a drawing of your own keyboard, firmware effects, 6 hardware profiles, brightness, lid logo, accent lights. 4-zone RGB keyboards: effect, speed, brightness and four zone colours. |
 | **Health** | *Monitor* (Xid / GSP / MCE / AER / lockup events, kept across boots) · *Curve stability* (errors per CPU / GPU curve profile, optional auto-reset; memory, GPU and per-core / all-core CPU tests) · *Sleep* (per-sleep drain, wake source, hardware-sleep share, wake-source switches, suggestions for wake sources that keep waking the machine with the lid closed) · *Battery use* (time left, drain per scene, capacity history) · *dGPU power* (D3cold / runtime-PM report) · *Network* (connections, firewall with default inbound/outbound policies and port rules, IP blacklist, Wine/.exe guard, connection log, whois / DNS / port lookup) · system tool pages (Sensors, CPU, Memory, DMI, PCI, PCIe detail, USB, Storage, SMART, NVIDIA, Graphics, Kernel, Battery) · *Kernel log* (history across boots) · *Backup* (Centurion configuration + full system image, with restore; automatic weekly configuration backup, system-image reminder). |
 
+On the **AMD GPU** tab, Power Profiles status shows whether its AMD GPU DPM
+action can change performance levels on a power profile switch. On daemons
+that expose the action, you can disable or re-enable it system-wide from
+this tab. Centurion changes it only after confirmation and reads the
+action back. The other Power Profiles actions are left alone.
+
 The **tray menu** carries the everyday actions: Scene (with auto-switch and
 pause), Power Profile, CPU Curve, CPU Undervolt (Intel), GPU Curve,
 Optimizations, Keyboard Lighting, Fans, Show / Hide, Quit. Every setting has a

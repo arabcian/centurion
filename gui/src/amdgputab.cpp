@@ -4,6 +4,12 @@
 #include <utility>
 #include "charts.h"
 #include <QDateTime>
+#include <QDBusArgument>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QDBusServiceWatcher>
 #include "privileged.h"
 #include "theme.h"
 #include <QApplication>
@@ -102,6 +108,37 @@ static QString kindName(Od::Kind k) {
     return QStringLiteral("not available");
 }
 
+namespace {
+const auto PPD = QStringLiteral("org.freedesktop.UPower.PowerProfiles");
+const auto PPD_PATH = QStringLiteral("/org/freedesktop/UPower/PowerProfiles");
+const auto PROPERTIES = QStringLiteral("org.freedesktop.DBus.Properties");
+const auto DPM_ACTION = QStringLiteral("amdgpu_dpm");
+
+// A property of type aa{sv} inside GetAll is returned as a QDBusArgument.
+QList<QVariantMap> ppdRows(const QVariant &value) {
+    if (value.metaType() != QMetaType::fromType<QDBusArgument>()) return {};
+    const auto argument = value.value<QDBusArgument>();
+    if (argument.currentSignature() != QLatin1String("aa{sv}")) return {};
+    QList<QVariantMap> rows;
+    argument.beginArray();
+    while (!argument.atEnd()) {
+        QVariantMap row;
+        argument >> row;
+        rows.append(std::move(row));
+    }
+    argument.endArray();
+    return rows;
+}
+
+bool ppdIsTuned(const QVariant &profiles) {
+    for (const auto &profile : ppdRows(profiles)) {
+        const QString driver = profile.value(QStringLiteral("Driver")).toString();
+        if (driver == QLatin1String("tuned") || driver == QLatin1String("tuned-ppd")) return true;
+    }
+    return false;
+}
+}
+
 // ── construction ────────────────────────────────────────────────────────────
 
 AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
@@ -173,6 +210,27 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     connect(frequencies, &QPushButton::clicked, this, &AmdGpuTab::frequencyOverview);
     liveRow->addWidget(frequencies);
     outer->addLayout(liveRow);
+
+    auto *ppdRow = new QHBoxLayout;
+    ppdLabel_ = new QLabel(tr("Checking the Power Profiles AMD GPU action…"));
+    ppdLabel_->setTextFormat(Qt::PlainText);
+    ppdLabel_->setWordWrap(true);
+    ppdRow->addWidget(ppdLabel_, 1);
+    ppdButton_ = new QPushButton;
+    ppdButton_->hide();
+    ppdRow->addWidget(ppdButton_);
+    outer->addLayout(ppdRow);
+    connect(ppdButton_, &QPushButton::clicked, this, &AmdGpuTab::togglePpdDpm);
+    auto bus = QDBusConnection::systemBus();
+    bus.connect(PPD, PPD_PATH, PROPERTIES, QStringLiteral("PropertiesChanged"), this,
+                SLOT(ppdPropertiesChanged(QString,QVariantMap,QStringList)));
+    auto *service = new QDBusServiceWatcher(PPD, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(service, &QDBusServiceWatcher::serviceOwnerChanged, this, [this] {
+        ppdDpmEnabled_.reset();
+        ppdOwner_.clear();
+        updatePpdButton();
+        if (isVisible()) refreshPpd();
+    });
 
     auto *scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
@@ -267,12 +325,145 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
 
 void AmdGpuTab::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
+    refreshPpd();
     pollLive();
     liveTimer_->start();
 }
 void AmdGpuTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     liveTimer_->stop();
+}
+
+void AmdGpuTab::ppdPropertiesChanged(const QString &interface, const QVariantMap &changed,
+                                      const QStringList &invalidated) {
+    if (!isVisible() || interface != PPD) return;
+    const auto actions = QStringLiteral("ActionsInfo");
+    const auto profiles = QStringLiteral("Profiles");
+    if (changed.contains(actions) || changed.contains(profiles) ||
+        invalidated.contains(actions) || invalidated.contains(profiles)) refreshPpd();
+}
+
+void AmdGpuTab::refreshPpd() {
+    if (ppdReading_ || ppdChanging_) {
+        ppdRefreshPending_ = true;
+        return;
+    }
+    ppdReading_ = true;
+    ppdRefreshPending_ = false;
+    updatePpdButton();
+    const auto bus = QDBusConnection::systemBus();
+    const auto dbus = QStringLiteral("org.freedesktop.DBus");
+    auto nameOwner = QDBusMessage::createMethodCall(dbus, QStringLiteral("/org/freedesktop/DBus"),
+                                                   dbus, QStringLiteral("GetNameOwner"));
+    nameOwner << PPD;
+    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(nameOwner, 3000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, bus](QDBusPendingCallWatcher *done) {
+        const QDBusPendingReply<QString> result = *done;
+        done->deleteLater();
+        if (result.isError()) {
+            completePpdRead({}, {}, result.error().message());
+            return;
+        }
+        const QString owner = result.value();
+        auto request = QDBusMessage::createMethodCall(owner, PPD_PATH, PROPERTIES, QStringLiteral("GetAll"));
+        request.setAutoStartService(false);
+        request << PPD;
+        auto *properties = new QDBusPendingCallWatcher(bus.asyncCall(request, 3000), this);
+        connect(properties, &QDBusPendingCallWatcher::finished, this, [this, owner](QDBusPendingCallWatcher *reply) {
+            const QDBusPendingReply<QVariantMap> state = *reply;
+            reply->deleteLater();
+            if (state.isError()) completePpdRead({}, {}, state.error().message());
+            else completePpdRead(owner, state.value(), {});
+        });
+    });
+}
+
+void AmdGpuTab::completePpdRead(const QString &owner, const QVariantMap &properties, const QString &error) {
+    ppdReading_ = false;
+    if (ppdRefreshPending_ && isVisible()) {
+        refreshPpd();
+        return;
+    }
+    ppdDpmEnabled_.reset();
+    ppdOwner_.clear();
+    ppdLabel_->setToolTip(error);
+    if (owner.isEmpty()) {
+        ppdLabel_->setText(tr("Power Profiles AMD GPU status unavailable."));
+    } else if (ppdIsTuned(properties.value(QStringLiteral("Profiles")))) {
+        ppdLabel_->setText(tr("tuned-ppd provides the power profiles. AMD GPU action controls are unavailable."));
+    } else {
+        for (const auto &action : ppdRows(properties.value(QStringLiteral("ActionsInfo")))) {
+            const auto name = action.value(QStringLiteral("Name"), action.value(QStringLiteral("Action")));
+            const auto enabled = action.value(QStringLiteral("Enabled"));
+            if (name.toString() == DPM_ACTION && enabled.metaType().id() == QMetaType::Bool) {
+                ppdDpmEnabled_ = enabled.toBool();
+                ppdOwner_ = owner;
+                break;
+            }
+        }
+        if (!ppdDpmEnabled_) {
+            ppdLabel_->setText(tr("Power Profiles exposes no configurable AMD GPU action."));
+        } else {
+            ppdLabel_->setText(*ppdDpmEnabled_
+                ? tr("Power Profiles can change AMD GPU performance levels when switching power profiles.")
+                : tr("Power Profiles AMD GPU action is disabled."));
+        }
+    }
+    if (ppdExpected_) {
+        if (ppdOwner_ != ppdExpectedOwner_ || ppdDpmEnabled_ != ppdExpected_)
+            status(tr("The Power Profiles AMD GPU action change could not be confirmed."), theme::WARN);
+        else
+            status({});
+        ppdExpected_.reset();
+        ppdExpectedOwner_.clear();
+        setBusy(busy_);
+    } else {
+        updatePpdButton();
+    }
+}
+
+void AmdGpuTab::updatePpdButton() {
+    const bool available = ppdDpmEnabled_.has_value() && ppdOwner_.startsWith(QLatin1Char(':'));
+    ppdButton_->setVisible(available);
+    if (available) ppdButton_->setText(*ppdDpmEnabled_
+        ? tr("Disable AMD GPU action…") : tr("Enable AMD GPU action…"));
+    ppdButton_->setEnabled(available && !busy_ && trialId_.isEmpty() &&
+                            !ppdReading_ && !ppdChanging_ && !ppdExpected_);
+}
+
+void AmdGpuTab::togglePpdDpm() {
+    if (!ppdButton_->isEnabled() || !ppdDpmEnabled_) return;
+    const bool wasEnabled = *ppdDpmEnabled_;
+    const QString owner = ppdOwner_;
+    const QString question = wasEnabled
+        ? tr("Disable the Power Profiles AMD GPU action system-wide? Power Profiles will stop managing AMD GPU performance levels.")
+        : tr("Enable the Power Profiles AMD GPU action system-wide? The current power profile may immediately change AMD GPU performance levels.");
+    if (QMessageBox::question(this, tr("Power Profiles AMD GPU action"), question,
+                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
+    if (!ppdButton_->isEnabled() || ppdDpmEnabled_ != wasEnabled || ppdOwner_ != owner) return;
+    ppdChanging_ = true;
+    setBusy(busy_);
+    // Address the process that supplied the state, so a replacement daemon
+    // cannot receive a decision made for the old instance.
+    auto request = QDBusMessage::createMethodCall(owner, PPD_PATH, PPD, QStringLiteral("SetActionEnabled"));
+    request.setAutoStartService(false);
+    request.setInteractiveAuthorizationAllowed(true);
+    request << DPM_ACTION << !wasEnabled;
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(request, 60000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, owner, wasEnabled](QDBusPendingCallWatcher *done) {
+        const QDBusPendingReply<> result = *done;
+        done->deleteLater();
+        ppdChanging_ = false;
+        if (result.isError()) {
+            status(tr("Power Profiles action change failed. %1").arg(result.error().message()), theme::DANGER);
+        } else {
+            ppdExpected_ = !wasEnabled;
+            ppdExpectedOwner_ = owner;
+        }
+        setBusy(busy_);
+        refreshPpd();
+    });
 }
 
 const Card *AmdGpuTab::card() const {
@@ -758,24 +949,29 @@ static QStringList rollbackDetails(const QJsonArray &fields) {
         const auto state = field.value(QStringLiteral("state")).toString();
         if (state == QLatin1String("previous")) continue;
         const auto name = field.value(QStringLiteral("field")).toString();
-        details << (state == QLatin1String("driver_default")
-                    ? AmdGpuTab::tr("%1 returned to the driver default").arg(name)
-                    : AmdGpuTab::tr("%1 could not be verified (%2)").arg(
-                          name, field.value(QStringLiteral("detail")).toString()));
+        const auto detail = field.value(QStringLiteral("detail")).toString();
+        if (state == QLatin1String("driver_default"))
+            details << AmdGpuTab::tr("%1 returned to the driver default").arg(name);
+        else if (state == QLatin1String("managed"))
+            details << AmdGpuTab::tr("Optimizations still manages the performance level (%1)").arg(detail);
+        else
+            details << AmdGpuTab::tr("%1 could not be verified (%2)").arg(name, detail);
     }
     return details;
 }
 
 void AmdGpuTab::setBusy(bool b) {
     busy_ = b;
-    const bool editing = !b && unlock::Manager::instance().unlocked();
+    const bool ppdChange = ppdChanging_ || ppdExpected_.has_value();
+    const bool editing = !b && !ppdChange && unlock::Manager::instance().unlocked();
     const bool trial = !trialId_.isEmpty();
     applyBtn_->setEnabled(editing && !trial);
     uvBtn_->setEnabled(editing);
     presetCombo_->setEnabled(editing && !trial);
     if (form_) form_->setEnabled(editing && !trial);
-    resetBtn_->setEnabled(!b && !trial);
+    resetBtn_->setEnabled(!b && !trial && !ppdChange);
     cardCombo_->setEnabled(!b && !trial);
+    updatePpdButton();
 }
 
 void AmdGpuTab::status(const QString &msg, const char *color) {
@@ -784,7 +980,7 @@ void AmdGpuTab::status(const QString &msg, const char *color) {
 }
 
 void AmdGpuTab::apply(const QJsonObject &settings) {
-    if (busy_ || !card() || !trialId_.isEmpty()) return;
+    if (busy_ || ppdChanging_ || ppdExpected_ || !card() || !trialId_.isEmpty()) return;
     const Card selected = *card();
     setBusy(true);
     status(tr("Applying…"));
@@ -821,7 +1017,9 @@ void AmdGpuTab::apply(const QJsonObject &settings) {
     });
 }
 
-bool AmdGpuTab::operationActive() const { return busy_ || !trialId_.isEmpty(); }
+bool AmdGpuTab::operationActive() const {
+    return busy_ || ppdChanging_ || ppdExpected_.has_value() || !trialId_.isEmpty();
+}
 
 void AmdGpuTab::updateTrialCountdown() {
     const qint64 now = bootMs();
@@ -889,7 +1087,7 @@ void AmdGpuTab::endTrial(bool keep, bool nextStep) {
 }
 
 void AmdGpuTab::resetCard() {
-    if (busy_ || !card() || !trialId_.isEmpty()) return;
+    if (busy_ || ppdChanging_ || ppdExpected_ || !card() || !trialId_.isEmpty()) return;
     const Card selected = *card();
     setBusy(true);
     privileged::run(privileged::helperPath(HELPER), gpuRequest(selected, QStringLiteral("reset")), this,
@@ -907,7 +1105,7 @@ void AmdGpuTab::resetCard() {
 }
 
 void AmdGpuTab::undervoltStep() {
-    if (!voltOffset_ || busy_) return;
+    if (!voltOffset_ || busy_ || ppdChanging_ || ppdExpected_) return;
     if (voltOffset_->value() - UV_STEP_MV < voltOffset_->minimum()) {
         status(tr("Already at the driver's lowest offset."), theme::WARN);
         return;

@@ -10,6 +10,7 @@
 // the previous settings unless confirmed before the helper deadline.
 #include "amdgpu.h"
 #include <QJsonObject>
+#include <QVariantMap>
 #include <QWidget>
 
 class QCheckBox;
@@ -35,6 +36,9 @@ protected:
     void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;
 
+private Q_SLOTS:
+    void ppdPropertiesChanged(const QString &interface, const QVariantMap &changed, const QStringList &invalidated);
+
 private:
     using Pair = QPair<QSpinBox *, QSpinBox *>;
     const amdgpu::Card *card() const;
@@ -46,6 +50,10 @@ private:
     void updateBanner();
     void pollLive();
     void frequencyOverview();
+    void refreshPpd();
+    void completePpdRead(const QString &owner, const QVariantMap &properties, const QString &error);
+    void togglePpdDpm();
+    void updatePpdButton();
 
     void apply(const QJsonObject &settings);
     void resetCard();
@@ -78,6 +86,15 @@ private:
     QLabel *trialLabel_;
     QPushButton *applyBtn_, *resetBtn_, *uvBtn_;
     QTimer *liveTimer_, *trialTimer_;
+    QLabel *ppdLabel_;
+    QPushButton *ppdButton_;
+    QString ppdOwner_;
+    std::optional<bool> ppdDpmEnabled_;
+    std::optional<bool> ppdExpected_;
+    QString ppdExpectedOwner_;
+    bool ppdReading_ = false;
+    bool ppdChanging_ = false;
+    bool ppdRefreshPending_ = false;
     bool busy_ = false;
     bool dpmPending_ = false; // at most one read worker, including after dialog closure
 

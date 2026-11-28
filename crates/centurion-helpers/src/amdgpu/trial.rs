@@ -130,7 +130,7 @@ impl Rollback {
             Some(index)
         } else { None };
         let level = if level {
-            Some(read_trimmed(&card.dev.join("power_dpm_force_performance_level"))
+            Some(read_trimmed(&card.dev.join(LEVEL_FILE))
                 .ok().filter(|value| PERF_LEVELS.contains(&value.as_str())).ok_or("previous performance level unavailable")?)
         } else { None };
         card.recheck()?;
@@ -148,8 +148,20 @@ impl Rollback {
             };
             results.push(Restored { field: field.to_owned(), state: state.to_owned(), detail });
         };
-        if (self.od.is_some() || self.profile.is_some()) && self.level.is_some() {
-            if let Err(e) = put(card, "power_dpm_force_performance_level", "manual") {
+        let owned_level = self.level.is_some() && tune_owns_level(card);
+        let current_level = read_trimmed(&card.dev.join(LEVEL_FILE)).ok();
+        let level = if owned_level {
+            current_level.as_deref().filter(|value| PERF_LEVELS.contains(value))
+        } else {
+            self.level.as_deref()
+        };
+        if owned_level && level.is_none() {
+            record("performance level", Err("Optimizations owns the level, but its live value is unavailable".into()), false);
+        }
+        if (self.od.is_some() || self.profile.is_some()) && level.is_some()
+            && current_level.as_deref() != Some("manual")
+        {
+            if let Err(e) = put(card, LEVEL_FILE, "manual") {
                 record("manual performance mode", Err(e), false);
             }
         }
@@ -205,10 +217,18 @@ impl Rollback {
                 .map(|()| current_profile(card).is_some_and(|p| p.0 == index));
             record("power profile", result, false);
         }
-        if let Some(level) = &self.level {
-            let file = "power_dpm_force_performance_level";
-            let result = put(card, file, level).map(|()| read(card, file).is_some_and(|s| s.trim() == level.as_str()));
-            record("performance level", result, false);
+        if let Some(level) = level {
+            let matches = || read(card, LEVEL_FILE).is_some_and(|current| current.trim() == level);
+            let result = if matches() { Ok(true) } else { put(card, LEVEL_FILE, level).map(|()| matches()) };
+            if owned_level && self.level.as_deref() != Some(level) && result == Ok(true) {
+                results.push(Restored {
+                    field: "performance level".into(),
+                    state: "managed".into(),
+                    detail: Some(level.to_owned()),
+                });
+            } else {
+                record("performance level", result, false);
+            }
         }
         results
     }
