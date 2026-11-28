@@ -1,9 +1,9 @@
-# Kod incelemesi — devir tablosu (2026-11-28, oturum 2 sonu)
+# Kod incelemesi — devir tablosu (2026-11-28, oturum 3)
 
 Yeni oturum buradan devam eder. Ayrıntılı bulgular, okunan dosyalar ve ölü kod listesi `docs/review/REVIEW_LOG.md`'de.
-Dal: `experimental`. Oturum 2 sonunda `main` (`c0d4d3f`, experimental'ın merge'ü) ile `experimental` aynı koddan; fark yalnızca bu devir
-belgesini güncelleyen son commit (yalnızca experimental'da). experimental'ın son kod commit'i `bfb3ee9`. Başka araçlar (Codex) da `main`'e commit atıyor: başlarken iki dalı
-da `git fetch` et, `git log origin/experimental..origin/main` ile main'de fazladan commit var mı bak, varsa kullanıcıya sor.
+Dal: `experimental`. Oturum 3'ün son kod commit'i `43bee2a` (yalnızca experimental'da; main `c0d4d3f`'te). Başka araçlar (Codex) da
+`main`'e commit atıyor: başlarken iki dalı da `git fetch` et, `git log origin/experimental..origin/main` ile main'de fazladan commit var
+mı bak, varsa kullanıcıya sor. Container'ın yerel klonu eskiyse (oturum 3'te ortak geçmişi olmayan b745ba0'dı) uzak dala geç.
 
 ## 1. Kurallar (kullanıcının talimatı, özet)
 
@@ -24,7 +24,7 @@ da `git fetch` et, `git log origin/experimental..origin/main` ile main'de fazlad
 
 | Adım | Komut | Son sonuç |
 |---|---|---|
-| Rust test | `cargo test --workspace --locked` | 739 geçti / 0 kaldı / 9 atlandı |
+| Rust test | `cargo test --workspace --locked` | 739 geçti / 0 kaldı / 9 atlandı (43bee2a) |
 | Clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` | temiz |
 | GUI | `cmake -S gui -B build -DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON -DCENTURION_SANITIZE=ON -DCENTURION_LTO=OFF && cmake --build build -j3 && QT_QPA_PLATFORM=offscreen ASAN_OPTIONS=detect_leaks=0 ctest --test-dir build --output-on-failure -j2` | 77/77 |
 | Python | `grep -oE "run: python3 .*" .github/workflows/ci.yml \| sed 's/^run: //'` ile çıkan 45 komutun hepsi | 45/45 |
@@ -65,6 +65,9 @@ yeni bir klasör ister.
 | 6c bench/stability/cooltest/gamemode/boot | tamam | F6.9 (onaylı, bu oturum) |
 | 7 backup/sysadmin/fstab/tarscan | tamam | F7.1, F7.2, F7.3 (onaylı; F7.3 için önce davranışı değiştirmeyen taşıma commit'i); F7.5 (onaylı, oturum 2) |
 | 8 netguard/firewall/traffic/wifi | tamam | F8.1 (`63d5077`), F8.3 (onaylı, `14b08ad`); oturum 2'de ayrıca F6.10 (`dfb8f08`), F7.5 (`b9c7027`) |
+| 9 teşhis/sağlık | tamam (oturum 3) | F9.4 (onaylı); oturum 3'te ayrıca F6.3, F6.5 (onaylı) |
+| 10 cpustress/gpustress | tamam (oturum 3) | — (F10.1 bilgi) |
+| 11 GUI çekirdek | tamam (oturum 3) | — (F11.1, F11.2 bilgi) |
 
 Oturum 1'de onayla uygulananlar (oturum 2'dekiler REVIEW_LOG "Oturum 2'de onayla uygulanan eski bulgular" ve Aşama 8 tablosunda):
 
@@ -92,26 +95,23 @@ Kullanıcının bu sayfalar için kararı: CPU Curve ve Overview 27 Kasım düze
 
 | # | Yer | Konu | Ne gerekiyor |
 |---|---|---|---|
-| UI-1 | `experimentalui.h`, `mainwindow.cpp` (d4b9eed) | Soldaki gezinme ikonları: kullanıcı "renklendirme bu haliyle kalsın" dedi; şu anki tek renkli (nötr) hâl korundu. Kullanıcının gönderdiği CPU Curve görüntüsünde ikonlar renkliydi | Kullanıcıya teyit et; renkli isteniyorsa d4b9eed'in ikon kısmını geri al |
+| UI-1 | `experimentalui.h`, `hometab.cpp`, `theme.*` | **Kapandı (oturum 3, `5469208`)**: boyutlar aynı; Experimental Tercihler'de "Colored navigation icons" (`ui/nav_icon_colors`, varsayılan kapalı = nötr). Açıkken d4b9eed öncesi sayfa renkleri; değişiklik `themeChanged` ile yeniden başlatmadan uygulanıyor | — |
 
 | # | Yer | Konu | Ne gerekiyor |
 |---|---|---|---|
-| F7.5 not | `sysadmin.rs` udev | `TAG+="uaccess"` hâlâ kabul ediliyor (testte izinli örnek) | Kullanıcı yalnızca MODE/OWNER/GROUP istedi; gerekirse sor |
+| F7.5 not | `sysadmin.rs` udev | `TAG+="uaccess"` kabul ediliyor | **Kapandı (oturum 3)**: kullanıcı "kabul kalsın" dedi |
 | F8.4 | `netguard.rs:1432` | Açılışta sayım hatası `start_error`'ı eziyor | Test yazılamıyor; bilgi |
 | F6.2 | `autotune.rs:1455` | `joint_pass` sonrası `seen` için model yok; ulaşılabilir girdi bulunamadı | Kanıt yoksa dokunma |
-| F6.3 | `bin/centurion-autotune.rs:161` | `--save` geçici dosyası süreç başına değil | Test yazılamadı; istenirse `write_replace` gibi pid ekle |
-| F6.5 | `bin/centurion-calibrate.rs:2476,2484` | `--oat` imzayı `Calibration::save()` atlayarak yazıyor | Test yazılamadı; istenirse `cal.save()` |
+| F6.3 | `bin/centurion-autotune.rs` | `--save` geçici dosyası | **Kapandı (oturum 3)**: geçici ada pid eklendi |
+| F6.5 | `bin/centurion-calibrate.rs` | `--oat` imza yazımı | **Kapandı (oturum 3)**: `cal.save()` |
 | F7.4 | `sysadmin.rs:417` | `config_restore` yasak listesini yeniden çalıştırmıyor | bilgi |
-| diğer bilgi notları | REVIEW_LOG "Bulgular" | F2.5, F3.5, F4.4, F5.2, F5.3, F5.5, F5.6, F5.8, F6.4, F6.7, F6.8, F6.11, F8.2, F8.5, F8.6, F6.6, F9.1–F9.3 | değişiklik önerilmedi |
+| diğer bilgi notları | REVIEW_LOG "Bulgular" | F2.5, F3.5, F4.4, F5.2, F5.3, F5.5, F5.6, F5.8, F6.4, F6.7, F6.8, F6.11, F8.2, F8.5, F8.6, F6.6, F9.1–F9.3, F9.5, F10.1, F11.1, F11.2 | değişiklik önerilmedi |
 | ölü kod | REVIEW_LOG "Ölü kod adayları" | `tune.rs` `sched_feature_state_for_test`, legion-gpu-helper kalibrasyon listesindeki iki girdi, spectrum'un tüketicisiz `pub` API'si | Silinmedi; son raporda listelenecek |
 
 ## 5. Kalan aşamalar
 
 | Aşama | Kapsam | ≈Satır | Not |
 |---|---|---:|---|
-| 9 (kalan) | REVIEW_LOG "Okunan dosyalar / Aşama 9"da yalnızca taranan modüller | ~6k | Kök yolları ve F6.6 bitti (oturum 2) |
-| 10 | cpustress, gpustress | 2.6k | |
-| 11 | GUI çekirdek: privileged, mainwindow, main, dbusapi, telemetri, paylaşılan başlıklar | ~5k | |
 | 12a | optimizetab | 4.6k | |
 | 12b | cosearchdialog, ryzentab, inteltab | 5.7k | |
 | 12c | hometab, nvidiatab, curvepage, amdgputab, fwattrtab | 6k | |
@@ -124,5 +124,5 @@ Kullanıcının bu sayfalar için kararı: CPU Curve ve Overview 27 Kasım düze
 
 > Centurion kod incelemesine `experimental` dalında devam et. Önce `docs/review/HANDOVER.md` ve
 > `docs/review/REVIEW_LOG.md`'yi oku; kurallar ve kırmızı çizgiler orada (bölüm 1). Doğrulama ortamını kur
-> (bölüm 2) ve başlangıç durumunu yeniden ölç. Aşama 9'un kalanından başla, aşamalar arasında onay beklemeden ilerle;
-> kırmızı çizgi bulgularını ve bölüm 4'teki soruları (önce UI-1) bana sor.
+> (bölüm 2) ve başlangıç durumunu yeniden ölç. Aşama 12a'dan başla, aşamalar arasında onay beklemeden ilerle;
+> kırmızı çizgi bulgularını ve bölüm 4'teki soruları bana sor.

@@ -32,6 +32,13 @@ Python static testleri kaynakta metin arıyor (≈441 assert); bunları kıran b
   Kalan: aşağıda "Okunan dosyalar / Aşama 9"da yalnızca taranan diye geçen modüller satır satır okunmadı.
 - Oturum 2, inceleme dışı GUI işleri (kullanıcı isteği): `4dd0c89` (main'deki revert cherry-pick), `bfb3ee9` (CPU Curve ve
   Overview 27 Kasım düzenine), `c0d4d3f` experimental → main merge. Ayrıntı ve açık soru UI-1: `HANDOVER.md` 3b ve 4.
+- Oturum 3 (2026-11-28): container'ın yerel `experimental`'ı (b745ba0) uzak dalla ortak geçmişi olmayan eski bir klondu; uzak
+  dala geçildi (yerel uç `backup/local-experimental-b745ba0` olarak yalnızca yerelde tutuldu). main'de fazladan kod commit'i yok.
+  Başlangıç yeniden ölçüldü (620b0eb): cargo test 739 / 0 / 9, clippy temiz, python 45/45; ctest UI-1 değişikliğiyle ölçüldü (77/77). Oturum 3 sonu (43bee2a): 739 / 0 / 9, clippy temiz, ctest 77/77, python 45/45.
+  Cevaplar: UI-1 → boyutlar aynı, Tercihler'e renkli/nötr ikon seçeneği; F9.4, F6.3, F6.5 uygulansın; F7.5 `uaccess` kabul kalsın.
+- Aşama 9 (teşhis / sağlık): TAMAMLANDI — kalan modüller satır satır okundu; F9.4 onayla uygulandı, F9.5 bilgi.
+- Aşama 10 (cpustress, gpustress): TAMAMLANDI — kod değişikliği yok, F10.1 bilgi.
+- Aşama 11 (GUI çekirdek): TAMAMLANDI — kod değişikliği yok, F11.1–F11.2 bilgi.
 
 ## Başlangıç durumu (2026-11-28, commit 123c3c7, dal experimental)
 
@@ -173,9 +180,17 @@ akışı (`apply_scene`, 691–1020) helper çağrılarının sırası olduğu i
 Aşama 9 (kısmi): satır satır — `ksnap.rs`, `health.rs` (kod), `bin/health-reader.rs`, `wakeup.rs`, `pstore.rs` (kod),
 `diagreport.rs` 715–870 (arşiv / anlık görüntü yazma), `flight.rs` 180–257, `iorate.rs` `probe`, `model.rs` 505–580 ve
 735–775 (`unsafe` paylaşımlı matris yazımı: Cholesky ve çekirdek doldurma), `overview::state_dir` ve tüm çağıranları.
-Yalnızca risk kalıplarıyla taranan (Command / dosya yazma / unsafe / unwrap): `model.rs`'in geri kalanı, `diagreport.rs`'in
-geri kalanı, `health_nvme.rs`, `health_diagnostics.rs`, `overview.rs`, `memory_spd.rs`, `sleepdiag.rs`, `hibernate.rs`,
-`trends.rs`, `tools.rs`, `display.rs`.
+Oturum 2'de yalnızca risk kalıplarıyla taranan bu modüller oturum 3'te satır satır okundu (kod kısımları): `model.rs`
+(1–1918; istatistik katsayıları alan kararı olarak değerlendirilmedi, indeksleme / bölme / anahtar kodlaması / önbellek
+anahtarları denetlendi), `diagreport.rs` (1–912), `health_nvme.rs`, `health_diagnostics.rs`, `overview.rs`, `memory_spd.rs`,
+`sleepdiag.rs`, `hibernate.rs`, `trends.rs`, `tools.rs`, `display.rs`.
+
+Aşama 10: `crates/centurion-cpustress` (main, topo, work, co, hop; cowork risk kalıplarıyla) ve `crates/centurion-gpustress`
+(main, device, ctx, vram, cores, build.rs; shader'larda sınır denetimleri) kod kısımları.
+
+Aşama 11: `gui/src` privileged.{h,cpp}, main.cpp, mainwindow.cpp (yaşam döngüsü, işlem gözlemi, kapanış/gizleme, güvenli mod;
+yerleşim kodu tarandı), dbusapi.cpp, unlock.cpp, prewrite.cpp, sysadmin.cpp, userhelper.cpp, telemetryservice.cpp,
+telemetrycache.h, telemetrybroker.h.
 
 Aşama 8: `netguard.rs` (kod kısmı 1–2222 satır satır), `firewall.rs`, `traffic.rs`, `wifi.rs` (kod kısımları satır satır),
 `bin/netguard-helper.rs`, `bin/centurion-netguard.rs`; GUI tarafı yalnızca `netpage.cpp` `runUser` zaman aşımı için.
@@ -334,6 +349,8 @@ açık ad yok). gamemode kök gerektiren her şeyi pkexec ile yapıyor; ön ayar
 |---|---|---|
 | F6.10 | `bootguard.rs`: dosya var ama okunamıyor/bozuksa `should_skip` atlıyor, `arm` korumayı "damaged" gerekçesiyle tetikliyor; dosya yoksa (ilk açılış) eskisi gibi boş durum. Uygulamada "Resume" (`reset`) yeni durum yazıyor. | `damaged_state_is_not_an_empty_one` (önce derlenmiyordu) |
 | F7.5 | `sysadmin.rs` udev denetimi: eklenen satırlarda `MODE` / `OWNER` / `GROUP` reddediliyor. Not: `TAG+="uaccess"` (oturumdaki kullanıcıya erişim) hâlâ kabul ediliyor ve mevcut testte izinli örnek olarak duruyor. | mevcut red testine üç vaka (önce kırmızıydı) |
+| F6.3 | `bin/centurion-autotune.rs` `write_atomic`: geçici dosya adına süreç kimliği eklendi (`.ad.tmpPID`); `--save` ve `--fix` hatada yine çıkış kodu 1 veriyor (`write_replace` hata döndürmediği için doğrudan ona geçilmedi). Oturum 3, `b662048`. | yarış testi yok; mevcut testler yeşil |
+| F6.5 | `bin/centurion-calibrate.rs` `--oat`: iki imza yazımı `cal.save()` ile (ilk yazımda `.bak`, boyut kırpma). Oturum 3, `43bee2a`. | birim testi yok (sabit `/var/lib`); mevcut testler yeşil |
 
 ### Aşama 7 — yedekleme ve sistem araçları
 
@@ -386,6 +403,24 @@ ile yazılıyor; anlık görüntü okuması sahip / mod / nlink / sürüm deneti
 model.rs `unsafe` paralel yazımları satır sahipliğiyle ayrık; Cholesky'de hata bayrağı engelden önce yazılıp sonra
 okunuyor, tüm işçiler aynı noktada dönüyor.
 
+Oturum 3, kalan modüller:
+
+| # | Yer | Gözlem | Durum | Risk | Kırmızı çizgi |
+|---|-----|--------|-------|------|---------------|
+| F9.4 | `health_nvme.rs:19` `nvme_binary` | Kök olarak çalışan health-reader (`nvme_deep`) nvme-cli'yi yalnızca `is_file()` ile seçiyordu; `tools.rs` aynı aracı `trusted_path` ile seçiyor (F1.6 ile aynı sınıf). | **Düzeltildi** (onaylı) `06941f4`: `crate::trusted_path`. Test yok (sabit sistem yolları). | düşük | evet (onaylı) |
+| F9.5 | `health_nvme.rs:56` `query` | Zaman aşımında `kill(); wait()` (F1.1 kalıbı); D durumundaki bir nvme süreci helper'ı bekletir. Okuyucu thread join edilmiyor, yalnızca doğrudan çocuk bekleniyor. Static test `child.kill()` metnini sabitliyor. | Bilgi | çok düşük | hayır |
+| F10.1 | `centurion-cpustress/src/hop.rs:130` | `phase` satırı 100 ms'lik yoklamada en çok bir kez yazılıyor; iki çekirdekte bir tur milisaniyeler sürebildiği için birden çok tur tek satırda birleşiyor ("her turdan sonra" diyen modül yorumuyla uyuşmuyor). GUI `hop` için bu satırları kullanmıyor. | Bilgi | yok | hayır |
+| F11.1 | `gui/src/main.cpp:450` | Yerel sokete bağlanıp hiç veri göndermeyen bir istemcinin `QLocalSocket`'i silinmiyor (`disconnected` bağlı değil); yalnızca aynı kullanıcı bağlanabiliyor. | Bilgi | çok düşük | hayır |
+| F11.2 | `gui/src/mainwindow.cpp` `runSafeMode` | `centurion-safe-mode` PATH'te aranıyor (kullanıcı süreci; `privileged.cpp` pkexec için PATH kullanmıyor). Kullanıcının kendi PATH'i olduğu için yetki sınırı yok; yalnızca tutarlılık notu. | Bilgi | yok | hayır |
+
+Sorunsuz bulunanlar: diagreport maskeleri (seri / MAC / IPv4 / IPv6 / ev dizini / boot kimliği) dilimlemeyi ASCII ve karakter
+sınırlarında yapıyor; sayfa isteği sayfa sayısıyla sınırlı, anlık görüntü yalnızca sahip + 0600 + nlink 1 ile okunuyor.
+model.rs anahtar kodlaması (13+6 bit, k2/k3 kaydırmaları) ve çekirdek önbelleği (`Weak` + `ptr_eq`) doğru. tools.rs araçları
+`trusted_path` + temiz ortamla, 1 MiB'ı aşan çıktıda okuyucu borusu kapanıyor (çocuk EPIPE ile biter). cpustress referansları iki
+çekirdekte (gerekirse üçüncüde) oylanıyor; gpustress shader'ları `words` ile sınırlı, çit zaman aşımı "device_lost". GUI:
+privileged.cpp pkexec'i sabit yoldan çalıştırıyor, çıktıyı 4 MiB'la sınırlıyor, zaman aşımında süreci bırakmıyor (root kill'i
+reddedince GUI donmuyor); unlock kilitlemede bekleyen açma isteğini iptal ediyor.
+
 ## Ölü kod adayları
 
 Aşama 1: yok (tüm `pub` öğelerin çağıranı var).
@@ -417,4 +452,8 @@ Aşama 7: yok.
 Aşama 8: yok. (`netguard`/`wifi`/`traffic`'te dışarıdan kullanılmayan birkaç `pub` öğe var — `parse_*`, `find_socket`,
 `KCONFIG`, `DAYS_KEPT` … — hepsinin modül içinde çağıranı var; yalnızca görünürlük gereğinden geniş.)
 
-Aşama 9 (kısmi): yok.
+Aşama 9: yok.
+
+Aşama 10: yok.
+
+Aşama 11: yok.
