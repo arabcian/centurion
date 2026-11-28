@@ -24,13 +24,13 @@ mı bak, varsa kullanıcıya sor. Container'ın yerel klonu eskiyse (oturum 3'te
 
 | Adım | Komut | Son sonuç |
 |---|---|---|
-| Rust test | `cargo test --workspace --locked` | 739 geçti / 0 kaldı / 9 atlandı (43bee2a) |
+| Rust test | `cargo test --workspace --locked` | 739 geçti / 0 kaldı / 9 atlandı (oturum 4: Rust'a dokunulmadı) |
 | Clippy | `cargo clippy --workspace --all-targets --locked -- -D warnings` | temiz |
-| GUI | `cmake -S gui -B build -DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON -DCENTURION_SANITIZE=ON -DCENTURION_LTO=OFF && cmake --build build -j3 && QT_QPA_PLATFORM=offscreen ASAN_OPTIONS=detect_leaks=0 ctest --test-dir build --output-on-failure -j2` | 77/77 |
-| Python | `grep -oE "run: python3 .*" .github/workflows/ci.yml \| sed 's/^run: //'` ile çıkan 45 komutun hepsi | 45/45 |
+| GUI | `cmake -S gui -B build -DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON -DCENTURION_SANITIZE=ON -DCENTURION_LTO=OFF && cmake --build build -j3 && QT_QPA_PLATFORM=offscreen ASAN_OPTIONS=detect_leaks=0 ctest --test-dir build --output-on-failure -j2` | 77/77 (oturum 4, `5d14a10`) |
+| Python | `grep -oE "run: python3 .*" .github/workflows/ci.yml \| sed 's/^run: //'` ile çıkan 45 komutun hepsi | 45/45 (oturum 4; ayrıca `tests/` + `gui/tests/` altındaki 75 betiğin hepsi geçiyor) |
 | cargo-deny | kurulu değil, çalıştırılmadı | — |
 
-Ortam notları: Qt6 paketleri CI'daki apt listesiyle kurulur (yeni konteynerde yeniden gerekir). GUI derlemesini `-j3` ile çalıştır: sınırsız `--parallel` ASAN'lı derlemede 16 GB'ı aşıp OOM'a düşüyor. Helper binary'leri
+Ortam notları: Türkçe ekran görüntüsü için `useradd` + `/home/user` izin değişikliği oturum 4'te otomatik onayda reddedildi; kullanıcıdan izin gerekir. Qt6 paketleri CI'daki apt listesiyle kurulur (yeni konteynerde yeniden gerekir). GUI derlemesini `-j3` ile çalıştır: sınırsız `--parallel` ASAN'lı derlemede 16 GB'ı aşıp OOM'a düşüyor. Helper binary'leri
 `init()` içinde Lenovo dışı makineyi reddettiği için uçtan uca çalıştırılamaz; testler birim düzeyinde. ctest seri ~5 dk, `-j2` ~2 dk.
 Bellek: bir derleme bitmeden ikincisini başlatma (eski `--parallel` derlemesi arka planda kalıp OOM'a yol açtı).
 
@@ -106,6 +106,7 @@ Kullanıcının bu sayfalar için kararı: CPU Curve ve Overview 27 Kasım düze
 
 | # | Yer | Konu | Ne gerekiyor |
 |---|---|---|---|
+| F15.2 | `gui/src/cpustressbox.cpp:280` | CO validation ön ayarı kısmen yazılamazsa oyun oturumu bırakılmıyor, not yanlış (kırmızı çizgi 2) | **Onay bekliyor** (oturum 4); önerilen düzeltme REVIEW_LOG Aşama 15 derin |
 | F7.5 not | `sysadmin.rs` udev | `TAG+="uaccess"` kabul ediliyor | **Kapandı (oturum 3)**: kullanıcı "kabul kalsın" dedi |
 | F8.4 | `netguard.rs:1432` | Açılışta sayım hatası `start_error`'ı eziyor | Test yazılamıyor; bilgi |
 | F6.2 | `autotune.rs:1455` | `joint_pass` sonrası `seen` için model yok; ulaşılabilir girdi bulunamadı | Kanıt yoksa dokunma |
