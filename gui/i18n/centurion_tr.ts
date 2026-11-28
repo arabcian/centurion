@@ -1592,10 +1592,6 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
     <context>
         <name>HealthTab</name>
         <message>
-            <source>Diagnostics</source>
-            <translation>Tanılama</translation>
-        </message>
-        <message>
             <source>What went wrong: every boot and its faults, this boot's evidence, and checks that compare boots and versions.</source>
             <translation>Neyin ters gittiği: her açılış ve hataları, bu açılışın kanıtları ve açılışları ile sürümleri karşılaştıran denetimler.</translation>
         </message>
@@ -7642,6 +7638,8 @@ Bunu değiştirmek için Sağlık → Bildirimler…</translation>
         </message>
         <message>
             <location filename="work/gui/src/tray.cpp" line="265"/>
+            <location filename="work/gui/src/tray.cpp" line="274"/>
+            <location filename="work/gui/src/tray.cpp" line="281"/>
             <source>CPU Curve</source>
             <translation>İşlemci Eğrisi</translation>
         </message>
@@ -7651,12 +7649,6 @@ Bunu değiştirmek için Sağlık → Bildirimler…</translation>
             <location filename="work/gui/src/tray.cpp" line="310"/>
             <source>(no saved profiles)</source>
             <translation>(kayıtlı profil yok)</translation>
-        </message>
-        <message>
-            <location filename="work/gui/src/tray.cpp" line="274"/>
-            <location filename="work/gui/src/tray.cpp" line="281"/>
-            <source>CPU Curve</source>
-            <translation>İşlemci eğrisi</translation>
         </message>
         <message>
             <location filename="work/gui/src/tray.cpp" line="274"/>
@@ -7698,13 +7690,9 @@ Bunu değiştirmek için Sağlık → Bildirimler…</translation>
         </message>
         <message>
             <location filename="work/gui/src/tray.cpp" line="307"/>
-            <source>GPU Curve</source>
-            <translation>GPU Eğrisi</translation>
-        </message>
-        <message>
             <location filename="work/gui/src/tray.cpp" line="315"/>
             <source>GPU Curve</source>
-            <translation>GPU eğrisi</translation>
+            <translation>GPU Eğrisi</translation>
         </message>
         <message>
             <location filename="work/gui/src/tray.cpp" line="325"/>
