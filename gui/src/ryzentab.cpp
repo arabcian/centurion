@@ -398,6 +398,10 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         reloadProfiles();  // the search saves its result as a profile
     });
     al->addWidget(coSearch);
+    auto *previewAll = new QPushButton(tr("Preview"));
+    previewAll->setToolTip(tr("Check the all-core setting without sending an SMU command."));
+    connect(previewAll, &QPushButton::clicked, this, [this] { applyAllCore({}, true); });
+    al->addWidget(previewAll);
     auto *bAll = new QPushButton("Apply All-Core");
     bAll->setObjectName("btnAccent");
     bAll->setFixedWidth(APPLY_W);
@@ -463,10 +467,14 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     bCores->setFixedWidth(APPLY_W);
     connect(bClear, &QPushButton::clicked, this, &RyzenTab::clearCores);
     connect(bCores, &QPushButton::clicked, this, [this] { applyPerCore(); });
+    auto *previewCores = new QPushButton(tr("Preview"));
+    previewCores->setToolTip(tr("Check the per-core settings without sending an SMU command."));
+    connect(previewCores, &QPushButton::clicked, this, [this] { applyPerCore({}, true); });
     hdr->addWidget(bClear);
+    hdr->addWidget(previewCores);
     hdr->addWidget(bCores);
     cl->addLayout(hdr);
-    applyButtons_ = {bReset, applySaved, bAll, bCores, coSearch};
+    applyButtons_ = {bReset, applySaved, bAll, bCores, coSearch, previewAll, previewCores};
     connect(profileCombo_, &QComboBox::currentTextChanged, this, [this] { setBusy(busy_); });
     applySaved->setProperty("savedProfileAction", true);
     auto refreshLock = [this, acBox, coreBox, bSave](bool unlocked) {
@@ -726,7 +734,7 @@ void RyzenTab::setBusy(bool b) {
         p->setEnabled(!b && (!p->property("savedProfileAction").toBool() || !profileCombo_->currentText().isEmpty()));
 }
 
-bool RyzenTab::applyAllCore(std::function<void()> then) {
+bool RyzenTab::applyAllCore(std::function<void()> then, bool preview) {
     const QString t = coall_->text().trimmed();
     bool ok = false;
     const int v = t.toInt(&ok);
@@ -737,7 +745,7 @@ bool RyzenTab::applyAllCore(std::function<void()> then) {
     }
     QJsonObject params = namedProfile();
     params["value"] = v;
-    runOp("set_coall", params, std::move(then));
+    runOp("set_coall", params, std::move(then), preview);
     return true;
 }
 
@@ -750,7 +758,7 @@ void RyzenTab::revertTrial() {
     applyReset();
 }
 
-bool RyzenTab::applyPerCore(std::function<void()> then) {
+bool RyzenTab::applyPerCore(std::function<void()> then, bool preview) {
     QJsonArray entries;
     QStringList problems;
     int skipped = 0, parkedSkipped = 0;
@@ -777,22 +785,49 @@ bool RyzenTab::applyPerCore(std::function<void()> then) {
     if (skipped) log(QStringLiteral("Skipping %1 disabled slot(s).").arg(skipped));
     QJsonObject params = namedProfile();
     params["entries"] = entries;
-    runOp("set_coper_batch", params, std::move(then));
+    runOp("set_coper_batch", params, std::move(then), preview);
     return true;
 }
 
-void RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function<void()> then) {
+void RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function<void()> then, bool preview) {
     if (busy_) { log("Previous operation still running, please wait.", "err"); return; }
     log("Sending '" + op + "' via pkexec... (you may be prompted for a password)", "cmd");
     setBusy(true);
-    if (op == QLatin1String("reset")) trial_->cancel();
-    privileged::run(helperPath(), QJsonObject{{"op", op}, {"params", params}}, this,
-        [this, then, op](const privileged::Result &r) {
+    if (!preview && op == QLatin1String("reset")) trial_->cancel();
+    // A separate operation also makes older helpers reject the preview safely.
+    QJsonObject request{{"op", preview ? QStringLiteral("preview") : op}, {"params", params}};
+    if (preview) request["action"] = op;
+    privileged::run(helperPath(), request, this,
+        [this, then, op, preview](const privileged::Result &r) {
             setBusy(false);
+            if (preview) {
+                if (!r.ok()) {
+                    log(tr("Preview failed. %1").arg(r.message()), "err");
+                    return;
+                }
+                const auto plan = r.json.value("plan").toObject();
+                if (!r.json.value("dry_run").toBool() || plan.isEmpty()) {
+                    log(tr("The helper did not return a preview."), "err");
+                    return;
+                }
+                QStringList lines;
+                if (plan.contains("all_core"))
+                    lines << tr("All-core offset %1").arg(plan.value("all_core").toInt());
+                if (plan.value("reset_first").toBool())
+                    lines << tr("Reset all offsets to 0 before applying the per-core values.");
+                for (const auto &entry : plan.value("entries").toArray()) {
+                    const auto core = entry.toObject();
+                    lines << tr("CCD%1/S%2: offset %3").arg(core.value("ccd").toInt())
+                                .arg(core.value("core").toInt()).arg(core.value("coper").toInt());
+                }
+                log(tr("Preview for %1. No SMU commands sent.").arg(r.json.value("family").toString()), "cmd");
+                QMessageBox::information(this, tr("Curve Optimizer preview"), lines.join(QLatin1Char('\n')));
+                return;
+            }
             if (r.ok() && (op == QLatin1String("set_coall") || op == QLatin1String("set_coper_batch")))
                 trial_->offer([this] { revertTrial(); });
             if (!r.reached) { log(r.error, "err"); return; }
-            if (r.ok()) log("Operation applied successfully.", "ok");
+            if (r.ok()) log(tr("The SMU acknowledged the command. Live offsets were not read back."), "ok");
             else log("Operation failed: " + (r.message().isEmpty() ? QStringLiteral("see per-core results below") : r.message()), "err");
             const QJsonArray results = r.json.value("results").toArray();
             for (const auto &v : results) {
@@ -802,6 +837,20 @@ void RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function
                     o.value("ok").toBool() ? "ok" : "err");
             }
             if (results.isEmpty() && r.json.contains("message")) log(r.json.value("message").toString());
+            if (!r.ok()) {
+                for (const auto &entry : r.json.value("rollback").toArray()) {
+                    const auto step = entry.toObject();
+                    const QString target = step.contains("coall")
+                        ? tr("All cores")
+                        : tr("CCD%1/S%2").arg(step.value("ccd").toInt()).arg(step.value("core").toInt());
+                    log(tr("Rollback · %1 · %2").arg(target, step.value("message").toString()),
+                        step.value("ok").toBool() ? "cmd" : "err");
+                }
+                const QString note = r.json.value("note").toString();
+                if (!note.isEmpty()) log(note, "cmd");
+                if (r.json.value("state").toString() == QLatin1String("unknown"))
+                    log(tr("The current Curve Optimizer state is unknown."), "err");
+            }
             if (r.ok() && then) then();
         }, PKEXEC_TIMEOUT_MS);
 }

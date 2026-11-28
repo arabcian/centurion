@@ -476,14 +476,20 @@ fn cpu_ids() -> Option<(u32, u32)> {
     Some((num("cpu family")?, num("model")?))
 }
 
+/// Resolve the validated command family using CPU identity only. This can be
+/// used for a plan without opening the driver or running a mailbox self-test.
+pub fn host_spec() -> Result<&'static Spec, String> {
+    let (family, model) = cpu_ids().ok_or("not an AMD CPU")?;
+    detect(family, model).map(spec_for).ok_or_else(|| format!(
+        "CPU family {family:#x} model {model}: no verified Curve Optimizer interface (supported: Cezanne, \
+         Rembrandt, Phoenix, Hawk Point, Dragon Range, Krackan, Strix Point, Strix Halo, Fire Range)"))
+}
+
 impl Smu {
     /// Detects the family, picks the transport (see module docs) and runs the self-test on it.
     /// Writes nothing to the CO state.
     pub fn open() -> Result<Smu, String> {
-        let (fam, model) = cpu_ids().ok_or("not an AMD CPU")?;
-        let spec = detect(fam, model).map(spec_for).ok_or_else(|| format!(
-            "CPU family {fam:#x} model {model}: no verified Curve Optimizer interface (supported: Cezanne, \
-             Rembrandt, Phoenix, Hawk Point, Dragon Range, Krackan, Strix Point, Strix Halo, Fire Range)"))?;
+        let spec = host_spec()?;
         if std::path::Path::new(KMOD_DIR).exists() {
             // Never silently bypass a present kernel driver after its version, codename or
             // mailbox self-test fails. Its PM-table worker may use the same SMU mailbox;

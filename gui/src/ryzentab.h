@@ -76,9 +76,9 @@ private:
     void setCoreMode(bool allCcds);
     void fillCcd(int ccd);
     void clearCores();
-    bool applyAllCore(std::function<void()> then = {});
-    bool applyPerCore(std::function<void()> then = {});
-    void runOp(const QString &op, const QJsonObject &params, std::function<void()> then = {});
+    bool applyAllCore(std::function<void()> then = {}, bool preview = false);
+    bool applyPerCore(std::function<void()> then = {}, bool preview = false);
+    void runOp(const QString &op, const QJsonObject &params, std::function<void()> then = {}, bool preview = false);
     void setBusy(bool b);
     void log(const QString &msg, const QString &level = "info");
 
