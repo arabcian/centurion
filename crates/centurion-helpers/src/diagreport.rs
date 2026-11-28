@@ -475,6 +475,7 @@ no administrator rights were used.
 
 Files
   system.txt        Centurion, kernel and NVIDIA driver versions; product, board and BIOS names
+  ryzen-smu.json    CPU identity, online CPU list and SMU driver/table metadata (AMD)
   health.log(.1)    classified kernel faults (newest in health.log)
   kernel.log(.1)    kernel-log lines saved per boot (boot=... seq=...)
   sleep.log         the last 200 sleeps
@@ -504,6 +505,19 @@ pub fn collect(src: &Sources, version: &str, dgpu: bool, now: i64, offset: i64) 
         entry("README.txt", "included", Some(README.to_owned())),
         entry("system.txt", "included", Some(system_text(src, version, now, offset))),
     ];
+    if let Some((family, model)) = crate::smu::cpu_ids() {
+        let online = read_trim(std::path::Path::new("/sys/devices/system/cpu/online"))
+            .filter(|s| s.bytes().all(|b| b.is_ascii_digit() || b",-".contains(&b)));
+        let data = serde_json::json!({
+            "cpu_family": format!("{family:#x}"),
+            "cpu_model": format!("{model:#x}"),
+            "online_cpus": online,
+            "kernel_lockdown": crate::smu::lockdown_active(),
+            "supported_co_family": crate::smu::host_spec().ok().map(|spec| spec.name),
+            "smu": crate::pmtable::diagnostics(),
+        });
+        v.push(entry("ryzen-smu.json", "included", Some(data.to_string())));
+    }
     for name in ["health.log.1", "health.log", "kernel.log.1", "kernel.log"] {
         let (status, raw) = fetch(&src.state.join(name), LOG_TAIL, None);
         v.push(entry(name, status, raw));

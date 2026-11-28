@@ -123,6 +123,23 @@ fn read_version() -> Option<u32> {
     Some(u32::from_le_bytes(raw.as_slice().try_into().ok()?))
 }
 
+/// Static metadata suitable for an unprivileged support report.
+pub(crate) fn diagnostics() -> Value {
+    let text = |name| crate::read_trimmed(std::path::Path::new(&format!("{DIR}/{name}")))
+        .ok().filter(|s| s.len() <= 96 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".+-_".contains(&b)));
+    let codename = text("codename").and_then(|s| s.parse::<u32>().ok());
+    let version = read_version();
+    let layout = codename.zip(version).and_then(|(id, version)| layout_for(id, version));
+    json!({
+        "driver_version": text("drv_version"),
+        "smu_version": text("version"),
+        "driver_codename": codename,
+        "pm_table_version": version.map(|v| format!("{v:#010x}")),
+        "pm_table_layout": layout.as_ref().map(|l| l.name),
+        "pm_table_min_bytes": layout.as_ref().map(|l| l.min_bytes),
+    })
+}
+
 /// One sample for the Ryzen monitor. The existing layout and limits fields
 /// remain available, with the complete table version on failures as well.
 pub fn sample() -> Value {

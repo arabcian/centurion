@@ -468,7 +468,7 @@ enum Link { Driver(DriverMb), Raw(Bus) }
 
 pub struct Smu { spec: &'static Spec, link: Link }
 
-fn cpu_ids() -> Option<(u32, u32)> {
+pub(crate) fn cpu_ids() -> Option<(u32, u32)> {
     let info = crate::cpuinfo_head();
     if !info.lines().any(|l| l.starts_with("vendor_id") && l.contains("AuthenticAMD")) { return None; }
     let num = |k: &str| info.lines().find(|l| l.split(':').next().map(str::trim) == Some(k))
