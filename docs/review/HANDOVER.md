@@ -68,6 +68,7 @@ yeni bir klasör ister.
 | 9 teşhis/sağlık | tamam (oturum 3) | F9.4 (onaylı); oturum 3'te ayrıca F6.3, F6.5 (onaylı) |
 | 10 cpustress/gpustress | tamam (oturum 3) | — (F10.1 bilgi) |
 | 11 GUI çekirdek | tamam (oturum 3) | — (F11.1, F11.2 bilgi) |
+| 12a optimizetab | kısmen (oturum 3) | — (F12.1 bilgi); kalan satır aralıkları REVIEW_LOG Durum'da |
 
 Oturum 1'de onayla uygulananlar (oturum 2'dekiler REVIEW_LOG "Oturum 2'de onayla uygulanan eski bulgular" ve Aşama 8 tablosunda):
 
@@ -105,14 +106,14 @@ Kullanıcının bu sayfalar için kararı: CPU Curve ve Overview 27 Kasım düze
 | F6.3 | `bin/centurion-autotune.rs` | `--save` geçici dosyası | **Kapandı (oturum 3)**: geçici ada pid eklendi |
 | F6.5 | `bin/centurion-calibrate.rs` | `--oat` imza yazımı | **Kapandı (oturum 3)**: `cal.save()` |
 | F7.4 | `sysadmin.rs:417` | `config_restore` yasak listesini yeniden çalıştırmıyor | bilgi |
-| diğer bilgi notları | REVIEW_LOG "Bulgular" | F2.5, F3.5, F4.4, F5.2, F5.3, F5.5, F5.6, F5.8, F6.4, F6.7, F6.8, F6.11, F8.2, F8.5, F8.6, F6.6, F9.1–F9.3, F9.5, F10.1, F11.1, F11.2 | değişiklik önerilmedi |
+| diğer bilgi notları | REVIEW_LOG "Bulgular" | F2.5, F3.5, F4.4, F5.2, F5.3, F5.5, F5.6, F5.8, F6.4, F6.7, F6.8, F6.11, F8.2, F8.5, F8.6, F6.6, F9.1–F9.3, F9.5, F10.1, F11.1, F11.2, F12.1 | değişiklik önerilmedi (F12.1: çeviri işi, istenirse ayrı görev) |
 | ölü kod | REVIEW_LOG "Ölü kod adayları" | `tune.rs` `sched_feature_state_for_test`, legion-gpu-helper kalibrasyon listesindeki iki girdi, spectrum'un tüketicisiz `pub` API'si | Silinmedi; son raporda listelenecek |
 
 ## 5. Kalan aşamalar
 
 | Aşama | Kapsam | ≈Satır | Not |
 |---|---|---:|---|
-| 12a | optimizetab | 4.6k | |
+| 12a (kalan) | optimizetab: buildUi, onDescribe/buildRows/updateRow, rapor/ağırlık diyalogları | ~3k | süreç/uygulama yolları oturum 3'te okundu |
 | 12b | cosearchdialog, ryzentab, inteltab | 5.7k | |
 | 12c | hometab, nvidiatab, curvepage, amdgputab, fwattrtab | 6k | |
 | 12d | scenes, scenestab, lightingtab, coolingpage, fancurvedialog | 5k | |
@@ -124,5 +125,5 @@ Kullanıcının bu sayfalar için kararı: CPU Curve ve Overview 27 Kasım düze
 
 > Centurion kod incelemesine `experimental` dalında devam et. Önce `docs/review/HANDOVER.md` ve
 > `docs/review/REVIEW_LOG.md`'yi oku; kurallar ve kırmızı çizgiler orada (bölüm 1). Doğrulama ortamını kur
-> (bölüm 2) ve başlangıç durumunu yeniden ölç. Aşama 12a'dan başla, aşamalar arasında onay beklemeden ilerle;
+> (bölüm 2) ve başlangıç durumunu yeniden ölç. Aşama 12a'nın kalanından başla, aşamalar arasında onay beklemeden ilerle;
 > kırmızı çizgi bulgularını ve bölüm 4'teki soruları bana sor.

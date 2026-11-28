@@ -39,6 +39,8 @@ Python static testleri kaynakta metin arıyor (≈441 assert); bunları kıran b
 - Aşama 9 (teşhis / sağlık): TAMAMLANDI — kalan modüller satır satır okundu; F9.4 onayla uygulandı, F9.5 bilgi.
 - Aşama 10 (cpustress, gpustress): TAMAMLANDI — kod değişikliği yok, F10.1 bilgi.
 - Aşama 11 (GUI çekirdek): TAMAMLANDI — kod değişikliği yok, F11.1–F11.2 bilgi.
+- Aşama 12a (optimizetab): KISMEN — süreç / ön ayar / uygulama / ABBA yolları okundu, kod değişikliği yok, F12.1 bilgi.
+  Kalan: `buildUi` (412–1440), `onDescribe` / `buildRows` / `updateRow` (1622–2340), rapor ve ağırlık diyalogları (3219–3966).
 
 ## Başlangıç durumu (2026-11-28, commit 123c3c7, dal experimental)
 
@@ -187,6 +189,9 @@ anahtarları denetlendi), `diagreport.rs` (1–912), `health_nvme.rs`, `health_d
 
 Aşama 10: `crates/centurion-cpustress` (main, topo, work, co, hop; cowork risk kalıplarıyla) ve `crates/centurion-gpustress`
 (main, device, ctx, vram, cores, build.rs; shader'larda sınır denetimleri) kod kısımları.
+
+Aşama 12a (kısmi): `optimizetab.cpp` 1–411 (yardımcılar, ön ayar dosyaları, onay özeti), 1576–1621 (describe), 2873–3215
+(ön ayar kaydet/sil, autotune süreci), 3967–4404 (ABBA doğrulama, applySelected / applyValues / restore / runOp).
 
 Aşama 11: `gui/src` privileged.{h,cpp}, main.cpp, mainwindow.cpp (yaşam döngüsü, işlem gözlemi, kapanış/gizleme, güvenli mod;
 yerleşim kodu tarandı), dbusapi.cpp, unlock.cpp, prewrite.cpp, sysadmin.cpp, userhelper.cpp, telemetryservice.cpp,
@@ -411,6 +416,7 @@ Oturum 3, kalan modüller:
 | F9.5 | `health_nvme.rs:56` `query` | Zaman aşımında `kill(); wait()` (F1.1 kalıbı); D durumundaki bir nvme süreci helper'ı bekletir. Okuyucu thread join edilmiyor, yalnızca doğrudan çocuk bekleniyor. Static test `child.kill()` metnini sabitliyor. | Bilgi | çok düşük | hayır |
 | F10.1 | `centurion-cpustress/src/hop.rs:130` | `phase` satırı 100 ms'lik yoklamada en çok bir kez yazılıyor; iki çekirdekte bir tur milisaniyeler sürebildiği için birden çok tur tek satırda birleşiyor ("her turdan sonra" diyen modül yorumuyla uyuşmuyor). GUI `hop` için bu satırları kullanmıyor. | Bilgi | yok | hayır |
 | F11.1 | `gui/src/main.cpp:450` | Yerel sokete bağlanıp hiç veri göndermeyen bir istemcinin `QLocalSocket`'i silinmiyor (`disconnected` bağlı değil); yalnızca aynı kullanıcı bağlanabiliyor. | Bilgi | çok düşük | hayır |
+| F12.1 | `gui/src/optimizetab.cpp` | 17 `QMessageBox` başlık/metni ve durum satırlarının bir kısmı (~40 `QStringLiteral`) `tr()` dışında: Türkçe arayüzde İngilizce görünüyor (ör. "Save preset", "Applied: %1 file(s) written"). Dosyanın geri kalanı çevrilmiş (527 TS girdisi). Hata düzeltmesi değil, çeviri işi; ayrı görev olarak önerilir. | Bilgi | yok | hayır |
 | F11.2 | `gui/src/mainwindow.cpp` `runSafeMode` | `centurion-safe-mode` PATH'te aranıyor (kullanıcı süreci; `privileged.cpp` pkexec için PATH kullanmıyor). Kullanıcının kendi PATH'i olduğu için yetki sınırı yok; yalnızca tutarlılık notu. | Bilgi | yok | hayır |
 
 Sorunsuz bulunanlar: diagreport maskeleri (seri / MAC / IPv4 / IPv6 / ev dizini / boot kimliği) dilimlemeyi ASCII ve karakter
