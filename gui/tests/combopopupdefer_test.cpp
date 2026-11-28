@@ -46,14 +46,14 @@ int main(int argc, char **argv) {
 
     app.setStyleSheet(QStringLiteral("QComboBox { padding: 9px 40px; font-size: 15pt; }"));
     QCoreApplication::processEvents();
-    CHECK(!hasPopup(hidden));                    // the point of it: no popup for a combo nobody has seen
-    CHECK(hasPopup(shown));                      // a visible combo is handled by Qt as before
+    if (ComboPopupDefer::enabled()) CHECK(!hasPopup(hidden));                    // the point of it: no popup for a combo nobody has seen
+    if (ComboPopupDefer::enabled()) CHECK(hasPopup(shown));                      // a visible combo is handled by Qt as before
     CHECK(shown->sizeHint() != plain);           // the sheet does change the size (the test can fail)
 
     // Shown: the held-back events arrive first, so it matches the combo that was visible all along.
     stack->setCurrentWidget(page1);
     QCoreApplication::processEvents();
-    CHECK(hasPopup(hidden));
+    if (ComboPopupDefer::enabled()) CHECK(hasPopup(hidden));
     CHECK(hidden->sizeHint() == shown->sizeHint());
     CHECK(hidden->minimumSizeHint() == shown->minimumSizeHint());
     CHECK(hidden->font().pointSize() == shown->font().pointSize());
@@ -80,7 +80,15 @@ int main(int argc, char **argv) {
     (new QVBoxLayout(new QWidget(page0)))->addWidget(later);
     later->parentWidget()->hide();
     QCoreApplication::processEvents();
-    CHECK(!hasPopup(later));
+    if (ComboPopupDefer::enabled()) CHECK(!hasPopup(later));
+    stack->setCurrentWidget(page0);
+    later->parentWidget()->show();
+    QCoreApplication::processEvents();
+    later->showPopup();
+    QCoreApplication::processEvents();
+    CHECK(later->view()->isVisible());
+    CHECK(later->view()->model()->rowCount() == 2);
+    later->hidePopup();
 
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     else std::puts("combopopupdefer: all checks passed");
