@@ -50,7 +50,7 @@ Python static testleri kaynakta metin arıyor (≈441 assert); bunları kıran b
   clippy temiz, ctest 77/77, python 45/45.
 - Görev 2 / F14.1: TAMAMLANDI — `dbfafa1`; sonrası 739 / 0 / 9, clippy temiz, ctest 77/77, python 45/45.
 - Görev 1 / F12.1: TAMAMLANDI (kullanıcının seçtiği kapsam: mesaj kutuları + durum / günlük satırları + diyaloglar; ön ayar adları sabit, açıklamaları çevrilir) — `62947de`; ctest 77/77, CI'daki 45 + tüm 75 Python testi geçti, cargo dokunulmadı. Ekran görüntüsü kontrolü yapılamadı.
-- Görev 3 / Aşama 15 derin: G1 grubu okundu (F15.2–F15.8; F15.4 düzeltildi `5d14a10`, F15.2 kırmızı çizgi, onay bekliyor). Salt UI dosyaları sürüyor.
+- Görev 3 / Aşama 15 derin: G1, G/Ç ve ayrıştırıcı grupları satır satır okundu (~10,8k satır); kalan ~8,9k satır görünüm / rapor kodu yalnızca hedefli tarandı (ayrıntı "Okunan dosyalar / Aşama 15 derin"). F15.2–F15.8; F15.4 düzeltildi `5d14a10`; **F15.2 kırmızı çizgi, onay bekliyor**.
 - Aşama 15: kalan ~110 GUI dosyası (~19.7k satır) yalnızca risk kalıplarıyla tarandı (satır satır okunmadı); F15.1 bilgi. Son rapor: `docs/review/FINAL_REPORT.md`.
 
 ## Başlangıç durumu (2026-11-28, commit 123c3c7, dal experimental)
@@ -230,7 +230,8 @@ panelcontrols, *stressbox, driftwatch, lighting, nvregdialog, kblayout) okundu.
 
 Aşama 15 derin okuma (oturum 4, satır satır): G1 grubu bitti — `cpustressbox`, `gpustressbox`, `memtestbox`, `driftwatch`,
 `lighting`, `nvregdialog`, `bootlogodialog`, `bundle`, `launcherwatch`, `smartwatch`, `lidwatch`, `firstrunwizard`, `netlookup`,
-`kblayout`, `panelcontrols`, `fanassist`, `tray` (17 dosya, ~4,4k satır). Dosya / sistem G/Ç'si yapan ikinci grup bitti: `configpage`, `pipewireconfig`, `mangohud`, `platformprofile`, `shortcuts`, `memorydialog`, `dgpuusage`, `dgpupage` (iş parçacığı ve uyanık tutma), `simulation_shell`, `sysinfo` (önbellekler), `diagsources` (günlük G/Ç), `acpievents`, `notify`, `i18n` — bulgu yok. Kalan: hesap / rapor / görünüm dosyaları (~42).
+`kblayout`, `panelcontrols`, `fanassist`, `tray` (17 dosya, ~4,4k satır). Dosya / sistem G/Ç'si yapan ikinci grup bitti: `configpage`, `pipewireconfig`, `mangohud`, `platformprofile`, `shortcuts`, `memorydialog`, `dgpuusage`, `dgpupage` (iş parçacığı ve uyanık tutma), `simulation_shell`, `sysinfo` (önbellekler), `diagsources` (günlük G/Ç), `acpievents`, `notify`, `i18n` — bulgu yok. Üçüncü grup (dış veri ayrıştıran / test mantığı), satır satır: `costrategy` (durum geçişleri, `fromJson` sınırları), `cpustress`, `gpustress`, `memtest`, `coevidence`, `coinsights`, `netrules`, `blocklistsubs`, `traffic`, `flightrec`, `smarthistory` (kayıt), `trialbar`, `batterypage` (şarj tipi yazımı, kayıt), `zone4tab` (uygulama), `amdgpu` (kimlik denetimi, canlı okuma) — bulgu yok.
+  **Satır satır okunmadı, yalnızca hedefli tarama** (boş kapsayıcıda `first()/last()/takeFirst`, değişkene bölme; çıkan her yer okundu, hepsi korumalı): `charts`, `evidencereports`, `componentreports`, `overviewpage`, `bootadvisor`, `vfcurvewidget`, `reportpreview`, `eventinfo`, `diagnostichistoryview`, `uinavigator`, `insights`, `toolcatalog`, `distroprofile`, `diagreport`, `simulation`, `klogview`, `healthevidence`, `int64spinbox`, `deviceinfodialog`, `autotunereport`, `sleepadvice`, `notifydialog`, `diagnosticspage`, `batteryadvice`, `notifyprefs` (~8,9k satır; rapor metni / çizim / gezinme kodu); `optimization_translation_sources` yalnızca çeviri işaretleri; `advancedhealth` Aşama 14'te ve F14.1'de okundu.
 
 Aşama 11: `gui/src` privileged.{h,cpp}, main.cpp, mainwindow.cpp (yaşam döngüsü, işlem gözlemi, kapanış/gizleme, güvenli mod;
 yerleşim kodu tarandı), dbusapi.cpp, unlock.cpp, prewrite.cpp, sysadmin.cpp, userhelper.cpp, telemetryservice.cpp,

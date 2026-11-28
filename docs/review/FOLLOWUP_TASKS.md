@@ -1,5 +1,7 @@
 # İnceleme sonrası ayrı görevler — devir (2026-11-28)
 
+**Durum (oturum 4):** Görev 2 bitti (`dbfafa1`). Görev 1 kullanıcının seçtiği kapsamla bitti (`62947de`; kalanlar REVIEW_LOG F12.1). Görev 3: G1 / G/Ç / ayrıştırıcı dosyaları satır satır okundu, kalan 25 görünüm / rapor dosyası yalnızca hedefli tarandı; F15.4 düzeltildi (`5d14a10`), F15.2 kırmızı çizgi, onay bekliyor.
+
 İnceleme planı bitti (`FINAL_REPORT.md`). Bu dosya, inceleme sırasında "değişiklik önerilmedi, istenirse ayrı görev" diye
 kapanan üç işi tanımlar. Dal: `experimental`. Son kod commit'i `43bee2a`, son belge commit'i bu dosyayı ekleyen commit.
 

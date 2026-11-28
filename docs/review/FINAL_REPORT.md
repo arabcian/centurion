@@ -12,7 +12,7 @@ bölüm 4'te. Bu rapor üç oturumun özetidir.
 | 10 | cpustress, gpustress | Satır satır (cowork risk kalıplarıyla) |
 | 11 | GUI çekirdek (privileged, main, mainwindow, dbusapi, unlock, telemetri …) | Satır satır, yerleşim kodu tarandı |
 | 12a–14 | Donanım sekmeleri, sistem / ağ / yedek sayfaları, sağlık / teşhis sayfaları | Mantık, helper çağrıları, süreçler ve dosya yazımları satır satır; yerleşim kodu tarandı |
-| 15 | Kalan ~110 GUI dosyası (~19.7k satır, çoğu salt UI) | **Yalnızca risk kalıplarıyla tarandı**: engelleyici bekleme, kabuk, zaman aşımsız süreç, pkexec süreç sahipliği, dosya yazımı. Satır satır okunmadı |
+| 15 | Kalan 73 GUI dosyası (~19.7k satır) | Oturum 3: risk kalıplarıyla tarandı. Oturum 4: helper / süreç / dosya yazan (G1), sistem G/Ç'si yapan ve dış veri ayrıştıran dosyalar satır satır (~10,8k satır); kalan görünüm / rapor kodu (~8,9k satır, 25 dosya) yalnızca hedefli taramayla (REVIEW_LOG Aşama 15 derin) |
 
 ## 2. Uygulanan değişiklikler
 
@@ -36,14 +36,17 @@ Hepsi önce/sonra tüm doğrulamalar yeşilken, ayrı commit'lerle. "Onaylı" = 
 | UI-1 | `5469208` | Experimental: renkli / nötr gezinme ikonu tercihi (kullanıcı isteği) |
 | F14.1 | `dbfafa1` | S18: çekirdek yapılandırması (zcat) GUI iş parçacığı dışında okunuyor (oturum 4, ayrı görev) |
 | F12.1 | `62947de` | Optimizations / CPU Curve / Intel UV mesaj kutuları ve durum satırları `tr()` + Türkçe TS (oturum 4, ayrı görev) |
+| F15.4 | `5d14a10` | memtestbox: BIOS zamanlamaları okunurken boyut / süre seçimi kilitli (oturum 4) |
 
 İnceleme dışı GUI işleri (oturum 2, kullanıcı isteği): `4dd0c89`, `bfb3ee9`, `c0d4d3f` (HANDOVER 3b).
 
 ## 3. Bekleyen onaylar
 
-Yok. Bütün kırmızı çizgi soruları cevaplandı. Değişiklik önerilmeden kapanan bilgi bulguları REVIEW_LOG "Bulgular"
+- **F15.2** (`cpustressbox.cpp:280`, kırmızı çizgi 2): "CO validation" ön ayarının bazı değerleri yazılamazsa GUI açılan oyun oturumunu tutulmuyor sayıyor; test bitince `release` gitmiyor, ayar Centurion kapanana dek kısmen uygulanmış kalıyor ve not yanlış ("bir oyun tutuyor"). Önerilen GUI düzeltmesi REVIEW_LOG'da. Onay bekliyor.
+
+Önceki oturumların kırmızı çizgi soruları cevaplandı. Değişiklik önerilmeden kapanan bilgi bulguları REVIEW_LOG "Bulgular"
 tablolarında (F2.5, F3.5, F4.4, F5.2, F5.3, F5.5–F5.8, F6.2, F6.4, F6.6–F6.8, F6.11, F7.4, F8.2, F8.4–F8.6, F9.1–F9.3, F9.5,
-F10.1, F11.1, F11.2, F12.1–F12.3, F14.1, F15.1).
+F10.1, F11.1, F11.2, F12.2, F12.3, F15.1, F15.3, F15.5–F15.8).
 
 İstenirse ayrı iş olarak yapılabilecekler (ayrıntı ve başlangıç metni: `FOLLOWUP_TASKS.md`):
 
