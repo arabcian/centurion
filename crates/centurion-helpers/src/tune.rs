@@ -3577,16 +3577,14 @@ fn forked_firmware_write(
         unsafe {
             // Keep only the firmware lock so the child cannot hold the
             // helper's reply pipe or its other locks open if the device stalls.
-            // close_range (5.9+) reaches every descriptor whatever RLIMIT_NOFILE allows; the loop is the fallback.
-            let closed = lock_fd > 0
-                && libc::syscall(libc::SYS_close_range, 0u32, (lock_fd - 1) as u32, 0u32) == 0
-                && libc::syscall(libc::SYS_close_range, (lock_fd + 1) as u32, u32::MAX, 0u32) == 0;
-            if !closed {
-                for fd in 0..4096 {
-                    if fd != lock_fd {
-                        libc::close(fd);
-                    }
-                }
+            // Fail closed if complete descriptor isolation is unavailable.
+            // A bounded close loop cannot cover inherited descriptors above
+            // a lowered RLIMIT_NOFILE. Preserve only the firmware lock.
+            if (lock_fd > 0
+                && libc::syscall(libc::SYS_close_range, 0u32, (lock_fd - 1) as u32, 0u32) != 0)
+                || libc::syscall(libc::SYS_close_range, lock_fd as u32 + 1, u32::MAX, 0u32) != 0
+            {
+                libc::_exit(libc::EIO);
             }
             let fd = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
             if fd < 0 {
@@ -4297,15 +4295,17 @@ mod tests {
 
     #[test]
     fn stalled_writer_keeps_no_high_descriptor() {
-        // A pipe's write end at fd 5000: while the child blocks (FIFO without a reader) it must not hold it.
-        const HIGH: i32 = 5000;
-        let mut lim = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
-        unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut lim) };
-        if lim.rlim_max <= HIGH as u64 { return; }
-        if lim.rlim_cur <= HIGH as u64 {
-            let raised = libc::rlimit { rlim_cur: HIGH as u64 + 1, rlim_max: lim.rlim_max };
-            if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } != 0 { return; }
+        // Isolate descriptor allocation and fork inheritance from parallel tests.
+        const CHILD: &str = "CENTURION_FD_ISOLATED_TEST";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "tune::tests::stalled_writer_keeps_no_high_descriptor", "--nocapture"])
+                .env(CHILD, "1")
+                .status().unwrap();
+            assert!(status.success());
+            return;
         }
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
         let dir = std::env::temp_dir().join(format!("centurion-fd-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let fifo = dir.join("config");
@@ -4313,17 +4313,40 @@ mod tests {
         assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
         let mut p = [0i32; 2];
         assert_eq!(unsafe { libc::pipe2(p.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) }, 0);
-        assert_eq!(unsafe { libc::dup2(p[1], HIGH) }, HIGH);
-        unsafe { libc::close(p[1]); }
+        let reader = unsafe { OwnedFd::from_raw_fd(p[0]) };
+        let writer_end = unsafe { OwnedFd::from_raw_fd(p[1]) };
+        let high = unsafe { libc::fcntl(writer_end.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 5000) };
+        assert!(high >= 5000, "test requires RLIMIT_NOFILE above 5000");
+        let high = unsafe { OwnedFd::from_raw_fd(high) };
+        drop(writer_end);
         let guard = lock_firmware_writer(&dir.join("lock")).unwrap();
-        let writer = std::thread::spawn(move || forked_firmware_write(&fifo, b"x", None, &guard).err().map(|e| e.kind()));
-        std::thread::sleep(std::time::Duration::from_millis(500));
-        unsafe { libc::close(HIGH); }  // the parent's copy; only the child's could keep the pipe open now
+        // A private subprocess has no competing forks. Observe the actual
+        // firmware child via procfs before releasing the parent's pipe end.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let writer = std::thread::spawn(move || {
+            tx.send(unsafe { libc::syscall(libc::SYS_gettid) }).unwrap();
+            forked_firmware_write(&fifo, b"x", None, &guard).err().map(|e| e.kind())
+        });
+        let tid = rx.recv().unwrap();
+        let task = format!("/proc/self/task/{tid}/children");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let children = std::fs::read_to_string(&task).unwrap();
+            if children.split_whitespace().next().is_some() { break; }
+            assert!(std::time::Instant::now() < deadline, "firmware child did not start");
+            std::thread::yield_now();
+        }
+        drop(high);
         let mut b = [0u8; 1];
-        let n = unsafe { libc::read(p[0], b.as_mut_ptr().cast(), 1) };
-        assert_eq!(n, 0, "the stalled child still holds fd {HIGH}");
+        loop {
+            let n = unsafe { libc::read(reader.as_raw_fd(), b.as_mut_ptr().cast(), 1) };
+            if n == 0 { break; }
+            assert_eq!(n, -1);
+            assert_eq!(std::io::Error::last_os_error().kind(), std::io::ErrorKind::WouldBlock);
+            assert!(std::time::Instant::now() < deadline, "stalled child retained the pipe");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert_eq!(writer.join().unwrap(), Some(std::io::ErrorKind::TimedOut));
-        unsafe { libc::close(p[0]); }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
