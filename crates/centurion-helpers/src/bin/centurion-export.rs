@@ -83,7 +83,8 @@ fn headless_values() -> Result<Vec<(String, f64)>, String> {
 
 /// Use PCI addresses rather than DRM card numbers, which may change on rebind.
 /// Missing or inactive sensors are omitted, never represented by a false zero.
-fn amd_gpu_metrics() -> String {
+/// Sensor text and whether any amdgpu card was runtime-active (only then can a DRM client be using it).
+fn amd_gpu_metrics() -> (String, bool) {
     use centurion_helpers::read_trimmed;
     use std::collections::{BTreeMap, BTreeSet};
     use std::os::unix::fs::MetadataExt;
@@ -103,6 +104,7 @@ fn amd_gpu_metrics() -> String {
     }
     let mut metrics: BTreeMap<&str, Vec<(String, f64)>> = BTreeMap::new();
     let mut seen = BTreeSet::new();
+    let mut any_active = false;
     for entry in std::fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
         let name = entry.file_name();
         let Some(n) = name.to_str().and_then(|n| n.strip_prefix("card")) else { continue };
@@ -118,6 +120,7 @@ fn amd_gpu_metrics() -> String {
                 && read(&dev.join("power/runtime_status")).as_deref() == Some("active")
         };
         if !active() || read(&dev.join("vendor")).as_deref() != Some("0x1002") || !seen.insert(pci.to_owned()) { continue; }
+        any_active = true;
         let mut sample = BTreeMap::new();
         let mut add = |key, path: &Path, scale: f64, min: f64, max: f64| {
             // A runtime transition can still race a sysfs read. Do not explicitly wake the device.
@@ -169,7 +172,7 @@ fn amd_gpu_metrics() -> String {
             text.push_str(&format!("{name}{{pci=\"{pci}\"}} {value}\n"));
         }
     }
-    text
+    (text, any_active)
 }
 
 /// One DRM client as /proc/<pid>/fdinfo/<fd> describes it (drm-usage-stats.rst).
@@ -274,8 +277,11 @@ fn prometheus(file: Option<&str>, headless: bool) -> Result<(), String> {
     let values = if headless { headless_values()? } else { sensor_values()? };
     let mut text = prometheus_text(&values);
     if headless {
-        text.push_str(&amd_gpu_metrics());
-        text.push_str(&amd_process_metrics(std::path::Path::new("/proc"), 256));
+        let (gpu, any_active) = amd_gpu_metrics();
+        text.push_str(&gpu);
+        // Every process's fdinfo is walked only while an amdgpu card is awake: a runtime-suspended
+        // card has no client doing work, and the scan is the most expensive part of a sample.
+        if any_active { text.push_str(&amd_process_metrics(std::path::Path::new("/proc"), 256)); }
         if text.is_empty() { return Err("no readable headless sensors".into()); }
     }
     let Some(file) = file else { print!("{text}"); return Ok(()) };
