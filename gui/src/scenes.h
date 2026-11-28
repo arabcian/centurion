@@ -235,6 +235,7 @@ private:
     // their values as approved (crates/centurion-helpers/src/unlock.rs). Automatic applies only reuse approved values.
     bool approveSteps_ = false;
     bool nextAuto_ = false, pendingAuto_ = false, autoApply_ = false;  // the apply being started / queued / running came from automatic switching
+    QString applyExpect_, scenePowerExpect_;  // profile ruleTick observed before an automatic write; handed to the helper as "expect"
     QString expectedProfile_;   // platform profile of the scene that was just applied ("" = scene does not set one)
     int verifyTriesLeft_ = 0;
     QTimer *verify_ = nullptr;  // re-checks the profile a few seconds after an automatic switch (the EC can override it late)

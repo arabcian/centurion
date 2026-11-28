@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QMap>
 #include <QSocketNotifier>
 #include <QTimer>
 #include <fcntl.h>
@@ -55,6 +56,33 @@ std::optional<QString> readText(const QString &path) {
 }
 
 QString Handler::path() const { return CLASS_DIR + '/' + node + QStringLiteral("/profile"); }
+
+bool tlpManagesProfile(const QString &root) {
+    const QString etc = root + QStringLiteral("/etc"), share = root + QStringLiteral("/usr/share/tlp");
+    if (!QFile::exists(share + QStringLiteral("/defaults.conf")) && !QFile::exists(etc + QStringLiteral("/tlp.conf"))) return false;
+    QStringList files{share + QStringLiteral("/defaults.conf"), etc + QStringLiteral("/tlp.conf")};
+    for (const QString &e : QDir(etc + QStringLiteral("/tlp.d")).entryList({QStringLiteral("*.conf")}, QDir::Files, QDir::Name))
+        files << etc + QStringLiteral("/tlp.d/") + e;
+    QMap<QByteArray, QByteArray> value;  // last assignment wins
+    for (const QString &f : files) {
+        const auto raw = readRaw(f);
+        if (!raw) continue;
+        for (const QByteArray &line : raw->split('\n')) {
+            const QByteArray l = line.trimmed();
+            const int eq = l.indexOf('=');
+            if (l.startsWith('#') || eq <= 0) continue;
+            const QByteArray key = l.left(eq).trimmed();
+            if (key != "PLATFORM_PROFILE_ON_AC" && key != "PLATFORM_PROFILE_ON_BAT" && key != "PLATFORM_PROFILE_ON_SAV") continue;
+            QByteArray v = l.mid(eq + 1).trimmed();
+            if (const int h = v.indexOf(" #"); h >= 0) v = v.left(h).trimmed();
+            v.replace('"', "").replace('\'', "");
+            value[key] = v.trimmed();
+        }
+    }
+    for (const QByteArray &v : std::as_const(value))
+        if (!v.isEmpty()) return true;
+    return false;
+}
 
 /// First-generation Custom mode is broken before a known BIOS release on these
 /// boards (same table as crates/centurion-helpers/src/machine.rs custom_mode_needs_bios;

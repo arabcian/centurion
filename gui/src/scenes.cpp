@@ -906,7 +906,9 @@ void SceneEngine::ruleTick() {
     rulePendingBaseProfile_ = baseline->platformProfile;
     rulePendingProfile_ = next->platformProfile;
     nextAuto_ = true;
+    applyExpect_ = *live;  // the helper re-checks this under its lock before writing
     applyScene(next->name, QStringLiteral("automatic process rule"), generation);
+    applyExpect_.clear();
     // A rejected generation does not start a transaction. Leave the observation retryable.
     if (!busy_) rulePending_ = false;
     retuneRules();
@@ -1534,6 +1536,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     approveSteps_ = !autoApply_ && (trigger_ == QLatin1String("manual") || trigger_ == QLatin1String("tray"));
     summary_ = {};
     expectedProfile_ = s.platformProfile;
+    scenePowerExpect_ = autoApply_ ? applyExpect_ : QString();
     verify_->stop();
     // A new scene cancels the GPU curve an earlier one still has pending (here or in centurion-gamemode).
     if (gpuDefer_->isActive() && !gpuDeferTransactionId_.isEmpty())
@@ -1568,10 +1571,11 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     //    or the EC overrides it a moment later). That used to be reported as a success under the requested
     //    name, with the Firmware tab told "profile = requested": now it is a problem line with the real profile.
     if (has(PlanStep::Power)) {
-        addStep("Power profile", [this, p = s.platformProfile](Done done) {
+        addStep("Power profile", [this, p = s.platformProfile, expect = scenePowerExpect_](Done done) {
             const auto h = pp::primaryHandler();
             QJsonObject req{{"profile", p}};
             if (h) req["handler"] = h->node;
+            if (!expect.isEmpty()) req["expect"] = expect;  // automatic rule: refuse if another manager moved it
             privileged::runUntilExit(privileged::helperPath("legion-profile-helper"), req, this, [this, p, h, done](const privileged::Result &r) {
                 if (!r.ok()) { done(false, r.message().isEmpty() ? QStringLiteral("failed") : r.message()); return; }
                 const QString eff = r.json.value("effective").toString();
@@ -2046,14 +2050,31 @@ void SceneEngine::verifyPass() {
     if (gameSessions() > 0 || gameStarting() || !state.value("game_scene").toString().isEmpty()
         || state.value("active").toString() != current_
         || state.value("scene_generation").toString() != transactionId_) return;
-    const auto cur = pp::currentProfile(pp::primaryHandler());
+    const auto h = pp::primaryHandler();
+    const auto cur = pp::currentProfile(h);
     if (!cur || cur->isEmpty() || *cur == expectedProfile_) return;
     --verifyTriesLeft_;
-    const QString target = current_;
-    const QString generation = transactionId_;
-    Q_EMIT finished(QString(), true, {QStringLiteral("the firmware changed the power profile to %1 after the switch — applying '%2' again")
-                                          .arg(HomeTab::profileLabel(*cur), target)});
-    if (busy_ || transactionId_ != generation) return;
-    nextAuto_ = false;  // one retry only: it is not verified again
-    applyScene(target, QStringLiteral("verify: firmware changed the power profile"), recoveringGame_ ? generation : QString());
+    // A profile that is not ours to undo: CUSTOM chosen outside the scene, or a profile manager
+    // (TLP with PLATFORM_PROFILE_* configured) acting on the same charger event. Leave it alone.
+    if (*cur == QLatin1String("custom") && expectedProfile_ != QLatin1String("custom")) {
+        Q_EMIT finished(QString(), true, {QStringLiteral("power profile is Custom, not '%1': treated as a manual choice, not overridden").arg(HomeTab::profileLabel(expectedProfile_))});
+        return;
+    }
+    if (pp::tlpManagesProfile()) {
+        Q_EMIT finished(QString(), true, {QStringLiteral("TLP manages the platform profile and set %1 after the switch: not overridden").arg(HomeTab::profileLabel(*cur))});
+        return;
+    }
+    // Only the platform profile is written again (not the whole scene), and only if it still reads as
+    // what was just observed. sysfs has no atomic compare-and-swap: the helper's re-check narrows the window.
+    const QString want = expectedProfile_, generation = transactionId_;
+    QJsonObject req{{"profile", want}, {"expect", *cur}};
+    if (h) req["handler"] = h->node;
+    Q_EMIT finished(QString(), true, {QStringLiteral("the firmware changed the power profile to %1 after the switch — setting '%2' again")
+                                          .arg(HomeTab::profileLabel(*cur), HomeTab::profileLabel(want))});
+    privileged::runUntilExit(privileged::helperPath("legion-profile-helper"), req, this, [this, want, generation](const privileged::Result &r) {
+        if (transactionId_ != generation) return;
+        const bool verified = r.ok() && r.json.value("verified").toBool(false) && r.json.value("effective").toString() == want;
+        if (verified) Q_EMIT win_->home()->profileChanged(want);
+        else Q_EMIT finished(QString(), false, {QStringLiteral("power profile re-apply not confirmed: %1").arg(r.ok() ? QStringLiteral("readback differs or unavailable") : r.message())});
+    }, 120000);
 }

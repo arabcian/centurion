@@ -37,6 +37,11 @@ bool available();
 std::optional<QString> currentProfile(const std::optional<Handler> &h);
 QStringList offeredProfiles(const std::optional<Handler> &h);
 
+/// True when TLP is installed AND its effective configuration assigns a platform profile
+/// (PLATFORM_PROFILE_ON_AC/BAT/SAV non-empty; later files and later lines win). Merely having
+/// TLP installed does not count. `root` prefixes /etc and /usr/share/tlp (tests).
+bool tlpManagesProfile(const QString &root = QString());
+
 /// Event-driven profile change notifications, shared by every tab.
 /// The platform-profile core calls sysfs_notify() on the profile files for
 /// every change (Fn+Q, a helper write, the firmware), so the files are watched
