@@ -461,7 +461,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         if (on && isVisible()) startMsrStream(); else { stopMsrStream(); showMsr({}); }
     });
     hdr->addWidget(msrOn_);
-    recordButton_ = new QPushButton(tr("Record CSV…"));
+    recordButton_ = new QPushButton(tr("Record telemetry…"));
     recordButton_->setToolTip(tr("Record VID, power and SMU limits from the visible monitor."));
     recordButton_->setEnabled(msrOn_->isChecked());
     connect(msrOn_, &QCheckBox::toggled, recordButton_, &QPushButton::setEnabled);
@@ -1401,18 +1401,24 @@ void RyzenTab::toggleRecording() {
     }
     const auto name = QStringLiteral("centurion-ryzen-%1.csv")
         .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
-    const auto path = QFileDialog::getSaveFileName(this, tr("Record Ryzen telemetry"),
-        QDir::home().filePath(name), tr("CSV files (*.csv)"), nullptr, QFileDialog::DontConfirmOverwrite);
+    const auto jsonFilter = tr("JSON Lines files (*.jsonl)");
+    QString selectedFilter;
+    auto path = QFileDialog::getSaveFileName(this, tr("Record Ryzen telemetry"),
+        QDir::home().filePath(name), tr("CSV files (*.csv)") + QStringLiteral(";;") + jsonFilter, &selectedFilter, QFileDialog::DontConfirmOverwrite);
     if (path.isEmpty() || !isVisible() || !msrOn_->isChecked() || !msrStream_) return;
+    const bool json = path.endsWith(QLatin1String(".jsonl"), Qt::CaseInsensitive)
+        || (selectedFilter == jsonFilter && QFileInfo(path).suffix().isEmpty());
+    if (QFileInfo(path).suffix().isEmpty()) path += json ? QStringLiteral(".jsonl") : QStringLiteral(".csv");
     auto *file = new QFile(path, this);
     const QByteArray header = "utc,sample,stream_ms,metric,cpu_or_limit,value,limit,unit\n";
     if (!file->open(QIODevice::WriteOnly | QIODevice::NewOnly) ||
-        file->write(header) != header.size() || !file->flush()) {
+        (!json && (file->write(header) != header.size() || !file->flush()))) {
         log(tr("Could not create the Ryzen recording. %1").arg(file->errorString()), "err");
         delete file;
         return;
     }
     recording_ = file;
+    recordingJson_ = json;
     recordingSample_ = 0;
     recordButton_->setText(tr("Stop recording"));
     log(tr("Recording Ryzen telemetry."), "ok");
@@ -1422,12 +1428,24 @@ void RyzenTab::stopRecording() {
     if (!recording_) return;
     delete recording_;
     recording_ = nullptr;
-    recordButton_->setText(tr("Record CSV…"));
+    recordButton_->setText(tr("Record telemetry…"));
 }
 
 void RyzenTab::recordSample(const QJsonObject &sample) {
     if (!recording_) return;
     const QString stamp = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+    if (recordingJson_) {
+        auto row = sample;
+        row.insert(QStringLiteral("utc"), stamp);
+        row.insert(QStringLiteral("sample"), static_cast<qint64>(++recordingSample_));
+        const QByteArray line = QJsonDocument(row).toJson(QJsonDocument::Compact) + '\n';
+        if (recording_->write(line) != line.size() || !recording_->flush()) {
+            const QString error = recording_->errorString();
+            stopRecording();
+            log(tr("Ryzen recording stopped. %1").arg(error), "err");
+        }
+        return;
+    }
     const QString sequence = QString::number(++recordingSample_);
     const auto number = [](const QJsonValue &v) {
         return v.isDouble() ? QString::number(v.toDouble(), 'g', 15) : QString();

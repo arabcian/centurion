@@ -214,7 +214,7 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     auto *processes = new QPushButton(tr("VRAM by process…"));
     connect(processes, &QPushButton::clicked, this, &AmdGpuTab::processVram);
     liveRow->addWidget(processes);
-    recordButton_ = new QPushButton(tr("Record CSV…"));
+    recordButton_ = new QPushButton(tr("Record telemetry…"));
     recordButton_->setToolTip(tr("Record live measurements for this GPU. Recording stops when you leave the tab or select another card."));
     connect(recordButton_, &QPushButton::clicked, this, &AmdGpuTab::toggleRecording);
     liveRow->addWidget(recordButton_);
@@ -823,13 +823,18 @@ void AmdGpuTab::toggleRecording() {
     const Card selected = *card();
     const auto name = QStringLiteral("centurion-amdgpu-%1.csv")
         .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
-    const auto path = QFileDialog::getSaveFileName(this, tr("Record AMD GPU telemetry"),
-        QDir::home().filePath(name), tr("CSV files (*.csv)"), nullptr, QFileDialog::DontConfirmOverwrite);
+    const auto jsonFilter = tr("JSON Lines files (*.jsonl)");
+    QString selectedFilter;
+    auto path = QFileDialog::getSaveFileName(this, tr("Record AMD GPU telemetry"),
+        QDir::home().filePath(name), tr("CSV files (*.csv)") + QStringLiteral(";;") + jsonFilter, &selectedFilter, QFileDialog::DontConfirmOverwrite);
     if (path.isEmpty()) return;
     if (!isVisible() || !card() || card()->devicePath != selected.devicePath || !sameDevice(selected)) {
         status(tr("The selected GPU changed before recording started."), theme::WARN);
         return;
     }
+    const bool json = path.endsWith(QLatin1String(".jsonl"), Qt::CaseInsensitive)
+        || (selectedFilter == jsonFilter && QFileInfo(path).suffix().isEmpty());
+    if (QFileInfo(path).suffix().isEmpty()) path += json ? QStringLiteral(".jsonl") : QStringLiteral(".csv");
     auto *file = new QFile(path, this);
     if (!file->open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
         status(tr("Could not create a new recording file. %1").arg(file->errorString()), theme::DANGER);
@@ -837,12 +842,13 @@ void AmdGpuTab::toggleRecording() {
         return;
     }
     const QByteArray header = "utc,boottime_ms,pci_slot,pci_id,state,gpu_mhz,vram_mhz,load_pct,voltage_mv,power_w,edge_c,hotspot_c,fan_rpm\n";
-    if (file->write(header) != header.size() || !file->flush()) {
+    if (!json && (file->write(header) != header.size() || !file->flush())) {
         status(tr("Could not write the recording header. %1").arg(file->errorString()), theme::DANGER);
         delete file;
         return;
     }
     recording_ = file;
+    recordingJson_ = json;
     recordButton_->setText(tr("Stop recording"));
     status(tr("Recording GPU telemetry."), theme::OK);
     pollLive();
@@ -852,7 +858,7 @@ void AmdGpuTab::stopRecording() {
     if (!recording_) return;
     delete recording_;
     recording_ = nullptr;
-    recordButton_->setText(tr("Record CSV…"));
+    recordButton_->setText(tr("Record telemetry…"));
 }
 
 void AmdGpuTab::recordSample(const Card &selected, const Live *sample, qint64 bootTime) {
@@ -876,7 +882,20 @@ void AmdGpuTab::recordSample(const Card &selected, const Live *sample, qint64 bo
     } else {
         for (int i = 0; i < 8; ++i) fields << QString();
     }
-    const QByteArray line = fields.join(QLatin1Char(',')).toUtf8() + '\n';
+    QByteArray line;
+    if (recordingJson_) {
+        static const char *const names[]{"gpu_mhz", "vram_mhz", "load_pct", "voltage_mv",
+                                         "power_w", "edge_c", "hotspot_c", "fan_rpm"};
+        QJsonObject row{{"utc", fields.at(0)}, {"boottime_ms", bootTime < 0 ? QJsonValue() : QJsonValue(bootTime)},
+                        {"pci_slot", fields.at(2)}, {"pci_id", fields.at(3)}, {"state", fields.at(4)}};
+        for (int i = 0; i < 8; ++i) {
+            const auto value = fields.at(5 + i);
+            row[QString::fromLatin1(names[i])] = value.isEmpty() ? QJsonValue() : QJsonValue(value.toDouble());
+        }
+        line = QJsonDocument(row).toJson(QJsonDocument::Compact) + '\n';
+    } else {
+        line = fields.join(QLatin1Char(',')).toUtf8() + '\n';
+    }
     if (recording_->write(line) != line.size() || !recording_->flush()) {
         const QString error = recording_->errorString();
         stopRecording();

@@ -91,6 +91,7 @@ private:
     QLabel *trialLabel_;
     QPushButton *recordButton_;
     QFile *recording_ = nullptr;
+    bool recordingJson_ = false;
     QPushButton *applyBtn_, *resetBtn_, *uvBtn_;
     QTimer *liveTimer_, *trialTimer_;
     QLabel *ppdLabel_;

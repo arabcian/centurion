@@ -117,6 +117,7 @@ private:
     void recordSample(const QJsonObject &sample);
     QPushButton *recordButton_ = nullptr;
     QFile *recording_ = nullptr;
+    bool recordingJson_ = false;
     quint64 recordingSample_ = 0;
     QCheckBox *msrOn_ = nullptr;
     QLabel *monLbl_ = nullptr;
