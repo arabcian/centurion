@@ -47,6 +47,8 @@ private:
     void showRelated(const QStringList &targets);
     void updateMode();
     void run();
+    void present(const QString &code, const QStringList &codes, const QString &label,
+                 const QHash<QString, QJsonObject> &data, const QStringList &failed, const diag::Report &s18);
     void activeGpuQuery();
     void refreshIncidents();
     void selectIncident();

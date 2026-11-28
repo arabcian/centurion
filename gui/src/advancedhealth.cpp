@@ -35,6 +35,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTextBrowser>
+#include <QThreadPool>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -283,24 +284,37 @@ void AdvancedHealthPage::run() {
     view_->setMessage(tr("Reading…"));
     message_->setText(ops.isEmpty() ? QString() : tr("Reading %1 through health-reader (read-only)…").arg(ops.join(QStringLiteral(", "))));
     investigations::fetch(this, ops, [this, code, codes, label](const QHash<QString, QJsonObject> &data, const QStringList &failed) {
-        busy_ = false;
-        scan_->setEnabled(true);
-        feature_->setEnabled(true);
-        category_->setEnabled(true);
-        lastEvidence_ = data.value(QStringLiteral("diagnostics"));
-        if (code == QStringLiteral("H18")) {
-            QList<diag::Report> reports;
-            for (const QString &c : codes) reports << investigations::reportFor(c, data);
-            view_->setReport(advanceddiagnostics::triage(label, reports));
-            showRelated(toolcatalog::relatedFor(category_->currentData().toString()));
-        } else {
-            view_->setReport(investigations::reportFor(code, data));
-            // H01 counts faults per boot: the boots and their fault kinds are on Boot History.
-            if (code == QStringLiteral("H01")) showRelated({"page:boot", "page:monitor", "page:curves"});
-        }
-        gpuQuery_->setEnabled(code == QStringLiteral("H16"));
-        message_->setText(failed.isEmpty() ? QString() : tr("Not available: %1. The report says Unknown where that data was needed.").arg(failed.join(QStringLiteral("; "))));
+        if (!codes.contains(QStringLiteral("S18"))) { present(code, codes, label, data, failed, {}); return; }
+        // kernelConfig() may wait for zcat: S18's config is read off the GUI thread.
+        QPointer<AdvancedHealthPage> self(this);
+        QThreadPool::globalInstance()->start([self, code, codes, label, data, failed] {
+            const QString config = systemdiagnostics::kernelConfig();
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, code, codes, label, data, failed, config] {
+                if (self) self->present(code, codes, label, data, failed, systemdiagnostics::kernelDeps(config, diagsrc::savedKernel()));
+            }, Qt::QueuedConnection);
+        });
     });
+}
+
+void AdvancedHealthPage::present(const QString &code, const QStringList &codes, const QString &label,
+                                 const QHash<QString, QJsonObject> &data, const QStringList &failed, const diag::Report &s18) {
+    busy_ = false;
+    scan_->setEnabled(true);
+    feature_->setEnabled(true);
+    category_->setEnabled(true);
+    lastEvidence_ = data.value(QStringLiteral("diagnostics"));
+    if (code == QStringLiteral("H18")) {
+        QList<diag::Report> reports;
+        for (const QString &c : codes) reports << (c == QStringLiteral("S18") ? s18 : investigations::reportFor(c, data));
+        view_->setReport(advanceddiagnostics::triage(label, reports));
+        showRelated(toolcatalog::relatedFor(category_->currentData().toString()));
+    } else {
+        view_->setReport(investigations::reportFor(code, data));
+        // H01 counts faults per boot: the boots and their fault kinds are on Boot History.
+        if (code == QStringLiteral("H01")) showRelated({"page:boot", "page:monitor", "page:curves"});
+    }
+    gpuQuery_->setEnabled(code == QStringLiteral("H16"));
+    message_->setText(failed.isEmpty() ? QString() : tr("Not available: %1. The report says Unknown where that data was needed.").arg(failed.join(QStringLiteral("; "))));
 }
 
 void AdvancedHealthPage::startTriage(const QString &category) {
