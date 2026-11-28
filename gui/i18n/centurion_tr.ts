@@ -10316,6 +10316,92 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
         <source>Yes</source>
         <translation>Evet</translation>
     </message>
+        <message><source>Reset voltages</source><translation>Voltajları sıfırla</translation></message>
+        <message><source>Set every voltage offset back to 0 mV?</source><translation>Bütün voltaj ofsetleri 0 mV'a döndürülsün mü?</translation></message>
+        <message><source> — WARNING: original offset not restored</source><translation> — UYARI: özgün ofset geri yüklenmedi</translation></message>
+        <message><source>Cannot open %1</source><translation>%1 açılamıyor</translation></message>
+        <message><source>%1 is not a log of this format (different first line) — choose a new file</source><translation>%1 bu biçimde bir günlük değil (ilk satırı farklı) — yeni bir dosya seçin</translation></message>
+        <message><source>Logging live-monitor samples to %1</source><translation>Canlı izleme örnekleri %1 dosyasına kaydediliyor</translation></message>
+        <message><source> (tick Live monitor to start sampling)</source><translation> (örneklemeyi başlatmak için Live monitor'ü işaretleyin)</translation></message>
+        <message><source>Intel CPU detected. Nothing is written until you press Apply.</source><translation>Intel işlemci algılandı. Apply'a basana kadar hiçbir şey yazılmaz.</translation></message>
+        <message><source>Profile has %1 hwphint rules; only the first is editable here (all are kept in the file).</source><translation>Profilde %1 hwphint kuralı var; burada yalnızca ilki düzenlenebilir (hepsi dosyada tutulur).</translation></message>
+        <message><source>Nothing to apply</source><translation>Uygulanacak bir şey yok</translation></message>
+        <message><source>Tick at least one value to write.</source><translation>Yazılacak en az bir değeri işaretleyin.</translation></message>
+        <message><source>Core / Cache differ</source><translation>Core / Cache farklı</translation></message>
+        <message><source>Core and Cache are set differently. On Skylake and later they share one plane and the smaller offset is applied to both.
+
+Apply anyway?</source><translation>Core ve Cache farklı ayarlanmış. Skylake ve sonrasında ikisi tek bir voltaj düzlemini paylaşır ve küçük olan ofset ikisine de uygulanır.
+
+Yine de uygulansın mı?</translation></message>
+        <message><source>IccMax below stock</source><translation>IccMax stok değerin altında</translation></message>
+        <message><source>These IccMax values are LOWER than the limits read from the CPU and will cause current-limit throttling:
+
+%1
+
+Continue?</source><translation>Bu IccMax değerleri CPU'dan okunan sınırlardan DÜŞÜK ve akım sınırı kısıtlamasına yol açar:
+
+%1
+
+Devam edilsin mi?</translation></message>
+        <message><source>Lock power limits</source><translation>Güç sınırlarını kilitle</translation></message>
+        <message><source>PL1/PL2 will be LOCKED until the next reboot. Nothing — not the EC, not this program — can change them before that.
+
+Continue?</source><translation>PL1/PL2 bir sonraki yeniden başlatmaya kadar KİLİTLENECEK. O zamana kadar hiçbir şey — ne EC ne bu program — onları değiştiremez.
+
+Devam edilsin mi?</translation></message>
+        <message><source>Disable BD PROCHOT</source><translation>BD PROCHOT'u devre dışı bırak</translation></message>
+        <message><source>Disabling BD PROCHOT removes the EC's emergency throttle (charger overload, battery or VRM over-temperature).
+
+Continue?</source><translation>BD PROCHOT'u devre dışı bırakmak EC'nin acil kısıtlamasını kaldırır (şarj cihazı aşırı yükü, pil ya da VRM aşırı ısınması).
+
+Devam edilsin mi?</translation></message>
+        <message><source>ThrottleStop profile</source><translation>ThrottleStop profili</translation></message>
+        <message><source>Profile index (0-3):</source><translation>Profil numarası (0-3):</translation></message>
+        <message><source>Cannot read %1</source><translation>%1 okunamıyor</translation></message>
+        <message><source>No non-zero FIVRVoltage entries for profile %1 in %2</source><translation>%2 içinde profil %1 için sıfırdan farklı FIVRVoltage girdisi yok</translation></message>
+        <message><source>Imported — review the values, then Apply.</source><translation>İçe aktarıldı — değerleri gözden geçirin, sonra Apply.</translation></message>
+        <message><source>Apply at boot</source><translation>Açılışta uygula</translation></message>
+        <message><source>Store these values for %1 and apply them at every boot and resume?
+
+Only do this with values you have already tested.</source><translation>Bu değerler %1 için saklanıp her açılışta ve uykudan dönüşte uygulansın mı?
+
+Bunu yalnızca daha önce sınadığınız değerlerle yapın.</translation></message>
+        <message><source>Previous operation still running, please wait.</source><translation>Önceki işlem hâlâ sürüyor, lütfen bekleyin.</translation></message>
+        <message><source>Sending '%1' via pkexec…</source><translation>'%1' pkexec ile gönderiliyor…</translation></message>
+        <message><source>⏻ boot/resume profile active</source><translation>⏻ açılış/uykudan dönüş profili etkin</translation></message>
+        <message><source>No boot/resume profile.</source><translation>Açılış/uykudan dönüş profili yok.</translation></message>
+        <message><source>%1 done.</source><translation>%1 tamamlandı.</translation></message>
+        <message><source>%1 failed</source><translation>%1 başarısız oldu</translation></message>
+        <message><source>%1 failed: %2</source><translation>%1 başarısız oldu: %2</translation></message>
+        <message><source>Values read from the CPU.</source><translation>Değerler CPU'dan okundu.</translation></message>
+        <message><source>Trial over: voltage offsets back to 0 mV.</source><translation>Deneme süresi bitti: voltaj ofsetleri 0 mV'a döndü.</translation></message>
+        <message><source>Save Profile</source><translation>Profili kaydet</translation></message>
+        <message><source>Profile name:</source><translation>Profil adı:</translation></message>
+        <message><source>Invalid Name</source><translation>Geçersiz ad</translation></message>
+        <message><source>Use 1-64 characters: letters, digits, space, underscore or hyphen.</source><translation>1-64 karakter kullanın: harf, rakam, boşluk, alt çizgi ya da kısa çizgi.</translation></message>
+        <message><source>Overwrite Profile</source><translation>Profilin üzerine yaz</translation></message>
+        <message><source>Profile '%1' already exists. Overwrite?</source><translation>'%1' profili zaten var. Üzerine yazılsın mı?</translation></message>
+        <message><source>Save Error</source><translation>Kaydetme hatası</translation></message>
+        <message><source>Profile saved: %1</source><translation>Profil kaydedildi: %1</translation></message>
+        <message><source>Cannot read profile '%1': %2</source><translation>'%1' profili okunamıyor: %2</translation></message>
+        <message><source>Profile '%1' is not a JSON object.</source><translation>'%1' profili bir JSON nesnesi değil.</translation></message>
+        <message><source>Profile loaded: %1</source><translation>Profil yüklendi: %1</translation></message>
+        <message><source>Delete Profile</source><translation>Profili sil</translation></message>
+        <message><source>Delete profile '%1'?</source><translation>'%1' profili silinsin mi?</translation></message>
+        <message><source>Could not delete '%1'.</source><translation>'%1' silinemedi.</translation></message>
+        <message><source>Context transitions…</source><translation>Bağlam geçişleri…</translation></message>
+        <message><source>What the boot service wrote at boot, on AC ↔ battery switches, after resume and for scenes, with each value read back. Values the firmware refused (lock bit) are marked.</source><translation>Açılış servisinin açılışta, AC ↔ pil geçişlerinde, uykudan dönüşte ve sahneler için yazdıkları; her değer geri okunarak. Firmware'in reddettiği değerler (kilit biti) işaretlenir.</translation></message>
+        <message><source>Context transitions</source><translation>Bağlam geçişleri</translation></message>
+        <message><source>Time</source><translation>Zaman</translation></message>
+        <message><source>Cause</source><translation>Neden</translation></message>
+        <message><source>Power</source><translation>Güç</translation></message>
+        <message><source>Result</source><translation>Sonuç</translation></message>
+        <message><source>Not applied</source><translation>Uygulanmadı</translation></message>
+        <message><source>%1 field(s) read back as requested</source><translation>%1 alan istendiği gibi geri okundu</translation></message>
+        <message><source>%1 refused by firmware lock</source><translation>%1 firmware kilidi tarafından reddedildi</translation></message>
+        <message><source>not fully applied</source><translation>tam uygulanmadı</translation></message>
+        <message><source>No transitions recorded in this boot. The journal is written by the centurion-intel-uv service (boot / resume apply), so it stays empty without it.</source><translation>Bu açılışta kayıtlı geçiş yok. Günlüğü centurion-intel-uv servisi yazar (açılış / uykudan dönüşte uygulama); servis olmadan boş kalır.</translation></message>
+        <message><source>Check AC → battery → sleep → resume: each row should read back as requested.</source><translation>AC → pil → uyku → uyanma sırasını deneyin: her satır istendiği gibi geri okunmalı.</translation></message>
 </context>
     <context>
         <name>NvidiaTab</name>
@@ -12637,6 +12723,238 @@ These changes can cost stability, heat or idle power:
         <source>The saved draft changed or is busy. Open it again.</source>
         <translation>Kayıtlı taslak değişti veya meşgul. Yeniden açın.</translation>
     </message>
+        <message><source>Full lutris-game-tune set plus X3D placement: game on the V-Cache CCD, IRQs and kernel work on the other one.</source><translation>lutris-game-tune setinin tamamı ve X3D yerleşimi: oyun V-Cache CCD'sinde, IRQ'lar ve çekirdek işleri diğerinde.</translation></message>
+        <message><source>Gaming X3D taken to the limit: frequency CCD parked (in game mode emptied, not taken offline), deep C-states off. Maximum determinism, most heat.</source><translation>Gaming X3D'nin en uç hâli: frekans CCD'si park edilir (oyun modunda boşaltılır, çevrim dışı bırakılmaz), derin C-durumları kapalı. En yüksek belirlenimcilik, en fazla ısı.</translation></message>
+        <message><source>Everyday responsiveness without the power cost: efficient floor clock, full preemption, no compaction stalls.</source><translation>Güç bedeli olmadan günlük tepkisellik: verimli taban saat hızı, tam kesintili çalışma (full preemption), sıkıştırma duraklaması yok.</translation></message>
+        <message><source>Long parallel builds (emerge, kernel): frequency CCD preferred, throughput preemption, bigger slices.</source><translation>Uzun paralel derlemeler (emerge, çekirdek): frekans CCD'si tercih edilir, iş hacmi odaklı kesinti, daha büyük zaman dilimleri.</translation></message>
+        <message><source>For proving Curve Optimizer offsets: boost on, every idle state on (idle-to-boost transitions are where CO fails), MCE polled every 10 s.</source><translation>Curve Optimizer ofsetlerini sınamak için: boost açık, bütün boşta durumları açık (CO en çok boştan boost'a geçişte çöker), MCE her 10 sn'de yoklanır.</translation></message>
+        <message><source>Unplugged: power EPP, no turbo, lowest floor clock, aggressive device power saving.</source><translation>Fişten çekili: power EPP, turbo yok, en düşük taban saat hızı, agresif aygıt güç tasarrufu.</translation></message>
+        <message><source>lutris-game-tune set for a hybrid Intel CPU: P-cores on performance EPP, E-cores on balance_power, kernel work and IRQs steered to the E-cores.</source><translation>Hibrit Intel işlemci için lutris-game-tune seti: P-çekirdekler performance EPP'de, E-çekirdekler balance_power'da, çekirdek işleri ve IRQ'lar E-çekirdeklere yönlendirilir.</translation></message>
+        <message><source>Intel gaming hybrid taken further: game pinned to the P-cores, every core on performance EPP, deep C-states off. Most deterministic, most heat.</source><translation>Intel gaming hybrid'in bir adım ötesi: oyun P-çekirdeklere sabitlenir, bütün çekirdekler performance EPP'de, derin C-durumları kapalı. En belirlenimci, en fazla ısı.</translation></message>
+        <message><source>Everyday responsiveness on Intel: balance_performance EPP, HWP dynamic boost, full preemption, no compaction stalls.</source><translation>Intel'de günlük tepkisellik: balance_performance EPP, HWP dinamik boost, tam kesintili çalışma, sıkıştırma duraklaması yok.</translation></message>
+        <message><source>Long parallel builds: every P- and E-core busy, balance_performance EPP, throughput preemption, bigger slices.</source><translation>Uzun paralel derlemeler: bütün P- ve E-çekirdekler meşgul, balance_performance EPP, iş hacmi odaklı kesinti, daha büyük zaman dilimleri.</translation></message>
+        <message><source>Unplugged: power EPP, no turbo, E-cores capped by EPP, iGPU power saving, aggressive device power saving.</source><translation>Fişten çekili: power EPP, turbo yok, E-çekirdekler EPP ile sınırlı, iGPU güç tasarrufu, agresif aygıt güç tasarrufu.</translation></message>
+        <message><source>Your preset.</source><translation>Sizin ön ayarınız.</translation></message>
+        <message><source>Wi-Fi / Bluetooth power management lock</source><translation>Wi-Fi / Bluetooth güç yönetimi kilidi</translation></message>
+        <message><source>%1 failed.</source><translation>%1 başarısız oldu.</translation></message>
+        <message><source>unknown error</source><translation>bilinmeyen hata</translation></message>
+        <message><source>%1 updated.</source><translation>%1 güncellendi.</translation></message>
+        <message><source>Could not save: %1</source><translation>Kaydedilemedi: %1</translation></message>
+        <message><source>A/B comparison on: the next launch of each game uses the preset, the one after the boot defaults.</source><translation>A/B karşılaştırması açık: her oyunun bir sonraki başlatılışı ön ayarı, ondan sonraki açılış varsayılanlarını kullanır.</translation></message>
+        <message><source>A/B comparison off.</source><translation>A/B karşılaştırması kapalı.</translation></message>
+        <message><source>Heroic / Bottles games now start game mode on their own.</source><translation>Heroic / Bottles oyunları artık oyun modunu kendiliğinden başlatır.</translation></message>
+        <message><source>Heroic / Bottles detection off.</source><translation>Heroic / Bottles algılaması kapalı.</translation></message>
+        <message><source>NTSYNC on for games started through centurion-gamemode WRAP / RUN.</source><translation>centurion-gamemode WRAP / RUN ile başlatılan oyunlarda NTSYNC açık.</translation></message>
+        <message><source>NTSYNC variable off.</source><translation>NTSYNC değişkeni kapalı.</translation></message>
+        <message><source>Copied: %1</source><translation>Kopyalandı: %1</translation></message>
+        <message><source>Could not clear the game scene: %1</source><translation>Oyun sahnesi temizlenemedi: %1</translation></message>
+        <message><source>Could not save the game start setting: %1</source><translation>Oyun başlangıcı ayarı kaydedilemedi: %1</translation></message>
+        <message><source>no undervolt</source><translation>undervolt yok</translation></message>
+        <message><source>undervolt %1</source><translation>undervolt %1</translation></message>
+        <message><source>Game start: %1 ("%2" profiles)</source><translation>Oyun başlangıcı: %1 ("%2" profilleri)</translation></message>
+        <message><source>Game start: scene "%1", %2</source><translation>Oyun başlangıcı: sahne "%1", %2</translation></message>
+        <message><source>tune-helper is not installed</source><translation>tune-helper kurulu değil</translation></message>
+        <message><source>Expected at %1. Run install.sh (or the ebuild) to install the helpers.</source><translation>Beklenen yer: %1. Yardımcıları kurmak için install.sh'i (ya da ebuild'i) çalıştırın.</translation></message>
+        <message><source>Game mode active — %1 game(s) running</source><translation>Oyun modu etkin — %1 oyun çalışıyor</translation></message>
+        <message><source>Boot preset active</source><translation>Açılış ön ayarı etkin</translation></message>
+        <message><source>Tuning active</source><translation>Ayarlama etkin</translation></message>
+        <message><source>
+Game CPU partition: CPUs %1 (%2 process(es)) — the rest of the system runs on the other CCD.</source><translation>
+Oyun CPU bölümü: CPU'lar %1 (%2 süreç) — sistemin geri kalanı diğer CCD'de çalışıyor.</translation></message>
+        <message><source>
+No game CPU partition: %1</source><translation>
+Oyun CPU bölümü yok: %1</translation></message>
+        <message><source>%1%2 setting(s), %3 file(s) with saved originals. Restoring writes them back.%4</source><translation>%1%2 ayar, özgün değeri kayıtlı %3 dosya. Geri yükleme bunları geri yazar.%4</translation></message>
+        <message><source>Preset "%1" · </source><translation>Ön ayar "%1" · </translation></message>
+        <message><source>System at its original values</source><translation>Sistem özgün değerlerinde</translation></message>
+        <message><source>Nothing changed by Centurion is in effect. Every change you apply is recorded and reversible.</source><translation>Centurion'ın değiştirdiği hiçbir şey etkin değil. Uyguladığınız her değişiklik kaydedilir ve geri alınabilir.</translation></message>
+        <message><source>No boot preset</source><translation>Açılış ön ayarı yok</translation></message>
+        <message><source>⏻ Boot: "%1" · %2 setting(s)</source><translation>⏻ Açılış: "%1" · %2 ayar</translation></message>
+        <message><source>unnamed</source><translation>adsız</translation></message>
+        <message><source>the approved copies of: %1</source><translation>şunların onaylı kopyaları: %1</translation></message>
+        <message><source>the boot preset "%1"</source><translation>açılış ön ayarı "%1"</translation></message>
+        <message><source>Earlier versions filled the Wi-Fi / Bluetooth radio rows of a preset from the boot-guard snapshot, which is taken before the radios are switched on — so these presets turned Wi-Fi off at every scene change.
+
+Your preset files are repaired (the radio rows are left as they are now). Still holding the old values: %1.
+
+Approve the repaired versions now? (Administrator password, once. Otherwise Scenes ask at their next switch, and the game preset and boot preset keep the old values until you save them again.)</source><translation>Önceki sürümler bir ön ayarın Wi-Fi / Bluetooth radyo satırlarını açılış koruyucusunun anlık görüntüsünden dolduruyordu; bu görüntü radyolar açılmadan önce alınır — bu yüzden bu ön ayarlar her sahne değişiminde Wi-Fi'yi kapatıyordu.
+
+Ön ayar dosyalarınız onarıldı (radyo satırları şimdiki hâlleriyle bırakıldı). Eski değerleri hâlâ taşıyanlar: %1.
+
+Onarılmış sürümler şimdi onaylansın mı? (Yönetici parolası, bir kez. Aksi hâlde Sahneler bir sonraki geçişte sorar; oyun ön ayarı ve açılış ön ayarı siz yeniden kaydedene kadar eski değerleri korur.)</translation></message>
+        <message><source>Presets switched Wi-Fi off</source><translation>Ön ayarlar Wi-Fi'yi kapatıyordu</translation></message>
+        <message><source>Repaired presets approved; Wi-Fi is no longer switched off by them.</source><translation>Onarılmış ön ayarlar onaylandı; artık Wi-Fi'yi kapatmıyorlar.</translation></message>
+        <message><source>Approve repaired presets</source><translation>Onarılmış ön ayarları onayla</translation></message>
+        <message><source>%1 from the preset, %2 at the boot-guard default</source><translation>%1 ön ayardan, %2 açılış koruyucusu varsayılanında</translation></message>
+        <message><source>, %1 at the live value (no boot-guard default)</source><translation>, %1 geçerli değerde (açılış koruyucusu varsayılanı yok)</translation></message>
+        <message><source>, %1 left unchecked (no trustworthy default)</source><translation>, %1 işaretsiz bırakıldı (güvenilir varsayılan yok)</translation></message>
+        <message><source>, %1 radio switch(es) left as they are</source><translation>, %1 radyo anahtarı olduğu gibi bırakıldı</translation></message>
+        <message><source>Load preset</source><translation>Ön ayarı yükle</translation></message>
+        <message><source>Cannot read preset "%1".</source><translation>"%1" ön ayarı okunamıyor.</translation></message>
+        <message><source>Loaded "%1": every row checked — %2</source><translation>"%1" yüklendi: bütün satırlar işaretli — %2</translation></message>
+        <message><source> (no boot-guard snapshot yet: enable centurion-boot-guard and reboot once)</source><translation> (henüz açılış koruyucusu görüntüsü yok: centurion-boot-guard'ı etkinleştirip bir kez yeniden başlatın)</translation></message>
+        <message><source>, %1 not offered here (%2)</source><translation>, %1 burada sunulmuyor (%2)</translation></message>
+        <message><source>. Review, then Apply checked.</source><translation>. Gözden geçirin, sonra İşaretlenenleri uygula'ya basın.</translation></message>
+        <message><source>invalid name</source><translation>geçersiz ad</translation></message>
+        <message><source>Save preset</source><translation>Ön ayarı kaydet</translation></message>
+        <message><source>These checked rows have no value selected and will not be saved:
+
+• %1
+
+Pick a value for them first, or save without them?</source><translation>Bu işaretli satırlarda seçili değer yok ve kaydedilmeyecekler:
+
+• %1
+
+Önce onlara bir değer seçin ya da onlarsız mı kaydedilsin?</translation></message>
+        <message><source>Check at least one row first.</source><translation>Önce en az bir satırı işaretleyin.</translation></message>
+        <message><source>Preset name (letters, digits, space, _ - .):</source><translation>Ön ayar adı (harf, rakam, boşluk, _ - .):</translation></message>
+        <message><source>Invalid name.</source><translation>Geçersiz ad.</translation></message>
+        <message><source>Overwrite "%1"?</source><translation>"%1" üzerine yazılsın mı?</translation></message>
+        <message><source>Saved "%1" (%2 settings)</source><translation>"%1" kaydedildi (%2 ayar)</translation></message>
+        <message><source>
+
+The built-in version comes back.</source><translation>
+
+Yerleşik sürüm geri gelir.</translation></message>
+        <message><source>Delete preset</source><translation>Ön ayarı sil</translation></message>
+        <message><source>Delete "%1"?</source><translation>"%1" silinsin mi?</translation></message>
+        <message><source>"%1" is back to its built-in values (kept as the game preset).</source><translation>"%1" yerleşik değerlerine döndü (oyun ön ayarı olarak tutuldu).</translation></message>
+        <message><source>Remove approved copy</source><translation>Onaylı kopyayı kaldır</translation></message>
+        <message><source>Use for games</source><translation>Oyunlar için kullan</translation></message>
+        <message><source>★ "%1" is now the game preset. Hook centurion-gamemode into Lutris/Steam (Game launch tab).</source><translation>★ "%1" artık oyun ön ayarı. centurion-gamemode'u Lutris/Steam'e bağlayın (Oyun başlatma sekmesi).</translation></message>
+        <message><source>Check the rows to apply at boot first.</source><translation>Önce açılışta uygulanacak satırları işaretleyin.</translation></message>
+        <message><source>Store %1 checked setting(s) as the boot preset?
+
+They are applied early at every boot by the centurion-tune OpenRC service:
+    rc-update add centurion-tune boot</source><translation>İşaretli %1 ayar açılış ön ayarı olarak saklansın mı?
+
+Her açılışta erkenden centurion-tune OpenRC servisi tarafından uygulanırlar:
+    rc-update add centurion-tune boot</translation></message>
+        <message><source>
+
+⚠ Includes: %1. A bad value here is applied before you can log in.</source><translation>
+
+⚠ İçerdikleri: %1. Buradaki kötü bir değer siz oturum açamadan uygulanır.</translation></message>
+        <message><source>Boot preset not stored: %1</source><translation>Açılış ön ayarı saklanmadı: %1</translation></message>
+        <message><source>Boot preset "%1" stored.</source><translation>Açılış ön ayarı "%1" saklandı.</translation></message>
+        <message><source>Boot preset "%1" stored without %2 (refused by the safety audit).</source><translation>Açılış ön ayarı "%1", %2 olmadan saklandı (güvenlik denetimi reddetti).</translation></message>
+        <message><source>Clear boot preset</source><translation>Açılış ön ayarını temizle</translation></message>
+        <message><source>Stop applying a preset at boot?</source><translation>Açılışta ön ayar uygulanması durdurulsun mu?</translation></message>
+        <message><source>Boot preset cleared.</source><translation>Açılış ön ayarı temizlendi.</translation></message>
+        <message><source>tune-helper crashed</source><translation>tune-helper çöktü</translation></message>
+        <message><source>no answer from tune-helper</source><translation>tune-helper yanıt vermedi</translation></message>
+        <message><source>Autotune failed: %1</source><translation>Autotune başarısız oldu: %1</translation></message>
+        <message><source>Autotune · %1: every row checked — %2. Review, then Apply checked or Save.</source><translation>Autotune · %1: bütün satırlar işaretli — %2. Gözden geçirin, sonra İşaretlenenleri uygula ya da Farklı kaydet.</translation></message>
+        <message><source>tune-helper could not be started.</source><translation>tune-helper başlatılamadı.</translation></message>
+        <message><source>The tunable list is not loaded yet.</source><translation>Ayarlanabilir öğe listesi henüz yüklenmedi.</translation></message>
+        <message><source>0 = ignore this objective, 1 = the goal's normal emphasis, up to 3.
+Stability cannot go below 0.5. Saved per goal.
+Storage: how much the calibrated disk benchmarks count (Storage rows, dirty window);
+their latency/throughput/power/footprint are weighed with the weights above times this.
+Load share (0-1): how much the calibration's loaded-machine phase (memory short, half the CPUs busy)
+counts against the quiet-machine phase. Left at the defaults, footprint, storage and load share
+lean towards what this machine's recorded history shows (see the report's notes).
+Heat share (0-1): how much the calibration's heat-soaked runs count (long games and builds run hot).
+GPU budget (0-1): credit CPU power savings as GPU clock where the GPU takes what the CPU leaves
+(NVIDIA Dynamic Boost; gaming only).</source><translation>0 = bu hedefi yok say, 1 = hedefin olağan vurgusu, en çok 3.
+Kararlılık 0,5'in altına inemez. Hedef başına kaydedilir.
+Depolama: kalibre edilmiş disk testlerinin ne kadar sayılacağı (Depolama satırları, kirli sayfa penceresi);
+bunların gecikme/iş hacmi/güç/bellek kullanımı yukarıdaki ağırlıklar çarpı bu değerle tartılır.
+Yük payı (0-1): kalibrasyonun yüklü makine aşamasının (bellek kısıtlı, CPU'ların yarısı meşgul)
+sakin makine aşamasına karşı ne kadar sayılacağı. Varsayılanlarda bırakılırsa bellek kullanımı, depolama ve yük payı
+bu makinenin kayıtlı geçmişinin gösterdiğine doğru kayar (raporun notlarına bakın).
+Isı payı (0-1): kalibrasyonun ısınmış çalıştırmalarının ne kadar sayılacağı (uzun oyunlar ve derlemeler sıcak çalışır).
+GPU bütçesi (0-1): GPU'nun CPU'nun bıraktığını aldığı yerde CPU güç tasarrufunu GPU saat hızı olarak say
+(NVIDIA Dynamic Boost; yalnızca oyun).</translation></message>
+        <message><source>Latency / smoothness</source><translation>Gecikme / akıcılık</translation></message>
+        <message><source>Power / heat</source><translation>Güç / ısı</translation></message>
+        <message><source>Memory footprint</source><translation>Bellek kullanımı</translation></message>
+        <message><source>Stability</source><translation>Kararlılık</translation></message>
+        <message><source>Storage (I/O) relevance</source><translation>Depolama (G/Ç) önemi</translation></message>
+        <message><source>Load share (loaded vs quiet machine)</source><translation>Yük payı (yüklü / sakin makine)</translation></message>
+        <message><source>Heat share (heat-soaked vs cool)</source><translation>Isı payı (ısınmış / serin)</translation></message>
+        <message><source>CPU→GPU power budget</source><translation>CPU→GPU güç bütçesi</translation></message>
+        <message><source>default %1 → in effect %2</source><translation>varsayılan %1 → etkin %2</translation></message>
+        <message><source>Custom weights saved for %1; run Autotune to use them.</source><translation>%1 için özel ağırlıklar kaydedildi; kullanmak için Autotune'u çalıştırın.</translation></message>
+        <message><source>%1 uses its default weights.</source><translation>%1 varsayılan ağırlıklarını kullanıyor.</translation></message>
+        <message><source>boot calibration: %1</source><translation>açılış kalibrasyonu: %1</translation></message>
+        <message><source>boot calibration: session %1 of %2 running</source><translation>açılış kalibrasyonu: %1. oturum / %2 çalışıyor</translation></message>
+        <message><source>calibration scheduled for the next boot (%1 × %2 min)</source><translation>kalibrasyon bir sonraki açılışa planlandı (%1 × %2 dk)</translation></message>
+        <message><source>boot calibration %1: %2 of %3 session(s)</source><translation>açılış kalibrasyonu %1: %2 / %3 oturum</translation></message>
+        <message><source>Autotune: a hardware-aware preset for the chosen goal, reviewed before anything is applied.</source><translation>Autotune: seçilen hedef için donanıma duyarlı bir ön ayar; hiçbir şey uygulanmadan önce gözden geçirilir.</translation></message>
+        <message><source>At the next boot the boot preset and scenes are held (the machine stays at its boot state),
+and the sessions run once it is on AC and nobody has touched it for 5 minutes.
+A key press or mouse move stops the running session cleanly (its runs are kept); it resumes
+after the next quiet stretch. Afterwards the boot preset and the scene for the power source return.
+Turn off screen dimming/blanking for it. The centurion-calibrate-boot service is added for that boot only.</source><translation>Bir sonraki açılışta açılış ön ayarı ve sahneler bekletilir (makine açılış durumunda kalır);
+oturumlar makine prize takılıyken ve 5 dakika kimse dokunmadığında çalışır.
+Bir tuşa basmak ya da fareyi oynatmak çalışan oturumu temiz biçimde durdurur (çalıştırmaları saklanır);
+bir sonraki sakin aralıkta devam eder. Sonra açılış ön ayarı ve güç kaynağına ait sahne geri gelir.
+Bunun için ekran karartmayı/kapatmayı kapatın. centurion-calibrate-boot servisi yalnızca o açılış için eklenir.</translation></message>
+        <message><source> min</source><translation> dk</translation></message>
+        <message><source>Sessions</source><translation>Oturumlar</translation></message>
+        <message><source>Each</source><translation>Her biri</translation></message>
+        <message><source>Power context</source><translation>Güç bağlamı</translation></message>
+        <message><source>Schedule</source><translation>Planla</translation></message>
+        <message><source>Cancel the scheduled one</source><translation>Planlananı iptal et</translation></message>
+        <message><source>Boot calibration: %1</source><translation>Açılış kalibrasyonu: %1</translation></message>
+        <message><source>Save autotuned preset</source><translation>Autotune ön ayarını kaydet</translation></message>
+        <message><source>Saved "%1".</source><translation>"%1" kaydedildi.</translation></message>
+        <message><source>Apply</source><translation>Uygula</translation></message>
+        <message><source>No row is checked.</source><translation>İşaretli satır yok.</translation></message>
+        <message><source>Applied: %1 file(s) written</source><translation>Uygulandı: %1 dosya yazıldı</translation></message>
+        <message><source>, %1 not available</source><translation>, %1 kullanılamıyor</translation></message>
+        <message><source>, %1 refused by the kernel (IRQ/PCI, expected)</source><translation>, %1 çekirdek tarafından reddedildi (IRQ/PCI, beklenen)</translation></message>
+        <message><source> · pressure guard watching %1 memory/writeback setting(s) for %2 s</source><translation> · basınç koruması %1 bellek/geri yazma ayarını %2 sn izliyor</translation></message>
+        <message><source> · %1 value(s) did not stick</source><translation> · %1 değer kalıcı olmadı</translation></message>
+        <message><source>Some settings failed:
+
+%1</source><translation>Bazı ayarlar başarısız oldu:
+
+%1</translation></message>
+        <message><source>Written, but read back differently half a second later (the kernel clamped them, or firmware / another tool changed them):
+
+%1</source><translation>Yazıldı, ama yarım saniye sonra farklı okundu (çekirdek sınırladı ya da firmware / başka bir araç değiştirdi):
+
+%1</translation></message>
+        <message><source>Restore</source><translation>Geri yükle</translation></message>
+        <message><source>Write every saved original value back?</source><translation>Kayıtlı bütün özgün değerler geri yazılsın mı?</translation></message>
+        <message><source>
+
+%1 game session(s) are active; their POST hook will then have nothing left to restore.</source><translation>
+
+%1 oyun oturumu etkin; POST kancalarının geri yükleyecek bir şeyi kalmayacak.</translation></message>
+        <message><source>Return to boot-guard defaults</source><translation>Açılış koruyucusunun varsayılanlarına dön</translation></message>
+        <message><source>centurion-boot-guard has not captured boot defaults yet. Enable the centurion-boot-guard service and reboot once.</source><translation>centurion-boot-guard henüz açılış varsayılanlarını yakalamadı. centurion-boot-guard servisini etkinleştirip bir kez yeniden başlatın.</translation></message>
+        <message><source>A scene is being applied right now. Try again when it has finished.</source><translation>Şu anda bir sahne uygulanıyor. Bittiğinde yeniden deneyin.</translation></message>
+        <message><source>Scenes will be paused (no automatic scene changes until you resume them in the Scenes tab), game mode ends, and all %1 Optimizations settings are written back to the values centurion-boot-guard captured at the start of this boot.
+
+Power profile, firmware limits, curves, lighting and the Wi-Fi / Bluetooth radio switches are not part of that snapshot and stay as they are.</source><translation>Sahneler duraklatılır (Sahneler sekmesinde sürdürene kadar otomatik sahne değişimi olmaz), oyun modu biter ve Optimizasyonlar'daki %1 ayarın hepsi centurion-boot-guard'ın bu açılışın başında yakaladığı değerlere geri yazılır.
+
+Güç profili, firmware sınırları, eğriler, aydınlatma ve Wi-Fi / Bluetooth radyo anahtarları bu görüntünün parçası değildir ve olduğu gibi kalır.</translation></message>
+        <message><source>
+
+Note: that snapshot was taken after TLP or Centurion had already run, so it may not be the pristine kernel default.</source><translation>
+
+Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu yüzden çekirdeğin bozulmamış varsayılanı olmayabilir.</translation></message>
+        <message><source>Could not pause Scenes: %1</source><translation>Sahneler duraklatılamadı: %1</translation></message>
+        <message><source>%1 setting(s) could not be returned to their boot default.</source><translation>%1 ayar açılış varsayılanına döndürülemedi.</translation></message>
+        <message><source>These settings could not be written back:
+
+%1</source><translation>Bu ayarlar geri yazılamadı:
+
+%1</translation></message>
+        <message><source>Approve preset</source><translation>Ön ayarı onayla</translation></message>
+        <message><source>Boot default</source><translation>Açılış varsayılanı</translation></message>
+        <message><source>State</source><translation>Durum</translation></message>
+        <message><source>Apply preset</source><translation>Ön ayarı uygula</translation></message>
+        <message><source>Approve and apply the saved values of '%1'?</source><translation>'%1' ön ayarının kayıtlı değerleri onaylanıp uygulansın mı?</translation></message>
+        <message><source>Apply the selected preset's approved values. Works while the window is locked; a preset that was never approved asks for approval first.</source><translation>Seçili ön ayarın onaylı değerlerini uygular. Pencere kilitliyken de çalışır; hiç onaylanmamış bir ön ayar önce onay ister.</translation></message>
+        <message><source>Coverage:</source><translation>Kapsam:</translation></message>
+        <message><source>The saved preset needs approval before it can be applied.</source><translation>Kayıtlı ön ayarın uygulanabilmesi için önce onaylanması gerekiyor.</translation></message>
+        <message><source>Locked: unlock to write edited values. An approved preset can still be applied with "Apply preset".</source><translation>Kilitli: düzenlenen değerleri yazmak için kilidi açın. Onaylı bir ön ayar yine de "Ön ayarı uygula" ile uygulanabilir.</translation></message>
+        <message><source>Average frame time improved (%1 %), but P99 got worse (%2 %): more stutter despite the higher average speed. </source><translation>Ortalama kare süresi iyileşti (%1 %), ama P99 kötüleşti (%2 %): ortalama hız yükselse de takılma arttı. </translation></message>
+        <message><source>Average frame time got worse (%1 %), but P99 improved (%2 %): fewer stutters at a lower average speed. </source><translation>Ortalama kare süresi kötüleşti (%1 %), ama P99 iyileşti (%2 %): daha düşük ortalama hızda daha az takılma. </translation></message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -12788,6 +13106,71 @@ Bu değişiklikler kararlılığı azaltabilir, sıcaklığı veya boşta güç 
             <translation>Önce mevcut işlemci eğrisi yazmasını veya denemesini bitirin.</translation>
         </message>
           <message><source>Compared by recorded CCD / CCX / slot, not by array order. All-core and per-core values are separate. Matching slot numbers do not establish matching physical CPUs or stability.</source><translation>Dizi sırasına değil, kayıtlı CCD / CCX / yuva bilgisine göre karşılaştırılır. Tüm çekirdek ve çekirdek başına değerler ayrıdır. Eşleşen yuva numaraları aynı fiziksel CPU'yu veya kararlılığı kanıtlamaz.</translation></message>
+        <message><source>Reset Curve Optimizer</source><translation>Curve Optimizer'ı sıfırla</translation></message>
+        <message><source>Clear every Curve Optimizer offset (all-core and per-core) back to 0?</source><translation>Bütün Curve Optimizer ofsetleri (tüm çekirdek ve çekirdek başına) 0'a döndürülsün mü?</translation></message>
+        <message><source>%1 CCD(s), %2 fixed SMU slots each (%3 total).</source><translation>%1 CCD, her birinde %2 sabit SMU yuvası (toplam %3).</translation></message>
+        <message><source>CCD topology could not be read from sysfs — assuming %1 CCDs. Verify before applying.</source><translation>CCD topolojisi sysfs'ten okunamadı — %1 CCD varsayılıyor. Uygulamadan önce doğrulayın.</translation></message>
+        <message><source>Partially-populated CCD detected — see the notice above about SMU slot IDs vs. OS core IDs.</source><translation>Kısmen dolu CCD algılandı — SMU yuva kimlikleri ile işletim sistemi çekirdek kimlikleri hakkındaki yukarıdaki nota bakın.</translation></message>
+        <message><source>%1 = CPUs (first thread per core): %2</source><translation>%1 = CPU'lar (çekirdek başına ilk iş parçacığı): %2</translation></message>
+        <message><source>CPPC highest_perf read per core from sysfs — shown in the 'cppc' column.</source><translation>CPPC highest_perf her çekirdek için sysfs'ten okundu — 'cppc' sütununda gösteriliyor.</translation></message>
+        <message><source>CPPC highest_perf not available from sysfs on this system — cppc column shows '–'.</source><translation>Bu sistemde CPPC highest_perf sysfs'ten alınamıyor — cppc sütunu '–' gösterir.</translation></message>
+        <message><source>Profile directory is not writable: %1</source><translation>Profil dizini yazılabilir değil: %1</translation></message>
+        <message><source>Core mode: All CCDs (%1 slots)</source><translation>Çekirdek kipi: Bütün CCD'ler (%1 yuva)</translation></message>
+        <message><source>Core mode: CCD0 Only (%1 slots)</source><translation>Çekirdek kipi: Yalnızca CCD0 (%1 yuva)</translation></message>
+        <message><source>Per-core fields cleared.</source><translation>Çekirdek başına alanlar temizlendi.</translation></message>
+        <message><source>Missing Value</source><translation>Eksik değer</translation></message>
+        <message><source>Enter an offset to fill CCD%1 with.</source><translation>CCD%1'i doldurmak için bir ofset girin.</translation></message>
+        <message><source>Out of Range</source><translation>Aralık dışında</translation></message>
+        <message><source>Offset must be within %1..%2.</source><translation>Ofset %1..%2 aralığında olmalı.</translation></message>
+        <message><source>CCD%1: filled %2 slot(s) with offset %3. Click 'Apply Per-Core' to send it.</source><translation>CCD%1: %2 yuva %3 ofsetiyle dolduruldu. Göndermek için 'Apply Per-Core'a tıklayın.</translation></message>
+        <message><source>CCD%1: every slot is disabled, nothing filled.</source><translation>CCD%1: bütün yuvalar devre dışı, hiçbir şey doldurulmadı.</translation></message>
+        <message><source>Please enter an all-core offset value.</source><translation>Lütfen bir tüm çekirdek ofset değeri girin.</translation></message>
+        <message><source>Trial over: resetting Curve Optimizer to 0.</source><translation>Deneme süresi bitti: Curve Optimizer 0'a sıfırlanıyor.</translation></message>
+        <message><source>%1: not a number ('%2')</source><translation>%1: sayı değil ('%2')</translation></message>
+        <message><source>%1: %2 is outside %3..%4</source><translation>%1: %2, %3..%4 aralığının dışında</translation></message>
+        <message><source>Invalid Values</source><translation>Geçersiz değerler</translation></message>
+        <message><source>Nothing was applied. Fix these first:
+
+%1</source><translation>Hiçbir şey uygulanmadı. Önce bunları düzeltin:
+
+%1</translation></message>
+        <message><source>No Input</source><translation>Girdi yok</translation></message>
+        <message><source>No per-core values have been entered.</source><translation>Çekirdek başına değer girilmedi.</translation></message>
+        <message><source>Skipping %1 slot(s) on the parked CCD (kept in the profile).</source><translation>Park edilmiş CCD'deki %1 yuva atlanıyor (profilde tutuluyor).</translation></message>
+        <message><source>Skipping %1 disabled slot(s).</source><translation>Devre dışı %1 yuva atlanıyor.</translation></message>
+        <message><source>Previous operation still running, please wait.</source><translation>Önceki işlem hâlâ sürüyor, lütfen bekleyin.</translation></message>
+        <message><source>Sending '%1' via pkexec... (you may be prompted for a password)</source><translation>'%1' pkexec ile gönderiliyor... (parola sorulabilir)</translation></message>
+        <message><source>Operation applied successfully.</source><translation>İşlem başarıyla uygulandı.</translation></message>
+        <message><source>Operation failed: %1</source><translation>İşlem başarısız oldu: %1</translation></message>
+        <message><source>see per-core results below</source><translation>aşağıdaki çekirdek başına sonuçlara bakın</translation></message>
+        <message><source>CCD%1/S%2 -&gt; offset %3 (%4)</source><translation>CCD%1/S%2 -&gt; ofset %3 (%4)</translation></message>
+        <message><source>Save Error</source><translation>Kaydetme hatası</translation></message>
+        <message><source>Profile directory is not writable:
+%1</source><translation>Profil dizini yazılabilir değil:
+%1</translation></message>
+        <message><source>Save Profile</source><translation>Profili kaydet</translation></message>
+        <message><source>Profile name:</source><translation>Profil adı:</translation></message>
+        <message><source>Invalid Name</source><translation>Geçersiz ad</translation></message>
+        <message><source>Use 1-64 characters: letters, digits, space, underscore or hyphen, starting with a letter or digit.</source><translation>1-64 karakter kullanın: harf, rakam, boşluk, alt çizgi ya da kısa çizgi; ilk karakter harf ya da rakam olmalı.</translation></message>
+        <message><source>Overwrite Profile</source><translation>Profilin üzerine yaz</translation></message>
+        <message><source>Profile '%1' already exists. Overwrite?</source><translation>'%1' profili zaten var. Üzerine yazılsın mı?</translation></message>
+        <message><source>Profile saved: %1</source><translation>Profil kaydedildi: %1</translation></message>
+        <message><source>No Profile</source><translation>Profil yok</translation></message>
+        <message><source>No profile selected to load.</source><translation>Yüklenecek profil seçilmedi.</translation></message>
+        <message><source>Load Error</source><translation>Yükleme hatası</translation></message>
+        <message><source>Profile file is not a JSON object.</source><translation>Profil dosyası bir JSON nesnesi değil.</translation></message>
+        <message><source>Profile loaded: %1</source><translation>Profil yüklendi: %1</translation></message>
+        <message><source>%1 slot(s) in the profile do not exist on this topology (%2 CCD(s)) and were ignored.</source><translation>Profildeki %1 yuva bu topolojide (%2 CCD) yok ve yok sayıldı.</translation></message>
+        <message><source>Delete Profile</source><translation>Profili sil</translation></message>
+        <message><source>Delete profile '%1'?</source><translation>'%1' profili silinsin mi?</translation></message>
+        <message><source>Delete Error</source><translation>Silme hatası</translation></message>
+        <message><source>Could not delete the profile.</source><translation>Profil silinemedi.</translation></message>
+        <message><source>Profile deleted: %1</source><translation>Profil silindi: %1</translation></message>
+        <message><source>Profile '%1' no longer exists.</source><translation>'%1' profili artık yok.</translation></message>
+        <message><source>3D V-Cache mode: cache — firmware ranks the V-Cache CCD first. The CPPC column shows it reversed back to the frequency-mode view (each CCD keeps its core order and takes the other CCD's ranks).</source><translation>3D V-Cache kipi: cache — firmware V-Cache CCD'sini öne sıralıyor. CPPC sütunu bunu frekans kipi görünümüne ters çevirerek gösterir (her CCD çekirdek sırasını korur ve diğer CCD'nin sıralarını alır).</translation></message>
+        <message><source>3D V-Cache mode: %1 — CPPC column shows the live ranking and records it for cache mode.</source><translation>3D V-Cache kipi: %1 — CPPC sütunu canlı sıralamayı gösterir ve cache kipi için kaydeder.</translation></message>
+        <message><source>Apply profile</source><translation>Profili uygula</translation></message>
+        <message><source>Apply the saved profile. New or changed offsets need a one-time approval while unlocked.</source><translation>Kayıtlı profili uygular. Yeni ya da değişmiş ofsetler kilit açıkken bir kerelik onay ister.</translation></message>
     </context>
     <context>
         <name>SmartPage</name>
