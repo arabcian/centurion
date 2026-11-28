@@ -73,6 +73,8 @@ yeni bir klasör ister.
 | 12c hometab/nvidiatab/curvepage/amdgputab/fwattrtab | tamam (oturum 3) | — |
 | 12d scenes/scenestab/lighting/cooling/fancurve | tamam (oturum 3) | — |
 | 13 net/backup/boot/sleep/kernelparams | tamam (oturum 3) | — |
+| 14 sağlık / teşhis sayfaları | tamam (oturum 3) | — (F14.1 bilgi) |
+| 15 kalan GUI + son rapor | tarama + rapor (oturum 3) | — (F15.1 bilgi); `FINAL_REPORT.md` |
 
 Oturum 1'de onayla uygulananlar (oturum 2'dekiler REVIEW_LOG "Oturum 2'de onayla uygulanan eski bulgular" ve Aşama 8 tablosunda):
 
@@ -110,19 +112,18 @@ Kullanıcının bu sayfalar için kararı: CPU Curve ve Overview 27 Kasım düze
 | F6.3 | `bin/centurion-autotune.rs` | `--save` geçici dosyası | **Kapandı (oturum 3)**: geçici ada pid eklendi |
 | F6.5 | `bin/centurion-calibrate.rs` | `--oat` imza yazımı | **Kapandı (oturum 3)**: `cal.save()` |
 | F7.4 | `sysadmin.rs:417` | `config_restore` yasak listesini yeniden çalıştırmıyor | bilgi |
-| diğer bilgi notları | REVIEW_LOG "Bulgular" | F2.5, F3.5, F4.4, F5.2, F5.3, F5.5, F5.6, F5.8, F6.4, F6.7, F6.8, F6.11, F8.2, F8.5, F8.6, F6.6, F9.1–F9.3, F9.5, F10.1, F11.1, F11.2, F12.1–F12.3 | değişiklik önerilmedi (F12.1: çeviri işi, istenirse ayrı görev) |
-| ölü kod | REVIEW_LOG "Ölü kod adayları" | `tune.rs` `sched_feature_state_for_test`, legion-gpu-helper kalibrasyon listesindeki iki girdi, spectrum'un tüketicisiz `pub` API'si | Silinmedi; son raporda listelenecek |
+| diğer bilgi notları | REVIEW_LOG "Bulgular" | F2.5, F3.5, F4.4, F5.2, F5.3, F5.5, F5.6, F5.8, F6.4, F6.7, F6.8, F6.11, F8.2, F8.5, F8.6, F6.6, F9.1–F9.3, F9.5, F10.1, F11.1, F11.2, F12.1–F12.3, F14.1, F15.1 | değişiklik önerilmedi (F12.1: çeviri işi, istenirse ayrı görev) |
+| ölü kod | REVIEW_LOG "Ölü kod adayları" | `tune.rs` `sched_feature_state_for_test`, legion-gpu-helper kalibrasyon listesindeki iki girdi, spectrum'un tüketicisiz `pub` API'si | Silinmedi; `FINAL_REPORT.md` bölüm 4 |
 
 ## 5. Kalan aşamalar
 
 | Aşama | Kapsam | ≈Satır | Not |
 |---|---|---:|---|
-| 14 | healthtab, diagreportview, systemdiagnostics, advanceddiagnostics, systools … | 8k | |
-| 15 | kalan G2 UI dosyaları + **son rapor** | ~10k | Son rapor: değişiklik özeti, bekleyen onaylar, ölü kod listesi, mimari gözlemler, test durumu |
+| (isteğe bağlı) 15 derin | kalan ~110 GUI dosyasının satır satır okunması | ~19.7k | Oturum 3'te yalnızca risk kalıplarıyla tarandı |
 
 ## 6. Yeni oturum için başlangıç metni
 
 > Centurion kod incelemesine `experimental` dalında devam et. Önce `docs/review/HANDOVER.md` ve
 > `docs/review/REVIEW_LOG.md`'yi oku; kurallar ve kırmızı çizgiler orada (bölüm 1). Doğrulama ortamını kur
-> (bölüm 2) ve başlangıç durumunu yeniden ölç. Aşama 14'ten başla, aşamalar arasında onay beklemeden ilerle;
+> (bölüm 2) ve başlangıç durumunu yeniden ölç. İnceleme planı tamamlandı; son rapor `docs/review/FINAL_REPORT.md`. İstenirse Aşama 15'i satır satır oku ya da F12.1 / F14.1'i ayrı görev olarak yap;
 > kırmızı çizgi bulgularını ve bölüm 4'teki soruları bana sor.

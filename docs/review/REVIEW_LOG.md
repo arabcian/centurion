@@ -44,6 +44,8 @@ Python static testleri kaynakta metin arıyor (≈441 assert); bunları kıran b
 - Aşama 12c (hometab, nvidiatab, curvepage, amdgputab, fwattrtab): TAMAMLANDI — bulgu yok.
 - Aşama 12d (scenes, scenestab, lightingtab, coolingpage, fancurvedialog): TAMAMLANDI — bulgu yok.
 - Aşama 13 (netpage, netfirewall, backuppage, bootpage, sleeppage, kernelparamspage): TAMAMLANDI — bulgu yok.
+- Aşama 14 (healthtab, diagreportview, systemdiagnostics, advanceddiagnostics, systools, diagnostictools, klogpage, smartpage): TAMAMLANDI — F14.1 bilgi.
+- Aşama 15: kalan ~110 GUI dosyası (~19.7k satır) yalnızca risk kalıplarıyla tarandı (satır satır okunmadı); F15.1 bilgi. Son rapor: `docs/review/FINAL_REPORT.md`.
 
 ## Başlangıç durumu (2026-11-28, commit 123c3c7, dal experimental)
 
@@ -212,6 +214,13 @@ fan okumaları), `coolingpage.cpp`, `fancurvedialog.cpp` (fan tablosu oku / yaz)
 Aşama 13: `netpage.cpp` (kullanıcı / kök istekleri, kural içe aktarma zinciri), `backuppage.cpp` (akışlı helper süreci, iptal,
 age-keygen), `bootpage.cpp` (pstore temizleme, uçuş kaydedici aralığı), `sleeppage.cpp` (uyandırma kaynakları, uyku teşhisi),
 `kernelparamspage.cpp` (ksnap), `netfirewall.cpp` (helper çağrısı yok; tarandı). Yerleşim kodu tarandı.
+
+Aşama 14: `systemdiagnostics.cpp` (S18 çekirdek yapılandırması, dağıtıcı), `systools.cpp` (modinfo / fwupdmgr / araç
+zinciri süreçleri, çıktı sınırları), `healthtab.cpp` ve `klogpage.cpp` süreçleri, `advancedhealth.cpp` dağıtıcı; diğerleri tarandı.
+
+Aşama 15 (yalnızca tarama): yukarıdaki aşamalarda geçmeyen tüm `gui/src/*.cpp` dosyalarında `waitFor*`, kabuk çağrısı, `system`/
+`popen`, `pkexec`, zaman aşımı olmayan `new QProcess` kalıpları; eşleşen yerler (firstrunwizard, netlookup, bundle,
+panelcontrols, *stressbox, driftwatch, lighting, nvregdialog, kblayout) okundu.
 
 Aşama 11: `gui/src` privileged.{h,cpp}, main.cpp, mainwindow.cpp (yaşam döngüsü, işlem gözlemi, kapanış/gizleme, güvenli mod;
 yerleşim kodu tarandı), dbusapi.cpp, unlock.cpp, prewrite.cpp, sysadmin.cpp, userhelper.cpp, telemetryservice.cpp,
@@ -439,6 +448,8 @@ Oturum 3, kalan modüller:
 | F12.1 | `gui/src/optimizetab.cpp` | 17 `QMessageBox` başlık/metni ve durum satırlarının bir kısmı (~40 `QStringLiteral`) `tr()` dışında: Türkçe arayüzde İngilizce görünüyor (ör. "Save preset", "Applied: %1 file(s) written"). Dosyanın geri kalanı çevrilmiş (527 TS girdisi). Hata düzeltmesi değil, çeviri işi; ayrı görev olarak önerilir. | Bilgi | yok | hayır |
 | F12.2 | `gui/src/optimizetab.cpp` (A/B, başlatıcı algılama, ntsync onay kutuları) | `tune.json` yazılamazsa durum satırı hata gösteriyor ama onay kutusu işaretli kalıyor (yoğunluk ayarı aynı durumda geri dönüyor). Ayrıca okunamayan / bozuk `tune.json` bu kutulardan biri değiştirilince yalnızca o anahtarla yeniden yazılıyor. | Bilgi | çok düşük | hayır |
 | F12.3 | `gui/src/cosearchdialog.cpp:636` `blockingReset` | Kapanış sinyalinde (SIGTERM → `app.quit()`, `canQuit` atlanır) arama sürüyorsa yıkıcı stok sıfırlamayı engelleyerek yapıyor: 15 sn'lik `waitForFinished` dolarsa yığındaki `QProcess` yıkıcısı (root kill'i reddedince) helper bitene dek bekler; ayrıca `privileged` kayıt defterini (kira / çakışma) atlıyor. Bilinçli: çıkışta eğri stokta kalsın diye. | Bilgi | düşük | evet (eğri sıfırlama sırası) |
+| F14.1 | `gui/src/systemdiagnostics.cpp:1257` `kernelConfig` | `/boot/config-*` yoksa `/proc/config.gz` zcat ile GUI iş parçacığında okunuyor (`systools` S18 yenilemesinden): en çok ~3,6 sn donma. | Bilgi | düşük | hayır |
+| F15.1 | `gui/src/firstrunwizard.cpp:122` | Yorum "takılan systemd tek bekleyiş" diyor ama her birim için sırayla `waitForFinished(2000)`: N birim takılırsa N×2 sn. Yalnızca ilk çalıştırma sihirbazı. | Bilgi | çok düşük | hayır |
 | F11.2 | `gui/src/mainwindow.cpp` `runSafeMode` | `centurion-safe-mode` PATH'te aranıyor (kullanıcı süreci; `privileged.cpp` pkexec için PATH kullanmıyor). Kullanıcının kendi PATH'i olduğu için yetki sınırı yok; yalnızca tutarlılık notu. | Bilgi | yok | hayır |
 
 Sorunsuz bulunanlar: diagreport maskeleri (seri / MAC / IPv4 / IPv6 / ev dizini / boot kimliği) dilimlemeyi ASCII ve karakter
@@ -486,4 +497,4 @@ Aşama 10: yok.
 
 Aşama 11: yok.
 
-Aşama 12a–13: yok.
+Aşama 12a–15: yok (Aşama 15 yalnızca tarama).
