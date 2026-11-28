@@ -772,3 +772,61 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
         _ => Err("unknown AMD GPU operation".into()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(hwmon: Option<PathBuf>) -> Card {
+        Card { dev: PathBuf::from("/nonexistent"), hwmon, incarnation: "1:2".into(), pci_id: "0x1002:0x1".into() }
+    }
+    fn saved(observed: Value) -> Resume {
+        Resume { boot: "b".into(), path: PathBuf::from("/nonexistent"), incarnation: "1:2".into(), pci_id: "0x1002:0x1".into(),
+                 settings: Map::new(), observed, armed: None }
+    }
+
+    #[test]
+    fn resume_drift_is_accepted_only_back_to_identifiable_stock_values() {
+        let s = saved(json!({"level": "high", "profile": [1, "3D_FULL_SCREEN"]}));
+        assert!(plausible_resume_reset(&card(None), &s, &json!({"level": "high", "profile": [1, "3D_FULL_SCREEN"]})).is_ok());
+        assert!(plausible_resume_reset(&card(None), &s, &json!({"level": "auto", "profile": [0, "BOOTUP_DEFAULT"]})).is_ok());
+        // Drift to anything but the stock value is not a driver reset.
+        assert!(plausible_resume_reset(&card(None), &s, &json!({"level": "low", "profile": [1, "3D_FULL_SCREEN"]})).is_err());
+        assert!(plausible_resume_reset(&card(None), &s, &json!({"level": "high", "profile": [5, "COMPUTE"]})).is_err());
+        // Layout changes never replay.
+        assert!(plausible_resume_reset(&card(None), &s, &json!({"level": "auto"})).is_err());
+        assert!(plausible_resume_reset(&card(None), &s, &json!({"level": "auto", "other": 1})).is_err());
+        assert!(plausible_resume_reset(&card(None), &saved(json!([])), &json!([])).is_err());
+    }
+
+    #[test]
+    fn od_and_fan_observations_never_replay() {
+        let s = saved(json!({"od": {"sclk": 2000}, "level": "auto"}));
+        assert!(plausible_resume_reset(&card(None), &s, &json!({"od": {"sclk": 500}, "level": "auto"})).is_err());
+        let key = format!("{FAN_DIR}/fan_curve");
+        let s = saved(json!({key.clone(): [1], "level": "auto"}));
+        assert!(plausible_resume_reset(&card(None), &s, &json!({key: [2], "level": "auto"})).is_err());
+    }
+
+    #[test]
+    fn power_cap_drift_needs_the_driver_default_as_evidence() {
+        let hw = std::env::temp_dir().join(format!("centurion-amdgpu-resume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&hw);
+        std::fs::create_dir_all(&hw).unwrap();
+        let s = saved(json!({"cap": 60_000_000}));
+        assert!(plausible_resume_reset(&card(Some(hw.clone())), &s, &json!({"cap": 45_000_000})).is_err()); // no default file
+        assert!(plausible_resume_reset(&card(None), &s, &json!({"cap": 45_000_000})).is_err());              // no hwmon
+        std::fs::write(hw.join("power1_cap_default"), "45000000\n").unwrap();
+        assert!(plausible_resume_reset(&card(Some(hw.clone())), &s, &json!({"cap": 45_000_000})).is_ok());
+        assert!(plausible_resume_reset(&card(Some(hw.clone())), &s, &json!({"cap": 50_000_000})).is_err());
+        std::fs::remove_dir_all(hw).unwrap();
+    }
+
+    #[test]
+    fn external_owner_names_cover_truncated_and_deleted_executables() {
+        for n in ["lact", "power-profiles-", "power-profiles-daemon", "tlp", "corectrl_helper", "gamemoded", "lact (deleted)"] {
+            assert!(owner_name(n), "{n}");
+        }
+        for n in ["", "lactx", "centurion", "bash", "tlp-stat"] { assert!(!owner_name(n), "{n}"); }
+    }
+}
