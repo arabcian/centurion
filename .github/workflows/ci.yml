@@ -34,7 +34,7 @@ jobs:
              qt6-base-dev qt6-svg-dev qt6-tools-dev qt6-l10n-tools libgl-dev libxkbcommon-dev dbus
       - run: cmake -S gui -B build -DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON
              -DCENTURION_SANITIZE=ON -DCENTURION_LTO=OFF
-      - run: cmake --build build --parallel
+      - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure
       - run: python3 gui/tests/translation_tr_test.py
       - run: python3 gui/tests/chartaxis_native_test.py
