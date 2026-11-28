@@ -363,8 +363,8 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     bReset->setObjectName("btnDanger");
     bReset->setToolTip("Send --set-coall=0: clears the all-core offset AND every per-core offset.");
     connect(bReset, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, "Reset Curve Optimizer",
-                "Clear every Curve Optimizer offset (all-core and per-core) back to 0?",
+        if (QMessageBox::question(this, tr("Reset Curve Optimizer"),
+                tr("Clear every Curve Optimizer offset (all-core and per-core) back to 0?"),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
             applyReset();
     });
@@ -660,19 +660,19 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     for (int c = 0; c < ccdCount_; ++c) activeCcds_.insert(c);
     updateParked();
 
-    log(QStringLiteral("%1 CCD(s), %2 fixed SMU slots each (%3 total).").arg(ccdCount_).arg(SLOTS_PER_CCD).arg(ccdCount_ * SLOTS_PER_CCD));
-    if (!layout_.ccdCount) log(QStringLiteral("CCD topology could not be read from sysfs — assuming %1 CCDs. Verify before applying.").arg(CCD_FALLBACK), "err");
-    if (!mismatch.isEmpty()) log("Partially-populated CCD detected — see the notice above about SMU slot IDs vs. OS core IDs.", "cmd");
+    log(tr("%1 CCD(s), %2 fixed SMU slots each (%3 total).").arg(ccdCount_).arg(SLOTS_PER_CCD).arg(ccdCount_ * SLOTS_PER_CCD));
+    if (!layout_.ccdCount) log(tr("CCD topology could not be read from sysfs — assuming %1 CCDs. Verify before applying.").arg(CCD_FALLBACK), "err");
+    if (!mismatch.isEmpty()) log(tr("Partially-populated CCD detected — see the notice above about SMU slot IDs vs. OS core IDs."), "cmd");
     bool cppc = false;
     for (const auto &l : std::as_const(layout_.cores)) for (const auto &c : l) cppc |= c.highestPerf.has_value();
     for (auto it = layout_.cores.cbegin(); it != layout_.cores.cend(); ++it) {
         QStringList c;
         for (const auto &pc : it.value()) c << QStringLiteral("%1").arg(pc.cpus.first());
-        log(QStringLiteral("%1 = CPUs (first thread per core): %2").arg(ccdName(it.key()), c.join(' ')), "info");
+        log(tr("%1 = CPUs (first thread per core): %2").arg(ccdName(it.key()), c.join(' ')), "info");
     }
-    log(cppc ? "CPPC highest_perf read per core from sysfs — shown in the 'cppc' column."
-             : "CPPC highest_perf not available from sysfs on this system — cppc column shows '–'.", cppc ? "info" : "cmd");
-    if (!profilesReady_) log("Profile directory is not writable: " + ryzen::profilesDir(), "err");
+    log(cppc ? tr("CPPC highest_perf read per core from sysfs — shown in the 'cppc' column.")
+             : tr("CPPC highest_perf not available from sysfs on this system — cppc column shows '–'."), cppc ? "info" : "cmd");
+    if (!profilesReady_) log(tr("Profile directory is not writable: %1").arg(ryzen::profilesDir()), "err");
 }
 
 void RyzenTab::log(const QString &msg, const QString &level) {
@@ -709,28 +709,28 @@ void RyzenTab::setCoreMode(bool all) {
         it.value()->setVisible(vis);
     }
     for (Slot &s : slots_) if (!activeCcds_.contains(s.ccd)) { s.disable->setChecked(false); s.entry->clear(); }
-    log(all ? QStringLiteral("Core mode: All CCDs (%1 slots)").arg(ccdCount_ * SLOTS_PER_CCD)
-            : QStringLiteral("Core mode: CCD0 Only (%1 slots)").arg(SLOTS_PER_CCD));
+    log(all ? tr("Core mode: All CCDs (%1 slots)").arg(ccdCount_ * SLOTS_PER_CCD)
+            : tr("Core mode: CCD0 Only (%1 slots)").arg(SLOTS_PER_CCD));
 }
 
 void RyzenTab::clearCores() {
     for (Slot *s : activeSlots()) { s->disable->setChecked(false); s->entry->clear(); }
-    log("Per-core fields cleared.");
+    log(tr("Per-core fields cleared."));
 }
 
 void RyzenTab::fillCcd(int ccd) {
     const QString t = fillEntries_.value(ccd)->text().trimmed();
     bool ok = false;
     const int v = t.toInt(&ok);
-    if (t.isEmpty()) { QMessageBox::warning(this, "Missing Value", QStringLiteral("Enter an offset to fill CCD%1 with.").arg(ccd)); return; }
+    if (t.isEmpty()) { QMessageBox::warning(this, tr("Missing Value"), tr("Enter an offset to fill CCD%1 with.").arg(ccd)); return; }
     if (!ok || v < CO_MIN || v > CO_MAX) {
-        QMessageBox::warning(this, "Out of Range", QStringLiteral("Offset must be within %1..%2.").arg(CO_MIN).arg(CO_MAX));
+        QMessageBox::warning(this, tr("Out of Range"), tr("Offset must be within %1..%2.").arg(CO_MIN).arg(CO_MAX));
         return;
     }
     int n = 0;
     for (Slot &s : slots_) if (s.ccd == ccd && !s.disable->isChecked()) { s.entry->setText(QString::number(v)); ++n; }
-    if (n) log(QStringLiteral("CCD%1: filled %2 slot(s) with offset %3. Click 'Apply Per-Core' to send it.").arg(ccd).arg(n).arg(v));
-    else log(QStringLiteral("CCD%1: every slot is disabled, nothing filled.").arg(ccd), "err");
+    if (n) log(tr("CCD%1: filled %2 slot(s) with offset %3. Click 'Apply Per-Core' to send it.").arg(ccd).arg(n).arg(v));
+    else log(tr("CCD%1: every slot is disabled, nothing filled.").arg(ccd), "err");
 }
 
 // ── apply ───────────────────────────────────────────────────────────────────
@@ -745,9 +745,9 @@ bool RyzenTab::applyAllCore(std::function<void()> then, bool preview) {
     const QString t = coall_->text().trimmed();
     bool ok = false;
     const int v = t.toInt(&ok);
-    if (t.isEmpty()) { QMessageBox::warning(this, "Missing Value", "Please enter an all-core offset value."); return false; }
+    if (t.isEmpty()) { QMessageBox::warning(this, tr("Missing Value"), tr("Please enter an all-core offset value.")); return false; }
     if (!ok || v < CO_MIN || v > CO_MAX) {
-        QMessageBox::warning(this, "Out of Range", QStringLiteral("Offset must be within %1..%2.").arg(CO_MIN).arg(CO_MAX));
+        QMessageBox::warning(this, tr("Out of Range"), tr("Offset must be within %1..%2.").arg(CO_MIN).arg(CO_MAX));
         return false;
     }
     QJsonObject params = namedProfile();
@@ -761,7 +761,7 @@ void RyzenTab::applyReset() { runOp("reset", {}); }
 // Trial time-out: back to stock (0) — after the operation in flight, if there is one.
 void RyzenTab::revertTrial() {
     if (busy_) { QTimer::singleShot(1500, this, &RyzenTab::revertTrial); return; }
-    log("Trial over: resetting Curve Optimizer to 0.", "cmd");
+    log(tr("Trial over: resetting Curve Optimizer to 0."), "cmd");
     applyReset();
 }
 
@@ -777,19 +777,19 @@ bool RyzenTab::applyPerCore(std::function<void()> then, bool preview) {
         switch (st) {
         case Parse::Disabled: ++skipped; break;
         case Parse::Empty: break;
-        case Parse::Invalid: problems << label + ": not a number ('" + s->entry->text().trimmed() + "')"; break;
-        case Parse::Range: problems << QStringLiteral("%1: %2 is outside %3..%4").arg(label).arg(v).arg(CO_MIN).arg(CO_MAX); break;
+        case Parse::Invalid: problems << tr("%1: not a number ('%2')").arg(label, s->entry->text().trimmed()); break;
+        case Parse::Range: problems << tr("%1: %2 is outside %3..%4").arg(label).arg(v).arg(CO_MIN).arg(CO_MAX); break;
         case Parse::Ok: entries.append(QJsonObject{{"ccd", s->ccd}, {"ccx", 0}, {"core", s->slot}, {"coper", v}}); break;
         }
     }
     if (!problems.isEmpty()) {
-        QMessageBox::warning(this, "Invalid Values", "Nothing was applied. Fix these first:\n\n" + problems.join('\n'));
+        QMessageBox::warning(this, tr("Invalid Values"), tr("Nothing was applied. Fix these first:\n\n%1").arg(problems.join('\n')));
         for (const QString &p : problems) log(p, "err");
         return false;
     }
-    if (entries.isEmpty()) { QMessageBox::information(this, "No Input", "No per-core values have been entered."); return false; }
-    if (parkedSkipped) log(QStringLiteral("Skipping %1 slot(s) on the parked CCD (kept in the profile).").arg(parkedSkipped), "cmd");
-    if (skipped) log(QStringLiteral("Skipping %1 disabled slot(s).").arg(skipped));
+    if (entries.isEmpty()) { QMessageBox::information(this, tr("No Input"), tr("No per-core values have been entered.")); return false; }
+    if (parkedSkipped) log(tr("Skipping %1 slot(s) on the parked CCD (kept in the profile).").arg(parkedSkipped), "cmd");
+    if (skipped) log(tr("Skipping %1 disabled slot(s).").arg(skipped));
     QJsonObject params = namedProfile();
     params["entries"] = entries;
     runOp("set_coper_batch", params, std::move(then), preview);
@@ -797,8 +797,8 @@ bool RyzenTab::applyPerCore(std::function<void()> then, bool preview) {
 }
 
 void RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function<void()> then, bool preview) {
-    if (busy_) { log("Previous operation still running, please wait.", "err"); return; }
-    log("Sending '" + op + "' via pkexec... (you may be prompted for a password)", "cmd");
+    if (busy_) { log(tr("Previous operation still running, please wait."), "err"); return; }
+    log(tr("Sending '%1' via pkexec... (you may be prompted for a password)").arg(op), "cmd");
     setBusy(true);
     if (!preview && op == QLatin1String("reset")) trial_->cancel();
     // A separate operation also makes older helpers reject the preview safely.
@@ -835,11 +835,11 @@ void RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function
                 trial_->offer([this] { revertTrial(); });
             if (!r.reached) { log(r.error, "err"); return; }
             if (r.ok()) log(tr("The SMU acknowledged the command. Live offsets were not read back."), "ok");
-            else log("Operation failed: " + (r.message().isEmpty() ? QStringLiteral("see per-core results below") : r.message()), "err");
+            else log(tr("Operation failed: %1").arg(r.message().isEmpty() ? tr("see per-core results below") : r.message()), "err");
             const QJsonArray results = r.json.value("results").toArray();
             for (const auto &v : results) {
                 const QJsonObject o = v.toObject();
-                log(QStringLiteral("CCD%1/S%2 -> offset %3 (%4)").arg(o.value("ccd").toInt()).arg(o.value("core").toInt())
+                log(tr("CCD%1/S%2 -> offset %3 (%4)").arg(o.value("ccd").toInt()).arg(o.value("core").toInt())
                         .arg(o.value("coper").toInt()).arg(o.value("message").toString()),
                     o.value("ok").toBool() ? "ok" : "err");
             }
@@ -911,17 +911,17 @@ QJsonObject RyzenTab::currentState() {
 }
 
 void RyzenTab::saveProfile() {
-    if (!profilesReady_) { QMessageBox::critical(this, "Save Error", "Profile directory is not writable:\n" + ryzen::profilesDir()); return; }
+    if (!profilesReady_) { QMessageBox::critical(this, tr("Save Error"), tr("Profile directory is not writable:\n%1").arg(ryzen::profilesDir())); return; }
     bool ok = false;
-    const QString name = QInputDialog::getText(this, "Save Profile", "Profile name:", QLineEdit::Normal, QString(), &ok).trimmed();
+    const QString name = QInputDialog::getText(this, tr("Save Profile"), tr("Profile name:"), QLineEdit::Normal, QString(), &ok).trimmed();
     if (!ok) return;
     static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}\\z"));
     if (!re.match(name).hasMatch()) {
-        QMessageBox::warning(this, "Invalid Name", "Use 1-64 characters: letters, digits, space, underscore or hyphen, starting with a letter or digit.");
+        QMessageBox::warning(this, tr("Invalid Name"), tr("Use 1-64 characters: letters, digits, space, underscore or hyphen, starting with a letter or digit."));
         return;
     }
     const QString path = ryzen::profilesDir() + '/' + name + ".json";
-    if (QFile::exists(path) && QMessageBox::question(this, "Overwrite Profile", "Profile '" + name + "' already exists. Overwrite?",
+    if (QFile::exists(path) && QMessageBox::question(this, tr("Overwrite Profile"), tr("Profile '%1' already exists. Overwrite?").arg(name),
                                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
     QJsonObject state = currentState();
@@ -934,14 +934,14 @@ void RyzenTab::saveProfile() {
     }
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(state).toJson()) < 0 || !f.commit()) {
-        QMessageBox::critical(this, "Save Error", f.errorString());
+        QMessageBox::critical(this, tr("Save Error"), f.errorString());
         return;
     }
     reloadProfiles();
     profileCombo_->setCurrentText(name);
     loadedName_ = name;
     loadedState_ = currentState();
-    log("Profile saved: " + path);
+    log(tr("Profile saved: %1").arg(path));
 }
 
 // The saved profile the grid still shows unchanged (loaded or just saved), named in the apply request so the
@@ -953,12 +953,12 @@ QJsonObject RyzenTab::namedProfile() {
 
 bool RyzenTab::loadProfile() {
     const QString name = profileCombo_->currentText();
-    if (name.isEmpty()) { QMessageBox::information(this, "No Profile", "No profile selected to load."); return false; }
+    if (name.isEmpty()) { QMessageBox::information(this, tr("No Profile"), tr("No profile selected to load.")); return false; }
     QFile f(ryzen::profilesDir() + '/' + name + ".json");
-    if (!f.open(QIODevice::ReadOnly) || f.size() > 256 * 1024) { QMessageBox::critical(this, "Load Error", f.errorString()); return false; }
+    if (!f.open(QIODevice::ReadOnly) || f.size() > 256 * 1024) { QMessageBox::critical(this, tr("Load Error"), f.errorString()); return false; }
     QJsonParseError pe;
     const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &pe);
-    if (!doc.isObject()) { QMessageBox::critical(this, "Load Error", pe.error ? pe.errorString() : "Profile file is not a JSON object."); return false; }
+    if (!doc.isObject()) { QMessageBox::critical(this, tr("Load Error"), pe.error ? pe.errorString() : tr("Profile file is not a JSON object.")); return false; }
     const QJsonObject d = doc.object();
     const QJsonValue coall = d.value("coall");
     coall_->setText(coall.isDouble() ? QString::number(coall.toInt()) : QString());
@@ -980,26 +980,26 @@ bool RyzenTab::loadProfile() {
     if (hidden) rAll_->setChecked(true);  // same set Scenes / centurion-gamemode apply
     loadedName_ = name;
     loadedState_ = currentState();
-    log("Profile loaded: " + name);
-    if (missing) log(QStringLiteral("%1 slot(s) in the profile do not exist on this topology (%2 CCD(s)) and were ignored.")
+    log(tr("Profile loaded: %1").arg(name));
+    if (missing) log(tr("%1 slot(s) in the profile do not exist on this topology (%2 CCD(s)) and were ignored.")
                          .arg(missing).arg(ccdCount_), "err");
     return true;
 }
 
 void RyzenTab::deleteProfile() {
     const QString name = profileCombo_->currentText();
-    if (name.isEmpty() || QMessageBox::question(this, "Delete Profile", "Delete profile '" + name + "'?",
+    if (name.isEmpty() || QMessageBox::question(this, tr("Delete Profile"), tr("Delete profile '%1'?").arg(name),
                                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
-    if (!QFile::remove(ryzen::profilesDir() + '/' + name + ".json")) { QMessageBox::critical(this, "Delete Error", "Could not delete the profile."); return; }
+    if (!QFile::remove(ryzen::profilesDir() + '/' + name + ".json")) { QMessageBox::critical(this, tr("Delete Error"), tr("Could not delete the profile.")); return; }
     reloadProfiles();
-    log("Profile deleted: " + name);
+    log(tr("Profile deleted: %1").arg(name));
 }
 
 bool RyzenTab::applyNamedProfile(const QString &name) {
-    if (busy_) { log("Previous operation still running, please wait.", "err"); return false; }
+    if (busy_) { log(tr("Previous operation still running, please wait."), "err"); return false; }
     const int i = profileCombo_->findText(name);
-    if (i < 0) { reloadProfiles(); QMessageBox::warning(this, "No Profile", "Profile '" + name + "' no longer exists."); return false; }
+    if (i < 0) { reloadProfiles(); QMessageBox::warning(this, tr("No Profile"), tr("Profile '%1' no longer exists.").arg(name)); return false; }
     profileCombo_->setCurrentIndex(i);
     if (!loadProfile()) return false;
 
@@ -1257,9 +1257,9 @@ void RyzenTab::refreshCppc() {
 
     if (!mode.isEmpty() && mode != x3dMode_) {
         if (log_ && x3d) log(mode == QLatin1String("cache")
-            ? QStringLiteral("3D V-Cache mode: cache — firmware ranks the V-Cache CCD first. The CPPC column shows it reversed "
-                             "back to the frequency-mode view (each CCD keeps its core order and takes the other CCD's ranks).")
-            : QStringLiteral("3D V-Cache mode: %1 — CPPC column shows the live ranking and records it for cache mode.").arg(mode), "cmd");
+            ? tr("3D V-Cache mode: cache — firmware ranks the V-Cache CCD first. The CPPC column shows it reversed "
+                 "back to the frequency-mode view (each CCD keeps its core order and takes the other CCD's ranks).")
+            : tr("3D V-Cache mode: %1 — CPPC column shows the live ranking and records it for cache mode.").arg(mode), "cmd");
         x3dMode_ = mode;
     }
     cppcPrevMode_ = mode;

@@ -44,6 +44,14 @@ Python static testleri kaynakta metin arıyor (≈441 assert); bunları kıran b
 - Aşama 12c (hometab, nvidiatab, curvepage, amdgputab, fwattrtab): TAMAMLANDI — bulgu yok.
 - Aşama 12d (scenes, scenestab, lightingtab, coolingpage, fancurvedialog): TAMAMLANDI — bulgu yok.
 - Aşama 13 (netpage, netfirewall, backuppage, bootpage, sleeppage, kernelparamspage): TAMAMLANDI — bulgu yok.
+- Aşama 14 (healthtab, diagreportview, systemdiagnostics, advanceddiagnostics, systools, diagnostictools, klogpage, smartpage): TAMAMLANDI — F14.1 bilgi.
+- Oturum 4 (2026-11-28, ayrı görevler, `FOLLOWUP_TASKS.md`): yerel klon yine sığ ve eskiydi; `--unshallow` sonrası uzak dala
+  ileri sarıldı. main'deki `4bc2069` / `c0d4d3f` önceden biliniyor (HANDOVER 3b). Başlangıç (7b250a6): cargo test 739 / 0 / 9,
+  clippy temiz, ctest 77/77, python 45/45.
+- Görev 2 / F14.1: TAMAMLANDI — `dbfafa1`; sonrası 739 / 0 / 9, clippy temiz, ctest 77/77, python 45/45.
+- Görev 1 / F12.1: TAMAMLANDI (kullanıcının seçtiği kapsam: mesaj kutuları + durum / günlük satırları + diyaloglar; ön ayar adları sabit, açıklamaları çevrilir) — `62947de`; ctest 77/77, CI'daki 45 + tüm 75 Python testi geçti, cargo dokunulmadı. Ekran görüntüsü kontrolü yapılamadı.
+- Görev 3 / Aşama 15 derin: G1, G/Ç ve ayrıştırıcı grupları satır satır okundu (~10,8k satır); kalan ~8,9k satır görünüm / rapor kodu yalnızca hedefli tarandı (ayrıntı "Okunan dosyalar / Aşama 15 derin"). F15.2–F15.8; F15.4 düzeltildi `5d14a10`; **F15.2 kırmızı çizgi, onay bekliyor**.
+- Aşama 15: kalan ~110 GUI dosyası (~19.7k satır) yalnızca risk kalıplarıyla tarandı (satır satır okunmadı); F15.1 bilgi. Son rapor: `docs/review/FINAL_REPORT.md`.
 
 ## Başlangıç durumu (2026-11-28, commit 123c3c7, dal experimental)
 
@@ -212,6 +220,18 @@ fan okumaları), `coolingpage.cpp`, `fancurvedialog.cpp` (fan tablosu oku / yaz)
 Aşama 13: `netpage.cpp` (kullanıcı / kök istekleri, kural içe aktarma zinciri), `backuppage.cpp` (akışlı helper süreci, iptal,
 age-keygen), `bootpage.cpp` (pstore temizleme, uçuş kaydedici aralığı), `sleeppage.cpp` (uyandırma kaynakları, uyku teşhisi),
 `kernelparamspage.cpp` (ksnap), `netfirewall.cpp` (helper çağrısı yok; tarandı). Yerleşim kodu tarandı.
+
+Aşama 14: `systemdiagnostics.cpp` (S18 çekirdek yapılandırması, dağıtıcı), `systools.cpp` (modinfo / fwupdmgr / araç
+zinciri süreçleri, çıktı sınırları), `healthtab.cpp` ve `klogpage.cpp` süreçleri, `advancedhealth.cpp` dağıtıcı; diğerleri tarandı.
+
+Aşama 15 (yalnızca tarama): yukarıdaki aşamalarda geçmeyen tüm `gui/src/*.cpp` dosyalarında `waitFor*`, kabuk çağrısı, `system`/
+`popen`, `pkexec`, zaman aşımı olmayan `new QProcess` kalıpları; eşleşen yerler (firstrunwizard, netlookup, bundle,
+panelcontrols, *stressbox, driftwatch, lighting, nvregdialog, kblayout) okundu.
+
+Aşama 15 derin okuma (oturum 4, satır satır): G1 grubu bitti — `cpustressbox`, `gpustressbox`, `memtestbox`, `driftwatch`,
+`lighting`, `nvregdialog`, `bootlogodialog`, `bundle`, `launcherwatch`, `smartwatch`, `lidwatch`, `firstrunwizard`, `netlookup`,
+`kblayout`, `panelcontrols`, `fanassist`, `tray` (17 dosya, ~4,4k satır). Dosya / sistem G/Ç'si yapan ikinci grup bitti: `configpage`, `pipewireconfig`, `mangohud`, `platformprofile`, `shortcuts`, `memorydialog`, `dgpuusage`, `dgpupage` (iş parçacığı ve uyanık tutma), `simulation_shell`, `sysinfo` (önbellekler), `diagsources` (günlük G/Ç), `acpievents`, `notify`, `i18n` — bulgu yok. Üçüncü grup (dış veri ayrıştıran / test mantığı), satır satır: `costrategy` (durum geçişleri, `fromJson` sınırları), `cpustress`, `gpustress`, `memtest`, `coevidence`, `coinsights`, `netrules`, `blocklistsubs`, `traffic`, `flightrec`, `smarthistory` (kayıt), `trialbar`, `batterypage` (şarj tipi yazımı, kayıt), `zone4tab` (uygulama), `amdgpu` (kimlik denetimi, canlı okuma) — bulgu yok.
+  **Satır satır okunmadı, yalnızca hedefli tarama** (boş kapsayıcıda `first()/last()/takeFirst`, değişkene bölme; çıkan her yer okundu, hepsi korumalı): `charts`, `evidencereports`, `componentreports`, `overviewpage`, `bootadvisor`, `vfcurvewidget`, `reportpreview`, `eventinfo`, `diagnostichistoryview`, `uinavigator`, `insights`, `toolcatalog`, `distroprofile`, `diagreport`, `simulation`, `klogview`, `healthevidence`, `int64spinbox`, `deviceinfodialog`, `autotunereport`, `sleepadvice`, `notifydialog`, `diagnosticspage`, `batteryadvice`, `notifyprefs` (~8,9k satır; rapor metni / çizim / gezinme kodu); `optimization_translation_sources` yalnızca çeviri işaretleri; `advancedhealth` Aşama 14'te ve F14.1'de okundu.
 
 Aşama 11: `gui/src` privileged.{h,cpp}, main.cpp, mainwindow.cpp (yaşam döngüsü, işlem gözlemi, kapanış/gizleme, güvenli mod;
 yerleşim kodu tarandı), dbusapi.cpp, unlock.cpp, prewrite.cpp, sysadmin.cpp, userhelper.cpp, telemetryservice.cpp,
@@ -436,9 +456,11 @@ Oturum 3, kalan modüller:
 | F9.5 | `health_nvme.rs:56` `query` | Zaman aşımında `kill(); wait()` (F1.1 kalıbı); D durumundaki bir nvme süreci helper'ı bekletir. Okuyucu thread join edilmiyor, yalnızca doğrudan çocuk bekleniyor. Static test `child.kill()` metnini sabitliyor. | Bilgi | çok düşük | hayır |
 | F10.1 | `centurion-cpustress/src/hop.rs:130` | `phase` satırı 100 ms'lik yoklamada en çok bir kez yazılıyor; iki çekirdekte bir tur milisaniyeler sürebildiği için birden çok tur tek satırda birleşiyor ("her turdan sonra" diyen modül yorumuyla uyuşmuyor). GUI `hop` için bu satırları kullanmıyor. | Bilgi | yok | hayır |
 | F11.1 | `gui/src/main.cpp:450` | Yerel sokete bağlanıp hiç veri göndermeyen bir istemcinin `QLocalSocket`'i silinmiyor (`disconnected` bağlı değil); yalnızca aynı kullanıcı bağlanabiliyor. | Bilgi | çok düşük | hayır |
-| F12.1 | `gui/src/optimizetab.cpp` | 17 `QMessageBox` başlık/metni ve durum satırlarının bir kısmı (~40 `QStringLiteral`) `tr()` dışında: Türkçe arayüzde İngilizce görünüyor (ör. "Save preset", "Applied: %1 file(s) written"). Dosyanın geri kalanı çevrilmiş (527 TS girdisi). Hata düzeltmesi değil, çeviri işi; ayrı görev olarak önerilir. | Bilgi | yok | hayır |
+| F12.1 | `gui/src/optimizetab.cpp` | 17 `QMessageBox` başlık/metni ve durum satırlarının bir kısmı (~40 `QStringLiteral`) `tr()` dışında: Türkçe arayüzde İngilizce görünüyor (ör. "Save preset", "Applied: %1 file(s) written"). Dosyanın geri kalanı çevrilmiş (527 TS girdisi). Hata düzeltmesi değil, çeviri işi; ayrı görev olarak önerilir. **Yapıldı (oturum 4, `62947de`), kullanıcının seçtiği kapsamla**: üç dosyada mesaj kutuları, giriş diyalogları, `showStatus` / `log` satırları, durum bandı, Apply / Restore sonuçları, ağırlık ve açılış kalibrasyonu diyalogları `tr()` içinde; birleştirilmiş metinler `%1`'li tek metin. Yerleşik ön ayar açıklamaları `QT_TRANSLATE_NOOP` + gösterimde `tr()`, adlar sabit (centurion-gamemode anahtarı). 246 yeni + 23 önceden `tr()`'de olup TS'i olmayan metin için Türkçe girdi (7119 → 7388). Kaynak metinler `lupdate` çıktısıyla birebir karşılaştırıldı. **Kalanlar (bilinçli):** ryzentab (11 `tr()`) ve inteltab (34 `tr()`) sayfalarının widget etiketleri / ipuçları / tablo başlıkları ve optimizetab Oyun başlatma bölümü, CPU topolojisi kutusu (~350 metin; kapsam kullanıcıya soruldu, "devir notundaki kapsam" seçildi); helper'dan gelen İngilizce mesajlar; `QFileDialog` filtreleri. `heads[]` dizisi `QT_TR_NOOP` ile işaretlenmedi: `gui_stage1_static_test` satırı birebir arıyor; satır zaten `tr(heads[c])` ile çalışma anında çevriliyor, eksik iki girdi TS'e eklendi. Türkçe ekran görüntüsü alınamadı (fikstür için `shotuser` oluşturma / izin adımı otomatik onayda reddedildi). | Bilgi | yok | hayır |
 | F12.2 | `gui/src/optimizetab.cpp` (A/B, başlatıcı algılama, ntsync onay kutuları) | `tune.json` yazılamazsa durum satırı hata gösteriyor ama onay kutusu işaretli kalıyor (yoğunluk ayarı aynı durumda geri dönüyor). Ayrıca okunamayan / bozuk `tune.json` bu kutulardan biri değiştirilince yalnızca o anahtarla yeniden yazılıyor. | Bilgi | çok düşük | hayır |
 | F12.3 | `gui/src/cosearchdialog.cpp:636` `blockingReset` | Kapanış sinyalinde (SIGTERM → `app.quit()`, `canQuit` atlanır) arama sürüyorsa yıkıcı stok sıfırlamayı engelleyerek yapıyor: 15 sn'lik `waitForFinished` dolarsa yığındaki `QProcess` yıkıcısı (root kill'i reddedince) helper bitene dek bekler; ayrıca `privileged` kayıt defterini (kira / çakışma) atlıyor. Bilinçli: çıkışta eğri stokta kalsın diye. | Bilgi | düşük | evet (eğri sıfırlama sırası) |
+| F14.1 | `gui/src/systemdiagnostics.cpp:1257` `kernelConfig` | `/boot/config-*` yoksa `/proc/config.gz` zcat ile GUI iş parçacığında okunuyor (`systools` S18 yenilemesinden): en çok ~3,6 sn donma. **Düzeltildi (oturum 4, `dbfafa1`)**: iki çağıran (`systools` S18 sayfası, `advancedhealth` H18 "radio" triage'ı) yalnızca `kernelConfig()`'i `QThreadPool`'da okuyor, raporu GUI iş parçacığında kuruyor (`kernelDeps` → `diagsrc::pciName`'in korumasız `static` önbelleği yüzünden). Otomatik test yok (CI'da `/boot/config-*` var, `/proc/config.gz` sabit yol); scratchpad'de sahte 2,5 sn'lik zcat ile elle ölçüldü: doğrudan çağrıda olay döngüsü 0 tık, iş parçacığında 50 tık, yapılandırma aynı. | Bilgi | düşük | hayır |
+| F15.1 | `gui/src/firstrunwizard.cpp:122` | Yorum "takılan systemd tek bekleyiş" diyor ama her birim için sırayla `waitForFinished(2000)`: N birim takılırsa N×2 sn. Yalnızca ilk çalıştırma sihirbazı. | Bilgi | çok düşük | hayır |
 | F11.2 | `gui/src/mainwindow.cpp` `runSafeMode` | `centurion-safe-mode` PATH'te aranıyor (kullanıcı süreci; `privileged.cpp` pkexec için PATH kullanmıyor). Kullanıcının kendi PATH'i olduğu için yetki sınırı yok; yalnızca tutarlılık notu. | Bilgi | yok | hayır |
 
 Sorunsuz bulunanlar: diagreport maskeleri (seri / MAC / IPv4 / IPv6 / ev dizini / boot kimliği) dilimlemeyi ASCII ve karakter
@@ -448,6 +470,24 @@ model.rs anahtar kodlaması (13+6 bit, k2/k3 kaydırmaları) ve çekirdek önbel
 çekirdekte (gerekirse üçüncüde) oylanıyor; gpustress shader'ları `words` ile sınırlı, çit zaman aşımı "device_lost". GUI:
 privileged.cpp pkexec'i sabit yoldan çalıştırıyor, çıktıyı 4 MiB'la sınırlıyor, zaman aşımında süreci bırakmıyor (root kill'i
 reddedince GUI donmuyor); unlock kilitlemede bekleyen açma isteğini iptal ediyor.
+
+### Aşama 15 (derin okuma, oturum 4)
+
+| # | Yer | Gözlem | Durum | Risk | Kırmızı çizgi |
+|---|-----|--------|-------|------|---------------|
+| F15.2 | `gui/src/cpustressbox.cpp:280` `start` | "CO validation" ön ayarı oyun oturumu olarak uygulanıyor. tune-helper oyun kipinde oturumu yazımdan önce açıyor ve `"applied": ok` dönüyor (`tune-helper.rs:1123-1150`). Bazı değerler yazılamazsa yanıt `ok:false, applied:false, results:[…]`: GUI `presetHeld_ = ok \|\| applied` = false yapıyor, test bitince `release` gönderilmiyor (oturum ve kısmi ayar Centurion kapanana dek kalıyor) ve not yanlışlıkla "bir oyun ayarı tutuyor" diyor; "Some preset values could not be applied" dalına hiç ulaşılmıyor. Önerilen düzeltme (GUI): `presetHeld_ = ok \|\| r.json.contains("results")`, not `ok && !applied` → oyun, `!ok` → kısmi hata. | **Onay bekliyor** | orta | evet (2: sysfs yazımının geri alınması) |
+| F15.3 | `gui/src/gpustressbox.cpp:153` `loadDevices` | `centurion-gpustress list` için zaman aşımı yok (cpustress `info` 3 sn ile sınırlı). Takılırsa GUI donmuyor, yalnızca Start kapalı kalıyor; süreç uygulama kapanınca öldürülüyor. | Bilgi | düşük | hayır |
+| F15.4 | `gui/src/memtestbox.cpp:145` `start` | Plan kurulduktan sonra BIOS zamanlamaları (pkexec) okunurken boyut / süre seçimi açık kalıyordu; `launch()` süreyi yeniden seçimden alıyordu. Süre kısaltılırsa test, aracın kendi bitişinden önce "takıldı" diye öldürülüp "bitmedi" kaydediliyordu. | **Düzeltildi** `5d14a10` (otomatik test yok: kutu araç yoksa kurucuda dönüyor, akış pkexec'ten geçiyor; derleme + tüm doğrulamalar) | düşük | hayır |
+| F15.5 | `gui/src/panelcontrols.cpp:265` `run` | `centurion-display` çağrılarında zaman aşımı yok (kscreen-doctor / xrandr takılırsa diyalog yanıt bekler; kapatınca süreç öldürülür). | Bilgi | çok düşük | hayır |
+| F15.6 | `gui/src/netlookup.cpp:165` | `traceroute` varlığı PATH'te aranıyor, çalıştırma yalnızca `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`'de: yalnızca `/usr/local/bin`'deki bir traceroute "kurulu değil" ile bitiyor, tracepath'e düşmüyor. | Bilgi | çok düşük | hayır |
+| F15.7 | `gui/src/tray.cpp:435` | `applyNamedPreset` meşgulken ya da ön ayar onay beklerken de `false` dönüyor; tepsi bildirimi her durumda "nothing applicable here" diyor. | Bilgi | yok | hayır |
+| F15.8 | `gui/src/driftwatch.cpp:129` `reapply` | Sapma bandı bir oyun başlamadan önce gösterildiyse, oyun sırasında "yeniden uygula" sahne yerine ön ayarı manuel kipte uygular (helper oyun katmanına işler). Sapma oyun sırasında raporlanmıyor; yalnızca eski banttan. | Bilgi | çok düşük | hayır |
+
+Sorunsuz bulunanlar (G1): lighting `runDirect` süreç bitene dek işlemi meşgul tutuyor, 4 MiB yanıt sınırı, 15 sn zaman aşımı;
+bundle içe aktarmada sahne `command` alanları ayrıca onaya bağlı, NVIDIA profilleri helper'da doğrulanıyor; launcherwatch PRE / POST
+centurion-gamemode'un başlatma kilidiyle sıralı, oyun adı yalnızca ortam değişkeninde (kabuk yok); fanassist `step` ≥ 1
+(`fwattrtab.cpp:189`); smartwatch tek uçuşlu örnekleme, sahibi yok olan bekleyen atılıyor; nvregdialog yazımı sysadmin helper'ında.
+Sorunsuz bulunanlar (G/Ç grubu): configpage GUI 256 KiB okuyor, helper da daha büyük dosyanın üzerine yazmayı reddediyor (`sysadmin.rs:340`), kesilme yok; sysinfo'nun iş parçacığından okunan önbellekleri `QMutex` altında; diagsources günlükleri O_NOFOLLOW + düzenli dosya denetimi, kilitli döndürme, yarım kayıt onarımı; `diagsrc::pciName`'in korumasız önbelleği yalnızca GUI iş parçacığından çağrılıyor (F14.1 düzeltmesi bunu korudu); acpievents netlink göndericisini (`nl_pid == 0`) ve kesik iletiyi denetliyor.
 
 ## Ölü kod adayları
 
@@ -486,4 +526,4 @@ Aşama 10: yok.
 
 Aşama 11: yok.
 
-Aşama 12a–13: yok.
+Aşama 12a–15: yok (Aşama 15 yalnızca tarama).

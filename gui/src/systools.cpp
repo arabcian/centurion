@@ -56,6 +56,7 @@
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QTabWidget>
+#include <QThreadPool>
 #include <QTime>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -1161,8 +1162,16 @@ private:
         p->start(exe, c.mid(1));
     }
     void finish() {
-        busy_ = false;
-        run_->setEnabled(true);
+        if (code_ == QLatin1String("S18")) {  // kernelConfig() may wait for zcat: not on the GUI thread
+            QPointer<DiagToolPage> self(this);
+            QThreadPool::globalInstance()->start([self] {
+                const QString config = systemdiagnostics::kernelConfig();
+                QMetaObject::invokeMethod(QCoreApplication::instance(), [self, config] {
+                    if (self) self->present(systemdiagnostics::kernelDeps(config, diagsrc::savedKernel()));
+                }, Qt::QueuedConnection);
+            });
+            return;
+        }
         diag::Report r;
         if (code_ == QLatin1String("S01")) {
             QString at, err;
@@ -1188,6 +1197,11 @@ private:
         }
         else if (code_ == QLatin1String("S15")) r = systemdiagnostics::audio(outputs_);
         else r = systemdiagnostics::byCode(code_);
+        present(r);
+    }
+    void present(diag::Report r) {
+        busy_ = false;
+        run_->setEnabled(true);
         if (code_ != QLatin1String("S15"))
             for (auto it = outputs_.cbegin(); it != outputs_.cend(); ++it)
                 r.raw += QStringLiteral("\n$ %1\n%2").arg(it.key(), rawOutputs_.value(it.key(),it.value().isEmpty() ? QCoreApplication::translate("systools", "(not installed or failed)") : it.value()));
