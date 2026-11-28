@@ -7,7 +7,7 @@
 //   min/max clocks + voltage offset (Navi2x/RDNA3/APUs) · clock offset (RDNA4)
 // plus performance level, power profile, power limit and PMFW fan settings.
 // Writes go through amdgpu-helper; every Apply is a trial that reverts to
-// the previous settings unless confirmed within REVERT_SECONDS.
+// the previous settings unless confirmed before the helper deadline.
 #include "amdgpu.h"
 #include <QJsonObject>
 #include <QWidget>
@@ -47,10 +47,10 @@ private:
     void pollLive();
     void frequencyOverview();
 
-    void apply(const QJsonObject &settings, bool trial);
+    void apply(const QJsonObject &settings);
     void resetCard();
-    void startTrial();
-    void endTrial(bool keep);
+    void updateTrialCountdown();
+    void endTrial(bool keep, bool nextStep = false);
     void undervoltStep();
     void applyPreset(int which);
 
@@ -67,7 +67,8 @@ private:
     amdgpu::Live lastLive_;
     QString lastLiveTime_;
     qint64 lastLiveBootMs_ = -1;
-    QJsonObject before_;   // settings before the trial apply (the revert target)
+    QString trialId_;
+    qint64 trialDeadlineMs_ = -1;
 
     QComboBox *cardCombo_, *presetCombo_, *profileCombo_;
     QLabel *kindLabel_, *banner_, *live_, *status_, *stableLabel_;
@@ -77,9 +78,7 @@ private:
     QLabel *trialLabel_;
     QPushButton *applyBtn_, *resetBtn_, *uvBtn_;
     QTimer *liveTimer_, *trialTimer_;
-    int trialLeft_ = 0;
     bool busy_ = false;
-    bool reverting_ = false;  // the running apply is a trial revert: verify by read-back
     bool dpmPending_ = false; // at most one read worker, including after dialog closure
 
     // Form (null when the card lacks the control)

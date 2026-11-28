@@ -12,8 +12,8 @@
 //!   5. power profile (needs `manual` to stick)
 //!   6. the wanted performance level
 //!
-//! A failed overdrive write restores the stock table (`r` + `c`) before the
-//! error is reported, so a half-written table is never left committed.
+//! The helper captures a rollback plan before writing. The detached trial
+//! worker uses the same plan for timeout and explicit rollback.
 //!
 //! Table shapes the parser understands (kernel output differs per SMU):
 //!   * per-state (Polaris, Vega10):  `OD_SCLK: 0: 300MHz 750mV …`, range `VDDC:`
@@ -26,9 +26,14 @@
 //! The files are padded with NUL bytes on several ASICs; those are dropped.
 
 use crate::{canonical_in_sysfs, read_trimmed, sysfs_write};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+
+mod trial;
+pub use trial::run_worker;
 
 pub const MAX_REQUEST: usize = 16 * 1024;
 const PERF_LEVELS: &[&str] = &[
@@ -41,7 +46,7 @@ const SANE_MV: i64 = 1300;
 
 // ── table parsing ───────────────────────────────────────────────────────────
 
-#[derive(Debug, Default, Clone, PartialEq)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OdTable {
     /// (index, MHz, mV if the state carries a voltage)
     pub sclk: Vec<(u32, i64, Option<i64>)>,
@@ -185,7 +190,32 @@ pub fn parse_profiles(text: &str) -> Vec<(u32, String, bool)> {
 
 // ── device resolution ───────────────────────────────────────────────────────
 
-pub struct Card { pub dev: PathBuf, pub hwmon: Option<PathBuf> }
+pub struct Card {
+    pub dev: PathBuf,
+    pub hwmon: Option<PathBuf>,
+    incarnation: String,
+    pci_id: String,
+}
+
+fn incarnation(path: &Path) -> Option<String> {
+    let metadata = std::fs::metadata(path).ok()?;
+    metadata.is_dir().then(|| format!("{}:{}", metadata.dev(), metadata.ino()))
+}
+
+fn is_amdgpu(dev: &Path) -> bool {
+    std::fs::read_link(dev.join("driver")).ok()
+        .is_some_and(|driver| driver.file_name().is_some_and(|name| name == "amdgpu"))
+        && read_trimmed(&dev.join("vendor")).is_ok_and(|vendor| vendor == "0x1002")
+}
+
+impl Card {
+    fn recheck(&self) -> Result<(), String> {
+        if incarnation(&self.dev).as_deref() != Some(self.incarnation.as_str()) || !is_amdgpu(&self.dev) {
+            return Err("AMD GPU identity changed; no further writes were made".into());
+        }
+        Ok(())
+    }
+}
 
 /// `card` must be `cardN`; its device must be bound to amdgpu (vendor 0x1002).
 pub fn resolve(card: &str) -> Result<Card, String> {
@@ -195,18 +225,27 @@ pub fn resolve(card: &str) -> Result<Card, String> {
     }
     let dev = canonical_in_sysfs(&Path::new("/sys/class/drm").join(card).join("device"))
         .ok_or("no such card")?;
-    let driver = std::fs::read_link(dev.join("driver")).map_err(|_| "card has no driver")?;
-    if driver.file_name().map_or(true, |d| d != "amdgpu") { return Err("card is not driven by amdgpu".into()); }
-    if read_trimmed(&dev.join("vendor")).unwrap_or_default() != "0x1002" { return Err("not an AMD device".into()); }
+    resolve_device(dev)
+}
+
+fn resolve_device(dev: PathBuf) -> Result<Card, String> {
+    let incarnation = incarnation(&dev).ok_or("AMD GPU device unavailable")?;
+    if !is_amdgpu(&dev) { return Err("device is not bound to amdgpu".into()); }
     let hwmon = std::fs::read_dir(dev.join("hwmon")).ok().and_then(|rd| {
         rd.flatten().map(|e| e.path())
             .find(|p| read_trimmed(&p.join("name")).is_ok_and(|n| n == "amdgpu"))
     }).and_then(|p| canonical_in_sysfs(&p)).filter(|p| p.starts_with(&dev));
-    Ok(Card { dev, hwmon })
+    let vendor = read_trimmed(&dev.join("vendor")).map_err(|e| format!("PCI vendor: {e}"))?;
+    let device = read_trimmed(&dev.join("device")).map_err(|e| format!("PCI device: {e}"))?;
+    let pci_id = format!("{}:{}", vendor.trim_start_matches("0x"), device.trim_start_matches("0x"));
+    let card = Card { dev, hwmon, incarnation, pci_id };
+    card.recheck()?;
+    Ok(card)
 }
 
 /// Writes one command to a file inside the card's own tree.
 fn put(card: &Card, rel: &str, data: &str) -> Result<(), String> {
+    card.recheck()?;
     let p = card.dev.join(rel);
     let real = canonical_in_sysfs(&p).filter(|r| r.starts_with(&card.dev))
         .ok_or_else(|| format!("{rel}: not available"))?;
@@ -215,6 +254,17 @@ fn put(card: &Card, rel: &str, data: &str) -> Result<(), String> {
 
 fn read(card: &Card, rel: &str) -> Option<String> {
     std::fs::read_to_string(card.dev.join(rel)).ok()
+}
+
+fn cap_path(card: &Card) -> Option<PathBuf> {
+    let path = card.hwmon.as_ref()?.join("power1_cap");
+    canonical_in_sysfs(&path).filter(|real| real.starts_with(&card.dev))
+}
+
+fn set_cap(card: &Card, uw: i64) -> Result<(), String> {
+    card.recheck()?;
+    let path = cap_path(card).ok_or("power1_cap missing")?;
+    sysfs_write(&path, uw.to_string().as_bytes()).map_err(|e| format!("power1_cap: {e}"))
 }
 
 // ── request → commands ──────────────────────────────────────────────────────
@@ -320,12 +370,6 @@ pub fn od_commands(t: &OdTable, s: &Map<String, Value>) -> Result<Vec<String>, S
 
 // ── operations ──────────────────────────────────────────────────────────────
 
-fn od_reset(card: &Card) {
-    let _ = put(card, "pp_od_clk_voltage", "r");
-    let _ = put(card, "pp_od_clk_voltage", "c");
-    let _ = std::fs::remove_file(od_marker(card));
-}
-
 /// Set while an overdrive table written by this helper is active (cleared by reset and at boot).
 fn od_marker(card: &Card) -> String {
     let slot: String = card.dev.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
@@ -389,7 +433,11 @@ fn fan_commands(card: &Card, f: &Map<String, Value>) -> Result<Vec<(String, Vec<
     Ok(out)
 }
 
-pub fn apply(card: &Card, s: &Map<String, Value>) -> Result<Vec<String>, String> {
+fn apply(
+    card: &Card,
+    s: &Map<String, Value>,
+    arm: impl FnOnce(trial::Rollback) -> Result<(), String>,
+) -> Result<Vec<String>, String> {
     let has_level = card.dev.join("power_dpm_force_performance_level").exists();
     let level = match s.get("perf_level").and_then(Value::as_str) {
         None => None,
@@ -445,12 +493,11 @@ pub fn apply(card: &Card, s: &Map<String, Value>) -> Result<Vec<String>, String>
     let od_write = od_present && (!od.is_empty() || Path::new(&marker).exists());
     let prev_level = if has_level { read(card, "power_dpm_force_performance_level").map(|s| s.trim().to_owned()) } else { None };
     let went_manual = has_level && (od_write || profile_write.is_some());
-    // What the closure may leave behind, so a failure can put it back.
-    let mut cap_prev: Option<String> = None;
-    let mut fan_touched: Vec<String> = Vec::new();
-    let prof_prev = profile_write.and_then(|_| list.iter().find(|p| p.2).map(|p| p.0));
-    let mut prof_written = false;
-    let res = (|| -> Result<Vec<String>, String> {
+    let backup = trial::Rollback::capture(
+        card, od_write.then_some(&table), &fan, cap_uw.is_some(),
+        profile_write.is_some(), has_level && (went_manual || level.is_some()),
+    )?;
+    arm(backup)?;
     let mut done = Vec::new();
     if went_manual {
         put(card, "power_dpm_force_performance_level", "manual")?;
@@ -459,26 +506,22 @@ pub fn apply(card: &Card, s: &Map<String, Value>) -> Result<Vec<String>, String>
         // Start from stock so the request is the whole state.
         put(card, "pp_od_clk_voltage", "r")?;
         for c in &od {
-            if let Err(e) = put(card, "pp_od_clk_voltage", c) { od_reset(card); return Err(e); }
+            put(card, "pp_od_clk_voltage", c)?;
         }
-        if let Err(e) = put(card, "pp_od_clk_voltage", "c") { od_reset(card); return Err(e); }
+        put(card, "pp_od_clk_voltage", "c")?;
         if od.is_empty() { let _ = std::fs::remove_file(&marker); }
         else if crate::secure_dir("/run/centurion").is_ok() { let _ = crate::write_root_file(&marker, b"1\n"); }
         done.push(if od.is_empty() { "overdrive: stock".into() } else { format!("overdrive: {}", od.join("; ")) });
     }
-    if let (Some(uw), Some(hw)) = (cap_uw, card.hwmon.as_ref()) {
-        let p = canonical_in_sysfs(&hw.join("power1_cap")).filter(|r| r.starts_with(&card.dev)).ok_or("power1_cap missing")?;
-        cap_prev = read_trimmed(&p).ok();
-        sysfs_write(&p, uw.to_string().as_bytes()).map_err(|e| format!("power1_cap: {e}"))?;
+    if let Some(uw) = cap_uw {
+        set_cap(card, uw)?;
         done.push(format!("power limit {} W", uw / 1_000_000));
     }
     for (file, cmds) in &fan {
-        fan_touched.push(file.to_string());
         for c in cmds { put(card, file, c)?; }
         done.push(format!("{}: {}", file.rsplit('/').next().unwrap_or(file), cmds[..cmds.len() - 1].join(", ")));
     }
     if let Some(idx) = profile_write {
-        prof_written = true;
         put(card, "pp_power_profile_mode", &idx.to_string())?;
         done.push(format!("power profile {}", profile.as_ref().map_or(String::new(), |p| p.1.to_lowercase())));
     }
@@ -501,84 +544,59 @@ pub fn apply(card: &Card, s: &Map<String, Value>) -> Result<Vec<String>, String>
         }
     }
     Ok(done)
-    })();
-    let mut res = res;
-    if res.is_err() {
-        // A failed write must not leave a half-applied state behind: undo newest first and say what
-        // could and could not be put back (fan files go back to the driver default, not to a
-        // previous custom curve, which cannot be read back).
-        let mut undo: Vec<String> = Vec::new();
-        if prof_written {
-            match prof_prev {
-                Some(i) => undo.push(match put(card, "pp_power_profile_mode", &i.to_string()) { Ok(()) => format!("power profile {i} restored"), Err(e) => format!("power profile NOT restored ({e})") }),
-                None => undo.push("power profile NOT restored (previous one unknown)".into()),
-            }
-        }
-        for f in fan_touched.iter().rev() {
-            undo.push(match put(card, f, "r").and_then(|_| put(card, f, "c")) { Ok(()) => format!("{} reset to default", f.rsplit('/').next().unwrap_or(f)), Err(e) => format!("{f} NOT reset ({e})") });
-        }
-        if let (Some(old), Some(hw)) = (cap_prev.as_ref(), card.hwmon.as_ref()) {
-            let ok = canonical_in_sysfs(&hw.join("power1_cap")).filter(|r| r.starts_with(&card.dev))
-                .is_some_and(|p| sysfs_write(&p, old.as_bytes()).is_ok());
-            undo.push(if ok { "power limit restored".into() } else { "power limit NOT restored".into() });
-        }
-        if od_write { undo.push("overdrive reset to stock".into()); }
-        if let Err(e) = res.as_mut() { if !undo.is_empty() { e.push_str(&format!(" — rollback: {}", undo.join("; "))); } }
-        // A failed write must not leave a half-applied overdrive/manual state behind.
-        if od_write { od_reset(card); }
-        if went_manual { let _ = put(card, "power_dpm_force_performance_level", prev_level.as_deref().filter(|l| PERF_LEVELS.contains(l)).unwrap_or("auto")); }
-    }
-    res
 }
 
-pub fn reset(card: &Card) -> Vec<String> {
+fn reset(card: &Card) -> Result<Vec<String>, String> {
     let mut log = Vec::new();
-    let has_level = card.dev.join("power_dpm_force_performance_level").exists();
-    let prev = if has_level { read(card, "power_dpm_force_performance_level").map(|s| s.trim().to_owned()) } else { None };
-    if has_level { let _ = put(card, "power_dpm_force_performance_level", "manual"); }
-    if card.dev.join("pp_od_clk_voltage").exists() { od_reset(card); log.push("overdrive table reset".into()); }
-    if let Some(p) = read(card, "pp_power_profile_mode").map(|t| parse_profiles(&t)).and_then(|l| l.into_iter().find(|p| p.1 == "BOOTUP_DEFAULT")) {
-        if put(card, "pp_power_profile_mode", &p.0.to_string()).is_ok() { log.push("power profile default".into()); }
+    let mut errors = Vec::new();
+    let mut record = |field: &str, result: Result<(), String>| match result {
+        Ok(()) => log.push(field.to_owned()),
+        Err(error) => errors.push(format!("{field}: {error}")),
+    };
+    let level_file = "power_dpm_force_performance_level";
+    let has_level = card.dev.join(level_file).exists();
+    let prev = read(card, level_file);
+    let manual = if has_level { put(card, level_file, "manual") } else { Ok(()) };
+    if manual.is_ok() {
+        let od_file = "pp_od_clk_voltage";
+        if read(card, od_file).is_some_and(|text| !text.trim_matches(|c: char| c == '\0' || c.is_whitespace()).is_empty()) {
+            let result = put(card, od_file, "r").and_then(|()| put(card, od_file, "c"))
+                .map(|()| { let _ = std::fs::remove_file(od_marker(card)); });
+            record("overdrive table reset", result);
+        }
+        if let Some((index, _, _)) = read(card, "pp_power_profile_mode")
+            .and_then(|text| parse_profiles(&text).into_iter().find(|p| p.1 == "BOOTUP_DEFAULT"))
+        {
+            record("power profile default", put(card, "pp_power_profile_mode", &index.to_string()));
+        }
+    } else {
+        record("manual performance mode", manual);
     }
-    if let Some(hw) = card.hwmon.as_ref() {
-        if let Ok(d) = read_trimmed(&hw.join("power1_cap_default")) {
-            if let Some(p) = canonical_in_sysfs(&hw.join("power1_cap")).filter(|r| r.starts_with(&card.dev)) {
-                if sysfs_write(&p, d.as_bytes()).is_ok() { log.push("power limit default".into()); }
+    if let Some(hw) = &card.hwmon {
+        if let Ok(default) = read_trimmed(&hw.join("power1_cap_default")) {
+            if cap_path(card).is_some() {
+                let result = default.parse().map_err(|_| "invalid default power limit".to_owned())
+                    .and_then(|uw| set_cap(card, uw));
+                record("power limit default", result);
             }
         }
     }
-    for f in FAN_VALUES.iter().map(|f| f.1).chain(["fan_curve"]) {
-        let rel = format!("{FAN_DIR}/{f}");
-        if card.dev.join(&rel).exists() && put(card, &rel, "r").is_ok() {
-            let _ = put(card, &rel, "c");
-            log.push(format!("{f} default"));
+    for file in FAN_VALUES.iter().map(|f| f.1).chain(["fan_curve"]) {
+        let rel = format!("{FAN_DIR}/{file}");
+        if card.dev.join(&rel).exists() {
+            record(&format!("{file} default"), put(card, &rel, "r").and_then(|()| put(card, &rel, "c")));
         }
     }
-    // The Optimizations row keeps its level when it is applied (see tune_owns_level).
-    let back = prev.as_deref().filter(|l| tune_owns_level() && PERF_LEVELS.contains(l)).unwrap_or("auto");
-    if has_level && put(card, "power_dpm_force_performance_level", back).is_ok() { log.push(format!("performance level {back}")); }
-    log
+    if has_level {
+        let previous = prev.as_deref().map(str::trim).filter(|level| PERF_LEVELS.contains(level));
+        let back = if tune_owns_level() { previous.unwrap_or("auto") } else { "auto" };
+        record(&format!("performance level {back}"), put(card, level_file, back));
+    }
+    if errors.is_empty() { Ok(log) } else { Err(errors.join("; ")) }
 }
 
 pub fn handle(req: &Value) -> Value {
-    let Some(o) = req.as_object() else { return json!({"ok": false, "error": "malformed request"}) };
-    let card = match o.get("card").and_then(Value::as_str).map(resolve) {
-        Some(Ok(c)) => c,
-        Some(Err(e)) => return json!({"ok": false, "error": e}),
-        None => return json!({"ok": false, "error": "missing card"}),
-    };
-    match o.get("op").and_then(Value::as_str) {
-        Some("apply") => {
-            let empty = Map::new();
-            let s = o.get("settings").and_then(Value::as_object).unwrap_or(&empty);
-            match apply(&card, s) {
-                Ok(done) => json!({"ok": true, "applied": done}),
-                Err(e) => json!({"ok": false, "error": e}),
-            }
-        }
-        Some("reset") => json!({"ok": true, "applied": reset(&card)}),
-        _ => json!({"ok": false, "error": "unknown op"}),
-    }
+    trial::handle(req).unwrap_or_else(|error| json!({"ok": false, "error": error}))
 }
 
 #[cfg(test)]

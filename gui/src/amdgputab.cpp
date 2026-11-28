@@ -1,7 +1,6 @@
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "amdgputab.h"
-#include "fieldverify.h"
 #include <utility>
 #include "charts.h"
 #include <QDateTime>
@@ -17,6 +16,7 @@
 #include <QHeaderView>
 #include <QTableWidget>
 #include <QFile>
+#include <QFileInfo>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -47,7 +47,7 @@ static qint64 bootMs() {
     timespec ts{};
     return ::clock_gettime(CLOCK_BOOTTIME, &ts) == 0 ? qint64(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000 : -1;
 }
-static constexpr int LIVE_MS = 1500, REVERT_SECONDS = 20, UV_STEP_MV = 10;
+static constexpr int LIVE_MS = 1500, UV_STEP_MV = 10;
 static constexpr int SANE_MHZ = 4000;
 static const char *const HELPER = "amdgpu-helper";
 
@@ -201,11 +201,7 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     connect(revert, &QPushButton::clicked, this, [this] { endTrial(false); });
     trialTimer_ = new QTimer(this);
     trialTimer_->setInterval(1000);
-    connect(trialTimer_, &QTimer::timeout, this, [this] {
-        if (--trialLeft_ <= 0) { endTrial(false); return; }
-        trialLabel_->setText(QStringLiteral("Testing new settings — reverting in %1 s unless you keep them. "
-                                            "Run your game or a stress test now.").arg(trialLeft_));
-    });
+    connect(trialTimer_, &QTimer::timeout, this, &AmdGpuTab::updateTrialCountdown);
 
     auto *bottom = new QHBoxLayout;
     bottom->addWidget(new QLabel(QStringLiteral("Preset")));
@@ -240,7 +236,7 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     for (QPushButton *b : {uvBtn_, resetBtn_, applyBtn_}) bottom->addWidget(b);
     connect(uvBtn_, &QPushButton::clicked, this, &AmdGpuTab::undervoltStep);
     connect(resetBtn_, &QPushButton::clicked, this, &AmdGpuTab::resetCard);
-    connect(applyBtn_, &QPushButton::clicked, this, [this] { apply(collect(), true); });
+    connect(applyBtn_, &QPushButton::clicked, this, [this] { apply(collect()); });
     outer->addLayout(bottom);
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { setBusy(busy_); });
     applyBtn_->setEnabled(unlock::Manager::instance().unlocked());
@@ -750,114 +746,179 @@ void AmdGpuTab::frequencyOverview() {
 
 // ── apply / trial / reset ───────────────────────────────────────────────────
 
+static QJsonObject gpuRequest(const Card &card, const QString &op) {
+    return {{"op", op}, {"card", card.name}, {"device_path", card.devicePath},
+            {"incarnation", card.incarnation}, {"pci_id", card.pciId}};
+}
+
+static QStringList rollbackDetails(const QJsonArray &fields) {
+    QStringList details;
+    for (const auto &entry : fields) {
+        const auto field = entry.toObject();
+        const auto state = field.value(QStringLiteral("state")).toString();
+        if (state == QLatin1String("previous")) continue;
+        const auto name = field.value(QStringLiteral("field")).toString();
+        details << (state == QLatin1String("driver_default")
+                    ? AmdGpuTab::tr("%1 returned to the driver default").arg(name)
+                    : AmdGpuTab::tr("%1 could not be verified (%2)").arg(
+                          name, field.value(QStringLiteral("detail")).toString()));
+    }
+    return details;
+}
+
 void AmdGpuTab::setBusy(bool b) {
     busy_ = b;
-    const bool canEdit = !b && unlock::Manager::instance().unlocked();
-    applyBtn_->setEnabled(canEdit);
-    uvBtn_->setEnabled(canEdit);
-    presetCombo_->setEnabled(canEdit);
-    if (form_) form_->setEnabled(canEdit);
-    resetBtn_->setEnabled(!b);
-    cardCombo_->setEnabled(!b && !trialBar_->isVisible());
+    const bool editing = !b && unlock::Manager::instance().unlocked();
+    const bool trial = !trialId_.isEmpty();
+    applyBtn_->setEnabled(editing && !trial);
+    uvBtn_->setEnabled(editing);
+    presetCombo_->setEnabled(editing && !trial);
+    if (form_) form_->setEnabled(editing && !trial);
+    resetBtn_->setEnabled(!b && !trial);
+    cardCombo_->setEnabled(!b && !trial);
 }
 
 void AmdGpuTab::status(const QString &msg, const char *color) {
-    theme::setLiveSheet(status_, [color] { return color ? QStringLiteral("color: %1;").arg(QLatin1String(color)) : QString(); });
+    theme::setLiveSheet(status_, [color] { return color ? QString::fromLatin1(color) : QString(); });
     status_->setText(msg);
 }
 
-void AmdGpuTab::apply(const QJsonObject &settings, bool trial) {
-    if (busy_ || !card()) return;
-    if (trial && !trialBar_->isVisible()) before_ = settingsOf(read(*card()));
+void AmdGpuTab::apply(const QJsonObject &settings) {
+    if (busy_ || !card() || !trialId_.isEmpty()) return;
+    const Card selected = *card();
     setBusy(true);
-    status(QStringLiteral("Applying…"));
-    const QJsonObject req{{"op", "apply"}, {"card", card()->name}, {"settings", settings}};
-    privileged::run(privileged::helperPath(HELPER), req, this, [this, trial](const privileged::Result &r) {
-        setBusy(false);
-        snap_ = read(*card());
-        if (!r.ok()) {
-            status((std::exchange(reverting_, false) ? QStringLiteral("✗ Revert failed: ") : QStringLiteral("✗ ")) + r.message(), theme::DANGER);
+    status(tr("Applying…"));
+    auto req = gpuRequest(selected, QStringLiteral("apply"));
+    req[QStringLiteral("settings")] = settings;
+    privileged::run(privileged::helperPath(HELPER), req, this, [this, selected](const privileged::Result &r) {
+        if (sameDevice(selected)) {
+            snap_ = read(selected);
             fill(settingsOf(snap_));
+        }
+        if (!r.ok()) {
+            setBusy(false);
+            const auto details = rollbackDetails(r.json.value(QStringLiteral("restored")).toArray());
+            status(details.isEmpty() ? r.message() : r.message() + QStringLiteral(" · ") + details.join(QStringLiteral(" · ")),
+                   theme::DANGER);
             return;
         }
+        const QString id = r.json.value(QStringLiteral("trial")).toString();
+        const qint64 deadline = r.json.value(QStringLiteral("deadline_ms")).toInteger(-1);
+        if (id.isEmpty() || deadline < 0) {
+            setBusy(false);
+            status(tr("The helper did not return an AMD GPU trial deadline."), theme::DANGER);
+            return;
+        }
+        trialId_ = id;
+        trialDeadlineMs_ = deadline;
+        setBusy(false);
         QStringList done;
         for (const QJsonValue &v : r.json.value(QStringLiteral("applied")).toArray()) done << v.toString();
         status(QStringLiteral("✓ ") + done.join(QStringLiteral(" · ")), theme::OK);
-        fill(settingsOf(snap_));
-        if (std::exchange(reverting_, false)) {
-            // Revert: read the driver's values back instead of trusting the helper's reply.
-            const auto v = fieldverify::compare(before_, settingsOf(snap_));
-            if (v.allMatched())
-                status(QStringLiteral("✓ Reverted — read back: %1 field(s) match the previous settings").arg(v.matched.size()), theme::OK);
-            else
-                status(QStringLiteral("Reverted, read back: %1 match · differ: %2 · not readable (driver reset?): %3")
-                           .arg(v.matched.size())
-                           .arg(v.differs.isEmpty() ? QStringLiteral("none") : v.differs.join(QStringLiteral(", ")),
-                                v.unreadable.isEmpty() ? QStringLiteral("none") : v.unreadable.join(QStringLiteral(", "))),
-                       theme::WARN);
-        }
-        if (trial) startTrial();
+        trialBar_->show();
+        trialTimer_->start();
+        updateTrialCountdown();
     });
 }
 
-bool AmdGpuTab::operationActive() const { return busy_ || trialTimer_->isActive(); }
+bool AmdGpuTab::operationActive() const { return busy_ || !trialId_.isEmpty(); }
 
-void AmdGpuTab::startTrial() {
-    trialLeft_ = REVERT_SECONDS;
-    trialLabel_->setText(QStringLiteral("Testing new settings — reverting in %1 s unless you keep them. "
-                                        "Run your game or a stress test now.").arg(trialLeft_));
-    trialBar_->show();
-    cardCombo_->setEnabled(false);
-    trialTimer_->start();
+void AmdGpuTab::updateTrialCountdown() {
+    const qint64 now = bootMs();
+    if (now < 0) {
+        trialLabel_->setText(tr("Testing new settings. The helper will revert them when the trial expires."));
+        return;
+    }
+    const qint64 remaining = trialDeadlineMs_ - now;
+    if (remaining <= 0) {
+        endTrial(false);
+        return;
+    }
+    trialLabel_->setText(tr("Testing new settings — reverting in %1 s unless you keep them.")
+                         .arg((remaining + 999) / 1000));
 }
 
-void AmdGpuTab::endTrial(bool keep) {
-    trialTimer_->stop();
-    trialBar_->hide();
-    cardCombo_->setEnabled(!busy_);
-    if (keep) {
+void AmdGpuTab::endTrial(bool keep, bool nextStep) {
+    if (busy_ || trialId_.isEmpty() || !card()) return;
+    const Card selected = *card();
+    setBusy(true);
+    trialBar_->setEnabled(false);
+    auto req = gpuRequest(selected, keep ? QStringLiteral("keep") : QStringLiteral("revert"));
+    req[QStringLiteral("trial")] = trialId_;
+    privileged::run(privileged::helperPath(HELPER), req, this, [this, selected, keep, nextStep](const privileged::Result &r) {
+        trialBar_->setEnabled(true);
+        const auto fields = r.json.value(QStringLiteral("restored"));
+        if (!r.ok() && !fields.isArray() && bootMs() < trialDeadlineMs_) {
+            setBusy(false);
+            status(tr("%1. The helper will revert the trial if it expires.").arg(r.message()), theme::WARN);
+            return;
+        }
+
+        trialTimer_->stop();
+        trialBar_->hide();
+        trialId_.clear();
+        trialDeadlineMs_ = -1;
+        setBusy(false);
+        if (sameDevice(selected)) {
+            snap_ = read(selected);
+            fill(settingsOf(snap_));
+        }
+        const auto details = rollbackDetails(fields.toArray());
+        if (!r.ok()) {
+            status(details.isEmpty() ? r.message() : r.message() + QStringLiteral(" · ") + details.join(QStringLiteral(" · ")),
+                   theme::DANGER);
+            return;
+        }
+        if (!keep) {
+            status(details.isEmpty() ? tr("Previous GPU settings restored and read back.")
+                                    : details.join(QStringLiteral(" · ")),
+                   details.isEmpty() ? theme::OK : theme::WARN);
+            return;
+        }
+
         const QJsonObject kept = settingsOf(snap_);
         QString summary;
         if (kept.contains(QStringLiteral("voltage_offset"))) summary = QStringLiteral("%1 mV").arg(kept.value(QStringLiteral("voltage_offset")).toInt());
         if (kept.contains(QStringLiteral("sclk_max"))) summary += QStringLiteral("%1max %2 MHz").arg(summary.isEmpty() ? "" : ", ").arg(kept.value(QStringLiteral("sclk_max")).toInt());
         if (kept.contains(QStringLiteral("power_cap_w"))) summary += QStringLiteral("%1%2 W").arg(summary.isEmpty() ? "" : ", ").arg(kept.value(QStringLiteral("power_cap_w")).toInt());
-        QSettings(storePath(), QSettings::IniFormat).setValue(QStringLiteral("amdgpu/stable/") + card()->pciId, summary);
-        stableLabel_->setText(QStringLiteral("Last kept: ") + summary);
-        status(QStringLiteral("✓ Kept. Save it as a profile to reuse it."), theme::OK);
-        return;
-    }
-    status(QStringLiteral("Reverting to the previous settings…"), theme::WARN);
-    reverting_ = true;
-    apply(before_, false);
+        QSettings(storePath(), QSettings::IniFormat).setValue(QStringLiteral("amdgpu/stable/") + selected.pciId, summary);
+        stableLabel_->setText(tr("Last kept: %1").arg(summary));
+        status(tr("Kept. Save it as a profile to reuse it."), theme::OK);
+        if (nextStep) undervoltStep();
+    });
 }
 
 void AmdGpuTab::resetCard() {
-    if (busy_ || !card()) return;
-    if (trialBar_->isVisible()) { trialTimer_->stop(); trialBar_->hide(); }
+    if (busy_ || !card() || !trialId_.isEmpty()) return;
+    const Card selected = *card();
     setBusy(true);
-    privileged::run(privileged::helperPath(HELPER), QJsonObject{{"op", "reset"}, {"card", card()->name}}, this,
-                    [this](const privileged::Result &r) {
+    privileged::run(privileged::helperPath(HELPER), gpuRequest(selected, QStringLiteral("reset")), this,
+                    [this, selected](const privileged::Result &r) {
         setBusy(false);
-        snap_ = read(*card());
+        if (!r.ok()) { status(r.message(), theme::DANGER); return; }
+        if (!sameDevice(selected)) { status(tr("AMD GPU identity changed."), theme::WARN); return; }
+        snap_ = read(selected);
         fill(settingsOf(snap_));
-        if (!r.ok()) { status(QStringLiteral("✗ ") + r.message(), theme::DANGER); return; }
         // Fresh stock reference for the presets.
-        QSettings(storePath(), QSettings::IniFormat).setValue(QStringLiteral("amdgpu/stock/") + card()->pciId + '/' + card()->name,
+        QSettings(storePath(), QSettings::IniFormat).setValue(QStringLiteral("amdgpu/stock/") + selected.pciId + '/' + selected.name,
                              QString::fromUtf8(QJsonDocument(settingsOf(snap_)).toJson(QJsonDocument::Compact)));
-        status(QStringLiteral("✓ Back to stock"), theme::OK);
+        status(tr("Back to stock"), theme::OK);
     });
 }
 
 void AmdGpuTab::undervoltStep() {
     if (!voltOffset_ || busy_) return;
     if (voltOffset_->value() - UV_STEP_MV < voltOffset_->minimum()) {
-        status(QStringLiteral("Already at the driver's lowest offset."), theme::WARN);
+        status(tr("Already at the driver's lowest offset."), theme::WARN);
         return;
     }
-    // Stepping from a kept state: the trial reverts to the last step that held.
-    if (trialBar_->isVisible()) endTrial(true);
+    // The next trial starts only after the helper has kept this one.
+    if (!trialId_.isEmpty()) {
+        endTrial(true, true);
+        return;
+    }
     voltOffset_->setValue(voltOffset_->value() - UV_STEP_MV);
-    apply(collect(), true);
+    apply(collect());
 }
 
 void AmdGpuTab::applyPreset(int which) {
@@ -900,7 +961,9 @@ void AmdGpuTab::saveProfile() {
     if (!ok || name.isEmpty()) return;
     if (!valid.match(name).hasMatch() || name.startsWith('.')) { status(QStringLiteral("✗ Use letters, digits, space, . _ -"), theme::DANGER); return; }
     QFile f(profilesDir() + '/' + name + QStringLiteral(".json"));
-    const QJsonObject doc{{"pci_id", card()->pciId}, {"settings", collect()}};
+    const QJsonObject doc{{"pci_id", card()->pciId},
+                          {"pci_slot", QFileInfo(card()->devicePath).fileName()},
+                          {"settings", collect()}};
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(QJsonDocument(doc).toJson()) < 0) {
         status(QStringLiteral("✗ Could not write ") + f.fileName(), theme::DANGER);
         return;
@@ -914,11 +977,17 @@ void AmdGpuTab::loadProfile() {
     const QString name = profileCombo_->currentText();
     if (name.isEmpty() || !card()) return;
     const QJsonObject doc = QJsonDocument::fromJson(readFile(profilesDir() + '/' + name + QStringLiteral(".json"))).object();
-    if (doc.value(QStringLiteral("pci_id")).toString() != card()->pciId
-        && QMessageBox::question(this, QStringLiteral("Different GPU"),
-               QStringLiteral("\"%1\" was saved for GPU %2, this is %3. Load it anyway? Values are clamped to this card's ranges.")
-                   .arg(name, doc.value(QStringLiteral("pci_id")).toString(), card()->pciId)) != QMessageBox::Yes)
-        return;
+    const QString savedId = doc.value(QStringLiteral("pci_id")).toString();
+    const QString savedSlot = doc.value(QStringLiteral("pci_slot")).toString();
+    const QString slot = QFileInfo(card()->devicePath).fileName();
+    if (savedId != card()->pciId || (!savedSlot.isEmpty() && savedSlot != slot)) {
+        const QString source = savedSlot.isEmpty() ? savedId : savedId + QStringLiteral(" · ") + savedSlot;
+        const QString target = card()->pciId + QStringLiteral(" · ") + slot;
+        if (QMessageBox::question(this, tr("Different GPU"),
+                tr("\"%1\" was saved for GPU %2. The selected GPU is %3. Load this profile?")
+                    .arg(name, source, target)) != QMessageBox::Yes)
+            return;
+    }
     fill(doc.value(QStringLiteral("settings")).toObject());
     status(QStringLiteral("Loaded \"%1\" into the form — Apply to use it.").arg(name));
 }
