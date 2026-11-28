@@ -70,6 +70,8 @@ yeni bir klasör ister.
 | 11 GUI çekirdek | tamam (oturum 3) | — (F11.1, F11.2 bilgi) |
 | 12a optimizetab | tamam (oturum 3) | — (F12.1, F12.2 bilgi) |
 | 12b cosearch/ryzentab/inteltab | tamam (oturum 3) | — (F12.3 bilgi, kırmızı çizgi 2) |
+| 12c hometab/nvidiatab/curvepage/amdgputab/fwattrtab | tamam (oturum 3) | — |
+| 12d scenes/scenestab/lighting/cooling/fancurve | tamam (oturum 3) | — |
 
 Oturum 1'de onayla uygulananlar (oturum 2'dekiler REVIEW_LOG "Oturum 2'de onayla uygulanan eski bulgular" ve Aşama 8 tablosunda):
 
@@ -114,8 +116,6 @@ Kullanıcının bu sayfalar için kararı: CPU Curve ve Overview 27 Kasım düze
 
 | Aşama | Kapsam | ≈Satır | Not |
 |---|---|---:|---|
-| 12c | hometab, nvidiatab, curvepage, amdgputab, fwattrtab | 6k | |
-| 12d | scenes, scenestab, lightingtab, coolingpage, fancurvedialog | 5k | |
 | 13 | netpage, netfirewall, backuppage, boot/sleep/kernelparams | 6.5k | backuppage F7.3 için 2 satır değişti |
 | 14 | healthtab, diagreportview, systemdiagnostics, advanceddiagnostics, systools … | 8k | |
 | 15 | kalan G2 UI dosyaları + **son rapor** | ~10k | Son rapor: değişiklik özeti, bekleyen onaylar, ölü kod listesi, mimari gözlemler, test durumu |
@@ -124,5 +124,5 @@ Kullanıcının bu sayfalar için kararı: CPU Curve ve Overview 27 Kasım düze
 
 > Centurion kod incelemesine `experimental` dalında devam et. Önce `docs/review/HANDOVER.md` ve
 > `docs/review/REVIEW_LOG.md`'yi oku; kurallar ve kırmızı çizgiler orada (bölüm 1). Doğrulama ortamını kur
-> (bölüm 2) ve başlangıç durumunu yeniden ölç. Aşama 12c'den başla, aşamalar arasında onay beklemeden ilerle;
+> (bölüm 2) ve başlangıç durumunu yeniden ölç. Aşama 13'ten başla, aşamalar arasında onay beklemeden ilerle;
 > kırmızı çizgi bulgularını ve bölüm 4'teki soruları bana sor.

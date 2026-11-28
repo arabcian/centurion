@@ -41,6 +41,8 @@ Python static testleri kaynakta metin arıyor (≈441 assert); bunları kıran b
 - Aşama 11 (GUI çekirdek): TAMAMLANDI — kod değişikliği yok, F11.1–F11.2 bilgi.
 - Aşama 12a (optimizetab): TAMAMLANDI — kod değişikliği yok, F12.1–F12.2 bilgi.
 - Aşama 12b (cosearchdialog, ryzentab, inteltab): TAMAMLANDI — kod değişikliği yok, F12.3 bilgi (kırmızı çizgi 2 alanı).
+- Aşama 12c (hometab, nvidiatab, curvepage, amdgputab, fwattrtab): TAMAMLANDI — bulgu yok.
+- Aşama 12d (scenes, scenestab, lightingtab, coolingpage, fancurvedialog): TAMAMLANDI — bulgu yok.
 
 ## Başlangıç durumu (2026-11-28, commit 123c3c7, dal experimental)
 
@@ -197,6 +199,14 @@ buildRows / updateRow / editör değerleri, ön ayar kaydet/sil, autotune sürec
 Aşama 12b: `cosearchdialog.cpp` (koruma zamanlayıcıları, engelleyici sıfırlama ve yıkıcı, deneme uygula → test → iptal → sıfırlama;
 arama stratejisi `costrategy` ve sonuç hesapları kırmızı çizgi 2 / alan kararı olarak değerlendirilmedi), `ryzentab.cpp` ve
 `inteltab.cpp` (helper çağrıları, MSR / izleme akışları, dosya yazımları; yerleşim kodu tarandı).
+
+Aşama 12c: `hometab.cpp` (helper çağrıları: iGPU modu / zorlama, dGPU geri yükleme, Panel OD, fan tam hız, WMAE; Overview
+ve donanım listesi düzeni kullanıcı kararıyla değiştirilmedi), `nvidiatab.cpp` (runHelper, dönüşüm günlüğü, sonuç dosyası
+eşleşmesi), `curvepage.cpp` (eğri bekçisi sıfırlamaları), `amdgputab.cpp` (apply / reset / deneme geri alma), `fwattrtab.cpp`
+(sysfs ve WMI yazma yolları, yeniden kurma koruması). Yerleşim kodu tarandı.
+
+Aşama 12d: `scenes.cpp` (adım planı, helper zinciri, kullanıcı komutu onayı ve başlatma, ekran aracı), `scenestab.cpp` (süreçler,
+fan okumaları), `coolingpage.cpp`, `fancurvedialog.cpp` (fan tablosu oku / yaz), `lightingtab.cpp` (helper çağrısı yok; tarandı).
 
 Aşama 11: `gui/src` privileged.{h,cpp}, main.cpp, mainwindow.cpp (yaşam döngüsü, işlem gözlemi, kapanış/gizleme, güvenli mod;
 yerleşim kodu tarandı), dbusapi.cpp, unlock.cpp, prewrite.cpp, sysadmin.cpp, userhelper.cpp, telemetryservice.cpp,
@@ -470,3 +480,5 @@ Aşama 9: yok.
 Aşama 10: yok.
 
 Aşama 11: yok.
+
+Aşama 12a–12d: yok.
