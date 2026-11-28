@@ -2052,8 +2052,18 @@ void HomeTab::applyProfile(const QString &profile) {
             rebuild();
             return;
         }
+        // The helper only names a profile it read back; "effective": null means the write went through
+        // but the hardware state is unknown. Never substitute the requested name for it.
         QString effective = r.json.value("effective").toString();
-        if (effective.isEmpty()) effective = profile;
+        if (effective.isEmpty() || !r.json.value("verified").toBool(true)) {
+            const auto cur = pp::currentProfile(handler_);
+            if (!cur || cur->isEmpty()) {
+                showStatus(tr("Requested %1, but the active profile could not be read back — state unknown.").arg(profileLabel(profile)));
+                rebuild();
+                return;
+            }
+            effective = *cur;
+        }
         if (effective != profile) {
             showStatus(tr("Requested %1, but the firmware settled on %2.").arg(profileLabel(profile), profileLabel(effective)));
             rebuild();
