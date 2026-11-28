@@ -26,8 +26,8 @@
 
 namespace experimentalui {
 // Purpose-drawn navigation symbols: consistent 18 px line icons in all
-// palettes, without icon-font or KDE-theme dependencies. Active pages use
-// the same neutral stroke; the navigation button carries the selection marker.
+// palettes, without icon-font or KDE-theme dependencies. One neutral stroke, or
+// per-page colours when the preference is on; the navigation button carries the selection marker.
 inline QIcon navigationIcon(const QString &page) {
     const auto draw = [&page](const char *color) {
         QPixmap px(64, 64);
@@ -120,7 +120,16 @@ inline QIcon navigationIcon(const QString &page) {
         p.end();
         return px;
     };
-    return QIcon(draw(theme::FG_DIM));
+    if (!theme::colorNavIcons()) return QIcon(draw(theme::FG_DIM));
+    const char *color = theme::ACCENT;
+    if (page == "Ryzen Curve" || page == "AMD GPU") color = "#ED1C24";
+    else if (page == "NVIDIA Curve") color = "#76B900";
+    else if (page == "Intel Undervolt") color = "#007DC3";
+    else if (page == "Health" || page == "GPU") color = theme::OK;
+    else if (page == "Memory" || page == "Scenes") color = theme::PURPLE;
+    else if (page == "Firmware" || page == "Optimizations") color = theme::INFO;
+    else if (page == "Lighting") color = theme::WARN;
+    return QIcon(draw(color));
 }
 
 // Magnifier for the top bar's search field and the navigator, same stroke as the page icons.

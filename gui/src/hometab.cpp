@@ -488,6 +488,13 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         preferencesRow->addRow(themeGallery);
         preferencesRow->addRow(contrastAudit);
         preferencesRow->addRow(density);
+        auto *navColors = new QCheckBox(tr("Colored navigation icons"));
+        navColors->setChecked(theme::colorNavIcons());
+        navColors->setToolTip(tr("Give each page icon in the sidebar its own color. Off: one neutral color."));
+        connect(navColors, &QCheckBox::toggled, this, [this, navColors](bool on) {
+            if (!theme::saveColorNavIcons(on)) { QSignalBlocker blocker(navColors); navColors->setChecked(!on); showStatus(tr("Could not save the icon color choice."),6000); }
+        });
+        preferencesRow->addRow(navColors);
         preferencesRow->addRow(typography);
     } else {
         headRow->addWidget(themeLabel, 0, Qt::AlignVCenter);

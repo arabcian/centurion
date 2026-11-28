@@ -3676,6 +3676,18 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
             <translation>Yoğunluk tercihi kaydedilemedi.</translation>
         </message>
         <message>
+            <source>Colored navigation icons</source>
+            <translation>Renkli gezinme ikonları</translation>
+        </message>
+        <message>
+            <source>Give each page icon in the sidebar its own color. Off: one neutral color.</source>
+            <translation>Kenar çubuğundaki her sayfa ikonuna kendi rengini verir. Kapalıyken: tek nötr renk.</translation>
+        </message>
+        <message>
+            <source>Could not save the icon color choice.</source>
+            <translation>İkon rengi tercihi kaydedilemedi.</translation>
+        </message>
+        <message>
             <source>Appearance</source>
             <translation>Görünüm</translation>
         </message>

@@ -55,6 +55,10 @@ bool saveUiMode(bool experimental);
 /// Density is a startup presentation preference; no hardware state changes.
 bool compactDensity();
 bool saveCompactDensity(bool compact);
+/// Experimental navigation icons: per-page colours, or one neutral stroke (default).
+/// Saving refreshes bound icons in place; no hardware state changes.
+bool colorNavIcons();
+bool saveColorNavIcons(bool on);
 struct Typography { QString family, numericFamily; int points = FONT_PT; };
 Typography typographyPreference();
 bool saveTypography(const Typography &value);
