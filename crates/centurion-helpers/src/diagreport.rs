@@ -555,7 +555,9 @@ fn ryzen_driver_metadata(root: &Path) -> Value {
     json!({
         "codename": number("codename"),
         "drv_version": version("drv_version"),
-        "version": version("version"),
+        // Four dotted numbers are a valid IPv4 shape and sanitize() would mask the firmware version as
+        // <ip>; the "v" prefix keeps it a version token (see mask_ipv4's alphanumeric-neighbour rule).
+        "version": version("version").map(|v| format!("v{v}")),
         "mp1_if_version": number("mp1_if_version"),
     })
 }
@@ -998,7 +1000,13 @@ mod tests {
         for (name, value) in [("codename", "23\n"), ("drv_version", "0.1.9\n"), ("version", "4.98.23.71\n"), ("mp1_if_version", "2\n")] {
             std::fs::write(root.join(name), value).unwrap();
         }
-        assert_eq!(ryzen_driver_metadata(&root), json!({"codename": 23, "drv_version": "0.1.9", "version": "4.98.23.71", "mp1_if_version": 2}));
+        assert_eq!(ryzen_driver_metadata(&root), json!({"codename": 23, "drv_version": "0.1.9", "version": "v4.98.23.71", "mp1_if_version": 2}));
+        // The report text goes through sanitize(): the firmware version must survive it.
+        let (clean, masked) = sanitize(&ryzen_driver_metadata(&root).to_string());
+        assert_eq!(masked, 0);
+        assert!(clean.contains("v4.98.23.71") && !clean.contains("<ip>"));
+        // ...whereas the bare form would have been taken for an address.
+        assert_eq!(sanitize("\"version\":\"4.98.23.71\"").1, 1);
         std::fs::write(root.join("version"), "invalid").unwrap();
         assert!(ryzen_driver_metadata(&root)["version"].is_null());
         std::fs::remove_dir_all(root).unwrap();
