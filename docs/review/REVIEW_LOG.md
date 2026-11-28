@@ -230,7 +230,7 @@ panelcontrols, *stressbox, driftwatch, lighting, nvregdialog, kblayout) okundu.
 
 Aşama 15 derin okuma (oturum 4, satır satır): G1 grubu bitti — `cpustressbox`, `gpustressbox`, `memtestbox`, `driftwatch`,
 `lighting`, `nvregdialog`, `bootlogodialog`, `bundle`, `launcherwatch`, `smartwatch`, `lidwatch`, `firstrunwizard`, `netlookup`,
-`kblayout`, `panelcontrols`, `fanassist`, `tray` (17 dosya, ~4,4k satır). Kalan: listedeki diğer 56 dosya (~15,3k satır, salt UI).
+`kblayout`, `panelcontrols`, `fanassist`, `tray` (17 dosya, ~4,4k satır). Dosya / sistem G/Ç'si yapan ikinci grup bitti: `configpage`, `pipewireconfig`, `mangohud`, `platformprofile`, `shortcuts`, `memorydialog`, `dgpuusage`, `dgpupage` (iş parçacığı ve uyanık tutma), `simulation_shell`, `sysinfo` (önbellekler), `diagsources` (günlük G/Ç), `acpievents`, `notify`, `i18n` — bulgu yok. Kalan: hesap / rapor / görünüm dosyaları (~42).
 
 Aşama 11: `gui/src` privileged.{h,cpp}, main.cpp, mainwindow.cpp (yaşam döngüsü, işlem gözlemi, kapanış/gizleme, güvenli mod;
 yerleşim kodu tarandı), dbusapi.cpp, unlock.cpp, prewrite.cpp, sysadmin.cpp, userhelper.cpp, telemetryservice.cpp,
@@ -486,6 +486,7 @@ Sorunsuz bulunanlar (G1): lighting `runDirect` süreç bitene dek işlemi meşgu
 bundle içe aktarmada sahne `command` alanları ayrıca onaya bağlı, NVIDIA profilleri helper'da doğrulanıyor; launcherwatch PRE / POST
 centurion-gamemode'un başlatma kilidiyle sıralı, oyun adı yalnızca ortam değişkeninde (kabuk yok); fanassist `step` ≥ 1
 (`fwattrtab.cpp:189`); smartwatch tek uçuşlu örnekleme, sahibi yok olan bekleyen atılıyor; nvregdialog yazımı sysadmin helper'ında.
+Sorunsuz bulunanlar (G/Ç grubu): configpage GUI 256 KiB okuyor, helper da daha büyük dosyanın üzerine yazmayı reddediyor (`sysadmin.rs:340`), kesilme yok; sysinfo'nun iş parçacığından okunan önbellekleri `QMutex` altında; diagsources günlükleri O_NOFOLLOW + düzenli dosya denetimi, kilitli döndürme, yarım kayıt onarımı; `diagsrc::pciName`'in korumasız önbelleği yalnızca GUI iş parçacığından çağrılıyor (F14.1 düzeltmesi bunu korudu); acpievents netlink göndericisini (`nl_pid == 0`) ve kesik iletiyi denetliyor.
 
 ## Ölü kod adayları
 
