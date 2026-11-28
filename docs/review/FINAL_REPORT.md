@@ -35,6 +35,7 @@ Hepsi önce/sonra tüm doğrulamalar yeşilken, ayrı commit'lerle. "Onaylı" = 
 | F9.4 | `06941f4` | health_nvme nvme-cli'yi yalnızca `trusted_path`'ten (onaylı) |
 | UI-1 | `5469208` | Experimental: renkli / nötr gezinme ikonu tercihi (kullanıcı isteği) |
 | F14.1 | `dbfafa1` | S18: çekirdek yapılandırması (zcat) GUI iş parçacığı dışında okunuyor (oturum 4, ayrı görev) |
+| F12.1 | `62947de` | Optimizations / CPU Curve / Intel UV mesaj kutuları ve durum satırları `tr()` + Türkçe TS (oturum 4, ayrı görev) |
 
 İnceleme dışı GUI işleri (oturum 2, kullanıcı isteği): `4dd0c89`, `bfb3ee9`, `c0d4d3f` (HANDOVER 3b).
 
@@ -46,8 +47,9 @@ F10.1, F11.1, F11.2, F12.1–F12.3, F14.1, F15.1).
 
 İstenirse ayrı iş olarak yapılabilecekler (ayrıntı ve başlangıç metni: `FOLLOWUP_TASKS.md`):
 
-- **F12.1 çeviri:** optimizetab'da (ve aynı kalıpla ryzentab / inteltab günlük metinlerinde) `tr()` dışında kalan mesaj kutusu ve
-  durum metinleri; Türkçe arayüzde İngilizce görünüyorlar.
+- **F12.1 çeviri:** optimizetab / ryzentab / inteltab mesaj kutusu, diyalog ve durum / günlük metinleri. **Yapıldı (oturum 4,
+  `62947de`)**. Bilinçli olarak kalan: CPU Curve ve Intel UV sayfalarının widget metinleri ve optimizetab Oyun başlatma bölümü
+  (~350 metin, kapsam dışı bırakıldı; ayrıntı REVIEW_LOG F12.1).
 - **F14.1:** S18 teşhisinde `/proc/config.gz` açılırken zcat GUI iş parçacığında en çok ~3,6 sn bekletiyordu (yalnızca
   `/boot/config-*` yoksa). **Yapıldı (oturum 4, `dbfafa1`)**: yapılandırma `QThreadPool`'da okunuyor, rapor GUI iş
   parçacığında kuruluyor.
@@ -76,7 +78,7 @@ F10.1, F11.1, F11.2, F12.1–F12.3, F14.1, F15.1).
   tutuluyor), birkaç pkexec yolu arama döngüsü. Davranış farkı yok; değiştirilirken birlikte güncellenmeleri gerekiyor.
 - **Statik Python testleri** kaynakta metin kalıbı arıyor (≈441 assert). Güvenlik niyetini sabitlemede işe yarıyorlar, ama
   davranışı koruyan yeniden düzenlemeleri de kırıyorlar (ör. F9.5: `child.kill()` metni sabit).
-- **Çeviri kapsamı** sayfaya göre değişiyor (F12.1).
+- **Çeviri kapsamı** sayfaya göre değişiyor (F12.1): CPU Curve ve Intel UV sayfalarının arayüz metinleri hâlâ İngilizce.
 
 ## 6. Test durumu (43bee2a, oturum 3 sonu)
 
