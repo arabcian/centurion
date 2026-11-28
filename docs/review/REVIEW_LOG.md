@@ -50,6 +50,7 @@ Python static testleri kaynakta metin arıyor (≈441 assert); bunları kıran b
   clippy temiz, ctest 77/77, python 45/45.
 - Görev 2 / F14.1: TAMAMLANDI — `dbfafa1`; sonrası 739 / 0 / 9, clippy temiz, ctest 77/77, python 45/45.
 - Görev 1 / F12.1: TAMAMLANDI (kullanıcının seçtiği kapsam: mesaj kutuları + durum / günlük satırları + diyaloglar; ön ayar adları sabit, açıklamaları çevrilir) — `62947de`; ctest 77/77, CI'daki 45 + tüm 75 Python testi geçti, cargo dokunulmadı. Ekran görüntüsü kontrolü yapılamadı.
+- Görev 3 / Aşama 15 derin: G1 grubu okundu (F15.2–F15.8; F15.4 düzeltildi `5d14a10`, F15.2 kırmızı çizgi, onay bekliyor). Salt UI dosyaları sürüyor.
 - Aşama 15: kalan ~110 GUI dosyası (~19.7k satır) yalnızca risk kalıplarıyla tarandı (satır satır okunmadı); F15.1 bilgi. Son rapor: `docs/review/FINAL_REPORT.md`.
 
 ## Başlangıç durumu (2026-11-28, commit 123c3c7, dal experimental)
@@ -226,6 +227,10 @@ zinciri süreçleri, çıktı sınırları), `healthtab.cpp` ve `klogpage.cpp` s
 Aşama 15 (yalnızca tarama): yukarıdaki aşamalarda geçmeyen tüm `gui/src/*.cpp` dosyalarında `waitFor*`, kabuk çağrısı, `system`/
 `popen`, `pkexec`, zaman aşımı olmayan `new QProcess` kalıpları; eşleşen yerler (firstrunwizard, netlookup, bundle,
 panelcontrols, *stressbox, driftwatch, lighting, nvregdialog, kblayout) okundu.
+
+Aşama 15 derin okuma (oturum 4, satır satır): G1 grubu bitti — `cpustressbox`, `gpustressbox`, `memtestbox`, `driftwatch`,
+`lighting`, `nvregdialog`, `bootlogodialog`, `bundle`, `launcherwatch`, `smartwatch`, `lidwatch`, `firstrunwizard`, `netlookup`,
+`kblayout`, `panelcontrols`, `fanassist`, `tray` (17 dosya, ~4,4k satır). Kalan: listedeki diğer 56 dosya (~15,3k satır, salt UI).
 
 Aşama 11: `gui/src` privileged.{h,cpp}, main.cpp, mainwindow.cpp (yaşam döngüsü, işlem gözlemi, kapanış/gizleme, güvenli mod;
 yerleşim kodu tarandı), dbusapi.cpp, unlock.cpp, prewrite.cpp, sysadmin.cpp, userhelper.cpp, telemetryservice.cpp,
@@ -464,6 +469,23 @@ model.rs anahtar kodlaması (13+6 bit, k2/k3 kaydırmaları) ve çekirdek önbel
 çekirdekte (gerekirse üçüncüde) oylanıyor; gpustress shader'ları `words` ile sınırlı, çit zaman aşımı "device_lost". GUI:
 privileged.cpp pkexec'i sabit yoldan çalıştırıyor, çıktıyı 4 MiB'la sınırlıyor, zaman aşımında süreci bırakmıyor (root kill'i
 reddedince GUI donmuyor); unlock kilitlemede bekleyen açma isteğini iptal ediyor.
+
+### Aşama 15 (derin okuma, oturum 4)
+
+| # | Yer | Gözlem | Durum | Risk | Kırmızı çizgi |
+|---|-----|--------|-------|------|---------------|
+| F15.2 | `gui/src/cpustressbox.cpp:280` `start` | "CO validation" ön ayarı oyun oturumu olarak uygulanıyor. tune-helper oyun kipinde oturumu yazımdan önce açıyor ve `"applied": ok` dönüyor (`tune-helper.rs:1123-1150`). Bazı değerler yazılamazsa yanıt `ok:false, applied:false, results:[…]`: GUI `presetHeld_ = ok \|\| applied` = false yapıyor, test bitince `release` gönderilmiyor (oturum ve kısmi ayar Centurion kapanana dek kalıyor) ve not yanlışlıkla "bir oyun ayarı tutuyor" diyor; "Some preset values could not be applied" dalına hiç ulaşılmıyor. Önerilen düzeltme (GUI): `presetHeld_ = ok \|\| r.json.contains("results")`, not `ok && !applied` → oyun, `!ok` → kısmi hata. | **Onay bekliyor** | orta | evet (2: sysfs yazımının geri alınması) |
+| F15.3 | `gui/src/gpustressbox.cpp:153` `loadDevices` | `centurion-gpustress list` için zaman aşımı yok (cpustress `info` 3 sn ile sınırlı). Takılırsa GUI donmuyor, yalnızca Start kapalı kalıyor; süreç uygulama kapanınca öldürülüyor. | Bilgi | düşük | hayır |
+| F15.4 | `gui/src/memtestbox.cpp:145` `start` | Plan kurulduktan sonra BIOS zamanlamaları (pkexec) okunurken boyut / süre seçimi açık kalıyordu; `launch()` süreyi yeniden seçimden alıyordu. Süre kısaltılırsa test, aracın kendi bitişinden önce "takıldı" diye öldürülüp "bitmedi" kaydediliyordu. | **Düzeltildi** `5d14a10` (otomatik test yok: kutu araç yoksa kurucuda dönüyor, akış pkexec'ten geçiyor; derleme + tüm doğrulamalar) | düşük | hayır |
+| F15.5 | `gui/src/panelcontrols.cpp:265` `run` | `centurion-display` çağrılarında zaman aşımı yok (kscreen-doctor / xrandr takılırsa diyalog yanıt bekler; kapatınca süreç öldürülür). | Bilgi | çok düşük | hayır |
+| F15.6 | `gui/src/netlookup.cpp:165` | `traceroute` varlığı PATH'te aranıyor, çalıştırma yalnızca `/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`'de: yalnızca `/usr/local/bin`'deki bir traceroute "kurulu değil" ile bitiyor, tracepath'e düşmüyor. | Bilgi | çok düşük | hayır |
+| F15.7 | `gui/src/tray.cpp:435` | `applyNamedPreset` meşgulken ya da ön ayar onay beklerken de `false` dönüyor; tepsi bildirimi her durumda "nothing applicable here" diyor. | Bilgi | yok | hayır |
+| F15.8 | `gui/src/driftwatch.cpp:129` `reapply` | Sapma bandı bir oyun başlamadan önce gösterildiyse, oyun sırasında "yeniden uygula" sahne yerine ön ayarı manuel kipte uygular (helper oyun katmanına işler). Sapma oyun sırasında raporlanmıyor; yalnızca eski banttan. | Bilgi | çok düşük | hayır |
+
+Sorunsuz bulunanlar (G1): lighting `runDirect` süreç bitene dek işlemi meşgul tutuyor, 4 MiB yanıt sınırı, 15 sn zaman aşımı;
+bundle içe aktarmada sahne `command` alanları ayrıca onaya bağlı, NVIDIA profilleri helper'da doğrulanıyor; launcherwatch PRE / POST
+centurion-gamemode'un başlatma kilidiyle sıralı, oyun adı yalnızca ortam değişkeninde (kabuk yok); fanassist `step` ≥ 1
+(`fwattrtab.cpp:189`); smartwatch tek uçuşlu örnekleme, sahibi yok olan bekleyen atılıyor; nvregdialog yazımı sysadmin helper'ında.
 
 ## Ölü kod adayları
 
