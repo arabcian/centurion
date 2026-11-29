@@ -4,6 +4,7 @@
 #include <QComboBox>
 #include <QFile>
 #include <QLabel>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QWidget>
@@ -29,10 +30,10 @@ static void script(const QString &name, const QByteArray &body) {
     check(file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner), "make fixture executable");
 }
 
-static bool waitFor(const auto &predicate) {
+static bool waitFor(const auto &predicate, qint64 limit = 5000) {
     QElapsedTimer timeout;
     timeout.start();
-    while (!predicate() && timeout.elapsed() < 5000) {
+    while (!predicate() && timeout.elapsed() < limit) {
         QCoreApplication::processEvents();
         QThread::msleep(5);
     }
@@ -44,12 +45,27 @@ int main(int argc, char **argv) {
     QTemporaryDir temp;
     check(temp.isValid(), "create fixture directory");
     testDirectory = temp.path();
+    // The saved live effect goes to this directory's gui.ini, never the user's.
+    qputenv("XDG_CONFIG_HOME", testDirectory.toUtf8());
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    check(settings.fileName().startsWith(testDirectory), "settings stay in the fixture directory");
+    const auto saved = [&settings] {
+        settings.sync();
+        return settings.value(QStringLiteral("lighting/live_mode")).toString();
+    };
     qputenv("PATH", testDirectory.toUtf8() + ':' + qgetenv("PATH"));
     qputenv("CENTURION_TEST_LIGHTING_DIR", testDirectory.toUtf8());
     script("parec", R"(#!/usr/bin/python3
-import sys, time
+import os, pathlib, sys, time
 assert "--device=@DEFAULT_MONITOR@" in sys.argv
 assert "--channels=2" in sys.argv
+failures = int(os.environ.get("CENTURION_TEST_PAREC_FAILURES", "0"))
+if failures:
+    counter = pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"]) / "parec-runs"
+    runs = len(counter.read_text()) if counter.exists() else 0
+    counter.write_text("1" * (runs + 1))
+    if runs < failures:
+        sys.exit(1)  # no sound server yet
 while True:
     sys.stdout.buffer.write(bytes(2048))
     sys.stdout.buffer.flush()
@@ -76,10 +92,8 @@ if os.environ.get("CENTURION_TEST_NEEDS_AUTH") and not os.environ.get("CENTURION
     sys.exit(1)
 print('{"ok":true,"streaming":true,"lamps":1,"layout":[[0,10,20]],"min_update_us":32000}', flush=True)
 for line in sys.stdin:
-    if os.environ.get("CENTURION_TEST_PRESET"):
-        assert len(line.strip()) == 6 and int(line, 16) > 0
-    else:
-        assert line == "000000\n"
+    # One lamp in "rrggbb". Silent playback still lights it with the dim backdrop.
+    assert len(line) == 7 and line.endswith("\n") and int(line, 16) > 0
     (directory / "frame").touch()
 (directory / "eof").touch()
 print('{"ok":true,"frames":1}', flush=True)
@@ -93,6 +107,7 @@ print('{"ok":true,"frames":1}', flush=True)
     select->activated(1);
     check(waitFor([] { return QFile::exists(testDirectory + "/frame"); }), "audio flows to helper in lamp format");
     check(select->currentIndex() == 1, "audio mode selected");
+    check(saved() == "audio", "the running effect is remembered");
     check(waitFor([&] {
         for (auto *label : parent.findChildren<QLabel *>())
             if (label->text().startsWith("Waiting for sound")) return true;
@@ -105,13 +120,16 @@ print('{"ok":true,"frames":1}', flush=True)
         select->activated(index);
         check(select->currentIndex() == index && !QFile::exists(testDirectory + "/eof"),
               "switch audio effects without closing the existing stream");
+        if (index == select->findText("Sound loom")) check(saved() == "sound-loom", "a switched effect is remembered");
     }
     select->activated(2);
     check(select->currentIndex() == 1, "a second capture cannot replace a live session");
+    check(saved() == "audio", "a refused choice is not remembered");
     select->activated(0);
     check(waitFor([&] { return QFile::exists(testDirectory + "/eof") && select->isEnabled(); }),
           "Off closes the stream and waits for a graceful helper exit");
     check(select->currentIndex() == 0, "capture mode resets after stop");
+    check(saved() == "off", "Off is remembered");
     const auto framePath = testDirectory + "/frame";
     const auto eofPath = testDirectory + "/eof";
     const auto authPath = testDirectory + "/authorized";
@@ -143,4 +161,55 @@ print('{"ok":true,"frames":1}', flush=True)
     check(waitFor([&] { return QFile::exists(framePath); }), "audio spiral streams silence through the playback monitor");
     select->activated(0);
     check(waitFor([&] { return QFile::exists(eofPath) && select->isEnabled(); }), "effect restores on EOF");
+
+    // The next launch starts the saved effect by itself.
+    settings.setValue(QStringLiteral("lighting/live_mode"), QStringLiteral("spiral-rainbow"));
+    settings.sync();
+    check(QFile::remove(framePath) && QFile::remove(eofPath), "reset markers before restore");
+    {
+        ReactiveLighting relaunched;
+        QWidget page;
+        auto *choice = relaunched.controls(&page)->findChild<QComboBox *>();
+        relaunched.restoreSaved();
+        check(waitFor([&] { return QFile::exists(framePath); }), "the saved effect starts at launch without a click");
+        check(choice->currentText() == "Spiral rainbow", "the restored effect is shown as selected");
+        choice->activated(0);
+        check(waitFor([&] { return QFile::exists(eofPath) && choice->isEnabled(); }), "a restored effect stops on Off");
+        check(saved() == "off", "Off after a restore is remembered");
+    }
+
+    // Off before the pending restore starts cancels it.
+    settings.setValue(QStringLiteral("lighting/live_mode"), QStringLiteral("audio"));
+    settings.sync();
+    check(QFile::remove(framePath) && QFile::remove(eofPath), "reset markers before a cancelled restore");
+    {
+        ReactiveLighting relaunched;
+        QWidget page;
+        auto *choice = relaunched.controls(&page)->findChild<QComboBox *>();
+        relaunched.restoreSaved();
+        choice->activated(0);
+        waitFor([] { return false; }, 1800);
+        check(!QFile::exists(framePath) && saved() == "off" && choice->currentIndex() == 0, "Off cancels a pending restore");
+    }
+
+    // At login the sound server may come up after Centurion: the restore tries again, quietly.
+    settings.setValue(QStringLiteral("lighting/live_mode"), QStringLiteral("audio"));
+    settings.sync();
+    qputenv("CENTURION_TEST_PAREC_FAILURES", "1");
+    {
+        ReactiveLighting relaunched;
+        QWidget page;
+        auto *choice = relaunched.controls(&page)->findChild<QComboBox *>();
+        QString notice;
+        QObject::connect(&relaunched, &ReactiveLighting::failed, &page, [&](const QString &message) { notice = message; });
+        relaunched.restoreSaved();
+        check(waitFor([&] { return QFile::exists(framePath); }, 10000), "a failed restore tries again");
+        QFile runs(testDirectory + "/parec-runs");
+        check(runs.open(QIODevice::ReadOnly) && runs.readAll() == "11", "one retry after the first failure");
+        check(notice.isEmpty(), "a retried restore does not raise a notification");
+        check(choice->currentIndex() == 1 && saved() == "audio", "the retried restore runs the saved effect");
+        choice->activated(0);
+        check(waitFor([&] { return QFile::exists(eofPath) && choice->isEnabled(); }), "the retried stream stops on Off");
+    }
+    qunsetenv("CENTURION_TEST_PAREC_FAILURES");
 }

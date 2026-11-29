@@ -18,6 +18,8 @@ public:
     ~ReactiveLighting() override;
     QWidget *controls(QWidget *parent);
     void addMenuActions(QMenu *menu, const QIcon &icon);
+    /// Starts the effect chosen last time, if any, shortly after launch.
+    void restoreSaved();
 
     Q_SIGNAL void failed(const QString &error);
 
@@ -25,14 +27,19 @@ private:
     using Mode = lighting::LiveMode;
     struct ScreenCapture;
 
+    void select(Mode mode);
     void start(Mode mode);
     void stop(const QString &status);
     void startHelper();
     void readHelper();
     void readAudio();
+    bool frameDue() const;
+    double frameSeconds();
+    void renderAudio();
     bool submitFrame(const QByteArray &frame);
     void captureScreen();
     void screenImage(const QImage &image);
+    void renderScreen();
     void finishShutdown();
     QString audioTool() const;
     bool screenAvailable() const;
@@ -50,9 +57,10 @@ private:
     QTimer startup_;
     QTimer tick_;
     QTimer stopTimer_;
+    QTimer restore_;
     QElapsedTimer lastAudio_;
     QElapsedTimer lastSignal_;
-    QElapsedTimer lastFrame_;
+    QElapsedTimer lastRender_;
     QElapsedTimer screenRate_;
     lighting::AudioLevels levels_;
     lighting::MotionHistory motion_;
@@ -62,6 +70,8 @@ private:
     QImage captured_;
     QString status_;
     Mode mode_ = Mode::Off;
+    Mode saved_ = Mode::Off;
+    int restoreAttempts_ = 0;
     bool retryWithAuthorization_ = false;
     bool usingPkexec_ = false;
 };

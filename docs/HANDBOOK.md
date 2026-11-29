@@ -162,12 +162,21 @@ Apply when finished — do not apply in a loop (writes go to non-volatile memory
 **4-zone RGB keyboards** (older Legion 5 / LOQ / IdeaPad Gaming) get a smaller Lighting tab: effect (static, breath, wave, smooth), brightness, speed and four zone colours, then **Apply**. The keyboard cannot be read back, so the tab shows what it applied last.
 
 On keyboards with a supported **LampArray** interface, select **Live lighting** in the Lighting tab or tray.
+Centurion remembers the effect and starts it again at the next launch, at login too (choose **Off** to stop that); if the
+sound server or the password prompt is not ready yet, it tries again for a few seconds before it reports a problem. On
+Wayland a screen effect still asks for the screen in the desktop's chooser at each launch.
+
+- No key goes dark while an effect runs: a key the effect leaves unlit glows dimly in the complement of the colour the
+  effect paints there (screen effects: in the picture's leading colour). Quiet playback is raised automatically, up to
+  twice, so the bars and accents stay bright at low volume; silence stays silence. Fades, falls and drifts run in real
+  time, so an effect looks the same whatever update rate the keyboard allows, and a frame is drawn as soon as new sound or
+  a new screen picture arrives.
 
 - **Audio reactive** uses the default playback monitor and turns the keyboard into a 16-band graphic equalizer: rainbow bars rise from the bottom row, each capped by a peak marker in the complementary colour (four-zone keyboards show four coloured zones). Install `parec` (PulseAudio tools) and use PulseAudio or PipeWire's PulseAudio-compatible server.
 - **Screen color sync** samples the primary screen on X11. Wayland needs a build with Qt Multimedia 6.8 or newer, its FFmpeg backend, PipeWire and a desktop ScreenCast portal. Choose a screen when the desktop prompts. The screen modes favour coloured details over grey areas and saturate and brighten the colours for the LEDs.
 - **Bass bloom** expands a glow from the keyboard center as bass gets louder, shading from a pink core to a blue rim, with treble sparks. **Screen edge glow** follows the bottom strip of the display across the keyboard.
 - **Sound loom** scrolls a short history of bass, mids and treble across the keys as three threads in contrasting colours. **Stereo wings** opens two complementary wings (cyan to violet on the left, amber to magenta on the right), following each playback channel independently. The audio effects' colours keep turning, faster while the music is loud.
-- **Motion embers** catches moving objects in their screen colours and lets their trails cool to black. **Stained glass** picks a leading hue in each screen region, bringing coloured accents through muted backgrounds.
+- **Motion embers** catches moving objects in their screen colours and lets their trails cool down. **Stained glass** picks a leading hue in each screen region, bringing coloured accents through muted backgrounds.
 - **Cross echo** sends amber bass and blue percussion waves from opposite sides. **Vinyl groove** advances a copper rim light on bass hits and fades toward silver on treble. **Pendulum** swings a light across the keys at the estimated tempo.
 - **Chord garden** grows coloured stems from sustained pitch classes detected in playback. **Rhythm weave** uses the bass pulse to estimate a four-beat cycle and highlights repeated hits in gold and new hits in purple.
 - **Panoramic compass** follows broad horizontal or vertical screen motion. **Scene curtain** wipes to the new palette on large image changes. **Ink contour** traces strong contrast edges, **Shadow theatre** darkens silhouettes against brighter areas, and **Depth of field** lights regions with strong local detail.

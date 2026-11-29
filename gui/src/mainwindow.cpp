@@ -222,6 +222,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         layout->addStretch();
         tabs_->addTab(page, tr("Lighting"));
     }
+    if (reactiveLighting_) reactiveLighting_->restoreSaved();
     health_ = new HealthTab;
     tabs_->addTab(health_, tr("Health"));
     // Settings that calibration and Autotune never touch live with the system tools, not on Optimizations.

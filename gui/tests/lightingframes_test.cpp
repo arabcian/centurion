@@ -5,6 +5,7 @@
 #include <QSet>
 #include <QtEndian>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -20,6 +21,30 @@ static void check(bool ok, const char *what) {
 
 static QRgb lampColor(const QByteArray &frame, int lamp) {
     return 0xff000000u | frame.mid(lamp * 6, 6).toUInt(nullptr, 16);
+}
+
+// A key an effect leaves dark is not black: it shows the dim backdrop at AmbientLevel, which the
+// LED curve lifts to about a fifth of full drive.
+static bool faint(QRgb color) {
+    const int value = QColor(color).value();
+    return value >= 40 && value <= 64;
+}
+
+static bool lit(QRgb color) {
+    return QColor(color).value() > 64;
+}
+
+// Lamps [first, first + count) show only the backdrop.
+static bool backdrop(const QByteArray &frame, int first = 0, int count = -1) {
+    if (count < 0) count = frame.size() / 6 - first;
+    for (int lamp = first; lamp < first + count; ++lamp)
+        if (!faint(lampColor(frame, lamp))) return false;
+    return count > 0;
+}
+
+static int hueDistance(QRgb a, QRgb b) {
+    const int d = std::abs(QColor(a).hsvHue() - QColor(b).hsvHue());
+    return std::min(d, 360 - d);
 }
 
 static void tone(QByteArray &pcm, int bin, int amplitude, double phase = 0) {
@@ -53,12 +78,25 @@ int main() {
     for (int y = 0; y < 9; ++y)
         for (int x = 56; x < 64; ++x) image.setPixel(x, y, qRgb(1, 2, 3));
     const LampLayout perKey{{{1, 0}, {1, 1}, {0, 0}}};
-    check(screenFrame(perKey, image) == "001628000000000000\n", "per-key screen projection uses both axes");
+    const auto corner = screenFrame(perKey, image);
+    check(QColor(lampColor(corner, 0)).hsvHue() > 180 && QColor(lampColor(corner, 0)).hsvHue() < 240
+          && corner.mid(6) == "3b3b3b3b3b3b\n", "per-key screen projection uses both axes");
+    image.fill(Qt::black);
+    check(screenFrame(lamps, image) == "3b3b3b3b3b3b3b3b3b3b3b3b\n", "a black screen leaves a neutral glow");
+    image.fill(qRgb(0, 0, 10));
+    const auto night = screenFrame(lamps, image);
+    for (int lamp = 0; lamp < 4; ++lamp) {
+        const QColor color(lampColor(night, lamp));
+        check(color.value() >= 40 && color.blue() > 2 * color.red(), "a dark scene keeps the keys lit in its own colour");
+    }
     check(screenFrame(lamps, {}).isEmpty(), "capture failure must not emit a black frame");
 
     QByteArray pcm(AudioBlockBytes, '\0');
     bool hasSignal = true;
-    check(audioFrame(lamps, pcm, &hasSignal) == "000000000000000000000000\n" && !hasSignal, "digital silence");
+    const auto quiet = audioFrame(lamps, pcm, &hasSignal);
+    check(backdrop(quiet) && !hasSignal, "digital silence shows the backdrop");
+    check(QSet<QByteArray>{quiet.left(6), quiet.mid(6, 6), quiet.mid(12, 6), quiet.mid(18, 6)}.size() == 4,
+          "the backdrop is a colour gradient");
     check(audioFrame(lamps, pcm.left(1)) == audioFrame(lamps, pcm), "incomplete audio block");
     for (int i = 0; i < AudioSamples; ++i) {
         const double value = 24000 * std::sin(2 * std::numbers::pi * 128 * i / AudioSamples);
@@ -69,7 +107,7 @@ int main() {
     const auto frame = audioFrame(lamps, pcm, &hasSignal);
     check(hasSignal, "out-of-phase stereo preserves playback signal");
     check(frame.size() == 25 && frame.endsWith('\n'), "frame wire format");
-    check(frame.left(18) == QByteArray(18, '0') && frame.mid(18, 6) != "000000",
+    check(backdrop(frame, 0, 3) && lit(lampColor(frame, 3)),
           "a 6 kHz playback tone lights the high-frequency zone only");
     for (int i = 0; i < AudioSamples; ++i) {
         const auto value = qint16(300 * std::sin(2 * std::numbers::pi * 47 * i / AudioRate));
@@ -78,7 +116,7 @@ int main() {
         qToLittleEndian<qint16>(value, sample + sizeof(qint16));
     }
     const auto bass = audioFrame(lamps, pcm, &hasSignal);
-    check(hasSignal && bass.left(6) != "000000" && bass.mid(6) == QByteArray(18, '0') + '\n',
+    check(hasSignal && lit(lampColor(bass, 0)) && backdrop(bass, 1),
           "quiet bass is visible in the lowest zone");
     check(audioFrame(lamps, pcm, nullptr, nullptr, LiveMode::BassBloom) != bass, "bass bloom spreads bass across lamps");
     QImage edgeImage(64, 36, QImage::Format_RGB32);
@@ -91,10 +129,10 @@ int main() {
     check(beat == bass, "smoothing passes a rising level through unchanged");
     const QByteArray silence(AudioBlockBytes, '\0');
     const auto fading = audioFrame(lamps, silence, nullptr, &levels);
-    check(fading.left(6) != "000000" && QColor(lampColor(fading, 0)).value() < QColor(lampColor(beat, 0)).value()
-          && fading.mid(6) == QByteArray(18, '0') + '\n', "after a beat the zone fades instead of going dark at once");
+    check(lit(lampColor(fading, 0)) && QColor(lampColor(fading, 0)).value() < QColor(lampColor(beat, 0)).value()
+          && backdrop(fading, 1), "after a beat the zone fades instead of going dark at once");
     for (int i = 0; i < 40; ++i) audioFrame(lamps, silence, nullptr, &levels);
-    check(audioFrame(lamps, silence, nullptr, &levels) == "000000000000000000000000\n", "the fade ends in black");
+    check(backdrop(audioFrame(lamps, silence, nullptr, &levels)), "the fade ends in the backdrop");
     // An isolated left-channel note opens just the cyan wing. Swap channels to reverse it.
     for (int i = 0; i < AudioSamples; ++i) {
         auto *sample = pcm.data() + AudioSampleBytes * i;
@@ -102,20 +140,20 @@ int main() {
         qToLittleEndian<qint16>(0, sample + sizeof(qint16));
     }
     const auto wings = audioFrame(lamps, pcm, nullptr, nullptr, LiveMode::StereoWings);
-    check(wings.mid(6, 6) != "000000" && wings.mid(12, 12) == "000000000000", "stereo wings isolate the left channel");
+    check(lit(lampColor(wings, 1)) && backdrop(wings, 2), "stereo wings isolate the left channel");
     for (int i = 0; i < AudioSamples; ++i) {
         auto *sample = pcm.data() + AudioSampleBytes * i;
         std::swap_ranges(sample, sample + sizeof(qint16), sample + sizeof(qint16));
     }
     const auto rightWing = audioFrame(lamps, pcm, nullptr, nullptr, LiveMode::StereoWings);
-    check(rightWing.left(12) == "000000000000" && rightWing.mid(12, 6) != "000000", "stereo wings follow a pan");
+    check(backdrop(rightWing, 0, 2) && lit(lampColor(rightWing, 2)), "stereo wings follow a pan");
     AudioLevels loom;
     const auto note = audioFrame(lamps, pcm, nullptr, &loom, LiveMode::SoundLoom);
-    check(note.left(6) != "000000" && note.mid(6, 18) == QByteArray(18, '0'), "loom starts at left edge");
+    check(lit(lampColor(note, 0)) && backdrop(note, 1), "loom starts at left edge");
     QByteArray tail;
     for (int i = 0; i < 15; ++i) tail = audioFrame(lamps, silence, nullptr, &loom, LiveMode::SoundLoom);
-    check(tail.mid(18, 6) == note.left(6) && tail.left(18) == QByteArray(18, '0'), "loom carries a note to far edge");
-    check(audioFrame(lamps, silence, nullptr, &loom, LiveMode::SoundLoom) == QByteArray(24, '0') + '\n', "loom clears after silence");
+    check(tail.mid(18, 6) == note.left(6) && backdrop(tail, 0, 3), "loom carries a note to far edge");
+    check(backdrop(audioFrame(lamps, silence, nullptr, &loom, LiveMode::SoundLoom)), "loom clears after silence");
 
     // A per-key keyboard: 16 columns, 6 rows, row 0 at the top.
     QVector<QPointF> keys;
@@ -124,10 +162,20 @@ int main() {
     const LampLayout keyboard{keys, 50, 3.0};
     const auto key = [](const QByteArray &frame, int column, int row) { return lampColor(frame, row * 16 + column); };
     const QRgb black = qRgb(0, 0, 0);
+    const auto still = audioFrame(keyboard, silence);
+    int stillHues = 0;
+    for (int i = 0; i < keys.size(); ++i) {
+        const QColor color(lampColor(still, i));
+        check(faint(color.rgb()) && color.hsvSaturation() > 150, "in silence every key glows in a saturated colour");
+        stillHues |= 1 << (color.hsvHue() / 30);
+    }
+    check(std::popcount(unsigned(stillHues)) >= 6, "the silent backdrop spans the colour wheel");
     tone(pcm, 1, 300);
     const auto lowBar = audioFrame(keyboard, pcm);
-    check(key(lowBar, 0, 5) != black && key(lowBar, 0, 0) == black && key(lowBar, 8, 5) == black,
+    check(lit(key(lowBar, 0, 5)) && faint(key(lowBar, 0, 0)) && faint(key(lowBar, 8, 5)),
           "a quiet bass note raises a low bar at the left end of the equalizer");
+    check(hueDistance(key(lowBar, 0, 4), key(lowBar, 0, 5)) > 120,
+          "the empty key above a bar glows in the bar's complementary colour");
     pcm.fill('\0');
     for (int bin : {1, 2, 3, 5, 7, 9, 13, 18, 26, 36, 51, 72, 100, 145, 200, 290}) {
         QByteArray part(AudioBlockBytes, '\0');
@@ -155,13 +203,13 @@ int main() {
     tone(pcm, 128, 28000);
     AudioLevels eq;
     const auto loud = audioFrame(keyboard, pcm, nullptr, &eq);
-    check(key(loud, 13, 0) != black && key(loud, 12, 5) == black, "a loud band fills its bar to the top row");
+    check(lit(key(loud, 13, 0)) && faint(key(loud, 12, 5)), "a loud band fills its bar to the top row");
     QByteArray falling;
     for (int i = 0; i < 6; ++i) falling = audioFrame(keyboard, silence, nullptr, &eq);
-    check(key(falling, 13, 5) != black && key(falling, 13, 3) == black && key(falling, 13, 2) == black
-          && key(falling, 13, 1) != black && key(falling, 13, 0) == black, "the peak cap floats above a falling bar");
+    check(lit(key(falling, 13, 5)) && faint(key(falling, 13, 3)) && faint(key(falling, 13, 2))
+          && lit(key(falling, 13, 1)) && faint(key(falling, 13, 0)), "the peak cap floats above a falling bar");
     for (int i = 0; i < 40; ++i) audioFrame(keyboard, silence, nullptr, &eq);
-    check(audioFrame(keyboard, silence, nullptr, &eq) == QByteArray(16 * 6 * 6, '0') + '\n', "the equalizer empties after silence");
+    check(backdrop(audioFrame(keyboard, silence, nullptr, &eq)), "the equalizer empties after silence");
     AudioLevels turning;
     const auto first = audioFrame(keyboard, pcm, nullptr, &turning);
     for (int i = 0; i < 20; ++i) audioFrame(keyboard, pcm, nullptr, &turning);
@@ -171,8 +219,7 @@ int main() {
     const QColor core(key(bloom, 7, 2)), rim(key(bloom, 0, 0));
     check(core.value() > 200 && rim.value() > 0 && std::abs(core.hsvHue() - rim.hsvHue()) > 60,
           "bass bloom changes colour from its core to its rim");
-    check(audioFrame(keyboard, silence, nullptr, nullptr, LiveMode::SpiralRainbow) == QByteArray(keys.size() * 6, '0') + '\n',
-          "live spiral waits for sound");
+    check(backdrop(audioFrame(keyboard, silence, nullptr, nullptr, LiveMode::SpiralRainbow)), "live spiral waits for sound");
     const auto spiral = audioFrame(keyboard, pcm, nullptr, nullptr, LiveMode::SpiralRainbow);
     int brightest = 0, dimmest = 255;
     for (int i = 0; i < keys.size(); ++i) {
@@ -184,7 +231,7 @@ int main() {
     MotionHistory motion;
     image.fill(Qt::black);
     const auto dark = screenFrame(lamps, image, LiveMode::MotionEmbers, &motion);
-    check(dark == QByteArray(24, '0') + '\n', "embers establish a quiet baseline");
+    check(backdrop(dark), "embers establish a quiet baseline");
     for (int y = 0; y < 36; ++y)
         for (int x = 0; x < 16; ++x) image.setPixelColor(x, y, Qt::white);
     const auto spark = screenFrame(lamps, image, LiveMode::MotionEmbers, &motion);
@@ -213,12 +260,12 @@ int main() {
         qToLittleEndian(bassHit, sample);
         qToLittleEndian(bassHit, sample + sizeof(qint16));
     }
-    const auto darkFrame = QByteArray(24, '0') + '\n';
     for (auto mode : {LiveMode::CrossEcho, LiveMode::VinylGroove, LiveMode::Pendulum, LiveMode::RhythmWeave}) {
         AudioLevels rhythm;
-        check(audioFrame(lamps, silence, nullptr, &rhythm, mode) == darkFrame, "rhythm starts dark");
+        const auto calm = audioFrame(lamps, silence, nullptr, &rhythm, mode);
+        check(backdrop(calm), "rhythm starts on the backdrop");
         const auto hit = audioFrame(lamps, pcm, nullptr, &rhythm, mode);
-        check(hit != darkFrame, "rhythm responds to kick");
+        check(hit != calm && !backdrop(hit), "rhythm responds to kick");
         QByteArray after;
         for (int i = 0; i < 5; ++i) after = audioFrame(lamps, silence, nullptr, &rhythm, mode);
         check(after != hit, "rhythm evolves after kick");
@@ -241,13 +288,13 @@ int main() {
     check(tail == "0000ff0000ff0000ff0000ff\n", "curtain finishes on new palette");
 
     image.fill(Qt::white);
-    check(screenFrame(lamps, image, LiveMode::InkContour) == darkFrame, "uniform screen has no ink edges");
+    check(backdrop(screenFrame(lamps, image, LiveMode::InkContour)), "uniform screen has no ink edges");
     for (int y = 0; y < 36; ++y)
         for (int x = 0; x < 32; ++x) image.setPixelColor(x, y, x % 2 ? Qt::white : Qt::black);
     const auto focus = screenFrame(lamps, image, LiveMode::DepthOfField);
     check(focus.mid(0, 6) > focus.mid(18, 6), "focus boosts detailed area");
     const auto shadow = screenFrame(lamps, image, LiveMode::ShadowTheatre);
-    check(shadow.mid(6, 6) == "000000" && shadow.mid(12, 6) != "000000", "shadow suppresses dark area next to highlight");
+    check(backdrop(shadow, 1, 1) && lit(lampColor(shadow, 2)), "shadow suppresses dark area next to highlight");
     check(screenFrame(lamps, image, LiveMode::InkContour).left(6) == "ffffff", "edge ink follows a strong light boundary");
     for (int y = 0; y < 36; ++y) {
         for (int x = 0; x < 64; ++x) {
@@ -277,11 +324,38 @@ int main() {
         for (int i = 0; i < 90; ++i) frame = audioFrame(keyboard, pcm, nullptr, &quiet, mode);
         int visible = 0;
         for (int i = 0; i < keys.size(); ++i)
-            visible += QColor(lampColor(frame, i)).value() >= 8;
+            visible += lit(lampColor(frame, i));
         check(visible >= 12, "quiet sustained harmony remains visible across the keyboard");
     }
     tone(pcm, 10, 2);
     check(audioFrame(keyboard, pcm, nullptr, nullptr, LiveMode::RhythmWeave) ==
-          QByteArray(keys.size() * 6, '0') + '\n', "sub-gate input stays dark");
+          audioFrame(keyboard, silence, nullptr, nullptr, LiveMode::RhythmWeave), "sub-gate input stays dark");
+
+    // The same half second at 25 ms and at 62.5 ms per frame: fades and falling caps go just as far.
+    tone(pcm, 2, 20000);
+    AudioLevels fast, slow;
+    fast.seconds = 0.025;
+    slow.seconds = 0.0625;
+    audioFrame(keyboard, pcm, nullptr, &fast);
+    audioFrame(keyboard, pcm, nullptr, &slow);
+    for (int i = 0; i < 20; ++i) audioFrame(keyboard, silence, nullptr, &fast);
+    for (int i = 0; i < 8; ++i) audioFrame(keyboard, silence, nullptr, &slow);
+    check(fast.bands[0] > 0.05 && std::abs(fast.bands[0] - slow.bands[0]) < 1e-9
+          && std::abs(fast.peaks[0] - slow.peaks[0]) < 1e-9, "effects move at the same speed at any frame rate");
+
+    // Quiet playback is raised towards full bars within seconds; loud playback is left as it is.
+    tone(pcm, 128, 400);
+    AudioLevels gain;
+    audioFrame(keyboard, pcm, nullptr, &gain);
+    const double unaided = gain.bands[13];
+    for (int i = 0; i < 80; ++i) audioFrame(keyboard, pcm, nullptr, &gain);
+    check(unaided > 0.1 && gain.bands[13] > 1.6 * unaided && gain.bands[13] <= 0.91, "automatic gain lifts quiet playback");
+    tone(pcm, 128, 28000);
+    AudioLevels plain;
+    audioFrame(keyboard, pcm, nullptr, &plain);
+    audioFrame(keyboard, pcm, nullptr, &gain);
+    check(gain.bands[13] == plain.bands[13], "a loud passage is not amplified");
+    for (int i = 0; i < 40; ++i) audioFrame(keyboard, silence, nullptr, &gain);
+    check(backdrop(audioFrame(keyboard, silence, nullptr, &gain)), "automatic gain never lights silence");
 
 }

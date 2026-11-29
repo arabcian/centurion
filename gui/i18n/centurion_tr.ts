@@ -30212,5 +30212,13 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <source>Lighting helper: %1</source>
         <translation>Aydınlatma yardımcısı: %1</translation>
     </message>
+    <message>
+        <source>Starting the saved live lighting effect…</source>
+        <translation>Kayıtlı canlı aydınlatma efekti başlatılıyor…</translation>
+    </message>
+    <message>
+        <source>%1 Trying again…</source>
+        <translation>%1 Yeniden deneniyor…</translation>
+    </message>
 </context>
 </TS>

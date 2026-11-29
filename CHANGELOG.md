@@ -16,12 +16,26 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Diagnostic report: the SMU firmware version is no longer masked as an IPv4 address (`version` is reported as `v4.98.23.71`).
 
 ### Added
+- Live lighting remembers the chosen effect (`lighting/live_mode` in `gui.ini`) and starts it again at the next launch.
+  A restore that fails before the first frame (sound server or polkit agent not up yet at login) is retried five times,
+  3 s apart, without a notification; a dismissed password dialog, a screen-capture error or a missing `parec` is
+  reported at once. Choosing **Off** clears it.
 - `centurion-export prometheus --headless`: per-process amdgpu VRAM (`centurion_gpu_process_vram_bytes`), engine busy time
   (`centurion_gpu_process_engine_seconds_total`, a counter) and `centurion_gpu_engine_capacity` where the driver reports it,
   from `/proc/<pid>/fdinfo`. The scan runs only while an amdgpu card is runtime-active.
 - `centurion-gamemode AUTO`: AC / battery scene switching while the GUI is not running. Acts only on a debounced
   power-source change, never while the GUI owns `com.centurion.Centurion` (or its presence is unknown), scenes are paused,
   a boot or login guard is tripped or a game owns the scene. Generation-checked, approved values only, no retry or rollback.
+
+### Changed
+- Live lighting effects: keys an effect leaves dark glow in a dim contrasting backdrop instead of black (the complement
+  of the effect's colour; for screen effects, the picture's leading colour). Automatic gain raises quiet playback up to
+  2x. Layers (accents, harmonic ribbon, spectral bed) are composited so bright keys keep a pure colour; Chord garden
+  normalises notes to the loudest recent one; peak caps, Chord garden stems and Vinyl groove keep more saturation.
+- Live lighting timing: fades, falls, drifts, beat ages and the Sound loom scroll are per second instead of per frame,
+  so effects look the same at any LampArray update interval. Audio frames are drawn when new samples arrive and screen
+  frames when a new picture arrives instead of at the next timer tick; the GUI no longer drops a frame when its timer
+  fires slightly before the controller's interval (the helper already holds a frame until the controller is ready).
 
 ### Fixed
 - AMD GPU power profiles: the single-row header some SMU 13 parts print (RX 7700S) is parsed; it used to yield no profiles.
