@@ -1475,8 +1475,10 @@ QStringList SceneEngine::preview(const Scene &s) const {
     if (s.screenBrightness > 0) out << QStringLiteral("Screen brightness: %1 %").arg(s.screenBrightness);
     if (out.isEmpty()) out << QStringLiteral("Nothing to change (every component is 'unchanged')");
     const bool touchesPower = !s.platformProfile.isEmpty() || !s.firmware.isEmpty() || s.tuning.kind != Choice::Unchanged;
-    if (const QString c = DriftWatch::culprits(); touchesPower && !c.isEmpty())
-        out << "⚠ Other tools that may change the same settings afterwards: " + c;
+    if (touchesPower) {
+        const QString tools = DriftWatch::culprits();
+        if (!tools.isEmpty()) out << "⚠ Other tools that may change the same settings afterwards: " + tools;
+    }
     return out;
 }
 

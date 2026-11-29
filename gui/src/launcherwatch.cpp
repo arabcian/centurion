@@ -1,6 +1,6 @@
 #include "launcherwatch.h"
 #include "optimizetab.h"
-#include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -62,7 +62,10 @@ static QList<int> ownPids() {
     QList<int> out;
     const uid_t me = ::getuid();
     const int self = ::getpid();
-    for (const QString &e : QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+    QDirIterator entries(QStringLiteral("/proc"), QDir::Dirs | QDir::NoDotAndDotDot);
+    while (entries.hasNext()) {
+        entries.next();
+        const QString e = entries.fileName();
         bool ok = false;
         const int pid = e.toInt(&ok);
         if (!ok || pid == self) continue;
