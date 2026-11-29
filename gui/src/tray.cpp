@@ -36,6 +36,7 @@
 #include <QSvgRenderer>
 #include <QTimer>
 
+static constexpr int MAX_ALERT_PREVIEWS = 5;
 static constexpr int APPLY_COOLDOWN_MS = 2500;
 static constexpr int COOLING_CHECK_MS = 3 * 60 * 1000;  // after login settles
 
@@ -214,17 +215,22 @@ void Tray::gatedNotify(const QString &category, const QString &severity, const Q
     switch (notifyprefs::decide(notifyprefs::load(), category, severity, scenes::gameSessions() > 0)) {
     case notifyprefs::Verdict::Show: notify(t, m, actions); break;
     case notifyprefs::Verdict::Hide: break;
-    case notifyprefs::Verdict::Defer: deferred_ << t + QStringLiteral(" — ") + QString(m).replace(QLatin1Char('\n'), QLatin1Char(' ')); break;
+    case notifyprefs::Verdict::Defer:
+        ++deferredCount_;
+        if (deferred_.size() < MAX_ALERT_PREVIEWS)
+            deferred_ << t + QStringLiteral(" — ") + QString(m).replace(QLatin1Char('\n'), QLatin1Char(' '));
+        break;
     }
 }
 
 void Tray::flushDeferred() {
     if (deferred_.isEmpty() || scenes::gameSessions() > 0) return;
-    constexpr int SHOWN = 5;
-    QStringList lines = deferred_.mid(0, SHOWN);
-    if (deferred_.size() > SHOWN) lines << QStringLiteral("…");
-    notify(tr("While gaming: %1 alert(s)").arg(deferred_.size()), lines.join(QLatin1Char('\n')) + tr("\nHealth → Notifications… to change this."));
-    deferred_.clear();
+    QStringList lines;
+    lines.swap(deferred_);
+    const auto count = deferredCount_;
+    deferredCount_ = 0;
+    if (count > MAX_ALERT_PREVIEWS) lines << QStringLiteral("…");
+    notify(tr("While gaming: %1 alert(s)").arg(count), lines.join(QLatin1Char('\n')) + tr("\nHealth → Notifications… to change this."));
 }
 
 static void disabledEntry(QMenu *m, const QString &t) { m->addAction(t)->setEnabled(false); }
@@ -315,6 +321,8 @@ QIcon sessionLockIcon(bool unlocked) {
 }
 
 void Tray::rebuild() {
+    // clear() removes actions but leaves the submenu widgets parented to menu_.
+    qDeleteAll(menu_->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
     menu_->clear();
 
     // Scenes: the whole machine in one click; the component menus below stay
