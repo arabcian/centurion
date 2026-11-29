@@ -15,13 +15,17 @@ inline constexpr int AudioChannels = 2;
 inline constexpr int AudioSampleBytes = AudioChannels * sizeof(qint16);
 inline constexpr int AudioBlockBytes = AudioSamples * AudioSampleBytes;
 
+enum class LiveMode { Off, Audio, Screen, Breathe, Wave, Gradient, RainbowWave, SpiralRainbow };
+
 struct LampLayout {
     QVector<QPointF> lamps;
     int intervalMs = 50;
+    double aspect = 1.0;
 };
 
 LampLayout streamLayout(const QJsonObject &status);
 QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal = nullptr);
+QByteArray effectFrame(const LampLayout &layout, LiveMode mode, double seconds);
 QByteArray screenFrame(const LampLayout &layout, const QImage &image);
 
 } // namespace lighting

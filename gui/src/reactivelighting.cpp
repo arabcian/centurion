@@ -67,6 +67,8 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent) {
             }
         } else if (mode_ == Mode::Screen) {
             captureScreen();
+        } else if (mode_ >= Mode::Breathe && effectTime_.isValid()) {
+            submitFrame(lighting::effectFrame(layout_, mode_, effectTime_.elapsed() / 1000.0));
         }
     });
     connect(&audio_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readAudio);
@@ -144,6 +146,22 @@ bool ReactiveLighting::screenAvailable() const {
 #endif
 }
 
+QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
+    return {{Mode::Off, tr("Off")}, {Mode::Audio, tr("Audio reactive")},
+            {Mode::Screen, tr("Screen color sync")}, {Mode::Breathe, tr("Breathe")},
+            {Mode::Wave, tr("Wave")}, {Mode::Gradient, tr("Gradient")},
+            {Mode::RainbowWave, tr("Rainbow wave")}, {Mode::SpiralRainbow, tr("Spiral rainbow")}};
+}
+
+bool ReactiveLighting::modeAvailable(Mode mode) const {
+    if (mode == Mode::Off || mode == mode_) return true;
+    if (mode_ >= Mode::Breathe && mode >= Mode::Breathe) return effectTime_.isValid();
+    if (mode_ != Mode::Off) return false;
+    if (mode == Mode::Audio) return !audioTool().isEmpty();
+    if (mode == Mode::Screen) return screenAvailable();
+    return true;
+}
+
 QWidget *ReactiveLighting::controls(QWidget *parent) {
     auto *row = new QWidget(parent);
     auto *layout = new QHBoxLayout(row);
@@ -151,9 +169,7 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
     auto *label = new QLabel(tr("Live lighting"), row);
     auto *select = new QComboBox(row);
     label->setBuddy(select);
-    select->addItem(tr("Off"));
-    select->addItem(tr("Audio reactive"));
-    select->addItem(tr("Screen color sync"));
+    for (const auto &[mode, name] : modes()) select->addItem(name, int(mode));
     select->setToolTip(tr("Audio uses the default playback monitor and requires parec. Screen capture uses the primary display on X11 and the desktop screen chooser on supported Wayland builds."));
     auto *status = new QLabel(row);
     status->setTextFormat(Qt::PlainText);
@@ -161,14 +177,14 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
     layout->addWidget(label);
     layout->addWidget(select);
     layout->addWidget(status, 1);
-    connect(select, &QComboBox::activated, this, [this](int index) { start(static_cast<Mode>(index)); });
+    connect(select, &QComboBox::activated, this, [this, select](int index) { start(static_cast<Mode>(select->itemData(index).toInt())); });
     const auto refresh = [this, select, status] {
         const QSignalBlocker blocked(select);
-        select->setCurrentIndex(int(mode_));
+        select->setCurrentIndex(select->findData(int(mode_)));
         select->setEnabled(!stopping());
         auto *items = qobject_cast<QStandardItemModel *>(select->model());
-        items->item(int(Mode::Audio))->setEnabled(mode_ == Mode::Audio || (mode_ == Mode::Off && !audioTool().isEmpty()));
-        items->item(int(Mode::Screen))->setEnabled(mode_ == Mode::Screen || (mode_ == Mode::Off && screenAvailable()));
+        for (int i = 0; i < select->count(); ++i)
+            items->item(i)->setEnabled(modeAvailable(static_cast<Mode>(select->itemData(i).toInt())));
         status->setText(status_);
     };
     connect(this, &ReactiveLighting::changed, row, refresh);
@@ -178,15 +194,12 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
 
 void ReactiveLighting::addMenuActions(QMenu *menu) {
     auto *live = menu->addMenu(tr("Live lighting"));
-    const auto add = [this, live](const QString &label, Mode mode, bool enabled) {
-        auto *action = live->addAction(label, this, [this, mode] { start(mode); });
+    for (const auto &[mode, name] : modes()) {
+        auto *action = live->addAction(name, this, [this, mode] { start(mode); });
         action->setCheckable(true);
         action->setChecked(mode == mode_);
-        action->setEnabled(enabled && !stopping());
-    };
-    add(tr("Off"), Mode::Off, mode_ != Mode::Off);
-    add(tr("Audio reactive"), Mode::Audio, !audioTool().isEmpty() && mode_ == Mode::Off);
-    add(tr("Screen color sync"), Mode::Screen, screenAvailable() && mode_ == Mode::Off);
+        action->setEnabled(mode != mode_ && modeAvailable(mode) && !stopping());
+    }
 }
 
 void ReactiveLighting::start(Mode mode) {
@@ -194,7 +207,13 @@ void ReactiveLighting::start(Mode mode) {
         if (mode_ != Mode::Off) stop({});
         return;
     }
-    if (mode_ != Mode::Off || stopping() || audio_.state() != QProcess::NotRunning) {
+    if (mode_ >= Mode::Breathe && mode >= Mode::Breathe && effectTime_.isValid()) {
+        mode_ = mode;
+        effectTime_.restart();
+        Q_EMIT changed();
+        return;
+    }
+    if (mode_ != Mode::Off || stopping()) {
         Q_EMIT changed();
         return;
     }
@@ -214,6 +233,10 @@ void ReactiveLighting::start(Mode mode) {
     startup_.start(mode == Mode::Screen ? 90000 : 10000);
     tick_.start();
     Q_EMIT changed();
+    if (mode >= Mode::Breathe) {
+        startHelper();
+        return;
+    }
     if (mode == Mode::Audio) {
         audio_.start(parec, {QStringLiteral("--device=@DEFAULT_MONITOR@"), QStringLiteral("--raw"),
                             QStringLiteral("--format=s16le"), QStringLiteral("--rate=48000"),
@@ -288,6 +311,7 @@ void ReactiveLighting::readHelper() {
             if (layout_.lamps.isEmpty()) stop(tr("The lighting helper returned an invalid lamp layout."));
             else {
                 startup_.stop();
+                if (mode_ >= Mode::Breathe) effectTime_.start();
                 status_.clear();
                 Q_EMIT changed();
             }
@@ -355,6 +379,7 @@ void ReactiveLighting::stop(const QString &status) {
     lastFrame_.invalidate();
     lastAudio_.invalidate();
     lastSignal_.invalidate();
+    effectTime_.invalidate();
 #ifdef CENTURION_SCREEN_CAPTURE
     if (screen_) screen_->capture.stop();
 #endif

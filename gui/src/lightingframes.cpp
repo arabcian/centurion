@@ -34,7 +34,9 @@ LampLayout streamLayout(const QJsonObject &status) {
     }
     const double intervalUs = status.value("min_update_us").toDouble();
     if (!(intervalUs >= 0 && intervalUs <= 4294967295.0)) return {};
-    return {std::move(points), std::max(50, int(std::ceil(intervalUs / 1000.0)))};
+    const double width = high.x() - low.x(), height = high.y() - low.y();
+    return {std::move(points), std::max(50, int(std::ceil(intervalUs / 1000.0))),
+            width > 0 && height > 0 ? width / height : 1.0};
 }
 
 static void appendRgb(QByteArray &out, QRgb color) {
@@ -106,6 +108,58 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     }
     out.append('\n');
     return out;
+}
+
+// LampArray effect behavior adapted from Lenovo Legion Toolkit's BasicEffects
+// and AdvancedEffects. Use the detected lamp layout for spatial effects.
+QByteArray effectFrame(const LampLayout &layout, LiveMode mode, double seconds) {
+    constexpr double turn = 2.0 * std::numbers::pi;
+    constexpr QRgb blue = 0xff2864ff, purple = 0xffbd36ff, cyan = 0xff26e6da;
+    const auto smooth = [](double value) { return value * value * (3.0 - 2.0 * value); };
+    const auto blend = [](QRgb from, QRgb to, double weight) {
+        return qRgb(int(std::lround(std::lerp(qRed(from), qRed(to), weight))),
+                    int(std::lround(std::lerp(qGreen(from), qGreen(to), weight))),
+                    int(std::lround(std::lerp(qBlue(from), qBlue(to), weight))));
+    };
+    const auto rainbow = [](double cycles) {
+        return QColor::fromHsvF(float(cycles - std::floor(cycles)), 1.0f, 1.0f).rgb();
+    };
+
+    QByteArray frame;
+    frame.reserve(layout.lamps.size() * 6 + 1);
+    const double breath = 0.2 + 0.8 * smooth(0.5 + 0.5 * std::sin(turn * seconds / 3.0));
+    for (const auto &lamp : layout.lamps) {
+        QRgb color;
+        switch (mode) {
+        case LiveMode::Breathe:
+            color = blend(qRgb(0, 0, 0), cyan, breath);
+            break;
+        case LiveMode::Wave: {
+            const double phase = seconds / 2.0 - lamp.x();
+            color = blend(blue, purple, smooth(0.5 + 0.5 * std::sin(turn * phase)));
+            break;
+        }
+        case LiveMode::Gradient:
+            color = lamp.x() < 0.5 ? blend(cyan, blue, lamp.x() * 2.0)
+                                   : blend(blue, purple, lamp.x() * 2.0 - 1.0);
+            break;
+        case LiveMode::RainbowWave:
+            color = rainbow(lamp.x() - seconds / 5.0);
+            break;
+        case LiveMode::SpiralRainbow: {
+            const double x = lamp.x() - 0.5;
+            const double y = (lamp.y() - 0.5) / layout.aspect;
+            const double angle = std::atan2(y, x) / turn;
+            color = rainbow(angle + seconds / 5.0 + 2.0 * std::hypot(x, y));
+            break;
+        }
+        default:
+            return {};
+        }
+        appendRgb(frame, color);
+    }
+    frame.append('\n');
+    return frame;
 }
 
 QByteArray screenFrame(const LampLayout &layout, const QImage &image) {

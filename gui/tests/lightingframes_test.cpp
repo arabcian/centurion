@@ -40,6 +40,16 @@ int main() {
     check(screenFrame(perKey, image) == "010203000000000000\n", "per-key screen projection uses both axes");
     check(screenFrame(lamps, {}).isEmpty(), "capture failure must not emit a black frame");
 
+    const LampLayout effectLamps{{{0, 0}, {0.25, 0}, {0.5, 0.5}, {1, 1}}, 50, 2.0};
+    const auto gradient = effectFrame(effectLamps, LiveMode::Gradient, 0);
+    check(gradient == "26e6da27a5ed2864ffbd36ff\n", "gradient follows the physical lamp positions");
+    check(gradient == effectFrame(effectLamps, LiveMode::Gradient, 3), "gradient stays static");
+    for (auto mode : {LiveMode::Breathe, LiveMode::Wave, LiveMode::RainbowWave, LiveMode::SpiralRainbow}) {
+        const auto start = effectFrame(effectLamps, mode, 0);
+        check(start.size() == 25 && start.endsWith('\n'), "effect sends one color per lamp");
+        check(start != effectFrame(effectLamps, mode, 0.5), "effect changes over time");
+    }
+
     QByteArray pcm(AudioBlockBytes, '\0');
     bool hasSignal = true;
     check(audioFrame(lamps, pcm, &hasSignal) == "000000000000000000000000\n" && !hasSignal, "digital silence");

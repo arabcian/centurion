@@ -21,7 +21,7 @@ public:
     Q_SIGNAL void failed(const QString &error);
 
 private:
-    enum class Mode { Off, Audio, Screen };
+    using Mode = lighting::LiveMode;
     struct ScreenCapture;
 
     void start(Mode mode);
@@ -35,6 +35,8 @@ private:
     void finishShutdown();
     QString audioTool() const;
     bool screenAvailable() const;
+    bool modeAvailable(Mode mode) const;
+    QList<QPair<Mode, QString>> modes() const;
     bool stopping() const {
         return mode_ == Mode::Off &&
             (helper_->state() != QProcess::NotRunning || audio_.state() != QProcess::NotRunning);
@@ -51,6 +53,7 @@ private:
     QElapsedTimer lastSignal_;
     QElapsedTimer lastFrame_;
     QElapsedTimer screenRate_;
+    QElapsedTimer effectTime_;
     std::unique_ptr<ScreenCapture> screen_;
     lighting::LampLayout layout_;
     QByteArray reply_, pcm_, previousFrame_;

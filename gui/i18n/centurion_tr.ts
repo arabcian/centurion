@@ -30029,6 +30029,26 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
 <context>
     <name>ReactiveLighting</name>
     <message>
+        <source>Breathe</source>
+        <translation>Nefes</translation>
+    </message>
+    <message>
+        <source>Wave</source>
+        <translation>Dalga</translation>
+    </message>
+    <message>
+        <source>Gradient</source>
+        <translation>Renk geçişi</translation>
+    </message>
+    <message>
+        <source>Rainbow wave</source>
+        <translation>Gökkuşağı dalgası</translation>
+    </message>
+    <message>
+        <source>Spiral rainbow</source>
+        <translation>Spiral gökkuşağı</translation>
+    </message>
+    <message>
         <source>Lighting source or keyboard did not respond.</source>
         <translation>Aydınlatma kaynağı veya klavye yanıt vermedi.</translation>
     </message>
