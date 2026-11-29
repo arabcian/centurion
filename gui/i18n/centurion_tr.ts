@@ -30025,4 +30025,88 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
             <translation>Bu açılışta firmware ya da sürücü hatası yok</translation>
         </message>
     </context>
+
+<context>
+    <name>ReactiveLighting</name>
+    <message>
+        <source>Lighting source or keyboard did not respond.</source>
+        <translation>Aydınlatma kaynağı veya klavye yanıt vermedi.</translation>
+    </message>
+    <message>
+        <source>The lighting helper was stopped. Keyboard restoration could not be confirmed.</source>
+        <translation>Aydınlatma yardımcısı durduruldu. Klavye efektinin geri yüklendiği doğrulanamadı.</translation>
+    </message>
+    <message>
+        <source>Could not start the audio monitor.</source>
+        <translation>Ses monitörü başlatılamadı.</translation>
+    </message>
+    <message>
+        <source>The audio monitor disconnected.</source>
+        <translation>Ses monitörünün bağlantısı kesildi.</translation>
+    </message>
+    <message>
+        <source>Could not start the lighting helper.</source>
+        <translation>Aydınlatma yardımcısı başlatılamadı.</translation>
+    </message>
+    <message>
+        <source>The lighting helper disconnected.</source>
+        <translation>Aydınlatma yardımcısının bağlantısı kesildi.</translation>
+    </message>
+    <message>
+        <source>Keyboard restoration could not be confirmed.</source>
+        <translation>Klavye efektinin geri yüklendiği doğrulanamadı.</translation>
+    </message>
+    <message>
+        <source>Live lighting</source>
+        <translation>Canlı aydınlatma</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Kapalı</translation>
+    </message>
+    <message>
+        <source>Audio reactive</source>
+        <translation>Sese duyarlı</translation>
+    </message>
+    <message>
+        <source>Screen color sync</source>
+        <translation>Ekran rengi eşleme</translation>
+    </message>
+    <message>
+        <source>Audio uses the default playback monitor and requires parec. Screen capture uses the primary display on X11 and the desktop screen chooser on supported Wayland builds.</source>
+        <translation>Ses modu varsayılan oynatma monitörünü kullanır ve parec gerektirir. Ekran yakalama X11’de birincil ekranı, desteklenen Wayland derlemelerinde masaüstü ekran seçicisini kullanır.</translation>
+    </message>
+    <message>
+        <source>Audio reactive lighting requires parec and a playback monitor.</source>
+        <translation>Sese duyarlı aydınlatma için parec ve bir oynatma monitörü gerekir.</translation>
+    </message>
+    <message>
+        <source>Screen color sync requires X11 or Wayland screen capture support.</source>
+        <translation>Ekran rengi eşleme için X11 veya Wayland ekran yakalama desteği gerekir.</translation>
+    </message>
+    <message>
+        <source>Starting live lighting…</source>
+        <translation>Canlı aydınlatma başlatılıyor…</translation>
+    </message>
+    <message>
+        <source>Screen capture unavailable: %1</source>
+        <translation>Ekran yakalama kullanılamıyor: %1</translation>
+    </message>
+    <message>
+        <source>Screen capture ended.</source>
+        <translation>Ekran yakalama sona erdi.</translation>
+    </message>
+    <message>
+        <source>The lighting helper returned an invalid lamp layout.</source>
+        <translation>Aydınlatma yardımcısı geçersiz bir lamba yerleşimi döndürdü.</translation>
+    </message>
+    <message>
+        <source>Live lighting requires local access to the LampArray device.</source>
+        <translation>Canlı aydınlatma LampArray aygıtına yerel erişim gerektirir.</translation>
+    </message>
+    <message>
+        <source>Lighting helper: %1</source>
+        <translation>Aydınlatma yardımcısı: %1</translation>
+    </message>
+</context>
 </TS>

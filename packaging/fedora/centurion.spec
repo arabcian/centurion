@@ -28,6 +28,7 @@ BuildRequires:  cmake >= 3.19
 BuildRequires:  gcc-c++
 BuildRequires:  qt6-qtbase-devel
 BuildRequires:  qt6-qtsvg-devel
+BuildRequires:  qt6-qtmultimedia-devel
 BuildRequires:  qt6-linguist
 BuildRequires:  libxkbcommon-devel
 BuildRequires:  systemd-rpm-macros
@@ -39,6 +40,7 @@ Recommends:     nftables
 Recommends:     pigz
 Recommends:     zstd
 Recommends:     vulkan-loader
+Recommends:     pulseaudio-utils
 Suggests:       mangohud
 
 %description

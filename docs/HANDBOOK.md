@@ -161,6 +161,12 @@ Apply when finished — do not apply in a loop (writes go to non-volatile memory
 
 **4-zone RGB keyboards** (older Legion 5 / LOQ / IdeaPad Gaming) get a smaller Lighting tab: effect (static, breath, wave, smooth), brightness, speed and four zone colours, then **Apply**. The keyboard cannot be read back, so the tab shows what it applied last.
 
+On keyboards with a supported **LampArray** interface, select **Live lighting** in the Lighting tab or tray.
+
+- **Audio reactive** uses the default playback monitor and maps frequency bands across the keyboard. Install `parec` (PulseAudio tools) and use PulseAudio or PipeWire's PulseAudio-compatible server.
+- **Screen color sync** samples the primary screen on X11. Wayland needs a build with Qt Multimedia 6.8 or newer, its FFmpeg backend, PipeWire and a desktop ScreenCast portal. Choose a screen when the desktop prompts.
+- Choose **Off** before switching to the other live mode. Stopping the stream returns control to the stored effect. Live frames stay in memory and use local udev access to the keyboard.
+
 ## 9. Health
 
 The sub-tabs are grouped: **Overview**, **Diagnostics** (Monitor, Boot history, Curve stability, Kernel log), **Power** (Sleep, Battery use, dGPU power, Cooling), **Network**, **System info** (SMART and the tool pages) and **Backup**. Health opens on the sub-tab you had open last time.

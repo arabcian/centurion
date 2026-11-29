@@ -1,0 +1,333 @@
+#include "reactivelighting.h"
+#include "privileged.h"
+
+#include <QApplication>
+#include <QComboBox>
+#include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QMenu>
+#include <QPixmap>
+#include <QScreen>
+#include <QSignalBlocker>
+#include <QStandardPaths>
+#include <QStandardItemModel>
+#include <QWidget>
+#ifdef CENTURION_SCREEN_CAPTURE
+#include <QMediaCaptureSession>
+#include <QScreenCapture>
+#include <QVideoFrame>
+#include <QVideoSink>
+#endif
+
+struct ReactiveLighting::ScreenCapture {
+#ifdef CENTURION_SCREEN_CAPTURE
+    QMediaCaptureSession session;
+    QScreenCapture capture;
+    QVideoSink sink;
+#endif
+};
+
+ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent) {
+    startup_.setSingleShot(true);
+    stopTimer_.setSingleShot(true);
+    tick_.setInterval(50);
+    helper_.setStandardErrorFile(QProcess::nullDevice());
+    audio_.setStandardErrorFile(QProcess::nullDevice());
+    audio_.setStandardInputFile(QProcess::nullDevice());
+
+    connect(&startup_, &QTimer::timeout, this, [this] { stop(tr("Lighting source or keyboard did not respond.")); });
+    connect(&stopTimer_, &QTimer::timeout, this, [this] {
+        if (helper_.state() == QProcess::NotRunning) return;
+        if (stopTimer_.interval() == 1500) {
+            helper_.terminate();
+            stopTimer_.start(1000);
+        } else {
+            helper_.kill();
+            status_ = tr("The lighting helper was stopped. Keyboard restoration could not be confirmed.");
+            Q_EMIT failed(status_);
+            Q_EMIT changed();
+        }
+    });
+    connect(&tick_, &QTimer::timeout, this, [this] {
+        if (mode_ == Mode::Audio && !layout_.lamps.isEmpty()) {
+            const auto block = lastAudio_.isValid() && lastAudio_.elapsed() < 250
+                ? pcm_.left((pcm_.size() / 2) * 2).right(lighting::AudioSamples * 2) : QByteArray();
+            submitFrame(lighting::audioFrame(layout_, block));
+        } else if (mode_ == Mode::Screen) {
+            captureScreen();
+        }
+    });
+    connect(&audio_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readAudio);
+    connect(&audio_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (mode_ == Mode::Audio && error == QProcess::FailedToStart) stop(tr("Could not start the audio monitor."));
+    });
+    connect(&audio_, &QProcess::finished, this, [this] {
+        if (mode_ == Mode::Audio) stop(tr("The audio monitor disconnected."));
+        else Q_EMIT changed();
+    });
+    connect(&helper_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (mode_ != Mode::Off && error == QProcess::FailedToStart) stop(tr("Could not start the lighting helper."));
+    });
+    connect(&helper_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readHelper);
+    connect(&helper_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus exitStatus) {
+        readHelper();
+        stopTimer_.stop();
+        if (mode_ != Mode::Off) stop(tr("The lighting helper disconnected."));
+        else if (code != 0 || exitStatus != QProcess::NormalExit) {
+            if (status_.isEmpty()) {
+                status_ = tr("Keyboard restoration could not be confirmed.");
+                Q_EMIT failed(status_);
+            }
+        }
+        Q_EMIT changed();
+    });
+    connect(qApp, &QCoreApplication::aboutToQuit, this, &ReactiveLighting::finishShutdown);
+}
+
+ReactiveLighting::~ReactiveLighting() {
+    finishShutdown();
+}
+
+QString ReactiveLighting::audioTool() const {
+    return QStandardPaths::findExecutable(QStringLiteral("parec"));
+}
+
+bool ReactiveLighting::screenAvailable() const {
+    const auto platform = QGuiApplication::platformName();
+    if (platform == QStringLiteral("xcb"))
+        return qEnvironmentVariable("XDG_SESSION_TYPE") != QStringLiteral("wayland") && QGuiApplication::primaryScreen() != nullptr;
+#ifdef CENTURION_SCREEN_CAPTURE
+    return platform.startsWith(QStringLiteral("wayland"));
+#else
+    return false;
+#endif
+}
+
+QWidget *ReactiveLighting::controls(QWidget *parent) {
+    auto *row = new QWidget(parent);
+    auto *layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto *label = new QLabel(tr("Live lighting"), row);
+    auto *select = new QComboBox(row);
+    label->setBuddy(select);
+    select->addItem(tr("Off"));
+    select->addItem(tr("Audio reactive"));
+    select->addItem(tr("Screen color sync"));
+    select->setToolTip(tr("Audio uses the default playback monitor and requires parec. Screen capture uses the primary display on X11 and the desktop screen chooser on supported Wayland builds."));
+    auto *status = new QLabel(row);
+    status->setTextFormat(Qt::PlainText);
+    status->setWordWrap(true);
+    layout->addWidget(label);
+    layout->addWidget(select);
+    layout->addWidget(status, 1);
+    connect(select, &QComboBox::activated, this, [this](int index) { start(static_cast<Mode>(index)); });
+    const auto refresh = [this, select, status] {
+        const QSignalBlocker blocked(select);
+        select->setCurrentIndex(int(mode_));
+        select->setEnabled(!stopping());
+        auto *items = qobject_cast<QStandardItemModel *>(select->model());
+        items->item(int(Mode::Audio))->setEnabled(mode_ == Mode::Audio || (mode_ == Mode::Off && !audioTool().isEmpty()));
+        items->item(int(Mode::Screen))->setEnabled(mode_ == Mode::Screen || (mode_ == Mode::Off && screenAvailable()));
+        status->setText(status_);
+    };
+    connect(this, &ReactiveLighting::changed, row, refresh);
+    refresh();
+    return row;
+}
+
+void ReactiveLighting::addMenuActions(QMenu *menu) {
+    auto *live = menu->addMenu(tr("Live lighting"));
+    const auto add = [this, live](const QString &label, Mode mode, bool enabled) {
+        auto *action = live->addAction(label, this, [this, mode] { start(mode); });
+        action->setCheckable(true);
+        action->setChecked(mode == mode_);
+        action->setEnabled(enabled && !stopping());
+    };
+    add(tr("Off"), Mode::Off, mode_ != Mode::Off);
+    add(tr("Audio reactive"), Mode::Audio, !audioTool().isEmpty() && mode_ == Mode::Off);
+    add(tr("Screen color sync"), Mode::Screen, screenAvailable() && mode_ == Mode::Off);
+}
+
+void ReactiveLighting::start(Mode mode) {
+    if (mode == Mode::Off) {
+        if (mode_ != Mode::Off) stop({});
+        return;
+    }
+    if (mode_ != Mode::Off || stopping() || audio_.state() != QProcess::NotRunning) {
+        Q_EMIT changed();
+        return;
+    }
+    const QString parec = mode == Mode::Audio ? audioTool() : QString();
+    if (mode == Mode::Audio && parec.isEmpty()) {
+        stop(tr("Audio reactive lighting requires parec and a playback monitor."));
+        return;
+    }
+    if (mode == Mode::Screen && !screenAvailable()) {
+        stop(tr("Screen color sync requires X11 or Wayland screen capture support."));
+        return;
+    }
+    mode_ = mode;
+    status_ = tr("Starting live lighting…");
+    startup_.start(mode == Mode::Screen ? 90000 : 10000);
+    tick_.start();
+    Q_EMIT changed();
+    if (mode == Mode::Audio) {
+        audio_.start(parec, {QStringLiteral("--device=@DEFAULT_MONITOR@"), QStringLiteral("--raw"),
+                            QStringLiteral("--format=s16le"), QStringLiteral("--rate=48000"),
+                            QStringLiteral("--channels=1"), QStringLiteral("--latency-msec=25")}, QIODevice::ReadOnly);
+        return;
+    }
+#ifdef CENTURION_SCREEN_CAPTURE
+    if (QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))) {
+        if (!screen_) {
+            screen_ = std::make_unique<ScreenCapture>();
+            screen_->session.setScreenCapture(&screen_->capture);
+            screen_->session.setVideoSink(&screen_->sink);
+            connect(&screen_->capture, &QScreenCapture::errorOccurred, this, [this](QScreenCapture::Error, const QString &error) {
+                if (mode_ == Mode::Screen) stop(tr("Screen capture unavailable: %1").arg(error));
+            });
+            connect(&screen_->capture, &QScreenCapture::activeChanged, this, [this](bool active) {
+                if (!active && mode_ == Mode::Screen) stop(tr("Screen capture ended."));
+            });
+            connect(&screen_->sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
+                if (mode_ != Mode::Screen || !frame.isValid() || (screenRate_.isValid() && screenRate_.elapsed() < 100)) return;
+                screenRate_.start();
+                screenImage(frame.toImage());
+            });
+        }
+        screen_->capture.start();
+    }
+#endif
+}
+
+void ReactiveLighting::startHelper() {
+    if (helper_.state() != QProcess::NotRunning || mode_ == Mode::Off) return;
+    startup_.start(10000);
+    helper_.start(privileged::helperPath(QStringLiteral("lighting-helper")),
+                  {QStringLiteral("stream"), QStringLiteral("--layout")});
+}
+
+void ReactiveLighting::readHelper() {
+    reply_.append(helper_.readAllStandardOutput());
+    constexpr qsizetype maxReply = 65536;
+    while (true) {
+        const qsizetype newline = reply_.indexOf('\n');
+        if (newline < 0) break;
+        if (newline > maxReply) {
+            reply_.clear();
+            if (mode_ != Mode::Off) stop(tr("The lighting helper returned an invalid lamp layout."));
+            return;
+        }
+        const auto reply = QJsonDocument::fromJson(reply_.left(newline)).object();
+        reply_.remove(0, newline + 1);
+        if (mode_ == Mode::Off) {
+            if (!reply.value("ok").toBool() && status_.isEmpty()) {
+                status_ = tr("Keyboard restoration could not be confirmed.");
+                Q_EMIT failed(status_);
+                Q_EMIT changed();
+            }
+            continue;
+        }
+        if (!reply.value("ok").toBool()) {
+            const auto error = reply.value("error").toString();
+            stop(reply.value("denied").toBool() ? tr("Live lighting requires local access to the LampArray device.")
+                 : error.isEmpty() ? tr("The lighting helper returned an invalid lamp layout.")
+                                   : tr("Lighting helper: %1").arg(error));
+            continue;
+        }
+        if (reply.value("streaming").toBool()) {
+            layout_ = lighting::streamLayout(reply);
+            if (layout_.lamps.isEmpty()) stop(tr("The lighting helper returned an invalid lamp layout."));
+            else {
+                startup_.stop();
+                status_.clear();
+                Q_EMIT changed();
+            }
+        }
+    }
+    if (reply_.size() > maxReply) {
+        reply_.clear();
+        if (mode_ != Mode::Off) stop(tr("The lighting helper returned an invalid lamp layout."));
+    }
+}
+
+void ReactiveLighting::readAudio() {
+    const auto bytes = audio_.readAllStandardOutput();
+    if (mode_ != Mode::Audio || bytes.isEmpty()) return;
+    pcm_.append(bytes);
+    const auto overflow = pcm_.size() - lighting::AudioSamples * 2;
+    if (overflow > 0) pcm_.remove(0, (overflow / 2) * 2);
+    lastAudio_.start();
+    if (pcm_.size() >= lighting::AudioSamples * 2) startHelper();
+}
+
+void ReactiveLighting::captureScreen() {
+    if (QGuiApplication::platformName() == QStringLiteral("xcb") &&
+        (!screenRate_.isValid() || screenRate_.elapsed() >= 100)) {
+        screenRate_.start();
+        auto *screen = QGuiApplication::primaryScreen();
+        const QImage image = screen ? screen->grabWindow(0).toImage() : QImage{};
+        if (image.isNull()) { stop(tr("Screen capture ended.")); return; }
+        screenImage(image);
+    }
+    if (!layout_.lamps.isEmpty() && !captured_.isNull() && submitFrame(lighting::screenFrame(layout_, captured_))) {
+        captured_ = {};
+    }
+}
+
+void ReactiveLighting::screenImage(const QImage &image) {
+    if (image.isNull()) return;
+    captured_ = image.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    startHelper();
+}
+
+bool ReactiveLighting::submitFrame(const QByteArray &frame) {
+    if (frame == previousFrame_) return true;
+    if (helper_.state() != QProcess::Running || helper_.bytesToWrite() != 0 ||
+        (lastFrame_.isValid() && lastFrame_.elapsed() < layout_.intervalMs)) return false;
+    if (helper_.write(frame) == frame.size()) {
+        previousFrame_ = frame;
+        lastFrame_.start();
+        return true;
+    }
+    return false;
+}
+
+void ReactiveLighting::stop(const QString &status) {
+    mode_ = Mode::Off;
+    status_ = status;
+    startup_.stop();
+    tick_.stop();
+    layout_ = {};
+    pcm_.clear();
+    captured_ = {};
+    previousFrame_.clear();
+    reply_.clear();
+    screenRate_.invalidate();
+    lastFrame_.invalidate();
+    lastAudio_.invalidate();
+#ifdef CENTURION_SCREEN_CAPTURE
+    if (screen_) screen_->capture.stop();
+#endif
+    if (audio_.state() != QProcess::NotRunning) audio_.kill();
+    if (helper_.state() != QProcess::NotRunning && !stopTimer_.isActive()) {
+        helper_.closeWriteChannel();
+        stopTimer_.start(1500);
+    }
+    if (!status_.isEmpty()) Q_EMIT failed(status_);
+    Q_EMIT changed();
+}
+
+void ReactiveLighting::finishShutdown() {
+    if (mode_ != Mode::Off) stop({});
+    if (helper_.state() != QProcess::NotRunning && !helper_.waitForFinished(1000)) {
+        helper_.terminate();
+        if (!helper_.waitForFinished(1000)) {
+            helper_.kill();
+            helper_.waitForFinished(1000);
+        }
+    }
+    if (audio_.state() != QProcess::NotRunning) audio_.waitForFinished(1000);
+}

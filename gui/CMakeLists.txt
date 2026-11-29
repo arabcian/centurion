@@ -27,6 +27,15 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Svg DBus)
 # Qt Linguist (lrelease) compiles the translations into the executable. Optional: without it the
 # program builds in English only.
 find_package(Qt6 6.4 OPTIONAL_COMPONENTS LinguistTools)
+find_package(Qt6Multimedia 6.8 QUIET)
+if(TARGET Qt6::Multimedia)
+    # Keep Qt Multimedia's compile requirements local to the capture implementation.
+    set_property(SOURCE src/reactivelighting.cpp APPEND PROPERTY
+        INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:Qt6::Multimedia,INTERFACE_INCLUDE_DIRECTORIES>")
+    set_property(SOURCE src/reactivelighting.cpp APPEND PROPERTY COMPILE_DEFINITIONS CENTURION_SCREEN_CAPTURE)
+    add_library(centurion-screen-capture INTERFACE)
+    target_link_libraries(centurion-screen-capture INTERFACE "$<LINK_ONLY:Qt6::Multimedia>")
+endif()
 
 # Where the root helpers live. Must match the polkit exec.path annotations.
 set(CENTURION_HELPER_DIR "/usr/libexec/centurion" CACHE PATH "Installed root helper directory")
@@ -71,6 +80,7 @@ add_executable(centurion
     src/bootadvisor.cpp  src/bootadvisor.h
     src/bundle.cpp       src/bundle.h
     src/lighting.cpp     src/lighting.h
+    src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/lightingframes.h
     src/canvasviewport.h src/lightingpreview.h src/zone4canvas.h src/lightingtab.cpp  src/lightingtab.h
     src/zone4tab.cpp     src/zone4tab.h
     src/kblayout.cpp     src/kblayout.h
@@ -267,6 +277,9 @@ elseif(NOT CENTURION_PGO STREQUAL "")
     message(FATAL_ERROR "CENTURION_PGO must be '', 'generate' or 'use'")
 endif()
 target_link_libraries(centurion PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::DBus ${CMAKE_DL_LIBS})
+if(TARGET centurion-screen-capture)
+    target_link_libraries(centurion PRIVATE centurion-screen-capture)
+endif()
 
 # Lighting tab key legends from the active XKB layout (TR-Q İ/Ş/Ğ…). Optional:
 # without it the keyboard drawing uses fixed US legends.
@@ -457,6 +470,19 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-gpustress-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-gpustress-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME gpustress COMMAND centurion-gpustress-test)
+    add_executable(centurion-lightingframes-test tests/lightingframes_test.cpp src/lightingframes.cpp)
+    target_link_libraries(centurion-lightingframes-test PRIVATE Qt6::Gui)
+    target_compile_definitions(centurion-lightingframes-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME lightingframes COMMAND centurion-lightingframes-test)
+    add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
+        src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp)
+    target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-reactivelighting-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")
+    if(TARGET centurion-screen-capture)
+        target_link_libraries(centurion-reactivelighting-test PRIVATE centurion-screen-capture)
+    endif()
+    add_test(NAME reactivelighting COMMAND centurion-reactivelighting-test)
+    set_tests_properties(reactivelighting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
     add_executable(centurion-cpustress-test tests/cpustress_test.cpp src/cpustress.cpp src/cpustress.h)
     target_link_libraries(centurion-cpustress-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-cpustress-test PRIVATE QT_NO_KEYWORDS)

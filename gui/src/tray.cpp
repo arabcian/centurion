@@ -9,6 +9,7 @@
 #include "hometab.h"
 #include "inteltab.h"
 #include "lightingtab.h"
+#include "reactivelighting.h"
 #include "mainwindow.h"
 #include "notifyprefs.h"
 #include "nvidiatab.h"
@@ -64,6 +65,8 @@ QIcon appIcon(int size) {
 }
 
 Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(new QMenu), notifier_(new Notifier(this)) {
+    if (auto *reactive = win_->reactiveLighting())
+        connect(reactive, &ReactiveLighting::failed, this, [this](const QString &msg) { notify(tr("Keyboard lighting"), msg); });
     setToolTip("Centurion");
     // Rebuilt on every open: profiles can change behind our back.
     connect(menu_, &QMenu::aboutToShow, this, &Tray::rebuild);
@@ -444,6 +447,8 @@ void Tray::rebuild() {
         notify(tr("Optimizations"), tr("Restoring original values…"));
     });
     om->setEnabled(!opt->busy());
+
+    if (auto *reactive = win_->reactiveLighting()) reactive->addMenuActions(menu_);
 
     // Keyboard lighting (Spectrum controller) — immediate, no cooldown needed.
     if (LightingTab *lt = win_->lighting()) {

@@ -17,6 +17,7 @@
 #include "inteltab.h"
 #include "lighting.h"
 #include "lightingtab.h"
+#include "reactivelighting.h"
 #include "nvidiatab.h"
 #include "optimizetab.h"
 #include "ryzentab.h"
@@ -191,10 +192,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     }
     optimize_ = new OptimizeTab;
     tabs_->addTab(optimize_, tr("Optimizations"));
+    if (lighting::lampArrayPresent()) reactiveLighting_ = new ReactiveLighting(this);
     // Per-key RGB keyboard (Legion Gen10 Spectrum controller) — only when present.
     if (lighting::present()) {
         lighting_ = new LightingTab;
         tabs_->addTab(lighting_, tr("Lighting"));
+        if (reactiveLighting_)
+            static_cast<QVBoxLayout *>(lighting_->layout())->insertWidget(2, reactiveLighting_->controls(lighting_));
         // Fn+Space cycles the brightness inside the EC; its WMI notification (d0 and e8, both per press) is the
         // only sign of it. Coalesced, and late enough for the controller to report the new level.
         auto *acpi = new AcpiEvents(this);
@@ -207,7 +211,16 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         });
     } else if (lighting::zone4Present()) {
         // Older 4-zone RGB keyboard: its own, much smaller page under the same tab name.
-        tabs_->addTab(new Zone4Tab, tr("Lighting"));
+        auto *zone = new Zone4Tab;
+        tabs_->addTab(zone, tr("Lighting"));
+        if (reactiveLighting_)
+            static_cast<QVBoxLayout *>(zone->layout())->insertWidget(1, reactiveLighting_->controls(zone));
+    } else if (reactiveLighting_) {
+        auto *page = new QWidget;
+        auto *layout = new QVBoxLayout(page);
+        layout->addWidget(reactiveLighting_->controls(page));
+        layout->addStretch();
+        tabs_->addTab(page, tr("Lighting"));
     }
     health_ = new HealthTab;
     tabs_->addTab(health_, tr("Health"));

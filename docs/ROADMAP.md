@@ -1,7 +1,6 @@
 # Centurion: Yol haritası (özellik 1–9)
 
-Kapsam: istenen 9 özelliğin durumu. Uygulananlar: 1, 2, 5, 6, 7, 8 ve 9'un AUR / COPR kısmı.
-Ertelenen: Flatpak. 3 ve 4'ün donanım engeli kalktı (LampArray arayüzü, aşağıda); sıradaki adım akış yardımcısının donanım testi.
+Bu yol haritası istenen dokuz özelliği kapsar. 3 ve 4 için LampArray canlı aydınlatma akışları uygulandı. Fiziksel klavye kabulü ve performans ölçümü açık. Flatpak ertelendi.
 
 ## Durum tablosu
 
@@ -10,8 +9,8 @@ Ertelenen: Flatpak. 3 ve 4'ün donanım engeli kalktı (LampArray arayüzü, aş
 | 1 | Sahne başına global kısayol | ✅ Yapıldı | `gui/src/shortcuts.*` (GlobalShortcuts portalı), Scenes → *Shortcut* | — | QtDBus, xdg-desktop-portal ≥ 1.18 |
 | 1b | Fn+Q'ya özel davranış | ❌ Kapsam dışı | Fn+Q'yu EC işliyor; uygulama yalnızca sonradan profil değişikliğini görüyor. Kullanıcı kararıyla düşürüldü | — | — |
 | 2 | MangoHud katmanı | ✅ Yapıldı | `centurion-gamemode OVERLAY`, `gui/src/mangohud.*`, Scenes → MangoHud kutusu | — | MangoHud |
-| 3 | Sese duyarlı aydınlatma | 🔓 Engel kalktı (LampArray, c193) | Geçici (RAM) yol: HID LampArray arayüzü; `lighting-helper stream` yazıldı, donanımda çalıştırılmadı | 2–3 gün | Akış yardımcısının donanım testi |
-| 4 | Ekran rengi senkronu | 🔓 Engel kalktı (LampArray, c193) | 3 ile aynı yol; ayrıca ScreenCast/PipeWire akışı | 3–4 gün (3'ten sonra) | 3'ün akış yardımcısı |
+| 3 | Sese duyarlı aydınlatma | Kodda; fiziksel kabul açık | Lighting ve tepsi → Live lighting; `parec` üzerinden oynatma monitörü → FFT → HID LampArray | — | LampArray, PulseAudio veya PipeWire-Pulse |
+| 4 | Ekran rengi senkronu | Kodda; fiziksel kabul açık | Lighting ve tepsi → Live lighting; X11 birincil ekranı veya Wayland ekran seçicisi | — | LampArray. Wayland'da Qt Multimedia, ScreenCast portalı ve PipeWire |
 | 5 | Uyku teşhisi önerileri | ✅ Yapıldı | `gui/src/sleepadvice.*`, Health → Sleep → *Suggestion* | — | centurion-sleep-log hook |
 | 6 | D-Bus API | ✅ Yapıldı | `gui/src/dbusapi.*`, `com.centurion.Centurion` | — | QtDBus |
 | 7 | Masaüstü bildirimleri (eylem düğmeli) | ✅ Yapıldı | `gui/src/notify.*`; *Undo* (eğri koruması), *Re-apply* (drift), *Details* (sahne hatası) | — | QtDBus |
@@ -19,7 +18,7 @@ Ertelenen: Flatpak. 3 ve 4'ün donanım engeli kalktı (LampArray arayüzü, aş
 | 9 | AUR / COPR | ✅ Yapıldı | `packaging/arch/`, `packaging/fedora/`, ortak düzen `packaging/install-files.sh` | — | — |
 | 9b | Flatpak | ⏸ Ertelendi | Sandbox'tan `pkexec` için `flatpak-spawn --host` gerekir, bu da sandbox'ı fiilen kaldırır | 3+ gün | Dar bir D-Bus system servisi (mimari değişiklik) |
 
-Kalan sıra: **akış yardımcısının donanım testi → 3 → 4 → Flatpak (gerekirse)**.
+Sırada **fiziksel LampArray ve performans doğrulaması** var. Flatpak daha sonra gerekirse değerlendirilecek.
 
 ---
 
@@ -34,36 +33,16 @@ efektine döndü). 319 lamba (0–101 tuşlar, 102–318 ön/arka şeritler), en
 Sürücü: `crates/centurion-spectrum/src/lamparray.rs`. 4 bölgeli (33 bayt) klavyede sürekli yazma
 hâlâ donanımda doğrulanmadı.
 
-**Plan.**
-1. ~~*Araştırma (Spectrum)*~~: gerek kalmadı (LampArray).
-2. *Akış yardımcısı* (yazıldı, donanım testi bekliyor): `lighting-helper stream`; uaccess ile
-   pkexec'siz, stdin'den satır başına bir kare, en fazla cihazın 32,2 ms aralığında gösterir
-   (araya girenler atlanır), çıkışta / SIGTERM'de autonomous mode'u geri açar, profil belleğine
-   yazmaz. SIGKILL sonrası için `{"op":"la_restore"}`.
-3. *Ses:* PipeWire monitor kaynağından yakalama (`pw-record --target @DEFAULT_SINK@.monitor`
-   ya da libpipewire), 1024 örneklik FFT, bant enerjisi → renk. 4 bölgede 4 bant,
-   Spectrum'da sütun başına bant.
-4. *Arayüz:* Lighting sekmesinde "Audio reactive" anahtarı. Sahnelere bağlanmaz (sürekli
-   süreç), tepsiden aç/kapa.
+**Uygulama.** `lighting-helper stream --layout` lamba konumlarını bildirir ve bekleyen en güncel kareyi tutar. Yerel udev erişimiyle çalışır. Çıkışta veya SIGTERM'de kontrolü kayıtlı efekte döndürür. SIGKILL sonrası için `{"op":"la_restore"}` kullanılabilir. `parec` varsayılan oynatma monitörünü okur. 1024 örneklik FFT bant enerjisini renk ve parlaklığa dönüştürür. Dört lambalı LampArray'de dört bant kullanılır. Lighting ve tepsiden açılıp kapatılır.
 
 **Kabul ölçütü:** 1 saatlik çalışmada CB yazma sayısı 0 (helper sayacı), CPU < %2,
 gecikme < 50 ms.
 
 ## 4. Ekran rengi senkronu (ambient)
 
-**Engel:** 3 ile aynı, kalktı (LampArray akış yardımcısı).
+**Uygulama.** X11'de birincil ekran Qt ile yakalanır. Wayland'da Qt Multimedia'nın ekran yakalama desteği masaüstünün ScreenCast portalı ve PipeWire üzerinden çalışır. Ekranı kullanıcı seçer. Kareler en çok 10 Hz'de 64×36'ya küçültülür. Lamba konumlarına göre şerit veya bölge renkleri hesaplanır. Tek akış aynı anda bir modu çalıştırır.
 
-**Plan.**
-1. *Wayland:* `org.freedesktop.portal.ScreenCast` (CreateSession → SelectSources monitor →
-   Start). PipeWire düğümü `restore_token` ile saklanırsa izin bir kez sorulur. Kareler
-   libpipewire ile ~10 Hz, küçük çözünürlükte (`SPA_PARAM_Format` 64×36) alınır.
-2. *X11:* XShm `XShmGetImage`, 10 Hz, kök pencere, aynı küçültme.
-3. Ekranı 4 dikey şeride (4 bölge) ya da klavye ızgarasına (Spectrum) böl, ortalama renk
-   al, 3'teki akış yardımcısına gönder.
-4. Ses ve ekran modları aynı anda açık olamaz; tek bir "host-driven lighting" yöneticisi
-   olur.
-
-**Kabul ölçütü:** 10 Hz'te CPU < %3. Portal izni oturum başına en fazla bir kez sorulur.
+Kabul için 10 Hz'te CPU kullanımı %3'ün altında olmalı ve gerçek Wayland ekran seçimi doğrulanmalı. Portal izni her yeni yakalama oturumunda masaüstü tarafından yönetilir.
 
 ## 7. Masaüstü bildirimleri (eylem düğmeli) — yapıldı
 
