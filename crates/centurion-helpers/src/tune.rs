@@ -2110,35 +2110,9 @@ pub fn best_effort(t: &Tunable) -> bool {
 // ── command-backed targets (Wi-Fi power save, sched_ext) ─────────────────
 
 /// Runs a root-trusted binary with a clean environment and a hard timeout.
-/// Returns (success, stdout). Never a shell; stdin/stderr closed.
 pub(crate) fn run_tool(bin: &Path, args: &[&str], timeout: std::time::Duration) -> Option<(bool, String)> {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
-    let mut child = Command::new(bin).args(args).env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
-        .env("LC_ALL", "C").current_dir("/").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
-        .spawn().ok()?;
-    let mut out = child.stdout.take()?;
-    // The reader hands over the output at stdout EOF (the tool exited or closed
-    // it); the caller waits on that with a timeout instead of polling try_wait()
-    // every 10 ms — `iw … get power_save` answers in ~1 ms, so every describe
-    // used to pay a 10 ms floor per Wi-Fi interface.
-    let (tx, rx) = std::sync::mpsc::sync_channel(1);
-    std::thread::spawn(move || {
-        let mut v = Vec::new();
-        let _ = (&mut out).take(64 * 1024).read_to_end(&mut v);
-        let _ = tx.send(v);
-    });
-    let Ok(bytes) = rx.recv_timeout(timeout) else { crate::kill_reap(&mut child); return None; };
-    // stdout closed; the exit follows at once (or it closed stdout early and hangs: bounded).
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break st,
-            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
-            _ => { crate::kill_reap(&mut child); return None; }
-        }
-    };
-    Some((status.success(), String::from_utf8_lossy(&bytes).into_owned()))
+    let out = crate::child_output::run(bin, args, timeout, 64 * 1024).ok()?;
+    Some((out.code == Some(0), out.stdout))
 }
 
 fn iw() -> Option<PathBuf> {
@@ -4299,6 +4273,14 @@ mod tests {
         assert!(is_irq_file(Path::new("/proc/irq/42/smp_affinity_list")));
         assert!(!is_irq_file(Path::new("/proc/irq/default_smp_affinity")));
         assert!(!is_irq_file(Path::new("/proc/irq/1/../2/smp_affinity_list")));
+    }
+
+    #[test]
+    fn command_result_does_not_wait_for_a_descendants_pipe() {
+        let started = std::time::Instant::now();
+        let output = run_tool(Path::new("/bin/sh"), &["-c", "sleep 5 & printf ready"], std::time::Duration::from_secs(2));
+        assert_eq!(output, Some((true, "ready".to_owned())));
+        assert!(started.elapsed() < std::time::Duration::from_secs(4));
     }
 
     #[test]
