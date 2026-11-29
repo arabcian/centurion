@@ -48,21 +48,13 @@ int main() {
     constexpr QRgb colors[4]{0xffff0000, 0xff00ff00, 0xff0000ff, 0xff808080};
     for (int y = 0; y < image.height(); ++y)
         for (int x = 0; x < image.width(); ++x) image.setPixel(x, y, colors[x / 16]);
-    check(screenFrame(lamps, image) == "ff000000ff000000ff989898\n", "4-zone screen projection");
+    check(screenFrame(lamps, image) == "ff000000ff000000ffbcbcbc\n", "4-zone screen projection");
     image.fill(Qt::black);
     for (int y = 0; y < 9; ++y)
         for (int x = 56; x < 64; ++x) image.setPixel(x, y, qRgb(1, 2, 3));
     const LampLayout perKey{{{1, 0}, {1, 1}, {0, 0}}};
-    check(screenFrame(perKey, image) == "000509000000000000\n", "per-key screen projection uses both axes");
+    check(screenFrame(perKey, image) == "001628000000000000\n", "per-key screen projection uses both axes");
     check(screenFrame(lamps, {}).isEmpty(), "capture failure must not emit a black frame");
-
-    const LampLayout effectLamps{{{0, 0}, {0.25, 0}, {0.5, 0.5}, {1, 1}}, 50, 2.0};
-    {
-        const auto mode = LiveMode::SpiralRainbow;
-        const auto start = effectFrame(effectLamps, mode, 0);
-        check(start.size() == 25 && start.endsWith('\n'), "effect sends one color per lamp");
-        check(start != effectFrame(effectLamps, mode, 0.5), "effect changes over time");
-    }
 
     QByteArray pcm(AudioBlockBytes, '\0');
     bool hasSignal = true;
@@ -179,13 +171,15 @@ int main() {
     const QColor core(key(bloom, 7, 2)), rim(key(bloom, 0, 0));
     check(core.value() > 200 && rim.value() > 0 && std::abs(core.hsvHue() - rim.hsvHue()) > 60,
           "bass bloom changes colour from its core to its rim");
-    const auto spiral = effectFrame(keyboard, LiveMode::SpiralRainbow, 1.3);
+    check(audioFrame(keyboard, silence, nullptr, nullptr, LiveMode::SpiralRainbow) == QByteArray(keys.size() * 6, '0') + '\n',
+          "live spiral waits for sound");
+    const auto spiral = audioFrame(keyboard, pcm, nullptr, nullptr, LiveMode::SpiralRainbow);
     int brightest = 0, dimmest = 255;
     for (int i = 0; i < keys.size(); ++i) {
         brightest = std::max(brightest, QColor(lampColor(spiral, i)).value());
         dimmest = std::min(dimmest, QColor(lampColor(spiral, i)).value());
     }
-    check(brightest == 255 && dimmest < 120, "spiral arms stand out against darker valleys");
+    check(brightest > 210 && dimmest < brightest / 2, "spiral arms stand out against darker valleys");
 
     MotionHistory motion;
     image.fill(Qt::black);
@@ -204,7 +198,7 @@ int main() {
     for (int y = 0; y < 36; ++y)
         for (int x = 0; x < 4; ++x) image.setPixelColor(x, y, Qt::red);
     const auto glass = screenFrame(lamps, image, LiveMode::StainedGlass);
-    check(glass == "ff00006b6b6b6b6b6b6b6b6b\n", "stained glass preserves a red accent among neutral tiles");
+    check(glass == "ff00009a9a9a9a9a9a9a9a9a\n", "stained glass preserves a red accent among neutral tiles");
     const QColor accent(lampColor(screenFrame(lamps, image), 0));
     check(accent.red() > 4 * accent.green(), "screen sync lets a coloured detail lead a grey tile");
     image.fill(qRgb(150, 100, 100));

@@ -24,7 +24,7 @@ enum class LiveMode { Off, Audio, Screen, BassBloom, ScreenEdge, SpiralRainbow, 
 
 struct LampLayout {
     QVector<QPointF> lamps;
-    int intervalMs = 50;
+    int intervalMs = 25;
     double aspect = 1.0;
 };
 
@@ -61,7 +61,6 @@ struct MotionHistory {
 LampLayout streamLayout(const QJsonObject &status);
 QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal = nullptr,
                       AudioLevels *levels = nullptr, LiveMode mode = LiveMode::Audio);
-QByteArray effectFrame(const LampLayout &layout, LiveMode mode, double seconds);
 QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode = LiveMode::Screen,
                        MotionHistory *motion = nullptr);
 

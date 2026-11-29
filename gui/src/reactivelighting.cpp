@@ -24,7 +24,7 @@
 
 namespace {
 bool usesAudio(lighting::LiveMode mode) {
-    return mode == lighting::LiveMode::Audio || mode == lighting::LiveMode::BassBloom
+    return mode == lighting::LiveMode::Audio || mode == lighting::LiveMode::SpiralRainbow || mode == lighting::LiveMode::BassBloom
         || mode == lighting::LiveMode::SoundLoom || mode == lighting::LiveMode::StereoWings
         || mode == lighting::LiveMode::CrossEcho || mode == lighting::LiveMode::VinylGroove
         || mode == lighting::LiveMode::Pendulum || mode == lighting::LiveMode::ChordGarden
@@ -51,7 +51,8 @@ struct ReactiveLighting::ScreenCapture {
 ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent) {
     startup_.setSingleShot(true);
     stopTimer_.setSingleShot(true);
-    tick_.setInterval(50);
+    tick_.setTimerType(Qt::PreciseTimer);
+    tick_.setInterval(25);
     helper_->setStandardErrorFile(QProcess::nullDevice());
     audio_.setStandardErrorFile(QProcess::nullDevice());
     audio_.setStandardInputFile(QProcess::nullDevice());
@@ -71,7 +72,7 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent) {
     });
     connect(&tick_, &QTimer::timeout, this, [this] {
         if (usesAudio(mode_) && !layout_.lamps.isEmpty()) {
-            const auto block = lastAudio_.isValid() && lastAudio_.elapsed() < 250
+            const auto block = lastAudio_.isValid() && lastAudio_.elapsed() < 75
                 ? pcm_.left((pcm_.size() / lighting::AudioSampleBytes) * lighting::AudioSampleBytes)
                       .right(lighting::AudioBlockBytes) : QByteArray();
             bool hasSignal;
@@ -85,8 +86,7 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent) {
             }
         } else if (usesScreen(mode_)) {
             captureScreen();
-        } else if (mode_ == Mode::SpiralRainbow && effectTime_.isValid()) {
-            submitFrame(lighting::effectFrame(layout_, mode_, effectTime_.elapsed() / 1000.0));
+
         }
     });
     connect(&audio_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readAudio);
@@ -259,16 +259,12 @@ void ReactiveLighting::start(Mode mode) {
     usingPkexec_ = false;
     status_ = tr("Starting live lighting…");
     startup_.start(usesScreen(mode) ? 90000 : 10000);
-    tick_.start();
+    tick_.start(25);
     Q_EMIT changed();
-    if (mode == Mode::SpiralRainbow) {
-        startHelper();
-        return;
-    }
     if (usesAudio(mode)) {
         audio_.start(parec, {QStringLiteral("--device=@DEFAULT_MONITOR@"), QStringLiteral("--raw"),
                             QStringLiteral("--format=s16le"), QStringLiteral("--rate=48000"),
-                            QStringLiteral("--channels=%1").arg(lighting::AudioChannels), QStringLiteral("--latency-msec=25")}, QIODevice::ReadOnly);
+                            QStringLiteral("--channels=%1").arg(lighting::AudioChannels), QStringLiteral("--latency-msec=12")}, QIODevice::ReadOnly);
         return;
     }
 #ifdef CENTURION_SCREEN_CAPTURE
@@ -284,7 +280,7 @@ void ReactiveLighting::start(Mode mode) {
                 if (!active && usesScreen(mode_)) stop(tr("Screen capture ended."));
             });
             connect(&screen_->sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
-                if (!usesScreen(mode_) || !frame.isValid() || (screenRate_.isValid() && screenRate_.elapsed() < 100)) return;
+                if (!usesScreen(mode_) || !frame.isValid() || (screenRate_.isValid() && screenRate_.elapsed() < std::max(25, layout_.intervalMs))) return;
                 screenRate_.start();
                 screenImage(frame.toImage());
             });
@@ -338,8 +334,8 @@ void ReactiveLighting::readHelper() {
             layout_ = lighting::streamLayout(reply);
             if (layout_.lamps.isEmpty()) stop(tr("The lighting helper returned an invalid lamp layout."));
             else {
+                tick_.setInterval(std::min(layout_.intervalMs, 250));
                 startup_.stop();
-                if (mode_ == Mode::SpiralRainbow) effectTime_.start();
                 status_.clear();
                 Q_EMIT changed();
             }
@@ -363,7 +359,7 @@ void ReactiveLighting::readAudio() {
 
 void ReactiveLighting::captureScreen() {
     if (QGuiApplication::platformName() == QStringLiteral("xcb") &&
-        (!screenRate_.isValid() || screenRate_.elapsed() >= 100)) {
+        (!screenRate_.isValid() || screenRate_.elapsed() >= std::max(25, layout_.intervalMs))) {
         screenRate_.start();
         auto *screen = QGuiApplication::primaryScreen();
         const QImage image = screen ? screen->grabWindow(0).toImage() : QImage{};
@@ -410,7 +406,6 @@ void ReactiveLighting::stop(const QString &status) {
     lastFrame_.invalidate();
     lastAudio_.invalidate();
     lastSignal_.invalidate();
-    effectTime_.invalidate();
     levels_ = {};
     motion_ = {};
 #ifdef CENTURION_SCREEN_CAPTURE

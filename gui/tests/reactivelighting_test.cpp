@@ -135,12 +135,12 @@ print('{"ok":true,"frames":1}', flush=True)
           "cancelled authorization reports its cause without streaming");
     qunsetenv("CENTURION_TEST_NEEDS_AUTH");
     qunsetenv("CENTURION_TEST_CANCEL_AUTH");
-    qputenv("CENTURION_TEST_PRESET", "1");
+
     check(QFile::remove(eofPath), "reset EOF marker before effect");
     const int effect = select->findText("Spiral rainbow");
     check(effect >= 0, "LampArray effect is available in the live lighting menu");
     select->activated(effect);
-    check(waitFor([&] { return QFile::exists(framePath); }), "effect sends color without audio or screen capture");
+    check(waitFor([&] { return QFile::exists(framePath); }), "audio spiral streams silence through the playback monitor");
     select->activated(0);
     check(waitFor([&] { return QFile::exists(eofPath) && select->isEnabled(); }), "effect restores on EOF");
 }
