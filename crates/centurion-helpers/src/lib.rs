@@ -65,6 +65,7 @@ pub mod power;
 pub mod ryzen_mon;
 pub mod smu;
 pub mod stream;
+pub mod child_output;
 pub mod tools;
 pub mod trends;
 pub mod traffic;
