@@ -220,9 +220,26 @@ fn valid_entry(s: &str) -> bool { !s.is_empty() && s.len() <= 512 && !s.chars().
 
 impl Config {
     pub fn load() -> Result<Config, String> {
-        if !Path::new(CONF_FILE).exists() { return Ok(Config::default()); }
+        if matches!(std::fs::symlink_metadata(CONF_FILE), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+            return Ok(Config::default());
+        }
         let text = crate::read_root_file(CONF_FILE, CONF_MAX).ok_or_else(|| format!("{CONF_FILE} is not a root-owned regular file"))?;
         let v: Value = serde_json::from_str(&text).map_err(|e| format!("{CONF_FILE}: {e}"))?;
+        Self::from_json(&v)
+    }
+
+    fn from_json(v: &Value) -> Result<Config, String> {
+        if !v.is_object() { return Err(format!("{CONF_FILE}: expected a configuration object")); }
+        for key in ["guard", "allow_lan", "log_conns", "traffic"] {
+            if v.get(key).is_some_and(|value| !value.is_boolean()) {
+                return Err(format!("{CONF_FILE}: {key} must be a boolean"));
+            }
+        }
+        for key in ["whitelist", "block_apps", "blacklist"] {
+            if v.get(key).is_some_and(|value| !value.as_array().is_some_and(|entries| entries.iter().all(Value::is_string))) {
+                return Err(format!("{CONF_FILE}: {key} must be an array of strings"));
+            }
+        }
         let strs = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect::<Vec<_>>()).unwrap_or_default();
         let blacklist: Vec<Net> = strs("blacklist").iter().filter_map(|s| Net::parse(s)).take(MAX_BLACKLIST).collect();
         let have: HashSet<String> = blacklist.iter().map(Net::to_string).collect();
@@ -2537,6 +2554,16 @@ mod tests {
         let mut stale = good.clone();
         stale["revision"] = json!("old");
         assert_eq!(reload_state(&revision, &stale), ReloadState::Pending);
+    }
+
+    #[test]
+    fn malformed_config_is_not_an_empty_policy() {
+        for value in [Value::Null, json!([]), json!(true), json!("disabled"),
+                      json!({"guard": "true"}), json!({"blacklist": "192.0.2.1"}),
+                      json!({"block_apps": [false]})] {
+            assert!(Config::from_json(&value).is_err());
+        }
+        assert_eq!(Config::from_json(&json!({})).unwrap().revision(), Config::default().revision());
     }
 
     #[test]

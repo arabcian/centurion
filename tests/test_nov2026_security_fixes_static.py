@@ -23,6 +23,10 @@ NV = 'crates/nvcurve/src/hal/vfcurve.rs'
 
 
 class Audit20261119(unittest.TestCase):
+    def test_netguard_root_request_has_a_watchdog(self):
+        s = source('crates/centurion-helpers/src/bin/netguard-helper.rs').split('fn main()', 1)[1]
+        self.assertLess(s.index('watchdog(120);'), s.index('read_request('))
+
     def test_intel_msr_policy_is_observed_without_changing_it(self):
         s = source('crates/centurion-helpers/src/intel_uv.rs')
         policy_path = '"/sys/module/msr/parameters/allow_writes"'
