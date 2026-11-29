@@ -163,12 +163,12 @@ Apply when finished — do not apply in a loop (writes go to non-volatile memory
 
 On keyboards with a supported **LampArray** interface, select **Live lighting** in the Lighting tab or tray.
 
-- **Audio reactive** uses the default playback monitor and maps frequency bands across the keyboard. Install `parec` (PulseAudio tools) and use PulseAudio or PipeWire's PulseAudio-compatible server.
-- **Screen color sync** samples the primary screen on X11. Wayland needs a build with Qt Multimedia 6.8 or newer, its FFmpeg backend, PipeWire and a desktop ScreenCast portal. Choose a screen when the desktop prompts.
-- **Bass bloom** expands a magenta glow from the keyboard center as bass gets louder. **Screen edge glow** follows the bottom strip of the display across the keyboard.
-- **Sound loom** scrolls a short history of bass (red), mids (green) and treble (blue) across the keys. **Stereo wings** opens a cyan wing on the left and an amber wing on the right, following each playback channel independently.
+- **Audio reactive** uses the default playback monitor and turns the keyboard into a 16-band graphic equalizer: rainbow bars rise from the bottom row, each capped by a peak marker in the complementary colour (four-zone keyboards show four coloured zones). Install `parec` (PulseAudio tools) and use PulseAudio or PipeWire's PulseAudio-compatible server.
+- **Screen color sync** samples the primary screen on X11. Wayland needs a build with Qt Multimedia 6.8 or newer, its FFmpeg backend, PipeWire and a desktop ScreenCast portal. Choose a screen when the desktop prompts. The screen modes favour coloured details over grey areas and saturate and brighten the colours for the LEDs.
+- **Bass bloom** expands a glow from the keyboard center as bass gets louder, shading from a pink core to a blue rim, with treble sparks. **Screen edge glow** follows the bottom strip of the display across the keyboard.
+- **Sound loom** scrolls a short history of bass, mids and treble across the keys as three threads in contrasting colours. **Stereo wings** opens two complementary wings (cyan to violet on the left, amber to magenta on the right), following each playback channel independently. The audio effects' colours keep turning, faster while the music is loud.
 - **Motion embers** catches moving objects in their screen colours and lets their trails cool to black. **Stained glass** picks a leading hue in each screen region, bringing coloured accents through muted backgrounds.
-- **Spiral rainbow** rotates around the keyboard center. Per-key profile editors also offer the firmware's **Spiral rainbow** effect.
+- **Spiral rainbow** rotates two bright arms around the keyboard center. Per-key profile editors also offer the firmware's **Spiral rainbow** effect.
 - Legion Gen 10 (048D:C193): the keyboard accepts live frames but shows them only when **Dynamic Lighting** is enabled in the BIOS; with it off the stored effect keeps running.
 - Switch between effects using the same input directly. Choose **Off** before switching between audio, screen and the animations. Stopping the stream returns control to the stored effect. Live frames stay in memory and use local udev access to the keyboard.
 

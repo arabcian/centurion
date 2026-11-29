@@ -33,14 +33,14 @@ efektine döndü). 319 lamba (0–101 tuşlar, 102–318 ön/arka şeritler), en
 Sürücü: `crates/centurion-spectrum/src/lamparray.rs`. 4 bölgeli (33 bayt) klavyede sürekli yazma
 hâlâ donanımda doğrulanmadı.
 
-**Uygulama.** `lighting-helper stream --layout` lamba konumlarını bildirir ve bekleyen en güncel kareyi tutar. Yerel udev erişimiyle çalışır. Çıkışta veya SIGTERM'de kontrolü kayıtlı efekte döndürür. SIGKILL sonrası için `{"op":"la_restore"}` kullanılabilir. `parec` varsayılan oynatma monitörünü okur. 1024 örneklik FFT bant enerjisini renk ve parlaklığa dönüştürür. Dört lambalı LampArray'de dört bant kullanılır. Lighting ve tepsiden açılıp kapatılır.
+**Uygulama.** `lighting-helper stream --layout` lamba konumlarını bildirir ve bekleyen en güncel kareyi tutar. Yerel udev erişimiyle çalışır. Çıkışta veya SIGTERM'de kontrolü kayıtlı efekte döndürür. SIGKILL sonrası için `{"op":"la_restore"}` kullanılabilir. `parec` varsayılan oynatma monitörünü okur. 1024 örneklik FFT'den 16 bant çıkarılır; tuş başına aydınlatmada her bant gökkuşağı renklerinde bir ekolayzer çubuğu ve tepe işaretiyle çizilir. Dört lambalı LampArray'de dört bant grubu kullanılır. Lighting ve tepsiden açılıp kapatılır.
 
 **Kabul ölçütü:** 1 saatlik çalışmada CB yazma sayısı 0 (helper sayacı), CPU < %2,
 gecikme < 50 ms.
 
 ## 4. Ekran rengi senkronu (ambient)
 
-**Uygulama.** X11'de birincil ekran Qt ile yakalanır. Wayland'da Qt Multimedia'nın ekran yakalama desteği masaüstünün ScreenCast portalı ve PipeWire üzerinden çalışır. Ekranı kullanıcı seçer. Kareler en çok 10 Hz'de 64×36'ya küçültülür. Lamba konumlarına göre şerit veya bölge renkleri hesaplanır. Tek akış aynı anda bir modu çalıştırır.
+**Uygulama.** X11'de birincil ekran Qt ile yakalanır. Wayland'da Qt Multimedia'nın ekran yakalama desteği masaüstünün ScreenCast portalı ve PipeWire üzerinden çalışır. Ekranı kullanıcı seçer. Kareler en çok 10 Hz'de 64×36'ya küçültülür. Lamba konumlarına göre şerit veya bölge renkleri hesaplanır; renkli pikseller gri alanlardan ağır basar, renkler LED için doygunlaştırılıp parlatılır. Tek akış aynı anda bir modu çalıştırır.
 
 Kabul için 10 Hz'te CPU kullanımı %3'ün altında olmalı ve gerçek Wayland ekran seçimi doğrulanmalı. Portal izni her yeni yakalama oturumunda masaüstü tarafından yönetilir.
 

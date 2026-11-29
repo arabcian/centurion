@@ -16,7 +16,7 @@ inline constexpr int AudioChannels = 2;
 inline constexpr int AudioSampleBytes = AudioChannels * sizeof(qint16);
 inline constexpr int AudioBlockBytes = AudioSamples * AudioSampleBytes;
 
-inline constexpr int AudioBands = 8;
+inline constexpr int AudioBands = 16;
 
 enum class LiveMode { Off, Audio, Screen, BassBloom, ScreenEdge, SpiralRainbow, SoundLoom, StereoWings, MotionEmbers, StainedGlass };
 
@@ -26,11 +26,16 @@ struct LampLayout {
     double aspect = 1.0;
 };
 
-/// Band brightness carried between audio frames: a band rises at once and fades out slowly.
+/// Band brightness carried between audio frames: a band rises at once and fades out slowly,
+/// an equalizer peak cap falls behind it, and the palette turns faster while the music is loud.
 struct AudioLevels {
     std::array<double, AudioBands> bands{};
-    std::array<std::array<double, 3>, 16> history{};
+    std::array<double, AudioBands> peaks{};
+    /// Sound loom rows: bass, mids, treble and the hue they were woven with.
+    std::array<std::array<double, 4>, 16> history{};
     std::array<double, 2> stereo{};
+    double hue = 0;
+    unsigned frame = 0;
 };
 
 struct MotionHistory {
