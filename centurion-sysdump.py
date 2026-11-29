@@ -75,11 +75,13 @@ def main():
                 truncated = "time budget"
                 break
             try:
-                it = list(os.scandir(d))
+                with os.scandir(d) as directory:
+                    entries = sorted(directory, key=lambda entry: entry.name)
             except OSError:
                 skipped["unreadable"] += 1
                 continue
-            for e in sorted(it, key=lambda x: x.name, reverse=True):
+            while entries:
+                e = entries.pop()
                 p = e.path
                 try:
                     if e.is_symlink():

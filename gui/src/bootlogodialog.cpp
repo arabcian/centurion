@@ -144,8 +144,12 @@ void BootLogoDialog::choose() {
     rd.setAutoTransform(true);
     const QImage img = rd.read();
     if (img.isNull()) { msg_->setText(tr("Cannot read that picture: %1").arg(rd.errorString().toHtmlEscaped())); return; }
+    const QSize target(status_.value("width").toInt(), status_.value("height").toInt());
     picked_ = img;
-    const QImage canvas = letterbox(img, status_.value("width").toInt(), status_.value("height").toInt());
+    if (target.width() > 0 && target.height() > 0 &&
+        (img.width() > target.width() || img.height() > target.height()))
+        picked_ = img.scaled(target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    const QImage canvas = letterbox(picked_, target.width(), target.height());
     preview_->setPixmap(QPixmap::fromImage(canvas.scaled(preview_->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
     msg_->setText(tr("%1 (%2×%3) — scaled to fit, black borders.").arg(QFileInfo(path).fileName().toHtmlEscaped())
                       .arg(img.width()).arg(img.height()));
