@@ -43,6 +43,7 @@ private:
     void onReply(const QJsonObject &r, bool viaRoot);
     bool persist(const QJsonArray &records, const QString &bootId);
     void render();
+    void renderVisibleLog();
     void updateInfo();
     void contextMenu(const QPoint &pos);
     void setMuted(const QString &key, bool on);
