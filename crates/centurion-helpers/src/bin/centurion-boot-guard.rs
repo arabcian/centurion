@@ -45,36 +45,36 @@ fn arm() -> i32 {
 }
 
 fn watch() -> i32 {
-    let code = arm();
-    if code != 0 { return code; }
-    // Paused (the presets tripped the guard): nothing to disarm, but the recorder runs and SIGTERM
-    // still records the clean end — these crash-looping boots are the ones worth recording.
-    let mut disarmed = bootguard::read()["state"] != "armed";
-    // The signals stay blocked and are taken with sigtimedwait: a flight-recorder sample and the
-    // end of the stable window are both timeouts of the same wait, and a SIGTERM cannot slip in
-    // between a check and the wait.
+    // Queue shutdown signals before the guard can become armed.
     let mut set: libc::sigset_t = unsafe { std::mem::zeroed() };
     unsafe {
         libc::sigemptyset(&mut set);
         for s in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] { libc::sigaddset(&mut set, s); }
-        libc::sigprocmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
+        if libc::sigprocmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) != 0 {
+            return fail(std::io::Error::last_os_error().to_string());
+        }
     }
+    let code = arm();
+    if code != 0 { return code; }
+    let mut disarmed = bootguard::read()["state"] != "armed";
     let mut rec = flight::Recorder::open();
     if rec.is_none() { eprintln!("centurion-boot-guard: flight recorder unavailable"); }
-    let window_end = Instant::now() + Duration::from_secs(bootguard::WINDOW_SECS);
+    let mut disarm_at = Instant::now() + Duration::from_secs(bootguard::WINDOW_SECS);
     loop {
         if let Some(r) = rec.as_mut() { r.sample(); }
         // Re-read every time (a 64-byte file): a change in Health applies from the next sample.
         let interval = Duration::from_secs(flight::interval());
         let now = Instant::now();
-        if !disarmed && now >= window_end {
-            if let Err(e) = bootguard::disarm() { fail(e); }
-            disarmed = true;
+        if !disarmed && now >= disarm_at {
+            match bootguard::disarm() {
+                Ok(()) => disarmed = true,
+                Err(e) => { fail(e); disarm_at = Instant::now() + interval; }
+            }
         }
         // Stay up until the service is stopped: SIGTERM at shutdown is how a clean end of this
         // boot gets recorded (for the GUI's login guard). Without a recorder nothing wakes it.
         let wait = match (disarmed, rec.is_some()) {
-            (false, _) => interval.min(window_end.saturating_duration_since(now)),
+            (false, _) => interval.min(disarm_at.saturating_duration_since(now)),
             (true, true) => interval,
             (true, false) => Duration::from_secs(86_400),
         };
@@ -84,14 +84,14 @@ fn watch() -> i32 {
     shutdown()
 }
 
-/// Clean end of this boot: the state log, this boot's reclaim / stall counters for autotune's
-/// history (how the machine is really used; read on later boots, costs nothing while it runs),
-/// then the guard's own record.
+/// Record the clean shutdown before collecting diagnostics that can take longer.
+/// The reclaim and stall counters are used by AutoTune on later boots.
 fn shutdown() -> i32 {
+    let result = bootguard::shutdown();
     centurion_helpers::legion_wmi::log_state("shutdown-state");
     if let Err(e) = centurion_helpers::autotune::evidence_record_boot() { eprintln!("centurion-boot-guard: usage history not saved: {e}"); }
     centurion_helpers::stability::on_shutdown();
-    bootguard::shutdown().map_or_else(fail, |_| 0)
+    result.map_or_else(fail, |_| 0)
 }
 
 fn main() {
