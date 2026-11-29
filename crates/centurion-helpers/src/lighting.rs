@@ -17,7 +17,8 @@
 //!    "brightness"?: 1..2, "colors"?: ["rrggbb" x4], "right_to_left"?: bool}
 //!       the 4-zone controller is write-only: there is no state to read back
 //!   {"op": "la_probe"}                      -> {"ok", "present", "node", "lamps", "min_update_us",
-//!                                               "map": [[id, x_um, y_um, z_um, purposes, key_usage], ..]}
+//!                                               "map": [[id, x_um, y_um, z_um, purposes, key_usage], ..],
+//!                                               "color_modes": [[programmable, [r, g, b, intensity]], ..]}
 //!       LampArray interface (usage page 0x59, 048D:C193 on the 16AFR10H)
 //!   {"op": "la_restore"}                    -> {"ok", "present"}   autonomous mode back on (the stored effect),
 //!       for a stream that died by SIGKILL; refused while a stream is running
@@ -245,6 +246,8 @@ fn la_probe() -> Value {
     match a.lamps() {
         Ok(l) => json!({"ok": true, "present": true, "node": a.path().display().to_string(), "lamps": a.count(),
                         "min_update_us": a.min_update_us(),
+                        "color_modes": l.iter().map(|lamp| (lamp.programmable, lamp.levels))
+                            .collect::<std::collections::BTreeSet<_>>(),
                         "map": l.iter().map(|l| json!([l.id, l.x, l.y, l.z, l.purposes, l.key])).collect::<Vec<_>>()}),
         Err(e) => la_err(e),
     }
@@ -318,12 +321,12 @@ pub fn stream(include_layout: bool) -> Value {
     let lamps = a.count() as usize;
     let interval = Duration::from_micros(a.min_update_us().into());
     let mut status = json!({"ok": true, "streaming": true, "lamps": lamps, "min_update_us": a.min_update_us()});
+    if lamps > 1024 { return json!({"ok": false, "error": "unsupported LampArray size"}); }
+    let positions = match a.lamps() {
+        Ok(positions) => positions,
+        Err(e) => return la_err(e),
+    };
     if include_layout {
-        if lamps > 1024 { return json!({"ok": false, "error": "unsupported LampArray size"}); }
-        let positions = match a.lamps() {
-            Ok(positions) => positions,
-            Err(e) => return la_err(e),
-        };
         status["layout"] = json!(positions.iter().map(|lamp| [u32::from(lamp.id), lamp.x, lamp.y]).collect::<Vec<_>>());
     }
     STREAM_FD.store(a.raw_fd(), Ordering::SeqCst);
@@ -365,7 +368,7 @@ pub fn stream(include_layout: bool) -> Value {
         let frame = slot.0.take().unwrap();
         drop(slot);
         let colors = match frame { Ok(c) => c, Err(m) => return json!({"ok": false, "error": m, "frames": shown}) };
-        if let Err(e) = a.show(&colors) { return merge(la_err(e), json!({"frames": shown})); }
+        if let Err(e) = a.show(&positions, &colors) { return merge(la_err(e), json!({"frames": shown})); }
         last_update = Instant::now();
         shown += 1;
     }
