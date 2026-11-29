@@ -30101,6 +30101,14 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Aydınlatma yardımcısı geçersiz bir lamba yerleşimi döndürdü.</translation>
     </message>
     <message>
+        <source>Waiting for authorization to use live lighting…</source>
+        <translation>Canlı aydınlatma için yetkilendirme bekleniyor…</translation>
+    </message>
+    <message>
+        <source>Live lighting authorization was cancelled or denied.</source>
+        <translation>Canlı aydınlatma yetkilendirmesi iptal edildi veya reddedildi.</translation>
+    </message>
+    <message>
         <source>Live lighting requires local access to the LampArray device.</source>
         <translation>Canlı aydınlatma LampArray aygıtına yerel erişim gerektirir.</translation>
     </message>

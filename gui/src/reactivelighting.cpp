@@ -1,5 +1,6 @@
 #include "reactivelighting.h"
 #include "privileged.h"
+#include "simulationguard.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -33,19 +34,19 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent) {
     startup_.setSingleShot(true);
     stopTimer_.setSingleShot(true);
     tick_.setInterval(50);
-    helper_.setStandardErrorFile(QProcess::nullDevice());
+    helper_->setStandardErrorFile(QProcess::nullDevice());
     audio_.setStandardErrorFile(QProcess::nullDevice());
     audio_.setStandardInputFile(QProcess::nullDevice());
 
     connect(&startup_, &QTimer::timeout, this, [this] { stop(tr("Lighting source or keyboard did not respond.")); });
     connect(&stopTimer_, &QTimer::timeout, this, [this] {
-        if (helper_.state() == QProcess::NotRunning) return;
+        if (helper_->state() == QProcess::NotRunning) return;
         if (stopTimer_.interval() == 1500) {
-            helper_.terminate();
+            helper_->terminate();
             stopTimer_.start(1000);
         } else {
-            helper_.kill();
-            status_ = tr("The lighting helper was stopped. Keyboard restoration could not be confirmed.");
+            helper_->kill();
+            status_ = tr("Keyboard restoration could not be confirmed.");
             Q_EMIT failed(status_);
             Q_EMIT changed();
         }
@@ -67,14 +68,35 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent) {
         if (mode_ == Mode::Audio) stop(tr("The audio monitor disconnected."));
         else Q_EMIT changed();
     });
-    connect(&helper_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    connect(helper_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (mode_ != Mode::Off && error == QProcess::FailedToStart) stop(tr("Could not start the lighting helper."));
     });
-    connect(&helper_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readHelper);
-    connect(&helper_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus exitStatus) {
+    connect(helper_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readHelper);
+    connect(helper_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus exitStatus) {
         readHelper();
         stopTimer_.stop();
-        if (mode_ != Mode::Off) stop(tr("The lighting helper disconnected."));
+        if (mode_ != Mode::Off && retryWithAuthorization_) {
+            retryWithAuthorization_ = false;
+            const QString pkexec = privileged::pkexecPath();
+            if (pkexec.isEmpty()) {
+                stop(tr("Live lighting requires local access to the LampArray device."));
+                return;
+            }
+            usingPkexec_ = true;
+            status_ = tr("Waiting for authorization to use live lighting…");
+            startup_.start(90000);
+            helper_->start(pkexec, {QStringLiteral("--disable-internal-agent"),
+                                    privileged::helperPath(QStringLiteral("lighting-helper")),
+                                    QStringLiteral("stream"), QStringLiteral("--layout")});
+            Q_EMIT changed();
+            return;
+        }
+        if (mode_ != Mode::Off) {
+            if (usingPkexec_ && (code == 126 || code == 127))
+                stop(tr("Live lighting authorization was cancelled or denied."));
+            else
+                stop(tr("The lighting helper disconnected."));
+        }
         else if (code != 0 || exitStatus != QProcess::NormalExit) {
             if (status_.isEmpty()) {
                 status_ = tr("Keyboard restoration could not be confirmed.");
@@ -88,6 +110,14 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent) {
 
 ReactiveLighting::~ReactiveLighting() {
     finishShutdown();
+    if (helper_->state() == QProcess::NotRunning) {
+        delete helper_;
+    } else {
+        // A helper started by pkexec cannot be killed by the GUI. Its stdin
+        // has been closed, so let it exit and restore the keyboard on EOF.
+        disconnect(helper_, nullptr, this, nullptr);
+        connect(helper_, &QProcess::finished, helper_, &QObject::deleteLater);
+    }
 }
 
 QString ReactiveLighting::audioTool() const {
@@ -169,6 +199,8 @@ void ReactiveLighting::start(Mode mode) {
         return;
     }
     mode_ = mode;
+    retryWithAuthorization_ = false;
+    usingPkexec_ = false;
     status_ = tr("Starting live lighting…");
     startup_.start(mode == Mode::Screen ? 90000 : 10000);
     tick_.start();
@@ -203,14 +235,14 @@ void ReactiveLighting::start(Mode mode) {
 }
 
 void ReactiveLighting::startHelper() {
-    if (helper_.state() != QProcess::NotRunning || mode_ == Mode::Off) return;
+    if (helper_->state() != QProcess::NotRunning || mode_ == Mode::Off) return;
     startup_.start(10000);
-    helper_.start(privileged::helperPath(QStringLiteral("lighting-helper")),
+    helper_->start(privileged::helperPath(QStringLiteral("lighting-helper")),
                   {QStringLiteral("stream"), QStringLiteral("--layout")});
 }
 
 void ReactiveLighting::readHelper() {
-    reply_.append(helper_.readAllStandardOutput());
+    reply_.append(helper_->readAllStandardOutput());
     constexpr qsizetype maxReply = 65536;
     while (true) {
         const qsizetype newline = reply_.indexOf('\n');
@@ -231,6 +263,11 @@ void ReactiveLighting::readHelper() {
             continue;
         }
         if (!reply.value("ok").toBool()) {
+            if (reply.value("denied").toBool() && layout_.lamps.isEmpty() && !usingPkexec_
+                && !simulationguard::active.load() && !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) {
+                retryWithAuthorization_ = true;
+                continue;
+            }
             const auto error = reply.value("error").toString();
             stop(reply.value("denied").toBool() ? tr("Live lighting requires local access to the LampArray device.")
                  : error.isEmpty() ? tr("The lighting helper returned an invalid lamp layout.")
@@ -285,9 +322,9 @@ void ReactiveLighting::screenImage(const QImage &image) {
 
 bool ReactiveLighting::submitFrame(const QByteArray &frame) {
     if (frame == previousFrame_) return true;
-    if (helper_.state() != QProcess::Running || helper_.bytesToWrite() != 0 ||
+    if (helper_->state() != QProcess::Running || helper_->bytesToWrite() != 0 ||
         (lastFrame_.isValid() && lastFrame_.elapsed() < layout_.intervalMs)) return false;
-    if (helper_.write(frame) == frame.size()) {
+    if (helper_->write(frame) == frame.size()) {
         previousFrame_ = frame;
         lastFrame_.start();
         return true;
@@ -312,8 +349,8 @@ void ReactiveLighting::stop(const QString &status) {
     if (screen_) screen_->capture.stop();
 #endif
     if (audio_.state() != QProcess::NotRunning) audio_.kill();
-    if (helper_.state() != QProcess::NotRunning && !stopTimer_.isActive()) {
-        helper_.closeWriteChannel();
+    if (helper_->state() != QProcess::NotRunning && !stopTimer_.isActive()) {
+        helper_->closeWriteChannel();
         stopTimer_.start(1500);
     }
     if (!status_.isEmpty()) Q_EMIT failed(status_);
@@ -322,11 +359,11 @@ void ReactiveLighting::stop(const QString &status) {
 
 void ReactiveLighting::finishShutdown() {
     if (mode_ != Mode::Off) stop({});
-    if (helper_.state() != QProcess::NotRunning && !helper_.waitForFinished(1000)) {
-        helper_.terminate();
-        if (!helper_.waitForFinished(1000)) {
-            helper_.kill();
-            helper_.waitForFinished(1000);
+    if (helper_->state() != QProcess::NotRunning && !helper_->waitForFinished(1000) && !usingPkexec_) {
+        helper_->terminate();
+        if (!helper_->waitForFinished(1000)) {
+            helper_->kill();
+            helper_->waitForFinished(1000);
         }
     }
     if (audio_.state() != QProcess::NotRunning) audio_.waitForFinished(1000);

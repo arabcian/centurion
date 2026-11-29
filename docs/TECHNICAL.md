@@ -385,7 +385,9 @@ backlight is a level selector on Home (the kernel's `platform::kbd_backlight`).
   arbitrary HID reports to the controller. `lighting-helper` is tried as the user first (it only
   succeeds if the node happens to be readable) and otherwise runs through pkexec (polkit action
   `com.centurion.lighting.write`: silent for a wheel/sudo admin at the machine, password for anyone
-  else). An older install's `70-centurion-lighting.rules` is removed by the installer.
+  else). Live lighting uses the same action if the stream cannot access the LampArray
+  directly. Closing the stream's stdin lets the helper restore the stored effect.
+  An older install's `70-centurion-lighting.rules` is removed by the installer.
 - Protocol: `crates/centurion-spectrum` (feature reports, report id 7, from
   LenovoLegionToolkit; key legends after legion-spectrum-control, MIT).
 

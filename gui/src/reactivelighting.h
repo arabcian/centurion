@@ -35,11 +35,14 @@ private:
     void finishShutdown();
     QString audioTool() const;
     bool screenAvailable() const;
-    bool stopping() const { return mode_ == Mode::Off && helper_.state() != QProcess::NotRunning; }
+    bool stopping() const {
+        return mode_ == Mode::Off &&
+            (helper_->state() != QProcess::NotRunning || audio_.state() != QProcess::NotRunning);
+    }
 
     Q_SIGNAL void changed();
 
-    QProcess helper_;
+    QProcess *const helper_ = new QProcess;
     QProcess audio_;
     QTimer startup_;
     QTimer tick_;
@@ -53,4 +56,6 @@ private:
     QImage captured_;
     QString status_;
     Mode mode_ = Mode::Off;
+    bool retryWithAuthorization_ = false;
+    bool usingPkexec_ = false;
 };

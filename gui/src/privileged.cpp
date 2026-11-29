@@ -67,6 +67,13 @@ QString helperPath(const QString &relative) {
     return QStringLiteral(CENTURION_HELPER_DIR "/") + relative;
 }
 
+QString pkexecPath() {
+    for (const auto &path : {QStringLiteral("/usr/bin/pkexec"), QStringLiteral("/bin/pkexec")}) {
+        if (QFileInfo(path).isExecutable()) return path;
+    }
+    return {};
+}
+
 QString Result::message() const {
     if (!reached) return error;
     const QString e = json.value(QStringLiteral("error")).toString();
@@ -97,8 +104,7 @@ static void runInternal(const QString &helper, const QByteArray &payload, QObjec
     // Compiled only into the dedicated CTest binary. No pkexec, no host helper.
     pkexec = QCoreApplication::applicationFilePath();
 #else
-    for (const char *c : {"/usr/bin/pkexec", "/bin/pkexec"})
-        if (QFileInfo(QString::fromLatin1(c)).isFile()) { pkexec = QString::fromLatin1(c); break; }
+    pkexec = pkexecPath();
     if (pkexec.isEmpty()) return fail(QCoreApplication::translate("privileged", "pkexec was not found. Install polkit (%1).").arg(systools::installCommand(QStringLiteral("pkexec"))));
     if (!QFileInfo(helper).isFile()) return fail(QCoreApplication::translate("privileged", "helper not found: %1").arg(helper));
 #endif

@@ -138,8 +138,8 @@
   <action id="com.centurion.lighting.write">
     <description>Change the keyboard lighting via Centurion</description>
     <description xml:lang="tr">Centurion ile klavye aydınlatmasını değiştir</description>
-    <message>Authentication is required to change the keyboard lighting (only needed while the udev rule is not applied)</message>
-    <message xml:lang="tr">Klavye aydınlatmasını değiştirmek için kimlik doğrulama gerekiyor (yalnızca udev kuralı henüz uygulanmamışken)</message>
+    <message>Authentication is required to change the keyboard lighting</message>
+    <message xml:lang="tr">Klavye aydınlatmasını değiştirmek için kimlik doğrulama gerekiyor</message>
     <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">@LIBEXEC@/lighting-helper</annotate>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>

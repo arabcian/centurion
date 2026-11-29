@@ -17,6 +17,7 @@ inline constexpr const char *INSTALL_PREFIX = CENTURION_HELPER_DIR;
 
 /// Installed helper path (the one the polkit actions pin).
 QString helperPath(const QString &relative);
+QString pkexecPath();
 
 /// legion-firmware-helper: settings that persist in firmware (BIOS memory
 /// timings, BIOS CPU OC, GPU MUX mode). polkit asks for the administrator

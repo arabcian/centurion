@@ -13,6 +13,7 @@ static QString testDirectory;
 
 namespace privileged {
 QString helperPath(const QString &name) { return testDirectory + '/' + name; }
+QString pkexecPath() { return helperPath(QStringLiteral("pkexec")); }
 }
 
 static void check(bool ok, const char *message) {
@@ -52,10 +53,25 @@ while True:
     sys.stdout.buffer.flush()
     time.sleep(0.02)
 )");
+    script("pkexec", R"(#!/usr/bin/python3
+import os, pathlib, sys
+assert sys.argv[1] == "--disable-internal-agent"
+assert sys.argv[3:] == ["stream", "--layout"]
+directory = pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"])
+with (directory / "authorized").open("a") as calls:
+    calls.write("1")
+if os.environ.get("CENTURION_TEST_CANCEL_AUTH"):
+    sys.exit(126)
+os.environ["CENTURION_TEST_AUTHORIZED"] = "1"
+os.execv(sys.argv[2], sys.argv[2:])
+)");
     script("lighting-helper", R"(#!/usr/bin/python3
 import os, pathlib, sys
 assert sys.argv[1:] == ["stream", "--layout"]
 directory = pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"])
+if os.environ.get("CENTURION_TEST_NEEDS_AUTH") and not os.environ.get("CENTURION_TEST_AUTHORIZED"):
+    print('{"ok":false,"denied":true}', flush=True)
+    sys.exit(1)
 print('{"ok":true,"streaming":true,"lamps":1,"layout":[[0,10,20]],"min_update_us":32000}', flush=True)
 for line in sys.stdin:
     assert line == "000000\n"
@@ -78,4 +94,25 @@ print('{"ok":true,"frames":1}', flush=True)
     check(waitFor([&] { return QFile::exists(testDirectory + "/eof") && select->isEnabled(); }),
           "Off closes the stream and waits for a graceful helper exit");
     check(select->currentIndex() == 0, "capture mode resets after stop");
+    const auto framePath = testDirectory + "/frame";
+    const auto eofPath = testDirectory + "/eof";
+    const auto authPath = testDirectory + "/authorized";
+    check(!QFile::exists(authPath), "direct access does not invoke pkexec");
+    check(QFile::remove(framePath) && QFile::remove(eofPath), "reset frame and EOF markers");
+    qputenv("CENTURION_TEST_NEEDS_AUTH", "1");
+    select->activated(1);
+    check(waitFor([&] { return QFile::exists(framePath); }), "access denial retries with authorization");
+    select->activated(0);
+    check(waitFor([&] { return QFile::exists(eofPath) && select->isEnabled(); }),
+          "authorized stream restores on EOF");
+    QFile calls(authPath);
+    check(calls.open(QIODevice::ReadOnly) && calls.readAll() == "1", "one authorization attempt per stream");
+    check(QFile::remove(framePath), "reset frame marker after authorized stream");
+    QString failure;
+    QObject::connect(&controller, &ReactiveLighting::failed, &parent, [&](const QString &message) { failure = message; });
+    qputenv("CENTURION_TEST_CANCEL_AUTH", "1");
+    select->activated(1);
+    check(waitFor([&] { return !failure.isEmpty() && select->isEnabled(); }), "cancelled authorization returns to Off");
+    check(failure.contains("cancelled or denied") && select->currentIndex() == 0 && !QFile::exists(framePath),
+          "cancelled authorization reports its cause without streaming");
 }
