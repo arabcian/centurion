@@ -48,6 +48,7 @@ private:
     QTimer tick_;
     QTimer stopTimer_;
     QElapsedTimer lastAudio_;
+    QElapsedTimer lastSignal_;
     QElapsedTimer lastFrame_;
     QElapsedTimer screenRate_;
     std::unique_ptr<ScreenCapture> screen_;

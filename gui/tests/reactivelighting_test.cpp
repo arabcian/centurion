@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QFile>
+#include <QLabel>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QWidget>
@@ -48,6 +49,7 @@ int main(int argc, char **argv) {
     script("parec", R"(#!/usr/bin/python3
 import sys, time
 assert "--device=@DEFAULT_MONITOR@" in sys.argv
+assert "--channels=2" in sys.argv
 while True:
     sys.stdout.buffer.write(bytes(2048))
     sys.stdout.buffer.flush()
@@ -88,6 +90,11 @@ print('{"ok":true,"frames":1}', flush=True)
     select->activated(1);
     check(waitFor([] { return QFile::exists(testDirectory + "/frame"); }), "audio flows to helper in lamp format");
     check(select->currentIndex() == 1, "audio mode selected");
+    check(waitFor([&] {
+        for (auto *label : parent.findChildren<QLabel *>())
+            if (label->text().startsWith("Waiting for sound")) return true;
+        return false;
+    }), "silent playback is distinguished from startup or a helper error");
     select->activated(2);
     check(select->currentIndex() == 1, "a second capture cannot replace a live session");
     select->activated(0);

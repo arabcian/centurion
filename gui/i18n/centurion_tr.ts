@@ -30101,6 +30101,14 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Aydınlatma yardımcısı geçersiz bir lamba yerleşimi döndürdü.</translation>
     </message>
     <message>
+        <source>System playback detected.</source>
+        <translation>Sistem sesi algılandı.</translation>
+    </message>
+    <message>
+        <source>Waiting for sound from the default playback output…</source>
+        <translation>Varsayılan ses çıkışından ses bekleniyor…</translation>
+    </message>
+    <message>
         <source>Waiting for authorization to use live lighting…</source>
         <translation>Canlı aydınlatma için yetkilendirme bekleniyor…</translation>
     </message>

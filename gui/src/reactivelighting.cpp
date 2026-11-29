@@ -54,8 +54,17 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent) {
     connect(&tick_, &QTimer::timeout, this, [this] {
         if (mode_ == Mode::Audio && !layout_.lamps.isEmpty()) {
             const auto block = lastAudio_.isValid() && lastAudio_.elapsed() < 250
-                ? pcm_.left((pcm_.size() / 2) * 2).right(lighting::AudioSamples * 2) : QByteArray();
-            submitFrame(lighting::audioFrame(layout_, block));
+                ? pcm_.left((pcm_.size() / lighting::AudioSampleBytes) * lighting::AudioSampleBytes)
+                      .right(lighting::AudioBlockBytes) : QByteArray();
+            bool hasSignal;
+            submitFrame(lighting::audioFrame(layout_, block, &hasSignal));
+            if (hasSignal) lastSignal_.start();
+            const QString status = lastSignal_.isValid() && lastSignal_.elapsed() < 750
+                ? tr("System playback detected.") : tr("Waiting for sound from the default playback output…");
+            if (status_ != status) {
+                status_ = status;
+                Q_EMIT changed();
+            }
         } else if (mode_ == Mode::Screen) {
             captureScreen();
         }
@@ -208,7 +217,7 @@ void ReactiveLighting::start(Mode mode) {
     if (mode == Mode::Audio) {
         audio_.start(parec, {QStringLiteral("--device=@DEFAULT_MONITOR@"), QStringLiteral("--raw"),
                             QStringLiteral("--format=s16le"), QStringLiteral("--rate=48000"),
-                            QStringLiteral("--channels=1"), QStringLiteral("--latency-msec=25")}, QIODevice::ReadOnly);
+                            QStringLiteral("--channels=%1").arg(lighting::AudioChannels), QStringLiteral("--latency-msec=25")}, QIODevice::ReadOnly);
         return;
     }
 #ifdef CENTURION_SCREEN_CAPTURE
@@ -294,10 +303,10 @@ void ReactiveLighting::readAudio() {
     const auto bytes = audio_.readAllStandardOutput();
     if (mode_ != Mode::Audio || bytes.isEmpty()) return;
     pcm_.append(bytes);
-    const auto overflow = pcm_.size() - lighting::AudioSamples * 2;
-    if (overflow > 0) pcm_.remove(0, (overflow / 2) * 2);
+    const auto overflow = pcm_.size() - lighting::AudioBlockBytes;
+    if (overflow > 0) pcm_.remove(0, (overflow / lighting::AudioSampleBytes) * lighting::AudioSampleBytes);
     lastAudio_.start();
-    if (pcm_.size() >= lighting::AudioSamples * 2) startHelper();
+    if (pcm_.size() >= lighting::AudioBlockBytes) startHelper();
 }
 
 void ReactiveLighting::captureScreen() {
@@ -345,6 +354,7 @@ void ReactiveLighting::stop(const QString &status) {
     screenRate_.invalidate();
     lastFrame_.invalidate();
     lastAudio_.invalidate();
+    lastSignal_.invalidate();
 #ifdef CENTURION_SCREEN_CAPTURE
     if (screen_) screen_->capture.stop();
 #endif
