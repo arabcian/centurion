@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <memory>
 
+class QIcon;
 class QMenu;
 class QWidget;
 
@@ -16,7 +17,7 @@ public:
     explicit ReactiveLighting(QObject *parent = nullptr);
     ~ReactiveLighting() override;
     QWidget *controls(QWidget *parent);
-    void addMenuActions(QMenu *menu);
+    void addMenuActions(QMenu *menu, const QIcon &icon);
 
     Q_SIGNAL void failed(const QString &error);
 

@@ -79,7 +79,7 @@ static Spectrum transform(const QByteArray &pcm, int channel) {
     return spectrum;
 }
 
-QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal, AudioLevels *levels) {
+QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal, AudioLevels *levels, LiveMode mode) {
     constexpr std::array edges{35, 140, 280, 560, 1120, 2240, 4480, 8960, 16000};
     std::array<double, AudioBands> bands{};
     static_assert(edges.size() - 1 == AudioBands);
@@ -113,6 +113,13 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     QByteArray out;
     out.reserve(layout.lamps.size() * 6 + 1);
     for (const QPointF &point : layout.lamps) {
+        if (mode == LiveMode::BassBloom) {
+            const double bass = brightness[0];
+            const double radius = std::hypot(2.0 * point.x() - 1.0, (2.0 * point.y() - 1.0) / layout.aspect);
+            const float glow = float(bass * std::clamp(1.0 + bass - radius, 0.0, 1.0));
+            appendRgb(out, QColor::fromHsvF(float(0.85 + 0.12 * bass), 0.85f, glow).rgb());
+            continue;
+        }
         const int column = std::min(int(point.x() * columns), columns - 1);
         appendRgb(out, QColor::fromHsvF(float(column) * 0.78f / float(columns - 1), 1.0f, float(brightness[column])).rgb());
     }
@@ -124,58 +131,23 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
 // and AdvancedEffects. Use the detected lamp layout for spatial effects.
 QByteArray effectFrame(const LampLayout &layout, LiveMode mode, double seconds) {
     constexpr double turn = 2.0 * std::numbers::pi;
-    constexpr QRgb blue = 0xff2864ff, purple = 0xffbd36ff, cyan = 0xff26e6da;
-    const auto smooth = [](double value) { return value * value * (3.0 - 2.0 * value); };
-    const auto blend = [](QRgb from, QRgb to, double weight) {
-        return qRgb(int(std::lround(std::lerp(qRed(from), qRed(to), weight))),
-                    int(std::lround(std::lerp(qGreen(from), qGreen(to), weight))),
-                    int(std::lround(std::lerp(qBlue(from), qBlue(to), weight))));
-    };
+    if (mode != LiveMode::SpiralRainbow) return {};
     const auto rainbow = [](double cycles) {
         return QColor::fromHsvF(float(cycles - std::floor(cycles)), 1.0f, 1.0f).rgb();
     };
 
     QByteArray frame;
     frame.reserve(layout.lamps.size() * 6 + 1);
-    const double breath = 0.2 + 0.8 * smooth(0.5 + 0.5 * std::sin(turn * seconds / 3.0));
     for (const auto &lamp : layout.lamps) {
-        QRgb color;
-        switch (mode) {
-        case LiveMode::Breathe:
-            color = blend(qRgb(0, 0, 0), cyan, breath);
-            break;
-        case LiveMode::Wave: {
-            const double phase = seconds / 2.0 - lamp.x();
-            color = blend(blue, purple, smooth(0.5 + 0.5 * std::sin(turn * phase)));
-            break;
-        }
-        case LiveMode::Gradient:
-            color = lamp.x() < 0.5 ? blend(cyan, blue, lamp.x() * 2.0)
-                                   : blend(blue, purple, lamp.x() * 2.0 - 1.0);
-            break;
-        case LiveMode::RainbowWave:
-            color = rainbow(lamp.x() - seconds / 5.0);
-            break;
-        case LiveMode::SpiralRainbow: {
-            const double x = lamp.x() - 0.5;
-            const double y = (lamp.y() - 0.5) / layout.aspect;
-            const double angle = std::atan2(y, x) / turn;
-            color = rainbow(angle + seconds / 5.0 + 2.0 * std::hypot(x, y));
-            break;
-        }
-        case LiveMode::ColorCycle:  // every lamp the same colour, through the spectrum every 8 s
-            color = rainbow(seconds / 8.0);
-            break;
-        default:
-            return {};
-        }
-        appendRgb(frame, color);
+        const double x = lamp.x() - 0.5;
+        const double y = (lamp.y() - 0.5) / layout.aspect;
+        appendRgb(frame, rainbow(std::atan2(y, x) / turn + seconds / 5.0 + 2.0 * std::hypot(x, y)));
     }
     frame.append('\n');
     return frame;
 }
 
-QByteArray screenFrame(const LampLayout &layout, const QImage &image) {
+QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode) {
     if (image.isNull()) return {};
     const auto pixels = image.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
     const int columns = layout.lamps.size() == 4 ? 4 : 8;
@@ -184,7 +156,10 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image) {
     for (int y = 0; y < rows; ++y) {
         for (int x = 0; x < columns; ++x) {
             int red = 0, green = 0, blue = 0, count = 0;
-            for (int py = y * 36 / rows; py < (y + 1) * 36 / rows; ++py) {
+            // Project the lower screen edge across the keyboard in Screen Edge mode.
+            const int top = mode == LiveMode::ScreenEdge ? 30 + y * 6 / rows : y * 36 / rows;
+            const int bottom = mode == LiveMode::ScreenEdge ? 30 + (y + 1) * 6 / rows : (y + 1) * 36 / rows;
+            for (int py = top; py < bottom; ++py) {
                 const auto *line = reinterpret_cast<const QRgb *>(pixels.constScanLine(py));
                 for (int px = x * 64 / columns; px < (x + 1) * 64 / columns; ++px) {
                     red += qRed(line[px]); green += qGreen(line[px]); blue += qBlue(line[px]); ++count;

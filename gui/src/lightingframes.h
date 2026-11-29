@@ -18,7 +18,7 @@ inline constexpr int AudioBlockBytes = AudioSamples * AudioSampleBytes;
 
 inline constexpr int AudioBands = 8;
 
-enum class LiveMode { Off, Audio, Screen, Breathe, Wave, Gradient, RainbowWave, SpiralRainbow, ColorCycle };
+enum class LiveMode { Off, Audio, Screen, BassBloom, ScreenEdge, SpiralRainbow };
 
 struct LampLayout {
     QVector<QPointF> lamps;
@@ -33,8 +33,8 @@ struct AudioLevels {
 
 LampLayout streamLayout(const QJsonObject &status);
 QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal = nullptr,
-                      AudioLevels *levels = nullptr);
+                      AudioLevels *levels = nullptr, LiveMode mode = LiveMode::Audio);
 QByteArray effectFrame(const LampLayout &layout, LiveMode mode, double seconds);
-QByteArray screenFrame(const LampLayout &layout, const QImage &image);
+QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode = LiveMode::Screen);
 
 } // namespace lighting

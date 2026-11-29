@@ -30045,6 +30045,14 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Gökkuşağı dalgası</translation>
     </message>
     <message>
+        <source>Bass bloom</source>
+        <translation>Bas dalgası</translation>
+    </message>
+    <message>
+        <source>Screen edge glow</source>
+        <translation>Ekran kenarı ışıması</translation>
+    </message>
+    <message>
         <source>Spiral rainbow</source>
         <translation>Spiral gökkuşağı</translation>
     </message>

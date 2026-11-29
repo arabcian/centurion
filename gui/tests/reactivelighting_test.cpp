@@ -129,15 +129,10 @@ print('{"ok":true,"frames":1}', flush=True)
     qunsetenv("CENTURION_TEST_CANCEL_AUTH");
     qputenv("CENTURION_TEST_PRESET", "1");
     check(QFile::remove(eofPath), "reset EOF marker before effect");
-    const int effect = select->findText("Breathe");
+    const int effect = select->findText("Spiral rainbow");
     check(effect >= 0, "LampArray effect is available in the live lighting menu");
     select->activated(effect);
     check(waitFor([&] { return QFile::exists(framePath); }), "effect sends color without audio or screen capture");
-    const int wave = select->findText("Rainbow wave");
-    check(wave >= 0 && QFile::remove(framePath), "choose another live effect");
-    select->activated(wave);
-    check(select->currentIndex() == wave && waitFor([&] { return QFile::exists(framePath); }) &&
-          !QFile::exists(eofPath), "switch effects within the same live stream");
     select->activated(0);
     check(waitFor([&] { return QFile::exists(eofPath) && select->isEnabled(); }), "effect restores on EOF");
 }

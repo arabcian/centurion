@@ -234,7 +234,9 @@ static void disabledEntry(QMenu *m, const QString &t) { m->addAction(t)->setEnab
 /// styling it carries, so colours sit in the glyphs, not in the menu text.
 static QIcon glyphIcon(const char *body, const char *color) {
     QByteArray svg = QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='@' "
-                                       "stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'>") + body + "</svg>";
+                                       "stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'>"
+                                       "<rect x='1' y='1' width='22' height='22' rx='6' fill='@' fill-opacity='.14' stroke='none'/>"
+                                       "<g transform='translate(2 2) scale(.8333)'>") + body + "</g></svg>";
     svg.replace('@', color).replace("%surface", theme::BG1);
     QSvgRenderer r(svg);
     QIcon icon;
@@ -252,6 +254,7 @@ static QIcon glyphIcon(const char *body, const char *color) {
 
 namespace glyph {
 // Drawn for Centurion: plain geometric shapes on the 24 grid.
+static const char *LIVE = "<path d='M2 14h4l3-8 4 13 3-10 2 5h4'/><circle cx='19' cy='5' r='1.5' fill='@' stroke='none'/>";
 static const char *SCENE = "<path d='m12 2 10 5-10 5L2 7z'/><path d='m2 12 10 5 10-5M2 17l10 5 10-5'/>";
 static const char *POWER = "<path d='M13 2 5 14h6l-1 8 8-12h-6z'/>";
 static const char *CPU = "<rect x='6' y='6' width='12' height='12' rx='2'/><rect x='10' y='10' width='4' height='4' fill='@'/>"
@@ -276,7 +279,7 @@ QIcon sessionLockIcon(bool unlocked) {
     QByteArray body = unlocked ? "<path d='M8 10V7a4 4 0 0 1 8 0'/>" : "<path d='M8 10V7a4 4 0 0 1 8 0v3'/>";
     body += "<rect x='4' y='10' width='16' height='12' rx='3' fill='@'/>"
             "<circle cx='12' cy='14.5' r='1.35' fill='%surface' stroke='none'/>"
-            "<path d='M12 15.5V18' stroke='%surface' stroke-width='1.7'/>";
+            "<path d='M12 15.5V18' stroke='%surface' stroke-width='1.65'/>";
     return glyphIcon(body.constData(), unlocked ? theme::OK : theme::ACCENT);
 }
 
@@ -448,7 +451,7 @@ void Tray::rebuild() {
     });
     om->setEnabled(!opt->busy());
 
-    if (auto *reactive = win_->reactiveLighting()) reactive->addMenuActions(menu_);
+    if (auto *reactive = win_->reactiveLighting()) reactive->addMenuActions(menu_, glyphIcon(glyph::LIVE, theme::ACCENT));
 
     // Keyboard lighting (Spectrum controller) — immediate, no cooldown needed.
     if (LightingTab *lt = win_->lighting()) {

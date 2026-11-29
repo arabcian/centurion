@@ -381,8 +381,8 @@ backlight is a level selector on Home (the kernel's `platform::kbd_backlight`).
   processing that exists only in Windows; profiles containing them are shown
   and kept, not edited. Host-driven per-frame colour (LLT's Aurora protocol)
   is ignored by the Gen10 firmware.
-- **Live LampArray effects.** The Lighting tab and tray offer Breathe, Wave,
-  Gradient, Rainbow wave, Spiral rainbow and Color cycle. Centurion renders them using
+- **Live LampArray effects.** The Lighting tab and tray offer audio spectrum, bass bloom, screen sync,
+  screen edge glow and spiral rainbow. Centurion renders them using
   the detected lamp positions and restores the hardware effect on Off.
 - **Access.** There is no udev `uaccess` rule: a process of the session must not be able to send
   arbitrary HID reports to the controller. `lighting-helper` is tried as the user first (it only

@@ -104,7 +104,7 @@ bool lampArrayPresent() {
 
 QString typeName(int t) {
     switch (t) {
-    case ScrewRainbow: return QStringLiteral("Rainbow spiral");
+    case ScrewRainbow: return QCoreApplication::translate("ReactiveLighting", "Spiral rainbow");
     case RainbowWave: return QStringLiteral("Rainbow wave");
     case ColorChange: return QStringLiteral("Colour change");
     case ColorPulse: return QStringLiteral("Colour pulse");

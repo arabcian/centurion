@@ -22,6 +22,16 @@
 #include <QVideoSink>
 #endif
 
+namespace {
+bool usesAudio(lighting::LiveMode mode) {
+    return mode == lighting::LiveMode::Audio || mode == lighting::LiveMode::BassBloom;
+}
+
+bool usesScreen(lighting::LiveMode mode) {
+    return mode == lighting::LiveMode::Screen || mode == lighting::LiveMode::ScreenEdge;
+}
+}
+
 struct ReactiveLighting::ScreenCapture {
 #ifdef CENTURION_SCREEN_CAPTURE
     QMediaCaptureSession session;
@@ -52,12 +62,12 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent) {
         }
     });
     connect(&tick_, &QTimer::timeout, this, [this] {
-        if (mode_ == Mode::Audio && !layout_.lamps.isEmpty()) {
+        if (usesAudio(mode_) && !layout_.lamps.isEmpty()) {
             const auto block = lastAudio_.isValid() && lastAudio_.elapsed() < 250
                 ? pcm_.left((pcm_.size() / lighting::AudioSampleBytes) * lighting::AudioSampleBytes)
                       .right(lighting::AudioBlockBytes) : QByteArray();
             bool hasSignal;
-            submitFrame(lighting::audioFrame(layout_, block, &hasSignal, &levels_));
+            submitFrame(lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_));
             if (hasSignal) lastSignal_.start();
             const QString status = lastSignal_.isValid() && lastSignal_.elapsed() < 750
                 ? tr("System playback detected.") : tr("Waiting for sound from the default playback output…");
@@ -65,18 +75,18 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent) {
                 status_ = status;
                 Q_EMIT changed();
             }
-        } else if (mode_ == Mode::Screen) {
+        } else if (usesScreen(mode_)) {
             captureScreen();
-        } else if (mode_ >= Mode::Breathe && effectTime_.isValid()) {
+        } else if (mode_ == Mode::SpiralRainbow && effectTime_.isValid()) {
             submitFrame(lighting::effectFrame(layout_, mode_, effectTime_.elapsed() / 1000.0));
         }
     });
     connect(&audio_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readAudio);
     connect(&audio_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-        if (mode_ == Mode::Audio && error == QProcess::FailedToStart) stop(tr("Could not start the audio monitor."));
+        if (usesAudio(mode_) && error == QProcess::FailedToStart) stop(tr("Could not start the audio monitor."));
     });
     connect(&audio_, &QProcess::finished, this, [this] {
-        if (mode_ == Mode::Audio) stop(tr("The audio monitor disconnected."));
+        if (usesAudio(mode_)) stop(tr("The audio monitor disconnected."));
         else Q_EMIT changed();
     });
     connect(helper_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -148,18 +158,15 @@ bool ReactiveLighting::screenAvailable() const {
 
 QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
     return {{Mode::Off, tr("Off")}, {Mode::Audio, tr("Audio reactive")},
-            {Mode::Screen, tr("Screen color sync")}, {Mode::Breathe, tr("Breathe")},
-            {Mode::Wave, tr("Wave")}, {Mode::Gradient, tr("Gradient")},
-            {Mode::RainbowWave, tr("Rainbow wave")}, {Mode::SpiralRainbow, tr("Spiral rainbow")},
-            {Mode::ColorCycle, tr("Color cycle")}};
+            {Mode::Screen, tr("Screen color sync")}, {Mode::BassBloom, tr("Bass bloom")},
+            {Mode::ScreenEdge, tr("Screen edge glow")}, {Mode::SpiralRainbow, tr("Spiral rainbow")}};
 }
 
 bool ReactiveLighting::modeAvailable(Mode mode) const {
     if (mode == Mode::Off || mode == mode_) return true;
-    if (mode_ >= Mode::Breathe && mode >= Mode::Breathe) return effectTime_.isValid();
     if (mode_ != Mode::Off) return false;
-    if (mode == Mode::Audio) return !audioTool().isEmpty();
-    if (mode == Mode::Screen) return screenAvailable();
+    if (usesAudio(mode)) return !audioTool().isEmpty();
+    if (usesScreen(mode)) return screenAvailable();
     return true;
 }
 
@@ -193,8 +200,8 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
     return row;
 }
 
-void ReactiveLighting::addMenuActions(QMenu *menu) {
-    auto *live = menu->addMenu(tr("Live lighting"));
+void ReactiveLighting::addMenuActions(QMenu *menu, const QIcon &icon) {
+    auto *live = menu->addMenu(icon, tr("Live lighting"));
     for (const auto &[mode, name] : modes()) {
         auto *action = live->addAction(name, this, [this, mode] { start(mode); });
         action->setCheckable(true);
@@ -208,22 +215,16 @@ void ReactiveLighting::start(Mode mode) {
         if (mode_ != Mode::Off) stop({});
         return;
     }
-    if (mode_ >= Mode::Breathe && mode >= Mode::Breathe && effectTime_.isValid()) {
-        mode_ = mode;
-        effectTime_.restart();
-        Q_EMIT changed();
-        return;
-    }
     if (mode_ != Mode::Off || stopping()) {
         Q_EMIT changed();
         return;
     }
-    const QString parec = mode == Mode::Audio ? audioTool() : QString();
-    if (mode == Mode::Audio && parec.isEmpty()) {
+    const QString parec = usesAudio(mode) ? audioTool() : QString();
+    if (usesAudio(mode) && parec.isEmpty()) {
         stop(tr("Audio reactive lighting requires parec and a playback monitor."));
         return;
     }
-    if (mode == Mode::Screen && !screenAvailable()) {
+    if (usesScreen(mode) && !screenAvailable()) {
         stop(tr("Screen color sync requires X11 or Wayland screen capture support."));
         return;
     }
@@ -231,14 +232,14 @@ void ReactiveLighting::start(Mode mode) {
     retryWithAuthorization_ = false;
     usingPkexec_ = false;
     status_ = tr("Starting live lighting…");
-    startup_.start(mode == Mode::Screen ? 90000 : 10000);
+    startup_.start(usesScreen(mode) ? 90000 : 10000);
     tick_.start();
     Q_EMIT changed();
-    if (mode >= Mode::Breathe) {
+    if (mode == Mode::SpiralRainbow) {
         startHelper();
         return;
     }
-    if (mode == Mode::Audio) {
+    if (usesAudio(mode)) {
         audio_.start(parec, {QStringLiteral("--device=@DEFAULT_MONITOR@"), QStringLiteral("--raw"),
                             QStringLiteral("--format=s16le"), QStringLiteral("--rate=48000"),
                             QStringLiteral("--channels=%1").arg(lighting::AudioChannels), QStringLiteral("--latency-msec=25")}, QIODevice::ReadOnly);
@@ -251,13 +252,13 @@ void ReactiveLighting::start(Mode mode) {
             screen_->session.setScreenCapture(&screen_->capture);
             screen_->session.setVideoSink(&screen_->sink);
             connect(&screen_->capture, &QScreenCapture::errorOccurred, this, [this](QScreenCapture::Error, const QString &error) {
-                if (mode_ == Mode::Screen) stop(tr("Screen capture unavailable: %1").arg(error));
+                if (usesScreen(mode_)) stop(tr("Screen capture unavailable: %1").arg(error));
             });
             connect(&screen_->capture, &QScreenCapture::activeChanged, this, [this](bool active) {
-                if (!active && mode_ == Mode::Screen) stop(tr("Screen capture ended."));
+                if (!active && usesScreen(mode_)) stop(tr("Screen capture ended."));
             });
             connect(&screen_->sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
-                if (mode_ != Mode::Screen || !frame.isValid() || (screenRate_.isValid() && screenRate_.elapsed() < 100)) return;
+                if (!usesScreen(mode_) || !frame.isValid() || (screenRate_.isValid() && screenRate_.elapsed() < 100)) return;
                 screenRate_.start();
                 screenImage(frame.toImage());
             });
@@ -312,7 +313,7 @@ void ReactiveLighting::readHelper() {
             if (layout_.lamps.isEmpty()) stop(tr("The lighting helper returned an invalid lamp layout."));
             else {
                 startup_.stop();
-                if (mode_ >= Mode::Breathe) effectTime_.start();
+                if (mode_ == Mode::SpiralRainbow) effectTime_.start();
                 status_.clear();
                 Q_EMIT changed();
             }
@@ -326,7 +327,7 @@ void ReactiveLighting::readHelper() {
 
 void ReactiveLighting::readAudio() {
     const auto bytes = audio_.readAllStandardOutput();
-    if (mode_ != Mode::Audio || bytes.isEmpty()) return;
+    if (!usesAudio(mode_) || bytes.isEmpty()) return;
     pcm_.append(bytes);
     const auto overflow = pcm_.size() - lighting::AudioBlockBytes;
     if (overflow > 0) pcm_.remove(0, (overflow / lighting::AudioSampleBytes) * lighting::AudioSampleBytes);
@@ -343,7 +344,7 @@ void ReactiveLighting::captureScreen() {
         if (image.isNull()) { stop(tr("Screen capture ended.")); return; }
         screenImage(image);
     }
-    if (!layout_.lamps.isEmpty() && !captured_.isNull() && submitFrame(lighting::screenFrame(layout_, captured_))) {
+    if (!layout_.lamps.isEmpty() && !captured_.isNull() && submitFrame(lighting::screenFrame(layout_, captured_, mode_))) {
         captured_ = {};
     }
 }

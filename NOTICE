@@ -28,8 +28,7 @@ Lenovo Legion Toolkit (LLT)
   the power-button light sync value (capability 0x06040000, 0 / 2). The implementation here is written from scratch in Rust
   and C++/Qt; no LLT source files are included. Many thanks to Bartosz
   Cichecki, the LenovoLegionToolkit-Team and all LLT contributors for
-  documenting this hardware. The live Breathe, Wave, Gradient, Rainbow Wave,
-  and Spiral Rainbow animations also use the Toolkit's LampEffects as a
+  documenting this hardware. The live Spiral Rainbow animation also uses the Toolkit's LampEffects as a
   reference, with the actual LampArray geometry and Centurion's palette.
 
   Also learned from LLT: the machine-type / series table and generation rule,
