@@ -598,7 +598,7 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
             note(tr("CPU curve was changed externally during this trial; cancelling."), theme::WARN); cancel(); return;
         }
         if (test_ && test_->state() != QProcess::NotRunning
-            && testElapsed_.isValid() && testElapsed_.elapsed() >= testBudgetMs_) {
+            && sysinfo::presentationClock().count() >= testDeadlineBootMs_) {
             note(tr("CPU test exceeded safety timeout; terminating."), theme::WARN); cancel();
         }
     });
@@ -2177,7 +2177,8 @@ void CoSearchDialog::runTest() {
     if (testIndex_ == 0) firstFailure_ = {};
     testStart_ = QDateTime::currentSecsSinceEpoch();
     testElapsed_.start();
-    testBudgetMs_ = (qint64(t.seconds) + 120) * 1000;  // allow CPU reference calculation and process startup
+    // The safety deadline counts suspended time as before, independently of wall clock changes.
+    testDeadlineBootMs_ = sysinfo::presentationClock().count() + (qint64(t.seconds) + 120) * 1000;
     logLine(log_, {}, QStringLiteral("centurion-cpustress ") + t.args.join(' '), theme::MUTED);
     const auto generation = trialGeneration_;
     const QPointer<QProcess> process(test_);

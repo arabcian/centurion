@@ -130,7 +130,7 @@ private:
     std::uint64_t cpuLease_ = 0; // retained until stock reset/throughput actually exits
     bool running_ = false, abort_ = false, applying_ = false, resetting_ = false, finished_ = false;
     bool sceneApplying_ = false, quitting_ = false, finalizing_ = false;
-    qint64 testStart_ = 0, testBudgetMs_ = 0;
+    qint64 testStart_ = 0, testDeadlineBootMs_ = 0;
     quint64 kmsgSeq_ = 0;
     QHash<QString, QString> mceBefore_;
     QString startScene_, priorScene_, bootId_;
