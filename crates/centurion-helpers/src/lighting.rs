@@ -22,6 +22,8 @@
 //!       LampArray interface (usage page 0x59, 048D:C193 on the 16AFR10H)
 //!   {"op": "la_restore"}                    -> {"ok", "present"}   autonomous mode back on (the stored effect),
 //!       for a stream that died by SIGKILL; refused while a stream is running
+//!   {"op": "la_fill", "color": "rrggbb", "seconds"?: 1..30 (default 5)} -> {"ok", "present", "lamps"}
+//!       hardware test: every lamp one colour for `seconds`, then autonomous mode back on (RAM only)
 //! `lighting-helper stream` (argument, no JSON request): host-driven frames on that interface, see `stream`.
 //! Effect: {"type": 1..13, "speed": 0..3, "direction": 0..4, "clockwise": 0..2,
 //!          "color_mode": 0..2, "colors": ["rrggbb", ..], "keys": [keycode, ..]}
@@ -176,6 +178,7 @@ pub fn handle(req: &Value) -> Value {
     if matches!(op, "z4_probe" | "z4_set") { return handle_zone4(op, req); }
     if op == "la_probe" { return la_probe(); }
     if op == "la_restore" { return la_restore(); }
+    if op == "la_fill" { return la_fill(req); }
     if !matches!(op, "probe" | "state" | "effects" | "set" | "write" | "reset") {
         return json!({"ok": false, "error": format!("unknown op '{op}'")});
     }
@@ -267,6 +270,38 @@ fn la_restore() -> Value {
         Ok(()) => json!({"ok": true, "present": true}),
         Err(e) => la_err(e),
     }
+}
+
+/// Every lamp one colour for a few seconds, then the stored effect again. `la_probe` never
+/// writes colours and a one-frame `stream` restores the stored effect at EOF right after drawing,
+/// so neither shows anything on the keyboard; this does.
+fn la_fill(req: &Value) -> Value {
+    let Some(c) = req.get("color").and_then(Value::as_str).and_then(Rgb::parse_hex) else {
+        return json!({"ok": false, "error": "'color' must be \"rrggbb\""});
+    };
+    let secs = match req.get("seconds") {
+        None | Some(Value::Null) => 5,
+        Some(x) => match x.as_u64().filter(|n| (1..=30).contains(n)) {
+            Some(n) => n,
+            None => return json!({"ok": false, "error": "'seconds' must be an integer 1-30"}),
+        },
+    };
+    let a = match LampArray::open() {
+        Ok(a) => a,
+        Err(sp::Error::NotFound) => return json!({"ok": true, "present": false}),
+        Err(e) => return la_err(e),
+    };
+    if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return json!({"ok": false, "error": "a lighting stream is running"});
+    }
+    let lamps = match a.lamps() { Ok(l) => l, Err(e) => return la_err(e) };
+    let _restore = Restore(Some(&a));
+    if let Err(e) = a.set_autonomous(false) { return la_err(e); }
+    // HID Usage Tables §26.10.1: wait the minimum update interval before the first update.
+    std::thread::sleep(Duration::from_micros(a.min_update_us().into()));
+    if let Err(e) = a.show(&lamps, &vec![c; lamps.len()]) { return la_err(e); }
+    std::thread::sleep(Duration::from_secs(secs));
+    json!({"ok": true, "present": true, "lamps": a.count()})
 }
 
 /// One frame line: "rrggbb" per lamp, in lamp-id order, no separators.
