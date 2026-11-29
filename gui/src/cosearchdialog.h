@@ -37,7 +37,7 @@ class CoSearchDialog : public QDialog {
     Q_OBJECT
 public:
     explicit CoSearchDialog(QWidget *parent = nullptr);
-    ~CoSearchDialog() override;
+    bool prepareForShutdown();
     bool operationActive() const { return finalizing_ || running_ || applying_ || resetting_ || sceneApplying_ || preparing_ || recoveryBusy_ || !perfTest_.isNull() || cpuLease_ != 0; }
 protected:
     void closeEvent(QCloseEvent *event) override;

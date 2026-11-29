@@ -50,6 +50,7 @@ public:
     NvidiaTab *ensureNvidiaTab();
     /// Set by the tray's Quit: closeEvent then really closes instead of hiding.
     bool canQuit();
+    bool prepareForSignalExit();
     void setForceQuit(bool v) { forceQuit_ = v; }
     void setHideOnClose(bool v) { hideOnClose_ = v; }
     /// Shows (and raises) the window on the tab with this label.

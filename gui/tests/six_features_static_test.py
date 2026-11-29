@@ -22,7 +22,7 @@ checks = {
   'scene uses the partial approved-preset operation': '{"op", "apply_scene_preset"}' in scene and 'rollbackNext' not in scene,
   'scene still verifies fan boost after changing profiles': '{"fan_fullspeed", "get"}' in scene,
   'CO search reads live MCA counters': 'mceCounters()' in co and 'error_count' in co,
-  'CO search resets when destroyed mid-search': '~CoSearchDialog()' in co and 'blockingReset()' in co,
+  'CO search waits for stock reset on signal exit': 'prepareForShutdown()' in co and 'requestStockReset(reason);' in co,
   'autotune confidence UI': 'insights::confidence(d)' in read('optimizetab.cpp'),
   'pareto UI': 'insights::pareto(' in read('coolingpage.cpp'),
   'pareto context gating': 'g.size() < 2' in ins and 'highStart - lowStart > 3.0' in ins,

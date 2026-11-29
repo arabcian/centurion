@@ -7,12 +7,18 @@ priv=(root/'src/privileged.cpp').read_text()
 scene=(root/'src/scenes.cpp').read_text()
 telemetry=(root/'src/telemetryservice.cpp').read_text()
 sysinfo=(root/'src/sysinfo.cpp').read_text()
+main=(root/'src/main.cpp').read_text()
+window=(root/'src/mainwindow.cpp').read_text()
 assert co.count('privileged::runUntilExit(privileged::helperPath("ryzen-co-helper")')==4
 assert 'cpuLease_ = privileged::acquireCpuCurveLease(this);' in co
 assert '}, cpuLease_);' in co
 assert 'void CoSearchDialog::requestStockReset' in co and 'QTimer::singleShot(250, this' in co
 assert 'recoveryCancelled_ = true; stop_->setEnabled(false);' in co
 assert 'search_.reset(); replay_.reset();' in co
+assert 'if (!window.prepareForSignalExit())' in main and 'if (!wait->isActive()) wait->start();' in main
+assert 'if (!dialog->prepareForShutdown()) ready = false;' in window
+assert 'if (resetOk && quitting_ && search_)' in co
+assert 'blockingReset()' not in co
 assert 'testDeadlineBootMs_ = sysinfo::presentationClock().count()' in co
 assert 'sysinfo::presentationClock().count() >= testDeadlineBootMs_' in co
 clock=sysinfo.split('telemetry::Tick presentationClock() {', 1)[1].split('bool PresentationReading::fresh', 1)[0]

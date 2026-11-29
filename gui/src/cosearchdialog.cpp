@@ -52,7 +52,6 @@
 #include <QScopeGuard>
 #include <QSignalBlocker>
 #include <QTableWidget>
-#include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <memory>
@@ -630,50 +629,14 @@ static QHash<QString, QString> mceCounters() {
     return out;
 }
 
-/// Blocking stock reset, for when the dialog is destroyed mid-search (application quit): the
-/// asynchronous privileged::run could not report back any more.
-static bool blockingReset() {
-    QString pkexec;
-    for (const char *c : {"/usr/bin/pkexec", "/bin/pkexec"})
-        if (QFileInfo(QString::fromLatin1(c)).isFile()) { pkexec = QString::fromLatin1(c); break; }
-    if (pkexec.isEmpty()) return false;
-    QProcess p;
-    p.start(pkexec, {privileged::helperPath("ryzen-co-helper")});
-    if (!p.waitForStarted(3000)) return false;
-    p.write(QJsonDocument(QJsonObject{{"op", "reset"}}).toJson(QJsonDocument::Compact) + '\n');
-    p.closeWriteChannel();
-    if (!p.waitForFinished(15000) || p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) return false;
-    const QByteArray out = p.readAllStandardOutput().trimmed();
-    return QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object().value("ok").toBool();
-}
-
-CoSearchDialog::~CoSearchDialog() {
-    if (perfTest_) {  // a throughput run (with the curve, or the stock run after it): its handler must not run now
-        perfTest_->disconnect(this);
-        perfTest_->kill();
-        perfTest_->waitForFinished(2000);
+bool CoSearchDialog::prepareForShutdown() {
+    // The event loop stays alive so the current helper can exit and the
+    // normal, lease-protected reset can report its result.
+    if (!quitting_) {
+        quitting_ = true;
+        if (operationActive()) cancel();
     }
-    if (!running_ || resetting_) return;  // idle, or the asynchronous reset is already on its way
-    guard_->stop();
-    if (test_) {
-        test_->disconnect(this);
-        test_->kill();
-        test_->waitForFinished(2000);
-    }
-    const bool inFlight = applying_;
-    bool ok = blockingReset();
-    // An SMU write still in flight may land after that reset (ryzen-co-helper serialises on its lock):
-    // reset once more after it has had time to finish.
-    if (inFlight) { QThread::msleep(1500); ok = blockingReset() && ok; }
-    // A quit is not a crash: with the curve confirmed at stock, the trial in flight is marked as cut short
-    // (still pending, so a reboot before the next start cannot hide it) and a resume runs it again.
-    // Between two trials (trial_ empty) the in-memory state is already resolved: store it as such.
-    if (ok && search_) {
-        cleanExit_ = trial_.has_value();
-        writeJournal();
-    }
-    quitting_ = true;
-    done(ok, tr("Application closed during search"));
+    return !operationActive();
 }
 
 void CoSearchDialog::reject() {
@@ -1304,6 +1267,7 @@ void CoSearchDialog::start() {
     probeTools([this](bool ok) { if (ok) startPrepared(); });
 }
 void CoSearchDialog::startPrepared() {
+    if (quitting_) return;
     const auto mode = Mode(mode_->currentData().toInt());
     const auto layout = preflight(mode);
     if (!layout) return;
@@ -1378,6 +1342,7 @@ void CoSearchDialog::verifyProfile() {
     probeTools([this](bool ok) { if (ok) verifyPrepared(); });
 }
 void CoSearchDialog::verifyPrepared() {
+    if (quitting_) return;
     QStringList profiles;
     for (const QString &f : QDir(ryzen::profilesDir()).entryList({"*.json"}, QDir::Files, QDir::Name)) profiles << f.chopped(5);
     if (profiles.isEmpty()) { QMessageBox::information(this, tr("Verify a profile"), tr("No saved Ryzen Curve profiles.")); return; }
@@ -1647,6 +1612,7 @@ void CoSearchDialog::endRecovery() {
 }
 
 void CoSearchDialog::offerResume() {
+    if (quitting_) return;
     if (operationActive() || !QFileInfo::exists(journalPath())) return;
     recoveryCancelled_ = false;
     if (privileged::resourceActive(QStringLiteral("ryzen-co-helper"))) {
@@ -2018,6 +1984,7 @@ void CoSearchDialog::gatherEvidence(const QJsonObject &journal, const Search &se
 }
 
 void CoSearchDialog::launch() {
+    if (quitting_) return;
     // Confirmation and recovery reset may have taken time. Recheck the
     // recorded stock state, AC and game ownership before starting a trial.
     if (!acAvailable()) { replay_.reset(); return; }
@@ -2640,7 +2607,12 @@ void CoSearchDialog::done(bool resetOk, const QString &reason) {
     // A freeze or an application quit leaves the journal behind for a resume; a search that ended here does not.
     // Never erase evidence merely because the algorithm finished: an unsuccessful stock
     // reset can leave the last CO value applied and the recovery journal is still needed.
-    if (!quitting_ && resetOk) QFile::remove(journalPath());
+    if (resetOk && quitting_ && search_) {
+        cleanExit_ = trial_.has_value();
+        writeJournal();
+    } else if (resetOk) {
+        QFile::remove(journalPath());
+    }
     finalizing_ = resetOk && !quitting_;
     running_ = false;
     resetting_ = false;
@@ -2702,6 +2674,7 @@ void CoSearchDialog::done(bool resetOk, const QString &reason) {
         updateResultButtons();
     };
     auto restoreScene = [this, finishRestoration] {
+        if (quitting_) { finishRestoration(); return; }
         auto *win = parentWidget() ? qobject_cast<MainWindow *>(parentWidget()->window()) : nullptr;
         if (scenes::activeScene() == priorScene_) { finishRestoration(); return; }
         if (priorScene_.isEmpty()) { note(tr("No scene was active before the search: the CO search scene stays applied.")); finishRestoration(); return; }
