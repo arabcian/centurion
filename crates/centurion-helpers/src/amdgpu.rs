@@ -437,6 +437,9 @@ fn fan_commands(card: &Card, f: &Map<String, Value>, skip_unchanged: bool) -> Re
         let rel = format!("{FAN_DIR}/fan_curve");
         let (pts, trange, srange) = read(card, &rel).as_deref().and_then(parse_fan_curve)
             .ok_or("fan.curve: not supported by this GPU")?;
+        // Firmware can report stock points outside its writable range.
+        // Leave the table alone if the whole curve already matches.
+        if skip_unchanged && want == pts { return Ok(out); }
         if want.len() != pts.len() { return Err(format!("fan.curve: expected {} points", pts.len())); }
         let mut cmds = Vec::new();
         for (i, (t, p)) in want.iter().enumerate() {
@@ -740,6 +743,24 @@ mod tests {
         assert_eq!(c, (vec![(0, 0); 5], (25, 100), (35, 100)));
         let c = parse_fan_curve(&read("rx9070", "card1", "gpu_od/fan_ctrl/fan_curve")).unwrap();
         assert_eq!(c, (vec![(40, 25), (50, 40), (60, 60), (70, 80), (80, 100)], (25, 100), (15, 100)));
+    }
+
+    #[test]
+    fn unchanged_fan_curve_never_creates_a_write() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/amdgpu/snapshots");
+        let card = |gpu: &str| Card {
+            dev: root.join(gpu).join("card1/device"),
+            hwmon: None,
+            incarnation: String::new(),
+            pci_id: String::new(),
+        };
+        let custom = obj(json!({"curve": [[40, 25], [50, 40], [60, 60], [70, 80], [80, 100]]}));
+        assert!(fan_commands(&card("rx9070"), &custom, true).unwrap().is_empty());
+        assert!(!fan_commands(&card("rx9070"), &custom, false).unwrap().is_empty());
+        let stock = obj(json!({"curve": [[0, 0], [0, 0], [0, 0], [0, 0], [0, 0]]}));
+        assert!(fan_commands(&card("rx7800xt"), &stock, true).unwrap().is_empty());
+        let changed = obj(json!({"curve": [[40, 25], [50, 40], [60, 60], [70, 80], [80, 79]]}));
+        assert!(fan_commands(&card("rx9070"), &changed, true).is_err());
     }
 
     /// Real dumps: CENTURION_AMDGPU_SNAPSHOTS=<dir with */card*/device/pp_od_clk_voltage> cargo test
