@@ -1015,25 +1015,28 @@ void OptimizeTab::buildUi() {
         if (!QFileInfo(path).isFile() || !f.open(QIODevice::ReadOnly) || f.size() > limit) {
             QMessageBox::warning(this, tr("Frametime Analysis"), tr("Log unavailable or larger than 16 MiB.")); return;
         }
-        const auto bytes = f.read(limit + 1);
+        auto bytes = f.read(limit + 1);
         if (bytes.size() > limit || f.error() != QFileDevice::NoError) {
             QMessageBox::warning(this, tr("Frametime Analysis"), tr("Log unavailable or larger than 16 MiB.")); return;
         }
-        const auto log = frametime::parse(std::string_view(bytes.constData(), std::size_t(bytes.size())));
+        auto log = frametime::parse(std::string_view(bytes.constData(), std::size_t(bytes.size())));
+        bytes.clear();
         if (!log.supported || log.ms.empty()) {
             QMessageBox::warning(this, tr("Frametime Analysis"), tr("No valid samples. Use FLM interval_ns, MangoHud frametime, or one millisecond value per line.")); return;
         }
-        const auto stats = frametime::stats(log.ms);
+        const auto samples = log.ms.size();
+        const auto envelope = frametime::envelope(log.ms);
+        const auto stats = frametime::stats(std::move(log.ms));
         QDialog dlg(this); dlg.setWindowTitle(tr("Frametime Analysis")); dlg.resize(860, 520);
         auto *layout = new QVBoxLayout(&dlg);
         auto *summary = new QLabel(tr("%1 accepted samples · %2 rejected · %3 FPS (1000 / mean ms)\nMean %4 ms · P50 %5 ms · P95 %6 ms · P99 %7 ms · Max %8 ms")
-            .arg(qulonglong(log.ms.size())).arg(qulonglong(log.rejected)).arg(stats.fps, 0, 'f', 2)
+            .arg(qulonglong(samples)).arg(qulonglong(log.rejected)).arg(stats.fps, 0, 'f', 2)
             .arg(stats.mean, 0, 'f', 2).arg(stats.p50, 0, 'f', 2).arg(stats.p95, 0, 'f', 2).arg(stats.p99, 0, 'f', 2).arg(stats.maximum, 0, 'f', 2));
         summary->setTextFormat(Qt::PlainText); summary->setWordWrap(true); layout->addWidget(summary);
         auto *hint = new QLabel(tr("All valid samples are included in statistics. The chart retains bucket minima and maxima. Sample order is not elapsed time. No calibration data is written."));
         hint->setWordWrap(true); layout->addWidget(hint);
         auto *chart = new LineChart; QVector<LineChart::Point> points;
-        for (const auto &p : frametime::envelope(log.ms)) points.append({double(p.index + 1), p.ms, tr("Sample %1").arg(qulonglong(p.index + 1))});
+        for (const auto &p : envelope) points.append({double(p.index + 1), p.ms, tr("Sample %1").arg(qulonglong(p.index + 1))});
         chart->setPoints(points, QStringLiteral(" ms")); layout->addWidget(chart, 1);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); layout->addWidget(buttons);
         dlg.exec();
