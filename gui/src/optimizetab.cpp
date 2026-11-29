@@ -4696,7 +4696,11 @@ void OptimizeTab::showFrametimePair() {
     QDialog dlg(this);dlg.setWindowTitle(tr("Compare Frametime Logs"));dlg.resize(880,600);
     auto *layout=new QVBoxLayout(&dlg);
     auto *hint=new QLabel(tr("Select measured A and B logs from the same game, workload, resolution, graphics settings, kernel, firmware and power context. The tuning configuration may differ. This is a user-declared comparison, not a controlled experiment or model input."));hint->setWordWrap(true);layout->addWidget(hint);
-    struct Capture {frametime::Log log;QByteArray hash;QString file;};
+    struct Capture {
+        std::size_t accepted, rejected;
+        std::optional<frametime::Stats> stats;
+        QByteArray fileHash, sampleHash;
+    };
     std::array<std::optional<Capture>,2> captures;
     std::array<QLabel*,2> descriptions{};
     auto *context=new QLineEdit;context->setMaxLength(512);context->setPlaceholderText(tr("Describe common game, workload, resolution, kernel and power context"));
@@ -4709,9 +4713,13 @@ void OptimizeTab::showFrametimePair() {
         result->setRowCount(0);
         const auto validContext=same->isChecked()&&!context->text().trimmed().isEmpty()&&!configA->text().trimmed().isEmpty()&&!configB->text().trimmed().isEmpty()&&configA->text().trimmed()!=configB->text().trimmed();
         std::optional<frametimepair::Comparison> comparison;
-        if(captures[0]&&captures[1])comparison=frametimepair::compare(captures[0]->log,captures[1]->log,validContext,captures[0]->hash!=captures[1]->hash && captures[0]->log.ms!=captures[1]->log.ms);
+        if (validContext && captures[0] && captures[1]) {
+            const auto &a = *captures[0], &b = *captures[1];
+            if (a.stats && b.stats && a.fileHash != b.fileHash && a.sampleHash != b.sampleHash)
+                comparison = frametimepair::compareStats(*a.stats, *b.stats);
+        }
         const auto add=[&](const QString &metric,const QString &a,const QString &b,const QString &diff){int r=result->rowCount();result->insertRow(r);const QStringList cells{metric,a,b,diff};for(int c=0;c<cells.size();++c)result->setItem(r,c,new QTableWidgetItem(cells.at(c)));};
-        const auto count=[&](int i,bool rejected){return captures[i]?QString::number(qulonglong(rejected?captures[i]->log.rejected:captures[i]->log.ms.size())):tr("Unknown");};
+        const auto count=[&](int i,bool rejected){return captures[i]?QString::number(qulonglong(rejected?captures[i]->rejected:captures[i]->accepted)):tr("Unknown");};
         add(tr("Accepted samples"),count(0,false),count(1,false),tr("Not applicable"));add(tr("Rejected samples"),count(0,true),count(1,true),tr("Not applicable"));
         if(!comparison){status->setText(tr("No paired delta. Two distinct logs, at least 300 valid samples each, no more than 5% rejected samples, distinct configuration labels and a confirmed common context are required."));return;}
         const auto &a=comparison->a,&b=comparison->b;
@@ -4729,8 +4737,23 @@ void OptimizeTab::showFrametimePair() {
         connect(pick,&QPushButton::clicked,&dlg,[&,i]{const auto path=QFileDialog::getOpenFileName(&dlg,tr("Open frametime log"),QDir::homePath(),tr("Frametime logs (*.csv *.txt);;All files (*)"));if(path.isEmpty())return;
             captures[i].reset();same->setChecked(false);descriptions[i]->setText(tr("No log selected"));
             QFile f(path);constexpr qint64 cap=16LL<<20;if(!QFileInfo(path).isFile()||!f.open(QIODevice::ReadOnly)||f.size()>cap){refresh();return;}
-            const auto bytes=f.read(cap+1);if(bytes.size()>cap||f.error()!=QFileDevice::NoError){refresh();return;}
-            auto log=frametime::parse(std::string_view(bytes.constData(),std::size_t(bytes.size())));const auto hash=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256).toHex();captures[i]=Capture{std::move(log),hash,QFileInfo(path).fileName()};descriptions[i]->setText(captures[i]->file+QStringLiteral(" · SHA-256 ")+QString::fromLatin1(hash));refresh();});}
+            auto bytes=f.read(cap+1);if(bytes.size()>cap||f.error()!=QFileDevice::NoError){refresh();return;}
+            auto log = frametime::parse(std::string_view(bytes.constData(), std::size_t(bytes.size())));
+            const auto hash = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+            bytes.clear();
+            Capture capture{log.ms.size(), log.rejected, {}, hash, {}};
+            if (frametimepair::eligible(log)) {
+                // Hash the ordered positive finite samples before stats sorts them.
+                const QByteArrayView samples(reinterpret_cast<const char *>(log.ms.data()),
+                                             qsizetype(log.ms.size() * sizeof(double)));
+                capture.sampleHash = QCryptographicHash::hash(samples, QCryptographicHash::Sha256);
+                capture.stats = frametime::stats(std::move(log.ms));
+            }
+            captures[i] = std::move(capture);
+            descriptions[i]->setText(QFileInfo(path).fileName() + QStringLiteral(" · SHA-256 ") + QString::fromLatin1(hash));
+            refresh();
+        });
+    }
     layout->addWidget(context);layout->addWidget(configA);layout->addWidget(configB);layout->addWidget(same);layout->addWidget(result,1);layout->addWidget(status);
     for(auto *edit:{context,configA,configB})connect(edit,&QLineEdit::textChanged,&dlg,[&]{same->setChecked(false);refresh();});
     connect(same,&QCheckBox::toggled,&dlg,refresh);refresh();
