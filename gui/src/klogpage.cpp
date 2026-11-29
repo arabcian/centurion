@@ -35,6 +35,8 @@
 #include <QDialogButtonBox>
 #include <QScrollBar>
 #include <QSettings>
+#include <QSaveFile>
+#include <QTextBlock>
 #include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QTextBrowser>
@@ -610,11 +612,16 @@ void KlogPage::saveView() {
         QDir::homePath() + QStringLiteral("/kernel-log-%1.txt").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmm"))),
         tr("Text files (*.txt *.log);;All files (*)"));
     if (file.isEmpty()) return;
-    QFile f(file);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-        QMessageBox::warning(this, tr("Save kernel log view"), tr("Cannot write %1: %2").arg(file, f.errorString()));
-        return;
+    QSaveFile f(file);
+    bool ok = f.open(QIODevice::WriteOnly | QIODevice::Text);
+    for (auto block = text_->document()->begin(); ok && block.isValid(); block = block.next()) {
+        // Match QTextDocument::toPlainText() for the log's paragraph text.
+        QString line = block.text();
+        line.replace(QChar::Nbsp, QLatin1Char(' '));
+        line.replace(QChar::LineSeparator, QLatin1Char('\n'));
+        const auto bytes = line.toUtf8();
+        ok = f.write(bytes) == bytes.size() && f.putChar('\n');
     }
-    f.write(text_->toPlainText().toUtf8());
-    f.write("\n");
+    if (!ok || !f.commit())
+        QMessageBox::warning(this, tr("Save kernel log view"), tr("Cannot write %1: %2").arg(file, f.errorString()));
 }
