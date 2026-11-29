@@ -37,6 +37,7 @@ fn state(exists: bool, text: Option<String>) -> Option<Value> {
         return None;
     }
     match fields.get("state").map(Value::as_str) {
+        Some(Some("paused")) if v["tripped"] != true => None,
         Some(Some("armed" | "paused")) if !v["boot_id"].as_str().is_some_and(|id| !id.is_empty()) => None,
         Some(Some("armed" | "ok" | "paused")) => Some(v),
         // A reset or shutdown before the first arm can write a record without a state.
@@ -169,6 +170,7 @@ mod tests {
         assert_eq!(state(true, Some("[]".into())), None);
         assert_eq!(state(true, Some("{}".into())), None);
         assert_eq!(state(true, Some(r#"{"state":"armed","boot_id":""}"#.into())), None);
+        assert_eq!(state(true, Some(r#"{"state":"paused","boot_id":"a","tripped":false}"#.into())), None);
         assert_eq!(state(true, Some(r#"{"state":"ok","tripped":"true"}"#.into())), None);
         assert_eq!(state(true, Some(r#"{"state": "ok"}"#.into())), Some(json!({"state": "ok"})));
         assert!(state(true, Some(r#"{"boot_id":"a","clean_shutdown":"a"}"#.into())).is_some());
