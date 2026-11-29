@@ -30,9 +30,9 @@
 
 use centurion_spectrum::{self as sp, lamparray::LampArray, Device, Effect, Rgb};
 use serde_json::{json, Map, Value};
-use std::io::BufRead;
+use std::io::{BufRead, Read};
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub const MAX_REQUEST: usize = 16 * 1024;
@@ -239,6 +239,9 @@ fn la_probe() -> Value {
         Err(sp::Error::NotFound) => return json!({"ok": true, "present": false}),
         Err(e) => return la_err(e),
     };
+    if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return json!({"ok": false, "error": "the LampArray is in use"});
+    }
     match a.lamps() {
         Ok(l) => json!({"ok": true, "present": true, "node": a.path().display().to_string(), "lamps": a.count(),
                         "min_update_us": a.min_update_us(),
@@ -272,6 +275,17 @@ fn parse_frame(line: &str, lamps: usize) -> Result<Vec<Rgb>, String> {
     (0..lamps).map(|i| Rgb::parse_hex(&s[6 * i..6 * i + 6]).ok_or_else(|| format!("lamp {i}: not a hex colour"))).collect()
 }
 
+fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>, lamps: usize) -> Option<Result<Vec<Rgb>, String>> {
+    line.clear();
+    // Six digits per lamp plus room for CRLF. A longer unterminated line is rejected.
+    match reader.take((lamps * 6 + 2) as u64).read_until(b'\n', line) {
+        Ok(0) => None,
+        Ok(_) if line.len() == lamps * 6 + 2 && !line.ends_with(b"\n") => Some(Err("lighting frame exceeds size limit".into())),
+        Ok(_) => Some(std::str::from_utf8(line).map_err(|e| format!("stdin: {e}")).and_then(|s| parse_frame(s, lamps))),
+        Err(e) => Some(Err(format!("stdin: {e}"))),
+    }
+}
+
 static STREAM_FD: AtomicI32 = AtomicI32::new(-1);
 
 extern "C" fn stream_signal(sig: libc::c_int) {
@@ -281,10 +295,10 @@ extern "C" fn stream_signal(sig: libc::c_int) {
 }
 
 /// Puts the controller back on its own (Spectrum) effect when the stream ends for any reason it can catch.
-struct Restore<'a>(&'a LampArray);
+struct Restore<'a>(Option<&'a LampArray>);
 impl Drop for Restore<'_> {
     fn drop(&mut self) {
-        let _ = self.0.set_autonomous(true);
+        if let Some(array) = self.0 { let _ = array.set_autonomous(true); }
         STREAM_FD.store(-1, Ordering::SeqCst);
     }
 }
@@ -296,38 +310,64 @@ impl Drop for Restore<'_> {
 /// to the controller's profile store. Ends at EOF or on a bad frame, with the final status line;
 /// autonomous mode (the stored effect) comes back on return, on SIGTERM / SIGINT / SIGHUP / SIGPIPE,
 /// and on abort (panics abort in release builds). Only SIGKILL leaves the lamps as last drawn.
-pub fn stream() -> Value {
+pub fn stream(include_layout: bool) -> Value {
     let a = match LampArray::open() { Ok(a) => a, Err(e) => return la_err(e) };
     if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return json!({"ok": false, "error": "another lighting stream is already running"});
     }
     let lamps = a.count() as usize;
     let interval = Duration::from_micros(a.min_update_us().into());
+    let mut status = json!({"ok": true, "streaming": true, "lamps": lamps, "min_update_us": a.min_update_us()});
+    if include_layout {
+        if lamps > 1024 { return json!({"ok": false, "error": "unsupported LampArray size"}); }
+        let positions = match a.lamps() {
+            Ok(positions) => positions,
+            Err(e) => return la_err(e),
+        };
+        status["layout"] = json!(positions.iter().map(|lamp| [u32::from(lamp.id), lamp.x, lamp.y]).collect::<Vec<_>>());
+    }
     STREAM_FD.store(a.raw_fd(), Ordering::SeqCst);
     for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGPIPE, libc::SIGABRT] {
         unsafe { libc::signal(sig, stream_signal as *const () as libc::sighandler_t); }
     }
-    let _restore = Restore(&a);
+    let mut restore = Restore(Some(&a));
     if let Err(e) = a.set_autonomous(false) { return la_err(e); }
-    crate::emit(&json!({"ok": true, "streaming": true, "lamps": lamps, "min_update_us": a.min_update_us()}));
+    crate::emit(&status);
 
-    let (tx, rx) = mpsc::channel();
+    // Keep one latest frame even when the writer is faster than the controller.
+    let latest = Arc::new((Mutex::new((None, false)), Condvar::new()));
+    let reader = Arc::clone(&latest);
     std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
-            let f = line.map_err(|e| format!("stdin: {e}")).and_then(|l| parse_frame(&l, lamps));
-            let bad = f.is_err();
-            if tx.send(f).is_err() || bad { break; }
+        let (state, changed) = &*reader;
+        let mut stdin = std::io::stdin().lock();
+        let mut line = Vec::new();
+        while let Some(frame) = read_frame(&mut stdin, &mut line, lamps) {
+            let bad = frame.is_err();
+            state.lock().unwrap().0 = Some(frame);
+            changed.notify_one();
+            if bad { break; }
         }
+        state.lock().unwrap().1 = true;
+        changed.notify_one();
     });
+    let (state, changed) = &*latest;
     let (mut shown, mut last) = (0u64, None::<Instant>);
-    while let Ok(mut frame) = rx.recv() {
-        if let Some(t) = last { std::thread::sleep(interval.saturating_sub(t.elapsed())); }
-        while let Ok(newer) = rx.try_recv() { frame = newer; }
+    loop {
+        let mut slot = changed.wait_while(state.lock().unwrap(), |(frame, eof)| frame.is_none() && !*eof).unwrap();
+        if slot.0.is_none() { break; }
+        let remaining = last.map_or(Duration::ZERO, |t| interval.saturating_sub(t.elapsed()));
+        if !remaining.is_zero() {
+            (slot, _) = changed.wait_timeout_while(slot, remaining, |(frame, _)| frame.as_ref().is_some_and(Result::is_ok)).unwrap();
+        }
+        let frame = slot.0.take().unwrap();
+        drop(slot);
         let colors = match frame { Ok(c) => c, Err(m) => return json!({"ok": false, "error": m, "frames": shown}) };
         if let Err(e) = a.show(&colors) { return merge(la_err(e), json!({"frames": shown})); }
         last = Some(Instant::now());
         shown += 1;
     }
+    if let Err(e) = a.set_autonomous(true) { return merge(la_err(e), json!({"frames": shown})); }
+    restore.0 = None;
     json!({"ok": true, "frames": shown})
 }
 
@@ -371,6 +411,14 @@ mod tests {
         assert!(parse_frame("ff0000ff0000ff", 2).is_err(), "too long");
         assert!(parse_frame("ff0000zz0000", 2).unwrap_err().contains("lamp 1"));
         assert!(parse_frame("ff0000ffééé", 2).is_err(), "non-ASCII must not split a char");
+        let mut line = Vec::new();
+        let mut good = &b"001122\r\n112233"[..];
+        assert_eq!(read_frame(&mut good, &mut line, 1), Some(Ok(vec![Rgb(0, 17, 34)])));
+        assert_eq!(read_frame(&mut good, &mut line, 1), Some(Ok(vec![Rgb(17, 34, 51)])));
+        assert_eq!(read_frame(&mut good, &mut line, 1), None);
+        let mut oversized = &b"001122       \n"[..];
+        assert!(read_frame(&mut oversized, &mut line, 1).unwrap().is_err());
+        assert_eq!(line.len(), 8);
     }
 
     #[test]

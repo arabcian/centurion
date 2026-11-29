@@ -7,8 +7,9 @@ use centurion_helpers::*;
 fn main() {
     init();
     // Long-running: frames on stdin until EOF (see lighting::stream), not one request.
-    if std::env::args().nth(1).as_deref() == Some("stream") {
-        std::process::exit(finish(lighting::stream()));
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some("stream") {
+        std::process::exit(finish(lighting::stream(args.next().as_deref() == Some("--layout"))));
     }
     let code = match read_request(lighting::MAX_REQUEST) {
         Ok(req) => finish(lighting::handle(&req)),
