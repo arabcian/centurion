@@ -39,7 +39,24 @@ inline QIcon navigationIcon(const QString &page) {
         p.setPen(QPen(QColor(QString::fromLatin1(color)), 1.55,
                       Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
-        if (page == QLatin1String("Ryzen Curve") || page == QLatin1String("AMD GPU")) {
+        if (page == QLatin1String("AMD GPU")) {
+            // A graphics card seen from the fan side: mounting bracket, board, one three-blade
+            // fan and the PCIe edge connector. Deliberately no vendor mark.
+            p.drawPolyline(QPolygonF{{3.2,2.6},{1.8,2.6},{1.8,15.6}});
+            p.drawRoundedRect(QRectF(3.8, 4.2, 12.4, 8.6), 1.4, 1.4);
+            const QPointF c(9.6, 8.5);
+            p.drawEllipse(c, 3.1, 3.1);
+            QPainterPath blades;
+            for (int k = 0; k < 3; ++k) {
+                const double a = k * 2.0943951;  // 120 degrees
+                const auto at = [&](double r, double da) { return c + QPointF(r * std::cos(a + da), r * std::sin(a + da)); };
+                blades.moveTo(at(0.9, 0));
+                blades.quadTo(at(2.0, 0.55), at(2.6, 1.25));
+            }
+            p.drawPath(blades);
+            p.drawPolyline(QPolygonF{{6.2,12.8},{6.2,15.2},{13.4,15.2},{13.4,12.8}});
+            p.drawLine(QPointF(8.6, 12.8), QPointF(8.6, 15.2));
+        } else if (page == QLatin1String("Ryzen Curve")) {
             p.setPen(Qt::NoPen);
             p.setBrush(QColor(QString::fromLatin1(color)));
             p.drawPolygon(QPolygonF{{2,2},{16,2},{16,16},{12,12},{12,6},{6,6}});
@@ -122,7 +139,7 @@ inline QIcon navigationIcon(const QString &page) {
     };
     if (!theme::colorNavIcons()) return QIcon(draw(theme::FG_DIM));
     const char *color = theme::ACCENT;
-    if (page == "Ryzen Curve" || page == "AMD GPU") color = "#ED1C24";
+    if (page == "Ryzen Curve" || page == "AMD GPU") color = "#ED1C24";  // same vendor colour, different symbol
     else if (page == "NVIDIA Curve") color = "#76B900";
     else if (page == "Intel Undervolt") color = "#007DC3";
     else if (page == "Health" || page == "GPU") color = theme::OK;
