@@ -30045,6 +30045,22 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Gökkuşağı dalgası</translation>
     </message>
     <message>
+        <source>Sound loom</source>
+        <translation>Ses dokusu</translation>
+    </message>
+    <message>
+        <source>Stereo wings</source>
+        <translation>Stereo kanatlar</translation>
+    </message>
+    <message>
+        <source>Motion embers</source>
+        <translation>Hareket közleri</translation>
+    </message>
+    <message>
+        <source>Stained glass</source>
+        <translation>Vitray</translation>
+    </message>
+    <message>
         <source>Bass bloom</source>
         <translation>Bas dalgası</translation>
     </message>

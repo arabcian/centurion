@@ -98,6 +98,13 @@ print('{"ok":true,"frames":1}', flush=True)
             if (label->text().startsWith("Waiting for sound")) return true;
         return false;
     }), "silent playback is distinguished from startup or a helper error");
+    for (const char *name : {"Sound loom", "Stereo wings", "Audio reactive"}) {
+        const int index = select->findText(QString::fromLatin1(name));
+        check(index >= 0, "audio effect listed");
+        select->activated(index);
+        check(select->currentIndex() == index && !QFile::exists(testDirectory + "/eof"),
+              "switch audio effects without closing the existing stream");
+    }
     select->activated(2);
     check(select->currentIndex() == 1, "a second capture cannot replace a live session");
     select->activated(0);

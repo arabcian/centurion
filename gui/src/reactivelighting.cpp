@@ -24,11 +24,13 @@
 
 namespace {
 bool usesAudio(lighting::LiveMode mode) {
-    return mode == lighting::LiveMode::Audio || mode == lighting::LiveMode::BassBloom;
+    return mode == lighting::LiveMode::Audio || mode == lighting::LiveMode::BassBloom
+        || mode == lighting::LiveMode::SoundLoom || mode == lighting::LiveMode::StereoWings;
 }
 
 bool usesScreen(lighting::LiveMode mode) {
-    return mode == lighting::LiveMode::Screen || mode == lighting::LiveMode::ScreenEdge;
+    return mode == lighting::LiveMode::Screen || mode == lighting::LiveMode::ScreenEdge
+        || mode == lighting::LiveMode::MotionEmbers || mode == lighting::LiveMode::StainedGlass;
 }
 }
 
@@ -159,12 +161,15 @@ bool ReactiveLighting::screenAvailable() const {
 QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
     return {{Mode::Off, tr("Off")}, {Mode::Audio, tr("Audio reactive")},
             {Mode::Screen, tr("Screen color sync")}, {Mode::BassBloom, tr("Bass bloom")},
-            {Mode::ScreenEdge, tr("Screen edge glow")}, {Mode::SpiralRainbow, tr("Spiral rainbow")}};
+            {Mode::ScreenEdge, tr("Screen edge glow")}, {Mode::SpiralRainbow, tr("Spiral rainbow")},
+            {Mode::SoundLoom, tr("Sound loom")}, {Mode::StereoWings, tr("Stereo wings")},
+            {Mode::MotionEmbers, tr("Motion embers")}, {Mode::StainedGlass, tr("Stained glass")}};
 }
 
 bool ReactiveLighting::modeAvailable(Mode mode) const {
     if (mode == Mode::Off || mode == mode_) return true;
-    if (mode_ != Mode::Off) return false;
+    if (mode_ != Mode::Off)
+        return (usesAudio(mode_) && usesAudio(mode)) || (usesScreen(mode_) && usesScreen(mode));
     if (usesAudio(mode)) return !audioTool().isEmpty();
     if (usesScreen(mode)) return screenAvailable();
     return true;
@@ -216,6 +221,11 @@ void ReactiveLighting::start(Mode mode) {
         return;
     }
     if (mode_ != Mode::Off || stopping()) {
+        if (!stopping() && mode != mode_ && modeAvailable(mode)) {
+            mode_ = mode;
+            levels_ = {};
+            motion_ = {};
+        }
         Q_EMIT changed();
         return;
     }
@@ -344,9 +354,10 @@ void ReactiveLighting::captureScreen() {
         if (image.isNull()) { stop(tr("Screen capture ended.")); return; }
         screenImage(image);
     }
-    if (!layout_.lamps.isEmpty() && !captured_.isNull() && submitFrame(lighting::screenFrame(layout_, captured_, mode_))) {
-        captured_ = {};
-    }
+    if (layout_.lamps.isEmpty() || captured_.isNull()) return;
+    const auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_);
+    // Keep the last capture so embers can cool even when the desktop stops producing frames.
+    if (submitFrame(frame) && mode_ != Mode::MotionEmbers) captured_ = {};
 }
 
 void ReactiveLighting::screenImage(const QImage &image) {
@@ -383,6 +394,7 @@ void ReactiveLighting::stop(const QString &status) {
     lastSignal_.invalidate();
     effectTime_.invalidate();
     levels_ = {};
+    motion_ = {};
 #ifdef CENTURION_SCREEN_CAPTURE
     if (screen_) screen_->capture.stop();
 #endif

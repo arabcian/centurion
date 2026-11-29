@@ -56,6 +56,7 @@ private:
     QElapsedTimer screenRate_;
     QElapsedTimer effectTime_;
     lighting::AudioLevels levels_;
+    lighting::MotionHistory motion_;
     std::unique_ptr<ScreenCapture> screen_;
     lighting::LampLayout layout_;
     QByteArray reply_, pcm_, previousFrame_;

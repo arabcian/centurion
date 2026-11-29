@@ -2,6 +2,7 @@
 
 #include <QJsonArray>
 #include <QtEndian>
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -87,4 +88,45 @@ int main() {
           "after a beat the zone fades instead of going dark at once");
     for (int i = 0; i < 40; ++i) audioFrame(lamps, silence, nullptr, &levels);
     check(audioFrame(lamps, silence, nullptr, &levels) == "000000000000000000000000\n", "the fade ends in black");
+    // An isolated left-channel note opens just the cyan wing. Swap channels to reverse it.
+    for (int i = 0; i < AudioSamples; ++i) {
+        auto *sample = pcm.data() + AudioSampleBytes * i;
+        qToLittleEndian<qint16>(qint16(28000 * std::sin(2 * std::numbers::pi * 4 * i / AudioSamples)), sample);
+        qToLittleEndian<qint16>(0, sample + sizeof(qint16));
+    }
+    const auto wings = audioFrame(lamps, pcm, nullptr, nullptr, LiveMode::StereoWings);
+    check(wings.mid(6, 6) != "000000" && wings.mid(12, 12) == "000000000000", "stereo wings isolate the left channel");
+    for (int i = 0; i < AudioSamples; ++i) {
+        auto *sample = pcm.data() + AudioSampleBytes * i;
+        std::swap_ranges(sample, sample + sizeof(qint16), sample + sizeof(qint16));
+    }
+    const auto rightWing = audioFrame(lamps, pcm, nullptr, nullptr, LiveMode::StereoWings);
+    check(rightWing.left(12) == "000000000000" && rightWing.mid(12, 6) != "000000", "stereo wings follow a pan");
+    AudioLevels loom;
+    const auto note = audioFrame(lamps, pcm, nullptr, &loom, LiveMode::SoundLoom);
+    check(note.left(6) != "000000" && note.mid(6, 18) == QByteArray(18, '0'), "loom starts at left edge");
+    QByteArray tail;
+    for (int i = 0; i < 15; ++i) tail = audioFrame(lamps, silence, nullptr, &loom, LiveMode::SoundLoom);
+    check(tail.mid(18, 6) == note.left(6) && tail.left(18) == QByteArray(18, '0'), "loom carries a note to far edge");
+    check(audioFrame(lamps, silence, nullptr, &loom, LiveMode::SoundLoom) == QByteArray(24, '0') + '\n', "loom clears after silence");
+
+    MotionHistory motion;
+    image.fill(Qt::black);
+    const auto dark = screenFrame(lamps, image, LiveMode::MotionEmbers, &motion);
+    check(dark == QByteArray(24, '0') + '\n', "embers establish a quiet baseline");
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 16; ++x) image.setPixelColor(x, y, Qt::white);
+    const auto spark = screenFrame(lamps, image, LiveMode::MotionEmbers, &motion);
+    check(spark.left(6) == "ffffff" && spark.mid(6) == dark.mid(6), "moving highlight lights only its zone");
+    const auto cooling = screenFrame(lamps, image, LiveMode::MotionEmbers, &motion);
+    check(cooling.left(2) < "ff" && cooling.left(2) > cooling.mid(4, 2), "stationary highlight leaves a warmer tail");
+    for (int i = 0; i < 60; ++i) tail = screenFrame(lamps, image, LiveMode::MotionEmbers, &motion);
+    check(tail == dark, "stationary screen settles to black");
+
+    image.fill(qRgb(80, 80, 80));
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 4; ++x) image.setPixelColor(x, y, Qt::red);
+    const auto glass = screenFrame(lamps, image, LiveMode::StainedGlass);
+    check(glass == "ff0000505050505050505050\n", "stained glass preserves a red accent among neutral tiles");
+
 }
