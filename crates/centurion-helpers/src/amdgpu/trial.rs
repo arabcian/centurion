@@ -460,10 +460,10 @@ fn sleep_card(slot_name: &str, pre: bool, token: &str) -> Result<(), String> {
     let raw = crate::read_root_file(&approval, STATE_LIMIT).ok_or("invalid approval record")?;
     let mut saved: Resume = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let was_armed = saved.armed.as_deref() == Some(token);
-    // Consume the pre-sleep token before any possible write (including on error).
+    // A late post must not clear a card that has already been armed for a newer cycle.
+    if !pre && !was_armed { return Ok(()); }
     saved.armed = None;
     save_approval(&approval, &saved)?;
-    if !pre && !was_armed { return Ok(()); }
     if saved.boot.is_empty() || saved.boot != crate::bootguard::boot_id()
         || slot(&saved.path) != Some(slot_name) { return Err("stale GPU approval".into()); }
     let path = state_path(slot_name);
@@ -527,8 +527,10 @@ pub fn sleep(pre: bool) -> Result<(), String> {
         crate::write_root_file(CYCLE, token.as_bytes())?;
         token
     } else {
-        let token = crate::read_root_file(CYCLE, 128);
-        remove_state(CYCLE)?;
+        let claimed = format!("{CYCLE}.{}", std::process::id());
+        if !claim_sleep_cycle(Path::new(CYCLE), Path::new(&claimed))? { return Ok(()); }
+        let token = crate::read_root_file(&claimed, 128);
+        remove_state(&claimed)?;
         let Some(token) = token else { return Ok(()); };
         token
     };
@@ -552,6 +554,16 @@ pub fn sleep(pre: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+// Claim the exact named cycle in one operation. Reading followed by removal can
+// delete a newer pre hook's token or allow two post hooks to read the same one.
+fn claim_sleep_cycle(cycle: &Path, claimed: &Path) -> Result<bool, String> {
+    match std::fs::rename(cycle, claimed) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("{}: {e}", cycle.display())),
+    }
 }
 
 fn boot_ms() -> Result<i64, String> {
@@ -783,6 +795,23 @@ mod tests {
     fn saved(observed: Value) -> Resume {
         Resume { boot: "b".into(), path: PathBuf::from("/nonexistent"), incarnation: "1:2".into(), pci_id: "0x1002:0x1".into(),
                  settings: Map::new(), observed, armed: None }
+    }
+
+    #[test]
+    fn post_claim_owns_one_cycle_without_removing_its_successor() {
+        let root = std::env::temp_dir().join(format!("centurion-sleep-cycle-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let cycle = root.join("cycle");
+        let first = root.join("first");
+        let second = root.join("second");
+        std::fs::write(&cycle, "first-token").unwrap();
+        assert!(claim_sleep_cycle(&cycle, &first).unwrap());
+        assert!(!claim_sleep_cycle(&cycle, &second).unwrap());
+        std::fs::write(&cycle, "second-token").unwrap();
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "first-token");
+        std::fs::remove_file(&first).unwrap();
+        assert_eq!(std::fs::read_to_string(&cycle).unwrap(), "second-token");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
