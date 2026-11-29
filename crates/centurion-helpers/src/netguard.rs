@@ -43,7 +43,7 @@
 
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Read, Seek, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
@@ -235,13 +235,21 @@ impl Config {
                 return Err(format!("{CONF_FILE}: {key} must be a boolean"));
             }
         }
-        for key in ["whitelist", "block_apps", "blacklist"] {
-            if v.get(key).is_some_and(|value| !value.as_array().is_some_and(|entries| entries.iter().all(Value::is_string))) {
-                return Err(format!("{CONF_FILE}: {key} must be an array of strings"));
-            }
-        }
-        let strs = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect::<Vec<_>>()).unwrap_or_default();
-        let blacklist: Vec<Net> = strs("blacklist").iter().filter_map(|s| Net::parse(s)).take(MAX_BLACKLIST).collect();
+        let list = |key: &str, limit| -> Result<Vec<&str>, String> {
+            let Some(value) = v.get(key) else { return Ok(Vec::new()) };
+            let entries = value.as_array().ok_or_else(|| format!("{CONF_FILE}: {key} must be an array of strings"))?;
+            if entries.len() > limit { return Err(format!("{CONF_FILE}: {key} exceeds {limit} entries")); }
+            entries.iter().map(|item| item.as_str().ok_or_else(|| format!("{CONF_FILE}: {key} must be an array of strings"))).collect()
+        };
+        let programs = |key: &str| -> Result<Vec<String>, String> {
+            list(key, MAX_WHITELIST)?.into_iter().enumerate().map(|(idx, entry)| {
+                if valid_entry(entry) { Ok(entry.to_owned()) }
+                else { Err(format!("{CONF_FILE}: invalid {key} entry {}", idx + 1)) }
+            }).collect()
+        };
+        let blacklist: Vec<Net> = list("blacklist", MAX_BLACKLIST)?.into_iter().enumerate()
+            .map(|(idx, entry)| Net::parse(entry).ok_or_else(|| format!("{CONF_FILE}: invalid blacklist entry {}", idx + 1)))
+            .collect::<Result<_, _>>()?;
         let have: HashSet<String> = blacklist.iter().map(Net::to_string).collect();
         let labels = v["labels"].as_object().map(|m| m.iter().filter(|(k, _)| have.contains(*k))
             .filter_map(|(k, l)| Some((k.clone(), l.as_str()?.to_owned()))).collect()).unwrap_or_default();
@@ -252,8 +260,8 @@ impl Config {
             allow_lan: v["allow_lan"].as_bool().unwrap_or(true),
             log_conns: v["log_conns"].as_bool().unwrap_or(false),
             traffic: v["traffic"].as_bool().unwrap_or(false),
-            whitelist: strs("whitelist").into_iter().filter(|s| valid_entry(s)).take(MAX_WHITELIST).collect(),
-            apps: strs("block_apps").into_iter().filter(|s| valid_entry(s)).take(MAX_WHITELIST).collect(),
+            whitelist: programs("whitelist")?,
+            apps: programs("block_apps")?,
             blacklist,
             labels,
             shared,
@@ -680,13 +688,23 @@ fn nft_ruleset(cfg: &Config, log_blocked: bool) -> String {
 
 fn nft_run(script: &str) -> Result<(), String> { nft_feed(&["-f", "-"], script) }
 
+fn nft_input(script: &str) -> io::Result<std::fs::File> {
+    // nft can emit diagnostics before reading all of stdin. A pipe here would
+    // deadlock if its stderr pipe fills while the parent is writing the rules.
+    let fd = unsafe { libc::memfd_create(c"centurion-nft".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 { return Err(io::Error::last_os_error()); }
+    let mut input = unsafe { std::fs::File::from_raw_fd(fd) };
+    input.write_all(script.as_bytes())?;
+    input.rewind()?;
+    Ok(input)
+}
+
 fn nft_feed(args: &[&str], script: &str) -> Result<(), String> {
     let nft = sys_bin("nft").ok_or("nft not found (emerge net-firewall/nftables)")?;
-    let mut c = std::process::Command::new(nft).args(args).env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
-        .current_dir("/").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped()).spawn().map_err(|e| format!("nft: {e}"))?;
-    let _ = c.stdin.take().map(|mut i| i.write_all(script.as_bytes()));
-    let out = c.wait_with_output().map_err(|e| format!("nft: {e}"))?;
+    let input = nft_input(script).map_err(|e| format!("nft input: {e}"))?;
+    let out = std::process::Command::new(nft).args(args).env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .current_dir("/").stdin(input).stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped()).output().map_err(|e| format!("nft: {e}"))?;
     if out.status.success() { Ok(()) } else { Err(format!("nft: {}", String::from_utf8_lossy(&out.stderr).trim())) }
 }
 
@@ -2560,10 +2578,26 @@ mod tests {
     fn malformed_config_is_not_an_empty_policy() {
         for value in [Value::Null, json!([]), json!(true), json!("disabled"),
                       json!({"guard": "true"}), json!({"blacklist": "192.0.2.1"}),
-                      json!({"block_apps": [false]})] {
+                      json!({"block_apps": [false]}), json!({"block_apps": ["", "/usr/bin/game"]}),
+                      json!({"whitelist": vec!["game"; MAX_WHITELIST + 1]}),
+                      json!({"blacklist": ["192.0.2.1", "invalid"]})] {
             assert!(Config::from_json(&value).is_err());
         }
         assert_eq!(Config::from_json(&json!({})).unwrap().revision(), Config::default().revision());
+        let valid = Config::from_json(&json!({"blacklist": ["192.0.2.1", "2001:db8::/32"], "block_apps": ["/usr/bin/game"]})).unwrap();
+        assert_eq!(valid.blacklist.len(), 2);
+        assert_eq!(valid.apps, ["/usr/bin/game"]);
+    }
+
+    #[test]
+    fn nft_input_allows_diagnostics_before_the_child_reads_large_rules() {
+        let script = "add table inet centurion_netguard\n".repeat(4096);
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", "head -c 131072 /dev/zero >&2; wc -c"])
+            .stdin(nft_input(&script).unwrap()).output().unwrap();
+        assert!(out.status.success());
+        assert_eq!(out.stderr.len(), 131072);
+        assert_eq!(String::from_utf8(out.stdout).unwrap().trim(), script.len().to_string());
     }
 
     #[test]
