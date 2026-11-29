@@ -7,6 +7,7 @@
 #include <cmath>
 #include <complex>
 #include <numbers>
+#include <utility>
 #include <numeric>
 
 namespace lighting {
@@ -111,17 +112,123 @@ static Spectrum transform(const QByteArray &pcm, int channel) {
     return spectrum;
 }
 
+static bool rhythmMode(LiveMode mode) {
+    return mode == LiveMode::CrossEcho || mode == LiveMode::VinylGroove || mode == LiveMode::Pendulum
+        || mode == LiveMode::ChordGarden || mode == LiveMode::RhythmWeave;
+}
+
+static void updateRhythm(AudioLevels &state, const std::array<double, 4> &levels,
+                         const std::array<double, 12> &pitches) {
+    const auto frame = state.frame;
+    state.hit = false;
+    for (size_t i = 0; i < levels.size(); ++i) {
+        state.onsets[i] *= 0.78;
+        if (levels[i] > 0.055 && levels[i] > state.baseline[i] * 1.5 + 0.035) {
+            const bool ready = frame - state.lastOnset[i] >= 4 || !state.onsetSeen[i];
+            if (ready) {
+                if (i == 0) {
+                    const unsigned gap = frame - state.lastOnset[i];
+                    if (state.onsetSeen[i] && gap >= 6 && gap <= 24) {
+                        state.period = std::lerp(state.period, double(gap), 0.35);
+                        state.measureSlot = (state.measureSlot + 1) % 4;
+                    } else if (gap > 24) {
+                        state.measureSlot = 0;
+                        state.measure.fill(0);
+                        state.previousMeasure.fill(0);
+                    }
+                    state.hit = true;
+                    state.vinyl = std::fmod(state.vinyl + 0.25, 1.0);
+                }
+                state.onsetSeen[i] = true;
+                state.lastOnset[i] = frame;
+                state.onsets[i] = levels[i];
+            }
+        }
+        state.baseline[i] = std::lerp(state.baseline[i], levels[i], 0.18);
+    }
+    for (size_t i = 0; i < pitches.size(); ++i)
+        state.notes[i] = std::lerp(state.notes[i], pitches[i], pitches[i] > state.notes[i] ? 0.24 : 0.18);
+}
+
+static QRgb rhythmColor(LiveMode mode, const QPointF &point, const AudioLevels &state, bool zoned) {
+    const double x = point.x(), y = point.y();
+    const double beatAge = state.frame - state.lastOnset[0];
+    const auto beam = [](double distance, double width) { return std::exp(-std::pow(distance / width, 2)); };
+    constexpr double turn = 2 * std::numbers::pi;
+    switch (mode) {
+    case LiveMode::CrossEcho: {
+        const double snareAge = state.frame - state.lastOnset[2];
+        const double bass = 2 * state.onsets[0] * beam(x - beatAge / 9, 0.16);
+        const double snare = 2 * state.onsets[2] * beam(x - 1 + snareAge / 9, 0.16);
+        return add(add(hsv(0.09, 1, std::min(1.0, bass)), hsv(0.56, 0.95, std::min(1.0, snare))),
+                   hsv(0, 0, std::min({1.0, bass, snare})));
+    }
+    case LiveMode::VinylGroove: {
+        const double angle = std::atan2(y - 0.5, x - 0.5) / turn;
+        const double radius = std::max(std::abs(2 * x - 1), std::abs(2 * y - 1));
+        const double head = state.vinyl + std::min(beatAge / state.period, 1.0) * 0.23;
+        const double trail = head - angle - std::floor(head - angle);
+        const double value = std::min(1.0, 3 * state.onsets[0]) * beam(1 - radius, 0.36) * std::exp(-6 * trail);
+        return hsv(0.075, 0.85 - 0.72 * std::min(1.0, state.onsets[3] * 3), value);
+    }
+    case LiveMode::Pendulum: {
+        const double arc = 0.49 * std::exp(-beatAge / (2 * state.period));
+        const double center = 0.5 + arc * std::sin(turn * (2 * state.vinyl + beatAge / (2 * state.period)));
+        return hsv(0.48 + 0.25 * x, 0.8, std::min(1.0, 2.8 * state.onsets[0]) * beam(x - center, 0.15));
+    }
+    case LiveMode::ChordGarden: {
+        int note = std::min(11, int(12 * x));
+        if (zoned) {
+            const auto first = state.notes.begin() + 3 * std::min(3, int(4 * x));
+            note = int(std::max_element(first, first + 3) - state.notes.begin());
+        }
+        const double power = state.notes[note];
+        const double stem = std::clamp((power * 3 - (1 - y)) * 3, 0.0, 1.0);
+        return hsv(note / 12.0, 0.9 - 0.35 * stem, std::min(1.0, power * 4) * (0.18 + 0.82 * stem));
+    }
+    case LiveMode::RhythmWeave: {
+        const double position = x * 15;
+        const size_t slot = size_t(std::lround(position));
+        const size_t first = zoned ? size_t(std::min(3, int(4 * x))) * 4 : slot;
+        const size_t count = zoned ? 4 : 1;
+        const auto peak = [&](const auto &measure) {
+            return *std::max_element(measure.begin() + first, measure.begin() + first + count);
+        };
+        const double phase = state.measureSlot + std::min(beatAge / state.period, 0.99);
+        const double cursor = beam(position - phase * 3.75, 1.4);
+        const double fade = std::exp(-std::max(0.0, beatAge - state.period) / state.period);
+        const double repeat = peak(state.previousMeasure), current = peak(state.measure);
+        return hsv(repeat > 0.02 ? 0.12 : 0.77, 0.88,
+                   std::min(1.0, fade * (repeat * 0.22 + current * (0.55 + cursor))));
+    }
+    default:
+        return qRgb(0, 0, 0);
+    }
+}
+
 QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal, AudioLevels *levels, LiveMode mode) {
     // About half an octave per band, each at least one FFT bin wide.
     constexpr std::array edges{35, 80, 125, 175, 250, 350, 500, 700, 1000, 1400, 2000, 2800, 4000, 5600, 8000, 11300, 16000};
     std::array<double, AudioBands> bands{};
     static_assert(edges.size() - 1 == AudioBands);
     std::array<double, AudioChannels> channelPower{};
+    std::array<double, 12> pitches{};
     if (pcm.size() == AudioBlockBytes) {
         // Combine the channel powers after the FFT so out-of-phase stereo
         // content stays visible and panning does not change the band.
         for (int channel = 0; channel < AudioChannels; ++channel) {
             const Spectrum spectrum = transform(pcm, channel);
+            if (mode == LiveMode::ChordGarden) {
+                for (int bin = 4; bin < 86; ++bin) {
+                    const double peak = std::abs(spectrum[bin]);
+                    const double left = std::abs(spectrum[bin - 1]), right = std::abs(spectrum[bin + 1]);
+                    if (peak < 0.9 || peak <= left || peak < right) continue;
+                    const double frequency = (bin + 0.5 * (right - left) / (2 * peak - right - left))
+                        * AudioRate / AudioSamples;
+                    const long midi = std::lround(69 + 12 * std::log2(frequency / 440));
+                    pitches[midi % 12] = std::max(pitches[midi % 12], std::min(1.0, peak * 6 / AudioSamples));
+                }
+            }
             for (size_t band = 0; band < bands.size(); ++band) {
                 const int first = (edges[band] * AudioSamples + AudioRate - 1) / AudioRate;
                 const int end = (edges[band + 1] * AudioSamples + AudioRate - 1) / AudioRate;
@@ -159,7 +266,23 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     // A peak cap falls a little each frame, slower than the bar it sits on.
     for (int column = 0; column < columns; ++column)
         state.peaks[column] = std::max(brightness[column], state.peaks[column] - 0.035);
-    if (mode == LiveMode::SoundLoom) {
+    if (rhythmMode(mode)) {
+        std::array<double, 4> raw{};
+        for (size_t i = 0; i < raw.size(); ++i)
+            raw[i] = std::sqrt(std::clamp(level(energy[i]) - noiseFloor, 0.0, 1.0));
+        const auto oldSlot = state.measureSlot;
+        updateRhythm(state, raw, pitches);
+        if (mode == LiveMode::RhythmWeave) {
+            if (oldSlot == 3 && state.measureSlot == 0) {
+                state.previousMeasure = state.measure;
+                state.measure.fill(0);
+            }
+            const double phase = std::min(0.99, (state.frame - state.lastOnset[0]) / state.period);
+            const size_t index = state.measureSlot * 4 + size_t(phase * 4);
+            if (state.hit || raw[2] > state.baseline[2] + 0.12)
+                state.measure[index] = std::min(1.0, 2 * std::max(raw[0], raw[2]));
+        }
+    } else if (mode == LiveMode::SoundLoom) {
         std::move_backward(state.history.begin(), state.history.end() - 1, state.history.end());
         const auto intensity = [&](double power) {
             return std::sqrt(std::clamp(level(power) - noiseFloor, 0.0, 1.0));
@@ -175,6 +298,10 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     out.reserve(layout.lamps.size() * 6 + 1);
     for (int lamp = 0; lamp < layout.lamps.size(); ++lamp) {
         const QPointF &point = layout.lamps[lamp];
+        if (rhythmMode(mode)) {
+            appendRgb(out, rhythmColor(mode, point, state, zoned));
+            continue;
+        }
         if (mode == LiveMode::SoundLoom) {
             // Recent bass, mids and treble scroll from left to right as three threads in triadic
             // colours; a key takes the colour of the strongest thread over it, so the colours never
@@ -263,18 +390,95 @@ QByteArray effectFrame(const LampLayout &layout, LiveMode mode, double seconds) 
     return frame;
 }
 
+static QRgb mix(QRgb a, QRgb b, double weight) {
+    return qRgb(int(std::lerp(qRed(a), qRed(b), weight)), int(std::lerp(qGreen(a), qGreen(b), weight)),
+                int(std::lerp(qBlue(a), qBlue(b), weight)));
+}
+
+static void trackScreen(LiveMode mode, const QImage &pixels, MotionHistory &state) {
+    if (mode != LiveMode::PanCompass && mode != LiveMode::SceneCurtain) return;
+    const QImage previous = std::exchange(state.previous, pixels);
+    if (mode == LiveMode::PanCompass) {
+        state.strength *= 0.83;
+        state.drift = std::fmod(state.drift + 0.12 * state.strength, 1.0);
+        if (previous.isNull() || pixels == previous) return;
+        // Measure translation in a common interior window so every candidate sees the same area.
+        const auto error = [&](int dx, int dy) {
+            int sum = 0;
+            for (int y = 5; y < 31; y += 2)
+                for (int x = 5; x < 59; x += 2)
+                    sum += std::abs(qGray(pixels.pixel(x, y)) - qGray(previous.pixel(x - dx, y - dy)));
+            return sum;
+        };
+        const int still = error(0, 0);
+        int best = still;
+        QPointF offset;
+        for (int dy = -4; dy <= 4; ++dy) {
+            for (int dx = -4; dx <= 4; ++dx) {
+                const int score = error(dx, dy) + 12 * (std::abs(dx) + std::abs(dy));
+                if (score < best) {
+                    best = score;
+                    offset = QPointF(dx, dy);
+                }
+            }
+        }
+        if (still - best > std::max(240, still / 4)) {
+            const QPointF unit = offset / std::hypot(offset.x(), offset.y());
+            state.direction = state.strength > 0.1 ? state.direction * 0.45 + unit * 0.55 : unit;
+            state.strength = std::max(state.strength, std::min(1.0, (still - best) / 2400.0));
+        }
+        return;
+    }
+
+    std::array<int, 3> sum{}, difference{};
+    int change = 0, left = 0, right = 0;
+    for (int y = 0; y < 36; y += 2) {
+        for (int x = 0; x < 64; x += 2) {
+            const QRgb pixel = pixels.pixel(x, y);
+            sum[0] += qRed(pixel);
+            sum[1] += qGreen(pixel);
+            sum[2] += qBlue(pixel);
+            (x < 32 ? left : right) += qGray(pixel);
+            if (previous.isNull()) continue;
+            const QRgb old = previous.pixel(x, y);
+            difference = {std::abs(qRed(pixel) - qRed(old)), std::abs(qGreen(pixel) - qGreen(old)),
+                          std::abs(qBlue(pixel) - qBlue(old))};
+            change += *std::max_element(difference.begin(), difference.end()) > 56;
+        }
+    }
+    constexpr int samples = 32 * 18;
+    const QRgb color = vivid(qRgb(sum[0] / samples, sum[1] / samples, sum[2] / samples));
+    if (previous.isNull()) {
+        state.scene = color;
+    } else if (change > samples * 0.60 && state.curtain >= 0.55) {
+        state.curtainFrom = state.scene;
+        state.scene = color;
+        state.curtainFromRight = right > left;
+        state.curtain = 0;
+    } else {
+        state.scene = mix(state.scene, color, 0.15);
+        state.curtain = std::min(1.0, state.curtain + 0.09);
+    }
+}
+
 QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode, MotionHistory *motion) {
     if (image.isNull()) return {};
     const auto pixels = image.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
     const int columns = layout.lamps.size() == 4 ? 4 : 8;
     const int rows = layout.lamps.size() == 4 ? 1 : 4;
+    MotionHistory transient;
+    MotionHistory &state = motion ? *motion : transient;
+    trackScreen(mode, pixels, state);
     QRgb tiles[4][8]{};
+    double detail[4][8]{};
+    double sharpest = 0;
     for (int y = 0; y < rows; ++y) {
         for (int x = 0; x < columns; ++x) {
             // Vote by chroma rather than area so coloured details survive a grey background.
             struct Pigment { int weight = 0, r = 0, g = 0, b = 0; };
             std::array<Pigment, 12> pigments{};
             int motionWeight = 0, hotRed = 0, hotGreen = 0, hotBlue = 0;
+            int edgeWeight = 0, edgeRed = 0, edgeGreen = 0, edgeBlue = 0, highlights = 0;
             int red = 0, green = 0, blue = 0, shares = 0, count = 0;
             // Project the lower screen edge across the keyboard in Screen Edge mode.
             const int top = mode == LiveMode::ScreenEdge ? 30 + y * 6 / rows : y * 36 / rows;
@@ -285,6 +489,21 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
                     const QRgb pixel = line[px];
                     const int chroma = std::max({qRed(pixel), qGreen(pixel), qBlue(pixel)})
                         - std::min({qRed(pixel), qGreen(pixel), qBlue(pixel)});
+                    if (mode == LiveMode::InkContour || mode == LiveMode::DepthOfField
+                        || mode == LiveMode::ShadowTheatre) {
+                        const int gray = qGray(pixel);
+                        const QRgb horizontal = line[std::min(63, px + 1)];
+                        const QRgb vertical = pixels.pixel(px, std::min(35, py + 1));
+                        const QRgb bright = qGray(horizontal) > qGray(vertical) ? horizontal : vertical;
+                        const QRgb ink = qGray(bright) > gray ? bright : pixel;
+                        const int edge = std::max(std::abs(gray - qGray(horizontal)), std::abs(gray - qGray(vertical)));
+                        const int weight = std::max(0, edge - 13);
+                        edgeWeight += weight;
+                        edgeRed += weight * qRed(ink);
+                        edgeGreen += weight * qGreen(ink);
+                        edgeBlue += weight * qBlue(ink);
+                        highlights += gray;
+                    }
                     if (mode == LiveMode::StainedGlass) {
                         const int hue = QColor(pixel).hsvHue();
                         if (hue >= 0) {
@@ -336,6 +555,16 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             } else {
                 tile = vivid(tile);
             }
+            if (mode == LiveMode::InkContour) {
+                const double glow = std::min(1.0, edgeWeight / (count * 20.0));
+                const double scale = glow / std::max(1, edgeWeight);
+                tile = qRgb(int(edgeRed * scale), int(edgeGreen * scale), int(edgeBlue * scale));
+            }
+            if (mode == LiveMode::DepthOfField) {
+                detail[y][x] = double(edgeWeight) / count;
+                sharpest = std::max(sharpest, detail[y][x]);
+            }
+            if (mode == LiveMode::ShadowTheatre) detail[y][x] = double(highlights) / count;
             tiles[y][x] = tile;
         }
     }
@@ -345,7 +574,26 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     for (const QPointF &p : layout.lamps) {
         const int x = std::min(int(p.x() * columns), columns - 1);
         const int y = std::min(int(p.y() * rows), rows - 1);
-        appendRgb(out, tiles[y][x]);
+        QRgb color = tiles[y][x];
+        constexpr QRgb black = 0xff000000;
+        if (mode == LiveMode::SceneCurtain) {
+            const double position = state.curtainFromRight ? 1 - p.x() : p.x();
+            const double sweep = state.curtain >= 1 ? 1 : std::clamp(state.curtain * 1.2 - position, 0.0, 0.2) * 5;
+            color = mix(state.curtainFrom, state.scene, sweep);
+        } else if (mode == LiveMode::PanCompass) {
+            const double position = (p.x() - 0.5) * state.direction.x() + (p.y() - 0.5) * state.direction.y();
+            const double band = 0.5 + 0.5 * std::cos(2 * std::numbers::pi * (position - state.drift));
+            color = mix(color, add(color, hsv(0.51, 0.7, 0.4)), band * state.strength);
+        } else if (mode == LiveMode::DepthOfField) {
+            color = mix(black, color, 0.20 + 0.80 * detail[y][x] / std::max(3.0, sharpest));
+        } else if (mode == LiveMode::ShadowTheatre) {
+            double surround = detail[y][x];
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx)
+                    surround = std::max(surround, detail[std::clamp(y + dy, 0, rows - 1)][std::clamp(x + dx, 0, columns - 1)]);
+            color = mix(black, color, 0.42 * (1.0 - std::clamp((surround - detail[y][x]) / 100.0, 0.0, 1.0)));
+        }
+        appendRgb(out, color);
     }
     out.append('\n');
     return out;

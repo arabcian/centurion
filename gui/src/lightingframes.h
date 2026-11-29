@@ -18,7 +18,9 @@ inline constexpr int AudioBlockBytes = AudioSamples * AudioSampleBytes;
 
 inline constexpr int AudioBands = 16;
 
-enum class LiveMode { Off, Audio, Screen, BassBloom, ScreenEdge, SpiralRainbow, SoundLoom, StereoWings, MotionEmbers, StainedGlass };
+enum class LiveMode { Off, Audio, Screen, BassBloom, ScreenEdge, SpiralRainbow, SoundLoom, StereoWings, MotionEmbers, StainedGlass,
+                      CrossEcho, VinylGroove, Pendulum, ChordGarden, RhythmWeave,
+                      PanCompass, SceneCurtain, InkContour, ShadowTheatre, DepthOfField };
 
 struct LampLayout {
     QVector<QPointF> lamps;
@@ -36,11 +38,24 @@ struct AudioLevels {
     std::array<double, 2> stereo{};
     double hue = 0;
     unsigned frame = 0;
+    std::array<double, 4> baseline{}, onsets{};
+    std::array<unsigned, 4> lastOnset{};
+    std::array<bool, 4> onsetSeen{};
+    std::array<double, 12> notes{};
+    std::array<double, 16> measure{}, previousMeasure{};
+    double period = 10, vinyl = 0;
+    unsigned measureSlot = 0;
+    bool hit = false;
 };
 
 struct MotionHistory {
     QImage previous;
     std::array<QRgb, 32> embers{};
+    QRgb scene = 0, curtainFrom = 0;
+    double curtain = 1;
+    bool curtainFromRight = false;
+    QPointF direction;
+    double drift = 0, strength = 0;
 };
 
 LampLayout streamLayout(const QJsonObject &status);

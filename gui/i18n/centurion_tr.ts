@@ -30061,6 +30061,46 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Vitray</translation>
     </message>
     <message>
+        <source>Cross echo</source>
+        <translation>Çift yönlü yankı</translation>
+    </message>
+    <message>
+        <source>Vinyl groove</source>
+        <translation>Plak oluğu</translation>
+    </message>
+    <message>
+        <source>Pendulum</source>
+        <translation>Sarkaç</translation>
+    </message>
+    <message>
+        <source>Chord garden</source>
+        <translation>Akor bahçesi</translation>
+    </message>
+    <message>
+        <source>Rhythm weave</source>
+        <translation>Ritim örgüsü</translation>
+    </message>
+    <message>
+        <source>Panoramic compass</source>
+        <translation>Panoramik pusula</translation>
+    </message>
+    <message>
+        <source>Scene curtain</source>
+        <translation>Sahne perdesi</translation>
+    </message>
+    <message>
+        <source>Ink contour</source>
+        <translation>Kontur mürekkebi</translation>
+    </message>
+    <message>
+        <source>Shadow theatre</source>
+        <translation>Gölge tiyatrosu</translation>
+    </message>
+    <message>
+        <source>Depth of field</source>
+        <translation>Alan derinliği</translation>
+    </message>
+    <message>
         <source>Bass bloom</source>
         <translation>Bas dalgası</translation>
     </message>

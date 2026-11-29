@@ -25,12 +25,18 @@
 namespace {
 bool usesAudio(lighting::LiveMode mode) {
     return mode == lighting::LiveMode::Audio || mode == lighting::LiveMode::BassBloom
-        || mode == lighting::LiveMode::SoundLoom || mode == lighting::LiveMode::StereoWings;
+        || mode == lighting::LiveMode::SoundLoom || mode == lighting::LiveMode::StereoWings
+        || mode == lighting::LiveMode::CrossEcho || mode == lighting::LiveMode::VinylGroove
+        || mode == lighting::LiveMode::Pendulum || mode == lighting::LiveMode::ChordGarden
+        || mode == lighting::LiveMode::RhythmWeave;
 }
 
 bool usesScreen(lighting::LiveMode mode) {
     return mode == lighting::LiveMode::Screen || mode == lighting::LiveMode::ScreenEdge
-        || mode == lighting::LiveMode::MotionEmbers || mode == lighting::LiveMode::StainedGlass;
+        || mode == lighting::LiveMode::MotionEmbers || mode == lighting::LiveMode::StainedGlass
+        || mode == lighting::LiveMode::PanCompass || mode == lighting::LiveMode::SceneCurtain
+        || mode == lighting::LiveMode::InkContour || mode == lighting::LiveMode::ShadowTheatre
+        || mode == lighting::LiveMode::DepthOfField;
 }
 }
 
@@ -163,7 +169,17 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
             {Mode::Screen, tr("Screen color sync")}, {Mode::BassBloom, tr("Bass bloom")},
             {Mode::ScreenEdge, tr("Screen edge glow")}, {Mode::SpiralRainbow, tr("Spiral rainbow")},
             {Mode::SoundLoom, tr("Sound loom")}, {Mode::StereoWings, tr("Stereo wings")},
-            {Mode::MotionEmbers, tr("Motion embers")}, {Mode::StainedGlass, tr("Stained glass")}};
+            {Mode::MotionEmbers, tr("Motion embers")}, {Mode::StainedGlass, tr("Stained glass")},
+            {Mode::CrossEcho, tr("Cross echo")},
+            {Mode::VinylGroove, tr("Vinyl groove")},
+            {Mode::Pendulum, tr("Pendulum")},
+            {Mode::ChordGarden, tr("Chord garden")},
+            {Mode::RhythmWeave, tr("Rhythm weave")},
+            {Mode::PanCompass, tr("Panoramic compass")},
+            {Mode::SceneCurtain, tr("Scene curtain")},
+            {Mode::InkContour, tr("Ink contour")},
+            {Mode::ShadowTheatre, tr("Shadow theatre")},
+            {Mode::DepthOfField, tr("Depth of field")}};
 }
 
 bool ReactiveLighting::modeAvailable(Mode mode) const {
@@ -354,10 +370,12 @@ void ReactiveLighting::captureScreen() {
         if (image.isNull()) { stop(tr("Screen capture ended.")); return; }
         screenImage(image);
     }
-    if (layout_.lamps.isEmpty() || captured_.isNull()) return;
+    if (layout_.lamps.isEmpty() || captured_.isNull() || helper_->bytesToWrite() != 0
+        || (lastFrame_.isValid() && lastFrame_.elapsed() < layout_.intervalMs)) return;
     const auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_);
     // Keep the last capture so embers can cool even when the desktop stops producing frames.
-    if (submitFrame(frame) && mode_ != Mode::MotionEmbers) captured_ = {};
+    const bool animated = mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass || mode_ == Mode::SceneCurtain;
+    if (submitFrame(frame) && !animated) captured_ = {};
 }
 
 void ReactiveLighting::screenImage(const QImage &image) {

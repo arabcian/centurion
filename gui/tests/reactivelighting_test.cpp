@@ -98,7 +98,8 @@ print('{"ok":true,"frames":1}', flush=True)
             if (label->text().startsWith("Waiting for sound")) return true;
         return false;
     }), "silent playback is distinguished from startup or a helper error");
-    for (const char *name : {"Sound loom", "Stereo wings", "Audio reactive"}) {
+    for (const char *name : {"Sound loom", "Stereo wings", "Cross echo", "Vinyl groove", "Pendulum",
+                             "Chord garden", "Rhythm weave", "Audio reactive"}) {
         const int index = select->findText(QString::fromLatin1(name));
         check(index >= 0, "audio effect listed");
         select->activated(index);

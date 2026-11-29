@@ -212,4 +212,61 @@ int main() {
     check(muted.hsvHue() < 10 && muted.hsvSaturation() > QColor(150, 100, 100).hsvSaturation() + 60
           && muted.value() >= 150, "screen sync saturates and brightens a muted colour");
 
+    // A short bass burst triggers three distinct animations and establishes a beat.
+    for (int i = 0; i < AudioSamples; ++i) {
+        auto *sample = pcm.data() + AudioSampleBytes * i;
+        const qint16 bassHit = qint16(26000 * std::sin(2 * std::numbers::pi * 2 * i / AudioSamples));
+        qToLittleEndian(bassHit, sample);
+        qToLittleEndian(bassHit, sample + sizeof(qint16));
+    }
+    const auto darkFrame = QByteArray(24, '0') + '\n';
+    for (auto mode : {LiveMode::CrossEcho, LiveMode::VinylGroove, LiveMode::Pendulum, LiveMode::RhythmWeave}) {
+        AudioLevels rhythm;
+        check(audioFrame(lamps, silence, nullptr, &rhythm, mode) == darkFrame, "rhythm starts dark");
+        const auto hit = audioFrame(lamps, pcm, nullptr, &rhythm, mode);
+        check(hit != darkFrame, "rhythm responds to kick");
+        QByteArray after;
+        for (int i = 0; i < 5; ++i) after = audioFrame(lamps, silence, nullptr, &rhythm, mode);
+        check(after != hit, "rhythm evolves after kick");
+    }
+    for (int i = 0; i < AudioSamples; ++i) {
+        auto *sample = pcm.data() + AudioSampleBytes * i;
+        qToLittleEndian(qint16(22000 * std::sin(2 * std::numbers::pi * 440 * i / AudioRate)), sample);
+        qToLittleEndian<qint16>(0, sample + sizeof(qint16));
+    }
+    AudioLevels garden;
+    for (int i = 0; i < 15; ++i) audioFrame(lamps, pcm, nullptr, &garden, LiveMode::ChordGarden);
+    check(garden.notes[9] > 0.2 && garden.notes[0] == 0, "garden recognizes sustained A");
+
+    image.fill(Qt::red);
+    MotionHistory curtain;
+    check(screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain) == "ff0000ff0000ff0000ff0000\n", "curtain opens on initial palette");
+    image.fill(Qt::blue);
+    check(screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain) == "ff0000ff0000ff0000ff0000\n", "cut holds old palette before wipe");
+    for (int i = 0; i < 14; ++i) tail = screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain);
+    check(tail == "0000ff0000ff0000ff0000ff\n", "curtain finishes on new palette");
+
+    image.fill(Qt::white);
+    check(screenFrame(lamps, image, LiveMode::InkContour) == darkFrame, "uniform screen has no ink edges");
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 32; ++x) image.setPixelColor(x, y, x % 2 ? Qt::white : Qt::black);
+    const auto focus = screenFrame(lamps, image, LiveMode::DepthOfField);
+    check(focus.mid(0, 6) > focus.mid(18, 6), "focus boosts detailed area");
+    const auto shadow = screenFrame(lamps, image, LiveMode::ShadowTheatre);
+    check(shadow.mid(6, 6) == "000000" && shadow.mid(12, 6) != "000000", "shadow suppresses dark area next to highlight");
+    check(screenFrame(lamps, image, LiveMode::InkContour).left(6) == "ffffff", "edge ink follows a strong light boundary");
+    for (int y = 0; y < 36; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            const int gray = (x * x * 17 + y * y * 11 + x * y * 7) % 256;
+            image.setPixel(x, y, qRgb(gray, gray, gray));
+        }
+    }
+    MotionHistory pan;
+    screenFrame(lamps, image, LiveMode::PanCompass, &pan);
+    QImage shifted = image;
+    for (int y = 0; y < 36; ++y)
+        for (int x = 1; x < 64; ++x) shifted.setPixel(x, y, image.pixel(x - 1, y));
+    screenFrame(lamps, shifted, LiveMode::PanCompass, &pan);
+    check(pan.direction.x() > 0 && pan.strength > 0, "compass tracks rightward translation");
+
 }
