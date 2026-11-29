@@ -202,8 +202,16 @@ fn parse_lockdown(t: &str) -> Option<bool> {
 const MIN_DRIVER: (u32, u32, u32) = (0, 1, 9);
 
 fn driver_version_ok(v: &str) -> bool {
-    let n: Vec<u32> = v.trim().split('.').map(|p| p.parse().unwrap_or(0)).collect();
-    n.len() == 3 && (n[0], n[1], n[2]) >= MIN_DRIVER
+    let mut parts = v.trim().split('.');
+    let mut number = || {
+        let part = parts.next()?;
+        if !part.bytes().all(|b| b.is_ascii_digit()) { return None; }
+        part.parse::<u32>().ok()
+    };
+    match (number(), number(), number()) {
+        (Some(major), Some(minor), Some(patch)) => parts.next().is_none() && (major, minor, patch) >= MIN_DRIVER,
+        _ => false,
+    }
 }
 
 fn kmod_usable() -> bool {
@@ -570,6 +578,10 @@ mod tests {
         assert!(!driver_version_ok("0.1.8"));
         assert!(!driver_version_ok("0.1.7"));   // no ownership check: another client's args could be used
         assert!(!driver_version_ok("garbage"));
+        assert!(!driver_version_ok("0.2.invalid"));
+        assert!(!driver_version_ok("1..0"));
+        assert!(!driver_version_ok("1.0.4294967296"));
+        assert!(!driver_version_ok("0.1.9.1"));
     }
 
     /// Fake SMU: answers `rsp` for the configured opcodes, records every message sent.
