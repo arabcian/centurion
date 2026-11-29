@@ -57,7 +57,7 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent) {
                 ? pcm_.left((pcm_.size() / lighting::AudioSampleBytes) * lighting::AudioSampleBytes)
                       .right(lighting::AudioBlockBytes) : QByteArray();
             bool hasSignal;
-            submitFrame(lighting::audioFrame(layout_, block, &hasSignal));
+            submitFrame(lighting::audioFrame(layout_, block, &hasSignal, &levels_));
             if (hasSignal) lastSignal_.start();
             const QString status = lastSignal_.isValid() && lastSignal_.elapsed() < 750
                 ? tr("System playback detected.") : tr("Waiting for sound from the default playback output…");
@@ -150,7 +150,8 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
     return {{Mode::Off, tr("Off")}, {Mode::Audio, tr("Audio reactive")},
             {Mode::Screen, tr("Screen color sync")}, {Mode::Breathe, tr("Breathe")},
             {Mode::Wave, tr("Wave")}, {Mode::Gradient, tr("Gradient")},
-            {Mode::RainbowWave, tr("Rainbow wave")}, {Mode::SpiralRainbow, tr("Spiral rainbow")}};
+            {Mode::RainbowWave, tr("Rainbow wave")}, {Mode::SpiralRainbow, tr("Spiral rainbow")},
+            {Mode::ColorCycle, tr("Color cycle")}};
 }
 
 bool ReactiveLighting::modeAvailable(Mode mode) const {
@@ -380,6 +381,7 @@ void ReactiveLighting::stop(const QString &status) {
     lastAudio_.invalidate();
     lastSignal_.invalidate();
     effectTime_.invalidate();
+    levels_ = {};
 #ifdef CENTURION_SCREEN_CAPTURE
     if (screen_) screen_->capture.stop();
 #endif

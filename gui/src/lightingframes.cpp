@@ -79,9 +79,10 @@ static Spectrum transform(const QByteArray &pcm, int channel) {
     return spectrum;
 }
 
-QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal) {
+QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal, AudioLevels *levels) {
     constexpr std::array edges{35, 140, 280, 560, 1120, 2240, 4480, 8960, 16000};
-    std::array<double, edges.size() - 1> bands{};
+    std::array<double, AudioBands> bands{};
+    static_assert(edges.size() - 1 == AudioBands);
     if (pcm.size() == AudioBlockBytes) {
         // Combine the channel powers after the FFT so out-of-phase stereo
         // content stays visible and panning does not change the band.
@@ -97,14 +98,23 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     constexpr double noiseFloor = 0.002;
     const auto level = [](double energy) { return std::sqrt(energy) * 6.0 / AudioSamples; };
     if (hasSignal) *hasSignal = level(*std::max_element(bands.begin(), bands.end())) > noiseFloor;
+    const int columns = layout.lamps.size() == 4 ? 4 : AudioBands;
+    std::array<double, AudioBands> brightness{};
+    for (int column = 0; column < columns; ++column) {
+        const double energy = columns == 4 ? bands[column * 2] + bands[column * 2 + 1] : bands[column];
+        brightness[column] = std::sqrt(std::clamp((level(energy) - noiseFloor) / (1.0 - noiseFloor), 0.0, 1.0));
+        if (levels) {
+            // Fast attack, slow release: at 20 frames/s a beat fades over about half a second
+            // instead of flickering off on the next frame.
+            constexpr double release = 0.8;
+            brightness[column] = levels->bands[column] = std::max(brightness[column], levels->bands[column] * release);
+        }
+    }
     QByteArray out;
     out.reserve(layout.lamps.size() * 6 + 1);
     for (const QPointF &point : layout.lamps) {
-        const int columns = layout.lamps.size() == 4 ? 4 : int(bands.size());
         const int column = std::min(int(point.x() * columns), columns - 1);
-        const double energy = columns == 4 ? bands[column * 2] + bands[column * 2 + 1] : bands[column];
-        const double brightness = std::sqrt(std::clamp((level(energy) - noiseFloor) / (1.0 - noiseFloor), 0.0, 1.0));
-        appendRgb(out, QColor::fromHsvF(float(column) * 0.78f / float(columns - 1), 1.0f, float(brightness)).rgb());
+        appendRgb(out, QColor::fromHsvF(float(column) * 0.78f / float(columns - 1), 1.0f, float(brightness[column])).rgb());
     }
     out.append('\n');
     return out;
@@ -153,6 +163,9 @@ QByteArray effectFrame(const LampLayout &layout, LiveMode mode, double seconds) 
             color = rainbow(angle + seconds / 5.0 + 2.0 * std::hypot(x, y));
             break;
         }
+        case LiveMode::ColorCycle:  // every lamp the same colour, through the spectrum every 8 s
+            color = rainbow(seconds / 8.0);
+            break;
         default:
             return {};
         }

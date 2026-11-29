@@ -165,7 +165,9 @@ On keyboards with a supported **LampArray** interface, select **Live lighting** 
 
 - **Audio reactive** uses the default playback monitor and maps frequency bands across the keyboard. Install `parec` (PulseAudio tools) and use PulseAudio or PipeWire's PulseAudio-compatible server.
 - **Screen color sync** samples the primary screen on X11. Wayland needs a build with Qt Multimedia 6.8 or newer, its FFmpeg backend, PipeWire and a desktop ScreenCast portal. Choose a screen when the desktop prompts.
-- Choose **Off** before switching to the other live mode. Stopping the stream returns control to the stored effect. Live frames stay in memory and use local udev access to the keyboard.
+- **Breathe**, **Wave**, **Gradient**, **Rainbow wave**, **Spiral rainbow** and **Color cycle** are animations drawn from the lamp positions; they need no audio or screen source and can be switched between without choosing **Off**.
+- Legion Gen 10 (048D:C193): the keyboard accepts live frames but shows them only when **Dynamic Lighting** is enabled in the BIOS; with it off the stored effect keeps running.
+- Choose **Off** before switching between audio, screen and the animations. Stopping the stream returns control to the stored effect. Live frames stay in memory and use local udev access to the keyboard.
 
 ## 9. Health
 

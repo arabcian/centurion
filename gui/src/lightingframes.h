@@ -6,6 +6,7 @@
 #include <QJsonObject>
 #include <QPointF>
 #include <QVector>
+#include <array>
 
 namespace lighting {
 
@@ -15,7 +16,9 @@ inline constexpr int AudioChannels = 2;
 inline constexpr int AudioSampleBytes = AudioChannels * sizeof(qint16);
 inline constexpr int AudioBlockBytes = AudioSamples * AudioSampleBytes;
 
-enum class LiveMode { Off, Audio, Screen, Breathe, Wave, Gradient, RainbowWave, SpiralRainbow };
+inline constexpr int AudioBands = 8;
+
+enum class LiveMode { Off, Audio, Screen, Breathe, Wave, Gradient, RainbowWave, SpiralRainbow, ColorCycle };
 
 struct LampLayout {
     QVector<QPointF> lamps;
@@ -23,8 +26,14 @@ struct LampLayout {
     double aspect = 1.0;
 };
 
+/// Band brightness carried between audio frames: a band rises at once and fades out slowly.
+struct AudioLevels {
+    std::array<double, AudioBands> bands{};
+};
+
 LampLayout streamLayout(const QJsonObject &status);
-QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal = nullptr);
+QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal = nullptr,
+                      AudioLevels *levels = nullptr);
 QByteArray effectFrame(const LampLayout &layout, LiveMode mode, double seconds);
 QByteArray screenFrame(const LampLayout &layout, const QImage &image);
 

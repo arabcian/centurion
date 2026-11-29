@@ -44,7 +44,9 @@ int main() {
     const auto gradient = effectFrame(effectLamps, LiveMode::Gradient, 0);
     check(gradient == "26e6da27a5ed2864ffbd36ff\n", "gradient follows the physical lamp positions");
     check(gradient == effectFrame(effectLamps, LiveMode::Gradient, 3), "gradient stays static");
-    for (auto mode : {LiveMode::Breathe, LiveMode::Wave, LiveMode::RainbowWave, LiveMode::SpiralRainbow}) {
+    check(effectFrame(effectLamps, LiveMode::ColorCycle, 0) == "ff0000ff0000ff0000ff0000\n", "colour cycle: one colour for all lamps");
+    check(effectFrame(effectLamps, LiveMode::ColorCycle, 8) == effectFrame(effectLamps, LiveMode::ColorCycle, 0), "colour cycle period");
+    for (auto mode : {LiveMode::Breathe, LiveMode::Wave, LiveMode::RainbowWave, LiveMode::SpiralRainbow, LiveMode::ColorCycle}) {
         const auto start = effectFrame(effectLamps, mode, 0);
         check(start.size() == 25 && start.endsWith('\n'), "effect sends one color per lamp");
         check(start != effectFrame(effectLamps, mode, 0.5), "effect changes over time");
@@ -74,4 +76,13 @@ int main() {
     const auto bass = audioFrame(lamps, pcm, &hasSignal);
     check(hasSignal && bass.startsWith("1") && bass.mid(6) == QByteArray(18, '0') + '\n',
           "quiet bass is visible in the lowest zone");
+    AudioLevels levels;
+    const auto beat = audioFrame(lamps, pcm, nullptr, &levels);
+    check(beat == bass, "smoothing passes a rising level through unchanged");
+    const QByteArray silence(AudioBlockBytes, '\0');
+    const auto fading = audioFrame(lamps, silence, nullptr, &levels);
+    check(fading.left(6) != "000000" && fading.left(6) < beat.left(6) && fading.mid(6) == QByteArray(18, '0') + '\n',
+          "after a beat the zone fades instead of going dark at once");
+    for (int i = 0; i < 40; ++i) audioFrame(lamps, silence, nullptr, &levels);
+    check(audioFrame(lamps, silence, nullptr, &levels) == "000000000000000000000000\n", "the fade ends in black");
 }

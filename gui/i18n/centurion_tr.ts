@@ -30049,6 +30049,10 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Spiral gökkuşağı</translation>
     </message>
     <message>
+        <source>Color cycle</source>
+        <translation>Renk döngüsü</translation>
+    </message>
+    <message>
         <source>Lighting source or keyboard did not respond.</source>
         <translation>Aydınlatma kaynağı veya klavye yanıt vermedi.</translation>
     </message>
