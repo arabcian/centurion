@@ -4,6 +4,15 @@
 //! out one JSON line each, and stdin EOF (tab hidden, GUI gone) ends it.
 
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
+
+/// Prefer a normal end after four hours. Keep a hard watchdog as a backstop
+/// if a driver read or a write to an open but undrained stdout pipe blocks.
+pub fn monitor_deadline() -> Instant {
+    const SESSION_SECS: u32 = 4 * 3600;
+    crate::watchdog(SESSION_SECS + 15);
+    Instant::now() + Duration::from_secs(u64::from(SESSION_SECS))
+}
 
 /// The request: everything up to the first newline, or to EOF (the other
 /// callers write one JSON object and close stdin). Raw read(2) on fd 0 — no
@@ -53,5 +62,30 @@ pub fn wait_stdin(ms: u64, pending: &mut Vec<u8>) -> Option<bool> {
             clear |= line.starts_with(b"clear");
         }
         if pending.len() > 4096 { pending.clear(); }  // no newline in sight: garbage, dropped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monitor_replaces_the_request_alarm_with_a_hard_session_limit() {
+        const CHILD: &str = "CENTURION_TEST_MONITOR_ALARM_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            crate::watchdog(120);
+            let deadline = monitor_deadline();
+            let hard_secs = unsafe { libc::alarm(0) };
+            let soft_secs = deadline.saturating_duration_since(Instant::now()).as_secs();
+            assert!((14_390..=14_400).contains(&soft_secs));
+            assert!(u64::from(hard_secs) > soft_secs && hard_secs <= 14_415);
+            return;
+        }
+        // An alarm is process-wide. Keep the other test threads in a different process.
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "stream::tests::monitor_replaces_the_request_alarm_with_a_hard_session_limit"])
+            .env(CHILD, "1")
+            .status().unwrap();
+        assert!(status.success());
     }
 }

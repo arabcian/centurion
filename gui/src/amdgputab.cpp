@@ -1,10 +1,17 @@
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "amdgputab.h"
-#include "fieldverify.h"
+#include <algorithm>
+#include "platformprofile.h"
 #include <utility>
 #include "charts.h"
 #include <QDateTime>
+#include <QDBusArgument>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QDBusServiceWatcher>
 #include "privileged.h"
 #include "theme.h"
 #include <QApplication>
@@ -17,6 +24,8 @@
 #include <QHeaderView>
 #include <QTableWidget>
 #include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -25,6 +34,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -47,7 +57,7 @@ static qint64 bootMs() {
     timespec ts{};
     return ::clock_gettime(CLOCK_BOOTTIME, &ts) == 0 ? qint64(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000 : -1;
 }
-static constexpr int LIVE_MS = 1500, REVERT_SECONDS = 20, UV_STEP_MV = 10;
+static constexpr int LIVE_MS = 1500, UV_STEP_MV = 10;
 static constexpr int SANE_MHZ = 4000;
 static const char *const HELPER = "amdgpu-helper";
 
@@ -100,6 +110,37 @@ static QString kindName(Od::Kind k) {
     case Od::None: break;
     }
     return QStringLiteral("not available");
+}
+
+namespace {
+const auto PPD = QStringLiteral("org.freedesktop.UPower.PowerProfiles");
+const auto PPD_PATH = QStringLiteral("/org/freedesktop/UPower/PowerProfiles");
+const auto PROPERTIES = QStringLiteral("org.freedesktop.DBus.Properties");
+const auto DPM_ACTION = QStringLiteral("amdgpu_dpm");
+
+// A property of type aa{sv} inside GetAll is returned as a QDBusArgument.
+QList<QVariantMap> ppdRows(const QVariant &value) {
+    if (value.metaType() != QMetaType::fromType<QDBusArgument>()) return {};
+    const auto argument = value.value<QDBusArgument>();
+    if (argument.currentSignature() != QLatin1String("aa{sv}")) return {};
+    QList<QVariantMap> rows;
+    argument.beginArray();
+    while (!argument.atEnd()) {
+        QVariantMap row;
+        argument >> row;
+        rows.append(std::move(row));
+    }
+    argument.endArray();
+    return rows;
+}
+
+bool ppdIsTuned(const QVariant &profiles) {
+    for (const auto &profile : ppdRows(profiles)) {
+        const QString driver = profile.value(QStringLiteral("Driver")).toString();
+        if (driver == QLatin1String("tuned") || driver == QLatin1String("tuned-ppd")) return true;
+    }
+    return false;
+}
 }
 
 // ── construction ────────────────────────────────────────────────────────────
@@ -172,7 +213,35 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     navigationtargets::mark(frequencies, QStringLiteral("amd.frequency"), QStringLiteral("Frequency overview"), QStringLiteral("DPM VRAM frekans inceleme"));
     connect(frequencies, &QPushButton::clicked, this, &AmdGpuTab::frequencyOverview);
     liveRow->addWidget(frequencies);
+    auto *processes = new QPushButton(tr("GPU usage by process…"));
+    connect(processes, &QPushButton::clicked, this, &AmdGpuTab::processVram);
+    liveRow->addWidget(processes);
+    recordButton_ = new QPushButton(tr("Record telemetry…"));
+    recordButton_->setToolTip(tr("Record live measurements for this GPU. Recording stops when you leave the tab or select another card."));
+    connect(recordButton_, &QPushButton::clicked, this, &AmdGpuTab::toggleRecording);
+    liveRow->addWidget(recordButton_);
     outer->addLayout(liveRow);
+
+    auto *ppdRow = new QHBoxLayout;
+    ppdLabel_ = new QLabel(tr("Checking the Power Profiles AMD GPU action…"));
+    ppdLabel_->setTextFormat(Qt::PlainText);
+    ppdLabel_->setWordWrap(true);
+    ppdRow->addWidget(ppdLabel_, 1);
+    ppdButton_ = new QPushButton;
+    ppdButton_->hide();
+    ppdRow->addWidget(ppdButton_);
+    outer->addLayout(ppdRow);
+    connect(ppdButton_, &QPushButton::clicked, this, &AmdGpuTab::togglePpdDpm);
+    auto bus = QDBusConnection::systemBus();
+    bus.connect(PPD, PPD_PATH, PROPERTIES, QStringLiteral("PropertiesChanged"), this,
+                SLOT(ppdPropertiesChanged(QString,QVariantMap,QStringList)));
+    auto *service = new QDBusServiceWatcher(PPD, bus, QDBusServiceWatcher::WatchForOwnerChange, this);
+    connect(service, &QDBusServiceWatcher::serviceOwnerChanged, this, [this] {
+        ppdDpmEnabled_.reset();
+        ppdOwner_.clear();
+        updatePpdButton();
+        if (isVisible()) refreshPpd();
+    });
 
     auto *scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
@@ -190,22 +259,22 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     auto *tb = new QHBoxLayout(trialBar_);
     trialLabel_ = new QLabel;
     tb->addWidget(trialLabel_, 1);
-    auto *keep = new QPushButton(QStringLiteral("Keep"));
+    auto *keep = new QPushButton(tr("Keep"));
+    auto *keepResume = new QPushButton(tr("Keep + resume"));
+    keepResume->setToolTip(tr("Keep these settings and allow safe reapplication after sleep in this boot only."));
     keep->setObjectName("btnAccent");
     auto *revert = new QPushButton(QStringLiteral("Revert now"));
     tb->addWidget(keep);
+    tb->addWidget(keepResume);
     tb->addWidget(revert);
     trialBar_->hide();
     outer->addWidget(trialBar_);
     connect(keep, &QPushButton::clicked, this, [this] { endTrial(true); });
+    connect(keepResume, &QPushButton::clicked, this, [this] { endTrial(true, false, true); });
     connect(revert, &QPushButton::clicked, this, [this] { endTrial(false); });
     trialTimer_ = new QTimer(this);
     trialTimer_->setInterval(1000);
-    connect(trialTimer_, &QTimer::timeout, this, [this] {
-        if (--trialLeft_ <= 0) { endTrial(false); return; }
-        trialLabel_->setText(QStringLiteral("Testing new settings — reverting in %1 s unless you keep them. "
-                                            "Run your game or a stress test now.").arg(trialLeft_));
-    });
+    connect(trialTimer_, &QTimer::timeout, this, &AmdGpuTab::updateTrialCountdown);
 
     auto *bottom = new QHBoxLayout;
     bottom->addWidget(new QLabel(QStringLiteral("Preset")));
@@ -240,7 +309,7 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     for (QPushButton *b : {uvBtn_, resetBtn_, applyBtn_}) bottom->addWidget(b);
     connect(uvBtn_, &QPushButton::clicked, this, &AmdGpuTab::undervoltStep);
     connect(resetBtn_, &QPushButton::clicked, this, &AmdGpuTab::resetCard);
-    connect(applyBtn_, &QPushButton::clicked, this, [this] { apply(collect(), true); });
+    connect(applyBtn_, &QPushButton::clicked, this, [this] { apply(collect()); });
     outer->addLayout(bottom);
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { setBusy(busy_); });
     applyBtn_->setEnabled(unlock::Manager::instance().unlocked());
@@ -271,12 +340,146 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
 
 void AmdGpuTab::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
+    refreshPpd();
     pollLive();
     liveTimer_->start();
 }
 void AmdGpuTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     liveTimer_->stop();
+    stopRecording();
+}
+
+void AmdGpuTab::ppdPropertiesChanged(const QString &interface, const QVariantMap &changed,
+                                      const QStringList &invalidated) {
+    if (!isVisible() || interface != PPD) return;
+    const auto actions = QStringLiteral("ActionsInfo");
+    const auto profiles = QStringLiteral("Profiles");
+    if (changed.contains(actions) || changed.contains(profiles) ||
+        invalidated.contains(actions) || invalidated.contains(profiles)) refreshPpd();
+}
+
+void AmdGpuTab::refreshPpd() {
+    if (ppdReading_ || ppdChanging_) {
+        ppdRefreshPending_ = true;
+        return;
+    }
+    ppdReading_ = true;
+    ppdRefreshPending_ = false;
+    updatePpdButton();
+    const auto bus = QDBusConnection::systemBus();
+    const auto dbus = QStringLiteral("org.freedesktop.DBus");
+    auto nameOwner = QDBusMessage::createMethodCall(dbus, QStringLiteral("/org/freedesktop/DBus"),
+                                                   dbus, QStringLiteral("GetNameOwner"));
+    nameOwner << PPD;
+    auto *watcher = new QDBusPendingCallWatcher(bus.asyncCall(nameOwner, 3000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, bus](QDBusPendingCallWatcher *done) {
+        const QDBusPendingReply<QString> result = *done;
+        done->deleteLater();
+        if (result.isError()) {
+            completePpdRead({}, {}, result.error().message());
+            return;
+        }
+        const QString owner = result.value();
+        auto request = QDBusMessage::createMethodCall(owner, PPD_PATH, PROPERTIES, QStringLiteral("GetAll"));
+        request.setAutoStartService(false);
+        request << PPD;
+        auto *properties = new QDBusPendingCallWatcher(bus.asyncCall(request, 3000), this);
+        connect(properties, &QDBusPendingCallWatcher::finished, this, [this, owner](QDBusPendingCallWatcher *reply) {
+            const QDBusPendingReply<QVariantMap> state = *reply;
+            reply->deleteLater();
+            if (state.isError()) completePpdRead({}, {}, state.error().message());
+            else completePpdRead(owner, state.value(), {});
+        });
+    });
+}
+
+void AmdGpuTab::completePpdRead(const QString &owner, const QVariantMap &properties, const QString &error) {
+    ppdReading_ = false;
+    if (ppdRefreshPending_ && isVisible()) {
+        refreshPpd();
+        return;
+    }
+    ppdDpmEnabled_.reset();
+    ppdOwner_.clear();
+    ppdLabel_->setToolTip(error);
+    if (owner.isEmpty()) {
+        ppdLabel_->setText(tr("Power Profiles AMD GPU status unavailable."));
+    } else if (ppdIsTuned(properties.value(QStringLiteral("Profiles")))) {
+        ppdLabel_->setText(tr("tuned-ppd provides the power profiles. AMD GPU action controls are unavailable."));
+    } else {
+        for (const auto &action : ppdRows(properties.value(QStringLiteral("ActionsInfo")))) {
+            const auto name = action.value(QStringLiteral("Name"), action.value(QStringLiteral("Action")));
+            const auto enabled = action.value(QStringLiteral("Enabled"));
+            if (name.toString() == DPM_ACTION && enabled.metaType().id() == QMetaType::Bool) {
+                ppdDpmEnabled_ = enabled.toBool();
+                ppdOwner_ = owner;
+                break;
+            }
+        }
+        if (!ppdDpmEnabled_) {
+            ppdLabel_->setText(tr("Power Profiles exposes no configurable AMD GPU action."));
+        } else {
+            ppdLabel_->setText(*ppdDpmEnabled_
+                ? tr("Power Profiles can change AMD GPU performance levels when switching power profiles.")
+                : tr("Power Profiles AMD GPU action is disabled."));
+        }
+    }
+    if (ppdExpected_) {
+        if (ppdOwner_ != ppdExpectedOwner_ || ppdDpmEnabled_ != ppdExpected_)
+            status(tr("The Power Profiles AMD GPU action change could not be confirmed."), theme::WARN);
+        else
+            status({});
+        ppdExpected_.reset();
+        ppdExpectedOwner_.clear();
+        setBusy(busy_);
+    } else {
+        updatePpdButton();
+    }
+}
+
+void AmdGpuTab::updatePpdButton() {
+    const bool available = ppdDpmEnabled_.has_value() && ppdOwner_.startsWith(QLatin1Char(':'));
+    ppdButton_->setVisible(available);
+    if (available) ppdButton_->setText(*ppdDpmEnabled_
+        ? tr("Disable AMD GPU action…") : tr("Enable AMD GPU action…"));
+    ppdButton_->setEnabled(available && !busy_ && trialId_.isEmpty() &&
+                            !ppdReading_ && !ppdChanging_ && !ppdExpected_);
+}
+
+void AmdGpuTab::togglePpdDpm() {
+    if (!ppdButton_->isEnabled() || !ppdDpmEnabled_) return;
+    const bool wasEnabled = *ppdDpmEnabled_;
+    const QString owner = ppdOwner_;
+    const QString question = wasEnabled
+        ? tr("Disable the Power Profiles AMD GPU action system-wide? Power Profiles will stop managing AMD GPU performance levels.")
+        : tr("Enable the Power Profiles AMD GPU action system-wide? The current power profile may immediately change AMD GPU performance levels.");
+    if (QMessageBox::question(this, tr("Power Profiles AMD GPU action"), question,
+                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
+    if (!ppdButton_->isEnabled() || ppdDpmEnabled_ != wasEnabled || ppdOwner_ != owner) return;
+    ppdChanging_ = true;
+    setBusy(busy_);
+    // Address the process that supplied the state, so a replacement daemon
+    // cannot receive a decision made for the old instance.
+    auto request = QDBusMessage::createMethodCall(owner, PPD_PATH, PPD, QStringLiteral("SetActionEnabled"));
+    request.setAutoStartService(false);
+    request.setInteractiveAuthorizationAllowed(true);
+    request << DPM_ACTION << !wasEnabled;
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(request, 60000), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, owner, wasEnabled](QDBusPendingCallWatcher *done) {
+        const QDBusPendingReply<> result = *done;
+        done->deleteLater();
+        ppdChanging_ = false;
+        if (result.isError()) {
+            status(tr("Power Profiles action change failed. %1").arg(result.error().message()), theme::DANGER);
+        } else {
+            ppdExpected_ = !wasEnabled;
+            ppdExpectedOwner_ = owner;
+        }
+        setBusy(busy_);
+        refreshPpd();
+    });
 }
 
 const Card *AmdGpuTab::card() const {
@@ -285,6 +488,7 @@ const Card *AmdGpuTab::card() const {
 }
 
 void AmdGpuTab::selectCard(int) {
+    stopRecording();
     if (!card()) return;
     lastLive_ = {}; lastLiveTime_.clear(); lastLiveBootMs_ = -1;
     snap_ = read(*card());
@@ -346,28 +550,20 @@ void AmdGpuTab::rebuildForm() {
     // Experimental keeps the dynamic firmware-dependent controls intact, but
     // lays out the individual power, curve and fan workflows in two columns.
     // Classic retains the original single long-form editor.
-    QVBoxLayout *leftColumn = nullptr, *rightColumn = nullptr;
-    QHBoxLayout *columns = nullptr;
-    if (theme::experimentalEnabled()) {
-        columns = new QHBoxLayout;
-        columns->setSpacing(7);
-        leftColumn = new QVBoxLayout;
-        rightColumn = new QVBoxLayout;
-        columns->addLayout(leftColumn, 1);
-        columns->addLayout(rightColumn, 1);
-        v->addLayout(columns);
-    }
-    int section = 0;
+    // Boxes are placed row by row in one grid (see the end of this function), so the two boxes of a
+    // row always share one height and their contents start at the same top line.
+    const bool grid = theme::experimentalEnabled();
+    QList<QGroupBox *> boxes;
     auto box = [&](const QString &title) {
         auto *b = new QGroupBox(title);
         auto *g = new QGridLayout(b);
         g->setColumnStretch(2, 1);
-        if (leftColumn) {
-            (section == 1 ? rightColumn : leftColumn)->addWidget(b);
+        if (grid) {
+            g->setAlignment(Qt::AlignTop);
+            boxes << b;
         } else {
             v->addWidget(b);
         }
-        ++section;
         return g;
     };
     auto row = [](QGridLayout *g, const QString &name, QWidget *w, const QString &hint = {}) {
@@ -523,13 +719,28 @@ void AmdGpuTab::rebuildForm() {
             row(fg, QStringLiteral("Fan curve"), w, QStringLiteral("Hotspot temperature → fan speed; must not fall."));
         }
     }
-    if (leftColumn) {
-        // Dynamic firmware capabilities can expose only one category. In that
-        // case the editor uses the whole page, not an empty 50% column.
-        if (section <= 1) columns->setStretch(1, 0);
-        leftColumn->addStretch(1);
-        rightColumn->addStretch(1);
-    } else v->addStretch(1);
+    if (grid) {
+        // Firmware decides which categories exist (a hidden Power box has no controls). Visible boxes
+        // fill rows of two; a single box left over spans the whole width instead of half of it.
+        QList<QGroupBox *> shown;
+        for (QGroupBox *b : std::as_const(boxes)) {
+            // Not isHidden(): these boxes have no parent yet, and a parentless widget that was
+            // never shown reports hidden, so every box (and perf_ with it) was deleted.
+            if (b->layout()->count() == 0) delete b;
+            else shown << b;
+        }
+        auto *g = new QGridLayout;
+        g->setHorizontalSpacing(7);
+        g->setVerticalSpacing(7);
+        g->setColumnStretch(0, 1);
+        g->setColumnStretch(1, 1);
+        for (int i = 0; i < shown.size(); ++i) {
+            const bool last = i == shown.size() - 1 && i % 2 == 0;
+            g->addWidget(shown[i], i / 2, i % 2, 1, last ? 2 : 1);
+        }
+        v->addLayout(g);
+    }
+    v->addStretch(1);
     formHost_->addWidget(form_);
 }
 
@@ -615,21 +826,114 @@ void AmdGpuTab::fill(const QJsonObject &s) {
 
 // ── live readout (only while the tab is on screen) ──────────────────────────
 
+void AmdGpuTab::toggleRecording() {
+    if (recording_) {
+        stopRecording();
+        status(tr("GPU recording saved."), theme::OK);
+        return;
+    }
+    if (!card()) return;
+    const Card selected = *card();
+    const auto name = QStringLiteral("centurion-amdgpu-%1.csv")
+        .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss")));
+    const auto jsonFilter = tr("JSON Lines files (*.jsonl)");
+    QString selectedFilter;
+    auto path = QFileDialog::getSaveFileName(this, tr("Record AMD GPU telemetry"),
+        QDir::home().filePath(name), tr("CSV files (*.csv)") + QStringLiteral(";;") + jsonFilter, &selectedFilter, QFileDialog::DontConfirmOverwrite);
+    if (path.isEmpty()) return;
+    if (!isVisible() || !card() || card()->devicePath != selected.devicePath || !sameDevice(selected)) {
+        status(tr("The selected GPU changed before recording started."), theme::WARN);
+        return;
+    }
+    const bool json = path.endsWith(QLatin1String(".jsonl"), Qt::CaseInsensitive)
+        || (selectedFilter == jsonFilter && QFileInfo(path).suffix().isEmpty());
+    if (QFileInfo(path).suffix().isEmpty()) path += json ? QStringLiteral(".jsonl") : QStringLiteral(".csv");
+    auto *file = new QFile(path, this);
+    if (!file->open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+        status(tr("Could not create a new recording file. %1").arg(file->errorString()), theme::DANGER);
+        delete file;
+        return;
+    }
+    const QByteArray header = "utc,boottime_ms,pci_slot,pci_id,state,gpu_mhz,vram_mhz,load_pct,voltage_mv,power_w,edge_c,hotspot_c,fan_rpm\n";
+    if (!json && (file->write(header) != header.size() || !file->flush())) {
+        status(tr("Could not write the recording header. %1").arg(file->errorString()), theme::DANGER);
+        delete file;
+        return;
+    }
+    recording_ = file;
+    recordingJson_ = json;
+    recordButton_->setText(tr("Stop recording"));
+    status(tr("Recording GPU telemetry."), theme::OK);
+    pollLive();
+}
+
+void AmdGpuTab::stopRecording() {
+    if (!recording_) return;
+    delete recording_;
+    recording_ = nullptr;
+    recordButton_->setText(tr("Record telemetry…"));
+}
+
+void AmdGpuTab::recordSample(const Card &selected, const Live *sample, qint64 bootTime) {
+    if (!recording_) return;
+    if (!sameDevice(selected)) {
+        stopRecording();
+        status(tr("Recording stopped because the GPU identity changed."), theme::WARN);
+        return;
+    }
+    const auto number = [](const auto &value) { return value ? QString::number(*value) : QString(); };
+    QStringList fields{
+        QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs),
+        bootTime < 0 ? QString() : QString::number(bootTime),
+        QFileInfo(selected.devicePath).fileName(), selected.pciId,
+        sample ? QStringLiteral("active") : QStringLiteral("inactive"),
+    };
+    if (sample) {
+        fields << number(sample->sclk) << number(sample->mclk) << number(sample->busy)
+               << number(sample->vddgfxMv) << number(sample->powerW) << number(sample->edgeC)
+               << number(sample->junctionC) << number(sample->fanRpm);
+    } else {
+        for (int i = 0; i < 8; ++i) fields << QString();
+    }
+    QByteArray line;
+    if (recordingJson_) {
+        static const char *const names[]{"gpu_mhz", "vram_mhz", "load_pct", "voltage_mv",
+                                         "power_w", "edge_c", "hotspot_c", "fan_rpm"};
+        QJsonObject row{{"utc", fields.at(0)}, {"boottime_ms", bootTime < 0 ? QJsonValue() : QJsonValue(bootTime)},
+                        {"pci_slot", fields.at(2)}, {"pci_id", fields.at(3)}, {"state", fields.at(4)}};
+        for (int i = 0; i < 8; ++i) {
+            const auto value = fields.at(5 + i);
+            row[QString::fromLatin1(names[i])] = value.isEmpty() ? QJsonValue() : QJsonValue(value.toDouble());
+        }
+        line = QJsonDocument(row).toJson(QJsonDocument::Compact) + '\n';
+    } else {
+        line = fields.join(QLatin1Char(',')).toUtf8() + '\n';
+    }
+    if (recording_->write(line) != line.size() || !recording_->flush()) {
+        const QString error = recording_->errorString();
+        stopRecording();
+        status(tr("GPU recording stopped. %1").arg(error), theme::DANGER);
+    }
+}
+
 void AmdGpuTab::pollLive() {
     if (!card() || !isVisible()) return;
     // Fail closed for an unidentified card or a discrete GPU without a confirmed active state.
     const Card selected = *card();
+    const auto started = bootMs();
     if (!sameDevice(selected) || (!selected.integrated && !runtimeActive(selected))) {
+        recordSample(selected, nullptr, started);
         lastLive_ = {}; lastLiveTime_.clear(); lastLiveBootMs_ = -1;
         live_->setText(tr("GPU inactive or identity unavailable"));
         return;
     }
-    const auto started = bootMs();
     const Live l = readLive(selected);
     if (!sameDevice(selected) || (!selected.integrated && !runtimeActive(selected))) {
+        recordSample(selected, nullptr, started);
         lastLive_ = {}; lastLiveTime_.clear(); lastLiveBootMs_ = -1;
         live_->setText(tr("GPU inactive or identity unavailable")); return;
     }
+    recordSample(selected, &l, started);
     lastLive_ = l; lastLiveBootMs_ = started; lastLiveTime_ = QDateTime::currentDateTime().toString(Qt::ISODate);
     QStringList p;
     if (l.sclk) p << QStringLiteral("GPU %1 MHz").arg(*l.sclk);
@@ -641,6 +945,66 @@ void AmdGpuTab::pollLive() {
     if (l.junctionC) p << QStringLiteral("hotspot %1 °C").arg(*l.junctionC, 0, 'f', 0);
     if (l.fanRpm) p << QStringLiteral("fan %1 rpm").arg(*l.fanRpm);
     live_->setText(p.isEmpty() ? QStringLiteral("—") : p.join(QStringLiteral("   ·   ")));
+}
+
+void AmdGpuTab::processVram() {
+    if (!card()) return;
+    if (vramPending_) {
+        QMessageBox::information(this, tr("VRAM by process"), tr("A VRAM snapshot is still being read."));
+        return;
+    }
+    const Card selected = *card();
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("GPU usage by process — %1").arg(selected.label));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *summary = new QLabel(tr("Reading a snapshot…"));
+    summary->setWordWrap(true);
+    layout->addWidget(summary);
+    auto *table = new QTableWidget(0, 4);
+    table->setHorizontalHeaderLabels({tr("PID"), tr("Process"), tr("Resident VRAM"), tr("Engine usage")});
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    layout->addWidget(table);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    vramPending_ = true;
+    auto snapshot = std::make_shared<std::optional<ProcessSnapshot>>();
+    auto *worker = QThread::create([selected, snapshot] { *snapshot = readProcessVram(selected); });
+    connect(&dialog, &QDialog::finished, worker, &QThread::requestInterruption);
+    connect(worker, &QThread::finished, this, [this] { vramPending_ = false; });
+    connect(worker, &QThread::finished, &dialog, [selected, snapshot, summary, table] {
+        if (!*snapshot || !sameDevice(selected) || (!selected.integrated && !runtimeActive(selected))) {
+            summary->setText(tr("GPU inactive or process information unavailable."));
+            return;
+        }
+        const auto &result = **snapshot;
+        const QString scope = tr("Processes readable by your user. Shared buffers and clients may appear under several processes. Engine usage is relative to one engine and can exceed 100%; unavailable counters are not zero.");
+        summary->setText(result.partial ? tr("Snapshot incomplete. %1").arg(scope)
+            : result.processes.isEmpty() ? tr("No readable processes found for this GPU.") : scope);
+        for (const auto &entry : result.processes) {
+            const int row = table->rowCount();
+            table->insertRow(row);
+            table->setItem(row, 0, new QTableWidgetItem(entry.pid));
+            table->setItem(row, 1, new QTableWidgetItem(entry.name.isEmpty() ? tr("Unknown") : entry.name));
+            const QString memory = entry.residentBytes
+                ? tr("%1 MiB").arg(QLocale().toString(double(*entry.residentBytes) / 1048576.0, 'f', 1))
+                : tr("Unavailable");
+            table->setItem(row, 2, new QTableWidgetItem(memory));
+            QStringList engines;
+            for (auto it = entry.engineUsage.cbegin(); it != entry.engineUsage.cend(); ++it)
+                engines << QStringLiteral("%1: %2%").arg(it.key(), QLocale().toString(it.value(), 'f', 1));
+            table->setItem(row, 3, new QTableWidgetItem(engines.isEmpty() ? tr("Unavailable") : engines.join(QStringLiteral(" · "))));
+        }
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+    dialog.resize(850, 460);
+    dialog.exec();
 }
 
 void AmdGpuTab::frequencyOverview() {
@@ -693,7 +1057,8 @@ void AmdGpuTab::frequencyOverview() {
         struct Capture {
             std::optional<std::vector<topologyfields::Dpm>> core, memory;
             qint64 captured = -1;
-            QString utc;
+            QString utc, perfMode;
+            QByteArray profileTable;
             bool valid = false;
         };
         auto result = std::make_shared<Capture>();
@@ -701,9 +1066,19 @@ void AmdGpuTab::frequencyOverview() {
         const auto started = bootMs();
         auto *worker = QThread::create([selected, result] {
             if (runtimeActive(selected)) {
-                result->core = readDpm(selected, false);
-                result->memory = readDpm(selected, true);
-                result->valid = runtimeActive(selected);
+                const QString modePath = selected.dev + QStringLiteral("/power_dpm_force_performance_level");
+                const auto before = pp::readText(modePath);
+                if (before && !before->isEmpty() && runtimeActive(selected)) {
+                    result->core = readDpm(selected, false);
+                    result->memory = readDpm(selected, true);
+                    if (runtimeActive(selected)) {
+                        const auto raw = readFile(selected.dev + QStringLiteral("/pp_power_profile_mode"));
+                        if (raw.size() < 65536 && runtimeActive(selected)) result->profileTable = raw;
+                    }
+                    const auto after = runtimeActive(selected) ? pp::readText(modePath) : std::nullopt;
+                    result->valid = after == before && runtimeActive(selected);
+                    result->perfMode = *before;
+                }
             }
             result->captured = bootMs();
             result->utc = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
@@ -720,16 +1095,23 @@ void AmdGpuTab::frequencyOverview() {
             const auto *current = card();
             if (!result->valid || !current || current->name != selected.name || current->devicePath != selected.devicePath ||
                 current->incarnation != selected.incarnation || !sameDevice(selected)) {
-                dpmText->setText(tr("GPU inactive or identity unavailable")); return;
+                dpmText->setText(tr("GPU inactive, identity unavailable or performance mode changed/unreadable")); return;
             }
             QStringList lines;
+            lines << tr("Performance mode: %1").arg(result->perfMode);
+            lines << tr("Read-only: the active marker is instantaneous, not the enabled-state mask. The previous mask cannot be restored from this snapshot.");
             for (bool memory : {false, true}) {
                 lines << (memory ? tr("Memory DPM states") : tr("Core DPM states"));
                 const auto &states = memory ? result->memory : result->core;
                 if (!states) { lines << tr("Unavailable, inactive or unrecognized DPM format."); continue; }
                 for (const auto &state : *states) lines << tr("State %1: %2 MHz %3").arg(state.index).arg(state.mhz)
-                    .arg(state.active ? tr("(driver-marked active)") : QString());
+                    .arg(state.active ? tr("(driver-marked active at capture)") : QString());
+                if (std::none_of(states->cbegin(), states->cend(), [](const auto &s) { return s.active; }))
+                    lines << tr("No active state marked by the driver.");
             }
+            lines << tr("Driver power profile table (raw, read-only):");
+            lines << (result->profileTable.isEmpty() ? tr("Unavailable") : QString::fromUtf8(result->profileTable));
+            lines << tr("CUSTOM parameters are not decoded or writable; a model-specific layout and recoverable previous values are required.");
             lines << tr("Snapshot time: %1").arg(result->utc);
             dpmText->setText(lines.join(QLatin1Char('\n')));
         });
@@ -750,114 +1132,199 @@ void AmdGpuTab::frequencyOverview() {
 
 // ── apply / trial / reset ───────────────────────────────────────────────────
 
+static QJsonObject gpuRequest(const Card &card, const QString &op) {
+    return {{"op", op}, {"card", card.name}, {"device_path", card.devicePath},
+            {"incarnation", card.incarnation}, {"pci_id", card.pciId}};
+}
+
+static QStringList rollbackDetails(const QJsonArray &fields) {
+    QStringList details;
+    for (const auto &entry : fields) {
+        const auto field = entry.toObject();
+        const auto state = field.value(QStringLiteral("state")).toString();
+        if (state == QLatin1String("previous")) continue;
+        const auto name = field.value(QStringLiteral("field")).toString();
+        const auto detail = field.value(QStringLiteral("detail")).toString();
+        if (state == QLatin1String("driver_default"))
+            details << AmdGpuTab::tr("%1 returned to the driver default").arg(name);
+        else if (state == QLatin1String("managed"))
+            details << AmdGpuTab::tr("Optimizations still manages the performance level (%1)").arg(detail);
+        else
+            details << AmdGpuTab::tr("%1 could not be verified (%2)").arg(name, detail);
+    }
+    return details;
+}
+
 void AmdGpuTab::setBusy(bool b) {
     busy_ = b;
-    const bool canEdit = !b && unlock::Manager::instance().unlocked();
-    applyBtn_->setEnabled(canEdit);
-    uvBtn_->setEnabled(canEdit);
-    presetCombo_->setEnabled(canEdit);
-    if (form_) form_->setEnabled(canEdit);
-    resetBtn_->setEnabled(!b);
-    cardCombo_->setEnabled(!b && !trialBar_->isVisible());
+    const bool ppdChange = ppdChanging_ || ppdExpected_.has_value();
+    const bool editing = !b && !ppdChange && unlock::Manager::instance().unlocked();
+    const bool trial = !trialId_.isEmpty();
+    applyBtn_->setEnabled(editing && !trial);
+    uvBtn_->setEnabled(editing);
+    presetCombo_->setEnabled(editing && !trial);
+    if (form_) form_->setEnabled(editing && !trial);
+    resetBtn_->setEnabled(!b && !trial && !ppdChange);
+    cardCombo_->setEnabled(!b && !trial);
+    updatePpdButton();
 }
 
 void AmdGpuTab::status(const QString &msg, const char *color) {
-    theme::setLiveSheet(status_, [color] { return color ? QStringLiteral("color: %1;").arg(QLatin1String(color)) : QString(); });
+    theme::setLiveSheet(status_, [color] { return color ? QString::fromLatin1(color) : QString(); });
     status_->setText(msg);
 }
 
-void AmdGpuTab::apply(const QJsonObject &settings, bool trial) {
-    if (busy_ || !card()) return;
-    if (trial && !trialBar_->isVisible()) before_ = settingsOf(read(*card()));
+void AmdGpuTab::apply(const QJsonObject &settings) {
+    if (busy_ || ppdChanging_ || ppdExpected_ || !card() || !trialId_.isEmpty()) return;
+    const Card selected = *card();
     setBusy(true);
-    status(QStringLiteral("Applying…"));
-    const QJsonObject req{{"op", "apply"}, {"card", card()->name}, {"settings", settings}};
-    privileged::run(privileged::helperPath(HELPER), req, this, [this, trial](const privileged::Result &r) {
-        setBusy(false);
-        snap_ = read(*card());
-        if (!r.ok()) {
-            status((std::exchange(reverting_, false) ? QStringLiteral("✗ Revert failed: ") : QStringLiteral("✗ ")) + r.message(), theme::DANGER);
+    status(tr("Applying…"));
+    auto req = gpuRequest(selected, QStringLiteral("apply"));
+    req[QStringLiteral("settings")] = settings;
+    privileged::run(privileged::helperPath(HELPER), req, this, [this, selected](const privileged::Result &r) {
+        if (sameDevice(selected)) {
+            snap_ = read(selected);
             fill(settingsOf(snap_));
+        }
+        if (!r.ok()) {
+            setBusy(false);
+            const auto details = rollbackDetails(r.json.value(QStringLiteral("restored")).toArray());
+            status(details.isEmpty() ? r.message() : r.message() + QStringLiteral(" · ") + details.join(QStringLiteral(" · ")),
+                   theme::DANGER);
             return;
         }
+        if (r.json.value(QStringLiteral("no_changes")).toBool()) {
+            setBusy(false);
+            QStringList details;
+            for (const auto &line : r.json.value(QStringLiteral("applied")).toArray())
+                details << line.toString();
+            status(details.isEmpty() ? tr("The requested settings are already active.")
+                                     : details.join(QStringLiteral(" · ")),
+                   details.isEmpty() ? theme::OK : theme::WARN);
+            return;
+        }
+        const QString id = r.json.value(QStringLiteral("trial")).toString();
+        const qint64 deadline = r.json.value(QStringLiteral("deadline_ms")).toInteger(-1);
+        if (id.isEmpty() || deadline < 0) {
+            setBusy(false);
+            status(tr("The helper did not return an AMD GPU trial deadline."), theme::DANGER);
+            return;
+        }
+        trialId_ = id;
+        trialDeadlineMs_ = deadline;
+        setBusy(false);
         QStringList done;
         for (const QJsonValue &v : r.json.value(QStringLiteral("applied")).toArray()) done << v.toString();
         status(QStringLiteral("✓ ") + done.join(QStringLiteral(" · ")), theme::OK);
-        fill(settingsOf(snap_));
-        if (std::exchange(reverting_, false)) {
-            // Revert: read the driver's values back instead of trusting the helper's reply.
-            const auto v = fieldverify::compare(before_, settingsOf(snap_));
-            if (v.allMatched())
-                status(QStringLiteral("✓ Reverted — read back: %1 field(s) match the previous settings").arg(v.matched.size()), theme::OK);
-            else
-                status(QStringLiteral("Reverted, read back: %1 match · differ: %2 · not readable (driver reset?): %3")
-                           .arg(v.matched.size())
-                           .arg(v.differs.isEmpty() ? QStringLiteral("none") : v.differs.join(QStringLiteral(", ")),
-                                v.unreadable.isEmpty() ? QStringLiteral("none") : v.unreadable.join(QStringLiteral(", "))),
-                       theme::WARN);
-        }
-        if (trial) startTrial();
+        trialBar_->show();
+        trialTimer_->start();
+        updateTrialCountdown();
     });
 }
 
-bool AmdGpuTab::operationActive() const { return busy_ || trialTimer_->isActive(); }
-
-void AmdGpuTab::startTrial() {
-    trialLeft_ = REVERT_SECONDS;
-    trialLabel_->setText(QStringLiteral("Testing new settings — reverting in %1 s unless you keep them. "
-                                        "Run your game or a stress test now.").arg(trialLeft_));
-    trialBar_->show();
-    cardCombo_->setEnabled(false);
-    trialTimer_->start();
+bool AmdGpuTab::operationActive() const {
+    return busy_ || ppdChanging_ || ppdExpected_.has_value() || !trialId_.isEmpty();
 }
 
-void AmdGpuTab::endTrial(bool keep) {
-    trialTimer_->stop();
-    trialBar_->hide();
-    cardCombo_->setEnabled(!busy_);
-    if (keep) {
+void AmdGpuTab::updateTrialCountdown() {
+    const qint64 now = bootMs();
+    if (now < 0) {
+        trialLabel_->setText(tr("Testing new settings. The helper will revert them when the trial expires."));
+        return;
+    }
+    const qint64 remaining = trialDeadlineMs_ - now;
+    if (remaining <= 0) {
+        endTrial(false);
+        return;
+    }
+    trialLabel_->setText(tr("Testing new settings — reverting in %1 s unless you keep them.")
+                         .arg((remaining + 999) / 1000));
+}
+
+void AmdGpuTab::endTrial(bool keep, bool nextStep, bool resume) {
+    if (busy_ || trialId_.isEmpty() || !card()) return;
+    const Card selected = *card();
+    setBusy(true);
+    trialBar_->setEnabled(false);
+    auto req = gpuRequest(selected, keep ? QStringLiteral("keep") : QStringLiteral("revert"));
+    req[QStringLiteral("trial")] = trialId_;
+    if (keep && resume && !nextStep) req[QStringLiteral("resume")] = true;
+    privileged::run(privileged::helperPath(HELPER), req, this, [this, selected, keep, nextStep](const privileged::Result &r) {
+        trialBar_->setEnabled(true);
+        const auto fields = r.json.value(QStringLiteral("restored"));
+        if (!r.ok() && !fields.isArray() && bootMs() < trialDeadlineMs_) {
+            setBusy(false);
+            status(tr("%1. The helper will revert the trial if it expires.").arg(r.message()), theme::WARN);
+            return;
+        }
+
+        trialTimer_->stop();
+        trialBar_->hide();
+        trialId_.clear();
+        trialDeadlineMs_ = -1;
+        setBusy(false);
+        if (sameDevice(selected)) {
+            snap_ = read(selected);
+            fill(settingsOf(snap_));
+        }
+        const auto details = rollbackDetails(fields.toArray());
+        if (!r.ok()) {
+            status(details.isEmpty() ? r.message() : r.message() + QStringLiteral(" · ") + details.join(QStringLiteral(" · ")),
+                   theme::DANGER);
+            return;
+        }
+        if (!keep) {
+            status(details.isEmpty() ? tr("Previous GPU settings restored and read back.")
+                                    : details.join(QStringLiteral(" · ")),
+                   details.isEmpty() ? theme::OK : theme::WARN);
+            return;
+        }
+
         const QJsonObject kept = settingsOf(snap_);
         QString summary;
         if (kept.contains(QStringLiteral("voltage_offset"))) summary = QStringLiteral("%1 mV").arg(kept.value(QStringLiteral("voltage_offset")).toInt());
         if (kept.contains(QStringLiteral("sclk_max"))) summary += QStringLiteral("%1max %2 MHz").arg(summary.isEmpty() ? "" : ", ").arg(kept.value(QStringLiteral("sclk_max")).toInt());
         if (kept.contains(QStringLiteral("power_cap_w"))) summary += QStringLiteral("%1%2 W").arg(summary.isEmpty() ? "" : ", ").arg(kept.value(QStringLiteral("power_cap_w")).toInt());
-        QSettings(storePath(), QSettings::IniFormat).setValue(QStringLiteral("amdgpu/stable/") + card()->pciId, summary);
-        stableLabel_->setText(QStringLiteral("Last kept: ") + summary);
-        status(QStringLiteral("✓ Kept. Save it as a profile to reuse it."), theme::OK);
-        return;
-    }
-    status(QStringLiteral("Reverting to the previous settings…"), theme::WARN);
-    reverting_ = true;
-    apply(before_, false);
+        QSettings(storePath(), QSettings::IniFormat).setValue(QStringLiteral("amdgpu/stable/") + selected.pciId, summary);
+        stableLabel_->setText(tr("Last kept: %1").arg(summary));
+        status(r.json.value(QStringLiteral("resume_approved")).toBool()
+            ? tr("Kept. Eligible for safe resume reapplication this boot.")
+            : tr("Kept. Automatic resume reapplication is not enabled for this trial."), theme::OK);
+        if (nextStep) undervoltStep();
+    });
 }
 
 void AmdGpuTab::resetCard() {
-    if (busy_ || !card()) return;
-    if (trialBar_->isVisible()) { trialTimer_->stop(); trialBar_->hide(); }
+    if (busy_ || ppdChanging_ || ppdExpected_ || !card() || !trialId_.isEmpty()) return;
+    const Card selected = *card();
     setBusy(true);
-    privileged::run(privileged::helperPath(HELPER), QJsonObject{{"op", "reset"}, {"card", card()->name}}, this,
-                    [this](const privileged::Result &r) {
+    privileged::run(privileged::helperPath(HELPER), gpuRequest(selected, QStringLiteral("reset")), this,
+                    [this, selected](const privileged::Result &r) {
         setBusy(false);
-        snap_ = read(*card());
+        if (!r.ok()) { status(r.message(), theme::DANGER); return; }
+        if (!sameDevice(selected)) { status(tr("AMD GPU identity changed."), theme::WARN); return; }
+        snap_ = read(selected);
         fill(settingsOf(snap_));
-        if (!r.ok()) { status(QStringLiteral("✗ ") + r.message(), theme::DANGER); return; }
         // Fresh stock reference for the presets.
-        QSettings(storePath(), QSettings::IniFormat).setValue(QStringLiteral("amdgpu/stock/") + card()->pciId + '/' + card()->name,
+        QSettings(storePath(), QSettings::IniFormat).setValue(QStringLiteral("amdgpu/stock/") + selected.pciId + '/' + selected.name,
                              QString::fromUtf8(QJsonDocument(settingsOf(snap_)).toJson(QJsonDocument::Compact)));
-        status(QStringLiteral("✓ Back to stock"), theme::OK);
+        status(tr("Back to stock"), theme::OK);
     });
 }
 
 void AmdGpuTab::undervoltStep() {
-    if (!voltOffset_ || busy_) return;
+    if (!voltOffset_ || busy_ || ppdChanging_ || ppdExpected_) return;
     if (voltOffset_->value() - UV_STEP_MV < voltOffset_->minimum()) {
-        status(QStringLiteral("Already at the driver's lowest offset."), theme::WARN);
+        status(tr("Already at the driver's lowest offset."), theme::WARN);
         return;
     }
-    // Stepping from a kept state: the trial reverts to the last step that held.
-    if (trialBar_->isVisible()) endTrial(true);
+    // The next trial starts only after the helper has kept this one.
+    if (!trialId_.isEmpty()) {
+        endTrial(true, true);
+        return;
+    }
     voltOffset_->setValue(voltOffset_->value() - UV_STEP_MV);
-    apply(collect(), true);
+    apply(collect());
 }
 
 void AmdGpuTab::applyPreset(int which) {
@@ -900,7 +1367,9 @@ void AmdGpuTab::saveProfile() {
     if (!ok || name.isEmpty()) return;
     if (!valid.match(name).hasMatch() || name.startsWith('.')) { status(QStringLiteral("✗ Use letters, digits, space, . _ -"), theme::DANGER); return; }
     QFile f(profilesDir() + '/' + name + QStringLiteral(".json"));
-    const QJsonObject doc{{"pci_id", card()->pciId}, {"settings", collect()}};
+    const QJsonObject doc{{"pci_id", card()->pciId},
+                          {"pci_slot", QFileInfo(card()->devicePath).fileName()},
+                          {"settings", collect()}};
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(QJsonDocument(doc).toJson()) < 0) {
         status(QStringLiteral("✗ Could not write ") + f.fileName(), theme::DANGER);
         return;
@@ -914,11 +1383,17 @@ void AmdGpuTab::loadProfile() {
     const QString name = profileCombo_->currentText();
     if (name.isEmpty() || !card()) return;
     const QJsonObject doc = QJsonDocument::fromJson(readFile(profilesDir() + '/' + name + QStringLiteral(".json"))).object();
-    if (doc.value(QStringLiteral("pci_id")).toString() != card()->pciId
-        && QMessageBox::question(this, QStringLiteral("Different GPU"),
-               QStringLiteral("\"%1\" was saved for GPU %2, this is %3. Load it anyway? Values are clamped to this card's ranges.")
-                   .arg(name, doc.value(QStringLiteral("pci_id")).toString(), card()->pciId)) != QMessageBox::Yes)
-        return;
+    const QString savedId = doc.value(QStringLiteral("pci_id")).toString();
+    const QString savedSlot = doc.value(QStringLiteral("pci_slot")).toString();
+    const QString slot = QFileInfo(card()->devicePath).fileName();
+    if (savedId != card()->pciId || (!savedSlot.isEmpty() && savedSlot != slot)) {
+        const QString source = savedSlot.isEmpty() ? savedId : savedId + QStringLiteral(" · ") + savedSlot;
+        const QString target = card()->pciId + QStringLiteral(" · ") + slot;
+        if (QMessageBox::question(this, tr("Different GPU"),
+                tr("\"%1\" was saved for GPU %2. The selected GPU is %3. Load this profile?")
+                    .arg(name, source, target)) != QMessageBox::Yes)
+            return;
+    }
     fill(doc.value(QStringLiteral("settings")).toObject());
     status(QStringLiteral("Loaded \"%1\" into the form — Apply to use it.").arg(name));
 }

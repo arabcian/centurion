@@ -1,7 +1,9 @@
 //! Root helper for the Home tab: set one platform profile on one handler.
 //! Port of legion_profile_helper.py -- same JSON protocol:
 //!   stdin:  {"profile": "<name>", "handler": "platform-profile-N" | null}
-//!   stdout: {"ok": true, "profile": .., "effective": ..} | {"ok": false, "error": ..}
+//!   stdout: {"ok": true, "profile": .., "effective": <read back>|null, "verified": bool, "readback_error"?} |
+//!   optional "expect": "<profile>" refuses the write (code owner_changed / state_unknown) unless the handler still reads that.
+//!           {"ok": false, "error": .., "partial": bool, "effective": <read back>|null}
 //!
 //! Home-tab device controls (fixed, whitelisted sysfs targets only):
 //!   stdin:  {"device": "<key>", "value": "<v>"}
@@ -79,7 +81,7 @@ fn explain(e: &io::Error, profile: &str, target: &Path) -> String {
     }
 }
 
-fn set_profile(node: Option<&str>, profile: &str) -> Value {
+fn set_profile(node: Option<&str>, profile: &str, expect: Option<&str>) -> Value {
     if !VALID_PROFILES.contains(&profile) {
         return json!({"ok": false, "error": format!("'{profile}' is not a kernel profile name")});
     }
@@ -120,6 +122,12 @@ fn set_profile(node: Option<&str>, profile: &str) -> Value {
         }
     }
 
+    // Ownership check, repeated here under the helper lock: an automatic caller names the profile it
+    // saw when it decided to write. TLP, firmware or the user may have moved it since; then nothing is
+    // written. sysfs has no compare-and-swap, so a change between this read and the write below cannot
+    // be excluded -- this narrows the window to the helper itself, it does not close it.
+    if let Some(refusal) = expectation_refusal(expect, read_trimmed(&target)) { return refusal; }
+
     // Firmware switching bugs on some boards (see machine::profile_detour):
     // pass through an intermediate mode the handler offers, then the target.
     let mut via = None;
@@ -136,13 +144,49 @@ fn set_profile(node: Option<&str>, profile: &str) -> Value {
     }
 
     if let Err(e) = sysfs_write(&target, profile.as_bytes()) {
-        return json!({"ok": false, "error": explain(&e, profile, &target), "via": via});
+        // The detour write may already have moved the hardware: say where it is now, if readable.
+        let now = read_trimmed(&target).ok().filter(|v| VALID_PROFILES.contains(&v.as_str()));
+        return write_failed_report(&explain(&e, profile, &target), via, now);
     }
 
     // Firmware may land elsewhere (e.g. mode unavailable on battery):
     // report what is actually in effect.
-    let effective = read_trimmed(&target).unwrap_or_else(|_| profile.to_owned());
-    json!({"ok": true, "profile": profile, "effective": effective, "via": via})
+    readback_report(profile, via, read_trimmed(&target))
+}
+
+/// `expect` = profile the caller observed before deciding to write. None -> no check (manual use).
+/// A mismatch or an unreadable profile refuses the write; the caller must not roll back on it.
+fn expectation_refusal(expect: Option<&str>, current: io::Result<String>) -> Option<Value> {
+    let want = expect?;
+    match current {
+        Ok(cur) if cur == want => None,
+        Ok(cur) => Some(json!({"ok": false, "code": "owner_changed", "effective": cur,
+            "error": format!("platform profile is '{cur}', not the expected '{want}': another manager changed it; nothing written")})),
+        Err(e) => Some(json!({"ok": false, "code": "state_unknown", "effective": null,
+            "error": format!("current platform profile could not be read ({e}); nothing written")})),
+    }
+}
+
+/// Result of a completed write. `effective` is only ever a profile name that was READ BACK from
+/// the handler; a failed or unrecognisable readback gives `effective: null, verified: false` so
+/// callers cannot mistake the requested name for the hardware state.
+fn readback_report(profile: &str, via: Option<&str>, readback: io::Result<String>) -> Value {
+    match readback {
+        Ok(v) if VALID_PROFILES.contains(&v.as_str()) => json!({
+            "ok": true, "profile": profile, "effective": v, "verified": true, "via": via}),
+        Ok(v) => json!({
+            "ok": true, "profile": profile, "effective": null, "verified": false, "via": via,
+            "readback_error": format!("handler reported an unrecognised profile {:?}", v.chars().take(32).collect::<String>())}),
+        Err(e) => json!({
+            "ok": true, "profile": profile, "effective": null, "verified": false, "via": via,
+            "readback_error": format!("profile written but could not be read back: {e}")}),
+    }
+}
+
+/// The final write failed. If the intermediate detour step was written, the hardware may have
+/// changed even though the request failed: report it (`partial`) instead of a clean failure.
+fn write_failed_report(error: &str, via: Option<&str>, now: Option<String>) -> Value {
+    json!({"ok": false, "error": error, "via": via, "partial": via.is_some(), "effective": now})
 }
 
 // ── device controls ─────────────────────────────────────────────────────────
@@ -374,7 +418,12 @@ fn run() -> Value {
         Some(Value::String(s)) => Some(s.as_str()),
         Some(_) => return json!({"ok": false, "error": "'handler' must be a string or absent"}),
     };
-    set_profile(node, profile)
+    let expect = match obj.get("expect") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if VALID_PROFILES.contains(&s.as_str()) => Some(s.as_str()),
+        Some(_) => return json!({"ok": false, "error": "'expect' must be a kernel profile name or absent"}),
+    };
+    set_profile(node, profile, expect)
 }
 
 fn main() {
@@ -409,12 +458,57 @@ mod tests {
     }
     #[test]
     fn rejects_unknown_profile() {
-        let r = set_profile(None, "turbo");
+        let r = set_profile(None, "turbo", None);
         assert_eq!(r["ok"], false);
     }
     #[test]
+    fn readback_failure_is_not_reported_as_requested_profile() {
+        let r = readback_report("performance", None, Err(io::Error::from_raw_os_error(libc::ENODEV)));
+        assert_eq!(r["ok"], true);
+        assert_eq!(r["verified"], false);
+        assert!(r["effective"].is_null());
+        assert!(r["readback_error"].as_str().unwrap().contains("could not be read back"));
+    }
+    #[test]
+    fn unrecognised_readback_is_unverified() {
+        let r = readback_report("balanced", None, Ok("garbage".into()));
+        assert_eq!(r["verified"], false);
+        assert!(r["effective"].is_null());
+        let r = readback_report("balanced", Some("quiet"), Ok(String::new()));
+        assert_eq!(r["verified"], false);
+    }
+    #[test]
+    fn verified_readback_reports_actual_profile() {
+        let r = readback_report("performance", Some("balanced"), Ok("balanced".into()));
+        assert_eq!(r["verified"], true);
+        assert_eq!(r["effective"], "balanced");
+        assert_eq!(r["via"], "balanced");
+    }
+    #[test]
+    fn failed_final_write_after_detour_is_partial() {
+        let r = write_failed_report("boom", Some("balanced"), Some("balanced".into()));
+        assert_eq!(r["ok"], false);
+        assert_eq!(r["partial"], true);
+        assert_eq!(r["effective"], "balanced");
+        let r = write_failed_report("boom", None, None);
+        assert_eq!(r["partial"], false);
+        assert!(r["effective"].is_null());
+    }
+    #[test]
+    fn expectation_blocks_foreign_change() {
+        assert!(expectation_refusal(None, Ok("custom".into())).is_none());
+        assert!(expectation_refusal(Some("balanced"), Ok("balanced".into())).is_none());
+        let r = expectation_refusal(Some("balanced"), Ok("custom".into())).unwrap();
+        assert_eq!(r["ok"], false);
+        assert_eq!(r["code"], "owner_changed");
+        assert_eq!(r["effective"], "custom");
+        let r = expectation_refusal(Some("balanced"), Err(io::Error::from_raw_os_error(libc::EIO))).unwrap();
+        assert_eq!(r["code"], "state_unknown");
+        assert!(r["effective"].is_null());
+    }
+    #[test]
     fn legacy_custom_refused() {
-        let r = set_profile(None, "custom");
+        let r = set_profile(None, "custom", None);
         assert!(r["error"].as_str().unwrap().contains("6.14+"));
     }
 

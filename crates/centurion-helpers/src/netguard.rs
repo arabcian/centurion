@@ -220,9 +220,26 @@ fn valid_entry(s: &str) -> bool { !s.is_empty() && s.len() <= 512 && !s.chars().
 
 impl Config {
     pub fn load() -> Result<Config, String> {
-        if !Path::new(CONF_FILE).exists() { return Ok(Config::default()); }
+        if matches!(std::fs::symlink_metadata(CONF_FILE), Err(e) if e.kind() == io::ErrorKind::NotFound) {
+            return Ok(Config::default());
+        }
         let text = crate::read_root_file(CONF_FILE, CONF_MAX).ok_or_else(|| format!("{CONF_FILE} is not a root-owned regular file"))?;
         let v: Value = serde_json::from_str(&text).map_err(|e| format!("{CONF_FILE}: {e}"))?;
+        Self::from_json(&v)
+    }
+
+    fn from_json(v: &Value) -> Result<Config, String> {
+        if !v.is_object() { return Err(format!("{CONF_FILE}: expected a configuration object")); }
+        for key in ["guard", "allow_lan", "log_conns", "traffic"] {
+            if v.get(key).is_some_and(|value| !value.is_boolean()) {
+                return Err(format!("{CONF_FILE}: {key} must be a boolean"));
+            }
+        }
+        for key in ["whitelist", "block_apps", "blacklist"] {
+            if v.get(key).is_some_and(|value| !value.as_array().is_some_and(|entries| entries.iter().all(Value::is_string))) {
+                return Err(format!("{CONF_FILE}: {key} must be an array of strings"));
+            }
+        }
         let strs = |k: &str| v[k].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect::<Vec<_>>()).unwrap_or_default();
         let blacklist: Vec<Net> = strs("blacklist").iter().filter_map(|s| Net::parse(s)).take(MAX_BLACKLIST).collect();
         let have: HashSet<String> = blacklist.iter().map(Net::to_string).collect();
@@ -247,6 +264,10 @@ impl Config {
     pub fn to_json(&self) -> Value {
         json!({"guard": self.guard, "allow_lan": self.allow_lan, "log_conns": self.log_conns, "traffic": self.traffic, "whitelist": self.whitelist,
                "block_apps": self.apps, "blacklist": self.blacklist.iter().map(Net::to_string).collect::<Vec<_>>(), "labels": self.labels, "shared_labels": self.shared, "firewall": self.fw.to_json()})
+    }
+
+    fn revision(&self) -> String {
+        format!("{:016x}", crate::model::fnv(self.to_json().to_string().as_bytes()))
     }
 
     /// What the daemon enforces when the saved rules cannot be read: nothing new gets in, and the machine stays online.
@@ -905,6 +926,7 @@ struct Guard {
     owners_at: Instant,
     hot: Vec<i32>,                         // pids that owned the last logged sockets, searched first
     acct: Option<Acct>,                    // traffic accounting, while switched on
+    acct_error: Option<String>,
     nflog: Option<OwnedFd>,                // packets the firewall stopped, while they are being logged
     nft_events: Option<OwnedFd>,           // nftables changes: notices our table being removed
 }
@@ -1034,11 +1056,11 @@ impl Guard {
         match load_or_degrade(&self.cfg, self.nflog.is_some()) {
             Ok(err) => {
                 eprintln!("centurion-netguard: the nftables table was removed by something else; restored");
-                write_state(&self.cfg, err.as_deref());
+                write_state(&self.cfg, err.as_deref(), self.acct_error.as_deref());
             }
             Err(e) => {
                 eprintln!("centurion-netguard: the nftables table was removed and cannot be restored: {e}");
-                write_state(&self.cfg, Some(&e));
+                write_state(&self.cfg, Some(&e), self.acct_error.as_deref());
             }
         }
     }
@@ -1366,8 +1388,17 @@ pub fn daemon_pid() -> Option<i32> {
 
 /// What the running daemon really enforces, for `status`: the helper and the GUI
 /// compare it with the saved configuration (an older daemon writes nothing here).
-fn write_state(cfg: &Config, error: Option<&str>) {
-    let _ = crate::write_root_file(STATE_FILE, json!({"guard": cfg.guard, "allow_lan": cfg.allow_lan, "log_conns": cfg.log_conns, "traffic": cfg.traffic, "firewall": cfg.fw.to_json(), "error": error}).to_string().as_bytes());
+fn state_json(cfg: &Config, error: Option<&str>, acct_error: Option<&str>) -> Value {
+    json!({"guard": cfg.guard, "allow_lan": cfg.allow_lan, "log_conns": cfg.log_conns, "traffic": cfg.traffic,
+           "firewall": cfg.fw.to_json(), "revision": cfg.revision(), "error": error, "accounting_error": acct_error})
+}
+
+fn write_state(cfg: &Config, error: Option<&str>, acct_error: Option<&str>) {
+    persist_state(&state_json(cfg, error, acct_error));
+}
+
+fn persist_state(state: &Value) {
+    let _ = crate::write_root_file(STATE_FILE, state.to_string().as_bytes());
 }
 
 fn applied() -> Value {
@@ -1377,12 +1408,14 @@ fn applied() -> Value {
 #[derive(Debug, PartialEq, Eq)]
 enum ReloadState { Applied, Failed, Pending }
 
-fn reload_state(cfg: &Config, a: &Value) -> ReloadState {
-    if a["error"].is_string() { return ReloadState::Failed; }
-    if a["guard"] == cfg.guard && a["allow_lan"] == cfg.allow_lan && a["log_conns"] == cfg.log_conns && a["traffic"] == cfg.traffic
-        && a["firewall"] == cfg.fw.to_json() {
+fn reload_state(revision: &str, a: &Value) -> ReloadState {
+    if a["revision"] != revision {
+        ReloadState::Pending
+    } else if a["error"].is_string() {
+        ReloadState::Failed
+    } else {
         ReloadState::Applied
-    } else { ReloadState::Pending }
+    }
 }
 
 pub fn run_daemon() -> i32 {
@@ -1421,15 +1454,17 @@ pub fn run_daemon() -> i32 {
             return 1;
         }
     }
-    write_state(&cfg, start_error.as_deref());
     eprintln!("centurion-netguard: started (guard {}, connection log {}, firewall {}, {} blacklisted, {} whitelisted)",
               if cfg.guard { "on" } else { "off" }, if cfg.log_conns { "on" } else { "off" }, if cfg.fw.active() { "on" } else { "off" },
               cfg.blacklist.len(), cfg.whitelist.len());
     let nft_events = nft_events_open().map_err(|e| eprintln!("centurion-netguard: a removed table will not be noticed: {e}")).ok();
     let mut g = Guard { cfg, diag, wine: HashSet::new(), servers: HashSet::new(), idents: HashMap::new(), images: HashMap::new(), scanned: Instant::now(),
                         last_pid: String::new(), logged: HashMap::new(), pending: Vec::new(), flushed: Instant::now(),
-                        seen: HashMap::new(), owners: HashMap::new(), owners_at: Instant::now(), hot: Vec::new(), acct: None, nflog, nft_events };
-    if let Err(e) = g.sync_acct() { eprintln!("centurion-netguard: {e}"); write_state(&g.cfg, Some(&e)); }
+                        seen: HashMap::new(), owners: HashMap::new(), owners_at: Instant::now(), hot: Vec::new(),
+                        acct: None, acct_error: None, nflog, nft_events };
+    g.acct_error = g.sync_acct().err();
+    if let Some(e) = &g.acct_error { eprintln!("centurion-netguard: {e}"); }
+    write_state(&g.cfg, start_error.as_deref(), g.acct_error.as_deref());
     if g.cfg.log_conns { g.snapshot(); }
     g.sweep();
     let mut buf = [0u8; 8192];
@@ -1460,7 +1495,8 @@ pub fn run_daemon() -> i32 {
                             if !wants_nflog(&g.cfg) { g.nflog = None; }
                             else if let Some(fd) = new_nflog { g.nflog = Some(fd); }
                             if let Some(e) = &acct_error { eprintln!("centurion-netguard: {e}"); }
-                            write_state(&g.cfg, acct_error.as_deref());
+                            g.acct_error = acct_error;
+                            write_state(&g.cfg, None, g.acct_error.as_deref());
                             eprintln!("centurion-netguard: configuration reloaded");
                             if g.cfg.log_conns && !was_logging { g.snapshot(); }
                             g.sweep();  // guard switched on, or a program left the whitelist
@@ -1468,13 +1504,15 @@ pub fn run_daemon() -> i32 {
                         Err(e) => {
                             // The previous sockets and policy remain installed.
                             eprintln!("centurion-netguard: reload failed, old rules retained: {e}");
-                            write_state(&g.cfg, Some(&format!("reload failed (old rules retained): {e}")));
+                            let mut state = state_json(&g.cfg, Some(&format!("reload failed (old rules retained): {e}")), g.acct_error.as_deref());
+                            state["revision"] = json!(c.revision());
+                            persist_state(&state);
                         }
                     }
                 }
                 Err(e) => {
                     eprintln!("centurion-netguard: reload failed, keeping the old rules: {e}");
-                    write_state(&g.cfg, Some(&format!("reload failed (old rules retained): {e}")));
+                    write_state(&g.cfg, Some(&format!("reload failed (old rules retained): {e}")), g.acct_error.as_deref());
                 }
             }
         }
@@ -1667,7 +1705,7 @@ pub fn status(full: bool) -> Value {
     v["pid"] = json!(pid);
     if pid.is_some() {
         let a = applied();
-        v["reload_state"] = json!(match reload_state(&cfg, &a) {
+        v["reload_state"] = json!(match reload_state(&cfg.revision(), &a) {
             ReloadState::Applied => "applied",
             ReloadState::Failed => "error",
             ReloadState::Pending => "pending",
@@ -1949,18 +1987,19 @@ pub fn handle(req: &Value) -> Value {
     }
     if let Err(e) = cfg.save() { return json!({"ok": false, "error": e}); }
     let saved = std::fs::metadata(CONF_FILE).and_then(|m| m.modified()).ok();
+    let revision = cfg.revision();
     reload_daemon();
     drop(lock);
     // Wait for the daemon, so the answer says what is really in force. A long blacklist takes seconds;
     // a newer change to the file means this request's state will never be reported.
     for _ in 0..500 {
-        if daemon_pid().is_none() || reload_state(&cfg, &applied()) != ReloadState::Pending { break; }
+        if daemon_pid().is_none() || reload_state(&revision, &applied()) != ReloadState::Pending { break; }
         if std::fs::metadata(CONF_FILE).and_then(|m| m.modified()).ok() != saved { break; }
         std::thread::sleep(Duration::from_millis(40));
     }
     // After the reload: a program that reconnects at once must already meet the new rule.
     let state = applied();
-    if !fresh_blocks.is_empty() && state["error"].is_null() && state["firewall"] == cfg.fw.to_json() { killed += kill_blocked(&cfg.fw, &fresh_blocks); }
+    if !fresh_blocks.is_empty() && reload_state(&revision, &state) == ReloadState::Applied { killed += kill_blocked(&cfg.fw, &fresh_blocks); }
     let mut v = status(false);
     v["killed"] = json!(killed);
     v["skipped"] = json!(skipped);
@@ -2506,15 +2545,55 @@ mod tests {
     #[test]
     fn reload_error_is_not_success() {
         let c = Config::default();
-        let good = json!({"guard": c.guard, "allow_lan": c.allow_lan, "log_conns": c.log_conns,
-            "traffic": c.traffic, "firewall": c.fw.to_json(), "error": null});
-        assert_eq!(reload_state(&c, &good), ReloadState::Applied);
+        let revision = c.revision();
+        let good = state_json(&c, None, None);
+        assert_eq!(reload_state(&revision, &good), ReloadState::Applied);
         let mut error = good.clone();
         error["error"] = json!("nft failed");
-        assert_eq!(reload_state(&c, &error), ReloadState::Failed);
+        assert_eq!(reload_state(&revision, &error), ReloadState::Failed);
         let mut stale = good.clone();
-        stale["guard"] = json!(!c.guard);
-        assert_eq!(reload_state(&c, &stale), ReloadState::Pending);
+        stale["revision"] = json!("old");
+        assert_eq!(reload_state(&revision, &stale), ReloadState::Pending);
+    }
+
+    #[test]
+    fn malformed_config_is_not_an_empty_policy() {
+        for value in [Value::Null, json!([]), json!(true), json!("disabled"),
+                      json!({"guard": "true"}), json!({"blacklist": "192.0.2.1"}),
+                      json!({"block_apps": [false]})] {
+            assert!(Config::from_json(&value).is_err());
+        }
+        assert_eq!(Config::from_json(&json!({})).unwrap().revision(), Config::default().revision());
+    }
+
+    #[test]
+    fn changed_program_or_address_lists_need_a_fresh_daemon_ack() {
+        let c = Config::default();
+        let prior = state_json(&c, None, None);
+        let failed = state_json(&c, Some("previous failure"), None);
+        for updated in [
+            Config { apps: vec!["app".into()], ..c.clone() },
+            Config { whitelist: vec!["game.exe".into()], ..c.clone() },
+            Config { blacklist: vec![Net::parse("192.0.2.1").unwrap()], ..c },
+        ] {
+            let revision = updated.revision();
+            assert_eq!(reload_state(&revision, &prior), ReloadState::Pending);
+            assert_eq!(reload_state(&revision, &failed), ReloadState::Pending);
+            assert_eq!(reload_state(&revision, &state_json(&updated, None, None)), ReloadState::Applied);
+        }
+    }
+
+    #[test]
+    fn accounting_failure_does_not_mask_rule_status() {
+        let c = Config { traffic: true, ..Default::default() };
+        let warning = "traffic accounting: conntrack unavailable";
+        let applied = state_json(&c, None, Some(warning));
+        assert_eq!(reload_state(&c.revision(), &applied), ReloadState::Applied);
+        assert_eq!(applied["accounting_error"], warning);
+        let failed = state_json(&c, Some("nft failed"), Some(warning));
+        assert_eq!(reload_state(&c.revision(), &failed), ReloadState::Failed);
+        assert_eq!(failed["error"], "nft failed");
+        assert_eq!(failed["accounting_error"], warning);
     }
 
     #[test]

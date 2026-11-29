@@ -950,6 +950,14 @@ QStringList MainWindow::activeOperations() const {
     return out;
 }
 
+bool MainWindow::prepareForSignalExit() {
+    bool ready = true;
+    for (auto *dialog : findChildren<CoSearchDialog *>()) {
+        if (!dialog->prepareForShutdown()) ready = false;
+    }
+    return ready;
+}
+
 bool MainWindow::canQuit() {
     const auto active = activeOperations();
     if (!active.isEmpty()) {

@@ -4,6 +4,10 @@
 //!   {"op": "set_coper_batch", "params": {"entries": [{ccd,ccx,core,coper}, ...]}}
 //!       both take an optional "profile": NAME (≤ 64 bytes) — only the curve journal uses it
 //!   {"op": "reset"}
+//!   {"op": "preview", "action": "set_coall", "params": {"value": -20}}
+//!       Also accepts set_coper_batch and reset. Validates without opening the SMU.
+//!   {"op": "readback_status"}
+//!       CPU identification only; no mailbox commands, no inferred live values.
 //!   {"op": "probe"}
 //!       read-only: detected family, SMU transport, kernel lockdown, allowed offset range (no CO write).
 //!   {"op": "monitor_stream", "params": {"interval_ms": n, "limits": bool}}   ("limits": + PM table head, see pmtable)
@@ -17,7 +21,7 @@
 //! never clamped.
 
 use centurion_helpers::*;
-use centurion_helpers::smu::Smu;
+use centurion_helpers::smu::{self, Smu, Spec};
 use centurion_helpers::stream;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -55,6 +59,20 @@ fn open_smu() -> Result<Smu, Value> {
     Smu::open().map_err(|e| json!({"ok": false, "error": e, "message": e}))
 }
 
+fn readback_status() -> Value {
+    let spec = match smu::host_spec() {
+        Ok(s) => s,
+        Err(e) => return json!({"ok": false, "error": e, "live_readback": false}),
+    };
+    let reason = match spec.family {
+        smu::Family::FireRange => "Mobile Fire Range read opcode and physical slot mapping are not verified; desktop Granite Ridge is not sufficient evidence.",
+        smu::Family::StrixHalo => "Reference Strix Halo firmware returned a constant invalid CO margin; no verified replacement read opcode.",
+        _ => "No Centurion-verified live CO read transport, firmware and slot mapping combination.",
+    };
+    json!({"ok": true, "family": spec.name, "live_readback": false,
+        "physical_slot_map_verified": false, "verification": "unavailable", "reason": reason})
+}
+
 fn op_probe(_: &Map<String, Value>) -> Result<Value, Invalid> {
     Ok(match open_smu() {
         Ok(smu) => {
@@ -81,7 +99,9 @@ fn apply_coall(v: i64) -> Value {
     }
 }
 
-fn op_set_coper_batch(p: &Map<String, Value>) -> Result<Value, Invalid> {
+type CoreUpdate = (i64, i64, i64, i64);
+
+fn parse_core_updates(p: &Map<String, Value>) -> Result<(&[Value], Vec<CoreUpdate>), Invalid> {
     let entries = match p.get("entries") {
         Some(Value::Array(a)) if !a.is_empty() => a,
         _ => return Err(Invalid("entries must be a non-empty list".into())),
@@ -105,17 +125,57 @@ fn op_set_coper_batch(p: &Map<String, Value>) -> Result<Value, Invalid> {
         validated.push((ccd, ccx, core, coper));
     }
 
-    let mut smu = match open_smu() { Ok(s) => s, Err(e) => return Ok(e) };
-    for (i, &(ccd, ccx, core, coper)) in validated.iter().enumerate() {
-        smu.spec().check_coper(ccd, ccx, core, coper).map_err(|m| Invalid(format!("entry[{i}]: {m}")))?;
+    Ok((entries, validated))
+}
+
+fn check_core_updates(spec: &Spec, updates: &[CoreUpdate]) -> Result<(), Invalid> {
+    for (i, &(ccd, ccx, core, coper)) in updates.iter().enumerate() {
+        spec.check_coper(ccd, ccx, core, coper).map_err(|m| Invalid(format!("entry[{i}]: {m}")))?;
     }
+    Ok(())
+}
+
+fn reset_before_batch(params: &Map<String, Value>) -> bool {
+    params.get("reset").and_then(Value::as_bool).unwrap_or(true)
+}
+
+fn preview(op: &str, params: &Map<String, Value>) -> Result<Value, Invalid> {
+    let spec = smu::host_spec().map_err(Invalid)?;
+    let plan = match op {
+        "set_coall" | "reset" => {
+            let value = if op == "reset" { 0 } else {
+                require_int(params.get("value"), "value", CO_MIN, CO_MAX)?
+            };
+            spec.check_coall(value).map_err(Invalid)?;
+            json!({"all_core": value})
+        }
+        "set_coper_batch" => {
+            let (_, updates) = parse_core_updates(params)?;
+            check_core_updates(spec, &updates)?;
+            let entries: Vec<_> = updates.iter().map(|&(ccd, ccx, core, coper)|
+                json!({"ccd": ccd, "ccx": ccx, "core": core, "coper": coper})).collect();
+            json!({"reset_first": reset_before_batch(params), "entries": entries})
+        }
+        _ => return Err(Invalid("preview supports only Curve Optimizer writes".into())),
+    };
+    Ok(json!({"ok": true, "dry_run": true, "family": spec.name, "op": op, "plan": plan,
+        "live_readback": false, "physical_slot_map_verified": false}))
+}
+
+fn op_set_coper_batch(p: &Map<String, Value>) -> Result<Value, Invalid> {
+    let (entries, validated) = parse_core_updates(p)?;
+    let mut smu = match open_smu() { Ok(s) => s, Err(e) => return Ok(e) };
+    check_core_updates(smu.spec(), &validated)?;
 
     // The SMU cannot be read back, so the value to restore is the caller's "prev" (the last applied
     // offset it knows of) and otherwise 0 = stock.
-    let prevs: Vec<Option<i64>> = entries.iter().map(|e| e.get("prev").and_then(Value::as_i64).filter(|v| (CO_MIN..=CO_MAX).contains(v))).collect();
+    let prevs: Vec<Option<i64>> = entries.iter().zip(&validated).map(|(e, &(ccd, ccx, core, _))| {
+        e.get("prev").and_then(Value::as_i64)
+            .filter(|&v| smu.spec().check_coper(ccd, ccx, core, v).is_ok())
+    }).collect();
     // Stock first: cores the batch does not name must not keep the previous profile's offsets.
     // ("reset": false opts out.) Rolling back then means all-core 0, since the old state is gone.
-    let reset_first = p.get("reset").and_then(Value::as_bool).unwrap_or(true);
+    let reset_first = reset_before_batch(p);
     if reset_first {
         if let Err(e) = smu.set_coall(0) {
             return Ok(json!({"ok": false, "error": format!("reset to stock failed: {}", e.message()), "state": "unknown"}));
@@ -183,9 +243,9 @@ fn op_set_coper_batch(p: &Map<String, Value>) -> Result<Value, Invalid> {
         clean &= r.is_ok();
         rolled.push(json!({"ok": r.is_ok(), "message": r.err().map_or("OK".to_owned(), |e| e.message().to_owned()), "ccd": ccd, "ccx": ccx, "core": core, "coper": back}));
     }
-    // "original" only when every undo went to a value the caller named; otherwise the cores are at
-    // stock (0), which may differ from what was active before this call.
-    let state = if !clean { "unknown" } else if explicit { "original" } else { "stock" };
+    // This path did not issue an all-core reset. A zero used for one touched
+    // slot never establishes the state of the rest of the curve.
+    let state = if !clean { "unknown" } else if explicit { "original" } else { "partial_original" };
     Ok(json!({"ok": false, "results": results, "rollback": rolled, "state": state,
               "note": "SMU offsets cannot be read back; undo writes the caller's 'prev' per entry, else 0 (stock)"}))
 }
@@ -196,14 +256,13 @@ fn op_reset(_: &Map<String, Value>) -> Result<Value, Invalid> {
 
 /// Samples until the GUI closes stdin (tab hidden / app gone) or stdout goes away.
 fn monitor_stream(p: &Map<String, Value>) -> Value {
+    let stop_at = stream::monitor_deadline();
     let mut s = match centurion_helpers::ryzen_mon::Sampler::open() {
         Ok(s) => s,
         Err(e) => return json!({"ok": false, "error": e}),
     };
     let interval = p.get("interval_ms").and_then(Value::as_u64).unwrap_or(1000).clamp(500, 10_000);
     let mut pending = Vec::new();
-    // Hard ceiling: a GUI that hangs with the pipe open cannot keep a root sampler alive forever.
-    let stop_at = Instant::now() + Duration::from_secs(4 * 3600);
     loop {
         // The SMU's limit view (PPT / TDC / EDC / THM) rides along when ryzen_smu exports its PM table.
         let mut v = s.sample();
@@ -219,39 +278,42 @@ fn run() -> Value {
     let Some(obj) = req.as_object() else {
         return json!({"ok": false, "error": "payload must be a JSON object"});
     };
-    let op = obj.get("op");
-    if op.and_then(Value::as_str) == Some("monitor_stream") {  // read-only: allowed during calibration
-        let empty = Map::new();
-        return monitor_stream(obj.get("params").and_then(Value::as_object).unwrap_or(&empty));
-    }
-    let handler: fn(&Map<String, Value>) -> Result<Value, Invalid> =
-        match op.and_then(Value::as_str) {
-            Some("set_coall") => op_set_coall,
-            Some("set_coper_batch") => op_set_coper_batch,
-            Some("reset") => op_reset,
-            Some("probe") => op_probe,
-            _ => return json!({"ok": false, "error": format!("unknown op: {}",
-                     op.map(|v| v.to_string()).unwrap_or_else(|| "None".into()))}),
-        };
-    centurion_helpers::watchdog(120);
-    // New Curve Optimizer offsets need the unlocked GUI (centurion_helpers::unlock); probe and reset to 0 do not.
-    if matches!(op.and_then(Value::as_str), Some("set_coall" | "set_coper_batch")) {
-        if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; }
-    }
-    if let Some(r) = refuse_during_calibration() { return r; }
-    let _lock = match centurion_helpers::helper_lock("ryzen-co-helper") { Ok(l) => l, Err(e) => return json!({"ok": false, "error": e}) };
+    let op = obj.get("op").and_then(Value::as_str).unwrap_or("");
     let empty = Map::new();
     let params = match obj.get("params") {
         None | Some(Value::Null) => &empty,
         Some(Value::Object(m)) => m,
-        Some(_) => return json!({"ok": false, "error": "params must be a JSON object"}),
+        _ => return json!({"ok": false, "error": "params must be a JSON object"}),
     };
-    let out = handler(params).unwrap_or_else(|Invalid(m)| json!({"ok": false, "error": format!("invalid request: {m}")}));
+    if op == "readback_status" { return readback_status(); }
+    if op == "preview" {
+        let action = obj["action"].as_str().unwrap_or("");
+        return preview(action, params).unwrap_or_else(|Invalid(m)|
+            json!({"ok": false, "dry_run": true, "error": format!("invalid request: {m}")}));
+    }
+    if op == "monitor_stream" { return monitor_stream(params); }
+    let handler: fn(&Map<String, Value>) -> Result<Value, Invalid> = match op {
+        "set_coall" => op_set_coall,
+        "set_coper_batch" => op_set_coper_batch,
+        "reset" => op_reset,
+        "probe" => op_probe,
+        _ => return json!({"ok": false, "error": format!("unknown op: {op}")}),
+    };
+    centurion_helpers::watchdog(120);
+    // New Curve Optimizer offsets need the unlocked GUI. Probe and reset to 0 do not.
+    if matches!(op, "set_coall" | "set_coper_batch") {
+        if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; }
+    }
+    if let Some(r) = refuse_during_calibration() { return r; }
+    let _lock = match centurion_helpers::helper_lock("ryzen-co-helper") { Ok(l) => l, Err(e) => return json!({"ok": false, "error": e}) };
+    let mut out = handler(params).unwrap_or_else(|Invalid(m)| json!({"ok": false, "error": format!("invalid request: {m}")}));
+    if out["ok"] == true && matches!(op, "set_coall" | "set_coper_batch" | "reset") {
+        out["verification"] = json!("mailbox_acknowledged");
+    }
     if out["ok"] != true {
         if let Some(state) = failure_state(&out) { write_state(&state); }
     }
     if out["ok"] == true {
-        let op = op.and_then(Value::as_str).unwrap_or("");
         // The whole Curve Optimizer state after this write (per-core batches update their cores).
         let values = record_state(op, params);
         let rec = |state: &str| centurion_helpers::ocjournal::record_values("cpu_co", state, values.as_ref());
@@ -277,7 +339,9 @@ fn run() -> Value {
 /// A failed write can leave the hardware different from its last recorded state.
 fn failure_state(out: &Value) -> Option<Value> {
     match out["state"].as_str() {
-        Some("original") => None,
+        // Caller-supplied rollback values are not hardware evidence and can
+        // differ from the last acknowledged record. Invalidate that record.
+        Some("original") => Some(json!({"state": "unknown"})),
         Some("stock") => Some(json!({"state": "reset"})),
         Some(_) => Some(json!({"state": "unknown"})),
         None if out.get("applied").is_some() => Some(json!({"state": "unknown"})),
@@ -291,19 +355,23 @@ fn write_state(state: &Value) {
     }
 }
 
-/// What the SMU now holds (tmpfs: a reboot resets both): calibration records it as context, since
-/// a curve offset changes the clock every temperature buys. All-core offsets replace the state;
-/// per-core batches update their cores.
+/// Last acknowledged CO settings on this boot. Calibration uses this record
+/// as context. All-core offsets replace the record, and per-core patches
+/// update a known baseline or leave it unknown.
 fn record_state(op: &str, params: &Map<String, Value>) -> Option<Value> {
     let mut st: Value = read_root_file(centurion_helpers::calctx::CO_STATE, 64 * 1024).and_then(|s| serde_json::from_str(&s).ok())
-        .filter(|v: &Value| v["state"].is_object() || v["state"].is_string()).unwrap_or_else(|| json!({"state": "reset"}));
+        .filter(|v: &Value| v["state"].is_object() || v["state"].is_string())
+        .unwrap_or_else(|| json!({"state": "unknown"}));
     match op {
         "reset" => st = json!({"state": "reset"}),
         "set_coall" => st = json!({"state": {"all": params.get("value").cloned().unwrap_or(Value::Null)}}),
         "set_coper_batch" => {
-            let reset_first = params.get("reset").and_then(Value::as_bool).unwrap_or(true);
+            let reset_first = reset_before_batch(params);
             // Without the stock reset in front, an unknown prior state remains unknown.
-            if !reset_first && st["state"] == "unknown" { return None; }
+            if !reset_first && st["state"] == "unknown" {
+                write_state(&st);
+                return None;
+            }
             if reset_first || !st["state"].is_object() { st["state"] = json!({}); }
             for e in params.get("entries").and_then(Value::as_array).into_iter().flatten() {
                 let k = format!("{}.{}.{}", e["ccd"], e["ccx"], e["core"]);
@@ -318,6 +386,7 @@ fn record_state(op: &str, params: &Map<String, Value>) -> Option<Value> {
 
 fn main() {
     init();
+    centurion_helpers::watchdog(120);
     std::process::exit(finish(run()));
 }
 
@@ -372,7 +441,7 @@ mod state_tests {
 
     #[test]
     fn failed_writes_never_leave_a_stale_stock_record() {
-        assert_eq!(failure_state(&json!({"ok": false, "state": "original"})), None);
+        assert_eq!(failure_state(&json!({"ok": false, "state": "original"})), Some(json!({"state": "unknown"})));
         assert_eq!(failure_state(&json!({"ok": false, "state": "stock"})), Some(json!({"state": "reset"})));
         for st in ["unknown", "partial_original"] {
             assert_eq!(failure_state(&json!({"ok": false, "state": st})), Some(json!({"state": "unknown"})));

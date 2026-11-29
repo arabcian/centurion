@@ -1288,14 +1288,17 @@ void NetPage::applyStatus(const QJsonObject &s) {
     // What the daemon reports as loaded differs from what is saved: it failed to load the rules, or it is a build
     // from before this setting existed (installed files are new, the running process is not).
     const QJsonObject applied = s.value(QLatin1String("applied")).toObject();
+    const QString reloadState = str(s, "reload_state");
     QJsonObject firewall = s.value(QLatin1String("firewall")).toObject();
     firewall.remove(QStringLiteral("shadowed"));   // a remark of the status answer, not part of the rules
     const bool firewallDiffers = applied.contains(QLatin1String("firewall")) ? applied.value(QLatin1String("firewall")).toObject() != firewall
                                                                              : firewall.value(QLatin1String("enabled")).toBool();
-    if (running && !str(applied, "error").isEmpty())
+    const bool legacyDiffers = applied.value(QLatin1String("guard")).toBool() != guard
+        || applied.value(QLatin1String("log_conns")).toBool() != logging
+        || applied.value(QLatin1String("traffic")).toBool() != traffic || firewallDiffers;
+    if (running && (reloadState == QLatin1String("error") || (reloadState.isEmpty() && !str(applied, "error").isEmpty())))
         lines << QStringLiteral("<span style='color:%1'>The daemon could not load the rules: %2</span>").arg(QLatin1String(theme::DANGER), str(applied, "error").toHtmlEscaped());
-    else if (running && (applied.value(QLatin1String("guard")).toBool() != guard || applied.value(QLatin1String("log_conns")).toBool() != logging
-                         || applied.value(QLatin1String("traffic")).toBool() != traffic || firewallDiffers))
+    else if (running && (reloadState == QLatin1String("pending") || (reloadState.isEmpty() && legacyDiffers)))
         lines << QStringLiteral("<span style='color:%1'>The running daemon has not applied these settings — restart it: <code>%2</code></span>")
                      .arg(QLatin1String(theme::WARN), QFileInfo::exists(QStringLiteral("/run/systemd/system")) ? QStringLiteral("systemctl restart centurion-netguard")
                                                                                                              : QStringLiteral("rc-service centurion-netguard restart"));
@@ -1305,6 +1308,8 @@ void NetPage::applyStatus(const QJsonObject &s) {
         lines << QStringLiteral("<span style='color:%1'>Kernel lacks: %2</span>").arg(QLatin1String(theme::DANGER), missing.join(QStringLiteral(", ")));
     if (s.contains(QLatin1String("nft")) && !s.value(QLatin1String("nft")).toBool())
         lines << QStringLiteral("<span style='color:%1'>nft not found — %2</span>").arg(QLatin1String(theme::DANGER), systools::installCommand(QStringLiteral("nft")).toHtmlEscaped());
+    if (running && !str(applied, "accounting_error").isEmpty())
+        lines << QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::WARN), str(applied, "accounting_error").toHtmlEscaped());
     if (s.contains(QLatin1String("config_error")))
         lines << QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::DANGER), str(s, "config_error").toHtmlEscaped());
     const qint64 nowSecs = QDateTime::currentSecsSinceEpoch();

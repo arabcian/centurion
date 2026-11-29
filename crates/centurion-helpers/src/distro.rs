@@ -264,39 +264,20 @@ pub fn foreign_packages(family: &str) -> Vec<String> {
 /// A package query's output lines. Bounded: a locked or broken database must not hang a configuration backup
 /// (the automatic one runs unattended), so the command is killed after 20 s and its output dropped.
 fn command_lines(name: &str, args: &[&str]) -> Vec<String> {
-    command_lines_within(name, args, std::time::Duration::from_secs(20))
-}
-
-fn command_lines_within(name: &str, args: &[&str], timeout: std::time::Duration) -> Vec<String> {
-    use std::io::Read as _;
-    const MAX_OUTPUT: u64 = 16 << 20;
-    // Run as root by backup-helper: only a binary no user can swap (same rule as modprobe and the tune tools).
+    // Run as root by backup-helper: only a binary no user can swap.
     let Some(bin) = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"].iter().map(|d| Path::new(d).join(name)).find(|p| crate::trusted_path(p)) else {
         return Vec::new();
     };
-    let Ok(mut child) = std::process::Command::new(bin).args(args).env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
-        .env("LC_ALL", "C").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null()).spawn() else { return Vec::new() };
-    // Read on a thread (a full pipe would block the child); wait here with a deadline.
-    let Some(mut stdout) = child.stdout.take() else { let _ = child.kill(); let _ = child.wait(); return Vec::new() };
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = (&mut stdout).take(MAX_OUTPUT).read_to_end(&mut buf);
-        buf
-    });
-    let deadline = std::time::Instant::now() + timeout;
-    let ok = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break st.success(),
-            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(50)),
-            _ => { crate::kill_reap(&mut child); break false; }
-        }
-    };
-    // Not joined on failure: after a timeout the pipe may still be held open (a child stuck in D state, or one of
-    // its own children), and the reader ends with the process.
-    if !ok { return Vec::new(); }
-    let out = reader.join().unwrap_or_default();
-    String::from_utf8_lossy(&out).lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+    command_lines_at(&bin, args, std::time::Duration::from_secs(20))
+}
+
+fn command_lines_at(bin: &Path, args: &[&str], timeout: std::time::Duration) -> Vec<String> {
+    const MAX_OUTPUT: usize = 16 << 20;
+    match crate::child_output::run(bin, args, timeout, MAX_OUTPUT) {
+        Ok(out) if out.code == Some(0) =>
+            out.stdout.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect(),
+        _ => Vec::new(),
+    }
 }
 
 fn gentoo_vdb(root: &Path) -> Vec<String> {
@@ -442,8 +423,9 @@ mod tests {
     #[test]
     fn command_lines_missing_or_failing() {
         assert!(command_lines("centurion-no-such-tool", &[]).is_empty());
-        assert!(command_lines("false", &[]).is_empty());
-        assert_eq!(command_lines("echo", &["one", "two"]), vec!["one two".to_string()]);
+        let timeout = std::time::Duration::from_secs(3);
+        assert!(command_lines_at(Path::new("/bin/false"), &[], timeout).is_empty());
+        assert_eq!(command_lines_at(Path::new("/bin/echo"), &["one", "two"], timeout), vec!["one two".to_string()]);
     }
 
     /// A timed-out query must return at its deadline even when something still holds its stdout open
@@ -451,8 +433,16 @@ mod tests {
     #[test]
     fn command_timeout_does_not_wait_for_the_pipe() {
         let t = std::time::Instant::now();
-        let out = command_lines_within("sh", &["-c", "sleep 5 & exec sleep 5"], std::time::Duration::from_millis(200));
+        let out = command_lines_at(Path::new("/bin/sh"), &["-c", "sleep 5 & exec sleep 5"], std::time::Duration::from_millis(200));
         assert!(out.is_empty());
+        assert!(t.elapsed() < std::time::Duration::from_secs(3), "took {:?}", t.elapsed());
+    }
+
+    #[test]
+    fn successful_query_is_not_held_up_by_an_inherited_pipe() {
+        let t = std::time::Instant::now();
+        let out = command_lines_at(Path::new("/bin/sh"), &["-c", "sleep 5 & echo package"], std::time::Duration::from_secs(3));
+        assert_eq!(out, ["package"]);
         assert!(t.elapsed() < std::time::Duration::from_secs(3), "took {:?}", t.elapsed());
     }
 

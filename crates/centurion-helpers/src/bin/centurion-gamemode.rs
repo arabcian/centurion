@@ -13,6 +13,8 @@
 //!   centurion-gamemode RESTORE                  restore everything now
 //!   centurion-gamemode STATUS                   live values and game-mode state
 //!   centurion-gamemode OVERLAY                  one line for MangoHud `exec=`: active scene · power profile
+//!   centurion-gamemode AUTO                     headless AC / battery scene switching while the GUI is not
+//!                                               running (see auto_decide for every condition it waits on)
 //!
 //! Without a preset name, the game preset chosen in the GUI is used
 //! (~/.config/centurion/tune.json).
@@ -744,8 +746,9 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
     if let Some(p) = s["platform_profile"].as_str().filter(|p| !p.is_empty() && p.len() <= 32) {
         let r = pkexec_helper(&format!("{HELPER_DIR}/legion-profile-helper"),
                               &json!({"profile": p, "handler": platform_profile_node()}))
-            .and_then(|v| if v["ok"] == true { Ok(v["effective"].as_str().unwrap_or(p).to_owned()) }
-                          else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) });
+            .and_then(|v| if v["ok"] != true { Err(v["error"].as_str().unwrap_or("failed").to_owned()) }
+                          else { v["effective"].as_str().map(str::to_owned).ok_or_else(|| format!(
+                              "profile written but not verified: {}", v["readback_error"].as_str().unwrap_or("no readback"))) });
         line("power profile", r);
     }
 
@@ -1567,9 +1570,110 @@ fn approve(names: &[String]) -> i32 {
     }
 }
 
+// ── headless automatic scenes (AUTO) ────────────────────────────────────────
+//
+// Only a debounced power-source CHANGE seen by this process can switch a scene: start-up, login and
+// resume stay the GUI's job. Every privileged write still goes through the same helpers, so root
+// applies approved values only (no unlocked window here). The switch is generation-checked against
+// scene.json; a scene changed by anyone else in between makes it a no-op.
+
+#[derive(Debug, Default)]
+struct AutoInputs {
+    gui_running: Option<bool>,   // None: presence could not be determined
+    auto_enabled: bool,
+    paused: bool,
+    boot_guard: bool,
+    login_guard: bool,
+    game: bool,
+    active: Option<String>,
+    target: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+enum AutoAction { Skip(&'static str), Apply(String) }
+
+fn auto_decide(i: &AutoInputs) -> AutoAction {
+    use AutoAction::Skip;
+    match i.gui_running {
+        Some(false) => {}
+        Some(true) => return Skip("the Centurion GUI is running and owns automatic switching"),
+        None => return Skip("cannot tell whether the GUI is running"),
+    }
+    if !i.auto_enabled { return Skip("automatic switching is off"); }
+    if i.paused { return Skip("scenes are paused"); }
+    if i.boot_guard { return Skip("boot guard tripped"); }
+    if i.login_guard { return Skip("login guard tripped"); }
+    if i.game { return Skip("a game session owns the scene"); }
+    let Some(t) = i.target.as_deref().filter(|t| valid_name(t)) else { return Skip("no scene set for this power source") };
+    if i.active.as_deref() == Some(t) { return Skip("already active"); }
+    AutoAction::Apply(t.to_owned())
+}
+
+fn boot_guard_tripped(v: &Value, boot_id: &str) -> bool {
+    v["tripped"] == true || (v["state"] == "armed" && v["boot_id"].as_str() != Some(boot_id))
+}
+
+fn gui_running() -> Option<bool> {
+    let out = Command::new("dbus-send").args(["--session", "--print-reply", "--dest=org.freedesktop.DBus",
+        "/org/freedesktop/DBus", "org.freedesktop.DBus.NameHasOwner", "string:com.centurion.Centurion"])
+        .stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    if !out.status.success() { return None; }
+    let text = String::from_utf8_lossy(&out.stdout);
+    if text.contains("boolean true") { Some(true) } else if text.contains("boolean false") { Some(false) } else { None }
+}
+
+fn auto_inputs(on_ac: bool) -> AutoInputs {
+    let cfg = read_json(&config_dir().join("scenes.json")).unwrap_or(Value::Null);
+    let st = read_scene_state();
+    let boot_id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
+    AutoInputs {
+        gui_running: gui_running(),
+        auto_enabled: cfg["auto"] == true,
+        paused: cfg["paused"] == true,
+        boot_guard: read_json(Path::new("/var/lib/centurion/boot-guard.json")).is_some_and(|v| boot_guard_tripped(&v, boot_id.trim())),
+        login_guard: read_json(&state_dir().join("login-guard.json")).is_some_and(|v| v["tripped"] == true),
+        game: game_refcount() > 0 || !st["game_scene"].is_null() || start_lock_held(),
+        active: st["active"].as_str().map(str::to_owned),
+        target: cfg[if on_ac { "on_ac" } else { "on_battery" }].as_str().map(str::to_owned),
+    }
+}
+
+fn auto_loop() -> i32 {
+    use std::os::unix::io::AsRawFd;
+    let dir = runtime_dir();
+    let Some(lock) = std::fs::create_dir_all(&dir).ok()
+        .and_then(|_| std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(dir.join("auto.lock")).ok()) else {
+        log!("centurion-gamemode AUTO: cannot open the instance lock"); return 1;
+    };
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        log!("centurion-gamemode AUTO: already running"); return 1;
+    }
+    let mut source = centurion_helpers::power::Source::new(true);
+    let mut seen = source.ac();
+    log!("centurion-gamemode AUTO: watching the power source (now {})", if seen { "AC" } else { "battery" });
+    loop {
+        let wait = source.pending().unwrap_or(std::time::Duration::from_secs(2)).max(std::time::Duration::from_millis(200));
+        std::thread::sleep(wait);
+        let ac = source.poll();
+        if ac == seen { continue; }
+        seen = ac;
+        let inputs = auto_inputs(ac);
+        let generation = read_scene_state()["scene_generation"].as_str().map(str::to_owned);
+        match auto_decide(&inputs) {
+            AutoAction::Skip(why) => log!("centurion-gamemode AUTO: power source now {}: {why}", if ac { "AC" } else { "battery" }),
+            AutoAction::Apply(t) => {
+                log!("centurion-gamemode AUTO: power source now {} — scene \"{t}\"", if ac { "AC" } else { "battery" });
+                if !apply_scene(&t, SceneParts { cpu: true, gpu: true, tuning: true }, false, generation.as_deref()) {
+                    log!("centurion-gamemode AUTO: scene \"{t}\" not applied or only partly (no retry, no rollback)");
+                }
+            }
+        }
+    }
+}
+
 fn usage() -> i32 {
     log!("usage: centurion-gamemode PRE [preset] | POST | RUN [preset] [--] cmd… | WRAP [preset] [--] cmd…\n\
-               \x20                   | APPLY preset | UNDERVOLT | SCENE name | RESTORE | STATUS | OVERLAY | APPROVE [preset…]");
+               \x20                   | APPLY preset | UNDERVOLT | SCENE name | RESTORE | STATUS | OVERLAY | AUTO | APPROVE [preset…]");
     2
 }
 
@@ -1598,6 +1702,7 @@ fn main() {
         Some("SCENE") if args.len() == 2 =>
             (!apply_scene(&args[1], SceneParts { cpu: true, gpu: true, tuning: true }, false, None)) as i32,
         Some("STATUS") => status(),
+        Some("AUTO") if args.len() == 1 => auto_loop(),
         Some("OVERLAY") => {
             println!("{}", overlay_line(read_scene_state()["active"].as_str(), current_platform_profile().as_deref()));
             0
@@ -1613,6 +1718,28 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn auto_switch_waits_on_every_owner_and_guard() {
+        let base = AutoInputs { gui_running: Some(false), auto_enabled: true, target: Some("Battery".into()),
+                                active: Some("Daily".into()), ..Default::default() };
+        assert_eq!(auto_decide(&base), AutoAction::Apply("Battery".into()));
+        let skip = |f: &dyn Fn(&mut AutoInputs)| { let mut i = AutoInputs { target: base.target.clone(), active: base.active.clone(), ..base }; f(&mut i); auto_decide(&i) };
+        for f in [&(|i: &mut AutoInputs| i.gui_running = None) as &dyn Fn(&mut AutoInputs),
+                  &|i| i.gui_running = Some(true), &|i| i.auto_enabled = false, &|i| i.paused = true,
+                  &|i| i.boot_guard = true, &|i| i.login_guard = true, &|i| i.game = true,
+                  &|i| i.target = None, &|i| i.target = Some("../x".into()), &|i| i.active = Some("Battery".into())] {
+            assert!(matches!(skip(f), AutoAction::Skip(_)));
+        }
+    }
+
+    #[test]
+    fn boot_guard_rule_matches_the_gui() {
+        assert!(boot_guard_tripped(&json!({"tripped": true}), "b"));
+        assert!(boot_guard_tripped(&json!({"state": "armed", "boot_id": "a"}), "b"));
+        assert!(!boot_guard_tripped(&json!({"state": "armed", "boot_id": "b"}), "b"));
+        assert!(!boot_guard_tripped(&json!({"state": "ok"}), "b"));
+    }
+
     use super::*;
     #[test]
     fn post_restores_only_the_scene_owned_by_the_game() {

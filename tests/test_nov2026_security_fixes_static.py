@@ -23,6 +23,10 @@ NV = 'crates/nvcurve/src/hal/vfcurve.rs'
 
 
 class Audit20261119(unittest.TestCase):
+    def test_netguard_root_request_has_a_watchdog(self):
+        s = source('crates/centurion-helpers/src/bin/netguard-helper.rs').split('fn main()', 1)[1]
+        self.assertLess(s.index('watchdog(120);'), s.index('read_request('))
+
     def test_intel_msr_policy_is_observed_without_changing_it(self):
         s = source('crates/centurion-helpers/src/intel_uv.rs')
         policy_path = '"/sys/module/msr/parameters/allow_writes"'
@@ -54,9 +58,12 @@ class Audit20261119(unittest.TestCase):
     def test_cen03_writer_keeps_independent_lock_after_timeout(self):
         s = source(TUNE)
         self.assertIn('const FIRMWARE_WRITE_LOCK:', s)
-        self.assertIn('fd != lock_fd', s)
         self.assertIn('libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB)', s)
-        self.assertGreaterEqual(s.count('libc::kill(pid, libc::SIGKILL)'), 2)
+        writer = s[s.index('fn forked_firmware_write('):s.index('/// CCD topology for the GUI')]
+        self.assertIn('libc::SYS_close_range, 0u32, (lock_fd - 1) as u32, 0u32', writer)
+        self.assertIn('libc::SYS_close_range, lock_fd as u32 + 1, u32::MAX, 0u32', writer)
+        self.assertLess(writer.index('libc::_exit(libc::EIO)'), writer.index('libc::open(path.as_ptr()'))
+        self.assertIn('libc::kill(pid, libc::SIGKILL)', writer)
 
     def test_cen04_hold_requires_successful_apply_and_reset(self):
         s = source(UVHELP)
@@ -104,7 +111,9 @@ class Audit20261119(unittest.TestCase):
     def test_cen11_reload_error_is_separate_status(self):
         s = source(NET)
         self.assertIn('enum ReloadState { Applied, Failed, Pending }', s)
-        self.assertIn('if a["error"].is_string() { return ReloadState::Failed; }', s)
+        reply = s[s.index('fn reload_state('):s.index('pub fn run_daemon()')]
+        self.assertRegex(reply, r'if a\["revision"\] != revision\s*\{\s*ReloadState::Pending')
+        self.assertRegex(reply, r'if a\["error"\].is_string\(\)\s*\{\s*ReloadState::Failed')
         self.assertIn('v["reload_state"] = json!(', s)
 
 

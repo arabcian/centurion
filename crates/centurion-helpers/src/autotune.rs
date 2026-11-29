@@ -1452,6 +1452,8 @@ impl<'a> Rules<'a> {
 /// not single knobs, and per-CCD role variants stay as fixed context.
 fn joint_pass(r: &mut Rules) {
     let Some(cal) = r.p.calibration.as_ref() else { return };
+    // Later decisions still report observability after this pass takes the model.
+    for key in &r.jkeys { r.seen(key); }
     let Some(joint) = r.joint.take() else { return };
     let (mut keys, mut cands, mut fixed) = (Vec::new(), Vec::new(), Vec::new());
     for key in joint.keys() {
@@ -3803,6 +3805,14 @@ mod tests {
         let p = gaining_signature(&[("vm.swappiness", "60", "150"), ("vm.page_lock_unfairness", "5", "3")], -0.2);
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
         assert_ne!(get(&d, "vm.swappiness"), Some(&json!(150)), "{d:?}");
+    }
+
+    #[test]
+    fn joint_model_keeps_observability_for_previously_unhandled_keys() {
+        let key = "vm.page_lock_unfairness";
+        let p = gaining_signature(&[(key, "5", "3"), ("vm.swappiness", "60", "150")], 0.0);
+        let (_, _, _, _, seen) = decide_full(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
+        assert_eq!(seen.get(key), Some(&false));
     }
 
     #[test]

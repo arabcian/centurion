@@ -36,5 +36,8 @@ on_timeout=li.split('QObject::connect(timer, &QTimer::timeout',1)[1].split('QObj
 assert 'finish(' not in on_timeout and 'proc->kill();' in on_timeout
 assert 'if (!state->failure.isEmpty()) r.error = state->failure;' in li
 assert 'reply.value("ok").isBool()' in li
-assert 'blockingReset()' in co # emergency destructor fallback not removed
+shutdown=co.split('bool CoSearchDialog::prepareForShutdown()',1)[1].split('void CoSearchDialog::reject()',1)[0]
+assert 'if (!quitting_)' in shutdown and 'if (operationActive()) cancel();' in shutdown
+assert 'return !operationActive();' in shutdown
+assert 'blockingReset()' not in co
 print('PASS: T38 Scene/CO terminal callback, explicit lease, honest partial result and lighting exit source wiring (not Qt execution)')

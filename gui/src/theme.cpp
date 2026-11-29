@@ -158,6 +158,7 @@ qint64 g_lastLiveRefreshNanos = 0;
 bool g_refreshing = false;
 bool g_restart = false;
 bool g_experimental = true;
+bool g_navColor = false;
 bool g_compact = false;
 Typography g_typography;
 QString g_numericFamily;
@@ -274,6 +275,15 @@ bool saveCompactDensity(bool compact) {
     auto s = settings(); s.setValue(QStringLiteral("ui/compact_density"), compact);
     s.sync(); return s.status() == QSettings::NoError;
 }
+bool colorNavIcons() { return g_navColor; }
+bool saveColorNavIcons(bool on) {
+    auto s = settings(); s.setValue(QStringLiteral("ui/nav_icon_colors"), on);
+    s.sync(); if (s.status() != QSettings::NoError) return false;
+    g_navColor = on;
+    ++g_revision;
+    Q_EMIT events().themeChanged(g_revision);
+    return true;
+}
 
 static bool validFontName(const QString &s) {
     return s.size() <= 160 && !s.contains(QLatin1Char('"')) && !s.contains(QLatin1Char('\\')) &&
@@ -314,6 +324,7 @@ static bool setTokens(const QString &id, const QStringList &colors) {
 void load() {
     g_typography = typographyPreference();
     g_compact = settings().value(QStringLiteral("ui/compact_density"), false).toBool();
+    g_navColor = settings().value(QStringLiteral("ui/nav_icon_colors"), false).toBool();
     g_experimental = readExperimentalChoice();
     const QString want = settings().value(QStringLiteral("theme")).toString();
     const auto colors = lookupPalette(want);

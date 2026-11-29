@@ -133,7 +133,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     bReset->setToolTip("Write 0 mV to all five voltage planes. IccMax, TCC offset and power limits are left alone\n"
                        "(their stock values are set by firmware and cannot be known).");
     connect(bReset, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, "Reset voltages", "Set every voltage offset back to 0 mV?",
+        if (QMessageBox::question(this, tr("Reset voltages"), tr("Set every voltage offset back to 0 mV?"),
                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
             applyReset();
     });
@@ -145,7 +145,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         if (busy_) return;
         runOp({{"op", "probe_uv_lock"}}, [this](const QJsonObject &j) {
             uvLock_ = j.value("uv_locked").isBool() ? std::optional<bool>(j.value("uv_locked").toBool()) : std::nullopt;
-            log(j.value("message").toString() + (j.value("restored").toBool(true) ? QString() : QStringLiteral(" — WARNING: original offset not restored")),
+            log(j.value("message").toString() + (j.value("restored").toBool(true) ? QString() : tr(" — WARNING: original offset not restored")),
                 uvLock_.value_or(false) ? "err" : "ok");
             readStatus();
         });
@@ -384,7 +384,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
             delete f;
             QSignalBlocker b(csvOn_);
             csvOn_->setChecked(false);
-            if (!path.isEmpty()) log("Cannot open " + path, "err");
+            if (!path.isEmpty()) log(tr("Cannot open %1").arg(path), "err");
             return;
         }
         static const QByteArray head = "time,package_w,core_w,package_c,vcore_mv,thermal,power,current\n";
@@ -394,13 +394,13 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
                 delete f;
                 QSignalBlocker b(csvOn_);
                 csvOn_->setChecked(false);
-                log(path + " is not a log of this format (different first line) — choose a new file", "err");
+                log(tr("%1 is not a log of this format (different first line) — choose a new file").arg(path), "err");
                 return;
             }
         }
         csv_ = f;
         if (csv_->size() == 0) csv_->write(head);
-        log("Logging live-monitor samples to " + path + (monOn_->isChecked() ? QString() : " (tick Live monitor to start sampling)"), "ok");
+        log(tr("Logging live-monitor samples to %1").arg(path) + (monOn_->isChecked() ? QString() : tr(" (tick Live monitor to start sampling)")), "ok");
     });
     rg->addWidget(csvOn_, rr, 0, 1, 4);
     rg->setColumnStretch(0, 1);
@@ -700,7 +700,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         auto *work = new QTabWidget;
         work->setObjectName(QStringLiteral("intelWorkflows"));
         work->setDocumentMode(true);
-        // Keep cards top-aligned and give spare height to the bottom of the page.
+        // Cards of one row share its height; spare page height goes to the bottom.
         auto makePage = [work](const QString &label, const QList<QList<QWidget *>> &rows) {
             auto *scroll = new QScrollArea;
             scroll->setFrameShape(QFrame::NoFrame);
@@ -715,8 +715,10 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
             int r = 0;
             for (const QList<QWidget *> &row : rows) {
                 for (QWidget *w : row) w->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // widths from the grid only
+                // Paired cards fill the row's height so both frames end on one line; their contents stay at the top.
+                for (QWidget *w : row) if (w->layout()) w->layout()->setAlignment(Qt::AlignTop);
                 if (row.size() == 1) grid->addWidget(row[0], r, 0, 1, 2, Qt::AlignTop);
-                else { grid->addWidget(row[0], r, 0, Qt::AlignTop); grid->addWidget(row[1], r, 1, Qt::AlignTop); }
+                else { grid->addWidget(row[0], r, 0); grid->addWidget(row[1], r, 1); }
                 ++r;
             }
             grid->setRowStretch(r, 1);
@@ -812,7 +814,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         }
     }
     reloadProfiles();
-    log("Intel CPU detected. Nothing is written until you press Apply.");
+    log(tr("Intel CPU detected. Nothing is written until you press Apply."));
 }
 
 void IntelTab::showEvent(QShowEvent *e) {
@@ -961,7 +963,7 @@ void IntelTab::setProfile(const QJsonObject &p) {
             hwpCmp_->setCurrentIndex(t.value("gt").toBool(true) ? 0 : 1);
             hwpWatts_->setValue(t.value("watts").toDouble());
         }
-        if (hw.size() > 1) log(QStringLiteral("Profile has %1 hwphint rules; only the first is editable here (all are kept in the file).").arg(hw.size()), "cmd");
+        if (hw.size() > 1) log(tr("Profile has %1 hwphint rules; only the first is editable here (all are kept in the file).").arg(hw.size()), "cmd");
     }
     link_->setChecked(wasLinked && volt_[0].on->isChecked() == volt_[1].on->isChecked() && volt_[0].val->value() == volt_[1].val->value());
 }
@@ -977,12 +979,12 @@ bool IntelTab::validate(const QJsonObject &p) {
     any |= pw.value("pl4").isDouble() || pw.value("pp0").isDouble() || pw.value("mchbar_disable").toBool()
         || p.value("turbo_ratios").isArray() || p.value("c1e").isBool() || p.value("pkg_cstate_limit").isDouble()
         || p.value("hwp").isObject() || p.value("uncore").isObject();
-    if (!any) { QMessageBox::information(this, "Nothing to apply", "Tick at least one value to write."); return false; }
+    if (!any) { QMessageBox::information(this, tr("Nothing to apply"), tr("Tick at least one value to write.")); return false; }
     const QJsonObject v = p.value("voltage").toObject();
     if (v.value("core").isDouble() != v.value("cache").isDouble() || v.value("core").toDouble() != v.value("cache").toDouble())
-        if (QMessageBox::warning(this, "Core / Cache differ",
-                "Core and Cache are set differently. On Skylake and later they share one plane and the smaller offset "
-                "is applied to both.\n\nApply anyway?", QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        if (QMessageBox::warning(this, tr("Core / Cache differ"),
+                tr("Core and Cache are set differently. On Skylake and later they share one plane and the smaller offset "
+                "is applied to both.\n\nApply anyway?"), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
             return false;
     QStringList lower;
     for (const Row &r : icc_) {
@@ -992,17 +994,17 @@ bool IntelTab::validate(const QJsonObject &p) {
             lower << QStringLiteral("%1: %2 A → %3 A").arg(r.on->text()).arg(cur.toDouble(), 0, 'f', 2).arg(want.toDouble(), 0, 'f', 2);
     }
     if (!lower.isEmpty() &&
-        QMessageBox::warning(this, "IccMax below stock", "These IccMax values are LOWER than the limits read from the CPU and "
-            "will cause current-limit throttling:\n\n" + lower.join('\n') + "\n\nContinue?",
+        QMessageBox::warning(this, tr("IccMax below stock"), tr("These IccMax values are LOWER than the limits read from the CPU and "
+            "will cause current-limit throttling:\n\n%1\n\nContinue?").arg(lower.join('\n')),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return false;
     if (p.value("lock_power").toBool() &&
-        QMessageBox::warning(this, "Lock power limits", "PL1/PL2 will be LOCKED until the next reboot. Nothing — not the EC, "
-            "not this program — can change them before that.\n\nContinue?", QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        QMessageBox::warning(this, tr("Lock power limits"), tr("PL1/PL2 will be LOCKED until the next reboot. Nothing — not the EC, "
+            "not this program — can change them before that.\n\nContinue?"), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return false;
     if (p.value("disable_bdprochot").toBool() &&
-        QMessageBox::warning(this, "Disable BD PROCHOT", "Disabling BD PROCHOT removes the EC's emergency throttle "
-            "(charger overload, battery or VRM over-temperature).\n\nContinue?", QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        QMessageBox::warning(this, tr("Disable BD PROCHOT"), tr("Disabling BD PROCHOT removes the EC's emergency throttle "
+            "(charger overload, battery or VRM over-temperature).\n\nContinue?"), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return false;
     return true;
 }
@@ -1015,10 +1017,10 @@ void IntelTab::importThrottleStop() {
     const QString path = QFileDialog::getOpenFileName(this, "ThrottleStop.ini", QDir::homePath(), "ThrottleStop (*.ini);;All files (*)");
     if (path.isEmpty()) return;
     bool ok = false;
-    const int idx = QInputDialog::getInt(this, "ThrottleStop profile", "Profile index (0-3):", 0, 0, 3, 1, &ok);
+    const int idx = QInputDialog::getInt(this, tr("ThrottleStop profile"), tr("Profile index (0-3):"), 0, 0, 3, 1, &ok);
     if (!ok) return;
     QFile f(path);
-    if (!f.open(QIODevice::ReadOnly) || f.size() > 1024 * 1024) { log("Cannot read " + path, "err"); return; }
+    if (!f.open(QIODevice::ReadOnly) || f.size() > 1024 * 1024) { log(tr("Cannot read %1").arg(path), "err"); return; }
     // Same parse as intel_uv::parse_throttlestop / undervolt.py: [ThrottleStop] FIVRVoltage{plane}{profile}=hex.
     const QStringList keys{"core", "gpu", "cache", "uncore", "analogio"};  // plane index order
     bool inSec = false;
@@ -1044,8 +1046,8 @@ void IntelTab::importThrottleStop() {
             ++n;
         }
     }
-    if (!n) log(QStringLiteral("No non-zero FIVRVoltage entries for profile %1 in %2").arg(idx).arg(path), "err");
-    else log("Imported — review the values, then Apply.", "ok");
+    if (!n) log(tr("No non-zero FIVRVoltage entries for profile %1 in %2").arg(idx).arg(path), "err");
+    else log(tr("Imported — review the values, then Apply."), "ok");
 }
 
 void IntelTab::saveBoot() {
@@ -1066,7 +1068,7 @@ void IntelTab::saveBoot() {
     cfg["daemon"] = QJsonObject{{"interval_ms", interval_->value()}, {"reapply", reapply_->isChecked()},
                                 {"alarm", alarmOn_->isChecked() ? QJsonValue(QJsonObject{{"temp_c", alarmTemp_->value()},
                                     {"pl1_w", alarmPl1_->value()}, {"pl2_w", alarmPl2_->value()}}) : QJsonValue()}};
-    if (QMessageBox::question(this, "Apply at boot", QStringLiteral("Store these values for %1 and apply them at every boot and resume?\n\n"
+    if (QMessageBox::question(this, tr("Apply at boot"), tr("Store these values for %1 and apply them at every boot and resume?\n\n"
             "Only do this with values you have already tested.").arg(bootTarget_->currentText()),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
         runOp({{"op", "set_boot"}, {"config", cfg}});
@@ -1312,9 +1314,9 @@ void IntelTab::setBusy(bool b) {
 }
 
 void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObject &)> then) {
-    if (busy_) { log("Previous operation still running, please wait.", "err"); return; }
+    if (busy_) { log(tr("Previous operation still running, please wait."), "err"); return; }
     const QString op = req.value("op").toString();
-    if (op != "status") log("Sending '" + op + "' via pkexec…", "cmd");
+    if (op != "status") log(tr("Sending '%1' via pkexec…").arg(op), "cmd");
     if (op == QLatin1String("reset")) trial_->cancel();
     setBusy(true);
     privileged::run(helperPath(), req, this, [this, op, then](const privileged::Result &r) {
@@ -1323,15 +1325,15 @@ void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObjec
         const QJsonObject j = r.json;
         if (j.contains("boot_profile"))
             bootLbl_->setText(j.value("boot_profile").toBool()
-                ? QStringLiteral("<span style='color:%1'>⏻ boot/resume profile active</span>").arg(theme::OK)
-                : QStringLiteral("No boot/resume profile."));
+                ? QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::OK, tr("⏻ boot/resume profile active"))
+                : tr("No boot/resume profile."));
         for (const auto &v : j.value("results").toArray()) {
             const QJsonObject o = v.toObject();
             log(o.value("what").toString() + ": " + o.value("message").toString(), o.value("ok").toBool() ? "ok" : "err");
         }
         if (op == "status") { if (!r.ok()) log(r.message(), "err"); showStatus(j); }
-        else if (r.ok()) log(j.value("message").toString(op + " done."), "ok");
-        else log(op + " failed" + (r.message().isEmpty() ? QString() : ": " + r.message()), "err");
+        else if (r.ok()) log(j.value("message").toString(tr("%1 done.").arg(op)), "ok");
+        else log(r.message().isEmpty() ? tr("%1 failed").arg(op) : tr("%1 failed: %2").arg(op, r.message()), "err");
         if (r.ok() && op == QLatin1String("apply")) trial_->offer([this] { revertTrial(); });
         if (then) then(j);
     }, PKEXEC_TIMEOUT_MS);
@@ -1535,14 +1537,14 @@ void IntelTab::showStatus(const QJsonObject &s) {
     else
         bits << QStringLiteral("Undervolt protection: not tested — press <b>Test UV lock</b> (a 1 mV write, restored).");
     info_->setText(bits.join("<br>"));
-    log("Values read from the CPU.", "ok");
+    log(tr("Values read from the CPU."), "ok");
 }
 
 // ── public (tray / game mode) ───────────────────────────────────────────────
 
 void IntelTab::revertTrial() {
     if (busy_) { QTimer::singleShot(1500, this, &IntelTab::revertTrial); return; }
-    log("Trial over: voltage offsets back to 0 mV.", "cmd");
+    log(tr("Trial over: voltage offsets back to 0 mV."), "cmd");
     applyReset();
 }
 
@@ -1571,46 +1573,46 @@ void IntelTab::reloadProfiles() {
 
 void IntelTab::saveProfile() {
     bool ok = false;
-    const QString name = QInputDialog::getText(this, "Save Profile", "Profile name:", QLineEdit::Normal,
+    const QString name = QInputDialog::getText(this, tr("Save Profile"), tr("Profile name:"), QLineEdit::Normal,
                                                profileCombo_->currentText(), &ok).trimmed();
     if (!ok) return;
     static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}\\z"));
     if (!re.match(name).hasMatch()) {
-        QMessageBox::warning(this, "Invalid Name", "Use 1-64 characters: letters, digits, space, underscore or hyphen.");
+        QMessageBox::warning(this, tr("Invalid Name"), tr("Use 1-64 characters: letters, digits, space, underscore or hyphen."));
         return;
     }
     const QString path = inteluv::profilesDir() + '/' + name + ".json";
-    if (QFile::exists(path) && QMessageBox::question(this, "Overwrite Profile", "Profile '" + name + "' already exists. Overwrite?",
+    if (QFile::exists(path) && QMessageBox::question(this, tr("Overwrite Profile"), tr("Profile '%1' already exists. Overwrite?").arg(name),
                                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(currentProfile()).toJson()) < 0 || !f.commit()) {
-        QMessageBox::critical(this, "Save Error", f.errorString());
+        QMessageBox::critical(this, tr("Save Error"), f.errorString());
         return;
     }
     reloadProfiles();
     profileCombo_->setCurrentText(name);
-    log("Profile saved: " + path);
+    log(tr("Profile saved: %1").arg(path));
 }
 
 bool IntelTab::loadProfile(const QString &name) {
     if (name.isEmpty()) return false;
     QFile f(inteluv::profilesDir() + '/' + name + ".json");
-    if (!f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024) { log("Cannot read profile '" + name + "': " + f.errorString(), "err"); return false; }
+    if (!f.open(QIODevice::ReadOnly) || f.size() > 64 * 1024) { log(tr("Cannot read profile '%1': %2").arg(name, f.errorString()), "err"); return false; }
     const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-    if (!doc.isObject()) { log("Profile '" + name + "' is not a JSON object.", "err"); return false; }
+    if (!doc.isObject()) { log(tr("Profile '%1' is not a JSON object.").arg(name), "err"); return false; }
     setProfile(doc.object());
     profileCombo_->setCurrentText(name);
-    log("Profile loaded: " + name);
+    log(tr("Profile loaded: %1").arg(name));
     return true;
 }
 
 void IntelTab::deleteProfile() {
     const QString name = profileCombo_->currentText();
-    if (name.isEmpty() || QMessageBox::question(this, "Delete Profile", "Delete profile '" + name + "'?",
+    if (name.isEmpty() || QMessageBox::question(this, tr("Delete Profile"), tr("Delete profile '%1'?").arg(name),
                                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
-    if (!QFile::remove(inteluv::profilesDir() + '/' + name + ".json")) log("Could not delete '" + name + "'.", "err");
+    if (!QFile::remove(inteluv::profilesDir() + '/' + name + ".json")) log(tr("Could not delete '%1'.").arg(name), "err");
     reloadProfiles();
 }
 

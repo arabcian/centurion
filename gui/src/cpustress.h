@@ -20,6 +20,10 @@ namespace cpustress {
 
 enum class Mode { PerCore, AllCore };
 enum class Verdict { Pass, Fail, Incomplete };
+enum class PresetApply { Rejected, Shared, Partial, Applied };
+
+// Shared and partial replies still require releasing the game session.
+PresetApply presetApply(const QJsonObject &reply);
 
 constexpr int KEEP = 50;
 constexpr int MAX_CYCLES = 10;

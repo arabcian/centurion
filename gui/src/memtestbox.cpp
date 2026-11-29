@@ -143,6 +143,8 @@ void MemTestBox::start() {
         return;
     }
     run_->setEnabled(false);
+    percent_->setEnabled(false);  // the plan is made: a change while the timings are read would not reach it
+    minutes_->setEnabled(false);
     status_->setText(tr("Reading the BIOS memory timings…"));
     // The snapshot is read before the test: what the result is about.
     privileged::run(privileged::helperPath(QStringLiteral("legion-profile-helper")), QJsonObject{{"memory", "all"}},

@@ -303,7 +303,7 @@ fn write_power(profile: Option<&str>, fw: &Map<String, Value>, fan: Option<bool>
         if let Err(e) = run_helper("legion-profile-helper", &json!({"device": "fan_fullspeed", "value": if on { "1" } else { "0" }})).and_then(|v| ok(&v)) { errs.push(format!("fan: {e}")); }
     }
     if let Some(p) = profile {
-        if let Err(e) = run_helper("legion-profile-helper", &json!({"profile": p, "handler": profile_node()})).and_then(|v| ok(&v)) { errs.push(format!("power profile {p}: {e}")); }
+        if let Err(e) = run_helper("legion-profile-helper", &json!({"profile": p, "handler": profile_node()})).and_then(|v| ok(&v).and_then(|()| if v["verified"] == false { Err("written but not verified by readback".to_owned()) } else { Ok(()) })) { errs.push(format!("power profile {p}: {e}")); }
     }
     if !fw.is_empty() {
         if current_profile().as_deref() != Some("custom") {

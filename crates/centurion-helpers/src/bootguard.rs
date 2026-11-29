@@ -31,7 +31,19 @@ const DAMAGED: &str = "the boot guard state file is damaged or unreadable; resum
 /// No file yet: an empty state. A file that is there but cannot be read as a state: None.
 fn state(exists: bool, text: Option<String>) -> Option<Value> {
     if !exists { return Some(json!({})); }
-    text.and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_object)
+    let v = serde_json::from_str::<Value>(&text?).ok()?;
+    let fields = v.as_object()?;
+    if fields.is_empty() || fields.get("tripped").is_some_and(|t| !t.is_boolean()) {
+        return None;
+    }
+    match fields.get("state").map(Value::as_str) {
+        Some(Some("paused")) if v["tripped"] != true => None,
+        Some(Some("armed" | "paused")) if !v["boot_id"].as_str().is_some_and(|id| !id.is_empty()) => None,
+        Some(Some("armed" | "ok" | "paused")) => Some(v),
+        // A reset or shutdown before the first arm can write a record without a state.
+        None if v["boot_id"].as_str().is_some_and(|id| !id.is_empty()) => Some(v),
+        _ => None,
+    }
 }
 
 fn load() -> Option<Value> {
@@ -39,7 +51,7 @@ fn load() -> Option<Value> {
     state(exists, crate::read_root_file(GUARD_FILE, 16 * 1024))
 }
 
-pub fn read() -> Value { load().unwrap_or_else(|| json!({})) }
+pub fn read() -> Value { load().unwrap_or_else(damaged_state) }
 
 fn write(v: &Value) -> Result<(), String> {
     crate::secure_dir(GUARD_DIR)?;
@@ -67,11 +79,16 @@ pub fn should_skip() -> Option<String> {
 
 fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
 
+fn damaged_state() -> Value {
+    json!({"state": "paused", "tripped": true, "tripped_at": now(), "reason": DAMAGED})
+}
+
 /// Start of a boot: trips the guard if the previous boot died armed, else arms
 /// it for this boot. Idempotent within one boot.
 pub fn arm() -> Result<Value, String> {
+    let _lock = crate::helper_lock("boot-guard")?;
     // A damaged state cannot say how the last boot ended: pause, as after a crash.
-    let mut v = load().unwrap_or_else(|| json!({"tripped": true, "tripped_at": now(), "reason": DAMAGED}));
+    let mut v = read();
     let cur = boot_id();
     if cur.is_empty() { return Err("no boot_id".into()); }
     if v["boot_id"] == json!(cur) { return Ok(v); }
@@ -91,6 +108,7 @@ pub fn arm() -> Result<Value, String> {
 
 /// This boot survived its window (or is shutting down cleanly).
 pub fn disarm() -> Result<(), String> {
+    let _lock = crate::helper_lock("boot-guard")?;
     let mut v = read();
     if v["boot_id"] == json!(boot_id()) && v["state"] == "armed" {
         v["state"] = json!("ok");
@@ -104,24 +122,31 @@ pub fn disarm() -> Result<(), String> {
 /// The GUI's login guard reads `clean_shutdown` so that a normal reboot soon
 /// after login is not mistaken for a crash.
 pub fn shutdown() -> Result<(), String> {
-    let mut v = read();
+    let _lock = crate::helper_lock("boot-guard")?;
     let cur = boot_id();
     if cur.is_empty() { return Err("no boot_id".into()); }
-    if v["boot_id"] == json!(cur) && v["state"] == "armed" { v["state"] = json!("ok"); }
-    if v["boot_id"].is_null() { v["boot_id"] = json!(cur); }
-    v["clean_shutdown"] = json!(cur);
-    write(&v)
+    write(&shutdown_state(read(), &cur))
+}
+
+fn shutdown_state(mut v: Value, current: &str) -> Value {
+    if v["boot_id"] == current && v["state"] == "armed" { v["state"] = json!("ok"); }
+    if v["boot_id"].is_null() { v["boot_id"] = json!(current); }
+    v["clean_shutdown"] = json!(current);
+    v
 }
 
 /// User resumed the presets (GUI "Resume" / `centurion-boot-guard reset`).
 /// They apply again from the next boot on (or right away via each tab).
 pub fn reset() -> Result<Value, String> {
+    let _lock = crate::helper_lock("boot-guard")?;
     let mut v = read();
+    let cur = boot_id();
+    if cur.is_empty() { return Err("no boot_id".into()); }
     v["tripped"] = json!(false);
     v["reason"] = Value::Null;
     v["tripped_at"] = Value::Null;
-    if v["state"] == "paused" { v["state"] = json!("ok"); }
-    if v["boot_id"].is_null() { v["boot_id"] = json!(boot_id()); }
+    if v["state"] == "paused" || previous_boot_died(&v, &cur) { v["state"] = json!("ok"); }
+    if v["boot_id"].is_null() { v["boot_id"] = json!(cur); }
     write(&v)?;
     Ok(v)
 }
@@ -143,6 +168,24 @@ mod tests {
         assert_eq!(state(true, None), None);               // there, but unreadable or not root's
         assert_eq!(state(true, Some("{\"state\": \"ar".into())), None);
         assert_eq!(state(true, Some("[]".into())), None);
+        assert_eq!(state(true, Some("{}".into())), None);
+        assert_eq!(state(true, Some(r#"{"state":"armed","boot_id":""}"#.into())), None);
+        assert_eq!(state(true, Some(r#"{"state":"paused","boot_id":"a","tripped":false}"#.into())), None);
+        assert_eq!(state(true, Some(r#"{"state":"ok","tripped":"true"}"#.into())), None);
         assert_eq!(state(true, Some(r#"{"state": "ok"}"#.into())), Some(json!({"state": "ok"})));
+        assert!(state(true, Some(r#"{"boot_id":"a","clean_shutdown":"a"}"#.into())).is_some());
+    }
+
+    #[test]
+    fn shutdown_preserves_the_pause_for_damaged_state() {
+        let damaged = state(true, Some("{}".into())).unwrap_or_else(damaged_state);
+        let saved = shutdown_state(damaged, "current");
+        let next_boot = state(true, Some(saved.to_string())).unwrap();
+        assert_eq!(next_boot["state"], "paused");
+        assert_eq!(next_boot["tripped"], true);
+        assert_eq!(next_boot["reason"], DAMAGED);
+        assert_eq!(next_boot["clean_shutdown"], "current");
+        let armed = json!({"boot_id":"current","state":"armed","tripped":false});
+        assert_eq!(shutdown_state(armed, "current")["state"], "ok");
     }
 }

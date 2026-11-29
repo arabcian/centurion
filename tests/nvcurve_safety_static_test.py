@@ -5,6 +5,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 def src(p): return (ROOT / p).read_text()
 class Invariants(unittest.TestCase):
+    def test_autoload_journal_requires_a_verified_apply(self):
+        apply = src('crates/nvcurve/src/profiles/apply.rs')
+        cli = src('crates/nvcurve/src/bin/nvcurve.rs')
+        success = apply.split('Autoload::Applied => {', 1)[1].split('Autoload::NotWritten(e) =>', 1)[0]
+        self.assertIn('ocjournal::record("boot default (autoload)")', success)
+        self.assertNotIn('ocjournal::record("boot default (autoload)")', cli)
+
     def test_t40_identity_and_actual_plan_contract(self):
         g=src('crates/nvcurve/src/hal/gpu.rs'); a=src('crates/nvcurve/src/profiles/apply.rs')
         ops=src('crates/nvcurve/src/ops.rs'); root=src('crates/nvcurve/src/bin/nvcurve-root-helper.rs')

@@ -37,7 +37,7 @@ class CoSearchDialog : public QDialog {
     Q_OBJECT
 public:
     explicit CoSearchDialog(QWidget *parent = nullptr);
-    ~CoSearchDialog() override;
+    bool prepareForShutdown();
     bool operationActive() const { return finalizing_ || running_ || applying_ || resetting_ || sceneApplying_ || preparing_ || recoveryBusy_ || !perfTest_.isNull() || cpuLease_ != 0; }
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -130,7 +130,7 @@ private:
     std::uint64_t cpuLease_ = 0; // retained until stock reset/throughput actually exits
     bool running_ = false, abort_ = false, applying_ = false, resetting_ = false, finished_ = false;
     bool sceneApplying_ = false, quitting_ = false, finalizing_ = false;
-    qint64 testStart_ = 0, testDeadline_ = 0;
+    qint64 testStart_ = 0, testDeadlineBootMs_ = 0;
     quint64 kmsgSeq_ = 0;
     QHash<QString, QString> mceBefore_;
     QString startScene_, priorScene_, bootId_;

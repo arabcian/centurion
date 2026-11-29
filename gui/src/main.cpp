@@ -218,13 +218,24 @@ static void onQuitSignal(int) {
     const char c = 1;
     [[maybe_unused]] const auto n = ::write(g_sigPipe[1], &c, 1);
 }
-static void installQuitSignals(QCoreApplication &app) {
+static void installQuitSignals(QCoreApplication &app, MainWindow &window) {
     if (::pipe2(g_sigPipe, O_CLOEXEC | O_NONBLOCK) != 0) return;
     auto *sn = new QSocketNotifier(g_sigPipe[0], QSocketNotifier::Read, &app);
-    QObject::connect(sn, &QSocketNotifier::activated, &app, [&app] {
+    auto *wait = new QTimer(sn);
+    wait->setInterval(100);
+    const auto finish = [&app, &window, wait] {
+        if (!window.prepareForSignalExit()) {
+            if (!wait->isActive()) wait->start();
+            return;
+        }
+        wait->stop();
+        app.quit();
+    };
+    QObject::connect(wait, &QTimer::timeout, &window, finish);
+    QObject::connect(sn, &QSocketNotifier::activated, &window, [finish] {
         char buf[16];
         while (::read(g_sigPipe[0], buf, sizeof buf) > 0) {}
-        app.quit();
+        finish();
     });
     struct sigaction sa {};
     sa.sa_handler = onQuitSignal;
@@ -430,9 +441,9 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    installQuitSignals(app);
     theme::applyBase(app);
     MainWindow win;
+    installQuitSignals(app, win);
     theme::applySheet(app);  // after the build: see theme.h
     if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && !sysinfo::knownModel()) warnUnknownModel();
 

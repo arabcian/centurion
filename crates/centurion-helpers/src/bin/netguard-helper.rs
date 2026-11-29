@@ -27,6 +27,7 @@ use centurion_helpers::*;
 
 fn main() {
     init();
+    watchdog(120);
     // A blocklist subscription may be 8 MiB of text (BLOCKLIST_MAX_BYTES), plus its JSON quoting.
     let out = match read_request(16 << 20) {
         Ok(req) => netguard::handle(&req),

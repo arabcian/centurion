@@ -26,8 +26,8 @@
 
 namespace experimentalui {
 // Purpose-drawn navigation symbols: consistent 18 px line icons in all
-// palettes, without icon-font or KDE-theme dependencies. Active pages use
-// the same neutral stroke; the navigation button carries the selection marker.
+// palettes, without icon-font or KDE-theme dependencies. One neutral stroke, or
+// per-page colours when the preference is on; the navigation button carries the selection marker.
 inline QIcon navigationIcon(const QString &page) {
     const auto draw = [&page](const char *color) {
         QPixmap px(64, 64);
@@ -39,7 +39,24 @@ inline QIcon navigationIcon(const QString &page) {
         p.setPen(QPen(QColor(QString::fromLatin1(color)), 1.55,
                       Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
-        if (page == QLatin1String("Ryzen Curve") || page == QLatin1String("AMD GPU")) {
+        if (page == QLatin1String("AMD GPU")) {
+            // A graphics card seen from the fan side: mounting bracket, board, one three-blade
+            // fan and the PCIe edge connector. Deliberately no vendor mark.
+            p.drawPolyline(QPolygonF{{3.2,2.6},{1.8,2.6},{1.8,15.6}});
+            p.drawRoundedRect(QRectF(3.8, 4.2, 12.4, 8.6), 1.4, 1.4);
+            const QPointF c(9.6, 8.5);
+            p.drawEllipse(c, 3.1, 3.1);
+            QPainterPath blades;
+            for (int k = 0; k < 3; ++k) {
+                const double a = k * 2.0943951;  // 120 degrees
+                const auto at = [&](double r, double da) { return c + QPointF(r * std::cos(a + da), r * std::sin(a + da)); };
+                blades.moveTo(at(0.9, 0));
+                blades.quadTo(at(2.0, 0.55), at(2.6, 1.25));
+            }
+            p.drawPath(blades);
+            p.drawPolyline(QPolygonF{{6.2,12.8},{6.2,15.2},{13.4,15.2},{13.4,12.8}});
+            p.drawLine(QPointF(8.6, 12.8), QPointF(8.6, 15.2));
+        } else if (page == QLatin1String("Ryzen Curve")) {
             p.setPen(Qt::NoPen);
             p.setBrush(QColor(QString::fromLatin1(color)));
             p.drawPolygon(QPolygonF{{2,2},{16,2},{16,16},{12,12},{12,6},{6,6}});
@@ -53,6 +70,19 @@ inline QIcon navigationIcon(const QString &page) {
             eye.cubicTo(6,6,11,5,14,9);
             eye.cubicTo(11,12,8,12,7,9);
             p.drawPath(eye);
+        } else if (page == QLatin1String("Firmware")) {
+            // A flash/ROM package with pins on both sides and a stylised "FW" on the die.
+            p.drawRoundedRect(QRectF(3.6, 2.8, 10.8, 12.4), 1.6, 1.6);
+            for (double y : {5.6, 9.0, 12.4}) {
+                p.drawLine(QPointF(1.4, y), QPointF(3.6, y));
+                p.drawLine(QPointF(14.4, y), QPointF(16.6, y));
+            }
+            QPen letters = p.pen();
+            letters.setWidthF(1.25);
+            p.setPen(letters);
+            p.drawPolyline(QPolygonF{{7.9, 6.2}, {5.6, 6.2}, {5.6, 11.8}});   // F
+            p.drawLine(QPointF(5.6, 9.0), QPointF(7.4, 9.0));
+            p.drawPolyline(QPolygonF{{8.6, 6.2}, {9.5, 11.8}, {10.5, 8.4}, {11.5, 11.8}, {12.4, 6.2}});  // W
         } else if (page == QLatin1String("Memory")) {
             p.drawRoundedRect(QRectF(1.5,5,15,8),1,1);
             for (int x : {4,8,12}) p.drawRect(QRectF(x,7,2,3));
@@ -120,7 +150,17 @@ inline QIcon navigationIcon(const QString &page) {
         p.end();
         return px;
     };
-    return QIcon(draw(theme::FG_DIM));
+    if (!theme::colorNavIcons()) return QIcon(draw(theme::FG_DIM));
+    const char *color = theme::ACCENT;
+    if (page == "Ryzen Curve" || page == "AMD GPU") color = "#ED1C24";  // same vendor colour, different symbol
+    else if (page == "NVIDIA Curve") color = "#76B900";
+    else if (page == "Intel Undervolt") color = "#007DC3";
+    else if (page == "Health" || page == "GPU") color = theme::OK;
+    else if (page == "Memory" || page == "Scenes") color = theme::PURPLE;
+    else if (page == "Firmware") color = "#179A8C";  // teal: board-level code, apart from Optimizations' blue
+    else if (page == "Optimizations") color = theme::INFO;
+    else if (page == "Lighting") color = theme::WARN;
+    return QIcon(draw(color));
 }
 
 // Magnifier for the top bar's search field and the navigator, same stroke as the page icons.

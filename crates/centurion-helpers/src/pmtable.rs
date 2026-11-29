@@ -1,103 +1,170 @@
-//! Which power / current / thermal limit is holding the CPU back ("limit reasons" for Ryzen), from the
-//! SMU's PM table that the ryzen_smu module exports (/sys/kernel/ryzen_smu_drv/pm_table, root-only).
-//!
-//! The table is an array of f32 whose layout changes with the table version. Only the head is used here,
-//! and only for two layout families whose head is well known (ryzen_monitor, ZenStates, RyzenAdj):
-//!
-//!   desktop silicon (Matisse 0x24, Vermeer 0x38, Raphael / Dragon Range 0x54, Granite Ridge / Fire Range 0x62)
-//!     [0] PPT limit W  [1] PPT W   [2] TDC limit A  [3] TDC A   [4] THM limit °C  [5] THM °C
-//!     [6] FIT limit    [7] FIT     [8] EDC limit A  [9] EDC A
-//!   mobile APUs (Renoir 0x37, Cezanne 0x40, Rembrandt 0x45, Phoenix / Hawk Point 0x4C, Strix 0x5D, Krackan 0x65)
-//!     [0] STAPM limit [1] STAPM  [2] PPT fast limit [3] PPT fast  [4] PPT slow limit [5] PPT slow
-//!     [8] TDC VDD limit [9] TDC VDD  [12] EDC VDD limit [13] EDC VDD  [16] THM limit [17] THM
-//!
-//! A layout is trusted only when every limit and value is physically plausible (range checks below);
-//! otherwise nothing is reported and the GUI says the table was not recognised. Nothing is ever written.
+//! Read-only Ryzen power, current and thermal limits through ryzen_smu.
+//! Field offsets depend on the full table version, even within a CPU family.
+//! Layout reference:
+//! https://github.com/brauliobo/zensmu/blob/8d1df9fa/crates/zensmu-core/src/ops/pm_table/layouts.rs
 
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
+use std::fs::{self, File};
+use std::io::Read;
 
 pub const DIR: &str = "/sys/kernel/ryzen_smu_drv";
+const MAX_TABLE_BYTES: usize = 4096;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Layout { Desktop, Apu }
+#[derive(Clone, Copy)]
+enum Metric { Ppt, Tdc, Edc, Thermal, Stapm, FastPpt, SlowPpt }
 
-/// (name, unit, limit index, value index, plausible limit range)
-type Field = (&'static str, &'static str, usize, usize, (f32, f32));
-
-const DESKTOP: &[Field] = &[
-    ("PPT", "W", 0, 1, (10.0, 500.0)),
-    ("TDC", "A", 2, 3, (10.0, 400.0)),
-    ("EDC", "A", 8, 9, (10.0, 600.0)),
-    ("THM", "°C", 4, 5, (50.0, 115.0)),
-];
-const APU: &[Field] = &[
-    ("STAPM", "W", 0, 1, (3.0, 200.0)),
-    ("PPT fast", "W", 2, 3, (3.0, 250.0)),
-    ("PPT slow", "W", 4, 5, (3.0, 250.0)),
-    ("TDC", "A", 8, 9, (5.0, 300.0)),
-    ("EDC", "A", 12, 13, (5.0, 400.0)),
-    ("THM", "°C", 16, 17, (50.0, 115.0)),
-];
-
-pub fn layout_for(version: u32) -> Option<Layout> {
-    match version >> 16 {
-        0x24 | 0x38 | 0x54 | 0x62 => Some(Layout::Desktop),
-        0x37 | 0x40 | 0x45 | 0x4C | 0x5D | 0x65 => Some(Layout::Apu),
-        _ => None,
+impl Metric {
+    fn description(self) -> (&'static str, &'static str, f32, f32) {
+        match self {
+            Self::Ppt => ("PPT", "W", 10.0, 500.0),
+            Self::Tdc => ("TDC", "A", 5.0, 400.0),
+            Self::Edc => ("EDC", "A", 5.0, 600.0),
+            Self::Thermal => ("THM", "°C", 50.0, 115.0),
+            Self::Stapm => ("STAPM", "W", 3.0, 200.0),
+            Self::FastPpt => ("PPT fast", "W", 3.0, 250.0),
+            Self::SlowPpt => ("PPT slow", "W", 3.0, 250.0),
+        }
     }
 }
 
-fn fields(l: Layout) -> &'static [Field] { match l { Layout::Desktop => DESKTOP, Layout::Apu => APU } }
+use Metric::{Edc, FastPpt, Ppt, SlowPpt, Stapm, Tdc, Thermal};
 
-/// Decodes the head of a table; None when the layout is unknown or a number is implausible.
-pub fn decode(version: u32, raw: &[u8]) -> Option<Vec<(&'static str, &'static str, f32, f32)>> {
-    let l = layout_for(version)?;
-    let f = |i: usize| -> Option<f32> {
-        let b = raw.get(i * 4..i * 4 + 4)?;
-        Some(f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+// The measurement is the next little-endian f32 after each limit.
+const LEGACY_DESKTOP: &[(Metric, usize)] = &[(Ppt, 0x00), (Tdc, 0x08), (Edc, 0x20), (Thermal, 0x10)];
+const RAPHAEL_EARLY: &[(Metric, usize)] = &[(Ppt, 0x00), (Tdc, 0x08), (Edc, 0xa8)];
+const RAPHAEL_DC: &[(Metric, usize)] = &[(Ppt, 0x08), (Tdc, 0x20), (Edc, 0xdc), (Thermal, 0x28)];
+const RAPHAEL_F4: &[(Metric, usize)] = &[(Ppt, 0x08), (Tdc, 0x20), (Edc, 0xf4), (Thermal, 0x28)];
+const RAPHAEL_F8: &[(Metric, usize)] = &[(Ppt, 0x08), (Tdc, 0x20), (Edc, 0xf8), (Thermal, 0x28)];
+const GRANITE: &[(Metric, usize)] = &[(Ppt, 0x08), (Tdc, 0x20), (Edc, 0xfc), (Thermal, 0x28)];
+const MOBILE: &[(Metric, usize)] = &[(Stapm, 0x00), (FastPpt, 0x08), (SlowPpt, 0x10),
+                                    (Tdc, 0x20), (Edc, 0x30), (Thermal, 0x40)];
+const STRIX_HALO: &[(Metric, usize)] = &[(Stapm, 0x00), (FastPpt, 0x08), (SlowPpt, 0x10),
+                                        (Tdc, 0x30), (Thermal, 0x58)];
+
+struct Layout {
+    name: &'static str,
+    min_bytes: usize,
+    fields: &'static [(Metric, usize)],
+}
+
+fn layout_for(codename: u32, version: u32) -> Option<Layout> {
+    let (min_bytes, fields) = match (codename, version) {
+        (4 | 6, 0x0024_0802 | 0x0024_0902) => (0x1f8, LEGACY_DESKTOP),
+        (4 | 6, 0x0024_0503 | 0x0024_0603 | 0x0024_0703 | 0x0024_0803 | 0x0024_0903)
+            => (0x1fc, LEGACY_DESKTOP),
+        (12 | 19, 0x002d_0803 | 0x002d_0903) => (0x228, LEGACY_DESKTOP),
+        (12 | 19, 0x0038_0505 | 0x0038_0605 | 0x0038_0705 | 0x0038_0804 |
+                  0x0038_0805 | 0x0038_0904 | 0x0038_0905) => (0x230, LEGACY_DESKTOP),
+        (20, 0x0054_0000) => (0x828, RAPHAEL_EARLY),
+        (20, 0x0054_0001) => (0x82c, RAPHAEL_EARLY),
+        (20, 0x0054_0100) => (0x618, RAPHAEL_EARLY),
+        (20, 0x0054_0101) => (0x61c, RAPHAEL_EARLY),
+        (20, 0x0054_0002) => (0x87c, RAPHAEL_DC),
+        (20, 0x0054_0003) => (0x89c, RAPHAEL_DC),
+        (20, 0x0054_0102) => (0x66c, RAPHAEL_DC),
+        (20, 0x0054_0103) => (0x68c, RAPHAEL_DC),
+        (20, 0x0054_0004) => (0x8bc, RAPHAEL_F4),
+        (20, 0x0054_0005) => (0x8c8, RAPHAEL_F4),
+        (20, 0x0054_0104) => (0x6a8, RAPHAEL_F4),
+        (20, 0x0054_0105) => (0x6b4, RAPHAEL_F4),
+        (20, 0x0054_0108) => (0x6bc, RAPHAEL_F8),
+        (20, 0x0054_0208) => (0x8d0, RAPHAEL_F8),
+        (23, 0x0062_0105 | 0x0062_1101 | 0x0062_1102) => (0x724, GRANITE),
+        (23, 0x0062_0205 | 0x0062_1201 | 0x0062_1202) => (0x994, GRANITE),
+        (2 | 17, 0x0037_0000) => (0x794, MOBILE),
+        (2 | 17, 0x0037_0001) => (0x884, MOBILE),
+        (2 | 17, 0x0037_0002) => (0x88c, MOBILE),
+        (2 | 17, 0x0037_0003 | 0x0037_0004) => (0x8ac, MOBILE),
+        (2 | 17, 0x0037_0005) => (0x8c8, MOBILE),
+        (14, 0x0040_0001) => (0x8d0, MOBILE),
+        (14, 0x0040_0002) => (0x928, MOBILE),
+        (14, 0x0040_0003) => (0x94c, MOBILE),
+        (14, 0x0040_0004 | 0x0040_0005) => (0x944, MOBILE),
+        (11, 0x0045_0004) => (0xaa4, MOBILE),
+        (11, 0x0045_0005) => (0xab0, MOBILE),
+        (21 | 24, 0x004c_0006..=0x004c_0008) => (0x76c, MOBILE),
+        (21 | 24, 0x004c_0009) => (0x778, MOBILE),
+        (22, 0x005d_0008..=0x005d_000b) => (0xd54, MOBILE),
+        (26, 0x0064_0107..=0x0064_010c) => (0xdc0, STRIX_HALO),
+        (26, 0x0064_0207..=0x0064_020c) => (0xe50, STRIX_HALO),
+        _ => return None,
     };
-    let mut out = Vec::new();
-    for &(name, unit, li, vi, (lo, hi)) in fields(l) {
-        let (lim, val) = (f(li)?, f(vi)?);
-        if !lim.is_finite() || !val.is_finite() || lim < lo || lim > hi || val < 0.0 || val > lim * 1.6 + 5.0 { return None; }
-        out.push((name, unit, lim, val));
-    }
-    Some(out)
+    let name = if matches!(codename, 4 | 6 | 12 | 19 | 20 | 23) { "desktop" } else { "apu" };
+    Some(Layout { name, min_bytes, fields })
+}
+
+type Limit = (&'static str, &'static str, f32, f32);
+
+fn decode(layout: &Layout, raw: &[u8]) -> Option<Vec<Limit>> {
+    if !(layout.min_bytes..=MAX_TABLE_BYTES).contains(&raw.len()) { return None; }
+    let read = |offset: usize| {
+        let bytes = raw.get(offset..offset + 4)?.try_into().ok()?;
+        Some(f32::from_le_bytes(bytes))
+    };
+    layout.fields.iter().map(|&(metric, offset)| {
+        let (name, unit, lo, hi) = metric.description();
+        let (limit, value) = (read(offset)?, read(offset + 4)?);
+        if !limit.is_finite() || !value.is_finite() || !(lo..=hi).contains(&limit)
+            || !(0.0..=limit * 1.6 + 5.0).contains(&value)
+        {
+            return None;
+        }
+        Some((name, unit, limit, value))
+    }).collect()
 }
 
 fn read_version() -> Option<u32> {
-    let raw = std::fs::read(format!("{DIR}/pm_table_version")).ok()?;
-    // Binary u32 (little endian) in the driver; some forks print hex text.
-    if raw.len() == 4 { return Some(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]])); }
-    let t = String::from_utf8_lossy(&raw);
-    let t = t.trim().trim_start_matches("0x");
-    u32::from_str_radix(t, 16).ok()
+    let raw = fs::read(format!("{DIR}/pm_table_version")).ok()?;
+    if let Ok(text) = std::str::from_utf8(&raw) {
+        if let Ok(version) = u32::from_str_radix(text.trim().trim_start_matches("0x"), 16) {
+            return Some(version);
+        }
+    }
+    Some(u32::from_le_bytes(raw.as_slice().try_into().ok()?))
 }
 
-/// One sample for the Ryzen tab's monitor: {"version", "layout", "limits": [{name, unit, limit, value, pct}]}
-/// or {"error"}.
+/// Static metadata suitable for an unprivileged support report.
+pub(crate) fn diagnostics() -> Value {
+    let text = |name| crate::read_trimmed(std::path::Path::new(&format!("{DIR}/{name}")))
+        .ok().filter(|s| s.len() <= 96 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b".+-_".contains(&b)));
+    let codename = text("codename").and_then(|s| s.parse::<u32>().ok());
+    let version = read_version();
+    let layout = codename.zip(version).and_then(|(id, version)| layout_for(id, version));
+    json!({
+        "driver_version": text("drv_version"),
+        "smu_version": text("version"),
+        "driver_codename": codename,
+        "pm_table_version": version.map(|v| format!("{v:#010x}")),
+        "pm_table_layout": layout.as_ref().map(|l| l.name),
+        "pm_table_min_bytes": layout.as_ref().map(|l| l.min_bytes),
+    })
+}
+
+/// One sample for the Ryzen monitor. The existing layout and limits fields
+/// remain available, with the complete table version on failures as well.
 pub fn sample() -> Value {
     if !std::path::Path::new(DIR).is_dir() { return json!({"error": "ryzen_smu is not loaded"}); }
     let Some(version) = read_version() else { return json!({"error": "ryzen_smu exports no PM table here"}) };
-    let raw = match std::fs::read(format!("{DIR}/pm_table")) {
-        Ok(r) => r,
-        Err(e) => return json!({"error": format!("pm_table: {e}"), "version": format!("{version:#08x}")}),
+    let version_label = format!("{version:#010x}");
+    let codename = fs::read_to_string(format!("{DIR}/codename")).ok()
+        .and_then(|text| text.trim().parse().ok());
+    let Some(layout) = codename.and_then(|id| layout_for(id, version)) else {
+        return json!({"error": "PM table layout not recognised for this CPU", "version": version_label});
     };
-    match decode(version, &raw) {
-        None => json!({"error": "PM table layout not recognised", "version": format!("{version:#08x}")}),
-        Some(v) => {
-            let limits: Vec<Value> = v.iter().map(|(n, u, l, x)| {
-                let mut m = Map::new();
-                m.insert("name".into(), json!(n));
-                m.insert("unit".into(), json!(u));
-                m.insert("limit".into(), json!((*l * 10.0).round() / 10.0));
-                m.insert("value".into(), json!((*x * 10.0).round() / 10.0));
-                m.insert("pct".into(), json!(((*x / *l) * 1000.0).round() / 10.0));
-                Value::Object(m)
-            }).collect();
-            json!({"version": format!("{version:#08x}"), "layout": match layout_for(version) { Some(Layout::Apu) => "apu", _ => "desktop" }, "limits": limits})
-        }
+    let mut raw = Vec::new();
+    if let Err(e) = File::open(format!("{DIR}/pm_table"))
+        .and_then(|file| file.take((MAX_TABLE_BYTES + 1) as u64).read_to_end(&mut raw))
+    {
+        return json!({"error": format!("pm_table: {e}"), "version": version_label});
     }
+    let Some(values) = decode(&layout, &raw) else {
+        return json!({"error": "PM table size or values do not match its layout", "version": version_label});
+    };
+    let round = |n: f32| (n * 10.0).round() / 10.0;
+    let limits: Vec<_> = values.iter().map(|&(name, unit, limit, value)|
+        json!({"name": name, "unit": unit, "limit": round(limit), "value": round(value),
+               "pct": round(100.0 * value / limit)})).collect();
+    json!({"version": version_label, "layout": layout.name, "limits": limits})
 }
 
 #[cfg(test)]
@@ -108,8 +175,13 @@ mod tests {
 
     #[test]
     fn desktop_head() {
-        let raw = table(&[120.0, 85.5, 95.0, 60.0, 95.0, 81.0, 1.0, 0.5, 160.0, 140.0]);
-        let d = decode(0x0062_0205, &raw).unwrap();
+        let mut v = vec![0.0; 0x994 / 4];
+        v[0x08 / 4] = 120.0; v[0x0c / 4] = 85.5;
+        v[0x20 / 4] = 95.0; v[0x24 / 4] = 60.0;
+        v[0x28 / 4] = 95.0; v[0x2c / 4] = 81.0;
+        v[0xfc / 4] = 160.0; v[0x100 / 4] = 140.0;
+        let layout = layout_for(23, 0x0062_0205).unwrap();
+        let d = decode(&layout, &table(&v)).unwrap();
         assert_eq!(d[0], ("PPT", "W", 120.0, 85.5));
         assert_eq!(d[3].0, "THM");
         assert_eq!(d[2], ("EDC", "A", 160.0, 140.0));
@@ -117,19 +189,21 @@ mod tests {
 
     #[test]
     fn implausible_is_refused() {
-        // A different layout read with the desktop map: a "PPT limit" of 0.3 W is not a PPT limit.
-        let raw = table(&[0.3, 0.2, 95.0, 60.0, 95.0, 81.0, 1.0, 0.5, 160.0, 140.0]);
-        assert!(decode(0x0054_0104, &raw).is_none());
-        assert!(decode(0x0099_0000, &table(&[120.0; 20])).is_none(), "unknown family");
-        assert!(decode(0x0062_0205, &table(&[120.0, 85.0])).is_none(), "short table");
+        let layout = layout_for(20, 0x0054_0104).unwrap();
+        let mut raw = vec![120.0; layout.min_bytes / 4];
+        raw[0x08 / 4] = 0.3;
+        assert!(decode(&layout, &table(&raw)).is_none());
+        assert!(layout_for(20, 0x0099_0000).is_none(), "unknown family");
+        assert!(decode(&layout, &table(&[120.0, 85.0])).is_none(), "short table");
     }
 
     #[test]
     fn apu_head() {
-        let mut v = vec![0.0f32; 20];
+        let mut v = vec![0.0f32; 0xab0 / 4];
         v[0] = 45.0; v[1] = 30.0; v[2] = 65.0; v[3] = 40.0; v[4] = 54.0; v[5] = 35.0;
         v[8] = 60.0; v[9] = 30.0; v[12] = 90.0; v[13] = 50.0; v[16] = 100.0; v[17] = 70.0;
-        let d = decode(0x0045_0005, &table(&v)).unwrap();
+        let layout = layout_for(11, 0x0045_0005).unwrap();
+        let d = decode(&layout, &table(&v)).unwrap();
         assert_eq!(d.len(), 6);
         assert_eq!(d[5], ("THM", "°C", 100.0, 70.0));
     }

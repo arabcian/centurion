@@ -135,6 +135,7 @@ fi
 %{_udevrulesdir}/90-centurion-dgpu.rules
 %{_unitdir}/*.service
 %{_prefix}/lib/systemd/system-sleep/centurion-sleep-log
+%{_prefix}/lib/systemd/system-sleep/centurion-amdgpu
 %dir %{_sysconfdir}/nvcurve
 %dir %{_sysconfdir}/nvcurve/profiles
 

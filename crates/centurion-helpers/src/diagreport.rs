@@ -475,6 +475,7 @@ no administrator rights were used.
 
 Files
   system.txt        Centurion, kernel and NVIDIA driver versions; product, board and BIOS names
+  ryzen-smu.json    CPU identity, Linux topology evidence and SMU driver/table metadata (AMD)
   health.log(.1)    classified kernel faults (newest in health.log)
   kernel.log(.1)    kernel-log lines saved per boot (boot=... seq=...)
   sleep.log         the last 200 sleeps
@@ -498,12 +499,90 @@ Long files are shown in pages when a saved snapshot is available.
 Look through the files before you attach them anywhere public.
 ";
 
+// Linux topology is evidence for investigation, not a verified SMU slot map.
+// Keep missing fields null and do not compress sparse physical IDs to slot numbers.
+fn ryzen_topology_evidence(root: &Path) -> Value {
+    let list = |path: &Path| read_trim(path)
+        .filter(|s| s.bytes().all(|b| b.is_ascii_digit() || b",-".contains(&b)));
+    let number = |path: &Path| read_trim(path).and_then(|s| s.parse::<i32>().ok());
+    let before = list(&root.join("online"));
+    let present = list(&root.join("present"));
+    let mut dirs = std::collections::BTreeMap::new();
+    let mut incomplete = false;
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for e in entries {
+            let Ok(e) = e else { incomplete = true; continue };
+            let name = e.file_name();
+            let Some(id) = name.to_str().and_then(|s| s.strip_prefix("cpu"))
+                .and_then(|s| s.parse::<u32>().ok()) else { continue };
+            if dirs.len() >= 512 { incomplete = true; break; }
+            dirs.insert(id, e.path());
+        }
+    } else { incomplete = true; }
+    let mut cpus = Vec::new();
+    for (cpu, path) in dirs {
+        let topo = path.join("topology");
+        let mut l3 = Vec::new();
+        for index in 0..16 {
+            let cache = path.join(format!("cache/index{index}"));
+            if number(&cache.join("level")) != Some(3) { continue; }
+            l3.push(json!({"id": number(&cache.join("id")), "shared_cpu_list": list(&cache.join("shared_cpu_list"))}));
+        }
+        cpus.push(json!({
+            "linux_cpu": cpu,
+            "package_id": number(&topo.join("physical_package_id")),
+            "die_id": number(&topo.join("die_id")),
+            "core_id": number(&topo.join("core_id")),
+            "thread_siblings_list": list(&topo.join("thread_siblings_list")),
+            "core_cpus_list": list(&topo.join("core_cpus_list")),
+            "l3": l3,
+        }));
+    }
+    let after = list(&root.join("online"));
+    json!({"source": "Linux sysfs; not verified SMU slots", "present": present,
+        "online_before": before, "online_after": after,
+        "online_unchanged": before.is_some() && before == after,
+        "enumeration_incomplete": incomplete || cpus.is_empty(), "cpus": cpus})
+}
+
+// Driver metadata is evidence only, never authorization for mailbox writes.
+fn ryzen_driver_metadata(root: &Path) -> Value {
+    let number = |name: &str| read_trim(&root.join(name)).and_then(|s| s.parse::<u32>().ok());
+    let version = |name: &str| read_trim(&root.join(name)).filter(|s| {
+        !s.is_empty() && s.len() <= 64
+            && s.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+    });
+    json!({
+        "codename": number("codename"),
+        "drv_version": version("drv_version"),
+        // Four dotted numbers are a valid IPv4 shape and sanitize() would mask the firmware version as
+        // <ip>; the "v" prefix keeps it a version token (see mask_ipv4's alphanumeric-neighbour rule).
+        "version": version("version").map(|v| format!("v{v}")),
+        "mp1_if_version": number("mp1_if_version"),
+    })
+}
+
 /// Every entry of the report, sanitized. Missing or unreadable files are kept as entries with a status.
 pub fn collect(src: &Sources, version: &str, dgpu: bool, now: i64, offset: i64) -> Vec<Entry> {
     let mut v = vec![
         entry("README.txt", "included", Some(README.to_owned())),
         entry("system.txt", "included", Some(system_text(src, version, now, offset))),
     ];
+    if let Some((family, model)) = crate::smu::cpu_ids() {
+        let online = read_trim(std::path::Path::new("/sys/devices/system/cpu/online"))
+            .filter(|s| s.bytes().all(|b| b.is_ascii_digit() || b",-".contains(&b)));
+        let data = serde_json::json!({
+            "cpu_family": format!("{family:#x}"),
+            "cpu_model": format!("{model:#x}"),
+            "online_cpus": online,
+            "kernel_lockdown": crate::smu::lockdown_active(),
+            "supported_co_family": crate::smu::host_spec().ok().map(|spec| spec.name),
+            "smu": crate::pmtable::diagnostics(),
+            "ryzen_smu_driver": ryzen_driver_metadata(Path::new("/sys/kernel/ryzen_smu_drv")),
+            "linux_topology_evidence": ryzen_topology_evidence(Path::new("/sys/devices/system/cpu")),
+        });
+        v.push(entry("ryzen-smu.json", "included", Some(data.to_string())));
+    }
     for name in ["health.log.1", "health.log", "kernel.log.1", "kernel.log"] {
         let (status, raw) = fetch(&src.state.join(name), LOG_TAIL, None);
         v.push(entry(name, status, raw));
@@ -913,6 +992,25 @@ pub fn request(req: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ryzen_driver_metadata_is_read_only_and_preserves_missing_fields() {
+        let root = temp("smu-metadata");
+        assert_eq!(ryzen_driver_metadata(&root), json!({"codename": null, "drv_version": null, "version": null, "mp1_if_version": null}));
+        for (name, value) in [("codename", "23\n"), ("drv_version", "0.1.9\n"), ("version", "4.98.23.71\n"), ("mp1_if_version", "2\n")] {
+            std::fs::write(root.join(name), value).unwrap();
+        }
+        assert_eq!(ryzen_driver_metadata(&root), json!({"codename": 23, "drv_version": "0.1.9", "version": "v4.98.23.71", "mp1_if_version": 2}));
+        // The report text goes through sanitize(): the firmware version must survive it.
+        let (clean, masked) = sanitize(&ryzen_driver_metadata(&root).to_string());
+        assert_eq!(masked, 0);
+        assert!(clean.contains("v4.98.23.71") && !clean.contains("<ip>"));
+        // ...whereas the bare form would have been taken for an address.
+        assert_eq!(sanitize("\"version\":\"4.98.23.71\"").1, 1);
+        std::fs::write(root.join("version"), "invalid").unwrap();
+        assert!(ryzen_driver_metadata(&root)["version"].is_null());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn overlapping_identity_values_are_masked_in_full() {

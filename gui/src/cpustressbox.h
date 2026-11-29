@@ -74,4 +74,5 @@ private:
     QList<int> faultCpus_;
     bool releasingPreset_ = false;
     bool cancelled_ = false, settling_ = false, kernelLive_ = true, presetHeld_ = false, starting_ = false;
+    bool presetApplied_ = false;
 };

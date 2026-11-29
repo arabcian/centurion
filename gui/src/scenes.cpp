@@ -1,4 +1,7 @@
 #include "scenes.h"
+#include "gamemodereply.h"
+#include "profileverify.h"
+#include "scenerules.h"
 #include "sceneoutcome.h"
 #include "sceneplanfields.h"
 #include "fwattrtab.h"
@@ -29,6 +32,14 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSet>
+#include <QPointer>
+#include <QThreadPool>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusArgument>
+#include <QDBusObjectPath>
+#include <QDBusPendingCallWatcher>
 #include <QStandardPaths>
 #include <QCoreApplication>
 #include <QTimer>
@@ -219,13 +230,24 @@ Auto loadAuto() {
     a.onBattery = o.value("on_battery").toString();
     a.paused = o.value("paused").toBool();
     a.onResume = o.value("on_resume").toBool();
+    for (const auto &v : o.value("rules").toArray()) {
+        if (a.rules.size() >= 32) break;
+        const auto r = v.toObject();
+        const auto process = r.value("process").toString();
+        const auto scene = r.value("scene").toString();
+        const bool gameMode = r.value("gamemode").toBool();
+        if ((gameMode || !process.isEmpty()) && process.toUtf8().size() <= 15 && !process.contains(QLatin1Char('\n')) && validName(scene))
+            a.rules.append(Rule{process, scene, gameMode});
+    }
     if (!validName(a.onAc)) a.onAc.clear();
     if (!validName(a.onBattery)) a.onBattery.clear();
     return a;
 }
 
 bool saveAuto(const Auto &a, QString *err) {
-    return writeObject(autoFile(), {{"auto", a.enabled}, {"on_ac", a.onAc}, {"on_battery", a.onBattery}, {"paused", a.paused}, {"on_resume", a.onResume}}, err);
+    QJsonArray rules;
+    for (const auto &r : a.rules) rules.append(QJsonObject{{"process", r.process}, {"scene", r.scene}, {"gamemode", r.gameMode}});
+    return writeObject(autoFile(), {{"auto", a.enabled}, {"on_ac", a.onAc}, {"on_battery", a.onBattery}, {"paused", a.paused}, {"on_resume", a.onResume}, {"rules", rules}}, err);
 }
 
 std::optional<bool> onAc(bool lenient) {
@@ -509,6 +531,11 @@ SceneEngine::SceneEngine(MainWindow *win) : QObject(win), win_(win), auto_(loadA
     // No automatic scenes in install.sh's PGO training run (it uses the real
     // GUI, and privileged::run is disabled there anyway).
     if (qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
+    ruleTimer_ = new QTimer(this);
+    ruleTimer_->setInterval(5000);
+    ruleTimer_->setTimerType(Qt::CoarseTimer);
+    connect(ruleTimer_, &QTimer::timeout, this, &SceneEngine::ruleTick);
+    retuneRules();
     watchUevents();
     watchSceneState();
     retunePoll();
@@ -604,6 +631,12 @@ bool SceneEngine::setAuto(const Auto &a, QString *err) {
     const bool wasOn = auto_.enabled;
     if (!saveAuto(a, err)) return false;
     auto_ = a;
+    ++ruleObservationEpoch_;
+    ruleProcesses_.reset();
+    ruleGameProcesses_.reset();
+    ruleProcessFailed_ = ruleGameFailed_ = false;
+    ruleReads_ = 0;
+    retuneRules();
     retuneResume();
     if (a.enabled && !wasOn && ac_) applyForSource(*ac_, QStringLiteral("auto-switch enabled"));
     return true;
@@ -615,12 +648,251 @@ bool SceneEngine::setPaused(bool on, QString *err) {
     a.paused = on;
     if (!saveAuto(a, err)) return false;
     auto_ = a;
+    ++ruleObservationEpoch_;
+    ruleProcesses_.reset();
+    ruleGameProcesses_.reset();
+    ruleProcessFailed_ = ruleGameFailed_ = false;
+    ruleReads_ = 0;
+    retuneRules();
     Q_EMIT pausedChanged(on);
     Q_EMIT finished(QString(), true, {on ? QStringLiteral("scenes paused — no automatic scene changes until resumed")
                                          : QStringLiteral("scenes resumed")});
     // Resuming catches up with the current power source.
-    if (!on && auto_.enabled && ac_) applyForSource(*ac_, QStringLiteral("scenes resumed"));
+    if (!on && auto_.enabled && ac_ && (ruleOwner_.isEmpty() || !*ac_))
+        applyForSource(*ac_, QStringLiteral("scenes resumed"));
     return true;
+}
+
+// Limit automatic overlays to ordinary platform profiles. A scene is not a
+// hardware snapshot; arbitrary scene components cannot safely be undone.
+static bool ruleScene(const Scene &s) {
+    Scene plain;
+    plain.name = s.name;
+    plain.platformProfile = s.platformProfile;
+    plain.shortcut = s.shortcut;
+    return !s.platformProfile.isEmpty() && s.platformProfile != QStringLiteral("custom") && s == plain;
+}
+
+void SceneEngine::retuneRules() {
+    if (!ruleTimer_) return;
+    if (!auto_.paused && ((auto_.enabled && !auto_.rules.isEmpty()) || !ruleOwner_.isEmpty())) {
+        if (!ruleTimer_->isActive()) ruleTimer_->start();
+    } else ruleTimer_->stop();
+}
+
+// Resolve only this user's registered client PIDs. A vanished or reused PID
+// makes the sample unknown, not an empty GameMode session.
+static std::optional<QSet<QString>> scanRuleGameClients(const QList<int> &pids) {
+    QSet<QString> names;
+    for (const int pid : pids) {
+        const auto start = procStart(pid);
+        const QString proc = QStringLiteral("/proc/%1").arg(pid);
+        if (!start || QFileInfo(proc).ownerId() != ::getuid()) return std::nullopt;
+        QFile f(proc + QStringLiteral("/comm"));
+        if (!f.open(QIODevice::ReadOnly)) return std::nullopt;
+        const auto bytes = f.read(64);
+        if (!bytes.endsWith('\n') || f.error() != QFileDevice::NoError || procStart(pid) != start)
+            return std::nullopt;
+        names.insert(QString::fromUtf8(bytes.chopped(1)));
+    }
+    return names;
+}
+
+void SceneEngine::requestRuleGameMode() {
+    if (ruleGamePending_) return;
+    ruleGamePending_ = true;
+    const auto epoch = ruleObservationEpoch_;
+    QElapsedTimer started; started.start();
+    auto msg = QDBusMessage::createMethodCall(QStringLiteral("com.feralinteractive.GameMode"),
+        QStringLiteral("/com/feralinteractive/GameMode"), QStringLiteral("com.feralinteractive.GameMode"), QStringLiteral("ListGames"));
+    msg.setAutoStartService(false);
+    auto *watch = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(msg, 2000), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this, epoch, started](QDBusPendingCallWatcher *done) {
+        const auto reply = done->reply();
+        done->deleteLater();
+        if (epoch != ruleObservationEpoch_) { ruleGamePending_ = false; return; }
+        const auto complete = [self = QPointer<SceneEngine>(this), epoch, started](std::optional<QSet<QString>> sample) {
+            if (!self) return;
+            self->ruleGamePending_ = false;
+            if (epoch != self->ruleObservationEpoch_) return;
+            if (started.elapsed() > 7000) sample.reset();
+            self->ruleGameFailed_ = !sample;
+            self->ruleGameProcesses_ = std::move(sample);
+            self->ruleGameSample_ = started;
+        };
+        if (reply.type() == QDBusMessage::ErrorMessage) {
+            if (reply.errorName() == QStringLiteral("org.freedesktop.DBus.Error.ServiceUnknown") ||
+                reply.errorName() == QStringLiteral("org.freedesktop.DBus.Error.NameHasNoOwner")) complete(QSet<QString>{});
+            else complete(std::nullopt);
+            return;
+        }
+        if (reply.type() != QDBusMessage::ReplyMessage || reply.arguments().size() != 1) { complete(std::nullopt); return; }
+        const auto decoded = gamemodereply::clientPids(reply);
+        if (!decoded) { complete(std::nullopt); return; }
+        const QList<int> pids = *decoded;
+        if (pids.isEmpty()) { complete(QSet<QString>{}); return; }
+        QThreadPool::globalInstance()->start([pids, complete] {
+            auto sample = scanRuleGameClients(pids);
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [complete, sample = std::move(sample)]() mutable {
+                complete(std::move(sample));
+            }, Qt::QueuedConnection);
+        });
+    });
+}
+
+static std::optional<QSet<QString>> scanRuleProcesses() {
+    QSet<QString> processes;
+    const QDir proc(QStringLiteral("/proc"));
+    for (const auto &entry : proc.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        bool pidOk = false;
+        entry.fileName().toUInt(&pidOk);
+        if (!pidOk || entry.ownerId() != ::getuid()) continue;
+        QFile f(entry.filePath() + QStringLiteral("/comm"));
+        if (!f.open(QIODevice::ReadOnly)) {
+            if (QFileInfo::exists(entry.filePath())) return std::nullopt; // unknown observation is not a negative match
+            continue;
+        }
+        const auto bytes = f.read(64);
+        if (f.error() != QFileDevice::NoError || !bytes.endsWith('\n')) return std::nullopt;
+        processes.insert(QString::fromUtf8(bytes.chopped(1)));
+    }
+    return processes;
+}
+
+void SceneEngine::requestRuleProcesses() {
+    if (ruleProcessPending_) return;
+    ruleProcessPending_ = true;
+    const auto epoch = ruleObservationEpoch_;
+    QElapsedTimer started; started.start();
+    QPointer<SceneEngine> self(this);
+    QThreadPool::globalInstance()->start([self, epoch, started] {
+        auto sample = scanRuleProcesses();
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, epoch, started, sample = std::move(sample)]() mutable {
+            if (!self) return;
+            self->ruleProcessPending_ = false;
+            if (epoch != self->ruleObservationEpoch_) return;
+            if (started.elapsed() > 7000) sample.reset();
+            self->ruleProcessFailed_ = !sample;
+            self->ruleProcesses_ = std::move(sample);
+            self->ruleProcessSample_ = started;
+        }, Qt::QueuedConnection);
+    });
+}
+
+void SceneEngine::ruleTick() {
+    if ((!auto_.enabled && ruleOwner_.isEmpty()) || auto_.paused || operationActive() || !pending_.isEmpty() ||
+        startupPending_ || loginAfterCalibration_ || calibrationHold() || flapHold_ || candidate_ ||
+        !bootGuardReason().isEmpty() || !loginGuardReason().isEmpty() ||
+        readObject(loginGuardFile()).value("state").toString() == QStringLiteral("applying") ||
+        gameSessions() > 0 || gameStarting() || gameSceneActive()) {
+        ++ruleObservationEpoch_; ruleProcesses_.reset(); ruleGameProcesses_.reset(); ruleReads_ = 0;
+        return;
+    }
+    const auto source = onAc();
+    if (!source || !ac_ || *source != *ac_) {
+        ++ruleObservationEpoch_; ruleProcesses_.reset(); ruleGameProcesses_.reset(); ruleReads_ = 0;
+        return;
+    }
+    const auto state = readObject(stateFile());
+    const QString generation = state.value("scene_generation").toString();
+    const QString active = state.value("active").toString();
+    if (generation != ruleSampleGeneration_) {
+        ruleSampleGeneration_ = generation;
+        ++ruleObservationEpoch_; ruleProcesses_.reset(); ruleGameProcesses_.reset(); ruleReads_ = 0;
+        ruleProcessFailed_ = ruleGameFailed_ = false;
+    }
+    if (!ruleOwner_.isEmpty() && (generation != ruleOwner_ || activeScenePartial())) {
+        ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
+        ruleReads_ = 0;
+        retuneRules();
+        return;
+    }
+    if (!*source) {
+        ++ruleObservationEpoch_; ruleProcesses_.reset(); ruleGameProcesses_.reset(); ruleReads_ = 0;
+        // Do not write an AC baseline on battery, even if automatic switching was disabled.
+        if (!ruleOwner_.isEmpty()) {
+            ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
+            retuneRules();
+            Q_EMIT finished(QString(), false, {QStringLiteral("automatic rule: AC baseline not restored on battery")});
+        }
+        return;
+    }
+    if (generation.isEmpty() || activeScenePartial()) return;
+    QString target;
+    if (auto_.enabled) {
+        const bool needProcess = std::any_of(auto_.rules.cbegin(), auto_.rules.cend(), [](const Rule &r) { return !r.gameMode; });
+        const bool needGame = std::any_of(auto_.rules.cbegin(), auto_.rules.cend(), [](const Rule &r) { return r.gameMode; });
+        if (ruleProcessSample_.isValid() && ruleProcessSample_.elapsed() > 7000) ruleProcesses_.reset();
+        if (ruleGameSample_.isValid() && ruleGameSample_.elapsed() > 7000) ruleGameProcesses_.reset();
+        // Start independent observations together; a missing GameMode sample
+        // cannot veto an already established higher-priority process match.
+        if (needProcess && !ruleProcesses_) requestRuleProcesses();
+        if (needGame && !ruleGameProcesses_) requestRuleGameMode();
+        const auto decision = scenerules::decide(auto_.rules, ruleProcesses_, ruleGameProcesses_);
+        if (!decision.known) {
+            // An unknown higher-priority rule might match. Do not fall
+            // through to a lower-priority rule or restore the baseline.
+            if (decision.blockedByGame ? ruleGameFailed_ : ruleProcessFailed_) ruleReads_ = 0;
+            return;
+        }
+        target = decision.scene;
+        // Consume observations at most once per decision; late completions
+        // from this round must not become a second sample in the next round.
+        ++ruleObservationEpoch_;
+        ruleProcesses_.reset(); ruleGameProcesses_.reset();
+        ruleProcessFailed_ = ruleGameFailed_ = false;
+    }
+    if (!ruleDecisionSample_.isValid() || ruleDecisionSample_.elapsed() > 20000) ruleReads_ = 0;
+    ruleDecisionSample_.start();
+    if (target != ruleCandidate_) { ruleCandidate_ = target; ruleReads_ = 1; return; }
+    if (ruleReads_ < 2) ++ruleReads_;
+    if (ruleReads_ < 2) return;
+    const QString base = ruleOwner_.isEmpty() ? auto_.onAc : ruleBase_;
+    if (ruleOwner_.isEmpty() && active != base) return;
+    // Configuration changes must restore the original overlay baseline first.
+    if (!ruleOwner_.isEmpty() && base != auto_.onAc) target.clear();
+    const auto previous = load(active), baseline = load(base), next = load(target.isEmpty() ? base : target);
+    if (!previous || !baseline || !ruleScene(*previous) || !ruleScene(*baseline)) {
+        if (!ruleOwner_.isEmpty()) {
+            ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
+            retuneRules();
+            Q_EMIT finished(QString(), false, {QStringLiteral("automatic rule: baseline or active scene unavailable; manual recovery may be required")});
+        }
+        return;
+    }
+    if (!next || !ruleScene(*next)) return;
+    if (!ruleOwner_.isEmpty() && baseline->platformProfile != ruleBaseProfile_) {
+        ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
+        retuneRules();
+        Q_EMIT finished(QString(), false, {QStringLiteral("automatic rule: baseline edited; manual recovery may be required")});
+        return;
+    }
+    const auto live = pp::currentProfile(pp::primaryHandler());
+    if (!live || *live != previous->platformProfile || (!ruleOwner_.isEmpty() && *live != ruleProfile_)) {
+        ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
+        retuneRules();
+        return;
+    }
+    if (next->name == active) {
+        if (target.isEmpty()) {
+            ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
+            retuneRules();
+        }
+        return;
+    }
+    // Generation-checked transaction, no approval of new privileged values.
+    rulePending_ = true;
+    rulePendingRestore_ = target.isEmpty();
+    rulePendingBase_ = base;
+    rulePendingBaseProfile_ = baseline->platformProfile;
+    rulePendingProfile_ = next->platformProfile;
+    nextAuto_ = true;
+    applyExpect_ = *live;  // the helper re-checks this under its lock before writing
+    applyScene(next->name, QStringLiteral("automatic process rule"), generation);
+    applyExpect_.clear();
+    // A rejected generation does not start a transaction. Leave the observation retryable.
+    if (!busy_) rulePending_ = false;
+    retuneRules();
 }
 
 static long long bootOffsetNs() {
@@ -1245,6 +1517,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     approveSteps_ = !autoApply_ && (trigger_ == QLatin1String("manual") || trigger_ == QLatin1String("tray"));
     summary_ = {};
     expectedProfile_ = s.platformProfile;
+    scenePowerExpect_ = autoApply_ ? applyExpect_ : QString();
     verify_->stop();
     // A new scene cancels the GPU curve an earlier one still has pending (here or in centurion-gamemode).
     if (gpuDefer_->isActive() && !gpuDeferTransactionId_.isEmpty())
@@ -1279,10 +1552,11 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     //    or the EC overrides it a moment later). That used to be reported as a success under the requested
     //    name, with the Firmware tab told "profile = requested": now it is a problem line with the real profile.
     if (has(PlanStep::Power)) {
-        addStep("Power profile", [this, p = s.platformProfile](Done done) {
+        addStep("Power profile", [this, p = s.platformProfile, expect = scenePowerExpect_](Done done) {
             const auto h = pp::primaryHandler();
             QJsonObject req{{"profile", p}};
             if (h) req["handler"] = h->node;
+            if (!expect.isEmpty()) req["expect"] = expect;  // automatic rule: refuse if another manager moved it
             privileged::runUntilExit(privileged::helperPath("legion-profile-helper"), req, this, [this, p, h, done](const privileged::Result &r) {
                 if (!r.ok()) { done(false, r.message().isEmpty() ? QStringLiteral("failed") : r.message()); return; }
                 const QString eff = r.json.value("effective").toString();
@@ -1613,6 +1887,14 @@ void SceneEngine::finish() {
     const bool gameOwns = gameTookOver_ || ((autoApply_ || trackedDone_) && (gameSessions() > 0 || gameStarting() || gameSceneActive()));
     gameTookOver_ = false;
     const QString n = std::exchange(deferGpu_, QString());
+    const bool ruleCompletion = rulePending_ && trigger_ == QStringLiteral("automatic process rule");
+    if (ruleCompletion && !gameOwns) {
+        const auto live = pp::currentProfile(pp::primaryHandler());
+        if (!live || *live != rulePendingProfile_) {
+            ok_ = false;
+            incomplete_ = true;
+        }
+    }
     const bool published = !gameOwns && publishScene(transactionId_, current_, !ok_ || incomplete_, !n.isEmpty());
     if (published) {
         seenActive_ = current_;
@@ -1628,6 +1910,29 @@ void SceneEngine::finish() {
         gpuDeferTransactionId_ = transactionId_;
         gpuDeferAuto_ = autoApply_;
         gpuDefer_->start(GPU_DEFER_MS);
+    }
+    if (ruleCompletion) {
+        rulePending_ = false;
+        if (published && ok_ && !incomplete_) {
+            if (rulePendingRestore_) {
+                ruleOwner_.clear(); ruleBase_.clear(); ruleProfile_.clear(); ruleBaseProfile_.clear();
+            } else {
+                ruleOwner_ = transactionId_;
+                ruleBase_ = rulePendingBase_;
+                ruleBaseProfile_ = rulePendingBaseProfile_;
+                ruleProfile_ = rulePendingProfile_;
+            }
+        } else {
+            // The helper may have written even when it failed. Do not infer the
+            // previous live state or attempt a compensating write under lost ownership.
+            if (!gameOwns) {
+                ok_ = false;
+                incomplete_ = true;
+            }
+            log_ << QStringLiteral("automatic rule: profile not verified; manual recovery may be required");
+        }
+        ruleReads_ = 0;
+        retuneRules();
     }
     const auto outcome = sceneoutcome::terminal(ok_, gameOwns, incomplete_,
         gpuDefer_->isActive() && gpuDeferTransactionId_ == transactionId_);
@@ -1726,14 +2031,32 @@ void SceneEngine::verifyPass() {
     if (gameSessions() > 0 || gameStarting() || !state.value("game_scene").toString().isEmpty()
         || state.value("active").toString() != current_
         || state.value("scene_generation").toString() != transactionId_) return;
-    const auto cur = pp::currentProfile(pp::primaryHandler());
-    if (!cur || cur->isEmpty() || *cur == expectedProfile_) return;
+    const auto h = pp::primaryHandler();
+    const auto cur = pp::currentProfile(h);
+    const auto action = profileverify::decide(cur, expectedProfile_, cur && *cur != expectedProfile_ && pp::tlpManagesProfile());
+    if (action == profileverify::Action::Nothing) return;
     --verifyTriesLeft_;
-    const QString target = current_;
-    const QString generation = transactionId_;
-    Q_EMIT finished(QString(), true, {QStringLiteral("the firmware changed the power profile to %1 after the switch — applying '%2' again")
-                                          .arg(HomeTab::profileLabel(*cur), target)});
-    if (busy_ || transactionId_ != generation) return;
-    nextAuto_ = false;  // one retry only: it is not verified again
-    applyScene(target, QStringLiteral("verify: firmware changed the power profile"), recoveringGame_ ? generation : QString());
+    // A profile that is not ours to undo: CUSTOM chosen outside the scene, or a profile manager
+    // (TLP with PLATFORM_PROFILE_* configured) acting on the same charger event. Leave it alone.
+    if (action == profileverify::Action::KeepCustom) {
+        Q_EMIT finished(QString(), true, {QStringLiteral("power profile is Custom, not '%1': treated as a manual choice, not overridden").arg(HomeTab::profileLabel(expectedProfile_))});
+        return;
+    }
+    if (action == profileverify::Action::KeepTlp) {
+        Q_EMIT finished(QString(), true, {QStringLiteral("TLP manages the platform profile and set %1 after the switch: not overridden").arg(HomeTab::profileLabel(*cur))});
+        return;
+    }
+    // Only the platform profile is written again (not the whole scene), and only if it still reads as
+    // what was just observed. sysfs has no atomic compare-and-swap: the helper's re-check narrows the window.
+    const QString want = expectedProfile_, generation = transactionId_;
+    QJsonObject req{{"profile", want}, {"expect", *cur}};
+    if (h) req["handler"] = h->node;
+    Q_EMIT finished(QString(), true, {QStringLiteral("the firmware changed the power profile to %1 after the switch — setting '%2' again")
+                                          .arg(HomeTab::profileLabel(*cur), HomeTab::profileLabel(want))});
+    privileged::runUntilExit(privileged::helperPath("legion-profile-helper"), req, this, [this, want, generation](const privileged::Result &r) {
+        if (transactionId_ != generation) return;
+        const bool verified = r.ok() && r.json.value("verified").toBool(false) && r.json.value("effective").toString() == want;
+        if (verified) Q_EMIT win_->home()->profileChanged(want);
+        else Q_EMIT finished(QString(), false, {QStringLiteral("power profile re-apply not confirmed: %1").arg(r.ok() ? QStringLiteral("readback differs or unavailable") : r.message())});
+    }, 120000);
 }

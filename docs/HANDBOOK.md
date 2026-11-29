@@ -308,6 +308,7 @@ Other notifications (a game detected, a scene switched, fans put back to Auto) a
 centurion --window            # open the window
 centurion-gamemode STATUS                      # game-mode state
 centurion-gamemode SCENE "Gaming"              # apply a scene from a script
+centurion-gamemode AUTO                        # AC/battery scenes while the GUI is not running (autostart it)
 centurion-gamemode RESTORE                     # undo game tuning
 centurion-autotune gaming                      # preview a preset
 centurion-autotune gaming --save               # save as "Auto Gaming"

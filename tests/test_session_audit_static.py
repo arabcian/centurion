@@ -9,6 +9,14 @@ def source(relative):
     return (ROOT / relative).read_text(encoding='utf8')
 
 class SessionAuditGuards(unittest.TestCase):
+    def test_boot_guard_captures_shutdown_before_slow_diagnostics(self):
+        s = source('crates/centurion-helpers/src/bin/centurion-boot-guard.rs')
+        watch = s.split('fn watch()', 1)[1].split('fn shutdown()', 1)[0]
+        self.assertLess(watch.index('libc::SIG_BLOCK'), watch.index('let code = arm();'))
+        self.assertIn('Err(e) => { fail(e); disarm_at = Instant::now() + interval; }', watch)
+        shutdown = s.split('fn shutdown()', 1)[1].split('fn main()', 1)[0]
+        self.assertLess(shutdown.index('bootguard::shutdown()'), shutdown.index('evidence_record_boot()'))
+
     def test_rust_aer_colon_parser_and_fixture(self):
         s=source('crates/centurion-helpers/src/health.rs')
         self.assertIn('strip_prefix(key)', s)

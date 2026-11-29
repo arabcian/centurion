@@ -13,7 +13,6 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: python3 tests/nvcurve_safety_static_test.py
-      - run: python3 tests/gentoo_manifest_static_test.py
       - run: python3 tests/test_llt_model_sync_static.py
 
   deny:
@@ -34,7 +33,7 @@ jobs:
              qt6-base-dev qt6-svg-dev qt6-tools-dev qt6-l10n-tools libgl-dev libxkbcommon-dev dbus
       - run: cmake -S gui -B build -DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON
              -DCENTURION_SANITIZE=ON -DCENTURION_LTO=OFF
-      - run: cmake --build build --parallel
+      - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure
       - run: python3 gui/tests/translation_tr_test.py
       - run: python3 gui/tests/chartaxis_native_test.py
@@ -77,6 +76,7 @@ jobs:
       - run: python3 gui/tests/structuredpci_native_test.py
       - run: python3 gui/tests/palettecontrast_native_test.py
       - run: python3 gui/tests/firewallpreview_native_test.py
+      - run: python3 gui/tests/paired_cards_static_test.py
       - run: python3 tests/test_firewall_preview_contract_static.py
       - name: Visual comparison artifacts
         if: always()

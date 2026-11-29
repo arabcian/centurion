@@ -18,7 +18,7 @@
 
 use centurion_helpers::autotune::{self, AuditCtx, Goal, Profile};
 use serde_json::{json, Map, Value};
-use std::io::Write;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 fn usage() -> ! {
@@ -155,12 +155,18 @@ fn goal_cmd(args: &[String]) {
     }
 }
 
-fn write_atomic(file: &Path, body: &[u8]) -> std::io::Result<()> {
-    let dir = file.parent().unwrap_or(Path::new("."));
+fn write_atomic(file: &Path, body: &[u8]) -> io::Result<()> {
+    let dir = file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!(".{}.tmp", file.file_name().and_then(|n| n.to_str()).unwrap_or("x")));
-    std::fs::write(&tmp, body)?;
-    std::fs::rename(&tmp, file)
+    let name = file.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "missing filename"))?;
+    let nonce = std::fs::read_to_string("/proc/sys/kernel/random/uuid")?;
+    let tmp = dir.join(format!(".centurion-{}.tmp", nonce.trim()));
+    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?;
+    let result = out.write_all(body).and_then(|()| out.sync_all());
+    drop(out);
+    let result = result.and_then(|()| std::fs::rename(&tmp, dir.join(name)));
+    if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+    result
 }
 
 fn audit_cmd(args: &[String]) {
@@ -300,6 +306,26 @@ fn report(secs: u64) {
 #[cfg(test)]
 mod cli_tests {
     use super::*;
+
+    #[test]
+    fn preset_save_ignores_stale_temp_links() {
+        let nonce = std::fs::read_to_string("/proc/sys/kernel/random/uuid").unwrap();
+        let dir = std::env::temp_dir().join(format!("centurion-autotune-{}", nonce.trim()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("preset.json");
+        let other = dir.join("other.json");
+        std::fs::write(&other, b"untouched").unwrap();
+        let stale = dir.join(format!(".preset.json.tmp{}", std::process::id()));
+        std::os::unix::fs::symlink(&other, &stale).unwrap();
+        let result = write_atomic(&file, b"new preset");
+        let saved = std::fs::read(&file);
+        let untouched = std::fs::read(&other);
+        std::fs::remove_dir_all(dir).unwrap();
+        result.unwrap();
+        assert_eq!(saved.unwrap(), b"new preset");
+        assert_eq!(untouched.unwrap(), b"untouched");
+    }
+
     #[test]
     fn rejects_invalid_or_ambiguous_weight_input() {
         for s in ["", "latency", "latency=NaN", "power=inf", "latency=abc", "bogus=0.5",

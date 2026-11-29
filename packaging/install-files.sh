@@ -79,6 +79,9 @@ if [[ -n $ELOGIND_SLEEP ]]; then
     subst packaging/sleep/centurion-intel-uv > "$DESTDIR$ELOGIND_SLEEP/50-centurion-intel-uv"
     chmod 0755 "$DESTDIR$ELOGIND_SLEEP/50-centurion-intel-uv"
     [[ $EUID -eq 0 ]] && chown root:root "$DESTDIR$ELOGIND_SLEEP/50-centurion-intel-uv"
+    subst packaging/sleep/centurion-amdgpu > "$DESTDIR$ELOGIND_SLEEP/60-centurion-amdgpu"
+    chmod 0755 "$DESTDIR$ELOGIND_SLEEP/60-centurion-amdgpu"
+    [[ $EUID -eq 0 ]] && chown root:root "$DESTDIR$ELOGIND_SLEEP/60-centurion-amdgpu"
     # Sleep log for Health → Sleep (duration, battery used, wake source, dGPU state).
     install "${own[@]}" -m 0755 packaging/sleep/centurion-sleep-log "$DESTDIR$ELOGIND_SLEEP/40-centurion-sleep-log"
 fi
@@ -89,4 +92,7 @@ fi
 if [[ -n $SYSTEMD_SLEEP ]]; then
     install -d "${own[@]}" -m 0755 "$DESTDIR$SYSTEMD_SLEEP"
     install "${own[@]}" -m 0755 packaging/sleep/centurion-sleep-log "$DESTDIR$SYSTEMD_SLEEP/centurion-sleep-log"
+    subst packaging/sleep/centurion-amdgpu > "$DESTDIR$SYSTEMD_SLEEP/centurion-amdgpu"
+    chmod 0755 "$DESTDIR$SYSTEMD_SLEEP/centurion-amdgpu"
+    [[ $EUID -eq 0 ]] && chown root:root "$DESTDIR$SYSTEMD_SLEEP/centurion-amdgpu"
 fi

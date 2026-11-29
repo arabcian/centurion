@@ -13,13 +13,22 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QObject>
+#include <QVersionNumber>
 
 class ComboPopupDefer final : public QObject {
 public:
     using QObject::QObject;
 
+    // Qt 6.8 and 6.11 can create popup internals outside these deferred events.
+    // Use native handling from 6.8 onward.
+    static bool enabled() {
+        static const bool supported = QVersionNumber::fromString(QString::fromLatin1(qVersion())) < QVersionNumber(6, 8);
+        return supported;
+    }
+
 protected:
     bool eventFilter(QObject *obj, QEvent *e) override {
+        if (!enabled()) return false;
         const QEvent::Type type = e->type();
         if (type != QEvent::StyleChange && type != QEvent::FontChange && type != QEvent::Show) return false;
         auto *combo = qobject_cast<QComboBox *>(obj);

@@ -6,6 +6,27 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ## [Unreleased]
 
 ### Security
+- Platform profile writes: `legion-profile-helper` no longer reports the requested profile as the effective one when the
+  readback fails (`effective: null`, `verified: false`, `readback_error`); a failed final write after a detour step is
+  `partial`. New optional `expect` field refuses the write (`owner_changed` / `state_unknown`) when another manager changed
+  the profile since the caller decided. Automatic scene rules pass it; the post-switch verify pass no longer re-applies the
+  whole scene, never overrides a Custom profile chosen outside the scene or a profile assigned by TLP, and rewrites only the
+  profile. sysfs offers no compare-and-swap: the check narrows the race, it does not remove it.
+- Firmware writer: if descriptor isolation in the forked writer cannot be completed the write is refused (EIO).
+- Diagnostic report: the SMU firmware version is no longer masked as an IPv4 address (`version` is reported as `v4.98.23.71`).
+
+### Added
+- `centurion-export prometheus --headless`: per-process amdgpu VRAM (`centurion_gpu_process_vram_bytes`), engine busy time
+  (`centurion_gpu_process_engine_seconds_total`, a counter) and `centurion_gpu_engine_capacity` where the driver reports it,
+  from `/proc/<pid>/fdinfo`. The scan runs only while an amdgpu card is runtime-active.
+- `centurion-gamemode AUTO`: AC / battery scene switching while the GUI is not running. Acts only on a debounced
+  power-source change, never while the GUI owns `com.centurion.Centurion` (or its presence is unknown), scenes are paused,
+  a boot or login guard is tripped or a game owns the scene. Generation-checked, approved values only, no retry or rollback.
+
+### Fixed
+- AMD GPU power profiles: the single-row header some SMU 13 parts print (RX 7700S) is parsed; it used to yield no profiles.
+
+### Security
 - Unlock PIN: the helpers that write new values to the hardware or the kernel (tune-helper, intel-uv-helper,
   ryzen-co-helper, amdgpu-helper, legion-gpu-helper fan/power, legion-profile-helper fan table / fan targets /
   firmware switches, nvcurve-root-helper, fwattr-helper) stay password-free in polkit but refuse those writes unless

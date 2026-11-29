@@ -17,6 +17,7 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QFile;
 class QScrollArea;
 
 namespace ryzen {
@@ -76,9 +77,9 @@ private:
     void setCoreMode(bool allCcds);
     void fillCcd(int ccd);
     void clearCores();
-    bool applyAllCore(std::function<void()> then = {});
-    bool applyPerCore(std::function<void()> then = {});
-    void runOp(const QString &op, const QJsonObject &params, std::function<void()> then = {});
+    bool applyAllCore(std::function<void()> then = {}, bool preview = false);
+    bool applyPerCore(std::function<void()> then = {}, bool preview = false);
+    void runOp(const QString &op, const QJsonObject &params, std::function<void()> then = {}, bool preview = false);
     void setBusy(bool b);
     void log(const QString &msg, const QString &level = "info");
 
@@ -111,6 +112,13 @@ private:
     void stopMsrStream();
     void showMsr(const QJsonObject &s);
     class QTimer *monTimer_ = nullptr;
+    void toggleRecording();
+    void stopRecording();
+    void recordSample(const QJsonObject &sample);
+    QPushButton *recordButton_ = nullptr;
+    QFile *recording_ = nullptr;
+    bool recordingJson_ = false;
+    quint64 recordingSample_ = 0;
     QCheckBox *msrOn_ = nullptr;
     QLabel *monLbl_ = nullptr;
     QMap<int, QLabel *> ccdTemps_;
