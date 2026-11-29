@@ -233,7 +233,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
                 for (int bin = 4; bin < 86; ++bin) {
                     const double peak = std::abs(spectrum[bin]);
                     const double left = std::abs(spectrum[bin - 1]), right = std::abs(spectrum[bin + 1]);
-                    if (peak < 0.9 || peak <= left || peak < right) continue;
+                    if (peak < 0.36 || peak <= left || peak < right) continue;
                     const double frequency = (bin + 0.5 * (right - left) / (2 * peak - right - left))
                         * AudioRate / AudioSamples;
                     const long midi = std::lround(69 + 12 * std::log2(frequency / 440));
@@ -250,8 +250,13 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             }
         }
     }
-    constexpr double noiseFloor = 0.002;
+    constexpr double noiseFloor = 0.0012;
     const auto level = [](double energy) { return std::sqrt(energy) * 6.0 / AudioSamples; };
+    // Up to 6 dB of gain above the gate, tapering smoothly to unity at normal levels.
+    const auto response = [&](double energy) {
+        const double amplitude = std::max(0.0, level(energy) - noiseFloor);
+        return std::sqrt(std::min(1.0, amplitude * (1 + std::exp(-amplitude / 0.055))));
+    };
     if (hasSignal) *hasSignal = level(*std::max_element(bands.begin(), bands.end())) > noiseFloor;
     // Music carries less energy per band the higher it goes. Tilt the bands above 250 Hz up by
     // 3 dB per octave so vocals and cymbals raise their bars as visibly as the kick drum.
@@ -264,7 +269,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     for (int column = 0; column < columns; ++column) {
         for (int band = column * AudioBands / columns; band < (column + 1) * AudioBands / columns; ++band)
             energy[column] += bands[band];
-        brightness[column] = std::sqrt(std::clamp((level(energy[column]) - noiseFloor) / (1.0 - noiseFloor), 0.0, 1.0));
+        brightness[column] = response(energy[column]);
         if (levels) {
             // Fast attack, slow release: at 20 frames/s a beat fades over about half a second
             // instead of flickering off on the next frame.
@@ -280,7 +285,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     if (rhythmMode(mode)) {
         std::array<double, 4> raw{};
         for (size_t i = 0; i < raw.size(); ++i)
-            raw[i] = std::sqrt(std::clamp(level(energy[i]) - noiseFloor, 0.0, 1.0));
+            raw[i] = response(energy[i]);
         const auto oldSlot = state.measureSlot;
         updateRhythm(state, raw, pitches);
         if (mode == LiveMode::RhythmWeave) {
@@ -296,12 +301,12 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
     } else if (mode == LiveMode::SoundLoom) {
         std::move_backward(state.history.begin(), state.history.end() - 1, state.history.end());
         const auto intensity = [&](double power) {
-            return std::sqrt(std::clamp(level(power) - noiseFloor, 0.0, 1.0));
+            return response(power);
         };
         state.history.front() = {intensity(energy[0]), intensity(energy[1] + energy[2]), intensity(energy[3]), state.hue + 0.21 * (brightness[3] - brightness[0])};
     } else if (mode == LiveMode::StereoWings) {
         for (int ch = 0; ch < AudioChannels; ++ch) {
-            const double peak = std::sqrt(std::clamp(level(channelPower[ch]) - noiseFloor, 0.0, 1.0));
+            const double peak = response(channelPower[ch]);
             state.stereo[ch] = std::max(peak, state.stereo[ch] * 0.84);
         }
     }
@@ -320,6 +325,13 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
                 const double ribbon = std::exp(-18 * distance * distance) * (0.45 * mids + 0.3 * air);
                 color = add(color, hsv(0.65 + 0.26 * point.x() - 0.35 * air, 0.92, ribbon));
             }
+            // A soft phrase can continue after the last detected beat. Spread its
+            // actual spectral energy across neighboring keys while the accents rest.
+            const double bandPosition = point.x() * 3;
+            const int band = int(bandPosition);
+            const double local = std::lerp(brightness[band], brightness[std::min(3, band + 1)], bandPosition - band);
+            const double bed = 0.33 * local * std::exp(-2.5 * local);
+            color = add(color, hsv(state.hue + 0.65 * point.x(), 0.86, bed));
             appendRgb(out, color);
             continue;
         }
@@ -367,7 +379,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
         if (mode == LiveMode::BassBloom) {
             // At first a hot pink core cooling through violet to an electric blue rim. The mids shift
             // the colours, and treble scatters sparks in the complementary colour.
-            const double bass = brightness[0];
+            const double bass = std::max(brightness[0], 0.36 * std::max(brightness[1], brightness[2]));
             const double radius = std::hypot(2.0 * point.x() - 1.0, (2.0 * point.y() - 1.0) / layout.aspect);
             const double glow = bass * std::clamp(1.0 + bass - radius, 0.0, 1.0);
             const double hue = state.hue + 0.92 - 0.35 * radius + 0.15 * (brightness[1] + brightness[2]);

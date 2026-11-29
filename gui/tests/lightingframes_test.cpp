@@ -263,4 +263,25 @@ int main() {
     screenFrame(lamps, shifted, LiveMode::PanCompass, &pan);
     check(pan.direction.x() > 0 && pan.strength > 0, "compass tracks rightward translation");
 
+    // Sustained quiet harmony, well after any onset: enough keys remain visible
+    // without making the quiet passage as bright as a percussion accent.
+    for (int i = 0; i < AudioSamples; ++i) {
+        const double phase = 2 * std::numbers::pi * i / AudioSamples;
+        const auto sample = qint16(100 * (std::sin(10 * phase) + std::sin(24 * phase)));
+        for (int ch = 0; ch < AudioChannels; ++ch)
+            qToLittleEndian(sample, pcm.data() + i * AudioSampleBytes + ch * sizeof(qint16));
+    }
+    for (auto mode : {LiveMode::RhythmWeave, LiveMode::ChordGarden, LiveMode::BassBloom}) {
+        AudioLevels quiet;
+        QByteArray frame;
+        for (int i = 0; i < 90; ++i) frame = audioFrame(keyboard, pcm, nullptr, &quiet, mode);
+        int visible = 0;
+        for (int i = 0; i < keys.size(); ++i)
+            visible += QColor(lampColor(frame, i)).value() >= 8;
+        check(visible >= 12, "quiet sustained harmony remains visible across the keyboard");
+    }
+    tone(pcm, 10, 2);
+    check(audioFrame(keyboard, pcm, nullptr, nullptr, LiveMode::RhythmWeave) ==
+          QByteArray(keys.size() * 6, '0') + '\n', "sub-gate input stays dark");
+
 }
