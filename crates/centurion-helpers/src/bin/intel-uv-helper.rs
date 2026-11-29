@@ -42,6 +42,7 @@ fn write_boot(profile: &Value) -> Result<(), String> {
 }
 
 fn monitor_stream(obj: &serde_json::Map<String, Value>) -> Value {
+    let stop_at = centurion_helpers::stream::monitor_deadline();
     let msr = match intel_uv::Msr::open(true) {
         Ok(m) => m,
         Err(e) => return json!({"ok": false, "error": format!("/dev/cpu/0/msr: {e}")}),
@@ -49,9 +50,6 @@ fn monitor_stream(obj: &serde_json::Map<String, Value>) -> Value {
     let interval = obj.get("interval_ms").and_then(Value::as_u64).unwrap_or(2000).clamp(500, 10_000);
     let mut clear = obj.get("clear_logs").and_then(Value::as_bool).unwrap_or(false);
     let mut pending = Vec::new();
-    // Hard ceiling: a GUI that hangs with the pipe open cannot keep a root
-    // process sampling MSRs forever (the tab restarts the stream if needed).
-    let stop_at = std::time::Instant::now() + std::time::Duration::from_secs(4 * 3600);
     loop {
         if !emit_line(&intel_uv::monitor_sample(&msr, std::mem::take(&mut clear))) { break; }
         if std::time::Instant::now() >= stop_at { break; }
@@ -128,9 +126,7 @@ fn run() -> Value {
             Ok(m) => intel_uv::monitor_sample(&m, obj.get("clear_logs").and_then(Value::as_bool).unwrap_or(false)),
             Err(e) => json!({"ok": false, "error": format!("/dev/cpu/0/msr: {e}")}),
         },
-        // The stream has its own end (stdin EOF, stdout gone, 4 h): main's 120 s watchdog would kill it after
-        // two minutes and the tab would start a new pkexec every time. Read-only, like ryzen-co-helper's stream.
-        Some("monitor_stream") => { centurion_helpers::watchdog(0); return monitor_stream(obj) }
+        Some("monitor_stream") => return monitor_stream(obj),
         Some("clear_boot") => match std::fs::remove_file(BOOT_FILE) {
             Ok(()) => { clear_hold(); json!({"ok": true, "message": "boot profile removed"}) }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({"ok": true, "message": "no boot profile"}),

@@ -256,14 +256,13 @@ fn op_reset(_: &Map<String, Value>) -> Result<Value, Invalid> {
 
 /// Samples until the GUI closes stdin (tab hidden / app gone) or stdout goes away.
 fn monitor_stream(p: &Map<String, Value>) -> Value {
+    let stop_at = stream::monitor_deadline();
     let mut s = match centurion_helpers::ryzen_mon::Sampler::open() {
         Ok(s) => s,
         Err(e) => return json!({"ok": false, "error": e}),
     };
     let interval = p.get("interval_ms").and_then(Value::as_u64).unwrap_or(1000).clamp(500, 10_000);
     let mut pending = Vec::new();
-    // Hard ceiling: a GUI that hangs with the pipe open cannot keep a root sampler alive forever.
-    let stop_at = Instant::now() + Duration::from_secs(4 * 3600);
     loop {
         // The SMU's limit view (PPT / TDC / EDC / THM) rides along when ryzen_smu exports its PM table.
         let mut v = s.sample();
@@ -387,6 +386,7 @@ fn record_state(op: &str, params: &Map<String, Value>) -> Option<Value> {
 
 fn main() {
     init();
+    centurion_helpers::watchdog(120);
     std::process::exit(finish(run()));
 }
 
