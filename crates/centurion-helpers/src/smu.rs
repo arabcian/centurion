@@ -20,10 +20,8 @@
 //!     so a CO message can never interleave with a TransferTableToDram on the RSMU mailbox. It works
 //!     with kernel lockdown (Secure Boot): the PCI config writes happen inside the signed module.
 //!     Used only when the driver's codename for this CPU maps to the same mailbox as our `Spec`.
-//!  2. ryzen_smu's raw `smn` window, mailbox driven from here (what RyzenAdj's kmod backend and
-//!     zenmaster's ryzen_smu backend do). Also works under lockdown, but is not serialised with the
-//!     driver's own mailbox traffic.
-//!  3. PCI config space of 00:00.0 (0xB8/0xBC), only when the kernel is not locked down.
+//!  2. PCI config space of 00:00.0 (0xB8/0xBC), when ryzen_smu is absent and the kernel is
+//!     not locked down. The driver's raw SMN window remains available for SPD access.
 //!
 //! Every path takes /run/lock/access_pci.lock (zenmaster/ZenTune use the same file).
 //!
@@ -162,6 +160,16 @@ pub trait Smn {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind { Kmod, Pci }
+
+fn raw_co_available(kind: Kind, ryzen_smu_present: bool) -> bool {
+    kind == Kind::Pci && !ryzen_smu_present
+}
+
+fn ryzen_smu_present() -> bool {
+    [KMOD_DIR, "/sys/module/ryzen_smu"].into_iter().any(|path| {
+        !matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound)
+    })
+}
 
 pub struct Bus {
     kind: Kind,
@@ -498,7 +506,7 @@ impl Smu {
     /// Writes nothing to the CO state.
     pub fn open() -> Result<Smu, String> {
         let spec = host_spec()?;
-        if std::path::Path::new(KMOD_DIR).exists() {
+        if ryzen_smu_present() {
             // Never silently bypass a present kernel driver after its version, codename or
             // mailbox self-test fails. Its PM-table worker may use the same SMU mailbox;
             // raw SMN transactions are not serialized by the kernel's amd_smu_mutex.
@@ -512,6 +520,9 @@ impl Smu {
         }
         let raw = Bus::open().and_then(|mut bus| {
             let g = bus.guard()?;
+            if !raw_co_available(bus.kind, ryzen_smu_present()) {
+                return Err("ryzen_smu became available while opening the raw mailbox; retry with the kernel driver".into());
+            }
             selftest(&mut bus, spec.mbox, SMU_TIMEOUT)?;
             drop(g);
             Ok(bus)
@@ -532,6 +543,9 @@ impl Smu {
             Link::Driver(d) => d.transact(opcode, arg0),
             Link::Raw(bus) => {
                 let _g = bus.guard().map_err(SmuError::Fatal)?;
+                if !raw_co_available(bus.kind, ryzen_smu_present()) {
+                    return Err(SmuError::Fatal("ryzen_smu became available; refusing raw mailbox access".into()));
+                }
                 mailbox(bus, self.spec.mbox, opcode, arg0, SMU_TIMEOUT)
             }
         }
@@ -568,6 +582,14 @@ impl Smu {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn raw_co_stops_when_a_kernel_driver_appears() {
+        assert!(super::raw_co_available(super::Kind::Pci, false));
+        assert!(!super::raw_co_available(super::Kind::Pci, true));
+        assert!(!super::raw_co_available(super::Kind::Kmod, false));
+        assert!(!super::raw_co_available(super::Kind::Kmod, true));
+    }
+
     use super::*;
     use std::collections::HashMap;
 
