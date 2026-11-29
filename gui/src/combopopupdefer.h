@@ -19,10 +19,11 @@ class ComboPopupDefer final : public QObject {
 public:
     using QObject::QObject;
 
-    // Qt 6.11 creates popup internals outside the deferred event path on some
-    // platforms. Prefer Qt's native handling until the optimization is revalidated.
+    // Qt 6.8 and 6.11 can create popup internals outside these deferred events.
+    // Use native handling from 6.8 onward.
     static bool enabled() {
-        return QVersionNumber::fromString(QString::fromLatin1(qVersion())) < QVersionNumber(6, 11);
+        static const bool supported = QVersionNumber::fromString(QString::fromLatin1(qVersion())) < QVersionNumber(6, 8);
+        return supported;
     }
 
 protected:
