@@ -550,28 +550,20 @@ void AmdGpuTab::rebuildForm() {
     // Experimental keeps the dynamic firmware-dependent controls intact, but
     // lays out the individual power, curve and fan workflows in two columns.
     // Classic retains the original single long-form editor.
-    QVBoxLayout *leftColumn = nullptr, *rightColumn = nullptr;
-    QHBoxLayout *columns = nullptr;
-    if (theme::experimentalEnabled()) {
-        columns = new QHBoxLayout;
-        columns->setSpacing(7);
-        leftColumn = new QVBoxLayout;
-        rightColumn = new QVBoxLayout;
-        columns->addLayout(leftColumn, 1);
-        columns->addLayout(rightColumn, 1);
-        v->addLayout(columns);
-    }
-    int section = 0;
+    // Boxes are placed row by row in one grid (see the end of this function), so the two boxes of a
+    // row always share one height and their contents start at the same top line.
+    const bool grid = theme::experimentalEnabled();
+    QList<QGroupBox *> boxes;
     auto box = [&](const QString &title) {
         auto *b = new QGroupBox(title);
         auto *g = new QGridLayout(b);
         g->setColumnStretch(2, 1);
-        if (leftColumn) {
-            (section == 1 ? rightColumn : leftColumn)->addWidget(b);
+        if (grid) {
+            g->setAlignment(Qt::AlignTop);
+            boxes << b;
         } else {
             v->addWidget(b);
         }
-        ++section;
         return g;
     };
     auto row = [](QGridLayout *g, const QString &name, QWidget *w, const QString &hint = {}) {
@@ -727,13 +719,26 @@ void AmdGpuTab::rebuildForm() {
             row(fg, QStringLiteral("Fan curve"), w, QStringLiteral("Hotspot temperature → fan speed; must not fall."));
         }
     }
-    if (leftColumn) {
-        // Dynamic firmware capabilities can expose only one category. In that
-        // case the editor uses the whole page, not an empty 50% column.
-        if (section <= 1) columns->setStretch(1, 0);
-        leftColumn->addStretch(1);
-        rightColumn->addStretch(1);
-    } else v->addStretch(1);
+    if (grid) {
+        // Firmware decides which categories exist (a hidden Power box has no controls). Visible boxes
+        // fill rows of two; a single box left over spans the whole width instead of half of it.
+        QList<QGroupBox *> shown;
+        for (QGroupBox *b : std::as_const(boxes)) {
+            if (b->isHidden()) delete b;
+            else shown << b;
+        }
+        auto *g = new QGridLayout;
+        g->setHorizontalSpacing(7);
+        g->setVerticalSpacing(7);
+        g->setColumnStretch(0, 1);
+        g->setColumnStretch(1, 1);
+        for (int i = 0; i < shown.size(); ++i) {
+            const bool last = i == shown.size() - 1 && i % 2 == 0;
+            g->addWidget(shown[i], i / 2, i % 2, 1, last ? 2 : 1);
+        }
+        v->addLayout(g);
+    }
+    v->addStretch(1);
     formHost_->addWidget(form_);
 }
 

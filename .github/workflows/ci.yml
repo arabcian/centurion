@@ -76,6 +76,7 @@ jobs:
       - run: python3 gui/tests/structuredpci_native_test.py
       - run: python3 gui/tests/palettecontrast_native_test.py
       - run: python3 gui/tests/firewallpreview_native_test.py
+      - run: python3 gui/tests/paired_cards_static_test.py
       - run: python3 tests/test_firewall_preview_contract_static.py
       - name: Visual comparison artifacts
         if: always()

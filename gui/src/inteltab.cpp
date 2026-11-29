@@ -700,7 +700,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
         auto *work = new QTabWidget;
         work->setObjectName(QStringLiteral("intelWorkflows"));
         work->setDocumentMode(true);
-        // Keep cards top-aligned and give spare height to the bottom of the page.
+        // Cards of one row share its height; spare page height goes to the bottom.
         auto makePage = [work](const QString &label, const QList<QList<QWidget *>> &rows) {
             auto *scroll = new QScrollArea;
             scroll->setFrameShape(QFrame::NoFrame);
@@ -715,8 +715,10 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
             int r = 0;
             for (const QList<QWidget *> &row : rows) {
                 for (QWidget *w : row) w->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // widths from the grid only
+                // Paired cards fill the row's height so both frames end on one line; their contents stay at the top.
+                for (QWidget *w : row) if (w->layout()) w->layout()->setAlignment(Qt::AlignTop);
                 if (row.size() == 1) grid->addWidget(row[0], r, 0, 1, 2, Qt::AlignTop);
-                else { grid->addWidget(row[0], r, 0, Qt::AlignTop); grid->addWidget(row[1], r, 1, Qt::AlignTop); }
+                else { grid->addWidget(row[0], r, 0); grid->addWidget(row[1], r, 1); }
                 ++r;
             }
             grid->setRowStretch(r, 1);
