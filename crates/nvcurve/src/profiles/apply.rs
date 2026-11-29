@@ -9,6 +9,7 @@ use crate::safety::{validate_limits, validate_write, Limits, MAX_CLOCK_COMP_MHZ}
 use crate::types::{CurveState, Domain};
 use log::{error, info, warn};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 #[derive(Debug, Default)]
 pub struct ApplyOutcome {
@@ -481,6 +482,11 @@ pub fn apply_with_retry(gpu_index: usize, name: &str, cfg: &Config, _max_retries
 pub const AUTOLOAD_WRITE_FAILED: i32 = 70;
 const AUTOLOAD_FAILURE_FILE: &str = "/run/centurion/nvcurve-autoload-failed";
 
+fn autoload_failure_recorded(path: &Path) -> bool {
+    // Only a missing entry clears the quarantine. Its contents are diagnostic.
+    !matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// How one autoload apply ended.
 #[derive(Debug, PartialEq)]
 enum Autoload {
@@ -513,7 +519,7 @@ pub fn run_autoload(cfg: &Config) -> i32 {
     // The same check the systemd unit and the OpenRC script make, for every way in (CLI, helper):
     // a tripped boot guard, or a GPU write that already failed this boot, means no further write.
     if let Some(why) = centurion_helpers::bootguard::should_skip().or_else(||
-        centurion_helpers::read_root_file(AUTOLOAD_FAILURE_FILE, 4096)) {
+        autoload_failure_recorded(Path::new(AUTOLOAD_FAILURE_FILE)).then(|| "a GPU write has already failed this boot".to_owned())) {
         warn!("Auto-load skipped — {why}");
         return 0;
     }
@@ -563,6 +569,17 @@ pub fn run_autoload(cfg: &Config) -> i32 {
 mod tests {
     use super::*;
     use crate::types::VfPoint;
+
+    #[test]
+    fn autoload_quarantine_survives_a_damaged_record() {
+        let path = std::env::temp_dir().join(format!("nvcurve-quarantine-{}", std::process::id()));
+        assert!(!autoload_failure_recorded(&path));
+        std::os::unix::fs::symlink(path.with_extension("missing"), &path).unwrap();
+        let quarantined = autoload_failure_recorded(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert!(quarantined);
+    }
+
     fn state() -> CurveState {
         CurveState { points: vec![
             VfPoint { index: 0, freq_khz: 1_000_000, base_khz: None,
