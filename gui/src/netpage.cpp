@@ -1305,6 +1305,8 @@ void NetPage::applyStatus(const QJsonObject &s) {
         lines << QStringLiteral("<span style='color:%1'>Kernel lacks: %2</span>").arg(QLatin1String(theme::DANGER), missing.join(QStringLiteral(", ")));
     if (s.contains(QLatin1String("nft")) && !s.value(QLatin1String("nft")).toBool())
         lines << QStringLiteral("<span style='color:%1'>nft not found — %2</span>").arg(QLatin1String(theme::DANGER), systools::installCommand(QStringLiteral("nft")).toHtmlEscaped());
+    if (running && !str(applied, "accounting_error").isEmpty())
+        lines << QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::WARN), str(applied, "accounting_error").toHtmlEscaped());
     if (s.contains(QLatin1String("config_error")))
         lines << QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(theme::DANGER), str(s, "config_error").toHtmlEscaped());
     const qint64 nowSecs = QDateTime::currentSecsSinceEpoch();

@@ -905,6 +905,7 @@ struct Guard {
     owners_at: Instant,
     hot: Vec<i32>,                         // pids that owned the last logged sockets, searched first
     acct: Option<Acct>,                    // traffic accounting, while switched on
+    acct_error: Option<String>,
     nflog: Option<OwnedFd>,                // packets the firewall stopped, while they are being logged
     nft_events: Option<OwnedFd>,           // nftables changes: notices our table being removed
 }
@@ -1034,11 +1035,11 @@ impl Guard {
         match load_or_degrade(&self.cfg, self.nflog.is_some()) {
             Ok(err) => {
                 eprintln!("centurion-netguard: the nftables table was removed by something else; restored");
-                write_state(&self.cfg, err.as_deref());
+                write_state(&self.cfg, err.as_deref(), self.acct_error.as_deref());
             }
             Err(e) => {
                 eprintln!("centurion-netguard: the nftables table was removed and cannot be restored: {e}");
-                write_state(&self.cfg, Some(&e));
+                write_state(&self.cfg, Some(&e), self.acct_error.as_deref());
             }
         }
     }
@@ -1366,8 +1367,13 @@ pub fn daemon_pid() -> Option<i32> {
 
 /// What the running daemon really enforces, for `status`: the helper and the GUI
 /// compare it with the saved configuration (an older daemon writes nothing here).
-fn write_state(cfg: &Config, error: Option<&str>) {
-    let _ = crate::write_root_file(STATE_FILE, json!({"guard": cfg.guard, "allow_lan": cfg.allow_lan, "log_conns": cfg.log_conns, "traffic": cfg.traffic, "firewall": cfg.fw.to_json(), "error": error}).to_string().as_bytes());
+fn state_json(cfg: &Config, error: Option<&str>, acct_error: Option<&str>) -> Value {
+    json!({"guard": cfg.guard, "allow_lan": cfg.allow_lan, "log_conns": cfg.log_conns, "traffic": cfg.traffic,
+           "firewall": cfg.fw.to_json(), "error": error, "accounting_error": acct_error})
+}
+
+fn write_state(cfg: &Config, error: Option<&str>, acct_error: Option<&str>) {
+    let _ = crate::write_root_file(STATE_FILE, state_json(cfg, error, acct_error).to_string().as_bytes());
 }
 
 fn applied() -> Value {
@@ -1421,15 +1427,17 @@ pub fn run_daemon() -> i32 {
             return 1;
         }
     }
-    write_state(&cfg, start_error.as_deref());
     eprintln!("centurion-netguard: started (guard {}, connection log {}, firewall {}, {} blacklisted, {} whitelisted)",
               if cfg.guard { "on" } else { "off" }, if cfg.log_conns { "on" } else { "off" }, if cfg.fw.active() { "on" } else { "off" },
               cfg.blacklist.len(), cfg.whitelist.len());
     let nft_events = nft_events_open().map_err(|e| eprintln!("centurion-netguard: a removed table will not be noticed: {e}")).ok();
     let mut g = Guard { cfg, diag, wine: HashSet::new(), servers: HashSet::new(), idents: HashMap::new(), images: HashMap::new(), scanned: Instant::now(),
                         last_pid: String::new(), logged: HashMap::new(), pending: Vec::new(), flushed: Instant::now(),
-                        seen: HashMap::new(), owners: HashMap::new(), owners_at: Instant::now(), hot: Vec::new(), acct: None, nflog, nft_events };
-    if let Err(e) = g.sync_acct() { eprintln!("centurion-netguard: {e}"); write_state(&g.cfg, Some(&e)); }
+                        seen: HashMap::new(), owners: HashMap::new(), owners_at: Instant::now(), hot: Vec::new(),
+                        acct: None, acct_error: None, nflog, nft_events };
+    g.acct_error = g.sync_acct().err();
+    if let Some(e) = &g.acct_error { eprintln!("centurion-netguard: {e}"); }
+    write_state(&g.cfg, start_error.as_deref(), g.acct_error.as_deref());
     if g.cfg.log_conns { g.snapshot(); }
     g.sweep();
     let mut buf = [0u8; 8192];
@@ -1460,7 +1468,8 @@ pub fn run_daemon() -> i32 {
                             if !wants_nflog(&g.cfg) { g.nflog = None; }
                             else if let Some(fd) = new_nflog { g.nflog = Some(fd); }
                             if let Some(e) = &acct_error { eprintln!("centurion-netguard: {e}"); }
-                            write_state(&g.cfg, acct_error.as_deref());
+                            g.acct_error = acct_error;
+                            write_state(&g.cfg, None, g.acct_error.as_deref());
                             eprintln!("centurion-netguard: configuration reloaded");
                             if g.cfg.log_conns && !was_logging { g.snapshot(); }
                             g.sweep();  // guard switched on, or a program left the whitelist
@@ -1468,13 +1477,13 @@ pub fn run_daemon() -> i32 {
                         Err(e) => {
                             // The previous sockets and policy remain installed.
                             eprintln!("centurion-netguard: reload failed, old rules retained: {e}");
-                            write_state(&g.cfg, Some(&format!("reload failed (old rules retained): {e}")));
+                            write_state(&g.cfg, Some(&format!("reload failed (old rules retained): {e}")), g.acct_error.as_deref());
                         }
                     }
                 }
                 Err(e) => {
                     eprintln!("centurion-netguard: reload failed, keeping the old rules: {e}");
-                    write_state(&g.cfg, Some(&format!("reload failed (old rules retained): {e}")));
+                    write_state(&g.cfg, Some(&format!("reload failed (old rules retained): {e}")), g.acct_error.as_deref());
                 }
             }
         }
@@ -2515,6 +2524,19 @@ mod tests {
         let mut stale = good.clone();
         stale["guard"] = json!(!c.guard);
         assert_eq!(reload_state(&c, &stale), ReloadState::Pending);
+    }
+
+    #[test]
+    fn accounting_failure_does_not_mask_rule_status() {
+        let c = Config { traffic: true, ..Default::default() };
+        let warning = "traffic accounting: conntrack unavailable";
+        let applied = state_json(&c, None, Some(warning));
+        assert_eq!(reload_state(&c, &applied), ReloadState::Applied);
+        assert_eq!(applied["accounting_error"], warning);
+        let failed = state_json(&c, Some("nft failed"), Some(warning));
+        assert_eq!(reload_state(&c, &failed), ReloadState::Failed);
+        assert_eq!(failed["error"], "nft failed");
+        assert_eq!(failed["accounting_error"], warning);
     }
 
     #[test]
