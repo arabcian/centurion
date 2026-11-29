@@ -547,7 +547,10 @@ pub fn run_autoload(cfg: &Config) -> i32 {
     for (&idx, &(key, prof)) in &plan {
         info!("Auto-loading profile {prof:?} on GPU {idx} ({key})");
         match autoload_one(idx, prof, cfg) {
-            Autoload::Applied => info!("Autoload: profile '{prof}' applied and verified on GPU {idx}"),
+            Autoload::Applied => {
+                info!("Autoload: profile '{prof}' applied and verified on GPU {idx}");
+                crate::ocjournal::record("boot default (autoload)");
+            }
             Autoload::NotWritten(e) => { failed += 1; warn!("Autoload failed on GPU {idx} before any write, no retry here: {e}"); }
             Autoload::WriteFailed(e) => { failed += 1; error!("Autoload: GPU {idx} write failed: {e}"); write_failed.push(format!("GPU {idx}: {e}")); }
         }
