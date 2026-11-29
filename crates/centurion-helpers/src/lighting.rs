@@ -332,6 +332,9 @@ pub fn stream(include_layout: bool) -> Value {
     }
     let mut restore = Restore(Some(&a));
     if let Err(e) = a.set_autonomous(false) { return la_err(e); }
+    // HID Usage Tables §26.10.1 also requires this interval before the first
+    // update after autonomous mode is disabled.
+    let mut last_update = Instant::now();
     crate::emit(&status);
 
     // Keep one latest frame even when the writer is faster than the controller.
@@ -351,11 +354,11 @@ pub fn stream(include_layout: bool) -> Value {
         changed.notify_one();
     });
     let (state, changed) = &*latest;
-    let (mut shown, mut last) = (0u64, None::<Instant>);
+    let mut shown = 0u64;
     loop {
         let mut slot = changed.wait_while(state.lock().unwrap(), |(frame, eof)| frame.is_none() && !*eof).unwrap();
         if slot.0.is_none() { break; }
-        let remaining = last.map_or(Duration::ZERO, |t| interval.saturating_sub(t.elapsed()));
+        let remaining = interval.saturating_sub(last_update.elapsed());
         if !remaining.is_zero() {
             (slot, _) = changed.wait_timeout_while(slot, remaining, |(frame, _)| frame.as_ref().is_some_and(Result::is_ok)).unwrap();
         }
@@ -363,7 +366,7 @@ pub fn stream(include_layout: bool) -> Value {
         drop(slot);
         let colors = match frame { Ok(c) => c, Err(m) => return json!({"ok": false, "error": m, "frames": shown}) };
         if let Err(e) = a.show(&colors) { return merge(la_err(e), json!({"frames": shown})); }
-        last = Some(Instant::now());
+        last_update = Instant::now();
         shown += 1;
     }
     if let Err(e) = a.set_autonomous(true) { return merge(la_err(e), json!({"frames": shown})); }
