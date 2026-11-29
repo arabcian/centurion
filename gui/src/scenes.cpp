@@ -1,6 +1,7 @@
 #include "scenes.h"
 #include "gamemodereply.h"
 #include "profileverify.h"
+#include "scenerules.h"
 #include "sceneoutcome.h"
 #include "sceneplanfields.h"
 #include "fwattrtab.h"
@@ -827,18 +828,14 @@ void SceneEngine::ruleTick() {
         // cannot veto an already established higher-priority process match.
         if (needProcess && !ruleProcesses_) requestRuleProcesses();
         if (needGame && !ruleGameProcesses_) requestRuleGameMode();
-        for (const auto &r : auto_.rules) {
-            const auto &sample = r.gameMode ? ruleGameProcesses_ : ruleProcesses_;
-            if (!sample) {
-                // An unknown higher-priority rule might match. Do not fall
-                // through to a lower-priority rule or restore the baseline.
-                if (r.gameMode ? ruleGameFailed_ : ruleProcessFailed_) ruleReads_ = 0;
-                return;
-            }
-            if ((r.gameMode && r.process.isEmpty()) ? !sample->isEmpty() : sample->contains(r.process)) {
-                target = r.scene; break;
-            }
+        const auto decision = scenerules::decide(auto_.rules, ruleProcesses_, ruleGameProcesses_);
+        if (!decision.known) {
+            // An unknown higher-priority rule might match. Do not fall
+            // through to a lower-priority rule or restore the baseline.
+            if (decision.blockedByGame ? ruleGameFailed_ : ruleProcessFailed_) ruleReads_ = 0;
+            return;
         }
+        target = decision.scene;
         // Consume observations at most once per decision; late completions
         // from this round must not become a second sample in the next round.
         ++ruleObservationEpoch_;
