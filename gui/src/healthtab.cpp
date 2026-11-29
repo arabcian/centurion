@@ -308,7 +308,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         showDiagnostics(DiagnosticsPage::Findings);
         investigations_->startTriage(category);
     });
-    addPage(problems, insights::capabilityPage(), tr("Capability Doctor"), QStringLiteral("capabilities"));
+    addPage(problems, new LazyWidget([] { return insights::capabilityPage(); }), tr("Capability Doctor"), QStringLiteral("capabilities"));
 
     auto *curves = new CurvePage;
     curves_ = curves;
@@ -325,7 +325,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         connect(battery, &BatteryPage::dgpuAwake, this, &HealthTab::dgpuAwake);
         addPage(hardware, battery, tr("Battery Use"), QStringLiteral("battery"));
     }
-    if (DgpuPage::present()) addPage(hardware, new DgpuPage, tr("dGPU Power"), QStringLiteral("dgpu"));
+    if (DgpuPage::present()) addPage(hardware, new LazyWidget([] { return new DgpuPage; }), tr("dGPU Power"), QStringLiteral("dgpu"));
     cooling_ = new CoolingPage;
     addPage(hardware, cooling_, tr("Cooling"), QStringLiteral("cooling"));
 
@@ -509,7 +509,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         else if (target == QLatin1String("backup")) page = backup_;
         else if (target == QLatin1String("battery")) page = findChild<BatteryPage *>();
         else if (target == QLatin1String("cooling")) page = cooling_;
-        else if (target == QLatin1String("dgpu")) page = findChild<DgpuPage *>();
+        else if (target == QLatin1String("dgpu")) page = pageByKey(QStringLiteral("dgpu"));
         else if (target == QLatin1String("sleep")) page = pageByKey(target);
         else if (target == QLatin1String("klog")) page = klog_;
         else if (target == QLatin1String("tools")) {
@@ -1628,7 +1628,7 @@ void HealthTab::stepHistory(int delta) {
     record(history_.at(pos));  // only updates the buttons while replaying_ is off and the entry matches
 }
 
-void HealthTab::openDgpuPage() { showPage(findChild<DgpuPage *>()); }
+void HealthTab::openDgpuPage() { showPage(pageByKey(QStringLiteral("dgpu"))); }
 
 void HealthTab::refreshDays() {
     userhelper::run(QJsonObject{{QStringLiteral("op"), QStringLiteral("event_days")}}, this, [this](const QJsonObject &r) {
@@ -1801,7 +1801,7 @@ QList<QPair<QString, std::function<void()>>> HealthTab::eventActions(const QJson
     // The page the event points to, only when there is something to do there now.
     static const QList<int> gpuCurveXids{13, 31, 43, 62, 119, 120};
     if (kind == QLatin1String("d3cold") || (kind == QLatin1String("xid") && code == 79)) {
-        if (auto *dgpu = findChild<DgpuPage *>()) out.append({tr("Open dGPU power"), [this, dgpu] { showPage(dgpu); }});
+        if (auto *dgpu = pageByKey(QStringLiteral("dgpu"))) out.append({tr("Open dGPU power"), [this, dgpu] { showPage(dgpu); }});
     } else if (kind == QLatin1String("xid") && gpuCurveXids.contains(code) && CurvePage::currentState(QStringLiteral("gpu")) != QLatin1String("stock")) {
         out.append({tr("Reset GPU curve to stock"), [this, title] { curves_->resetGpuCurve(title); }});
     } else if ((kind == QLatin1String("mce") || kind == QLatin1String("lockup")) && CurvePage::currentState(QStringLiteral("cpu")) != QLatin1String("stock")) {
