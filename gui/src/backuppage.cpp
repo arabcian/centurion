@@ -951,6 +951,8 @@ void BackupPage::updateEncryptionUi() {
 }
 
 void BackupPage::fillDefaultsMenu(QMenu *menu) {
+    // QMenu::clear() drops the actions but retains the submenus it created.
+    qDeleteAll(menu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
     menu->clear();
     const QString here = distroprofile::family();
     auto setList = [this](const QString &family) {
