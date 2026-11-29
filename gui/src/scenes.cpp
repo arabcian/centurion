@@ -1,5 +1,6 @@
 #include "scenes.h"
 #include "gamemodereply.h"
+#include "profileverify.h"
 #include "sceneoutcome.h"
 #include "sceneplanfields.h"
 #include "fwattrtab.h"
@@ -2035,15 +2036,16 @@ void SceneEngine::verifyPass() {
         || state.value("scene_generation").toString() != transactionId_) return;
     const auto h = pp::primaryHandler();
     const auto cur = pp::currentProfile(h);
-    if (!cur || cur->isEmpty() || *cur == expectedProfile_) return;
+    const auto action = profileverify::decide(cur, expectedProfile_, cur && *cur != expectedProfile_ && pp::tlpManagesProfile());
+    if (action == profileverify::Action::Nothing) return;
     --verifyTriesLeft_;
     // A profile that is not ours to undo: CUSTOM chosen outside the scene, or a profile manager
     // (TLP with PLATFORM_PROFILE_* configured) acting on the same charger event. Leave it alone.
-    if (*cur == QLatin1String("custom") && expectedProfile_ != QLatin1String("custom")) {
+    if (action == profileverify::Action::KeepCustom) {
         Q_EMIT finished(QString(), true, {QStringLiteral("power profile is Custom, not '%1': treated as a manual choice, not overridden").arg(HomeTab::profileLabel(expectedProfile_))});
         return;
     }
-    if (pp::tlpManagesProfile()) {
+    if (action == profileverify::Action::KeepTlp) {
         Q_EMIT finished(QString(), true, {QStringLiteral("TLP manages the platform profile and set %1 after the switch: not overridden").arg(HomeTab::profileLabel(*cur))});
         return;
     }

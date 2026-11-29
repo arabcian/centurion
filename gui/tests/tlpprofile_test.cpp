@@ -1,6 +1,7 @@
 // pp::tlpManagesProfile(): TLP counts as a platform-profile manager only when its effective
 // configuration assigns a profile; being installed is not enough. Plain asserts, QtCore only.
 #include "../src/platformprofile.h"
+#include "../src/profileverify.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -36,6 +37,18 @@ int main(int argc, char **argv) {
         CHECK(!pp::tlpManagesProfile(r));                                   // user override clears it
         put(r, "/etc/tlp.d/50-x.conf", "PLATFORM_PROFILE_ON_SAV='low-power' # battery saver\n");
         CHECK(pp::tlpManagesProfile(r));                                    // drop-in sets another key
+    }
+    {   using profileverify::Action; using profileverify::decide;
+        const QString bal = QStringLiteral("balanced"), perf = QStringLiteral("performance"), custom = QStringLiteral("custom");
+        CHECK(decide(std::nullopt, perf, false) == Action::Nothing);           // unreadable: never write
+        CHECK(decide(QString(), perf, false) == Action::Nothing);
+        CHECK(decide(perf, perf, true) == Action::Nothing);                     // already right
+        CHECK(decide(perf, QString(), false) == Action::Nothing);               // scene sets no profile
+        CHECK(decide(custom, perf, false) == Action::KeepCustom);              // external Custom survives
+        CHECK(decide(custom, perf, true) == Action::KeepCustom);
+        CHECK(decide(bal, perf, true) == Action::KeepTlp);                     // TLP's change stands
+        CHECK(decide(bal, perf, false) == Action::Reapply);
+        CHECK(decide(bal, custom, false) == Action::Reapply);                  // scene owns Custom: firmware left it
     }
     return failures ? 1 : 0;
 }
