@@ -11,6 +11,15 @@
 
 namespace cpustress {
 
+PresetApply presetApply(const QJsonObject &reply) {
+    if (reply.value(QStringLiteral("applied")).toBool())
+        return reply.value(QStringLiteral("ok")).toBool() ? PresetApply::Applied : PresetApply::Partial;
+    if (reply.value(QStringLiteral("ok")).toBool()) return PresetApply::Shared;
+    // The game-mode helper only returns a results array after opening a session.
+    if (reply.value(QStringLiteral("results")).isArray()) return PresetApply::Partial;
+    return PresetApply::Rejected;
+}
+
 QString modeName(Mode m) { return m == Mode::PerCore ? QStringLiteral("percore") : QStringLiteral("allcore"); }
 
 static QList<int> ints(const QJsonValue &v) {

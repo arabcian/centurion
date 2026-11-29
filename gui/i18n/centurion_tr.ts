@@ -9896,6 +9896,10 @@ Centurion kapanırsa da geri döner). Yönetici parolası sorar; bir oyun ayarla
             <translation>Preset uygulanmadı (%1); test başlamadı.</translation>
         </message>
         <message>
+            <source>The preset was not applied (%1).</source>
+            <translation>Preset uygulanmadı (%1).</translation>
+        </message>
+        <message>
             <source>A game holds the tuning, so the "CO validation" preset is not in effect for this test.</source>
             <translation>Ayarları bir oyun tutuyor, bu yüzden "CO validation" preset'i bu testte etkin değil.</translation>
         </message>

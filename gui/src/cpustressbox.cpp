@@ -276,20 +276,23 @@ void CpuStressBox::start() {
             run_->setEnabled(true);
             return;
         }
-        // applied:false with ok:true = a game already holds the tuning; our session was still opened.
-        presetHeld_ = r.json.value(QStringLiteral("ok")).toBool() || r.json.value(QStringLiteral("applied")).toBool();
+        const auto applied = cpustress::presetApply(r.json);
+        presetHeld_ = applied != cpustress::PresetApply::Rejected;
+        presetApplied_ = applied == cpustress::PresetApply::Applied;
         launch();
-        if (!r.json.value(QStringLiteral("applied")).toBool())
+        if (applied == cpustress::PresetApply::Shared)
             note(tr("A game holds the tuning, so the \"CO validation\" preset is not in effect for this test."), theme::WARN);
-        else if (!r.ok())
+        else if (applied == cpustress::PresetApply::Partial)
             note(tr("Some preset values could not be applied: %1").arg(r.message()), theme::WARN);
+        else if (applied == cpustress::PresetApply::Rejected)
+            note(tr("The preset was not applied (%1).").arg(r.message()), theme::WARN);
     });
 }
 
 QJsonObject CpuStressBox::record(const QString &verdict) const {
     QJsonObject o{{"id", id_}, {"t", id_}, {"boot", bootId()}, {"verdict", verdict},
                   {"mode", cpustress::modeName(runMode_)}, {"load", load_name_}, {"seconds", seconds_}, {"cycles", cycles_n_},
-                  {"transitions", plan_.args.contains(QStringLiteral("--transitions"))}, {"preset", presetHeld_},
+                  {"transitions", plan_.args.contains(QStringLiteral("--transitions"))}, {"preset", presetApplied_},
                   {"vendor", sysinfo::isAmd() ? "amd" : sysinfo::isIntel() ? "intel" : "other"},
                   {"curve", curve_}, {"cpu", run_state_.cpu}};
     // Coverage of the run (stresscoverage): CPUs under test and the temperature range seen.
@@ -403,10 +406,8 @@ void CpuStressBox::releasePreset() {
 void CpuStressBox::conclude(int exitCode, bool crashed, qint64 seconds) {
     settling_ = false;
     const cpustress::Verdict v = cpustress::verdict(run_state_, exitCode, crashed, cancelled_, faults_);
-    const bool heldPreset = presetHeld_;
     QJsonObject result = record(cpustress::verdictName(v));
     result[QStringLiteral("seconds")] = seconds;
-    result[QStringLiteral("preset")] = heldPreset;
     result[QStringLiteral("chunks")] = run_state_.chunks;
     result[QStringLiteral("errors")] = run_state_.errors;
     result[QStringLiteral("faults")] = faults_;
@@ -422,6 +423,7 @@ void CpuStressBox::conclude(int exitCode, bool crashed, qint64 seconds) {
     proc_->deleteLater();
     proc_ = nullptr;
     releasePreset();
+    presetApplied_ = false;
     run_->setText(tr("Start"));
     setIdle(true);
     run_->setEnabled(true);

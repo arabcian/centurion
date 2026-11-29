@@ -19,6 +19,13 @@ static Run fed(const QStringList &lines) {
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
 
+    CHECK(presetApply({{"ok", true}, {"applied", true}, {"results", QJsonArray{}}}) == PresetApply::Applied);
+    CHECK(presetApply({{"ok", true}, {"applied", false}}) == PresetApply::Shared);
+    CHECK(presetApply({{"ok", false}, {"applied", false}, {"results", QJsonArray{QJsonObject{{"written", 1}}}}})
+          == PresetApply::Partial);
+    CHECK(presetApply({{"ok", false}, {"applied", true}, {"results", QJsonArray{}}}) == PresetApply::Partial);
+    CHECK(presetApply({{"ok", false}, {"error", "too many concurrent game sessions"}}) == PresetApply::Rejected);
+
     // Plan: cycles only for the per-core test; transitions for both.
     CHECK(plan(Mode::PerCore, "sse", 180, false).args == (QStringList{"percore", "--load", "sse", "--seconds", "180"}));
     CHECK(plan(Mode::PerCore, "avx2", 60, true, 3).args
