@@ -39,6 +39,22 @@ pub fn alarm_transition(active: bool, temp_c: u64, a: &Alarm) -> Option<bool> {
 /// The alarm's PL1/PL2 given the live ones: each the lower of the two.
 pub fn alarm_limits(live: (f64, f64), a: &Alarm) -> (f64, f64) { (live.0.min(a.pl1_w), live.1.min(a.pl2_w)) }
 
+fn restore_alarm(saved: &mut Option<u64>, restore: impl FnOnce(u64) -> Result<(), String>) -> Result<(), String> {
+    if let Some(raw) = *saved {
+        restore(raw)?;
+        *saved = None;
+    }
+    Ok(())
+}
+
+fn report_alarm_restore(previous: &mut Option<String>, result: Result<(), String>) {
+    let error = result.err();
+    if error != *previous {
+        if let Some(e) = &error { eprintln!("centurion-intel-uv: alarm restore: {e}"); }
+        *previous = error;
+    }
+}
+
 fn parse_alarm(v: &Value) -> Result<Alarm, String> {
     let n = |k: &str| v.get(k).and_then(Value::as_f64).ok_or(format!("daemon.alarm.{k} is required"));
     let t = v.get("temp_c").and_then(Value::as_u64).ok_or("daemon.alarm.temp_c must be an integer")?;
@@ -495,6 +511,7 @@ pub fn run_daemon() -> i32 {
     let mut hold = load_hold();
     let mut hold_live = true;  // the held profile is in the hardware (false after a resume)
     let mut alarm_saved: Option<u64> = None;  // MSR_PKG_POWER_LIMIT from before the alarm (Some = active)
+    let mut alarm_restore_error = None;
     let mut journal: Vec<Value> = Vec::new();
     let mut why = "boot";  // what caused the next full apply (journal)
     let mut retry = Retry::default();       // failed full apply of the boot configuration
@@ -652,10 +669,11 @@ pub fn run_daemon() -> i32 {
                         eprintln!("centurion-intel-uv: alarm: package {t} °C ≥ {} °C — lowering PL1/PL2", a.temp_c);
                         alarm_saved = Some(raw);
                     },
-                    Some((t, false)) => if let Some(raw) = alarm_saved.take() {
-                        eprintln!("centurion-intel-uv: alarm cleared at {t} °C — power limits restored");
-                        if let Err(e) = intel_uv::restore_pl(raw, caps) { eprintln!("centurion-intel-uv: alarm restore: {e}"); }
-                    },
+                    Some((t, false)) => {
+                        let result = restore_alarm(&mut alarm_saved, |raw| intel_uv::restore_pl(raw, caps));
+                        if result.is_ok() { eprintln!("centurion-intel-uv: alarm cleared at {t} °C — power limits restored"); }
+                        report_alarm_restore(&mut alarm_restore_error, result);
+                    }
                     None => {}
                 }
                 // Every tick while active: the periodic re-apply or the EC may have raised them again.
@@ -669,7 +687,8 @@ pub fn run_daemon() -> i32 {
             }
             None => {
                 // Alarm removed from the config while active: give the limits back.
-                if let Some(raw) = alarm_saved.take() { let _ = intel_uv::restore_pl(raw, caps); }
+                let result = restore_alarm(&mut alarm_saved, |raw| intel_uv::restore_pl(raw, caps));
+                report_alarm_restore(&mut alarm_restore_error, result);
             }
         }
         // A power-source change waiting out its debounce: look again as soon as it can be committed.
@@ -704,6 +723,16 @@ pub fn apply_boot() -> Value {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn failed_thermal_alarm_restore_keeps_the_baseline_for_retry() {
+        let mut saved = Some(0x1234);
+        assert!(super::restore_alarm(&mut saved, |_| Err("readback unavailable".into())).is_err());
+        assert_eq!(saved, Some(0x1234));
+        super::restore_alarm(&mut saved, |raw| { assert_eq!(raw, 0x1234); Ok(()) }).unwrap();
+        assert_eq!(saved, None);
+        super::restore_alarm(&mut saved, |_| panic!("no pending alarm")).unwrap();
+    }
+
     #[test]
     fn transition_entry_marks_firmware_locks() {
         let v = serde_json::json!({"ok": true, "results": [
