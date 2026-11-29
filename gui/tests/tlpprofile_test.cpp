@@ -38,6 +38,13 @@ int main(int argc, char **argv) {
         put(r, "/etc/tlp.d/50-x.conf", "PLATFORM_PROFILE_ON_SAV='low-power' # battery saver\n");
         CHECK(pp::tlpManagesProfile(r));                                    // drop-in sets another key
     }
+    {   QTemporaryDir d; const QString r = d.path();                    // the 16AFR10H layout: defaults + override
+        put(r, "/usr/share/tlp/defaults.conf", "TLP_ENABLE=1\nPLATFORM_PROFILE_ON_AC=performance\nPLATFORM_PROFILE_ON_BAT=balanced\n");
+        put(r, "/etc/tlp.conf", "PLATFORM_PROFILE_ON_AC=quiet\nPLATFORM_PROFILE_ON_BAT=quiet\n");
+        CHECK(pp::tlpManagesProfile(r));
+        put(r, "/etc/tlp.d/99-off.conf", "TLP_ENABLE=0\n");
+        CHECK(!pp::tlpManagesProfile(r));                                   // TLP disabled: applies nothing
+    }
     {   using profileverify::Action; using profileverify::decide;
         const QString bal = QStringLiteral("balanced"), perf = QStringLiteral("performance"), custom = QStringLiteral("custom");
         CHECK(decide(std::nullopt, perf, false) == Action::Nothing);           // unreadable: never write

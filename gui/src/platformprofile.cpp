@@ -72,13 +72,16 @@ bool tlpManagesProfile(const QString &root) {
             const int eq = l.indexOf('=');
             if (l.startsWith('#') || eq <= 0) continue;
             const QByteArray key = l.left(eq).trimmed();
-            if (key != "PLATFORM_PROFILE_ON_AC" && key != "PLATFORM_PROFILE_ON_BAT" && key != "PLATFORM_PROFILE_ON_SAV") continue;
+            if (key != "PLATFORM_PROFILE_ON_AC" && key != "PLATFORM_PROFILE_ON_BAT" && key != "PLATFORM_PROFILE_ON_SAV" && key != "TLP_ENABLE") continue;
             QByteArray v = l.mid(eq + 1).trimmed();
             if (const int h = v.indexOf(" #"); h >= 0) v = v.left(h).trimmed();
             v.replace('"', "").replace('\'', "");
             value[key] = v.trimmed();
         }
     }
+    // TLP_ENABLE=0 turns TLP off entirely (its udev / boot runs apply nothing).
+    if (value.value("TLP_ENABLE") == "0") return false;
+    value.remove("TLP_ENABLE");
     for (const QByteArray &v : std::as_const(value))
         if (!v.isEmpty()) return true;
     return false;

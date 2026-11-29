@@ -39,7 +39,7 @@ QStringList offeredProfiles(const std::optional<Handler> &h);
 
 /// True when TLP is installed AND its effective configuration assigns a platform profile
 /// (PLATFORM_PROFILE_ON_AC/BAT/SAV non-empty; later files and later lines win). Merely having
-/// TLP installed does not count. `root` prefixes /etc and /usr/share/tlp (tests).
+/// TLP installed does not count, nor does TLP_ENABLE=0. `root` prefixes /etc and /usr/share/tlp (tests).
 bool tlpManagesProfile(const QString &root = QString());
 
 /// Event-driven profile change notifications, shared by every tab.
