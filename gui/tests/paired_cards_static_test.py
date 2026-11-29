@@ -20,6 +20,12 @@ class PairedCards(unittest.TestCase):
         self.assertNotIn('page == QLatin1String("Ryzen Curve") || page == QLatin1String("AMD GPU")', body)
         self.assertIn('page == QLatin1String("AMD GPU")) {', body)
 
+    def test_firmware_has_its_own_fw_icon(self):
+        body = (SRC / "experimentalui.h").read_text()
+        self.assertIn('page == QLatin1String("Firmware")) {', body)
+        self.assertIn("// F", body)
+        self.assertIn("// W", body)
+
 
 if __name__ == "__main__":
     unittest.main()

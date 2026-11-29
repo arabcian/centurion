@@ -70,6 +70,19 @@ inline QIcon navigationIcon(const QString &page) {
             eye.cubicTo(6,6,11,5,14,9);
             eye.cubicTo(11,12,8,12,7,9);
             p.drawPath(eye);
+        } else if (page == QLatin1String("Firmware")) {
+            // A flash/ROM package with pins on both sides and a stylised "FW" on the die.
+            p.drawRoundedRect(QRectF(3.6, 2.8, 10.8, 12.4), 1.6, 1.6);
+            for (double y : {5.6, 9.0, 12.4}) {
+                p.drawLine(QPointF(1.4, y), QPointF(3.6, y));
+                p.drawLine(QPointF(14.4, y), QPointF(16.6, y));
+            }
+            QPen letters = p.pen();
+            letters.setWidthF(1.25);
+            p.setPen(letters);
+            p.drawPolyline(QPolygonF{{7.9, 6.2}, {5.6, 6.2}, {5.6, 11.8}});   // F
+            p.drawLine(QPointF(5.6, 9.0), QPointF(7.4, 9.0));
+            p.drawPolyline(QPolygonF{{8.6, 6.2}, {9.5, 11.8}, {10.5, 8.4}, {11.5, 11.8}, {12.4, 6.2}});  // W
         } else if (page == QLatin1String("Memory")) {
             p.drawRoundedRect(QRectF(1.5,5,15,8),1,1);
             for (int x : {4,8,12}) p.drawRect(QRectF(x,7,2,3));
@@ -144,7 +157,8 @@ inline QIcon navigationIcon(const QString &page) {
     else if (page == "Intel Undervolt") color = "#007DC3";
     else if (page == "Health" || page == "GPU") color = theme::OK;
     else if (page == "Memory" || page == "Scenes") color = theme::PURPLE;
-    else if (page == "Firmware" || page == "Optimizations") color = theme::INFO;
+    else if (page == "Firmware") color = "#179A8C";  // teal: board-level code, apart from Optimizations' blue
+    else if (page == "Optimizations") color = theme::INFO;
     else if (page == "Lighting") color = theme::WARN;
     return QIcon(draw(color));
 }
