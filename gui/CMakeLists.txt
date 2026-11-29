@@ -29,12 +29,8 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Svg DBus)
 find_package(Qt6 6.4 OPTIONAL_COMPONENTS LinguistTools)
 find_package(Qt6Multimedia 6.8 QUIET)
 if(TARGET Qt6::Multimedia)
-    # Keep Qt Multimedia's compile requirements local to the capture implementation.
-    set_property(SOURCE src/reactivelighting.cpp APPEND PROPERTY
-        INCLUDE_DIRECTORIES "$<TARGET_PROPERTY:Qt6::Multimedia,INTERFACE_INCLUDE_DIRECTORIES>")
+    # Let CMake handle Qt's transitive include paths and filter implicit compiler paths.
     set_property(SOURCE src/reactivelighting.cpp APPEND PROPERTY COMPILE_DEFINITIONS CENTURION_SCREEN_CAPTURE)
-    add_library(centurion-screen-capture INTERFACE)
-    target_link_libraries(centurion-screen-capture INTERFACE "$<LINK_ONLY:Qt6::Multimedia>")
 endif()
 
 # Where the root helpers live. Must match the polkit exec.path annotations.
@@ -277,8 +273,8 @@ elseif(NOT CENTURION_PGO STREQUAL "")
     message(FATAL_ERROR "CENTURION_PGO must be '', 'generate' or 'use'")
 endif()
 target_link_libraries(centurion PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::DBus ${CMAKE_DL_LIBS})
-if(TARGET centurion-screen-capture)
-    target_link_libraries(centurion PRIVATE centurion-screen-capture)
+if(TARGET Qt6::Multimedia)
+    target_link_libraries(centurion PRIVATE Qt6::Multimedia)
 endif()
 
 # Lighting tab key legends from the active XKB layout (TR-Q İ/Ş/Ğ…). Optional:
@@ -478,8 +474,8 @@ if(CENTURION_BUILD_TESTS)
         src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp)
     target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-reactivelighting-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")
-    if(TARGET centurion-screen-capture)
-        target_link_libraries(centurion-reactivelighting-test PRIVATE centurion-screen-capture)
+    if(TARGET Qt6::Multimedia)
+        target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Multimedia)
     endif()
     add_test(NAME reactivelighting COMMAND centurion-reactivelighting-test)
     set_tests_properties(reactivelighting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
