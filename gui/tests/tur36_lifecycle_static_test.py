@@ -17,7 +17,9 @@ assert 'recoveryCancelled_ = true; stop_->setEnabled(false);' in co
 assert 'search_.reset(); replay_.reset();' in co
 assert 'if (!window.prepareForSignalExit())' in main and 'if (!wait->isActive()) wait->start();' in main
 assert 'if (!dialog->prepareForShutdown()) ready = false;' in window
-assert 'if (resetOk && quitting_ && search_)' in co
+assert 'if (resetOk && (quitting_ || suspendInterrupted_) && search_)' in co
+assert 'if (!currentTrial(generation) || stopIfSuspended()) return;' in co
+assert co.index('if (stopIfSuspended()) return;', co.index('void CoSearchDialog::validateFaultLog')) < co.index('!saveCrashGuard', co.index('void CoSearchDialog::validateFaultLog'))
 assert 'blockingReset()' not in co
 assert 'testDeadlineBootMs_ = sysinfo::presentationClock().count()' in co
 assert 'sysinfo::presentationClock().count() >= testDeadlineBootMs_' in co

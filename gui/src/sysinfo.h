@@ -63,6 +63,7 @@ struct PresentationReading {
     bool fresh() const;
 };
 telemetry::Tick presentationClock();
+qint64 suspendOffsetNs();  // CLOCK_BOOTTIME - CLOCK_MONOTONIC, or -1 when unavailable
 enum class PresentationMetric { CpuTemp, Fans, Storage, Power, Igpu, Battery };
 PresentationReading presentationReading(PresentationMetric metric);
 struct PresentationSnapshot {

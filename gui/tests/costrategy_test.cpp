@@ -67,6 +67,11 @@ static QMap<int, int> byCpu(const Search &s, const QList<int> &v) {
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
+    CHECK(!crossedSuspend(-1, 900000000));
+    CHECK(!crossedSuspend(500000000, -1));
+    CHECK(!crossedSuspend(500000000, 499999000));
+    CHECK(!crossedSuspend(500000000, 749999999));
+    CHECK(crossedSuspend(500000000, 750000000));
     const QMap<int, int> stable{{0, -17}, {1, -23}, {2, -30}, {3, -12}, {4, -26}, {5, -9}, {6, -21}, {7, -35}};
 
     // Read-only decision metadata follows the real dispatch, without changing durable snapshots.

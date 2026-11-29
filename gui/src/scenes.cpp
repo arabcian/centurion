@@ -17,6 +17,7 @@
 #include "diagsources.h"
 #include "privileged.h"
 #include "ryzentab.h"
+#include "sysinfo.h"
 #include "userhelper.h"
 #include <algorithm>
 #include <utility>
@@ -895,12 +896,6 @@ void SceneEngine::ruleTick() {
     retuneRules();
 }
 
-static long long bootOffsetNs() {
-    timespec b{}, m{};
-    if (clock_gettime(CLOCK_BOOTTIME, &b) != 0 || clock_gettime(CLOCK_MONOTONIC, &m) != 0) return -1;
-    return (b.tv_sec - m.tv_sec) * 1000000000LL + (b.tv_nsec - m.tv_nsec);
-}
-
 /// Runs the suspend detector only while "reapply after resume" is on (and automatic scenes are enabled),
 /// so nothing wakes up for it otherwise.
 void SceneEngine::retuneResume() {
@@ -940,14 +935,14 @@ void SceneEngine::retuneResume() {
     }
     if (resumeNotifier_) {
         if (!resumeNotifier_->isEnabled()) {
-            bootOffsetNs_ = bootOffsetNs();
+            bootOffsetNs_ = sysinfo::suspendOffsetNs();
             armResumeFd();
             resumeNotifier_->setEnabled(true);
         }
         return;  // pollPower()'s slow tick doubles as the safety net
     }
     if (!resumeTick_->isActive()) {
-        bootOffsetNs_ = bootOffsetNs();
+        bootOffsetNs_ = sysinfo::suspendOffsetNs();
         resumeTick_->start();
     }
 }
@@ -964,8 +959,8 @@ bool SceneEngine::armResumeFd() {
 
 // CLOCK_BOOTTIME keeps counting in suspend, CLOCK_MONOTONIC does not: their difference jumps by the sleep time.
 void SceneEngine::resumeTick() {
-    const long long off = bootOffsetNs();
-    if (off < 0) { resumeTick_->stop(); return; }  // no CLOCK_BOOTTIME: detection unavailable
+    const long long off = sysinfo::suspendOffsetNs();
+    if (off < 0) return;  // keep the last reliable baseline
     const bool woke = bootOffsetNs_ >= 0 && off - bootOffsetNs_ > RESUME_GAP_NS;
     bootOffsetNs_ = off;
     if (!woke) return;

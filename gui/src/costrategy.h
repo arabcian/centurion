@@ -29,6 +29,11 @@
 
 namespace cosearch {
 
+inline bool crossedSuspend(qint64 baselineNs, qint64 observedNs) {
+    constexpr qint64 minSuspendNs = 250000000;
+    return baselineNs >= 0 && observedNs > baselineNs && observedNs - baselineNs >= minSuspendNs;
+}
+
 enum class Mode { AllCore, PerCore };
 enum class Level { Fast, Medium, Long };
 

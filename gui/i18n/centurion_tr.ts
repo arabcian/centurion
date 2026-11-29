@@ -18470,8 +18470,8 @@ Açık bağlantılar çalışmaya devam eder. Devam edilsin mi?</translation>
             <translation>Geçersiz CO arama günlüğü silindi.</translation>
         </message>
         <message>
-            <source>The application was closed during %1, after the CPU curve was reset to stock. Nothing failed: a resume runs this trial again.</source>
-            <translation>Uygulama %1 sırasında, CPU eğrisi fabrika ayarına sıfırlandıktan sonra kapatıldı. Başarısız olan bir şey yok: devam edildiğinde bu deneme yeniden çalıştırılır.</translation>
+            <source>%1 was interrupted. The CPU curve was reset to stock, and resuming will run this trial again.</source>
+            <translation>%1 kesintiye uğradı. CPU eğrisi fabrika ayarına döndürüldü. Devam ettiğinizde bu deneme yeniden çalıştırılacak.</translation>
         </message>
         <message>
             <source>The application stopped during %1 while the machine kept running. It counts as a failed verification: every undervolted core backs off by 1 point before it runs again.</source>
@@ -19636,6 +19636,10 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
         <message>
             <source>Trial %1: %2 · test %3/%4 · cycle %5 · %6 · %7%8</source>
             <translation>Deneme %1: %2 · test %3/%4 · döngü %5 · %6 · %7%8</translation>
+        </message>
+        <message>
+            <source>Search interrupted by system suspend.</source>
+            <translation>Sistem askıya alındığı için arama kesildi.</translation>
         </message>
         <message>
             <source>Cancelled while testing</source>

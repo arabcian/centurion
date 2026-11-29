@@ -68,6 +68,7 @@ private:
     void validateFaultLog(cosearch::Outcome o);
     void finishTrial(const cosearch::Outcome &o);
     void scanKernel(std::function<void(bool, const QJsonArray &, quint64)> then);
+    bool stopIfSuspended();
     void cancel();
     void reset(const QString &reason);
     void requestStockReset(const QString &reason);
@@ -130,6 +131,8 @@ private:
     std::uint64_t cpuLease_ = 0; // retained until stock reset/throughput actually exits
     bool running_ = false, abort_ = false, applying_ = false, resetting_ = false, finished_ = false;
     bool sceneApplying_ = false, quitting_ = false, finalizing_ = false;
+    bool suspendInterrupted_ = false;
+    qint64 suspendBaselineNs_ = -1;
     qint64 testStart_ = 0, testDeadlineBootMs_ = 0;
     quint64 kmsgSeq_ = 0;
     QHash<QString, QString> mceBefore_;

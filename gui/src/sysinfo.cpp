@@ -507,6 +507,18 @@ telemetry::Tick presentationClock() {
         return std::chrono::duration_cast<telemetry::Tick>(std::chrono::seconds(ts.tv_sec) + std::chrono::nanoseconds(ts.tv_nsec));
     return std::chrono::duration_cast<telemetry::Tick>(std::chrono::steady_clock::now().time_since_epoch());
 }
+qint64 suspendOffsetNs() {
+    timespec before{}, boot{}, after{};
+    if (::clock_gettime(CLOCK_MONOTONIC, &before) != 0 ||
+        ::clock_gettime(CLOCK_BOOTTIME, &boot) != 0 ||
+        ::clock_gettime(CLOCK_MONOTONIC, &after) != 0) return -1;
+    const auto ns = [](const timespec &t) { return qint64(t.tv_sec) * 1000000000LL + t.tv_nsec; };
+    const auto samplingNs = ns(after) - ns(before);
+    // A deschedule or suspend between the clock reads makes this sample ambiguous.
+    if (samplingNs < 0 || samplingNs > 10000000) return -1;
+    return std::max(0LL, ns(boot) - ns(before) - samplingNs / 2);
+}
+
 bool PresentationReading::fresh() const {
     const auto now = presentationClock();
     return telemetry::freshAt(quality, captured, ttl, now);
