@@ -724,7 +724,9 @@ void AmdGpuTab::rebuildForm() {
         // fill rows of two; a single box left over spans the whole width instead of half of it.
         QList<QGroupBox *> shown;
         for (QGroupBox *b : std::as_const(boxes)) {
-            if (b->isHidden()) delete b;
+            // Not isHidden(): these boxes have no parent yet, and a parentless widget that was
+            // never shown reports hidden, so every box (and perf_ with it) was deleted.
+            if (b->layout()->count() == 0) delete b;
             else shown << b;
         }
         auto *g = new QGridLayout;
