@@ -817,11 +817,46 @@ void DayBars::wheelEvent(QWheelEvent *e) {
 }
 void DayBars::contextMenuEvent(QContextMenuEvent *e) {
     if(days_.isEmpty())return;
-    const auto all=days_,visible=days_.mid(begin_,end_-begin_);
+    const auto snapshot = days_;
+    const auto firstVisible = begin_;
+    const auto lastVisible = end_;
     QMenu m(this);auto *reset=m.addAction(tr("Show all days"));auto *left=m.addAction(tr("Earlier days"));auto *right=m.addAction(tr("Later days"));m.addSeparator();auto *table=m.addAction(QCoreApplication::translate("ChartData","View data table"));auto *csv=m.addAction(QCoreApplication::translate("ChartData","Export all data"));auto *current=m.addAction(QCoreApplication::translate("ChartData","Export visible data"));
     const auto action=m.exec(e->globalPos());if(!action)return;
     if(action==reset){setViewRange(0,days_.size());return;}
     if(action==left||action==right){const auto count=end_-begin_;const auto start=std::clamp(begin_+(action==left?-1:1)*std::max(qsizetype(1),count/2),qsizetype(0),days_.size()-count);setViewRange(start,start+count);return;}
-    QList<QStringList> rows;for(const auto &d:(action==csv?all:visible)){if(d.kinds.isEmpty())rows.append(QStringList{d.date,QString(),QString()});else for(auto i=d.kinds.cbegin();i!=d.kinds.cend();++i)rows.append(QStringList{d.date,i.key(),QString::number(i.value())});}
-    if(action==table)chartdata::table(this,{tr("Date"),tr("Event kind"),tr("Count")},rows);else if(action==csv||action==current)chartdata::exportRows(this,QStringLiteral("date,event_kind,count"),rows,2);
+    const qsizetype first = action == csv ? 0 : firstVisible;
+    const qsizetype last = action == csv ? snapshot.size() : lastVisible;
+    if (action == table) {
+        QList<QStringList> rows;
+        for (auto i = first; i < last; ++i) {
+            const auto &day = snapshot.at(i);
+            if (day.kinds.isEmpty()) rows.append(QStringList{day.date, QString(), QString()});
+            else for (auto kind = day.kinds.cbegin(); kind != day.kinds.cend(); ++kind)
+                rows.append(QStringList{day.date, kind.key(), QString::number(kind.value())});
+        }
+        chartdata::table(this, {tr("Date"), tr("Event kind"), tr("Count")}, rows);
+        return;
+    }
+    if (action != csv && action != current) return;
+
+    qsizetype count = 0;
+    for (auto i = first; i < last; ++i)
+        count += std::max(qsizetype(1), snapshot.at(i).kinds.size());
+    if (count == 0) return;
+
+    // The CSV writer calls rows in order, including across progress batches.
+    auto dayIndex = first;
+    auto kind = snapshot.at(dayIndex).kinds.cbegin();
+    writeCsv(this, QCoreApplication::translate("ChartData", "Export chart data"),
+        QStringLiteral("date,event_kind,count"), count, [&](QTextStream &out, qsizetype) {
+            const auto &day = snapshot.at(dayIndex);
+            if (kind == day.kinds.cend()) {
+                writeTextFields(out, {day.date, QString(), QString()}, 2);
+            } else {
+                writeTextFields(out, {day.date, kind.key(), QString::number(kind.value())}, 2);
+                ++kind;
+            }
+            if (kind == day.kinds.cend() && ++dayIndex < last)
+                kind = snapshot.at(dayIndex).kinds.cbegin();
+        });
 }
