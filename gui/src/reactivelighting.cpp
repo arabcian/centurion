@@ -486,17 +486,13 @@ void ReactiveLighting::renderAudio() {
     }
 }
 
-bool ReactiveLighting::screenDue() const {
-    return !screenRate_.isValid() || screenRate_.elapsed() + FrameSlackMs >= layout_.intervalMs;
-}
-
 void ReactiveLighting::startPortal() {
     if (!portal_) {
         portal_ = new ScreenPortal(this);
+        // Every picture replaces the last one kept: it is drawn at once when the controller is ready, and
+        // by the tick otherwise, so the final picture of a change is never lost to the rate limit.
         connect(portal_, &ScreenPortal::frame, this, [this](const QImage &image) {
-            if (!usesScreen(mode_) || !screenDue()) return;
-            screenRate_.start();
-            screenImage(image);
+            if (usesScreen(mode_)) screenImage(image);
         });
         // A restore at login tries again when the portal itself was not reachable yet. An answer of the
         // desktop (dialog dismissed, refused) is final: a retry would only open the chooser again.

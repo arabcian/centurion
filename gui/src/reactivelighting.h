@@ -39,7 +39,6 @@ private:
     void renderAudio();
     bool submitFrame(const QByteArray &frame);
     void captureScreen();
-    bool screenDue() const;
     void startPortal();
     void screenImage(const QImage &image);
     void renderScreen();
