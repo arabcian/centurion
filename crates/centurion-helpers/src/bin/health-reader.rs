@@ -63,6 +63,10 @@ fn main() {
         centurion_helpers::watchdog(15);
         std::process::exit(centurion_helpers::finish(centurion_helpers::tools::pcie_targets()));
     }
+    if req["op"].as_str() == Some("nvme_thermal") {
+        centurion_helpers::watchdog(105);
+        std::process::exit(centurion_helpers::finish(centurion_helpers::health_nvme::thermal_report()));
+    }
     if req["op"].as_str() == Some("nvme_deep") {
         std::process::exit(centurion_helpers::finish(centurion_helpers::health_nvme::report()));
     }

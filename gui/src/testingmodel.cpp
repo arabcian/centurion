@@ -1,0 +1,449 @@
+#include "testingmodel.h"
+
+#include "diagsources.h"
+
+#include <QCoreApplication>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusReply>
+#include <QDir>
+#include <QFileInfo>
+#include <QJsonValue>
+#include <QRegularExpression>
+#include <algorithm>
+#include <cmath>
+#include <tuple>
+
+namespace healthtesting {
+namespace {
+class Text { Q_DECLARE_TR_FUNCTIONS(HealthTesting) };
+
+QString rd(const QString &root, const QString &path) { return diagsrc::read(root + path, 4096); }
+QString shown(const QString &v) { return v.isEmpty() ? Text::tr("Unknown") : v; }
+
+diag::Report report(const QString &code, const QString &title) {
+    diag::Report out;
+    out.code = QStringLiteral("testing-") + code;
+    out.title = title;
+    return out;
+}
+
+bool samePower(const PowerSample &a, const PowerSample &b) {
+    return !a.boot.isEmpty() && a.boot == b.boot && !a.supply.isEmpty() && a.supply == b.supply
+        && !a.profile.isEmpty() && a.profile == b.profile;
+}
+
+std::optional<double> number(const QJsonValue &v) {
+    if (!v.isDouble() || !std::isfinite(v.toDouble())) return {};
+    return v.toDouble();
+}
+
+QString countDelta(const QJsonValue &before, const QJsonValue &after) {
+    const auto a = number(before), b = number(after);
+    if (!a || !b || *a < 0 || *b < *a) return Text::tr("Unknown");
+    return QString::number(*b - *a, 'f', 0);
+}
+
+struct Draw {
+    double median = 0, spread = 0;
+};
+std::optional<Draw> draw(const QList<PowerSample> &samples) {
+    if (samples.size() < 5 || samples.first().supply != QLatin1String("battery")) return {};
+    QList<double> watts;
+    for (const auto &sample : samples) {
+        if (!samePower(samples.first(), sample) || !sample.watts || !std::isfinite(*sample.watts)) return {};
+        watts.append(*sample.watts);
+    }
+    std::sort(watts.begin(), watts.end());
+    const qsizetype mid = watts.size() / 2;
+    return Draw{(watts.at(mid) + watts.at((watts.size() - 1) / 2)) / 2, watts.last() - watts.first()};
+}
+
+struct Parameter {
+    const char *key;
+    const char *purpose;
+};
+const Parameter parameters[] = {
+    {"S0ixPowerManagementVideoMemoryThreshold", QT_TRANSLATE_NOOP("HealthTesting", "Compare suspend and resume with S0ix enabled, using the same VRAM load.")},
+    {"EnablePCIeErrorRecovery", QT_TRANSLATE_NOOP("HealthTesting", "Compare naturally occurring AER and Xid events across otherwise equivalent runs.")},
+    {"RestrictProfilingToAdminUsers", QT_TRANSLATE_NOOP("HealthTesting", "Check the required profiler as your normal user. Relaxing the restriction grants wider access to GPU performance counters.")},
+    {"EnableGpuFirmwareLogs", QT_TRANSLATE_NOOP("HealthTesting", "Check whether firmware messages add useful context to a repeatable GSP problem.")},
+};
+
+QString scalar(const QString &value) {
+    static const QRegularExpression pattern(QStringLiteral(R"(^(?:[0-9]{1,20}|0[xX][0-9a-fA-F]{1,16}|[YNyn])$)"));
+    if (!pattern.match(value).hasMatch()) return {};
+    if (value.compare(QLatin1String("y"), Qt::CaseInsensitive) == 0) return QStringLiteral("1");
+    if (value.compare(QLatin1String("n"), Qt::CaseInsensitive) == 0) return QStringLiteral("0");
+    bool ok = false;
+    const auto n = value.toULongLong(&ok, value.startsWith(QLatin1String("0x"), Qt::CaseInsensitive) ? 16 : 10);
+    return ok ? QString::number(n) : QString();
+}
+
+QString hex(uint code) { return QStringLiteral("0x%1").arg(code, 2, 16, QLatin1Char('0')).toUpper().replace(QLatin1String("0X"), QLatin1String("0x")); }
+}
+
+PowerSample powerSample(const QString &root) {
+    PowerSample out;
+    out.boot = rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"));
+    const QString base = QStringLiteral("/sys/class/platform-profile");
+    const QStringList handlers = diagsrc::dir(root + base, {QStringLiteral("platform-profile-*")}, 128);
+    for (const QString &handler : handlers) {
+        const QString folder = base + QLatin1Char('/') + handler;
+        if (rd(root, folder + QStringLiteral("/name")) == QLatin1String("lenovo-wmi-gamezone")) {
+            out.profile = rd(root, folder + QStringLiteral("/profile"));
+            break;
+        }
+    }
+    if (out.profile.isEmpty()) out.profile = rd(root, QStringLiteral("/sys/firmware/acpi/platform_profile"));
+
+    bool external = false, discharging = false, complete = true, otherBattery = false;
+    double watts = 0;
+    const QString ps = QStringLiteral("/sys/class/power_supply/");
+    for (const QString &name : diagsrc::dir(root + ps, {QStringLiteral("*")}, 64)) {
+        const QString path = ps + name;
+        if (rd(root, path + QStringLiteral("/scope")) == QLatin1String("Device")) continue;
+        const QString type = rd(root, path + QStringLiteral("/type"));
+        if (type != QLatin1String("Battery")) {
+            external |= rd(root, path + QStringLiteral("/online")) == QLatin1String("1");
+            continue;
+        }
+        if (rd(root, path + QStringLiteral("/present")) == QLatin1String("0")) continue;
+        const QString status = rd(root, path + QStringLiteral("/status"));
+        if (status != QLatin1String("Discharging")) {
+            otherBattery |= status != QLatin1String("Not charging") && status != QLatin1String("Full");
+            continue;
+        }
+        discharging = true;
+        bool ok = false;
+        const double power = rd(root, path + QStringLiteral("/power_now")).toDouble(&ok);
+        if (ok && power > 0 && std::isfinite(power)) watts += power / 1e6;
+        else {
+            bool currOk = false, voltOk = false;
+            const double curr = rd(root, path + QStringLiteral("/current_now")).toDouble(&currOk);
+            const double volt = rd(root, path + QStringLiteral("/voltage_now")).toDouble(&voltOk);
+            if (currOk && voltOk && curr != 0 && volt > 0 && std::isfinite(curr * volt)) watts += std::abs(curr) * volt / 1e12;
+            else complete = false;
+        }
+    }
+    if (external) out.supply = QStringLiteral("AC");
+    else if (discharging) {
+        out.supply = QStringLiteral("battery");
+        if (complete && !otherBattery) out.watts = watts;
+    }
+    return out;
+}
+
+diag::Report pcieComparison(const LinkRun &a, const LinkRun &b) {
+    auto out = report(QStringLiteral("pcie"), Text::tr("PCIe Link Experiment"));
+    const auto &latest = a.captureOrder > b.captureOrder ? a : b;
+    out.tables = latest.report.tables;
+    const QString error = b.targetsError.isEmpty() ? a.targetsError : b.targetsError;
+    if (!error.isEmpty()) out.add(diag::Level::Unknown, Text::tr("Target register read unavailable"), error);
+    if (a.power.isEmpty() || b.power.isEmpty()) {
+        out.add(diag::Level::Info, Text::tr("Capture both A and B to compare readings."));
+        return out;
+    }
+
+    const auto valuesA = draw(a.power), valuesB = draw(b.power);
+    const auto linksA = a.snapshot.value(QStringLiteral("links")).toObject();
+    const auto linksB = b.snapshot.value(QStringLiteral("links")).toObject();
+    const bool context = samePower(a.power.first(), b.power.first()) &&
+        std::all_of(a.power.cbegin(), a.power.cend(), [&](const auto &s) { return samePower(s, a.power.first()); }) &&
+        std::all_of(b.power.cbegin(), b.power.cend(), [&](const auto &s) { return samePower(s, a.power.first()); });
+    diag::Table links;
+    links.title = Text::tr("Matching Endpoints");
+    links.headers = {Text::tr("Endpoint"), Text::tr("Link A"), Text::tr("Link B"), Text::tr("Target A → B"), Text::tr("AER increase (corr / non-fatal / fatal)")};
+    QSet<QString> changedPorts;
+    bool errors = false;
+    for (auto it = linksA.begin(); it != linksA.end() && context; ++it) {
+        const auto first = it.value().toObject(), last = linksB.value(it.key()).toObject();
+        const QString id = first.value(QStringLiteral("identity")).toString();
+        if (id.isEmpty() || id != last.value(QStringLiteral("identity")).toString()) continue;
+        const QString firstTarget = first.value(QStringLiteral("target_speed")).toString(), lastTarget = last.value(QStringLiteral("target_speed")).toString();
+        const QString port = first.value(QStringLiteral("port")).toString();
+        if (!port.isEmpty() && port == last.value(QStringLiteral("port")).toString()
+            && !firstTarget.isEmpty() && !lastTarget.isEmpty() && firstTarget != lastTarget) changedPorts.insert(port);
+        QStringList deltas;
+        const bool reverse = a.captureOrder > b.captureOrder;
+        const auto firstAER = (reverse ? last : first).value(QStringLiteral("aer")).toString().split(QStringLiteral(" / "));
+        const auto lastAER = (reverse ? first : last).value(QStringLiteral("aer")).toString().split(QStringLiteral(" / "));
+        for (int i = 0; i < 3; ++i) {
+            bool x = false, y = false;
+            const auto start = firstAER.value(i).toULongLong(&x), end = lastAER.value(i).toULongLong(&y);
+            if (x && y && end >= start) { deltas << QString::number(end - start); errors |= end > start; }
+            else deltas << Text::tr("Unknown");
+        }
+        links.add({it.key(), shown(first.value(QStringLiteral("link")).toString()), shown(last.value(QStringLiteral("link")).toString()),
+                   QStringLiteral("%1 → %2").arg(shown(firstTarget), shown(lastTarget)), deltas.join(QStringLiteral(" / "))});
+    }
+    if (!links.rows.isEmpty()) out.tables.prepend(links);
+    if (!context) out.add(diag::Level::Unknown, Text::tr("Power source, profile or boot differed or was unverified."));
+    else if (changedPorts.isEmpty()) out.add(diag::Level::Info, Text::tr("No configured target change was verified on a matching endpoint."));
+    else if (changedPorts.size() > 1) out.add(diag::Level::Review, Text::tr("More than one port target changed."));
+    if (errors) out.add(diag::Level::Review, Text::tr("One or more PCIe error counters increased between captures."));
+    if (context && valuesA && valuesB) {
+        const double delta = valuesB->median - valuesA->median;
+        const double noise = std::max({0.5, valuesA->spread, valuesB->spread});
+        QString conclusion;
+        if (changedPorts.size() != 1) conclusion = Text::tr("A power effect cannot be linked to a single verified target change.");
+        else if (std::abs(delta) > noise)
+            conclusion = Text::tr("The difference exceeds the observed variation. Repeat in B/A order under the same workload before drawing a conclusion.");
+        else conclusion = Text::tr("The difference is within the observed variation or 0.5 W.");
+        out.add(diag::Level::Info, Text::tr("Battery draw A %1 W · B %2 W · Δ %3 W")
+            .arg(valuesA->median, 0, 'f', 1).arg(valuesB->median, 0, 'f', 1).arg(delta, 0, 'f', 1), conclusion);
+    } else out.add(diag::Level::Unknown, Text::tr("Comparable battery draw was unavailable."));
+    return out;
+}
+
+diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now) {
+    auto out = report(QStringLiteral("nvme"), Text::tr("NVMe Thermal Experiment"));
+    diag::Table table;
+    table.title = Text::tr("Controller Thermal Settings");
+    table.headers = {Text::tr("Controller"), Text::tr("HCTM"), Text::tr("Allowed range"), Text::tr("Warning / critical"), Text::tr("Active T1 / T2"),
+                     Text::tr("Temperature"), Text::tr("Headroom"), Text::tr("New T1 / T2 events")};
+    const auto temperature = [](const QJsonValue &v, bool threshold) {
+        const auto n = number(v);
+        if (!n) return Text::tr("Unknown");
+        if (threshold && *n == 0) return Text::tr("Off");
+        return Text::tr("%1 °C").arg(*n - (threshold ? 273.0 : 0.0), 0, 'f', 0);
+    };
+    QMap<QString, QJsonObject> saved;
+    const QString boot = now.value(QStringLiteral("boot")).toString();
+    if (!boot.isEmpty() && boot == before.value(QStringLiteral("boot")).toString())
+        for (const auto &item : before.value(QStringLiteral("controllers")).toArray()) {
+            const auto d = item.toObject();
+            const QString id = d.value(QStringLiteral("identity")).toString();
+            if (!id.isEmpty()) saved.insert(id, d);
+        }
+    for (const auto &item : now.value(QStringLiteral("controllers")).toArray()) {
+        const auto dev = item.toObject(), thermal = dev.value(QStringLiteral("thermal")).toObject(), smart = dev.value(QStringLiteral("smart")).toObject();
+        const auto previous = saved.value(dev.value(QStringLiteral("identity")).toString());
+        const bool matching = previous.value(QStringLiteral("model")) == dev.value(QStringLiteral("model"))
+            && previous.value(QStringLiteral("firmware")) == dev.value(QStringLiteral("firmware"));
+        const auto old = matching ? previous.value(QStringLiteral("smart")).toObject() : QJsonObject{};
+        const auto name = dev.value(QStringLiteral("name")).toString();
+        const auto cap = thermal.value(QStringLiteral("supported"));
+        const auto t1 = thermal.value(QStringLiteral("tmt1_k")), t2 = thermal.value(QStringLiteral("tmt2_k"));
+        const auto temp = smart.value(QStringLiteral("temp_c"));
+        double limit = 0;
+        for (const auto &v : {t1, t2, thermal.value(QStringLiteral("warning_k"))}) {
+            const double candidate = v.toDouble();
+            if (candidate > 0 && (limit == 0 || candidate < limit)) limit = candidate;
+        }
+        QString headroom = Text::tr("Unknown");
+        if (limit > 0 && number(temp)) headroom = Text::tr("%1 °C").arg(limit - 273.0 - temp.toDouble(), 0, 'f', 0);
+        const auto pair = [&](const char *x, const char *y) {
+            return QStringLiteral("%1 / %2").arg(temperature(thermal.value(QLatin1String(x)), true),
+                                                  temperature(thermal.value(QLatin1String(y)), true));
+        };
+        table.add({name, cap.isBool() ? (cap.toBool() ? Text::tr("Supported") : Text::tr("Unsupported")) : Text::tr("Unknown"),
+                   pair("min_k","max_k"), pair("warning_k","critical_k"), pair("tmt1_k","tmt2_k"),
+                   temperature(temp, false), headroom,
+                   QStringLiteral("%1 / %2").arg(countDelta(old.value(QStringLiteral("throttle_light")), smart.value(QStringLiteral("throttle_light"))),
+                        countDelta(old.value(QStringLiteral("throttle_heavy")), smart.value(QStringLiteral("throttle_heavy"))))});
+        const auto status = thermal.value(QStringLiteral("status")).toString();
+        const auto min = number(thermal.value(QStringLiteral("min_k")));
+        const auto max = number(thermal.value(QStringLiteral("max_k")));
+        const auto outside = [&](const QJsonValue &value) {
+            const auto kelvin = number(value);
+            return min && max && kelvin && *kelvin > 0 && (*kelvin < *min || *kelvin > *max);
+        };
+        if (outside(t1) || outside(t2) || (t1.toDouble() > 0 && t2.toDouble() > 0 && t1.toDouble() > t2.toDouble()))
+            out.add(diag::Level::Review, Text::tr("%1 reports unexpected active thermal thresholds.").arg(name));
+        if (!status.isEmpty()) out.add(diag::Level::Unknown, name, status);
+        if (thermal.isEmpty()) out.add(diag::Level::Unknown, name, dev.value(QStringLiteral("smart_status")).toString());
+    }
+    table.note = Text::tr("Headroom uses the lowest readable enabled threshold or warning temperature. Counter deltas require the same controller and boot.");
+    if (table.rows.isEmpty()) out.add(diag::Level::Unknown, Text::tr("No NVMe controller was found."));
+    else out.tables << table;
+    return out;
+}
+
+QJsonObject nvidiaSnapshot(const QString &root) {
+    QMap<QString, QString> proc;
+    for (const auto &line : diagsrc::read(root + QStringLiteral("/proc/driver/nvidia/params"), 16384).split(QLatin1Char('\n'))) {
+        const auto colon = line.indexOf(QLatin1Char(':'));
+        if (colon > 0) proc.insert(line.left(colon).trimmed(), scalar(line.mid(colon + 1).trimmed().remove(QLatin1Char('"'))));
+    }
+    const auto running = [&](const QString &key) {
+        const QString base = QStringLiteral("/sys/module/nvidia/parameters/");
+        QString value, source;
+        for (const QString &filename : {QStringLiteral("NVreg_") + key, key}) {
+            const QString path = base + filename;
+            if (value.isEmpty() && QFileInfo::exists(root + path)) {
+                value = scalar(rd(root, path));
+                source = value.isEmpty() ? QStringLiteral("unreadable") : QStringLiteral("sysfs");
+            }
+        }
+        if (value.isEmpty()) {
+            value = proc.value(key);
+            if (!value.isEmpty()) source = QStringLiteral("procfs");
+        }
+        return QJsonObject{{"value", value}, {"source", source}};
+    };
+    QJsonObject fields;
+    for (const auto &param : parameters) fields.insert(QLatin1String(param.key), running(QLatin1String(param.key)));
+    return QJsonObject{{"version", rd(root, QStringLiteral("/sys/module/nvidia/version"))},
+                       {"boot", rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"))},
+                       {"s0ix", running(QStringLiteral("EnableS0ixPowerManagement")).value(QStringLiteral("value"))},
+                       {"options", fields}};
+}
+
+diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now) {
+    auto out = report(QStringLiteral("nvidia"), Text::tr("NVIDIA Driver Options"));
+    diag::Table table;
+    table.title = Text::tr("Running Module Values");
+    table.headers = {Text::tr("Parameter"), Text::tr("Baseline"), Text::tr("Running"), Text::tr("Source"), Text::tr("How to test")};
+    const auto a = before.value(QStringLiteral("options")).toObject(), b = now.value(QStringLiteral("options")).toObject();
+    for (const auto &p : parameters) {
+        const QString key = QLatin1String(p.key);
+        const auto current = b.value(key).toObject();
+        const QString first = scalar(a.value(key).toObject().value(QStringLiteral("value")).toString());
+        const QString last = scalar(current.value(QStringLiteral("value")).toString());
+        const QString source = current.value(QStringLiteral("source")).toString();
+        table.add({QStringLiteral("NVreg_") + key, shown(first), shown(last),
+                   source == QLatin1String("unreadable") ? Text::tr("Unreadable") : shown(source), Text::tr(p.purpose)},
+                  !first.isEmpty() && !last.isEmpty() && first != last ? diag::Level::Review : diag::Level::Info);
+    }
+    const QString v0 = before.value(QStringLiteral("version")).toString(), v1 = now.value(QStringLiteral("version")).toString();
+    if (v1.isEmpty()) out.add(diag::Level::Unknown, Text::tr("Running NVIDIA module version unavailable."));
+    else if (!v0.isEmpty() && v0 != v1) out.add(diag::Level::Review, Text::tr("Driver version changed from %1 to %2.").arg(v0, v1));
+    else out.add(diag::Level::Info, Text::tr("Running driver %1").arg(v1));
+    const QString boot = now.value(QStringLiteral("boot")).toString();
+    if (!boot.isEmpty() && boot == before.value(QStringLiteral("boot")).toString())
+        out.add(diag::Level::Info, Text::tr("Baseline and current values were read in the same boot."));
+    if (now.value(QStringLiteral("s0ix")).toString() == QLatin1String("0"))
+        out.add(diag::Level::Info, Text::tr("S0ix is disabled. This run cannot evaluate its VRAM threshold."));
+    out.tables << table;
+    return out;
+}
+
+LimitSample limitSample() {
+    LimitSample out;
+    out.power = powerSample();
+    const QString base = QStringLiteral("/sys/class/firmware-attributes/");
+    for (const auto &id : diagsrc::dir(base, {QStringLiteral("lenovo-wmi-other-*")}, 8)) {
+        for (const auto *key : {"ppt_pl1_spl", "ppt_pl2_sppt", "ppt_pl3_fppt", "ppt_cpu_cl",
+                                "gpu_nv_ctgp", "gpu_nv_ppab", "gpu_nv_cpu_boost", "gpu_nv_ac_offset"}) {
+            const QString path = base + id + QStringLiteral("/attributes/") + QLatin1String(key) + QStringLiteral("/current_value");
+            bool ok = false;
+            const auto watts = diagsrc::read(path, 80).toInt(&ok);
+            if (ok && watts >= 0) out.limits.insert(id + QLatin1Char('/') + QLatin1String(key), QString::number(watts));
+        }
+    }
+    if (!samePower(out.power, powerSample())) out.power.supply.clear();
+    const QString pmf = QStringLiteral("/sys/bus/platform/drivers/amd-pmf");
+    const auto devices = diagsrc::dir(pmf, {QStringLiteral("AMDI*")}, 16);
+    out.actors.insert(QStringLiteral("AMD PMF"), devices.join(QStringLiteral(", ")));
+    out.actors.insert(QStringLiteral("amd_pmf"), QFileInfo::exists(QStringLiteral("/sys/module/amd_pmf")) ? Text::tr("Module present") : QString());
+    for (const char *key : {"smart_pc_support", "pb_actions_ms", "metrics_table_loop_ms"}) {
+        const auto value = scalar(diagsrc::read(QStringLiteral("/sys/module/amd_pmf/parameters/") + QLatin1String(key), 80));
+        out.actors.insert(QStringLiteral("amd_pmf/") + QLatin1String(key), value);
+    }
+    const auto bus = QDBusConnection::systemBus();
+    const auto request = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"),
+        QStringLiteral("/org/freedesktop/DBus"), QStringLiteral("org.freedesktop.DBus"), QStringLiteral("ListNames"));
+    const QDBusReply<QStringList> reply = bus.call(request, QDBus::Block, 250);
+    const auto names = reply.value();
+    const bool ppd = names.contains(QStringLiteral("org.freedesktop.UPower.PowerProfiles")) ||
+                     names.contains(QStringLiteral("net.hadess.PowerProfiles"));
+    out.actors.insert(QStringLiteral("power-profiles-daemon"), reply.isValid() ? (ppd ? Text::tr("D-Bus service present") : Text::tr("D-Bus service absent")) : QString());
+    out.actors.insert(QStringLiteral("tuned"), reply.isValid() ? (names.contains(QStringLiteral("com.redhat.tuned")) ? Text::tr("D-Bus service present") : Text::tr("D-Bus service absent")) : QString());
+    return out;
+}
+
+diag::Report firmwareLimits(const QList<LimitSample> &samples) {
+    auto out = report(QStringLiteral("limits"), Text::tr("Firmware Limit Drift"));
+    if (samples.isEmpty()) return out;
+    diag::Table actors, changes, limits;
+    limits.title = Text::tr("Last Readable Firmware Limits");
+    limits.headers = {Text::tr("Limit"), Text::tr("Last reading (W)")};
+    actors.title = Text::tr("Visible Power Policy Interfaces");
+    actors.headers = {Text::tr("Interface"), Text::tr("Last reading")};
+    const auto &last = samples.last();
+    for (auto it = last.limits.cbegin(); it != last.limits.cend(); ++it) limits.add({it.key(), it.value()});
+    for (auto it = last.actors.cbegin(); it != last.actors.cend(); ++it) actors.add({it.key(), shown(it.value())});
+    changes.title = Text::tr("Changes That Persisted in a Second Sample");
+    changes.headers = {Text::tr("Sample"), Text::tr("Limit"), Text::tr("Previous (W)"), Text::tr("New (W)"), Text::tr("Context")};
+    for (qsizetype i = 1; i + 1 < samples.size(); ++i) {
+        const auto &a = samples.at(i - 1), &b = samples.at(i), &c = samples.at(i + 1);
+        if (b.power.boot.isEmpty() || b.power.boot != a.power.boot || b.power.boot != c.power.boot) continue;
+        for (auto it = b.limits.cbegin(); it != b.limits.cend(); ++it) {
+            const QString prev = a.limits.value(it.key());
+            if (prev.isEmpty() || prev == it.value() || c.limits.value(it.key()) != it.value()) continue;
+            const bool stable = samePower(a.power, b.power) && samePower(b.power, c.power);
+            changes.add({QString::number(i + 1), it.key(), prev, it.value(),
+                         stable ? Text::tr("Same profile and power source") : Text::tr("Profile or power source changed or is unknown")},
+                        stable ? diag::Level::Review : diag::Level::Info);
+        }
+    }
+    out.tables << actors;
+    if (!limits.rows.isEmpty()) out.tables << limits;
+    if (!changes.rows.isEmpty()) out.tables << changes;
+    else out.add(samples.size() < 3 || last.limits.isEmpty() ? diag::Level::Unknown : diag::Level::Info,
+                 samples.size() < 3 || last.limits.isEmpty() ? Text::tr("Not enough readable samples.") : Text::tr("No persistent limit change observed."));
+    out.limits << Text::tr("Visible modules and D-Bus services are candidates. Samples do not identify which process or firmware changed a limit.");
+    return out;
+}
+
+bool WmiEvent::operator<(const WmiEvent &other) const {
+    return std::tie(deviceClass, busId, type) < std::tie(other.deviceClass, other.busId, other.type);
+}
+
+QMap<uint, QStringList> wmiInventory(const QString &root) {
+    const QString base = QStringLiteral("/sys/bus/wmi/devices/");
+    const QRegularExpression guid(QStringLiteral(R"(^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$)"));
+    QMap<uint, QStringList> out;
+    for (const auto &device : diagsrc::dir(root + base, {QStringLiteral("*")}, 256)) {
+        if (!guid.match(device).hasMatch()) continue;
+        bool ok = false;
+        const uint code = rd(root, base + device + QStringLiteral("/notify_id")).toUInt(&ok, 16);
+        if (ok && code <= 255) out[code] << device;
+    }
+    return out;
+}
+
+diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow &idle,
+                       const QList<WmiWindow> &actions, const QString &action) {
+    auto out = report(QStringLiteral("wmi"), Text::tr("WMI Event Correlation"));
+    diag::Table summary, events, advertised;
+    summary.title = Text::tr("Capture Windows");
+    summary.headers = {Text::tr("Window"), Text::tr("Distinct notifications"), Text::tr("Observed capture gaps"), Text::tr("Complete")};
+    auto append = [&](const QString &label, const WmiWindow &window) {
+        summary.add({label, QString::number(window.counts.size()), QString::number(window.gaps), window.complete ? Text::tr("Yes") : Text::tr("No")});
+    };
+    append(Text::tr("Idle"), idle);
+    QMap<WmiEvent, int> observed;
+    bool valid = idle.complete && idle.gaps == 0 && actions.size() >= 2;
+    for (qsizetype i = 0; i < actions.size(); ++i) {
+        const auto &window = actions.at(i);
+        append(Text::tr("%1 · %2").arg(action).arg(i + 1), window);
+        valid &= window.complete && window.gaps == 0;
+        for (auto it = window.counts.cbegin(); it != window.counts.cend(); ++it) ++observed[it.key()];
+    }
+    events.title = Text::tr("Action Notifications");
+    events.headers = {Text::tr("Class / bus ID"), Text::tr("Type"), Text::tr("Action windows"), Text::tr("Idle count"), Text::tr("Matching GUIDs"), Text::tr("Assessment")};
+    int candidates = 0;
+    for (auto it = observed.cbegin(); it != observed.cend(); ++it) {
+        const auto &key = it.key();
+        const int background = idle.counts.value(key);
+        const auto guids = inventory.value(key.type);
+        const bool candidate = valid && !guids.isEmpty() && it.value() == actions.size() && background == 0;
+        candidates += int(candidate);
+        events.add({key.deviceClass + QStringLiteral(" / ") + key.busId, hex(key.type), QString::number(it.value()),
+                    QString::number(background), guids.isEmpty() ? Text::tr("Unknown") : guids.join(QStringLiteral(", ")),
+                    candidate ? Text::tr("Repeatable candidate") : Text::tr("Unconfirmed")});
+    }
+    advertised.title = Text::tr("Firmware Notification Inventory");
+    advertised.headers = {Text::tr("Notify ID"), Text::tr("Advertised GUIDs")};
+    for (auto it = inventory.cbegin(); it != inventory.cend(); ++it) advertised.add({hex(it.key()), it.value().join(QStringLiteral(", "))});
+    out.tables << summary;
+    if (!events.rows.isEmpty()) out.tables << events;
+    if (!advertised.rows.isEmpty()) out.tables << advertised;
+    if (!valid) out.add(diag::Level::Unknown, Text::tr("A complete idle window and two complete action windows without capture gaps are required."));
+    else out.add(diag::Level::Info, candidates ? Text::tr("Repeatable candidates: %1").arg(candidates) : Text::tr("No repeatable GUID candidate was isolated."));
+    out.limits << Text::tr("A matching code is a candidate. Several GUIDs may share a code, and observations do not prove what caused a notification.");
+    return out;
+}
+}

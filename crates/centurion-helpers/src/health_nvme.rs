@@ -1,10 +1,10 @@
-//! H06: on-demand bounded, read-only NVMe SMART/Error Information Log.
+//! Bounded, read-only NVMe SMART, Error Information Log and thermal settings.
 //! Never accepts user-supplied device paths or executes a shell. Does not
 //! perform self-tests, format, sanitize, firmware updates or feature writes.
 use serde_json::{json, Map, Value};
 use std::io::Read;
 use std::sync::mpsc;
-use std::os::unix::fs::FileTypeExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -30,8 +30,11 @@ fn query(bin: &str, operation: &str, device: &str) -> Result<Value, &'static str
         .args(match operation {
             "smart-log" => vec!["smart-log", device, "-o", "json"],
             "error-log" => vec!["error-log", device, "-e", "16", "-o", "json"],
+            "id-ctrl" => vec!["id-ctrl", device, "-o", "json"],
+            "hctm" => vec!["get-feature", device, "-f", "0x10", "-s", "0", "-o", "json"],
             _ => return Err("unsupported operation"),
         })
+        .env("LC_ALL", "C")
         .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
         .spawn().map_err(|_| "nvme-cli could not start")?;
     // Drain stdout concurrently with wait: nvme-cli JSON can exceed the OS
@@ -58,6 +61,7 @@ fn query(bin: &str, operation: &str, device: &str) -> Result<Value, &'static str
     let raw = receiver.recv_timeout(Duration::from_millis(300))
         .map_err(|_| "NVMe stdout collection timed out")??;
     if raw.len() as u64 > MAX_OUTPUT { return Err("NVMe log exceeds bounded output size"); }
+    if operation == "hctm" { return hctm_json(&raw); }
     serde_json::from_slice(&raw).map_err(|_| "NVMe CLI returned invalid JSON")
 }
 
@@ -108,7 +112,39 @@ fn error_entries(v: &Value) -> Option<Vec<Value>> {
         Value::Object(o)
     }).collect())
 }
-fn collect(root: &Path, exe: Option<&str>) -> Value {
+fn thermal_identify(v: &Value) -> Value {
+    let mut out = Map::new();
+    if let Some(mask) = num(&v["hctma"]).filter(|v| v.fract() == 0.0 && (0.0..=65535.0).contains(v)) {
+        out.insert("supported".into(), json!((mask as u16 & 1) != 0));
+    }
+    for (field, key) in [("mntmt", "min_k"), ("mxtmt", "max_k"), ("wctemp", "warning_k"), ("cctemp", "critical_k")] {
+        if let Some(k) = num(&v[field]).filter(|v| v.fract() == 0.0 && (1.0..=65535.0).contains(v)) {
+            out.insert(key.into(), json!(k as u16));
+        }
+    }
+    Value::Object(out)
+}
+
+fn hctm_current(v: &Value) -> Option<(u16, u16)> {
+    let result = ["Current", "current", "value", "result"].iter()
+        .find_map(|key| v.get(*key).and_then(num))?;
+    if result.fract() != 0.0 || !(0.0..=u32::MAX as f64).contains(&result) { return None; }
+    let bits = result as u32;
+    Some(((bits >> 16) as u16, bits as u16))
+}
+
+// Recent nvme-cli prints a result object followed by a second object with
+// human-readable fields. Older versions print only the result object.
+fn hctm_json(raw: &[u8]) -> Result<Value, &'static str> {
+    let mut current = None;
+    for item in serde_json::Deserializer::from_slice(raw).into_iter::<Value>() {
+        let item = item.map_err(|_| "NVMe CLI returned invalid feature JSON")?;
+        if current.is_none() && hctm_current(&item).is_some() { current = Some(item); }
+    }
+    current.ok_or("Current HCTM thresholds not present in feature JSON")
+}
+
+fn collect(root: &Path, exe: Option<&str>, thermal: bool) -> Value {
     let sys=root.join("sys/class/nvme");
     let mut found=Vec::new();
     if let Ok(dir)=std::fs::read_dir(sys) {
@@ -127,36 +163,82 @@ fn collect(root: &Path, exe: Option<&str>) -> Value {
         // Only canonical /dev/nvme<digits> character devices. Symlink paths,
         // missing devices and unusable states remain UNKNOWN.
         let path=PathBuf::from(format!("/dev/{name}"));
-        let valid = path.symlink_metadata().ok().is_some_and(|m| m.file_type().is_char_device());
+        let node = path.symlink_metadata().ok().filter(|m| m.file_type().is_char_device());
+        let sysfs = thermal.then(|| base.metadata().ok()).flatten();
         let mut c=json!({"name":name,"state":state,"firmware":fw,"model":model,
             "smart_status":"unavailable", "error_status":"unavailable"});
-        if let Some(bin)=exe.filter(|_|valid && state=="live") {
+        if let Some(bin)=exe.filter(|_|node.is_some() && state=="live") {
             let dev=path.to_string_lossy();
             match query(bin,"smart-log",&dev) {
                 Ok(v) => {c["smart"]=smart_public(&v);c["smart_status"]=json!("read-only NVMe SMART success");},
                 Err(e) => c["smart_status"]=json!(e),
             }
-            match query(bin,"error-log",&dev) {
-                Ok(v) => {
-                    if let Some(entries) = error_entries(&v) {
-                        c["error_log"]=json!({"entries":entries.len(),"items":entries});
-                        c["error_status"]=json!("read-only Error Information Log success");
-                    } else { c["error_status"]=json!("error log format unrecognized; number of entries unknown"); }
-                },
-                Err(e) => c["error_status"]=json!(e),
+            if thermal {
+                let mut t = match query(bin, "id-ctrl", &dev) {
+                    Ok(v) => thermal_identify(&v),
+                    Err(e) => json!({"status": e}),
+                };
+                if t["supported"].as_bool() == Some(true) {
+                    match query(bin, "hctm", &dev).ok().as_ref().and_then(hctm_current) {
+                        Some((first, second)) => { t["tmt1_k"] = json!(first); t["tmt2_k"] = json!(second); }
+                        None => t["status"] = json!("Current HCTM thresholds unavailable"),
+                    }
+                }
+                let stable = match (sysfs, base.metadata().ok(), node.as_ref(), path.symlink_metadata().ok()) {
+                    (Some(first), Some(last), Some(initial), Some(now))
+                        if (first.dev(), first.ino()) == (last.dev(), last.ino()) && now.file_type().is_char_device()
+                            && (now.dev(), now.ino(), now.rdev()) == (initial.dev(), initial.ino(), initial.rdev()) =>
+                        Some(format!("{}:{}", first.dev(), first.ino())),
+                    _ => None,
+                };
+                if let Some(identity) = stable {
+                    c["identity"] = json!(identity);
+                    c["thermal"] = t;
+                } else {
+                    c.as_object_mut().expect("controller object").remove("smart");
+                    c["thermal"] = json!({"status": "Controller identity changed during the read"});
+                }
+            } else {
+                match query(bin, "error-log", &dev) {
+                    Ok(v) => {
+                        if let Some(entries) = error_entries(&v) {
+                            c["error_log"] = json!({"entries":entries.len(),"items":entries});
+                            c["error_status"] = json!("read-only Error Information Log success");
+                        } else { c["error_status"] = json!("error log format unrecognized; number of entries unknown"); }
+                    }
+                    Err(e) => c["error_status"] = json!(e),
+                }
             }
         } else if exe.is_none() { c["smart_status"]=json!("nvme-cli not installed"); }
         else { c["smart_status"]=json!("controller not live or device unavailable"); }
         controllers.push(c);
     }
     json!({"ok":true,"controllers":controllers,"read_only":true,
-       "limits":"Max 8 controllers; at most 16 error entries each; 4s per command; missing fields unknown"})
+       "boot": rd(&root.join("proc/sys/kernel/random/boot_id")),
+       "limits": if thermal { "Max 8 controllers; 4s per query; missing thermal fields unknown" }
+                 else { "Max 8 controllers; at most 16 error entries each; 4s per command; missing fields unknown" }})
 }
-pub fn report() -> Value { collect(Path::new("/"), nvme_binary()) }
+pub fn report() -> Value { collect(Path::new("/"), nvme_binary(), false) }
+pub fn thermal_report() -> Value { collect(Path::new("/"), nvme_binary(), true) }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn thermal_identify_and_current_are_independent() {
+        let data = thermal_identify(&json!({"hctma":"0x1","mntmt":318,"mxtmt":356,"wctemp":356,"cctemp":358,
+                                           "sn":"private"}));
+        assert_eq!(data, json!({"supported":true,"min_k":318,"max_k":356,"warning_k":356,"critical_k":358}));
+        assert_eq!(hctm_current(&json!({"Current":"0x014a0164"})), Some((330,356)));
+        assert_eq!(hctm_current(&json!({"Current":"000000"})), Some((0,0)));
+        assert_eq!(hctm_current(&json!({"Default":"0x014a0164"})), None);
+        assert_eq!(hctm_current(&json!({"Current":-1})), None);
+        let combined = br#"
+            {"name":"Host Controlled Thermal Management","Current":"0x014a0164"}
+            {"Thermal Management Temperature 1 (TMT1)":"330 K","Thermal Management Temperature 2":"356 K"}
+        "#;
+        assert_eq!(hctm_current(&hctm_json(combined).unwrap()), Some((330, 356)));
+        assert!(hctm_json(br#"{"Current":"0x014a0164"}garbage"#).is_err());
+    }
     #[test] fn whitelisted_controller_paths() {
         assert!(controller("nvme0")); assert!(controller("nvme12"));
         for value in ["nvme0n1", "nvme../x", "nvme", "nvme0;reboot", "sda", "nvme1234"] { assert!(!controller(value)); }
@@ -177,7 +259,7 @@ mod tests {
         assert_eq!(e.len(),1);
         assert_eq!(e[0]["status_field"],0x2002);
         assert_eq!(e[0]["error_count"],2);
-        let r=collect(Path::new("/nonexistent-centurion-test"),None);
+        let r=collect(Path::new("/nonexistent-centurion-test"),None,false);
         assert_eq!(r["controllers"].as_array().unwrap().len(),0);
     }
 }

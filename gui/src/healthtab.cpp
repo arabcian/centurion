@@ -17,6 +17,7 @@
 #include "klogpage.h"
 #include "kmsgwake.h"
 #include "kernelparamspage.h"
+#include "testingpage.h"
 #include "lazywidget.h"
 #include "dgpupage.h"
 #include "netpage.h"
@@ -322,6 +323,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     klog_ = new KlogPage;
     addPage(advanced, klog_, tr("Kernel Log"), QStringLiteral("klog"));
     addPage(advanced, new LazyWidget([] { return new KernelParamsPage; }), tr("Kernel Parameters"), QStringLiteral("kernelparams"));
+    addPage(advanced, new LazyWidget([] { return new TestingPage; }), tr("Testing"), QStringLiteral("testing"));
     addPage(hardware, new LazyWidget([] { return new SleepPage; }), tr("Sleep & Wake"), QStringLiteral("sleep"));
     if (BatteryPage::present()) {
         auto *battery = new BatteryPage;

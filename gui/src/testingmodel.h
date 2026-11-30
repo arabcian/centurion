@@ -1,0 +1,50 @@
+#pragma once
+#include "diagreport.h"
+#include <QJsonArray>
+#include <QMap>
+#include <QSet>
+#include <optional>
+
+namespace healthtesting {
+struct PowerSample {
+    QString boot, profile, supply;
+    std::optional<double> watts;
+};
+
+PowerSample powerSample(const QString &root = {});
+
+struct LinkRun {
+    quint64 captureOrder = 0;
+    QList<PowerSample> power;
+    diag::Report report;
+    QJsonObject snapshot;
+    QString targetsError;
+};
+
+diag::Report pcieComparison(const LinkRun &a, const LinkRun &b);
+diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now);
+QJsonObject nvidiaSnapshot(const QString &root = {});
+diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now);
+
+struct LimitSample {
+    PowerSample power;
+    QMap<QString, QString> limits;
+    QMap<QString, QString> actors;
+};
+LimitSample limitSample();
+diag::Report firmwareLimits(const QList<LimitSample> &samples);
+
+struct WmiEvent {
+    QString deviceClass, busId;
+    uint type = 0;
+    bool operator<(const WmiEvent &other) const;
+};
+struct WmiWindow {
+    QMap<WmiEvent, int> counts;
+    bool complete = false;
+    int gaps = 0;
+};
+QMap<uint, QStringList> wmiInventory(const QString &root = {});
+diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow &idle,
+                       const QList<WmiWindow> &actions, const QString &action);
+}

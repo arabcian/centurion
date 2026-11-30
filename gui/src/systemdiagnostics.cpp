@@ -262,7 +262,7 @@ Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *
                       parentStable ? link(portCurrent, portCurrentWidth) : QStringLiteral("—"),
                       known(targetSpeed), parentStable && portActive ? known(cooling.value(parent)) : tr("unknown"),
                       parentStable ? known(parentPower) : tr("unknown"), captureTime}, parentKnown && !parentStable ? Level::Unknown : Level::Info);
-        captured.insert(id, QJsonObject{{"identity", identityKey}, {"capturedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}, {"vendor", vendor}, {"device", device}, {"link", current}, {"maximum", link(linkSpeed(max), mw)}, {"aer", hasAer ? aer.join(QStringLiteral(" / ")) : QString()}});
+        captured.insert(id, QJsonObject{{"identity", identityKey}, {"capturedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}, {"vendor", vendor}, {"device", device}, {"link", current}, {"maximum", link(linkSpeed(max), mw)}, {"target_speed", targetSpeed}, {"port", parentStable ? parent : QString()}, {"aer", hasAer ? aer.join(QStringLiteral(" / ")) : QString()}});
         const QJsonObject old = before.value(id).toObject();
         if (!old.isEmpty()) {
             const QString oldLink = old.value(QStringLiteral("link")).toString();

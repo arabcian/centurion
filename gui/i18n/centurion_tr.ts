@@ -2615,6 +2615,7 @@ Kernel uptime: %2
             <source>The commands Centurion runs and what they print, as in a terminal, with search.</source>
             <translation>Centurion'un çalıştırdığı komutlar ve yazdırdıkları, terminaldeki gibi, arama ile.</translation>
         </message>
+        <message><source>Testing</source><translation>Test</translation></message>
     </context>
     <context>
         <name>HomeTab</name>
@@ -30765,5 +30766,162 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
             <source>%1 · EPP %2 · Boost %3 · cap %4</source>
             <translation>%1 · EPP %2 · Boost %3 · tavan %4</translation>
         </message>
+    </context>
+    <context>
+        <name>TestingPage</name>
+        <message><source>Experimental</source><translation>Deneysel</translation></message>
+        <message><source>Read-only experiments. Features move to their permanent sections once repeatable tests show a benefit.</source><translation>Salt okunur deneyler. Tekrarlanabilir testlerde yararı görülen özellikler kalıcı bölümlerine taşınır.</translation></message>
+        <message><source>PCIe</source><translation>PCIe</translation></message>
+        <message><source>Capture A and B on battery with the same profile and workload. Use the existing NVMe or network link caps to set up a comparison, then repeat with the order reversed. A lower negotiated speed alone is normal at idle.</source><translation>A ve B ölçümlerini pilde, aynı profil ve iş yüküyle alın. Karşılaştırma için mevcut NVMe veya ağ bağlantısı sınırlarını kullanın, sonra ölçüm sırasını tersine çevirin. Boşta bağlantının daha düşük bir hızda çalışması normaldir.</translation></message>
+        <message><source>Capture A</source><translation>A ölçümünü al</translation></message>
+        <message><source>Capture B</source><translation>B ölçümünü al</translation></message>
+        <message><source>Stop</source><translation>Durdur</translation></message>
+        <message><source>Take six battery readings, then read the configured target speeds of active ports.</source><translation>Altı pil ölçümü alır, ardından etkin portların yapılandırılmış hedef hızlarını okur.</translation></message>
+        <message><source>NVMe Thermal</source><translation>NVMe Isı Yönetimi</translation></message>
+        <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. The controller's active thresholds and its supported range are shown separately.</source><translation>Önce boşta, sonra aynı depolama iş yükünün ardından okuyun. Eşiğe kalan sıcaklık farkını ve yeni kısma geçişlerini karşılaştırın. Denetleyicinin etkin eşikleri ve desteklediği aralık ayrı gösterilir.</translation></message>
+        <message><source>Read controllers</source><translation>Denetleyicileri oku</translation></message>
+        <message><source>NVIDIA Options</source><translation>NVIDIA Seçenekleri</translation></message>
+        <message><source>Save a baseline before a driver or module-option change. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events.</source><translation>Sürücüyü veya bir modül seçeneğini değiştirmeden önce referansı kaydedin. Açılıştan sonra tekrar okuyun. Her deneyde tek değişkeni değiştirip uykudan dönüşü, profil oluşturucu erişimini veya çekirdek olaylarını karşılaştırın.</translation></message>
+        <message><source>Read running values</source><translation>Etkin değerleri oku</translation></message>
+        <message><source>Save baseline</source><translation>Referansı kaydet</translation></message>
+        <message><source>A local NVIDIA baseline is saved.</source><translation>Yerel bir NVIDIA referansı kayıtlı.</translation></message>
+        <message><source>Power Limit Drift</source><translation>Güç Limiti Değişimi</translation></message>
+        <message><source>Sample firmware limits for one minute with the profile and charger steady. Repeat while deliberately changing the profile or charger to see expected transitions separately from unexplained drift.</source><translation>Profil ve şarj durumu sabitken firmware limitlerini bir dakika izleyin. Beklenen geçişleri görmek için profili veya şarj durumunu bilerek değiştirirken ölçümü tekrarlayın.</translation></message>
+        <message><source>Start 60-second observation</source><translation>60 saniyelik gözlemi başlat</translation></message>
+        <message><source>WMI Events</source><translation>WMI Olayları</translation></message>
+        <message><source>Capture a quiet window first. Then trigger the selected action once per window, in at least two separate windows. Candidates must recur in each action window and be absent from the quiet window.</source><translation>Önce sessiz bir kayıt alın. Sonra seçilen işlemi en az iki ayrı kayıtta, kayıt başına bir kez yapın. Aday olay her işlem kaydında görülmeli ve sessiz kayıtta bulunmamalıdır.</translation></message>
+        <message><source>Action to correlate</source><translation>Eşleştirilecek işlem</translation></message>
+        <message><source>Camera switch</source><translation>Kamera anahtarı</translation></message>
+        <message><source>Charger change</source><translation>Şarj bağlantısı değişimi</translation></message>
+        <message><source>Other single action</source><translation>Başka bir tekil işlem</translation></message>
+        <message><source>Capture quiet window</source><translation>Sessiz kayıt al</translation></message>
+        <message><source>Capture action window</source><translation>İşlem kaydı al</translation></message>
+        <message><source>Ready to capture.</source><translation>Ölçüme hazır.</translation></message>
+        <message><source>Experimental evidence. Readings require confirmation before the feature is promoted.</source><translation>Deneysel bulgular. Özellik kalıcı bölüme taşınmadan önce ölçümler doğrulanmalıdır.</translation></message>
+        <message><source>Observing firmware limits…</source><translation>Firmware limitleri izleniyor…</translation></message>
+        <message><source>Sampling battery draw…</source><translation>Pilden çekilen güç ölçülüyor…</translation></message>
+        <message><source>Battery sampling timed out.</source><translation>Pil ölçümü zaman aşımına uğradı.</translation></message>
+        <message><source>%1 s elapsed · %2 samples</source><translation>%1 sn geçti · %2 örnek</translation></message>
+        <message><source>Battery readings %1 / %2</source><translation>Pil ölçümleri %1 / %2</translation></message>
+        <message><source>Reading active PCIe ports…</source><translation>Etkin PCIe portları okunuyor…</translation></message>
+        <message><source>Capture A complete.</source><translation>A ölçümü tamamlandı.</translation></message>
+        <message><source>Capture B complete.</source><translation>B ölçümü tamamlandı.</translation></message>
+        <message><source>Observation ended · %1 samples</source><translation>Gözlem bitti · %1 örnek</translation></message>
+        <message><source>Capture stopped. Previous results are available.</source><translation>Ölçüm durduruldu. Önceki sonuçlar görüntülenebilir.</translation></message>
+        <message><source>Reading controller capabilities and current thresholds…</source><translation>Denetleyici yetenekleri ve etkin eşikler okunuyor…</translation></message>
+        <message><source>Read complete. The next reading will compare SMART counters.</source><translation>Okuma tamamlandı. Sonraki okumada SMART sayaçları karşılaştırılacak.</translation></message>
+        <message><source>Reading loaded module values…</source><translation>Yüklü modülün değerleri okunuyor…</translation></message>
+        <message><source>Saved as the comparison baseline.</source><translation>Karşılaştırma referansı olarak kaydedildi.</translation></message>
+        <message><source>Could not save the local baseline.</source><translation>Yerel referans kaydedilemedi.</translation></message>
+        <message><source>No readable options to save.</source><translation>Kaydedilecek okunabilir seçenek bulunamadı.</translation></message>
+        <message><source>Read complete.</source><translation>Okuma tamamlandı.</translation></message>
+        <message><source>The WMI inventory changed. Capture a new quiet window.</source><translation>WMI envanteri değişti. Yeni bir sessiz kayıt alın.</translation></message>
+        <message><source>ACPI netlink notifications are unavailable.</source><translation>ACPI netlink bildirimlerine erişilemiyor.</translation></message>
+        <message><source>Keep the machine quiet for five seconds.</source><translation>Beş saniye boyunca cihazda işlem yapmayın.</translation></message>
+        <message><source>Trigger %1 once in the next five seconds.</source><translation>Önümüzdeki beş saniye içinde %1 işlemini bir kez yapın.</translation></message>
+        <message><source>Capture window complete.</source><translation>Kayıt tamamlandı.</translation></message>
+        <message><source>Capture window cancelled.</source><translation>Kayıt iptal edildi.</translation></message>
+    </context>
+    <context>
+        <name>HealthTesting</name>
+        <message><source>Unknown</source><translation>Bilinmiyor</translation></message>
+        <message><source>Compare suspend and resume with S0ix enabled, using the same VRAM load.</source><translation>S0ix açıkken, aynı VRAM yüküyle uykuya geçişi ve uykudan dönüşü karşılaştırın.</translation></message>
+        <message><source>Compare naturally occurring AER and Xid events across otherwise equivalent runs.</source><translation>Aynı koşullarda kendiliğinden oluşan AER ve Xid olaylarını karşılaştırın.</translation></message>
+        <message><source>Check the required profiler as your normal user. Relaxing the restriction grants wider access to GPU performance counters.</source><translation>Profil oluşturucuyu normal kullanıcı hesabıyla deneyin. Kısıtı gevşetmek GPU performans sayaçlarına erişimi genişletir.</translation></message>
+        <message><source>Check whether firmware messages add useful context to a repeatable GSP problem.</source><translation>Firmware mesajlarının tekrarlanabilen bir GSP sorununu açıklamaya yardım edip etmediğine bakın.</translation></message>
+        <message><source>PCIe Link Experiment</source><translation>PCIe Bağlantı Deneyi</translation></message>
+        <message><source>Target register read unavailable</source><translation>Hedef hız yazmacı okunamadı</translation></message>
+        <message><source>Capture both A and B to compare readings.</source><translation>Karşılaştırmak için A ve B ölçümlerini alın.</translation></message>
+        <message><source>Matching Endpoints</source><translation>Eşleşen Aygıtlar</translation></message>
+        <message><source>Endpoint</source><translation>Aygıt</translation></message>
+        <message><source>Link A</source><translation>A bağlantısı</translation></message>
+        <message><source>Link B</source><translation>B bağlantısı</translation></message>
+        <message><source>Target A → B</source><translation>Hedef A → B</translation></message>
+        <message><source>AER increase (corr / non-fatal / fatal)</source><translation>AER artışı (düzeltilebilir / ölümcül olmayan / ölümcül)</translation></message>
+        <message><source>Power source, profile or boot differed or was unverified.</source><translation>Güç kaynağı, profil veya açılış farklıydı ya da doğrulanamadı.</translation></message>
+        <message><source>No configured target change was verified on a matching endpoint.</source><translation>Eşleşen aygıtlarda hedef hız değişikliği doğrulanamadı.</translation></message>
+        <message><source>More than one port target changed.</source><translation>Birden çok portun hedef hızı değişti.</translation></message>
+        <message><source>One or more PCIe error counters increased between captures.</source><translation>İki ölçüm arasında bir veya daha fazla PCIe hata sayacı yükseldi.</translation></message>
+        <message><source>A power effect cannot be linked to a single verified target change.</source><translation>Tüketim farkı, doğrulanmış tek bir hedef hız değişikliğine bağlanamıyor.</translation></message>
+        <message><source>The difference exceeds the observed variation. Repeat in B/A order under the same workload before drawing a conclusion.</source><translation>Fark gözlenen dalgalanmayı aşıyor. Sonuç çıkarmadan önce aynı iş yüküyle B/A sırasında tekrarlayın.</translation></message>
+        <message><source>The difference is within the observed variation or 0.5 W.</source><translation>Fark gözlenen dalgalanma veya 0,5 W sınırı içinde.</translation></message>
+        <message><source>Battery draw A %1 W · B %2 W · Δ %3 W</source><translation>Pil tüketimi A %1 W · B %2 W · Δ %3 W</translation></message>
+        <message><source>Comparable battery draw was unavailable.</source><translation>Karşılaştırılabilir pil tüketimi ölçülemedi.</translation></message>
+        <message><source>NVMe Thermal Experiment</source><translation>NVMe Isı Deneyi</translation></message>
+        <message><source>Controller Thermal Settings</source><translation>Denetleyici Isı Ayarları</translation></message>
+        <message><source>Controller</source><translation>Denetleyici</translation></message>
+        <message><source>HCTM</source><translation>HCTM</translation></message>
+        <message><source>Allowed range</source><translation>İzin verilen aralık</translation></message>
+        <message><source>Warning / critical</source><translation>Uyarı / kritik</translation></message>
+        <message><source>Active T1 / T2</source><translation>Etkin T1 / T2</translation></message>
+        <message><source>Temperature</source><translation>Sıcaklık</translation></message>
+        <message><source>Headroom</source><translation>Eşiğe kalan fark</translation></message>
+        <message><source>New T1 / T2 events</source><translation>Yeni T1 / T2 olayları</translation></message>
+        <message><source>Off</source><translation>Kapalı</translation></message>
+        <message><source>%1 °C</source><translation>%1 °C</translation></message>
+        <message><source>Supported</source><translation>Destekleniyor</translation></message>
+        <message><source>Unsupported</source><translation>Desteklenmiyor</translation></message>
+        <message><source>%1 reports unexpected active thermal thresholds.</source><translation>%1 beklenmeyen etkin sıcaklık eşikleri bildiriyor.</translation></message>
+        <message><source>Headroom uses the lowest readable enabled threshold or warning temperature. Counter deltas require the same controller and boot.</source><translation>Kalan fark, okunabilen en düşük etkin eşik veya uyarı sıcaklığına göre hesaplanır. Sayaç farkları için denetleyici ve açılış aynı olmalıdır.</translation></message>
+        <message><source>No NVMe controller was found.</source><translation>NVMe denetleyicisi bulunamadı.</translation></message>
+        <message><source>NVIDIA Driver Options</source><translation>NVIDIA Sürücü Seçenekleri</translation></message>
+        <message><source>Running Module Values</source><translation>Etkin Modül Değerleri</translation></message>
+        <message><source>Parameter</source><translation>Parametre</translation></message>
+        <message><source>Baseline</source><translation>Referans</translation></message>
+        <message><source>Running</source><translation>Etkin</translation></message>
+        <message><source>Source</source><translation>Kaynak</translation></message>
+        <message><source>How to test</source><translation>Test yöntemi</translation></message>
+        <message><source>Unreadable</source><translation>Okunamıyor</translation></message>
+        <message><source>Running NVIDIA module version unavailable.</source><translation>Yüklü NVIDIA modülünün sürümü okunamadı.</translation></message>
+        <message><source>Driver version changed from %1 to %2.</source><translation>Sürücü sürümü %1 → %2 olarak değişti.</translation></message>
+        <message><source>Running driver %1</source><translation>Etkin sürücü %1</translation></message>
+        <message><source>Baseline and current values were read in the same boot.</source><translation>Referans ve etkin değerler aynı açılışta okundu.</translation></message>
+        <message><source>S0ix is disabled. This run cannot evaluate its VRAM threshold.</source><translation>S0ix kapalı. Bu ölçümde VRAM eşiği değerlendirilemez.</translation></message>
+        <message><source>Module present</source><translation>Modül mevcut</translation></message>
+        <message><source>D-Bus service present</source><translation>D-Bus hizmeti mevcut</translation></message>
+        <message><source>D-Bus service absent</source><translation>D-Bus hizmeti görülmedi</translation></message>
+        <message><source>Firmware Limit Drift</source><translation>Firmware Limiti Değişimi</translation></message>
+        <message><source>Last Readable Firmware Limits</source><translation>Son Okunabilen Firmware Limitleri</translation></message>
+        <message><source>Limit</source><translation>Limit</translation></message>
+        <message><source>Last reading (W)</source><translation>Son ölçüm (W)</translation></message>
+        <message><source>Visible Power Policy Interfaces</source><translation>Görünen Güç Politikası Arayüzleri</translation></message>
+        <message><source>Interface</source><translation>Arayüz</translation></message>
+        <message><source>Last reading</source><translation>Son ölçüm</translation></message>
+        <message><source>Changes That Persisted in a Second Sample</source><translation>İkinci Örnekte de Görülen Değişimler</translation></message>
+        <message><source>Sample</source><translation>Örnek</translation></message>
+        <message><source>Previous (W)</source><translation>Önceki (W)</translation></message>
+        <message><source>New (W)</source><translation>Yeni (W)</translation></message>
+        <message><source>Context</source><translation>Koşullar</translation></message>
+        <message><source>Same profile and power source</source><translation>Aynı profil ve güç kaynağı</translation></message>
+        <message><source>Profile or power source changed or is unknown</source><translation>Profil veya güç kaynağı değişti ya da bilinmiyor</translation></message>
+        <message><source>Not enough readable samples.</source><translation>Yeterli sayıda örnek okunamadı.</translation></message>
+        <message><source>No persistent limit change observed.</source><translation>Kalıcı limit değişikliği gözlenmedi.</translation></message>
+        <message><source>Visible modules and D-Bus services are candidates. Samples do not identify which process or firmware changed a limit.</source><translation>Görünen modüller ve D-Bus hizmetleri adaydır. Ölçümler limiti hangi işlemin veya firmware bileşeninin değiştirdiğini göstermez.</translation></message>
+        <message><source>WMI Event Correlation</source><translation>WMI Olay Eşleştirmesi</translation></message>
+        <message><source>Capture Windows</source><translation>Kayıt Aralıkları</translation></message>
+        <message><source>Window</source><translation>Kayıt</translation></message>
+        <message><source>Distinct notifications</source><translation>Farklı bildirimler</translation></message>
+        <message><source>Observed capture gaps</source><translation>Gözlenen kayıt boşlukları</translation></message>
+        <message><source>Complete</source><translation>Tamamlandı</translation></message>
+        <message><source>Yes</source><translation>Evet</translation></message>
+        <message><source>No</source><translation>Hayır</translation></message>
+        <message><source>Idle</source><translation>Boşta</translation></message>
+        <message><source>%1 · %2</source><translation>%1 · %2</translation></message>
+        <message><source>Action Notifications</source><translation>İşlem Bildirimleri</translation></message>
+        <message><source>Class / bus ID</source><translation>Sınıf / veri yolu kimliği</translation></message>
+        <message><source>Type</source><translation>Tür</translation></message>
+        <message><source>Action windows</source><translation>İşlem kayıtları</translation></message>
+        <message><source>Idle count</source><translation>Boşta görülme sayısı</translation></message>
+        <message><source>Matching GUIDs</source><translation>Eşleşen GUID’ler</translation></message>
+        <message><source>Assessment</source><translation>Değerlendirme</translation></message>
+        <message><source>Repeatable candidate</source><translation>Tekrarlanabilir aday</translation></message>
+        <message><source>Unconfirmed</source><translation>Doğrulanmadı</translation></message>
+        <message><source>Firmware Notification Inventory</source><translation>Firmware Bildirim Envanteri</translation></message>
+        <message><source>Notify ID</source><translation>Bildirim kimliği</translation></message>
+        <message><source>Advertised GUIDs</source><translation>Bildirilen GUID’ler</translation></message>
+        <message><source>A complete idle window and two complete action windows without capture gaps are required.</source><translation>Kesintisiz bir sessiz kayıt ve iki işlem kaydı gerekiyor.</translation></message>
+        <message><source>Repeatable candidates: %1</source><translation>Tekrarlanabilir adaylar: %1</translation></message>
+        <message><source>No repeatable GUID candidate was isolated.</source><translation>Tekrarlanabilir bir GUID adayı ayrıştırılamadı.</translation></message>
+        <message><source>A matching code is a candidate. Several GUIDs may share a code, and observations do not prove what caused a notification.</source><translation>Eşleşen kod bir adaydır. Birden çok GUID aynı kodu kullanabilir ve gözlemler bildirimin nedenini kanıtlamaz.</translation></message>
     </context>
 </TS>
