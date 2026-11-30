@@ -373,5 +373,23 @@ int main() {
     check(gain.bands[13] == plain.bands[13], "a loud passage is not amplified");
     for (int i = 0; i < 40; ++i) audioFrame(keyboard, silence, nullptr, &gain);
     check(backdrop(audioFrame(keyboard, silence, nullptr, &gain)), "automatic gain never lights silence");
+    // Hold the input fixed and sample one entire rotation, including its wrap point.
+    image.fill(Qt::white);
+    const auto verifyCycle = [](const auto &render) {
+        const QColor first(lampColor(render(0.0), 0));
+        for (int step = 1; step <= 12; ++step) {
+            const QColor color(lampColor(render(step / 12.0), 0));
+            const int expected = (first.hsvHue() + step * 30) % 360;
+            const int error = std::abs(expected - color.hsvHue());
+            check(std::min(error, 360 - error) <= 4 && color.saturation() > 140,
+                  "a lamp traverses the full wheel on a steady input");
+            check(color.value() == first.value(), "cycling maintains peak LED drive");
+        }
+    };
+    verifyCycle([&](double turns) { return screenFrame(lamps, image, LiveMode::Screen, nullptr, turns); });
+    verifyCycle([&](double turns) { return audioFrame(lamps, pcm, nullptr, nullptr, LiveMode::Pendulum, turns); });
+    check(hueDistance(lampColor(screenFrame(lamps, image, LiveMode::Screen, nullptr, 0), 0),
+                      lampColor(screenFrame(lamps, image, LiveMode::Screen, nullptr, 0), 3)) > 120,
+          "a uniform picture spans distinct colours across the keyboard");
 
 }

@@ -7,6 +7,7 @@
 #include <QPointF>
 #include <QVector>
 #include <array>
+#include <optional>
 
 namespace lighting {
 
@@ -78,8 +79,9 @@ struct MotionHistory {
 
 LampLayout streamLayout(const QJsonObject &status);
 QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal = nullptr,
-                      AudioLevels *levels = nullptr, LiveMode mode = LiveMode::Audio);
+                      AudioLevels *levels = nullptr, LiveMode mode = LiveMode::Audio,
+                      std::optional<double> paletteTurns = {});
 QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode = LiveMode::Screen,
-                       MotionHistory *motion = nullptr);
+                       MotionHistory *motion = nullptr, std::optional<double> paletteTurns = {});
 
 } // namespace lighting

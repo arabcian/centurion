@@ -66,6 +66,16 @@ static QRgb hsv(double hue, double saturation, double value) {
                             float(std::clamp(value, 0.0, 1.0))).rgb();
 }
 
+// Rotate the finished effect so its contours, accents and LED drive level survive.
+static QRgb paletteColor(QRgb color, const QPointF &point, std::optional<double> turns) {
+    if (!turns) return color;
+    float hue, saturation, value;
+    QColor(color).getHsvF(&hue, &saturation, &value);
+    // Spread a uniform scene across the keyboard. Neutral inputs also get a visible tint.
+    const double offset = 0.42 * point.x() + 0.12 * point.y();
+    return hsv(*turns + std::max(0.0f, hue) + offset, 0.62 + 0.38 * saturation, value);
+}
+
 // Additive light mixing, saturating at white.
 static QRgb add(QRgb a, QRgb b) {
     return qRgb(std::min(255, qRed(a) + qRed(b)), std::min(255, qGreen(a) + qGreen(b)),
@@ -244,7 +254,7 @@ static QRgb rhythmColor(LiveMode mode, const QPointF &point, const AudioLevels &
     }
 }
 
-QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal, AudioLevels *levels, LiveMode mode) {
+QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal, AudioLevels *levels, LiveMode mode, std::optional<double> paletteTurns) {
     // About half an octave per band, each at least one FFT bin wide.
     constexpr std::array edges{35, 80, 125, 175, 250, 350, 500, 700, 1000, 1400, 2000, 2800, 4000, 5600, 8000, 11300, 16000};
     std::array<double, AudioBands> bands{};
@@ -451,7 +461,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
                 color = add(hsv(hue, 1.0 - 0.18 * height * rise, body), hsv(hue + 0.5, 0.75, cap));
             }
         }
-        appendRgb(out, overAmbient(color, contrast(hue)));
+        appendRgb(out, paletteColor(overAmbient(color, contrast(hue)), point, paletteTurns));
     }
     out.append('\n');
     const double loudness = std::accumulate(brightness.begin(), brightness.begin() + columns, 0.0) / columns;
@@ -583,7 +593,7 @@ static QRgb sceneAmbient(const QImage &pixels) {
     return hsv(std::max(0.0f, hue), (1.0 - std::pow(1.0 - saturation, 3.0)) * coverage, AmbientLevel);
 }
 
-QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode, MotionHistory *motion) {
+QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode, MotionHistory *motion, std::optional<double> paletteTurns) {
     if (image.isNull()) return {};
     const auto pixels = image.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
     const int columns = layout.lamps.size() == 4 ? 4 : 8;
@@ -725,7 +735,7 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
                     surround = std::max(surround, detail[std::clamp(y + dy, 0, rows - 1)][std::clamp(x + dx, 0, columns - 1)]);
             color = mix(black, color, 0.92 * (1.0 - std::clamp((surround - detail[y][x]) / 100.0, 0.0, 1.0)));
         }
-        appendRgb(out, overAmbient(color, ambient));
+        appendRgb(out, paletteColor(overAmbient(color, ambient), p, paletteTurns));
     }
     out.append('\n');
     return out;

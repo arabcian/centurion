@@ -36,6 +36,7 @@ private:
     void readAudio();
     bool frameDue() const;
     double frameSeconds();
+    std::optional<double> paletteTurns() const;
     void renderAudio();
     bool submitFrame(const QByteArray &frame);
     void captureScreen();
@@ -64,6 +65,9 @@ private:
     QElapsedTimer lastSignal_;
     QElapsedTimer lastRender_;
     QElapsedTimer screenRate_;
+    QElapsedTimer paletteClock_;
+    bool rotateColors_;
+    bool screenDirty_ = false;
     lighting::AudioLevels levels_;
     lighting::MotionHistory motion_;
     std::unique_ptr<ScreenCapture> screen_;

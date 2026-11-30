@@ -30130,6 +30130,14 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
 <context>
     <name>ReactiveLighting</name>
     <message>
+        <source>Rotate colors</source>
+        <translation>Renkleri döndür</translation>
+    </message>
+    <message>
+        <source>Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors.</source>
+        <translation>Renk çemberini 16 saniyede bir dolaşır. Efektin özgün renklerini kullanmak için bu seçeneği kapatın.</translation>
+    </message>
+    <message>
         <source>Breathe</source>
         <translation>Nefes</translation>
     </message>

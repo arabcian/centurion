@@ -5,6 +5,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QJsonDocument>
@@ -44,6 +45,7 @@ bool usesScreen(lighting::LiveMode mode) {
 }
 
 // The last choice, saved by name in gui.ini so a reordered enum cannot pick another effect.
+constexpr auto RotateColorsKey = "lighting/rotate_colors";
 constexpr auto SavedModeKey = "lighting/live_mode";
 constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::Off, "off"}, {lighting::LiveMode::Audio, "audio"}, {lighting::LiveMode::Screen, "screen"},
@@ -97,7 +99,7 @@ struct ReactiveLighting::ScreenCapture {
 #endif
 };
 
-ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent) {
+ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent), rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()) {
     startup_.setSingleShot(true);
     stopTimer_.setSingleShot(true);
     restore_.setSingleShot(true);
@@ -250,10 +252,20 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
     status->setWordWrap(true);
     layout->addWidget(label);
     layout->addWidget(select);
+    auto *rotate = new QCheckBox(tr("Rotate colors"), row);
+    rotate->setToolTip(tr("Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors."));
+    layout->addWidget(rotate);
     layout->addWidget(status, 1);
+    connect(rotate, &QCheckBox::toggled, this, [this](bool enabled) {
+        rotateColors_ = enabled;
+        guiSettings().setValue(QLatin1String(RotateColorsKey), enabled);
+        screenDirty_ = true;
+        Q_EMIT changed();
+    });
     connect(select, &QComboBox::activated, this, [this, select](int index) { this->select(static_cast<Mode>(select->itemData(index).toInt())); });
-    const auto refresh = [this, select, status] {
-        const QSignalBlocker blocked(select);
+    const auto refresh = [this, select, rotate, status] {
+        const QSignalBlocker blocked(select), blockRotation(rotate);
+        rotate->setChecked(rotateColors_);
         select->setCurrentIndex(select->findData(int(mode_)));
         select->setEnabled(!stopping());
         auto *items = qobject_cast<QStandardItemModel *>(select->model());
@@ -315,6 +327,7 @@ void ReactiveLighting::start(Mode mode) {
     }
     if (mode_ != Mode::Off || stopping()) {
         if (!stopping() && mode != mode_ && modeAvailable(mode)) {
+            screenDirty_ = true;
             mode_ = mode;
             levels_ = {};
             motion_ = {};
@@ -341,6 +354,7 @@ void ReactiveLighting::start(Mode mode) {
         stop(tr("Screen capture on Wayland needs the GStreamer PipeWire plugin (pipewiresrc)."));
         return;
     }
+    paletteClock_.start();
     mode_ = mode;
     retryWithAuthorization_ = false;
     usingPkexec_ = false;
@@ -468,6 +482,12 @@ double ReactiveLighting::frameSeconds() {
     return lighting::EffectTick;
 }
 
+std::optional<double> ReactiveLighting::paletteTurns() const {
+    if (!rotateColors_) return {};
+    constexpr int cycleMs = 16000;
+    return double(paletteClock_.elapsed() % cycleMs) / cycleMs;
+}
+
 void ReactiveLighting::renderAudio() {
     if (!usesAudio(mode_) || !frameDue()) return;
     // The newest 1024 samples (21 ms) while playback is flowing.
@@ -476,7 +496,7 @@ void ReactiveLighting::renderAudio() {
               .right(lighting::AudioBlockBytes) : QByteArray();
     levels_.seconds = frameSeconds();
     bool hasSignal;
-    submitFrame(lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_));
+    submitFrame(lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_, paletteTurns()));
     if (hasSignal) lastSignal_.start();
     const QString status = lastSignal_.isValid() && lastSignal_.elapsed() < 750
         ? tr("System playback detected.") : tr("Waiting for sound from the default playback output…");
@@ -537,6 +557,7 @@ void ReactiveLighting::captureScreen() {
 
 void ReactiveLighting::screenImage(const QImage &image) {
     if (image.isNull()) return;
+    screenDirty_ = true;
     captured_ = image.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     startHelper();
     // Show a new picture at once instead of at the next tick.
@@ -545,11 +566,11 @@ void ReactiveLighting::screenImage(const QImage &image) {
 
 void ReactiveLighting::renderScreen() {
     if (captured_.isNull() || !frameDue()) return;
+    const bool animated = rotateColors_ || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass || mode_ == Mode::SceneCurtain;
+    if (!screenDirty_ && !animated) return;
     motion_.seconds = frameSeconds();
-    const auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_);
-    // Keep the last capture so embers can cool even when the desktop stops producing frames.
-    const bool animated = mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass || mode_ == Mode::SceneCurtain;
-    if (submitFrame(frame) && !animated) captured_ = {};
+    const auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
+    if (submitFrame(frame)) screenDirty_ = false;
 }
 
 // The helper shows the newest frame at the controller's pace and drops older ones, so a frame is

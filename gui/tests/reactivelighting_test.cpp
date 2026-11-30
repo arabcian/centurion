@@ -2,6 +2,7 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QFile>
 #include <QLabel>
 #include <QSettings>
@@ -102,6 +103,16 @@ print('{"ok":true,"frames":1}', flush=True)
     ReactiveLighting controller;
     QWidget parent;
     auto *select = controller.controls(&parent)->findChild<QComboBox *>();
+    auto *rotation = parent.findChild<QCheckBox *>();
+    check(rotation && rotation->isChecked(), "full-wheel rotation defaults on");
+    rotation->click();
+    {
+        ReactiveLighting restored;
+        QWidget page;
+        auto *choice = restored.controls(&page)->findChild<QCheckBox *>();
+        check(choice && !choice->isChecked(), "original colours preference survives a relaunch");
+    }
+    rotation->click();
     check(select && select->currentIndex() == 0, "live lighting is off at startup");
     check(!QFile::exists(testDirectory + "/frame"), "no capture before opt-in");
     select->activated(1);
