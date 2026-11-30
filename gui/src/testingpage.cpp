@@ -1,4 +1,5 @@
 #include "testingpage.h"
+#include "testingknobdialog.h"
 
 #include "acpievents.h"
 #include "diagreportview.h"
@@ -6,6 +7,8 @@
 #include "systemdiagnostics.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QMessageBox>
 #include <QComboBox>
 #include <QHideEvent>
 #include <QHBoxLayout>
@@ -60,7 +63,17 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     font.setBold(true);
     heading->setFont(font);
     layout->addWidget(heading);
-    layout->addWidget(note(tr("Read-only experiments. Features move to their permanent sections once repeatable tests show a benefit."), this));
+    layout->addWidget(note(tr("Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit."), this));
+    enableWrites_ = new QCheckBox(tr("Unlock experimental settings"), this);
+    layout->addWidget(enableWrites_);
+    connect(enableWrites_, &QCheckBox::toggled, this, [this](bool on) {
+        if (on && QMessageBox::warning(this, tr("Experimental Settings"),
+            tr("These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. NVIDIA overrides can affect the next driver load. Save your work first and keep a record of the original values. Unlock the editors for this visit to Testing?"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+            enableWrites_->setChecked(false);
+        }
+        updateControls();
+    });
     layout->addWidget(tabs_, 1);
     tabs_->setDocumentMode(true);
 
@@ -71,7 +84,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         return b;
     };
     auto &pcie = addTab(Pcie, tr("PCIe"),
-        tr("Capture A and B on battery with the same profile and workload. Use the existing NVMe or network link caps to set up a comparison, then repeat with the order reversed. A lower negotiated speed alone is normal at idle."));
+        tr("Capture A and B on battery with the same profile and workload. Change a port's target speed between captures, then repeat with the order reversed. A lower negotiated speed alone is normal at idle."));
     linkA_ = addButton(pcie, tr("Capture A"), [this] { capture(Capture::LinkA); });
     linkB_ = addButton(pcie, tr("Capture B"), [this] { capture(Capture::LinkB); });
     linkStop_ = addButton(pcie, tr("Stop"), [this] { cancelSampling(); });
@@ -79,7 +92,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     linkB_->setToolTip(linkA_->toolTip());
 
     auto &nvme = addTab(Nvme, tr("NVMe Thermal"),
-        tr("Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. The controller's active thresholds and its supported range are shown separately."));
+        tr("Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds."));
     nvmeRead_ = addButton(nvme, tr("Read controllers"), [this] { readNvme(); });
 
     auto &nvidia = addTab(Nvidia, tr("NVIDIA Options"),
@@ -94,6 +107,12 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         tr("Sample firmware limits for one minute with the profile and charger steady. Repeat while deliberately changing the profile or charger to see expected transitions separately from unexplained drift."));
     limitsStart_ = addButton(limits, tr("Start 60-second observation"), [this] { capture(Capture::Limits); });
     limitsStop_ = addButton(limits, tr("Stop"), [this] { cancelSampling(); });
+
+    for (const auto &[index, section] : QList<QPair<Index, QString>>{
+            {Pcie, QStringLiteral("pcie")}, {Nvme, QStringLiteral("nvme")},
+            {Nvidia, QStringLiteral("nvidia")}, {Limits, QStringLiteral("limits")}}) {
+        editButtons_ << addButton(panes_[index], tr("Edit settings…"), [this, section] { openKnobs(section); });
+    }
 
     auto &wmi = addTab(Wmi, tr("WMI Events"),
         tr("Capture a quiet window first. Then trigger the selected action once per window, in at least two separate windows. Candidates must recur in each action window and be absent from the quiet window."));
@@ -151,11 +170,13 @@ void TestingPage::showReport(Index index, diag::Report report) {
 void TestingPage::hideEvent(QHideEvent *event) {
     cancelSampling();
     if (receiver_) stopWmi(false);
+    enableWrites_->setChecked(false);
     QWidget::hideEvent(event);
 }
 
 void TestingPage::updateControls() {
     const bool sampling = mode_ != Capture::Idle || samplingWorker_;
+    for (auto *button : editButtons_) button->setEnabled(enableWrites_->isChecked() && !sampling && !nvmeBusy_ && !nvidiaBusy_ && !receiver_);
     linkA_->setEnabled(!sampling);
     linkB_->setEnabled(!sampling);
     linkStop_->setEnabled(mode_ == Capture::LinkA || mode_ == Capture::LinkB || mode_ == Capture::LinkRegisters);
@@ -168,6 +189,16 @@ void TestingPage::updateControls() {
     wmiActionButton_->setEnabled(!receiver_ && idleWindow_.complete);
     wmiStop_->setEnabled(receiver_);
     wmiAction_->setEnabled(!receiver_);
+}
+
+void TestingPage::openKnobs(const QString &section) {
+    if (!enableWrites_->isChecked() || mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || nvidiaBusy_ || receiver_) return;
+    auto *dialog = new TestingKnobDialog(section, knobUndo_, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(enableWrites_, &QCheckBox::toggled, dialog, [dialog](bool unlocked) {
+        if (!unlocked) dialog->revoke();
+    });
+    dialog->open();
 }
 
 void TestingPage::capture(Capture mode) {
@@ -228,7 +259,7 @@ void TestingPage::completeLink(Capture mode) {
     mode_ = Capture::LinkRegisters;
     const auto seq = samplingGeneration_;
     panes_[Pcie].status->setText(tr("Reading active PCIe ports…"));
-    privileged::run(QStringLiteral("health-reader"), QJsonObject{{"op", "pcie_targets"}}, this,
+    privileged::run(privileged::helperPath(QStringLiteral("health-reader")), QJsonObject{{"op", "pcie_targets"}}, this,
                     [this, mode, seq](const privileged::Result &result) {
         if (seq != samplingGeneration_) return;
         const auto speeds = result.json.value(QStringLiteral("targets")).toObject();
@@ -274,7 +305,7 @@ void TestingPage::readNvme() {
     nvmeBusy_ = true;
     updateControls();
     panes_[Nvme].status->setText(tr("Reading controller capabilities and current thresholds…"));
-    privileged::run(QStringLiteral("health-reader"), QJsonObject{{"op", "nvme_thermal"}}, this,
+    privileged::run(privileged::helperPath(QStringLiteral("health-reader")), QJsonObject{{"op", "nvme_thermal"}}, this,
                     [this](const privileged::Result &result) {
         nvmeBusy_ = false;
         if (result.ok()) {

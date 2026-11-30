@@ -237,6 +237,11 @@ fn run() -> Value {
                 return json!({"ok": false, "results": paths.iter().map(|p| json!({"path": p, "ok": false,
                     "error": "batch aborted: an original firmware value is unavailable or zero; safe rollback impossible"})).collect::<Vec<_>>()});
             };
+            if items.iter().zip(&originals).any(|(item, old)| {
+                item.get("expected").is_some() && parse_value(item.get("expected")) != Some(*old)
+            }) {
+                return json!({"ok": false, "error": "Firmware value changed. Refresh before applying."});
+            }
             let writes = write_verified(&targets);
             if writes.iter().all(Option::is_none) {
                 return json!({"ok": true, "results": paths.iter().map(|p| json!({"path": p, "ok": true})).collect::<Vec<_>>()});

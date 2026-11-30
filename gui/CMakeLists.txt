@@ -106,6 +106,7 @@ add_executable(centurion
     src/componentreports.cpp src/componentreports.h
     src/systemdiagnostics.cpp src/systemdiagnostics.h
     src/testingpage.cpp src/testingpage.h src/testingmodel.cpp src/testingmodel.h
+    src/testingknobdialog.cpp src/testingknobdialog.h
     src/distroprofile.cpp src/distroprofile.h
     src/eventinfo.cpp    src/eventinfo.h
     src/klogpage.cpp     src/klogpage.h

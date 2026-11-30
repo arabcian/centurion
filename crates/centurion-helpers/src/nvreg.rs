@@ -239,6 +239,61 @@ pub fn describe() -> Value {
            "loaded": loaded, "file": CENTURION_FILE, "params": params, "unavailable_saved":unavailable})
 }
 
+const TESTING_OPTIONS: &[&str] = &[
+    "NVreg_S0ixPowerManagementVideoMemoryThreshold",
+    "NVreg_EnablePCIeErrorRecovery",
+    "NVreg_RestrictProfilingToAdminUsers",
+    "NVreg_EnableGpuFirmwareLogs",
+];
+
+fn owned_options() -> Map<String, Value> {
+    configured().into_iter().filter(|(source, _, _, _)| source == CENTURION_FILE)
+        .map(|(_, _, key, value)| (key, json!(value))).collect()
+}
+
+pub(crate) fn testing_rows() -> Result<Vec<Value>, String> {
+    let catalog = discover();
+    let saved = owned_options();
+    Ok(TESTING_OPTIONS.iter().filter_map(|&key| {
+        let option = unique(&catalog, key).filter(|p| p.module == "nvidia")?;
+        dynamic_kind(&option.ty)?;
+        let value = saved.get(key).and_then(Value::as_str).unwrap_or("");
+        let running = running_dynamic(option).unwrap_or_default();
+        Some(json!({"id":key,"kind":"nvidia","label":key,"identity":"","values":[value],
+                    "fields":[{"label":key,"text":true,"running":running}]}))
+    }).collect())
+}
+
+pub(crate) fn testing_set(key: &str, expected: &Value, values: &Value) -> Result<(), String> {
+    if !TESTING_OPTIONS.contains(&key) { return Err("Not an NVIDIA Testing option".into()); }
+    fn one(value: &Value) -> Option<&str> {
+        let items = value.as_array().filter(|v| v.len() == 1)?;
+        items.first()?.as_str()
+    }
+    let old = one(expected).ok_or("Expected the original NVIDIA override")?;
+    let new = one(values).ok_or("Expected one NVIDIA override")?.trim();
+    let _lock = crate::helper_lock("nvreg-options")?;
+    let mut saved = owned_options();
+    if saved.get(key).and_then(Value::as_str).unwrap_or("") != old {
+        return Err("The saved NVIDIA override changed. Refresh before applying.".into());
+    }
+    if new == old { return Ok(()); }
+    if new.is_empty() {
+        saved.remove(key);
+    } else {
+        let catalog = discover();
+        let option = unique(&catalog, key).filter(|p| p.module == "nvidia").ok_or("Option is unavailable")?;
+        let value = validate_dynamic(option, new)?;
+        if matches!(key, "NVreg_RestrictProfilingToAdminUsers" | "NVreg_EnablePCIeErrorRecovery")
+            && !matches!(value.as_str(), "0" | "1") {
+            return Err("This option accepts 0 or 1".into());
+        }
+        saved.insert(key.to_owned(), json!(value));
+    }
+    set(&saved)?;
+    Ok(())
+}
+
 /// Rewrites Centurion's file from `values` (name -> value; null or absent = not set).
 pub fn set(values: &Map<String, Value>) -> Result<usize, String> {
     let mut lines: Vec<(&str, Vec<String>)> = vec![("nvidia", vec![]), ("nvidia_drm", vec![])];

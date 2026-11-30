@@ -1,4 +1,5 @@
 #pragma once
+#include "testingknobdialog.h"
 #include "testingmodel.h"
 #include <QElapsedTimer>
 #include <QWidget>
@@ -6,6 +7,7 @@
 class AcpiEvents;
 class DiagReportView;
 class QComboBox;
+class QCheckBox;
 class QHBoxLayout;
 class QLabel;
 class QPushButton;
@@ -40,9 +42,13 @@ private:
     void stopWmi(bool complete);
     void showWmi();
     void updateControls();
+    void openKnobs(const QString &section);
 
     Pane panes_[TabCount];
     QTabWidget *tabs_;
+    QCheckBox *enableWrites_;
+    QList<QPushButton *> editButtons_;
+    TestingKnobDialog::UndoLog knobUndo_;
     QPushButton *linkA_, *linkB_, *linkStop_, *nvmeRead_, *nvidiaRead_, *nvidiaBaselineButton_;
     QPushButton *limitsStart_, *limitsStop_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
     QTimer *timer_, *wmiTimer_;

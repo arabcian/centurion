@@ -20,7 +20,7 @@ fn nvme_binary() -> Option<&'static str> {
     ["/usr/sbin/nvme", "/usr/bin/nvme", "/sbin/nvme", "/bin/nvme"]
         .into_iter().find(|p| crate::trusted_path(Path::new(p)))
 }
-fn controller(name: &str) -> bool {
+pub(crate) fn controller(name: &str) -> bool {
     let Some(num) = name.strip_prefix("nvme") else { return false };
     !num.is_empty() && num.len() <= 3 && num.bytes().all(|b| b.is_ascii_digit())
 }

@@ -30770,15 +30770,19 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     <context>
         <name>TestingPage</name>
         <message><source>Experimental</source><translation>Deneysel</translation></message>
-        <message><source>Read-only experiments. Features move to their permanent sections once repeatable tests show a benefit.</source><translation>Salt okunur deneyler. Tekrarlanabilir testlerde yararı görülen özellikler kalıcı bölümlerine taşınır.</translation></message>
+        <message><source>Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit.</source><translation>Deneyler salt okunur modda başlar. Tekrarlanabilir testlerde yararı görülen özellikler kalıcı bölümlerine taşınır.</translation></message>
+        <message><source>Unlock experimental settings</source><translation>Deneysel ayarların kilidini aç</translation></message>
+        <message><source>Experimental Settings</source><translation>Deneysel Ayarlar</translation></message>
+        <message><source>These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. NVIDIA overrides can affect the next driver load. Save your work first and keep a record of the original values. Unlock the editors for this visit to Testing?</source><translation>Bu ayarlar hâlâ değerlendiriliyor. Çalışma sırasında PCIe, NVMe, PMF ve firmware ayarlarını değiştirmek aygıtların çalışmasını kesintiye uğratabilir veya sistemi kararsız hâle getirebilir. NVIDIA ayarları, sürücünün sonraki yüklenmesini etkileyebilir. Önce çalışmalarınızı kaydedin ve ilk değerleri not edin. Test sayfasında kaldığınız süre boyunca ayar düzenlemeyi açmak istiyor musunuz?</translation></message>
+        <message><source>Edit settings…</source><translation>Ayarları düzenle…</translation></message>
         <message><source>PCIe</source><translation>PCIe</translation></message>
-        <message><source>Capture A and B on battery with the same profile and workload. Use the existing NVMe or network link caps to set up a comparison, then repeat with the order reversed. A lower negotiated speed alone is normal at idle.</source><translation>A ve B ölçümlerini pilde, aynı profil ve iş yüküyle alın. Karşılaştırma için mevcut NVMe veya ağ bağlantısı sınırlarını kullanın, sonra ölçüm sırasını tersine çevirin. Boşta bağlantının daha düşük bir hızda çalışması normaldir.</translation></message>
+        <message><source>Capture A and B on battery with the same profile and workload. Change a port's target speed between captures, then repeat with the order reversed. A lower negotiated speed alone is normal at idle.</source><translation>A ve B ölçümlerini pilde, aynı profil ve iş yüküyle alın. İki ölçüm arasında bir portun hedef hızını değiştirin, ardından ölçümleri ters sırayla tekrarlayın. Boşta bağlantının daha düşük bir hızda çalışması normaldir.</translation></message>
         <message><source>Capture A</source><translation>A ölçümünü al</translation></message>
         <message><source>Capture B</source><translation>B ölçümünü al</translation></message>
         <message><source>Stop</source><translation>Durdur</translation></message>
         <message><source>Take six battery readings, then read the configured target speeds of active ports.</source><translation>Altı pil ölçümü alır, ardından etkin portların yapılandırılmış hedef hızlarını okur.</translation></message>
         <message><source>NVMe Thermal</source><translation>NVMe Isı Yönetimi</translation></message>
-        <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. The controller's active thresholds and its supported range are shown separately.</source><translation>Önce boşta, sonra aynı depolama iş yükünün ardından okuyun. Eşiğe kalan sıcaklık farkını ve yeni kısma geçişlerini karşılaştırın. Denetleyicinin etkin eşikleri ve desteklediği aralık ayrı gösterilir.</translation></message>
+        <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds.</source><translation>Önce boşta, sonra depolama iş yükünün ardından ölçün. Eşiğe kalan sıcaklık farkını ve yeni hız kısma olaylarını karşılaştırın. HCTM eşiklerini değiştirirseniz aynı iş yükünü yeni eşiklerle tekrarlayın.</translation></message>
         <message><source>Read controllers</source><translation>Denetleyicileri oku</translation></message>
         <message><source>NVIDIA Options</source><translation>NVIDIA Seçenekleri</translation></message>
         <message><source>Save a baseline before a driver or module-option change. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events.</source><translation>Sürücüyü veya bir modül seçeneğini değiştirmeden önce referansı kaydedin. Açılıştan sonra tekrar okuyun. Her deneyde tek değişkeni değiştirip uykudan dönüşü, profil oluşturucu erişimini veya çekirdek olaylarını karşılaştırın.</translation></message>
@@ -30821,6 +30825,30 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Trigger %1 once in the next five seconds.</source><translation>Önümüzdeki beş saniye içinde %1 işlemini bir kez yapın.</translation></message>
         <message><source>Capture window complete.</source><translation>Kayıt tamamlandı.</translation></message>
         <message><source>Capture window cancelled.</source><translation>Kayıt iptal edildi.</translation></message>
+    </context>
+    <context>
+        <name>TestingKnobDialog</name>
+        <message><source>Experimental Settings</source><translation>Deneysel Ayarlar</translation></message>
+        <message><source>Setting or device</source><translation>Ayar veya aygıt</translation></message>
+        <message><source>Refresh</source><translation>Yenile</translation></message>
+        <message><source>Restore previous value</source><translation>Önceki değeri geri yükle</translation></message>
+        <message><source>Apply</source><translation>Uygula</translation></message>
+        <message><source>Checking writable settings…</source><translation>Yazılabilir ayarlar kontrol ediliyor…</translation></message>
+        <message><source>No writable settings in this section are available on the running device.</source><translation>Bu bölümde, çalışan aygıtta yazılabilir bir ayar bulunamadı.</translation></message>
+        <message><source>A live speed change can retrain the link and temporarily interrupt the device. A GPU driving the display can briefly blank or freeze it.</source><translation>Çalışma sırasında hız değişikliği, bağlantının yeniden kurulmasına ve aygıtın geçici olarak kesintiye uğramasına neden olabilir. Ekranı süren GPU etkilenirse ekran kısa süreliğine kararabilir veya donabilir.</translation></message>
+        <message><source>Temperatures are in kelvin. Set a threshold to 0 to disable it. Active thresholds must be within the controller range, and T1 must be below T2 when both are active.</source><translation>Sıcaklıklar Kelvin cinsindendir. Bir eşiği devre dışı bırakmak için 0 yazın. Etkin eşikler denetleyicinin aralığında olmalıdır. İkisi de etkinse T1, T2'den düşük olmalıdır.</translation></message>
+        <message><source>This saves a modprobe override for the next time NVIDIA loads. Leave the field blank to remove Centurion's override. Rebuild the initramfs first if it carries the module.</source><translation>Değer, NVIDIA modülünün sonraki yüklenmesi için modprobe yapılandırmasına kaydedilir. Centurion'un ayarını kaldırmak için alanı boş bırakın. Modül initramfs içinde yer alıyorsa önce initramfs'i yeniden oluşturun.</translation></message>
+        <message><source>Use the firmware's Custom power profile. A profile change can replace a limit.</source><translation>Firmware'in Özel güç profilini kullanın. Profil değiştiğinde limitin üzerine yazılabilir.</translation></message>
+        <message><source>Changes apply to the loaded PMF module. A module reload resets these values.</source><translation>Değişiklikler yüklü PMF modülüne uygulanır. Modül yeniden yüklendiğinde bu değerler sıfırlanır.</translation></message>
+        <message><source>No Centurion override</source><translation>Centurion ayarı yok</translation></message>
+        <message><source>Running value</source><translation>Etkin değer</translation></message>
+        <message><source>Unknown</source><translation>Bilinmiyor</translation></message>
+        <message><source>Allowed range %1–%2, step %3</source><translation>İzin verilen aralık %1–%2, adım %3</translation></message>
+        <message><source>Save for next load</source><translation>Sonraki yükleme için kaydet</translation></message>
+        <message><source>Applying and checking the value…</source><translation>Değer uygulanıyor ve doğrulanıyor…</translation></message>
+        <message><source>Saved for the next module load.</source><translation>Modülün sonraki yüklenmesi için kaydedildi.</translation></message>
+        <message><source>Applied and confirmed.</source><translation>Uygulandı ve doğrulandı.</translation></message>
+        <message><source>The helper timed out and is still finishing. Refresh before retrying.</source><translation>Yardımcı işlem zaman aşımına uğradı ve hâlâ çalışıyor. Tekrar denemeden önce değerleri yenileyin.</translation></message>
     </context>
     <context>
         <name>HealthTesting</name>
