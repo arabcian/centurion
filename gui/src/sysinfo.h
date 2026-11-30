@@ -19,15 +19,11 @@ std::optional<QString> dmi(const QString &field);         // raw
 std::optional<QString> dmiClean(const QString &field);    // placeholder strings filtered
 Opt cpuModel();
 
-/// Lenovo Legion, LOQ or IdeaPad Gaming laptop (DMI sys_vendor + marketing
-/// name) — the only machines this program runs on. Same rule as the helpers
-/// (crates/centurion-helpers/src/machine.rs). `reason` is set when it returns false.
+/// Supported Lenovo DMI identity. Same rule as the helpers (machine.rs).
+/// `reason` is set when it returns false.
 bool supportedMachine(QString *reason = nullptr);
 
-/// Whitelist on top of supportedMachine(): the marketing name contains one of
-/// LenovoLegionToolkit's AllowedModelsPrefix entries (Compatibility.cs) — the
-/// models whose firmware interfaces are known. False = a Legion-family machine
-/// nobody has reported yet; the GUI asks for a GitHub report but still runs.
+/// Models listed in the shared table or recognized by their gaming platform code.
 bool knownModel();
 
 /// Plain-text DMI / CPU / kernel summary for a support report (no serial numbers).

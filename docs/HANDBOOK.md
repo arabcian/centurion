@@ -242,6 +242,8 @@ The charts: average draw per scene as bars, and the health line (full charge aga
 ### dGPU power
 Why the NVIDIA GPU is awake: runtime-PM state, sibling functions, upstream port, open handles. **Copy report** for bug reports.
 
+To ask one of your applications to exit, select it under **Open handles (your processes)** and choose **Close selected GPU process…**. Centurion checks that the same process still has a handle to this GPU and sends it `SIGTERM`. Save your work in the application before closing it.
+
 **Usage on battery** — awake time per day (the share of time on battery), and how many watts more the battery spends while the dGPU is awake than while it sleeps. The comparison appears only after at least 30 minutes on battery in each state. **Wake-ups (last 20)** — each time the GPU left runtime suspend, with the programs that had its device open at that moment (read from `/proc`). The record lives in `~/.local/state/centurion/dgpu.json`. It is sampled once a minute while Centurion runs, from the runtime-PM counters in sysfs. Nothing asks the driver or NVML for data, so looking at it never wakes the GPU.
 
 **Long-awake warning** — on battery, a dGPU that stays awake for 10 minutes without a break raises one desktop notification naming the program that held it. *Show* opens this page. Each awake stretch is reported once; the warning is not stored.
@@ -266,6 +268,8 @@ Sensors · CPU · Memory · DMI · PCI · PCIe detail · USB · Storage · SMART
 - **Thermal** — every ACPI thermal zone's type, temperature (millidegrees Celsius) and trip points. Shown only when the kernel has a thermal zone; many AMD laptops have none, their temperatures are on the Sensors page.
 - **Security** — CPU vulnerability mitigations, kernel lockdown, Secure Boot (`mokutil`), the kernel taint flags decoded into one line per flag, and the microcode revision.
 - **Firmware updates** — `fwupdmgr get-devices` and `get-updates`. Looking for updates contacts the LVFS server on the internet, so this page runs only on **Run again**, never when it is opened.
+- **EDID / VRR → Panel controls…** — internal brightness, resolution and refresh rate through KDE Plasma, wlroots or XRandR where available. Per-panel scaling uses KDE Plasma or wlroots. HDR, wide color gamut and panel EDID/sRGB profiles appear when the Plasma backend reports the corresponding capability.
+- **PipeWire Audio Doctor → Audio controls…** — volume and mute for the default output and microphone. Uses WirePlumber (`wpctl`) or PulseAudio (`pactl`) in the logged-in session.
 
 PCI lists the live link of each GPU and NVMe drive. A link running with fewer lanes than the device supports is flagged with a line naming the lane count; check again under load, because a lower speed at idle is normal and only noted.
 
@@ -340,6 +344,19 @@ $D.HealthEvents 0                # this session's kernel events with seq > 0, ol
 ```
 
 Any process of your user can call it, like `centurion-gamemode`; root work still asks polkit as usual.
+
+For a Scene’s **Run command** or a desktop shortcut, these run in the current user session:
+
+```sh
+centurion-display list
+centurion-display set-mode 1920 1080 60
+centurion-display set-scale 1.25
+centurion-display set-hdr on
+centurion-display set-wcg on
+centurion-display set-color-profile edid
+centurion-display audio speaker volume 40
+centurion-display audio microphone mute on
+```
 
 ## 11. When something goes wrong
 

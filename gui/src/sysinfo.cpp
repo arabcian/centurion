@@ -32,6 +32,28 @@ static Opt joined(const QStringList &l) { return l.isEmpty() ? Opt() : Opt(l.joi
 
 Opt dmi(const QString &f) { return rd(QStringLiteral("/sys/class/dmi/id/") + f); }
 
+static bool additionalLenovoModel(const QString &product, const QString &version, const QString &family) {
+    static const struct { const char *type; const char *name; } models[] = {
+#define MODEL(type, name) {type, name},
+#include "../../crates/centurion-helpers/src/additional_lenovo_models.inc"
+#undef MODEL
+    };
+    static const QRegularExpression machineType(QStringLiteral("^[A-Za-z0-9]{4}([A-Za-z0-9]{6})?$"));
+    const QString code = machineType.match(product).hasMatch() ? product.left(4) : QString();
+    auto normalized = [](QString name) {
+        name = name.simplified();
+        if (name.startsWith(QLatin1String("Lenovo "), Qt::CaseInsensitive)) name.remove(0, 7);
+        return name;
+    };
+    const QString marketing = normalized(version), series = normalized(family);
+    for (const auto &model : models) {
+        if (code.compare(QLatin1String(model.type), Qt::CaseInsensitive) == 0
+            || marketing.compare(QLatin1String(model.name), Qt::CaseInsensitive) == 0
+            || series.compare(QLatin1String(model.name), Qt::CaseInsensitive) == 0) return true;
+    }
+    return false;
+}
+
 bool supportedMachine(QString *reason) {
     // Word-anchored: "Legion Pro 7", "LOQ 15IRH8", "IdeaPad Gaming 3" — not "Legionnaire".
     static const QRegularExpression family(QStringLiteral("\\b(legion|loq|ideapad gaming)\\b"),
@@ -39,28 +61,29 @@ bool supportedMachine(QString *reason) {
     const QString vendor = dmi(QStringLiteral("sys_vendor")).value_or(QString());
     const QString version = dmi(QStringLiteral("product_version")).value_or(QString());
     const QString fam = dmi(QStringLiteral("product_family")).value_or(QString());
-    const QString shown = !version.isEmpty() ? version : !fam.isEmpty() ? fam : dmi(QStringLiteral("product_name")).value_or(QString());
+    const QString product = dmi(QStringLiteral("product_name")).value_or(QString());
+    const QString shown = !version.isEmpty() ? version : !fam.isEmpty() ? fam : product;
     const bool lenovo = vendor.compare(QLatin1String("LENOVO"), Qt::CaseInsensitive) == 0;
     // China-market names that may omit "Legion" (Y9000P, R9000K, GeekPro G5000…);
     // same list as the helpers (crates/centurion-helpers/src/machine.rs, CN_MODELS).
     static const QRegularExpression cn(QStringLiteral("(^|[^A-Za-z0-9])(Y9000|R9000|Y7000|R7000|G5000)"),
                                        QRegularExpression::CaseInsensitiveOption);
     if (lenovo && (family.match(version).hasMatch() || family.match(fam).hasMatch()
-                   || cn.match(version).hasMatch() || cn.match(fam).hasMatch())) return true;
+                   || cn.match(version).hasMatch() || cn.match(fam).hasMatch()
+                   || additionalLenovoModel(product, version, fam))) return true;
     if (reason) {
         QString what = QStringList{vendor, shown}.filter(QRegularExpression(QStringLiteral("\\S"))).join(' ');
         if (what.isEmpty()) what = QStringLiteral("no DMI information");
-        *reason = QStringLiteral("This computer (%1) is not supported.\n\nCenturion runs only on "
-                                 "Lenovo Legion, LOQ and IdeaPad Gaming laptops: it writes Lenovo-specific "
-                                 "firmware and embedded-controller settings.").arg(what);
+        *reason = QStringLiteral("This computer (%1) is not supported. See Centurion’s supported hardware list.").arg(what);
     }
     return false;
 }
 
 bool knownModel() {
-    // LenovoLegionToolkit Compatibility.cs AllowedModelsPrefix, same substring
-    // match (case-insensitive, anywhere in the model). ThinkBook is left out:
-    // supportedMachine() refuses it before this is asked.
+    if (additionalLenovoModel(dmi(QStringLiteral("product_name")).value_or(QString()),
+                              dmi(QStringLiteral("product_version")).value_or(QString()),
+                              dmi(QStringLiteral("product_family")).value_or(QString()))) return true;
+    // LenovoLegionToolkit platform-code hints for the original gaming families.
     static const char *const prefixes[] = {
         "8APU1",                                                    // Legion Go
         "17ACH", "17ARH", "17ITH", "17IMH", "17ITL",

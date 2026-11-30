@@ -187,7 +187,10 @@ const OTHER_METHOD_GUID: &str = "DC2A8805-3A8C-41BA-A6F7-092E0089CD3B";  // LENO
 const GAMEZONE_GUID: &str = "887B54E3-DDDC-4B2C-8B88-68A26A8835D0";      // LENOVO_GAMEZONE_DATA
 const FALLBACK_DEV: &str = "\\_SB.GZFD";
 
-struct WmiPaths { other: String, gamezone: String, dev: String }
+struct WmiPaths {
+    other: String, gamezone: String, dev: String,
+    has_other: bool, has_gamezone: bool,
+}
 
 fn wmi() -> &'static WmiPaths {
     static P: std::sync::OnceLock<WmiPaths> = std::sync::OnceLock::new();
@@ -196,7 +199,11 @@ fn wmi() -> &'static WmiPaths {
         let other = crate::fan_table::wmi_method_path(OTHER_METHOD_GUID).ok();
         let dev = gz.as_deref().or(other.as_deref()).and_then(|p| p.rsplit_once('.')).map(|(d, _)| d.to_owned())
             .unwrap_or_else(|| FALLBACK_DEV.to_owned());
-        WmiPaths { other: other.unwrap_or_else(|| format!("{dev}.WMAE")), gamezone: gz.unwrap_or_else(|| format!("{dev}.WMAA")), dev }
+        WmiPaths {
+            has_other: other.is_some(), has_gamezone: gz.is_some(),
+            other: other.unwrap_or_else(|| format!("{dev}.WMAE")),
+            gamezone: gz.unwrap_or_else(|| format!("{dev}.WMAA")), dev,
+        }
     })
 }
 
@@ -222,6 +229,15 @@ fn acpi_raw_inner(expr: &str) -> Result<String, String> {
     use std::io::{Read, Write};
     const MAX_REPLY: u64 = 4096;
     if let Some(fake) = acpi_fake() { return acpi_reply(fake(expr).as_bytes()); }
+    if crate::machine::requires_discovered_wmi() {
+        let path = expr.split_whitespace().next().unwrap_or("");
+        let paths = wmi();
+        if (path == paths.other && !paths.has_other) || (path == paths.gamezone && !paths.has_gamezone)
+            || path == format!("{}.WMAC", paths.dev) || path == format!("{}.WQA6", paths.dev)
+        {
+            return Err("this model does not expose a verified interface for this firmware operation".into());
+        }
+    }
     let f = OpenOptions::new().read(true).write(true).custom_flags(libc::O_CLOEXEC).open(ACPI_CALL)
         .map_err(|e| format!("{ACPI_CALL}: {e}"))?;
     let _lock = crate::FdLock::exclusive(&f).map_err(|e| format!("{ACPI_CALL} lock: {e}"))?;
@@ -1189,7 +1205,9 @@ fn record_unsupported(key: &str) {
         .and_then(|_| crate::write_root_file(UNSUPPORTED_FILE, rec.to_string().as_bytes()));
 }
 
-fn wmae_toggle_offered(t: &WmaeToggle) -> bool { t.verified || cap_usable(t.id, CAP_GET | CAP_SET) }
+fn wmae_toggle_offered(t: &WmaeToggle) -> bool {
+    (t.verified && !crate::machine::requires_discovered_wmi()) || cap_usable(t.id, CAP_GET | CAP_SET)
+}
 
 // VPC2004 --------------------------------------------------------------------
 

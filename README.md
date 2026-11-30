@@ -1,7 +1,7 @@
 # Centurion
 
 **Legion Space / Vantage for Linux — and then some.**
-One tray app for Lenovo Legion laptops: power profiles, firmware power limits,
+One tray app for supported Lenovo laptops: power profiles, firmware power limits,
 fan curves, CPU and GPU undervolting, per-key RGB, game-aware system tuning with
 a measured **Autotune**, **Scenes** that switch all of it at once, and a
 **Health** suite (kernel-error history, dGPU power diagnostics, network guard,
@@ -69,7 +69,7 @@ tab (which does wake it).
 | `centurion-intel-uv read\|apply\|reset\|monitor\|measure\|throttlestop FILE\|turbo\|daemon` | Standalone Intel undervolt (root) |
 | `centurion-cooltest status\|run [--seconds N]\|baseline\|forget` | Cooling health test as the user (Health → Cooling): fixed CPU load, compared with a baseline of the same firmware settings |
 | `centurion-cpustress info\|percore\|allcore --load sse\|avx2\|avx512 --seconds N [--cycles N] [--transitions] [--cpus LIST]` | CPU stability test as the user (Health → Curve stability → CPU test): per-core or all-core work with a known result, for Curve Optimizer / undervolt offsets; `percore\|allcore --load co [--seconds 24\|60] [--cycles N] [--kernel 0-2] [--cpus LIST]`: 60 s verification cycles (40 s steady + 20 s transitions) or 24 s per-core probes (12 s steady + ten 1.2 s transitions) used by Ryzen Curve → CO Search; `percore --load hop --seconds N [--cpus LIST]`: one thread hopping between cores (CO Search verification) |
-| `centurion-display list\|set-refresh HZ\|brightness\|set-brightness PCT` | Internal panel refresh rate (KDE kscreen-doctor, wlr-randr or xrandr) and backlight brightness (sysfs, logind SetBrightness or brightnessctl) as the user — used by Scenes |
+| `centurion-display` | Internal display mode, scaling, HDR and color profile where supported, backlight brightness, and default speaker/microphone volume and mute. Runs in the user session and can be called from Scenes. See the [Handbook](docs/HANDBOOK.md#10-command-line-cheat-sheet). |
 
 ## D-Bus API
 
@@ -126,8 +126,7 @@ systemctl enable centurion-boot-guard            # systemd
   to the values captured at boot), AMD GPU trial apply.
 - **Write log.** Hardware writes (acpi_call, sysfs, BIOS variable) are logged
   with their caller to `/var/log/centurion/writes.log`.
-- **Machine gate.** Runs only on Lenovo Legion / LOQ / IdeaPad Gaming (see
-  below).
+- **Machine gate.** Checks the Lenovo vendor and a supported hardware identity (see below).
 
 ### Authorization
 
@@ -140,10 +139,22 @@ could otherwise whitelist itself). There is no install-time level to choose.
 
 ## Supported hardware
 
-**Lenovo Legion, LOQ and IdeaPad Gaming laptops only.** The program checks the
-machine at start (DMI vendor and model name) and refuses to run anywhere else —
-the GUI shows why and exits, and every root helper refuses before touching
-hardware, because the firmware and EC settings it writes are Lenovo-specific.
+Centurion accepts Lenovo Legion, LOQ and IdeaPad Gaming, recognized China-market
+gaming variants, and the models below. The GUI and hardware helpers check the
+Lenovo vendor and DMI identity before using Lenovo-specific interfaces.
+
+| Additional model | Lenovo machine type |
+|---|---|
+| ThinkBook 16p G4 IRH / G5 IRX / G6 IAX | `21J8` / `21N5` / `21R0` |
+| Lenovo Slim 7 14IRP8 / Slim Pro 7 14APH8 | `83A4` / `83AW` |
+| Lenovo Slim Pro 9 14IRP8 / 16IRP8 | `83BV` / `83C0` |
+| Yoga Pro 7 14APH8 | `82Y8` |
+| IdeaPad Pro 5 14APH8 / IdeaPad 5 15ALC05 | `83AM` / `82LN` |
+
+The additional models are recognized from the machine type or full marketing
+name. Firmware controls depend on what Linux and the device expose. These
+models require discovery of the matching Lenovo WMI block for Legion WMI
+operations. The model entries have been validated with DMI fixtures.
 
 - **Developed and tested on:** Lenovo Legion Pro 7 16AFR10H (Ryzen 9 9955HX3D, RTX 5080).
 - **Should work on:** other Legion / LOQ models whose kernel exposes
