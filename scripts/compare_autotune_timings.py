@@ -16,20 +16,21 @@ STAGES = ("inputs", "model", "decision", "total")
 
 def read_timings(path):
     rows = []
-    for n, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
-        if not line.strip():
-            continue
-        obj = json.loads(line)
-        timings = obj.get("timings_ms")
-        if not isinstance(timings, dict):
-            raise ValueError(f"{path}:{n}: missing timings_ms")
-        if not all(isinstance(timings.get(k), (int, float)) and
-                   math.isfinite(timings[k]) and timings[k] >= 0
-                   for k in STAGES):
-            raise ValueError(f"{path}:{n}: missing/invalid timing fields")
-        if obj.get("ok") is False:
-            raise ValueError(f"{path}:{n}: failed autotune response")
-        rows.append(obj)
+    with Path(path).open(encoding="utf-8") as source:
+        for n, line in enumerate(source, 1):
+            if not line.strip():
+                continue
+            obj = json.loads(line)
+            timings = obj.get("timings_ms")
+            if not isinstance(timings, dict):
+                raise ValueError(f"{path}:{n}: missing timings_ms")
+            if not all(isinstance(timings.get(k), (int, float)) and
+                       math.isfinite(timings[k]) and timings[k] >= 0
+                       for k in STAGES):
+                raise ValueError(f"{path}:{n}: missing/invalid timing fields")
+            if obj.get("ok") is False:
+                raise ValueError(f"{path}:{n}: failed autotune response")
+            rows.append(obj)
     if not rows:
         raise ValueError(f"{path}: empty timing file")
     return rows
