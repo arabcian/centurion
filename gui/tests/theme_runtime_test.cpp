@@ -1,11 +1,15 @@
 // Isolated offscreen presentation and settings; no hardware access or real user config writes.
 #include "../src/theme.h"
 #include <QApplication>
+#include <QDir>
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QLineEdit>
 #include <QFile>
+#include <QSaveFile>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QByteArray>
 #include <cstdio>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "Failed: %s\n", #x); return 1; } } while (false)
@@ -160,5 +164,66 @@ int main(int argc, char **argv) {
     CHECK(settingsBytes()==committed && theme::revision()==committedRevision);
     CHECK(theme::currentTheme()==QStringLiteral("custom") && QByteArray(theme::FG)==custom[8].toLatin1());
     CHECK(!theme::restartRequested());
+
+    const QString configDir = tmp.filePath(QStringLiteral("config"));
+    const QString dataDir = tmp.filePath(QStringLiteral("data"));
+    CHECK(QDir().mkpath(configDir));
+    CHECK(QDir().mkpath(dataDir + QStringLiteral("/color-schemes")));
+    qputenv("XDG_CONFIG_HOME", QFile::encodeName(configDir));
+    qputenv("XDG_CONFIG_DIRS", QFile::encodeName(configDir));
+    qputenv("XDG_DATA_HOME", QFile::encodeName(dataDir));
+    qputenv("XDG_DATA_DIRS", QFile::encodeName(dataDir));
+    qunsetenv("KDE_FULL_SESSION");
+    const QString plasma = QStringLiteral("plasma");
+    const auto hasPlasma = [&] {
+        for (const auto &entry : theme::themes()) if (entry.first == plasma) return true;
+        return false;
+    };
+    qputenv("XDG_CURRENT_DESKTOP", "GNOME");
+    CHECK(!hasPlasma() && !theme::applyLivePreference(app, plasma));
+    qputenv("XDG_CURRENT_DESKTOP", "KDE:Plasma");
+    CHECK(hasPlasma());
+    const QString globals = configDir + QStringLiteral("/kdeglobals");
+    const auto write = [](const QString &path, const QByteArray &contents) {
+        QSaveFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size() && file.commit();
+    };
+    CHECK(write(dataDir + QStringLiteral("/color-schemes/TestDark.colors"),
+        "[Colors:Window]\nBackgroundNormal=24,25,26\nForegroundNormal=240,241,242\n"
+        "[Colors:Selection]\nBackgroundNormal=115,196,232\n"));
+    CHECK(write(globals, "[General]\nColorScheme=TestDark\nAccentColor=0,0,0,0\n"));
+    CHECK(theme::applyLivePreference(app, plasma));
+    theme::load();
+    CHECK(theme::currentTheme() == plasma);
+    CHECK(QByteArray(theme::BG0) == "#18191a" && QByteArray(theme::ACCENT) == "#73c4e8");
+    const QByteArray followSettings = settingsBytes();
+    const auto waitFor = [&](auto ready, int timeout = 3000) {
+        QElapsedTimer timer;
+        timer.start();
+        do {
+            app.processEvents();
+            if (ready()) return true;
+            QThread::msleep(10);
+        } while (timer.elapsed() < timeout);
+        return false;
+    };
+    CHECK(write(globals, "[General]\nColorScheme=TestDark\nAccentColor=190,210,145\n"));
+    CHECK(waitFor([] { return QByteArray(theme::ACCENT) == "#bed291"; }));
+    const quint64 darkRevision = theme::revision();
+    CHECK(write(globals,
+        "[General]\nColorScheme=TestDark\nAccentColor=61,174,233\n"
+        "[Colors:Window]\nBackgroundNormal=245,246,247\nForegroundNormal=28,29,30\n"
+        "[Colors:View]\nBackgroundNormal=255,255,255\n"
+        "[Colors:Selection]\nBackgroundNormal=100,120,140\n"));
+    CHECK(waitFor([] { return QByteArray(theme::BG0) == "#f5f6f7"; }));
+    CHECK(theme::revision() == darkRevision + 1 && settingsBytes() == followSettings);
+    CHECK(app.palette().window().color() == QColor("#f5f6f7"));
+    CHECK(theme::contrastRatio(QColor(theme::ACCENT), QColor(theme::BG0)) >= 4.5);
+    CHECK(draft.text() == QStringLiteral("draft"));
+    CHECK(theme::applyLivePreference(app, QStringLiteral("graphite")));
+    const quint64 fixedRevision = theme::revision();
+    CHECK(write(globals, "[General]\nColorScheme=TestDark\n"));
+    CHECK(!waitFor([&] { return theme::revision() != fixedRevision; }, 400));
+    CHECK(QByteArray(theme::BG0) == "#121316");
     return 0;
 }

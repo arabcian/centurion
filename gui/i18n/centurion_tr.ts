@@ -4297,64 +4297,94 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
     <context>
         <name>MainText</name>
         <message>
-            <source>In this update</source>
-            <translation>Bu güncellemede</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>Important</source>
+            <translation>Önemli</translation>
         </message>
         <message>
-            <source>Saved presets.</source>
-            <translation>Kayıtlı presetler.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>Unlock PIN.</source>
+            <translation>Kilit PIN'i.</translation>
         </message>
         <message>
-            <source>A check mark identifies saved optimization presets, scenes, and CPU and GPU profiles. Optimization presets also show Approved when their current values are approved.</source>
-            <translation>Kayıtlı optimizasyon presetleri, sahneler ve CPU/GPU profilleri ✓ ile işaretlenir. Geçerli değerleri onaylanmış optimizasyon presetlerinde ayrıca Onaylı etiketi görünür.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>Writing new values (undervolt, curves, power limits, fan tables, kernel settings) now needs the window unlocked with a 4-digit PIN. Click "Locked" in the side bar and set your PIN once (the administrator password is asked for that). The window locks again when it is closed and after 10 minutes without use.</source>
+            <translation>Yeni değer yazmak (undervolt, eğriler, güç sınırları, fan tabloları, çekirdek ayarları) artık pencerenin 4 haneli PIN ile açılmasını gerektiriyor. Kenar çubuğundaki "Locked" düğmesine tıklayıp PIN'inizi bir kez belirleyin (bunun için yönetici parolası sorulur). Pencere kapatılınca ve 10 dakika kullanılmayınca yeniden kilitlenir.</translation>
         </message>
         <message>
-            <source>Custom Theme.</source>
-            <translation>Özel tema.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>Scenes and presets.</source>
+            <translation>Sahneler ve presetler.</translation>
         </message>
         <message>
-            <source>Select a swatch or its HEX code to highlight the row in that exact color. The text color adjusts automatically for readability.</source>
-            <translation>Renk kutusuna veya HEX koduna tıklayınca satır tam o renkle vurgulanır. Yazı rengi okunabilirlik için otomatik seçilir.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>Apply each scene that runs automatically (and each one with a command) once by hand from the unlocked window. Automatic runs only use values you approved. A saved preset is approved once the same way; then Optimize → Apply preset works while locked.</source>
+            <translation>Otomatik çalışan her sahneyi (ve komutu olan her sahneyi) kilidi açık pencereden bir kez elle uygulayın. Otomatik çalıştırmalar yalnızca onayladığınız değerleri kullanır. Kayıtlı bir preset de aynı şekilde bir kez onaylanır; sonrasında Optimize → Apply preset kilitliyken çalışır.</translation>
         </message>
         <message>
-            <source>Dialog sizes.</source>
-            <translation>Pencere boyutları.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>Keyboard lighting.</source>
+            <translation>Klavye aydınlatması.</translation>
         </message>
         <message>
-            <source>Custom Theme and other resizable dialogs remember their size the next time they open.</source>
-            <translation>Özel tema ve diğer yeniden boyutlandırılabilir pencereler bir sonraki açılışta son boyutlarını hatırlar.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>The old udev rule is gone. Lighting now uses administrator rights: press "Use administrator rights" on the Lighting page, or tray → Keyboard Lighting → Enable. They end when the window closes, or one minute after the tray menu closes.</source>
+            <translation>Eski udev kuralı kaldırıldı. Aydınlatma artık yönetici haklarıyla çalışır: Lighting sayfasında "Use administrator rights"a basın ya da tepsi → Keyboard Lighting → Enable seçin. Haklar pencere kapanınca veya tepsi menüsü kapandıktan bir dakika sonra biter.</translation>
         </message>
         <message>
-            <source>Searchable console.</source>
-            <translation>Aranabilir konsol.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>Update completely.</source>
+            <translation>Güncellemeyi tamamlayın.</translation>
         </message>
         <message>
-            <source>Open Health → Maintenance → Console to search Centurion’s command output and diagnostic messages.</source>
-            <translation>Centurion’un komut çıktılarını ve tanılama mesajlarını Sağlık → Bakım → Konsol yolundan arayabilirsiniz.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>Reinstall with your usual method (your package manager, or ./install.sh) so the new helpers and polkit rules are installed together. A half-updated install refuses writes.</source>
+            <translation>Yeni yardımcıların ve polkit kurallarının birlikte kurulması için her zamanki yöntemle (paket yöneticiniz veya ./install.sh) yeniden kurun. Yarım güncellenmiş kurulum yazma isteklerini reddeder.</translation>
         </message>
         <message>
-            <source>Live keyboard lighting.</source>
-            <translation>Canlı klavye aydınlatması.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>Also changed</source>
+            <translation>Diğer değişiklikler</translation>
         </message>
         <message>
-            <source>New effects react to audio or sync with the screen. Centurion remembers the selected effect and can restore the selected screen on compatible Wayland desktops.</source>
-            <translation>Yeni efektler sese tepki verir veya ekranla eşzamanlı çalışır. Centurion seçili efekti hatırlar ve uyumlu Wayland masaüstlerinde seçili ekranı yeniden kullanabilir.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>Password every time:</source>
+            <translation>Her seferinde parola:</translation>
         </message>
         <message>
-            <source>Diagnostics and backups.</source>
-            <translation>Tanılama ve yedekler.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>boot preset, preset store, wake sources, system files (fstab, sysctl, modprobe, udev), kernel modules, driver options, firmware and backups.</source>
+            <translation>açılış preseti, preset deposu, uyandırma kaynakları, sistem dosyaları (fstab, sysctl, modprobe, udev), çekirdek modülleri, sürücü seçenekleri, donanım yazılımı ve yedekler.</translation>
         </message>
         <message>
-            <source>Diagnostic reports are organized into tabs and include more hardware details. Configuration backups offer an archive verification action.</source>
-            <translation>Tanılama raporları sekmelere ayrıldı ve daha fazla donanım bilgisi içeriyor. Yapılandırma yedekleri için arşiv doğrulama seçeneği eklendi.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>Checks:</source>
+            <translation>Denetimler:</translation>
         </message>
         <message>
-            <source>Automatic scenes.</source>
-            <translation>Otomatik sahneler.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>fstab edits are compared with your disks first; risky sysctl, modprobe and udev lines are refused.</source>
+            <translation>fstab düzenlemeleri önce disklerinizle karşılaştırılır; riskli sysctl, modprobe ve udev satırları reddedilir.</translation>
         </message>
         <message>
-            <source>AC and battery scene rules can run with the GUI closed when centurion-gamemode AUTO is configured. The rules use previously approved values.</source>
-            <translation>centurion-gamemode AUTO yapılandırılmışsa priz ve pil sahneleri arayüz kapalıyken de geçiş yapabilir. Kurallar daha önce onaylanmış değerleri kullanır.</translation>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>Intel undervolt:</source>
+            <translation>Intel undervolt:</translation>
+        </message>
+        <message>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>never below -200 mV (-50 mV on Core Ultra).</source>
+            <translation>hiçbir zaman -200 mV'nin altına inmez (Core Ultra'da -50 mV).</translation>
+        </message>
+        <message>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>Health reader:</source>
+            <translation>Sağlık okuyucusu:</translation>
+        </message>
+        <message>
+            <location filename="work/gui/src/main.cpp" line="0"/>
+            <source>asks for a password unless you are an administrator at the machine.</source>
+            <translation>makinenin başındaki bir yönetici değilseniz parola ister.</translation>
         </message>
         <message>
             <location filename="work/gui/src/main.cpp" line="0"/>
@@ -27233,6 +27263,10 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
 </context>
     <context>
         <name>theme</name>
+        <message>
+            <source>Follow KDE Plasma</source>
+            <translation>KDE Plasma’yı izle</translation>
+        </message>
         <message>
             <source>Custom palette</source>
             <translation>Özel palet</translation>

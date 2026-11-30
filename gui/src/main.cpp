@@ -294,9 +294,9 @@ static void warnUnknownModel() {
     if (dontAsk->isChecked()) st.setValue(QStringLiteral("unknown_model/dismissed"), model);
 }
 
-/// After an update: highlights shown the first time the window appears,
+/// After an update: the security changes and what to do about them. Shown the first time the window appears,
 /// until "Don't show again" is ticked; the choice is stored per note (WHATS_NEW_ID), so a later note shows again.
-static const char WHATS_NEW_ID[] = "2.0-presets-and-appearance";
+static const char WHATS_NEW_ID[] = "2.0-security";
 
 static QString whatsNewSettingsPath() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
@@ -305,27 +305,25 @@ static QString whatsNewSettingsPath() {
 static void showWhatsNew(QWidget *parent) {
     auto item = [](const QString &lead, const QString &rest) { return QStringLiteral("<li><b>%1</b> %2</li>").arg(lead.toHtmlEscaped(), rest.toHtmlEscaped()); };
     const QString html =
-        QStringLiteral("<h3>%1</h3><ul>").arg(MainText::tr("In this update").toHtmlEscaped()) +
-        item(MainText::tr("Saved presets."),
-             MainText::tr("A check mark identifies saved optimization presets, scenes, and CPU and GPU profiles. "
-                          "Optimization presets also show Approved when their current values are approved.")) +
-        item(MainText::tr("Custom Theme."),
-             MainText::tr("Select a swatch or its HEX code to highlight the row in that exact color. The text color "
-                          "adjusts automatically for readability.")) +
-        item(MainText::tr("Dialog sizes."),
-             MainText::tr("Custom Theme and other resizable dialogs remember their size the next time they open.")) +
-        item(MainText::tr("Searchable console."),
-             MainText::tr("Open Health → Maintenance → Console to search Centurion’s command output and diagnostic "
-                          "messages.")) +
-        item(MainText::tr("Live keyboard lighting."),
-             MainText::tr("New effects react to audio or sync with the screen. Centurion remembers the selected effect "
-                          "and can restore the selected screen on compatible Wayland desktops.")) +
-        item(MainText::tr("Diagnostics and backups."),
-             MainText::tr("Diagnostic reports are organized into tabs and include more hardware details. Configuration "
-                          "backups offer an archive verification action.")) +
-        item(MainText::tr("Automatic scenes."),
-             MainText::tr("AC and battery scene rules can run with the GUI closed when centurion-gamemode AUTO is "
-                          "configured. The rules use previously approved values.")) +
+        QStringLiteral("<h3>%1</h3><ul>").arg(MainText::tr("Important")) +
+        item(MainText::tr("Unlock PIN."), MainText::tr("Writing new values (undervolt, curves, power limits, fan tables, kernel settings) now needs "
+                                                       "the window unlocked with a 4-digit PIN. Click \"Locked\" in the side bar and set your PIN once "
+                                                       "(the administrator password is asked for that). The window locks again when it is closed and "
+                                                       "after 10 minutes without use.")) +
+        item(MainText::tr("Scenes and presets."), MainText::tr("Apply each scene that runs automatically (and each one with a command) once by hand "
+                                                               "from the unlocked window. Automatic runs only use values you approved. A saved preset is "
+                                                               "approved once the same way; then Optimize → Apply preset works while locked.")) +
+        item(MainText::tr("Keyboard lighting."), MainText::tr("The old udev rule is gone. Lighting now uses administrator rights: press \"Use "
+                                                              "administrator rights\" on the Lighting page, or tray → Keyboard Lighting → Enable. "
+                                                              "They end when the window closes, or one minute after the tray menu closes.")) +
+        item(MainText::tr("Update completely."), MainText::tr("Reinstall with your usual method (your package manager, or ./install.sh) so the new "
+                                                              "helpers and polkit rules are installed together. A half-updated install refuses writes.")) +
+        QStringLiteral("</ul><h3>%1</h3><ul>").arg(MainText::tr("Also changed")) +
+        item(MainText::tr("Password every time:"), MainText::tr("boot preset, preset store, wake sources, system files (fstab, sysctl, modprobe, udev), "
+                                                                "kernel modules, driver options, firmware and backups.")) +
+        item(MainText::tr("Checks:"), MainText::tr("fstab edits are compared with your disks first; risky sysctl, modprobe and udev lines are refused.")) +
+        item(MainText::tr("Intel undervolt:"), MainText::tr("never below -200 mV (-50 mV on Core Ultra).")) +
+        item(MainText::tr("Health reader:"), MainText::tr("asks for a password unless you are an administrator at the machine.")) +
         QStringLiteral("</ul>");
 
     QDialog dlg(parent);
@@ -361,12 +359,6 @@ protected:
         return false;
     }
 };
-
-static void installWhatsNew(QWidget &window) {
-    const QSettings settings(whatsNewSettingsPath(), QSettings::IniFormat);
-    if (settings.value(QStringLiteral("whats_new/hidden")).toString() != QLatin1String(WHATS_NEW_ID))
-        window.installEventFilter(new WhatsNewOnShow(&window));
-}
 
 int main(int argc, char **argv) {
     // Internal launcher entry, never fall through to a live GUI on failure.
@@ -480,8 +472,9 @@ int main(int argc, char **argv) {
     }
 
     (new DbusApi(&win))->registerOnBus();
-    if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && qEnvironmentVariableIsEmpty("CENTURION_SCREENSHOT"))
-        installWhatsNew(win);
+    if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && qEnvironmentVariableIsEmpty("CENTURION_SCREENSHOT") &&
+        QSettings(whatsNewSettingsPath(), QSettings::IniFormat).value(QStringLiteral("whats_new/hidden")).toString() != QLatin1String(WHATS_NEW_ID))
+        win.installEventFilter(new WhatsNewOnShow(&win));
     installTray(&win, withWindow);
     if (withWindow) win.show();
 
