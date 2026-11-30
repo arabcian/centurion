@@ -50,16 +50,17 @@ qsizetype uniqueIndex(const Items &items, Predicate matches) {
     return found;
 }
 
-// A snapshot model, not one QWidget/item per sample; opening a large table is bounded by the data copy.
+// The model shares the frozen samples and exposes only the selected range.
 class SampleModel final : public QAbstractTableModel {
 public:
-    SampleModel(QVector<LineChart::Point> points, QString unit, QObject *parent)
-        : QAbstractTableModel(parent), points_(std::move(points)), unit_(std::move(unit)) {}
-    int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(points_.size()); }
+    SampleModel(const QVector<LineChart::Point> &points, qsizetype first, qsizetype last,
+                const QString &unit, QObject *parent)
+        : QAbstractTableModel(parent), points_(points), unit_(unit), first_(first), count_(last - first) {}
+    int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(count_); }
     int columnCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : 4; }
     QVariant data(const QModelIndex &i, int role) const override {
-        if (!i.isValid() || i.row()<0 || i.row()>=points_.size() || role!=Qt::DisplayRole) return {};
-        const auto &p=points_.at(i.row());
+        if (!i.isValid() || i.row()<0 || i.row()>=count_ || role!=Qt::DisplayRole) return {};
+        const auto &p=points_.at(first_ + i.row());
         switch(i.column()) {
         case 0: return p.label;
         case 1: return QString::number(p.x,'g',17);
@@ -79,7 +80,10 @@ public:
         }
     }
 private:
-    QVector<LineChart::Point> points_; QString unit_;
+    QVector<LineChart::Point> points_;
+    QString unit_;
+    qsizetype first_;
+    qsizetype count_;
 };
 
 class ChartTableModel final : public QAbstractTableModel {
@@ -446,7 +450,7 @@ void LineChart::contextMenuEvent(QContextMenuEvent *e) {
     if (action==table) {
         QDialog dialog(this); dialog.setWindowTitle(table->text()); dialog.resize(650,450);
         auto *layout=new QVBoxLayout(&dialog); auto *view=new QTableView(&dialog);
-        view->setModel(new SampleModel(frozen.mid(firstVisible, lastVisible - firstVisible), frozenUnit, view));
+        view->setModel(new SampleModel(frozen, firstVisible, lastVisible, frozenUnit, view));
         view->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
         view->horizontalHeader()->setStretchLastSection(true); layout->addWidget(view);
         auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close,&dialog);
@@ -598,7 +602,9 @@ void BarChart::paintEvent(QPaintEvent *) {
 
 void BarChart::contextMenuEvent(QContextMenuEvent *e) {
     if(bars_.isEmpty())return;
-    const auto frozen=bars_, visible=bars_.mid(begin_,end_-begin_);
+    const auto frozen = bars_;
+    const auto firstVisible = begin_;
+    const auto lastVisible = end_;
     QMenu m(this);
     auto *table=m.addAction(QCoreApplication::translate("ChartData","View visible data table"));
     auto *csv=m.addAction(QCoreApplication::translate("ChartData","Export all data"));
@@ -618,15 +624,17 @@ void BarChart::contextMenuEvent(QContextMenuEvent *e) {
     };
     if (action == table) {
         QList<QStringList> rows;
-        for (const auto &bar : visible) rows.append(fields(bar));
+        rows.reserve(lastVisible - firstVisible);
+        for (auto i = firstVisible; i < lastVisible; ++i) rows.append(fields(frozen.at(i)));
         chartdata::table(this, {QCoreApplication::translate("ChartData", "Label"),
             QCoreApplication::translate("ChartData", "Display value"),
             QCoreApplication::translate("ChartData", "Numeric value")}, rows);
     } else if (action == csv || action == csvVisible) {
-        const auto &data = action == csv ? frozen : visible;
+        const qsizetype first = action == csv ? 0 : firstVisible;
+        const qsizetype last = action == csv ? frozen.size() : lastVisible;
         writeCsv(this, QCoreApplication::translate("ChartData", "Export chart data"),
-            QStringLiteral("label,display_value,numeric_value"), data.size(), [&](QTextStream &out, qsizetype i) {
-                writeTextFields(out, fields(data.at(i)), 2);
+            QStringLiteral("label,display_value,numeric_value"), last - first, [&](QTextStream &out, qsizetype i) {
+                writeTextFields(out, fields(frozen.at(first + i)), 2);
             });
     }
 }
