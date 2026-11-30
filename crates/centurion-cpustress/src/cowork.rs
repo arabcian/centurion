@@ -70,15 +70,16 @@ pub fn splitmix(s: &mut u64) -> u64 {
 
 fn fold(h: u64, w: u64) -> u64 { (h ^ w).wrapping_mul(0xBF58_476D_1CE4_E5B9).rotate_left(23) }
 
-/// Per-thread buffers and twiddle tables (built on first use of each size, then reused).
+/// Per-thread buffers and twiddle tables. Each table grows to the largest
+/// transform used so far. Smaller transforms use its prefix.
 #[derive(Default)]
 pub struct Scratch {
     re: Vec<f64>,
     im: Vec<f64>,
     digits: Vec<i64>,
-    fft_tw: Vec<Option<(Vec<f64>, Vec<f64>)>>,
+    fft_tw: (Vec<f64>, Vec<f64>),
     ntt: Vec<u64>,
-    ntt_tw: Vec<Option<(Vec<u64>, Vec<u64>)>>,
+    ntt_tw: (Vec<u64>, Vec<u64>),
 }
 
 impl Scratch {
@@ -119,19 +120,22 @@ unsafe fn fft_avx512(seed: u64, s: &mut Scratch, flip: u32) -> u64 { fft_chunk::
 // ── FFT ────────────────────────────────────────────────────────────────────────
 
 /// Stage twiddles: the stage that combines halves of length h uses entries h..2h (e^{-iπj/h}).
-fn fft_tables(log: u32) -> (Vec<f64>, Vec<f64>) {
-    let n = 1usize << log;
-    let (mut wr, mut wi) = (vec![1.0; n], vec![0.0; n]);
-    let mut h = 1;
-    while h < n {
-        for j in 0..h {
-            let (si, co) = (-std::f64::consts::PI * j as f64 / h as f64).sin_cos();
-            wr[h + j] = co;
-            wi[h + j] = si;
+fn fft_tables(tables: &mut (Vec<f64>, Vec<f64>), n: usize) -> (&[f64], &[f64]) {
+    let (wr, wi) = tables;
+    if n > wr.len() {
+        let mut h = wr.len().max(1);
+        wr.resize(n, 1.0);
+        wi.resize(n, 0.0);
+        while h < n {
+            for j in 0..h {
+                let (si, co) = (-std::f64::consts::PI * j as f64 / h as f64).sin_cos();
+                wr[h + j] = co;
+                wi[h + j] = si;
+            }
+            h *= 2;
         }
-        h *= 2;
     }
-    (wr, wi)
+    (&wr[..n], &wi[..n])
 }
 
 #[inline(always)]
@@ -200,8 +204,7 @@ pub fn wake_chunk(seed: u64, s: &mut Scratch) -> u64 {
 #[inline(always)]
 fn fft_square<const F: bool>(seed: u64, s: &mut Scratch, flip: u32, log: u32, iters: u32) -> u64 {
     let n = 1usize << log;
-    if s.fft_tw.len() <= log as usize { s.fft_tw.resize_with(log as usize + 1, || None); }
-    let (wr, wi) = s.fft_tw[log as usize].get_or_insert_with(|| fft_tables(log));
+    let (wr, wi) = fft_tables(&mut s.fft_tw, n);
     s.re.resize(n, 0.0);
     s.im.resize(n, 0.0);
     s.digits.resize(n, 0);
@@ -287,20 +290,23 @@ fn powm(mut b: u64, mut e: u64) -> u64 {
 }
 
 /// Stage roots like `fft_tables`: entries h..2h are w^j and w^-j for a primitive 2h-th root w (7 generates the group).
-fn ntt_tables(log: u32) -> (Vec<u64>, Vec<u64>) {
-    let n = 1usize << log;
-    let (mut f, mut b) = (vec![1u64; n], vec![1u64; n]);
-    let mut h = 1;
-    while h < n {
-        let w = powm(7, (P - 1) / (2 * h as u64));
-        let wi = powm(w, 2 * h as u64 - 1);
-        for j in 1..h {
-            f[h + j] = mulm(f[h + j - 1], w);
-            b[h + j] = mulm(b[h + j - 1], wi);
+fn ntt_tables(tables: &mut (Vec<u64>, Vec<u64>), n: usize) -> (&[u64], &[u64]) {
+    let (forward, inverse) = tables;
+    if n > forward.len() {
+        let mut h = forward.len().max(1);
+        forward.resize(n, 1);
+        inverse.resize(n, 1);
+        while h < n {
+            let w = powm(7, (P - 1) / (2 * h as u64));
+            let wi = powm(w, 2 * h as u64 - 1);
+            for j in 1..h {
+                forward[h + j] = mulm(forward[h + j - 1], w);
+                inverse[h + j] = mulm(inverse[h + j - 1], wi);
+            }
+            h *= 2;
         }
-        h *= 2;
     }
-    (f, b)
+    (&forward[..n], &inverse[..n])
 }
 
 fn ntt_forward(x: &mut [u64], fw: &[u64]) {
@@ -340,8 +346,7 @@ fn ntt_inverse(x: &mut [u64], bw: &[u64]) {
 fn ntt_chunk(seed: u64, s: &mut Scratch, flip: u32) -> u64 {
     let log = NTT_LOGS[seed as usize];
     let n = 1usize << log;
-    if s.ntt_tw.len() <= log as usize { s.ntt_tw.resize_with(log as usize + 1, || None); }
-    let (fw, bw) = s.ntt_tw[log as usize].get_or_insert_with(|| ntt_tables(log));
+    let (fw, bw) = ntt_tables(&mut s.ntt_tw, n);
     s.ntt.resize(n, 0);
     let x = &mut s.ntt[..n];
     let mut st = seed ^ 0xBB67_AE85_84CA_A73B;
@@ -404,21 +409,34 @@ mod tests {
     fn transforms_round_trip() {
         let log = 10;
         let n = 1usize << log;
-        let (wr, wi) = fft_tables(log);
+        let mut scratch = Scratch::new();
+        let (wr, wi) = fft_tables(&mut scratch.fft_tw, n);
         let mut st = 1u64;
         let orig: Vec<f64> = (0..n).map(|_| (splitmix(&mut st) % 1000) as f64).collect();
         let (mut re, mut im) = (orig.clone(), vec![0.0; n]);
-        fft_forward::<false>(&mut re, &mut im, &wr, &wi);
-        fft_inverse::<false>(&mut re, &mut im, &wr, &wi);
+        fft_forward::<false>(&mut re, &mut im, wr, wi);
+        fft_inverse::<false>(&mut re, &mut im, wr, wi);
         for j in 0..n { assert!((re[j] / n as f64 - orig[j]).abs() < 1e-9 && (im[j] / n as f64).abs() < 1e-9); }
 
-        let (fw, bw) = ntt_tables(log);
+        let (fw, bw) = ntt_tables(&mut scratch.ntt_tw, n);
         let orig: Vec<u64> = (0..n).map(|_| splitmix(&mut st) % P).collect();
         let mut x = orig.clone();
-        ntt_forward(&mut x, &fw);
-        ntt_inverse(&mut x, &bw);
+        ntt_forward(&mut x, fw);
+        ntt_inverse(&mut x, bw);
         let ninv = powm(n as u64, P - 2);
         for j in 0..n { assert_eq!(mulm(x[j], ninv), orig[j]); }
+    }
+
+    #[test]
+    fn twiddle_prefixes_match_fresh_tables_after_growth() {
+        let mut scratch = Scratch::new();
+        for n in [1024, 4096, 2048, 8192, 1024] {
+            let mut fresh = Scratch::new();
+            assert_eq!(fft_tables(&mut scratch.fft_tw, n), fft_tables(&mut fresh.fft_tw, n));
+            assert_eq!(ntt_tables(&mut scratch.ntt_tw, n), ntt_tables(&mut fresh.ntt_tw, n));
+        }
+        assert_eq!((scratch.fft_tw.0.len(), scratch.fft_tw.1.len()), (8192, 8192));
+        assert_eq!((scratch.ntt_tw.0.len(), scratch.ntt_tw.1.len()), (8192, 8192));
     }
 
     /// `cargo test --release chunk_times -- --ignored --nocapture`: how long one chunk takes per kernel and seed.
