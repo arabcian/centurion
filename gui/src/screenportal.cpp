@@ -141,7 +141,7 @@ void ScreenPortal::start() {
         return;
     }
     state_ = State::Starting;
-    frames_.clear();
+    partialFrame_.clear();
     errors_.clear();
     const quint64 epoch = ++epoch_;
     // A host (non-Flatpak) app tells the portal its id first (xdg-desktop-portal 1.19+); the id is what the
@@ -186,7 +186,7 @@ void ScreenPortal::stop() {
         session_.clear();
     }
     remote_ = QDBusUnixFileDescriptor();
-    frames_.clear();
+    partialFrame_.clear();
 }
 
 void ScreenPortal::fail(const QString &error, bool retryable) {
@@ -294,12 +294,24 @@ void ScreenPortal::launch(uint node) {
 }
 
 void ScreenPortal::readFrames() {
-    frames_.append(process_.readAllStandardOutput());
-    const qsizetype complete = frames_.size() / FrameBytes;
-    if (complete == 0) return;
-    // Only the newest picture matters when the consumer is behind.
+    const QByteArray incoming = process_.readAllStandardOutput();
+    const qsizetype size = partialFrame_.size() + incoming.size();
+    const qsizetype complete = size / FrameBytes;
+    if (complete == 0) {
+        partialFrame_.append(incoming);
+        return;
+    }
+
+    // Copy just the newest picture and carry any unfinished picture to the next read.
     QImage image(Width, Height, QImage::Format_RGB32);
-    std::memcpy(image.bits(), frames_.constData() + (complete - 1) * FrameBytes, FrameBytes);
-    frames_.remove(0, complete * FrameBytes);
+    const qsizetype start = (complete - 1) * FrameBytes - partialFrame_.size();
+    const qsizetype prefix = std::max(qsizetype(0), -start);
+    if (!image.isNull()) {
+        if (prefix > 0) std::memcpy(image.bits(), partialFrame_.constData(), prefix);
+        std::memcpy(image.bits() + prefix, incoming.constData() + std::max(qsizetype(0), start),
+                    FrameBytes - prefix);
+    }
+    partialFrame_ = incoming.right(size % FrameBytes);
+    if (image.isNull()) return;
     Q_EMIT frame(image);
 }

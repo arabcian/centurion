@@ -233,6 +233,20 @@ with open(d + "/gst.json", "w") as f:
 w, h = 256, 144
 frame = (bytes([0, 0, 255, 0]) * (w // 2) + bytes([255, 0, 0, 0]) * (w // 2)) * h
 out = sys.stdout.buffer
+if os.environ.get("CENTURION_TEST_GST_FRAGMENT"):
+    other = bytes([0, 255, 0, 0]) * (w * h)
+    cut = 4093
+    out.write(frame[:cut])
+    out.flush()
+    time.sleep(0.1)
+    out.write(frame[cut:] + other + frame[:cut])
+    out.flush()
+    while not os.path.exists(d + "/finish-frame"):
+        time.sleep(0.01)
+    out.write(frame[cut:])
+    out.flush()
+    while True:
+        time.sleep(1)
 while True:
     out.write(frame)
     out.flush()
@@ -388,6 +402,21 @@ exit ${CENTURION_TEST_INSPECT:-0}
     portal.stop();
     settle(400);
     CHECK(frameCount == 0 && errors.isEmpty() && !portal.running());
+
+    // A short read followed by a burst and a trailing fragment must keep the stream aligned.
+    reset();
+    qputenv("CENTURION_TEST_GST_FRAGMENT", "1");
+    portal.start();
+    CHECK(waitFor([&] { return !lastFrame.isNull() && lastFrame.pixel(0, 0) == 0xff00ff00u; }));
+    CHECK(!lastFrame.isNull() && lastFrame.pixel(255, 143) == 0xff00ff00u);
+    QFile finishFrame(dir + "/finish-frame");
+    CHECK(finishFrame.open(QIODevice::WriteOnly));
+    finishFrame.close();
+    CHECK(waitFor([&] { return !lastFrame.isNull() && lastFrame.pixel(0, 0) == 0xffff0000u; }));
+    CHECK(!lastFrame.isNull() && lastFrame.pixel(255, 143) == 0xff0000ffu);
+    CHECK(errors.isEmpty());
+    portal.stop();
+    qunsetenv("CENTURION_TEST_GST_FRAGMENT");
 
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     else std::puts("screenportal: all checks passed");

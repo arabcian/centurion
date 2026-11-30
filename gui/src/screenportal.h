@@ -70,5 +70,5 @@ private:
     QHash<QString, Reply> pending_;
     QDBusUnixFileDescriptor remote_;
     QProcess process_;
-    QByteArray frames_, errors_;
+    QByteArray partialFrame_, errors_;
 };
