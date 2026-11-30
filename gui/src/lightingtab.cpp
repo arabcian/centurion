@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "lightingtab.h"
 #include "spectrumzone4.h"
 #include <QClipboard>
@@ -426,7 +427,10 @@ LightingTab::LightingTab(QWidget *parent) : QWidget(parent) {
     brightDebounce_ = new QTimer(this);
     brightDebounce_->setSingleShot(true);
     brightDebounce_->setInterval(BRIGHT_DEBOUNCE_MS);
-    connect(brightDebounce_, &QTimer::timeout, this, [this] { setBrightness(bright_->value()); });
+    connect(brightDebounce_, &QTimer::timeout, this, [this] {
+        setBrightness(bright_->value());
+        operations::notifyChanged();
+    });
     statusTimer_ = new QTimer(this);
     statusTimer_->setSingleShot(true);
     connect(statusTimer_, &QTimer::timeout, status_, &QLabel::clear);
@@ -699,7 +703,10 @@ void LightingTab::buildUi() {
     });
     connect(bright_, &QSlider::valueChanged, this, [this](int v) {
         brightLabel_->setText(QString::number(v));
-        if (!filling_) brightDebounce_->start();
+        if (!filling_) {
+            brightDebounce_->start();
+            operations::notifyChanged();
+        }
     });
     connect(logoCheck_, &QCheckBox::toggled, this, [this](bool on) {
         if (!filling_) sendSet({{"logo", on}}, on ? "Logo on" : "Logo off");
@@ -853,6 +860,7 @@ bool LightingTab::canEditEffects() const {
 
 void LightingTab::setBusy(bool b) {
     busy_ = b;
+    operations::notifyChanged();
     const bool en = ready_ && !b;
     for (QWidget *w : std::initializer_list<QWidget *>{profile_, bright_, logoCheck_, detectLayout_})
         w->setEnabled(en);
@@ -988,8 +996,10 @@ void LightingTab::sendSet(const QJsonObject &fields, const QString &what) {
     QJsonObject req = fields;
     req["op"] = "set";
     ++pendingSets_;
+    operations::notifyChanged();
     run(req, this, [this, what](const privileged::Result &r) {
         --pendingSets_;
+        operations::notifyChanged();
         if (!r.ok()) { showStatus(what + " failed: " + r.message(), theme::DANGER); reload(false); return; }
         active_ = r.json.value("profile").toInt(active_);
         brightness_ = r.json.value("brightness").toInt(brightness_);

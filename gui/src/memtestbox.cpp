@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "memtestbox.h"
 #include "consolelog.h"
 
@@ -170,6 +171,7 @@ void MemTestBox::launch(const memtest::Plan &p, const QJsonObject &bios) {
     stopped_ = cancelled_ = false;
     proc_ = new QProcess(this);
     consolelog::watch(proc_);
+    operations::notifyChanged();
     proc_->setProcessChannelMode(QProcess::MergedChannels);
     connect(proc_, &QProcess::readyRead, this, [this] {
         partial_ += proc_->readAll();
@@ -235,6 +237,7 @@ void MemTestBox::conclude(int exitCode, bool crashed, qint64 seconds) {
     const bool saved = memtest::append(result);
     proc_->deleteLater();
     proc_ = nullptr;
+    operations::notifyChanged();
     run_->setText(tr("Start"));
     percent_->setEnabled(true);
     minutes_->setEnabled(true);

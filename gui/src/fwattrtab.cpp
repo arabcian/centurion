@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "unlock.h"
 #include "navigationtargets.h"
 #include <algorithm>
@@ -434,6 +435,7 @@ void FwattrTab::showStatus(const QString &m, int t) {
 
 void FwattrTab::setBusy(bool b) {
     busy_ = b;
+    operations::notifyChanged();
     const bool canEdit = !b && !locked_ && !wmiReading_ && unlock::Manager::instance().unlocked();
     tabs_->setEnabled(canEdit);
     applyAll_->setEnabled(canEdit);
@@ -793,10 +795,12 @@ void FwattrTab::readWmi() {
     for (const Row &r : std::as_const(rows_)) any |= r.info.viaWmi();
     if (!any || busy_ || wmiReading_) return;
     wmiReading_ = true;
+    operations::notifyChanged();
     const auto revision = rowsRevision_;
     setBusy(false);
     privileged::run(gpuHelperPath(), QJsonObject{{"op", "status"}}, this, [this, revision](const privileged::Result &r) {
         wmiReading_ = false;
+        operations::notifyChanged();
         setBusy(false);
         if (revision != rowsRevision_) { wmiStale_ = true; return; }
         wmiReady_ = r.ok() && r.json.value("acpi").toBool();

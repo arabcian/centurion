@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "trialbar.h"
 #include "theme.h"
 #include <QCheckBox>
@@ -54,11 +55,13 @@ void TrialBar::offer(std::function<void()> revert) {
     keep_->show();
     revert_->show();
     timer_->start();
+    operations::notifyChanged();
 }
 
 void TrialBar::cancel() {
     if (!timer_->isActive()) return;  // nothing running (keeps the last result/request note visible)
     timer_->stop();
+    operations::notifyChanged();
     revertFn_ = nullptr;
     keep_->hide();
     revert_->hide();
@@ -68,6 +71,7 @@ void TrialBar::cancel() {
 void TrialBar::finish(bool keep) {
     auto fn = std::move(revertFn_);
     timer_->stop();
+    operations::notifyChanged();
     keep_->hide();
     revert_->hide();
     if (keep) {

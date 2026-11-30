@@ -9,6 +9,7 @@
 // ask the running copy to show its window. A second launch with --window
 // raises the running one, without it exits quietly; if the lock cannot be
 // taken for any other reason the program refuses to start.
+#include "operationevents.h"
 #include "consolelog.h"
 #include "combopopupdefer.h"
 #include "dbusapi.h"
@@ -223,20 +224,15 @@ static void onQuitSignal(int) {
 static void installQuitSignals(QCoreApplication &app, MainWindow &window) {
     if (::pipe2(g_sigPipe, O_CLOEXEC | O_NONBLOCK) != 0) return;
     auto *sn = new QSocketNotifier(g_sigPipe[0], QSocketNotifier::Read, &app);
-    auto *wait = new QTimer(sn);
-    wait->setInterval(100);
-    const auto finish = [&app, &window, wait] {
-        if (!window.prepareForSignalExit()) {
-            if (!wait->isActive()) wait->start();
-            return;
-        }
-        wait->stop();
-        app.quit();
-    };
-    QObject::connect(wait, &QTimer::timeout, &window, finish);
-    QObject::connect(sn, &QSocketNotifier::activated, &window, [finish] {
+    QObject::connect(sn, &QSocketNotifier::activated, &window, [&app, &window, sn] {
         char buf[16];
         while (::read(g_sigPipe[0], buf, sizeof buf) > 0) {}
+        sn->setEnabled(false);
+        const auto finish = [&app, &window] {
+            if (window.prepareForSignalExit()) app.quit();
+        };
+        // Start listening before the first cancellation can change operation state.
+        QObject::connect(&operations::events(), &operations::Events::changed, &window, finish, Qt::QueuedConnection);
         finish();
     });
     struct sigaction sa {};

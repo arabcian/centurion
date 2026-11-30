@@ -31,6 +31,7 @@ class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
     explicit MainWindow(QWidget *parent = nullptr);
+    ~MainWindow() override;
     HomeTab *home() const { return home_; }
     RyzenTab *ryzen() const { return ryzen_; }  // nullptr on non-AMD CPUs
     IntelTab *intel() const { return intel_; }  // nullptr on non-Intel CPUs
@@ -64,6 +65,7 @@ public:
     void runSafeMode();
 
 Q_SIGNALS:
+    void operationHistoryChanged();
     void nvidiaTabAdded();
     void safeModeFinished(bool ok, const QString &log);
 
@@ -88,6 +90,7 @@ private:
     void stepPageHistory(int delta);
     QStringList activeOperations() const;
     void showOperations();
+    QStringList activeGuiOperations() const;
     void sampleOperations();
     QStringList observedOperations_, operationHistory_;
     bool safeModeRunning_ = false;

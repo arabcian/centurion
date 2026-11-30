@@ -44,7 +44,7 @@ add_executable(centurion
     src/mainwindow.cpp   src/mainwindow.h
     src/uinavigator.cpp  src/uinavigator.h src/navigationtargets.h
     src/theme.cpp        src/theme.h
-    src/privileged.cpp   src/privileged.h
+    src/privileged.cpp   src/privileged.h src/operationevents.h
     src/sysadmin.cpp     src/sysadmin.h
     src/configpage.cpp   src/configpage.h
     src/pipewireconfig.cpp src/pipewireconfig.h
@@ -343,7 +343,7 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-consolelog-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME consolelog COMMAND centurion-consolelog-test)
     set_tests_properties(consolelog PROPERTIES TIMEOUT 60)
-    add_executable(centurion-privileged-lifecycle-test tests/privileged_lifecycle_test.cpp src/privileged.cpp src/consolelog.cpp src/consolelog.h)
+    add_executable(centurion-privileged-lifecycle-test tests/privileged_lifecycle_test.cpp src/privileged.cpp src/operationevents.h src/consolelog.cpp src/consolelog.h)
     target_link_libraries(centurion-privileged-lifecycle-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-privileged-lifecycle-test PRIVATE QT_NO_KEYWORDS
         CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
@@ -542,7 +542,7 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-dgpuusage-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-dgpuusage-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME dgpuusage COMMAND centurion-dgpuusage-test)
-    add_executable(centurion-cooling-test tests/coolingpage_test.cpp src/coolingpage.cpp src/coolingpage.h src/consolelog.cpp src/consolelog.h src/charts.cpp src/charts.h src/theme.cpp src/theme.h src/insights.cpp src/insights.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp)
+    add_executable(centurion-cooling-test tests/coolingpage_test.cpp src/coolingpage.cpp src/coolingpage.h src/operationevents.h src/consolelog.cpp src/consolelog.h src/charts.cpp src/charts.h src/theme.cpp src/theme.h src/insights.cpp src/insights.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp)
     target_link_libraries(centurion-cooling-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-cooling-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME cooling COMMAND centurion-cooling-test)

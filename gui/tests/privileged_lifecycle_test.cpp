@@ -1,3 +1,4 @@
+#include "../src/operationevents.h"
 #include "../src/privileged.h"
 #include <QCoreApplication>
 #include <QEventLoop>
@@ -53,6 +54,10 @@ int main(int argc, char **argv) {
     // Firmware batch uses the raw-array payload overload.
     QEventLoop batchLoop;
     int batchNotices=0, batchCallbacks=0;
+    QList<bool> helperActive;
+    QObject::connect(&operations::events(), &operations::Events::helperChanged, &batchLoop, [&] {
+        helperActive << privileged::resourceActive(QStringLiteral("fixture-batch"));
+    });
     bool batchBad=false, batchWatchdog=false;
     QTimer::singleShot(3000, &batchLoop, [&] { batchWatchdog=true; batchLoop.quit(); });
     privileged::runUntilExit(QStringLiteral("fixture-batch"), QByteArrayLiteral("[{\"path\":\"fixture\",\"value\":1}]"), &owner,
@@ -65,5 +70,6 @@ int main(int argc, char **argv) {
             batchBad |= batchCallbacks!=0 || !privileged::resourceActive(QStringLiteral("fixture-batch"));
         });
     batchLoop.exec();
+    if (helperActive != QList<bool>{true, true, false}) return 1;
     return batchBad || batchWatchdog || batchCallbacks!=1 || !privileged::activeOperations().isEmpty() ? 1 : 0;
 }

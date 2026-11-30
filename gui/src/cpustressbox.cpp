@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "cpustressbox.h"
 #include "consolelog.h"
 #include "stresscoverage.h"
@@ -264,6 +265,7 @@ void CpuStressBox::start() {
 
     // The preset first, as a game session owned by this process; the test starts once it is in effect.
     starting_ = true;
+    operations::notifyChanged();
     run_->setEnabled(false);
     setIdle(false);
     note(tr("Applying the \"CO validation\" preset…"), theme::MUTED);
@@ -273,6 +275,7 @@ void CpuStressBox::start() {
     privileged::run(privileged::helperPath(QStringLiteral("tune-helper")), req, this, [this](const privileged::Result &r) {
         starting_ = false;
         if (!r.reached) {
+            operations::notifyChanged();
             note(tr("The preset was not applied (%1); the test did not start.").arg(r.message()), theme::WARN);
             setIdle(true);
             run_->setEnabled(true);
@@ -342,6 +345,7 @@ void CpuStressBox::launch() {
     cpustress::store(record(QStringLiteral("running")));  // left behind if the machine goes down
     proc_ = new QProcess(this);
     consolelog::watch(proc_);
+    operations::notifyChanged();
     proc_->setStandardErrorFile(QProcess::nullDevice());  // diagnostics only; the verdict is on stdout
     connect(proc_, &QProcess::readyReadStandardOutput, this, [this] {
         partial_ += proc_->readAllStandardOutput();
@@ -401,6 +405,7 @@ void CpuStressBox::releasePreset() {
                     QJsonObject{{"op", "release"}, {"owner_pid", QCoreApplication::applicationPid()}}, this,
                     [this](const privileged::Result &r) {
                         releasingPreset_ = false;
+                        operations::notifyChanged();
                         if (!r.ok()) note(tr("The tuning from before the test could not be restored: %1. Use Optimizations → Restore originals.")
                                               .arg(r.message()), theme::WARN);
                     });
@@ -426,6 +431,7 @@ void CpuStressBox::conclude(int exitCode, bool crashed, qint64 seconds) {
     proc_->deleteLater();
     proc_ = nullptr;
     releasePreset();
+    operations::notifyChanged();
     presetApplied_ = false;
     run_->setText(tr("Start"));
     setIdle(true);

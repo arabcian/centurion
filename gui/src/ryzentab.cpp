@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "presetstorage.h"
 #include "consolelog.h"
 #include "unlock.h"
@@ -760,6 +761,7 @@ void RyzenTab::fillCcd(int ccd) {
 
 void RyzenTab::setBusy(bool b) {
     busy_ = b;
+    operations::notifyChanged();
     for (QPushButton *p : std::as_const(applyButtons_))
         p->setEnabled(!b && (!p->property("savedProfileAction").toBool() || !profileCombo_->currentData().toString().isEmpty()));
 }
