@@ -1,3 +1,4 @@
+#include "presetstorage.h"
 #include "tray.h"
 #include "experimentalui.h"
 #include "coolingpage.h"
@@ -332,7 +333,7 @@ void Tray::rebuild() {
     if (!sceneNames.isEmpty()) {
         QMenu *sm = menu_->addMenu(glyphIcon(glyph::SCENE, theme::FG_DIM), tr("Scene"));
         for (const QString &n : sceneNames) {
-            QAction *a = sm->addAction(n);
+            QAction *a = sm->addAction(presetstorage::label(n));
             a->setCheckable(true);
             a->setChecked(n == eng->active());
             connect(a, &QAction::triggered, this, [this, eng, n] {
@@ -384,7 +385,7 @@ void Tray::rebuild() {
     const QStringList rnames = ryzen->savedProfileNames();
     if (rnames.isEmpty()) disabledEntry(rm, tr("(no saved profiles)"));
     for (const QString &n : rnames)
-        connect(rm->addAction(n), &QAction::triggered, this, [this, n] {
+        connect(rm->addAction(presetstorage::label(n)), &QAction::triggered, this, [this, n] {
             // Straight from the profile file, like a scene: loading it into the tab first replaced
             // unsaved values in the editor and could open a modal box behind the hidden window.
             if (!claimCooldown()) return;
@@ -406,7 +407,7 @@ void Tray::rebuild() {
         const QStringList inames = intel->savedProfileNames();
         if (inames.isEmpty()) disabledEntry(im, tr("(no saved profiles)"));
         for (const QString &n : inames)
-            connect(im->addAction(n), &QAction::triggered, this, [this, n] {
+            connect(im->addAction(presetstorage::label(n)), &QAction::triggered, this, [this, n] {
                 if (!claimCooldown()) return;
                 win_->scenes()->applyCpuProfile(n, false, [this, n](bool ok, const QString &m) {
                     notify(tr("CPU undervolt"), ok ? tr("Profile '%1' applied.").arg(n) : tr("Profile '%1': %2").arg(n, m));
@@ -427,7 +428,7 @@ void Tray::rebuild() {
     const QString def = nv->defaultProfileName();
     if (nnames.isEmpty()) disabledEntry(nm, tr("(no saved profiles)"));
     for (const QString &n : nnames)
-        connect(nm->addAction(n == def ? n + "  ★" : n), &QAction::triggered, this, [this, nv, n] {
+        connect(nm->addAction(presetstorage::label(n) + (n == def ? QStringLiteral("  ★") : QString())), &QAction::triggered, this, [this, nv, n] {
             if (!claimCooldown()) return;
             nv->applyNamedProfile(n);
             notify(tr("GPU Curve"), tr("Applying profile '%1'…").arg(n));
@@ -444,7 +445,7 @@ void Tray::rebuild() {
     OptimizeTab *opt = win_->optimize();
     const QString game = opt->gamePreset();
     for (const QString &n : opt->presetNames())
-        connect(om->addAction(n == game ? n + "  ★" : n), &QAction::triggered, this, [this, opt, n] {
+        connect(om->addAction(opt->presetDisplayName(n) + (n == game ? QStringLiteral("  ★") : QString())), &QAction::triggered, this, [this, opt, n] {
             if (!claimCooldown()) return;
             if (opt->applyNamedPreset(n)) notify(tr("Optimizations"), tr("Applying preset '%1'…").arg(n));
             else notify(tr("Optimizations"), tr("Preset '%1' has nothing applicable here.").arg(n));

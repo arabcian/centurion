@@ -150,7 +150,7 @@ static QString observedLabel(const QJsonObject &o) {
 // Frozen archive and active-session snapshots use the same view. No helper, journal or live-state mutation.
 static void showEvidence(QWidget *parent, const QJsonObject &record) {
     auto tr=[](const char *s){return QCoreApplication::translate("CoSearchDialog",s);};
-    QDialog dlg(parent); dlg.setWindowTitle(tr("CCD Evidence and Decision Timeline")); dlg.resize(1050, 660);
+    QDialog dlg(parent); dlg.setObjectName(QStringLiteral("ccdEvidenceTimeline")); dlg.setWindowTitle(tr("CCD Evidence and Decision Timeline")); dlg.resize(1050, 660);
     auto *layout = new QVBoxLayout(&dlg);
     auto *hint = new QLabel(tr("Only identified isolated probes count towards the heatmap. P = pass, F = failure, I = interruption. Blank means no eligible observation, not stock stability. Different boot conditions can affect results."));
     hint->setWordWrap(true); layout->addWidget(hint);
@@ -939,6 +939,7 @@ void CoSearchDialog::probeTools(std::function<void(bool)> then) {
 void CoSearchDialog::showAttemptHistory() {
     // Snapshot only: opening this inspector cannot change the active candidate or journal.
     auto *dlg = new QDialog(this);
+    dlg->setObjectName(QStringLiteral("coTrialHistory"));
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->setWindowTitle(tr("CO Search — Trial History"));
     dlg->resize(820, 480);
@@ -1004,7 +1005,7 @@ void CoSearchDialog::showSessionArchive() {
     const QString archivePath = stateDir() + QStringLiteral("/co-search-runs.json");
     auto entries = coarchive::read(archivePath);
     if (!entries) { QMessageBox::warning(this, tr("Session archive"), tr("The archive is unreadable, oversized or incompatible.")); return; }
-    QDialog dlg(this); dlg.setWindowTitle(tr("Session archive")); dlg.resize(850, 540);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("coSessionArchive")); dlg.setWindowTitle(tr("Session archive")); dlg.resize(850, 540);
     auto *layout = new QVBoxLayout(&dlg);
     auto *hint = new QLabel(tr("Historical evidence only. A completed search is not proof of long-term stability. Legacy sessions may lack physical topology."));
     hint->setWordWrap(true); layout->addWidget(hint);
@@ -1082,7 +1083,7 @@ void CoSearchDialog::showSessionArchive() {
     connect(compareBtn,&QPushButton::clicked,&dlg,[&] {
         if (pick->currentIndex()<0 || entries->size()<2) return;
         const auto a=entries->at(pick->currentData().toInt()).toObject();
-        QDialog comparison(&dlg); comparison.setWindowTitle(tr("Compare sessions…")); comparison.resize(680,480);
+        QDialog comparison(&dlg); comparison.setObjectName(QStringLiteral("coSessionComparison")); comparison.setWindowTitle(tr("Compare sessions…")); comparison.resize(680,480);
         auto *v=new QVBoxLayout(&comparison); auto *other=new QComboBox; v->addWidget(other);
         for(int i=0;i<pick->count();++i) if(i!=pick->currentIndex()) other->addItem(pick->itemText(i),pick->itemData(i));
         auto *output=new QPlainTextEdit; output->setReadOnly(true); v->addWidget(output,1);
@@ -1446,6 +1447,7 @@ void CoSearchDialog::manageCrashGuards() {
     if (guards->isEmpty() && all->isEmpty()) { QMessageBox::information(this, tr("Crash Guards"), tr("No crash guards are recorded.")); return; }
     const int allRow = all->isEmpty() ? -1 : int(guards->size());  // the all-core guard, last
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("coCrashGuards"));
     dlg.setWindowTitle(tr("Crash Guards"));
     dlg.resize(560, 360);
     auto *lay = new QVBoxLayout(&dlg);
@@ -2480,6 +2482,7 @@ void CoSearchDialog::saveResultAs() {
     const QString date = QDateTime::currentDateTime().toString("yyyy-MM-dd HHmm");
     QString name = finished_ ? tr("CO search %1").arg(date) : tr("CO search %1 (not verified)").arg(date);
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("coSaveProfile"));
     dlg.setWindowTitle(tr("Save Result as Profile"));
     auto *form = new QFormLayout(&dlg);
     if (!finished_) {

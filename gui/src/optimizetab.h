@@ -37,6 +37,7 @@ public:
 
     /// Built-in and user presets, as shown in the combo (tray menu).
     QStringList presetNames() const;
+    QString presetDisplayName(const QString &name) const;
     /// Read-only focus request, also supported before first describe.
     void navigateSetting(const QString &key);
     /// Saved or built-in preset by name (file I/O only, no UI); {} if unknown.

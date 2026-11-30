@@ -461,7 +461,7 @@ void SleepPage::fillAdvice(const QList<QJsonObject> &rowsOldestFirst) {
 
 void SleepPage::historyWorkspace() {
     const auto rows = historyRows_;
-    QDialog dlg(this); dlg.setWindowTitle(tr("Sleep History")); dlg.resize(900, 650);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("sleepHistory")); dlg.setWindowTitle(tr("Sleep History")); dlg.resize(900, 650);
     auto *layout = new QVBoxLayout(&dlg);
     auto *note = new QLabel(tr("Recorded completed sleep sessions only. Missing or invalid readings leave gaps. Historical logs do not identify every boot or prove the cause of a wake.")); note->setWordWrap(true); layout->addWidget(note);
     auto *mode = new QComboBox; mode->addItem(tr("All recorded modes"), QString());

@@ -195,11 +195,15 @@ QStringList paletteColors(const QString &id) {
     return colors.isEmpty() ? lookupPalette(QStringLiteral("graphite")) : colors;
 }
 
+bool validPaletteColor(const QString &color) {
+    static const QRegularExpression rgb(QStringLiteral("^#[0-9a-fA-F]{6}$"));
+    return color.size() == 7 && rgb.match(color).hasMatch();
+}
+
 bool validCustomPalette(const QStringList &colors) {
     if (colors.size() != 19) return false;
-    static const QRegularExpression rgb(QStringLiteral("^#[0-9a-fA-F]{6}$"));
-    for (const QString &c : colors)
-        if (c.size() != 7 || !rgb.match(c).hasMatch()) return false;
+    for (const QString &color : colors)
+        if (!validPaletteColor(color)) return false;
     return true;
 }
 std::optional<QStringList> repairPaletteContrast(const QStringList &colors) {
@@ -369,9 +373,9 @@ double contrastRatio(const QColor &a, const QColor &b) {
     const double x = luminance(a), y = luminance(b);
     return (qMax(x, y) + .05) / (qMin(x, y) + .05);
 }
-static QColor accentTextColor(const QColor &accent) {
+QColor contrastingTextColor(const QColor &background) {
     const QColor dark(Qt::black), light(Qt::white);
-    return contrastRatio(dark, accent) >= contrastRatio(light, accent) ? dark : light;
+    return contrastRatio(dark, background) >= contrastRatio(light, background) ? dark : light;
 }
 QList<ContrastCheck> contrastChecks(const QStringList &colors) {
     if (!validCustomPalette(colors)) return {};
@@ -389,7 +393,7 @@ QList<ContrastCheck> contrastChecks(const QStringList &colors) {
     }
     add(QString::fromLatin1(QT_TRANSLATE_NOOP("theme", "Input placeholder")), 10, 5, 4.5);
     add(QString::fromLatin1(QT_TRANSLATE_NOOP("theme", "Disabled text (exempt)")), 10, 1, 4.5, true);
-    checks << ContrastCheck{QString::fromLatin1(QT_TRANSLATE_NOOP("theme", "Selection text")), QStringLiteral("ON_ACCENT"), QStringLiteral("ACCENT"), contrastRatio(accentTextColor(QColor(colors.at(11))), QColor(colors.at(11))), 4.5, false};
+    checks << ContrastCheck{QString::fromLatin1(QT_TRANSLATE_NOOP("theme", "Selection text")), QStringLiteral("ON_ACCENT"), QStringLiteral("ACCENT"), contrastRatio(contrastingTextColor(QColor(colors.at(11))), QColor(colors.at(11))), 4.5, false};
     for (int fg : {11, 12, 13, 14, 15, 17, 18}) add(QString::fromLatin1(QT_TRANSLATE_NOOP("theme", "Chart mark")), fg, 2, 3.0);
     return checks;
 }
@@ -429,7 +433,7 @@ QString banner(const char *color, const QString &selector) {
 
 // Contrast-aware labels are necessary for light themes and high-chroma accent colours.
 static QColor textOnAccent() {
-    return accentTextColor(QColor(QString::fromLatin1(ACCENT)));
+    return contrastingTextColor(QColor(QString::fromLatin1(ACCENT)));
 }
 
 static bool lightTheme() {

@@ -1,3 +1,4 @@
+#include "presetstorage.h"
 #include "consolelog.h"
 #include "unlock.h"
 #include "mainwindow.h"
@@ -329,6 +330,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     auto *profBox = box("Profile", "box_purple");
     auto *pl = new QHBoxLayout(profBox);
     profileCombo_ = new QComboBox;
+    profileCombo_->setToolTip(tr("✓ Saved profile"));
     navigationtargets::mark(profileCombo_, QStringLiteral("ryzen.profile"), QStringLiteral("Curve profile"), QStringLiteral("CO profil"));
     profileCombo_->setMinimumWidth(160);
     auto *bLoad = new QPushButton("Load"), *bSave = new QPushButton("Save"), *bDel = new QPushButton("Delete");
@@ -340,10 +342,10 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     verified_ = new QLabel;
     verified_->setVisible(false);
     pl->addWidget(verified_);
-    connect(profileCombo_, &QComboBox::currentTextChanged, this, &RyzenTab::updateVerified);
+    connect(profileCombo_, &QComboBox::currentIndexChanged, this, &RyzenTab::updateVerified);
     auto *applySaved = new QPushButton(tr("Apply profile"));
     applySaved->setToolTip(tr("Apply the saved profile. New or changed offsets need a one-time approval while unlocked."));
-    connect(applySaved, &QPushButton::clicked, this, [this] { applyNamedProfile(profileCombo_->currentText()); });
+    connect(applySaved, &QPushButton::clicked, this, [this] { applyNamedProfile(profileCombo_->currentData().toString()); });
     pl->addWidget(applySaved);
     pl->addWidget(bLoad);
     pl->addWidget(bSave);
@@ -353,7 +355,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         profilediff::show(this,savedProfileNames(),[](const QString &name) -> std::optional<QJsonObject> {
             const auto raw=profilediff::read(ryzen::profilesDir() + '/' + name + ".json");
             return raw?ryzenprofilediff::normalize(*raw):std::nullopt;
-        },tr("Compared by recorded CCD / CCX / slot, not by array order. All-core and per-core values are separate. Matching slot numbers do not establish matching physical CPUs or stability."));
+        },tr("Compared by recorded CCD / CCX / slot, not by array order. All-core and per-core values are separate. Matching slot numbers do not establish matching physical CPUs or stability."), presetstorage::label);
     });
     pl->addWidget(compareProfiles);
     auto *liveEvidence = new QPushButton(tr("Live CO verification status…"));
@@ -503,7 +505,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     hdr->addWidget(bCores);
     cl->addLayout(hdr);
     applyButtons_ = {bReset, applySaved, bAll, bCores, coSearch, previewAll, previewCores};
-    connect(profileCombo_, &QComboBox::currentTextChanged, this, [this] { setBusy(busy_); });
+    connect(profileCombo_, &QComboBox::currentIndexChanged, this, [this] { setBusy(busy_); });
     applySaved->setProperty("savedProfileAction", true);
     auto refreshLock = [this, acBox, coreBox, bSave](bool unlocked) {
         acBox->setEnabled(unlocked);
@@ -759,7 +761,7 @@ void RyzenTab::fillCcd(int ccd) {
 void RyzenTab::setBusy(bool b) {
     busy_ = b;
     for (QPushButton *p : std::as_const(applyButtons_))
-        p->setEnabled(!b && (!p->property("savedProfileAction").toBool() || !profileCombo_->currentText().isEmpty()));
+        p->setEnabled(!b && (!p->property("savedProfileAction").toBool() || !profileCombo_->currentData().toString().isEmpty()));
 }
 
 bool RyzenTab::applyAllCore(std::function<void()> then, bool preview) {
@@ -892,19 +894,20 @@ QStringList RyzenTab::savedProfileNames() const {
 }
 
 void RyzenTab::reloadProfiles() {
-    const QString prev = profileCombo_->currentText();
+    const QString prev = profileCombo_->currentData().toString();
     profileCombo_->clear();
-    profileCombo_->addItems(savedProfileNames());
-    if (int i = profileCombo_->findText(prev); i >= 0) profileCombo_->setCurrentIndex(i);
+    for (const QString &name : savedProfileNames()) profileCombo_->addItem(presetstorage::label(name), name);
+    if (int i = profileCombo_->findData(prev); i >= 0) profileCombo_->setCurrentIndex(i);
     updateVerified();  // a profile saved again under the same name changed its content
 }
 
 // The badge next to the profile: the newest CPU test (Health → Curve stability) run while this profile, as it is
 // saved now, was applied. Saving the profile again changes its content, so an old result no longer shows.
 void RyzenTab::updateVerified() {
-    QFile f(ryzen::profilesDir() + QLatin1Char('/') + profileCombo_->currentText() + QStringLiteral(".json"));
-    const QJsonObject r = !profileCombo_->currentText().isEmpty() && f.open(QIODevice::ReadOnly) && f.size() < 256 * 1024
-        ? cpustress::verification(cpustress::load(), profileCombo_->currentText(), cpustress::profileHash(f.readAll())) : QJsonObject();
+    const QString name = profileCombo_->currentData().toString();
+    QFile f(ryzen::profilesDir() + QLatin1Char('/') + name + QStringLiteral(".json"));
+    const QJsonObject r = !name.isEmpty() && f.open(QIODevice::ReadOnly) && f.size() < 256 * 1024
+        ? cpustress::verification(cpustress::load(), name, cpustress::profileHash(f.readAll())) : QJsonObject();
     verified_->setVisible(!r.isEmpty());
     if (r.isEmpty()) return;
     const QString v = r.value(QStringLiteral("verdict")).toString();
@@ -959,7 +962,7 @@ void RyzenTab::saveProfile() {
         return;
     }
     reloadProfiles();
-    profileCombo_->setCurrentText(name);
+    if (const int index = profileCombo_->findData(name); index >= 0) profileCombo_->setCurrentIndex(index);
     loadedName_ = name;
     loadedState_ = currentState();
     log(tr("Profile saved: %1").arg(path));
@@ -973,7 +976,7 @@ QJsonObject RyzenTab::namedProfile() {
 }
 
 bool RyzenTab::loadProfile() {
-    const QString name = profileCombo_->currentText();
+    const QString name = profileCombo_->currentData().toString();
     if (name.isEmpty()) { QMessageBox::information(this, tr("No Profile"), tr("No profile selected to load.")); return false; }
     QFile f(ryzen::profilesDir() + '/' + name + ".json");
     if (!f.open(QIODevice::ReadOnly) || f.size() > 256 * 1024) { QMessageBox::critical(this, tr("Load Error"), f.errorString()); return false; }
@@ -1008,7 +1011,7 @@ bool RyzenTab::loadProfile() {
 }
 
 void RyzenTab::deleteProfile() {
-    const QString name = profileCombo_->currentText();
+    const QString name = profileCombo_->currentData().toString();
     if (name.isEmpty() || QMessageBox::question(this, tr("Delete Profile"), tr("Delete profile '%1'?").arg(name),
                                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
@@ -1019,7 +1022,7 @@ void RyzenTab::deleteProfile() {
 
 bool RyzenTab::applyNamedProfile(const QString &name) {
     if (busy_) { log(tr("Previous operation still running, please wait."), "err"); return false; }
-    const int i = profileCombo_->findText(name);
+    const int i = profileCombo_->findData(name);
     if (i < 0) { reloadProfiles(); QMessageBox::warning(this, tr("No Profile"), tr("Profile '%1' no longer exists.").arg(name)); return false; }
     profileCombo_->setCurrentIndex(i);
     if (!loadProfile()) return false;

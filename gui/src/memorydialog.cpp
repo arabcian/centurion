@@ -185,6 +185,7 @@ void MemoryDialog::openEditor() {
             return;
         }
         auto *dlg = new QDialog(this);
+        dlg->setObjectName(QStringLiteral("editMemoryTimings"));
         dlg->setAttribute(Qt::WA_DeleteOnClose);
         dlg->setWindowTitle("Edit memory timings");
         dlg->resize(460, 680);

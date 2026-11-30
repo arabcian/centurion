@@ -1848,6 +1848,7 @@ void HealthTab::updateRelated(const QString &pageKey) {
 
 void HealthTab::explainEvent(const QJsonObject &e) {
     QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("eventExplanation"));
     dialog.setWindowTitle(tr("Event Explanation"));
     dialog.resize(640, 520);
     auto *v = new QVBoxLayout(&dialog);

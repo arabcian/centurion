@@ -49,6 +49,7 @@ void setCombo(QComboBox *c, const QString &data) {
 /// The add / edit window. Returns false when cancelled.
 static bool ruleDialog(QWidget *parent, QJsonObject &rule, const QString &title) {
     QDialog d(parent);
+    d.setObjectName(QStringLiteral("firewallRuleEditor"));
     d.setWindowTitle(title);
     d.setMinimumWidth(460);
     auto *v = new QVBoxLayout(&d);
@@ -211,7 +212,7 @@ FirewallTab::FirewallTab(QWidget *parent) : QWidget(parent) {
     connect(pin, &QPushButton::clicked, this, [this, diff] { if (status_.contains("config_error") || !fw_.value("rules").isArray()) return; pinnedFw_ = fw_; diff->setEnabled(true); });
     connect(diff, &QPushButton::clicked, this, [this] {
         const auto changes = firewallConfigDiff(pinnedFw_, fw_);
-        QDialog dlg(this); dlg.setWindowTitle(tr("Saved Firewall Rule Diff")); dlg.resize(740, 440);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("savedFirewallRuleDiff")); dlg.setWindowTitle(tr("Saved Firewall Rule Diff")); dlg.resize(740, 440);
         auto *layout = new QVBoxLayout(&dlg);
         auto *hint = new QLabel(tr("Compares helper-reported saved rules and their order, not the effective kernel ruleset. No firewall changes are made."));
         hint->setWordWrap(true); layout->addWidget(hint);
@@ -474,6 +475,7 @@ void FirewallTab::showInspection(const QJsonObject &report) {
     out << QString() << tr("== Loaded rules (address lists omitted) ==") << str(report, "rules");
 
     auto *d = new QDialog(this);
+    d->setObjectName(QStringLiteral("firewallDetails"));
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->setWindowTitle(tr("Live Firewall Rules"));
     d->resize(760, 560);
@@ -492,7 +494,7 @@ void FirewallTab::showInspection(const QJsonObject &report) {
 void FirewallTab::previewConnection(const QJsonObject &record) {
     const auto saved = status_.contains("config_error") ? QJsonObject{} : fw_;
     const auto pinned = pinnedFw_; // frozen, read-only snapshots
-    QDialog dlg(this); dlg.setWindowTitle(tr("Saved Firewall Connection Preview")); dlg.resize(640, 400);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("savedFirewallConnectionPreview")); dlg.setWindowTitle(tr("Saved Firewall Connection Preview")); dlg.resize(640, 400);
     auto *layout = new QVBoxLayout(&dlg);
     auto *hint = new QLabel(tr("Hypothetical new local TCP/UDP connection. Only the saved Centurion chain is evaluated, not live nftables, connection state, other firewalls, blacklist, Wine guard or NAT. No access guarantee. Unknown interface-dependent matches remain unknown.")); hint->setWordWrap(true); layout->addWidget(hint);
     auto *form = new QFormLayout; layout->addLayout(form);

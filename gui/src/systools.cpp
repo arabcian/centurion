@@ -356,6 +356,7 @@ void showModuleInfo(QWidget *parent, const QString &input) {
         return;
     }
     auto *dlg = new QDialog(parent);
+    dlg->setObjectName(QStringLiteral("moduleInfo"));
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->setWindowTitle(names.size() == 1 ? tl("Module info: %1").arg(names.first()) : QCoreApplication::translate("systools", "Module info: %n modules", nullptr, int(names.size())));
     dlg->resize(900, 620);
@@ -595,6 +596,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
             if (updates.isEmpty()) { QMessageBox::information(page, tl("Firmware Updates"), tl("fwupd offers no update for this system.")); return; }
             if (code != 0) { QMessageBox::warning(page, tl("Firmware Updates"), tl("Firmware query failed; update availability is unknown.")); return; }
             QDialog pick(page);
+            pick.setObjectName(QStringLiteral("firmwareUpdatePicker"));
             pick.setWindowTitle(tl("Firmware Updates"));
             auto *pv = new QVBoxLayout(&pick);
             auto *note = new QLabel(tl("Install the checked updates? Keep the charger connected; do not switch off while an update is written."));
@@ -619,6 +621,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
             if (ids->isEmpty()) return;
             // One device after the other, the output shown as it comes.
             auto *log = new FirmwareUpdateDialog(page);
+            log->setObjectName(QStringLiteral("firmwareUpdateLog"));
             log->setWindowModality(Qt::WindowModal);
             log->setAttribute(Qt::WA_DeleteOnClose);
             log->setWindowTitle(tl("Firmware Updates"));
@@ -726,7 +729,7 @@ public:
                 // the original raw view's serial/UUID visibility policy.
                 const QString displayed = text_->toPlainText();
                 const auto parsed = structuredCaptureValid_ ? structuredtools::parse(key, structuredCapture_) : std::nullopt;
-                QDialog dlg(this); dlg.setWindowTitle(QCoreApplication::translate("systools", "Structured output")); dlg.resize(850, 560);
+                QDialog dlg(this); dlg.setObjectName(QStringLiteral("structuredOutput")); dlg.setWindowTitle(QCoreApplication::translate("systools", "Structured output")); dlg.resize(850, 560);
                 auto *layout = new QVBoxLayout(&dlg);
                 auto *note = new QLabel(parsed
                     ? QCoreApplication::translate("systools", "Snapshot of recognized fields only; kernel units are unchanged. Raw output remains on the tool page.")

@@ -1,3 +1,4 @@
+#include "presetstorage.h"
 #include "consolelog.h"
 #include "unlock.h"
 #include "navigationtargets.h"
@@ -107,10 +108,11 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     auto *profBox = box("Profile", "box_purple");
     auto *pl = new QHBoxLayout(profBox);
     profileCombo_ = new QComboBox;
+    profileCombo_->setToolTip(tr("✓ Saved profile"));
     profileCombo_->setMinimumWidth(160);
     auto *bLoad = new QPushButton("Load"), *bSave = new QPushButton("Save"), *bDel = new QPushButton("Delete");
     bDel->setObjectName("btnDanger");
-    connect(bLoad, &QPushButton::clicked, this, [this] { loadProfile(profileCombo_->currentText()); });
+    connect(bLoad, &QPushButton::clicked, this, [this] { loadProfile(profileCombo_->currentData().toString()); });
     connect(bSave, &QPushButton::clicked, this, &IntelTab::saveProfile);
     connect(bDel, &QPushButton::clicked, this, &IntelTab::deleteProfile);
     pl->addWidget(profileCombo_, 1);
@@ -119,7 +121,7 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     pl->addWidget(bDel);
     auto *compare = new QPushButton(tr("Compare…"));
     connect(compare, &QPushButton::clicked, this, [this] {
-        profilediff::show(this, savedProfileNames(), [](const QString &name) { return profilediff::read(inteluv::profilesDir() + '/' + name + ".json"); });
+        profilediff::show(this, savedProfileNames(), [](const QString &name) { return profilediff::read(inteluv::profilesDir() + '/' + name + ".json"); }, {}, presetstorage::label);
     });
     pl->addWidget(compare);
     top->addWidget(profBox, 1);
@@ -1364,7 +1366,7 @@ void IntelTab::domainOverview() {
             supported && r.on->isChecked() ? tr("Yes") : tr("No")}, supported ? diag::Level::Info : diag::Level::Unknown);
     }
     report.tables << domains << systemdiagnostics::cpuTopology();
-    QDialog dlg(this); dlg.setWindowTitle(report.title); dlg.resize(900, 600);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("intelReadbackReport")); dlg.setWindowTitle(report.title); dlg.resize(900, 600);
     auto *layout = new QVBoxLayout(&dlg); auto *view = new DiagReportView; view->setReport(report); layout->addWidget(view, 1);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); layout->addWidget(buttons); dlg.exec();
 }
@@ -1567,16 +1569,16 @@ QStringList IntelTab::savedProfileNames() const {
 }
 
 void IntelTab::reloadProfiles() {
-    const QString prev = profileCombo_->currentText();
+    const QString prev = profileCombo_->currentData().toString();
     profileCombo_->clear();
-    profileCombo_->addItems(savedProfileNames());
-    if (int i = profileCombo_->findText(prev); i >= 0) profileCombo_->setCurrentIndex(i);
+    for (const QString &name : savedProfileNames()) profileCombo_->addItem(presetstorage::label(name), name);
+    if (int i = profileCombo_->findData(prev); i >= 0) profileCombo_->setCurrentIndex(i);
 }
 
 void IntelTab::saveProfile() {
     bool ok = false;
     const QString name = QInputDialog::getText(this, tr("Save Profile"), tr("Profile name:"), QLineEdit::Normal,
-                                               profileCombo_->currentText(), &ok).trimmed();
+                                               profileCombo_->currentData().toString(), &ok).trimmed();
     if (!ok) return;
     static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9 _-]{0,63}\\z"));
     if (!re.match(name).hasMatch()) {
@@ -1593,7 +1595,7 @@ void IntelTab::saveProfile() {
         return;
     }
     reloadProfiles();
-    profileCombo_->setCurrentText(name);
+    if (const int index = profileCombo_->findData(name); index >= 0) profileCombo_->setCurrentIndex(index);
     log(tr("Profile saved: %1").arg(path));
 }
 
@@ -1604,13 +1606,13 @@ bool IntelTab::loadProfile(const QString &name) {
     const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
     if (!doc.isObject()) { log(tr("Profile '%1' is not a JSON object.").arg(name), "err"); return false; }
     setProfile(doc.object());
-    profileCombo_->setCurrentText(name);
+    if (const int index = profileCombo_->findData(name); index >= 0) profileCombo_->setCurrentIndex(index);
     log(tr("Profile loaded: %1").arg(name));
     return true;
 }
 
 void IntelTab::deleteProfile() {
-    const QString name = profileCombo_->currentText();
+    const QString name = profileCombo_->currentData().toString();
     if (name.isEmpty() || QMessageBox::question(this, tr("Delete Profile"), tr("Delete profile '%1'?").arg(name),
                                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
@@ -1622,6 +1624,7 @@ void IntelTab::showTransitions() {
     QFile f(QString::fromLatin1(uvtransitions::FILE_PATH));
     const auto rows = f.open(QIODevice::ReadOnly) ? uvtransitions::parse(f.read(1 << 20)) : QList<uvtransitions::Row>();
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("intelContextTransitions"));
     dlg.setWindowTitle(tr("Context transitions"));
     auto *lay = new QVBoxLayout(&dlg);
     auto *tree = new QTreeWidget;

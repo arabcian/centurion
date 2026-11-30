@@ -45,7 +45,7 @@ QString countText(smarttrend::Count value) {
 void historyWorkspace(QWidget *owner) {
     const auto snapshot=smart::historySnapshot();
     const auto all=snapshot.value_or(QJsonObject{}).value(QStringLiteral("disks")).toObject();
-    QDialog dlg(owner);dlg.setWindowTitle(SmartPage::tr("Recorded Drive History"));dlg.resize(1100,650);
+    QDialog dlg(owner); dlg.setObjectName(QStringLiteral("recordedDriveHistory"));dlg.setWindowTitle(SmartPage::tr("Recorded Drive History"));dlg.resize(1100,650);
     auto *layout=new QVBoxLayout(&dlg);
     auto *note=new QLabel(SmartPage::tr("Saved daily SMART samples only. Opening this view does not query drives or start a self-test. Missing values are not zero; older ambiguous identities are excluded."));note->setWordWrap(true);layout->addWidget(note);
     if(!snapshot) layout->addWidget(new QLabel(SmartPage::tr("History could not be read or is damaged. The file is preserved.")));

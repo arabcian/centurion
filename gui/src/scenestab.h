@@ -35,6 +35,7 @@ private:
     void select(const QString &name);
     void setEditor(const scenes::Scene &s);
     scenes::Scene fromEditor() const;
+    void refreshTuningOptions(const scenes::Choice &keep);
     void fillOptions();          // option lists come from the other tabs' saved profiles
     void updateDirty();
     void updateFirmwareLabel();

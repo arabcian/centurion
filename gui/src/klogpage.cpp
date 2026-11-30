@@ -552,6 +552,7 @@ void KlogPage::contextMenu(const QPoint &pos) {
         if (!ev.isEmpty()) {
             menu->addAction(tr("What does this mean?"), this, [this, ev] {
                 QDialog dlg(this);
+                dlg.setObjectName(QStringLiteral("kernelMessageExplained"));
                 dlg.setWindowTitle(tr("Kernel Message Explained"));
                 dlg.resize(620, 480);
                 auto *v = new QVBoxLayout(&dlg);

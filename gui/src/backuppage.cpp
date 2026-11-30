@@ -1142,6 +1142,7 @@ void BackupPage::systemBackup() {
 
 bool BackupPage::askNewPassphrase(QString *pass) {
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("backupPassphrase"));
     dlg.setWindowTitle(tr("Passphrase for the Image"));
     auto *v = new QVBoxLayout(&dlg);
     auto *info = new QLabel(tr("The image is encrypted with this passphrase (age, scrypt). It is needed to verify or restore the image "
@@ -1240,6 +1241,7 @@ bool BackupPage::askSecret(const QStringList &archives, QJsonObject *req) {
     }
     const QString name = archives.size() == 1 ? QFileInfo(archives.first()).fileName() : tr("%n encrypted archive(s)", nullptr, int(archives.size()));
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("backupEncryptedImage"));
     dlg.setWindowTitle(tr("Encrypted Image"));
     auto *v = new QVBoxLayout(&dlg);
     auto *info = new QLabel(kind == QLatin1String("passphrase") ? tr("%1 is encrypted with a passphrase. Type it:").arg(name)
@@ -1328,6 +1330,7 @@ void BackupPage::showDiff(const QJsonObject &r) {
     const QJsonObject a = r.value("a").toObject(), b = r.value("b").toObject();
     const bool now = b.value(QLatin1String("current")).toBool();
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("backupConfigurationDiff"));
     dlg.setWindowTitle(now ? tr("Configuration: Backup → Now") : tr("Configuration: Older → Newer Backup"));
     dlg.resize(980, 640);
     auto *v = new QVBoxLayout(&dlg);
@@ -1558,7 +1561,7 @@ void BackupPage::previewRestore() {
             const auto manifest = r.value("manifest").toObject();
             const auto contents = manifest.value("contents").toObject();
             finished(tr("Manifest read; archive contents not verified."),true);
-            QDialog dlg(this); dlg.setWindowTitle(tr("Configuration Restore Preview")); dlg.resize(960,620);
+            QDialog dlg(this); dlg.setObjectName(QStringLiteral("backupConfigurationRestore")); dlg.setWindowTitle(tr("Configuration Restore Preview")); dlg.resize(960,620);
             auto *layout = new QVBoxLayout(&dlg);
             const bool listed=r.value("advisory").toBool() && r.value("members").isArray();
             auto *hint = new QLabel(listed?tr("Archive members only; candidates are not verified restore actions. Archive modes are not target permissions. No target access or extraction was performed. Existing files absent from the archive are not deleted by configuration restore."):tr("Read-only manifest. File-level replacement and permissions are not established by this manifest. Existing files not present in the archive are not deleted by configuration restore."));
@@ -1657,7 +1660,7 @@ void BackupPage::previewRestore() {
     const QString target = QFileInfo(target_->text().trimmed()).canonicalFilePath();
     if (target.isEmpty() || !QFileInfo(target).isDir()) warnings << tr("The target directory is not available.");
     else if (target==QLatin1String("/")) warnings << tr("Target is the running root filesystem. Restore will overwrite existing files.");
-    QDialog dlg(this); dlg.setWindowTitle(tr("Restore Preview")); dlg.resize(760,420);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("backupRestore")); dlg.setWindowTitle(tr("Restore Preview")); dlg.resize(760,420);
     auto *layout=new QVBoxLayout(&dlg);
     auto *hint=new QLabel(tr("Read-only sidecar preview. File-level preview is unsupported for system images here. It does not inspect archive contents, validate ownership or authorize a restore. The restore helper and existing confirmations remain authoritative."));
     hint->setWordWrap(true); layout->addWidget(hint);

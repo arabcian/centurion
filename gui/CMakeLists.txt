@@ -37,7 +37,7 @@ endif()
 set(CENTURION_HELPER_DIR "/usr/libexec/centurion" CACHE PATH "Installed root helper directory")
 
 add_executable(centurion
-    src/main.cpp         src/combopopupdefer.h
+    src/main.cpp         src/combopopupdefer.h src/dialogsizes.h src/presetstorage.h
     src/simulation.cpp   src/simulation.h
     src/simulation_shell.cpp src/simulation_shell.h src/simulationguard.h
     src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h

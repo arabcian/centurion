@@ -204,7 +204,7 @@ void restoreTable(QTreeWidget *tree,const TableViewState &state) {
 // per-row widgets and the filter never invokes a diagnostic or hardware read.
 void exploreHardware(QWidget *owner, diag::Table table, std::shared_ptr<QJsonObject> state, QString requestedKey) {
     // The frozen table and state outlive a report replacement in the nested event loop.
-    QDialog dlg; dlg.setWindowTitle(table.title); dlg.resize(960, 640);
+    QDialog dlg; dlg.setObjectName(QStringLiteral("diagnosticTable")); dlg.setWindowTitle(table.title); dlg.resize(960, 640);
     QObject::connect(owner, &QObject::destroyed, &dlg, &QDialog::reject);
     auto *layout = new QVBoxLayout(&dlg);
     auto *search = new QLineEdit;
@@ -297,7 +297,7 @@ void exploreHardware(QWidget *owner, diag::Table table, std::shared_ptr<QJsonObj
 // methods, helper commands or extra diagnostic scans are invoked.
 void inspectAcpiNotifications(QWidget *owner, const diag::Table &inventory, std::shared_ptr<QJsonObject> state) {
     auto tr=[](const char *s){return QCoreApplication::translate("diag",s);};
-    QDialog dlg; dlg.setWindowTitle(tr("Live ACPI notifications"));dlg.resize(960,640);
+    QDialog dlg; dlg.setObjectName(QStringLiteral("liveAcpiNotifications")); dlg.setWindowTitle(tr("Live ACPI notifications"));dlg.resize(960,640);
     QObject::connect(owner,&QObject::destroyed,&dlg,&QDialog::reject);
     auto *layout=new QVBoxLayout(&dlg);
     layout->addWidget(text(tr("Events are received only while this viewer is open. Device links use exact identifiers in the captured inventory; they are not proof of historical binding or cause."),"muted"));
@@ -403,7 +403,7 @@ QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &h
                 exploreHardware(explore, t, hardwareState, key);
             });
         } else QObject::connect(explore, &QPushButton::clicked, explore, [explore, t] {
-            QDialog dlg(explore->window()); dlg.setWindowTitle(t.title); dlg.resize(900, 600);
+            QDialog dlg(explore->window()); dlg.setObjectName(QStringLiteral("diagnosticExploreTable")); dlg.setWindowTitle(t.title); dlg.resize(900, 600);
             auto *layout = new QVBoxLayout(&dlg);
             auto *search = new QLineEdit; search->setPlaceholderText(QCoreApplication::translate("diag", "Filter hierarchy…"));
             layout->addWidget(search);
@@ -545,7 +545,7 @@ void inspectEdid(QWidget *parent, const diag::Table &bytes, const QString &conne
         QMessageBox::information(parent, tr("EDID Byte Inspector"), tr("The requested EDID bytes are missing or invalid."));
         return;
     }
-    QDialog dlg(parent); dlg.setWindowTitle(tr("EDID Byte Inspector")); dlg.resize(860, 720);
+    QDialog dlg(parent); dlg.setObjectName(QStringLiteral("edidByteInspector")); dlg.setWindowTitle(tr("EDID Byte Inspector")); dlg.resize(860, 720);
     auto *layout = new QVBoxLayout(&dlg);
     layout->addWidget(text(tr("Captured bytes only. The connector may have changed since the report was collected.")));
     if (!invalidConnectors.isEmpty())
@@ -675,7 +675,7 @@ void inspectEdid(QWidget *parent, const diag::Table &bytes, const QString &conne
 // identify the negotiated contract or associate an unrelated supply with a port.
 void inspectPd(QWidget *parent,const diag::Table &ports,const diag::Table &profiles,const diag::Table &supplies) {
     auto tr=[](const char *s){return QCoreApplication::translate("diag",s);};
-    QDialog dlg(parent); dlg.setWindowTitle(tr("USB-C PD Profile View")); dlg.resize(860,680);
+    QDialog dlg(parent); dlg.setObjectName(QStringLiteral("usbCPdProfile")); dlg.setWindowTitle(tr("USB-C PD Profile View")); dlg.resize(860,680);
     auto *layout=new QVBoxLayout(&dlg);
     layout->addWidget(text(tr("Captured partner capabilities only. Negotiated contract is unknown; the supply measurements below are not attributed to the selected port.")));
     auto *selector=new QComboBox; for(const auto &row:ports.rows) selector->addItem(row.value(0)); layout->addWidget(selector);
@@ -751,7 +751,7 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
     });
     connect(compare_, &QPushButton::clicked, this, [this] {
         if (!hasReport_ || baselineCode_ != report_.code || baselineText_.isEmpty()) return;
-        QDialog dlg(this); dlg.setWindowTitle(tr("Diagnostic Snapshot Comparison")); dlg.resize(1000, 650);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("diagnosticSnapshotComparison")); dlg.setWindowTitle(tr("Diagnostic Snapshot Comparison")); dlg.resize(1000, 650);
         auto *layout = new QVBoxLayout(&dlg);
         const auto current = report_.toText();
         layout->addWidget(text(current == baselineText_ ? tr("Reports are textually identical.") : tr("Reports differ. Differences are not proof of a hardware change.")));
@@ -1146,6 +1146,7 @@ void DiagReportView::filterReport() {
 void DiagReportView::previewExport() {
     if (!hasReport_) return;
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("diagnosticExportPreview"));
     dlg.setWindowTitle(tr("Export preview"));
     auto *layout = new QVBoxLayout(&dlg);
     layout->addWidget(text(tr("Reports may contain private data. Automatic redaction is best effort only. Review and edit the preview before sharing.")));
@@ -1352,7 +1353,7 @@ void DiagReportView::archiveWorkspace() {
     };
     auto entries = read();
     if (!entries) { QMessageBox::warning(this, tr("Diagnostic History"), tr("History is damaged or uses an unsupported schema; it has not been overwritten.")); return; }
-    QDialog dlg(this); dlg.setWindowTitle(tr("Diagnostic History")); dlg.resize(950, 600);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("diagnosticHistory")); dlg.setWindowTitle(tr("Diagnostic History")); dlg.resize(950, 600);
     auto *layout = new QVBoxLayout(&dlg);
     layout->addWidget(text(tr("Local, manually saved snapshots. Raw text and executable fixes are omitted; redaction is best effort. Up to 20 entries and 1 MiB per report, with 128 reports and 32 MiB overall. When full, existing snapshots are kept.")));
     auto *list = new QComboBox; layout->addWidget(list);
@@ -1472,7 +1473,7 @@ void DiagReportView::evidenceWorkspace() {
     // Only explicit containment and parent edges from this report. No correlation is inferred.
     auto captured = report_;
     diag::redactPrivateFields(captured);
-    QDialog dlg(this); dlg.setWindowTitle(tr("Evidence Relationships")); dlg.resize(880, 580);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("evidenceRelationships")); dlg.setWindowTitle(tr("Evidence Relationships")); dlg.resize(880, 580);
     auto *layout = new QVBoxLayout(&dlg);
     layout->addWidget(text(tr("Direct references in this captured report, not causal relationships. No new hardware scan is performed.")));
     auto *filter = new QLineEdit; filter->setPlaceholderText(tr("Filter evidence…")); layout->addWidget(filter);

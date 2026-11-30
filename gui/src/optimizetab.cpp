@@ -1,3 +1,4 @@
+#include "presetstorage.h"
 #include "unlock.h"
 #include <QUuid>
 #include "consolelog.h"
@@ -529,6 +530,7 @@ void OptimizeTab::buildUi() {
     auto *pl = new QGridLayout(pbox);
     pl->setHorizontalSpacing(6);
     presetCombo_ = new QComboBox;
+    presetCombo_->setToolTip(tr("✓ Saved preset · Approved applies to the current preset values."));
     presetCombo_->setMinimumWidth(160);
     auto *bLoad = new QPushButton(QCoreApplication::translate("OptimizeTab", "Load")), *bSave = new QPushButton(QCoreApplication::translate("OptimizeTab", "Save as…")), *bDel = new QPushButton(QCoreApplication::translate("OptimizeTab", "Delete"));
     bDel->setObjectName("btnDanger");
@@ -661,7 +663,7 @@ void OptimizeTab::buildUi() {
         const auto sig=doc.object();
         if(sig.value("version").toInt()!=10 || !sig.value("rows").isArray() || !sig.value("fingerprint").isObject()) { QMessageBox::warning(this,tr("Calibration Data"),tr("Unsupported signature format.")); return; }
         if(sig.value("rows").toArray().size()>20000) { QMessageBox::warning(this,tr("Calibration Data"),tr("Signature exceeds the viewer limit of 20,000 rows.")); return; }
-        QDialog dlg(this); dlg.setWindowTitle(tr("Calibration Data")); dlg.resize(970,600);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("calibrationData")); dlg.setWindowTitle(tr("Calibration Data")); dlg.resize(970,600);
         auto *layout=new QVBoxLayout(&dlg);
         auto *hint=new QLabel(tr("Historical records only. This viewer does not establish current model validity or modify calibration data. File timestamp: %1").arg(QFileInfo(f).lastModified().toString(Qt::ISODate))); hint->setWordWrap(true); layout->addWidget(hint);
         auto *origin = new QLabel(live ? tr("Live signature snapshot (read-only)") : tr("External signature snapshot (not installed)"));
@@ -989,7 +991,13 @@ void OptimizeTab::buildUi() {
     calData->setMenu(calMenu);
 
     auto *presetDiff = new QPushButton(tr("Compare Presets…"));
-    connect(presetDiff,&QPushButton::clicked,this,[this] { profilediff::show(this,presetNames(),[this](const QString &name)->std::optional<QJsonObject> { const auto p=presetObject(name); if(p.isEmpty()) return std::nullopt; return p; }); });
+    connect(presetDiff, &QPushButton::clicked, this, [this] {
+        profilediff::show(this, presetNames(), [this](const QString &name) -> std::optional<QJsonObject> {
+            const auto preset = presetObject(name);
+            if (preset.isEmpty()) return std::nullopt;
+            return preset;
+        }, {}, [this](const QString &name) { return presetDisplayName(name); });
+    });
     auto *inspectMenu = new QPushButton(tr("Inspect…"));
     auto *inspectActions = new QMenu(inspectMenu);
     auto *calAction = inspectActions->addAction(calData->text());
@@ -998,7 +1006,7 @@ void OptimizeTab::buildUi() {
     connect(historyAction, &QAction::triggered, this, &OptimizeTab::showAutotuneHistory);
     auto *timelineAction = inspectActions->addAction(tr("Autotune Timeline…"));
     connect(timelineAction, &QAction::triggered, this, [this] {
-        QDialog dlg(this); dlg.setWindowTitle(tr("Autotune Timeline")); dlg.resize(650,420);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("autotuneTimeline")); dlg.setWindowTitle(tr("Autotune Timeline")); dlg.resize(650,420);
         auto *layout = new QVBoxLayout(&dlg);
         auto *hint = new QLabel(tr("Elapsed times from actual helper stage markers. No percentage is estimated; a stage marker is not a successful result."));
         hint->setWordWrap(true); layout->addWidget(hint);
@@ -1031,7 +1039,7 @@ void OptimizeTab::buildUi() {
         const auto samples = log.ms.size();
         const auto envelope = frametime::envelope(log.ms);
         const auto stats = frametime::stats(std::move(log.ms));
-        QDialog dlg(this); dlg.setWindowTitle(tr("Frametime Analysis")); dlg.resize(860, 520);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("frametimeAnalysis")); dlg.setWindowTitle(tr("Frametime Analysis")); dlg.resize(860, 520);
         auto *layout = new QVBoxLayout(&dlg);
         auto *summary = new QLabel(tr("%1 accepted samples · %2 rejected · %3 FPS (1000 / mean ms)\nMean %4 ms · P50 %5 ms · P95 %6 ms · P99 %7 ms · Max %8 ms")
             .arg(qulonglong(samples)).arg(qulonglong(log.rejected)).arg(stats.fps, 0, 'f', 2)
@@ -1452,7 +1460,7 @@ void OptimizeTab::fillGameScenes() {
     gameScene_->clear();
     gameScene_->addItem(QCoreApplication::translate("OptimizeTab", "— none (keep the current scene)"), QString());
     const QStringList names = scenes::names();
-    for (const QString &n : names) gameScene_->addItem(n, n);
+    for (const QString &n : names) gameScene_->addItem(presetstorage::label(n), n);
     if (!sel.isEmpty() && !names.contains(sel)) gameScene_->addItem(sel + QStringLiteral("  (missing)"), sel);
     gameScene_->setCurrentIndex(std::max(0, gameScene_->findData(sel)));
 }
@@ -2472,6 +2480,17 @@ QJsonObject OptimizeTab::presetObject(const QString &name) const {
     return {};
 }
 
+QString OptimizeTab::presetDisplayName(const QString &name) const {
+    const bool saved = QFile::exists(presetsDir() + '/' + name + ".json");
+    QString label = (builtin(name) && !saved ? QStringLiteral("◆ ") : QString()) + name;
+    if (builtin(name) && saved) label += QStringLiteral("  (edited)");
+    if (storeHas(name)) {
+        const QJsonObject values = presetObject(name).value(QStringLiteral("values")).toObject();
+        if (!values.isEmpty() && storeFresh(name, values)) label.prepend(QStringLiteral("[%1]  ").arg(tr("Approved")));
+    }
+    return saved ? presetstorage::label(label) : label;
+}
+
 void OptimizeTab::reloadPresets(const QString &select, bool poll) {
     // The periodic describe refresh leaves an open drop-down alone (clearing
     // the model closed it under the cursor).
@@ -2480,17 +2499,13 @@ void OptimizeTab::reloadPresets(const QString &select, bool poll) {
     const QString game = gamePreset(), bootName = boot_.value("preset").toString();
     QList<QPair<QString, QString>> items;  // (label, name)
     for (const QString &n : presetNames()) {
-        const bool user = QFile::exists(presetsDir() + '/' + n + ".json");
-        QString label = (builtin(n) && !user ? QStringLiteral("◆ ") : QString()) + n;
-        if (builtin(n) && user) label += "  (edited)";
+        QString label = presetDisplayName(n);
         if (n == game) label += "  ★";
         if (!bootName.isEmpty() && n == bootName) label += "  ⏻";
         items.append({label, n});
     }
     if (poll) {
-        // Every 4 s: nothing to do unless the list itself changed (preset saved or
-        // deleted elsewhere, game/boot marker moved) — the refill and the summary
-        // re-read (a JSON parse per poll) used to run unconditionally.
+        // Only refill when a name or marker changes, including changes made outside this tab.
         bool same = presetCombo_->count() == items.size();
         for (int i = 0; same && i < items.size(); ++i)
             same = presetCombo_->itemText(i) == items[i].first && presetCombo_->itemData(i).toString() == items[i].second;
@@ -2622,7 +2637,7 @@ void OptimizeTab::draftWorkspace() {
         // Modal review can run event-loop callbacks: use a frozen current state to reject a stale preview.
         QJsonObject reviewState;
         for (auto it = accepted.cbegin(); it != accepted.cend(); ++it) { const Row *r = row(it.key()); reviewState.insert(it.key(), QJsonArray{r->current, editorValue(*r), r->include->isChecked(), tuningview::valueText(bootValues.value(r->key)), r->draftIdentity}); }
-        QDialog review(this); review.setWindowTitle(tr("Restore editor draft")); review.resize(650, 450);
+        QDialog review(this); review.setObjectName(QStringLiteral("restoreOptimizationDraft")); review.setWindowTitle(tr("Restore editor draft")); review.resize(650, 450);
         auto *layout = new QVBoxLayout(&review); layout->addWidget(muted(tr("Restoring replaces only the listed editors and unchecks those rows. No hardware write.")));
         auto *text = new QPlainTextEdit(preview.join(QLatin1Char('\n'))); text->setReadOnly(true); layout->addWidget(text, 1);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel); connect(buttons, &QDialogButtonBox::accepted, &review, &QDialog::accept); connect(buttons, &QDialogButtonBox::rejected, &review, &QDialog::reject); layout->addWidget(buttons);
@@ -3037,7 +3052,7 @@ static QString autotuneHistoryPath() {
 }
 
 void OptimizeTab::showAutotuneHistory() {
-    QDialog dlg(this); dlg.setWindowTitle(tr("Autotune Run History")); dlg.resize(1060,650);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("autotuneRunHistory")); dlg.setWindowTitle(tr("Autotune Run History")); dlg.resize(1060,650);
     auto *layout=new QVBoxLayout(&dlg);
     auto *hint=new QLabel(tr("Local solver reports and staging outcomes, not applied settings or measured A/B results. Pending means no terminal response was recorded. Up to 100 runs / 4 MiB are retained."));
     hint->setWordWrap(true); layout->addWidget(hint);
@@ -3370,6 +3385,7 @@ void OptimizeTab::showAutotuneWeights() {
         effectiveKnown << (j>=0 && j<adaptedRow.size() && adaptedRow.at(j).isDouble() && calibrationmath::validWeight(i,adaptedRow.at(j).toDouble()));
     }
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("autotuneWeights"));
     dlg.setWindowTitle(tr("Autotune Weights — %1").arg(autoGoal_->currentText()));
     auto *form = new QFormLayout(&dlg);
     form->addRow(muted(tr("0 = ignore this objective, 1 = the goal's normal emphasis, up to 3.\n"
@@ -3427,7 +3443,7 @@ void OptimizeTab::showAutotuneWeights() {
     }
     auto *compareWeights=new QPushButton(tr("Compare Weight Profiles…")); form->addRow(compareWeights);
     connect(compareWeights,&QPushButton::clicked,&dlg,[this,&dlg,boxes,def,eff,effectiveKnown,labels] {
-        QDialog comparison(&dlg); comparison.setWindowTitle(tr("Weight Comparison")); comparison.resize(680,530);
+        QDialog comparison(&dlg); comparison.setObjectName(QStringLiteral("autotuneWeightComparison")); comparison.setWindowTitle(tr("Weight Comparison")); comparison.resize(680,530);
         auto *layout=new QVBoxLayout(&comparison);
         auto *hint=new QLabel(tr("Dashed: goal defaults. Solid: effective preview using the last helper response. Each axis is weight / legal maximum; stability retains its 0.5 minimum. Missing helper evidence leaves a gap. These are weights, not measured gains."));
         hint->setWordWrap(true); layout->addWidget(hint);
@@ -3499,6 +3515,7 @@ void OptimizeTab::refreshCalibrationStatus() {
 
 void OptimizeTab::scheduleBootCalibration() {
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("nextBootCalibration"));
     dlg.setWindowTitle(tr("Calibrate at Next Boot"));
     auto *form = new QFormLayout(&dlg);
     form->addRow(muted(tr("At the next boot the boot preset and scenes are held (the machine stays at its boot state),\n"
@@ -3515,7 +3532,7 @@ void OptimizeTab::scheduleBootCalibration() {
     minutes->setSuffix(tr(" min"));
     auto *scene = new QComboBox;
     scene->addItem(QCoreApplication::translate("OptimizeTab", "boot state (no scene)"), QString());
-    for (const QString &n : scenes::names()) scene->addItem(n, n);
+    for (const QString &n : scenes::names()) scene->addItem(presetstorage::label(n), n);
     scene->setToolTip(QCoreApplication::translate("OptimizeTab", "Measure in a scene's power context (its power profile, firmware limits and fan mode; not its\n"
                                      "Optimizations preset - those knobs are what is measured)."));
     form->addRow(tr("Sessions"), sessions);
@@ -3595,6 +3612,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     const QString goal = d.value("goal").toString();
 
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("autotuneProgress"));
     dlg.setWindowTitle(tr("Autotune — %1").arg(d.value("goal_label").toString()));
     dlg.resize(980, 650);
     auto *root = new QVBoxLayout(&dlg);
@@ -4317,7 +4335,7 @@ static QString tuneReceiptLabel(const QJsonObject &o) {
     }
 }
 void OptimizeTab::showTransactionJournal() {
-    QDialog dialog(this); dialog.setWindowTitle(tr("Optimization Transaction Journal")); dialog.resize(1050, 620);
+    QDialog dialog(this); dialog.setObjectName(QStringLiteral("optimizationTransactionJournal")); dialog.setWindowTitle(tr("Optimization Transaction Journal")); dialog.resize(1050, 620);
     auto *layout = new QVBoxLayout(&dialog);
     auto *note = new QLabel(tr("Local historical evidence only. Pending records have no recorded reply. A helper readback is not proof of the current state. Restore summaries without per-key receipts are unverified. Up to 100 transactions are retained (4 MiB limit); unresolved records are not evicted."));
     note->setWordWrap(true); layout->addWidget(note);
@@ -4600,7 +4618,7 @@ void OptimizeTab::setDrift(const QStringList &lines, const QString &culprits, st
 }
 
 void OptimizeTab::sourceWorkspace() {
-    QDialog dlg(this); dlg.setWindowTitle(tr("Optimization Sources & Conflicts")); dlg.resize(1040, 650);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("optimizationSourcesConflicts")); dlg.setWindowTitle(tr("Optimization Sources & Conflicts")); dlg.resize(1040, 650);
     auto *layout = new QVBoxLayout(&dlg);
     auto *note = new QLabel(tr("Snapshot of the last helper report and current draft. Saved originals show Centurion ownership history, not proof of the current writer. Running services are candidates only.")); note->setWordWrap(true); note->setTextFormat(Qt::PlainText); layout->addWidget(note);
     auto *tabs = new QTabWidget; layout->addWidget(tabs, 1);
@@ -4659,11 +4677,12 @@ void OptimizeTab::showSemanticDiff() {
     const auto normalizeRole=[topology](const QString &v){ if(v=="cache" || v=="frequency"){const int i=topology.value(v=="cache"?"cache_ccd":"frequency_ccd").toInt(-1);if(i>=0)return QStringLiteral("ccd%1").arg(i);}return v;};
     const auto names=presetNames(); QMap<QString,QJsonObject> presets;
     for(const auto &name:names) { const auto p=presetObject(name); if(p.value("values").isObject()) presets.insert(name,p.value("values").toObject()); }
-    QDialog dlg(this); dlg.setWindowTitle(tr("Live / Boot / Preset Diff")); dlg.resize(1120,650);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("optimizationPresetDiff")); dlg.setWindowTitle(tr("Live / Boot / Preset Diff")); dlg.resize(1120,650);
     auto *layout=new QVBoxLayout(&dlg);
     auto *hint=new QLabel(tr("Frozen last helper snapshot, saved boot configuration and checked draft only. Missing values do not mean reset; stale live values cannot prove a match. This view cannot apply or merge settings.")); hint->setWordWrap(true); layout->addWidget(hint);
-    auto *controls=new QHBoxLayout; auto *preset=new QComboBox; preset->addItems(presets.keys());
-    if(presets.contains(loadedPreset_))preset->setCurrentText(loadedPreset_);
+    auto *controls=new QHBoxLayout; auto *preset=new QComboBox;
+    for (const QString &name : presets.keys()) preset->addItem(presetDisplayName(name), name);
+    if (const int index = preset->findData(loadedPreset_); index >= 0) preset->setCurrentIndex(index);
     auto *filter=new QLineEdit; filter->setPlaceholderText(tr("Filter keys or values…"));
     auto *different=new QCheckBox(tr("Hide verified equal rows")); auto *checked=new QCheckBox(tr("Checked draft only"));
     controls->addWidget(preset,1);controls->addWidget(filter,2);controls->addWidget(different);controls->addWidget(checked);layout->addLayout(controls);
@@ -4675,7 +4694,7 @@ void OptimizeTab::showSemanticDiff() {
     const auto text=[](const QJsonValue &v){ if(v.isString())return v.toString(); if(v.isDouble() && v.toInteger(0)==v.toInteger(1))return QString::number(v.toInteger());return QString(); };
     const auto refill=[=,this] {
         table->setSortingEnabled(false);table->setRowCount(0);
-        const bool hasPreset=preset->currentIndex()>=0;const auto values=presets.value(preset->currentText());
+        const bool hasPreset=preset->currentIndex()>=0;const auto values=presets.value(preset->currentData().toString());
         QSet<QString> keys;for(auto it=entries.cbegin();it!=entries.cend();++it)keys.insert(it.key());for(const auto &k:boot.keys())keys.insert(k);for(const auto &k:values.keys())keys.insert(k);
         auto sorted=keys.values();std::sort(sorted.begin(),sorted.end());int total=0,shown=0;
         for(const auto &key:sorted) {
@@ -4714,7 +4733,7 @@ void OptimizeTab::showSemanticDiff() {
 }
 
 void OptimizeTab::showFrametimePair() {
-    QDialog dlg(this);dlg.setWindowTitle(tr("Compare Frametime Logs"));dlg.resize(880,600);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("compareFrametimeLogs"));dlg.setWindowTitle(tr("Compare Frametime Logs"));dlg.resize(880,600);
     auto *layout=new QVBoxLayout(&dlg);
     auto *hint=new QLabel(tr("Select measured A and B logs from the same game, workload, resolution, graphics settings, kernel, firmware and power context. The tuning configuration may differ. This is a user-declared comparison, not a controlled experiment or model input."));hint->setWordWrap(true);layout->addWidget(hint);
     struct Capture {

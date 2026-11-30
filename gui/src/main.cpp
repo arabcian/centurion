@@ -12,6 +12,7 @@
 #include "consolelog.h"
 #include "combopopupdefer.h"
 #include "dbusapi.h"
+#include "dialogsizes.h"
 #include "i18n.h"
 #include "mainwindow.h"
 #include "sysinfo.h"
@@ -326,6 +327,7 @@ static void showWhatsNew(QWidget *parent) {
         QStringLiteral("</ul>");
 
     QDialog dlg(parent);
+    dlg.setObjectName(QStringLiteral("whatsNew"));
     dlg.setWindowTitle(MainText::tr("Centurion — what's new"));
     dlg.setMinimumSize(560, 460);
     auto *lay = new QVBoxLayout(&dlg);
@@ -377,6 +379,7 @@ int main(int argc, char **argv) {
         theme::load(); i18n::install(app);
         app.installEventFilter(new NoComboWheel(&app));
         app.installEventFilter(new SpinSelectAll(&app));
+        app.installEventFilter(new DialogSizes(&app));
         app.installEventFilter(new ComboPopupDefer(&app));
         return simulation::runRealShell(app);
     }
@@ -407,6 +410,7 @@ int main(int argc, char **argv) {
     app.setQuitOnLastWindowClosed(false);  // the window is a view onto a tray app
     app.installEventFilter(new NoComboWheel(&app));  // deliberate, see NoComboWheel — keep it
     app.installEventFilter(new SpinSelectAll(&app));
+    app.installEventFilter(new DialogSizes(&app));
     app.installEventFilter(new ComboPopupDefer(&app));  // before any widget: see combopopupdefer.h
 
     const QStringList args = app.arguments();

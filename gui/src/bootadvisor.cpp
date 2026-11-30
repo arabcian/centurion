@@ -90,7 +90,7 @@ namespace {
 // successful application from a service's enabled/started state.
 void inspectBootService(QWidget *parent) {
     auto tr = [](const char *s) { return QCoreApplication::translate("BootServiceInspector", s); };
-    QDialog dlg(parent); dlg.setWindowTitle(tr("Boot Service Inspector")); dlg.resize(900, 680);
+    QDialog dlg(parent); dlg.setObjectName(QStringLiteral("bootServiceInspector")); dlg.setWindowTitle(tr("Boot Service Inspector")); dlg.resize(900, 680);
     auto *layout = new QVBoxLayout(&dlg);
     auto *hint = new QLabel(tr("Service state is not proof that tuning was applied. Compare saved values with live readback in Optimizations. No services are started or changed.")); hint->setWordWrap(true); layout->addWidget(hint);
     auto *out = new QPlainTextEdit; out->setReadOnly(true); layout->addWidget(out, 1);

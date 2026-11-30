@@ -138,6 +138,7 @@ void writeCsv(QWidget *parent, const QString &title, const QString &header, qsiz
         writeBatch();
     } else {
         QDialog progress(parent);
+        progress.setObjectName(QStringLiteral("chartExportProgress"));
         progress.setWindowTitle(title);
         progress.setMinimumWidth(320);
         auto *layout = new QVBoxLayout(&progress);
@@ -175,7 +176,7 @@ void writeTextFields(QTextStream &out, const QStringList &row, int numericFrom) 
 
 namespace chartdata {
 void table(QWidget *parent,const QStringList &headers,const QList<QStringList> &rows) {
-    QDialog d(parent);d.setWindowTitle(QCoreApplication::translate("ChartData","Chart data"));d.resize(720,480);
+    QDialog d(parent); d.setObjectName(QStringLiteral("chartData"));d.setWindowTitle(QCoreApplication::translate("ChartData","Chart data"));d.resize(720,480);
     auto *layout=new QVBoxLayout(&d);auto *view=new QTableView;
     view->setModel(new ChartTableModel(headers, rows, view));
     view->setEditTriggers(QAbstractItemView::NoEditTriggers);view->horizontalHeader()->setStretchLastSection(true);layout->addWidget(view);
@@ -448,7 +449,7 @@ void LineChart::contextMenuEvent(QContextMenuEvent *e) {
     reset->setEnabled(begin_!=0 || end_!=points_.size()); zoom->setEnabled(end_-begin_>2);
     const auto action=menu.exec(e->globalPos());
     if (action==table) {
-        QDialog dialog(this); dialog.setWindowTitle(table->text()); dialog.resize(650,450);
+        QDialog dialog(this); dialog.setObjectName(QStringLiteral("chartTable")); dialog.setWindowTitle(table->text()); dialog.resize(650,450);
         auto *layout=new QVBoxLayout(&dialog); auto *view=new QTableView(&dialog);
         view->setModel(new SampleModel(frozen, firstVisible, lastVisible, frozenUnit, view));
         view->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);

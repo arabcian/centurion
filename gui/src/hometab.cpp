@@ -53,6 +53,7 @@
 #include <QSaveFile>
 #include <QJsonArray>
 #include <QTableWidget>
+#include <QStyledItemDelegate>
 #include <QHeaderView>
 #include <cmath>
 #include <QWidgetAction>
@@ -79,6 +80,58 @@
 #include <QVBoxLayout>
 
 namespace {
+
+class PaletteColorDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        const QString hex = index.siblingAtColumn(1).data().toString().trimmed();
+        if (!(option.state & QStyle::State_Selected) || !theme::validPaletteColor(hex)) {
+            QStyledItemDelegate::paint(painter, option, index);
+            return;
+        }
+
+        // The application stylesheet sets one selection color for every other table.
+        // Paint the selected palette row here so it shows the exact draft RGB value.
+        const QColor color(hex);
+        painter->save();
+        painter->setClipRect(option.rect, Qt::IntersectClip);
+        painter->fillRect(option.rect, color);
+        painter->setPen(theme::contrastingTextColor(color));
+        painter->setFont(option.font);
+        const QStyle *style = option.widget ? option.widget->style() : QApplication::style();
+        const int margin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, &option, option.widget) + 2;
+        const QRect textArea = option.rect.adjusted(margin, 0, -margin, 0);
+        const QString text = option.fontMetrics.elidedText(index.data().toString(), option.textElideMode, textArea.width());
+        painter->drawText(textArea, Qt::AlignVCenter | Qt::AlignLeading | Qt::TextSingleLine, text);
+        if (option.state & QStyle::State_HasFocus) {
+            painter->setPen(QPen(painter->pen().color(), 1, Qt::DotLine));
+            painter->drawRect(option.rect.adjusted(1, 1, -2, -2));
+        }
+        painter->restore();
+    }
+
+protected:
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if (index.column() != 1) return;
+        const QString hex = index.data().toString().trimmed();
+        if (!theme::validPaletteColor(hex)) return;
+
+        const int size = qMax(1, option->fontMetrics.height() - 4);
+        QPixmap swatch(size, size);
+        swatch.fill(QColor(hex));
+        {
+            QPainter border(&swatch);
+            border.setPen(option->palette.color(QPalette::Mid));
+            border.drawRect(swatch.rect().adjusted(0, 0, -1, -1));
+        }
+        option->icon = QIcon(swatch);
+        option->decorationSize = swatch.size();
+        option->features |= QStyleOptionViewItem::HasDecoration;
+    }
+};
 class DashboardScroll final : public QScrollArea {
 public:
     std::function<void(int)> reflow;
@@ -311,7 +364,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     });
     auto *themeGallery = new QPushButton(tr("Theme Gallery…"));
     connect(themeGallery, &QPushButton::clicked, this, [this, themeBox] {
-        QDialog dlg(this); dlg.setWindowTitle(tr("Theme Gallery")); dlg.resize(650, 500);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("themeGallery")); dlg.setWindowTitle(tr("Theme Gallery")); dlg.resize(650, 500);
         auto *layout = new QVBoxLayout(&dlg);
         auto *search = new QLineEdit; search->setPlaceholderText(tr("Search themes…")); search->setClearButtonEnabled(true); layout->addWidget(search);
         auto *family = new QComboBox; family->addItems({tr("All themes"), tr("Dark themes"), tr("Light themes"), tr("Pastel themes")}); layout->addWidget(family);
@@ -340,7 +393,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     });
     auto *contrastAudit = new QPushButton(tr("Palette Contrast Audit…"));
     connect(contrastAudit, &QPushButton::clicked, this, [this, themeBox] {
-        QDialog dlg(this); dlg.setWindowTitle(tr("Palette Contrast Audit")); dlg.resize(840, 560);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("paletteContrastAudit")); dlg.setWindowTitle(tr("Palette Contrast Audit")); dlg.resize(840, 560);
         auto *layout = new QVBoxLayout(&dlg);
         auto *hint = new QLabel(tr("Opaque token-pair audit: 4.5:1 for normal text and 3:1 for indicators. Disabled controls are exempt. Derived gradients, alpha blending and actual rendered controls require separate visual testing."));
         hint->setWordWrap(true); layout->addWidget(hint);
@@ -383,11 +436,14 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     QWidget *preferences = nullptr;
     auto *customTheme = new QPushButton(tr("Edit Palette…"));
     connect(customTheme, &QPushButton::clicked, this, [this, themeBox] {
-        QDialog dlg(this); dlg.setWindowTitle(tr("Custom Theme")); dlg.resize(620, 620);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("customTheme")); dlg.setWindowTitle(tr("Custom Theme")); dlg.resize(620, 620);
         auto *layout = new QVBoxLayout(&dlg);
         auto *hint = new QLabel(tr("Edit opaque RGB colors. Saving applies the palette immediately. Contrast is checked for the main text and panel surfaces."));
         hint->setWordWrap(true); layout->addWidget(hint);
         auto *table = new QTableWidget(19, 2);
+        table->setSelectionMode(QAbstractItemView::SingleSelection);
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setItemDelegate(new PaletteColorDelegate(table));
         table->setHorizontalHeaderLabels({tr("Token"), tr("Color (#RRGGBB)")});
         table->verticalHeader()->hide(); table->horizontalHeader()->setStretchLastSection(true);
         const auto tokens = theme::paletteTokenNames();
@@ -409,7 +465,11 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             contrast->setText(tr("Minimum main-text contrast: %1:1; %2 token pairs below target. This is not a rendered-control audit.").arg(worst, 0, 'f', 2).arg(below));
         };
         fillColors(theme::paletteColors(themeBox->currentData().toString())); updateContrast();
-        connect(table, &QTableWidget::cellChanged, &dlg, updateContrast);
+        connect(table, &QTableWidget::cellChanged, &dlg, [table, updateContrast](int row, int column) {
+            if (column != 1) return;
+            if (row == table->currentRow()) table->viewport()->update();
+            updateContrast();
+        });
         auto *tools = new QHBoxLayout;
         auto *pick = new QPushButton(tr("Pick Color…")); auto *import = new QPushButton(tr("Import JSON…")); auto *exportBtn = new QPushButton(tr("Export JSON…"));
         tools->addWidget(pick); tools->addWidget(import); tools->addWidget(exportBtn); tools->addStretch();
@@ -421,6 +481,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             const auto fixed=theme::repairPaletteContrast(colors);
             if (!fixed) { QMessageBox::warning(&dlg, tr("Custom Theme"), tr("No correction found without changing the surfaces. Edit the surface colors and try again.")); return; }
             { const QSignalBlocker blocker(table); fillColors(*fixed); }
+            table->viewport()->update();
             updateContrast();
         });
         connect(pick, &QPushButton::clicked, &dlg, [table, &dlg] {
@@ -458,7 +519,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     QFormLayout *preferencesRow = nullptr;
     auto *typography = new QPushButton(tr("Typography…"));
     connect(typography, &QPushButton::clicked, this, [this] {
-        QDialog dlg(this); dlg.setWindowTitle(tr("Typography"));
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("typography")); dlg.setWindowTitle(tr("Typography"));
         auto *layout = new QVBoxLayout(&dlg); auto *form = new QFormLayout; layout->addLayout(form);
         const auto pref = theme::typographyPreference(); const auto installed = QFontDatabase::families();
         auto *system = new QCheckBox(tr("Use system interface font")); system->setChecked(pref.family.isEmpty() || !installed.contains(pref.family));
@@ -778,7 +839,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         }
         auto *reorder=panelMenu->addAction(tr("Reorder panels…"));
         connect(reorder,&QAction::triggered,this,[this,order,panels,scroll,arrange,orderKey,defaultOrder] {
-            QDialog dialog(this); dialog.setWindowTitle(tr("Reorder dashboard panels"));
+            QDialog dialog(this); dialog.setObjectName(QStringLiteral("reorderDashboardPanels")); dialog.setWindowTitle(tr("Reorder dashboard panels"));
             auto *v=new QVBoxLayout(&dialog); auto *list=new QListWidget; v->addWidget(list);
             for (const auto &id : *order) for (const auto &entry : panels) if (entry.first==id && entry.second) {
                 const auto *group=qobject_cast<QGroupBox *>(entry.second);

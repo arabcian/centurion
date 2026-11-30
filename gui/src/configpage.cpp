@@ -427,6 +427,7 @@ void ConfigPage::tableToText() {
 void ConfigPage::addRow() {
     const File &f = file();
     QDialog d(this);
+    d.setObjectName(QStringLiteral("addConfigEntry"));
     d.setWindowTitle(tr("Add to %1").arg(QLatin1String(f.path)));
     auto *v = new QVBoxLayout(&d);
     auto *row = new QHBoxLayout;
@@ -488,6 +489,7 @@ namespace {
 /// The difference in a dialog; true when the user confirms.
 bool confirmDiff(QWidget *parent, const QString &title, const QString &intro, const QString &diffText, const QString &button) {
     QDialog d(parent);
+    d.setObjectName(QStringLiteral("configEntryEditor"));
     d.setWindowTitle(title);
     d.resize(720, 480);
     auto *v = new QVBoxLayout(&d);

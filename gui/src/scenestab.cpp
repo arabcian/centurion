@@ -1,3 +1,4 @@
+#include "presetstorage.h"
 #include "scenestab.h"
 #include "consolelog.h"
 #include "profilediff.h"
@@ -61,6 +62,7 @@
 #include <QVBoxLayout>
 #include <QScrollArea>
 #include <QSplitter>
+#include <functional>
 
 using scenes::Choice;
 using scenes::Scene;
@@ -77,11 +79,15 @@ static Choice decode(const QString &d) {
 
 /// Fills a component combo, keeping `keep` selectable even when its profile
 /// has since been deleted — shown as missing instead of silently dropped.
-static void fillChoice(QComboBox *c, const QStringList &names, const QString &resetLabel, const Choice &keep) {
+static void fillChoice(QComboBox *c, const QStringList &names, const QString &resetLabel, const Choice &keep,
+                       const std::function<QString(const QString &)> &display = {}) {
     c->clear();
     c->addItem(QCoreApplication::translate("ScenesTab", "Unchanged"), QStringLiteral("u"));
     if (!resetLabel.isEmpty()) c->addItem(resetLabel, QStringLiteral("r"));
-    for (const QString &n : names) c->addItem(n, "p:" + n);
+    for (const QString &n : names) {
+        c->addItem(display ? display(n) : presetstorage::label(n), "p:" + n);
+        if (!display) c->setItemData(c->count() - 1, QCoreApplication::translate("ScenesTab", "✓ Saved profile"), Qt::ToolTipRole);
+    }
     if (keep.kind == Choice::Profile && !names.contains(keep.name)) c->addItem(keep.name + QStringLiteral("  (missing)"), "p:" + keep.name);
     c->setCurrentIndex(std::max(0, c->findData(encode(keep))));
 }
@@ -383,7 +389,7 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
     auto *execution = new QPushButton(tr("Execution Log…"));
     eb->addWidget(execution);
     connect(execution, &QPushButton::clicked, this, [this] {
-        QDialog dlg(this); dlg.setWindowTitle(tr("Scene Execution")); dlg.resize(760, 450);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("sceneExecution")); dlg.setWindowTitle(tr("Scene Execution")); dlg.resize(760, 450);
         auto *layout = new QVBoxLayout(&dlg);
         auto *hint = new QLabel(tr("Actual transaction callbacks. A successful helper response is not independent hardware readback."));
         hint->setWordWrap(true); layout->addWidget(hint);
@@ -420,7 +426,7 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
         profilediff::show(this,names,[draftName,draft](const QString &name)->std::optional<QJsonObject> {
             if(name==draftName) return scenes::sceneObject(draft);
             const auto s=scenes::load(name); if(!s) return std::nullopt; return scenes::sceneObject(*s);
-        });
+        }, {}, [draftName](const QString &name) { return name == draftName ? name : presetstorage::label(name); });
     });
     eb->addWidget(diff);
     eb->addWidget(apply_);
@@ -552,7 +558,7 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
     connect(apply_, &QPushButton::clicked, this, &ScenesTab::applyCurrent);
     connect(preview_, &QPushButton::clicked, this, [this] {
         const Scene s = fromEditor();
-        QDialog dlg(this); dlg.setWindowTitle(tr("Preview: %1").arg(s.name)); dlg.resize(1000,620);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("scenePreview")); dlg.setWindowTitle(tr("Preview: %1").arg(s.name)); dlg.resize(1000,620);
         auto *layout=new QVBoxLayout(&dlg);
         auto *note=new QLabel(tr("This preview shows the requested order. If a step fails, the scene continues with the remaining eligible steps and keeps settings already applied."));
         note->setWordWrap(true);layout->addWidget(note);
@@ -606,6 +612,7 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
             setStatus(tr("%1 — %2. See Execution Log.").arg(n, scenes::outcomeLabel(outcome)), theme::WARN);
         }
         reloadList(loaded_.name);  // marks the active scene
+        refreshTuningOptions(decode(tuning_->currentData().toString()));
         updatePowerLabel();
         updateLastApply(n);
     });
@@ -667,6 +674,13 @@ void ScenesTab::fillOptions() {
     filling_ = false;
 }
 
+void ScenesTab::refreshTuningOptions(const Choice &keep) {
+    const QSignalBlocker blocker(tuning_);
+    auto *optimize = win_->optimize();
+    fillChoice(tuning_, optimize->presetNames(), tr("Restore originals"), keep,
+               [optimize](const QString &name) { return optimize->presetDisplayName(name); });
+}
+
 void ScenesTab::setEditor(const Scene &s) {
     ++editorRevision_;
     filling_ = true;
@@ -681,7 +695,7 @@ void ScenesTab::setEditor(const Scene &s) {
         fillChoice(cpu_, names, win_->ryzen() ? "Reset (0 offset)" : "Reset (0 mV)", s.cpu);
     }
     fillChoice(gpu_, win_->nvidia() ? win_->nvidia()->profileNames() : QStringList(), tr("Reset curve"), s.gpu);
-    fillChoice(tuning_, win_->optimize()->presetNames(), tr("Restore originals"), s.tuning);
+    refreshTuningOptions(s.tuning);
     if (lightProfile_) {
         lightProfile_->setCurrentIndex(std::max(0, lightProfile_->findData(s.lightProfile)));
         lightBright_->setCurrentIndex(std::max(0, lightBright_->findData(s.lightBrightness)));
@@ -867,13 +881,16 @@ void ScenesTab::reloadList(const QString &selectName) {
         QStringList tags;
         if (a.enabled && n == a.onAc) tags << QStringLiteral("AC");
         if (a.enabled && n == a.onBattery) tags << QStringLiteral("battery");
-        auto *it = new QListWidgetItem(tags.isEmpty() ? n : n + QStringLiteral("  ·  ") + tags.join('/'));
+        const QString label = presetstorage::label(n);
+        auto *it = new QListWidgetItem(tags.isEmpty() ? label : label + QStringLiteral("  ·  ") + tags.join('/'));
         it->setData(Qt::UserRole, n);
+        it->setToolTip(tr("✓ Saved scene"));
         if (n == eng_->active()) {
             QFont f = it->font(); f.setBold(true); it->setFont(f);
             const bool partial = scenes::activeScenePartial();
             // Selection identity is distinct from individual step verification; retain the tooltip.
-            it->setToolTip(partial ? tr("Active, but its last apply had failed steps: only partly in effect") : tr("Active"));
+            it->setToolTip(it->toolTip() + QLatin1Char('\n')
+                           + (partial ? tr("Active, but its last apply had failed steps: only partly in effect") : tr("Active")));
         }
         list_->addItem(it);
     }
@@ -931,7 +948,7 @@ bool ScenesTab::hasUnappliedChanges() const {
 void ScenesTab::updateDirty() {
     const bool dirty = hasUnappliedChanges();
     save_->setEnabled(dirty);
-    editor_->setTitle(loaded_.name + (dirty ? QStringLiteral("  •") : QString()));
+    editor_->setTitle(dirty ? tr("%1 (unsaved changes)").arg(loaded_.name) : presetstorage::label(loaded_.name));
     // Firmware limits need Custom: say so where the choice is made.
     if (!firmware_.isEmpty() && profile_->currentData().toString() != QLatin1String("custom"))
         setStatus("Firmware limits only apply in the Custom power profile — pick Custom above or they will be skipped.", theme::WARN);
@@ -1153,7 +1170,7 @@ void ScenesTab::reloadAuto() {
     for (auto [c, sel] : {std::pair{onAc_, a.onAc}, std::pair{onBattery_, a.onBattery}}) {
         c->clear();
         c->addItem(QStringLiteral("— leave as is"), QString());
-        for (const QString &n : names) c->addItem(n, n);
+        for (const QString &n : names) c->addItem(presetstorage::label(n), n);
         c->setCurrentIndex(std::max(0, c->findData(sel)));
     }
     auto_->setChecked(a.enabled);
@@ -1180,6 +1197,7 @@ void ScenesTab::storeAuto() {
 void ScenesTab::editRules() {
     const auto original = eng_->autoConfig();
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("sceneAppRules"));
     dlg.setWindowTitle(tr("Automatic app and game rules"));
     dlg.resize(790, 440);
     auto *layout = new QVBoxLayout(&dlg);

@@ -123,7 +123,7 @@ static bool openHistory(QWidget *owner) {
     const auto kernel = diagsrc::savedLog(diagsrc::SavedLog::Kernel, 1000);
     const auto importedLogs = readImportedLogs(dir);
     const auto events = recordedEvents(health, kernel, importedLogs.value_or(QList<RecordedEvent>{}));
-    QDialog dlg(owner); dlg.setWindowTitle(tr("Cross-Boot Diagnostic History"));dlg.resize(1050,700);
+    QDialog dlg(owner); dlg.setObjectName(QStringLiteral("crossBootDiagnosticHistory")); dlg.setWindowTitle(tr("Cross-Boot Diagnostic History"));dlg.resize(1050,700);
     auto *layout=new QVBoxLayout(&dlg);
     auto *note=new QLabel(tr("Local and imported report snapshots, and bounded saved kernel and health logs. Capture boot and event boot are different types of provenance. Sharing a boot does not prove a common device or cause. Wall-clock ordering is descriptive only."));note->setWordWrap(true);layout->addWidget(note);
     const QString statusText = tr("%1 snapshots · %2 rejected records or files · %3 log entries in view")

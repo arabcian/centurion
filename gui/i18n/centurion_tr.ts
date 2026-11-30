@@ -7260,6 +7260,18 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
         <message><source>%1 — active; exceptions in Execution Log.</source><translation>%1 — etkin; istisnalar Yürütme Günlüğünde.</translation></message>
         <message><source>%1 — active; see Execution Log for verification and pending steps.</source><translation>%1 — etkin; doğrulama ve bekleyen adımlar için Yürütme Günlüğüne bakın.</translation></message>
         <message><source>%1 — %2. See Execution Log.</source><translation>%1 — %2. Yürütme Günlüğüne bakın.</translation></message>
+        <message>
+            <source>✓ Saved scene</source>
+            <translation>✓ Kayıtlı sahne</translation>
+        </message>
+        <message>
+            <source>✓ Saved profile</source>
+            <translation>✓ Kayıtlı profil</translation>
+        </message>
+        <message>
+            <source>%1 (unsaved changes)</source>
+            <translation>%1 (kaydedilmemiş değişiklikler)</translation>
+        </message>
     </context>
     <context>
         <name>SleepPage</name>
@@ -10457,6 +10469,10 @@ Bunu yalnızca daha önce sınadığınız değerlerle yapın.</translation></me
         <message><source>not fully applied</source><translation>tam uygulanmadı</translation></message>
         <message><source>No transitions recorded in this boot. The journal is written by the centurion-intel-uv service (boot / resume apply), so it stays empty without it.</source><translation>Bu açılışta kayıtlı geçiş yok. Günlüğü centurion-intel-uv servisi yazar (açılış / uykudan dönüşte uygulama); servis olmadan boş kalır.</translation></message>
         <message><source>Check AC → battery → sleep → resume: each row should read back as requested.</source><translation>AC → pil → uyku → uyanma sırasını deneyin: her satır istendiği gibi geri okunmalı.</translation></message>
+        <message>
+            <source>✓ Saved profile</source>
+            <translation>✓ Kayıtlı profil</translation>
+        </message>
 </context>
     <context>
         <name>NvidiaTab</name>
@@ -10927,6 +10943,10 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <message>
             <source>Point %1 · %2 mV · %3% · %4%</source>
             <translation>Nokta %1 · %2 mV · %%3 · %%4</translation>
+        </message>
+        <message>
+            <source>✓ Saved profile</source>
+            <translation>✓ Kayıtlı profil</translation>
         </message>
 </context>
     <context>
@@ -13022,6 +13042,14 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <message><source>Locked: unlock to write edited values. An approved preset can still be applied with "Apply preset".</source><translation>Kilitli: düzenlenen değerleri yazmak için kilidi açın. Onaylı bir ön ayar yine de "Ön ayarı uygula" ile uygulanabilir.</translation></message>
         <message><source>Average frame time improved (%1 %), but P99 got worse (%2 %): more stutter despite the higher average speed. </source><translation>Ortalama kare süresi iyileşti (%1 %), ama P99 kötüleşti (%2 %): ortalama hız yükselse de takılma arttı. </translation></message>
         <message><source>Average frame time got worse (%1 %), but P99 improved (%2 %): fewer stutters at a lower average speed. </source><translation>Ortalama kare süresi kötüleşti (%1 %), ama P99 iyileşti (%2 %): daha düşük ortalama hızda daha az takılma. </translation></message>
+        <message>
+            <source>✓ Saved preset · Approved applies to the current preset values.</source>
+            <translation>✓ Kayıtlı ön ayar · Onay, ön ayarın geçerli değerleri için geçerlidir.</translation>
+        </message>
+        <message>
+            <source>Approved</source>
+            <translation>Onaylı</translation>
+        </message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -13238,6 +13266,10 @@ Bu değişiklikler kararlılığı azaltabilir, sıcaklığı veya boşta güç 
         <message><source>3D V-Cache mode: %1 — CPPC column shows the live ranking and records it for cache mode.</source><translation>3D V-Cache kipi: %1 — CPPC sütunu canlı sıralamayı gösterir ve cache kipi için kaydeder.</translation></message>
         <message><source>Apply profile</source><translation>Profili uygula</translation></message>
         <message><source>Apply the saved profile. New or changed offsets need a one-time approval while unlocked.</source><translation>Kayıtlı profili uygular. Yeni ya da değişmiş ofsetler kilit açıkken bir kerelik onay ister.</translation></message>
+        <message>
+            <source>✓ Saved profile</source>
+            <translation>✓ Kayıtlı profil</translation>
+        </message>
     </context>
     <context>
         <name>SmartPage</name>
@@ -26816,6 +26848,10 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
         <message>
             <source>DPM read timed out; waiting for the read worker to return.</source>
             <translation>DPM okuması zaman aşımına uğradı; okuma işçisinin dönmesi bekleniyor.</translation>
+        </message>
+        <message>
+            <source>✓ Saved profile</source>
+            <translation>✓ Kayıtlı profil</translation>
         </message>
     </context>
     <context>

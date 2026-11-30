@@ -1002,6 +1002,7 @@ void MainWindow::sampleOperations() {
 
 void MainWindow::showOperations() {
     QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("activeOperations"));
     dialog.setWindowTitle(tr("Active operations"));
     auto *layout = new QVBoxLayout(&dialog);
     auto *note = new QLabel(tr("Includes actual privileged helper lifetimes and existing GUI operation states; external jobs may not appear here."));

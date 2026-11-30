@@ -336,6 +336,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     navigationtargets::mark(inspect, QStringLiteral("fw.inspector"), QStringLiteral("Parameter inspector"), QStringLiteral("firmware readback parametre inceleyici"));
     connect(inspect, &QPushButton::clicked, this, [this] {
         QDialog dlg(this);
+        dlg.setObjectName(QStringLiteral("firmwareParameterInspector"));
         dlg.setWindowTitle(tr("Firmware Parameter Inspector"));
         dlg.resize(920, 520);
         auto *layout = new QVBoxLayout(&dlg);

@@ -319,6 +319,7 @@ void ReportPreview::editFields() {
     if (available.isEmpty()) return;
     const auto current = item->data(SelectedFieldsRole).toStringList();
     QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("reportChooseFields"));
     dialog.setWindowTitle(tr("Choose fields"));
     dialog.resize(560, 440);
     auto *layout = new QVBoxLayout(&dialog);

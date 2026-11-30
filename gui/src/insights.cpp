@@ -46,6 +46,7 @@ QString firstLine(const QString &p) { return QString::fromUtf8(readFile(p, 4096)
 namespace insights {
 void show(QWidget *parent, const QString &title, const QStringList &lines) {
     QDialog dlg(parent);
+    dlg.setObjectName(QStringLiteral("insightsTable"));
     dlg.setWindowTitle(title);
     dlg.resize(790, 570);
     auto *v = new QVBoxLayout(&dlg);
