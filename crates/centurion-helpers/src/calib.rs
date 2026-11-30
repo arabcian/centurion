@@ -696,7 +696,12 @@ fn store_entry(key: &str, phase: Phase, pf: &PhaseFit) -> Value {
     json!({"key": key, "phase": phase.name(), "order": pf.set.space.order, "heredity": bits(&pf.set.space.heredity),
            "screen": pf.set.screen.iter().map(|h| h.map_or(Value::Null, |h| bits(&h.to_vec()))).collect::<Vec<_>>(), "fits": fits})
 }
-fn cfgs_json(v: &[Cfg]) -> Value { Value::Array(v.iter().map(|u| Value::Array(u.iter().map(|(k, x)| json!([k, x])).collect())).collect()) }
+fn cfg_json(cfg: &[(String, String)]) -> Value {
+    Value::Array(cfg.iter().map(|(key, value)| json!([key, value])).collect())
+}
+fn cfgs_json(configs: &[Cfg]) -> Value {
+    Value::Array(configs.iter().map(|cfg| cfg_json(cfg)).collect())
+}
 fn bits(v: &[f64]) -> Value { Value::Array(v.iter().map(|x| json!(x.to_bits())).collect()) }
 fn unbits(v: &Value) -> Option<Vec<f64>> { v.as_array()?.iter().map(|x| x.as_u64().map(f64::from_bits)).collect() }
 fn fit_store_path() -> Option<std::path::PathBuf> {
@@ -1613,27 +1618,46 @@ impl Calibration {
 
     pub fn to_json(&self) -> Value {
         let rec = |r: &Rec| json!({"lat": r.m.lat, "thr": r.m.thr, "pwr": r.m.pwr, "mem": r.m.mem, "t": r.t, "k": r.kernel});
-        let keys: Map<String, Value> = self.keys.iter().map(|(k, gs)| (k.clone(), Value::Array(gs.iter().map(|g| {
-            let v: Map<String, Value> = g.values.iter().map(|(x, s)| (x.clone(), json!({
-                "idle": s.idle.iter().map(rec).collect::<Vec<_>>(), "load": s.load.iter().map(rec).collect::<Vec<_>>(), "unsafe": s.unsafe_}))).collect();
-            json!({"reference": g.reference, "values": v})
-        }).collect()))).collect();
+        let keys = self.keys.iter().map(|(key, groups)| {
+            let groups = groups.iter().map(|g| {
+                let values = g.values.iter().map(|(value, slot)| {
+                    let record = Value::Object(Map::from_iter([
+                        ("idle".into(), Value::Array(slot.idle.iter().map(rec).collect())),
+                        ("load".into(), Value::Array(slot.load.iter().map(rec).collect())),
+                        ("unsafe".into(), Value::Bool(slot.unsafe_)),
+                    ]));
+                    (value.clone(), record)
+                }).collect();
+                let mut group = json!({"reference": g.reference});
+                group["values"] = Value::Object(values);
+                group
+            }).collect();
+            (key.clone(), Value::Array(groups))
+        }).collect();
         let num = |x: f64| if x.is_finite() { json!(x) } else { Value::Null };
-        let rows: Vec<Value> = self.rows.iter().map(|r| {
+        let rows = self.rows.iter().map(|r| {
             let mut o = json!({
-                "ph": r.phase.idx(), "s": r.sess, "p": r.pos, "t": r.t, "k": r.kernel, "w": r.w, "bv": r.bv, "ps": r.src.name(),
-                "c": r.cfg.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(), "y": r.y.iter().map(|v| num(*v)).collect::<Vec<_>>()});
+                "ph": r.phase.idx(), "s": r.sess, "p": r.pos, "t": r.t, "k": r.kernel, "w": r.w, "bv": r.bv, "ps": r.src.name()});
+            o["c"] = cfg_json(&r.cfg);
+            o["y"] = Value::Array(r.y.iter().map(|&v| num(v)).collect());
             if !r.cx.is_empty() { o["cx"] = json!(r.cx); }
             if r.tc.is_finite() && r.tc != 0.0 { o["tc"] = json!((r.tc * 10.0).round() / 10.0); }
             if r.field { o["fd"] = json!(true); }
             o
         }).collect();
-        json!({"version": 10, "fingerprint": self.fingerprint.to_json(), "on_battery": self.on_battery, "keys": keys, "rows": rows,
+        let mut signature = json!({"version": 10, "fingerprint": self.fingerprint.to_json(), "on_battery": self.on_battery,
                "refs": self.refs, "refs_cx": self.refs_cx, "hyp": self.hyp, "strategies": self.strategies, "contexts": self.contexts, "ctx_ref": self.ctx_ref, "coupling": self.coupling,
-               "ref_w": self.ref_w, "verify": self.verify, "fs": self.field_sessions, "field_comparisons": crate::field::comparisons(&self.field_sessions), "quality": self.quality, "baselines": self.baselines, "envs": self.envs, "sess_env": self.sess_env, "io_days": self.io_days, "predcheck": self.predcheck,
-               "unsafe_sets": self.unsafe_sets.iter().map(|u| u.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>()).collect::<Vec<_>>(),
-               "brakes": cfgs_json(&self.brakes), "soft_unsafe": cfgs_json(&self.soft_unsafe),
-               "unsafe_pinned": self.unsafe_pinned.iter().map(|u| u.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>()).collect::<Vec<_>>()})
+               "ref_w": self.ref_w, "verify": self.verify, "fs": self.field_sessions, "quality": self.quality, "baselines": self.baselines, "envs": self.envs, "sess_env": self.sess_env, "io_days": self.io_days, "predcheck": self.predcheck});
+        // Move the owned collections into the result. Interpolating them with json!
+        // serializes each collection into a second Value tree.
+        signature["keys"] = Value::Object(keys);
+        signature["rows"] = Value::Array(rows);
+        signature["field_comparisons"] = Value::Array(crate::field::comparisons(&self.field_sessions));
+        signature["unsafe_sets"] = cfgs_json(&self.unsafe_sets);
+        signature["brakes"] = cfgs_json(&self.brakes);
+        signature["soft_unsafe"] = cfgs_json(&self.soft_unsafe);
+        signature["unsafe_pinned"] = cfgs_json(&self.unsafe_pinned);
+        signature
     }
     pub fn from_json(v: &Value) -> Calibration {
         let mut c = Calibration { fingerprint: Fingerprint::from_json(&v["fingerprint"]), on_battery: v["on_battery"].as_bool().unwrap_or(false), ..Default::default() };
@@ -1838,7 +1862,8 @@ impl Calibration {
             while body.len() as u64 > MAX_FILE * 3 / 4 && cap.iter().any(|x| *x > 50) {
                 cap = cap.map(|x| (x * 4 / 5).max(50));
                 c.trim_rows(cap);
-                body = serde_json::to_vec(&c.to_json()).map_err(|e| e.to_string())?;
+                body.clear();
+                serde_json::to_writer(&mut body, &c.to_json()).map_err(|e| e.to_string())?;
             }
         }
         if body.len() as u64 > MAX_FILE { return Err("signature exceeds readable size limit; previous file preserved".into()); }
