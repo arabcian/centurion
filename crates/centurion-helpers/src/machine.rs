@@ -1,6 +1,4 @@
-//! Supported-machine gate: Centurion only runs on Lenovo Legion,
-//! LOQ and IdeaPad Gaming laptops. Every helper refuses to touch hardware
-//! elsewhere (the GUI has the same check, gui/src/sysinfo.cpp).
+//! Supported-machine gate shared with the GUI (gui/src/sysinfo.cpp).
 //!
 //! DMI on these models: sys_vendor "LENOVO", product_name = machine type
 //! ("83RU"), product_version / product_family = the marketing name
@@ -39,28 +37,61 @@ fn names_family(name: &str) -> bool {
     })
 }
 
+/// Match the extra models by PSREF machine type or full DMI marketing name.
+const ADDITIONAL_MODELS: &str = include_str!("additional_lenovo_models.inc");
+
+fn additional_model(machine_type: &str, names: &[String]) -> Option<&'static str> {
+    let code = match machine_type.len() {
+        4 | 10 if machine_type.bytes().all(|b| b.is_ascii_alphanumeric()) => &machine_type[..4],
+        _ => "",
+    };
+    let names: Vec<_> = names.iter().map(|name| {
+        name.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase()
+    }).collect();
+    let mut models = ADDITIONAL_MODELS.lines().filter_map(|line| {
+        line.strip_prefix("MODEL(\"")?.strip_suffix("\")")?.split_once("\", \"")
+    });
+    // A matched machine type is stronger evidence than a marketing alias.
+    models.clone().find(|(mt, _)| code.eq_ignore_ascii_case(mt)).or_else(|| {
+        models.find(|(_, model)| names.iter().any(|name| {
+            name.strip_prefix("lenovo ").unwrap_or(name).eq_ignore_ascii_case(model)
+        }))
+    }).map(|(_, model)| model)
+}
+
 /// Ok(model name) on a supported machine, Err(reason) otherwise.
 pub fn check_at(dmi: &Path) -> Result<String, String> {
     let vendor = read(dmi, "sys_vendor");
     let names = [read(dmi, "product_version"), read(dmi, "product_family")];
-    let shown = names.iter().find(|s| !s.is_empty()).cloned()
-        .unwrap_or_else(|| read(dmi, "product_name"));
+    let machine_type = read(dmi, "product_name");
+    let shown = names.iter().find(|s| !s.is_empty()).cloned().unwrap_or_else(|| machine_type.clone());
     if !vendor.eq_ignore_ascii_case("LENOVO") {
         let what = [vendor.as_str(), shown.as_str()].iter().filter(|s| !s.is_empty()).copied()
             .collect::<Vec<_>>().join(" ");
         let what = if what.is_empty() { "no DMI information".to_owned() } else { what };
-        return Err(format!("unsupported machine ({what}): Centurion runs only on \
-                            Lenovo Legion, LOQ and IdeaPad Gaming laptops"));
+        return Err(format!("unsupported machine ({what}): Centurion requires a supported Lenovo model"));
     }
     if names.iter().any(|n| names_family(n) || names_cn_model(n)) {
         Ok(shown)
+    } else if let Some(model) = additional_model(&machine_type, &names) {
+        Ok(model.to_owned())
     } else {
-        Err(format!("unsupported Lenovo model ({shown}): Centurion runs only on \
-                     Legion, LOQ and IdeaPad Gaming laptops"))
+        Err(format!("unsupported Lenovo model ({shown}): see Centurion’s supported hardware list"))
     }
 }
 
 pub fn check() -> Result<String, String> { check_at(Path::new("/sys/class/dmi/id")) }
+
+/// The additional models must expose the actual WMI interface before Legion methods are used.
+pub fn requires_discovered_wmi() -> bool {
+    static REQUIRED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *REQUIRED.get_or_init(|| {
+        let dmi = Path::new("/sys/class/dmi/id");
+        let names = [read(dmi, "product_version"), read(dmi, "product_family")];
+        !names.iter().any(|n| names_family(n) || names_cn_model(n))
+            && additional_model(&read(dmi, "product_name"), &names).is_some()
+    })
+}
 
 /// BIOS identity: "SMCN19WW" → prefix "SMCN" (the board family), version 19.
 /// Lenovo reuses a prefix across every BIOS release of one board, so firmware
@@ -114,7 +145,7 @@ pub fn profile_detour(bios: &Bios, from: &str, to: &str) -> Option<&'static str>
 // map, model keywords, generation rule, BIOS quirk lists); the code is Centurion's own.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Series { Legion5, LegionPro5, LegionSlim5, Legion7, LegionPro7, Legion9, LegionGo, LenovoSlim, LegionLegacy, IdeaPadGaming, Loq, Unknown }
+pub enum Series { Legion5, LegionPro5, LegionSlim5, Legion7, LegionPro7, Legion9, LegionGo, LenovoSlim, ThinkBook, Yoga, IdeaPad, LegionLegacy, IdeaPadGaming, Loq, Unknown }
 
 impl Series {
     pub fn name(self) -> &'static str {
@@ -122,6 +153,7 @@ impl Series {
             Series::Legion5 => "Legion 5", Series::LegionPro5 => "Legion Pro 5", Series::LegionSlim5 => "Legion Slim 5",
             Series::Legion7 => "Legion 7", Series::LegionPro7 => "Legion Pro 7", Series::Legion9 => "Legion 9",
             Series::LegionGo => "Legion Go", Series::LenovoSlim => "Lenovo Slim", Series::LegionLegacy => "Legion",
+            Series::ThinkBook => "ThinkBook", Series::Yoga => "Yoga", Series::IdeaPad => "IdeaPad",
             Series::IdeaPadGaming => "IdeaPad Gaming", Series::Loq => "LOQ", Series::Unknown => "unknown",
         }
     }
@@ -156,8 +188,11 @@ pub fn series_of(model: &str, machine_type: &str) -> Series {
     let m = model.to_ascii_lowercase();
     if m.contains("loq") { return Series::Loq; }
     if m.contains("ideapad gaming") { return Series::IdeaPadGaming; }
-    if m.contains("lenovo slim") { return Series::LenovoSlim; }
     if m.contains("legion") || names_cn_model(model) { return Series::LegionLegacy; }
+    if m.contains("lenovo slim") || m.starts_with("slim ") { return Series::LenovoSlim; }
+    if m.contains("thinkbook") { return Series::ThinkBook; }
+    if m.contains("yoga") { return Series::Yoga; }
+    if m.contains("ideapad") { return Series::IdeaPad; }
     Series::Unknown
 }
 
@@ -200,8 +235,10 @@ pub struct Info { pub model: String, pub machine_type: String, pub series: Serie
 
 pub fn info_at(dmi: &Path) -> Info {
     let names = [read(dmi, "product_version"), read(dmi, "product_family")];
-    let model = names.iter().find(|s| !s.is_empty()).cloned().unwrap_or_default();
-    let machine_type: String = read(dmi, "product_name").chars().take(4).collect();
+    let product = read(dmi, "product_name");
+    let model = additional_model(&product, &names).map(str::to_owned)
+        .or_else(|| names.iter().find(|s| !s.is_empty()).cloned()).unwrap_or_default();
+    let machine_type: String = product.chars().take(4).collect();
     Info { series: series_of(&model, &machine_type), generation: generation_of(&model), bios: bios_at(dmi), model, machine_type }
 }
 
@@ -238,7 +275,7 @@ pub fn rgb_firmware_controlled(info: &Info) -> Option<&'static str> {
 
 /// The EC's Fn-lock bit means the opposite on the IdeaPad-style keyboards
 /// (hotkeys are the primary function there): 1 = F1–F12 primary.
-pub fn fn_lock_inverted(series: Series) -> bool { matches!(series, Series::IdeaPadGaming | Series::Unknown) }
+pub fn fn_lock_inverted(series: Series) -> bool { matches!(series, Series::IdeaPadGaming | Series::IdeaPad | Series::ThinkBook | Series::Yoga | Series::Unknown) }
 
 #[cfg(test)]
 mod tests {
@@ -299,6 +336,33 @@ mod tests {
         assert_eq!(profile_detour(&k1, "custom", "custom"), None);
         assert_eq!(profile_detour(&sm, "custom", "balanced"), None);
         assert_eq!(profile_detour(&sm, "low-power", "performance"), None);
+    }
+
+    #[test]
+    fn extra_models_require_a_lenovo_identity() {
+        let mut count = 0;
+        for entry in ADDITIONAL_MODELS.lines().filter(|line| line.starts_with("MODEL(")) {
+            let (code, model) = entry.strip_prefix("MODEL(\"").unwrap().strip_suffix("\")").unwrap()
+                .split_once("\", \"").unwrap();
+            let by_code = dmi("LENOVO", "Generic name", "");
+            std::fs::write(by_code.0.join("product_name"), format!("{code}0000US")).unwrap();
+            assert_eq!(check_at(&by_code.0).as_deref(), Ok(model));
+            assert_eq!(info_at(&by_code.0).model, model);
+            let by_name = dmi("LENOVO", "", &format!(" Lenovo   {model} "));
+            assert_eq!(check_at(&by_name.0).as_deref(), Ok(model));
+            let wrong_vendor = dmi("Other Inc.", model, "");
+            std::fs::write(wrong_vendor.0.join("product_name"), code).unwrap();
+            assert!(check_at(&wrong_vendor.0).is_err());
+            count += 1;
+        }
+        assert_eq!(count, 10);
+        let unrelated = dmi("LENOVO", "Yoga Pro 7 14IRH8", "Yoga");
+        assert!(check_at(&unrelated.0).is_err());
+        let shared_platform = dmi("LENOVO", "Yoga 14APH8", "Yoga");
+        assert!(check_at(&shared_platform.0).is_err());
+        let partial_type = dmi("LENOVO", "IdeaPad 5", "IdeaPad");
+        std::fs::write(partial_type.0.join("product_name"), "82LN0").unwrap();
+        assert!(check_at(&partial_type.0).is_err());
     }
 
     #[test]

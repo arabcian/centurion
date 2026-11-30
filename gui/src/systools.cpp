@@ -1098,10 +1098,13 @@ public:
             settings->setToolTip(QCoreApplication::translate("systools", "Edit well-known PipeWire and WirePlumber options, with a hint for each."));
             top->addWidget(settings);
             connect(settings, &QPushButton::clicked, this, [this] { PipewireConfigDialog(this).exec(); start(); });
+            auto *audio = new QPushButton(QCoreApplication::translate("systools", "Audio controls…"));
+            top->addWidget(audio);
+            connect(audio, &QPushButton::clicked, this, [this] { AudioControlsDialog(this).exec(); start(); });
         }
         if (code_ == QLatin1String("S03")) {
             auto *panel = new QPushButton(QCoreApplication::translate("systools", "Panel controls…"));
-            panel->setToolTip(QCoreApplication::translate("systools", "Set the built-in screen's brightness and refresh rate."));
+            panel->setToolTip(QCoreApplication::translate("systools", "Adjust brightness, display mode, scaling and supported color settings for the built-in screen."));
             top->addWidget(panel);
             connect(panel, &QPushButton::clicked, this, [this] { PanelControlsDialog(this).exec(); start(); });
         }

@@ -1,0 +1,11 @@
+// Lenovo PSREF machine types and marketing names. Used by the GUI and the helpers.
+MODEL("21J8", "ThinkBook 16p G4 IRH")
+MODEL("21N5", "ThinkBook 16p G5 IRX")
+MODEL("21R0", "ThinkBook 16p G6 IAX")
+MODEL("83A4", "Slim 7 14IRP8")
+MODEL("83AW", "Slim Pro 7 14APH8")
+MODEL("83BV", "Slim Pro 9 14IRP8")
+MODEL("83C0", "Slim Pro 9 16IRP8")
+MODEL("82Y8", "Yoga Pro 7 14APH8")
+MODEL("83AM", "IdeaPad Pro 5 14APH8")
+MODEL("82LN", "IdeaPad 5 15ALC05")

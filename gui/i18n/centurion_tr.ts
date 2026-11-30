@@ -1262,6 +1262,34 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
     <context>
         <name>DgpuPage</name>
         <message>
+            <source>Close selected GPU process…</source>
+            <translation>Seçili GPU sürecini kapat…</translation>
+        </message>
+        <message>
+            <source>Select a process with an open handle to this GPU. Only processes owned by your user can be closed.</source>
+            <translation>Bu GPU’yu açık tutan bir süreç seç. Yalnızca kendi kullanıcına ait süreçleri kapatabilirsin.</translation>
+        </message>
+        <message>
+            <source>Close GPU process</source>
+            <translation>GPU sürecini kapat</translation>
+        </message>
+        <message>
+            <source>Ask %1 to close? Unsaved work in that application may be lost.</source>
+            <translation>%1 kapatılsın mı? Uygulamadaki kaydedilmemiş çalışmalar kaybolabilir.</translation>
+        </message>
+        <message>
+            <source>Cannot open the selected process: %1</source>
+            <translation>Seçili sürece erişilemedi: %1</translation>
+        </message>
+        <message>
+            <source>The selected process has exited or no longer holds this GPU open.</source>
+            <translation>Seçili süreç kapanmış ya da bu GPU’yu artık kullanmıyor.</translation>
+        </message>
+        <message>
+            <source>Could not send the close request: %1</source>
+            <translation>Kapatma isteği gönderilemedi: %1</translation>
+        </message>
+        <message>
             <location filename="work/gui/src/dgpupage.cpp" line="396"/>
             <source>Usage on battery (this app's record)</source>
             <translation>Pilde kullanım (bu uygulamanın kaydı)</translation>
@@ -7990,6 +8018,14 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
     </context>
     <context>
         <name>systools</name>
+        <message>
+            <source>Audio controls…</source>
+            <translation>Ses denetimleri…</translation>
+        </message>
+        <message>
+            <source>Adjust brightness, display mode, scaling and supported color settings for the built-in screen.</source>
+            <translation>Dahili ekranın parlaklığını, görüntü modunu, ölçeğini ve desteklenen renk ayarlarını değiştir.</translation>
+        </message>
         <message>
             <source>(command failed or output was truncated)</source>
             <translation>(komut başarısız oldu veya çıktı kesildi)</translation>
@@ -26445,6 +26481,82 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
     <context>
         <name>PanelControlsDialog</name>
         <message>
+            <source>Settings apply to the built-in screen. Available modes, scaling and color controls depend on your display and desktop session.</source>
+            <translation>Ayarlar dahili ekrana uygulanır. Kullanılabilir modlar, ölçekleme ve renk ayarları ekrana ve masaüstü oturumuna bağlıdır.</translation>
+        </message>
+        <message>
+            <source>Apply</source>
+            <translation>Uygula</translation>
+        </message>
+        <message>
+            <source>Off</source>
+            <translation>Kapalı</translation>
+        </message>
+        <message>
+            <source>On</source>
+            <translation>Açık</translation>
+        </message>
+        <message>
+            <source>Resolution and refresh rate</source>
+            <translation>Çözünürlük ve yenileme hızı</translation>
+        </message>
+        <message>
+            <source>Display scale</source>
+            <translation>Ekran ölçeği</translation>
+        </message>
+        <message>
+            <source>HDR</source>
+            <translation>HDR</translation>
+        </message>
+        <message>
+            <source>Wide color gamut</source>
+            <translation>Geniş renk gamı</translation>
+        </message>
+        <message>
+            <source>Color profile</source>
+            <translation>Renk profili</translation>
+        </message>
+        <message>
+            <source>Choose a color profile</source>
+            <translation>Bir renk profili seç</translation>
+        </message>
+        <message>
+            <source>Panel profile (EDID)</source>
+            <translation>Panel profili (EDID)</translation>
+        </message>
+        <message>
+            <source>Standard sRGB</source>
+            <translation>Standart sRGB</translation>
+        </message>
+        <message>
+            <source>Unavailable</source>
+            <translation>Kullanılamıyor</translation>
+        </message>
+        <message>
+            <source>Brightness command failed.</source>
+            <translation>Parlaklık ayarlanamadı.</translation>
+        </message>
+        <message>
+            <source>Display controls are unavailable in this session.</source>
+            <translation>Ekran denetimleri bu oturumda kullanılamıyor.</translation>
+        </message>
+        <message>
+            <source>%1 × %2 at %3 Hz</source>
+            <translation>%1 × %2, %3 Hz</translation>
+        </message>
+        <message>
+            <source>Applying display setting…</source>
+            <translation>Ekran ayarı uygulanıyor…</translation>
+        </message>
+        <message>
+            <source>Display command failed.</source>
+            <translation>Ekran ayarı uygulanamadı.</translation>
+        </message>
+        <message>
+            <source>Could not read back the panel settings.</source>
+            <translation>Panel ayarları tekrar okunamadı.</translation>
+        </message>
+        <message>
             <location filename="../src/panelcontrols.cpp" line="16"/>
             <source>Panel Controls</source>
             <translation>Panel Kontrolleri</translation>
@@ -30463,6 +30575,49 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message>
             <source> … (%1 more characters)</source>
             <translation> … (%1 karakter daha)</translation>
+        </message>
+    </context>
+    <context>
+        <name>AudioControlsDialog</name>
+        <message>
+            <source>Audio Controls</source>
+            <translation>Ses Denetimleri</translation>
+        </message>
+        <message>
+            <source>Set volume</source>
+            <translation>Ses düzeyini ayarla</translation>
+        </message>
+        <message>
+            <source>Muted</source>
+            <translation>Sessiz</translation>
+        </message>
+        <message>
+            <source>Default output</source>
+            <translation>Varsayılan çıkış</translation>
+        </message>
+        <message>
+            <source>Default microphone</source>
+            <translation>Varsayılan mikrofon</translation>
+        </message>
+        <message>
+            <source>Refresh</source>
+            <translation>Yenile</translation>
+        </message>
+        <message>
+            <source>Close</source>
+            <translation>Kapat</translation>
+        </message>
+        <message>
+            <source>Current volume: %1 %</source>
+            <translation>Geçerli ses düzeyi: %1 %</translation>
+        </message>
+        <message>
+            <source>Audio control is unavailable.</source>
+            <translation>Ses denetimi kullanılamıyor.</translation>
+        </message>
+        <message>
+            <source>Audio command failed.</source>
+            <translation>Ses ayarı uygulanamadı.</translation>
         </message>
     </context>
 </TS>

@@ -25,6 +25,7 @@ pub mod bootlogo;
 pub mod dgpu;
 pub mod diagreport;
 pub mod display;
+pub mod audio;
 pub mod fan_table;
 pub mod health;
 pub mod health_diagnostics;
@@ -109,9 +110,7 @@ pub fn cpuinfo_head() -> &'static str {
 /// dumps, so a crash never leaves root memory (MSR/EC state, profiles) in a
 /// file some other tool might pick up.
 ///
-/// Then refuses to run at all on a machine that is not a Lenovo Legion, LOQ
-/// or IdeaPad Gaming laptop (one JSON error line, exit 1): the helpers write
-/// Lenovo-specific firmware/EC state that means something else elsewhere.
+/// Reject hardware outside the supported Lenovo models (one JSON error line, exit 1).
 pub fn init() {
     unsafe {
         libc::umask(0o022);
