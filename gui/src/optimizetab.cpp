@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "presetstorage.h"
 #include "unlock.h"
 #include <QUuid>
@@ -3114,6 +3115,7 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
     };
     const auto initialDraft = draft();
     autoRunning_ = true;
+    operations::notifyChanged();
     autoTimeline_.clear(); autoTimeline_ << tr("Request started");
     auto elapsed = std::make_shared<QElapsedTimer>(); elapsed->start();
     const QString runId = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -3185,6 +3187,7 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
     });
     connect(p, &QProcess::finished, this, [this, p, goal, mode, exploreOnly, timedOut, errorLog, elapsed, draft, initialDraft, finishHistory, drainOutput, output, oversized](int code, QProcess::ExitStatus st) {
         autoRunning_ = false;
+        operations::notifyChanged();
         autoBtn_->setEnabled(!busy_);
         drainOutput();
         const QByteArray out = output->trimmed();
@@ -3241,6 +3244,7 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
     connect(p, &QProcess::errorOccurred, this, [this, p, finishHistory](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
         autoRunning_ = false;
+        operations::notifyChanged();
         autoBtn_->setEnabled(!busy_);
         autoTimeline_ << tr("Helper failed to start");
         finishHistory(QStringLiteral("failed_to_start"),{},-1);
@@ -4585,6 +4589,7 @@ void OptimizeTab::refreshEditorLock() {
 
 void OptimizeTab::setBusy(bool b) {
     busy_ = b;
+    operations::notifyChanged();
     if (b) { ++opGen_; readbackStale_ = true; }
     groups_->setEnabled(!b);
     for (QWidget *h : std::as_const(homeHolders_)) h->setEnabled(!b);

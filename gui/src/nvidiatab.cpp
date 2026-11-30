@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "presetstorage.h"
 #include "consolelog.h"
 #include "unlock.h"
@@ -954,6 +955,7 @@ void NvidiaTab::log(const QString &s) {
 
 void NvidiaTab::setBusy(bool b) {
     busy_ = b;
+    operations::notifyChanged();
     const bool canEdit = !b && unlock::Manager::instance().unlocked();
     for (QPushButton *p : std::as_const(actionButtons_))
         p->setEnabled(p->property("requiresUnlock").toBool() ? canEdit : !b);

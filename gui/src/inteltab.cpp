@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "presetstorage.h"
 #include "consolelog.h"
 #include "unlock.h"
@@ -1313,6 +1314,7 @@ void IntelTab::resetLimits() {
 
 void IntelTab::setBusy(bool b) {
     busy_ = b;
+    operations::notifyChanged();
     for (QPushButton *p : std::as_const(buttons_))
         p->setEnabled(!b && (!p->property("requiresUnlock").toBool() || unlock::Manager::instance().unlocked()));
 }

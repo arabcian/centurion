@@ -52,12 +52,14 @@ class SmartWatch : public QObject {
     Q_OBJECT
 public:
     explicit SmartWatch(QObject *parent);
+    static void setAutomaticSampling(bool enabled);
 
 Q_SIGNALS:
     void alert(const QStringList &lines);
 
 private:
     void check();
+    void schedule();
     QTimer *timer_;
     bool busy_ = false;
 };

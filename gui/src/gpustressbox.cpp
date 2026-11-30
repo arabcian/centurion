@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "gpustressbox.h"
 #include "consolelog.h"
 
@@ -212,6 +213,7 @@ void GpuStressBox::launch(const gpustress::Plan &p, gpustress::Mode m, int secon
     cancelled_ = false;
     proc_ = new QProcess(this);
     consolelog::watch(proc_);
+    operations::notifyChanged();
     proc_->setStandardErrorFile(QProcess::nullDevice());  // diagnostics only; the verdict is on stdout
     connect(proc_, &QProcess::readyReadStandardOutput, this, [this] {
         partial_ += proc_->readAllStandardOutput();
@@ -276,6 +278,7 @@ void GpuStressBox::conclude(int exitCode, bool crashed, qint64 seconds) {
     const bool saved = gpustress::append(result);
     proc_->deleteLater();
     proc_ = nullptr;
+    operations::notifyChanged();
     run_->setText(tr("Start"));
     setIdle(true);
     run_->setEnabled(!devices_.isEmpty() && !blocked_);

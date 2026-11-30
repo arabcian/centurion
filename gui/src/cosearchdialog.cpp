@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "consolelog.h"
 #include "unlock.h"
 #include "cosearchdialog.h"
@@ -389,6 +390,12 @@ static void refreshCoreColors(QTableWidget *table) {
 
 
 CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new Notifier(this)) {
+    connect(&operations::events(), &operations::Events::helperChanged, this, [this] {
+        if (!pendingStockReset_) return;
+        const auto reason = std::exchange(pendingStockReset_, std::nullopt);
+        requestStockReset(*reason);
+    }, Qt::QueuedConnection);
+    connect(this, &QObject::destroyed, &operations::events(), operations::notifyChanged, Qt::QueuedConnection);
     setWindowTitle(tr("Ryzen CO Search Assistant (Experimental)"));
     resize(1000, 680);
     const auto syncLock = [this](bool unlocked) {
@@ -894,6 +901,7 @@ void CoSearchDialog::probeTools(std::function<void(bool)> then) {
         then(false); return;
     }
     preparing_ = true; probeCancelled_ = false;
+    operations::notifyChanged();
     const bool goWas = go_->isEnabled(), verifyWas = verifyBtn_->isEnabled(), guardsWas = guardsBtn_->isEnabled(), stopWas = stop_->isEnabled();
     go_->setEnabled(false); verifyBtn_->setEnabled(false); guardsBtn_->setEnabled(false); stop_->setEnabled(true);
     note(tr("Checking CPU stress tool capabilities…"));
@@ -914,6 +922,7 @@ void CoSearchDialog::probeTools(std::function<void(bool)> then) {
         const auto doc = QJsonDocument::fromJson(*out);
         const auto loads = doc.object().value("loads").toObject();
         toolProbe_ = nullptr; p->deleteLater(); preparing_ = false;
+        operations::notifyChanged();
         go_->setEnabled(goWas); verifyBtn_->setEnabled(verifyWas); guardsBtn_->setEnabled(guardsWas); stop_->setEnabled(stopWas);
         if (cancelled) { note(tr("CPU stress tool capability check cancelled.")); then(false); return; }
         if (!exitedOk || *overflow || *timedOut || !doc.isObject() || !loads.value("power").isBool() || !loads.value("hop").isBool()) {
@@ -1540,6 +1549,7 @@ void CoSearchDialog::measureThroughput(std::function<void(const QHash<int, int> 
     auto *p = new QProcess(this);
     consolelog::watch(p);
     perfTest_ = p;
+    operations::notifyChanged();
     auto chunks = std::make_shared<QHash<int, int>>();
     auto buf = std::make_shared<QByteArray>();
     auto parse = [p, chunks, buf] {
@@ -1558,6 +1568,7 @@ void CoSearchDialog::measureThroughput(std::function<void(const QHash<int, int> 
         parse();
         p->deleteLater();
         perfTest_ = nullptr;
+        operations::notifyChanged();
         then(*chunks, code);
     });
     connect(p, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus st) { (*finish)(st == QProcess::NormalExit ? code : -1); });
@@ -1603,6 +1614,7 @@ void CoSearchDialog::compareThroughput(std::function<void()> then) {
 void CoSearchDialog::beginRecovery() {
     Q_ASSERT(!recoveryBusy_);
     recoveryBusy_ = true;
+    operations::notifyChanged();
     recoveryCancelled_ = false;
     recoveryGoWas_ = go_->isEnabled(); recoveryVerifyWas_ = verifyBtn_->isEnabled();
     recoveryGuardsWas_ = guardsBtn_->isEnabled(); recoveryStopWas_ = stop_->isEnabled();
@@ -1611,6 +1623,7 @@ void CoSearchDialog::beginRecovery() {
 void CoSearchDialog::endRecovery() {
     if (!recoveryBusy_) return;
     recoveryBusy_ = false;
+    operations::notifyChanged();
     go_->setEnabled(recoveryGoWas_); verifyBtn_->setEnabled(recoveryVerifyWas_);
     guardsBtn_->setEnabled(recoveryGuardsWas_); stop_->setEnabled(recoveryStopWas_);
     updateResultButtons();
@@ -2007,6 +2020,7 @@ void CoSearchDialog::launch() {
     finished_ = false;
     bootId_ = readBootId();
     if (bootId_.isEmpty()) { running_ = false; replay_.reset(); QMessageBox::warning(this, tr("Boot identity"), tr("Cannot verify boot ID.")); return; }
+    operations::notifyChanged();
     cleanExit_ = false;
     suspendInterrupted_ = false;
     suspendBaselineNs_ = sysinfo::suspendOffsetNs();
@@ -2435,9 +2449,10 @@ void CoSearchDialog::requestStockReset(const QString &reason) {
     // Wait asynchronously; never let the orchestrated reset overtake a live write.
     if (privileged::resourceActive(QStringLiteral("ryzen-co-helper")) ||
         privileged::resourceActive(QStringLiteral("intel-uv-helper"))) {
-        QTimer::singleShot(250, this, [this, reason] { requestStockReset(reason); });
+        pendingStockReset_ = reason;
         return;
     }
+    pendingStockReset_.reset();
     if (!cpuLease_) cpuLease_ = privileged::acquireCpuCurveLease(this);
     if (!cpuLease_) { done(false, reason + tr(" — CPU curve ownership unavailable; no reset dispatched.")); return; }
     privileged::runUntilExit(privileged::helperPath("ryzen-co-helper"), QJsonObject{{"op", "reset"}}, this,
@@ -2446,7 +2461,10 @@ void CoSearchDialog::requestStockReset(const QString &reason) {
 }
 
 void CoSearchDialog::releaseCpuLease() {
-    if (cpuLease_ && privileged::releaseCpuCurveLease(cpuLease_)) cpuLease_ = 0;
+    if (cpuLease_ && privileged::releaseCpuCurveLease(cpuLease_)) {
+        cpuLease_ = 0;
+        operations::notifyChanged();
+    }
 }
 
 bool CoSearchDialog::saveProfile(const QString &name, int margin) const {
@@ -2648,6 +2666,7 @@ void CoSearchDialog::done(bool resetOk, const QString &reason) {
     trial_.reset();
     if (resetOk) estimate_->setText(tr("Search load remaining: 0 s. Throughput comparison and scene restoration are separate."));
     else estimate_->setText(tr("Remaining time unknown: stock reset was not confirmed."));
+    operations::notifyChanged();
     if (quitting_) { releaseCpuLease(); return; }
     if (!resetOk) releaseCpuLease();
     go_->setEnabled(false);
@@ -2693,6 +2712,7 @@ void CoSearchDialog::done(bool resetOk, const QString &reason) {
     auto finishRestoration = [this] {
         releaseCpuLease();
         finalizing_ = false;
+        operations::notifyChanged();
         go_->setEnabled(!operationActive());
         for (QWidget *w : std::initializer_list<QWidget *>{mode_, level_, limit_, scene_, verifyBtn_, guardsBtn_}) w->setEnabled(!operationActive());
         updateEstimate();

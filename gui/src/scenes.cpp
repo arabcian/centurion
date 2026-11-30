@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "scenes.h"
 #include "consolelog.h"
 #include "gamemodereply.h"
@@ -543,7 +544,10 @@ SceneEngine::SceneEngine(MainWindow *win) : QObject(win), win_(win), auto_(loadA
         *t = new QTimer(this);
         (*t)->setSingleShot(true);
     }
-    connect(gpuDefer_, &QTimer::timeout, this, &SceneEngine::gpuDeferredFire);
+    connect(gpuDefer_, &QTimer::timeout, this, [this] {
+        gpuDeferredFire();
+        operations::notifyChanged();
+    });
     connect(debounce_, &QTimer::timeout, this, [this] { pollPower(false); });
     connect(uevTimer_, &QTimer::timeout, this, [this] { pollPower(false); });
     connect(verify_, &QTimer::timeout, this, &SceneEngine::verifyPass);
@@ -1210,11 +1214,13 @@ void SceneEngine::checkGameEnd() {
     }
     const auto localTransaction = transactionId_;
     orphanPruneActive_ = true;
+    operations::notifyChanged();
     Q_EMIT finished(QString(), true, {QStringLiteral("the game launcher exited without its POST hook — leaving the game scene")});
     // Ends the dead session and restores the game tuning (tune-helper prune).
     privileged::run(privileged::helperPath("tune-profile-helper"), QJsonObject{{"op", "prune"}}, this,
         [this, before, generation, localTransaction, gameOwnsScene](const privileged::Result &) {
             orphanPruneActive_ = false;
+            operations::notifyChanged();
             if (!pending_.isEmpty() && !pendingAuto_) {
                 apply(std::exchange(pending_, QString()), std::exchange(pendingTrigger_, QString()));
                 return;
@@ -1557,6 +1563,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     if (gpuDefer_->isActive() && !gpuDeferTransactionId_.isEmpty())
         Q_EMIT transactionState(gpuDeferTransactionId_, gpuDeferScene_, QStringLiteral("GPU curve"), QStringLiteral("deferred_superseded"), {});
     gpuDefer_->stop();
+    operations::notifyChanged();
     gpuDeferTransactionId_.clear();
     transactionId_ = id;
     lastOutcome_.clear();
@@ -1997,6 +2004,7 @@ void SceneEngine::finish() {
     Q_EMIT finished(current_, ok_, log_);
     if (tracked) tracked(outcomeReceipt);
     busy_ = false;
+    operations::notifyChanged();
     if (!published && stateTimer_) stateTimer_->start(0);
     if (gameOwns) {
         pending_.clear();
@@ -2046,7 +2054,11 @@ void SceneEngine::gpuDeferredFire() {
     ++deferredInFlight_;
     Q_EMIT transactionState(id, scene, QStringLiteral("GPU curve"), QStringLiteral("deferred_running"), {});
     helper("nvcurve-root-helper", QJsonObject{{"op", "apply_named_profile"}, {"name", name}},
-           [this, report](bool ok, const QString &m) { --deferredInFlight_; report(ok, ok ? QStringLiteral("applied") : m); });
+           [this, report](bool ok, const QString &m) {
+               --deferredInFlight_;
+               operations::notifyChanged();
+               report(ok, ok ? QStringLiteral("applied") : m);
+           });
 }
 
 /// After an automatic switch the EC may still change the platform profile on its own (it re-evaluates the

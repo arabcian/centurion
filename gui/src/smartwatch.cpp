@@ -13,6 +13,17 @@
 namespace {
 constexpr int CHECK_EVERY_MS = 60 * 60 * 1000;
 constexpr int FIRST_CHECK_MS = 60 * 1000;
+
+class SamplingPreference : public QObject {
+    Q_OBJECT
+Q_SIGNALS:
+    void changed();
+};
+
+SamplingPreference &samplingPreference() {
+    static SamplingPreference preference;
+    return preference;
+}
 QString todayIso() { return QDate::currentDate().toString(Qt::ISODate); }
 // Only a wheel/sudo admin gets the helper without a password, so only they get the unattended sample.
 bool adminAtMachine() {
@@ -76,10 +87,22 @@ void smart::requestSample(QObject *owner, SampleCallback callback, std::function
 }
 
 SmartWatch::SmartWatch(QObject *parent) : QObject(parent), timer_(new QTimer(this)) {
-    timer_->setInterval(CHECK_EVERY_MS);
-    connect(timer_, &QTimer::timeout, this, &SmartWatch::check);
-    timer_->start();
-    QTimer::singleShot(FIRST_CHECK_MS, this, &SmartWatch::check);
+    connect(&samplingPreference(), &SamplingPreference::changed, this, &SmartWatch::schedule);
+    connect(timer_, &QTimer::timeout, this, [this] {
+        if (timer_->interval() != CHECK_EVERY_MS) timer_->start(CHECK_EVERY_MS);
+        check();
+    });
+    schedule();
+}
+
+void SmartWatch::setAutomaticSampling(bool enabled) {
+    smart::setAutomaticSamplingEnabled(enabled);
+    Q_EMIT samplingPreference().changed();
+}
+
+void SmartWatch::schedule() {
+    if (smart::automaticSamplingEnabled()) timer_->start(FIRST_CHECK_MS);
+    else timer_->stop();
 }
 
 void SmartWatch::check() {
@@ -91,3 +114,5 @@ void SmartWatch::check() {
         if (r.ok() && !result.alerts.isEmpty()) Q_EMIT alert(result.alerts);
     });
 }
+
+#include "smartwatch.moc"

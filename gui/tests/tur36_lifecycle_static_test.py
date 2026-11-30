@@ -12,10 +12,15 @@ window=(root/'src/mainwindow.cpp').read_text()
 assert co.count('privileged::runUntilExit(privileged::helperPath("ryzen-co-helper")')==4
 assert 'cpuLease_ = privileged::acquireCpuCurveLease(this);' in co
 assert '}, cpuLease_);' in co
-assert 'void CoSearchDialog::requestStockReset' in co and 'QTimer::singleShot(250, this' in co
+assert 'pendingStockReset_ = reason;' in co and 'requestStockReset(*reason);' in co
+assert '&operations::Events::helperChanged' in co and 'QTimer::singleShot(250, this' not in co
 assert 'recoveryCancelled_ = true; stop_->setEnabled(false);' in co
 assert 'search_.reset(); replay_.reset();' in co
-assert 'if (!window.prepareForSignalExit())' in main and 'if (!wait->isActive()) wait->start();' in main
+assert 'window.prepareForSignalExit()' in main and 'sn->setEnabled(false);' in main
+assert '&operations::Events::changed, &window, finish, Qt::QueuedConnection' in main
+assert '&operations::Events::changed, this, &MainWindow::sampleOperations' in window
+assert '&MainWindow::operationHistoryChanged, &dialog, refresh' in window
+assert 'operationObserver' not in window
 assert 'if (!dialog->prepareForShutdown()) ready = false;' in window
 assert 'if (resetOk && (quitting_ || suspendInterrupted_) && search_)' in co
 assert 'if (!currentTrial(generation) || stopIfSuspended()) return;' in co

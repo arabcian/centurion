@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "presetstorage.h"
 #include "unlock.h"
 #include "navigationtargets.h"
@@ -1161,6 +1162,7 @@ static QStringList rollbackDetails(const QJsonArray &fields) {
 
 void AmdGpuTab::setBusy(bool b) {
     busy_ = b;
+    operations::notifyChanged();
     const bool ppdChange = ppdChanging_ || ppdExpected_.has_value();
     const bool editing = !b && !ppdChange && unlock::Manager::instance().unlocked();
     const bool trial = !trialId_.isEmpty();

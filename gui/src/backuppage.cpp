@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "backuppage.h"
 #include "consolelog.h"
 #include "archiveidentity.h"
@@ -824,6 +825,7 @@ void BackupPage::run(const QJsonObject &req, bool root, const QString &what, Don
     auto *p = new QProcess(QCoreApplication::instance());
     consolelog::watch(p, QJsonDocument(req).toJson(QJsonDocument::Compact));
     proc_ = p;
+    operations::notifyChanged();
     procRoot_ = root;
     final_ = {};
     theme::setSheet(status_, QString());
@@ -835,6 +837,7 @@ void BackupPage::run(const QJsonObject &req, bool root, const QString &what, Don
         if (!self) return;
         while (p->canReadLine()) self->onLine(p->readLine());
         self->proc_ = nullptr;
+        operations::notifyChanged();
         self->setBusy(false);
         const auto reply=self->final_;
         done(reply.isEmpty() || (reply.value("ok").toBool() && !normalSuccess) ? fallback : reply);

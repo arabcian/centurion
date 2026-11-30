@@ -94,7 +94,7 @@ SmartPage::SmartPage(QWidget *parent) : QWidget(parent) {
     auto *automatic = new QCheckBox(tr("Automatic daily SMART sampling"));
     automatic->setChecked(smart::automaticSamplingEnabled());
     automatic->setToolTip(tr("Opt in to an unattended daily check for authorized administrators. Drives may wake; no self-test is started. Checked hourly while Centurion is running."));
-    connect(automatic, &QCheckBox::toggled, this, [](bool enabled) { smart::setAutomaticSamplingEnabled(enabled); });
+    connect(automatic, &QCheckBox::toggled, this, &SmartWatch::setAutomaticSampling);
     v->addWidget(automatic);
     status_ = new QLabel;
     status_->setProperty("role", "muted");

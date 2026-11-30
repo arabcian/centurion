@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "consolelog.h"
 #include "simulationguard.h"
 #include "privileged.h"
@@ -56,11 +57,19 @@ QStringList operationHistory() {
 std::uint64_t acquireCpuCurveLease(QObject *ctx) {
     if (!ctx) return 0;
     const auto id = registry.tryLease("CO Search session", {{operations::Resource::CpuCurve, operations::Access::Write}});
+    Q_EMIT operations::events().helperChanged();
     if (!id) return 0;
-    QObject::connect(ctx, &QObject::destroyed, QCoreApplication::instance(), [id] { registry.abandonLease(*id); });
+    QObject::connect(ctx, &QObject::destroyed, QCoreApplication::instance(), [id] {
+        registry.abandonLease(*id);
+        Q_EMIT operations::events().helperChanged();
+    });
     return *id;
 }
-bool releaseCpuCurveLease(std::uint64_t id) { return registry.releaseLease(id); }
+bool releaseCpuCurveLease(std::uint64_t id) {
+    const bool released = registry.releaseLease(id);
+    if (released) Q_EMIT operations::events().helperChanged();
+    return released;
+}
 
 static constexpr int EXIT_DISMISSED = 126, EXIT_NOT_AUTHORIZED = 127;
 
@@ -125,12 +134,14 @@ static void runInternal(const QString &helper, const QByteArray &payload, QObjec
     // starting a reset before a previous write exits can leave the curve dirty.
     if (waitForExit) claims.recoveryOverride = false;
     const auto reservation=registry.tryBegin(helperName,std::move(claims),lease);
+    Q_EMIT operations::events().helperChanged();
     if(!reservation) return fail(QCoreApplication::translate("privileged", "A conflicting operation is still running; no helper was started."));
     const auto operation=*reservation;
     auto *proc = new QProcess(QCoreApplication::instance());
     consolelog::watch(proc, payload);
     if (ctx) QObject::connect(ctx, &QObject::destroyed, proc, [operation] {
         registry.transition(operation, operations::Phase::OwnerGone);
+        Q_EMIT operations::events().helperChanged();
     });
     auto *timer = new QTimer(proc);
     timer->setSingleShot(true);
@@ -172,6 +183,7 @@ static void runInternal(const QString &helper, const QByteArray &payload, QObjec
     QObject::connect(timer, &QTimer::timeout, proc, [=] {
         *timedOut = true;
         registry.transition(operation, operations::Phase::TimedOut);
+        Q_EMIT operations::events().helperChanged();
         Result r;
         r.error = QCoreApplication::translate("privileged", "the helper did not finish in time. If an authorization dialog is still open, close it and try again. Otherwise the helper may still be finishing in the background (it stops on its own within a few minutes): check the current values before retrying.");
         if (waitForExit) {
@@ -186,13 +198,18 @@ static void runInternal(const QString &helper, const QByteArray &payload, QObjec
     QObject::connect(proc, &QProcess::errorOccurred, proc, [=](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
         registry.finish(operation, operations::Outcome::NotStarted);
+        Q_EMIT operations::events().helperChanged();
         Result r; r.error = QCoreApplication::translate("privileged", "could not start pkexec: %1").arg(proc->errorString());
         proc->deleteLater();
         finish(r);
     });
     QObject::connect(proc, &QProcess::finished, proc, [=](int code, QProcess::ExitStatus exitStatus) {
         proc->deleteLater();
-        if (*done) { registry.finish(operation, operations::Outcome::Unknown); return; }  // timeout: process has actually exited
+        if (*done) {
+            registry.finish(operation, operations::Outcome::Unknown); // timeout: process has actually exited
+            Q_EMIT operations::events().helperChanged();
+            return;
+        }
         drainOut(); drainErr();
         Result r;
         const QByteArray &rawOut = *stdoutBuf;
@@ -232,6 +249,7 @@ static void runInternal(const QString &helper, const QByteArray &payload, QObjec
         }
         registry.finish(operation, !r.reached ? operations::Outcome::Unknown :
             r.ok() ? operations::Outcome::ReportedOk : operations::Outcome::ReportedFailure);
+        Q_EMIT operations::events().helperChanged();
         finish(r);
     });
     // A runaway helper must not grow the GUI's memory without bound: helpers

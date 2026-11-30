@@ -213,7 +213,7 @@ Afterwards log out and back in once.
 
 ### Arch Linux (AUR)
 
-PKGBUILDs for `centurion` (release tag) and `centurion-git` are in
+PKGBUILDs for `centurion` (pinned source archive with a SHA-256 checksum) and `centurion-git` are in
 `packaging/arch/`. They install the same files as `install.sh` (portable build:
 no native CPU tuning, no PGO), and enable no
 service — the install message lists them. The polkit rules give a local,

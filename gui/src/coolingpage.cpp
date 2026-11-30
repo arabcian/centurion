@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "consolelog.h"
 #include "insights.h"
 #include "coolingpage.h"
@@ -439,6 +440,7 @@ void CoolingPage::start() {
     buf_.clear();
     proc_ = new QProcess(this);
     consolelog::watch(proc_);
+    operations::notifyChanged();
     proc_->setProcessChannelMode(QProcess::SeparateChannels);
     connect(proc_, &QProcess::readyReadStandardOutput, this, &CoolingPage::onOutput);
     connect(proc_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
@@ -487,6 +489,7 @@ void CoolingPage::onOutput() {
 void CoolingPage::finished(const QJsonObject &o) {
     QProcess *p = proc_;
     proc_ = nullptr;
+    operations::notifyChanged();
     if (p) {
         p->disconnect(this);
         // The result line can arrive a moment before the process has exited.
@@ -520,6 +523,7 @@ void CoolingPage::fanMaxStart() {
     fanPrevMax_ = fans_.maxMode();
     fanPeaks_.clear();
     fanTesting_ = true;
+    operations::notifyChanged();
     fanMaxed_ = false;
     fanReading_ = false;
     verdict_->setVisible(false);
@@ -564,11 +568,13 @@ void CoolingPage::fanStop(bool aborted) {
     fanTimer_->stop();
     fanTesting_ = false;
     fanRestoring_ = true;
+    operations::notifyChanged();
     live_->clear();
     // The verdict waits for the restore (true at once when the fans were never put at maximum), so it never
     // says the fans are back while a write is still pending or has failed.
     fanRestore(0, [this, aborted](bool restored) {
         fanRestoring_ = false;
+        operations::notifyChanged();
         setRunning(false);
         // Shows the text after the status refresh, which would otherwise hide the banner again.
         auto show = [this, restored](const QString &text, const char *color) {

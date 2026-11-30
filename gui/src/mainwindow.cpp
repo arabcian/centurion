@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "consolelog.h"
 #include "privileged.h"
 #include "mainwindow.h"
@@ -262,6 +263,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(scenes_, &SceneEngine::transactionState, this, [this](const QString &id, const QString &scene, const QString &step, const QString &state) {
         operationHistory_ << QStringLiteral("%1 · %2 · %3 · %4 · %5").arg(QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, scenes::outcomeLabel(state));
         while (operationHistory_.size() > 200) operationHistory_.removeFirst();
+        Q_EMIT operationHistoryChanged();
     });
     // MangoHud overlay line: kept in a file the overlay's `exec=cat` reads (see mangohud.h).
     connect(scenes_, &SceneEngine::finished, this, &MainWindow::updateOverlay);
@@ -328,9 +330,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     QSettings windowSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
     restoreGeometry(windowSettings.value(QStringLiteral("ui/window_geometry")).toByteArray());
     if (expRail_) setExperimentalCollapsed(expUserToggled_ ? expCollapsed_ : width() < 1010);
-    auto *operationObserver = new QTimer(this);
-    connect(operationObserver, &QTimer::timeout, this, &MainWindow::sampleOperations);
-    operationObserver->start(500);
+    connect(&operations::events(), &operations::Events::changed, this, &MainWindow::sampleOperations);
+    connect(&operations::events(), &operations::Events::helperChanged, this, &MainWindow::operationHistoryChanged);
+    sampleOperations();
     theme::setRestartGuard([window = QPointer<MainWindow>(this)] {
         if (!window) return true;
         const QStringList operations = window->activeOperations();
@@ -374,6 +376,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
                 .setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
     });
+}
+
+MainWindow::~MainWindow() {
+    disconnect(&operations::events(), nullptr, this, nullptr);
 }
 
 NvidiaTab *MainWindow::ensureNvidiaTab() {
@@ -943,7 +949,11 @@ void MainWindow::refreshStatusChipTheme() {
 }
 
 QStringList MainWindow::activeOperations() const {
-    QStringList out = privileged::activeOperations();
+    return privileged::activeOperations() + activeGuiOperations();
+}
+
+QStringList MainWindow::activeGuiOperations() const {
+    QStringList out;
     if (safeModeRunning_) out << tr("Safe mode");
     if (scenes_->operationActive()) out << tr("Scene apply");
     if (home_->operationActive()) out << tr("Device controls");
@@ -990,7 +1000,8 @@ bool MainWindow::canQuit() {
 }
 
 void MainWindow::sampleOperations() {
-    const auto now = activeOperations();
+    const auto now = activeGuiOperations();
+    if (now == observedOperations_) return;
     const auto time = QDateTime::currentDateTime().toString(Qt::ISODate);
     for (const auto &name : now) if (!observedOperations_.contains(name))
         operationHistory_ << tr("%1 · Observed active: %2").arg(time, name);
@@ -998,6 +1009,7 @@ void MainWindow::sampleOperations() {
         operationHistory_ << tr("%1 · No longer observed: %2 (outcome unknown)").arg(time, name);
     observedOperations_ = now;
     while (operationHistory_.size() > 200) operationHistory_.removeFirst();
+    Q_EMIT operationHistoryChanged();
 }
 
 void MainWindow::showOperations() {
@@ -1016,15 +1028,12 @@ void MainWindow::showOperations() {
     layout->addWidget(new QLabel(tr("Observed transitions, scene events and actual helper exits (not independent verification)")));
     layout->addWidget(history, 2);
     auto refresh = [this, status, history] {
-        sampleOperations();
         const auto text = (operationHistory_ + privileged::operationHistory()).join(QLatin1Char('\n'));
         if (history->toPlainText() != text) history->setPlainText(text);
         const QStringList active = activeOperations();
         status->setText(active.isEmpty() ? tr("No tracked operation is active.") : active.join(QLatin1Char('\n')));
     };
-    QTimer timer;
-    connect(&timer, &QTimer::timeout, &dialog, refresh);
-    timer.start(500);
+    connect(this, &MainWindow::operationHistoryChanged, &dialog, refresh, Qt::QueuedConnection);
     refresh();
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -1091,6 +1100,7 @@ void MainWindow::showEvent(QShowEvent *e) {
 void MainWindow::runSafeMode() {
     if (safeModeRunning_) return;
     safeModeRunning_ = true;
+    operations::notifyChanged();
     home_->setAllFansAuto();
     const QString tool = QStandardPaths::findExecutable(QStringLiteral("centurion-safe-mode"));
     auto *p = new QProcess(this);
@@ -1098,12 +1108,14 @@ void MainWindow::runSafeMode() {
     p->setProcessChannelMode(QProcess::MergedChannels);
     connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus st) {
         safeModeRunning_ = false;
+        operations::notifyChanged();
         p->deleteLater();
         Q_EMIT safeModeFinished(st == QProcess::NormalExit && code == 0, QString::fromUtf8(p->readAll()).trimmed());
     });
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
         safeModeRunning_ = false;
+        operations::notifyChanged();
         p->deleteLater();
         Q_EMIT safeModeFinished(false, QStringLiteral("centurion-safe-mode not found"));
     });

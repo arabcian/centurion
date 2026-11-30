@@ -1,3 +1,4 @@
+#include "operationevents.h"
 #include "consolelog.h"
 #include "unlock.h"
 #include "navigationtargets.h"
@@ -1968,10 +1969,12 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
         return;
     }
     ++devicePending_;
+    operations::notifyChanged();
     ++deviceGen_;
     const QJsonObject req{{"device", key}, {"value", value}};
     privileged::run(helperPath(), req, this, [this, key, value](const privileged::Result &r) {
         --devicePending_;
+        operations::notifyChanged();
         ++deviceGen_;
         if (key == QLatin1String("fan_fullspeed") && fullSpeedWmae_ && r.ok())
             wmaeFullSpeed_ = r.json.value("effective").toString() == QLatin1String("1");
@@ -2096,11 +2099,13 @@ void HomeTab::applyProfile(const QString &profile) {
     if (handler_) req.insert("handler", handler_->node);
 
     applying_ = true;
+    operations::notifyChanged();
     for (QPushButton *b : std::as_const(buttons_)) b->setEnabled(false);
     showStatus(tr("Switching to %1…").arg(profileLabel(profile)), 0);
 
     privileged::run(helperPath(), req, this, [this, profile, previous](const privileged::Result &r) {
         applying_ = false;
+        operations::notifyChanged();
         for (QPushButton *b : std::as_const(buttons_)) b->setEnabled(true);
         pp::Watcher::instance().check();  // don't wait for the notification to update everyone
         if (!r.reached) {
