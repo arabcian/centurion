@@ -15,6 +15,7 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -23,6 +24,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QGroupBox>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -52,6 +54,7 @@
 #include <QStorageInfo>
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace {
@@ -103,9 +106,30 @@ bool isImageName(const QString &n) {
 }
 bool isConfigName(const QString &n) { return n.startsWith(QLatin1String("centurion-config-")) && n.endsWith(QLatin1String(".tar.gz")); }
 
+class BackupForms : public QTabWidget {
+public:
+    QSize sizeHint() const override {
+        QSize hint = QTabWidget::sizeHint();
+        if (auto *page = currentWidget(); page && count() == 2) {
+            // The base hint uses the taller page, including while that page is hidden.
+            const int otherHeight = widget(1 - currentIndex())->sizeHint().height();
+            hint.rheight() -= qMax(0, otherHeight - page->sizeHint().height());
+        }
+        return hint;
+    }
+
+    int heightForWidth(int width) const override {
+        if (currentIndex() != 0) return QTabWidget::heightForWidth(width);
+        auto *scroll = static_cast<QScrollArea *>(currentWidget());
+        const int contentHeight = scroll->widget()->heightForWidth(qMax(0, width - 2 * scroll->frameWidth()));
+        const int chrome = sizeHint().height() - scroll->sizeHint().height();
+        return contentHeight >= 0 ? contentHeight + chrome : sizeHint().height();
+    }
+};
+
 QHBoxLayout *folderRow(const QString &label, QLineEdit *edit, QWidget *owner, const QString &title) {
     auto *h = new QHBoxLayout;
-    h->addWidget(new QLabel(label));
+    if (!label.isEmpty()) h->addWidget(new QLabel(label));
     h->addWidget(edit, 1);
     auto *b = new QPushButton(QStringLiteral("Browse…"));
     QObject::connect(b, &QPushButton::clicked, owner, [edit, owner, title] {
@@ -134,11 +158,35 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
 
     // ── Centurion configuration ──
     auto *cb = new QGroupBox(QStringLiteral("Centurion Configuration"));
-    auto *cv = new QVBoxLayout(cb);
+    auto *cv = new QGridLayout(cb);
     cv->setContentsMargins(8, 6, 8, 6);
-    cv->setSpacing(4);
+    cv->setHorizontalSpacing(theme::GAP_S);
+    cv->setVerticalSpacing(theme::GAP_XS);
+    cv->setColumnStretch(1, 1);
+    cv->setAlignment(Qt::AlignTop);
+    int configRow = 0;
+    auto addConfigRow = [&](QWidget *label, QLayout *controls) {
+        cv->addWidget(label, configRow, 0);
+        cv->addLayout(controls, configRow++, 1);
+    };
     cfgDir_ = new QLineEdit(st.value(QStringLiteral("config_dir"), QDir::homePath() + QStringLiteral("/Backups/centurion")).toString());
-    cv->addLayout(folderRow(QStringLiteral("Folder"), cfgDir_, this, QStringLiteral("Folder for configuration backups")));
+    auto *folder = folderRow({}, cfgDir_, this, tr("Folder for configuration backups"));
+    auto *folderLabel = new QLabel(tr("Folder"));
+    folderLabel->setBuddy(cfgDir_);
+    openConfigFolder_ = new QPushButton(tr("Open folder"));
+    openConfigFolder_->setEnabled(false);
+    folder->addWidget(openConfigFolder_);
+    addConfigRow(folderLabel, folder);
+    connect(openConfigFolder_, &QPushButton::clicked, this, [this] {
+        const QString path = cfgDir_->text().trimmed();
+        if (!QDir::isAbsolutePath(path) || !QFileInfo(path).isDir() ||
+            !QDesktopServices::openUrl(QUrl::fromLocalFile(path))) {
+            status_->setText(tr("Could not open the backup folder."));
+        }
+    });
+    cfgFree_ = new QLabel;
+    cfgFree_->setProperty("role", "muted");
+    cv->addWidget(cfgFree_, configRow++, 1);
     auto *cr = new QHBoxLayout;
     cfgProfile_ = new QCheckBox(QStringLiteral("System profile"));
     cfgProfile_->setChecked(st.value(QStringLiteral("config_profile"), true).toBool());
@@ -150,23 +198,29 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     cr->addWidget(cfgLogs_);
     auto *ci = new QLabel(QStringLiteral("Scenes, presets, CPU/GPU curves, lighting, boot profiles, network-guard rules, calibration — one dated .tar.gz."));
     ci->setProperty("role", "muted");
+    ci->setWordWrap(true);
     cr->addWidget(ci, 1);
     connect(action("Back up now", cr, "btnAccent"), &QPushButton::clicked, this, &BackupPage::configBackup);
-    connect(action("Restore selected…", cr), &QPushButton::clicked, this, &BackupPage::configRestore);
+    addConfigRow(new QLabel(tr("Backup contents")), cr);
+    auto *archives = new QHBoxLayout;
+    connect(action("Restore selected…", archives), &QPushButton::clicked, this, &BackupPage::configRestore);
+    auto *verifyConfig = action("Verify selected", archives);
+    verifyConfig->setText(tr("Verify selected"));
+    verifyConfig->setToolTip(tr("Read the selected archives end to end and record the result in Notes."));
+    connect(verifyConfig, &QPushButton::clicked, this, &BackupPage::verifySelected);
     auto *bCmp = new QPushButton(tr("Compare two…"));
     bCmp->setToolTip(tr("Select two \"Centurion configuration\" archives (Ctrl+click) to see what changed from the older to the newer: "
                         "files, keys in JSON / .ini / KEY=value files, lines in other text and, when both have a system profile, "
                         "the kernel configuration and installed packages. Reads only; restores nothing."));
     actions_.append(bCmp);
-    cr->addWidget(bCmp);
+    archives->addWidget(bCmp);
     connect(bCmp, &QPushButton::clicked, this, &BackupPage::compareConfigs);
     auto *bNow = new QPushButton(tr("Compare with now…"));
     bNow->setToolTip(tr("What changed since the selected \"Centurion configuration\" archive was made: it is compared with the "
                         "configuration as it is now. Reads only; restores nothing."));
     actions_.append(bNow);
-    cr->addWidget(bNow);
+    archives->addWidget(bNow);
     connect(bNow, &QPushButton::clicked, this, &BackupPage::compareWithCurrent);
-    cv->addLayout(cr);
     // Gentoo, Arch and NixOS: their configuration on its own, without Centurion's data (reference, never restored).
     const QString fam = distroprofile::family();
     if (fam == QLatin1String("gentoo") || fam == QLatin1String("arch") || fam == QLatin1String("nixos")) {
@@ -181,7 +235,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
         si->setWordWrap(true);
         sr->addWidget(si, 1);
         connect(bSys, &QPushButton::clicked, this, &BackupPage::systemConfigBackup);
-        cv->addLayout(sr);
+        addConfigRow(new QLabel(tr("Distribution")), sr);
     }
     // Automatic: made by the tray app itself (as you, no password), when the newest configuration backup is older than this.
     auto *ar = new QHBoxLayout;
@@ -196,14 +250,16 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     autoKeep_->setRange(1, 99);
     autoKeep_->setValue(st.value(QStringLiteral("auto_keep"), 8).toInt());
     autoKeep_->setToolTip(QStringLiteral("Only automatic backups (…-auto.tar.gz) are pruned; the ones you make by hand are never deleted."));
-    ar->addWidget(new QLabel(QStringLiteral("Automatic backup every")));
+    ar->addWidget(new QLabel(tr("Every")));
     ar->addWidget(autoDays_);
     ar->addWidget(new QLabel(QStringLiteral("keep newest")));
     ar->addWidget(autoKeep_);
     autoNote_ = new QLabel;
     autoNote_->setProperty("role", "muted");
     ar->addWidget(autoNote_, 1);
-    cv->addLayout(ar);
+    addConfigRow(new QLabel(tr("Automatic backup")), ar);
+    archives->addStretch(1);
+    addConfigRow(new QLabel(tr("Archive actions")), archives);
     const bool experimental = theme::experimentalEnabled();
     if (!experimental) v->addWidget(cb);
 
@@ -355,7 +411,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     rm->addWidget(remindNote_, 1);
     sv->addLayout(rm);
     if (experimental) {
-        auto *forms = new QTabWidget;
+        auto *forms = new BackupForms;
         forms->setDocumentMode(true);
         for (auto *form : {cb, sb}) {
             auto *scroll = new QScrollArea;
@@ -366,6 +422,16 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
             form->setTitle({});
         }
         v->addWidget(forms, 3);
+        const auto fitForms = [v, forms](int index) {
+            const bool config = index == 0;
+            QSizePolicy policy(QSizePolicy::Preferred, config ? QSizePolicy::Preferred : QSizePolicy::Expanding);
+            policy.setHeightForWidth(config);
+            forms->setSizePolicy(policy);
+            v->setStretchFactor(forms, config ? 0 : 3);
+            forms->updateGeometry();
+        };
+        connect(forms, &QTabWidget::currentChanged, this, fitForms);
+        fitForms(forms->currentIndex());
     } else {
         v->addWidget(sb, 3);
     }
@@ -543,6 +609,15 @@ void BackupPage::showEvent(QShowEvent *e) {
 void BackupPage::updateFree() {
     const QStorageInfo si(sysDir_->text());
     free_->setText(si.isValid() ? QStringLiteral("%1 free on %2").arg(human(si.bytesAvailable()), si.rootPath()) : QString());
+    const QString path = cfgDir_->text().trimmed();
+    const bool absolute = QDir::isAbsolutePath(path);
+    const bool exists = absolute && QFileInfo(path).isDir();
+    openConfigFolder_->setEnabled(exists);
+    const QStorageInfo configStorage(exists ? path : QString());
+    if (exists && configStorage.isValid() && configStorage.isReady() && configStorage.bytesAvailable() >= 0)
+        cfgFree_->setText(tr("%1 free in the backup destination").arg(human(configStorage.bytesAvailable())));
+    else if (exists) cfgFree_->setText(tr("Free space unavailable"));
+    else cfgFree_->setText(absolute ? tr("Backup folder not found") : tr("Choose an absolute backup folder path"));
 }
 
 void BackupPage::refreshList() {
