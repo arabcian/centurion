@@ -142,14 +142,11 @@ pub fn read_request(max: usize) -> Result<Value, Value> {
         .map_err(|e| json!({"ok": false, "error": format!("invalid JSON: {e}")}))
 }
 
-/// Writes one JSON line to stdout and flushes. Serialized first and handed over in one piece:
-/// formatting straight into stdout went through its 1 KiB line buffer, i.e. one write(2) per
-/// kilobyte of reply (over a hundred for a describe).
+/// Writes one JSON line to stdout with bounded buffering, then flushes.
 pub fn emit(v: &Value) {
-    let mut out = io::stdout().lock();
-    match serde_json::to_vec(v) {
-        Ok(mut buf) => { buf.push(b'\n'); let _ = out.write_all(&buf); }
-        Err(_) => { let _ = writeln!(out, "{v}"); }
+    let mut out = io::BufWriter::new(io::stdout().lock());
+    if serde_json::to_writer(&mut out, v).is_ok() {
+        let _ = out.write_all(b"\n");
     }
     let _ = out.flush();
 }
