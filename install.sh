@@ -249,15 +249,8 @@ migrate_legacy() {
         elif [[ $user != UNKNOWN ]]; then
             runuser -u "$user" -- bash -c "$(declare -f mig_move mig_user); mig_user \"\$1\" \"\$2\"" bash "$home" "$OLD" ||
                 echo "  !! could not migrate $home as $user (runuser)" >&2
-            # Files an older root-run migration left root-owned. -P/-h: a symlink is changed itself, never followed.
-            # -P/-h only keep symlinks *below* the start path from being followed; a symlinked parent
-            # (~/.config -> /etc, planted by that user) is still resolved, so each start path must be its own
-            # canonical path under the real home before root touches it.
-            real_home=$(realpath -e -- "$home") || continue
-            for d in "$home/.config/centurion" "$home/.cache/centurion" "$home/.local/state/centurion"; do
-                [[ -d $d && ! -L $d && $(realpath -e -- "$d") == "$real_home${d#"$home"}" ]] || continue
-                chown -R -P -h "$user:" "$d" 2>/dev/null || true
-            done
+            # Leave ownership from older migrations alone. Root must not traverse
+            # paths under a home directory whose parent entries the user can replace.
         fi
     done
 

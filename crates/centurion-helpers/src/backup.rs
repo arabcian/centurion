@@ -1605,17 +1605,26 @@ fn config_backup_inner(req: &Value) -> Result<Value, String> {
     let tag = if profile_only { format!("-system-{}", if family.is_empty() { "linux" } else { family }) }
               else { safe_tag(&req["tag"]).map(|t| format!("-{t}")).unwrap_or_default() };
     let fin = dest.join(format!("centurion-config-{}_{}{tag}.tar.gz", st.date, st.time));
-    let partial = dest.join(format!(".{}.partial", fin.file_name().unwrap().to_string_lossy()));
+    // Stage on the destination filesystem for an atomic rename. Each job has
+    // its own directory, and tar only sees the already-open private file.
+    let archive_stage = Scratch(mkdtemp(&dest, ".centurion-archive-")?);
+    let partial = archive_stage.0.join("archive.tar.gz");
+    let out = fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
+        .open(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
+    out.set_permissions(fs::Permissions::from_mode(0o600))
+        .map_err(|e| format!("{}: cannot make backup private: {e}", partial.display()))?;
+    let mode = out.metadata().map_err(|e| format!("{}: {e}", partial.display()))?.permissions().mode();
+    if mode & 0o777 != 0o600 {
+        return Err(format!("{}: backup destination does not support owner-only permissions", dest.display()));
+    }
     let mut tc = command(&tar, false);
-    tc.arg("-czf").arg(&partial).arg("-C").arg(s).arg(MANIFEST);
+    tc.args(["-czf", "-", "-C"]).arg(s).arg(MANIFEST);
     for top in ["user", "system", "system-profile"] { if s.join(top).exists() { tc.arg(top); } }
-    let o = tc.stdin(Stdio::null()).output().map_err(|e| format!("tar: {e}"))?;
+    let o = tc.stdin(Stdio::null()).stdout(Stdio::from(out)).output().map_err(|e| format!("tar: {e}"))?;
     if !o.status.success() {
-        let _ = fs::remove_file(&partial);
         return Err(format!("tar failed: {}", String::from_utf8_lossy(&o.stderr).trim()));
     }
-    let _ = fs::set_permissions(&partial, fs::Permissions::from_mode(0o600));
-    fs::rename(&partial, &fin).map_err(|e| { let _ = fs::remove_file(&partial); format!("{}: {e}", fin.display()) })?;
+    fs::rename(&partial, &fin).map_err(|e| format!("{}: {e}", fin.display()))?;
     // Hand-restore instructions next to the archive (best effort).
     let guide = crate::restore_guide::guide_path(&fin);
     let c = &manifest["contents"];
@@ -2872,6 +2881,9 @@ mod tests {
         fs::write(cfg.join("gpu.json"), r#"{"gpu":{"offset":-30},"keep":1}"#).unwrap();
         let a = config_backup(&json!({"dest_dir": dest_s, "include_profile": false, "tag": "a"}));
         assert_eq!(a["ok"], true, "{a}");
+        let archive = Path::new(a["archive"].as_str().unwrap());
+        assert_eq!(fs::metadata(archive).unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!fs::read_dir(&dest).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with(".centurion-archive-")));
         std::thread::sleep(Duration::from_millis(1100));  // "created" has whole seconds
         fs::write(cfg.join("gpu.json"), r#"{"gpu":{"offset":-25},"keep":1}"#).unwrap();
         fs::write(cfg.join("added.json"), "{}").unwrap();

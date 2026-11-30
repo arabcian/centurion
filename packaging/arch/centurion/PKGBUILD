@@ -1,5 +1,5 @@
 # Maintainer: Cihan <arabcian@users.noreply.github.com>
-# Built from a release tag. File layout: packaging/install-files.sh (same list as install.sh).
+# File layout: packaging/install-files.sh (same list as install.sh).
 pkgname=centurion
 pkgver=2.0.0
 pkgrel=1
@@ -22,17 +22,20 @@ optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
             'vulkan-icd-loader: GPU test')
 install=centurion.install
 options=('!lto')  # the GUI does its own LTO (CENTURION_LTO), Cargo.toml sets fat LTO for the helpers
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')  # replace with the release tarball's checksum (updpkgsums) before publishing
+# There is no v2.0.0 tag yet. Pin the 2.0.0 snapshot and its archive checksum.
+_commit=3f18b0b0d4ce295219964407415c174ccb592f07
+_source_dir="$pkgname-$_commit"
+source=("$_source_dir.tar.gz::$url/archive/$_commit.tar.gz")
+sha256sums=('71a8e02b3d360e4cfd868b1cb02b17ac609285e78c21e6ac85edb59bb5e38f28')
 
 prepare() {
-  cd "$pkgname-$pkgver"
+  cd "$_source_dir"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "$pkgname-$pkgver"
+  cd "$_source_dir"
   export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
   cargo build --frozen --release
   # Portable binaries: no -march=native, no PGO (install.sh's local-build defaults).
@@ -43,12 +46,12 @@ build() {
 }
 
 check() {
-  cd "$pkgname-$pkgver"
+  cd "$_source_dir"
   cargo test --frozen --release
 }
 
 package() {
-  cd "$pkgname-$pkgver"
+  cd "$_source_dir"
   # Root helpers are password-free for a wheel/sudo admin at the machine;
   # firmware writes, backups and netguard rules always ask.
   DESTDIR="$pkgdir" PREFIX=/usr LIBEXEC=/usr/libexec/centurion UNITDIR=/usr/lib/systemd/system \
