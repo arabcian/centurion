@@ -6806,6 +6806,46 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message><source>Automatic app and game rules…</source><translation>Otomatik uygulama ve oyun kuralları…</translation></message>
+        <message><source>Temporarily switch power profiles on AC while an app or GameMode game runs.</source><translation>Adaptör takılıyken bir uygulama veya GameMode oyunu çalıştığı sürece güç profilini geçici olarak değiştir.</translation></message>
+        <message><source>Save to update the desktop shortcut.</source><translation>Masaüstü kısayolunu güncellemek için kaydedin.</translation></message>
+        <message><source>Waiting for the desktop to register the shortcut. Confirm its dialog if one opens.</source><translation>Masaüstünün kısayolu kaydetmesi bekleniyor. Onay penceresi açılırsa işlemi onaylayın.</translation></message>
+        <message><source>Desktop binding: %1</source><translation>Masaüstünde atanan kısayol: %1</translation></message>
+        <message><source>The desktop did not confirm the shortcut. Change it on the desktop or save a different key.</source><translation>Masaüstü kısayolu onaylamadı. Masaüstünde değiştirin veya farklı bir tuş kaydedin.</translation></message>
+        <message><source>The desktop has not assigned a key.</source><translation>Masaüstü henüz bir tuş atamadı.</translation></message>
+        <message><source>Automatic app and game rules</source><translation>Otomatik uygulama ve oyun kuralları</translation></message>
+        <message><source>On AC power, the first matching rule temporarily switches the power profile. When nothing matches, Centurion returns to the AC scene. A compatible scene changes only a standard power profile. GameMode matches games that request Feral GameMode. Select a row by its number to move or remove it.</source><translation>Adaptör takılıyken ilk eşleşen kural güç profilini geçici olarak değiştirir. Eşleşme kalmayınca Centurion adaptör sahnesine döner. Uyumlu sahneler yalnızca standart bir güç profilini değiştirir. GameMode, Feral GameMode isteyen oyunları algılar. Bir kuralı taşımak veya kaldırmak için satır numarasına tıklayın.</translation></message>
+        <message><source>Enable automatic switching with the power source</source><translation>Güç kaynağına göre otomatik geçişi etkinleştir</translation></message>
+        <message><source>AC scene</source><translation>Adaptör sahnesi</translation></message>
+        <message><source>Activate the AC scene now</source><translation>Adaptör sahnesini şimdi etkinleştir</translation></message>
+        <message><source>Applies the selected AC scene using the normal automatic switching checks.</source><translation>Seçili adaptör sahnesini otomatik geçiş kontrollerini kullanarak uygular.</translation></message>
+        <message><source>%1 (%2)</source><translation>%1 (%2)</translation></message>
+        <message><source>Create a %1 scene</source><translation>%1 sahnesi oluştur</translation></message>
+        <message><source>Choose a scene…</source><translation>Bir sahne seçin…</translation></message>
+        <message><source>%1 (unavailable for rules)</source><translation>%1 (kurallarda kullanılamıyor)</translation></message>
+        <message><source>When</source><translation>Tetikleyici</translation></message>
+        <message><source>Process</source><translation>Süreç</translation></message>
+        <message><source>Use this scene</source><translation>Uygulanacak sahne</translation></message>
+        <message><source>Any GameMode game</source><translation>Herhangi bir GameMode oyunu</translation></message>
+        <message><source>An app is running</source><translation>Bir uygulama çalışıyor</translation></message>
+        <message><source>A specific GameMode game</source><translation>Belirli bir GameMode oyunu</translation></message>
+        <message><source>Pick a running process or enter its exact Linux process name (up to 15 UTF-8 bytes).</source><translation>Çalışan bir süreç seçin veya Linux süreç adını tam olarak yazın (en fazla 15 UTF-8 baytı).</translation></message>
+        <message><source>Add rule</source><translation>Kural ekle</translation></message>
+        <message><source>Remove rule</source><translation>Kuralı kaldır</translation></message>
+        <message><source>Move up</source><translation>Yukarı taşı</translation></message>
+        <message><source>Move down</source><translation>Aşağı taşı</translation></message>
+        <message><source>Rule %1 needs a compatible scene and, when required, an exact process name of at most 15 UTF-8 bytes.</source><translation>%1. kural için uyumlu bir sahne ve gerekirse en fazla 15 UTF-8 baytlık tam süreç adı gerekli.</translation></message>
+        <message><source>Rule %1 is covered by an earlier rule. Move it above the general rule or remove the duplicate.</source><translation>%1. kuralı daha önceki bir kural kapsıyor. Genel kuralın üstüne taşıyın veya yinelenen kuralı kaldırın.</translation></message>
+        <message><source>Choose a compatible AC scene so Centurion can restore your power profile when the rule ends.</source><translation>Kural sona erdiğinde Centurion güç profilini geri yükleyebilsin diye uyumlu bir adaptör sahnesi seçin.</translation></message>
+        <message><source>Switch power profiles while an app or GameMode game runs.</source><translation>Bir uygulama veya GameMode oyunu çalışırken güç profilini değiştir.</translation></message>
+        <message><source>Paused</source><translation>Duraklatıldı</translation></message>
+        <message><source>Automatic switching is off</source><translation>Otomatik geçiş kapalı</translation></message>
+        <message><source>Choose a compatible AC scene</source><translation>Uyumlu bir adaptör sahnesi seçin</translation></message>
+        <message><source>Waiting for AC power</source><translation>Adaptörün takılması bekleniyor</translation></message>
+        <message><source>Rule active: %1</source><translation>Kural etkin: %1</translation></message>
+        <message><source>Waiting for AC scene: %1</source><translation>Adaptör sahnesinin etkinleşmesi bekleniyor: %1</translation></message>
+        <message><source>AC scene: %1</source><translation>Adaptör sahnesi: %1</translation></message>
+        <message numerus="yes"><source>%n rule(s)</source><translation><numerusform>%n kural</numerusform></translation></message>
         <message>
             <source>%1 — %2</source>
             <translation>%1 — %2</translation>
@@ -8719,6 +8759,21 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
 </context>
     <context>
         <name>BackupPage</name>
+        <message><source>Folder</source><translation>Klasör</translation></message>
+        <message><source>Folder for configuration backups</source><translation>Yapılandırma yedeklerinin klasörü</translation></message>
+        <message><source>Open folder</source><translation>Klasörü aç</translation></message>
+        <message><source>Could not open the backup folder.</source><translation>Yedek klasörü açılamadı.</translation></message>
+        <message><source>Backup contents</source><translation>Yedek içeriği</translation></message>
+        <message><source>Verify selected</source><translation>Seçilenleri doğrula</translation></message>
+        <message><source>Read the selected archives end to end and record the result in Notes.</source><translation>Seçili arşivleri baştan sona oku ve sonucu Notlar sütununa kaydet.</translation></message>
+        <message><source>Distribution</source><translation>Dağıtım</translation></message>
+        <message><source>Every</source><translation>Aralık</translation></message>
+        <message><source>Automatic backup</source><translation>Otomatik yedek</translation></message>
+        <message><source>Archive actions</source><translation>Arşiv işlemleri</translation></message>
+        <message><source>%1 free in the backup destination</source><translation>Yedekleme hedefinde %1 boş alan</translation></message>
+        <message><source>Free space unavailable</source><translation>Boş alan bilgisi alınamadı</translation></message>
+        <message><source>Backup folder not found</source><translation>Yedek klasörü bulunamadı</translation></message>
+        <message><source>Choose an absolute backup folder path</source><translation>Yedek klasörü için tam bir yol seçin</translation></message>
         <message>
             <source>After a successful image, older image sets in this folder beyond this count are deleted. A set is a full image with its increments, removed whole.</source>
             <translation>Başarılı bir imajdan sonra bu klasörde bu sayıyı aşan eski imaj takımları silinir. Takım, tam imaj ile artımlarıdır ve bütün olarak silinir.</translation>
@@ -11421,6 +11476,18 @@ Optimizations preset - those knobs are what is measured).</source>
         <message>
             <source>★ Use for games</source>
             <translation>★ Oyunlarda kullan</translation>
+        </message>
+        <message>
+            <source>★ Clear game preset</source>
+            <translation>★ Oyun ön ayarını kaldır</translation>
+        </message>
+        <message>
+            <source>Clear the default game preset selection.</source>
+            <translation>Varsayılan oyun ön ayarı seçimini kaldır.</translation>
+        </message>
+        <message>
+            <source>Default game preset cleared.</source>
+            <translation>Varsayılan oyun ön ayarı seçimi kaldırıldı.</translation>
         </message>
         <message>
             <source>⏻ Apply at boot</source>
@@ -16126,6 +16193,7 @@ Bu değişiklikler kararlılığı azaltabilir, sıcaklığı veya boşta güç 
 </context>
     <context>
         <name>KeyboardView</name>
+        <message><source>Read-only keyboard layout</source><translation>Salt okunur klavye düzeni</translation></message>
         <message>
             <location filename="../src/lightingtab.cpp"/>
             <source>Keyboard lighting layout</source>
@@ -24532,6 +24600,14 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
     </context>
     <context>
         <name>diagnostictools</name>
+        <message><source>System Model</source><translation>Sistem modeli</translation></message>
+        <message><source>Motherboard</source><translation>Anakart</translation></message>
+        <message><source>CPU Model</source><translation>İşlemci modeli</translation></message>
+        <message><source>CPU Architecture</source><translation>İşlemci mimarisi</translation></message>
+        <message><source>Kernel-visible RAM (KiB)</source><translation>Çekirdeğin gördüğü RAM (KiB)</translation></message>
+        <message><source>EC Firmware</source><translation>EC üretici yazılımı</translation></message>
+        <message><source>Save a baseline to compare loaded modules.</source><translation>Yüklü modülleri karşılaştırmak için bir referans kaydedin.</translation></message>
+        <message><source>No module changes since the baseline.</source><translation>Referans kaydedildiğinden beri modüllerde değişiklik yok.</translation></message>
         <message><source>%1 returned inconsistent EDID data during capture</source><translation>%1 yakalama sırasında tutarsız EDID verisi döndürdü</translation></message>
         <message>
             <source>A general refresh range is not proof of VRR support. Check explicit Adaptive-Sync capability and the compositor or driver.</source>
@@ -25449,6 +25525,24 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
 </context>
     <context>
         <name>DiagReportView</name>
+        <message><source>Module Changes</source><translation>Modül değişiklikleri</translation></message>
+        <message><source>Devices &amp; WMI</source><translation>Aygıtlar ve WMI</translation></message>
+        <message><source>Kernel Events</source><translation>Çekirdek olayları</translation></message>
+        <message><source>Firmware Settings</source><translation>Üretici yazılımı ayarları</translation></message>
+        <message><source>ACPI Tables</source><translation>ACPI tabloları</translation></message>
+        <message><source>Hardware Device Tree</source><translation>Donanım Aygıt Ağacı</translation></message>
+        <message><source>Parameters</source><translation>Parametreler</translation></message>
+        <message><source>Discovered Module Parameters</source><translation>Keşfedilen modül parametreleri</translation></message>
+        <message><source>Copy parameter names</source><translation>Parametre adlarını kopyala</translation></message>
+        <message><source>Copy the selected parameter names for modprobe.d (Ctrl+C).</source><translation>Seçili parametre adlarını modprobe.d için kopyala (Ctrl+C).</translation></message>
+        <message><source>Overview</source><translation>Genel bakış</translation></message>
+        <message><source>Modes &amp; Timing</source><translation>Modlar ve zamanlama</translation></message>
+        <message><source>EDID Inspector</source><translation>EDID inceleyicisi</translation></message>
+        <message><source>RAM &amp; Swap</source><translation>RAM ve takas</translation></message>
+        <message><source>NUMA</source><translation>NUMA</translation></message>
+        <message><source>CPU &amp; Cache</source><translation>CPU ve önbellek</translation></message>
+        <message><source>Memory Devices</source><translation>Bellek aygıtları</translation></message>
+        <message><source>Technical Details</source><translation>Teknik ayrıntılar</translation></message>
         <message>
             <source>This snapshot is no longer in the archive.</source>
             <translation>Bu anlık görüntü artık arşivde yok.</translation>
@@ -26872,6 +26966,13 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
     </context>
     <context>
         <name>LightingTab</name>
+        <message><source>Read the current lighting settings from the keyboard</source><translation>Klavyenin geçerli aydınlatma ayarlarını oku</translation></message>
+        <message><source>Detect layout again</source><translation>Düzeni yeniden algıla</translation></message>
+        <message><source>Read the key map again if the keyboard has been replaced.</source><translation>Klavye değiştirildiyse tuş haritasını yeniden oku.</translation></message>
+        <message><source>Saved keyboard layout · read-only until the keyboard can be accessed.</source><translation>Kayıtlı klavye düzeni · klavyeye erişilene kadar salt okunur.</translation></message>
+        <message><source>Saved keyboard layout · unlock Centurion to edit key effects.</source><translation>Kayıtlı klavye düzeni · tuş efektlerini düzenlemek için Centurion kilidini açın.</translation></message>
+        <message><source>The controller did not return a valid keyboard layout.</source><translation>Denetleyici geçerli bir klavye düzeni döndürmedi.</translation></message>
+        <message><source>Could not save the keyboard layout: %1</source><translation>Klavye düzeni kaydedilemedi: %1</translation></message>
         <message>
             <location filename="work/gui/src/lightingtab.cpp" line="0"/>
             <source>Administrator rights released. Use them again to read or change the keyboard.</source>
@@ -30221,4 +30322,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>%1 Yeniden deneniyor…</translation>
     </message>
 </context>
+    <context>
+        <name>GlobalShortcuts</name>
+        <message><source>Apply scene %1</source><translation>%1 sahnesini uygula</translation></message>
+    </context>
 </TS>
