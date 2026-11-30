@@ -397,10 +397,11 @@ void ConfigPage::tableToText() {
         QStringList c;
         for (int i = 0; i < cells; ++i) c << (table_->item(r, i) ? table_->item(r, i)->text() : QString());
         if (c.value(0).trimmed().isEmpty()) continue;
-        const int line = table_->item(r, 0) ? table_->item(r, 0)->data(Qt::UserRole).toInt() : -1;
-        if (line >= 0 && table_->item(r, 0)->data(Qt::UserRole).isValid()) {
-            const auto &entry = entries_.constFind(line).value();
-            byLine.insert(line, c == entry.cells ? base_.mid(line, entry.end - line).join(QLatin1Char('\n')) : format(f.kind, c));
+        const auto *item = table_->item(r, 0);
+        bool hasLine = false;
+        const int line = item ? item->data(Qt::UserRole).toInt(&hasLine) : -1;
+        if (auto entry = hasLine ? entries_.constFind(line) : entries_.cend(); entry != entries_.cend()) {
+            byLine.insert(line, c == entry->cells ? base_.mid(line, entry->end - line).join(QLatin1Char('\n')) : format(f.kind, c));
         } else added << format(f.kind, c);
     }
     // Comments and lines the table does not show stay where they were; removed rows drop their line.

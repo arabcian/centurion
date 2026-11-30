@@ -265,11 +265,11 @@ int main(int argc, char **argv) {
     put(QStringLiteral("/proc/driver/nvidia/params"), "DynamicPowerManagement: 2\nPreserveVideoMemoryAllocations: 0\n");
     const auto nvidia = diagnostictools::nvidiaParams(root);
     CHECK(nvidia.verdict() == Level::Ok);  // 0x02 = 2, modeset 1 = Y
-    const auto rows = nvidia.tables.first().rows;
-    CHECK(std::any_of(rows.cbegin(), rows.cend(), [](const auto &row) {
+    const auto nvidiaRows = nvidia.tables.first().rows;
+    CHECK(std::any_of(nvidiaRows.cbegin(), nvidiaRows.cend(), [](const auto &row) {
         return row.at(0) == QStringLiteral("nvidia_uvm/uvm_debug") && row.at(3) == QStringLiteral("0");
     }));
-    CHECK(std::any_of(rows.cbegin(), rows.cend(), [](const auto &row) {
+    CHECK(std::any_of(nvidiaRows.cbegin(), nvidiaRows.cend(), [](const auto &row) {
         return row.at(0) == QStringLiteral("nvidia_fs/debug") && row.at(2) == QStringLiteral("/proc/cmdline");
     }));
     put(QStringLiteral("/proc/driver/nvidia/params"), "DynamicPowerManagement: 3\n");
