@@ -27152,6 +27152,10 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
     <context>
         <name>theme</name>
         <message>
+            <source>Follow KDE Plasma</source>
+            <translation>KDE Plasma’yı izle</translation>
+        </message>
+        <message>
             <source>Custom palette</source>
             <translation>Özel palet</translation>
         </message>

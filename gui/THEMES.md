@@ -2,6 +2,8 @@
 
 The Home screen **Theme** selector controls the look of the entire Qt application, for both the **Experimental** and **Classic** interfaces. Pick a theme to apply it in place. The selector, gallery and valid custom palette save use the same live preference path; changing UI mode, density, typography or language is still a separate restart preference. Legacy diagnostic rich text and cached brushes/icons may still need presentation migration. The selection is saved in `~/.config/centurion/gui.ini` under the `theme` key.
 
+In a KDE Plasma session, choose **Follow KDE Plasma** to use the desktop’s active color scheme and accent in Centurion. Centurion reads KDE’s settings, adapts the colors for its controls and charts, and updates them in place after a desktop theme change. If the KDE color settings are unavailable, Centurion uses Graphite until it can read them again. Choosing a built-in or custom Centurion palette turns off following.
+
 Centurion keeps all 36 previous themes (the original 21 plus 15 community presets) and their saved IDs. Those 15 community presets are:
 
 | New theme | Appearance |

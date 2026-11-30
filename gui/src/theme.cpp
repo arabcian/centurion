@@ -2,6 +2,9 @@
 #include "palettecontrast.h"
 #include <QElapsedTimer>
 #include <QApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QFontMetrics>
 #include <QFontDatabase>
 #include <algorithm>
@@ -11,12 +14,16 @@
 #include <cmath>
 #include <utility>
 #include <QPalette>
+#include <QPointer>
 #include <QProxyStyle>
 #include <QSettings>
+#include <QSet>
+#include <QStandardPaths>
 #include <QRegularExpression>
 #include <array>
 #include <QStyleFactory>
 #include <QThread>
+#include <QTimer>
 
 namespace theme {
 
@@ -150,6 +157,8 @@ const Palette PALETTES[] = {
         "#dedede", "#bcbcbc", "#a0a0a0", "#9bc8b4", "#5b8873", "#a4ce9a", "#e5c78b", "#e8a19e", "#8a4846", "#99c7da", "#c5acd9"}},
 };
 QString g_current = QStringLiteral("graphite");
+const auto PLASMA_ID = QStringLiteral("plasma");
+QStringList g_plasmaColors;
 // Stable addresses for every semantic token, including repeated custom colors.
 // Token contents may change only on the GUI thread.
 std::array<std::array<char, 8>, 19> activeStorage{};
@@ -166,10 +175,21 @@ std::function<bool()> g_restartGuard;
 QSettings settings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
 }
+
+bool plasmaSession() {
+    const auto desktops = qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(QLatin1Char(':'));
+    return desktops.contains(QStringLiteral("KDE"), Qt::CaseInsensitive)
+        || desktops.contains(QStringLiteral("Plasma"), Qt::CaseInsensitive)
+        || qEnvironmentVariable("KDE_FULL_SESSION") == QLatin1String("true");
+}
+
+QStringList plasmaPalette(QStringList *sources = nullptr);
 } // namespace
 
 QList<QPair<QString, QString>> themes() {
     QList<QPair<QString, QString>> out;
+    if (plasmaSession())
+        out.append({PLASMA_ID, QCoreApplication::translate("theme", "Follow KDE Plasma")});
     for (const Palette &p : PALETTES) out.append({QString::fromLatin1(p.id), QString::fromLatin1(p.name)});
     if (validCustomPalette(settings().value(QStringLiteral("customTheme/colors")).toStringList()))
         out.append({QStringLiteral("custom"), QCoreApplication::translate("theme", "Custom palette")});
@@ -179,6 +199,7 @@ QStringList paletteTokenNames() {
     return {"BG0", "BG1", "BG2", "BG3", "BG4", "WELL", "BORDER", "BORDER_SOFT", "FG", "FG_DIM", "MUTED", "ACCENT", "ACCENT_SOFT", "OK", "WARN", "DANGER", "DANGER_SOFT", "INFO", "PURPLE"};
 }
 static QStringList lookupPalette(const QString &id) {
+    if (id == PLASMA_ID) return plasmaSession() ? plasmaPalette() : QStringList{};
     if (id == QLatin1String("custom")) {
         const auto colors = settings().value(QStringLiteral("customTheme/colors")).toStringList();
         return validCustomPalette(colors) ? colors : QStringList{};
@@ -322,6 +343,7 @@ static bool setTokens(const QString &id, const QStringList &colors) {
         *tok[i] = activeStorage[i].data();
     }
     g_current = id;
+    g_plasmaColors = id == PLASMA_ID ? colors : QStringList{};
     return true;
 }
 
@@ -461,11 +483,97 @@ static QPalette palette() {
 
 /// `a` moved towards `b` by `t` (0..1), as #rrggbb: derived surfaces that stay
 /// inside each palette's own hue instead of a fixed grey.
-static QString mix(const char *a, const char *b, double t) {
-    const QColor x(QString::fromLatin1(a)), y(QString::fromLatin1(b));
+static QString mix(const QColor &x, const QColor &y, double t) {
     auto ch = [t](int p, int q) { return int(p + (q - p) * t + 0.5); };
     return QColor(ch(x.red(), y.red()), ch(x.green(), y.green()), ch(x.blue(), y.blue())).name();
 }
+static QString mix(const char *a, const char *b, double t) {
+    return mix(QColor(QString::fromLatin1(a)), QColor(QString::fromLatin1(b)), t);
+}
+
+namespace {
+QColor kdeColor(const QVariant &value) {
+    const auto rgb = value.toStringList();
+    if (rgb.size() != 3 && rgb.size() != 4) return {};
+    std::array<int, 4> channels{0, 0, 0, 255};
+    for (qsizetype i = 0; i < rgb.size(); ++i) {
+        bool ok = false;
+        const int channel = rgb[i].toInt(&ok);
+        if (!ok || channel < 0 || channel > 255) return {};
+        channels[i] = channel;
+    }
+    // KDE uses transparent AccentColor to request the scheme's own accent.
+    return channels[3] == 255 ? QColor(channels[0], channels[1], channels[2]) : QColor{};
+}
+
+QStringList plasmaPalette(QStringList *sources) {
+    const auto configDirs = QStandardPaths::standardLocations(QStandardPaths::GenericConfigLocation);
+    QStringList paths;
+    for (const auto &dir : configDirs) paths << QDir(dir).filePath(QStringLiteral("kdeglobals"));
+    if (!configDirs.isEmpty())
+        paths.insert(1, QDir(configDirs.first()).filePath(QStringLiteral("kdedefaults/kdeglobals")));
+    QVariantMap values;
+    auto read = [&values](const QString &path) {
+        if (!QFileInfo(path).isFile()) return;
+        QSettings config(path, QSettings::IniFormat);
+        for (const auto &key : config.allKeys())
+            if (!values.contains(key)) values.insert(key, config.value(key));
+    };
+    for (const auto &path : paths) read(path);
+
+    // QSettings exposes a file's [General] entries as top-level keys.
+    auto locate = [](const QString &pattern, const QString &name) {
+        if (name.isEmpty() || name == QLatin1String(".") || name == QLatin1String("..")
+            || name.contains(QLatin1Char('/'))) return QString{};
+        return QStandardPaths::locate(QStandardPaths::GenericDataLocation, pattern.arg(name));
+    };
+    const auto schemeName = values.value(QStringLiteral("ColorScheme")).toString();
+    const auto schemePattern = QStringLiteral("color-schemes/%1.colors");
+    QString scheme = locate(schemePattern, schemeName);
+    if (scheme.isEmpty()) {
+        const auto package = values.value(QStringLiteral("KDE/LookAndFeelPackage")).toString();
+        scheme = locate(QStringLiteral("plasma/look-and-feel/%1/contents/colors"), package);
+    }
+    if (scheme.isEmpty()) scheme = locate(schemePattern, QStringLiteral("BreezeLight"));
+    if (scheme.isEmpty()) scheme = locate(schemePattern, QStringLiteral("Breeze"));
+    if (!scheme.isEmpty()) { paths << scheme; read(scheme); }
+    if (sources) *sources = paths;
+
+    auto color = [&values](const char *key, const QColor &fallback = {}) {
+        const QColor found = kdeColor(values.value(QString::fromLatin1(key)));
+        return (found.isValid() ? found : fallback);
+    };
+    const QColor window = color("Colors:Window/BackgroundNormal", color("Colors:View/BackgroundNormal"));
+    if (!window.isValid()) return lookupPalette(QStringLiteral("graphite"));
+
+    const QColor text = color("Colors:Window/ForegroundNormal",
+                              color("Colors:View/ForegroundNormal", contrastingTextColor(window)));
+    const QColor lightOrDarkText = contrastingTextColor(window);
+    const auto defaults = lookupPalette(lightOrDarkText == QColor(Qt::black)
+                                           ? QStringLiteral("catppuccin-latte") : QStringLiteral("graphite"));
+    const QColor accent = color("AccentColor", color("Colors:Selection/BackgroundNormal", QColor(defaults[11])));
+    const QColor button = color("Colors:Button/BackgroundNormal", window);
+    const QColor view = color("Colors:View/BackgroundNormal", window);
+    QStringList colors{
+        window.name(), mix(window, button, 0.5), button.name(),
+        mix(button, text, 0.06), mix(button, text, 0.12), view.name(),
+        mix(window, text, 0.22), mix(window, text, 0.12), text.name(),
+        mix(text, window, 0.18), color("Colors:Window/ForegroundInactive", text).name(),
+        accent.name(), accent.name(),
+        color("Colors:View/ForegroundPositive", QColor(defaults[13])).name(),
+        color("Colors:View/ForegroundNeutral", QColor(defaults[14])).name(),
+        color("Colors:View/ForegroundNegative", QColor(defaults[15])).name(),
+        defaults[16],
+        color("Colors:View/ForegroundLink", QColor(defaults[17])).name(),
+        color("Colors:View/ForegroundVisited", QColor(defaults[18])).name()
+    };
+    // A scheme can pair light and dark surfaces with different text colors.
+    // Centurion shares its text tokens across surfaces, so keep them compatible.
+    for (qsizetype i = 1; i <= 5; ++i)
+        if (contrastRatio(lightOrDarkText, QColor(colors[i])) < 4.5) colors[i] = colors[0];
+    return repairPaletteContrast(colors).value_or(defaults);
+}
+} // namespace
 
 int brandInset() {
     // Same font the style sheet gives QLabel#appWordmark (family from the desktop).
@@ -976,8 +1084,6 @@ void applyBase(QApplication &app) {
     app.setPalette(palette());
 }
 
-void applySheet(QApplication &app) { app.setStyleSheet(stylesheet()); }
-
 // Refresh presentation only; do not reconstruct pages or invoke hardware probes.
 static bool applyPaletteSnapshot(QApplication &app, const QString &id, const QStringList &colors) {
     if (QThread::currentThread() != app.thread() || g_refreshing) return false;
@@ -993,6 +1099,61 @@ static bool applyPaletteSnapshot(QApplication &app, const QString &id, const QSt
     g_lastLiveRefreshNanos = timer.nsecsElapsed();
     g_refreshing = false;
     return true;
+}
+
+namespace {
+class PlasmaWatcher final : public QObject {
+public:
+    explicit PlasmaWatcher(QApplication &app) : QObject(&app) {
+        refresh_.setSingleShot(true);
+        refresh_.setInterval(150);
+        auto schedule = [this] { refresh_.start(); };
+        connect(&watcher_, &QFileSystemWatcher::fileChanged, this, schedule);
+        connect(&watcher_, &QFileSystemWatcher::directoryChanged, this, schedule);
+        connect(&refresh_, &QTimer::timeout, this, [this, &app] {
+            QStringList sources;
+            const auto colors = plasmaPalette(&sources);
+            watch(sources);
+            if (colors != g_plasmaColors && !applyPaletteSnapshot(app, PLASMA_ID, colors))
+                refresh_.start();
+        });
+        refresh_.start();
+    }
+
+private:
+    void watch(const QStringList &sources) {
+        QSet<QString> wanted;
+        for (const auto &path : sources) {
+            const QFileInfo file(path);
+            if (file.isFile()) wanted.insert(path);
+            // Atomic replacement removes the file watch. Its directory also
+            // reports creation of a missing file or kdedefaults directory.
+            QDir dir = file.dir();
+            while (!dir.exists() && !dir.isRoot()) dir = QFileInfo(dir.absolutePath()).dir();
+            if (dir.exists()) wanted.insert(dir.absolutePath());
+        }
+        const auto paths = watcher_.files() + watcher_.directories();
+        const QSet<QString> existing(paths.cbegin(), paths.cend());
+        const auto removed = (existing - wanted).values();
+        const auto added = (wanted - existing).values();
+        if (!removed.isEmpty()) watcher_.removePaths(removed);
+        if (!added.isEmpty() && watcher_.addPaths(added).size() < added.size())
+            refresh_.start(); // Recheck once after subscribing to new paths.
+    }
+
+    QFileSystemWatcher watcher_;
+    QTimer refresh_;
+};
+}
+
+void applySheet(QApplication &app) {
+    app.setStyleSheet(stylesheet());
+    static QPointer<PlasmaWatcher> watcher;
+    if (g_current == PLASMA_ID) {
+        if (!watcher) watcher = new PlasmaWatcher(app);
+    } else {
+        delete watcher.data();
+    }
 }
 
 bool applyLivePalette(QApplication &app, const QString &id) {
