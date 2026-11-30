@@ -7,8 +7,8 @@
 //! GNOME on Wayland has no such command-line tool before gdctl; it reports "unsupported" and the scene's
 //! Run command stays the way to do it there.
 //!
-//! Only the internal panel (eDP / LVDS / DSI) is touched, and only its refresh rate: the resolution stays
-//! the current one and the closest offered rate at that resolution is picked.
+//! Only the internal panel (eDP / LVDS / DSI) is touched. Scene refresh changes
+//! retain the current resolution; explicit mode changes select an advertised mode.
 //!
 //! Screen brightness (Scenes, after the run command) is the internal panel's backlight in
 //! /sys/class/backlight, stored as a percentage so a scene means the same on any panel. Still as the user:
@@ -36,14 +36,22 @@ impl Backend {
 pub struct Mode { pub id: String, pub width: u32, pub height: u32, pub refresh: f64, pub current: bool }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Output { pub name: String, pub enabled: bool, pub modes: Vec<Mode> }
+pub struct Output {
+    pub name: String,
+    pub enabled: bool,
+    pub modes: Vec<Mode>,
+    pub scale: Option<f64>,
+    pub hdr: Option<bool>,
+    pub wcg: Option<bool>,
+    pub color_profile: bool,
+}
 
 pub fn is_internal(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n.starts_with("edp") || n.starts_with("lvds") || n.starts_with("dsi")
 }
 
-fn in_path(prog: &str) -> bool {
+pub(crate) fn in_path(prog: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| {
         let f = d.join(prog);
         std::fs::metadata(&f).is_ok_and(|m| m.is_file())
@@ -63,9 +71,9 @@ pub fn detect() -> Option<Backend> {
 }
 
 /// Runs a tool with a hard time limit (a compositor that does not answer must not hang a scene).
-fn run(prog: &str, args: &[&str], limit: Duration) -> Result<String, String> {
+pub(crate) fn run(prog: &str, args: &[&str], limit: Duration) -> Result<String, String> {
     let start = Instant::now();
-    let mut child = Command::new(prog).args(args).stdin(Stdio::null())
+    let mut child = Command::new(prog).args(args).env("LC_ALL", "C").stdin(Stdio::null())
         .stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0)
         .spawn().map_err(|e| format!("{prog}: {e}"))?;
     let mut stdout = child.stdout.take().unwrap();
@@ -137,7 +145,11 @@ pub fn parse_kscreen(text: &str) -> Vec<Output> {
                 refresh: m["refreshRate"].as_f64()?, id,
             })
         }).collect();
-        Output { name: o["name"].as_str().unwrap_or("").to_owned(), enabled: o["enabled"] != false, modes }
+        Output {
+            name: o["name"].as_str().unwrap_or("").to_owned(), enabled: o["enabled"] != false, modes,
+            scale: o["scale"].as_f64(), hdr: o["hdr"].as_bool(), wcg: o["wcg"].as_bool(),
+            color_profile: o["iccProfilePath"].is_string(),
+        }
     }).filter(|o| !o.name.is_empty()).collect()
 }
 
@@ -147,6 +159,10 @@ pub fn parse_wlr(text: &str) -> Vec<Output> {
     v.as_array().into_iter().flatten().map(|o| Output {
         name: o["name"].as_str().unwrap_or("").to_owned(),
         enabled: o["enabled"] != false,
+        scale: o["scale"].as_f64(),
+        hdr: None,
+        wcg: None,
+        color_profile: false,
         modes: o["modes"].as_array().into_iter().flatten().filter_map(|m| {
             let (w, h, r) = (m["width"].as_u64()? as u32, m["height"].as_u64()? as u32, m["refresh"].as_f64()?);
             Some(Mode { id: format!("{w}x{h}@{r:.6}Hz"), width: w, height: h, refresh: r, current: m["current"] == true })
@@ -164,7 +180,7 @@ pub fn parse_xrandr(text: &str) -> Vec<Output> {
             // Anything else (a disconnected output, the "Screen 0:" line) gets a nameless sentinel so its mode
             // lines are not attached to the output before it.
             let keep = state == "connected";
-            outs.push(Output { name: if keep { name.to_owned() } else { String::new() }, enabled: keep && line.contains('+'), modes: Vec::new() });
+            outs.push(Output { name: if keep { name.to_owned() } else { String::new() }, enabled: keep && line.contains('+'), modes: Vec::new(), scale: None, hdr: None, wcg: None, color_profile: false });
             continue;
         }
         let Some(o) = outs.last_mut() else { continue };
@@ -177,7 +193,7 @@ pub fn parse_xrandr(text: &str) -> Vec<Output> {
             let current = r.contains('*');
             let num: String = r.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
             if let Ok(rate) = num.parse::<f64>() {
-                o.modes.push(Mode { id: format!("{w}x{h}@{num}"), width: w, height: h, refresh: rate, current });
+                o.modes.push(Mode { id: format!("{res}@{num}"), width: w, height: h, refresh: rate, current });
             }
         }
     }
@@ -220,8 +236,26 @@ pub fn set_refresh(hz: f64) -> Result<String, String> {
     let b = detect().ok_or("no supported display tool for this session (KDE kscreen-doctor, wlr-randr or X11 xrandr)")?;
     let outs = outputs(b)?;
     let o = panel(&outs).ok_or("no enabled internal panel (eDP) found")?;
-    let m = pick(o, hz).ok_or("the panel reports no current mode")?.clone();
-    if m.current { return Ok(format!("{} already at {:.0} Hz", o.name, m.refresh)); }
+    let m = pick(o, hz).ok_or("the panel reports no current mode")?;
+    apply_mode(b, o, m)
+}
+
+fn exact_mode(o: &Output, width: u32, height: u32, hz: f64) -> Option<&Mode> {
+    o.modes.iter().filter(|m| {
+        m.width == width && m.height == height && (m.refresh - hz).abs() < 0.015
+    }).min_by(|a, b| (a.refresh - hz).abs().total_cmp(&(b.refresh - hz).abs()))
+}
+
+pub fn set_mode(width: u32, height: u32, hz: f64) -> Result<String, String> {
+    let b = detect().ok_or("no supported display tool for this session")?;
+    let outs = outputs(b)?;
+    let o = panel(&outs).ok_or("no enabled internal panel found")?;
+    let m = exact_mode(o, width, height, hz).ok_or("the panel does not advertise that resolution and refresh rate")?;
+    apply_mode(b, o, m)
+}
+
+fn apply_mode(b: Backend, o: &Output, m: &Mode) -> Result<String, String> {
+    if m.current { return Ok(format!("{} already at {}x{} @ {:.2} Hz", o.name, m.width, m.height, m.refresh)); }
     let limit = Duration::from_secs(8);
     match b {
         Backend::KScreen => run("kscreen-doctor", &[&format!("output.{}.mode.{}", o.name, m.id)], limit)?,
@@ -232,6 +266,40 @@ pub fn set_refresh(hz: f64) -> Result<String, String> {
         }
     };
     Ok(format!("{} → {}x{} @ {:.0} Hz", o.name, m.width, m.height, m.refresh))
+}
+
+pub fn set_scale(scale: f64) -> Result<String, String> {
+    if !(0.5..=4.0).contains(&scale) { return Err("scale must be between 0.5 and 4".into()); }
+    let b = detect().ok_or("no supported display tool for this session")?;
+    let outs = outputs(b)?;
+    let o = panel(&outs).ok_or("no enabled internal panel found")?;
+    if o.scale.is_none() { return Err("per-panel scaling is unavailable in this session".into()); }
+    let limit = Duration::from_secs(8);
+    match b {
+        Backend::KScreen => run(b.name(), &[&format!("output.{}.scale.{scale}", o.name)], limit)?,
+        Backend::Wlr => run(b.name(), &["--output", &o.name, "--scale", &scale.to_string()], limit)?,
+        Backend::Xrandr => return Err("per-panel DPI scaling is unavailable through XRandR".into()),
+    };
+    Ok(format!("{} scale requested: {}%", o.name, scale * 100.0))
+}
+
+pub enum ColorSetting { Hdr, WideGamut, PanelColorProfile }
+
+pub fn set_color(setting: ColorSetting, enabled: bool) -> Result<String, String> {
+    let b = detect().filter(|b| *b == Backend::KScreen).ok_or("this color control requires KDE Plasma")?;
+    let outs = outputs(b)?;
+    let o = panel(&outs).ok_or("no enabled internal panel found")?;
+    let toggle = if enabled { "enable" } else { "disable" };
+    let (key, action, available) = match setting {
+        ColorSetting::Hdr => ("hdr", toggle, o.hdr.is_some()),
+        ColorSetting::WideGamut => ("wcg", toggle, o.wcg.is_some()),
+        ColorSetting::PanelColorProfile => (
+            "colorProfileSource", if enabled { "EDID" } else { "sRGB" }, o.color_profile
+        ),
+    };
+    if !available { return Err(format!("the compositor does not expose {key} for this panel")); }
+    run(b.name(), &[&format!("output.{}.{key}.{action}", o.name)], Duration::from_secs(8))?;
+    Ok(format!("{} {key}: {action}", o.name))
 }
 
 /// `centurion-display list` reply.
@@ -245,8 +313,12 @@ pub fn list_json() -> Value {
             None => json!({"ok": false, "backend": b.name(), "error": "no enabled internal panel (eDP) found"}),
             Some(o) => {
                 let (res, rates, cur) = panel_rates(o);
+                let modes: Vec<_> = o.modes.iter().map(|m| json!({
+                    "width": m.width, "height": m.height, "refresh": m.refresh, "current": m.current,
+                })).collect();
                 json!({"ok": true, "backend": b.name(), "output": o.name, "resolution": res.map(|(w, h)| format!("{w}x{h}")),
-                       "rates": rates, "current": cur})
+                       "rates": rates, "current": cur, "modes": modes, "scale": o.scale, "hdr": o.hdr, "wcg": o.wcg,
+                       "color_profile": o.color_profile})
             }
         },
     }
@@ -349,6 +421,7 @@ mod tests {
     #[test]
     fn kscreen() {
         let t = r#"{"outputs":[{"name":"eDP-1","connected":true,"enabled":true,"currentModeId":"2",
+            "scale":1.25,"hdr":false,"wcg":true,"iccProfilePath":"",
             "modes":[{"id":"1","refreshRate":60.0,"size":{"width":2560,"height":1600}},
                      {"id":"2","refreshRate":240.01,"size":{"width":2560,"height":1600}},
                      {"id":"3","refreshRate":60.0,"size":{"width":1920,"height":1200}}]},
@@ -362,6 +435,9 @@ mod tests {
         assert_eq!(cur, Some(240.01));
         assert_eq!(pick(p, 60.0).unwrap().id, "1");
         assert_eq!(pick(p, 165.0).unwrap().id, "2");
+        assert_eq!(exact_mode(p, 1920, 1200, 60.0).unwrap().id, "3");
+        assert!(exact_mode(p, 1920, 1200, 240.0).is_none());
+        assert_eq!((p.scale, p.hdr, p.wcg, p.color_profile), (Some(1.25), Some(false), Some(true), true));
     }
 
     #[test]

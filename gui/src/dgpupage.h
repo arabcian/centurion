@@ -2,7 +2,7 @@
 // Health → dGPU power: everything that decides whether the NVIDIA dGPU can
 // reach runtime D3cold, on one page (no commands to remember).
 //
-// Read-only sysfs/procfs only — runtime-PM attributes, the ACPI power state,
+// Passive sysfs/procfs diagnostics — runtime-PM attributes, the ACPI power state,
 // the driver's own /proc/driver/nvidia report and module parameters, and which
 // of the user's processes hold the device open. Nothing here goes through
 // NVML/nvidia-smi or PCI config space, so looking at the page never wakes the
@@ -30,8 +30,8 @@ public:
     /// Reads /proc only; safe on a worker thread and never wakes the GPU.
     static QString holdersAt(const QString &dev);
 
-    struct Row { QString section, key, value; int level; };  // 0 plain, 1 good, 2 attention
-    struct Report { QString verdict; int level = 0; QList<Row> rows, holders; };
+    struct Row { QString section, key, value; int level; int pid = 0; quint64 started = 0; };  // 0 plain, 1 good, 2 attention
+    struct Report { QString verdict, device; int level = 0; QList<Row> rows, holders; };
 
 protected:
     void showEvent(QShowEvent *e) override;
@@ -44,13 +44,14 @@ private:
     void onUsage(const QJsonObject &r);
 
     void setAwake(bool on);
+    void closeProcess();
 
     QCheckBox *awake_;
-    QPushButton *enablePm_;
+    QPushButton *enablePm_, *closeProcess_;
     QLabel *verdict_;
     QTreeWidget *tree_;
     QTimer *timer_;
-    bool busy_ = false;
+    bool busy_ = false, closingProcess_ = false;
     int tick_ = 0;
     QList<Row> holders_;   // last "open handles" scan (rescanned every few ticks)
     QList<Row> usageRows_; // "Usage on battery" and "Wake-ups" sections, from the tracker

@@ -21,6 +21,7 @@
 #include <QLabel>
 #include <QPointer>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QSet>
 #include <QShowEvent>
@@ -33,6 +34,11 @@
 #include <functional>
 #include <memory>
 
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <signal.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 static constexpr int POLL_MS = 2000, HOLDER_EVERY = 5;  // open-handle scan every 10 s
@@ -144,33 +150,68 @@ static void pmRows(const QString &section, const QString &dev, QList<Row> &rows)
     }
 }
 
-/// The user's own processes holding /dev/nvidia* or the card's DRM nodes open.
-/// (Other users' /proc/<pid>/fd are not readable without root.)
+// Only device nodes attributable to this PCI function are evidence for termination.
+// nvidiactl, nvidia-uvm and other shared nodes still appear in diagnostics.
+static QSet<QString> gpuNodes(const QString &dev) {
+    QSet<QString> nodes;
+    if (dev.isEmpty()) return nodes;
+    const QDir drm(dev + "/drm");
+    for (const QString &n : drm.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
+        if (QFile::exists(drm.filePath(n) + "/dev")) nodes.insert(QStringLiteral("/dev/dri/") + n);
+    }
+    // The NVIDIA information callback can read PCI configuration space. Skip it while the card sleeps.
+    if (rd(dev + "/power/runtime_status") != QLatin1String("active")) return nodes;
+    static const QRegularExpression minor(QStringLiteral("^Device Minor:[ \t]*([0-9]+)$"),
+                                          QRegularExpression::MultilineOption);
+    const auto match = minor.match(rd(QStringLiteral("/proc/driver/nvidia/gpus/") + dev.section('/', -1) + "/information"));
+    if (match.hasMatch()) nodes.insert(QStringLiteral("/dev/nvidia") + match.captured(1));
+    return nodes;
+}
+
+static quint64 processStart(const QString &base) {
+    const QString stat = rd(base + "/stat");
+    const qsizetype commEnd = stat.lastIndexOf(')');
+    if (commEnd < 0) return 0;
+    // The command can contain spaces and ')'. The suffix starts at field 3, and starttime is field 22.
+    return stat.mid(commEnd + 1).split(' ', Qt::SkipEmptyParts).value(19).toULongLong();
+}
+
+static QStringList processGpuHandles(const QString &base, const QSet<QString> &nodes, bool *holdsCard) {
+    const QDir fds(base + "/fd");
+    QStringList held;
+    char buf[256];
+    for (const QString &fd : fds.entryList(QDir::Files | QDir::System | QDir::NoDotAndDotDot, QDir::NoSort)) {
+        const ssize_t n = ::readlink(QFile::encodeName(fds.filePath(fd)).constData(), buf, sizeof buf);
+        if (n <= 0 || n == sizeof buf) continue;
+        const QString path = QString::fromUtf8(buf, n);
+        if (nodes.contains(path)) *holdsCard = true;
+        else if (!path.startsWith(QLatin1String("/dev/nvidia"))) continue;
+        const QString name = path.section('/', -1);
+        if (!held.contains(name)) held << name;
+    }
+    held.sort();
+    return held;
+}
+
 static QList<Row> scanHolders(const QString &dev) {
     const QString section = QStringLiteral("Open handles (your processes)");
-    QSet<QString> nodes;
-    for (const QString &n : QDir(dev + "/drm").entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System))
-        nodes.insert(QStringLiteral("/dev/dri/") + n);
+    const QSet<QString> nodes = gpuNodes(dev);
     QList<Row> out;
     const uint me = getuid();
     const QDir proc(QStringLiteral("/proc"));
-    char buf[256];
-    for (const QString &pid : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::NoSort)) {
-        if (!pid.at(0).isDigit()) continue;
-        const QString base = QStringLiteral("/proc/") + pid;
+    for (const QString &name : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::NoSort)) {
+        const int pid = name.toInt();
+        if (pid <= 0) continue;
+        const QString base = proc.filePath(name);
         if (QFileInfo(base).ownerId() != me) continue;
-        QStringList held;
-        const QDir fds(base + QStringLiteral("/fd"));
-        for (const QString &fd : fds.entryList(QDir::Files | QDir::System | QDir::NoDotAndDotDot, QDir::NoSort)) {
-            const ssize_t n = ::readlink(QFile::encodeName(fds.filePath(fd)).constData(), buf, sizeof buf - 1);
-            if (n <= 0) continue;
-            const QString t = QString::fromUtf8(buf, int(n));
-            if (!t.startsWith(QLatin1String("/dev/nvidia")) && !nodes.contains(t)) continue;
-            if (const QString b = t.section('/', -1); !held.contains(b)) held << b;
-        }
+        const quint64 started = processStart(base);
+        bool holdsCard = false;
+        const QStringList held = processGpuHandles(base, nodes, &holdsCard);
         if (held.isEmpty()) continue;
-        held.sort();
-        out.append({section, QStringLiteral("%1 (%2)").arg(rd(base + "/comm"), pid), held.join(QStringLiteral(", ")), 0});
+        const QString command = rd(base + "/comm");
+        const bool canClose = holdsCard && pid > 1 && pid != getpid() && started && processStart(base) == started;
+        out.append({section, QStringLiteral("%1 (%2)").arg(command, name), held.join(QStringLiteral(", ")), 0,
+                    canClose ? pid : 0, canClose ? started : 0});
     }
     if (out.isEmpty()) out.append({section, QStringLiteral("none"), QStringLiteral("no process of yours has the NVIDIA device open"), 1});
     out.append({section, QStringLiteral("note"), QStringLiteral("root-owned processes (nvidia-powerd, display manager) are not visible without root"), 0});
@@ -186,7 +227,7 @@ QString DgpuPage::holdersAt(const QString &dev) {
     return out.join(QStringLiteral("; "));
 }
 
-static Report gather(bool withHolders, QList<Row> holders) {
+static Report gather(bool withHolders, const QString &previousDevice, const QList<Row> &holders) {
     Report r;
     const QString addr = gpuAddr();
     if (addr.isEmpty()) {
@@ -194,6 +235,7 @@ static Report gather(bool withHolders, QList<Row> holders) {
         return r;
     }
     const QString dev = QFileInfo(PCI + '/' + addr).canonicalFilePath();
+    r.device = dev;
     const QString gpuSec = QStringLiteral("GPU  ") + addr;
     pmRows(gpuSec, dev, r.rows);
     const QString status = rd(dev + "/power/runtime_status"), pstate = rd(dev + "/power_state"), ctl = rd(dev + "/power/control");
@@ -264,7 +306,7 @@ static Report gather(bool withHolders, QList<Row> holders) {
         if (!mods.isEmpty()) r.rows.append({drvSec, QStringLiteral("Modules (use count)"), mods.join(QStringLiteral("  ·  ")), 0});
     }
 
-    r.holders = withHolders ? scanHolders(dev) : holders;
+    r.holders = (withHolders || dev != previousDevice) ? scanHolders(dev) : holders;
     r.rows += r.holders;
     QStringList who;
     for (const Row &h : std::as_const(r.holders))
@@ -372,6 +414,12 @@ DgpuPage::DgpuPage(QWidget *parent) : QWidget(parent) {
     awakeRow->addStretch(1);
     root->addLayout(awakeRow);
 
+    closeProcess_ = new QPushButton(tr("Close selected GPU process…"));
+    closeProcess_->setEnabled(false);
+    closeProcess_->setToolTip(tr("Select a process with an open handle to this GPU. Only processes owned by your user can be closed."));
+    awakeRow->addWidget(closeProcess_);
+    connect(closeProcess_, &QPushButton::clicked, this, &DgpuPage::closeProcess);
+
     tree_ = new QTreeWidget;
     tree_->setColumnCount(2);
     tree_->setHeaderHidden(true);
@@ -379,9 +427,12 @@ DgpuPage::DgpuPage(QWidget *parent) : QWidget(parent) {
     tree_->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     tree_->header()->setStretchLastSection(true);
     root->addWidget(tree_, 1);
+    connect(tree_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item) {
+        closeProcess_->setEnabled(!closingProcess_ && item && item->data(0, Qt::UserRole).toInt() > 0);
+    });
 
     auto *hint = new QLabel(QStringLiteral(
-        "Read-only sysfs/procfs: looking at this page does not wake the GPU. For D3cold the GPU, every sibling function and "
+        "Looking at this page does not wake the GPU. For D3cold the GPU, every sibling function and "
         "the upstream port need power/control = auto and d3cold_allowed, and the driver needs NVreg_DynamicPowerManagement "
         "2 or 3. With all of that in place a GPU that stays awake is being used — the open-handles list shows by whom."));
     hint->setWordWrap(true);
@@ -394,6 +445,52 @@ DgpuPage::DgpuPage(QWidget *parent) : QWidget(parent) {
         ++tick_;
         refresh(tick_ % HOLDER_EVERY == 0);
         if (tick_ % USAGE_EVERY == 0) refreshUsage();
+    });
+}
+
+void DgpuPage::closeProcess() {
+    const auto *item = tree_->currentItem();
+    if (closingProcess_ || !item) return;
+    const int pid = item->data(0, Qt::UserRole).toInt();
+    const quint64 started = item->data(0, Qt::UserRole + 1).toULongLong();
+    const QString device = last_.device;
+    if (pid <= 1 || pid == getpid() || !started || device.isEmpty()) return;
+    QMessageBox confirm(QMessageBox::Question, tr("Close GPU process"),
+                       tr("Ask %1 to close? Unsaved work in that application may be lost.").arg(item->text(0)),
+                       QMessageBox::Yes | QMessageBox::Cancel, this);
+    confirm.setTextFormat(Qt::PlainText);
+    confirm.setDefaultButton(QMessageBox::Cancel);
+    if (confirm.exec() != QMessageBox::Yes) return;
+
+    closingProcess_ = true;
+    closeProcess_->setEnabled(false);
+    QPointer<DgpuPage> self(this);
+    QThreadPool::globalInstance()->start([self, pid, started, device] {
+        QString error;
+        {
+            // Keep a reference to this process so PID reuse cannot redirect the signal.
+            const int fd = int(::syscall(SYS_pidfd_open, pid, 0));
+            if (fd < 0) {
+                error = tr("Cannot open the selected process: %1").arg(QString::fromLocal8Bit(std::strerror(errno)));
+            } else {
+                const QString base = QStringLiteral("/proc/%1").arg(pid);
+                bool holdsCard = false;
+                if (devicePath() == device && QFileInfo(base).ownerId() == getuid() && processStart(base) == started)
+                    processGpuHandles(base, gpuNodes(device), &holdsCard);
+                if (!holdsCard || processStart(base) != started)
+                    error = tr("The selected process has exited or no longer holds this GPU open.");
+                else if (::syscall(SYS_pidfd_send_signal, fd, SIGTERM, nullptr, 0) < 0)
+                    error = tr("Could not send the close request: %1").arg(QString::fromLocal8Bit(std::strerror(errno)));
+                ::close(fd);
+            }
+        }
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, error] {
+            if (!self) return;
+            self->closingProcess_ = false;
+            self->tree_->setCurrentItem(nullptr);
+            self->refresh(true);
+            if (!error.isEmpty()) QMessageBox::warning(self, tr("Close GPU process"), error);
+        }, Qt::QueuedConnection);
     });
 }
 
@@ -430,8 +527,9 @@ void DgpuPage::refresh(bool scanHolders) {
     busy_ = true;
     QPointer<DgpuPage> self(this);
     const QList<Row> prev = holders_;
-    QThreadPool::globalInstance()->start([self, scanHolders, prev] {
-        const Report r = gather(scanHolders || prev.isEmpty(), prev);
+    const QString previousDevice = last_.device;
+    QThreadPool::globalInstance()->start([self, scanHolders, previousDevice, prev] {
+        const Report r = gather(scanHolders || prev.isEmpty(), previousDevice, prev);
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, r] {
             if (!self) return;
             self->busy_ = false;
@@ -489,17 +587,23 @@ void DgpuPage::onUsage(const QJsonObject &r) {
 }
 
 void DgpuPage::apply(const Report &sysfs) {
+    const bool sameProcesses = last_.device == sysfs.device && last_.holders.size() == sysfs.holders.size()
+        && std::equal(last_.holders.begin(), last_.holders.end(), sysfs.holders.begin(),
+                      [](const Row &a, const Row &b) { return a.pid == b.pid && a.started == b.started; });
     last_ = sysfs;
     enablePm_->setVisible(!awake_->isChecked() && !runtimePmOff().isEmpty());
     holders_ = sysfs.holders;
     Report r = sysfs;
     r.rows = usageRows_ + sysfs.rows;
     const QString text = reportText(r);
-    if (text == shown_) return;
+    if (text == shown_ && sameProcesses) return;
     shown_ = text;
     verdict_->setText(r.verdict);
     theme::setSheet(verdict_, QStringLiteral("font-weight:600; color:%1;").arg(r.level == 1 ? theme::OK : r.level == 2 ? theme::WARN : theme::FG_DIM));
     const int scroll = tree_->verticalScrollBar()->value();   // a refresh rebuilds the tree: keep the view where it was
+    const auto *selected = tree_->currentItem();
+    const int selectedPid = selected ? selected->data(0, Qt::UserRole).toInt() : 0;
+    const auto selectedStart = selected ? selected->data(0, Qt::UserRole + 1).toULongLong() : 0;
     tree_->clear();
     QTreeWidgetItem *sec = nullptr;
     QString name;
@@ -513,6 +617,11 @@ void DgpuPage::apply(const Report &sysfs) {
             sec->setFont(0, f);
         }
         auto *it = new QTreeWidgetItem(sec, {row.key, row.value});
+        if (row.pid > 0) {
+            it->setData(0, Qt::UserRole, row.pid);
+            it->setData(0, Qt::UserRole + 1, QVariant::fromValue(row.started));
+            if (row.pid == selectedPid && row.started == selectedStart) tree_->setCurrentItem(it);
+        }
         it->setToolTip(1, row.value);
         if (row.level) it->setForeground(1, QColor(QLatin1String(row.level == 1 ? theme::OK : theme::WARN)));
     }

@@ -1,14 +1,15 @@
 #pragma once
-// EDID / VRR → Panel controls: the internal panel's brightness (its /sys/class/backlight device) and refresh
-// rate, through centurion-display, the same tool Scenes uses. Runs as the user; nothing here needs a password.
+
 #include <QDialog>
 #include <QJsonObject>
-#include <functional>
 
+class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
 class QSlider;
+class QSpinBox;
 
 class PanelControlsDialog : public QDialog {
     Q_OBJECT
@@ -16,10 +17,28 @@ public:
     explicit PanelControlsDialog(QWidget *parent = nullptr);
 
 private:
-    void run(const QStringList &args, std::function<void(const QJsonObject &)> done);
+    void updatePanel(const QJsonObject &state);
+    void apply(const QStringList &args);
 
     QSlider *bright_;
     QLabel *brightValue_, *status_;
-    QComboBox *rates_;
-    QPushButton *setBright_, *setRate_;
+    QComboBox *rates_, *modes_, *hdr_, *wcg_, *colorProfile_;
+    QDoubleSpinBox *scale_;
+    QPushButton *setBright_, *setRate_, *setMode_, *setScale_, *setHdr_, *setWcg_, *setColorProfile_;
+    QWidget *modeControls_;
+};
+
+class AudioControlsDialog : public QDialog {
+    Q_OBJECT
+public:
+    explicit AudioControlsDialog(QWidget *parent = nullptr);
+
+private:
+    struct Controls {
+        QWidget *row;
+        QSpinBox *volume;
+        QCheckBox *muted;
+        QLabel *status;
+    };
+    void change(const QString &endpoint, const Controls &controls, const QStringList &args = {});
 };

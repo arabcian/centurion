@@ -12,8 +12,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-# LLT 2.34.0 AllowedModelsPrefix, minus "ThinkBook" (Centurion refuses ThinkBooks
-# in supportedMachine() before knownModel() is asked).
+# LLT 2.34.0 platform-code hints. The extra Lenovo models use their own exact identities.
 LLT_PREFIXES = {
     "8APU1",
     "17ACH", "17ARH", "17ITH", "17IMH", "17ITL",
@@ -68,6 +67,15 @@ class LltModelSync(unittest.TestCase):
         cpp_cn = set(re.search(r"\(\^\|\[\^A-Za-z0-9\]\)\(([^)]+)\)", cpp).group(1).split("|"))
         self.assertEqual(rs_cn, cpp_cn)
         self.assertTrue(rs_cn <= LLT_PREFIXES)
+
+    def test_extra_models_use_one_table(self):
+        shared = "additional_lenovo_models.inc"
+        self.assertIn(f'#include "../../crates/centurion-helpers/src/{shared}"', read("gui/src/sysinfo.cpp"))
+        self.assertIn(f'include_str!("{shared}")', read("crates/centurion-helpers/src/machine.rs"))
+        types = re.findall(r'MODEL\("([A-Z0-9]{4})",', read(f"crates/centurion-helpers/src/{shared}"))
+        self.assertEqual(len(types), 10)
+        self.assertEqual(len(set(types)), len(types))
+        self.assertTrue(set(types).isdisjoint(LLT_MACHINE_TYPES))
 
     def test_extra_system_fan(self):
         src = read("crates/centurion-helpers/src/legion_wmi.rs")
