@@ -1,19 +1,35 @@
 #!/usr/bin/env bash
-# lpm-collect — gathers read-only hardware/firmware info from AMD and Intel laptops
-# into lpm-<product>.tar.gz. Changes nothing on the system.
-#
-#   sudo ./lpm-collect.sh            # full dump (ACPI tables, dmidecode, MSRs and debugfs need root)
-#   ./lpm-collect.sh                 # partial dump without root
-#   sudo ./lpm-collect.sh -o /tmp    # output folder (default: current folder)
-#
-# Serial numbers, UUIDs and MAC addresses are masked before archiving.
+# lpm-collect — hardware and kernel interface discovery for Centurion.
+# Writes lpm-<product>.tar.gz without changing kernel settings or loading modules.
 set -u
 export LC_ALL=C
+umask 077
 
 OUTDIR=.
-[[ ${1:-} == -o && -n ${2:-} ]] && OUTDIR=$2
+RAW_ACPI=0
+GPU_ACTIVE=0
+usage() {
+    cat <<'EOF'
+Usage: lpm-collect.sh [-o DIR] [--raw-acpi] [--gpu-active]
+Collects kernel, firmware and D-Bus interface discovery data.
+  -o DIR        Output directory (default: current directory)
+  --raw-acpi    Include DSDT and SSDT AML for offline inspection (requires root)
+  --gpu-active  Query NVIDIA directly, which can wake the GPU
+Run as root for additional readable firmware data and already-exposed MSRs.
+EOF
+}
+while (( $# )); do
+    case $1 in
+        -o) [[ -n ${2:-} ]] || { usage >&2; exit 2; }; OUTDIR=$2; shift ;;
+        --raw-acpi) RAW_ACPI=1 ;;
+        --gpu-active) GPU_ACTIVE=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
+    esac
+    shift
+done
 
-rd() { timeout 2 cat "$1" 2>/dev/null; }
+rd() { timeout 2 head -c 4096 -- "$1" 2>/dev/null; }
 have() { command -v "$1" >/dev/null 2>&1; }
 hdr() { printf '\n===== %s\n' "$*"; }
 # run CMD... : prints the command, then its output; notes a missing tool instead of failing
@@ -25,8 +41,9 @@ run() {
 tree() {
     [[ -d $1 ]] || { hdr "$1"; echo "(missing)"; return; }
     hdr "$1"
-    find -L "$1" -maxdepth "${2:-3}" -type f -readable 2>/dev/null | sort | while read -r f; do
-        case $f in */uevent|*/modalias|*/power/*|*/subsystem/*|*/driver/*|*/firmware_node/*) continue ;; esac
+    find -H "$1" -maxdepth "${2:-3}" -type f -readable -print0 2>/dev/null | sort -z | while IFS= read -r -d '' f; do
+        case ${f,,} in */uevent|*/modalias|*/power/*|*/subsystem/*|*/driver/*|*/firmware_node/*|*/config|*/rom|*/resource*|*/eeprom|*/edid|*/data|*/vpd|*/reset|*/remove|*/rescan|*/trace_pipe*|*/tables/*|*/dynamic/*|*password*|*serial*|*uuid*) continue ;; esac
+        case $f in */current_value|*/default_value) interface_status "$f" || continue ;; esac
         v=$(rd "$f" | head -c 2000 | tr '\0' ' ')
         printf '%s: %s\n' "$f" "${v//$'\n'/ | }"
     done
@@ -35,10 +52,184 @@ tree() {
 msr() {
     local c=$1; shift
     have rdmsr || { echo "(rdmsr not installed: msr-tools)"; return; }
-    for r in "$@"; do printf 'cpu%s %s = %s\n' "$c" "$r" "$(rdmsr -p "$c" -0 "$r" 2>&1)"; done
+    [[ -r /dev/cpu/$c/msr ]] || { echo "(/dev/cpu/$c/msr unavailable; no module loaded by collector)"; return; }
+    for r in "$@"; do printf 'cpu%s %s = %s\n' "$c" "$r" "$(timeout 2 rdmsr -p "$c" -0 "$r" 2>&1)"; done
+}
+
+# Preserve one record per line, including for multi-line enum values.
+tsv() {
+    local sep='' field
+    for field in "$@"; do
+        field=${field//\\/\\\\}
+        field=${field//$'\t'/\\t}
+        field=${field//$'\r'/\\r}
+        field=${field//$'\n'/\\n}
+        printf '%s%s' "$sep" "$field"
+        sep=$'\t'
+    done
+    printf '\n'
+}
+
+link_name() {
+    local target
+    target=$(readlink -- "$1" 2>/dev/null) || return 0
+    printf '%s' "${target##*/}"
+}
+
+# Keep method, reset, raw data and unknown endpoints as metadata only. Read
+# known scalar attributes. Permissions describe the file, not whether writes work.
+interface_status() {
+    case ${1,,} in
+        *password*|*passwd*|*secret*|*token*|*serial*|*uuid*|*/address|*/perm_address|*/uevent)
+            return 1 ;;
+    esac
+    case $1 in
+        /proc/sys/vm/*|/proc/sys/kernel/sched_*|/proc/sys/net/core/*|/proc/sys/net/ipv4/tcp_*|\
+        /proc/sys/kernel/numa_balancing|/proc/sys/kernel/split_lock_mitigate|\
+        /proc/sys/kernel/watchdog|/proc/sys/kernel/nmi_watchdog|\
+        /proc/sys/fs/aio-max-nr|/proc/sys/fs/inotify/*)
+            return 0 ;;
+        /sys/class/firmware-attributes/*/attributes/*/current_value|\
+        /sys/class/firmware-attributes/*/attributes/*/default_value)
+            # String attributes may contain system identifiers or free text.
+            case $(rd "${1%/*}/type") in integer|enumeration) return 0 ;; *) return 1 ;; esac ;;
+    esac
+    case ${1##*/} in
+        modalias|hid|uid|adr|path|status|notify_id|setable|instance_count|object_id|guid|\
+        type|display_name|display_name_language_code|possible_values|min_value|max_value|scalar_increment|\
+        requires_reboot|is_read_only|name|profile|choices|platform_profile|platform_profile_choices|\
+        power_state|control|runtime_status|autosuspend_delay_ms|wakeup|\
+        vendor|device|class|subsystem_vendor|subsystem_device|revision|current_link_speed|current_link_width|\
+        max_link_speed|max_link_width|scaling_driver|scaling_available_governors|scaling_governor|\
+        scaling_available_frequencies|cpuinfo_min_freq|cpuinfo_max_freq|scaling_min_freq|scaling_max_freq|\
+        energy_performance_preference|energy_performance_available_preferences|affected_cpus|related_cpus|\
+        min_perf_pct|max_perf_pct|no_turbo|boost|prefcore|dynamic_epp|\
+        enabled|available|policy|state|mem_sleep|disk|pm_test|freeze|charge_types|charge_behaviour|\
+        charge_control_*_threshold|input_current_limit|input_voltage_limit|input_power_limit|max_power_range_uw|\
+        constraint_*_name|constraint_*_power_limit_uw|constraint_*_max_power_uw|constraint_*_time_window_us|\
+        max_brightness|brightness|actual_brightness|cur_state|max_state|temp[0-9]*_label|fan[0-9]*_label|\
+        trip_point_[0-9]*_type|trip_point_[0-9]*_temp|trip_point_[0-9]*_hyst|\
+        pwm[0-9]*_enable|bogomips|hw_sector_size|logical_block_size|physical_block_size|scheduler|\
+        rotational|nr_requests|read_ahead_kb|write_cache|nomerges|rq_affinity|discard_granularity|\
+        lockdown|allow_writes) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+interface_inventory() {
+    local depth=$1 root=$2 read_values=${3:-1} mode owner group file status value
+    [[ -e $root ]] || return 0
+    while IFS= read -r -d '' mode && IFS= read -r -d '' owner &&
+          IFS= read -r -d '' group && IFS= read -r -d '' file; do
+        if (( IF_COUNT >= IF_LIMIT )); then
+            IF_TRUNCATED=1
+            break
+        fi
+        status=metadata-only
+        value=
+        if (( read_values && (8#$mode & 0444) != 0 )) && interface_status "$file"; then
+            if value=$(rd "$file" | tr -d '\000'; exit "${PIPESTATUS[0]}"); then
+                status=read
+                if (( ${#value} >= 4096 )); then status=possibly-truncated; fi
+            else
+                status=unavailable
+                value=
+            fi
+        fi
+        tsv "$file" "$mode" "$owner" "$group" "$status" "$value"
+        (( IF_COUNT+=1 ))
+    done < <(find -H "$root" -xdev -maxdepth "$depth" -type f -printf '%m\0%u\0%g\0%p\0' 2>/dev/null)
+}
+
+describe_device() {
+    local path=$1 resolved driver module subsystem alias firmware_node='' physical_node=''
+    resolved=$(readlink -f -- "$path" 2>/dev/null) || return 0
+    driver=$(link_name "$path/driver")
+    module=$(link_name "$path/driver/module")
+    subsystem=$(link_name "$path/subsystem")
+    alias=$(rd "$path/modalias")
+    if [[ -L $path/device ]]; then
+        [[ -n $driver ]] || driver=$(link_name "$path/device/driver")
+        [[ -n $module ]] || module=$(link_name "$path/device/driver/module")
+        [[ -n $alias ]] || alias=$(rd "$path/device/modalias")
+    fi
+    if [[ -L $path/firmware_node ]]; then
+        firmware_node=$(readlink -f -- "$path/firmware_node" 2>/dev/null)
+    elif [[ -L $path/device/firmware_node ]]; then
+        firmware_node=$(readlink -f -- "$path/device/firmware_node" 2>/dev/null)
+    fi
+    if [[ -L $path/physical_node ]]; then
+        physical_node=$(readlink -f -- "$path/physical_node" 2>/dev/null)
+    fi
+    tsv "$path" "$resolved" "$subsystem" "$driver" "$module" "$alias" "$firmware_node" "$physical_node"
+}
+
+discover_interfaces() {
+    local IF_COUNT=0 IF_LIMIT=12000 IF_TRUNCATED=0 path
+    {
+        tsv path mode owner group value_status value
+        # Feature classes first, before the broader platform/WMI device scan.
+        for path in /sys/class/{firmware-attributes,platform-profile,backlight,leds,hwmon,thermal,power_supply,powercap,typec}/* \
+                    /sys/devices/system/cpu/cpufreq/policy* /sys/block/*/queue /sys/class/drm/card*-* \
+                    /sys/module/{legion_laptop,lenovo_wmi_gamezone,lenovo_wmi_other,ideapad_laptop,thinkpad_acpi,msr,nvidia,amdgpu,amd_pmf}/parameters; do
+            interface_inventory 4 "$path"
+        done
+        for path in /sys/class/drm/card[0-9]*; do
+            [[ ${path##*/} =~ ^card[0-9]+$ ]] || continue
+            interface_inventory 2 "$path/device"
+        done
+        # debugfs and configfs can expose action or live-register files.
+        # Their names and permissions are enough to discover these bridges.
+        for path in /sys/kernel/debug/{dri,amd_pmc,pinctrl,regmap} /sys/kernel/config; do
+            interface_inventory 2 "$path" 0
+        done
+        for path in /sys/power /sys/kernel/security/lockdown /sys/kernel/ryzen_smu_drv \
+                    /sys/firmware/acpi/platform_profile /sys/firmware/acpi/platform_profile_choices \
+                    /sys/devices/system/cpu/{amd_pstate,intel_pstate,cpuidle} \
+                    /proc/acpi/call /proc/sys/{vm,kernel,fs,net/core,net/ipv4} \
+                    /sys/bus/{wmi,acpi,platform,hid}/devices/*; do
+            interface_inventory 2 "$path"
+            (( IF_TRUNCATED )) && break
+        done
+    } > "$D/interfaces.tsv"
+    {
+        tsv path resolved_path subsystem driver module modalias firmware_node physical_node
+        for path in /sys/bus/{wmi,acpi,pnp,platform,pci,i2c,spi,hid,auxiliary}/devices/* \
+                    /sys/class/{firmware-attributes,platform-profile,backlight,leds,hwmon,thermal,power_supply,typec,drm,hidraw}/*; do
+            [[ -d $path ]] && describe_device "$path"
+        done
+    } > "$D/devices.tsv"
+    {
+        tsv path mode owner group
+        for path in /proc/acpi/call /dev/cpu/*/msr /dev/hidraw* /dev/i2c-* /dev/port /dev/mem \
+                    /dev/dri/card* /dev/dri/renderD* /dev/nvidia* /dev/rfkill; do
+            [[ -e $path ]] || continue
+            stat -Lc $'%n\t%a\t%U\t%G' -- "$path"
+        done
+    } > "$D/device-nodes.tsv"
+    printf 'interface_records=%s\ninterface_limit=%s\ninterface_limit_reached=%s\n' \
+        "$IF_COUNT" "$IF_LIMIT" "$IF_TRUNCATED" > "$D/collection.txt"
+}
+
+# Introspect known objects of running services without activating them or
+# invoking their device-control methods. XML describes methods and properties.
+dbus_interfaces() {
+    local scope=$1 service object
+    shift
+    while (( $# )); do
+        service=$1 object=$2
+        shift 2
+        run busctl "$scope" --no-pager --auto-start=no --allow-interactive-authorization=no --timeout=2 \
+            call "$service" "$object" org.freedesktop.DBus.Introspectable Introspect
+    done
 }
 
 ROOT=0; [[ $EUID -eq 0 ]] && ROOT=1
+[[ -d $OUTDIR ]] || { echo "Output directory does not exist: $OUTDIR" >&2; exit 2; }
+if (( RAW_ACPI && !ROOT )); then
+    echo "--raw-acpi requires root" >&2
+    exit 2
+fi
 PRODUCT=$(rd /sys/class/dmi/id/product_name | tr -c 'A-Za-z0-9._\n-' '_' | tr -d '\n')
 VERSION=$(rd /sys/class/dmi/id/product_version | tr -c 'A-Za-z0-9._\n-' '_' | tr -d '\n')
 NAME="lpm-${VERSION:-${PRODUCT:-unknown}}"
@@ -50,12 +241,92 @@ trap 'rm -rf "$WORK"' EXIT
 
 VENDOR=$(awk -F': ' '/^vendor_id/{print $2; exit}' /proc/cpuinfo)
 echo "lpm-collect: $NAME  ($VENDOR, root=$ROOT)"
-(( ROOT )) || echo "  warning: not root — ACPI tables, dmidecode, MSR and debugfs sections will be empty"
+(( ROOT )) || echo "  unprivileged collection — protected firmware and MSR data may be unavailable"
+
+echo "  mapping kernel and firmware interfaces"
+discover_interfaces
+{
+    dbus_interfaces --system \
+        org.freedesktop.UPower /org/freedesktop/UPower \
+        org.freedesktop.login1 /org/freedesktop/login1 \
+        org.freedesktop.PowerProfiles /org/freedesktop/PowerProfiles \
+        net.hadess.PowerProfiles /net/hadess/PowerProfiles \
+        org.freedesktop.UPower.PowerProfiles /org/freedesktop/UPower/PowerProfiles
+    if (( !ROOT )); then
+        dbus_interfaces --user \
+            org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop \
+            org.kde.KWin /KWin org.kde.KWin /ColorCorrect \
+            com.feralinteractive.GameMode /com/feralinteractive/GameMode
+    fi
+} > "$D/dbus-interfaces.txt"
+cat > "$D/README.txt" <<'EOF'
+Centurion interface discovery archive
+
+interfaces.tsv     Kernel interfaces, mode/owner/group, and selected text values.
+devices.tsv        Device paths, resolved paths, bus/class, driver, module and modalias.
+device-nodes.tsv   Existing character-device and bridge endpoints, without opening them.
+hid-report-descriptors.tsv  HID report layouts exported by the kernel, as hex.
+dbus-interfaces.txt  Introspection replies for known session and system objects.
+driver-interfaces.txt  Module versions, aliases and parameter descriptions.
+acpi-tables.tsv    Loaded ACPI table names and sizes.
+collection.txt     Interface scan counts and the record limit.
+
+The TSV fields are tab-separated. Backslashes and embedded newlines, tabs and
+carriage returns are escaped as \\, \n, \t and \r.
+metadata-only means the interface was listed without reading its value.
+unavailable means the value could not be read or the read timed out.
+Mode bits describe filesystem access. They do not establish valid ranges,
+required capabilities, firmware support, or whether a write will succeed.
+EOF
+{
+    tsv path bytes
+    for t in /sys/firmware/acpi/tables/* /sys/firmware/acpi/tables/dynamic/*; do
+        [[ -f $t ]] && tsv "$t" "$(stat -c %s -- "$t" 2>/dev/null)"
+    done
+} > "$D/acpi-tables.tsv"
+{
+    tsv device_path status descriptor_hex
+    for path in /sys/bus/hid/devices/*; do
+        descriptor="$path/report_descriptor"
+        [[ -e $descriptor ]] || continue
+        if hex=$(timeout 2 od -An -v -N 4097 -tx1 -- "$descriptor" 2>/dev/null | tr -d ' \n'; exit "${PIPESTATUS[0]}"); then
+            if (( ${#hex} > 8192 )); then
+                tsv "$path" truncated "${hex:0:8192}"
+            else
+                tsv "$path" read "$hex"
+            fi
+        else
+            tsv "$path" unavailable ''
+        fi
+    done
+} > "$D/hid-report-descriptors.tsv"
+{
+    if have modinfo; then
+        # Include bound drivers discovered on this model alongside likely
+        # out-of-tree or currently unbound firmware bridges.
+        {
+            printf '%s\n' acpi_call msr legion_laptop ideapad_laptop thinkpad_acpi \
+                lenovo_wmi_gamezone lenovo_wmi_other lenovo_wmi_events ryzen_smu \
+                amd_pmf amd_pmc ucsi_acpi hid_lenovo
+            awk -F '\t' '$1 ~ "^/sys/bus/(wmi|acpi|platform|hid)/" && $5 ~ "^[A-Za-z0-9_-]+$" { print $5 }' "$D/devices.tsv"
+        } | sort -u | while IFS= read -r module; do
+            hdr "$module"
+            for field in version alias parm; do
+                printf '[%s]\n' "$field"
+                timeout 2 modinfo -F "$field" "$module" 2>&1 || break
+            done
+        done
+    else
+        echo "(modinfo not installed)"
+    fi
+} > "$D/driver-interfaces.txt"
 
 # ── kernel ──────────────────────────────────────────────────────────────────
 {
-    hdr uname; uname -a
-    hdr /proc/cmdline; rd /proc/cmdline
+    hdr uname; uname -srvmo
+    hdr "selected kernel boot parameters"
+    rd /proc/cmdline | awk '{ for (i=1; i<=NF; i++)
+        if ($i ~ /^(amd_pstate|intel_pstate|cpufreq.default_governor|processor.max_cstate|intel_idle.max_cstate|mem_sleep_default|acpi_osi|acpi_backlight|pcie_aspm|iommu|amd_iommu|intel_iommu|nvidia_drm.modeset)(=|$)/) print $i }'
     hdr os-release; rd /etc/os-release
     hdr /proc/sys/kernel/tainted; rd /proc/sys/kernel/tainted
     hdr scheduler
@@ -70,10 +341,8 @@ echo "lpm-collect: $NAME  ($VENDOR, root=$ROOT)"
     [[ -d /sys/fs/resctrl/info ]] && tree /sys/fs/resctrl/info 3
     hdr "kernel config (selected)"
     { zcat /proc/config.gz 2>/dev/null || cat "/boot/config-$(uname -r)" 2>/dev/null; } |
-        grep -E 'AMD|INTEL|X86_|PSTATE|CPU_FREQ|CPU_IDLE|HZ|PREEMPT|SCHED|LENOVO|IDEAPAD|WMI|THINKPAD|HWMON|RAPL|POWERCAP|NTSYNC|PCIE_BWCTRL|MITIGATION' | grep -v '^#'
+        grep -E '^(# )?CONFIG_([A-Z0-9_]*)(AMD|INTEL|X86_|PSTATE|CPU_FREQ|CPU_IDLE|HZ|PREEMPT|SCHED|LENOVO|IDEAPAD|ACPI|WMI|THINKPAD|HWMON|RAPL|POWERCAP|NTSYNC|DRM|TYPEC|THERMAL|NVME|HID|I2C|BACKLIGHT|SECURITY_LOCKDOWN|PCIE_BWCTRL|MITIGATION|RESCTRL)'
     run lsmod
-    hdr "dmesg (firmware/cpu/acpi lines)"
-    dmesg 2>/dev/null | grep -iE 'acpi|wmi|bios|firmware|microcode|pstate|cppc|rapl|mce|hwmon|lenovo|ideapad|legion|thermal|tcc|x3d|hsmp|nvidia|amdgpu|i915|xe ' | tail -400
 } > "$D/kernel.txt"
 
 # ── CPU (common + vendor-specific) ─────────────────────────────────────────
@@ -100,7 +369,6 @@ echo "lpm-collect: $NAME  ($VENDOR, root=$ROOT)"
     for c in /sys/devices/system/cpu/cpu[0-9]*; do
         echo "${c##*/} pkg=$(rd "$c/topology/physical_package_id") die=$(rd "$c/topology/die_id") core=$(rd "$c/topology/core_id") cluster=$(rd "$c/topology/cluster_id") l3=$(rd "$c/cache/index3/shared_cpu_list")"
     done
-    (( ROOT )) && modprobe msr 2>/dev/null
 
     case $VENDOR in
     AuthenticAMD)
@@ -132,8 +400,7 @@ echo "lpm-collect: $NAME  ($VENDOR, root=$ROOT)"
         # PLATFORM_INFO, TEMPERATURE_TARGET (TjMax/TCC), TURBO_RATIO_LIMIT, POWER_CTL, RAPL unit,
         # PKG_POWER_LIMIT, PKG_POWER_INFO, PP0 limit, PLATFORM_POWER_LIMIT, HWP caps/request, MISC_ENABLE, FIRMWARE lock
         msr 0 0xce 0x1a2 0x1ad 0x1fc 0x606 0x610 0x614 0x638 0x65c 0x771 0x774 0x1a0
-        hdr "Intel undervolt mailbox (0x150) — not read: reading needs a write; use intel-undervolt read"
-        run intel-undervolt read
+        hdr "Intel undervolt mailbox (0x150) — no transaction performed"
         ;;
     *) hdr "unknown CPU vendor: $VENDOR" ;;
     esac
@@ -155,8 +422,13 @@ echo "lpm-collect: $NAME  ($VENDOR, root=$ROOT)"
     tree /sys/module/legion_laptop/parameters 1
 } > "$D/platform-drivers.txt"
 
-tree /sys/class/firmware-attributes 4 > "$D/firmware-attributes.txt"
-{ tree /sys/firmware/acpi 1; tree /sys/class/platform-profile 2; } > "$D/platform-profile.txt"
+{ for p in /sys/class/firmware-attributes/*; do tree "$p" 3; done; } > "$D/firmware-attributes.txt"
+{
+    for p in /sys/class/platform-profile/*; do tree "$p" 1; done
+    for p in /sys/firmware/acpi/platform_profile /sys/firmware/acpi/platform_profile_choices; do
+        [[ -r $p ]] && { hdr "$p"; rd "$p"; }
+    done
+} > "$D/platform-profile.txt"
 
 {
     for h in /sys/class/hwmon/hwmon*; do
@@ -177,63 +449,73 @@ tree /sys/class/firmware-attributes 4 > "$D/firmware-attributes.txt"
 } > "$D/lspci.txt"
 
 {
-    tree /sys/class/power_supply 2
+    for p in /sys/class/power_supply/*; do tree "$p" 1; done
     run upower -d
 } > "$D/charge.txt"
 
 tree /sys/class/dmi/id 1 > "$D/dmi.txt"
 
 {
-    tree /sys/bus/wmi/devices 2
+    for p in /sys/bus/wmi/devices/*; do tree "$p" 1; done
     hdr "wmi drivers"; ls /sys/bus/wmi/drivers 2>/dev/null
 } > "$D/wmi.txt"
 
 # ── GPU / storage / misc (one file each, only extras) ──────────────────────
 {
-    for c in /sys/class/drm/card[0-9]; do
+    for c in /sys/class/drm/card[0-9]*; do
+        [[ ${c##*/} =~ ^card[0-9]+$ ]] || continue
         dev=$(readlink -f "$c/device")
-        hdr "$c -> $dev driver=$(basename "$(readlink -f "$dev/driver")") runtime=$(rd "$dev/power/runtime_status")"
+        runtime=$(rd "$dev/power/runtime_status")
+        hdr "$c -> $dev driver=$(link_name "$dev/driver") runtime=$runtime"
+        (( GPU_ACTIVE )) || [[ $runtime != suspend* ]] || continue
         for f in power_dpm_force_performance_level pp_power_profile_mode pp_od_clk_voltage pp_dpm_sclk pp_dpm_mclk \
                  gt_min_freq_mhz gt_max_freq_mhz gt_RP0_freq_mhz gt_RPn_freq_mhz; do
             [[ -r $dev/$f || -r $c/$f ]] && printf '%s:\n%s\n' "$f" "$(rd "$dev/$f" || rd "$c/$f")"
         done
     done
-    hdr "nvidia (nvidia-smi wakes the dGPU)"
-    run nvidia-smi -q
+    if (( GPU_ACTIVE )); then run nvidia-smi -q; fi
     tree /proc/driver/nvidia 2
 } > "$D/gpu.txt"
 
 {
-    run lsblk -o NAME,MODEL,SIZE,TRAN,ROTA,SCHED,FSTYPE,MOUNTPOINTS
+    run lsblk -o NAME,MODEL,SIZE,TRAN,ROTA,SCHED,FSTYPE
     for n in /sys/class/nvme/nvme*; do tree "$n" 1; done
     run nvme list
     (( ROOT )) && for n in /dev/nvme[0-9]; do [[ -e $n ]] && run nvme id-ctrl "$n" -H; done
 } > "$D/storage.txt"
 
-# ── root-only raw firmware ─────────────────────────────────────────────────
+# AML tables are useful for mapping firmware methods offline. Restrict the
+# raw archive to AML tables and bound each read.
+if (( RAW_ACPI )); then
+    for t in /sys/firmware/acpi/tables/{DSDT,SSDT*} /sys/firmware/acpi/tables/dynamic/SSDT*; do
+        [[ -f $t && -r $t ]] || continue
+        name=${t##*/}
+        [[ $t != */dynamic/* ]] || name="dynamic-$name"
+        out="$D/acpi/$name.dat"
+        if ! timeout 3 head -c 4194305 -- "$t" > "$out" || (( $(stat -c %s -- "$out") > 4194304 )); then
+            rm -f -- "$out"
+            printf 'acpi_skipped=%s\n' "$t" >> "$D/collection.txt"
+        fi
+    done
+fi
 if (( ROOT )); then
-    if have acpidump; then
-        (cd "$D/acpi" && acpidump -b >/dev/null 2>&1)
-    else
-        for t in /sys/firmware/acpi/tables/DSDT /sys/firmware/acpi/tables/SSDT*; do
-            [[ -r $t ]] && cat "$t" > "$D/acpi/$(basename "$t" | tr 'A-Z' 'a-z').dat"
-        done
-    fi
     run dmidecode > "$D/dmidecode.txt"
-    run efibootmgr -v >> "$D/platform-profile.txt"
 else
     echo "(not root)" > "$D/dmidecode.txt"
 fi
 
 # ── mask identifiers ───────────────────────────────────────────────────────
 find "$D" -name '*.txt' -exec sed -i -E \
-    -e 's/((Serial Number|UUID|serial|product_uuid)[^:]*: ).*/\1<masked>/I' \
+    -e 's/((Serial Number|Asset Tag|UUID|serial|product_uuid)[^:]*: ).*/\1<masked>/I' \
     -e 's/^(sn +: ).*/\1<masked>/' \
     -e 's/\b([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b/xx:xx:xx:xx:xx:xx/g' {} +
 # (WMI GUIDs are left as they are: they name firmware interfaces, not this machine)
 
 OUT="$OUTDIR/$NAME.tar.gz"
-tar -C "$WORK" -czf "$OUT" "$NAME" && {
-    [[ -n ${SUDO_USER:-} ]] && chown "$SUDO_USER": "$OUT"
-    echo "done: $OUT ($(du -h "$OUT" | cut -f1))"
-}
+ARCHIVE="$WORK/archive.tar.gz"
+tar -C "$WORK" -czf "$ARCHIVE" "$NAME" || exit 1
+if (( ROOT )) && [[ ${SUDO_UID:-} =~ ^[0-9]+$ && ${SUDO_GID:-} =~ ^[0-9]+$ ]]; then
+    chown -- "$SUDO_UID:$SUDO_GID" "$ARCHIVE" || exit 1
+fi
+mv -T -- "$ARCHIVE" "$OUT" || exit 1
+echo "done: $OUT ($(du -h -- "$OUT" | cut -f1))"
