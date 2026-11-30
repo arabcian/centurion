@@ -1305,6 +1305,12 @@ QWidget *OptimizeTab::buildLaunchPage() {
         {"off", 0}, {"1 GiB", 1024}, {"2 GiB", 2048}, {"4 GiB", 4096}, {"8 GiB", 8192}}) memoryLow_->addItem(label, mib);
     g->addWidget(memoryLow_, 9, 1);
     g->addWidget(muted("memory.low is best-effort protection of this game's active pages under memory pressure, not reserved RAM. Cgroup v2 memory controller required."), 9, 2);
+    g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Reserve L3 cache for the game")), 10, 0);
+    l3Reserve_ = new QComboBox;
+    for (const auto &[label, pct] : std::initializer_list<std::pair<const char *, int>>{
+        {"off", 0}, {"50%", 50}, {"75%", 75}, {"90%", 90}}) l3Reserve_->addItem(label, pct);
+    g->addWidget(l3Reserve_, 10, 1);
+    g->addWidget(muted("While the game runs, only this share of the L3 cache is kept for it (resctrl): everything else is limited to the remaining ways, so on an X3D chip background programs cannot evict the game from the V-Cache. Needs a CPU with L3 cache allocation (cat_l3); the game's live cache use is shown with the game status."), 10, 2);
     g->setColumnStretch(2, 1);
     v->addWidget(runBox);
 
@@ -1447,6 +1453,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
     connect(uclampMin_, &QComboBox::currentIndexChanged, this, onRun);
     connect(uclampMax_, &QComboBox::currentIndexChanged, this, onRun);
     connect(memoryLow_, &QComboBox::currentIndexChanged, this, onRun);
+    connect(l3Reserve_, &QComboBox::currentIndexChanged, this, onRun);
     connect(zramRecompress_, &QCheckBox::toggled, this, onRun);
     connect(uvCpu_, &QCheckBox::toggled, this, &OptimizeTab::saveUndervolt);
     connect(uvGpu_, &QCheckBox::toggled, this, &OptimizeTab::saveUndervolt);
@@ -1869,7 +1876,7 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
     while (groups_->count()) { QWidget *w = groups_->widget(0); groups_->removeTab(0); w->deleteLater(); }
     rows_.clear();
     nice_ = nullptr; affinity_ = nullptr; autogroup_ = nullptr; preciseTimers_ = nullptr; topoLabel_ = nullptr;
-    sliceUs_ = gameShare_ = uclampMin_ = uclampMax_ = memoryLow_ = nullptr; zramRecompress_ = nullptr;
+    sliceUs_ = gameShare_ = uclampMin_ = uclampMax_ = memoryLow_ = l3Reserve_ = nullptr; zramRecompress_ = nullptr;
     uvCpu_ = uvGpu_ = nullptr; uvInfo_ = nullptr;
     lutrisPre_ = lutrisPost_ = lutrisPrefix_ = steam_ = nullptr;
 
@@ -2441,6 +2448,15 @@ void OptimizeTab::updateStateBanner() {
                        .arg(isolation_.value("cpus").toString()).arg(isolation_.value("procs").toInt());
         else if (games > 0 && isolation_.value("unsupported").isString())
             part = tr("\nNo game CPU partition: %1").arg(isolation_.value("unsupported").toString());
+        const QJsonObject l3 = isolation_.value("l3").toObject();
+        if (l3.value("active").toBool()) {
+            part += tr("\nGame L3 cache group: %1 thread(s)").arg(l3.value("threads").toInt());
+            if (l3.value("llc_occupancy_kib").isDouble())
+                part += tr(", %1 MiB of cache in use").arg(qRound64(l3.value("llc_occupancy_kib").toDouble() / 1024.0));
+            if (l3.value("mbm_total_mib").isDouble())
+                part += tr(", %1 MiB memory traffic since it started").arg(qRound64(l3.value("mbm_total_mib").toDouble()));
+            part += QLatin1Char('.');
+        }
         bannerDetail_->setText(tr("%1%2 setting(s), %3 file(s) with saved originals. Restoring writes them back.%4")
             .arg(preset.isEmpty() ? QString() : tr("Preset \"%1\" · ").arg(preset))
             .arg(state_.value("keys").toArray().size()).arg(state_.value("saved_files").toInt()).arg(part));
@@ -2679,6 +2695,7 @@ QJsonObject OptimizeTab::collectRun() const {
     if (uclampMin_ && uclampMin_->currentData().toInt() > 0) run["uclamp_min"] = uclampMin_->currentData().toInt();
     if (uclampMax_ && uclampMax_->currentData().toInt() < 1024) run["uclamp_max"] = uclampMax_->currentData().toInt();
     if (memoryLow_ && memoryLow_->currentData().toInt() > 0) run["memory_low_mb"] = memoryLow_->currentData().toInt();
+    if (l3Reserve_ && l3Reserve_->currentData().toInt() > 0) run["l3_reserve_pct"] = l3Reserve_->currentData().toInt();
     if (zramRecompress_ && zramRecompress_->isChecked()) run["zram_recompress"] = true;
     return run;
 }
@@ -2876,6 +2893,7 @@ int OptimizeTab::loadPresetObject(const QJsonObject &p, QStringList *skipped, bo
         if (uclampMin_) { const int i = uclampMin_->findData(run.value("uclamp_min").toInt(0)); uclampMin_->setCurrentIndex(i < 0 ? 0 : i); }
         if (uclampMax_) { const int i = uclampMax_->findData(run.value("uclamp_max").toInt(1024)); uclampMax_->setCurrentIndex(i < 0 ? 0 : i); }
         if (memoryLow_) { const int i = memoryLow_->findData(run.value("memory_low_mb").toInt(0)); memoryLow_->setCurrentIndex(i < 0 ? 0 : i); }
+        if (l3Reserve_) { const int i = l3Reserve_->findData(run.value("l3_reserve_pct").toInt(0)); l3Reserve_->setCurrentIndex(i < 0 ? 0 : i); }
         if (zramRecompress_) zramRecompress_->setChecked(run.value("zram_recompress").toBool(false));
     }
     return n;

@@ -49,10 +49,11 @@ fn unsupported_for(ctrl: &str) -> Option<String> {
 /// Current partition (readable by any user).
 pub fn status() -> Value {
     if !Path::new(CG).is_dir() {
-        return json!({"active": false, "unsupported": unsupported()});
+        return json!({"active": false, "unsupported": unsupported(), "l3": crate::resctrl::status()});
     }
     json!({
         "active": true,
+        "l3": crate::resctrl::status(),
         "cpus": read(&cg("cpuset.cpus.effective")).unwrap_or_default(),
         "partition": read(&cg("cpuset.cpus.partition")).unwrap_or_default(),
         "procs": read(&cg("cgroup.procs")).map_or(0, |s| s.lines().count()),
@@ -161,6 +162,8 @@ pub fn join(pid: i32) -> Result<(), String> {
 
 /// Moves everything left in the partition back and removes it. Ok(true) = removed.
 pub fn teardown() -> Result<bool, String> {
+    // The game's L3 cache group (resctrl) goes away with the cgroup; nothing to do when it was never made.
+    let cache = crate::resctrl::teardown();
     let st = load_state();
     let existed = Path::new(CG).is_dir();
     if existed {
@@ -188,5 +191,5 @@ pub fn teardown() -> Result<bool, String> {
     if st["added_cpu"] == true { let _ = write(&format!("{ROOT}/cgroup.subtree_control"), "-cpu"); }
     if st["added_memory"] == true { let _ = write(&format!("{ROOT}/cgroup.subtree_control"), "-memory"); }
     let _ = std::fs::remove_file(STATE);
-    Ok(existed)
+    cache.map(|undone| existed || undone)
 }

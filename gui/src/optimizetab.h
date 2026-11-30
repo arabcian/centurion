@@ -237,7 +237,7 @@ private:
     bool autoRunning_ = false;
     QStringList autoTimeline_;
     QSpinBox *nice_ = nullptr;
-    QComboBox *sliceUs_ = nullptr, *gameShare_ = nullptr, *uclampMin_ = nullptr, *uclampMax_ = nullptr, *memoryLow_ = nullptr;
+    QComboBox *sliceUs_ = nullptr, *gameShare_ = nullptr, *uclampMin_ = nullptr, *uclampMax_ = nullptr, *memoryLow_ = nullptr, *l3Reserve_ = nullptr;
     QCheckBox *zramRecompress_ = nullptr;
     QCheckBox *autogroup_ = nullptr, *preciseTimers_ = nullptr, *uvCpu_ = nullptr, *uvGpu_ = nullptr, *wirelessLock_ = nullptr;
     QLabel *uvInfo_ = nullptr;

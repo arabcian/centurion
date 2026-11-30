@@ -12476,6 +12476,10 @@ SHA-256: %2</translation>
             <translation>Oyun belleğini koru</translation>
         </message>
         <message>
+            <source>Reserve L3 cache for the game</source>
+            <translation>Oyun için L3 önbelleği ayır</translation>
+        </message>
+        <message>
             <source>Firmware limits (readback): </source>
             <translation>Firmware sınırları (geri okuma): </translation>
         </message>
@@ -12887,6 +12891,11 @@ Oyun CPU bölümü: CPU'lar %1 (%2 süreç) — sistemin geri kalanı diğer CCD
         <message><source>
 No game CPU partition: %1</source><translation>
 Oyun CPU bölümü yok: %1</translation></message>
+        <message><source>
+Game L3 cache group: %1 thread(s)</source><translation>
+Oyun L3 önbellek grubu: %1 iş parçacığı</translation></message>
+        <message><source>, %1 MiB of cache in use</source><translation>, %1 MiB önbellek kullanımda</translation></message>
+        <message><source>, %1 MiB memory traffic since it started</source><translation>, başlangıçtan beri %1 MiB bellek trafiği</translation></message>
         <message><source>%1%2 setting(s), %3 file(s) with saved originals. Restoring writes them back.%4</source><translation>%1%2 ayar, özgün değeri kayıtlı %3 dosya. Geri yükleme bunları geri yazar.%4</translation></message>
         <message><source>Preset "%1" · </source><translation>Ön ayar "%1" · </translation></message>
         <message><source>System at its original values</source><translation>Sistem özgün değerlerinde</translation></message>
@@ -14461,6 +14470,10 @@ Bu değişiklikler kararlılığı azaltabilir, sıcaklığı veya boşta güç 
             <translation>Yukarıdaki genel politika, sürücü veya firmware tarafından kapatılmış PCIe bağlantılarında ASPM'yi yeniden açamaz; bu ayar uygun her bağlantıda bunu geçersiz kılar. l1 = her bağlantıda L1'e izin ver; l1ss = ayrıca L1.1/L1.2 alt durumları (boşta tüketim için asıl önemli olanlar; L1.2 kullanamayan Wi-Fi/NVMe, boşta ~0,5–1 W fazladan tüketebilir). Bazı aygıtlar ASPM'yi kasıtlı kapatır, çünkü çalışmasını bozar (bazı MediaTek firmware'lerinde Wi-Fi kopar, eski NVMe denetleyicileri duraklar). Deneyin; aygıt sorun çıkarırsa özgün değerleri geri yükleyin. Reddeden bağlantılar atlanır.</translation>
         </message>
         <message>
+            <source>Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).</source>
+            <translation>Bu aygıtın bağlı olduğu PCIe portunun en yüksek bağlantı hızını sınırlar (çekirdek 6.13+ PCIe bant genişliği denetleyicisi; portun PCIe_Port_Link_Speed soğutma aygıtı). 0 = sınır yok; her adım izin verilen hızı bir PCIe nesli düşürür (Gen5 port için: 1 = Gen4, 2 = Gen3, ...). Bağlantı hemen yeniden eğitilir, bu yüzden sürücü kısa süre duraklayabilir. İhtiyaç duymadığınız hızdaki bir Gen4/Gen5 NVMe'nin ısısını ve boşta gücünü azaltmak ya da bir hataya bağlantı hızının yol açıp açmadığını denemek için kullanışlıdır. Yalnızca NVMe sürücüleri ve ağ bağdaştırıcıları sunulur: GPU'nun kendi bağlantısına bilerek dokunulmaz (sürücü altındayken yeniden eğitmek GPU sıfırlamalarına yol açar). Slotlar port adreslerini izler; ön ayar kaydetmeden önce satırda adı geçen aygıtı kontrol edin. Geri yükleme her zaman 0 yazar (sınır yok).</translation>
+        </message>
+        <message>
             <source>What 'suspend' means. s2idle = modern standby: fast resume, firmware-managed, but the SoC and some devices stay partly powered, so overnight drain is higher and a laptop in a bag can warm up if something keeps waking it. deep = classic S3: everything but RAM powered off, lowest drain, slightly slower resume; only offered when the firmware advertises it. Put it in the boot preset to make it stick.</source>
             <translation>'Suspend' işleminin hangi uyku modu olduğu. s2idle = modern bekleme: hızlı uyanır, firmware tarafından yönetilir; fakat SoC ve bazı aygıtlar kısmen enerjili kalır. Gece boyunca daha çok pil tüketebilir; çantada bir şey sistemi sık uyandırırsa dizüstü ısınabilir. deep = klasik S3: RAM dışındaki her şey kapalı, en düşük tüketim, biraz daha yavaş uyanma; yalnızca firmware sunuyorsa listelenir. Kalıcı olması için açılış profiline ekleyin.</translation>
         </message>
@@ -15410,6 +15423,22 @@ Bu değişiklikler kararlılığı azaltabilir, sıcaklığı veya boşta güç 
         <message>
             <source>PCIe ASPM per link</source>
             <translation>Bağlantı başına PCIe ASPM</translation>
+        </message>
+        <message>
+            <source>PCIe link speed cap · device 1</source>
+            <translation>PCIe bağlantı hızı sınırı · aygıt 1</translation>
+        </message>
+        <message>
+            <source>PCIe link speed cap · device 2</source>
+            <translation>PCIe bağlantı hızı sınırı · aygıt 2</translation>
+        </message>
+        <message>
+            <source>PCIe link speed cap · device 3</source>
+            <translation>PCIe bağlantı hızı sınırı · aygıt 3</translation>
+        </message>
+        <message>
+            <source>PCIe link speed cap · device 4</source>
+            <translation>PCIe bağlantı hızı sınırı · aygıt 4</translation>
         </message>
         <message>
             <source>Suspend mode (mem_sleep)</source>

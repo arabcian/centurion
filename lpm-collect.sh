@@ -62,9 +62,15 @@ echo "lpm-collect: $NAME  ($VENDOR, root=$ROOT)"
     rd /sys/kernel/debug/sched/features 2>/dev/null
     ls /sys/kernel/sched_ext 2>/dev/null && tree /sys/kernel/sched_ext 1
     for k in /proc/sys/kernel/sched_*; do [[ -f $k ]] && echo "$k: $(rd "$k")"; done
+    # debugfs tunables (needs root): base_slice_ns, llc_balancing/* (cache-aware scheduling), ...
+    tree /sys/kernel/debug/sched 2
+    # resctrl: L3 cache / memory-bandwidth allocation and monitoring (cat_l3, mba, cqm_mbm_* CPU flags).
+    # Not mounted by default: when it is not, only the mount state is shown.
+    hdr "resctrl mount"; grep -E ' resctrl ' /proc/mounts || echo "(not mounted: mount -t resctrl resctrl /sys/fs/resctrl)"
+    [[ -d /sys/fs/resctrl/info ]] && tree /sys/fs/resctrl/info 3
     hdr "kernel config (selected)"
     { zcat /proc/config.gz 2>/dev/null || cat "/boot/config-$(uname -r)" 2>/dev/null; } |
-        grep -E 'AMD|INTEL|X86_|PSTATE|CPU_FREQ|CPU_IDLE|HZ|PREEMPT|SCHED|LENOVO|IDEAPAD|WMI|THINKPAD|HWMON|RAPL|POWERCAP|NTSYNC' | grep -v '^#'
+        grep -E 'AMD|INTEL|X86_|PSTATE|CPU_FREQ|CPU_IDLE|HZ|PREEMPT|SCHED|LENOVO|IDEAPAD|WMI|THINKPAD|HWMON|RAPL|POWERCAP|NTSYNC|PCIE_BWCTRL|MITIGATION' | grep -v '^#'
     run lsmod
     hdr "dmesg (firmware/cpu/acpi lines)"
     dmesg 2>/dev/null | grep -iE 'acpi|wmi|bios|firmware|microcode|pstate|cppc|rapl|mce|hwmon|lenovo|ideapad|legion|thermal|tcc|x3d|hsmp|nvidia|amdgpu|i915|xe ' | tail -400

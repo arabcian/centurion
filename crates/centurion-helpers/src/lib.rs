@@ -61,6 +61,7 @@ pub mod hibernate;
 pub mod netguard;
 pub mod nvreg;
 pub mod ocjournal;
+pub mod resctrl;
 pub mod overview;
 pub mod power;
 pub mod ryzen_mon;

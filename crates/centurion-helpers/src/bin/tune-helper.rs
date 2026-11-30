@@ -30,7 +30,7 @@
 //!       captured early in this boot (defaults.json) — also what TLP or anything else changed since; calibration anchor
 //!   {"op":"snapshot"}                                  refresh the readable copy of debugfs values (also done after every root op)
 //!   {"op":"boost","nice":-5,"autogroup":true}          renice the process that ran pkexec
-//!   {"op":"isolate_join","park":"ccd1"?,"weight":400?}  game RUN/WRAP: move the caller into the game cgroup (partition without park's CCD and/or cpu.weight)
+//!   {"op":"isolate_join","park":"ccd1"?,"weight":400?,"l3_reserve_pct":75?}  game RUN/WRAP: move the caller into the game cgroup (partition without park's CCD and/or cpu.weight) and/or the game's resctrl cache group (the rest of the system keeps 100 - l3_reserve_pct of the L3 ways)
 //!   {"op":"zram","action":"mark_idle"|"recompress"}   game start / end: mark zram pages idle, recompress the still-idle ones (bounded)
 //!   {"op":"set_boot","values":{..}|null,"preset":".."} store/clear the boot preset (root-owned file)
 //!   {"op":"set_wireless_pm_lock","on":bool}            tune-helper only: master switch — Wi-Fi/Bluetooth power management stays off
@@ -1443,7 +1443,11 @@ fn op_isolate_join(req: &Value) -> Value {
             .unwrap_or(0).saturating_mul(1024);
         if ram == 0 || low > ram / 2 { return json!({"ok": false, "error": "memory.low cannot exceed half of physical RAM"}); }
     }
-    if park.is_none() && weight.is_none() && uclamp_min.is_none() && uclamp_max.is_none() && memory_low.is_none() {
+    // Share of the L3 ways kept for the game through resctrl (the rest of the system gets the remainder).
+    let l3_reserve = req["l3_reserve_pct"].as_u64().filter(|n| (10..=90).contains(n)).map(|n| n as u32);
+    if !req["l3_reserve_pct"].is_null() && l3_reserve.is_none() { return json!({"ok": false, "error": "l3_reserve_pct must be in 10..90"}); }
+    let cgroup_policy = park.is_some() || weight.is_some() || uclamp_min.is_some() || uclamp_max.is_some() || memory_low.is_some();
+    if !cgroup_policy && l3_reserve.is_none() {
         return json!({"ok": false, "error": "no game cgroup policy requested"});
     }
     let ppid = unsafe { libc::getppid() };
@@ -1466,12 +1470,20 @@ fn op_isolate_join(req: &Value) -> Value {
             cpus = groups.iter().flat_map(|g| g.cpus.iter().copied()).filter(|c| !pg.cpus.contains(c)).collect();
             cpus.sort_unstable();
         }
-        if let Err(e) = centurion_helpers::isolate::setup(&cpus, weight, uclamp_min, uclamp_max, memory_low) { return json!({"ok": false, "error": e}); }
+        if cgroup_policy {
+            if let Err(e) = centurion_helpers::isolate::setup(&cpus, weight, uclamp_min, uclamp_max, memory_low) { return json!({"ok": false, "error": e}); }
+        }
+        // The cache group is independent of the cgroup: when it cannot be had, the rest still applies.
+        let l3 = l3_reserve.map(|pct| centurion_helpers::resctrl::setup(pct));
         // Same PID-reuse pin as boost: only while the caller is still our parent.
         if unsafe { libc::getppid() } != ppid { return json!({"ok": false, "error": "caller exited"}); }
-        match centurion_helpers::isolate::join(ppid) {
-            Ok(()) => json!({"ok": true, "pid": ppid, "cpus": tune::fmt_cpu_list(&cpus)}),
-           Err(e) => json!({"ok": false, "error": e}),
+        let joined = if cgroup_policy { centurion_helpers::isolate::join(ppid) } else { Ok(()) };
+        let l3 = match l3 { Some(Ok(())) => Some(centurion_helpers::resctrl::join(ppid)), other => other };
+        match (joined, l3) {
+            (Err(e), _) => json!({"ok": false, "error": e}),
+            (Ok(()), Some(Err(e))) if !cgroup_policy => json!({"ok": false, "error": e}),
+            (Ok(()), l3) => json!({"ok": true, "pid": ppid, "cpus": tune::fmt_cpu_list(&cpus),
+                                   "l3": l3.as_ref().map(|r| r.is_ok()), "l3_error": l3.and_then(|r| r.err())}),
         }
     })
 }

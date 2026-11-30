@@ -331,6 +331,23 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         "narrower.", false, true,
         [vuln] { const QString v = vuln("spec_rstack_overflow"); return !v.isEmpty() && !v.startsWith("Not affected"); },
         tokenOr("spec_rstack_overflow=off", [vuln] { return vuln("spec_rstack_overflow").startsWith("Vulnerable") ? 1 : 0; }));
+    cmd("tsa=off", "Only the Transient Scheduler Attacks (TSA, AMD Zen 3/4/5) mitigation off, the rest stay on: it clears CPU buffers "
+        "(VERW) on every return to user mode and from a guest. The mitigation needs a CPU microcode (BIOS) update that provides the "
+        "VERW behaviour; until then the kernel reports \"Vulnerable: No microcode\" and this switch changes nothing. Same risk "
+        "class as mitigations=off, narrower.", false, true,
+        [vuln] { const QString v = vuln("tsa"); return !v.isEmpty() && !v.startsWith("Not affected"); },
+        tokenOr("tsa=off", [vuln] { return vuln("tsa") == "Vulnerable" ? 1 : 0; }));
+    cmd("vmscape=off", "Only the VMSCAPE mitigation off (an IBPB when the CPU leaves a KVM guest for the host's user space): it costs "
+        "something only while virtual machines run (QEMU, libvirt, Waydroid); on a machine without VMs it does nothing either way. "
+        "Off lets a malicious guest read the host's user-space memory.", false, true,
+        [vuln] { const QString v = vuln("vmscape"); return !v.isEmpty() && !v.startsWith("Not affected"); },
+        tokenOr("vmscape=off", [vuln] { return vuln("vmscape") == "Vulnerable" ? 1 : 0; }));
+    cmd("sched_proxy_exec", "Proxy execution (kernel 6.17+, needs CONFIG_SCHED_PROXY_EXEC; ignored without it): when a task waits on a "
+        "mutex held by a lower-priority task, the lock holder runs with the waiter's scheduling context, so a busy background task "
+        "cannot hold up a game or audio thread through a lock. Experimental: whether it is already on depends on the kernel "
+        "build, and it can cost some throughput under heavy lock contention. Compare frame times before keeping it.", false, true,
+        [] { const auto v = QSysInfo::kernelVersion().split(QLatin1Char('.')); return v.size() >= 2 && (v[0].toInt() > 6 || (v[0].toInt() == 6 && v[1].toInt() >= 17)); },
+        tokenOr("sched_proxy_exec", {}));
 
     cmd("page_alloc.shuffle=1", "Randomize page allocator free lists; workload-dependent cache placement and less predictable allocation order.", false,false,
         [hasParam]{return hasParam("page_alloc","shuffle");},tokenOr("page_alloc.shuffle=1",{}));

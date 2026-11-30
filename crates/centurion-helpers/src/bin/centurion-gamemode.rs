@@ -1263,10 +1263,18 @@ fn prepare_run(preset: &Value, parked: Option<&str>) {
     let uclamp_min = run["uclamp_min"].as_u64().filter(|n| *n <= 1024);
     let uclamp_max = run["uclamp_max"].as_u64().filter(|n| *n <= 1024);
     let memory_low_mb = run["memory_low_mb"].as_u64().filter(|n| *n <= 65536);
-    if parked.is_some() || weight.is_some() || uclamp_min.is_some() || uclamp_max.is_some() || memory_low_mb.is_some() {
+    // Share of the L3 cache kept for the game (resctrl); everything else gets the remainder while it runs.
+    let l3_reserve = run["l3_reserve_pct"].as_u64().filter(|n| (10..=90).contains(n));
+    if parked.is_some() || weight.is_some() || uclamp_min.is_some() || uclamp_max.is_some() || memory_low_mb.is_some() || l3_reserve.is_some() {
         match pkexec(&json!({"op": "isolate_join", "park": parked, "weight": weight,
-            "uclamp_min": uclamp_min, "uclamp_max": uclamp_max, "memory_low_mb": memory_low_mb})) {
+            "uclamp_min": uclamp_min, "uclamp_max": uclamp_max, "memory_low_mb": memory_low_mb, "l3_reserve_pct": l3_reserve})) {
             Ok(v) if v["ok"] == true => {
+                if let Some(p) = l3_reserve {
+                    match v["l3_error"].as_str() {
+                        Some(e) => log!("centurion-gamemode: L3 cache reservation not used: {e}"),
+                        None => log!("centurion-gamemode: game keeps {p} % of the L3 cache (the rest of the system gets the remainder)"),
+                    }
+                }
                 if parked.is_some() { log!("centurion-gamemode: game CPU partition {} (rest of the system moved off it)", v["cpus"].as_str().unwrap_or("?")); }
                 if let Some(w) = weight { log!("centurion-gamemode: game cgroup cpu.weight {w} (rest of the system: 100)"); }
             }
