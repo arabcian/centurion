@@ -13,6 +13,7 @@ provides=('centurion')
 conflicts=('centurion')
 optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
             'libpulse: audio-reactive keyboard lighting via parec'
+            'gst-plugin-pipewire: screen-synced keyboard lighting on Wayland (remembers the screen choice)'
             'nvidia-utils: NVIDIA Curve tab'
             'nftables: Health → Network (centurion-netguard)'
             'mangohud: active scene / power profile in games'

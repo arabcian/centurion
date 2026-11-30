@@ -10,6 +10,7 @@
 class QIcon;
 class QMenu;
 class QWidget;
+class ScreenPortal;
 
 class ReactiveLighting : public QObject {
     Q_OBJECT
@@ -38,6 +39,8 @@ private:
     void renderAudio();
     bool submitFrame(const QByteArray &frame);
     void captureScreen();
+    bool screenDue() const;
+    void startPortal();
     void screenImage(const QImage &image);
     void renderScreen();
     void finishShutdown();
@@ -65,6 +68,7 @@ private:
     lighting::AudioLevels levels_;
     lighting::MotionHistory motion_;
     std::unique_ptr<ScreenCapture> screen_;
+    ScreenPortal *portal_ = nullptr;
     lighting::LampLayout layout_;
     QByteArray reply_, pcm_, previousFrame_;
     QImage captured_;

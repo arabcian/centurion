@@ -30220,5 +30220,44 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <source>%1 Trying again…</source>
         <translation>%1 Yeniden deneniyor…</translation>
     </message>
+    <message>
+        <source>Screen capture on Wayland needs the GStreamer PipeWire plugin (pipewiresrc).</source>
+        <translation>Wayland'da ekran yakalama için GStreamer PipeWire eklentisi (pipewiresrc) gerekir.</translation>
+    </message>
+</context>
+<context>
+    <name>ScreenPortal</name>
+    <message>
+        <source>Screen capture portal: %1</source>
+        <translation>Ekran yakalama portalı: %1</translation>
+    </message>
+    <message>
+        <source>Screen sharing was cancelled.</source>
+        <translation>Ekran paylaşımı iptal edildi.</translation>
+    </message>
+    <message>
+        <source>The desktop refused screen capture.</source>
+        <translation>Masaüstü ekran yakalamayı reddetti.</translation>
+    </message>
+    <message>
+        <source>Could not start gst-launch-1.0.</source>
+        <translation>gst-launch-1.0 başlatılamadı.</translation>
+    </message>
+    <message>
+        <source>Screen capture ended.</source>
+        <translation>Ekran yakalama sona erdi.</translation>
+    </message>
+    <message>
+        <source>Screen capture ended: %1</source>
+        <translation>Ekran yakalama sona erdi: %1</translation>
+    </message>
+    <message>
+        <source>There is no D-Bus session bus for the screen capture portal.</source>
+        <translation>Ekran yakalama portalı için D-Bus oturum veriyolu yok.</translation>
+    </message>
+    <message>
+        <source>The desktop did not provide a screen to capture.</source>
+        <translation>Masaüstü yakalanacak bir ekran sağlamadı.</translation>
+    </message>
 </context>
 </TS>

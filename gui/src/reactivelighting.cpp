@@ -1,5 +1,6 @@
 #include "reactivelighting.h"
 #include "privileged.h"
+#include "screenportal.h"
 #include "simulationguard.h"
 
 #include <QApplication>
@@ -67,6 +68,24 @@ constexpr int RestoreDelayMs = 1000, RestoreRetryMs = 3000;
 // A frame may go out this much before the controller's interval has passed: the helper holds it
 // until the controller is ready, while waiting for the next timer tick would cost a whole interval.
 constexpr int FrameSlackMs = 4;
+
+#ifdef CENTURION_SCREEN_CAPTURE
+constexpr bool QtScreenCapture = true;
+#else
+constexpr bool QtScreenCapture = false;
+#endif
+
+bool waylandSession() {
+    return QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))
+        || qEnvironmentVariable("XDG_SESSION_TYPE") == QStringLiteral("wayland");
+}
+
+// On Wayland the portal client is preferred: it remembers the screen choice, which Qt's QScreenCapture
+// cannot. CENTURION_SCREEN_BACKEND=qt keeps Qt's own capture (where it is built in) instead.
+bool portalCapture() {
+    return waylandSession() && qEnvironmentVariable("CENTURION_SCREEN_BACKEND") != QStringLiteral("qt")
+        && ScreenPortal::toolFound();
+}
 }
 
 struct ReactiveLighting::ScreenCapture {
@@ -183,13 +202,10 @@ QString ReactiveLighting::audioTool() const {
 
 bool ReactiveLighting::screenAvailable() const {
     const auto platform = QGuiApplication::platformName();
-    if (platform == QStringLiteral("xcb"))
-        return qEnvironmentVariable("XDG_SESSION_TYPE") != QStringLiteral("wayland") && QGuiApplication::primaryScreen() != nullptr;
-#ifdef CENTURION_SCREEN_CAPTURE
-    return platform.startsWith(QStringLiteral("wayland"));
-#else
-    return false;
-#endif
+    if (platform == QStringLiteral("xcb") && qEnvironmentVariable("XDG_SESSION_TYPE") != QStringLiteral("wayland"))
+        return QGuiApplication::primaryScreen() != nullptr;
+    if (portalCapture()) return true;
+    return QtScreenCapture && platform.startsWith(QStringLiteral("wayland"));
 }
 
 QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
@@ -317,6 +333,13 @@ void ReactiveLighting::start(Mode mode) {
         stop(tr("Screen color sync requires X11 or Wayland screen capture support."));
         return;
     }
+    // The portal client needs GStreamer's PipeWire element; without it Qt's capture is the fallback.
+    const bool portal = usesScreen(mode) && portalCapture() && ScreenPortal::pluginFound();
+    if (usesScreen(mode) && portalCapture() && !portal && !QtScreenCapture) {
+        restoreAttempts_ = 0;
+        stop(tr("Screen capture on Wayland needs the GStreamer PipeWire plugin (pipewiresrc)."));
+        return;
+    }
     mode_ = mode;
     retryWithAuthorization_ = false;
     usingPkexec_ = false;
@@ -328,6 +351,10 @@ void ReactiveLighting::start(Mode mode) {
         audio_.start(parec, {QStringLiteral("--device=@DEFAULT_MONITOR@"), QStringLiteral("--raw"),
                             QStringLiteral("--format=s16le"), QStringLiteral("--rate=48000"),
                             QStringLiteral("--channels=%1").arg(lighting::AudioChannels), QStringLiteral("--latency-msec=12")}, QIODevice::ReadOnly);
+        return;
+    }
+    if (portal) {
+        startPortal();
         return;
     }
 #ifdef CENTURION_SCREEN_CAPTURE
@@ -457,7 +484,34 @@ void ReactiveLighting::renderAudio() {
     }
 }
 
+bool ReactiveLighting::screenDue() const {
+    return !screenRate_.isValid() || screenRate_.elapsed() + FrameSlackMs >= layout_.intervalMs;
+}
+
+void ReactiveLighting::startPortal() {
+    if (!portal_) {
+        portal_ = new ScreenPortal(this);
+        connect(portal_, &ScreenPortal::frame, this, [this](const QImage &image) {
+            if (!usesScreen(mode_) || !screenDue()) return;
+            screenRate_.start();
+            screenImage(image);
+        });
+        // A restore at login tries again when the portal itself was not reachable yet. An answer of the
+        // desktop (dialog dismissed, refused) is final: a retry would only open the chooser again.
+        connect(portal_, &ScreenPortal::failed, this, [this](const QString &error, bool retryable) {
+            if (!usesScreen(mode_)) return;
+            if (!retryable) restoreAttempts_ = 0;
+            stop(error);
+        });
+    }
+    portal_->start();
+}
+
 void ReactiveLighting::captureScreen() {
+    if (portal_ && portal_->running()) {
+        renderScreen();  // the portal pushes pictures; the tick keeps the animated effects going
+        return;
+    }
     if (QGuiApplication::platformName() == QStringLiteral("xcb") &&
         (!screenRate_.isValid() || screenRate_.elapsed() + FrameSlackMs >= layout_.intervalMs)) {
         screenRate_.start();
@@ -516,6 +570,7 @@ void ReactiveLighting::stop(const QString &status) {
     lastSignal_.invalidate();
     levels_ = {};
     motion_ = {};
+    if (portal_) portal_->stop();
 #ifdef CENTURION_SCREEN_CAPTURE
     if (screen_) screen_->capture.stop();
 #endif

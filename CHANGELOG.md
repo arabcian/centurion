@@ -20,6 +20,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   A restore that fails before the first frame (sound server or polkit agent not up yet at login) is retried five times,
   3 s apart, without a notification; a dismissed password dialog, a screen-capture error or a missing `parec` is
   reported at once. Choosing **Off** clears it.
+- Wayland screen effects remember the screen choice. Centurion now talks to the `org.freedesktop.portal.ScreenCast`
+  portal itself (new `ScreenPortal`): monitors only, `persist_mode` 2, the single-use restore token of the last session is
+  kept in `~/.config/centurion/screen-restore-token` (0600) and handed back at the next start, so the desktop's screen
+  chooser appears only the first time. Qt's `QScreenCapture` cannot do this (it never passes a restore token). The pictures
+  come from `gst-launch-1.0 pipewiresrc` (256x144 BGRx on a pipe, in the manner of `parec`), which needs GStreamer's
+  PipeWire element; without it a build with Qt Multimedia still uses `QScreenCapture`. `CENTURION_SCREEN_BACKEND=qt` forces
+  that path. A token the portal no longer honours just makes the desktop ask again.
 - `centurion-export prometheus --headless`: per-process amdgpu VRAM (`centurion_gpu_process_vram_bytes`), engine busy time
   (`centurion_gpu_process_engine_seconds_total`, a counter) and `centurion_gpu_engine_capacity` where the driver reports it,
   from `/proc/<pid>/fdinfo`. The scan runs only while an amdgpu card is runtime-active.

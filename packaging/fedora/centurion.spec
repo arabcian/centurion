@@ -41,6 +41,7 @@ Recommends:     pigz
 Recommends:     zstd
 Recommends:     vulkan-loader
 Recommends:     pulseaudio-utils
+Recommends:     pipewire-gstreamer
 Suggests:       mangohud
 
 %description

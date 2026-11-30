@@ -77,6 +77,7 @@ add_executable(centurion
     src/bundle.cpp       src/bundle.h
     src/lighting.cpp     src/lighting.h
     src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/lightingframes.h
+    src/screenportal.cpp src/screenportal.h
     src/canvasviewport.h src/lightingpreview.h src/zone4canvas.h src/lightingtab.cpp  src/lightingtab.h
     src/zone4tab.cpp     src/zone4tab.h
     src/kblayout.cpp     src/kblayout.h
@@ -471,8 +472,8 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-lightingframes-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME lightingframes COMMAND centurion-lightingframes-test)
     add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
-        src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp)
-    target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Widgets)
+        src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screenportal.cpp src/screenportal.h)
+    target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Widgets Qt6::DBus)
     target_compile_definitions(centurion-reactivelighting-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")
     if(TARGET Qt6::Multimedia)
         target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Multimedia)
@@ -566,5 +567,12 @@ if(CENTURION_BUILD_TESTS)
         target_compile_definitions(centurion-gamemodereply-test PRIVATE QT_NO_KEYWORDS)
         add_test(NAME gamemodereply COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-gamemodereply-test>)
+        # Screen capture portal client against a fake ScreenCast portal and fake gst-launch-1.0 / gst-inspect-1.0.
+        add_executable(centurion-screenportal-test tests/screenportal_test.cpp src/screenportal.cpp src/screenportal.h)
+        target_link_libraries(centurion-screenportal-test PRIVATE Qt6::Gui Qt6::DBus)
+        target_compile_definitions(centurion-screenportal-test PRIVATE QT_NO_KEYWORDS)
+        add_test(NAME screenportal COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
+                 -- $<TARGET_FILE:centurion-screenportal-test>)
+        set_tests_properties(screenportal PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     endif()
 endif()

@@ -10,7 +10,7 @@ Bu yol haritası istenen dokuz özelliği kapsar. 3 ve 4 için LampArray canlı 
 | 1b | Fn+Q'ya özel davranış | ❌ Kapsam dışı | Fn+Q'yu EC işliyor; uygulama yalnızca sonradan profil değişikliğini görüyor. Kullanıcı kararıyla düşürüldü | — | — |
 | 2 | MangoHud katmanı | ✅ Yapıldı | `centurion-gamemode OVERLAY`, `gui/src/mangohud.*`, Scenes → MangoHud kutusu | — | MangoHud |
 | 3 | Sese duyarlı aydınlatma | Kodda; fiziksel kabul açık | Lighting ve tepsi → Live lighting; `parec` üzerinden oynatma monitörü → FFT → HID LampArray | — | LampArray, PulseAudio veya PipeWire-Pulse |
-| 4 | Ekran rengi senkronu | Kodda; fiziksel kabul açık | Lighting ve tepsi → Live lighting; X11 birincil ekranı veya Wayland ekran seçicisi | — | LampArray. Wayland'da Qt Multimedia, ScreenCast portalı ve PipeWire |
+| 4 | Ekran rengi senkronu | Kodda; fiziksel kabul açık | Lighting ve tepsi → Live lighting; X11 birincil ekranı veya Wayland ekran seçicisi | — | LampArray. Wayland'da ScreenCast portalı, GStreamer `pipewiresrc` (ilk seçimden sonra sorulmaz) veya Qt Multimedia 6.8 ve PipeWire |
 | 5 | Uyku teşhisi önerileri | ✅ Yapıldı | `gui/src/sleepadvice.*`, Health → Sleep → *Suggestion* | — | centurion-sleep-log hook |
 | 6 | D-Bus API | ✅ Yapıldı | `gui/src/dbusapi.*`, `com.centurion.Centurion` | — | QtDBus |
 | 7 | Masaüstü bildirimleri (eylem düğmeli) | ✅ Yapıldı | `gui/src/notify.*`; *Undo* (eğri koruması), *Re-apply* (drift), *Details* (sahne hatası) | — | QtDBus |
