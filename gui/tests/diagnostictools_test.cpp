@@ -1,3 +1,4 @@
+#include <sys/stat.h>
 // System tools reports over a fake sysfs / procfs tree and synthetic EDIDs: no real hardware is read.
 #include <cmath>
 #include <algorithm>
@@ -372,6 +373,52 @@ int main(int argc, char **argv) {
     put(gpu + QStringLiteral("/power/runtime_status"), "active\n");
     put(QStringLiteral("/proc/sys/kernel/random/boot_id"), "new-boot\n");
     CHECK(systemdiagnostics::pcieLinks(root, sample).tables.size() == 3);
+
+    // Link Control 2 is an optional privileged reading. The port and cooling
+    // state still belong to the same upstream device and must be active.
+    const QString portId = QStringLiteral("0000:00:01.1");
+    const QString upstream = QStringLiteral("/sys/devices/pci0000:00/") + portId;
+    const QString portDevice = upstream + QStringLiteral("/0000:01:00.0");
+    put(upstream + QStringLiteral("/class"), "0x060400\n");
+    put(upstream + QStringLiteral("/vendor"), "0x1022\n");
+    put(upstream + QStringLiteral("/device"), "0x14db\n");
+    put(upstream + QStringLiteral("/power/runtime_status"), "active\n");
+    put(upstream + QStringLiteral("/current_link_speed"), "2.5 GT/s PCIe\n");
+    put(upstream + QStringLiteral("/max_link_speed"), "32.0 GT/s PCIe\n");
+    put(upstream + QStringLiteral("/current_link_width"), "16\n");
+    put(upstream + QStringLiteral("/max_link_width"), "16\n");
+    const QString pciBus = root + QStringLiteral("/sys/bus/pci/devices/");
+    CHECK(QFile::link(root + upstream, pciBus + portId));
+    CHECK(QFile::remove(pciBus + QStringLiteral("0000:01:00.0")));
+    CHECK(QDir().rename(root + gpu, root + portDevice));
+    CHECK(QFile::link(root + portDevice, pciBus + QStringLiteral("0000:01:00.0")));
+    put(QStringLiteral("/sys/class/thermal/cooling_device0/type"), "PCIe_Port_Link_Speed_0000:00:01.1\n");
+    put(QStringLiteral("/sys/class/thermal/cooling_device0/cur_state"), "4\n");
+    put(QStringLiteral("/sys/class/thermal/cooling_device0/max_state"), "4\n");
+    struct stat info{};
+    CHECK(::stat(QFile::encodeName(root + upstream).constData(), &info) == 0);
+    const auto targetSpeeds = QJsonObject{
+        {portId, QJsonObject{{"path", root + upstream}, {"code", 5},
+            {"dev", QString::number(qulonglong(info.st_dev))}, {"ino", QString::number(qulonglong(info.st_ino))}}}};
+    const auto pcieTopology = systemdiagnostics::pcieLinks(root, {}, nullptr, targetSpeeds).tables.at(1);
+    CHECK(pcieTopology.rows.first().value(4) == QStringLiteral("2.5 GT/s ×16"));
+    CHECK(pcieTopology.rows.first().value(5) == QStringLiteral("32 GT/s"));
+    CHECK(pcieTopology.rows.first().value(6) == QStringLiteral("4 / 4"));
+    QJsonObject wrongIdentity = targetSpeeds;
+    auto wrongPort = wrongIdentity.value(portId).toObject();
+    wrongPort.insert(QStringLiteral("ino"), QStringLiteral("invalid"));
+    wrongIdentity.insert(portId, wrongPort);
+    const auto unverified = systemdiagnostics::pcieLinks(root, {}, nullptr, wrongIdentity).tables.at(1);
+    CHECK(unverified.rows.first().value(5) == QStringLiteral("unknown"));
+    put(upstream + QStringLiteral("/power/runtime_status"), "suspended\n");
+    const auto sleepingPort = systemdiagnostics::pcieLinks(root, {}, nullptr, targetSpeeds).tables.at(1);
+    CHECK(sleepingPort.rows.first().value(5) == QStringLiteral("unknown"));
+    CHECK(sleepingPort.rows.first().value(6) == QStringLiteral("unknown"));
+
+    CHECK(QFile::remove(pciBus + QStringLiteral("0000:01:00.0")));
+    CHECK(QDir().rename(root + portDevice, root + gpu));
+    CHECK(QFile::link(root + gpu, pciBus + QStringLiteral("0000:01:00.0")));
+    CHECK(QFile::remove(pciBus + portId));
 
     // ── S10: zram and zswap together.
     put(QStringLiteral("/proc/meminfo"), "MemTotal:       32000000 kB\nMemAvailable:   20000000 kB\nSwapTotal: 8000000 kB\nSwapFree: 8000000 kB\n");

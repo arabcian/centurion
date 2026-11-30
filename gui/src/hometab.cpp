@@ -62,6 +62,7 @@
 #include <QScrollArea>
 #include <QResizeEvent>
 #include <QSettings>
+#include <QDBusConnection>
 #include <QCompleter>
 #include <QFormLayout>
 #include <QFontComboBox>
@@ -1009,7 +1010,8 @@ QGroupBox *HomeTab::buildLiveBox() {
     const QList<Spec> spec{
         {tr("CPU Temp"), sysinfo::cpuTemp, Metric::CpuTemp}, {tr("GPU"), nullptr, {}}, {tr("iGPU"), sysinfo::igpu, Metric::Igpu},
         {tr("Fans"), sysinfo::fans, Metric::Fans}, {tr("Storage"), sysinfo::storage, Metric::Storage}, {tr("Power"), sysinfo::power, Metric::Power},
-        {tr("CPU Power"), sysinfo::cpuPackagePower, {}}, {tr("USB-C in"), sysinfo::usbcInputs, {}},
+        {tr("CPU Power"), sysinfo::cpuPackagePower, {}}, {tr("CPU Power by CCD"), sysinfo::ccdPowerSummary, {}},
+        {tr("USB-C in"), sysinfo::usbcInputs, {}},
         {tr("Battery"), sysinfo::battery, Metric::Battery}};
     int row = 0;
     for (const auto &[name, getter, metric] : spec) {
@@ -1175,7 +1177,54 @@ void HomeTab::refreshGpuLive() {
 
 // ── EC sensor stream (root, read-only) ──────────────────────────────────────
 
-HomeTab::~HomeTab() { stopEcStream(); }
+HomeTab::~HomeTab() {
+    if (cameraStream_) cameraStream_->closeWriteChannel();
+    stopEcStream();
+}
+
+void HomeTab::startCameraStream() {
+    if (cameraStream_) return;
+    const QString pkexec = privileged::pkexecPath();
+    const QString helper = privileged::helperPath(QStringLiteral("legion-ec-sensors"));
+    if (pkexec.isEmpty() || !QFileInfo(helper).isExecutable()) return;
+
+    // pkexec's child can run as root. Closing its stdin ends the read-only stream.
+    auto *p = new QProcess(QCoreApplication::instance());
+    cameraStream_ = p;
+    p->setProgram(pkexec);
+    p->setArguments({QStringLiteral("--disable-internal-agent"), helper, QStringLiteral("--camera-switch")});
+    connect(p, &QProcess::readyReadStandardOutput, this, [this, p] {
+        while (p->canReadLine()) {
+            const auto state = QJsonDocument::fromJson(p->readLine()).object().value(QStringLiteral("camera_closed"));
+            if (state.isUndefined()) continue;
+            const QString text = state.isBool()
+                ? (state.toBool() ? tr("Camera blocked") : tr("Camera unblocked"))
+                : tr("Unknown");
+            const bool changed = cameraSwitch_->text() != text;
+            cameraSwitch_->setText(text);
+            if (changed && state.isBool() && cameraNotify_->isChecked())
+                Q_EMIT alert(tr("Camera privacy switch"), text);
+        }
+    });
+    const auto stopped = [this, p] {
+        cameraStream_ = nullptr;
+        cameraSwitch_->setText(tr("Unknown"));
+        p->deleteLater();
+    };
+    connect(p, &QProcess::finished, this, stopped);
+    connect(p, &QProcess::errorOccurred, this, [stopped](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) stopped();
+    });
+    QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
+        QStringLiteral("/org/freedesktop/login1"), QStringLiteral("org.freedesktop.login1.Manager"),
+        QStringLiteral("PrepareForSleep"), this, SLOT(onCameraPrepareForSleep(bool)));
+    p->start();
+}
+
+void HomeTab::onCameraPrepareForSleep(bool sleeping) {
+    // The IdeaPad driver does not synthesize a fresh switch state on resume.
+    if (sleeping && cameraSwitch_) cameraSwitch_->setText(tr("Unknown"));
+}
 
 void HomeTab::startEcStream() {
     QString pkexec;
@@ -1304,6 +1353,34 @@ QGroupBox *HomeTab::buildDeviceBox() {
     int row = 0;
     // Row labels never wrap: a wrapped "Battery charge" made column 0 jump in width.
     auto label = [](const QString &t) { QLabel *l = muted(t); l->setWordWrap(false); return l; };
+
+    // The driver advertises the switch bit on the shared IdeaPad keymap. On
+    // this Legion the physical switch and its WMI notifications are verified.
+    if (!ideapadDir_.isEmpty() && sysinfo::dmi(QStringLiteral("product_name")) == QStringLiteral("83RU")
+        && wmiHas("8FC0DE0C-B4E4-43FD-B0F3-8871711C1294")) {
+        const QDir inputs(ideapadDir_ + QStringLiteral("/input"));
+        for (const QString &entry : inputs.entryList({QStringLiteral("input*")}, QDir::Dirs)) {
+            const QString base = inputs.filePath(entry);
+            bool ok = false;
+            const auto bits = rdText(base + QStringLiteral("/capabilities/sw")).section(QLatin1Char(' '), -1).toULongLong(&ok, 16);
+            if (rdText(base + QStringLiteral("/name")) != QLatin1String("Ideapad extra buttons") || !ok || !(bits & (1ULL << 9))) continue;
+            cameraSwitch_ = new QLabel(tr("Unknown"));
+            cameraSwitch_->setToolTip(tr("The status appears after Linux reports a physical switch change."));
+            cameraNotify_ = new QCheckBox(tr("Notify on change"));
+            QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+            cameraNotify_->setChecked(settings.value(QStringLiteral("home/camera_switch_notifications"), false).toBool());
+            connect(cameraNotify_, &QCheckBox::toggled, this, [](bool enabled) {
+                QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+                settings.setValue(QStringLiteral("home/camera_switch_notifications"), enabled);
+            });
+            g->addWidget(label(tr("Camera privacy switch")), row, 0);
+            g->addWidget(cameraSwitch_, row, 1);
+            g->addWidget(cameraNotify_, row++, 2, 1, 3);
+            onFirstShow_.append([this] { startCameraStream(); });
+            if (cameraNotify_->isChecked()) QTimer::singleShot(0, this, &HomeTab::startCameraStream);
+            break;
+        }
+    }
 
     if (!chargeFile_.isEmpty()) {
         charge_ = new QComboBox;

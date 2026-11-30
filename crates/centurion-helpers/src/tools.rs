@@ -46,6 +46,67 @@ fn capture(bin: &Path, args: &[&str], secs: u64) -> String {
     s
 }
 
+/// Read only the standard PCIe capability of the active downstream port.
+fn pcie_target_code(mut read: impl FnMut(u64, &mut [u8]) -> bool) -> Option<u8> {
+    let mut status = [0; 2];
+    let mut pointer = [0; 1];
+    if !read(0x06, &mut status) || status[0] & 0x10 == 0 || !read(0x34, &mut pointer) {
+        return None;
+    }
+    let mut seen = [false; 64];
+    loop {
+        let pos = usize::from(pointer[0] & !3);
+        if pos < 0x40 || std::mem::replace(&mut seen[pos / 4], true) { return None; }
+        let mut cap = [0; 4];
+        if !read(pos as u64, &mut cap) { return None; }
+        if cap[0] == 0x10 {
+            // Link Control 2 exists in a v2+ PCIe root or downstream switch port.
+            if cap[2] & 0xf < 2 || !matches!(cap[2] >> 4, 4 | 6) || pos + 0x32 > 0x100 {
+                return None;
+            }
+            let mut ctl = [0; 2];
+            if !read((pos + 0x30) as u64, &mut ctl) { return None; }
+            let rate = ctl[0] & 0xf;
+            return (1..=7).contains(&rate).then_some(rate);
+        }
+        pointer[0] = cap[1];
+    }
+}
+
+/// The already-active PCIe upstream ports of active endpoints.
+/// Unprivileged PCI config reads stop before the PCIe capability on most machines.
+pub fn pcie_targets() -> Value {
+    use std::fs::{self, File};
+    use std::os::unix::fs::{FileExt, MetadataExt};
+
+    let dir = Path::new("/sys/bus/pci/devices");
+    let active = |p: &Path| fs::read_to_string(p.join("power/runtime_status")).is_ok_and(|s| s.trim() == "active");
+    let is_bridge = |p: &Path| fs::read_to_string(p.join("class")).is_ok_and(|s| s.starts_with("0x0604"));
+    let mut targets = serde_json::Map::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let endpoint = entry.path();
+        if !active(&endpoint) || is_bridge(&endpoint) { continue; }
+        let Ok(real) = endpoint.canonicalize() else { continue };
+        let Some(port) = real.parent().filter(|p| p.starts_with("/sys/devices")) else { continue };
+        let Some(bdf) = port.file_name().and_then(|n| n.to_str()) else { continue };
+        if targets.contains_key(bdf) || dir.join(bdf).canonicalize().ok().as_deref() != Some(port)
+            || !is_bridge(port) || !active(port) {
+            continue;
+        }
+        let Ok(identity) = fs::metadata(port) else { continue };
+        let Ok(config) = File::open(port.join("config")) else { continue };
+        let rate = pcie_target_code(|offset, bytes| config.read_exact_at(bytes, offset).is_ok());
+        if let Some(rate) = rate.filter(|_| {
+            active(port) && active(&endpoint) && endpoint.canonicalize().ok().as_ref() == Some(&real)
+                && fs::metadata(port).is_ok_and(|m| m.dev() == identity.dev() && m.ino() == identity.ino())
+        }) {
+            targets.insert(bdf.to_owned(), json!({"code": rate, "path": port,
+                "dev": identity.dev().to_string(), "ino": identity.ino().to_string()}));
+        }
+    }
+    json!({"ok": true, "targets": targets})
+}
+
 fn section(out: &mut String, cmd: &str, body: &str) {
     out.push_str(&format!("$ {cmd}\n{body}"));
     if !body.ends_with('\n') { out.push('\n'); }
@@ -231,6 +292,32 @@ pub fn run(tool: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pcie_link_control_target() {
+        fn parse(config: &[u8]) -> Option<u8> {
+            pcie_target_code(|offset, bytes| {
+                let start = offset as usize;
+                let Some(data) = config.get(start..start + bytes.len()) else { return false };
+                bytes.copy_from_slice(data);
+                true
+            })
+        }
+        let mut config = [0; 256];
+        config[6] = 0x10;
+        config[0x34] = 0x40;
+        config[0x40..0x44].copy_from_slice(&[0x05, 0x60, 0, 0]); // MSI, then PCI Express
+        config[0x60..0x64].copy_from_slice(&[0x10, 0, 0x42, 0]); // PCIe v2, root port
+        config[0x90] = 0x85; // Target speed 5, with unrelated bits set
+        assert_eq!(parse(&config), Some(5));
+        assert_eq!(parse(&config[..0x91]), None);
+        config[0x62] = 0x41;
+        assert_eq!(parse(&config), None);
+        config[0x40] = 0x01;
+        config[0x41] = 0x40;
+        assert_eq!(parse(&config), None);
+    }
+
 
     const SMARTCTL_NVME: &str = r#"{
       "device": {"name": "/dev/nvme0", "protocol": "NVMe"},

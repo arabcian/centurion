@@ -4230,6 +4230,34 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
             <source>The lid has been closed for %1 min and the machine is still awake%2. Open it, or put it where it can breathe.</source>
             <translation>Kapak %1 dakikadır kapalı ve makine hâlâ uyanık%2. Açın ya da nefes alabileceği bir yere koyun.</translation>
         </message>
+        <message>
+            <source>Camera blocked</source>
+            <translation>Kamera engellendi</translation>
+        </message>
+        <message>
+            <source>Camera unblocked</source>
+            <translation>Kamera engeli kaldırıldı</translation>
+        </message>
+        <message>
+            <source>Unknown</source>
+            <translation>Bilinmiyor</translation>
+        </message>
+        <message>
+            <source>Camera privacy switch</source>
+            <translation>Kamera gizlilik anahtarı</translation>
+        </message>
+        <message>
+            <source>The status appears after Linux reports a physical switch change.</source>
+            <translation>Linux fiziksel anahtarın değiştiğini bildirdiğinde durum görünür.</translation>
+        </message>
+        <message>
+            <source>Notify on change</source>
+            <translation>Değişiklikte bildir</translation>
+        </message>
+        <message>
+            <source>CPU Power by CCD</source>
+            <translation>CCD başına CPU güç ayarları</translation>
+        </message>
     </context>
     <context>
         <name>LineChart</name>
@@ -9708,6 +9736,14 @@ Hedef: %2</translation>
         <message>
             <source>The list has no entries.</source>
             <translation>Listede hiç girdi yok.</translation>
+        </message>
+        <message>
+            <source>Read target speeds</source>
+            <translation>Hedef hızları oku</translation>
+        </message>
+        <message>
+            <source>Read the configured target speed of active PCIe ports.</source>
+            <translation>Etkin PCIe bağlantı noktalarının yapılandırılmış hedef hızını oku.</translation>
         </message>
     </context>
     <context>
@@ -24702,6 +24738,18 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
             <source>Topology changed during capture</source>
             <translation>Ölçüm sırasında topoloji değişti</translation>
         </message>
+        <message>
+            <source>Target link speed</source>
+            <translation>Hedef bağlantı hızı</translation>
+        </message>
+        <message>
+            <source>Cooling state (current / max)</source>
+            <translation>Soğutma durumu (anlık / en yüksek)</translation>
+        </message>
+        <message>
+            <source>A cooling state is derived from the current link speed. It does not identify the cause of a slower link.</source>
+            <translation>Soğutma durumu anlık bağlantı hızından hesaplanır. Hızın neden düştüğünü tek başına göstermez.</translation>
+        </message>
     </context>
     <context>
         <name>diagnostictools</name>
@@ -30681,6 +30729,41 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message>
             <source>Audio command failed.</source>
             <translation>Ses ayarı uygulanamadı.</translation>
+        </message>
+    </context>
+    <context>
+        <name>sysinfo</name>
+        <message>
+            <source>Unknown</source>
+            <translation>Bilinmiyor</translation>
+        </message>
+        <message>
+            <source>Mixed</source>
+            <translation>Karışık</translation>
+        </message>
+        <message>
+            <source>On</source>
+            <translation>Açık</translation>
+        </message>
+        <message>
+            <source>Off</source>
+            <translation>Kapalı</translation>
+        </message>
+        <message>
+            <source>%1 · Parked</source>
+            <translation>%1 · Park edilmiş</translation>
+        </message>
+        <message>
+            <source>%1 GHz</source>
+            <translation>%1 GHz</translation>
+        </message>
+        <message>
+            <source>%1–%2 GHz</source>
+            <translation>%1–%2 GHz</translation>
+        </message>
+        <message>
+            <source>%1 · EPP %2 · Boost %3 · cap %4</source>
+            <translation>%1 · EPP %2 · Boost %3 · tavan %4</translation>
         </message>
     </context>
 </TS>

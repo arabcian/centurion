@@ -154,7 +154,7 @@ static int pcieGen(double gts) { return gts >= 60 ? 6 : gts >= 30 ? 5 : gts >= 1
 
 // ── S04 PCIe Link Negotiation Lab ─────────────────────────────────────────────
 
-Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *sample) {
+Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *sample, const QJsonObject &targetSpeeds) {
     const QString boot = rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"));
     const bool sameBoot = !boot.isEmpty() && previous.value(QStringLiteral("boot")).toString() == boot;
     const QJsonObject before = sameBoot ? previous.value(QStringLiteral("links")).toObject() : QJsonObject{};
@@ -175,8 +175,21 @@ Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *
     t.headers = {tr("Device"), tr("Driver"), tr("Link now"), tr("Possible"), tr("Power"), tr("AER (corr / non-fatal / fatal)"), tr("Status")};
     Table topology;
     topology.title = tr("PCIe Upstream Relationships");
-    topology.headers = {tr("Device"), tr("Upstream PCI address"), tr("Device maximum"), tr("Upstream maximum"), tr("Upstream current link"), tr("Upstream runtime state"), tr("Capture (UTC)")};
+    topology.headers = {tr("Device"), tr("Upstream PCI address"), tr("Device maximum"), tr("Upstream maximum"), tr("Upstream current link"), tr("Target link speed"), tr("Cooling state (current / max)"), tr("Upstream runtime state"), tr("Capture (UTC)")};
     topology.note = tr("Parent relationships require a resolved PCI device path and a stable boot-scoped identity. Upstream link reads require active runtime state; unknown parents are not inferred.");
+    topology.note += QLatin1Char('\n') + tr("A cooling state is derived from the current link speed. It does not identify the cause of a slower link.");
+    QHash<QString, QString> cooling;
+    const QString prefix = QStringLiteral("PCIe_Port_Link_Speed_");
+    for (const QString &entry : ls(root, QStringLiteral("/sys/class/thermal"), {QStringLiteral("cooling_device*")})) {
+        const QString base = QStringLiteral("/sys/class/thermal/") + entry;
+        const QString type = rd(root, base + QStringLiteral("/type"));
+        if (!type.startsWith(prefix)) continue;
+        bool currentOk = false, maxOk = false;
+        const int current = rd(root, base + QStringLiteral("/cur_state")).toInt(&currentOk);
+        const int max = rd(root, base + QStringLiteral("/max_state")).toInt(&maxOk);
+        if (currentOk && maxOk && current >= 0 && current <= max)
+            cooling.insert(type.mid(prefix.size()), QStringLiteral("%1 / %2").arg(current).arg(max));
+    }
     static const QRegularExpression pciAddress(QStringLiteral(R"(^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]$)"));
     int bridges = 0;
     for (const QString &id : ls(root, QStringLiteral("/sys/bus/pci/devices"))) {
@@ -233,9 +246,21 @@ Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *
         const double ms = std::min(linkSpeed(max), parentStable && portMax > 0 ? portMax : 1e9);
         const int mw2 = parentStable && portW > 0 ? std::min(mw, portW) : mw;
         const QString captureTime = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+        QString targetSpeed;
+        const auto recorded = targetSpeeds.value(parent).toObject();
+        if (parentStable && portActive && recorded.value(QStringLiteral("path")).toString() == up) {
+            const int code = recorded.value(QStringLiteral("code")).toInt();
+            static constexpr double rates[] = {0, 2.5, 5, 8, 16, 32, 64, 128};
+            struct stat identity{};
+            if (code > 0 && code < int(std::size(rates)) && ::stat(QFile::encodeName(up).constData(), &identity) == 0
+                && recorded.value(QStringLiteral("dev")).toString() == QString::number(qulonglong(identity.st_dev))
+                && recorded.value(QStringLiteral("ino")).toString() == QString::number(qulonglong(identity.st_ino)))
+                targetSpeed = QStringLiteral("%1 GT/s").arg(rates[code]);
+        }
         topology.add({id, parentStable ? parent : QStringLiteral("—"), link(linkSpeed(max), mw),
                       parentStable ? link(portMax, portW) : QStringLiteral("—"),
                       parentStable ? link(portCurrent, portCurrentWidth) : QStringLiteral("—"),
+                      known(targetSpeed), parentStable && portActive ? known(cooling.value(parent)) : tr("unknown"),
                       parentStable ? known(parentPower) : tr("unknown"), captureTime}, parentKnown && !parentStable ? Level::Unknown : Level::Info);
         captured.insert(id, QJsonObject{{"identity", identityKey}, {"capturedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)}, {"vendor", vendor}, {"device", device}, {"link", current}, {"maximum", link(linkSpeed(max), mw)}, {"aer", hasAer ? aer.join(QStringLiteral(" / ")) : QString()}});
         const QJsonObject old = before.value(id).toObject();

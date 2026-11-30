@@ -211,7 +211,7 @@ ryzen::Layout ryzen::detect() {
     const bool haveIds = std::all_of(groups.begin(), groups.end(), [&](const QList<int> &g) { return keyOf(g) >= 0; });
     // Remember the L3-id order (by each CCD's lowest CPU, which survives SMT/park) and reuse it
     // whenever ids are unreadable (hot-plug transition), instead of flipping to CPU-number order.
-    static QList<int> stableOrder;
+    static thread_local QList<int> stableOrder;
     auto known = [&] {
         if (stableOrder.size() != groups.size()) return false;
         return std::all_of(groups.begin(), groups.end(), [&](const QList<int> &g) { return stableOrder.contains(g.first()); });

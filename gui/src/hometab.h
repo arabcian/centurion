@@ -75,6 +75,9 @@ protected:
     void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;
 
+private Q_SLOTS:
+    void onCameraPrepareForSleep(bool sleeping);
+
 private:
     QVector<std::function<void()>> onFirstShow_;  // helper reads deferred until the tab is first shown
     QLabel *healthBadge_ = nullptr;
@@ -162,6 +165,10 @@ private:
     // Device box (battery charge mode, ideapad toggles, fan targets)
     QString chargeFile_, ideapadDir_, fanHwmon_;
     QComboBox *charge_ = nullptr;
+    QLabel *cameraSwitch_ = nullptr;
+    QCheckBox *cameraNotify_ = nullptr;
+    QProcess *cameraStream_ = nullptr;
+    void startCameraStream();
     QHash<QString, QCheckBox *> toggles_;
     bool fnLockInverted_ = false;        // IdeaPad Gaming: the EC bit is "F-keys primary"
     QString kbdLed_;                     // white keyboard backlight LED directory

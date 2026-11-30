@@ -3010,6 +3010,8 @@ pub fn write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), String> {
             write_checked(f, data)
         }
         Target::DirtyBytes { ratio, .. } if data.starts_with("ratio:") => write_checked(Path::new(ratio), &data[6..]),
+        _ if f.file_name().is_some_and(|name| name == "energy_performance_preference") =>
+            write_checked(f, epp_mode(data)),
         _ => write_checked(f, data),
     }
 }
@@ -3117,15 +3119,31 @@ pub fn files(t: &Tunable) -> Vec<PathBuf> {
     }
 }
 
+fn epp_options(targets: &[PathBuf]) -> Vec<String> {
+    let mut lists = targets.iter().map(|p| read(&p.with_file_name("energy_performance_available_preferences")));
+    let Some(Some(first)) = lists.next() else { return vec![] };
+    let mut choices: Vec<_> = first.split_whitespace().filter(|o| *o != "custom").map(str::to_owned).collect();
+    for other in lists {
+        let Some(other) = other else { return vec![] };
+        choices.retain(|o| other.split_whitespace().any(|v| v == o));
+    }
+    choices
+}
+
 /// Live option list (value, label).
 pub fn options(t: &Tunable) -> Vec<(String, String)> {
     let same = |v: Vec<String>| v.into_iter().map(|s| (s.clone(), s)).collect();
     match (t.options, t.target) {
         (Options::Fixed(o), _) => o.iter().map(|s| ((*s).to_string(), (*s).to_string())).collect(),
+        (Options::ListFile("energy_performance_available_preferences"), _) => {
+            // Governors can differ between CCDs and even across policies in one CCD.
+            // Offer only values accepted by every policy this row will change.
+            let targets = files(t);
+            same(epp_options(&targets))
+        }
         (Options::ListFile(f), _) => {
             let p = policies().into_iter().next().map(|p| p.join(f));
-            // "custom" is what EPP reads back after a raw numeric write; it cannot be written as a string.
-            same(p.and_then(|p| read(&p)).map(|s| s.split_whitespace().filter(|o| *o != "custom").map(str::to_owned).collect())
+            same(p.and_then(|p| read(&p)).map(|s| s.split_whitespace().map(str::to_owned).collect())
                 .unwrap_or_default())
         }
         (Options::ListAt(f), _) => same(read(Path::new(f)).map(|s| s.split_whitespace().map(str::to_owned).collect()).unwrap_or_default()),
@@ -3228,6 +3246,38 @@ fn bool_norm(raw: &str) -> Option<&'static str> {
 /// Raw file content -> the value that writes it back unchanged.
 fn restorable(raw: &str) -> String {
     if raw.contains('[') || raw.contains('(') { parse_bracketed(raw).0.unwrap_or_else(|| raw.to_owned()) } else { raw.to_owned() }
+}
+
+/// CPPC reports both the selected mode and its effective bias in one string.
+fn epp_mode(raw: &str) -> &str {
+    if raw.strip_prefix("dynamic(profile:").and_then(|s| s.strip_suffix(')')).is_some() {
+        "dynamic"
+    } else {
+        raw
+    }
+}
+
+fn restorable_at(path: &Path, raw: &str) -> String {
+    if !path.file_name().is_some_and(|name| name == "energy_performance_preference") {
+        return restorable(raw);
+    }
+    // If the effective bias isn't one of the named values, amd-pstate prints
+    // a number even in dynamic mode. Only a dynamic policy has this child.
+    if raw.parse::<u8>().is_ok() {
+        let profile = (|| {
+            let policy = path.parent()?;
+            let cpu = policy.file_name()?.to_str()?.strip_prefix("policy")?;
+            let profiles = policy.parent()?.parent()?.join(format!("cpu{cpu}/platform-profile"));
+            Some((profiles, format!("amd-pstate-epp-cpu{cpu}")))
+        })();
+        if let Some((profiles, name)) = profile {
+            if std::fs::read_dir(profiles).into_iter().flatten().flatten()
+                .any(|entry| read(&entry.path().join("name")).as_deref() == Some(name.as_str())) {
+                return "dynamic".into();
+            }
+        }
+    }
+    epp_mode(raw).to_owned()
 }
 
 fn parse_int(raw: &str) -> Option<i64> {
@@ -3338,7 +3388,7 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
         Kind::Bool if inverted(p) => match bool_norm(&raw) { Some("1") => "0".to_owned(), Some(_) => "1".to_owned(), None => raw },
         Kind::Bool => bool_norm(&raw).map(str::to_owned).unwrap_or(raw),
         Kind::Int { .. } => parse_int(&raw).map(|n| n.to_string()).unwrap_or(raw),
-        Kind::Choice => restorable(&raw),
+        Kind::Choice => restorable_at(p, &raw),
     });
     let first = vals.next()?;
     Some(if vals.all(|v| v == first) { first } else { "mixed".into() })
@@ -3500,13 +3550,16 @@ pub fn baseline_value(t: &Tunable, f: &Path) -> Option<String> {
     let raw = read(f)?;
     Some(match t.kind {
         Kind::Int { .. } => parse_int(&raw).map(|n| n.to_string()).unwrap_or(raw),
-        _ => restorable(&raw),
+        _ => restorable_at(f, &raw),
     })
 }
 
 /// True if writing `data` over a file whose saved value is `orig` changes nothing.
 pub fn same_value(t: &Tunable, orig: &str, data: &str) -> bool {
     if orig == data { return true; }
+    if matches!(t.options, Options::ListFile("energy_performance_available_preferences")) {
+        return epp_mode(orig) == epp_mode(data);
+    }
     match t.target {
         Target::WqCpumask => parse_cpumask(orig) == parse_cpumask(data),
         Target::Irq | Target::DeviceIrq(_) => cpu_list(orig) == cpu_list(data),
@@ -4392,6 +4445,34 @@ mod tests {
         assert!(sched_domain_files(&root, "NUMA", "imbalance_pct").is_empty());
         assert!(sched_domain_files(&root, "MC", "busy_factor").is_empty());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+    #[test]
+    fn dynamic_epp_readback_and_policy_choices() {
+        let epp = find("cpu.epp_ccd1").unwrap();
+        assert!(same_value(epp, "dynamic(profile:performance)", "dynamic"));
+        assert!(same_value(epp, "dynamic", "dynamic(profile:balance_power)"));
+        assert!(!same_value(epp, "balance_power", "dynamic"));
+        let dir = std::env::temp_dir().join(format!("centurion-epp-{}", std::process::id()));
+        let paths: Vec<_> = (0..2).map(|i| dir.join(format!("cpufreq/policy{i}/energy_performance_preference"))).collect();
+        for path in &paths {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path.with_file_name("energy_performance_available_preferences"),
+                "default performance balance_power custom dynamic\n").unwrap();
+            std::fs::write(path, "dynamic(profile:balance_power)\n").unwrap();
+        }
+        assert_eq!(baseline_value(epp, &paths[1]).as_deref(), Some("dynamic"));
+        assert_eq!(current_with(epp, &paths).as_deref(), Some("dynamic"));
+        assert_eq!(epp_options(&paths), ["default", "performance", "balance_power", "dynamic"]);
+        std::fs::write(paths[0].with_file_name("energy_performance_available_preferences"), "performance\n").unwrap();
+        assert_eq!(epp_options(&paths[1..]), ["default", "performance", "balance_power", "dynamic"]);
+        assert_eq!(epp_options(&paths), ["performance"]);
+        std::fs::write(&paths[1], "137\n").unwrap();
+        assert_eq!(baseline_value(epp, &paths[1]).as_deref(), Some("137"));
+        let handler = dir.join("cpu1/platform-profile/platform-profile-7");
+        std::fs::create_dir_all(&handler).unwrap();
+        std::fs::write(handler.join("name"), "amd-pstate-epp-cpu1\n").unwrap();
+        assert_eq!(baseline_value(epp, &paths[1]).as_deref(), Some("dynamic"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn same_values() {
