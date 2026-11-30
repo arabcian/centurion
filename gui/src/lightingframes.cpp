@@ -445,7 +445,10 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
                 const double peak = state.peaks[column];
                 const double cap = peak > 0.05 ? std::clamp(1.0 - std::abs(rise - peak) / 0.15, 0.0, 1.0) : 0.0;
                 hue += 0.3 * rise;
-                color = add(hsv(hue, 1.0, fill), hsv(hue + 0.5, 0.75, cap));
+                // Grade the body by band energy and height so sustained mid-level bars
+                // retain a darker base beneath the bright crest.
+                const double body = fill * (0.48 + 0.32 * height + 0.20 * rise);
+                color = add(hsv(hue, 1.0 - 0.18 * height * rise, body), hsv(hue + 0.5, 0.75, cap));
             }
         }
         appendRgb(out, overAmbient(color, contrast(hue)));
@@ -460,6 +463,33 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
 static QRgb mix(QRgb a, QRgb b, double weight) {
     return qRgb(int(std::lerp(qRed(a), qRed(b), weight)), int(std::lerp(qGreen(a), qGreen(b), weight)),
                 int(std::lerp(qBlue(a), qBlue(b), weight)));
+}
+
+// Channel distance sees changes between hues with the same luminance as well as light/dark edges.
+static int colorDistance(QRgb a, QRgb b) {
+    return std::max({std::abs(qRed(a) - qRed(b)), std::abs(qGreen(a) - qGreen(b)),
+                     std::abs(qBlue(a) - qBlue(b))});
+}
+
+// A tent-shaped footprint follows the physical key centre without letting a single pixel
+// decide its colour. Clamp the footprint to the monitored strip in edge mode.
+static QRgb keySample(const QImage &pixels, const QPointF &point, bool edge) {
+    const int top = edge ? 30 : 0;
+    const int cx = qRound(point.x() * (pixels.width() - 1));
+    const int cy = top + qRound(point.y() * (pixels.height() - 1 - top));
+    int red = 0, green = 0, blue = 0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        const auto *line = reinterpret_cast<const QRgb *>(pixels.constScanLine(
+            std::clamp(cy + dy, top, pixels.height() - 1)));
+        for (int dx = -1; dx <= 1; ++dx) {
+            const QRgb pixel = line[std::clamp(cx + dx, 0, pixels.width() - 1)];
+            const int weight = (2 - std::abs(dx)) * (2 - std::abs(dy));
+            red += weight * qRed(pixel);
+            green += weight * qGreen(pixel);
+            blue += weight * qBlue(pixel);
+        }
+    }
+    return vivid(qRgb(red / 16, green / 16, blue / 16));
 }
 
 static void trackScreen(LiveMode mode, const QImage &pixels, MotionHistory &state) {
@@ -589,7 +619,7 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
                         const QRgb vertical = pixels.pixel(px, std::min(35, py + 1));
                         const QRgb bright = qGray(horizontal) > qGray(vertical) ? horizontal : vertical;
                         const QRgb ink = qGray(bright) > gray ? bright : pixel;
-                        const int edge = std::max(std::abs(gray - qGray(horizontal)), std::abs(gray - qGray(vertical)));
+                        const int edge = std::max(colorDistance(pixel, horizontal), colorDistance(pixel, vertical));
                         const int weight = std::max(0, edge - 13);
                         edgeWeight += weight;
                         edgeRed += weight * qRed(ink);
@@ -608,8 +638,7 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
                         }
                     } else if (mode == LiveMode::MotionEmbers && motion && !motion->previous.isNull()) {
                         const QRgb old = motion->previous.pixel(px, py);
-                        const int delta = std::max({std::abs(qRed(pixel) - qRed(old)), std::abs(qGreen(pixel) - qGreen(old)),
-                                                    std::abs(qBlue(pixel) - qBlue(old))});
+                        const int delta = colorDistance(pixel, old);
                         const int weight = std::max(0, delta - 12);
                         const QRgb spark = qGray(pixel) >= qGray(old) ? pixel : old;
                         motionWeight += weight;
@@ -670,6 +699,14 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
         const int x = std::min(int(p.x() * columns), columns - 1);
         const int y = std::min(int(p.y() * rows), rows - 1);
         QRgb color = tiles[y][x];
+        // Per-key layouts resolve local highlights inside a tile. Sample the edge strip
+        // in edge mode so letterboxed content and highlights stay spatially aligned.
+        if (layout.lamps.size() > 4 && (mode == LiveMode::Screen || mode == LiveMode::ScreenEdge
+            || mode == LiveMode::StainedGlass || mode == LiveMode::DepthOfField)) {
+            const QRgb local = keySample(pixels, p, mode == LiveMode::ScreenEdge);
+            const double contrast = colorDistance(local, tiles[y][x]) / 255.0;
+            color = mix(color, local, 0.35 + 0.55 * contrast);
+        }
         constexpr QRgb black = 0xff000000;
         if (mode == LiveMode::SceneCurtain) {
             const double position = state.curtainFromRight ? 1 - p.x() : p.x();
@@ -687,16 +724,6 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
                 for (int dx = -1; dx <= 1; ++dx)
                     surround = std::max(surround, detail[std::clamp(y + dy, 0, rows - 1)][std::clamp(x + dx, 0, columns - 1)]);
             color = mix(black, color, 0.92 * (1.0 - std::clamp((surround - detail[y][x]) / 100.0, 0.0, 1.0)));
-        }
-        // Per-key layouts resolve local highlights inside a tile. Sample the edge strip
-        // in edge mode so letterboxed content and highlights stay spatially aligned.
-        if (layout.lamps.size() > 4 && (mode == LiveMode::Screen || mode == LiveMode::ScreenEdge
-            || mode == LiveMode::StainedGlass || mode == LiveMode::DepthOfField)) {
-            const int px = int(p.x() * 63);
-            const int py = mode == LiveMode::ScreenEdge ? 30 + int(5 * p.y()) : int(35 * p.y());
-            const QRgb local = vivid(pixels.pixel(px, py));
-            const double contrast = std::abs(qGray(local) - qGray(tiles[y][x])) / 255.0;
-            color = mix(color, local, std::min(0.65, contrast * 1.25));
         }
         appendRgb(out, overAmbient(color, ambient));
     }
