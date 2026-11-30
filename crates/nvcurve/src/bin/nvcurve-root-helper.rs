@@ -167,7 +167,7 @@ fn check_expected_curve(p: &Obj, observed: &Value) -> Result<(), String> {
 fn op_apply_gpu_offsets(p: &Obj) -> OpResult {
     let name = name_param(p, "profile_name")?;
     let data = p.get("profile_data").and_then(Value::as_object).ok_or("profile_data must be an object")?;
-    let text = serde_json::to_string_pretty(&Value::Object(data.clone())).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
     if text.len() > MAX_PROFILE_BYTES { return Err("profile_data too large".into()); }
     validate_profile_data(data).map_err(|e| format!("Invalid profile_data: {e}"))?;
     if let Some(embedded) = data.get("name").and_then(Value::as_str) {
@@ -286,7 +286,7 @@ fn op_write_nvcurve_profile(p: &Obj) -> OpResult {
     validate_profile_data(obj).map_err(|e| format!("Invalid profile content: {e}"))?;
     ensure_dir(Path::new(PROFILES_DIR), 0o755).map_err(|e| format!("Could not prepare {PROFILES_DIR}: {e}"))?;
     let target = profile_file(name);
-    write_bytes(&target, &serde_json::to_vec_pretty(&parsed).map_err(|e| e.to_string())?, 0o644).map_err(|e| format!("Could not write profile: {e}"))?;
+    write_json(&target, &parsed, 0o644).map_err(|e| format!("Could not write profile: {e}"))?;
     Ok(format!("Profile written: {}", target.display()))
 }
 

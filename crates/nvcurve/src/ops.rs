@@ -295,7 +295,7 @@ pub fn persistent_load(path: &str) -> Map<String, Value> {
 pub fn persistent_save(path: &str, m: &Map<String, Value>) -> std::io::Result<()> {
     let p = Path::new(path);
     if let Some(dir) = p.parent() { ensure_dir(dir, 0o755)?; }
-    write_json(p, &Value::Object(m.clone()), 0o644)
+    write_json(p, m, 0o644)
 }
 
 /// Stable key of GPU `index`. None if discovery worked but the index doesn't

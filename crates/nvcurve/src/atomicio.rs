@@ -24,6 +24,10 @@ impl DirFlags for std::fs::OpenOptions {
 }
 
 pub fn write_bytes(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
+    write_atomic(path, mode, |file| file.write_all(data))
+}
+
+fn write_atomic(path: &Path, mode: u32, write: impl FnOnce(&mut std::fs::File) -> io::Result<()>) -> io::Result<()> {
     let abs = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir()?.join(path) };
     let dir = abs.parent().unwrap_or(Path::new("/")).to_path_buf();
     let mut tmpl = dir.join(".nvcurve-XXXXXX.tmp").as_os_str().as_bytes().to_vec();
@@ -35,7 +39,7 @@ pub fn write_bytes(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     let mut f = unsafe { std::fs::File::from_raw_fd(fd) };
 
     let res = (|| {
-        f.write_all(data)?;
+        write(&mut f)?;
         f.flush()?;
         f.sync_all()?;
         if unsafe { libc::fchmod(fd, mode as libc::mode_t) } != 0 {
@@ -50,9 +54,12 @@ pub fn write_bytes(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     Ok(())
 }
 
-pub fn write_json(path: &Path, v: &serde_json::Value, mode: u32) -> io::Result<()> {
-    let s = serde_json::to_string_pretty(v).map_err(io::Error::other)?;
-    write_bytes(path, s.as_bytes(), mode)
+pub fn write_json(path: &Path, v: &impl serde::Serialize, mode: u32) -> io::Result<()> {
+    write_atomic(path, mode, |file| {
+        let mut out = io::BufWriter::new(file);
+        serde_json::to_writer_pretty(&mut out, v)?;
+        out.flush()
+    })
 }
 
 /// create_dir_all + explicit chmod (umask-independent). The final
