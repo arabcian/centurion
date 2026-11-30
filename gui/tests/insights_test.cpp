@@ -1,8 +1,12 @@
 // Offline, hardware-independent regression tests for the six-feature analysis views.
 #include "../src/insights.h"
+#include "../src/diagsources.h"
 #include <QApplication>
 #include <QJsonDocument>
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QByteArray>
 #include <cstdio>
 
@@ -45,11 +49,61 @@ int main(int argc, char **argv) {
     const QString inc = joined(insights::incident(QJsonObject{{"kind", "xid"}, {"title", "GPU fault"}}, QString()));
     CHECK(inc.contains("Boot ID absent"));
     CHECK(inc.contains("Time proximity"));
+    QTemporaryDir state;
+    CHECK(state.isValid());
+    if (!state.isValid()) return 1;
+    qputenv("XDG_STATE_HOME", state.path().toUtf8());
+    CHECK(QDir().mkpath(diagsrc::stateDir()));
+    const auto writeLog = [](diagsrc::SavedLog source, bool rotated, const QByteArray &data) {
+        QFile file(diagsrc::savedLogPath(source) + (rotated ? QStringLiteral(".1") : QString()));
+        return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+    };
+    const QString boot = QStringLiteral("00000000-0000-0000-0000-000000000001");
+    const QString otherBoot = QStringLiteral("00000000-0000-0000-0000-000000000002");
     const qint64 capturedWallMs = 1700000000000;
+    const qint64 eventTime = capturedWallMs / 1000;
+    const auto scene = [&](int offset, const QString &name, const QString &id) {
+        return QJsonDocument(QJsonObject{{"t", eventTime + offset}, {"boot", id},
+            {"scene", name}, {"outcome", "verified"}}).toJson(QJsonDocument::Compact) + '\n';
+    };
+    const auto health = [&](int offset, int sequence, const QString &message, const QString &id) {
+        const auto time = QDateTime::fromSecsSinceEpoch(eventTime + offset)
+            .toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        return QStringLiteral("%1 boot=%2 seq=%3 warning disk Disk | %4\n")
+            .arg(time, id).arg(sequence).arg(message).toUtf8();
+    };
+    QByteArray scenes;
+    for (int i = 0; i < 50; ++i)
+        scenes += scene(60, QStringLiteral("scene-%1-marker").arg(i), boot);
+    CHECK(writeLog(diagsrc::SavedLog::SceneTransactions, true, scenes));
+    CHECK(writeLog(diagsrc::SavedLog::SceneTransactions, false,
+        scene(-10, QStringLiteral("nearest-scene"), boot)
+        + scene(60, QStringLiteral("late-scene-tie"), boot)
+        + scene(0, QStringLiteral("other-boot-scene"), otherBoot)));
+    QByteArray events = health(290, 1, QStringLiteral("first-duplicate"), boot);
+    for (int i = 0; i < 12; ++i)
+        events += health(20, i + 2, QStringLiteral("health-%1-marker").arg(i), boot);
+    CHECK(writeLog(diagsrc::SavedLog::Health, true, events));
+    CHECK(writeLog(diagsrc::SavedLog::Health, false,
+        health(1, 1, QStringLiteral("second-duplicate"), boot)
+        + health(0, 999, QStringLiteral("selected-event"), boot)
+        + health(0, 50, QStringLiteral("other-boot-health"), otherBoot)
+        + health(-5, 90, QStringLiteral("nearest-health"), boot)
+        + health(20, 100, QStringLiteral("late-health-tie"), boot)));
     const auto captured = joined(insights::incident(
-        QJsonObject{{"ts_us", 10}, {"wall_ms", capturedWallMs}},
-        QStringLiteral("00000000-0000-0000-0000-000000000001")));
+        QJsonObject{{"ts_us", 10}, {"wall_ms", capturedWallMs}, {"seq", 999}}, boot));
     CHECK(captured.contains(QDateTime::fromMSecsSinceEpoch(capturedWallMs).toString(Qt::ISODate)));
+    CHECK(captured.count("SCENE:") == 50 && captured.count("HEALTH:") == 12);
+    CHECK(captured.indexOf("nearest-scene") >= 0);
+    CHECK(captured.indexOf("nearest-scene") < captured.indexOf("nearest-health"));
+    CHECK(captured.indexOf("nearest-health") < captured.indexOf("health-0-marker"));
+    CHECK(captured.indexOf("health-0-marker") < captured.indexOf("health-10-marker"));
+    CHECK(captured.indexOf("health-10-marker") < captured.indexOf("scene-0-marker"));
+    CHECK(captured.indexOf("scene-0-marker") < captured.indexOf("scene-48-marker"));
+    for (const auto *excluded : {"first-duplicate", "second-duplicate", "selected-event",
+                                 "other-boot-health", "other-boot-scene", "health-11-marker",
+                                 "scene-49-marker", "late-health-tie", "late-scene-tie"})
+        CHECK(!captured.contains(QLatin1String(excluded)));
     if (failures) std::fprintf(stderr, "%d regression failure(s)\n", failures);
     else std::puts("insights: ok");
     return failures ? 1 : 0;

@@ -247,12 +247,8 @@ QStringList incident(const QJsonObject &event, const QString &bootId) {
     struct Entry { qint64 time; QString source, detail; };
     QList<Entry> timeline;
     auto append = [&](qint64 time, const QString &source, const QString &detail) { if(time > 0) timeline.append({time,source,detail}); };
-    const auto appendNearest = [&](QList<Entry> &entries, qsizetype limit) {
-        std::stable_sort(entries.begin(), entries.end(), [&](const Entry &a, const Entry &b) {
-            return std::abs(a.time - when) < std::abs(b.time - when);
-        });
-        for (qsizetype i = 0; i < qMin(limit, entries.size()); ++i) timeline.append(entries.at(i));
-    };
+    constexpr qsizetype maxSceneEntries = 50;
+    constexpr qsizetype maxHealthEntries = 12;
     const QString curBoot = canonicalBoot(firstLine("/proc/sys/kernel/random/boot_id"));
     const bool currentBoot = !identity.isEmpty() && identity == curBoot;
     if (!when && currentBoot) {
@@ -301,24 +297,40 @@ QStringList incident(const QJsonObject &event, const QString &bootId) {
         }
         if (!count) out << QStringLiteral("No sensor samples within ±180 seconds of the fault (sampling interval may be too long).");
     }
+    // Keep only the entries the timeline can show. Inserting after equally
+    // distant entries preserves file order at the cutoff.
+    const auto retainNearest = [when](QList<Entry> &entries, qsizetype limit, qint64 time,
+                                      const QString &source, const auto &describe) {
+        const auto distance = std::abs(time - when);
+        if (entries.size() == limit && distance >= std::abs(entries.constLast().time - when)) return;
+        const auto position = std::upper_bound(entries.cbegin(), entries.cend(), distance,
+            [when](qint64 value, const Entry &entry) { return value < std::abs(entry.time - when); });
+        const auto index = position - entries.cbegin();
+        if (entries.size() == limit) entries.removeLast();
+        entries.insert(index, Entry{time, source, describe()});
+    };
     // Transactions are recorded with boot IDs. Do not infer causality from a neighboring action.
     if (when && !identity.isEmpty()) {
         QList<Entry> transactions;
+        transactions.reserve(maxSceneEntries);
         diagsrc::scanSavedLog(diagsrc::SavedLog::SceneTransactions, 768 * 1024, [&](const QString &line, bool) {
             const auto rec = QJsonDocument::fromJson(line.toUtf8()).object();
             const qint64 t = validTime(rec.value("t").toDouble());
             if (!t || !rec.value("scene").isString()) return false;
             if (canonicalBoot(rec.value("boot").toString()) != identity || std::abs(t - when) > 1800) return true;
-            const auto outcome = rec.value("outcome").isString() ? rec.value("outcome").toString()
-                : rec.value("ok").isBool() ? (rec.value("ok").toBool() ? QStringLiteral("legacy helper success, unverified")
-                                                                     : QStringLiteral("failure / rollback")) : QStringLiteral("unknown");
-            transactions.append({t, QStringLiteral("SCENE"), QStringLiteral("%1 · %2").arg(rec.value("scene").toString(), outcome)});
+            retainNearest(transactions, maxSceneEntries, t, QStringLiteral("SCENE"), [&] {
+                const auto outcome = rec.value("outcome").isString() ? rec.value("outcome").toString()
+                    : rec.value("ok").isBool() ? (rec.value("ok").toBool() ? QStringLiteral("legacy helper success, unverified")
+                                                                         : QStringLiteral("failure / rollback")) : QStringLiteral("unknown");
+                return QStringLiteral("%1 · %2").arg(rec.value("scene").toString(), outcome);
+            });
             return true;
         });
-        appendNearest(transactions, 50);
+        timeline.append(transactions);
     }
     if (when && !identity.isEmpty()) {
         QList<Entry> healthEvents;
+        healthEvents.reserve(maxHealthEntries);
         QSet<quint64> seen;
         const auto selected = event.value("seq").toInteger(-1);
         diagsrc::scanSavedLog(diagsrc::SavedLog::Health, 8 * 1024 * 1024, [&](const QString &line, bool) {
@@ -330,11 +342,13 @@ QStringList incident(const QJsonObject &event, const QString &bootId) {
             const auto t = timestamp.toSecsSinceEpoch();
             if (std::abs(t - when) <= 300 && !seen.contains(record->seq)) {
                 seen.insert(record->seq);
-                healthEvents.append({t, QStringLiteral("HEALTH"), QStringLiteral("%1 · %2").arg(record->title, record->text.left(180))});
+                retainNearest(healthEvents, maxHealthEntries, t, QStringLiteral("HEALTH"), [&] {
+                    return QStringLiteral("%1 · %2").arg(record->title, record->text.left(180));
+                });
             }
             return true;
         });
-        appendNearest(healthEvents, 12);
+        timeline.append(healthEvents);
     }
     std::stable_sort(timeline.begin(), timeline.end(), [](const Entry &a,const Entry &b){return a.time<b.time;});
     if (!timeline.isEmpty()) out << QString() << QStringLiteral("CHRONOLOGICAL RECORDS (source / offset from selected event)");
