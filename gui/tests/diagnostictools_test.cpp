@@ -552,10 +552,21 @@ int main(int argc, char **argv) {
     CHECK(typec.rename(QStringLiteral("detached-partner"),QStringLiteral("port0-partner")));
 
 
-    // New topology and measurement fixtures: explicit relationships only, no added link probes.
+    // New topology and measurement fixtures: explicit relationships, port measurements and independent AER.
     const QString bridge = QStringLiteral("/sys/devices/pci0000:00/0000:00:1c.0");
     const QString endpoint = bridge + QStringLiteral("/0000:06:00.0");
     put(bridge + QStringLiteral("/vendor"), "0x8086");
+    put(bridge + QStringLiteral("/device"), "0x1234");
+    put(bridge + QStringLiteral("/class"), "0x060400");
+    put(bridge + QStringLiteral("/power/runtime_status"), "active");
+    put(bridge + QStringLiteral("/current_link_speed"), "16 GT/s");
+    put(bridge + QStringLiteral("/current_link_width"), "4");
+    put(bridge + QStringLiteral("/aer_rootport_total_err_cor"), "0");
+    put(endpoint + QStringLiteral("/power/runtime_status"), "suspended");
+    put(endpoint + QStringLiteral("/current_link_speed"), "32 GT/s");
+    put(endpoint + QStringLiteral("/numa_node"), "-1");
+    put(endpoint + QStringLiteral("/aer_dev_correctable"), "TOTAL_ERR_COR 0");
+    put(endpoint + QStringLiteral("/aer_dev_fatal"), "broken");
     put(endpoint + QStringLiteral("/vendor"), "0x1234");
     put(endpoint + QStringLiteral("/device"), "0x5678");
     CHECK(QFile::link(root + bridge, root + QStringLiteral("/sys/bus/pci/devices/0000:00:1c.0")));
@@ -566,7 +577,21 @@ int main(int argc, char **argv) {
     for (int i = 0; i < tree.rows.size(); ++i) if (tree.rows[i].value(0) == QStringLiteral("0000:06:00.0")) child = i;
     CHECK(child >= 0 && tree.parents.at(child) >= 0 && tree.parents.at(child) < child);
     CHECK(tree.rows.at(tree.parents.at(child)).value(0) == QStringLiteral("0000:00:1c.0"));
-    CHECK(tree.rows.at(child).value(5) == QStringLiteral("unknown"));
+    CHECK(tree.rows.at(child).value(5) == QStringLiteral("Suspended · not measured"));
+    CHECK(tree.rows.at(child).value(7) == QStringLiteral("No node assigned"));
+    CHECK(tree.rows.at(child).value(9) == QStringLiteral("0 / Not exposed / Invalid reading"));
+    CHECK(tree.rows.at(child).value(10) == QStringLiteral("Not measured"));
+    CHECK(tree.rows.at(child).value(11).endsWith(QLatin1Char('Z')));
+    const auto portRow = tree.rows.at(tree.parents.at(child));
+    CHECK(portRow.value(2) == QStringLiteral("Root device"));
+    CHECK(portRow.value(5) == QStringLiteral("16 GT/s · ×4"));
+    CHECK(portRow.value(12) == QStringLiteral("0 / Not exposed / Not exposed"));
+    QJsonObject treeHistory;
+    systemdiagnostics::deviceTopology(root, {}, {}, &treeHistory);
+    put(bridge + QStringLiteral("/power/runtime_status"), "suspended");
+    const auto withHistory = systemdiagnostics::deviceTopology(root, {}, treeHistory);
+    CHECK(withHistory.rows.at(tree.parents.at(child)).value(5).contains(QStringLiteral("last: 16 GT/s")));
+    CHECK(withHistory.rows.at(tree.parents.at(child)).value(10).startsWith(QStringLiteral("Last: ")));
     CHECK(!tree.rowKeys.at(child).isEmpty());
     HierarchyViewModel hierarchy(tree);
     const auto childIndex = hierarchy.byKey(tree.rowKeys.at(child));

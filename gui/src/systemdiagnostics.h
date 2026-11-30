@@ -12,7 +12,8 @@
 namespace systemdiagnostics {
 
 diag::Table cpuTopology(const QString &root = {});
-diag::Table deviceTopology(const QString &root = {}, const QJsonObject &sample = {});
+diag::Table deviceTopology(const QString &root = {}, const QJsonObject &sample = {},
+                          const QJsonObject &previous = {}, QJsonObject *history = nullptr);
 diag::Report pcieLinks(const QString &root = {}, const QJsonObject &previous = {}, QJsonObject *sample = nullptr, const QJsonObject &targetSpeeds = {}); // S04
 diag::Report radios(const QList<diagsrc::LogLine> &kernel, const QString &root = {});  // S07
 diag::Report powerLimits(const QString &root = {});                                    // S08

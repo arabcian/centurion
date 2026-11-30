@@ -24751,6 +24751,35 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
             <source>A cooling state is derived from the current link speed. It does not identify the cause of a slower link.</source>
             <translation>Soğutma durumu anlık bağlantı hızından hesaplanır. Hızın neden düştüğünü tek başına göstermez.</translation>
         </message>
+        <message><source>Not exposed</source><translation>Çekirdek sunmuyor</translation></message>
+        <message><source>Read failed</source><translation>Okunamadı</translation></message>
+        <message><source>Invalid reading</source><translation>Geçersiz veri</translation></message>
+        <message><source>%1 · %2</source><translation>%1 · %2</translation></message>
+        <message><source>%1 / %2</source><translation>%1 / %2</translation></message>
+        <message><source>Speed unavailable</source><translation>Hız bilgisi alınamadı</translation></message>
+        <message><source>Width unavailable</source><translation>Hat genişliği alınamadı</translation></message>
+        <message><source>Maximum link</source><translation>Azami bağlantı</translation></message>
+        <message><source>Device AER (corr / non-fatal / fatal)</source><translation>Aygıt AER (düzeltilebilir / ölümcül olmayan / ölümcül)</translation></message>
+        <message><source>Root port AER (corr / non-fatal / fatal)</source><translation>Kök port AER (düzeltilebilir / ölümcül olmayan / ölümcül)</translation></message>
+        <message><source>Link capture (UTC)</source><translation>Bağlantı ölçümü (UTC)</translation></message>
+        <message><source>AER capture (UTC)</source><translation>AER ölçümü (UTC)</translation></message>
+        <message><source>Path unresolved</source><translation>Aygıt yolu çözülemedi</translation></message>
+        <message><source>Device changed during capture</source><translation>Ölçüm sırasında aygıt değişti</translation></message>
+        <message><source>Not applicable</source><translation>Uygulanamaz</translation></message>
+        <message><source>Not measured</source><translation>Ölçülmedi</translation></message>
+        <message><source>Root device</source><translation>Kök aygıt</translation></message>
+        <message><source>Parent outside inventory</source><translation>Üst düğüm listede yok</translation></message>
+        <message><source>No driver bound</source><translation>Sürücü bağlı değil</translation></message>
+        <message><source>No node assigned</source><translation>Düğüm atanmamış</translation></message>
+        <message><source>Runtime PM unavailable</source><translation>Çalışma zamanı güç yönetimi kullanılamıyor</translation></message>
+        <message><source>Power state changed during capture</source><translation>Ölçüm sırasında güç durumu değişti</translation></message>
+        <message><source>Suspended · not measured</source><translation>Askıda · ölçülmedi</translation></message>
+        <message><source>Power state unreadable</source><translation>Güç durumu okunamadı</translation></message>
+        <message><source>Inactive · not measured</source><translation>Etkin değil · ölçülmedi</translation></message>
+        <message><source>%1 · last: %2</source><translation>%1 · son ölçüm: %2</translation></message>
+        <message><source>Last: %1</source><translation>Son ölçüm: %1</translation></message>
+        <message><source>Source: Linux sysfs. Link speed and width use PCIe link attributes. AER uses software counters and has a separate timestamp. Root port totals cover messages received by the port. Previous link readings are labeled and require the same boot and device identity.</source><translation>Kaynak Linux sysfs. Bağlantı hızı ve genişliği PCIe özniteliklerinden okunur. AER yazılım sayaçlarından okunur ve ayrı bir ölçüm saati vardır. Kök port toplamları portun aldığı mesajları kapsar. Önceki bağlantı örnekleri etiketlenir ve aynı açılış ile aygıt kimliğini gerektirir.</translation></message>
+        <message><source>Access denied</source><translation>Erişim reddedildi</translation></message>
     </context>
     <context>
         <name>diagnostictools</name>

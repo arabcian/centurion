@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cerrno>
 
 #include <unistd.h>
 #include <sys/stat.h>
@@ -96,7 +97,66 @@ static std::optional<double> number(const QString &v) {
     return ok && std::isfinite(n) ? std::optional<double>(n) : std::nullopt;
 }
 
-Table deviceTopology(const QString &root, const QJsonObject &sample) {
+// Preserve why a sysfs attribute was unavailable, including an attribute
+// disappearing after the device was enumerated.
+struct TreeReading {
+    QString value, status;
+    QString display() const { return status.isEmpty() ? value : status; }
+};
+
+static TreeReading treeRead(const QString &path) {
+    struct stat st{};
+    if (::stat(QFile::encodeName(path).constData(), &st) != 0) {
+        if (errno == ENOENT) return {{}, tr("Not exposed")};
+        if (errno == EACCES || errno == EPERM) return {{}, tr("Access denied")};
+        return {{}, tr("Read failed")};
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {{}, file.error() == QFileDevice::PermissionsError ? tr("Access denied") : tr("Read failed")};
+    const QByteArray bytes = file.read(4097);
+    if (file.error() != QFileDevice::NoError) return {{}, tr("Read failed")};
+    if (bytes.size() > 4096 || bytes.contains('\0') || bytes.trimmed().isEmpty())
+        return {{}, tr("Invalid reading")};
+    return {QString::fromUtf8(bytes).trimmed(), {}};
+}
+
+static TreeReading treeLink(const QString &path, bool maximum) {
+    const auto speed = treeRead(path + (maximum ? "/max_link_speed" : "/current_link_speed"));
+    const auto width = treeRead(path + (maximum ? "/max_link_width" : "/current_link_width"));
+    if (!speed.status.isEmpty() && speed.status == width.status) return {{}, speed.status};
+    const double rate = linkSpeed(speed.value);
+    bool widthOk = false;
+    const int lanes = width.value.toInt(&widthOk);
+    const QString display = tr("%1 · %2").arg(rate > 0 ? QStringLiteral("%1 GT/s").arg(rate)
+                                     : speed.status.isEmpty() ? tr("Speed unavailable") : speed.status,
+                            widthOk && lanes > 0 ? QStringLiteral("×%1").arg(lanes)
+                                                 : width.status.isEmpty() ? tr("Width unavailable") : width.status);
+    return rate > 0 || (widthOk && lanes > 0) ? TreeReading{display, {}} : TreeReading{{}, display};
+}
+
+static QString treeAer(const QString &path, bool rootPort, bool &measured) {
+    static const char *names[] = {"correctable", "nonfatal", "fatal"};
+    static const char *totals[] = {"TOTAL_ERR_COR", "TOTAL_ERR_NONFATAL", "TOTAL_ERR_FATAL"};
+    static const char *portNames[] = {"cor", "nonfatal", "fatal"};
+    QStringList values;
+    for (int i = 0; i < 3; ++i) {
+        const auto counter = treeRead(path + (rootPort ? QStringLiteral("/aer_rootport_total_err_") + portNames[i]
+                                                      : QStringLiteral("/aer_dev_") + names[i]));
+        if (!counter.status.isEmpty()) { values << counter.status; continue; }
+        const QString value = rootPort ? counter.value : advanceddiagnostics::aerTotal(counter.value, QLatin1String(totals[i]));
+        bool ok = false;
+        value.toULongLong(&ok);
+        measured |= ok;
+        values << (ok ? value : tr("Invalid reading"));
+    }
+    return values.join(QStringLiteral(" / "));
+}
+
+static QString utcNow() { return QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs); }
+
+Table deviceTopology(const QString &root, const QJsonObject &sample,
+                     const QJsonObject &previous, QJsonObject *history) {
     struct Device { QString bus, id, path, target; };
     QList<Device> devices;
     const QString boot = rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"));
@@ -112,8 +172,10 @@ Table deviceTopology(const QString &root, const QJsonObject &sample) {
     std::stable_sort(devices.begin(), devices.end(), [](const Device &a, const Device &b) { return a.target.size() < b.target.size(); });
     Table t; t.title = tr("Hardware Device Tree"); t.viewKind = QStringLiteral("hardware-device-tree");
     t.tab = ReportTab::DeviceTree;
-    t.headers = {tr("Device"), tr("Bus"), tr("Parent"), tr("Vendor / device"), tr("Driver"), tr("Link now"), tr("Endpoint maximum"), tr("NUMA node"), tr("Runtime state"), tr("AER (corr / non-fatal / fatal)"), tr("Link / AER capture (UTC)")};
-    t.note = tr("Relationships use canonical sysfs paths only. Link and AER readings are reused from the existing PCIe scan; missing relationships and readings are unknown.") + QLatin1Char('\n') + tr("Identity is boot-scoped sysfs continuity, not proof of physical identity. NUMA -1 means no assigned node. Link reads are skipped for non-active devices; runtime PM may still race an active read.");
+    t.headers = {tr("Device"), tr("Bus"), tr("Parent"), tr("Vendor / device"), tr("Driver"), tr("Link now"),
+                 tr("Maximum link"), tr("NUMA node"), tr("Runtime state"), tr("Device AER (corr / non-fatal / fatal)"),
+                 tr("Link capture (UTC)"), tr("AER capture (UTC)"), tr("Root port AER (corr / non-fatal / fatal)")};
+    t.note = tr("Source: Linux sysfs. Link speed and width use PCIe link attributes. AER uses software counters and has a separate timestamp. Root port totals cover messages received by the port. Previous link readings are labeled and require the same boot and device identity.");
     QHash<QString, int> index;
     for (const auto &d : devices) {
         int parent = -1;
@@ -125,25 +187,103 @@ Table deviceTopology(const QString &root, const QJsonObject &sample) {
                 const QString next = QFileInfo(up).path(); if (next == up) break; up = next;
             }
         }
-        const auto value = [&](const QString &key) { return d.target.isEmpty() ? QString() : diagsrc::read(d.target + QLatin1Char('/') + key); };
-        QString runtime = value(QStringLiteral("power/runtime_status"));
-        QString key = deviceKey(root, d.path, d.bus, boot);
-        QJsonObject link = d.bus == QStringLiteral("PCI") ? sample.value(d.id).toObject() : QJsonObject{};
-        QString vendor, device;
-        if (d.bus == QStringLiteral("PCI")) { vendor = value(QStringLiteral("vendor")); device = value(QStringLiteral("device")); }
-        if (d.bus == QStringLiteral("USB")) { vendor = value(QStringLiteral("idVendor")); device = value(QStringLiteral("idProduct")); }
-        if (key.isEmpty() || link.value(QStringLiteral("identity")).toString() != key) link = {};
-        QString driver = d.target.isEmpty() ? QString() : driverOf(root, d.path);
-        QString numa = value(QStringLiteral("numa_node"));
+        const auto value = [&](const QString &name) {
+            return d.target.isEmpty() ? TreeReading{{}, tr("Path unresolved")} : treeRead(d.target + '/' + name);
+        };
+        auto runtime = value(QStringLiteral("power/runtime_status"));
+        const QString key = deviceKey(root, d.path, d.bus, boot);
+        const bool pci = d.bus == QStringLiteral("PCI");
+        const bool usb = d.bus == QStringLiteral("USB");
+        const QString na = tr("Not applicable");
+        const QString unresolved = tr("Path unresolved");
+        const QString changed = tr("Device changed during capture");
+        const QString notMeasured = tr("Not measured");
+        const QString busRoot = QFileInfo(d.target).dir().dirName();
+        static const QRegularExpression pciRoot(QStringLiteral("^pci[0-9a-fA-F]{4}:[0-9a-fA-F]{2}$"));
+        QString parentLabel = parent >= 0 ? t.rows.at(parent).value(0) : d.target.isEmpty() ? unresolved
+            : (pci && pciRoot.match(busRoot).hasMatch()) || d.target.contains(QStringLiteral("/devices/virtual/"))
+                ? tr("Root device") : tr("Parent outside inventory");
+        QString identity = na;
+        if (pci || usb) {
+            const auto vendor = value(pci ? QStringLiteral("vendor") : QStringLiteral("idVendor"));
+            const auto product = value(pci ? QStringLiteral("device") : QStringLiteral("idProduct"));
+            identity = tr("%1 / %2").arg(vendor.display(), product.display());
+        }
+        QString driver = driverOf(root, d.path);
+        if (driver.isEmpty()) {
+            struct stat st{};
+            const QString path = d.target + QStringLiteral("/driver");
+            driver = d.target.isEmpty() ? unresolved :
+                (::lstat(QFile::encodeName(path).constData(), &st) != 0 && errno == ENOENT)
+                ? tr("No driver bound") : tr("Read failed");
+        }
+        const auto numa = value(QStringLiteral("numa_node"));
+        QString node = numa.value == QStringLiteral("-1") ? tr("No node assigned") : numa.display();
+        if (!pci && numa.status == tr("Not exposed")) node = na;
+        QString power = runtime.value == QStringLiteral("unsupported") ? tr("Runtime PM unavailable") : runtime.display();
+        QString current = na, maximum = na, linkAt = na, aer = na, rootAer = na, aerAt = na;
+        QJsonObject remembered;
+        if (pci && !d.target.isEmpty()) {
+            bool aerMeasured = false;
+            aer = treeAer(d.target, false, aerMeasured);
+            if (QFileInfo::exists(d.target + QStringLiteral("/aer_rootport_total_err_cor")) ||
+                QFileInfo::exists(d.target + QStringLiteral("/aer_rootport_total_err_nonfatal")) ||
+                QFileInfo::exists(d.target + QStringLiteral("/aer_rootport_total_err_fatal")))
+                rootAer = treeAer(d.target, true, aerMeasured);
+            aerAt = aerMeasured ? utcNow() : notMeasured;
+
+            const bool hasLink = QFileInfo::exists(d.target + QStringLiteral("/current_link_speed")) ||
+                                 QFileInfo::exists(d.target + QStringLiteral("/current_link_width"));
+            if (hasLink) {
+                auto old = previous.value(d.id).toObject();
+                if (key.isEmpty() || old.value("identity").toString() != key) old = {};
+                remembered = old;
+                linkAt = notMeasured;
+                runtime = value(QStringLiteral("power/runtime_status"));
+                power = runtime.value == QStringLiteral("unsupported") ? tr("Runtime PM unavailable") : runtime.display();
+                if (deviceidentity::mayReadLink(runtime.value.toStdString())) {
+                    const auto captured = sample.value(d.id).toObject();
+                    const bool reuse = !key.isEmpty() && captured.value("identity").toString() == key &&
+                        !captured.value("capturedAt").toString().isEmpty() &&
+                        captured.value("link").toString() != QStringLiteral("—") &&
+                        captured.value("maximum").toString() != QStringLiteral("—");
+                    const auto live = reuse ? TreeReading{captured.value("link").toString(), {}} : treeLink(d.target, false);
+                    const auto cap = reuse ? TreeReading{captured.value("maximum").toString(), {}} : treeLink(d.target, true);
+                    current = live.display();
+                    maximum = cap.display();
+                    if (value(QStringLiteral("power/runtime_status")).value != runtime.value) {
+                        current = maximum = tr("Power state changed during capture");
+                    } else if (!live.value.isEmpty() || !cap.value.isEmpty()) {
+                        linkAt = reuse ? captured.value("capturedAt").toString() : utcNow();
+                        if (!key.isEmpty()) remembered = QJsonObject{{"identity", key}, {"link", current},
+                            {"maximum", maximum}, {"capturedAt", linkAt}};
+                    }
+                } else {
+                    current = maximum = runtime.value == QStringLiteral("suspended") ? tr("Suspended · not measured")
+                        : runtime.value.isEmpty() ? tr("Power state unreadable") : tr("Inactive · not measured");
+                }
+                if (linkAt == notMeasured && !old.isEmpty()) {
+                    current = tr("%1 · last: %2").arg(current, old.value("link").toString());
+                    maximum = tr("%1 · last: %2").arg(maximum, old.value("maximum").toString());
+                    linkAt = tr("Last: %1").arg(old.value("capturedAt").toString());
+                }
+            } else {
+                current = maximum = tr("Not exposed");
+                linkAt = notMeasured;
+            }
+        }
         const bool attached = !d.target.isEmpty() && devicePath(root, d.path) == d.target &&
             (key.isEmpty() || deviceKey(root, d.path, d.bus, boot) == key);
-        if (!attached) { parent = -1; key.clear(); vendor.clear(); device.clear(); driver.clear(); numa.clear(); runtime.clear(); link = {}; }
-        const QString identity = vendor.isEmpty() || device.isEmpty() ? tr("unknown") : vendor + QStringLiteral(" / ") + device;
+        if (!attached) {
+            parent = -1;
+            parentLabel = identity = driver = node = power = current = maximum = linkAt = aer = rootAer = aerAt =
+                d.target.isEmpty() ? unresolved : changed;
+        }
+        if (history && attached && !remembered.isEmpty()) history->insert(d.id, remembered);
         t.parents << parent;
-        t.rowKeys << key;
-        t.add({d.id, d.bus, parent >= 0 ? t.rows.at(parent).value(0) : tr("unknown"), identity,
-               known(driver), known(link.value(QStringLiteral("link")).toString()), known(link.value(QStringLiteral("maximum")).toString()),
-               known(numa), known(runtime), known(link.value(QStringLiteral("aer")).toString()), known(link.value(QStringLiteral("capturedAt")).toString())}, !attached || key.isEmpty() ? Level::Unknown : Level::Info);
+        t.rowKeys << (attached ? key : QString());
+        t.add({d.id, d.bus, parentLabel, identity, driver, current, maximum, node, power, aer, linkAt, aerAt, rootAer},
+              !attached || key.isEmpty() ? Level::Unknown : Level::Info);
         if (attached && !index.contains(d.target)) index.insert(d.target, int(t.rows.size()) - 1);
     }
     return t;
@@ -304,14 +444,15 @@ Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *
     t.note = tr("%1 PCIe port(s) / bridge(s) not listed. Possible = the lower of the device's and its port's maximum.").arg(bridges) + QLatin1Char('\n') + tr("If upstream capability is unavailable, Possible shows the endpoint maximum only.");
     r.tables << t;
     if (!topology.rows.isEmpty()) r.tables << topology;
-    r.tables << deviceTopology(root, captured);
+    QJsonObject treeHistory;
+    r.tables << deviceTopology(root, captured, sameBoot ? previous.value(QStringLiteral("treeLinks")).toObject() : QJsonObject{}, &treeHistory);
     if (sameBoot) {
         for (auto it = before.begin(); it != before.end(); ++it)
             if (!captured.contains(it.key())) linkDelta.add({it.key(), it.value().toObject().value(QStringLiteral("link")).toString(), QStringLiteral("—"), tr("Not readable in this scan")}, Level::Unknown);
         if (!linkDelta.rows.isEmpty()) r.tables << linkDelta;
         else r.limits << tr("No link reading changed among the sampled devices.");
     } else r.limits << tr("Link comparison starts with the next scan of this boot.");
-    if (sample) *sample = QJsonObject{{"boot", boot}, {"links", captured}};
+    if (sample) *sample = QJsonObject{{"boot", boot}, {"links", captured}, {"treeLinks", treeHistory}};
     if (t.rows.isEmpty()) r.add(Level::Unknown, tr("No device reports a PCIe link"));
     else if (!r.count(Level::Review) && !r.count(Level::Attention) && !r.count(Level::Unknown)) r.add(Level::Ok, tr("Every device trained at its full link width"),
                                             tr("Lower speeds shown are power saving unless they stay low under load."));
