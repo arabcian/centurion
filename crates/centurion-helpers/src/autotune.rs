@@ -656,6 +656,7 @@ pub struct Profile {
     pub intel_igpu: bool,
     pub wifi: bool,
     pub kernel: (u32, u32),
+    pub mglru_ttl_step_ms: i64,
     pub numa_nodes: usize,
     pub scx: Vec<String>,
     /// Project C (BMQ/PDS) scheduler in place of EEVDF: kernel.yield_type exists only there.
@@ -784,6 +785,7 @@ impl Profile {
         for k in LIVE_KEYS {
             if let Some(v) = tune::find(k).and_then(tune::current) { current.insert((*k).to_owned(), v); }
         }
+        let mglru_ttl_step_ms = if current.contains_key(tune::MGLRU_MIN_TTL) { tune::mglru_ttl_step_ms() } else { 1000 };
         Profile {
             vendor: tune::cpu_vendor(),
             model: crate::cpuinfo_head().lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.trim() == "model name").map(|(_, v)| v.trim().to_owned()))
@@ -829,6 +831,7 @@ impl Profile {
             field_risk: BTreeMap::new(),
             seen_prev: BTreeMap::new(),
             target_profile: None,
+            mglru_ttl_step_ms,
             current,
         }
     }
@@ -951,7 +954,7 @@ pub const LIVE_KEYS: &[&str] = &[
     "thp.khp_pages_to_scan", "thp.khp_scan_sleep_ms", "thp.mthp_16k", "thp.mthp_32k", "thp.mthp_64k",
     "thp.mthp_128k", "thp.mthp_256k", "thp.mthp_512k", "thp.mthp_1m", "vm.swappiness", "vm.page_cluster",
     "vm.watermark_scale_factor", "vm.watermark_boost_factor", "vm.compaction_proactiveness",
-    "vm.zone_reclaim_mode", "vm.vfs_cache_pressure", "vm.max_map_count", "mm.lru_gen_min_ttl",
+    "vm.zone_reclaim_mode", "vm.vfs_cache_pressure", "vm.max_map_count", tune::MGLRU_MIN_TTL,
     "zswap.enabled", "vm.dirty_bytes", "vm.dirty_background_bytes", "kernel.watchdog",
     "blk.scheduler", "blk.wbt_lat_usec", "blk.read_ahead_kb", "blk.rq_affinity", "blk.nomerges", "blk.iostats",
     "blk.add_random", "blk.nr_requests", "kernel.nmi_watchdog", "clock.source",
@@ -1410,6 +1413,7 @@ impl<'a> Rules<'a> {
         let max_dist = 1.0 + 2.0 * strength;
         for v in values {
             if v == reference || self.p.measured_unsafe(key, v) { continue; }
+            if key == tune::MGLRU_MIN_TTL && !tune::mglru_ttl_supported(v, self.p.mglru_ttl_step_ms) { continue; }
             if key == "cpu.cstate_max" && tune::poll_only_cstate(&self.poll_names(), v) { continue; }
             let mut dev = 0.2;
             if let Some(d0) = &d0 {
@@ -1465,7 +1469,8 @@ fn joint_pass(r: &mut Rules) {
             continue;
         }
         if r.p.boot_default(&key).is_some_and(|d| d != reference) { continue; }
-        let c = r.level_costs(&key, &reference, &model::with_mids(&reference, &joint.values(&key)));
+        let step = if key == tune::MGLRU_MIN_TTL { r.p.mglru_ttl_step_ms } else { 1 };
+        let c = r.level_costs(&key, &reference, &model::with_mids(&reference, &joint.values(&key), step));
         // A rule chose a value that was never measured: nothing to weigh it against, it stays.
         let ruled = r.out.iter().find(|d| d.key == key.as_str()).map(|d| vstr(&d.value));
         if ruled.is_some_and(|v| !c.iter().any(|(x, _)| *x == v)) { continue; }
@@ -1790,7 +1795,7 @@ fn memory_rules(r: &mut Rules) {
     ]);
     // MGLRU min_ttl: thrash protection that turns memory pressure into an OOM kill.
     let tight = gb < 16 || ev.mem_pressure_now() || ev.reclaim_stalls();
-    r.choose("mm.lru_gen_min_ttl", leave(), vec![
+    r.choose(tune::MGLRU_MIN_TTL, leave(), vec![
         cand(1000, fx(0.25, 0.0, 0.0, 0.0, if tight { -0.6 } else { -0.25 }), 0.4,
              "The last second's working set is never evicted: no thrashing stutter, but real pressure ends in an OOM kill instead of slowness."),
     ]);
@@ -2377,6 +2382,14 @@ pub fn enforce(out: &mut Vec<Decision>, p: &Profile) -> Vec<String> {
         notes.push("kernel.nmi_watchdog left to the watchdog boot parameter".into());
     }
     out.retain(|d| !(d.key == "kernel.watchdog" && vstr(&d.value) == "0"));
+    // The model and the boot snapshot can carry values from another kernel's tick grid.
+    out.retain(|d| {
+        if d.key != tune::MGLRU_MIN_TTL { return true; }
+        let value = vstr(&d.value);
+        if tune::mglru_ttl_supported(&value, p.mglru_ttl_step_ms) { return true; }
+        notes.push(format!("MGLRU min_ttl_ms {value} omitted: expected a multiple of {} ms in the tunable's range", p.mglru_ttl_step_ms));
+        false
+    });
     // 6. Integers must survive every JSON layer exactly (GUI numbers are doubles).
     out.retain(|d| match d.value.as_i64() {
         Some(n) if n.abs() > JSON_SAFE_INT => { notes.push(format!("{} dropped: {n} exceeds 2^53", d.key)); false }
@@ -2987,7 +3000,7 @@ mod tests {
                           CState { name: "C2".into(), latency_us: 18 }, CState { name: "C3".into(), latency_us: 350 }],
             ram_kb: 32_166_484, swap: SwapKind::Zram, nvme: true, rotational: false, sata_hosts: false,
             battery: true, on_ac: Some(true), nvidia_dgpu: true, amd_igpu: true, intel_igpu: false, wifi: true,
-            kernel: (7, 2), numa_nodes: 1, scx: vec!["lavd".into()], project_c: false, dynamic_epp: true, uncore: None,
+            kernel: (7, 2), mglru_ttl_step_ms: 1, numa_nodes: 1, scx: vec!["lavd".into()], project_c: false, dynamic_epp: true, uncore: None,
             clocksources: vec!["tsc".into(), "hpet".into(), "acpi_pm".into()],
             evidence: Evidence::default(),
             io: iorate::IoRate { bps: 1500 * MIB, source: iorate::Source::Probe, device: "nvme0n1".into(), class: iorate::DevClass::Nvme },
@@ -3758,6 +3771,22 @@ mod tests {
         for f in &facs { cal.refs.insert(f.key.clone(), f.reference.clone()); }
         p.calibration = Some(cal);
         p
+    }
+
+    #[test]
+    fn mglru_ttl_omits_unrepresentable_legacy_doses() {
+        let key = tune::MGLRU_MIN_TTL;
+        let mut p = gaining_signature(&[(key, "0", "337")], 0.45);
+        let w = Weights::for_goal(Goal::Gaming);
+        assert_eq!(get(&decide_weighted(Goal::Gaming, &p, w).0, key), Some(&json!(337)));
+        p.mglru_ttl_step_ms = 4;
+        assert!(get(&decide_weighted(Goal::Gaming, &p, w).0, key).is_none());
+
+        let mut p = with_defaults(legion(), &[(key, "337")]);
+        p.mglru_ttl_step_ms = 4;
+        let (decisions, _, notes) = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop));
+        assert!(get(&decisions, key).is_none());
+        assert!(notes.iter().any(|n| n.contains("min_ttl_ms 337 omitted")), "{notes:?}");
     }
 
     #[test]
