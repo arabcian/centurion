@@ -69,6 +69,7 @@ struct KeyMap {
     int rows = 0, cols = 0;
     QVector<int> grid;   // row-major; 0 = empty; a wide key repeats its code
     QVector<int> extra;  // secondary page (lid logo)
+    bool operator==(const KeyMap &) const = default;
     struct Span { int code, row, col, width; };
 
     static KeyMap fromJson(const QJsonObject &o);

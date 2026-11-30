@@ -4,11 +4,15 @@
 #include <QGuiApplication>
 #include <QMessageBox>
 #include "lightingpreview.h"
+#include "diagsources.h"
+#include "unlock.h"
 #include <QHideEvent>
 #include "theme.h"
 #include "experimentalui.h"
 #include <QCheckBox>
 #include <QColorDialog>
+#include <QCryptographicHash>
+#include <QEvent>
 #include <QFrame>
 #include <QComboBox>
 #include <QGridLayout>
@@ -26,6 +30,7 @@
 #include <QPushButton>
 #include <QSlider>
 #include <QSettings>
+#include <QSysInfo>
 #include <QMenu>
 #include <QRegularExpression>
 #include <QTimer>
@@ -43,6 +48,20 @@ using namespace lighting;
 static constexpr double KEY_ASPECT = 0.86;  // key height / column width
 static constexpr double LOGO_ROWS = 1.4;    // extra space under the grid for the logo
 static constexpr int BRIGHT_DEBOUNCE_MS = 300, MAX_COLORS = 8, MAX_EFFECTS = 64;
+
+static QString keyMapCachePath() {
+    return diagsrc::stateDir() + QStringLiteral("/lighting-keymap.json");
+}
+
+static QByteArray keyMapHost() {
+    const auto id = QSysInfo::machineUniqueId();
+    return id.isEmpty() ? QByteArray() : QCryptographicHash::hash(id, QCryptographicHash::Sha256).toHex();
+}
+
+static int keyMapProduct(const QJsonValue &value) {
+    const int product = value.toInt();
+    return product > 0 && product <= 65535 ? product : 0;
+}
 
 static QLabel *muted(const QString &t) {
     auto *l = new QLabel(t);
@@ -108,11 +127,20 @@ void KeyboardView::setKeyMap(const KeyMap &m) {
 }
 
 void KeyboardView::updateToolTip() {
+    if (!isEnabled()) { setToolTip(tr("Read-only keyboard layout")); return; }
     setToolTip(QStringLiteral("Click a key to select it · drag to select several · Ctrl/Shift-click to add or remove")
                + (phys_.isEmpty() ? QStringLiteral("\nLayout: controller matrix (unknown board)")
                                   : QStringLiteral("\nLayout: %1 · legends: %2")
                                         .arg(kblayout::formName(kblayout::formOf(map_)), kblayout::activeLayoutName()))
                + tr("\nCtrl+wheel: zoom; middle drag or arrow keys: pan; Home: fit."));
+}
+
+void KeyboardView::changeEvent(QEvent *e) {
+    QWidget::changeEvent(e);
+    if (e->type() != QEvent::EnabledChange) return;
+    dragging_ = panning_ = false;
+    updateToolTip();
+    update();
 }
 
 void KeyboardView::setPreview(const QHash<int, QColor> &c, const QSet<int> &a) {
@@ -239,7 +267,9 @@ void KeyboardView::paintEvent(QPaintEvent *) {
     p.translate(width()*(0.5+shift.x),height()*(0.5+shift.y));
     p.scale(viewport_.zoom(),viewport_.zoom());
     p.translate(-width()*0.5,-height()*0.5);
-    const QColor off(QString::fromLatin1(theme::BG3)), border(QString::fromLatin1(theme::BORDER)),
+    const bool interactive = isEnabled();
+    const QColor off(QString::fromLatin1(interactive ? theme::BG3 : theme::BG2)),
+        border(QString::fromLatin1(interactive ? theme::BORDER : theme::BORDER_SOFT)),
         accent(QString::fromLatin1(theme::ACCENT));
     QFont f = font();
     double keyH = 20;  // a regular 1u key sets the legend size (the F-row and arrows are shorter)
@@ -248,9 +278,9 @@ void KeyboardView::paintEvent(QPaintEvent *) {
     p.setFont(f);
     for (const Cell &c : cells_) {
         const auto it = colors_.constFind(c.code);
-        const bool lit = it != colors_.cend();
+        const bool lit = interactive && it != colors_.cend();
         const QColor fill = lit ? *it : off;
-        const bool selected = sel_.contains(c.code);
+        const bool selected = interactive && sel_.contains(c.code);
         p.setPen(QPen(border, 1));
         p.setBrush(fill);
         const double rad = c.bar ? 2 : std::min(5.0, c.rect.height() * 0.18);
@@ -273,7 +303,7 @@ void KeyboardView::paintEvent(QPaintEvent *) {
             p.setPen(lit ? readable(fill) : QColor(QString::fromLatin1(theme::MUTED)));
             p.drawText(c.rect, Qt::AlignCenter, c.label);
         }
-        if (animated_.contains(c.code) && !c.bar) {  // animated effect: dotted line along the bottom edge
+        if (interactive && animated_.contains(c.code) && !c.bar) {  // animated effect: dotted line along the bottom edge
             QPen pen(readable(fill), 1.2, Qt::DotLine);
             p.setPen(pen);
             const double y = c.rect.bottom() - 3;
@@ -400,6 +430,17 @@ LightingTab::LightingTab(QWidget *parent) : QWidget(parent) {
     statusTimer_ = new QTimer(this);
     statusTimer_->setSingleShot(true);
     connect(statusTimer_, &QTimer::timeout, status_, &QLabel::clear);
+    const auto host = keyMapHost();
+    const auto cache = diagsrc::loadJson(keyMapCachePath(), 1 << 20);
+    if (!host.isEmpty() && cache.value("version").toInt() == 1 && cache.value("host").toString().toLatin1() == host) {
+        map_ = KeyMap::fromJson(cache.value("keymap").toObject());
+        if (!map_.isEmpty()) {
+            mapProduct_ = keyMapProduct(cache.value("product"));
+            kb_->setKeyMap(map_);
+        }
+    }
+    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { setBusy(busy_); });
+    setBusy(false);
     // Startup read for the tray: as the user only — never a password prompt at login.
     QTimer::singleShot(0, this, [this] { reload(false); });
 }
@@ -441,7 +482,8 @@ void LightingTab::buildUi() {
     brightLabel_->setMinimumWidth(fontMetrics().horizontalAdvance(QStringLiteral("100%")) + 4);
     logoCheck_ = new QCheckBox("Lid logo");
     logoCheck_->setToolTip("Turns the LEGION logo on the lid on or off (its colour is set like a key below).");
-    reloadBtn_ = mini("Reload", "Read everything back from the keyboard");
+    reloadBtn_ = mini("Reload", tr("Read the current lighting settings from the keyboard"));
+    detectLayout_ = mini(tr("Detect layout again"), tr("Read the key map again if the keyboard has been replaced."));
     dl->addWidget(muted("Profile"));
     dl->addWidget(profile_);
     dl->addSpacing(12);
@@ -452,6 +494,7 @@ void LightingTab::buildUi() {
     dl->addWidget(logoCheck_);
     dl->addStretch(1);
     dl->addWidget(reloadBtn_);
+    dl->addWidget(detectLayout_);
     root->addWidget(dev);
 
     // ── keyboard + effects ──
@@ -475,6 +518,9 @@ void LightingTab::buildUi() {
     connect(zoomIn,&QPushButton::clicked,kb_,[this]{kb_->zoomView(1.2);});
     connect(fit,&QPushButton::clicked,kb_,&KeyboardView::resetView);
     kl->addLayout(viewControls);
+    layoutNote_ = muted({});
+    layoutNote_->setWordWrap(true);
+    kl->addWidget(layoutNote_);
     kl->addWidget(kb_);
     auto *selRow = new QHBoxLayout;
     selRow->setSpacing(4);
@@ -642,6 +688,9 @@ void LightingTab::buildUi() {
     connect(reloadBtn_, &QPushButton::clicked, this, [this] {
         if (confirmDiscard()) reload(false);
     });
+    connect(detectLayout_, &QPushButton::clicked, this, [this] {
+        if (confirmDiscard()) reload(false, true);
+    });
     connect(profile_, &QComboBox::activated, this, [this] {
         const int p = profile_->currentData().toInt();
         if (p == editProfile_) return;
@@ -765,7 +814,6 @@ void LightingTab::buildUi() {
     previewTimer_=new QTimer(this);previewTimer_->setInterval(80);
     connect(previewTimer_,&QTimer::timeout,this,&LightingTab::refreshPreview);
     connect(animatePreview_,&QCheckBox::toggled,this,[this]{syncPreviewTimer();refreshPreview();});
-    setBusy(true);  // until the first read
     refreshAll();
 }
 
@@ -784,7 +832,7 @@ void LightingTab::hideEvent(QHideEvent *e) {
 void LightingTab::syncPreviewTimer() {
     if(!previewTimer_)return;
     const bool supported=std::any_of(work_.cbegin(),work_.cend(),[](const Effect &e){return lightingpreview::animated(e.type);});
-    if(isVisible() && ready_ && !busy_ && animatePreview_->isChecked() && supported){
+    if(isVisible() && canEditEffects() && animatePreview_->isChecked() && supported){
         if(!previewTimer_->isActive()){previewClock_.start();previewTimer_->start();}
     } else previewTimer_->stop();
 }
@@ -799,13 +847,27 @@ int LightingTab::current() const {
     return i >= 0 && i < work_.size() ? i : -1;
 }
 
+bool LightingTab::canEditEffects() const {
+    return ready_ && !busy_ && unlock::Manager::instance().unlocked();
+}
+
 void LightingTab::setBusy(bool b) {
     busy_ = b;
     const bool en = ready_ && !b;
-    for (QWidget *w : std::initializer_list<QWidget *>{profile_, bright_, logoCheck_, reloadBtn_, reset_})
+    for (QWidget *w : std::initializer_list<QWidget *>{profile_, bright_, logoCheck_, detectLayout_})
         w->setEnabled(en);
     reloadBtn_->setEnabled(!b);
-    layoutEditor_->setEnabled(en);effectsEditor_->setEnabled(en);
+    const bool edit = canEditEffects();
+    layoutEditor_->setEnabled(edit);
+    effectsEditor_->setEnabled(edit);
+    reset_->setEnabled(edit);
+    QString note;
+    if (!map_.isEmpty()) {
+        if (!ready_) note = tr("Saved keyboard layout · read-only until the keyboard can be accessed.");
+        else if (!unlock::Manager::instance().unlocked()) note = tr("Saved keyboard layout · unlock Centurion to edit key effects.");
+    }
+    layoutNote_->setText(note);
+    layoutNote_->setVisible(!note.isEmpty());
     syncPreviewTimer();refreshBudget();
 }
 
@@ -827,38 +889,46 @@ bool LightingTab::confirmDiscard() {
                                  QMessageBox::Discard | QMessageBox::Cancel) == QMessageBox::Discard;
 }
 
-void LightingTab::reload(bool elevate) {
-    if (busy_ && ready_) return;
+void LightingTab::reload(bool elevate, bool detectLayout) {
+    if (busy_) return;
     setBusy(true);
     QJsonObject req{{"op", "state"}};
     if (editProfile_ >= MIN_PROFILE && editProfile_ != active_) req["profile"] = editProfile_;
-    run(req, this, [this, elevate](const privileged::Result &r) {
-        if (r.reached && r.json.value("ok").toBool()) {
+    const bool requireKeyMap = detectLayout || map_.isEmpty() || !mapProduct_;
+    if (!requireKeyMap) req["cached_keymap_product"] = mapProduct_;
+    adminReadPending_ = elevate || adminGranted_;
+    discardAdminRead_ = false;
+    run(req, this, [this, elevate, requireKeyMap](const privileged::Result &r) {
+        adminReadPending_ = false;
+        if (discardAdminRead_) { setBusy(false); return; }
+        const bool replied = r.reached && r.json.value("ok").toBool();
+        if (replied && applyState(r.json, requireKeyMap)) {
             if (elevate) adminGranted_ = true;
             showBanner({}, false);
-            applyState(r.json);
-        } else if (r.reached && r.json.value("denied").toBool()) {
-            adminGranted_ = false;
-            showBanner("No direct access to the keyboard controller: lighting goes through administrator rights.", true);
-        } else if (r.reached && r.json.contains("present") && !r.json.value("present").toBool()) {
-            showBanner("The Spectrum keyboard controller is not responding.", false);
         } else {
+            ready_ = false;
             adminGranted_ = false;
-            showBanner("Could not read the keyboard: " + r.message(), true);
+            if (replied) showBanner(tr("The controller did not return a valid keyboard layout."), true);
+            else if (r.reached && r.json.value("denied").toBool())
+                showBanner("No direct access to the keyboard controller: lighting goes through administrator rights.", true);
+            else if (r.reached && r.json.contains("present") && !r.json.value("present").toBool())
+                showBanner("The Spectrum keyboard controller is not responding.", false);
+            else showBanner("Could not read the keyboard: " + r.message(), true);
         }
         setBusy(false);
         Q_EMIT stateChanged();
-    }, elevate || adminGranted_);
+    }, adminReadPending_);
 }
 
 void LightingTab::grantAdmin() {
-    if (busy_ && ready_) return;
+    if (busy_) return;
     if (!confirmDiscard()) return;  // reading the keyboard again replaces the unapplied draft
     reload(true);
 }
 
 void LightingTab::releaseAdmin() {
-    if (!adminGranted_) return;
+    if (!adminGranted_ && !adminReadPending_) return;
+    discardAdminRead_ = adminReadPending_;
     adminGranted_ = false;
     ready_ = false;  // the shown state is no longer backed by access; the draft stays until the next read
     setBusy(busy_);
@@ -866,11 +936,25 @@ void LightingTab::releaseAdmin() {
     Q_EMIT stateChanged();
 }
 
-void LightingTab::applyState(const QJsonObject &j) {
-    const KeyMap m = KeyMap::fromJson(j.value("keymap").toObject());
-    if (!m.isEmpty() && (m.grid != map_.grid || m.extra != map_.extra)) {
-        map_ = m;
-        kb_->setKeyMap(map_);
+bool LightingTab::applyState(const QJsonObject &j, bool requireKeyMap) {
+    const int product = keyMapProduct(j.value("keymap_product"));
+    if (j.contains("keymap")) {
+        const auto layout = j.value("keymap").toObject();
+        const KeyMap fresh = KeyMap::fromJson(layout);
+        if (fresh.isEmpty()) return false;
+        if (fresh != map_) {
+            map_ = fresh;
+            kb_->setKeyMap(map_);
+        }
+        mapProduct_ = product;
+        if (const auto host = keyMapHost(); !host.isEmpty()) {
+            const auto error = diagsrc::saveJson(keyMapCachePath(), {
+                {"version", 1}, {"host", QString::fromLatin1(host)}, {"product", product}, {"keymap", layout}
+            });
+            if (!error.isEmpty()) showStatus(tr("Could not save the keyboard layout: %1").arg(error), theme::WARN);
+        }
+    } else if (requireKeyMap || !product || product != mapProduct_ || map_.isEmpty()) {
+        return false;
     }
     active_ = j.value("active_profile").toInt(active_);
     editProfile_ = j.value("profile").toInt(active_);
@@ -892,6 +976,7 @@ void LightingTab::applyState(const QJsonObject &j) {
     logoCheck_->setChecked(logo_);
     filling_ = false;
     refreshAll();
+    return true;
 }
 
 bool LightingTab::operationActive() const {
@@ -938,7 +1023,7 @@ void LightingTab::setBrightness(int b) {
 void LightingTab::setLightsOn(bool on) { setBrightness(on ? std::max(1, lastOn_) : 0); }
 
 void LightingTab::write() {
-    if (!ready_ || busy_ || !dirty() || !draftFits()) return;
+    if (!canEditEffects() || !dirty() || !draftFits()) return;
     const int p = editProfile_;
     QJsonArray fx;
     for (const Effect &e : work_) fx.append(toJson(e));
@@ -957,10 +1042,10 @@ void LightingTab::write() {
 }
 
 void LightingTab::factoryReset() {
-    if (!ready_ || busy_) return;
+    if (!canEditEffects()) return;
     const int p = editProfile_;
     if (QMessageBox::warning(this, "Lighting", QStringLiteral("Put profile %1 back to its factory effects?").arg(p),
-                             QMessageBox::Reset | QMessageBox::Cancel) != QMessageBox::Reset)
+                             QMessageBox::Reset | QMessageBox::Cancel) != QMessageBox::Reset || !canEditEffects())
         return;
     setBusy(true);
     run({{"op", "reset"}, {"profile", p}}, this, [this, p](const privileged::Result &r) {
@@ -1223,10 +1308,11 @@ void LightingTab::refreshBudget() {
                          .arg(dirty() ? QStringLiteral(" · not applied") : QString()));
     theme::setLiveSheet(budget_, [fits] { return fits ? QString() : QStringLiteral("color: %1;").arg(theme::DANGER); });
     budget_->setToolTip(!fits?tr("Draft exceeds controller capacity or contains invalid effect fields."):tr("Draft report size; Apply sends the effect list to the controller."));
-    apply_->setEnabled(ready_ && !busy_ && dirty() && fits);
-    revert_->setEnabled(ready_ && !busy_ && dirty());
-    undo_->setEnabled(ready_ && !busy_ && editHistoryPos_ > 0);
-    redo_->setEnabled(ready_ && !busy_ && editHistoryPos_ + 1 < editHistory_.size());
+    const bool edit = canEditEffects();
+    apply_->setEnabled(edit && dirty() && fits);
+    revert_->setEnabled(edit && dirty());
+    undo_->setEnabled(edit && editHistoryPos_ > 0);
+    redo_->setEnabled(edit && editHistoryPos_ + 1 < editHistory_.size());
 }
 
 void LightingTab::showZone4Preview() {
