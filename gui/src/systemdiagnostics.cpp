@@ -1,3 +1,4 @@
+#include "consolelog.h"
 #include "hardwarefields.h"
 #include "diagnosticprotocols.h"
 #include "acpievidence.h"
@@ -34,6 +35,7 @@
 
 using diag::Level;
 using diag::Report;
+using diag::ReportTab;
 using diag::Table;
 
 namespace systemdiagnostics {
@@ -109,6 +111,7 @@ Table deviceTopology(const QString &root, const QJsonObject &sample) {
     }
     std::stable_sort(devices.begin(), devices.end(), [](const Device &a, const Device &b) { return a.target.size() < b.target.size(); });
     Table t; t.title = tr("Hardware Device Tree"); t.viewKind = QStringLiteral("hardware-device-tree");
+    t.tab = ReportTab::DeviceTree;
     t.headers = {tr("Device"), tr("Bus"), tr("Parent"), tr("Vendor / device"), tr("Driver"), tr("Link now"), tr("Endpoint maximum"), tr("NUMA node"), tr("Runtime state"), tr("AER (corr / non-fatal / fatal)"), tr("Link / AER capture (UTC)")};
     t.note = tr("Relationships use canonical sysfs paths only. Link and AER readings are reused from the existing PCIe scan; missing relationships and readings are unknown.") + QLatin1Char('\n') + tr("Identity is boot-scoped sysfs continuity, not proof of physical identity. NUMA -1 means no assigned node. Link reads are skipped for non-active devices; runtime PM may still race an active read.");
     QHash<QString, int> index;
@@ -713,6 +716,7 @@ Report memory(const QString &root) {
     // Topology.
     Table topo;
     topo.title = tr("NUMA and Cache Domains");
+    topo.tab = ReportTab::Numa;
     topo.headers = {tr("Domain"), tr("CPUs")};
     for (const QString &n : ls(root, QStringLiteral("/sys/devices/system/node"), {QStringLiteral("node[0-9]*")}))
         topo.add({tr("NUMA %1").arg(n), rd(root, QStringLiteral("/sys/devices/system/node/") + n + QStringLiteral("/cpulist"))});
@@ -733,9 +737,11 @@ Report memory(const QString &root) {
     }
     if (l3s.size() > 1) topo.note = tr("%1 reported L3 sharing domains; CCD identity is not inferred from cache sharing.").arg(l3s.size());
     r.tables << topo;
-    const Table cpu = cpuTopology(root);
+    Table cpu = cpuTopology(root);
+    cpu.tab = ReportTab::CpuCache;
     if (!cpu.rows.isEmpty()) r.tables << cpu;
     Table caches; caches.title = tr("CPU Cache Sharing Domains");
+    caches.tab = ReportTab::CpuCache;
     caches.headers = {tr("Level"), tr("Type"), tr("Size"), tr("Shared CPUs"), tr("Source")};
     QSet<QString> cacheKeys;
     std::map<unsigned,std::vector<diagnosticprotocols::Cache>> cacheDeclarations;
@@ -771,6 +777,7 @@ Report memory(const QString &root) {
     caches.note=tr("Cache sharing is kernel-reported topology, not proof of physical CCD identity.");
     if(!caches.rows.isEmpty())r.tables<<caches;
     Table architecture; architecture.title=tr("Verified Cache / CPU Architecture");
+    architecture.tab = ReportTab::CpuCache;
     architecture.headers={tr("Domain"),tr("Shared CPUs"),tr("Evidence")};
     architecture.note=tr("Only reciprocal kernel cache declarations establish a group. CPU membership is not a physical CCD or NUMA assignment. Incomplete groups are shown separately.");
     if(!cacheIncomplete && cacheCaptureCount<16384 && caches.rows.size()<4096){
@@ -798,6 +805,7 @@ Report memory(const QString &root) {
     }else r.limits<<tr("Cache architecture capture is incomplete or reached its safety limit; no verified graph is available.");
     if(!architecture.rows.isEmpty())r.tables<<architecture;
     Table dimms; dimms.title=tr("SMBIOS Memory Devices");
+    dimms.tab = ReportTab::MemoryDevices;
     dimms.headers={tr("Entry"),tr("State"),tr("Capacity (MiB)"),tr("Rated transfer rate (MT/s)"),tr("Configured transfer rate (MT/s)")};
     for(const auto &id:ls(root,QStringLiteral("/sys/firmware/dmi/entries"),{QStringLiteral("17-*")})){
         if(dimms.rows.size()>=256)break;
@@ -812,6 +820,7 @@ Report memory(const QString &root) {
     dimms.note=tr("Firmware-reported records, not measured RAM speed. Missing or inaccessible SMBIOS data is unknown; no privilege escalation.");
     if(!dimms.rows.isEmpty())r.tables<<dimms; else r.limits<<tr("SMBIOS memory device entries are unavailable.");
     Table nodes; nodes.title = tr("NUMA Memory and Distances");
+    nodes.tab = ReportTab::Numa;
     nodes.headers = {tr("Node"), tr("CPUs"), tr("Memory total (KiB)"), tr("Distance vector")};
     for (const auto &id : ls(root, QStringLiteral("/sys/devices/system/node"), {QStringLiteral("node[0-9]*")})) {
         const QString base = QStringLiteral("/sys/devices/system/node/") + id + QLatin1Char('/');
@@ -876,6 +885,7 @@ Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
     for (const auto &e : entries) if (!e.guid.isEmpty()) ++guidCounts[e.guid];
     Table w;
     w.title = tr("WMI Objects");
+    w.tab = ReportTab::DeviceTree;
     w.headers = {tr("GUID"), tr("Driver"), tr("Known as"), tr("Instance"), tr("Driver evidence"), tr("GUID instances")};
     int unbound = 0;
     for (const auto &e : entries) {
@@ -892,6 +902,7 @@ Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
         r.tables << w;
     }
     Table acpi; acpi.title = tr("Exposed ACPI / WMI Device Hierarchy");
+    acpi.tab = ReportTab::DeviceTree;
     acpi.viewKind = QStringLiteral("acpi-wmi-tree");
     acpi.headers = {tr("Device"), tr("Bus"), tr("HID / GUID"), tr("UID"), tr("Status"), tr("Driver"), tr("Modalias"), tr("Driver evidence")};
     acpi.note = tr("Only kernel-exposed device objects are shown, not the complete AML namespace. Centurion invokes no AML, EC or WMI method itself; reading Status makes the kernel evaluate the device's _STA.");
@@ -938,6 +949,7 @@ Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
 
     Table events;
     events.title = tr("ACPI / WMI Kernel Evidence");
+    events.tab = ReportTab::KernelEvents;
     events.headers = {tr("Time"), tr("Boot ID"), tr("Sequence"), tr("Evidence type"), tr("Candidate devices"), tr("Candidates in inventory"), tr("Kernel message"), tr("Currently observed drivers")};
     events.privateColumns = {1};
     events.note = tr("Exact identifier mentions and driver-prefix candidates refer to the current inventory, not proof of the historical binding or cause. Only full matching boot IDs are used; legacy prefixes are excluded. Saved kernel logs are incomplete and no new scan is started.");
@@ -978,6 +990,7 @@ Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
     if (matching > 256) r.limits << tr("ACPI / WMI evidence capped at 256 newest matching records.");
     Table fa;
     fa.title = tr("Firmware Settings (firmware-attributes)");
+    fa.tab = ReportTab::FirmwareSettings;
     fa.headers = {tr("Provider"), tr("Setting"), tr("Value"), tr("Allowed")};
     for (const QString &prov : ls(root, QStringLiteral("/sys/class/firmware-attributes"))) {
         const QString base = QStringLiteral("/sys/class/firmware-attributes/") + prov + QStringLiteral("/attributes/");
@@ -999,6 +1012,7 @@ Report firmware(const QString &root, const QList<diagsrc::LogLine> &kernel) {
     }
     if (!fa.rows.isEmpty()) r.tables << fa;
     Table at; at.title = tr("ACPI Tables Present");
+    at.tab = ReportTab::AcpiTables;
     at.headers = {tr("Table"),tr("Signature"),tr("Length (bytes)"),tr("Revision"),tr("Read status")};
     at.note=tr("Only fixed-size table headers are inspected. Length is the value declared by the header, not a verified file size. AML is not interpreted or executed; checksum verification is not claimed.");
     bool tableCap = false, tableRootOnly = false;
@@ -1261,6 +1275,7 @@ QString kernelConfig() {
     const QString zcat = QStandardPaths::findExecutable(QStringLiteral("zcat"));
     if (zcat.isEmpty()) return {};
     QProcess p;
+    consolelog::watch(&p);
     p.start(zcat, {QStringLiteral("/proc/config.gz")});
     if (!p.waitForStarted(1000)) return {};
     QByteArray out;

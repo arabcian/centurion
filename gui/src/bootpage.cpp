@@ -567,7 +567,7 @@ QString BootPage::compareBoots(const QJsonObject &before, const QJsonObject &aft
 }
 
 void BootPage::compareSelectedBoots() {
-    QDialog dlg(this); dlg.setWindowTitle(tr("Compare boots")); dlg.resize(800, 620);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("compareBoots")); dlg.setWindowTitle(tr("Compare boots")); dlg.resize(800, 620);
     auto *layout = new QVBoxLayout(&dlg);
     auto *before = new QComboBox; auto *after = new QComboBox;
     // Freeze the visible records; a subsequent helper refresh cannot replace one of the selected boots.

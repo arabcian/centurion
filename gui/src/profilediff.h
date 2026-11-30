@@ -59,12 +59,19 @@ inline QString display(const QJsonValue &v, int depth = 0) {
     }
     return lines.isEmpty() ? tr("Empty") : lines.join(QLatin1Char('\n'));
 }
-inline void show(QWidget *parent, const QStringList &names, const std::function<std::optional<QJsonObject>(const QString &)> &load, const QString &extraHint = {}) {
-    QDialog dlg(parent); dlg.setWindowTitle(tr("Profile Comparison")); dlg.resize(900,550);
+inline void show(QWidget *parent, const QStringList &names, const std::function<std::optional<QJsonObject>(const QString &)> &load, const QString &extraHint = {},
+                 const std::function<QString(const QString &)> &nameLabel = {}) {
+    QDialog dlg(parent); dlg.setObjectName(QStringLiteral("profileComparison")); dlg.setWindowTitle(tr("Profile Comparison")); dlg.resize(900,550);
     auto *layout = new QVBoxLayout(&dlg);
     auto *hint = new QLabel(tr("Saved configuration comparison only. Missing values are not interpreted as zero or reset. No hardware writes.") + (extraHint.isEmpty()?QString():QStringLiteral("\n") + extraHint));
     hint->setWordWrap(true); layout->addWidget(hint);
-    auto *a = new QComboBox; auto *b = new QComboBox; a->addItems(names); b->addItems(names);
+    auto *a = new QComboBox;
+    auto *b = new QComboBox;
+    for (const QString &name : names) {
+        const QString label = nameLabel ? nameLabel(name) : name;
+        a->addItem(label, name);
+        b->addItem(label, name);
+    }
     if (b->count() > 1) b->setCurrentIndex(1);
     auto *row = new QHBoxLayout; row->addWidget(a,1); row->addWidget(b,1); layout->addLayout(row);
     auto *table = new QTableWidget(0,3); table->setHorizontalHeaderLabels({tr("Field"),tr("Left"),tr("Right")});
@@ -73,7 +80,7 @@ inline void show(QWidget *parent, const QStringList &names, const std::function<
     auto compare = [a,b,table,status,load] {
         table->setRowCount(0);
         if (a->currentIndex()<0 || b->currentIndex()<0) { status->setText(tr("Two readable snapshots are needed.")); return; }
-        const auto left=load(a->currentText()), right=load(b->currentText());
+        const auto left=load(a->currentData().toString()), right=load(b->currentData().toString());
         if (!left || !right) { status->setText(tr("A snapshot could not be read.")); return; }
         // JSON objects are expanded by key; arrays remain atomic (indices need not be stable identities).
         int changes=0, omitted=0;

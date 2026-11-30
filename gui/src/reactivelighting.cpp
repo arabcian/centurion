@@ -1,0 +1,635 @@
+#include "reactivelighting.h"
+#include "consolelog.h"
+#include "privileged.h"
+#include "screenportal.h"
+#include "simulationguard.h"
+
+#include <QApplication>
+#include <QComboBox>
+#include <QCheckBox>
+#include <QGuiApplication>
+#include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QMenu>
+#include <QPixmap>
+#include <QScreen>
+#include <QSettings>
+#include <QSignalBlocker>
+#include <QStandardPaths>
+#include <QStandardItemModel>
+#include <QWidget>
+#include <algorithm>
+#include <iterator>
+#ifdef CENTURION_SCREEN_CAPTURE
+#include <QMediaCaptureSession>
+#include <QScreenCapture>
+#include <QVideoFrame>
+#include <QVideoSink>
+#endif
+
+namespace {
+bool usesAudio(lighting::LiveMode mode) {
+    return mode == lighting::LiveMode::Audio || mode == lighting::LiveMode::SpiralRainbow || mode == lighting::LiveMode::BassBloom
+        || mode == lighting::LiveMode::SoundLoom || mode == lighting::LiveMode::StereoWings
+        || mode == lighting::LiveMode::CrossEcho || mode == lighting::LiveMode::VinylGroove
+        || mode == lighting::LiveMode::Pendulum || mode == lighting::LiveMode::ChordGarden
+        || mode == lighting::LiveMode::RhythmWeave;
+}
+
+bool usesScreen(lighting::LiveMode mode) {
+    return mode == lighting::LiveMode::Screen || mode == lighting::LiveMode::ScreenEdge
+        || mode == lighting::LiveMode::MotionEmbers || mode == lighting::LiveMode::StainedGlass
+        || mode == lighting::LiveMode::PanCompass || mode == lighting::LiveMode::SceneCurtain
+        || mode == lighting::LiveMode::InkContour || mode == lighting::LiveMode::ShadowTheatre
+        || mode == lighting::LiveMode::DepthOfField;
+}
+
+// The last choice, saved by name in gui.ini so a reordered enum cannot pick another effect.
+constexpr auto RotateColorsKey = "lighting/rotate_colors";
+constexpr auto SavedModeKey = "lighting/live_mode";
+constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
+    {lighting::LiveMode::Off, "off"}, {lighting::LiveMode::Audio, "audio"}, {lighting::LiveMode::Screen, "screen"},
+    {lighting::LiveMode::BassBloom, "bass-bloom"}, {lighting::LiveMode::ScreenEdge, "screen-edge"},
+    {lighting::LiveMode::SpiralRainbow, "spiral-rainbow"}, {lighting::LiveMode::SoundLoom, "sound-loom"},
+    {lighting::LiveMode::StereoWings, "stereo-wings"}, {lighting::LiveMode::MotionEmbers, "motion-embers"},
+    {lighting::LiveMode::StainedGlass, "stained-glass"}, {lighting::LiveMode::CrossEcho, "cross-echo"},
+    {lighting::LiveMode::VinylGroove, "vinyl-groove"}, {lighting::LiveMode::Pendulum, "pendulum"},
+    {lighting::LiveMode::ChordGarden, "chord-garden"}, {lighting::LiveMode::RhythmWeave, "rhythm-weave"},
+    {lighting::LiveMode::PanCompass, "panoramic-compass"}, {lighting::LiveMode::SceneCurtain, "scene-curtain"},
+    {lighting::LiveMode::InkContour, "ink-contour"}, {lighting::LiveMode::ShadowTheatre, "shadow-theatre"},
+    {lighting::LiveMode::DepthOfField, "depth-of-field"}};
+
+QSettings guiSettings() {
+    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+}
+
+// A restored effect can start before the sound server or the authorization agent at login.
+// It gets this many more tries, this far apart, before the failure is reported.
+constexpr int RestoreRetries = 5;
+constexpr int RestoreDelayMs = 1000, RestoreRetryMs = 3000;
+// A frame may go out this much before the controller's interval has passed: the helper holds it
+// until the controller is ready, while waiting for the next timer tick would cost a whole interval.
+constexpr int FrameSlackMs = 4;
+
+#ifdef CENTURION_SCREEN_CAPTURE
+constexpr bool QtScreenCapture = true;
+#else
+constexpr bool QtScreenCapture = false;
+#endif
+
+bool waylandSession() {
+    return QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))
+        || qEnvironmentVariable("XDG_SESSION_TYPE") == QStringLiteral("wayland");
+}
+
+// On Wayland the portal client is preferred: it remembers the screen choice, which Qt's QScreenCapture
+// cannot. CENTURION_SCREEN_BACKEND=qt keeps Qt's own capture (where it is built in) instead.
+bool portalCapture() {
+    return waylandSession() && qEnvironmentVariable("CENTURION_SCREEN_BACKEND") != QStringLiteral("qt")
+        && ScreenPortal::toolFound();
+}
+}
+
+struct ReactiveLighting::ScreenCapture {
+#ifdef CENTURION_SCREEN_CAPTURE
+    QMediaCaptureSession session;
+    QScreenCapture capture;
+    QVideoSink sink;
+    QVideoFrame pending;
+#endif
+};
+
+ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent), rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()) {
+    startup_.setSingleShot(true);
+    stopTimer_.setSingleShot(true);
+    restore_.setSingleShot(true);
+    tick_.setTimerType(Qt::PreciseTimer);
+    tick_.setInterval(25);
+    consolelog::watch(helper_);
+    consolelog::watch(&audio_);
+    helper_->setStandardErrorFile(QProcess::nullDevice());
+    audio_.setStandardErrorFile(QProcess::nullDevice());
+    audio_.setStandardInputFile(QProcess::nullDevice());
+
+    connect(&startup_, &QTimer::timeout, this, [this] { stop(tr("Lighting source or keyboard did not respond.")); });
+    connect(&stopTimer_, &QTimer::timeout, this, [this] {
+        if (helper_->state() == QProcess::NotRunning) return;
+        if (stopTimer_.interval() == 1500) {
+            helper_->terminate();
+            stopTimer_.start(1000);
+        } else {
+            helper_->kill();
+            status_ = tr("Keyboard restoration could not be confirmed.");
+            Q_EMIT failed(status_);
+            Q_EMIT changed();
+        }
+    });
+    connect(&restore_, &QTimer::timeout, this, [this] {
+        if (restoreAttempts_ <= 0 || mode_ != Mode::Off) return;
+        if (stopping()) {
+            restore_.start(500);  // the previous attempt's helper is still putting the keyboard back
+            return;
+        }
+        --restoreAttempts_;
+        start(saved_);
+    });
+    // Audio frames are drawn as soon as new samples arrive (readAudio); the tick keeps fades
+    // and screen animations running when no new input comes.
+    connect(&tick_, &QTimer::timeout, this, [this] {
+        if (usesAudio(mode_)) renderAudio();
+        else if (usesScreen(mode_)) captureScreen();
+    });
+    connect(&audio_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readAudio);
+    connect(&audio_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (usesAudio(mode_) && error == QProcess::FailedToStart) stop(tr("Could not start the audio monitor."));
+    });
+    connect(&audio_, &QProcess::finished, this, [this] {
+        if (usesAudio(mode_)) stop(tr("The audio monitor disconnected."));
+        else Q_EMIT changed();
+    });
+    connect(helper_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (mode_ != Mode::Off && error == QProcess::FailedToStart) stop(tr("Could not start the lighting helper."));
+    });
+    connect(helper_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readHelper);
+    connect(helper_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus exitStatus) {
+        readHelper();
+        stopTimer_.stop();
+        if (mode_ != Mode::Off && retryWithAuthorization_) {
+            retryWithAuthorization_ = false;
+            const QString pkexec = privileged::pkexecPath();
+            if (pkexec.isEmpty()) {
+                stop(tr("Live lighting requires local access to the LampArray device."));
+                return;
+            }
+            usingPkexec_ = true;
+            status_ = tr("Waiting for authorization to use live lighting…");
+            startup_.start(90000);
+            helper_->start(pkexec, {QStringLiteral("--disable-internal-agent"),
+                                    privileged::helperPath(QStringLiteral("lighting-helper")),
+                                    QStringLiteral("stream"), QStringLiteral("--layout")});
+            Q_EMIT changed();
+            return;
+        }
+        if (mode_ != Mode::Off) {
+            // 126: the password dialog was dismissed. Do not ask again behind the user's back.
+            if (usingPkexec_ && code == 126) restoreAttempts_ = 0;
+            if (usingPkexec_ && (code == 126 || code == 127))
+                stop(tr("Live lighting authorization was cancelled or denied."));
+            else
+                stop(tr("The lighting helper disconnected."));
+        }
+        else if (code != 0 || exitStatus != QProcess::NormalExit) {
+            if (status_.isEmpty()) {
+                status_ = tr("Keyboard restoration could not be confirmed.");
+                Q_EMIT failed(status_);
+            }
+        }
+        Q_EMIT changed();
+    });
+    connect(qApp, &QCoreApplication::aboutToQuit, this, &ReactiveLighting::finishShutdown);
+}
+
+ReactiveLighting::~ReactiveLighting() {
+    finishShutdown();
+    if (helper_->state() == QProcess::NotRunning) {
+        delete helper_;
+    } else {
+        // A helper started by pkexec cannot be killed by the GUI. Its stdin
+        // has been closed, so let it exit and restore the keyboard on EOF.
+        disconnect(helper_, nullptr, this, nullptr);
+        connect(helper_, &QProcess::finished, helper_, &QObject::deleteLater);
+    }
+}
+
+QString ReactiveLighting::audioTool() const {
+    return QStandardPaths::findExecutable(QStringLiteral("parec"));
+}
+
+bool ReactiveLighting::screenAvailable() const {
+    const auto platform = QGuiApplication::platformName();
+    if (platform == QStringLiteral("xcb") && qEnvironmentVariable("XDG_SESSION_TYPE") != QStringLiteral("wayland"))
+        return QGuiApplication::primaryScreen() != nullptr;
+    if (portalCapture()) return true;
+    return QtScreenCapture && platform.startsWith(QStringLiteral("wayland"));
+}
+
+QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
+    return {{Mode::Off, tr("Off")}, {Mode::Audio, tr("Audio reactive")},
+            {Mode::Screen, tr("Screen color sync")}, {Mode::BassBloom, tr("Bass bloom")},
+            {Mode::ScreenEdge, tr("Screen edge glow")}, {Mode::SpiralRainbow, tr("Spiral rainbow")},
+            {Mode::SoundLoom, tr("Sound loom")}, {Mode::StereoWings, tr("Stereo wings")},
+            {Mode::MotionEmbers, tr("Motion embers")}, {Mode::StainedGlass, tr("Stained glass")},
+            {Mode::CrossEcho, tr("Cross echo")},
+            {Mode::VinylGroove, tr("Vinyl groove")},
+            {Mode::Pendulum, tr("Pendulum")},
+            {Mode::ChordGarden, tr("Chord garden")},
+            {Mode::RhythmWeave, tr("Rhythm weave")},
+            {Mode::PanCompass, tr("Panoramic compass")},
+            {Mode::SceneCurtain, tr("Scene curtain")},
+            {Mode::InkContour, tr("Ink contour")},
+            {Mode::ShadowTheatre, tr("Shadow theatre")},
+            {Mode::DepthOfField, tr("Depth of field")}};
+}
+
+bool ReactiveLighting::modeAvailable(Mode mode) const {
+    if (mode == Mode::Off || mode == mode_) return true;
+    if (mode_ != Mode::Off)
+        return (usesAudio(mode_) && usesAudio(mode)) || (usesScreen(mode_) && usesScreen(mode));
+    if (usesAudio(mode)) return !audioTool().isEmpty();
+    if (usesScreen(mode)) return screenAvailable();
+    return true;
+}
+
+QWidget *ReactiveLighting::controls(QWidget *parent) {
+    auto *row = new QWidget(parent);
+    auto *layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto *label = new QLabel(tr("Live lighting"), row);
+    auto *select = new QComboBox(row);
+    label->setBuddy(select);
+    for (const auto &[mode, name] : modes()) select->addItem(name, int(mode));
+    select->setToolTip(tr("Audio uses the default playback monitor and requires parec. Screen capture uses the primary display on X11 and the desktop screen chooser on supported Wayland builds."));
+    auto *status = new QLabel(row);
+    status->setTextFormat(Qt::PlainText);
+    status->setWordWrap(true);
+    layout->addWidget(label);
+    layout->addWidget(select);
+    auto *rotate = new QCheckBox(tr("Rotate colors"), row);
+    rotate->setToolTip(tr("Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors."));
+    layout->addWidget(rotate);
+    layout->addWidget(status, 1);
+    connect(rotate, &QCheckBox::toggled, this, [this](bool enabled) {
+        rotateColors_ = enabled;
+        guiSettings().setValue(QLatin1String(RotateColorsKey), enabled);
+        screenDirty_ = true;
+        Q_EMIT changed();
+    });
+    connect(select, &QComboBox::activated, this, [this, select](int index) { this->select(static_cast<Mode>(select->itemData(index).toInt())); });
+    const auto refresh = [this, select, rotate, status] {
+        const QSignalBlocker blocked(select), blockRotation(rotate);
+        rotate->setChecked(rotateColors_);
+        select->setCurrentIndex(select->findData(int(mode_)));
+        select->setEnabled(!stopping());
+        auto *items = qobject_cast<QStandardItemModel *>(select->model());
+        for (int i = 0; i < select->count(); ++i)
+            items->item(i)->setEnabled(modeAvailable(static_cast<Mode>(select->itemData(i).toInt())));
+        status->setText(status_);
+    };
+    connect(this, &ReactiveLighting::changed, row, refresh);
+    refresh();
+    return row;
+}
+
+void ReactiveLighting::addMenuActions(QMenu *menu, const QIcon &icon) {
+    auto *live = menu->addMenu(icon, tr("Live lighting"));
+    for (const auto &[mode, name] : modes()) {
+        auto *action = live->addAction(name, this, [this, mode] { select(mode); });
+        action->setCheckable(true);
+        action->setChecked(mode == mode_);
+        action->setEnabled(mode != mode_ && modeAvailable(mode) && !stopping());
+    }
+}
+
+void ReactiveLighting::restoreSaved() {
+    // Fixture shells, profile training and screenshot runs never drive the keyboard on their own.
+    if (simulationguard::active.load() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")
+        || qEnvironmentVariableIsSet("CENTURION_SCREENSHOT")) return;
+    const QString name = guiSettings().value(QLatin1String(SavedModeKey)).toString();
+    const auto *saved = std::find_if(std::begin(ModeNames), std::end(ModeNames),
+                                     [&](const auto &entry) { return name == QLatin1String(entry.second); });
+    if (saved == std::end(ModeNames) || saved->first == Mode::Off || mode_ != Mode::Off) return;
+    saved_ = saved->first;
+    restoreAttempts_ = RestoreRetries + 1;
+    status_ = tr("Starting the saved live lighting effect…");
+    restore_.start(RestoreDelayMs);
+    Q_EMIT changed();
+}
+
+// A choice from the Lighting tab or the tray. Once the effect runs (or for Off) it is saved, and
+// the next launch starts it again.
+void ReactiveLighting::select(Mode mode) {
+    const bool restoring = restore_.isActive();
+    restore_.stop();
+    restoreAttempts_ = 0;
+    start(mode);
+    if (restoring && mode == Mode::Off) {
+        status_.clear();  // the pending restore's message
+        Q_EMIT changed();
+    }
+    if (mode != mode_) return;
+    const auto *entry = std::find_if(std::begin(ModeNames), std::end(ModeNames),
+                                     [mode](const auto &named) { return named.first == mode; });
+    if (entry != std::end(ModeNames)) guiSettings().setValue(QLatin1String(SavedModeKey), QLatin1String(entry->second));
+}
+
+void ReactiveLighting::start(Mode mode) {
+    if (mode == Mode::Off) {
+        if (mode_ != Mode::Off) stop({});
+        return;
+    }
+    if (mode_ != Mode::Off || stopping()) {
+        if (!stopping() && mode != mode_ && modeAvailable(mode)) {
+            screenDirty_ = true;
+            mode_ = mode;
+            levels_ = {};
+            motion_ = {};
+        }
+        Q_EMIT changed();
+        return;
+    }
+    // A missing tool or capture support does not come back by retrying a restore.
+    const QString parec = usesAudio(mode) ? audioTool() : QString();
+    if (usesAudio(mode) && parec.isEmpty()) {
+        restoreAttempts_ = 0;
+        stop(tr("Audio reactive lighting requires parec and a playback monitor."));
+        return;
+    }
+    if (usesScreen(mode) && !screenAvailable()) {
+        restoreAttempts_ = 0;
+        stop(tr("Screen color sync requires X11 or Wayland screen capture support."));
+        return;
+    }
+    // The portal client needs GStreamer's PipeWire element; without it Qt's capture is the fallback.
+    const bool portal = usesScreen(mode) && portalCapture() && ScreenPortal::pluginFound();
+    if (usesScreen(mode) && portalCapture() && !portal && !QtScreenCapture) {
+        restoreAttempts_ = 0;
+        stop(tr("Screen capture on Wayland needs the GStreamer PipeWire plugin (pipewiresrc)."));
+        return;
+    }
+    paletteClock_.start();
+    mode_ = mode;
+    retryWithAuthorization_ = false;
+    usingPkexec_ = false;
+    status_ = tr("Starting live lighting…");
+    startup_.start(usesScreen(mode) ? 90000 : 10000);
+    tick_.start(25);
+    Q_EMIT changed();
+    if (usesAudio(mode)) {
+        audio_.start(parec, {QStringLiteral("--device=@DEFAULT_MONITOR@"), QStringLiteral("--raw"),
+                            QStringLiteral("--format=s16le"), QStringLiteral("--rate=48000"),
+                            QStringLiteral("--channels=%1").arg(lighting::AudioChannels), QStringLiteral("--latency-msec=12")}, QIODevice::ReadOnly);
+        return;
+    }
+    if (portal) {
+        startPortal();
+        return;
+    }
+#ifdef CENTURION_SCREEN_CAPTURE
+    if (QGuiApplication::platformName().startsWith(QStringLiteral("wayland"))) {
+        if (!screen_) {
+            screen_ = std::make_unique<ScreenCapture>();
+            screen_->session.setScreenCapture(&screen_->capture);
+            screen_->session.setVideoSink(&screen_->sink);
+            // A retry would open the desktop's screen chooser again: report these at once.
+            connect(&screen_->capture, &QScreenCapture::errorOccurred, this, [this](QScreenCapture::Error, const QString &error) {
+                if (!usesScreen(mode_)) return;
+                restoreAttempts_ = 0;
+                stop(tr("Screen capture unavailable: %1").arg(error));
+            });
+            connect(&screen_->capture, &QScreenCapture::activeChanged, this, [this](bool active) {
+                if (active || !usesScreen(mode_)) return;
+                restoreAttempts_ = 0;
+                stop(tr("Screen capture ended."));
+            });
+            connect(&screen_->sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
+                if (!usesScreen(mode_) || !frame.isValid()) return;
+                screen_->pending = frame;
+                captureScreen();
+            });
+        }
+        screen_->capture.start();
+    }
+#endif
+}
+
+void ReactiveLighting::startHelper() {
+    if (helper_->state() != QProcess::NotRunning || mode_ == Mode::Off) return;
+    startup_.start(10000);
+    helper_->start(privileged::helperPath(QStringLiteral("lighting-helper")),
+                  {QStringLiteral("stream"), QStringLiteral("--layout")});
+}
+
+void ReactiveLighting::readHelper() {
+    reply_.append(helper_->readAllStandardOutput());
+    constexpr qsizetype maxReply = 65536;
+    while (true) {
+        const qsizetype newline = reply_.indexOf('\n');
+        if (newline < 0) break;
+        if (newline > maxReply) {
+            reply_.clear();
+            if (mode_ != Mode::Off) stop(tr("The lighting helper returned an invalid lamp layout."));
+            return;
+        }
+        const auto reply = QJsonDocument::fromJson(reply_.left(newline)).object();
+        reply_.remove(0, newline + 1);
+        if (mode_ == Mode::Off) {
+            if (!reply.value("ok").toBool() && status_.isEmpty()) {
+                status_ = tr("Keyboard restoration could not be confirmed.");
+                Q_EMIT failed(status_);
+                Q_EMIT changed();
+            }
+            continue;
+        }
+        if (!reply.value("ok").toBool()) {
+            if (reply.value("denied").toBool() && layout_.lamps.isEmpty() && !usingPkexec_
+                && !simulationguard::active.load() && !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) {
+                retryWithAuthorization_ = true;
+                continue;
+            }
+            const auto error = reply.value("error").toString();
+            stop(reply.value("denied").toBool() ? tr("Live lighting requires local access to the LampArray device.")
+                 : error.isEmpty() ? tr("The lighting helper returned an invalid lamp layout.")
+                                   : tr("Lighting helper: %1").arg(error));
+            continue;
+        }
+        if (reply.value("streaming").toBool()) {
+            layout_ = lighting::streamLayout(reply);
+            if (layout_.lamps.isEmpty()) stop(tr("The lighting helper returned an invalid lamp layout."));
+            else {
+                tick_.setInterval(std::min(layout_.intervalMs, 250));
+                startup_.stop();
+                restoreAttempts_ = 0;
+                status_.clear();
+                if (usesScreen(mode_)) captureScreen();
+                Q_EMIT changed();
+            }
+        }
+    }
+    if (reply_.size() > maxReply) {
+        reply_.clear();
+        if (mode_ != Mode::Off) stop(tr("The lighting helper returned an invalid lamp layout."));
+    }
+}
+
+void ReactiveLighting::readAudio() {
+    const auto bytes = audio_.readAllStandardOutput();
+    if (!usesAudio(mode_) || bytes.isEmpty()) return;
+    pcm_.append(bytes);
+    const auto overflow = pcm_.size() - lighting::AudioBlockBytes;
+    if (overflow > 0) pcm_.remove(0, (overflow / lighting::AudioSampleBytes) * lighting::AudioSampleBytes);
+    lastAudio_.start();
+    if (pcm_.size() >= lighting::AudioBlockBytes) startHelper();
+    renderAudio();
+}
+
+bool ReactiveLighting::frameDue() const {
+    return !layout_.lamps.isEmpty() && helper_->state() == QProcess::Running && helper_->bytesToWrite() == 0
+        && (!lastRender_.isValid() || lastRender_.elapsed() + FrameSlackMs >= layout_.intervalMs);
+}
+
+// The time the effect advances by in this frame: the real time since the previous one.
+double ReactiveLighting::frameSeconds() {
+    if (lastRender_.isValid()) return lastRender_.restart() / 1000.0;
+    lastRender_.start();
+    return lighting::EffectTick;
+}
+
+std::optional<double> ReactiveLighting::paletteTurns() const {
+    if (!rotateColors_) return {};
+    constexpr int cycleMs = 16000;
+    return double(paletteClock_.elapsed() % cycleMs) / cycleMs;
+}
+
+void ReactiveLighting::renderAudio() {
+    if (!usesAudio(mode_) || !frameDue()) return;
+    // The newest 1024 samples (21 ms) while playback is flowing.
+    const auto block = lastAudio_.isValid() && lastAudio_.elapsed() < 75
+        ? pcm_.left((pcm_.size() / lighting::AudioSampleBytes) * lighting::AudioSampleBytes)
+              .right(lighting::AudioBlockBytes) : QByteArray();
+    levels_.seconds = frameSeconds();
+    bool hasSignal;
+    submitFrame(lighting::audioFrame(layout_, block, &hasSignal, &levels_, mode_, paletteTurns()));
+    if (hasSignal) lastSignal_.start();
+    const QString status = lastSignal_.isValid() && lastSignal_.elapsed() < 750
+        ? tr("System playback detected.") : tr("Waiting for sound from the default playback output…");
+    if (status_ != status) {
+        status_ = status;
+        Q_EMIT changed();
+    }
+}
+
+void ReactiveLighting::startPortal() {
+    if (!portal_) {
+        portal_ = new ScreenPortal(this);
+        // Every picture replaces the last one kept: it is drawn at once when the controller is ready, and
+        // by the tick otherwise, so the final picture of a change is never lost to the rate limit.
+        connect(portal_, &ScreenPortal::frame, this, [this](const QImage &image) {
+            if (usesScreen(mode_)) screenImage(image);
+        });
+        // A restore at login tries again when the portal itself was not reachable yet. An answer of the
+        // desktop (dialog dismissed, refused) is final: a retry would only open the chooser again.
+        connect(portal_, &ScreenPortal::failed, this, [this](const QString &error, bool retryable) {
+            if (!usesScreen(mode_)) return;
+            if (!retryable) restoreAttempts_ = 0;
+            stop(error);
+        });
+    }
+    portal_->start();
+}
+
+void ReactiveLighting::captureScreen() {
+    if (portal_ && portal_->running()) {
+        renderScreen();  // the portal pushes pictures; the tick keeps the animated effects going
+        return;
+    }
+    if (QGuiApplication::platformName() == QStringLiteral("xcb") &&
+        (!screenRate_.isValid() || screenRate_.elapsed() + FrameSlackMs >= layout_.intervalMs)) {
+        screenRate_.start();
+        auto *screen = QGuiApplication::primaryScreen();
+        const QImage image = screen ? screen->grabWindow(0).toImage() : QImage{};
+        if (image.isNull()) { stop(tr("Screen capture ended.")); return; }
+        screenImage(image);
+        return;
+    }
+#ifdef CENTURION_SCREEN_CAPTURE
+    // Keep only the latest portal frame while the controller is busy. The timer also
+    // consumes it if the desktop stops producing frames immediately after a change.
+    const bool starting = layout_.lamps.isEmpty() &&
+        (!screenRate_.isValid() || screenRate_.elapsed() >= layout_.intervalMs);
+    if (screen_ && screen_->pending.isValid() && (starting || frameDue())) {
+        screenRate_.start();
+        const QImage image = screen_->pending.toImage();
+        screen_->pending = {};
+        screenImage(image);
+        return;
+    }
+#endif
+    renderScreen();
+}
+
+void ReactiveLighting::screenImage(const QImage &image) {
+    if (image.isNull()) return;
+    screenDirty_ = true;
+    captured_ = image.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    startHelper();
+    // Show a new picture at once instead of at the next tick.
+    renderScreen();
+}
+
+void ReactiveLighting::renderScreen() {
+    if (captured_.isNull() || !frameDue()) return;
+    const bool animated = rotateColors_ || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass || mode_ == Mode::SceneCurtain;
+    if (!screenDirty_ && !animated) return;
+    motion_.seconds = frameSeconds();
+    const auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
+    if (submitFrame(frame)) screenDirty_ = false;
+}
+
+// The helper shows the newest frame at the controller's pace and drops older ones, so a frame is
+// written whenever the pipe is drained.
+bool ReactiveLighting::submitFrame(const QByteArray &frame) {
+    if (frame == previousFrame_) return true;
+    if (helper_->state() != QProcess::Running || helper_->bytesToWrite() != 0) return false;
+    if (helper_->write(frame) == frame.size()) {
+        previousFrame_ = frame;
+        return true;
+    }
+    return false;
+}
+
+void ReactiveLighting::stop(const QString &status) {
+    const bool retry = !status.isEmpty() && restoreAttempts_ > 0;
+    mode_ = Mode::Off;
+    status_ = retry ? tr("%1 Trying again…").arg(status) : status;
+    startup_.stop();
+    tick_.stop();
+    layout_ = {};
+    pcm_.clear();
+    captured_ = {};
+    previousFrame_.clear();
+    reply_.clear();
+    screenRate_.invalidate();
+    lastRender_.invalidate();
+    lastAudio_.invalidate();
+    lastSignal_.invalidate();
+    levels_ = {};
+    motion_ = {};
+    if (portal_) portal_->stop();
+#ifdef CENTURION_SCREEN_CAPTURE
+    if (screen_) {
+        screen_->capture.stop();
+        screen_->pending = {};
+    }
+#endif
+    if (audio_.state() != QProcess::NotRunning) audio_.kill();
+    if (helper_->state() != QProcess::NotRunning && !stopTimer_.isActive()) {
+        helper_->closeWriteChannel();
+        stopTimer_.start(1500);
+    }
+    if (retry) restore_.start(RestoreRetryMs);
+    else if (!status_.isEmpty()) Q_EMIT failed(status_);
+    Q_EMIT changed();
+}
+
+void ReactiveLighting::finishShutdown() {
+    if (mode_ != Mode::Off) stop({});
+    if (helper_->state() != QProcess::NotRunning && !helper_->waitForFinished(1000) && !usingPkexec_) {
+        helper_->terminate();
+        if (!helper_->waitForFinished(1000)) {
+            helper_->kill();
+            helper_->waitForFinished(1000);
+        }
+    }
+    if (audio_.state() != QProcess::NotRunning) audio_.waitForFinished(1000);
+}

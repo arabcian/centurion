@@ -50,16 +50,17 @@ qsizetype uniqueIndex(const Items &items, Predicate matches) {
     return found;
 }
 
-// A snapshot model, not one QWidget/item per sample; opening a large table is bounded by the data copy.
+// The model shares the frozen samples and exposes only the selected range.
 class SampleModel final : public QAbstractTableModel {
 public:
-    SampleModel(QVector<LineChart::Point> points, QString unit, QObject *parent)
-        : QAbstractTableModel(parent), points_(std::move(points)), unit_(std::move(unit)) {}
-    int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(points_.size()); }
+    SampleModel(const QVector<LineChart::Point> &points, qsizetype first, qsizetype last,
+                const QString &unit, QObject *parent)
+        : QAbstractTableModel(parent), points_(points), unit_(unit), first_(first), count_(last - first) {}
+    int rowCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : int(count_); }
     int columnCount(const QModelIndex &p = {}) const override { return p.isValid() ? 0 : 4; }
     QVariant data(const QModelIndex &i, int role) const override {
-        if (!i.isValid() || i.row()<0 || i.row()>=points_.size() || role!=Qt::DisplayRole) return {};
-        const auto &p=points_.at(i.row());
+        if (!i.isValid() || i.row()<0 || i.row()>=count_ || role!=Qt::DisplayRole) return {};
+        const auto &p=points_.at(first_ + i.row());
         switch(i.column()) {
         case 0: return p.label;
         case 1: return QString::number(p.x,'g',17);
@@ -79,7 +80,10 @@ public:
         }
     }
 private:
-    QVector<LineChart::Point> points_; QString unit_;
+    QVector<LineChart::Point> points_;
+    QString unit_;
+    qsizetype first_;
+    qsizetype count_;
 };
 
 class ChartTableModel final : public QAbstractTableModel {
@@ -134,6 +138,7 @@ void writeCsv(QWidget *parent, const QString &title, const QString &header, qsiz
         writeBatch();
     } else {
         QDialog progress(parent);
+        progress.setObjectName(QStringLiteral("chartExportProgress"));
         progress.setWindowTitle(title);
         progress.setMinimumWidth(320);
         auto *layout = new QVBoxLayout(&progress);
@@ -171,7 +176,7 @@ void writeTextFields(QTextStream &out, const QStringList &row, int numericFrom) 
 
 namespace chartdata {
 void table(QWidget *parent,const QStringList &headers,const QList<QStringList> &rows) {
-    QDialog d(parent);d.setWindowTitle(QCoreApplication::translate("ChartData","Chart data"));d.resize(720,480);
+    QDialog d(parent); d.setObjectName(QStringLiteral("chartData"));d.setWindowTitle(QCoreApplication::translate("ChartData","Chart data"));d.resize(720,480);
     auto *layout=new QVBoxLayout(&d);auto *view=new QTableView;
     view->setModel(new ChartTableModel(headers, rows, view));
     view->setEditTriggers(QAbstractItemView::NoEditTriggers);view->horizontalHeader()->setStretchLastSection(true);layout->addWidget(view);
@@ -444,9 +449,9 @@ void LineChart::contextMenuEvent(QContextMenuEvent *e) {
     reset->setEnabled(begin_!=0 || end_!=points_.size()); zoom->setEnabled(end_-begin_>2);
     const auto action=menu.exec(e->globalPos());
     if (action==table) {
-        QDialog dialog(this); dialog.setWindowTitle(table->text()); dialog.resize(650,450);
+        QDialog dialog(this); dialog.setObjectName(QStringLiteral("chartTable")); dialog.setWindowTitle(table->text()); dialog.resize(650,450);
         auto *layout=new QVBoxLayout(&dialog); auto *view=new QTableView(&dialog);
-        view->setModel(new SampleModel(frozen.mid(firstVisible, lastVisible - firstVisible), frozenUnit, view));
+        view->setModel(new SampleModel(frozen, firstVisible, lastVisible, frozenUnit, view));
         view->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
         view->horizontalHeader()->setStretchLastSection(true); layout->addWidget(view);
         auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close,&dialog);
@@ -598,7 +603,9 @@ void BarChart::paintEvent(QPaintEvent *) {
 
 void BarChart::contextMenuEvent(QContextMenuEvent *e) {
     if(bars_.isEmpty())return;
-    const auto frozen=bars_, visible=bars_.mid(begin_,end_-begin_);
+    const auto frozen = bars_;
+    const auto firstVisible = begin_;
+    const auto lastVisible = end_;
     QMenu m(this);
     auto *table=m.addAction(QCoreApplication::translate("ChartData","View visible data table"));
     auto *csv=m.addAction(QCoreApplication::translate("ChartData","Export all data"));
@@ -618,15 +625,17 @@ void BarChart::contextMenuEvent(QContextMenuEvent *e) {
     };
     if (action == table) {
         QList<QStringList> rows;
-        for (const auto &bar : visible) rows.append(fields(bar));
+        rows.reserve(lastVisible - firstVisible);
+        for (auto i = firstVisible; i < lastVisible; ++i) rows.append(fields(frozen.at(i)));
         chartdata::table(this, {QCoreApplication::translate("ChartData", "Label"),
             QCoreApplication::translate("ChartData", "Display value"),
             QCoreApplication::translate("ChartData", "Numeric value")}, rows);
     } else if (action == csv || action == csvVisible) {
-        const auto &data = action == csv ? frozen : visible;
+        const qsizetype first = action == csv ? 0 : firstVisible;
+        const qsizetype last = action == csv ? frozen.size() : lastVisible;
         writeCsv(this, QCoreApplication::translate("ChartData", "Export chart data"),
-            QStringLiteral("label,display_value,numeric_value"), data.size(), [&](QTextStream &out, qsizetype i) {
-                writeTextFields(out, fields(data.at(i)), 2);
+            QStringLiteral("label,display_value,numeric_value"), last - first, [&](QTextStream &out, qsizetype i) {
+                writeTextFields(out, fields(frozen.at(first + i)), 2);
             });
     }
 }
@@ -809,11 +818,46 @@ void DayBars::wheelEvent(QWheelEvent *e) {
 }
 void DayBars::contextMenuEvent(QContextMenuEvent *e) {
     if(days_.isEmpty())return;
-    const auto all=days_,visible=days_.mid(begin_,end_-begin_);
+    const auto snapshot = days_;
+    const auto firstVisible = begin_;
+    const auto lastVisible = end_;
     QMenu m(this);auto *reset=m.addAction(tr("Show all days"));auto *left=m.addAction(tr("Earlier days"));auto *right=m.addAction(tr("Later days"));m.addSeparator();auto *table=m.addAction(QCoreApplication::translate("ChartData","View data table"));auto *csv=m.addAction(QCoreApplication::translate("ChartData","Export all data"));auto *current=m.addAction(QCoreApplication::translate("ChartData","Export visible data"));
     const auto action=m.exec(e->globalPos());if(!action)return;
     if(action==reset){setViewRange(0,days_.size());return;}
     if(action==left||action==right){const auto count=end_-begin_;const auto start=std::clamp(begin_+(action==left?-1:1)*std::max(qsizetype(1),count/2),qsizetype(0),days_.size()-count);setViewRange(start,start+count);return;}
-    QList<QStringList> rows;for(const auto &d:(action==csv?all:visible)){if(d.kinds.isEmpty())rows.append(QStringList{d.date,QString(),QString()});else for(auto i=d.kinds.cbegin();i!=d.kinds.cend();++i)rows.append(QStringList{d.date,i.key(),QString::number(i.value())});}
-    if(action==table)chartdata::table(this,{tr("Date"),tr("Event kind"),tr("Count")},rows);else if(action==csv||action==current)chartdata::exportRows(this,QStringLiteral("date,event_kind,count"),rows,2);
+    const qsizetype first = action == csv ? 0 : firstVisible;
+    const qsizetype last = action == csv ? snapshot.size() : lastVisible;
+    if (action == table) {
+        QList<QStringList> rows;
+        for (auto i = first; i < last; ++i) {
+            const auto &day = snapshot.at(i);
+            if (day.kinds.isEmpty()) rows.append(QStringList{day.date, QString(), QString()});
+            else for (auto kind = day.kinds.cbegin(); kind != day.kinds.cend(); ++kind)
+                rows.append(QStringList{day.date, kind.key(), QString::number(kind.value())});
+        }
+        chartdata::table(this, {tr("Date"), tr("Event kind"), tr("Count")}, rows);
+        return;
+    }
+    if (action != csv && action != current) return;
+
+    qsizetype count = 0;
+    for (auto i = first; i < last; ++i)
+        count += std::max(qsizetype(1), snapshot.at(i).kinds.size());
+    if (count == 0) return;
+
+    // The CSV writer calls rows in order, including across progress batches.
+    auto dayIndex = first;
+    auto kind = snapshot.at(dayIndex).kinds.cbegin();
+    writeCsv(this, QCoreApplication::translate("ChartData", "Export chart data"),
+        QStringLiteral("date,event_kind,count"), count, [&](QTextStream &out, qsizetype) {
+            const auto &day = snapshot.at(dayIndex);
+            if (kind == day.kinds.cend()) {
+                writeTextFields(out, {day.date, QString(), QString()}, 2);
+            } else {
+                writeTextFields(out, {day.date, kind.key(), QString::number(kind.value())}, 2);
+                ++kind;
+            }
+            if (kind == day.kinds.cend() && ++dayIndex < last)
+                kind = snapshot.at(dayIndex).kinds.cbegin();
+        });
 }

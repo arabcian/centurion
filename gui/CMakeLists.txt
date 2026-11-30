@@ -27,12 +27,17 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network Svg DBus)
 # Qt Linguist (lrelease) compiles the translations into the executable. Optional: without it the
 # program builds in English only.
 find_package(Qt6 6.4 OPTIONAL_COMPONENTS LinguistTools)
+find_package(Qt6Multimedia 6.8 QUIET)
+if(TARGET Qt6::Multimedia)
+    # Let CMake handle Qt's transitive include paths and filter implicit compiler paths.
+    set_property(SOURCE src/reactivelighting.cpp APPEND PROPERTY COMPILE_DEFINITIONS CENTURION_SCREEN_CAPTURE)
+endif()
 
 # Where the root helpers live. Must match the polkit exec.path annotations.
 set(CENTURION_HELPER_DIR "/usr/libexec/centurion" CACHE PATH "Installed root helper directory")
 
 add_executable(centurion
-    src/main.cpp         src/combopopupdefer.h
+    src/main.cpp         src/combopopupdefer.h src/dialogsizes.h src/presetstorage.h
     src/simulation.cpp   src/simulation.h
     src/simulation_shell.cpp src/simulation_shell.h src/simulationguard.h
     src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h
@@ -71,6 +76,8 @@ add_executable(centurion
     src/bootadvisor.cpp  src/bootadvisor.h
     src/bundle.cpp       src/bundle.h
     src/lighting.cpp     src/lighting.h
+    src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/lightingframes.h
+    src/screenportal.cpp src/screenportal.h
     src/canvasviewport.h src/lightingpreview.h src/zone4canvas.h src/lightingtab.cpp  src/lightingtab.h
     src/zone4tab.cpp     src/zone4tab.h
     src/kblayout.cpp     src/kblayout.h
@@ -101,6 +108,8 @@ add_executable(centurion
     src/distroprofile.cpp src/distroprofile.h
     src/eventinfo.cpp    src/eventinfo.h
     src/klogpage.cpp     src/klogpage.h
+    src/consolelog.cpp   src/consolelog.h
+    src/consolepage.cpp  src/consolepage.h
     src/klogview.cpp     src/klogview.h
     src/notifyprefs.cpp  src/notifyprefs.h
     src/notifydialog.cpp src/notifydialog.h
@@ -267,6 +276,9 @@ elseif(NOT CENTURION_PGO STREQUAL "")
     message(FATAL_ERROR "CENTURION_PGO must be '', 'generate' or 'use'")
 endif()
 target_link_libraries(centurion PRIVATE Qt6::Widgets Qt6::Network Qt6::Svg Qt6::DBus ${CMAKE_DL_LIBS})
+if(TARGET Qt6::Multimedia)
+    target_link_libraries(centurion PRIVATE Qt6::Multimedia)
+endif()
 
 # Lighting tab key legends from the active XKB layout (TR-Q İ/Ş/Ğ…). Optional:
 # without it the keyboard drawing uses fixed US legends.
@@ -321,12 +333,17 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-telemetryservice-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME telemetryservice COMMAND centurion-telemetryservice-test)
     set_tests_properties(telemetryservice PROPERTIES TIMEOUT 20)
-    add_executable(centurion-userhelper-test tests/userhelper_test.cpp src/userhelper.cpp src/userhelper.h)
+    add_executable(centurion-userhelper-test tests/userhelper_test.cpp src/userhelper.cpp src/userhelper.h src/consolelog.cpp src/consolelog.h)
     target_link_libraries(centurion-userhelper-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-userhelper-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="/nonexistent-centurion-test")
     add_test(NAME userhelper COMMAND centurion-userhelper-test)
     set_tests_properties(userhelper PROPERTIES TIMEOUT 45)
-    add_executable(centurion-privileged-lifecycle-test tests/privileged_lifecycle_test.cpp src/privileged.cpp)
+    add_executable(centurion-consolelog-test tests/consolelog_test.cpp src/consolelog.cpp src/consolelog.h)
+    target_link_libraries(centurion-consolelog-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-consolelog-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME consolelog COMMAND centurion-consolelog-test)
+    set_tests_properties(consolelog PROPERTIES TIMEOUT 60)
+    add_executable(centurion-privileged-lifecycle-test tests/privileged_lifecycle_test.cpp src/privileged.cpp src/consolelog.cpp src/consolelog.h)
     target_link_libraries(centurion-privileged-lifecycle-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-privileged-lifecycle-test PRIVATE QT_NO_KEYWORDS
         CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
@@ -415,7 +432,7 @@ if(CENTURION_BUILD_TESTS)
     # Health diagnostics (Evidence Lab, Investigations, System tools): pure report functions over fixtures.
     set(DIAG_TEST_SOURCES src/diagreport.cpp src/diagsources.cpp src/advanceddiagnostics.cpp src/evidencereports.cpp src/componentreports.cpp
         src/systemdiagnostics.cpp src/diagnostictools.cpp src/eventinfo.cpp src/distroprofile.cpp src/sleepadvice.cpp
-        src/coevidence.cpp src/costrategy.cpp)
+        src/coevidence.cpp src/costrategy.cpp src/consolelog.cpp)
     target_sources(centurion-simulation-visual-test PRIVATE ${DIAG_TEST_SOURCES})
     add_executable(centurion-advanceddiagnostics-test tests/advanceddiagnostics_test.cpp ${DIAG_TEST_SOURCES})
     target_link_libraries(centurion-advanceddiagnostics-test PRIVATE Qt6::Core)
@@ -457,6 +474,20 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-gpustress-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-gpustress-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME gpustress COMMAND centurion-gpustress-test)
+    add_executable(centurion-lightingframes-test tests/lightingframes_test.cpp src/lightingframes.cpp)
+    target_link_libraries(centurion-lightingframes-test PRIVATE Qt6::Gui)
+    target_compile_definitions(centurion-lightingframes-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME lightingframes COMMAND centurion-lightingframes-test)
+    add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
+        src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screenportal.cpp src/screenportal.h
+        src/consolelog.cpp src/consolelog.h)
+    target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Widgets Qt6::DBus)
+    target_compile_definitions(centurion-reactivelighting-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")
+    if(TARGET Qt6::Multimedia)
+        target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Multimedia)
+    endif()
+    add_test(NAME reactivelighting COMMAND centurion-reactivelighting-test)
+    set_tests_properties(reactivelighting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
     add_executable(centurion-cpustress-test tests/cpustress_test.cpp src/cpustress.cpp src/cpustress.h)
     target_link_libraries(centurion-cpustress-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-cpustress-test PRIVATE QT_NO_KEYWORDS)
@@ -511,7 +542,7 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-dgpuusage-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-dgpuusage-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME dgpuusage COMMAND centurion-dgpuusage-test)
-    add_executable(centurion-cooling-test tests/coolingpage_test.cpp src/coolingpage.cpp src/coolingpage.h src/charts.cpp src/charts.h src/theme.cpp src/theme.h src/insights.cpp src/insights.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp)
+    add_executable(centurion-cooling-test tests/coolingpage_test.cpp src/coolingpage.cpp src/coolingpage.h src/consolelog.cpp src/consolelog.h src/charts.cpp src/charts.h src/theme.cpp src/theme.h src/insights.cpp src/insights.h src/autotunereport.cpp src/autotunereport.h src/diagsources.cpp src/flightrec.cpp)
     target_link_libraries(centurion-cooling-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-cooling-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME cooling COMMAND centurion-cooling-test)
@@ -544,5 +575,12 @@ if(CENTURION_BUILD_TESTS)
         target_compile_definitions(centurion-gamemodereply-test PRIVATE QT_NO_KEYWORDS)
         add_test(NAME gamemodereply COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-gamemodereply-test>)
+        # Screen capture portal client against a fake ScreenCast portal and fake gst-launch-1.0 / gst-inspect-1.0.
+        add_executable(centurion-screenportal-test tests/screenportal_test.cpp src/screenportal.cpp src/screenportal.h src/consolelog.cpp src/consolelog.h)
+        target_link_libraries(centurion-screenportal-test PRIVATE Qt6::Gui Qt6::DBus)
+        target_compile_definitions(centurion-screenportal-test PRIVATE QT_NO_KEYWORDS)
+        add_test(NAME screenportal COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
+                 -- $<TARGET_FILE:centurion-screenportal-test>)
+        set_tests_properties(screenportal PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     endif()
 endif()

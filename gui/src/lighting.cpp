@@ -1,4 +1,5 @@
 #include "lighting.h"
+#include "consolelog.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -56,9 +57,8 @@ static int maxFeatureReportLen(const QByteArray &d) {
     return best;
 }
 
-/// Any 048D hidraw interface whose product family is in `families` (pid & 0xFF00)
-/// and whose descriptor declares exactly a `reportLen`-byte feature report.
-static bool iteKeyboard(std::initializer_list<unsigned> families, int reportLen) {
+/// Any 048D hidraw interface in one of these product families with a matching descriptor.
+static bool iteKeyboard(std::initializer_list<unsigned> families, const std::function<bool(const QByteArray &)> &matches) {
     const QDir d(QStringLiteral("/sys/class/hidraw"));
     for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
         QFile f(d.filePath(e) + QStringLiteral("/device/uevent"));
@@ -74,7 +74,7 @@ static bool iteKeyboard(std::initializer_list<unsigned> families, int reportLen)
         }
         if (!match) continue;
         QFile desc(d.filePath(e) + QStringLiteral("/device/report_descriptor"));
-        if (desc.open(QIODevice::ReadOnly) && maxFeatureReportLen(desc.readAll()) == reportLen) return true;
+        if (desc.open(QIODevice::ReadOnly) && matches(desc.readAll())) return true;
     }
     return false;
 }
@@ -82,19 +82,30 @@ static bool iteKeyboard(std::initializer_list<unsigned> families, int reportLen)
 bool present() {
     // Dev aid (like CENTURION_FWATTR_BASE): show the tab without the hardware; the helper still decides.
     if (qEnvironmentVariableIsSet("CENTURION_LIGHTING_FORCE")) return true;
-    static const bool p = iteKeyboard({0xC100, 0xC900, 0xC600}, REPORT_LEN);
+    static const bool p = iteKeyboard({0xC100, 0xC900, 0xC600}, [](const auto &d) { return maxFeatureReportLen(d) == REPORT_LEN; });
     return p;
 }
 
 bool zone4Present() {
     if (qEnvironmentVariableIsSet("CENTURION_ZONE4_FORCE")) return true;
-    static const bool p = iteKeyboard({0xC900}, 33);
+    static const bool p = iteKeyboard({0xC900}, [](const auto &d) { return maxFeatureReportLen(d) == 33; });
     return p;
+}
+
+bool lampArrayPresent() {
+    return iteKeyboard({0xC100, 0xC900, 0xC600}, [](const QByteArray &d) {
+        if (!d.startsWith(QByteArrayLiteral("\x05\x59\x09\x01"))) return false;
+        for (const auto &id : {QByteArrayLiteral("\x85\x01\x09\x02"), QByteArrayLiteral("\x85\x02\x09\x20"),
+                               QByteArrayLiteral("\x85\x03\x09\x22"), QByteArrayLiteral("\x85\x04\x09\x50"),
+                               QByteArrayLiteral("\x85\x05\x09\x60"), QByteArrayLiteral("\x85\x06\x09\x70")})
+            if (!d.contains(id)) return false;
+        return true;
+    });
 }
 
 QString typeName(int t) {
     switch (t) {
-    case ScrewRainbow: return QStringLiteral("Rainbow spiral");
+    case ScrewRainbow: return QCoreApplication::translate("ReactiveLighting", "Spiral rainbow");
     case RainbowWave: return QStringLiteral("Rainbow wave");
     case ColorChange: return QStringLiteral("Colour change");
     case ColorPulse: return QStringLiteral("Colour pulse");
@@ -182,9 +193,19 @@ KeyMap KeyMap::fromJson(const QJsonObject &o) {
     KeyMap m;
     m.rows = o.value("rows").toInt();
     m.cols = o.value("cols").toInt();
-    for (const QJsonValue &v : o.value("grid").toArray()) m.grid << v.toInt();
-    for (const QJsonValue &v : o.value("extra").toArray()) m.extra << v.toInt();
-    if (m.rows <= 0 || m.cols <= 0 || m.grid.size() != m.rows * m.cols) return {};
+    const auto grid = o.value("grid").toArray(), extra = o.value("extra").toArray();
+    if (m.rows <= 0 || m.rows > 255 || m.cols <= 0 || m.cols > (REPORT_LEN - 6) / 3 ||
+        grid.size() != m.rows * m.cols || extra.size() > m.cols) return {};
+    const auto read = [](const QJsonArray &array, QVector<int> &keys) {
+        keys.reserve(array.size());
+        for (const auto &v : array) {
+            const int key = v.toInt(-1);
+            if (key < 0 || key > 65535) return false;
+            keys << key;
+        }
+        return true;
+    };
+    if (!read(grid, m.grid) || !read(extra, m.extra) || m.unique().isEmpty()) return {};
     return m;
 }
 
@@ -235,6 +256,7 @@ static void runDirect(const QJsonObject &req, QObject *ctx, privileged::Callback
     // Keep the transaction busy until the actual process exit, even when a
     // device I/O syscall delays SIGKILL. Never start fallback/rollback early.
     auto *proc = new QProcess(QCoreApplication::instance());
+    consolelog::watch(proc, QJsonDocument(req).toJson(QJsonDocument::Compact));
     auto *timer = new QTimer(proc);
     timer->setSingleShot(true);
     struct State { bool done = false; QString failure; QByteArray out; };

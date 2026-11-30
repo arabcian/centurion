@@ -5,6 +5,7 @@
 #include <QMouseEvent>
 #include <QApplication>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDialog>
 #include <QFile>
 #include <QFileDialog>
@@ -12,6 +13,7 @@
 #include <QImage>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -77,7 +79,7 @@ int main(int argc, char **argv) {
     bar.setBars({{QStringLiteral("b"), 4, {}}, {QStringLiteral("c"), 5, {}}, {QStringLiteral("d"), 6, {}}});
     CHECK(bar.viewRange().first == 0 && bar.viewRange().second == 2);
 
-    const QString csvPath = tmp.filePath(QStringLiteral("samples.csv"));
+    QString csvPath = tmp.filePath(QStringLiteral("samples.csv"));
     QTimer picker;
     QObject::connect(&picker, &QTimer::timeout, &app, [&] {
         auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
@@ -124,5 +126,40 @@ int main(int argc, char **argv) {
     QCoreApplication::sendEvent(&days, &pageDown);
     CHECK(days.viewRange().first == 2 && days.viewRange().second == 3 && dayClicks == 2);
     days.setDays({});CHECK(days.viewRange().first==0 && days.viewRange().second==0);
+
+    days.setDays({{QStringLiteral("2026-01-01"), {{QStringLiteral("AER"), 9}}},
+                  {QStringLiteral("2026-01-02"), {}},
+                  {QStringLiteral("2026-01-03"), {{QStringLiteral("Xid"), 2},
+                                                {QStringLiteral("=kind"), 1}}}});
+    days.setViewRange(1, 3);
+    for (bool all : {false, true}) {
+        csvPath = tmp.filePath(all ? QStringLiteral("days-all.csv") : QStringLiteral("days-visible.csv"));
+        QTimer::singleShot(0, &days, [&] {
+            auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+            if (!menu) return;
+            const QString title = all ? QStringLiteral("Export all data") : QStringLiteral("Export visible data");
+            for (auto *action : menu->actions()) {
+                if (action->text() != title) continue;
+                menu->setActiveAction(action);
+                QKeyEvent choose(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QCoreApplication::sendEvent(menu, &choose);
+                return;
+            }
+            menu->close();
+        });
+        picker.start(5);
+        const QPoint anchor(1, 1);
+        QContextMenuEvent menuEvent(QContextMenuEvent::Keyboard, anchor, days.mapToGlobal(anchor));
+        QCoreApplication::sendEvent(&days, &menuEvent);
+        picker.stop();
+        QFile log(csvPath);
+        CHECK(log.open(QIODevice::ReadOnly));
+        CHECK(log.readLine() == "date,event_kind,count\n");
+        if (all) CHECK(log.readLine() == "\"'2026-01-01\",\"'AER\",9\n");
+        CHECK(log.readLine() == "\"'2026-01-02\",\"'\",\n");
+        CHECK(log.readLine() == "\"'2026-01-03\",\"'=kind\",1\n");
+        CHECK(log.readLine() == "\"'2026-01-03\",\"'Xid\",2\n");
+        CHECK(log.atEnd());
+    }
     return 0;
 }

@@ -11,6 +11,7 @@ class QLabel;
 class QComboBox;
 class QLineEdit;
 class QScrollArea;
+class QTabWidget;
 class QTreeWidget;
 class QPushButton;
 class QVBoxLayout;
@@ -44,6 +45,7 @@ private:
     void archiveWorkspace();
     void evidenceWorkspace();
     QScrollArea *scroll_;
+    QTabWidget *reportTabs_;
     QLineEdit *search_;
     QComboBox *severity_, *sections_;
     QLabel *filterInfo_, *snapshot_;

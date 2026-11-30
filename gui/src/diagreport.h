@@ -13,6 +13,10 @@ namespace diag {
 /// Ordered by how much a reader should care. Unknown sits above Ok: a source that could not be read must
 /// never be summed up as "no problems".
 enum class Level { Ok, Info, Unknown, Review, Attention };
+enum class ReportTab {
+    Overview, Modes, Edid, DeviceTree, KernelEvents, FirmwareSettings, AcpiTables,
+    Numa, CpuCache, MemoryDevices, ModuleChanges, ModuleMetadata, Technical
+};
 
 struct Finding {
     Level level = Level::Info;
@@ -39,6 +43,8 @@ struct Table {
     QList<int> privateColumns;  // marked by the source, independent of translated headers
     bool privateBinary = false;
     QString viewKind; // transient stable presentation ID, not exported as evidence
+    ReportTab tab = ReportTab::Overview; // presentation only
+    int parameterNameColumn = -1; // column offered for copying a modprobe parameter name
     void add(const QStringList &row, Level l = Level::Info) { rows << row; levels << l; }
 };
 

@@ -1,4 +1,5 @@
 #include "klogpage.h"
+#include "consolelog.h"
 
 #include "diagsources.h"
 #include "eventinfo.h"
@@ -35,6 +36,8 @@
 #include <QDialogButtonBox>
 #include <QScrollBar>
 #include <QSettings>
+#include <QSaveFile>
+#include <QTextBlock>
 #include <QSocketNotifier>
 #include <QStandardPaths>
 #include <QTextBrowser>
@@ -177,6 +180,7 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     v->addWidget(focusBar_);
 
     text_ = new QTextBrowser;
+    text_->setUndoRedoEnabled(false);
     text_->setLineWrapMode(QTextEdit::NoWrap);
     text_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(text_, &QWidget::customContextMenuRequested, this, &KlogPage::contextMenu);
@@ -276,7 +280,7 @@ void KlogPage::showBoot(const QString &bootId) {
 void KlogPage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     if (!shownOnce_) { shownOnce_ = true; if (needsRoot_) capture(); }
-    render();
+    renderVisibleLog();
 }
 
 void KlogPage::drainKmsg() {
@@ -313,6 +317,7 @@ void KlogPage::capture() {
         return;
     }
     auto *p = new QProcess(this);
+    consolelog::watch(p, QJsonDocument(req).toJson(QJsonDocument::Compact));
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [this, p](int exitCode, QProcess::ExitStatus status) {
         busy_ = false;
@@ -419,6 +424,11 @@ void KlogPage::updateInfo() {
 }
 
 void KlogPage::render() {
+    // Capture persists independently; showEvent rebuilds from disk on return.
+    if (isVisible()) renderVisibleLog();
+}
+
+void KlogPage::renderVisibleLog() {
     const bool all = scope_->currentIndex() == 1;
     const QString boot = bootId_;
     bool codeOk=false;
@@ -490,7 +500,11 @@ void KlogPage::render() {
         focusText_->setText(tr("Showing up to %1 saved lines before and %2 after kernel message %3 in boot %4, independent of display filters.")
                                 .arg(CONTEXT_BEFORE).arg(CONTEXT_AFTER).arg(focusSeq_).arg(focusBoot_)
                                 + (!klogview::fullBootId(focusBoot_) ? tr(" — Legacy identity; actual boot not verified.") : QString()));
-    QString html = QStringLiteral("<pre style='margin:0'>");
+    const int vs = text_->verticalScrollBar()->value();
+    const bool atEnd = vs >= text_->verticalScrollBar()->maximum() - 4;
+    text_->clear();
+    QTextCursor writer(text_->document());
+    writer.beginEditBlock();
     for (int i = 0; i < int(rows.size()); ++i) {
         const klogview::Row &r = rows.at(i);
         const klogview::Line &l = r.first;
@@ -500,21 +514,24 @@ void KlogPage::render() {
         if (muted_.contains(l.key)) plain += tr("  [muted]");
         rowMessages_.insert(plain.trimmed(), {l.key, l.msg});
         const char *c = l.level <= 2 ? theme::DANGER : l.level == 3 ? theme::WARN : theme::FG_DIM;
-        html += QStringLiteral("<span style='color:%1%2'>%3%4</span>\n").arg(QString::fromLatin1(c),
-                                                                             i == mark ? QStringLiteral(";font-weight:bold") : QString(),
-                                                                             i == mark ? QStringLiteral("<a name='focus'></a>") : QString(),
-                                                                             plain.toHtmlEscaped());
+        QTextCharFormat format;
+        format.setForeground(QColor(QString::fromLatin1(c)));
+        if (i == mark) {
+            format.setFontWeight(QFont::Bold);
+            format.setAnchor(true);
+            format.setAnchorNames({QStringLiteral("focus")});
+        }
+        if (i) writer.insertBlock();
+        writer.insertText(plain, format);
     }
-    html += QStringLiteral("</pre>");
-    const int vs = text_->verticalScrollBar()->value();
-    const bool atEnd = vs >= text_->verticalScrollBar()->maximum() - 4;
+    writer.endEditBlock();
     if (focused && rows.empty()) {
         text_->setHtml((scanLimited ? tr("<i>Kernel message %1 was not found in the scanned records.</i>")
                                     : tr("<i>Kernel message %1 is not in the saved log (yet).</i>")).arg(focusSeq_));
         updateInfo();
         return;
     }
-    text_->setHtml(rows.empty() ? QStringLiteral("<i>%1</i>").arg(tr("No saved records match the selected filters.").toHtmlEscaped()) : html);
+    if (rows.empty()) text_->setHtml(QStringLiteral("<i>%1</i>").arg(tr("No saved records match the selected filters.").toHtmlEscaped()));
     updateInfo();
     if (mark >= 0) {
         text_->scrollToAnchor(QStringLiteral("focus"));
@@ -535,6 +552,7 @@ void KlogPage::contextMenu(const QPoint &pos) {
         if (!ev.isEmpty()) {
             menu->addAction(tr("What does this mean?"), this, [this, ev] {
                 QDialog dlg(this);
+                dlg.setObjectName(QStringLiteral("kernelMessageExplained"));
                 dlg.setWindowTitle(tr("Kernel Message Explained"));
                 dlg.resize(620, 480);
                 auto *v = new QVBoxLayout(&dlg);
@@ -597,11 +615,16 @@ void KlogPage::saveView() {
         QDir::homePath() + QStringLiteral("/kernel-log-%1.txt").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmm"))),
         tr("Text files (*.txt *.log);;All files (*)"));
     if (file.isEmpty()) return;
-    QFile f(file);
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-        QMessageBox::warning(this, tr("Save kernel log view"), tr("Cannot write %1: %2").arg(file, f.errorString()));
-        return;
+    QSaveFile f(file);
+    bool ok = f.open(QIODevice::WriteOnly | QIODevice::Text);
+    for (auto block = text_->document()->begin(); ok && block.isValid(); block = block.next()) {
+        // Match QTextDocument::toPlainText() for the log's paragraph text.
+        QString line = block.text();
+        line.replace(QChar::Nbsp, QLatin1Char(' '));
+        line.replace(QChar::LineSeparator, QLatin1Char('\n'));
+        const auto bytes = line.toUtf8();
+        ok = f.write(bytes) == bytes.size() && f.putChar('\n');
     }
-    f.write(text_->toPlainText().toUtf8());
-    f.write("\n");
+    if (!ok || !f.commit())
+        QMessageBox::warning(this, tr("Save kernel log view"), tr("Cannot write %1: %2").arg(file, f.errorString()));
 }

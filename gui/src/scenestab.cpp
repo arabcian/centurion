@@ -1,4 +1,6 @@
+#include "presetstorage.h"
 #include "scenestab.h"
+#include "consolelog.h"
 #include "profilediff.h"
 #include "privileged.h"
 #include "lighting.h"
@@ -25,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <memory>
 #include <tuple>
 #include <QCoreApplication>
 #include <QDate>
@@ -54,9 +57,12 @@
 #include <QShowEvent>
 #include <QSpinBox>
 #include <QTimer>
+#include <QThreadPool>
+#include <QPointer>
 #include <QVBoxLayout>
 #include <QScrollArea>
 #include <QSplitter>
+#include <functional>
 
 using scenes::Choice;
 using scenes::Scene;
@@ -73,11 +79,15 @@ static Choice decode(const QString &d) {
 
 /// Fills a component combo, keeping `keep` selectable even when its profile
 /// has since been deleted — shown as missing instead of silently dropped.
-static void fillChoice(QComboBox *c, const QStringList &names, const QString &resetLabel, const Choice &keep) {
+static void fillChoice(QComboBox *c, const QStringList &names, const QString &resetLabel, const Choice &keep,
+                       const std::function<QString(const QString &)> &display = {}) {
     c->clear();
     c->addItem(QCoreApplication::translate("ScenesTab", "Unchanged"), QStringLiteral("u"));
     if (!resetLabel.isEmpty()) c->addItem(resetLabel, QStringLiteral("r"));
-    for (const QString &n : names) c->addItem(n, "p:" + n);
+    for (const QString &n : names) {
+        c->addItem(display ? display(n) : presetstorage::label(n), "p:" + n);
+        if (!display) c->setItemData(c->count() - 1, QCoreApplication::translate("ScenesTab", "✓ Saved profile"), Qt::ToolTipRole);
+    }
     if (keep.kind == Choice::Profile && !names.contains(keep.name)) c->addItem(keep.name + QStringLiteral("  (missing)"), "p:" + keep.name);
     c->setCurrentIndex(std::max(0, c->findData(encode(keep))));
 }
@@ -359,7 +369,9 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
     connect(shortcut_, &QKeySequenceEdit::editingFinished, this, [this] {
         if (const QKeySequence k = shortcut_->keySequence(); k.count() > 1) shortcut_->setKeySequence(QKeySequence(k[0]));
     });
-    connect(shortcut_, &QKeySequenceEdit::keySequenceChanged, this, [this] { if (!filling_) updateDirty(); });
+    connect(shortcut_, &QKeySequenceEdit::keySequenceChanged, this, [this] {
+        if (!filling_) { updateDirty(); updateShortcutNote(); }
+    });
     connect(win_->shortcuts(), &GlobalShortcuts::changed, this, &ScenesTab::updateShortcutNote);
 
     auto *eb = new QHBoxLayout;
@@ -377,7 +389,7 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
     auto *execution = new QPushButton(tr("Execution Log…"));
     eb->addWidget(execution);
     connect(execution, &QPushButton::clicked, this, [this] {
-        QDialog dlg(this); dlg.setWindowTitle(tr("Scene Execution")); dlg.resize(760, 450);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("sceneExecution")); dlg.setWindowTitle(tr("Scene Execution")); dlg.resize(760, 450);
         auto *layout = new QVBoxLayout(&dlg);
         auto *hint = new QLabel(tr("Actual transaction callbacks. A successful helper response is not independent hardware readback."));
         hint->setWordWrap(true); layout->addWidget(hint);
@@ -414,7 +426,7 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
         profilediff::show(this,names,[draftName,draft](const QString &name)->std::optional<QJsonObject> {
             if(name==draftName) return scenes::sceneObject(draft);
             const auto s=scenes::load(name); if(!s) return std::nullopt; return scenes::sceneObject(*s);
-        });
+        }, {}, [draftName](const QString &name) { return name == draftName ? name : presetstorage::label(name); });
     });
     eb->addWidget(diff);
     eb->addWidget(apply_);
@@ -448,33 +460,14 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
     resume_->setToolTip("Firmware and the EC can reset limits during sleep. After a wake the scene for the current power source is "
                         "applied again (5 s after waking, once more 30 s later). Needs automatic switching; honours Pause and running games.");
     ag->addWidget(resume_, 3, 0, 1, 4);
-    auto *rules = new QPushButton(tr("Process / GameMode rules…"));
-    ag->addWidget(rules, 4, 0, 1, 4);
-    connect(rules, &QPushButton::clicked, this, [this] {
-        auto a = eng_->autoConfig();
-        QStringList rows;
-        for (const auto &r : a.rules)
-            rows << (r.gameMode ? QStringLiteral("gamemode") : QStringLiteral("process")) + QLatin1Char('|') + r.process + QLatin1Char('|') + r.scene;
-        bool ok = false;
-        const auto text = QInputDialog::getMultiLineText(this, tr("Automatic scene rules"),
-            tr("One rule per line: process|comm|Scene or gamemode|comm|Scene (empty comm = any GameMode client).\n"
-               "First match wins. AC only; automatic switching and an active platform-profile-only AC scene are required.\n"
-               "Use exact Linux comm names (at most 15 UTF-8 bytes). Rules cannot restore arbitrary scene components."), rows.join(QLatin1Char('\n')), &ok);
-        if (!ok) return;
-        a.rules.clear();
-        for (const auto &line : text.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
-            const auto parts = line.split(QLatin1Char('|'));
-            if (parts.size() != 3 || (parts[0] != QStringLiteral("process") && parts[0] != QStringLiteral("gamemode")) ||
-                (parts[0] == QStringLiteral("process") && parts[1].isEmpty()) || parts[1].toUtf8().size() > 15 ||
-                !scenes::validName(parts[2]) || !scenes::load(parts[2]) || a.rules.size() >= 32) {
-                setStatus(tr("Invalid rule or more than 32 rules; no changes saved."), theme::DANGER); return;
-            }
-            a.rules.append(scenes::Rule{parts[1], parts[2], parts[0] == QStringLiteral("gamemode")});
-        }
-        QString err;
-        if (!eng_->setAuto(a, &err)) { setStatus(tr("Could not save rules: %1").arg(err), theme::DANGER); return; }
-        setStatus(tr("Automatic scene rules saved."), theme::OK);
-    });
+    auto *rules = new QPushButton(tr("Automatic app and game rules…"));
+    rules->setToolTip(tr("Temporarily switch power profiles on AC while an app or GameMode game runs."));
+    ag->addWidget(rules, 4, 0, 1, 2, Qt::AlignLeft);
+    rulesNote_ = muted({});
+    rulesNote_->setWordWrap(true);
+    ag->addWidget(rulesNote_, 4, 2, 1, 2);
+    connect(rules, &QPushButton::clicked, this, &ScenesTab::editRules);
+    connect(eng_, &SceneEngine::pausedChanged, this, &ScenesTab::updatePowerLabel);
     pause_ = new QPushButton;
     pause_->setCheckable(true);
     pause_->setToolTip("Pause every automatic scene change (power source, login, game scene). Apply still works.");
@@ -565,7 +558,7 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
     connect(apply_, &QPushButton::clicked, this, &ScenesTab::applyCurrent);
     connect(preview_, &QPushButton::clicked, this, [this] {
         const Scene s = fromEditor();
-        QDialog dlg(this); dlg.setWindowTitle(tr("Preview: %1").arg(s.name)); dlg.resize(1000,620);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("scenePreview")); dlg.setWindowTitle(tr("Preview: %1").arg(s.name)); dlg.resize(1000,620);
         auto *layout=new QVBoxLayout(&dlg);
         auto *note=new QLabel(tr("This preview shows the requested order. If a step fails, the scene continues with the remaining eligible steps and keeps settings already applied."));
         note->setWordWrap(true);layout->addWidget(note);
@@ -619,6 +612,7 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
             setStatus(tr("%1 — %2. See Execution Log.").arg(n, scenes::outcomeLabel(outcome)), theme::WARN);
         }
         reloadList(loaded_.name);  // marks the active scene
+        refreshTuningOptions(decode(tuning_->currentData().toString()));
         updatePowerLabel();
         updateLastApply(n);
     });
@@ -680,6 +674,13 @@ void ScenesTab::fillOptions() {
     filling_ = false;
 }
 
+void ScenesTab::refreshTuningOptions(const Choice &keep) {
+    const QSignalBlocker blocker(tuning_);
+    auto *optimize = win_->optimize();
+    fillChoice(tuning_, optimize->presetNames(), tr("Restore originals"), keep,
+               [optimize](const QString &name) { return optimize->presetDisplayName(name); });
+}
+
 void ScenesTab::setEditor(const Scene &s) {
     ++editorRevision_;
     filling_ = true;
@@ -694,7 +695,7 @@ void ScenesTab::setEditor(const Scene &s) {
         fillChoice(cpu_, names, win_->ryzen() ? "Reset (0 offset)" : "Reset (0 mV)", s.cpu);
     }
     fillChoice(gpu_, win_->nvidia() ? win_->nvidia()->profileNames() : QStringList(), tr("Reset curve"), s.gpu);
-    fillChoice(tuning_, win_->optimize()->presetNames(), tr("Restore originals"), s.tuning);
+    refreshTuningOptions(s.tuning);
     if (lightProfile_) {
         lightProfile_->setCurrentIndex(std::max(0, lightProfile_->findData(s.lightProfile)));
         lightBright_->setCurrentIndex(std::max(0, lightBright_->findData(s.lightBrightness)));
@@ -728,10 +729,16 @@ void ScenesTab::updateShortcutNote() {
     QString t;
     if (!g->available())
         t = QStringLiteral("no global-shortcut portal on this desktop — bind  centurion-gamemode SCENE \"%1\"  in its shortcut settings").arg(loaded_.name);
+    else if (shortcut_->keySequence().toString(QKeySequence::PortableText) != loaded_.shortcut)
+        t = tr("Save to update the desktop shortcut.");
+    else if (!loaded_.shortcut.isEmpty() && g->registering())
+        t = tr("Waiting for the desktop to register the shortcut. Confirm its dialog if one opens.");
     else if (const QString bound = g->trigger(loaded_.name); !bound.isEmpty())
-        t = QStringLiteral("desktop: ") + bound;
+        t = tr("Desktop binding: %1").arg(bound);
+    else if (!loaded_.shortcut.isEmpty() && g->bindFailed())
+        t = tr("The desktop did not confirm the shortcut. Change it on the desktop or save a different key.");
     else if (!loaded_.shortcut.isEmpty())
-        t = QStringLiteral("not registered yet");
+        t = tr("The desktop has not assigned a key.");
     shortcutNote_->setText(t);
     shortcutNote_->setVisible(!t.isEmpty());
     shortcutConfigure_->setVisible(g->canConfigure());
@@ -794,6 +801,7 @@ void ScenesTab::queryRates() {
     if (ratesAsked_) return;
     ratesAsked_ = true;
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     connect(p, &QProcess::finished, this, [this, p](int, QProcess::ExitStatus) {
         const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput().trimmed()).object();
         p->deleteLater();
@@ -824,6 +832,7 @@ void ScenesTab::syncExtraRows() {
 
 void ScenesTab::captureScreenBrightness() {
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     connect(p, &QProcess::finished, this, [this, p, revision = editorRevision_](int, QProcess::ExitStatus) {
         const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput().trimmed().split('\n').last()).object();
         p->deleteLater();
@@ -872,13 +881,16 @@ void ScenesTab::reloadList(const QString &selectName) {
         QStringList tags;
         if (a.enabled && n == a.onAc) tags << QStringLiteral("AC");
         if (a.enabled && n == a.onBattery) tags << QStringLiteral("battery");
-        auto *it = new QListWidgetItem(tags.isEmpty() ? n : n + QStringLiteral("  ·  ") + tags.join('/'));
+        const QString label = presetstorage::label(n);
+        auto *it = new QListWidgetItem(tags.isEmpty() ? label : label + QStringLiteral("  ·  ") + tags.join('/'));
         it->setData(Qt::UserRole, n);
+        it->setToolTip(tr("✓ Saved scene"));
         if (n == eng_->active()) {
             QFont f = it->font(); f.setBold(true); it->setFont(f);
             const bool partial = scenes::activeScenePartial();
             // Selection identity is distinct from individual step verification; retain the tooltip.
-            it->setToolTip(partial ? tr("Active, but its last apply had failed steps: only partly in effect") : tr("Active"));
+            it->setToolTip(it->toolTip() + QLatin1Char('\n')
+                           + (partial ? tr("Active, but its last apply had failed steps: only partly in effect") : tr("Active")));
         }
         list_->addItem(it);
     }
@@ -936,7 +948,7 @@ bool ScenesTab::hasUnappliedChanges() const {
 void ScenesTab::updateDirty() {
     const bool dirty = hasUnappliedChanges();
     save_->setEnabled(dirty);
-    editor_->setTitle(loaded_.name + (dirty ? QStringLiteral("  •") : QString()));
+    editor_->setTitle(dirty ? tr("%1 (unsaved changes)").arg(loaded_.name) : presetstorage::label(loaded_.name));
     // Firmware limits need Custom: say so where the choice is made.
     if (!firmware_.isEmpty() && profile_->currentData().toString() != QLatin1String("custom"))
         setStatus("Firmware limits only apply in the Custom power profile — pick Custom above or they will be skipped.", theme::WARN);
@@ -1094,6 +1106,7 @@ bool ScenesTab::saveCurrent() {
     loaded_ = s;
     updateDirty();
     win_->shortcuts()->sync();
+    updateShortcutNote();
     return true;
 }
 
@@ -1157,7 +1170,7 @@ void ScenesTab::reloadAuto() {
     for (auto [c, sel] : {std::pair{onAc_, a.onAc}, std::pair{onBattery_, a.onBattery}}) {
         c->clear();
         c->addItem(QStringLiteral("— leave as is"), QString());
-        for (const QString &n : names) c->addItem(n, n);
+        for (const QString &n : names) c->addItem(presetstorage::label(n), n);
         c->setCurrentIndex(std::max(0, c->findData(sel)));
     }
     auto_->setChecked(a.enabled);
@@ -1181,12 +1194,242 @@ void ScenesTab::storeAuto() {
     updatePowerLabel();
 }
 
+void ScenesTab::editRules() {
+    const auto original = eng_->autoConfig();
+    QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("sceneAppRules"));
+    dlg.setWindowTitle(tr("Automatic app and game rules"));
+    dlg.resize(790, 440);
+    auto *layout = new QVBoxLayout(&dlg);
+    auto *about = muted(tr("On AC power, the first matching rule temporarily switches the power profile. "
+                           "When nothing matches, Centurion returns to the AC scene. A compatible scene changes only a standard power profile. "
+                           "GameMode matches games that request Feral GameMode. Select a row by its number to move or remove it."));
+    about->setWordWrap(true);
+    layout->addWidget(about);
+    auto *enable = new QCheckBox(tr("Enable automatic switching with the power source"));
+    enable->setChecked(original.enabled);
+    layout->addWidget(enable);
+    auto *acRow = new QHBoxLayout;
+    auto *baseline = new QComboBox;
+    acRow->addWidget(new QLabel(tr("AC scene")));
+    acRow->addWidget(baseline, 1);
+    auto *applyAc = new QCheckBox(tr("Activate the AC scene now"));
+    applyAc->setToolTip(tr("Applies the selected AC scene using the normal automatic switching checks."));
+    acRow->addWidget(applyAc);
+    layout->addLayout(acRow);
+    const auto updateApply = [this, enable, applyAc] {
+        const bool eligible = enable->isChecked() && eng_->powerSource().value_or(false) && !eng_->paused();
+        applyAc->setEnabled(eligible);
+        if (!eligible) applyAc->setChecked(false);
+    };
+    connect(enable, &QCheckBox::toggled, &dlg, updateApply);
+    connect(eng_, &SceneEngine::pausedChanged, &dlg, updateApply);
+    connect(eng_, &SceneEngine::powerSourceChanged, &dlg, updateApply);
+    updateApply();
+
+    QStringList offered = win_->home()->offeredProfiles();
+    offered.removeAll(QStringLiteral("custom"));
+    const QStringList names = scenes::names();
+    QList<QPair<QString, QString>> choices;
+    QSet<QString> availableProfiles;
+    for (const auto &name : names) {
+        const auto scene = scenes::load(name);
+        if (!scene || !scenes::ruleScene(*scene) || !offered.contains(scene->platformProfile)) continue;
+        choices.append({tr("%1 (%2)").arg(name, HomeTab::profileLabel(scene->platformProfile)), name});
+        availableProfiles.insert(scene->platformProfile);
+    }
+    for (const auto &profile : offered)
+        if (!availableProfiles.contains(profile))
+            choices.append({tr("Create a %1 scene").arg(HomeTab::profileLabel(profile)), QStringLiteral("profile:") + profile});
+    const auto fillScenes = [&](QComboBox *combo, const QString &selected) {
+        combo->addItem(tr("Choose a scene…"), QString());
+        for (const auto &[label, value] : choices) combo->addItem(label, value);
+        if (!selected.isEmpty() && combo->findData(selected) < 0)
+            combo->addItem(tr("%1 (unavailable for rules)").arg(selected), selected);
+        combo->setCurrentIndex(std::max(0, combo->findData(selected)));
+    };
+    QString defaultAc = original.onAc;
+    if (defaultAc.isEmpty()) {
+        const QString active = eng_->active();
+        if (std::any_of(choices.cbegin(), choices.cend(), [&active](const auto &choice) { return choice.second == active; }))
+            defaultAc = active;
+    }
+    fillScenes(baseline, defaultAc);
+
+    auto *table = new QTableWidget(0, 3);
+    table->setHorizontalHeaderLabels({tr("When"), tr("Process"), tr("Use this scene")});
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    layout->addWidget(table, 1);
+    const auto processes = std::make_shared<QStringList>();
+    const auto append = [&](const scenes::Rule &rule, int kind = -1) {
+        const int row = table->rowCount();
+        table->insertRow(row);
+        auto *when = new QComboBox;
+        when->addItems({tr("Any GameMode game"), tr("An app is running"), tr("A specific GameMode game")});
+        auto *process = new QComboBox;
+        process->setEditable(true);
+        process->setInsertPolicy(QComboBox::NoInsert);
+        process->setToolTip(tr("Pick a running process or enter its exact Linux process name (up to 15 UTF-8 bytes)."));
+        process->addItems(*processes);
+        process->setEditText(rule.process);
+        auto *target = new QComboBox;
+        fillScenes(target, rule.scene);
+        when->setCurrentIndex(kind >= 0 ? kind : rule.gameMode ? (rule.process.isEmpty() ? 0 : 2) : 1);
+        process->setEnabled(when->currentIndex() != 0);
+        connect(when, &QComboBox::currentIndexChanged, process, [process](int i) { process->setEnabled(i != 0); });
+        table->setCellWidget(row, 0, when);
+        table->setCellWidget(row, 1, process);
+        table->setCellWidget(row, 2, target);
+    };
+    const auto read = [table](int row) {
+        const int kind = static_cast<QComboBox *>(table->cellWidget(row, 0))->currentIndex();
+        return scenes::Rule{kind == 0 ? QString() : static_cast<QComboBox *>(table->cellWidget(row, 1))->currentText(),
+                            static_cast<QComboBox *>(table->cellWidget(row, 2))->currentData().toString(), kind != 1};
+    };
+    for (const auto &rule : original.rules) append(rule);
+    if (original.rules.isEmpty()) append({{}, {}, true});
+    table->setCurrentCell(0, 0);
+
+    const QPointer<QDialog> dialog(&dlg);
+    QThreadPool::globalInstance()->start([dialog, table, processes] {
+        auto names = scenes::runningRuleProcesses();
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [dialog, table, processes, names = std::move(names)]() mutable {
+            if (!dialog) return;
+            *processes = std::move(names);
+            for (int row = 0; row < table->rowCount(); ++row) {
+                auto *combo = static_cast<QComboBox *>(table->cellWidget(row, 1));
+                const QString value = combo->currentText();
+                combo->addItems(*processes);
+                combo->setEditText(value);
+            }
+        }, Qt::QueuedConnection);
+    });
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+    auto *add = buttons->addButton(tr("Add rule"), QDialogButtonBox::ActionRole);
+    auto *remove = buttons->addButton(tr("Remove rule"), QDialogButtonBox::ActionRole);
+    auto *up = buttons->addButton(tr("Move up"), QDialogButtonBox::ActionRole);
+    auto *down = buttons->addButton(tr("Move down"), QDialogButtonBox::ActionRole);
+    const auto updateButtons = [=] {
+        const int row = table->currentRow();
+        add->setEnabled(table->rowCount() < 32);
+        remove->setEnabled(row >= 0);
+        up->setEnabled(row > 0);
+        down->setEnabled(row >= 0 && row + 1 < table->rowCount());
+    };
+    connect(table, &QTableWidget::currentCellChanged, &dlg, updateButtons);
+    connect(add, &QPushButton::clicked, &dlg, [&] {
+        append({{}, {}, true});
+        table->selectRow(table->rowCount() - 1);
+        updateButtons();
+    });
+    connect(remove, &QPushButton::clicked, &dlg, [&] { table->removeRow(table->currentRow()); updateButtons(); });
+    const auto move = [&](int offset) {
+        const int from = table->currentRow(), to = from + offset;
+        if (from < 0 || to < 0 || to >= table->rowCount()) return;
+        QList<QPair<scenes::Rule, int>> draft;
+        for (int row = 0; row < table->rowCount(); ++row)
+            draft.append({read(row), static_cast<QComboBox *>(table->cellWidget(row, 0))->currentIndex()});
+        draft.move(from, to);
+        table->setRowCount(0);
+        for (const auto &[rule, kind] : draft) append(rule, kind);
+        table->setCurrentCell(to, 0);
+    };
+    connect(up, &QPushButton::clicked, &dlg, [&] { move(-1); });
+    connect(down, &QPushButton::clicked, &dlg, [&] { move(1); });
+    updateButtons();
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, [&] {
+        auto a = eng_->autoConfig();
+        a.enabled = enable->isChecked();
+        a.rules.clear();
+        const QString ac = baseline->currentData().toString();
+        const auto usable = [&](const QString &value) {
+            if (value.startsWith(QLatin1String("profile:"))) return offered.contains(value.mid(8));
+            const auto scene = scenes::load(value);
+            return scene && scenes::ruleScene(*scene) && offered.contains(scene->platformProfile);
+        };
+        const auto warn = [&](const QString &text) { QMessageBox::warning(&dlg, tr("Automatic app and game rules"), text); };
+        for (int row = 0; row < table->rowCount(); ++row) {
+            const auto rule = read(row);
+            const auto when = static_cast<QComboBox *>(table->cellWidget(row, 0))->currentIndex();
+            if ((when != 0 && rule.process.trimmed().isEmpty()) || rule.process.toUtf8().size() > 15 ||
+                rule.process.contains(QLatin1Char('\n')) || !usable(rule.scene)) {
+                table->selectRow(row);
+                warn(tr("Rule %1 needs a compatible scene and, when required, an exact process name of at most 15 UTF-8 bytes.").arg(row + 1));
+                return;
+            }
+            if (std::any_of(a.rules.cbegin(), a.rules.cend(), [&rule](const scenes::Rule &earlier) {
+                    return earlier.gameMode == rule.gameMode && (earlier.process == rule.process || (rule.gameMode && earlier.process.isEmpty()));
+                })) {
+                table->setCurrentCell(row, 0);
+                warn(tr("Rule %1 is covered by an earlier rule. Move it above the general rule or remove the duplicate.").arg(row + 1));
+                return;
+            }
+            a.rules << rule;
+        }
+        if (!a.rules.isEmpty() && !usable(ac)) {
+            warn(tr("Choose a compatible AC scene so Centurion can restore your power profile when the rule ends."));
+            return;
+        }
+        QString err;
+        QHash<QString, QString> created;
+        const auto resolve = [&](const QString &value) -> QString {
+            if (!value.startsWith(QLatin1String("profile:"))) return value;
+            if (created.contains(value)) return created.value(value);
+            Scene scene;
+            scene.platformProfile = value.mid(8);
+            const QString name = QStringLiteral("Power profile ") + scene.platformProfile;
+            scene.name = name;
+            const QStringList taken = scenes::names();
+            for (int i = 2; taken.contains(scene.name); ++i) scene.name = name + QStringLiteral(" %1").arg(i);
+            if (!scenes::save(scene, &err)) return {};
+            created.insert(value, scene.name);
+            return scene.name;
+        };
+        if (!a.rules.isEmpty()) a.onAc = resolve(ac);
+        for (auto &rule : a.rules) {
+            if (!err.isEmpty()) break;
+            rule.scene = resolve(rule.scene);
+        }
+        if (err.isEmpty() && eng_->setAuto(a, &err, !a.rules.isEmpty() && applyAc->isChecked())) {
+            dlg.accept();
+            return;
+        }
+        for (const auto &name : std::as_const(created)) scenes::remove(name);
+        warn(tr("Could not save rules: %1").arg(err));
+    });
+    if (dlg.exec() == QDialog::Accepted) {
+        reloadAuto();
+        reloadList(loaded_.name);
+        updatePowerLabel();
+        setStatus(tr("Automatic scene rules saved."), theme::OK);
+    }
+}
+
 void ScenesTab::updatePowerLabel() {
     const auto ac = eng_->powerSource();
+    const QString active = eng_->active();
     QString t = !ac ? QStringLiteral("Power source: unknown (no charger or battery reported)")
                     : *ac ? tr("Now on AC power") : tr("Now on battery");
-    if (!eng_->active().isEmpty()) t += "  ·  active scene: " + eng_->active();
+    if (!active.isEmpty()) t += "  ·  active scene: " + active;
     power_->setText(t);
+    if (!rulesNote_) return;
+    const auto a = eng_->autoConfig();
+    if (a.rules.isEmpty()) rulesNote_->setText(tr("Switch power profiles while an app or GameMode game runs."));
+    else {
+        const auto baseline = scenes::load(a.onAc);
+        const QString state = a.paused ? tr("Paused") : !a.enabled ? tr("Automatic switching is off")
+            : !baseline || !scenes::ruleScene(*baseline) ? tr("Choose a compatible AC scene")
+            : !ac.value_or(false) ? tr("Waiting for AC power")
+            : eng_->ruleOverrideActive() ? tr("Rule active: %1").arg(active)
+            : active != a.onAc ? tr("Waiting for AC scene: %1").arg(a.onAc) : tr("AC scene: %1").arg(a.onAc);
+        rulesNote_->setText(tr("%n rule(s)", nullptr, a.rules.size()) + QStringLiteral(" · ") + state);
+    }
 }
 
 void ScenesTab::setStatus(const QString &msg, const char *color) {

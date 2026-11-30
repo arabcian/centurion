@@ -16,12 +16,40 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Diagnostic report: the SMU firmware version is no longer masked as an IPv4 address (`version` is reported as `v4.98.23.71`).
 
 ### Added
+- Health → Maintenance → **Console**: every program the GUI starts (helpers through pkexec, unprivileged helpers,
+  system tools, tests, monitors) with its command line, stdin request, stdout / stderr lines and exit, plus the GUI's
+  own Qt messages, as a terminal would show them. Search marks every match and steps through them (Ctrl+F, Enter /
+  Shift+Enter, *n / total*). In memory only (last 20 000 lines, 128 KiB per program and channel; binary streams such
+  as screen or audio capture get one note); PINs, passphrases and other secret values are masked. Output is read
+  without taking it from the code that started the program (`gui/src/consolelog.cpp`, test
+  `gui/tests/consolelog_test.cpp`).
+- Live lighting remembers the chosen effect (`lighting/live_mode` in `gui.ini`) and starts it again at the next launch.
+  A restore that fails before the first frame (sound server or polkit agent not up yet at login) is retried five times,
+  3 s apart, without a notification; a dismissed password dialog, a screen-capture error or a missing `parec` is
+  reported at once. Choosing **Off** clears it.
+- Wayland screen effects remember the screen choice. Centurion now talks to the `org.freedesktop.portal.ScreenCast`
+  portal itself (new `ScreenPortal`): monitors only, `persist_mode` 2, the single-use restore token of the last session is
+  kept in `~/.config/centurion/screen-restore-token` (0600) and handed back at the next start, so the desktop's screen
+  chooser appears only the first time. Qt's `QScreenCapture` cannot do this (it never passes a restore token). The pictures
+  come from `gst-launch-1.0 pipewiresrc` (256x144 BGRx on a pipe, in the manner of `parec`), which needs GStreamer's
+  PipeWire element; without it a build with Qt Multimedia still uses `QScreenCapture`. `CENTURION_SCREEN_BACKEND=qt` forces
+  that path. A token the portal no longer honours just makes the desktop ask again.
 - `centurion-export prometheus --headless`: per-process amdgpu VRAM (`centurion_gpu_process_vram_bytes`), engine busy time
   (`centurion_gpu_process_engine_seconds_total`, a counter) and `centurion_gpu_engine_capacity` where the driver reports it,
   from `/proc/<pid>/fdinfo`. The scan runs only while an amdgpu card is runtime-active.
 - `centurion-gamemode AUTO`: AC / battery scene switching while the GUI is not running. Acts only on a debounced
   power-source change, never while the GUI owns `com.centurion.Centurion` (or its presence is unknown), scenes are paused,
   a boot or login guard is tripped or a game owns the scene. Generation-checked, approved values only, no retry or rollback.
+
+### Changed
+- Live lighting effects: keys an effect leaves dark glow in a dim contrasting backdrop instead of black (the complement
+  of the effect's colour; for screen effects, the picture's leading colour). Automatic gain raises quiet playback up to
+  2x. Layers (accents, harmonic ribbon, spectral bed) are composited so bright keys keep a pure colour; Chord garden
+  normalises notes to the loudest recent one; peak caps, Chord garden stems and Vinyl groove keep more saturation.
+- Live lighting timing: fades, falls, drifts, beat ages and the Sound loom scroll are per second instead of per frame,
+  so effects look the same at any LampArray update interval. Audio frames are drawn when new samples arrive and screen
+  frames when a new picture arrives instead of at the next timer tick; the GUI no longer drops a frame when its timer
+  fires slightly before the controller's interval (the helper already holds a frame until the controller is ready).
 
 ### Fixed
 - AMD GPU power profiles: the single-row header some SMU 13 parts print (RX 7700S) is parsed; it used to yield no profiles.

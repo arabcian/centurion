@@ -59,17 +59,23 @@ QString Report::headline() const {
 QString Report::toText() const { return toTextWithVerdict(*this); }
 
 QString Report::toTextWithVerdict(const Report &original) const {
-    QStringList out;
-    out << QStringLiteral("%1 — %2").arg(code, title);
-    if (!about.isEmpty()) out << about;
-    out << QCoreApplication::translate("diag", "Verdict: %1 — %2").arg(levelName(original.verdict()), original.headline()) << QString();
+    QString out;
+    auto appendLine = [&out](QStringView line) {
+        out.append(line);
+        out.append(QLatin1Char('\n'));
+    };
+    appendLine(QStringLiteral("%1 — %2").arg(code, title));
+    if (!about.isEmpty()) appendLine(about);
+    appendLine(QCoreApplication::translate("diag", "Verdict: %1 — %2").arg(levelName(original.verdict()), original.headline()));
+    appendLine({});
     for (const Finding &f : findings) {
-        out << QStringLiteral("[%1] %2").arg(levelName(f.level), f.title);
-        if (!f.detail.isEmpty()) out << QStringLiteral("    ") + f.detail;
-        if (!f.action.isEmpty()) out << QStringLiteral("    → ") + f.action;
+        appendLine(QStringLiteral("[%1] %2").arg(levelName(f.level), f.title));
+        if (!f.detail.isEmpty()) appendLine(QStringLiteral("    ") + f.detail);
+        if (!f.action.isEmpty()) appendLine(QStringLiteral("    → ") + f.action);
     }
     for (const Table &t : tables) {
-        out << QString() << QStringLiteral("== %1 ==").arg(t.title);
+        appendLine({});
+        appendLine(QStringLiteral("== %1 ==").arg(t.title));
         // Column widths from the longest cell, capped so one long value does not push the rest away.
         QList<int> w;
         for (const QString &h : t.headers) w << qMin(int(h.size()), 48);
@@ -80,17 +86,23 @@ QString Report::toTextWithVerdict(const Report &original) const {
             for (int i = 0; i < cells.size(); ++i) c << (i < w.size() && i + 1 < cells.size() ? cells[i].leftJustified(w[i]) : cells[i]);
             return c.join(QStringLiteral("  ")).trimmed();
         };
-        if (!t.headers.isEmpty()) out << line(t.headers);
-        for (const QStringList &row : t.rows) out << line(row);
-        if (t.rows.isEmpty()) out << QCoreApplication::translate("diag", "(nothing to list)");
-        if (!t.note.isEmpty()) out << t.note;
+        if (!t.headers.isEmpty()) appendLine(line(t.headers));
+        for (const QStringList &row : t.rows) appendLine(line(row));
+        if (t.rows.isEmpty()) appendLine(QCoreApplication::translate("diag", "(nothing to list)"));
+        if (!t.note.isEmpty()) appendLine(t.note);
     }
     if (!limits.isEmpty()) {
-        out << QString() << QCoreApplication::translate("diag", "Limits of this check:");
-        for (const QString &l : limits) out << QStringLiteral("  • ") + l;
+        appendLine({});
+        appendLine(QCoreApplication::translate("diag", "Limits of this check:"));
+        for (const QString &l : limits) appendLine(QStringLiteral("  • ") + l);
     }
-    if (!raw.trimmed().isEmpty()) out << QString() << QCoreApplication::translate("diag", "Technical details:") << raw.trimmed();
-    return out.join(QLatin1Char('\n')) + QLatin1Char('\n');
+    const auto technical = QStringView(raw).trimmed();
+    if (!technical.isEmpty()) {
+        appendLine({});
+        appendLine(QCoreApplication::translate("diag", "Technical details:"));
+        appendLine(technical);
+    }
+    return out;
 }
 
 QString redactPrivateText(QString text) {

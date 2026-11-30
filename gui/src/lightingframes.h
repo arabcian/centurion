@@ -1,0 +1,87 @@
+#pragma once
+
+#include <QByteArray>
+#include <QColor>
+#include <QImage>
+#include <QJsonObject>
+#include <QPointF>
+#include <QVector>
+#include <array>
+#include <optional>
+
+namespace lighting {
+
+inline constexpr int AudioSamples = 1024;
+inline constexpr int AudioRate = 48000;
+inline constexpr int AudioChannels = 2;
+inline constexpr int AudioSampleBytes = AudioChannels * sizeof(qint16);
+inline constexpr int AudioBlockBytes = AudioSamples * AudioSampleBytes;
+
+inline constexpr int AudioBands = 16;
+
+/// The faintest a key gets while a live effect runs. A key the effect leaves dark glows at this
+/// level in a contrasting colour instead of going black (about a fifth of full drive once the LED
+/// curve has lifted it), so the keyboard stays readable and lit keys stand out against it.
+inline constexpr double AmbientLevel = 0.075;
+
+/// The effects' fades and drifts were tuned at 20 frames/s. They are applied per second, so they
+/// look the same at any controller update rate; one tick is this many seconds.
+inline constexpr double EffectTick = 0.05;
+
+enum class LiveMode { Off, Audio, Screen, BassBloom, ScreenEdge, SpiralRainbow, SoundLoom, StereoWings, MotionEmbers, StainedGlass,
+                      CrossEcho, VinylGroove, Pendulum, ChordGarden, RhythmWeave,
+                      PanCompass, SceneCurtain, InkContour, ShadowTheatre, DepthOfField };
+
+struct LampLayout {
+    QVector<QPointF> lamps;
+    int intervalMs = 25;
+    double aspect = 1.0;
+};
+
+/// Band brightness carried between audio frames: a band rises at once and fades out slowly,
+/// an equalizer peak cap falls behind it, and the palette turns faster while the music is loud.
+struct AudioLevels {
+    /// Time since the previous frame; the caller sets it before each frame.
+    double seconds = EffectTick;
+    std::array<double, AudioBands> bands{};
+    std::array<double, AudioBands> peaks{};
+    /// Sound loom rows: bass, mids, treble and the hue they were woven with. A row is one tick.
+    std::array<std::array<double, 4>, 16> history{};
+    double loomTicks = 0;
+    std::array<double, 2> stereo{};
+    double hue = 0;
+    /// Effect time in ticks.
+    double clock = 0;
+    /// Automatic gain: the recent loudest level (and loudest note). Quiet playback is raised
+    /// towards full brightness; the reference follows a louder level at once and sinks slowly.
+    double reference = 1.0, noteReference = 0;
+    std::array<double, 4> baseline{}, onsets{};
+    std::array<double, 4> lastOnset{};
+    std::array<bool, 4> onsetSeen{};
+    std::array<double, 12> notes{};
+    std::array<double, 16> measure{}, previousMeasure{};
+    double period = 10, vinyl = 0;
+    unsigned measureSlot = 0;
+    bool hit = false;
+};
+
+struct MotionHistory {
+    /// Time since the previous frame; the caller sets it before each frame.
+    double seconds = EffectTick;
+    QImage previous;
+    std::array<QRgb, 32> embers{};
+    QRgb scene = 0, curtainFrom = 0;
+    double curtain = 1;
+    bool curtainFromRight = false;
+    QPointF direction;
+    double drift = 0, strength = 0;
+};
+
+LampLayout streamLayout(const QJsonObject &status);
+QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *hasSignal = nullptr,
+                      AudioLevels *levels = nullptr, LiveMode mode = LiveMode::Audio,
+                      std::optional<double> paletteTurns = {});
+QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode = LiveMode::Screen,
+                       MotionHistory *motion = nullptr, std::optional<double> paletteTurns = {});
+
+} // namespace lighting

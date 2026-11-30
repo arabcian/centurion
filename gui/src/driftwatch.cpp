@@ -1,4 +1,5 @@
 #include "driftwatch.h"
+#include "consolelog.h"
 #include "fwattrtab.h"
 #include "mainwindow.h"
 #include "optimizetab.h"
@@ -67,6 +68,7 @@ void DriftWatch::run(bool snapshot) {
     if (busy_) return;
     busy_ = true;
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [this, p, snapshot](int, QProcess::ExitStatus) {
         busy_ = false;

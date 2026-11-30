@@ -24,6 +24,40 @@ use std::path::{Path, PathBuf};
 pub const CPU_DIR: &str = "/sys/devices/system/cpu";
 pub const X3D_DRIVER_DIR: &str = "/sys/bus/platform/drivers/amd_x3d_vcache";
 pub const DEBUGFS: &str = "/sys/kernel/debug";
+pub const MGLRU_MIN_TTL: &str = "mm.lru_gen_min_ttl";
+const MGLRU_MAX_TTL_MS: i64 = 60_000;
+
+/// Integer milliseconds that survive the kernel's round trip through jiffies.
+pub fn mglru_ttl_step_ms() -> i64 {
+    static STEP: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *STEP.get_or_init(|| {
+        let config_hz = |text: &str| text.lines()
+            .find_map(|line| line.strip_prefix("CONFIG_HZ="))
+            .and_then(|hz| hz.parse::<u32>().ok()).filter(|&hz| hz > 0);
+        let hz = Path::new("/proc/config.gz").is_file().then(|| {
+            let gzip = ["/usr/bin/gzip", "/bin/gzip"].into_iter().map(Path::new).find(|p| crate::trusted_path(p))?;
+            let out = crate::child_output::run(gzip, &["-dc", "/proc/config.gz"], std::time::Duration::from_secs(1), 1 << 20).ok()?;
+            (out.code == Some(0)).then(|| config_hz(&out.stdout)).flatten()
+        }).flatten().or_else(|| {
+            let release = read_trimmed(Path::new("/proc/sys/kernel/osrelease")).ok()?;
+            [format!("/boot/config-{release}"), format!("/lib/modules/{release}/build/.config")]
+                .iter().find_map(|path| config_hz(&std::fs::read_to_string(path).ok()?))
+        });
+        mglru_ttl_step_for_hz(hz)
+    })
+}
+
+fn mglru_ttl_step_for_hz(hz: Option<u32>) -> i64 {
+    // A duration is exact when milliseconds × HZ is divisible by 1000.
+    // Whole seconds survive at any HZ when the running config is unavailable.
+    let (mut a, mut b) = (1000, hz.unwrap_or(1));
+    while b != 0 { (a, b) = (b, a % b); }
+    i64::from(1000 / a)
+}
+
+pub fn mglru_ttl_supported(value: &str, step_ms: i64) -> bool {
+    value.parse::<i64>().is_ok_and(|ms| (0..=MGLRU_MAX_TTL_MS).contains(&ms) && ms.checked_rem(step_ms) == Some(0))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Vendor { Any, Amd, Intel }
@@ -433,7 +467,7 @@ pub const TUNABLES: &[Tunable] = &[
       int(0, 7), NO, Target::File("/sys/kernel/mm/lru_gen/enabled")),
     t("mm.lru_gen_min_ttl", "Memory", "MGLRU min_ttl_ms",
       "Pages younger than this many milliseconds are never evicted, even under memory pressure - protects whatever you touched most recently (the game's active working set) from being paged out to make room elsewhere. 1000 (1s) is the kernel docs' thrashing-prevention example: under real pressure the kernel invokes the OOM killer instead of evicting protected pages, so something gets killed instead of the system slowing down. Only sensible with ample free RAM; 0 disables the protection (kernel default).",
-      int(0, 60_000), NO, Target::File("/sys/kernel/mm/lru_gen/min_ttl_ms")),
+      int(0, MGLRU_MAX_TTL_MS), NO, Target::File("/sys/kernel/mm/lru_gen/min_ttl_ms")),
     t("mm.ksm_run", "Memory", "KSM run",
       "KSM background-scans memory for identical pages across processes and merges them to save RAM - common in VM hosts, rarely useful for a single desktop/game session and pure scanning overhead when there is little page duplication. 0 = stop the scanner (recommended while gaming: one less periodic task competing for cache/memory bandwidth). 1 = run normally. 2 = stop and eagerly unmerge already-merged pages, useful once if you disabled KSM after it had already merged things and want the memory back immediately.",
       int(0, 2), NO, Target::File("/sys/kernel/mm/ksm/run")),
@@ -4168,6 +4202,17 @@ mod tests {
         assert!(pos("cpu.epp") < pos("cpu.epp_pcore") && pos("cpu.max_perf_pct") < pos("cpu.min_perf_pct"));
         assert!(pos("cpu.uncore_max_khz") < pos("cpu.uncore_min_khz"));
         assert!(inverted(Path::new("/sys/devices/system/cpu/intel_pstate/no_turbo")));
+    }
+    #[test]
+    fn mglru_ttl_uses_exact_kernel_ticks() {
+        for (hz, step) in [(Some(100), 10), (Some(250), 4), (Some(300), 10), (Some(1000), 1), (Some(1024), 125), (None, 1000)] {
+            assert_eq!(mglru_ttl_step_for_hz(hz), step);
+            for value in ["0", "1000", "60000"] { assert!(mglru_ttl_supported(value, step)); }
+            for value in ["-1", "60001"] { assert!(!mglru_ttl_supported(value, step)); }
+        }
+        assert!(!mglru_ttl_supported("337", 4));
+        assert!(mglru_ttl_supported("340", 4));
+        assert!(mglru_ttl_supported("337", 1));
     }
     #[test]
     fn cpu_formats() {

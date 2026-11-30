@@ -37,54 +37,75 @@ const QDBusArgument &operator>>(const QDBusArgument &a, PortalShortcut &s) {
     return a;
 }
 
-/// Shortcut id → preferred trigger for every saved scene that has a shortcut.
-static QHash<QString, QString> wanted() {
-    QHash<QString, QString> out;
-    for (const QString &n : scenes::names())
-        if (const auto s = scenes::load(n); s && !s->shortcut.isEmpty())
-            out.insert(GlobalShortcuts::idFor(n), portalTrigger(QKeySequence::fromString(s->shortcut, QKeySequence::PortableText)));
-    return out;
-}
-
 GlobalShortcuts::GlobalShortcuts(SceneEngine *eng, QObject *parent) : QObject(parent), eng_(eng) {
     qDBusRegisterMetaType<PortalShortcut>();
     qDBusRegisterMetaType<PortalShortcuts>();
+    auto bus = QDBusConnection::sessionBus();
+    bus.connect(SERVICE, OBJECT, IFACE, QStringLiteral("Activated"), this, SLOT(onActivated(QDBusMessage)));
+    bus.connect(SERVICE, OBJECT, IFACE, QStringLiteral("ShortcutsChanged"), this, SLOT(onShortcutsChanged(QDBusMessage)));
 }
 
 void GlobalShortcuts::sync() {
-    switch (state_) {
-    case State::Idle: if (!wanted().isEmpty()) start(); break;
-    case State::Ready: list(); break;
-    case State::Starting: break;  // lists and binds as soon as the session is up
-    case State::Unavailable: break;
+    ids_.clear();
+    desired_.clear();
+    for (const auto &name : scenes::names()) {
+        const auto scene = scenes::load(name);
+        if (!scene || scene->shortcut.isEmpty()) continue;
+        const auto id = idFor(name, scenes::shortcutRevision(name));
+        ids_.insert(name, id);
+        desired_.insert(id, portalTrigger(QKeySequence::fromString(scene->shortcut, QKeySequence::PortableText)));
     }
+    if (state_ == State::Starting) return;  // a pending bind will reconcile any changes
+    if (session_.isEmpty() && desired_.isEmpty()) return;
+    if (state_ == State::Ready && desired_ == submitted_ && !bindFailed_) return;
+    start();
 }
 
 void GlobalShortcuts::start() {
-    QDBusConnection bus = QDBusConnection::sessionBus();
+    auto bus = QDBusConnection::sessionBus();
     if (!bus.isConnected()) { state_ = State::Unavailable; Q_EMIT changed(); return; }
     state_ = State::Starting;
-    // A host (non-Flatpak) app tells the portal its id first (xdg-desktop-portal 1.19+); older portals
-    // have no registry and take the id from the desktop's app scope — the error is ignored.
+    bindFailed_ = false;
+    triggers_.clear();
+    Q_EMIT changed();
+    if (!session_.isEmpty()) {
+        // BindShortcuts is once per portal session. Close this application session
+        // before opening its replacement; the desktop login session stays active.
+        QDBusMessage close = QDBusMessage::createMethodCall(SERVICE, session_,
+            QStringLiteral("org.freedesktop.portal.Session"), QStringLiteral("Close"));
+        session_.clear();
+        auto *watch = new QDBusPendingCallWatcher(bus.asyncCall(close), this);
+        connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *done) {
+            done->deleteLater();
+            createSession();
+        });
+        return;
+    }
+    if (registryTried_) { createSession(); return; }
+    registryTried_ = true;
     QDBusMessage reg = QDBusMessage::createMethodCall(SERVICE, OBJECT, QStringLiteral("org.freedesktop.host.portal.Registry"),
                                                       QStringLiteral("Register"));
     reg << QStringLiteral("centurion") << QVariantMap();
-    auto *w = new QDBusPendingCallWatcher(bus.asyncCall(reg), this);
-    connect(w, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *w) {
-        w->deleteLater();
-        QDBusConnection bus = QDBusConnection::sessionBus();
-        bus.connect(SERVICE, OBJECT, IFACE, QStringLiteral("Activated"), this, SLOT(onActivated(QDBusMessage)));
-        bus.connect(SERVICE, OBJECT, IFACE, QStringLiteral("ShortcutsChanged"), this, SLOT(onShortcutsChanged(QDBusMessage)));
-        request(QStringLiteral("CreateSession"), {}, {{QStringLiteral("session_handle_token"), QStringLiteral("centurion%1").arg(++serial_)}},
-                [this](uint code, const QVariantMap &r) {
-                    const QVariant h = r.value(QStringLiteral("session_handle"));
-                    session_ = h.userType() == qMetaTypeId<QDBusObjectPath>() ? h.value<QDBusObjectPath>().path() : h.toString();
-                    if (code != 0 || session_.isEmpty()) { state_ = State::Unavailable; Q_EMIT changed(); return; }
-                    state_ = State::Ready;
-                    list();
-                    readVersion();
-                });
+    auto *watch = new QDBusPendingCallWatcher(bus.asyncCall(reg), this);
+    connect(watch, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher *done) {
+        done->deleteLater();
+        createSession();
     });
+}
+
+void GlobalShortcuts::createSession() {
+    request(QStringLiteral("CreateSession"), {}, {{QStringLiteral("session_handle_token"), QStringLiteral("centurion%1").arg(++serial_)}},
+            [this](uint code, const QVariantMap &result) {
+                const auto handle = result.value(QStringLiteral("session_handle"));
+                session_ = handle.userType() == qMetaTypeId<QDBusObjectPath>() ? handle.value<QDBusObjectPath>().path() : handle.toString();
+                if (code != 0 || session_.isEmpty()) {
+                    state_ = State::Unavailable;
+                    Q_EMIT changed();
+                    return;
+                }
+                bind();
+                if (!version_) readVersion();
+            });
 }
 
 /// Portal request: the answer comes as a Response signal on a request object whose path is known in
@@ -117,62 +138,29 @@ void GlobalShortcuts::onResponse(uint code, const QVariantMap &results) {
     if (const Reply r = pending_.take(path)) r(code, results);
 }
 
-void GlobalShortcuts::list() {
-    request(QStringLiteral("ListShortcuts"), {QVariant::fromValue(QDBusObjectPath(session_))}, {}, [this](uint code, const QVariantMap &r) {
-        if (code != 0) return;
-        storeTriggers(r.value(QStringLiteral("shortcuts")));
-        bindIfNeeded();
-    });
-}
-
-/// The portal's shortcut list for `set` (shortcut id → preferred trigger).
-static PortalShortcuts portalShortcuts(const QHash<QString, QString> &set) {
-    PortalShortcuts out;
-    for (auto it = set.cbegin(); it != set.cend(); ++it) {
-        QVariantMap p{{QStringLiteral("description"), QStringLiteral("Apply scene ") + it.key().mid(6)}};
-        if (!it.value().isEmpty()) p.insert(QStringLiteral("preferred_trigger"), it.value());
-        out << PortalShortcut{it.key(), p};
+void GlobalShortcuts::bind() {
+    submitted_ = desired_;
+    PortalShortcuts entries;
+    for (auto it = ids_.cbegin(); it != ids_.cend(); ++it) {
+        QVariantMap props{{QStringLiteral("description"), tr("Apply scene %1").arg(it.key())}};
+        const auto preferred = submitted_.value(it.value());
+        if (!preferred.isEmpty()) props.insert(QStringLiteral("preferred_trigger"), preferred);
+        entries << PortalShortcut{it.value(), props};
     }
-    return out;
-}
-
-void GlobalShortcuts::bindIfNeeded() {
-    const QHash<QString, QString> want = wanted();
-    if (!listed_) {
-        // Bound in an earlier run: the desktop keeps them (and whatever key the user gave them there).
-        listed_ = true;
-        for (auto it = want.cbegin(); it != want.cend(); ++it)
-            if (triggers_.contains(it.key())) asked_.insert(it.key(), it.value());
-    }
-    // The desktop keeps the key of a shortcut it already has and ignores preferred_trigger for it, so an edited
-    // key is bound again from scratch: the list without it first (the desktop forgets it), then with it.
-    QSet<QString> changed;
-    for (auto it = want.cbegin(); it != want.cend(); ++it)
-        if (triggers_.contains(it.key()) && asked_.contains(it.key()) && asked_.value(it.key()) != it.value()) changed.insert(it.key());
-    if (!changed.isEmpty()) {
-        QHash<QString, QString> rest = want;
-        for (const QString &id : std::as_const(changed)) { rest.remove(id); asked_.remove(id); }
-        request(QStringLiteral("BindShortcuts"), {QVariant::fromValue(QDBusObjectPath(session_)), QVariant::fromValue(portalShortcuts(rest)), QString()}, {},
-                [this](uint code, const QVariantMap &r) {
-                    if (code == 0) storeTriggers(r.value(QStringLiteral("shortcuts")));
-                    else asked_.clear();
-                    bindIfNeeded();  // binds the changed shortcuts afresh
-                });
-        return;
-    }
-    if (QSet<QString>(want.keyBegin(), want.keyEnd()) == QSet<QString>(triggers_.keyBegin(), triggers_.keyEnd()) && asked_ == want) return;
-    asked_ = want;
-    request(QStringLiteral("BindShortcuts"), {QVariant::fromValue(QDBusObjectPath(session_)), QVariant::fromValue(portalShortcuts(want)), QString()}, {},
-            [this](uint code, const QVariantMap &r) {
-                if (code == 0) storeTriggers(r.value(QStringLiteral("shortcuts")));
-                else asked_.clear();  // dismissed: asked again at the next save
+    request(QStringLiteral("BindShortcuts"), {QVariant::fromValue(QDBusObjectPath(session_)), QVariant::fromValue(entries), QString()}, {},
+            [this](uint code, const QVariantMap &result) {
+                state_ = State::Ready;
+                bindFailed_ = code != 0;
+                if (desired_ != submitted_) { start(); return; }
+                storeTriggers(result.value(QStringLiteral("shortcuts")));
             });
 }
 
 void GlobalShortcuts::storeTriggers(const QVariant &shortcuts) {
     triggers_.clear();
-    for (const PortalShortcut &s : qdbus_cast<PortalShortcuts>(shortcuts))
-        triggers_.insert(s.id, s.props.value(QStringLiteral("trigger_description")).toString());
+    if (shortcuts.isValid())
+        for (const PortalShortcut &s : qdbus_cast<PortalShortcuts>(shortcuts))
+            triggers_.insert(s.id, s.props.value(QStringLiteral("trigger_description")).toString());
     Q_EMIT changed();
 }
 
@@ -204,8 +192,8 @@ void GlobalShortcuts::onActivated(const QDBusMessage &m) {
     const QVariantList a = m.arguments();
     if (a.size() < 2 || a.at(0).value<QDBusObjectPath>().path() != session_) return;
     const QString id = a.at(1).toString();
-    if (!id.startsWith(QLatin1String("scene:"))) return;
-    if (const QString name = id.mid(6); scenes::names().contains(name)) eng_->apply(name, QStringLiteral("shortcut"));
+    const QString name = ids_.key(id);
+    if (!name.isEmpty() && scenes::names().contains(name)) eng_->apply(name, QStringLiteral("shortcut"));
 }
 
 void GlobalShortcuts::onShortcutsChanged(const QDBusMessage &m) {

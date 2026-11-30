@@ -33,11 +33,16 @@ with tempfile.TemporaryDirectory() as tmp:
         before=f.fixture_digest(fake); (fake/'marker').write_text('modified'); assert before!=f.fixture_digest(fake)
     rejected(lambda:f.fixture(base/'bad','../../host'))
     args.fixture='amd-nvidia'; pages=list(f.BASE_PAGES)
-    shot='page-00.png'; (out/shot).write_bytes(b'\x89PNG\r\n\x1a\nfixture')
+    shot='page-00.png'
+    image = b'\x89PNG\r\n\x1a\n' + b'x' * (256 * 1024) + b'fixture'
+    (out/shot).write_bytes(image)
     data=dict(schema=1,ok=True,fixture=args.fixture,mode=args.mode,pages=pages,theme=args.theme,scale=args.scale,language=args.lang,requested_size=args.size,health_targets=['page:Overview'],screenshots=[shot])
     (out/'manifest.json').write_text(json.dumps(data)); assert f.validate(out,args,pages)==data
-    baseline=base/'baseline';baseline.mkdir(); (baseline/shot).write_bytes((out/shot).read_bytes());f.compare_baseline(out,baseline,data)
-    (baseline/shot).write_bytes(b'changed');rejected(lambda:f.compare_baseline(out,baseline,data))
+    baseline=base/'baseline'; baseline.mkdir()
+    (baseline/shot).write_bytes(image)
+    f.compare_baseline(out,baseline,data)
+    (baseline/shot).write_bytes(image[:-1] + b'!')
+    rejected(lambda:f.compare_baseline(out,baseline,data))
     for bad in ([shot,shot],['../escape.png'],['missing.png']):
         (out/'manifest.json').write_text(json.dumps(dict(data,screenshots=bad)));rejected(lambda:f.validate(out,args,pages))
     (out/'manifest.json').write_text(json.dumps(data));(out/'unexpected').write_text('x');rejected(lambda:f.validate(out,args,pages))

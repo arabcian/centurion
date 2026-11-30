@@ -112,6 +112,7 @@ QStringList pageKeywords(const QString &key) {
         {"smart", words("disk sağlığı|drive health|smart|ssd|nvme|aşınma|wear")},
         {"network", words("firewall|güvenlik duvarı|port|bağlantı|connection|trafik|traffic|ağ|network")},
         {"backup", words("yedek|backup|snapshot|geri yükleme|restore|imaj|image")},
+        {"console", words("konsol|console|terminal|çıktı|output|komut|command|stdout|stderr|log|günlük")},
         {"tools", words("araçlar|tools|sistem araçları")},
     };
     return p.value(key);

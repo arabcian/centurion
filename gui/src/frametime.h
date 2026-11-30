@@ -29,25 +29,42 @@ inline bool equals(std::string_view a, std::string_view b) {
 inline Log parse(std::string_view text) {
     Log out;
     if(text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
-    std::vector<std::string_view> lines;
-    while (!text.empty()) {
-        auto end=text.find('\n'); auto line=trim(text.substr(0,end));
-        if(!line.empty()&&!line.starts_with('#')) lines.push_back(line);
-        if(end==text.npos) break;
-        text.remove_prefix(end+1);
-    }
-    std::size_t col=0, start=0; double scale=1; bool header=false;
-    for(std::size_t i=0;i<std::min<std::size_t>(4,lines.size())&&!header;++i) {
-        auto line=lines[i]; std::size_t j=0;
-        while(true) {
-            auto cell=trim(line.substr(0,line.find(',')));
-            if(equals(cell,"frametime")||equals(cell,"interval_ns")) { col=j; scale=equals(cell,"interval_ns")?1e-6:1; start=i+1; header=true; break; }
-            auto p=line.find(','); if(p==line.npos) break; line.remove_prefix(p+1); ++j;
+    auto nextRecord = [](std::string_view &remaining) -> std::string_view {
+        while (!remaining.empty()) {
+            const auto end = remaining.find('\n');
+            const auto line = trim(remaining.substr(0, end));
+            remaining.remove_prefix(end == remaining.npos ? remaining.size() : end + 1);
+            if (!line.empty() && !line.starts_with('#')) return line;
+        }
+        return {};
+    };
+    std::size_t col = 0;
+    double scale = 1;
+    auto probe = text;
+    bool header = false;
+    for (int i = 0; i < 4 && !header; ++i) {
+        auto line = nextRecord(probe);
+        if (line.empty()) break;
+        for (std::size_t j = 0;; ++j) {
+            const auto comma = line.find(',');
+            const auto cell = trim(line.substr(0, comma));
+            if (equals(cell, "frametime") || equals(cell, "interval_ns")) {
+                header = true;
+                col = j;
+                scale = equals(cell, "interval_ns") ? 1e-6 : 1;
+                text = probe;
+                break;
+            }
+            if (comma == line.npos) break;
+            line.remove_prefix(comma + 1);
         }
     }
-    if(!header && std::any_of(lines.begin(),lines.end(),[](auto s){return s.find(',')!=s.npos;})) {out.supported=false;return out;}
-    for(std::size_t i=start;i<lines.size();++i) {
-        const auto cell=field(lines[i],col); double v=0;
+    while (!text.empty()) {
+        const auto line = nextRecord(text);
+        if (line.empty()) break;
+        if (!header && line.find(',') != line.npos) return Log{{}, 0, false};
+        const auto cell = field(line, col);
+        double v = 0;
         if(cell.empty()) {++out.rejected;continue;}
         const auto result=std::from_chars(cell.data(),cell.data()+cell.size(),v);
         v*=scale;
@@ -57,9 +74,9 @@ inline Log parse(std::string_view text) {
     return out;
 }
 struct Stats { double mean=0, p50=0, p95=0, p99=0, maximum=0, fps=0; };
-inline Stats stats(const std::vector<double>& ms) {
-    if(ms.empty()) return {};
-    auto s=ms;std::sort(s.begin(),s.end());
+inline Stats stats(std::vector<double> s) {
+    if(s.empty()) return {};
+    std::sort(s.begin(),s.end());
     auto pct=[&](double p){double i=p*double(s.size()-1); auto k=std::size_t(i); return s[k]+(s[std::min(k+1,s.size()-1)]-s[k])*(i-double(k));};
     const double mean=std::accumulate(s.begin(),s.end(),0.0)/double(s.size());
     return {mean,pct(.5),pct(.95),pct(.99),s.back(),mean>0?1000/mean:0};

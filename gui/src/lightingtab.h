@@ -44,6 +44,7 @@ Q_SIGNALS:
     void selectionChanged();
 
 protected:
+    void changeEvent(QEvent *e) override;
     void paintEvent(QPaintEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
     void mousePressEvent(QMouseEvent *e) override;
@@ -90,7 +91,7 @@ public:
     void activateProfile(int p);
     void setBrightness(int b);
     void setLightsOn(bool on);  // off = brightness 0; on = last non-zero level
-    void reload(bool elevate = false);
+    void reload(bool elevate = false, bool detectLayout = false);
     bool adminGranted() const { return adminGranted_; }
     /// Asks for administrator rights now and reads the keyboard through them (Lighting banner, tray).
     void grantAdmin();
@@ -112,13 +113,14 @@ private:
     void setBusy(bool b);
     void showStatus(const QString &msg, const char *color = nullptr);
     void showBanner(const QString &msg, bool offerElevate);
-    void applyState(const QJsonObject &j);
+    bool applyState(const QJsonObject &j, bool requireKeyMap);
     void showZone4Preview();
     void sendSet(const QJsonObject &fields, const QString &what);
     void write();
     void factoryReset();
     bool confirmDiscard();
     bool dirty() const { return work_ != loaded_; }
+    bool canEditEffects() const;
 
     // editing
     void resetEditHistory();
@@ -141,6 +143,7 @@ private:
     QSet<int> zoneKeys(lighting::Zone z) const;
 
     lighting::KeyMap map_;
+    int mapProduct_ = 0;
     QList<kblayout::Key> phys_;      // empty → draw the controller matrix
     QHash<int, QString> legends_;
     QList<lighting::Effect> loaded_, work_;
@@ -151,10 +154,13 @@ private:
     int active_ = 0, editProfile_ = 0, brightness_ = 0, lastOn_ = 5;
     bool logo_ = false, ready_ = false, busy_ = false, filling_ = false;
     bool adminGranted_ = false;  // "Use administrator rights" succeeded: later reloads go through pkexec too
+    bool adminReadPending_ = false, discardAdminRead_ = false;
     QColor paint_ = QColor(0xe0, 0xa4, 0x58);
 
     QLabel *banner_, *status_, *brightLabel_, *selLabel_, *budget_, *keysLabel_;
+    QLabel *layoutNote_;
     QPushButton *elevate_, *apply_, *revert_, *reset_, *reloadBtn_;
+    QPushButton *detectLayout_;
     QComboBox *profile_;
     QSlider *bright_;
     QCheckBox *logoCheck_;

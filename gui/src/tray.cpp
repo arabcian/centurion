@@ -1,3 +1,4 @@
+#include "presetstorage.h"
 #include "tray.h"
 #include "experimentalui.h"
 #include "coolingpage.h"
@@ -9,6 +10,7 @@
 #include "hometab.h"
 #include "inteltab.h"
 #include "lightingtab.h"
+#include "reactivelighting.h"
 #include "mainwindow.h"
 #include "notifyprefs.h"
 #include "nvidiatab.h"
@@ -35,6 +37,7 @@
 #include <QSvgRenderer>
 #include <QTimer>
 
+static constexpr int MAX_ALERT_PREVIEWS = 5;
 static constexpr int APPLY_COOLDOWN_MS = 2500;
 static constexpr int COOLING_CHECK_MS = 3 * 60 * 1000;  // after login settles
 
@@ -64,6 +67,8 @@ QIcon appIcon(int size) {
 }
 
 Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(new QMenu), notifier_(new Notifier(this)) {
+    if (auto *reactive = win_->reactiveLighting())
+        connect(reactive, &ReactiveLighting::failed, this, [this](const QString &msg) { notify(tr("Keyboard lighting"), msg); });
     setToolTip("Centurion");
     // Rebuilt on every open: profiles can change behind our back.
     connect(menu_, &QMenu::aboutToShow, this, &Tray::rebuild);
@@ -211,17 +216,22 @@ void Tray::gatedNotify(const QString &category, const QString &severity, const Q
     switch (notifyprefs::decide(notifyprefs::load(), category, severity, scenes::gameSessions() > 0)) {
     case notifyprefs::Verdict::Show: notify(t, m, actions); break;
     case notifyprefs::Verdict::Hide: break;
-    case notifyprefs::Verdict::Defer: deferred_ << t + QStringLiteral(" — ") + QString(m).replace(QLatin1Char('\n'), QLatin1Char(' ')); break;
+    case notifyprefs::Verdict::Defer:
+        ++deferredCount_;
+        if (deferred_.size() < MAX_ALERT_PREVIEWS)
+            deferred_ << t + QStringLiteral(" — ") + QString(m).replace(QLatin1Char('\n'), QLatin1Char(' '));
+        break;
     }
 }
 
 void Tray::flushDeferred() {
     if (deferred_.isEmpty() || scenes::gameSessions() > 0) return;
-    constexpr int SHOWN = 5;
-    QStringList lines = deferred_.mid(0, SHOWN);
-    if (deferred_.size() > SHOWN) lines << QStringLiteral("…");
-    notify(tr("While gaming: %1 alert(s)").arg(deferred_.size()), lines.join(QLatin1Char('\n')) + tr("\nHealth → Notifications… to change this."));
-    deferred_.clear();
+    QStringList lines;
+    lines.swap(deferred_);
+    const auto count = deferredCount_;
+    deferredCount_ = 0;
+    if (count > MAX_ALERT_PREVIEWS) lines << QStringLiteral("…");
+    notify(tr("While gaming: %1 alert(s)").arg(count), lines.join(QLatin1Char('\n')) + tr("\nHealth → Notifications… to change this."));
 }
 
 static void disabledEntry(QMenu *m, const QString &t) { m->addAction(t)->setEnabled(false); }
@@ -231,7 +241,9 @@ static void disabledEntry(QMenu *m, const QString &t) { m->addAction(t)->setEnab
 /// styling it carries, so colours sit in the glyphs, not in the menu text.
 static QIcon glyphIcon(const char *body, const char *color) {
     QByteArray svg = QByteArrayLiteral("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='@' "
-                                       "stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'>") + body + "</svg>";
+                                       "stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'>"
+                                       "<rect x='1' y='1' width='22' height='22' rx='6' fill='@' fill-opacity='.14' stroke='none'/>"
+                                       "<g transform='translate(2 2) scale(.8333)'>") + body + "</g></svg>";
     svg.replace('@', color).replace("%surface", theme::BG1);
     QSvgRenderer r(svg);
     QIcon icon;
@@ -249,6 +261,7 @@ static QIcon glyphIcon(const char *body, const char *color) {
 
 namespace glyph {
 // Drawn for Centurion: plain geometric shapes on the 24 grid.
+static const char *LIVE = "<path d='M2 14h4l3-8 4 13 3-10 2 5h4'/><circle cx='19' cy='5' r='1.5' fill='@' stroke='none'/>";
 static const char *SCENE = "<path d='m12 2 10 5-10 5L2 7z'/><path d='m2 12 10 5 10-5M2 17l10 5 10-5'/>";
 static const char *POWER = "<path d='M13 2 5 14h6l-1 8 8-12h-6z'/>";
 static const char *CPU = "<rect x='6' y='6' width='12' height='12' rx='2'/><rect x='10' y='10' width='4' height='4' fill='@'/>"
@@ -273,7 +286,7 @@ QIcon sessionLockIcon(bool unlocked) {
     QByteArray body = unlocked ? "<path d='M8 10V7a4 4 0 0 1 8 0'/>" : "<path d='M8 10V7a4 4 0 0 1 8 0v3'/>";
     body += "<rect x='4' y='10' width='16' height='12' rx='3' fill='@'/>"
             "<circle cx='12' cy='14.5' r='1.35' fill='%surface' stroke='none'/>"
-            "<path d='M12 15.5V18' stroke='%surface' stroke-width='1.7'/>";
+            "<path d='M12 15.5V18' stroke='%surface' stroke-width='1.65'/>";
     return glyphIcon(body.constData(), unlocked ? theme::OK : theme::ACCENT);
 }
 
@@ -309,6 +322,8 @@ QIcon sessionLockIcon(bool unlocked) {
 }
 
 void Tray::rebuild() {
+    // clear() removes actions but leaves the submenu widgets parented to menu_.
+    qDeleteAll(menu_->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
     menu_->clear();
 
     // Scenes: the whole machine in one click; the component menus below stay
@@ -318,7 +333,7 @@ void Tray::rebuild() {
     if (!sceneNames.isEmpty()) {
         QMenu *sm = menu_->addMenu(glyphIcon(glyph::SCENE, theme::FG_DIM), tr("Scene"));
         for (const QString &n : sceneNames) {
-            QAction *a = sm->addAction(n);
+            QAction *a = sm->addAction(presetstorage::label(n));
             a->setCheckable(true);
             a->setChecked(n == eng->active());
             connect(a, &QAction::triggered, this, [this, eng, n] {
@@ -370,7 +385,7 @@ void Tray::rebuild() {
     const QStringList rnames = ryzen->savedProfileNames();
     if (rnames.isEmpty()) disabledEntry(rm, tr("(no saved profiles)"));
     for (const QString &n : rnames)
-        connect(rm->addAction(n), &QAction::triggered, this, [this, n] {
+        connect(rm->addAction(presetstorage::label(n)), &QAction::triggered, this, [this, n] {
             // Straight from the profile file, like a scene: loading it into the tab first replaced
             // unsaved values in the editor and could open a modal box behind the hidden window.
             if (!claimCooldown()) return;
@@ -392,7 +407,7 @@ void Tray::rebuild() {
         const QStringList inames = intel->savedProfileNames();
         if (inames.isEmpty()) disabledEntry(im, tr("(no saved profiles)"));
         for (const QString &n : inames)
-            connect(im->addAction(n), &QAction::triggered, this, [this, n] {
+            connect(im->addAction(presetstorage::label(n)), &QAction::triggered, this, [this, n] {
                 if (!claimCooldown()) return;
                 win_->scenes()->applyCpuProfile(n, false, [this, n](bool ok, const QString &m) {
                     notify(tr("CPU undervolt"), ok ? tr("Profile '%1' applied.").arg(n) : tr("Profile '%1': %2").arg(n, m));
@@ -413,7 +428,7 @@ void Tray::rebuild() {
     const QString def = nv->defaultProfileName();
     if (nnames.isEmpty()) disabledEntry(nm, tr("(no saved profiles)"));
     for (const QString &n : nnames)
-        connect(nm->addAction(n == def ? n + "  ★" : n), &QAction::triggered, this, [this, nv, n] {
+        connect(nm->addAction(presetstorage::label(n) + (n == def ? QStringLiteral("  ★") : QString())), &QAction::triggered, this, [this, nv, n] {
             if (!claimCooldown()) return;
             nv->applyNamedProfile(n);
             notify(tr("GPU Curve"), tr("Applying profile '%1'…").arg(n));
@@ -430,7 +445,7 @@ void Tray::rebuild() {
     OptimizeTab *opt = win_->optimize();
     const QString game = opt->gamePreset();
     for (const QString &n : opt->presetNames())
-        connect(om->addAction(n == game ? n + "  ★" : n), &QAction::triggered, this, [this, opt, n] {
+        connect(om->addAction(opt->presetDisplayName(n) + (n == game ? QStringLiteral("  ★") : QString())), &QAction::triggered, this, [this, opt, n] {
             if (!claimCooldown()) return;
             if (opt->applyNamedPreset(n)) notify(tr("Optimizations"), tr("Applying preset '%1'…").arg(n));
             else notify(tr("Optimizations"), tr("Preset '%1' has nothing applicable here.").arg(n));
@@ -444,6 +459,8 @@ void Tray::rebuild() {
         notify(tr("Optimizations"), tr("Restoring original values…"));
     });
     om->setEnabled(!opt->busy());
+
+    if (auto *reactive = win_->reactiveLighting()) reactive->addMenuActions(menu_, glyphIcon(glyph::LIVE, theme::ACCENT));
 
     // Keyboard lighting (Spectrum controller) — immediate, no cooldown needed.
     if (LightingTab *lt = win_->lighting()) {

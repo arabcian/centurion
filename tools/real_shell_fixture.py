@@ -119,12 +119,21 @@ def validate(out, args, pages):
     return data
 
 
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as source:
+        for chunk in iter(lambda: source.read(128 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def compare_baseline(out, baseline, data):
     # Strict candidate identity, never creates/updates approved baselines.
     expected = {p.name for p in baseline.glob('*.png')}
     if expected != set(data['screenshots']):
         raise ValueError('baseline screenshot set differs')
-    changed = [n for n in data['screenshots'] if hashlib.sha256((out/n).read_bytes()).digest() != hashlib.sha256((baseline/n).read_bytes()).digest()]
+    changed = [name for name in data['screenshots']
+               if file_sha256(out / name) != file_sha256(baseline / name)]
     if changed:
         raise ValueError('baseline changed: ' + ', '.join(changed))
 
@@ -133,7 +142,7 @@ def fixture_digest(root):
     result={}
     for p in sorted(root.rglob('*')):
         if p.is_symlink(): result[str(p.relative_to(root))]=('link',os.readlink(p))
-        elif p.is_file(): result[str(p.relative_to(root))]=('file',hashlib.sha256(p.read_bytes()).hexdigest())
+        elif p.is_file(): result[str(p.relative_to(root))]=('file',file_sha256(p))
         elif p.is_dir(): result[str(p.relative_to(root))]=('dir',)
         else: raise ValueError('unexpected fixture entry')
     return result

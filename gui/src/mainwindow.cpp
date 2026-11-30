@@ -1,3 +1,4 @@
+#include "consolelog.h"
 #include "privileged.h"
 #include "mainwindow.h"
 #include <QFile>
@@ -17,6 +18,7 @@
 #include "inteltab.h"
 #include "lighting.h"
 #include "lightingtab.h"
+#include "reactivelighting.h"
 #include "nvidiatab.h"
 #include "optimizetab.h"
 #include "ryzentab.h"
@@ -191,10 +193,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     }
     optimize_ = new OptimizeTab;
     tabs_->addTab(optimize_, tr("Optimizations"));
+    if (lighting::lampArrayPresent()) reactiveLighting_ = new ReactiveLighting(this);
     // Per-key RGB keyboard (Legion Gen10 Spectrum controller) — only when present.
     if (lighting::present()) {
         lighting_ = new LightingTab;
         tabs_->addTab(lighting_, tr("Lighting"));
+        if (reactiveLighting_)
+            static_cast<QVBoxLayout *>(lighting_->layout())->insertWidget(2, reactiveLighting_->controls(lighting_));
         // Fn+Space cycles the brightness inside the EC; its WMI notification (d0 and e8, both per press) is the
         // only sign of it. Coalesced, and late enough for the controller to report the new level.
         auto *acpi = new AcpiEvents(this);
@@ -207,8 +212,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         });
     } else if (lighting::zone4Present()) {
         // Older 4-zone RGB keyboard: its own, much smaller page under the same tab name.
-        tabs_->addTab(new Zone4Tab, tr("Lighting"));
+        auto *zone = new Zone4Tab;
+        tabs_->addTab(zone, tr("Lighting"));
+        if (reactiveLighting_)
+            static_cast<QVBoxLayout *>(zone->layout())->insertWidget(1, reactiveLighting_->controls(zone));
+    } else if (reactiveLighting_) {
+        auto *page = new QWidget;
+        auto *layout = new QVBoxLayout(page);
+        layout->addWidget(reactiveLighting_->controls(page));
+        layout->addStretch();
+        tabs_->addTab(page, tr("Lighting"));
     }
+    if (reactiveLighting_) reactiveLighting_->restoreSaved();
     health_ = new HealthTab;
     tabs_->addTab(health_, tr("Health"));
     // Settings that calibration and Autotune never touch live with the system tools, not on Optimizations.
@@ -987,6 +1002,7 @@ void MainWindow::sampleOperations() {
 
 void MainWindow::showOperations() {
     QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("activeOperations"));
     dialog.setWindowTitle(tr("Active operations"));
     auto *layout = new QVBoxLayout(&dialog);
     auto *note = new QLabel(tr("Includes actual privileged helper lifetimes and existing GUI operation states; external jobs may not appear here."));
@@ -1078,6 +1094,7 @@ void MainWindow::runSafeMode() {
     home_->setAllFansAuto();
     const QString tool = QStandardPaths::findExecutable(QStringLiteral("centurion-safe-mode"));
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     p->setProcessChannelMode(QProcess::MergedChannels);
     connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus st) {
         safeModeRunning_ = false;

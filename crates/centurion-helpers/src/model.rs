@@ -138,8 +138,8 @@ pub fn ctx_func(space: &Space, cfg: &[(String, String)], ctxs: &[(f64, Cfg)]) ->
 /// Utility cost of leaving the reference (same modesty as autotune's default).
 pub fn modest_cost(reference: &str, value: &str) -> f64 { -0.1 * (0.2 + 0.1 * dose_dist(reference, value).unwrap_or(1.0)) }
 
-/// Measured values plus geometric midpoints between neighbours (whole numbers only).
-pub fn with_mids(reference: &str, values: &[String]) -> Vec<String> {
+/// Measured values plus geometric midpoints snapped to multiples of `step`.
+pub fn with_mids(reference: &str, values: &[String], step: i64) -> Vec<String> {
     let Ok(r) = reference.trim().parse::<i64>() else { return values.to_vec() };
     let mut nums: Vec<i64> = vec![r];
     for v in values { match v.trim().parse::<i64>() { Ok(x) => nums.push(x), Err(_) => return values.to_vec() } }
@@ -149,7 +149,8 @@ pub fn with_mids(reference: &str, values: &[String]) -> Vec<String> {
         let (a, b) = (w[0], w[1]);
         // No dose between "off" (0) and a setting: 0 is a mode, not the end of the ladder.
         if a <= 0 || b - a < 2 { continue; }
-        let mid = (((a as f64 + 1.0) * (b as f64 + 1.0)).sqrt() - 1.0).round() as i64;
+        let mid = ((a as f64 + 1.0) * (b as f64 + 1.0)).sqrt() - 1.0;
+        let mid = ((mid / step as f64).round() * step as f64) as i64;
         let s = mid.to_string();
         if mid > a && mid < b && !out.contains(&s) { out.push(s); }
     }
@@ -2191,7 +2192,7 @@ mod tests {
         let keys: Vec<String> = factors.iter().map(|f| f.key.clone()).collect();
         let cands: Vec<Vec<(String, f64)>> = factors.iter().map(|f| {
             let mut v = vec![(f.reference.clone(), 0.0)];
-            for x in with_mids(&f.reference, &f.values) { let cst = modest_cost(&f.reference, &x); v.push((x, cst)); }
+            for x in with_mids(&f.reference, &f.values, 1) { let cst = modest_cost(&f.reference, &x); v.push((x, cst)); }
             v
         }).collect();
         let prob = Problem::new(&joint, keys, cands, Vec::new(), RISK_Z, 0.03, Vec::new());
@@ -2264,14 +2265,22 @@ mod tests {
         assert!(s.parse(&[c("cpu.x", "500")], true).is_none() && s.parse(&[c("nope", "1")], true).is_none() && s.parse(&[c("nope", "1")], false).is_some());
         let d = sub(&Func::of(p160.clone()), &Func::of(p40));
         assert_eq!((d.0.len(), d.0[1].1), (2, -1.0));
-        assert_eq!(with_mids("128", &["256".into(), "1024".into()]).len(), 4);
-        assert_eq!(with_mids("2000", &["0".into(), "1000".into()]), vec!["0", "1000", "1414"], "nothing between off and a dose");
+        assert_eq!(with_mids("128", &["256".into(), "1024".into()], 1).len(), 4);
+        assert_eq!(with_mids("2000", &["0".into(), "1000".into()], 1), vec!["0", "1000", "1414"], "nothing between off and a dose");
         assert_eq!(dose_dist("0", "15000"), None);
         assert!((dose_dist("64", "128").unwrap() - (129f64 / 65.0).log2()).abs() < 1e-9);
         assert!(norm_cdf(0.0) - 0.5 < 1e-6 && norm_cdf(3.0) > 0.99);
         assert!(modest_cost("1", "8") < modest_cost("1", "2"));
         assert_eq!(s.step_value(0, 1), "160");
         assert_eq!(s.step_value(0, 2), "5");
+    }
+
+    #[test]
+    fn dose_midpoints_follow_the_requested_grid() {
+        let levels = ["400".into()];
+        assert_eq!(with_mids("284", &levels, 1), ["400", "337"]);
+        assert_eq!(with_mids("284", &levels, 4), ["400", "336"]);
+        assert_eq!(with_mids("284", &levels, 1000), ["400"]);
     }
 
     /// The symmetric-polynomial kernel equals the sum over explicit pairs and triples.

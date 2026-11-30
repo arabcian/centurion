@@ -67,6 +67,9 @@ pub struct Lamp {
     pub purposes: u32,
     /// HID keyboard usage the lamp sits under, 0 = not on a key.
     pub key: u8,
+    /// Maximum red, green, blue and overall intensity values for this lamp.
+    pub levels: [u8; 4],
+    pub programmable: bool,
 }
 
 pub struct LampArray {
@@ -112,7 +115,9 @@ impl LampArray {
     pub fn lamps(&self) -> Result<Vec<Lamp>> {
         (0..self.count).map(|i| {
             self.set(&[LAMP_REQUEST, i as u8, (i >> 8) as u8])?;
-            parse_lamp(&self.get(LAMP_RESPONSE, 29)?)
+            let lamp = parse_lamp(&self.get(LAMP_RESPONSE, 29)?)?;
+            if lamp.id != i { return Err(Error::BadReport("unexpected LampAttributesResponse lamp ID")); }
+            Ok(lamp)
         }).collect()
     }
 
@@ -120,9 +125,12 @@ impl LampArray {
     pub fn set_autonomous(&self, on: bool) -> Result<()> { self.set(&control(on)) }
 
     /// One frame: a colour per lamp, in lamp-id order.
-    pub fn show(&self, colors: &[Rgb]) -> Result<()> {
-        if colors.len() != self.count as usize { return Err(Error::Range("one colour per lamp")); }
-        frame_reports(colors).iter().try_for_each(|r| self.set(r))
+    pub fn show(&self, lamps: &[Lamp], colors: &[Rgb]) -> Result<()> {
+        if lamps.len() != self.count as usize || colors.len() != lamps.len() {
+            return Err(Error::Range("one colour per lamp"));
+        }
+        let colors: Vec<_> = lamps.iter().zip(colors).map(|(lamp, color)| rgbi(lamp, *color)).collect();
+        frame_reports(&colors).iter().try_for_each(|r| self.set(r))
     }
 }
 
@@ -138,14 +146,15 @@ pub fn restore_autonomous_fd(fd: i32) {
 fn parse_lamp(b: &[u8]) -> Result<Lamp> {
     if b.len() < 29 || b[0] != LAMP_RESPONSE { return Err(Error::BadReport("LampAttributesResponse")); }
     let u32_at = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
-    Ok(Lamp { id: u16::from_le_bytes([b[1], b[2]]), x: u32_at(3), y: u32_at(7), z: u32_at(11), purposes: u32_at(19), key: b[28] })
+    Ok(Lamp { id: u16::from_le_bytes([b[1], b[2]]), x: u32_at(3), y: u32_at(7), z: u32_at(11), purposes: u32_at(19), key: b[28],
+              levels: [b[23], b[24], b[25], b[26]], programmable: b[27] != 0 })
 }
 
 /// Reports for one frame. Runs of 8+ equal colours go as one range update, everything else as
 /// multi updates of 8 lamps; only the last report carries "update complete", so the frame shows at once.
-pub fn frame_reports(colors: &[Rgb]) -> Vec<Vec<u8>> {
+fn frame_reports(colors: &[[u8; 4]]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
-    let mut pending: Vec<(u16, Rgb)> = Vec::new();
+    let mut pending: Vec<(u16, [u8; 4])> = Vec::new();
     let mut i = 0;
     while i < colors.len() {
         let mut j = i + 1;
@@ -165,23 +174,34 @@ pub fn frame_reports(colors: &[Rgb]) -> Vec<Vec<u8>> {
     out
 }
 
-fn rgbi(c: Rgb) -> [u8; 4] { [c.0, c.1, c.2, 1] }
+fn rgbi(lamp: &Lamp, color: Rgb) -> [u8; 4] {
+    let [red, green, blue, intensity] = lamp.levels;
+    let scale = |value: u8, max: u8| ((u16::from(value) * u16::from(max) + 127) / 255) as u8;
+    if lamp.programmable {
+        let r = scale(color.0, red);
+        let g = scale(color.1, green);
+        let b = scale(color.2, blue);
+        [r, g, b, if r | g | b == 0 { 0 } else { intensity }]
+    } else {
+        [0, 0, 0, scale(color.0.max(color.1).max(color.2), intensity)]
+    }
+}
 
-fn range(first: u16, last: u16, c: Rgb) -> Vec<u8> {
+fn range(first: u16, last: u16, c: [u8; 4]) -> Vec<u8> {
     let mut b = vec![RANGE_UPDATE, 0];
     b.extend(first.to_le_bytes());
     b.extend(last.to_le_bytes());
-    b.extend(rgbi(c));
+    b.extend(c);
     b
 }
 
-fn multi(lamps: &[(u16, Rgb)]) -> Vec<u8> {
+fn multi(lamps: &[(u16, [u8; 4])]) -> Vec<u8> {
     let mut b = vec![0u8; 3 + 2 * MULTI_LAMPS + 4 * MULTI_LAMPS];
     b[0] = MULTI_UPDATE;
     b[1] = lamps.len() as u8;
     for (k, (id, c)) in lamps.iter().enumerate() {
         b[3 + 2 * k..5 + 2 * k].copy_from_slice(&id.to_le_bytes());
-        b[19 + 4 * k..23 + 4 * k].copy_from_slice(&rgbi(*c));
+        b[19 + 4 * k..23 + 4 * k].copy_from_slice(c);
     }
     b
 }
@@ -222,8 +242,24 @@ mod tests {
         let mut b = vec![3u8, 0, 0];
         for v in [21_800u32, 67_000, 10_000, 0, 1] { b.extend(v.to_le_bytes()); }
         b.extend([0xff, 0xff, 0xff, 1, 1, 0x29]);
-        assert_eq!(parse_lamp(&b).unwrap(), Lamp { id: 0, x: 21_800, y: 67_000, z: 10_000, purposes: 1, key: 0x29 });
+        assert_eq!(parse_lamp(&b).unwrap(), Lamp { id: 0, x: 21_800, y: 67_000, z: 10_000, purposes: 1, key: 0x29, levels: [255, 255, 255, 1], programmable: true });
         assert!(parse_lamp(&b[..20]).is_err());
+    }
+
+    #[test]
+    fn encodes_each_lamps_supported_levels() {
+        let mut lamp = Lamp { id: 0, x: 0, y: 0, z: 0, purposes: 0, key: 0,
+                              levels: [7, 0, 15, 32], programmable: true };
+        assert_eq!(rgbi(&lamp, Rgb(255, 255, 128)), [7, 0, 8, 32]);
+        assert_eq!(rgbi(&lamp, Rgb(0, 255, 0)), [0, 0, 0, 0]);
+        let mut colors = vec![rgbi(&lamp, Rgb(255, 255, 128)); 8];
+        lamp.programmable = false;
+        assert_eq!(rgbi(&lamp, Rgb(0, 128, 0)), [0, 0, 0, 16]);
+        colors.push(rgbi(&lamp, Rgb(255, 255, 128)));
+        let reports = frame_reports(&colors);
+        assert_eq!(reports.len(), 2);
+        assert_eq!(&reports[0][6..10], &[7, 0, 8, 32]);
+        assert_eq!(&reports[1][19..23], &[0, 0, 0, 32]);
     }
 
     #[test]
@@ -234,16 +270,16 @@ mod tests {
 
     #[test]
     fn uniform_frame_is_one_range_update() {
-        let r = frame_reports(&[Rgb(1, 2, 3); 319]);
+        let r = frame_reports(&[[1, 2, 3, 1]; 319]);
         assert_eq!(r, vec![vec![5, 1, 0, 0, 0x3e, 0x01, 1, 2, 3, 1]]);
     }
 
     #[test]
     fn mixed_frame() {
         // 3 single lamps, a run of 10, 1 single: one range + one multi (4 lamps), complete on the last.
-        let mut c = vec![Rgb(9, 0, 0), Rgb(0, 9, 0), Rgb(0, 0, 9)];
-        c.extend([Rgb(5, 5, 5); 10]);
-        c.push(Rgb(7, 7, 7));
+        let mut c = vec![[9, 0, 0, 1], [0, 9, 0, 1], [0, 0, 9, 1]];
+        c.extend([[5, 5, 5, 1]; 10]);
+        c.push([7, 7, 7, 1]);
         let r = frame_reports(&c);
         assert_eq!(r.len(), 2);
         assert_eq!(r[0], vec![5, 0, 3, 0, 12, 0, 5, 5, 5, 1]);
@@ -257,7 +293,7 @@ mod tests {
 
     #[test]
     fn multi_updates_split_by_eight() {
-        let c: Vec<Rgb> = (0..20u8).map(|i| Rgb(i, 0, 0)).collect();
+        let c: Vec<_> = (0..20u8).map(|i| [i, 0, 0, 1]).collect();
         let r = frame_reports(&c);
         assert_eq!(r.iter().map(|m| m[1]).collect::<Vec<_>>(), vec![8, 8, 4]);
         assert_eq!(r.iter().map(|m| m[2]).collect::<Vec<_>>(), vec![0, 0, UPDATE_COMPLETE]);

@@ -1,4 +1,5 @@
 #include "prewrite.h"
+#include "consolelog.h"
 
 #include "notify.h"
 #include "privileged.h"
@@ -59,6 +60,7 @@ void backupThen(const QString &what, QObject *context, std::function<void()> the
 
     // Owned by the application, not by the caller: it must finish even if the dialog that asked is closed.
     auto *p = new QProcess(QCoreApplication::instance());
+    consolelog::watch(p, QJsonDocument(req).toJson(QJsonDocument::Compact));
     QObject::connect(p, &QProcess::finished, p, [p, done](int, QProcess::ExitStatus) {
         QJsonObject reply;
         for (const QByteArray &line : p->readAllStandardOutput().split('\n')) {

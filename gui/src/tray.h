@@ -35,5 +35,6 @@ private:
     bool cooldown_ = false;
     QTimer adminRelease_;       // drops the keyboard's administrator rights 1 minute after the menu closes
     bool adminFromTray_ = false;
-    QStringList deferred_;  // one line per alert held while a game ran
+    quint64 deferredCount_ = 0;
+    QStringList deferred_;  // first alerts shown in the post-game summary
 };

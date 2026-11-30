@@ -58,9 +58,11 @@ A scene is a **name for a whole setup**. It stores power profile, firmware limit
 
 **Automatic switching:** tick *Switch scenes with the power source*, choose a scene for AC and for battery. The tray has *Pause scenes* — while paused nothing is written automatically, even on plug / unplug.
 
+**Automatic app and game rules:** choose a running process or games that request Feral GameMode, then select a power-profile scene. On AC power, the first matching rule temporarily applies its power profile. Centurion returns to the AC scene when no rule matches. The editor can create scenes for the standard power profiles and activate the selected AC scene using the usual automatic switching checks.
+
 **Game start:** Optimizations → Game launch → *System at game start*: the first game switches to the chosen scene, the last exit switches back.
 
-**Shortcut:** click the *Shortcut* field of a scene, press a key combination (e.g. Ctrl+Alt+1) and *Save*. The key is registered with the desktop's global-shortcuts portal (KDE Plasma 5.27+, GNOME 48+, Hyprland); the desktop may ask you to confirm it and can change it later in its own shortcut settings — the line under the field shows the key it actually uses. Where the portal offers it (interface version 2), *Change on desktop…* next to the field opens that dialog directly. Without the portal, bind `centurion-gamemode SCENE "Name"` in the desktop's shortcut settings instead. A copied scene starts without a shortcut.
+**Shortcut:** click the *Shortcut* field of a scene, press a key combination (e.g. Ctrl+Alt+1) and *Save*. To replace it, enter the new combination and save again. Centurion renews its portal session immediately. Confirm the desktop prompt if it opens. The line under the field shows the key the desktop assigned. Where the portal offers it (interface version 2), *Change on desktop…* opens its shortcut dialog directly. Without the portal, bind `centurion-gamemode SCENE "Name"` in the desktop's shortcut settings instead. A copied scene starts without a shortcut.
 
 **In games (MangoHud):** tick *Show the active scene and power profile in games* under Automatic switching. It adds a marked block to `~/.config/MangoHud/MangoHud.conf` (`custom_text=Centurion` + `exec=cat $XDG_RUNTIME_DIR/centurion-overlay`, a file Centurion keeps current while it runs — empty when it is not running), shown from the next game start. Blocks added by older versions run `centurion-gamemode OVERLAY` instead and keep working; untick and tick again for the new form. MangoHud runs `exec` only with `legacy_layout=0`, which draws only the listed elements, so when your file does not use that layout the block also lists MangoHud's defaults (GPU, CPU, FPS, frame time). Unticking removes the block and leaves the file as it was.
 
@@ -151,6 +153,8 @@ Shows kernel parameters that help (ASPM, THP, amdgpu mask…) as copy-paste text
 
 ## 8. Lighting (Spectrum and 4-zone keyboards)
 
+Spectrum saves the keyboard layout after the first successful read. Later visits can show a grey, read-only preview while Centurion is locked or keyboard access is unavailable. Ordinary reloads reuse the saved map for the same controller. Use **Detect layout again** after replacing the keyboard.
+
 1. Pick one of the 6 hardware **profiles**.
 2. Select keys: click, drag, Ctrl / Shift to add.
 3. **Paint selection** (static colour) or add an **effect** (colour change, pulse, wave, rain, ripple, type lighting, rainbow…) with speed, direction, colours.
@@ -160,6 +164,28 @@ Shows kernel parameters that help (ASPM, THP, amdgpu mask…) as copy-paste text
 Apply when finished — do not apply in a loop (writes go to non-volatile memory).
 
 **4-zone RGB keyboards** (older Legion 5 / LOQ / IdeaPad Gaming) get a smaller Lighting tab: effect (static, breath, wave, smooth), brightness, speed and four zone colours, then **Apply**. The keyboard cannot be read back, so the tab shows what it applied last.
+
+On keyboards with a supported **LampArray** interface, select **Live lighting** in the Lighting tab or tray.
+Centurion remembers the effect and starts it again at the next launch, at login too (choose **Off** to stop that); if the
+sound server or the password prompt is not ready yet, it tries again for a few seconds before it reports a problem.
+
+- No key goes dark while an effect runs: a key the effect leaves unlit glows dimly in the complement of the colour the
+  effect paints there (screen effects: in the picture's leading colour). Quiet playback is raised automatically, up to
+  twice, so the bars and accents stay bright at low volume; silence stays silence. Fades, falls and drifts run in real
+  time, so an effect looks the same whatever update rate the keyboard allows, and a frame is drawn as soon as new sound or
+  a new screen picture arrives.
+
+- **Audio reactive** uses the default playback monitor and turns the keyboard into a 16-band graphic equalizer: rainbow bars rise from the bottom row, each capped by a peak marker in the complementary colour (four-zone keyboards show four coloured zones). Install `parec` (PulseAudio tools) and use PulseAudio or PipeWire's PulseAudio-compatible server.
+- **Screen color sync** samples the primary screen on X11. On Wayland it uses the desktop's ScreenCast portal and needs `gst-launch-1.0` with GStreamer's PipeWire element (`pipewiresrc`: Arch `gst-plugin-pipewire`, Debian / Ubuntu `gstreamer1.0-pipewire` and `gstreamer1.0-tools`, Fedora `pipewire-gstreamer`, Gentoo `media-video/pipewire[gstreamer]`). The desktop asks which screen to share **the first time only**: Centurion asks the portal to remember the choice and keeps its token in `~/.config/centurion/screen-restore-token` (readable by you only), so the effect starts silently at the next launch, at login too. Delete that file to be asked again, or revoke the permission in the desktop's settings. The desktop asks again whenever it can no longer restore the choice (the screen is gone, the permission was withdrawn). Only monitors are offered. Sway and other wlroots desktops need no token: set `chooser_type=none` and `output_name=<screen>` under `[screencast]` in `~/.config/xdg-desktop-portal-wlr/config`. Without GStreamer, a build with Qt Multimedia 6.8 or newer uses Qt's own capture, which asks every time (`CENTURION_SCREEN_BACKEND=qt` forces it). The screen modes favour coloured details over grey areas and saturate and brighten the colours for the LEDs.
+- **Bass bloom** expands a glow from the keyboard center as bass gets louder, shading from a pink core to a blue rim, with treble sparks. **Screen edge glow** follows the bottom strip of the display across the keyboard.
+- **Sound loom** scrolls a short history of bass, mids and treble across the keys as three threads in contrasting colours. **Stereo wings** opens two complementary wings (cyan to violet on the left, amber to magenta on the right), following each playback channel independently. The audio effects' colours keep turning, faster while the music is loud.
+- **Motion embers** catches moving objects in their screen colours and lets their trails cool down. **Stained glass** picks a leading hue in each screen region, bringing coloured accents through muted backgrounds.
+- **Cross echo** sends amber bass and blue percussion waves from opposite sides. **Vinyl groove** advances a copper rim light on bass hits and fades toward silver on treble. **Pendulum** swings a light across the keys at the estimated tempo.
+- **Chord garden** grows coloured stems from sustained pitch classes detected in playback. **Rhythm weave** uses the bass pulse to estimate a four-beat cycle and highlights repeated hits in gold and new hits in purple.
+- **Panoramic compass** follows broad horizontal or vertical screen motion. **Scene curtain** wipes to the new palette on large image changes. **Ink contour** traces strong contrast edges, **Shadow theatre** darkens silhouettes against brighter areas, and **Depth of field** lights regions with strong local detail.
+- **Spiral rainbow** rotates two bright arms around the keyboard center. Per-key profile editors also offer the firmware's **Spiral rainbow** effect.
+- Legion Gen 10 (048D:C193): the keyboard accepts live frames but shows them only when **Dynamic Lighting** is enabled in the BIOS; with it off the stored effect keeps running.
+- Switch between effects using the same input directly. Choose **Off** before switching between audio, screen and the animations. Stopping the stream returns control to the stored effect. Live frames stay in memory and use local udev access to the keyboard.
 
 ## 9. Health
 
@@ -301,6 +327,21 @@ Other notifications (a game detected, a scene switched, fans put back to Auto) a
 - **Automatic** — the configuration is backed up on its own when the newest one in the folder is older than the set interval (default 7 days; no password; only `…-auto` archives are pruned, keep-newest count). A system image needs the password, so Centurion only **reminds** you (tray, at most once a day) when the newest image is older than the interval you set (default 30 days, 0 = off).
 - **Compare two…** — select two *Centurion configuration* archives (Ctrl+click); they are put in time order. **Compare with now…** — one archive against the configuration as it is now ("what did I change since this backup?"). A window lists, under *Changed / Added / Removed*, each file and inside it the keys that changed (JSON, `.ini`, and KEY=value files such as a kernel `.config` — `# CONFIG_X is not set` counts — `conf.d` or `make.conf`), or the lines removed and added for other text. When both have a system profile, *Packages* shows installed packages added, removed and at another version. Logs and per-boot facts (mounts, loaded modules) are not compared; files that cannot be read now are listed apart rather than as removed. A filter box and **Copy as text**. Reads only, restores nothing.
 - **Before firmware writes** — the BIOS memory timings, BIOS CPU OC, GPU MUX mode and a forced iGPU-only switch persist in firmware and always ask for the password. Right before each one, the configuration is copied to the same folder as `…-pre-memtiming`, `…-pre-biosoc`, `…-pre-gpumux` or `…-pre-igpu` (no password; a system profile is included when the Backup page has it ticked). Only the newest 5 of these copies are kept. If the copy fails, the write still goes ahead and a notification says why.
+
+### Console
+Health → Maintenance → **Console** shows what a terminal would show if every command Centurion runs had been typed
+there: each program's command line (`$ …`, with a `#N name` tag so the lines of programs running at the same time
+can be told apart), the request it was sent on its standard input (`< {"op": …}`), every line it printed (standard
+error in amber), and how it ended (exit code and time taken, red when it failed or could not start). Programs started
+on their own (a scene's command, game hooks) show only their command line. Centurion's own warnings and messages are
+listed too, and still reach the terminal it was started from.
+
+- **Search** (Ctrl+F) marks every match; **Enter** / **Shift+Enter** (or the arrows) step to the next / previous one,
+  wrapping around, and the counter shows *n / total*. The newest match is selected first. Not case-sensitive.
+- **Clear** empties the console; programs still running keep adding their lines.
+- Kept in memory for the session only (the last 20 000 lines, at most 128 KiB of output per program and channel;
+  raw data such as live-lighting screen or audio capture is replaced by one note), never written to disk. The unlock PIN, backup passphrases and other `pin` / `passphrase` / `password` / `secret` /
+  `token` values in requests and replies, and age secret keys, are shown as `***`.
 
 ## 10. Command-line cheat sheet
 

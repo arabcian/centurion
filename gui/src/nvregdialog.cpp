@@ -1,4 +1,5 @@
 #include "nvregdialog.h"
+#include "consolelog.h"
 
 #include "privileged.h"
 #include "theme.h"
@@ -63,6 +64,7 @@ NvRegDialog::NvRegDialog(QWidget *parent) : QDialog(parent) {
 void NvRegDialog::load() {
     apply_->setEnabled(false);
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     QTimer::singleShot(12000,p,[p]{ if(p->state()!=QProcess::NotRunning)p->kill(); });
     connect(p,&QProcess::errorOccurred,this,[this,p](QProcess::ProcessError e){ if(e==QProcess::FailedToStart){status_->setText(tr("Driver option discovery failed.")); p->deleteLater();} });
     connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus exit) {

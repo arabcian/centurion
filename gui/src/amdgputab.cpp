@@ -1,3 +1,4 @@
+#include "presetstorage.h"
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "amdgputab.h"
@@ -163,6 +164,7 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     connect(capabilities, &QPushButton::clicked, this, [this] {
         if (!card()) return;
         QDialog dlg(this);
+        dlg.setObjectName(QStringLiteral("amdGpuCapabilities"));
         dlg.setWindowTitle(tr("AMD GPU — Reported Capabilities"));
         dlg.resize(620, 480);
         auto *layout = new QVBoxLayout(&dlg);
@@ -290,6 +292,7 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     bottom->addSpacing(12);
     bottom->addWidget(new QLabel(QStringLiteral("Profile")));
     profileCombo_ = new QComboBox;
+    profileCombo_->setToolTip(tr("✓ Saved profile"));
     profileCombo_->setMinimumWidth(140);
     bottom->addWidget(profileCombo_);
     auto *bLoad = new QPushButton(QStringLiteral("Load")), *bSave = new QPushButton(QStringLiteral("Save…")),
@@ -955,6 +958,7 @@ void AmdGpuTab::processVram() {
     }
     const Card selected = *card();
     QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("amdGpuProcesses"));
     dialog.setWindowTitle(tr("GPU usage by process — %1").arg(selected.label));
     auto *layout = new QVBoxLayout(&dialog);
     auto *summary = new QLabel(tr("Reading a snapshot…"));
@@ -1009,7 +1013,7 @@ void AmdGpuTab::processVram() {
 
 void AmdGpuTab::frequencyOverview() {
     if (!card()) return;
-    QDialog dialog(this); dialog.setWindowTitle(tr("AMD GPU Frequency Overview")); dialog.resize(680, 480);
+    QDialog dialog(this); dialog.setObjectName(QStringLiteral("amdGpuFrequency")); dialog.setWindowTitle(tr("AMD GPU Frequency Overview")); dialog.resize(680, 480);
     auto *layout = new QVBoxLayout(&dialog);
     layout->addWidget(muted(card()->label + QStringLiteral(" · ") + card()->pciId));
     const Card selected = *card();
@@ -1355,14 +1359,14 @@ QStringList AmdGpuTab::savedProfileNames() const {
 
 void AmdGpuTab::reloadProfiles() {
     profileCombo_->clear();
-    profileCombo_->addItems(savedProfileNames());
+    for (const QString &name : savedProfileNames()) profileCombo_->addItem(presetstorage::label(name), name);
 }
 
 void AmdGpuTab::saveProfile() {
     if (!card()) return;
     bool ok = false;
     const QString name = QInputDialog::getText(this, QStringLiteral("Save profile"), QStringLiteral("Name:"), QLineEdit::Normal,
-                                               profileCombo_->currentText(), &ok).trimmed();
+                                               profileCombo_->currentData().toString(), &ok).trimmed();
     static const QRegularExpression valid(QStringLiteral("^[\\w .-]{1,40}\\z"));
     if (!ok || name.isEmpty()) return;
     if (!valid.match(name).hasMatch() || name.startsWith('.')) { status(QStringLiteral("✗ Use letters, digits, space, . _ -"), theme::DANGER); return; }
@@ -1375,12 +1379,12 @@ void AmdGpuTab::saveProfile() {
         return;
     }
     reloadProfiles();
-    profileCombo_->setCurrentText(name);
+    if (const int index = profileCombo_->findData(name); index >= 0) profileCombo_->setCurrentIndex(index);
     status(QStringLiteral("✓ Saved \"%1\"").arg(name), theme::OK);
 }
 
 void AmdGpuTab::loadProfile() {
-    const QString name = profileCombo_->currentText();
+    const QString name = profileCombo_->currentData().toString();
     if (name.isEmpty() || !card()) return;
     const QJsonObject doc = QJsonDocument::fromJson(readFile(profilesDir() + '/' + name + QStringLiteral(".json"))).object();
     const QString savedId = doc.value(QStringLiteral("pci_id")).toString();
@@ -1399,7 +1403,7 @@ void AmdGpuTab::loadProfile() {
 }
 
 void AmdGpuTab::deleteProfile() {
-    const QString name = profileCombo_->currentText();
+    const QString name = profileCombo_->currentData().toString();
     if (name.isEmpty() || QMessageBox::question(this, QStringLiteral("Delete profile"), QStringLiteral("Delete \"%1\"?").arg(name)) != QMessageBox::Yes) return;
     QFile::remove(profilesDir() + '/' + name + QStringLiteral(".json"));
     reloadProfiles();

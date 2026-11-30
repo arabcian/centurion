@@ -60,7 +60,9 @@
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
+#include <QShortcut>
 #include <QStandardPaths>
+#include <QTabWidget>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QMenu>
@@ -202,7 +204,7 @@ void restoreTable(QTreeWidget *tree,const TableViewState &state) {
 // per-row widgets and the filter never invokes a diagnostic or hardware read.
 void exploreHardware(QWidget *owner, diag::Table table, std::shared_ptr<QJsonObject> state, QString requestedKey) {
     // The frozen table and state outlive a report replacement in the nested event loop.
-    QDialog dlg; dlg.setWindowTitle(table.title); dlg.resize(960, 640);
+    QDialog dlg; dlg.setObjectName(QStringLiteral("diagnosticTable")); dlg.setWindowTitle(table.title); dlg.resize(960, 640);
     QObject::connect(owner, &QObject::destroyed, &dlg, &QDialog::reject);
     auto *layout = new QVBoxLayout(&dlg);
     auto *search = new QLineEdit;
@@ -295,7 +297,7 @@ void exploreHardware(QWidget *owner, diag::Table table, std::shared_ptr<QJsonObj
 // methods, helper commands or extra diagnostic scans are invoked.
 void inspectAcpiNotifications(QWidget *owner, const diag::Table &inventory, std::shared_ptr<QJsonObject> state) {
     auto tr=[](const char *s){return QCoreApplication::translate("diag",s);};
-    QDialog dlg; dlg.setWindowTitle(tr("Live ACPI notifications"));dlg.resize(960,640);
+    QDialog dlg; dlg.setObjectName(QStringLiteral("liveAcpiNotifications")); dlg.setWindowTitle(tr("Live ACPI notifications"));dlg.resize(960,640);
     QObject::connect(owner,&QObject::destroyed,&dlg,&QDialog::reject);
     auto *layout=new QVBoxLayout(&dlg);
     layout->addWidget(text(tr("Events are received only while this viewer is open. Device links use exact identifiers in the captured inventory; they are not proof of historical binding or cause."),"muted"));
@@ -401,7 +403,7 @@ QWidget *tableWidget(const diag::Table &t, const std::shared_ptr<QJsonObject> &h
                 exploreHardware(explore, t, hardwareState, key);
             });
         } else QObject::connect(explore, &QPushButton::clicked, explore, [explore, t] {
-            QDialog dlg(explore->window()); dlg.setWindowTitle(t.title); dlg.resize(900, 600);
+            QDialog dlg(explore->window()); dlg.setObjectName(QStringLiteral("diagnosticExploreTable")); dlg.setWindowTitle(t.title); dlg.resize(900, 600);
             auto *layout = new QVBoxLayout(&dlg);
             auto *search = new QLineEdit; search->setPlaceholderText(QCoreApplication::translate("diag", "Filter hierarchy…"));
             layout->addWidget(search);
@@ -543,7 +545,7 @@ void inspectEdid(QWidget *parent, const diag::Table &bytes, const QString &conne
         QMessageBox::information(parent, tr("EDID Byte Inspector"), tr("The requested EDID bytes are missing or invalid."));
         return;
     }
-    QDialog dlg(parent); dlg.setWindowTitle(tr("EDID Byte Inspector")); dlg.resize(860, 720);
+    QDialog dlg(parent); dlg.setObjectName(QStringLiteral("edidByteInspector")); dlg.setWindowTitle(tr("EDID Byte Inspector")); dlg.resize(860, 720);
     auto *layout = new QVBoxLayout(&dlg);
     layout->addWidget(text(tr("Captured bytes only. The connector may have changed since the report was collected.")));
     if (!invalidConnectors.isEmpty())
@@ -673,7 +675,7 @@ void inspectEdid(QWidget *parent, const diag::Table &bytes, const QString &conne
 // identify the negotiated contract or associate an unrelated supply with a port.
 void inspectPd(QWidget *parent,const diag::Table &ports,const diag::Table &profiles,const diag::Table &supplies) {
     auto tr=[](const char *s){return QCoreApplication::translate("diag",s);};
-    QDialog dlg(parent); dlg.setWindowTitle(tr("USB-C PD Profile View")); dlg.resize(860,680);
+    QDialog dlg(parent); dlg.setObjectName(QStringLiteral("usbCPdProfile")); dlg.setWindowTitle(tr("USB-C PD Profile View")); dlg.resize(860,680);
     auto *layout=new QVBoxLayout(&dlg);
     layout->addWidget(text(tr("Captured partner capabilities only. Negotiated contract is unknown; the supply measurements below are not attributed to the selected port.")));
     auto *selector=new QComboBox; for(const auto &row:ports.rows) selector->addItem(row.value(0)); layout->addWidget(selector);
@@ -749,7 +751,7 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
     });
     connect(compare_, &QPushButton::clicked, this, [this] {
         if (!hasReport_ || baselineCode_ != report_.code || baselineText_.isEmpty()) return;
-        QDialog dlg(this); dlg.setWindowTitle(tr("Diagnostic Snapshot Comparison")); dlg.resize(1000, 650);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("diagnosticSnapshotComparison")); dlg.setWindowTitle(tr("Diagnostic Snapshot Comparison")); dlg.resize(1000, 650);
         auto *layout = new QVBoxLayout(&dlg);
         const auto current = report_.toText();
         layout->addWidget(text(current == baselineText_ ? tr("Reports are textually identical.") : tr("Reports differ. Differences are not proof of a hardware change.")));
@@ -793,6 +795,10 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
     bodyLayout_->setSpacing(8);
     scroll_->setWidget(body_);
     v->addWidget(scroll_, 1);
+    reportTabs_ = new QTabWidget;
+    reportTabs_->setUsesScrollButtons(true);
+    reportTabs_->setElideMode(Qt::ElideNone);
+    v->addWidget(reportTabs_, 1);
     connect(search_, &QLineEdit::textChanged, this, &DiagReportView::filterReport);
     connect(severity_, &QComboBox::currentIndexChanged, this, &DiagReportView::filterReport);
     connect(sections_, &QComboBox::activated, this, [this](int i) {
@@ -801,7 +807,16 @@ DiagReportView::DiagReportView(QWidget *parent) : QWidget(parent) {
             if (findingWidgets_.contains(target) && target->isHidden()) {
                 for (QWidget *w : findingWidgets_) if (!w->isHidden()) { target = w; break; }
             }
-            if (!target->isHidden()) scroll_->ensureWidgetVisible(target, 0, 8);
+            if (target->isHidden()) return;
+            auto *area = scroll_;
+            for (int tab = 0; tab < reportTabs_->count(); ++tab) {
+                auto *page = static_cast<QScrollArea *>(reportTabs_->widget(tab));
+                if (!page->isAncestorOf(target)) continue;
+                reportTabs_->setCurrentIndex(tab);
+                area = page;
+                break;
+            }
+            area->ensureWidgetVisible(target, 0, 8);
         }
     });
 
@@ -817,6 +832,13 @@ void DiagReportView::clearBody() {
     sectionWidgets_.clear();
     tables_.clear();
     sections_->clear();
+    while (reportTabs_->count()) {
+        QWidget *page = reportTabs_->widget(0);
+        reportTabs_->removeTab(0);
+        delete page;
+    }
+    reportTabs_->hide();
+    scroll_->show();
     while (QLayoutItem *item = bodyLayout_->takeAt(0)) {
         delete item->widget();
         delete item;
@@ -845,7 +867,9 @@ void DiagReportView::setMessage(const QString &s) {
 void DiagReportView::setReport(const diag::Report &r) {
     // Preserve position and filters only for a replacement of the same visible report.
     const bool same = hasReport_ && report_.code == r.code;
-    const int oldScroll = same ? scroll_->verticalScrollBar()->value() : 0;
+    auto *activeScroll = reportTabs_->count() ? static_cast<QScrollArea *>(reportTabs_->currentWidget()) : scroll_;
+    const auto oldTab = activeScroll->property("reportTab");
+    const int oldScroll = same ? activeScroll->verticalScrollBar()->value() : 0;
     QMap<QString,TableViewState> previousTables;
     QMap<QString,int> oldCounts;
     if (same) {
@@ -860,6 +884,52 @@ void DiagReportView::setReport(const diag::Report &r) {
     report_ = replacement;
     const diag::Report &current = report_;
     hasReport_ = true;
+    using diag::ReportTab;
+    QMap<ReportTab, QVBoxLayout *> tabLayouts;
+    int restoredTab = 0;
+    const bool hasRaw = !current.raw.trimmed().isEmpty();
+    const bool nvidia = current.code == QLatin1String("S06");
+    const bool firmware = current.code == QLatin1String("S11");
+    if (nvidia || firmware || current.code == QLatin1String("S01") || current.code == QLatin1String("S03") ||
+        current.code == QLatin1String("S04") || current.code == QLatin1String("S10")) {
+        const QList<QPair<ReportTab, QString>> tabs = nvidia ? QList<QPair<ReportTab, QString>>{
+            {ReportTab::Overview, tr("Parameters")},
+            {ReportTab::ModuleMetadata, tr("Discovered Module Parameters")},
+        } : QList<QPair<ReportTab, QString>>{
+            {ReportTab::Overview, current.code == QLatin1String("S10") ? tr("RAM & Swap") : tr("Overview")},
+            {ReportTab::Modes, tr("Modes & Timing")},
+            {ReportTab::Edid, tr("EDID Inspector")},
+            {ReportTab::DeviceTree, firmware ? tr("Devices & WMI") : tr("Hardware Device Tree")},
+            {ReportTab::KernelEvents, tr("Kernel Events")},
+            {ReportTab::FirmwareSettings, tr("Firmware Settings")},
+            {ReportTab::AcpiTables, tr("ACPI Tables")},
+            {ReportTab::Numa, tr("NUMA")},
+            {ReportTab::CpuCache, tr("CPU & Cache")},
+            {ReportTab::MemoryDevices, tr("Memory Devices")},
+            {ReportTab::ModuleChanges, tr("Module Changes")},
+            {ReportTab::Technical, tr("Technical Details")},
+        };
+        for (const auto &[tab, label] : tabs) {
+            const bool hasTables = std::any_of(current.tables.cbegin(), current.tables.cend(),
+                                               [tab](const diag::Table &table) { return table.tab == tab; });
+            if (tab != ReportTab::Overview && !hasTables && !(tab == ReportTab::Technical && hasRaw)) continue;
+            auto *page = new QScrollArea;
+            page->setWidgetResizable(true);
+            page->setFrameShape(QFrame::NoFrame);
+            page->setProperty("reportTab", int(tab));
+            auto *content = new QWidget;
+            auto *layout = new QVBoxLayout(content);
+            layout->setContentsMargins(0, 2, 6, 6);
+            layout->setSpacing(8);
+            page->setWidget(content);
+            tabLayouts.insert(tab, layout);
+            const int index = reportTabs_->addTab(page, label);
+            if (same && oldTab.isValid() && oldTab.toInt() == int(tab)) restoredTab = index;
+        }
+        scroll_->hide();
+        reportTabs_->show();
+    }
+    auto *overview = tabLayouts.value(ReportTab::Overview, bodyLayout_);
     if (!same) {
         const QSignalBlocker b1(search_), b2(severity_);
         search_->clear();
@@ -895,7 +965,7 @@ void DiagReportView::setReport(const diag::Report &r) {
         auto *card = findingCard(f, this);
         if (findingWidgets_.isEmpty()) addSection(tr("Findings"), card);
         findingWidgets_ << card;
-        bodyLayout_->addWidget(card);
+        overview->addWidget(card);
     }
     diag::Table edidBytes;
     for (const auto &table : current.tables) {
@@ -905,6 +975,27 @@ void DiagReportView::setReport(const diag::Report &r) {
         auto *w = tableWidget(t, t.viewKind == QStringLiteral("acpi-wmi-tree") ? acpiTreeState_ : hardwareTreeState_);
         auto *tree = w->findChild<QTreeWidget *>();
         if (tree) tables_ << tree;
+        if (tree && t.parameterNameColumn >= 0) {
+            auto *copyName = new QPushButton(tr("Copy parameter names"));
+            copyName->setToolTip(tr("Copy the selected parameter names for modprobe.d (Ctrl+C)."));
+            w->layout()->addWidget(copyName);
+            const auto copySelected = [tree, column = t.parameterNameColumn] {
+                QStringList names;
+                for (auto *item : tree->selectedItems())
+                    if (!item->isHidden()) names << item->text(column).section(QLatin1Char('/'), -1);
+                if (!names.isEmpty()) QApplication::clipboard()->setText(names.join(QLatin1Char('\n')));
+            };
+            const auto updateCopy = [tree, copyName] {
+                const auto items = tree->selectedItems();
+                copyName->setEnabled(std::any_of(items.cbegin(), items.cend(), [](auto *item) { return !item->isHidden(); }));
+            };
+            connect(tree, &QTreeWidget::itemSelectionChanged, copyName, updateCopy);
+            connect(copyName, &QPushButton::clicked, tree, copySelected);
+            auto *shortcut = new QShortcut(QKeySequence::Copy, tree);
+            shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+            connect(shortcut, &QShortcut::activated, tree, copySelected);
+            updateCopy();
+        }
         const bool rawEdid = t.viewKind == QStringLiteral("edid-bytes");
         if (tree && !edidBytes.rows.isEmpty() && (rawEdid || t.viewKind == QStringLiteral("edid-fields")
                                                   || t.viewKind == QStringLiteral("edid-timings"))) {
@@ -938,43 +1029,52 @@ void DiagReportView::setReport(const diag::Report &r) {
             connect(inspect,&QPushButton::clicked,w,[w,t,profiles,supplies]{inspectPd(w,t,profiles,supplies);});
         }
         addSection(t.title, w);
-        bodyLayout_->addWidget(w);
+        tabLayouts.value(t.tab, overview)->addWidget(w);
     }
     if (!current.limits.isEmpty()) {
         auto *lim = text(tr("Limits of this check:") + QStringLiteral("\n• ") + current.limits.join(QStringLiteral("\n• ")), "muted");
         addSection(tr("Limits of this check:"), lim);
-        bodyLayout_->addWidget(lim);
+        overview->addWidget(lim);
     }
-    if (!current.raw.trimmed().isEmpty()) {
-        auto *toggle = new QPushButton(tr("Show technical details"));
-        toggle->setCheckable(true);
+    if (hasRaw) {
         auto *raw = new QPlainTextEdit(current.raw.trimmed());
         raw->setReadOnly(true);
         raw->setLineWrapMode(QPlainTextEdit::NoWrap);
         raw->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         raw->setMinimumHeight(220);
-        raw->setVisible(false);
-        connect(toggle, &QPushButton::toggled, this, [toggle, raw](bool on) {
-            raw->setVisible(on);
-            toggle->setText(on ? tr("Hide technical details") : tr("Show technical details"));
-        });
-        // The choice is remembered for every report: who reads the raw output once usually wants it again.
-        connect(toggle, &QPushButton::clicked, this, [](bool on) { guiSettings().setValue(QStringLiteral("diag/technical"), on); });
-        toggle->setChecked(guiSettings().value(QStringLiteral("diag/technical"), false).toBool());
-        addSection(tr("Technical details"), toggle);
-        bodyLayout_->addWidget(toggle, 0, Qt::AlignLeft);
-        bodyLayout_->addWidget(raw);
+        if (auto *technical = tabLayouts.value(ReportTab::Technical)) {
+            addSection(tr("Technical details"), raw);
+            technical->addWidget(raw, 1);
+        } else {
+            auto *toggle = new QPushButton(tr("Show technical details"));
+            toggle->setCheckable(true);
+            raw->setVisible(false);
+            connect(toggle, &QPushButton::toggled, this, [toggle, raw](bool on) {
+                raw->setVisible(on);
+                toggle->setText(on ? tr("Hide technical details") : tr("Show technical details"));
+            });
+            connect(toggle, &QPushButton::clicked, this, [](bool on) { guiSettings().setValue(QStringLiteral("diag/technical"), on); });
+            toggle->setChecked(guiSettings().value(QStringLiteral("diag/technical"), false).toBool());
+            addSection(tr("Technical details"), toggle);
+            auto *rawLayout = tabLayouts.value(ReportTab::ModuleMetadata, overview);
+            rawLayout->addWidget(toggle, 0, Qt::AlignLeft);
+            rawLayout->addWidget(raw);
+        }
     }
-    bodyLayout_->addStretch();
+    if (tabLayouts.isEmpty()) overview->addStretch();
+    for (auto it = tabLayouts.cbegin(); it != tabLayouts.cend(); ++it)
+        if (it.key() != ReportTab::Technical) it.value()->addStretch();
     filterReport();
-    bodyLayout_->activate();
+    if (reportTabs_->count()) reportTabs_->setCurrentIndex(restoredTab);
+    auto *area = reportTabs_->count() ? static_cast<QScrollArea *>(reportTabs_->currentWidget()) : scroll_;
+    area->widget()->layout()->activate();
     QMap<QString,int> newCounts;
     for (auto *tree : tables_) ++newCounts[tree->property("workspaceTableKey").toString()];
     for (auto *tree : tables_) {
         const auto key = tree->property("workspaceTableKey").toString();
         if (newCounts.value(key)==1 && previousTables.contains(key)) restoreTable(tree,previousTables.value(key));
     }
-    scroll_->verticalScrollBar()->setValue(oldScroll);
+    if (area->property("reportTab") == oldTab) area->verticalScrollBar()->setValue(oldScroll);
 }
 
 void DiagReportView::setFilterText(const QString &text) {
@@ -1046,6 +1146,7 @@ void DiagReportView::filterReport() {
 void DiagReportView::previewExport() {
     if (!hasReport_) return;
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("diagnosticExportPreview"));
     dlg.setWindowTitle(tr("Export preview"));
     auto *layout = new QVBoxLayout(&dlg);
     layout->addWidget(text(tr("Reports may contain private data. Automatic redaction is best effort only. Review and edit the preview before sharing.")));
@@ -1252,7 +1353,7 @@ void DiagReportView::archiveWorkspace() {
     };
     auto entries = read();
     if (!entries) { QMessageBox::warning(this, tr("Diagnostic History"), tr("History is damaged or uses an unsupported schema; it has not been overwritten.")); return; }
-    QDialog dlg(this); dlg.setWindowTitle(tr("Diagnostic History")); dlg.resize(950, 600);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("diagnosticHistory")); dlg.setWindowTitle(tr("Diagnostic History")); dlg.resize(950, 600);
     auto *layout = new QVBoxLayout(&dlg);
     layout->addWidget(text(tr("Local, manually saved snapshots. Raw text and executable fixes are omitted; redaction is best effort. Up to 20 entries and 1 MiB per report, with 128 reports and 32 MiB overall. When full, existing snapshots are kept.")));
     auto *list = new QComboBox; layout->addWidget(list);
@@ -1372,7 +1473,7 @@ void DiagReportView::evidenceWorkspace() {
     // Only explicit containment and parent edges from this report. No correlation is inferred.
     auto captured = report_;
     diag::redactPrivateFields(captured);
-    QDialog dlg(this); dlg.setWindowTitle(tr("Evidence Relationships")); dlg.resize(880, 580);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("evidenceRelationships")); dlg.setWindowTitle(tr("Evidence Relationships")); dlg.resize(880, 580);
     auto *layout = new QVBoxLayout(&dlg);
     layout->addWidget(text(tr("Direct references in this captured report, not causal relationships. No new hardware scan is performed.")));
     auto *filter = new QLineEdit; filter->setPlaceholderText(tr("Filter evidence…")); layout->addWidget(filter);

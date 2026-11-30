@@ -1,4 +1,5 @@
 #include "advancedhealth.h"
+#include "consolelog.h"
 
 #include "advanceddiagnostics.h"
 #include "componentreports.h"
@@ -360,6 +361,7 @@ void AdvancedHealthPage::activeGpuQuery() {
     scan_->setEnabled(false);
     message_->setText(tr("Asking the driver (this wakes the GPU)…"));
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     p->setProcessChannelMode(QProcess::MergedChannels);
     QPointer<QProcess> guard(p);
     auto finish = [this, p](const QString &out, bool ok) {

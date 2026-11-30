@@ -15,6 +15,7 @@ class SceneEngine;
 class GlobalShortcuts;
 class IntelTab;
 class LightingTab;
+class ReactiveLighting;
 class NvidiaTab;
 class OptimizeTab;
 class RyzenTab;
@@ -38,6 +39,7 @@ public:
     OptimizeTab *optimize() const { return optimize_; }
     FwattrTab *fwattr() const { return fwattr_; }
     LightingTab *lighting() const { return lighting_; }  // nullptr without a Spectrum keyboard
+    ReactiveLighting *reactiveLighting() const { return reactiveLighting_; }
     SceneEngine *scenes() const { return scenes_; }
     GlobalShortcuts *shortcuts() const { return shortcuts_; }
     HealthTab *health() const { return health_; }
@@ -122,6 +124,7 @@ private:
     OptimizeTab *optimize_;
     FwattrTab *fwattr_ = nullptr;
     LightingTab *lighting_ = nullptr;
+    ReactiveLighting *reactiveLighting_ = nullptr;
     SceneEngine *scenes_;
     GlobalShortcuts *shortcuts_;
     HealthTab *health_;

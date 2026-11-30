@@ -2579,6 +2579,14 @@ Kernel uptime: %2
             <source>This boot's faults per component: CPU, kernel, memory, PCIe, disks, file systems, GPUs, thermal, USB, audio, radios and firmware.</source>
             <translation>Bu açılışın bileşen başına arızaları: CPU, çekirdek, bellek, PCIe, diskler, dosya sistemleri, GPU'lar, sıcaklık, USB, ses, kablosuz ve firmware.</translation>
         </message>
+        <message>
+            <source>Console</source>
+            <translation>Konsol</translation>
+        </message>
+        <message>
+            <source>The commands Centurion runs and what they print, as in a terminal, with search.</source>
+            <translation>Centurion'un çalıştırdığı komutlar ve yazdırdıkları, terminaldeki gibi, arama ile.</translation>
+        </message>
     </context>
     <context>
         <name>HomeTab</name>
@@ -6806,6 +6814,46 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message><source>Automatic app and game rules…</source><translation>Otomatik uygulama ve oyun kuralları…</translation></message>
+        <message><source>Temporarily switch power profiles on AC while an app or GameMode game runs.</source><translation>Adaptör takılıyken bir uygulama veya GameMode oyunu çalıştığı sürece güç profilini geçici olarak değiştir.</translation></message>
+        <message><source>Save to update the desktop shortcut.</source><translation>Masaüstü kısayolunu güncellemek için kaydedin.</translation></message>
+        <message><source>Waiting for the desktop to register the shortcut. Confirm its dialog if one opens.</source><translation>Masaüstünün kısayolu kaydetmesi bekleniyor. Onay penceresi açılırsa işlemi onaylayın.</translation></message>
+        <message><source>Desktop binding: %1</source><translation>Masaüstünde atanan kısayol: %1</translation></message>
+        <message><source>The desktop did not confirm the shortcut. Change it on the desktop or save a different key.</source><translation>Masaüstü kısayolu onaylamadı. Masaüstünde değiştirin veya farklı bir tuş kaydedin.</translation></message>
+        <message><source>The desktop has not assigned a key.</source><translation>Masaüstü henüz bir tuş atamadı.</translation></message>
+        <message><source>Automatic app and game rules</source><translation>Otomatik uygulama ve oyun kuralları</translation></message>
+        <message><source>On AC power, the first matching rule temporarily switches the power profile. When nothing matches, Centurion returns to the AC scene. A compatible scene changes only a standard power profile. GameMode matches games that request Feral GameMode. Select a row by its number to move or remove it.</source><translation>Adaptör takılıyken ilk eşleşen kural güç profilini geçici olarak değiştirir. Eşleşme kalmayınca Centurion adaptör sahnesine döner. Uyumlu sahneler yalnızca standart bir güç profilini değiştirir. GameMode, Feral GameMode isteyen oyunları algılar. Bir kuralı taşımak veya kaldırmak için satır numarasına tıklayın.</translation></message>
+        <message><source>Enable automatic switching with the power source</source><translation>Güç kaynağına göre otomatik geçişi etkinleştir</translation></message>
+        <message><source>AC scene</source><translation>Adaptör sahnesi</translation></message>
+        <message><source>Activate the AC scene now</source><translation>Adaptör sahnesini şimdi etkinleştir</translation></message>
+        <message><source>Applies the selected AC scene using the normal automatic switching checks.</source><translation>Seçili adaptör sahnesini otomatik geçiş kontrollerini kullanarak uygular.</translation></message>
+        <message><source>%1 (%2)</source><translation>%1 (%2)</translation></message>
+        <message><source>Create a %1 scene</source><translation>%1 sahnesi oluştur</translation></message>
+        <message><source>Choose a scene…</source><translation>Bir sahne seçin…</translation></message>
+        <message><source>%1 (unavailable for rules)</source><translation>%1 (kurallarda kullanılamıyor)</translation></message>
+        <message><source>When</source><translation>Tetikleyici</translation></message>
+        <message><source>Process</source><translation>Süreç</translation></message>
+        <message><source>Use this scene</source><translation>Uygulanacak sahne</translation></message>
+        <message><source>Any GameMode game</source><translation>Herhangi bir GameMode oyunu</translation></message>
+        <message><source>An app is running</source><translation>Bir uygulama çalışıyor</translation></message>
+        <message><source>A specific GameMode game</source><translation>Belirli bir GameMode oyunu</translation></message>
+        <message><source>Pick a running process or enter its exact Linux process name (up to 15 UTF-8 bytes).</source><translation>Çalışan bir süreç seçin veya Linux süreç adını tam olarak yazın (en fazla 15 UTF-8 baytı).</translation></message>
+        <message><source>Add rule</source><translation>Kural ekle</translation></message>
+        <message><source>Remove rule</source><translation>Kuralı kaldır</translation></message>
+        <message><source>Move up</source><translation>Yukarı taşı</translation></message>
+        <message><source>Move down</source><translation>Aşağı taşı</translation></message>
+        <message><source>Rule %1 needs a compatible scene and, when required, an exact process name of at most 15 UTF-8 bytes.</source><translation>%1. kural için uyumlu bir sahne ve gerekirse en fazla 15 UTF-8 baytlık tam süreç adı gerekli.</translation></message>
+        <message><source>Rule %1 is covered by an earlier rule. Move it above the general rule or remove the duplicate.</source><translation>%1. kuralı daha önceki bir kural kapsıyor. Genel kuralın üstüne taşıyın veya yinelenen kuralı kaldırın.</translation></message>
+        <message><source>Choose a compatible AC scene so Centurion can restore your power profile when the rule ends.</source><translation>Kural sona erdiğinde Centurion güç profilini geri yükleyebilsin diye uyumlu bir adaptör sahnesi seçin.</translation></message>
+        <message><source>Switch power profiles while an app or GameMode game runs.</source><translation>Bir uygulama veya GameMode oyunu çalışırken güç profilini değiştir.</translation></message>
+        <message><source>Paused</source><translation>Duraklatıldı</translation></message>
+        <message><source>Automatic switching is off</source><translation>Otomatik geçiş kapalı</translation></message>
+        <message><source>Choose a compatible AC scene</source><translation>Uyumlu bir adaptör sahnesi seçin</translation></message>
+        <message><source>Waiting for AC power</source><translation>Adaptörün takılması bekleniyor</translation></message>
+        <message><source>Rule active: %1</source><translation>Kural etkin: %1</translation></message>
+        <message><source>Waiting for AC scene: %1</source><translation>Adaptör sahnesinin etkinleşmesi bekleniyor: %1</translation></message>
+        <message><source>AC scene: %1</source><translation>Adaptör sahnesi: %1</translation></message>
+        <message numerus="yes"><source>%n rule(s)</source><translation><numerusform>%n kural</numerusform></translation></message>
         <message>
             <source>%1 — %2</source>
             <translation>%1 — %2</translation>
@@ -7212,6 +7260,18 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
         <message><source>%1 — active; exceptions in Execution Log.</source><translation>%1 — etkin; istisnalar Yürütme Günlüğünde.</translation></message>
         <message><source>%1 — active; see Execution Log for verification and pending steps.</source><translation>%1 — etkin; doğrulama ve bekleyen adımlar için Yürütme Günlüğüne bakın.</translation></message>
         <message><source>%1 — %2. See Execution Log.</source><translation>%1 — %2. Yürütme Günlüğüne bakın.</translation></message>
+        <message>
+            <source>✓ Saved scene</source>
+            <translation>✓ Kayıtlı sahne</translation>
+        </message>
+        <message>
+            <source>✓ Saved profile</source>
+            <translation>✓ Kayıtlı profil</translation>
+        </message>
+        <message>
+            <source>%1 (unsaved changes)</source>
+            <translation>%1 (kaydedilmemiş değişiklikler)</translation>
+        </message>
     </context>
     <context>
         <name>SleepPage</name>
@@ -8719,6 +8779,21 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
 </context>
     <context>
         <name>BackupPage</name>
+        <message><source>Folder</source><translation>Klasör</translation></message>
+        <message><source>Folder for configuration backups</source><translation>Yapılandırma yedeklerinin klasörü</translation></message>
+        <message><source>Open folder</source><translation>Klasörü aç</translation></message>
+        <message><source>Could not open the backup folder.</source><translation>Yedek klasörü açılamadı.</translation></message>
+        <message><source>Backup contents</source><translation>Yedek içeriği</translation></message>
+        <message><source>Verify selected</source><translation>Seçilenleri doğrula</translation></message>
+        <message><source>Read the selected archives end to end and record the result in Notes.</source><translation>Seçili arşivleri baştan sona oku ve sonucu Notlar sütununa kaydet.</translation></message>
+        <message><source>Distribution</source><translation>Dağıtım</translation></message>
+        <message><source>Every</source><translation>Aralık</translation></message>
+        <message><source>Automatic backup</source><translation>Otomatik yedek</translation></message>
+        <message><source>Archive actions</source><translation>Arşiv işlemleri</translation></message>
+        <message><source>%1 free in the backup destination</source><translation>Yedekleme hedefinde %1 boş alan</translation></message>
+        <message><source>Free space unavailable</source><translation>Boş alan bilgisi alınamadı</translation></message>
+        <message><source>Backup folder not found</source><translation>Yedek klasörü bulunamadı</translation></message>
+        <message><source>Choose an absolute backup folder path</source><translation>Yedek klasörü için tam bir yol seçin</translation></message>
         <message>
             <source>After a successful image, older image sets in this folder beyond this count are deleted. A set is a full image with its increments, removed whole.</source>
             <translation>Başarılı bir imajdan sonra bu klasörde bu sayıyı aşan eski imaj takımları silinir. Takım, tam imaj ile artımlarıdır ve bütün olarak silinir.</translation>
@@ -10394,6 +10469,10 @@ Bunu yalnızca daha önce sınadığınız değerlerle yapın.</translation></me
         <message><source>not fully applied</source><translation>tam uygulanmadı</translation></message>
         <message><source>No transitions recorded in this boot. The journal is written by the centurion-intel-uv service (boot / resume apply), so it stays empty without it.</source><translation>Bu açılışta kayıtlı geçiş yok. Günlüğü centurion-intel-uv servisi yazar (açılış / uykudan dönüşte uygulama); servis olmadan boş kalır.</translation></message>
         <message><source>Check AC → battery → sleep → resume: each row should read back as requested.</source><translation>AC → pil → uyku → uyanma sırasını deneyin: her satır istendiği gibi geri okunmalı.</translation></message>
+        <message>
+            <source>✓ Saved profile</source>
+            <translation>✓ Kayıtlı profil</translation>
+        </message>
 </context>
     <context>
         <name>NvidiaTab</name>
@@ -10864,6 +10943,10 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <message>
             <source>Point %1 · %2 mV · %3% · %4%</source>
             <translation>Nokta %1 · %2 mV · %%3 · %%4</translation>
+        </message>
+        <message>
+            <source>✓ Saved profile</source>
+            <translation>✓ Kayıtlı profil</translation>
         </message>
 </context>
     <context>
@@ -11421,6 +11504,18 @@ Optimizations preset - those knobs are what is measured).</source>
         <message>
             <source>★ Use for games</source>
             <translation>★ Oyunlarda kullan</translation>
+        </message>
+        <message>
+            <source>★ Clear game preset</source>
+            <translation>★ Oyun ön ayarını kaldır</translation>
+        </message>
+        <message>
+            <source>Clear the default game preset selection.</source>
+            <translation>Varsayılan oyun ön ayarı seçimini kaldır.</translation>
+        </message>
+        <message>
+            <source>Default game preset cleared.</source>
+            <translation>Varsayılan oyun ön ayarı seçimi kaldırıldı.</translation>
         </message>
         <message>
             <source>⏻ Apply at boot</source>
@@ -12947,6 +13042,14 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <message><source>Locked: unlock to write edited values. An approved preset can still be applied with "Apply preset".</source><translation>Kilitli: düzenlenen değerleri yazmak için kilidi açın. Onaylı bir ön ayar yine de "Ön ayarı uygula" ile uygulanabilir.</translation></message>
         <message><source>Average frame time improved (%1 %), but P99 got worse (%2 %): more stutter despite the higher average speed. </source><translation>Ortalama kare süresi iyileşti (%1 %), ama P99 kötüleşti (%2 %): ortalama hız yükselse de takılma arttı. </translation></message>
         <message><source>Average frame time got worse (%1 %), but P99 improved (%2 %): fewer stutters at a lower average speed. </source><translation>Ortalama kare süresi kötüleşti (%1 %), ama P99 iyileşti (%2 %): daha düşük ortalama hızda daha az takılma. </translation></message>
+        <message>
+            <source>✓ Saved preset · Approved applies to the current preset values.</source>
+            <translation>✓ Kayıtlı ön ayar · Onay, ön ayarın geçerli değerleri için geçerlidir.</translation>
+        </message>
+        <message>
+            <source>Approved</source>
+            <translation>Onaylı</translation>
+        </message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -13163,6 +13266,10 @@ Bu değişiklikler kararlılığı azaltabilir, sıcaklığı veya boşta güç 
         <message><source>3D V-Cache mode: %1 — CPPC column shows the live ranking and records it for cache mode.</source><translation>3D V-Cache kipi: %1 — CPPC sütunu canlı sıralamayı gösterir ve cache kipi için kaydeder.</translation></message>
         <message><source>Apply profile</source><translation>Profili uygula</translation></message>
         <message><source>Apply the saved profile. New or changed offsets need a one-time approval while unlocked.</source><translation>Kayıtlı profili uygular. Yeni ya da değişmiş ofsetler kilit açıkken bir kerelik onay ister.</translation></message>
+        <message>
+            <source>✓ Saved profile</source>
+            <translation>✓ Kayıtlı profil</translation>
+        </message>
     </context>
     <context>
         <name>SmartPage</name>
@@ -16126,6 +16233,7 @@ Bu değişiklikler kararlılığı azaltabilir, sıcaklığı veya boşta güç 
 </context>
     <context>
         <name>KeyboardView</name>
+        <message><source>Read-only keyboard layout</source><translation>Salt okunur klavye düzeni</translation></message>
         <message>
             <location filename="../src/lightingtab.cpp"/>
             <source>Keyboard lighting layout</source>
@@ -18470,8 +18578,8 @@ Açık bağlantılar çalışmaya devam eder. Devam edilsin mi?</translation>
             <translation>Geçersiz CO arama günlüğü silindi.</translation>
         </message>
         <message>
-            <source>The application was closed during %1, after the CPU curve was reset to stock. Nothing failed: a resume runs this trial again.</source>
-            <translation>Uygulama %1 sırasında, CPU eğrisi fabrika ayarına sıfırlandıktan sonra kapatıldı. Başarısız olan bir şey yok: devam edildiğinde bu deneme yeniden çalıştırılır.</translation>
+            <source>%1 was interrupted. The CPU curve was reset to stock, and resuming will run this trial again.</source>
+            <translation>%1 kesintiye uğradı. CPU eğrisi fabrika ayarına döndürüldü. Devam ettiğinizde bu deneme yeniden çalıştırılacak.</translation>
         </message>
         <message>
             <source>The application stopped during %1 while the machine kept running. It counts as a failed verification: every undervolted core backs off by 1 point before it runs again.</source>
@@ -19636,6 +19744,10 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
         <message>
             <source>Trial %1: %2 · test %3/%4 · cycle %5 · %6 · %7%8</source>
             <translation>Deneme %1: %2 · test %3/%4 · döngü %5 · %6 · %7%8</translation>
+        </message>
+        <message>
+            <source>Search interrupted by system suspend.</source>
+            <translation>Sistem askıya alındığı için arama kesildi.</translation>
         </message>
         <message>
             <source>Cancelled while testing</source>
@@ -24528,6 +24640,14 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
     </context>
     <context>
         <name>diagnostictools</name>
+        <message><source>System Model</source><translation>Sistem modeli</translation></message>
+        <message><source>Motherboard</source><translation>Anakart</translation></message>
+        <message><source>CPU Model</source><translation>İşlemci modeli</translation></message>
+        <message><source>CPU Architecture</source><translation>İşlemci mimarisi</translation></message>
+        <message><source>Kernel-visible RAM (KiB)</source><translation>Çekirdeğin gördüğü RAM (KiB)</translation></message>
+        <message><source>EC Firmware</source><translation>EC üretici yazılımı</translation></message>
+        <message><source>Save a baseline to compare loaded modules.</source><translation>Yüklü modülleri karşılaştırmak için bir referans kaydedin.</translation></message>
+        <message><source>No module changes since the baseline.</source><translation>Referans kaydedildiğinden beri modüllerde değişiklik yok.</translation></message>
         <message><source>%1 returned inconsistent EDID data during capture</source><translation>%1 yakalama sırasında tutarsız EDID verisi döndürdü</translation></message>
         <message>
             <source>A general refresh range is not proof of VRR support. Check explicit Adaptive-Sync capability and the compositor or driver.</source>
@@ -25445,6 +25565,24 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
 </context>
     <context>
         <name>DiagReportView</name>
+        <message><source>Module Changes</source><translation>Modül değişiklikleri</translation></message>
+        <message><source>Devices &amp; WMI</source><translation>Aygıtlar ve WMI</translation></message>
+        <message><source>Kernel Events</source><translation>Çekirdek olayları</translation></message>
+        <message><source>Firmware Settings</source><translation>Üretici yazılımı ayarları</translation></message>
+        <message><source>ACPI Tables</source><translation>ACPI tabloları</translation></message>
+        <message><source>Hardware Device Tree</source><translation>Donanım Aygıt Ağacı</translation></message>
+        <message><source>Parameters</source><translation>Parametreler</translation></message>
+        <message><source>Discovered Module Parameters</source><translation>Keşfedilen modül parametreleri</translation></message>
+        <message><source>Copy parameter names</source><translation>Parametre adlarını kopyala</translation></message>
+        <message><source>Copy the selected parameter names for modprobe.d (Ctrl+C).</source><translation>Seçili parametre adlarını modprobe.d için kopyala (Ctrl+C).</translation></message>
+        <message><source>Overview</source><translation>Genel bakış</translation></message>
+        <message><source>Modes &amp; Timing</source><translation>Modlar ve zamanlama</translation></message>
+        <message><source>EDID Inspector</source><translation>EDID inceleyicisi</translation></message>
+        <message><source>RAM &amp; Swap</source><translation>RAM ve takas</translation></message>
+        <message><source>NUMA</source><translation>NUMA</translation></message>
+        <message><source>CPU &amp; Cache</source><translation>CPU ve önbellek</translation></message>
+        <message><source>Memory Devices</source><translation>Bellek aygıtları</translation></message>
+        <message><source>Technical Details</source><translation>Teknik ayrıntılar</translation></message>
         <message>
             <source>This snapshot is no longer in the archive.</source>
             <translation>Bu anlık görüntü artık arşivde yok.</translation>
@@ -26711,6 +26849,10 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
             <source>DPM read timed out; waiting for the read worker to return.</source>
             <translation>DPM okuması zaman aşımına uğradı; okuma işçisinin dönmesi bekleniyor.</translation>
         </message>
+        <message>
+            <source>✓ Saved profile</source>
+            <translation>✓ Kayıtlı profil</translation>
+        </message>
     </context>
     <context>
         <name>FwattrTab</name>
@@ -26868,6 +27010,13 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
     </context>
     <context>
         <name>LightingTab</name>
+        <message><source>Read the current lighting settings from the keyboard</source><translation>Klavyenin geçerli aydınlatma ayarlarını oku</translation></message>
+        <message><source>Detect layout again</source><translation>Düzeni yeniden algıla</translation></message>
+        <message><source>Read the key map again if the keyboard has been replaced.</source><translation>Klavye değiştirildiyse tuş haritasını yeniden oku.</translation></message>
+        <message><source>Saved keyboard layout · read-only until the keyboard can be accessed.</source><translation>Kayıtlı klavye düzeni · klavyeye erişilene kadar salt okunur.</translation></message>
+        <message><source>Saved keyboard layout · unlock Centurion to edit key effects.</source><translation>Kayıtlı klavye düzeni · tuş efektlerini düzenlemek için Centurion kilidini açın.</translation></message>
+        <message><source>The controller did not return a valid keyboard layout.</source><translation>Denetleyici geçerli bir klavye düzeni döndürmedi.</translation></message>
+        <message><source>Could not save the keyboard layout: %1</source><translation>Klavye düzeni kaydedilemedi: %1</translation></message>
         <message>
             <location filename="work/gui/src/lightingtab.cpp" line="0"/>
             <source>Administrator rights released. Use them again to read or change the keyboard.</source>
@@ -30019,6 +30168,331 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message>
             <source>No firmware or driver failure in this boot</source>
             <translation>Bu açılışta firmware ya da sürücü hatası yok</translation>
+        </message>
+    </context>
+
+<context>
+    <name>ReactiveLighting</name>
+    <message>
+        <source>Rotate colors</source>
+        <translation>Renkleri döndür</translation>
+    </message>
+    <message>
+        <source>Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors.</source>
+        <translation>Renk çemberini 16 saniyede bir dolaşır. Efektin özgün renklerini kullanmak için bu seçeneği kapatın.</translation>
+    </message>
+    <message>
+        <source>Breathe</source>
+        <translation>Nefes</translation>
+    </message>
+    <message>
+        <source>Wave</source>
+        <translation>Dalga</translation>
+    </message>
+    <message>
+        <source>Gradient</source>
+        <translation>Renk geçişi</translation>
+    </message>
+    <message>
+        <source>Rainbow wave</source>
+        <translation>Gökkuşağı dalgası</translation>
+    </message>
+    <message>
+        <source>Sound loom</source>
+        <translation>Ses dokusu</translation>
+    </message>
+    <message>
+        <source>Stereo wings</source>
+        <translation>Stereo kanatlar</translation>
+    </message>
+    <message>
+        <source>Motion embers</source>
+        <translation>Hareket közleri</translation>
+    </message>
+    <message>
+        <source>Stained glass</source>
+        <translation>Vitray</translation>
+    </message>
+    <message>
+        <source>Cross echo</source>
+        <translation>Çift yönlü yankı</translation>
+    </message>
+    <message>
+        <source>Vinyl groove</source>
+        <translation>Plak oluğu</translation>
+    </message>
+    <message>
+        <source>Pendulum</source>
+        <translation>Sarkaç</translation>
+    </message>
+    <message>
+        <source>Chord garden</source>
+        <translation>Akor bahçesi</translation>
+    </message>
+    <message>
+        <source>Rhythm weave</source>
+        <translation>Ritim örgüsü</translation>
+    </message>
+    <message>
+        <source>Panoramic compass</source>
+        <translation>Panoramik pusula</translation>
+    </message>
+    <message>
+        <source>Scene curtain</source>
+        <translation>Sahne perdesi</translation>
+    </message>
+    <message>
+        <source>Ink contour</source>
+        <translation>Kontur mürekkebi</translation>
+    </message>
+    <message>
+        <source>Shadow theatre</source>
+        <translation>Gölge tiyatrosu</translation>
+    </message>
+    <message>
+        <source>Depth of field</source>
+        <translation>Alan derinliği</translation>
+    </message>
+    <message>
+        <source>Bass bloom</source>
+        <translation>Bas dalgası</translation>
+    </message>
+    <message>
+        <source>Screen edge glow</source>
+        <translation>Ekran kenarı ışıması</translation>
+    </message>
+    <message>
+        <source>Spiral rainbow</source>
+        <translation>Spiral gökkuşağı</translation>
+    </message>
+    <message>
+        <source>Color cycle</source>
+        <translation>Renk döngüsü</translation>
+    </message>
+    <message>
+        <source>Lighting source or keyboard did not respond.</source>
+        <translation>Aydınlatma kaynağı veya klavye yanıt vermedi.</translation>
+    </message>
+    <message>
+        <source>The lighting helper was stopped. Keyboard restoration could not be confirmed.</source>
+        <translation>Aydınlatma yardımcısı durduruldu. Klavye efektinin geri yüklendiği doğrulanamadı.</translation>
+    </message>
+    <message>
+        <source>Could not start the audio monitor.</source>
+        <translation>Ses monitörü başlatılamadı.</translation>
+    </message>
+    <message>
+        <source>The audio monitor disconnected.</source>
+        <translation>Ses monitörünün bağlantısı kesildi.</translation>
+    </message>
+    <message>
+        <source>Could not start the lighting helper.</source>
+        <translation>Aydınlatma yardımcısı başlatılamadı.</translation>
+    </message>
+    <message>
+        <source>The lighting helper disconnected.</source>
+        <translation>Aydınlatma yardımcısının bağlantısı kesildi.</translation>
+    </message>
+    <message>
+        <source>Keyboard restoration could not be confirmed.</source>
+        <translation>Klavye efektinin geri yüklendiği doğrulanamadı.</translation>
+    </message>
+    <message>
+        <source>Live lighting</source>
+        <translation>Canlı aydınlatma</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Kapalı</translation>
+    </message>
+    <message>
+        <source>Audio reactive</source>
+        <translation>Sese duyarlı</translation>
+    </message>
+    <message>
+        <source>Screen color sync</source>
+        <translation>Ekran rengi eşleme</translation>
+    </message>
+    <message>
+        <source>Audio uses the default playback monitor and requires parec. Screen capture uses the primary display on X11 and the desktop screen chooser on supported Wayland builds.</source>
+        <translation>Ses modu varsayılan oynatma monitörünü kullanır ve parec gerektirir. Ekran yakalama X11’de birincil ekranı, desteklenen Wayland derlemelerinde masaüstü ekran seçicisini kullanır.</translation>
+    </message>
+    <message>
+        <source>Audio reactive lighting requires parec and a playback monitor.</source>
+        <translation>Sese duyarlı aydınlatma için parec ve bir oynatma monitörü gerekir.</translation>
+    </message>
+    <message>
+        <source>Screen color sync requires X11 or Wayland screen capture support.</source>
+        <translation>Ekran rengi eşleme için X11 veya Wayland ekran yakalama desteği gerekir.</translation>
+    </message>
+    <message>
+        <source>Starting live lighting…</source>
+        <translation>Canlı aydınlatma başlatılıyor…</translation>
+    </message>
+    <message>
+        <source>Screen capture unavailable: %1</source>
+        <translation>Ekran yakalama kullanılamıyor: %1</translation>
+    </message>
+    <message>
+        <source>Screen capture ended.</source>
+        <translation>Ekran yakalama sona erdi.</translation>
+    </message>
+    <message>
+        <source>The lighting helper returned an invalid lamp layout.</source>
+        <translation>Aydınlatma yardımcısı geçersiz bir lamba yerleşimi döndürdü.</translation>
+    </message>
+    <message>
+        <source>System playback detected.</source>
+        <translation>Sistem sesi algılandı.</translation>
+    </message>
+    <message>
+        <source>Waiting for sound from the default playback output…</source>
+        <translation>Varsayılan ses çıkışından ses bekleniyor…</translation>
+    </message>
+    <message>
+        <source>Waiting for authorization to use live lighting…</source>
+        <translation>Canlı aydınlatma için yetkilendirme bekleniyor…</translation>
+    </message>
+    <message>
+        <source>Live lighting authorization was cancelled or denied.</source>
+        <translation>Canlı aydınlatma yetkilendirmesi iptal edildi veya reddedildi.</translation>
+    </message>
+    <message>
+        <source>Live lighting requires local access to the LampArray device.</source>
+        <translation>Canlı aydınlatma LampArray aygıtına yerel erişim gerektirir.</translation>
+    </message>
+    <message>
+        <source>Lighting helper: %1</source>
+        <translation>Aydınlatma yardımcısı: %1</translation>
+    </message>
+    <message>
+        <source>Starting the saved live lighting effect…</source>
+        <translation>Kayıtlı canlı aydınlatma efekti başlatılıyor…</translation>
+    </message>
+    <message>
+        <source>%1 Trying again…</source>
+        <translation>%1 Yeniden deneniyor…</translation>
+    </message>
+    <message>
+        <source>Screen capture on Wayland needs the GStreamer PipeWire plugin (pipewiresrc).</source>
+        <translation>Wayland'da ekran yakalama için GStreamer PipeWire eklentisi (pipewiresrc) gerekir.</translation>
+    </message>
+</context>
+<context>
+    <name>ScreenPortal</name>
+    <message>
+        <source>Screen capture portal: %1</source>
+        <translation>Ekran yakalama portalı: %1</translation>
+    </message>
+    <message>
+        <source>Screen sharing was cancelled.</source>
+        <translation>Ekran paylaşımı iptal edildi.</translation>
+    </message>
+    <message>
+        <source>The desktop refused screen capture.</source>
+        <translation>Masaüstü ekran yakalamayı reddetti.</translation>
+    </message>
+    <message>
+        <source>Could not start gst-launch-1.0.</source>
+        <translation>gst-launch-1.0 başlatılamadı.</translation>
+    </message>
+    <message>
+        <source>Screen capture ended.</source>
+        <translation>Ekran yakalama sona erdi.</translation>
+    </message>
+    <message>
+        <source>Screen capture ended: %1</source>
+        <translation>Ekran yakalama sona erdi: %1</translation>
+    </message>
+    <message>
+        <source>There is no D-Bus session bus for the screen capture portal.</source>
+        <translation>Ekran yakalama portalı için D-Bus oturum veriyolu yok.</translation>
+    </message>
+    <message>
+        <source>The desktop did not provide a screen to capture.</source>
+        <translation>Masaüstü yakalanacak bir ekran sağlamadı.</translation>
+    </message>
+</context>
+    <context>
+        <name>GlobalShortcuts</name>
+        <message><source>Apply scene %1</source><translation>%1 sahnesini uygula</translation></message>
+    </context>
+    <context>
+        <name>ConsolePage</name>
+        <message>
+            <source>Every program Centurion starts in this session — the request it is given, what it prints and how it ends — and Centurion's own messages, as a terminal would show them. Kept in memory only (the last %1 lines); PINs and passphrases are hidden.</source>
+            <translation>Centurion'un bu oturumda başlattığı her program — kendisine verilen istek, yazdırdığı çıktı ve nasıl sonlandığı — ile Centurion'un kendi mesajları, bir terminalin göstereceği gibi. Yalnızca bellekte tutulur (son %1 satır); PIN'ler ve parolalar gizlenir.</translation>
+        </message>
+        <message>
+            <source>Search the output… (Ctrl+F)</source>
+            <translation>Çıktıda ara… (Ctrl+F)</translation>
+        </message>
+        <message>
+            <source>Search the console output</source>
+            <translation>Konsol çıktısında ara</translation>
+        </message>
+        <message>
+            <source>Marks every match. Enter: next match, Shift+Enter: previous match. Not case-sensitive.</source>
+            <translation>Tüm eşleşmeleri işaretler. Enter: sonraki eşleşme, Shift+Enter: önceki eşleşme. Büyük/küçük harf ayrımı yapmaz.</translation>
+        </message>
+        <message>
+            <source>Previous match (Shift+Enter)</source>
+            <translation>Önceki eşleşme (Shift+Enter)</translation>
+        </message>
+        <message>
+            <source>Next match (Enter)</source>
+            <translation>Sonraki eşleşme (Enter)</translation>
+        </message>
+        <message>
+            <source>Clear</source>
+            <translation>Temizle</translation>
+        </message>
+        <message>
+            <source>Empties the console. Programs that are still running keep adding their lines.</source>
+            <translation>Konsolu boşaltır. Hâlâ çalışan programlar satır eklemeye devam eder.</translation>
+        </message>
+        <message>
+            <source>No match</source>
+            <translation>Eşleşme yok</translation>
+        </message>
+        <message>
+            <source>%1 / %2</source>
+            <translation>%1 / %2</translation>
+        </message>
+        <message>
+            <source>%1 matches</source>
+            <translation>%1 eşleşme</translation>
+        </message>
+    </context>
+    <context>
+        <name>consolelog</name>
+        <message>
+            <source>… more output is not shown here (over %1 KiB from this program).</source>
+            <translation>… daha fazla çıktı burada gösterilmiyor (bu programdan %1 KiB'tan fazla).</translation>
+        </message>
+        <message>
+            <source>… binary data (audio, video or similar) is not shown here.</source>
+            <translation>… ikili veri (ses, görüntü vb.) burada gösterilmiyor.</translation>
+        </message>
+        <message>
+            <source>could not start: %1</source>
+            <translation>başlatılamadı: %1</translation>
+        </message>
+        <message>
+            <source>crashed or was stopped after %1</source>
+            <translation>%1 sonra çöktü ya da durduruldu</translation>
+        </message>
+        <message>
+            <source>exited with code %1 after %2</source>
+            <translation>%2 sonra %1 koduyla çıktı</translation>
+        </message>
+        <message>
+            <source>started on its own; its output does not come back to Centurion</source>
+            <translation>bağımsız başlatıldı; çıktısı Centurion'a geri gelmez</translation>
+        </message>
+        <message>
+            <source> … (%1 more characters)</source>
+            <translation> … (%1 karakter daha)</translation>
         </message>
     </context>
 </TS>

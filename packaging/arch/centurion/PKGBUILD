@@ -7,9 +7,11 @@ pkgdesc='Power profile, firmware attribute and CPU/GPU curve tuning for Lenovo L
 arch=('x86_64')
 url='https://github.com/arabcian/centurion'
 license=('GPL-3.0-or-later')
-depends=('qt6-base' 'qt6-svg' 'polkit' 'libxkbcommon' 'hicolor-icon-theme' 'gcc-libs' 'glibc')
+depends=('qt6-base' 'qt6-svg' 'qt6-multimedia-ffmpeg' 'polkit' 'libxkbcommon' 'hicolor-icon-theme' 'gcc-libs' 'glibc')
 makedepends=('cargo' 'cmake')
 optdepends=('acpi_call: GPU power limits, fan curve, GPU mode, EC temperatures'
+            'libpulse: audio-reactive keyboard lighting via parec'
+            'gst-plugin-pipewire: screen-synced keyboard lighting on Wayland (remembers the screen choice)'
             'nvidia-utils: NVIDIA Curve tab'
             'nftables: Health → Network (centurion-netguard)'
             'mangohud: active scene / power profile in games'

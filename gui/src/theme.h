@@ -70,7 +70,9 @@ QStringList paletteTokenNames();
 struct ContrastCheck { QString role, foreground, background; double ratio, target; bool exempt = false; };
 /// WCAG sRGB contrast for opaque colors; invalid palette -> no checks.
 double contrastRatio(const QColor &a, const QColor &b);
+QColor contrastingTextColor(const QColor &background);
 QList<ContrastCheck> contrastChecks(const QStringList &colors);
+bool validPaletteColor(const QString &color);
 bool validCustomPalette(const QStringList &colors);
 /// Draft-only correction of the audited opaque token pairs; no settings or hardware writes.
 std::optional<QStringList> repairPaletteContrast(const QStringList &colors);

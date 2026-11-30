@@ -107,6 +107,8 @@ private:
     QSpinBox *level_, *keep_;
     QPlainTextEdit *excludes_, *log_;
     QLabel *free_, *status_;
+    QLabel *cfgFree_;
+    QPushButton *openConfigFolder_;
     QLabel *distroNote_ = nullptr;
     QStringList swaps_;            // swap files in use, read on show (not on every keystroke)
     QString caveat_;               // distroprofile::imageCaveat(), read on show

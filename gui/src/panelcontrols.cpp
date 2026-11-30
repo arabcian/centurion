@@ -1,4 +1,5 @@
 #include "panelcontrols.h"
+#include "consolelog.h"
 
 #include <QComboBox>
 #include <QFormLayout>
@@ -81,6 +82,7 @@ void PanelControlsDialog::run(const QStringList &args, std::function<void(const 
     QString tool = QStandardPaths::findExecutable(QStringLiteral("centurion-display"));
     if (tool.isEmpty()) tool = QStringLiteral("/usr/bin/centurion-display");
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     connect(p, &QProcess::finished, this, [p, done](int, QProcess::ExitStatus) {
         done(QJsonDocument::fromJson(p->readAllStandardOutput().trimmed().split('\n').last()).object());
         p->deleteLater();

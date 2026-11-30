@@ -1,4 +1,5 @@
 #include "firstrunwizard.h"
+#include "consolelog.h"
 #include "backuppage.h"
 #include "healthtab.h"
 #include "lighting.h"
@@ -122,6 +123,7 @@ static QWizardPage *servicesPage(MainWindow *win) {
         QList<QProcess *> procs;
         for (const Service &s : list) {
             auto *pr = new QProcess;
+            consolelog::watch(pr);
             pr->start(QStringLiteral("systemctl"), {QStringLiteral("is-enabled"), s.name + QStringLiteral(".service")});
             procs << pr;
         }

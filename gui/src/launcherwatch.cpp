@@ -1,6 +1,7 @@
 #include "launcherwatch.h"
+#include "consolelog.h"
 #include "optimizetab.h"
-#include <QDir>
+#include <QDirIterator>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -62,7 +63,10 @@ static QList<int> ownPids() {
     QList<int> out;
     const uid_t me = ::getuid();
     const int self = ::getpid();
-    for (const QString &e : QDir(QStringLiteral("/proc")).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+    QDirIterator entries(QStringLiteral("/proc"), QDir::Dirs | QDir::NoDotAndDotDot);
+    while (entries.hasNext()) {
+        entries.next();
+        const QString e = entries.fileName();
         bool ok = false;
         const int pid = e.toInt(&ok);
         if (!ok || pid == self) continue;
@@ -133,9 +137,14 @@ void LauncherWatch::fastTick() {
         const QByteArray env = readProc(pid, "environ", MAX_ENVIRON);
         if (env.isEmpty() || env.contains("CENTURION_WRAPPED=1")) continue;
         QString heroicApp, prefix;
-        for (const QByteArray &kv : env.split('\0')) {
-            if (kv.startsWith("HEROIC_APP_NAME=")) heroicApp = QString::fromUtf8(kv.mid(16));
-            else if (kv.startsWith("WINEPREFIX=")) prefix = QString::fromUtf8(kv.mid(11));
+        QByteArrayView remaining(env);
+        while (!remaining.isEmpty()) {
+            const auto end = remaining.indexOf('\0');
+            const auto kv = remaining.first(end < 0 ? remaining.size() : end);
+            if (kv.startsWith("HEROIC_APP_NAME=")) heroicApp = QString::fromUtf8(kv.sliced(16));
+            else if (kv.startsWith("WINEPREFIX=")) prefix = QString::fromUtf8(kv.sliced(11));
+            if (end < 0) break;
+            remaining = remaining.sliced(end + 1);
         }
         if (!heroicApp.isEmpty()) {
             if (readProc(pid, "comm", 64).trimmed() == "heroic") continue;  // Heroic itself (never set there, but be sure)
@@ -144,8 +153,8 @@ void LauncherWatch::fastTick() {
         }
         if (prefix.isEmpty() || !bottlesPrefix(prefix)) continue;
         // Wine sets argv[0] to the Windows path of the program.
-        const QByteArray argv0 = readProc(pid, "cmdline", 4096).split('\0').value(0);
-        QString exe = QString::fromUtf8(argv0).section(QLatin1Char('\\'), -1).section(QLatin1Char('/'), -1);
+        const QByteArray cmdline = readProc(pid, "cmdline", 4096);
+        QString exe = QString::fromUtf8(cmdline.constData()).section(QLatin1Char('\\'), -1).section(QLatin1Char('/'), -1);
         if (!exe.endsWith(QLatin1String(".exe"), Qt::CaseInsensitive)) continue;
         exe = exe.toLower();
         if (systemExe(exe)) continue;
@@ -187,5 +196,6 @@ void LauncherWatch::gamemode(const QString &verb, const QString &game) {
     p.setProgram(tool);
     p.setArguments({verb});
     p.setStandardOutputFile(QProcess::nullDevice());
+    consolelog::detached(p.program(), p.arguments());
     p.startDetached();
 }

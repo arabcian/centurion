@@ -15,6 +15,7 @@
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QTemporaryDir>
+#include <QSysInfo>
 
 #define CHECK(x) do { if (!(x)) { qCritical() << "FAILED" << #x << "line" << __LINE__; return 1; } } while (false)
 
@@ -253,8 +254,24 @@ int main(int argc, char **argv) {
     put(QStringLiteral("/etc/modprobe.d/nvidia.conf"), "options nvidia NVreg_DynamicPowerManagement=0x02\noptions nvidia_drm modeset=1\n");
     put(QStringLiteral("/sys/module/nvidia/version"), "580.95\n");
     put(QStringLiteral("/sys/module/nvidia_drm/parameters/modeset"), "Y\n");
+    put(QStringLiteral("/sys/module/nvidia_uvm/parameters/uvm_debug"), "0\n");
+    put(QStringLiteral("/sys/module/nvidia_fs/parameters/debug"), "1\n");
+    put(QStringLiteral("/lib/modules/") + QSysInfo::kernelVersion() + QStringLiteral("/modules.dep"),
+        "extra/nvidia-peermem.ko.zst: extra/nvidia.ko.xz\nextra/amdgpu.ko:\n");
+    const auto modules = diagnostictools::nvidiaModules(root);
+    CHECK(modules.contains(QStringLiteral("nvidia_uvm")) && modules.contains(QStringLiteral("nvidia_fs")));
+    CHECK(modules.contains(QStringLiteral("nvidia_peermem")) && !modules.contains(QStringLiteral("amdgpu")));
+    put(QStringLiteral("/proc/cmdline"), "nvidia-fs.debug=1\n");
     put(QStringLiteral("/proc/driver/nvidia/params"), "DynamicPowerManagement: 2\nPreserveVideoMemoryAllocations: 0\n");
-    CHECK(diagnostictools::nvidiaParams(root).verdict() == Level::Ok);  // 0x02 = 2, modeset 1 = Y
+    const auto nvidia = diagnostictools::nvidiaParams(root);
+    CHECK(nvidia.verdict() == Level::Ok);  // 0x02 = 2, modeset 1 = Y
+    const auto nvidiaRows = nvidia.tables.first().rows;
+    CHECK(std::any_of(nvidiaRows.cbegin(), nvidiaRows.cend(), [](const auto &row) {
+        return row.at(0) == QStringLiteral("nvidia_uvm/uvm_debug") && row.at(3) == QStringLiteral("0");
+    }));
+    CHECK(std::any_of(nvidiaRows.cbegin(), nvidiaRows.cend(), [](const auto &row) {
+        return row.at(0) == QStringLiteral("nvidia_fs/debug") && row.at(2) == QStringLiteral("/proc/cmdline");
+    }));
     put(QStringLiteral("/proc/driver/nvidia/params"), "DynamicPowerManagement: 3\n");
     CHECK(has(diagnostictools::nvidiaParams(root), Level::Review, QStringLiteral("runs with 3")));
 
@@ -270,6 +287,17 @@ int main(int argc, char **argv) {
     CHECK(has(snap, Level::Review, QStringLiteral("lost its driver")));
     CHECK(has(snap, Level::Info, QStringLiteral("6.12 → 6.13")));
     CHECK(diagnostictools::hardwareSnapshot(before, QStringLiteral("then"), before).verdict() == Level::Ok);
+    QJsonObject withNewFields = before;
+    withNewFields.insert(QStringLiteral("host/cpu_model"), QStringLiteral("Fixture CPU"));
+    const auto newerSnapshot = diagnostictools::hardwareSnapshot(before, QStringLiteral("then"), withNewFields);
+    CHECK(newerSnapshot.verdict() == Level::Ok);
+    const auto systemRows = newerSnapshot.tables.first().rows;
+    CHECK(std::any_of(systemRows.cbegin(), systemRows.cend(), [](const auto &row) {
+        return row.value(1) == QStringLiteral("—") && row.value(2) == QStringLiteral("Fixture CPU");
+    }));
+    CHECK(snap.tables.last().tab == diag::ReportTab::ModuleChanges && !snap.tables.last().rows.isEmpty());
+    const auto initialSnapshot = diagnostictools::hardwareSnapshot({}, {}, before);
+    CHECK(initialSnapshot.tables.last().tab == diag::ReportTab::ModuleChanges && initialSnapshot.tables.last().rows.isEmpty());
     // Boot parameters stay readable; identifying values are hidden.
     const QString bp = diagnostictools::bootParameters(QStringLiteral(
         "BOOT_IMAGE=/vmlinuz root=UUID=0b0e6a1c-1111-2222-3333-444455556666 rw quiet amd_pstate=active nvidia_drm.modeset=1 "

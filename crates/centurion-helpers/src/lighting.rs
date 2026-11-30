@@ -7,7 +7,8 @@
 //!
 //! Request (one JSON object):
 //!   {"op": "probe"}                         -> {"ok", "present"}
-//!   {"op": "state", "profile"?: n}          -> device state, key map, effects of `profile` (default: active)
+//!   {"op": "state", "profile"?: n, "cached_keymap_product"?: n}
+//!       -> device state, keymap_product, key map (omitted for a matching cached product), profile effects
 //!   {"op": "effects", "profile": n}         -> {"ok", "profile", "effects", "bytes"}
 //!   {"op": "set", "profile"?, "brightness"?, "logo"?}
 //!   {"op": "write", "profile": n, "effects": [..], "activate"?: bool}
@@ -17,10 +18,13 @@
 //!    "brightness"?: 1..2, "colors"?: ["rrggbb" x4], "right_to_left"?: bool}
 //!       the 4-zone controller is write-only: there is no state to read back
 //!   {"op": "la_probe"}                      -> {"ok", "present", "node", "lamps", "min_update_us",
-//!                                               "map": [[id, x_um, y_um, z_um, purposes, key_usage], ..]}
+//!                                               "map": [[id, x_um, y_um, z_um, purposes, key_usage], ..],
+//!                                               "color_modes": [[programmable, [r, g, b, intensity]], ..]}
 //!       LampArray interface (usage page 0x59, 048D:C193 on the 16AFR10H)
 //!   {"op": "la_restore"}                    -> {"ok", "present"}   autonomous mode back on (the stored effect),
 //!       for a stream that died by SIGKILL; refused while a stream is running
+//!   {"op": "la_fill", "color": "rrggbb", "seconds"?: 1..30 (default 5)} -> {"ok", "present", "lamps"}
+//!       hardware test: every lamp one colour for `seconds`, then autonomous mode back on (RAM only)
 //! `lighting-helper stream` (argument, no JSON request): host-driven frames on that interface, see `stream`.
 //! Effect: {"type": 1..13, "speed": 0..3, "direction": 0..4, "clockwise": 0..2,
 //!          "color_mode": 0..2, "colors": ["rrggbb", ..], "keys": [keycode, ..]}
@@ -30,9 +34,10 @@
 
 use centurion_spectrum::{self as sp, lamparray::LampArray, Device, Effect, Rgb};
 use serde_json::{json, Map, Value};
-use std::io::BufRead;
+use std::io::{BufRead, Read};
+use std::path::Path;
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub const MAX_REQUEST: usize = 16 * 1024;
@@ -175,6 +180,7 @@ pub fn handle(req: &Value) -> Value {
     if matches!(op, "z4_probe" | "z4_set") { return handle_zone4(op, req); }
     if op == "la_probe" { return la_probe(); }
     if op == "la_restore" { return la_restore(); }
+    if op == "la_fill" { return la_fill(req); }
     if !matches!(op, "probe" | "state" | "effects" | "set" | "write" | "reset") {
         return json!({"ok": false, "error": format!("unknown op '{op}'")});
     }
@@ -190,13 +196,20 @@ pub fn handle(req: &Value) -> Value {
             "state" => {
                 let active = dev.profile().map_err(err)?;
                 let profile = profile_arg(req).map_err(bad)?.unwrap_or(active);
-                let m = dev.keymap().map_err(err)?;
-                let base = json!({
+                let product = dev.path().file_name()
+                    .and_then(|node| sp::hid_ids(&Path::new("/sys/class/hidraw").join(node)))
+                    .filter(|&(vendor, product)| vendor == sp::VENDOR_ID && product != 0)
+                    .map(|(_, product)| product);
+                let mut base = json!({
                     "ok": true, "present": true, "node": dev.path().display().to_string(),
                     "active_profile": active, "brightness": dev.brightness().map_err(err)?,
                     "logo": dev.logo().map_err(err)?, "bytes_max": sp::REPORT_LEN,
-                    "keymap": {"rows": m.rows, "cols": m.cols, "grid": m.grid, "extra": m.extra},
+                    "keymap_product": product,
                 });
+                if !product.is_some_and(|p| req["cached_keymap_product"].as_u64() == Some(u64::from(p))) {
+                    let m = dev.keymap().map_err(err)?;
+                    base["keymap"] = json!({"rows": m.rows, "cols": m.cols, "grid": m.grid, "extra": m.extra});
+                }
                 Ok(merge(base, effects_json(&dev, profile).map_err(err)?))
             }
             "effects" => {
@@ -239,9 +252,14 @@ fn la_probe() -> Value {
         Err(sp::Error::NotFound) => return json!({"ok": true, "present": false}),
         Err(e) => return la_err(e),
     };
+    if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return json!({"ok": false, "error": "the LampArray is in use"});
+    }
     match a.lamps() {
         Ok(l) => json!({"ok": true, "present": true, "node": a.path().display().to_string(), "lamps": a.count(),
                         "min_update_us": a.min_update_us(),
+                        "color_modes": l.iter().map(|lamp| (lamp.programmable, lamp.levels))
+                            .collect::<std::collections::BTreeSet<_>>(),
                         "map": l.iter().map(|l| json!([l.id, l.x, l.y, l.z, l.purposes, l.key])).collect::<Vec<_>>()}),
         Err(e) => la_err(e),
     }
@@ -263,6 +281,38 @@ fn la_restore() -> Value {
     }
 }
 
+/// Every lamp one colour for a few seconds, then the stored effect again. `la_probe` never
+/// writes colours and a one-frame `stream` restores the stored effect at EOF right after drawing,
+/// so neither shows anything on the keyboard; this does.
+fn la_fill(req: &Value) -> Value {
+    let Some(c) = req.get("color").and_then(Value::as_str).and_then(Rgb::parse_hex) else {
+        return json!({"ok": false, "error": "'color' must be \"rrggbb\""});
+    };
+    let secs = match req.get("seconds") {
+        None | Some(Value::Null) => 5,
+        Some(x) => match x.as_u64().filter(|n| (1..=30).contains(n)) {
+            Some(n) => n,
+            None => return json!({"ok": false, "error": "'seconds' must be an integer 1-30"}),
+        },
+    };
+    let a = match LampArray::open() {
+        Ok(a) => a,
+        Err(sp::Error::NotFound) => return json!({"ok": true, "present": false}),
+        Err(e) => return la_err(e),
+    };
+    if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return json!({"ok": false, "error": "a lighting stream is running"});
+    }
+    let lamps = match a.lamps() { Ok(l) => l, Err(e) => return la_err(e) };
+    let _restore = Restore(Some(&a));
+    if let Err(e) = a.set_autonomous(false) { return la_err(e); }
+    // HID Usage Tables §26.10.1: wait the minimum update interval before the first update.
+    std::thread::sleep(Duration::from_micros(a.min_update_us().into()));
+    if let Err(e) = a.show(&lamps, &vec![c; lamps.len()]) { return la_err(e); }
+    std::thread::sleep(Duration::from_secs(secs));
+    json!({"ok": true, "present": true, "lamps": a.count()})
+}
+
 /// One frame line: "rrggbb" per lamp, in lamp-id order, no separators.
 fn parse_frame(line: &str, lamps: usize) -> Result<Vec<Rgb>, String> {
     let s = line.trim();
@@ -270,6 +320,17 @@ fn parse_frame(line: &str, lamps: usize) -> Result<Vec<Rgb>, String> {
         return Err(format!("frame must be {lamps} \"rrggbb\" colours ({} hex digits), got {}", lamps * 6, s.len()));
     }
     (0..lamps).map(|i| Rgb::parse_hex(&s[6 * i..6 * i + 6]).ok_or_else(|| format!("lamp {i}: not a hex colour"))).collect()
+}
+
+fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>, lamps: usize) -> Option<Result<Vec<Rgb>, String>> {
+    line.clear();
+    // Six digits per lamp plus room for CRLF. A longer unterminated line is rejected.
+    match reader.take((lamps * 6 + 2) as u64).read_until(b'\n', line) {
+        Ok(0) => None,
+        Ok(_) if line.len() == lamps * 6 + 2 && !line.ends_with(b"\n") => Some(Err("lighting frame exceeds size limit".into())),
+        Ok(_) => Some(std::str::from_utf8(line).map_err(|e| format!("stdin: {e}")).and_then(|s| parse_frame(s, lamps))),
+        Err(e) => Some(Err(format!("stdin: {e}"))),
+    }
 }
 
 static STREAM_FD: AtomicI32 = AtomicI32::new(-1);
@@ -281,10 +342,10 @@ extern "C" fn stream_signal(sig: libc::c_int) {
 }
 
 /// Puts the controller back on its own (Spectrum) effect when the stream ends for any reason it can catch.
-struct Restore<'a>(&'a LampArray);
+struct Restore<'a>(Option<&'a LampArray>);
 impl Drop for Restore<'_> {
     fn drop(&mut self) {
-        let _ = self.0.set_autonomous(true);
+        if let Some(array) = self.0 { let _ = array.set_autonomous(true); }
         STREAM_FD.store(-1, Ordering::SeqCst);
     }
 }
@@ -296,38 +357,67 @@ impl Drop for Restore<'_> {
 /// to the controller's profile store. Ends at EOF or on a bad frame, with the final status line;
 /// autonomous mode (the stored effect) comes back on return, on SIGTERM / SIGINT / SIGHUP / SIGPIPE,
 /// and on abort (panics abort in release builds). Only SIGKILL leaves the lamps as last drawn.
-pub fn stream() -> Value {
+pub fn stream(include_layout: bool) -> Value {
     let a = match LampArray::open() { Ok(a) => a, Err(e) => return la_err(e) };
     if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return json!({"ok": false, "error": "another lighting stream is already running"});
     }
     let lamps = a.count() as usize;
     let interval = Duration::from_micros(a.min_update_us().into());
+    let mut status = json!({"ok": true, "streaming": true, "lamps": lamps, "min_update_us": a.min_update_us()});
+    if lamps > 1024 { return json!({"ok": false, "error": "unsupported LampArray size"}); }
+    let positions = match a.lamps() {
+        Ok(positions) => positions,
+        Err(e) => return la_err(e),
+    };
+    if include_layout {
+        status["layout"] = json!(positions.iter().map(|lamp| [u32::from(lamp.id), lamp.x, lamp.y]).collect::<Vec<_>>());
+    }
     STREAM_FD.store(a.raw_fd(), Ordering::SeqCst);
     for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGPIPE, libc::SIGABRT] {
         unsafe { libc::signal(sig, stream_signal as *const () as libc::sighandler_t); }
     }
-    let _restore = Restore(&a);
+    let mut restore = Restore(Some(&a));
     if let Err(e) = a.set_autonomous(false) { return la_err(e); }
-    crate::emit(&json!({"ok": true, "streaming": true, "lamps": lamps, "min_update_us": a.min_update_us()}));
+    // HID Usage Tables §26.10.1 also requires this interval before the first
+    // update after autonomous mode is disabled.
+    let mut last_update = Instant::now();
+    crate::emit(&status);
 
-    let (tx, rx) = mpsc::channel();
+    // Keep one latest frame even when the writer is faster than the controller.
+    let latest = Arc::new((Mutex::new((None, false)), Condvar::new()));
+    let reader = Arc::clone(&latest);
     std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
-            let f = line.map_err(|e| format!("stdin: {e}")).and_then(|l| parse_frame(&l, lamps));
-            let bad = f.is_err();
-            if tx.send(f).is_err() || bad { break; }
+        let (state, changed) = &*reader;
+        let mut stdin = std::io::stdin().lock();
+        let mut line = Vec::new();
+        while let Some(frame) = read_frame(&mut stdin, &mut line, lamps) {
+            let bad = frame.is_err();
+            state.lock().unwrap().0 = Some(frame);
+            changed.notify_one();
+            if bad { break; }
         }
+        state.lock().unwrap().1 = true;
+        changed.notify_one();
     });
-    let (mut shown, mut last) = (0u64, None::<Instant>);
-    while let Ok(mut frame) = rx.recv() {
-        if let Some(t) = last { std::thread::sleep(interval.saturating_sub(t.elapsed())); }
-        while let Ok(newer) = rx.try_recv() { frame = newer; }
+    let (state, changed) = &*latest;
+    let mut shown = 0u64;
+    loop {
+        let mut slot = changed.wait_while(state.lock().unwrap(), |(frame, eof)| frame.is_none() && !*eof).unwrap();
+        if slot.0.is_none() { break; }
+        let remaining = interval.saturating_sub(last_update.elapsed());
+        if !remaining.is_zero() {
+            (slot, _) = changed.wait_timeout_while(slot, remaining, |(frame, _)| frame.as_ref().is_some_and(Result::is_ok)).unwrap();
+        }
+        let frame = slot.0.take().unwrap();
+        drop(slot);
         let colors = match frame { Ok(c) => c, Err(m) => return json!({"ok": false, "error": m, "frames": shown}) };
-        if let Err(e) = a.show(&colors) { return merge(la_err(e), json!({"frames": shown})); }
-        last = Some(Instant::now());
+        if let Err(e) = a.show(&positions, &colors) { return merge(la_err(e), json!({"frames": shown})); }
+        last_update = Instant::now();
         shown += 1;
     }
+    if let Err(e) = a.set_autonomous(true) { return merge(la_err(e), json!({"frames": shown})); }
+    restore.0 = None;
     json!({"ok": true, "frames": shown})
 }
 
@@ -371,6 +461,14 @@ mod tests {
         assert!(parse_frame("ff0000ff0000ff", 2).is_err(), "too long");
         assert!(parse_frame("ff0000zz0000", 2).unwrap_err().contains("lamp 1"));
         assert!(parse_frame("ff0000ffééé", 2).is_err(), "non-ASCII must not split a char");
+        let mut line = Vec::new();
+        let mut good = &b"001122\r\n112233"[..];
+        assert_eq!(read_frame(&mut good, &mut line, 1), Some(Ok(vec![Rgb(0, 17, 34)])));
+        assert_eq!(read_frame(&mut good, &mut line, 1), Some(Ok(vec![Rgb(17, 34, 51)])));
+        assert_eq!(read_frame(&mut good, &mut line, 1), None);
+        let mut oversized = &b"001122       \n"[..];
+        assert!(read_frame(&mut oversized, &mut line, 1).unwrap().is_err());
+        assert_eq!(line.len(), 8);
     }
 
     #[test]

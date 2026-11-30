@@ -4,6 +4,7 @@
 #include <QDate>
 #include <QTime>
 #include <QStringList>
+#include <QStringTokenizer>
 #include <algorithm>
 #include <utility>
 
@@ -39,7 +40,7 @@ bool Filter::matches(const Line &line,const QString &eventKind,int eventCode,con
         // Token boundaries prevent nvme1 from matching nvme10.
         if (!token.match(line.msg).hasMatch()) return false;
     }
-    const auto date=line.time.left(10);
+    const auto date = QStringView(line.time).left(10);
     return (fromDate.isEmpty() || date>=fromDate) && (toDate.isEmpty() || date<=toDate);
 }
 
@@ -80,11 +81,12 @@ QString normalize(const QString &msg) {
 QString stem(const QString &msg) {
     QString best, run;
     auto close = [&] { if (run.size() > best.size()) best = run; run.clear(); };
-    for (const QString &w : msg.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+    for (QStringView w : QStringView(msg).tokenize(QLatin1Char(' '), Qt::SkipEmptyParts)) {
         bool clean = !w.contains(QLatin1Char('|'));
         for (const QChar c : w) if (c.isDigit()) { clean = false; break; }
         if (!clean) { close(); continue; }
-        run += run.isEmpty() ? w : QLatin1Char(' ') + w;
+        if (!run.isEmpty()) run += QLatin1Char(' ');
+        run += w;
     }
     close();
     return best.size() >= 6 ? best : QString();

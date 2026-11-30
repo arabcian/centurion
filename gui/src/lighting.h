@@ -29,13 +29,15 @@ inline constexpr int ALL_KEYS = 0x65;  // "every light" marker used by the audio
 bool present();
 /// The older 4-zone RGB keyboard is present (048D:C9xx with a 33-byte feature report).
 bool zone4Present();
+/// LampArray live lighting can coexist with the stored-profile interface.
+bool lampArrayPresent();
 
 enum Type {
     ScrewRainbow = 1, RainbowWave, ColorChange, ColorPulse, ColorWave, Smooth, Rain, Ripple,
     AudioBounce, AudioRipple, Static, TypeLighting, AuroraSync,
 };
 QString typeName(int type);
-/// Needs host-side audio/screen processing — not available on Linux, not offered.
+/// Needs firmware-specific host processing; live LampArray lighting uses its own controls.
 bool needsHost(int type);
 bool hasSpeed(int type);
 bool hasDirection(int type);
@@ -67,6 +69,7 @@ struct KeyMap {
     int rows = 0, cols = 0;
     QVector<int> grid;   // row-major; 0 = empty; a wide key repeats its code
     QVector<int> extra;  // secondary page (lid logo)
+    bool operator==(const KeyMap &) const = default;
     struct Span { int code, row, col, width; };
 
     static KeyMap fromJson(const QJsonObject &o);

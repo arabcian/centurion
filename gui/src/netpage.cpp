@@ -1,4 +1,5 @@
 #include "netpage.h"
+#include "consolelog.h"
 
 #include "blocklistsubs.h"
 #include "charts.h"
@@ -529,7 +530,7 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
     rwn->addWidget(bWifiNets);
     auto *channelView = new QPushButton(tr("Channel View…")); rwn->addWidget(channelView);
     connect(channelView, &QPushButton::clicked, this, [this] {
-        QDialog dlg(this); dlg.setWindowTitle(tr("Wi-Fi Channel View")); dlg.resize(780, 560);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("wifiChannelView")); dlg.setWindowTitle(tr("Wi-Fi Channel View")); dlg.resize(780, 560);
         auto *layout = new QVBoxLayout(&dlg);
         const auto stamp = str(wifiScanSnapshot_, "adapter_stamp");
         const bool changed = !stamp.isEmpty() && stamp != wifiAdapterStamp(str(wifiScanSnapshot_, "iface"));
@@ -750,7 +751,7 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
     rt->addWidget(chartTraffic);
     connect(chartTraffic, &QPushButton::clicked, this, [this] {
         const TrafficDays captured = trafficDays_;
-        QDialog dlg(this); dlg.setWindowTitle(tr("Daily Traffic Charts")); dlg.resize(760, 620);
+        QDialog dlg(this); dlg.setObjectName(QStringLiteral("dailyTrafficCharts")); dlg.setWindowTitle(tr("Daily Traffic Charts")); dlg.resize(760, 620);
         auto *layout = new QVBoxLayout(&dlg);
         auto *hint = new QLabel(tr("Recorded daily totals, not instantaneous bandwidth. Missing days are not measured zeros. Chart coordinates are approximate; ≥ marks a counter at the INT64_MAX saturation limit. Totals are per program path, not per process lifetime."));
         hint->setWordWrap(true); layout->addWidget(hint);
@@ -1176,6 +1177,7 @@ void NetPage::poll() {
 void NetPage::runUser(const QJsonObject &req, std::function<void(const QJsonObject &)> cb, int timeoutMs) {
     if (!QFileInfo(helper()).isExecutable()) { status_->setText(QStringLiteral("netguard-helper is not installed.")); cb({}); return; }
     auto *p = new QProcess(this);
+    consolelog::watch(p, QJsonDocument(req).toJson(QJsonDocument::Compact));
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [p, cb](int code, QProcess::ExitStatus exit) {
         const QByteArray out = p->readAllStandardOutput().trimmed();
@@ -1795,6 +1797,7 @@ void NetPage::connDetails(const QString &ip, int pid, const QString &exe, qint64
     }
 
     auto *d = new QDialog(this);
+    d->setObjectName(QStringLiteral("connectionDetails"));
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->setWindowTitle(QStringLiteral("Connection Details — ") + ip);
     d->resize(760, 560);
@@ -1818,6 +1821,7 @@ void NetPage::connDetails(const QString &ip, int pid, const QString &exe, qint64
 void NetPage::ipInfo(const QString &ip) {
     if (ip.isEmpty()) return;
     auto *d = new QDialog(this);
+    d->setObjectName(QStringLiteral("ipInfo"));
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->setWindowTitle(QStringLiteral("IP Info — ") + ip);
     d->resize(640, 520);
@@ -2397,6 +2401,7 @@ void NetPage::updateSubscription(int row) {
 void NetPage::subscriptions() {
     if (subList_) { subList_->window()->raise(); return; }
     auto *d = new QDialog(this);
+    d->setObjectName(QStringLiteral("blocklistSubscriptions"));
     d->setAttribute(Qt::WA_DeleteOnClose);
     d->setWindowTitle(tr("Blocklist Subscriptions"));
     d->resize(600, 440);
@@ -2474,6 +2479,7 @@ void NetPage::subscriptions() {
 /// Paste or load a list; it is banned as one named group.
 void NetPage::bulkBlacklist() {
     QDialog d(this);
+    d.setObjectName(QStringLiteral("blacklistMany"));
     d.setWindowTitle(QStringLiteral("Blacklist Many Addresses"));
     d.resize(520, 420);
     auto *v = new QVBoxLayout(&d);

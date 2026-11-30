@@ -1,3 +1,5 @@
+#include "presetstorage.h"
+#include "consolelog.h"
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "nvidiatab.h"
@@ -336,6 +338,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     profiles_ = new QComboBox;
     navigationtargets::mark(profiles_, QStringLiteral("nv.profile"), QStringLiteral("Curve profile"), QStringLiteral("V/F profil"));
     profiles_->setMinimumWidth(150);
+    profiles_->setToolTip(tr("✓ Saved profile"));
     connect(profiles_, &QComboBox::activated, this, &NvidiaTab::onProfileSelected);
     prow->addWidget(profiles_, 1);
     auto *bDef = new QPushButton("★ Default");
@@ -345,7 +348,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     bApplyProf->setToolTip(tr("Apply the selected saved profile to the GPU as-is"));
     bApplyProf->setToolTip(tr("Apply the saved profile. Available while the GUI is locked."));
     connect(bApplyProf, &QPushButton::clicked, this, [this] {
-        const QString n = profiles_->currentText().remove(STAR);
+        const QString n = profiles_->currentData().toString();
         if (!n.isEmpty()) applyNamedProfile(n);
     });
     auto *bDel = new QPushButton("Delete");
@@ -361,7 +364,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     prow->addWidget(bDrv);
     auto *compareProfiles = new QPushButton(tr("Compare…"));
     connect(compareProfiles, &QPushButton::clicked, this, [this] {
-        profilediff::show(this, profileNames(), [](const QString &name) { return profilediff::read(PROFILES_DIR + '/' + name + ".json"); });
+        profilediff::show(this, profileNames(), [](const QString &name) { return profilediff::read(PROFILES_DIR + '/' + name + ".json"); }, {}, presetstorage::label);
     });
     prow->addWidget(compareProfiles);
     sv->addLayout(prow);
@@ -473,6 +476,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     navigationtargets::mark(diff, QStringLiteral("nv.points"), QStringLiteral("Point comparison"), QStringLiteral("readback delta nokta karşılaştırma"));
     connect(diff, &QPushButton::clicked, this, [this] {
         QDialog dlg(this);
+        dlg.setObjectName(QStringLiteral("vfPointComparison"));
         dlg.setWindowTitle(tr("V/F Curve — Point Comparison"));
         dlg.resize(840, 480);
         auto *layout = new QVBoxLayout(&dlg);
@@ -878,6 +882,7 @@ void NvidiaTab::startSensorStream() {
     // Parented to the app, not the tab: once pkexec has exec'd the root helper
     // we can't kill it (EPERM) — it exits on its own when stdin closes.
     auto *p = new QProcess(QCoreApplication::instance());
+    consolelog::watch(p);
     sensorStream_ = p;
     p->setProgram(pkexec);
     p->setArguments({helper});
@@ -967,7 +972,7 @@ static QString curveJournalPath() {
     return dir.isEmpty() ? QString() : dir + QStringLiteral("/centurion/vf-transactions-v1.json");
 }
 void NvidiaTab::showCurveTransactions() {
-    auto *dlg = new QDialog(this); dlg->setAttribute(Qt::WA_DeleteOnClose); dlg->resize(850,550);
+    auto *dlg = new QDialog(this); dlg->setObjectName(QStringLiteral("vfTransactionHistory")); dlg->setAttribute(Qt::WA_DeleteOnClose); dlg->resize(850,550);
     dlg->setWindowTitle(tr("V/F Transaction History"));
     auto *layout = new QVBoxLayout(dlg);
     auto *note = new QLabel(tr("Recorded helper replies and frozen readback. A point match does not verify clock locks or stability. This history cannot restore hardware."));
@@ -1345,7 +1350,7 @@ void NvidiaTab::validateDraft() {
                 seen.insert(id);
             }
             log(tr("Read-only preflight passed for %1 points. Not a stability or Apply guarantee.").arg(points.size()));
-            auto *dlg = new QDialog(this); dlg->setAttribute(Qt::WA_DeleteOnClose); dlg->setWindowTitle(tr("V/F Draft Validation")); dlg->resize(680, 460);
+            auto *dlg = new QDialog(this); dlg->setObjectName(QStringLiteral("vfDraftValidation")); dlg->setAttribute(Qt::WA_DeleteOnClose); dlg->setWindowTitle(tr("V/F Draft Validation")); dlg->resize(680, 460);
             auto *layout = new QVBoxLayout(dlg);
             auto *hint = new QLabel(tr("Frozen live preflight snapshot. Apply repeats all checks; projected values are not hardware readback or proof of stability."));
             hint->setWordWrap(true); layout->addWidget(hint);
@@ -1487,19 +1492,17 @@ QString NvidiaTab::defaultProfileName() const {
 }
 
 void NvidiaTab::refreshProfiles() {
-    const QString cur = profiles_->currentText().remove(STAR), def = defaultProfileName();
+    const QString cur = profiles_->currentData().toString(), def = defaultProfileName();
     profiles_->blockSignals(true);
     profiles_->clear();
-    for (const QString &n : profileNames()) profiles_->addItem(n == def ? n + STAR : n);
-    int i = -1;
-    for (int k = 0; k < profiles_->count(); ++k) if (profiles_->itemText(k).remove(STAR) == cur) i = k;
-    profiles_->setCurrentIndex(i);
+    for (const QString &n : profileNames()) profiles_->addItem(presetstorage::label(n) + (n == def ? STAR : QString()), n);
+    profiles_->setCurrentIndex(profiles_->findData(cur));
     profiles_->blockSignals(false);
     Q_EMIT profilesChanged();
 }
 
 void NvidiaTab::onProfileSelected() {
-    const QString name = profiles_->currentText().remove(STAR);
+    const QString name = profiles_->currentData().toString();
     if (name.isEmpty()) return;
     QFile f(PROFILES_DIR + '/' + name + ".json");
     if (!f.open(QIODevice::ReadOnly) || f.size() > 256 * 1024) { log("❌ Cannot read profile: " + f.fileName()); return; }
@@ -1570,7 +1573,7 @@ void NvidiaTab::saveProfileAs() {
     if (!curveReadbackValid_) { log(tr("Read a valid curve before saving edits.")); return; }
     bool ok = false;
     const QString name = QInputDialog::getText(this, "Profile Name", "Enter profile name:", QLineEdit::Normal,
-                                               profiles_->currentText().remove(STAR), &ok).trimmed();
+                                               profiles_->currentData().toString(), &ok).trimmed();
     if (!ok || name.isEmpty()) return;
     QJsonObject deltas;
     for (int i = 0; i < base_.size(); ++i)
@@ -1589,12 +1592,12 @@ void NvidiaTab::saveProfileAs() {
               "Profile '" + name + "' saved.", "Profile '" + name + "' could not be saved", [this, name](bool ok, const QJsonObject &) {
         if (!ok) return;
         refreshProfiles();
-        for (int k = 0; k < profiles_->count(); ++k) if (profiles_->itemText(k).remove(STAR) == name) profiles_->setCurrentIndex(k);
+        profiles_->setCurrentIndex(profiles_->findData(name));
     });
 }
 
 void NvidiaTab::toggleDefault() {
-    const QString name = profiles_->currentText().remove(STAR);
+    const QString name = profiles_->currentData().toString();
     if (name.isEmpty()) { log("❌ No profile selected."); return; }
     const bool clear = defaultProfileName() == name;
     const QJsonObject payload = clear ? QJsonObject{{"op", "set_default_gpu_profile"}, {"clear", true}}
@@ -1603,7 +1606,7 @@ void NvidiaTab::toggleDefault() {
 }
 
 void NvidiaTab::deleteProfile() {
-    const QString name = profiles_->currentText().remove(STAR);
+    const QString name = profiles_->currentData().toString();
     if (name.isEmpty()) return;
     if (QMessageBox::question(this, "Delete Profile", "Delete profile '" + name + "'? This cannot be undone.",
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
@@ -1630,9 +1633,7 @@ void NvidiaTab::applyNamedProfile(const QString &name) {
 }
 
 void NvidiaTab::selectProfile(const QString &name) {
-    for (int k = 0; k < profiles_->count(); ++k)
-        if (profiles_->itemText(k).remove(STAR) == name) { profiles_->setCurrentIndex(k); return; }
-    profiles_->setCurrentIndex(-1);
+    profiles_->setCurrentIndex(profiles_->findData(name));
 }
 
 /// apply_profile() sets the core cap or removes it, and sets the VRAM lock if the profile has one
@@ -1747,6 +1748,7 @@ void NvidiaTab::showCoverageHistory() {
         return;
     }
     QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("vfCoverageHistory"));
     dialog.setWindowTitle(tr("V/F coverage history"));
     dialog.resize(680, 520);
     auto *layout = new QVBoxLayout(&dialog);

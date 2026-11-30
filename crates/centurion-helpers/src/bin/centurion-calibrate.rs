@@ -559,6 +559,10 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
             skipped.push((key, "BORE is off (kernel.sched_bore 0): its tunables change nothing".into())); continue;
         }
         let Some(reference) = live_label(&key, disk.as_ref().ok().map(String::as_str)) else { skipped.push((key, "live value unreadable".into())); continue };
+        if key == tune::MGLRU_MIN_TTL && !tune::mglru_ttl_supported(&reference, tune::mglru_ttl_step_ms()) {
+            skipped.push((key, "live TTL cannot be confirmed as restorable at this kernel's tick resolution".into()));
+            continue;
+        }
         let t = tune::find(&key);
         let mut opts: Vec<String> = t.map(|t| tune::options(t).into_iter().map(|(v, _)| v).collect()).unwrap_or_default();
         // "≤ POLL" (no real idle state) is never benchmarked.
@@ -1507,7 +1511,8 @@ fn round_dose(key: &str, x: f64) -> Option<String> {
     if key == "vm.dirty" { return Some(format!("{:.2}", x).trim_end_matches('0').trim_end_matches('.').to_owned()); }
     let t = tune::find(key)?;
     let tune::Kind::Int { min, max } = &t.kind else { return None };
-    let step = if x >= 1e6 { 100_000.0 } else if x >= 1e4 { 1000.0 } else if x >= 200.0 { 10.0 } else { 1.0 };
+    let step = if key == tune::MGLRU_MIN_TTL { tune::mglru_ttl_step_ms() as f64 }
+        else if x >= 1e6 { 100_000.0 } else if x >= 1e4 { 1000.0 } else if x >= 200.0 { 10.0 } else { 1.0 };
     Some((((x / step).round() * step) as i64).clamp(*min, *max).to_string())
 }
 
@@ -1535,6 +1540,7 @@ fn ladder(factors: &mut [Factor], optima: &[(Goal, Cfg, f64, f64)], bad: &[Cfg],
                 let m = (a * b).sqrt();
                 let Some(mv) = round_dose(k, m) else { continue };
                 let Ok(mx) = mv.parse::<f64>() else { continue };
+                if k == tune::MGLRU_MIN_TTL && !(a < mx && mx < b) { continue; }
                 if lv.iter().any(|l| (l - mx).abs() < 1e-9) || f.values.contains(&mv) || mv == f.reference { continue; }
                 let c: Cfg = cfg.iter().map(|(kk, vv)| (kk.clone(), if kk == k { mv.clone() } else { vv.clone() })).collect();
                 if bad.iter().any(|u| u.iter().all(|kv| c.contains(kv))) || out.contains(&c) { continue; }

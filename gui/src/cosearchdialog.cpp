@@ -1,3 +1,4 @@
+#include "consolelog.h"
 #include "unlock.h"
 #include "cosearchdialog.h"
 #include "cofirstfailure.h"
@@ -149,7 +150,7 @@ static QString observedLabel(const QJsonObject &o) {
 // Frozen archive and active-session snapshots use the same view. No helper, journal or live-state mutation.
 static void showEvidence(QWidget *parent, const QJsonObject &record) {
     auto tr=[](const char *s){return QCoreApplication::translate("CoSearchDialog",s);};
-    QDialog dlg(parent); dlg.setWindowTitle(tr("CCD Evidence and Decision Timeline")); dlg.resize(1050, 660);
+    QDialog dlg(parent); dlg.setObjectName(QStringLiteral("ccdEvidenceTimeline")); dlg.setWindowTitle(tr("CCD Evidence and Decision Timeline")); dlg.resize(1050, 660);
     auto *layout = new QVBoxLayout(&dlg);
     auto *hint = new QLabel(tr("Only identified isolated probes count towards the heatmap. P = pass, F = failure, I = interruption. Blank means no eligible observation, not stock stability. Different boot conditions can affect results."));
     hint->setWordWrap(true); layout->addWidget(hint);
@@ -586,7 +587,7 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     guard_->setInterval(1000);
     connect(guard_, &QTimer::timeout, this, [this] {
         if (running_) updateEstimate();  // elapsed / left
-        if (!running_ || resetting_ || sceneApplying_) return;
+        if (!running_ || resetting_ || stopIfSuspended() || sceneApplying_) return;
         if (scenes::onAc() == std::optional<bool>(false)) {
             note(tr("Charger disconnected; stopping the search and resetting the curve."), theme::WARN); cancel(); return;
         }
@@ -897,6 +898,7 @@ void CoSearchDialog::probeTools(std::function<void(bool)> then) {
     go_->setEnabled(false); verifyBtn_->setEnabled(false); guardsBtn_->setEnabled(false); stop_->setEnabled(true);
     note(tr("Checking CPU stress tool capabilities…"));
     auto *p = new QProcess(this); toolProbe_ = p;
+    consolelog::watch(p);
     auto out = std::make_shared<QByteArray>();
     auto overflow = std::make_shared<bool>(false);
     auto timedOut = std::make_shared<bool>(false);
@@ -937,6 +939,7 @@ void CoSearchDialog::probeTools(std::function<void(bool)> then) {
 void CoSearchDialog::showAttemptHistory() {
     // Snapshot only: opening this inspector cannot change the active candidate or journal.
     auto *dlg = new QDialog(this);
+    dlg->setObjectName(QStringLiteral("coTrialHistory"));
     dlg->setAttribute(Qt::WA_DeleteOnClose);
     dlg->setWindowTitle(tr("CO Search — Trial History"));
     dlg->resize(820, 480);
@@ -1002,7 +1005,7 @@ void CoSearchDialog::showSessionArchive() {
     const QString archivePath = stateDir() + QStringLiteral("/co-search-runs.json");
     auto entries = coarchive::read(archivePath);
     if (!entries) { QMessageBox::warning(this, tr("Session archive"), tr("The archive is unreadable, oversized or incompatible.")); return; }
-    QDialog dlg(this); dlg.setWindowTitle(tr("Session archive")); dlg.resize(850, 540);
+    QDialog dlg(this); dlg.setObjectName(QStringLiteral("coSessionArchive")); dlg.setWindowTitle(tr("Session archive")); dlg.resize(850, 540);
     auto *layout = new QVBoxLayout(&dlg);
     auto *hint = new QLabel(tr("Historical evidence only. A completed search is not proof of long-term stability. Legacy sessions may lack physical topology."));
     hint->setWordWrap(true); layout->addWidget(hint);
@@ -1080,7 +1083,7 @@ void CoSearchDialog::showSessionArchive() {
     connect(compareBtn,&QPushButton::clicked,&dlg,[&] {
         if (pick->currentIndex()<0 || entries->size()<2) return;
         const auto a=entries->at(pick->currentData().toInt()).toObject();
-        QDialog comparison(&dlg); comparison.setWindowTitle(tr("Compare sessions…")); comparison.resize(680,480);
+        QDialog comparison(&dlg); comparison.setObjectName(QStringLiteral("coSessionComparison")); comparison.setWindowTitle(tr("Compare sessions…")); comparison.resize(680,480);
         auto *v=new QVBoxLayout(&comparison); auto *other=new QComboBox; v->addWidget(other);
         for(int i=0;i<pick->count();++i) if(i!=pick->currentIndex()) other->addItem(pick->itemText(i),pick->itemData(i));
         auto *output=new QPlainTextEdit; output->setReadOnly(true); v->addWidget(output,1);
@@ -1444,6 +1447,7 @@ void CoSearchDialog::manageCrashGuards() {
     if (guards->isEmpty() && all->isEmpty()) { QMessageBox::information(this, tr("Crash Guards"), tr("No crash guards are recorded.")); return; }
     const int allRow = all->isEmpty() ? -1 : int(guards->size());  // the all-core guard, last
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("coCrashGuards"));
     dlg.setWindowTitle(tr("Crash Guards"));
     dlg.resize(560, 360);
     auto *lay = new QVBoxLayout(&dlg);
@@ -1534,6 +1538,7 @@ void CoSearchDialog::measureThroughput(std::function<void(const QHash<int, int> 
     const QStringList args{QStringLiteral("percore"), QStringLiteral("--load"), QStringLiteral("sse"), QStringLiteral("--seconds"),
                            QString::number(PERF_SECONDS), QStringLiteral("--cpus"), cpus.join(',')};
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     perfTest_ = p;
     auto chunks = std::make_shared<QHash<int, int>>();
     auto buf = std::make_shared<QByteArray>();
@@ -1709,7 +1714,7 @@ void CoSearchDialog::offerResume() {
         }
     }
     // What ended the trial in flight:
-    //  - the application quit after a confirmed stock reset (clean_exit): nothing failed, the trial runs again;
+    //  - a confirmed stock reset followed quit or suspend (clean_exit): the trial runs again;
     //  - the machine restarted otherwise: a crash, recorded for good (the persistent crash guard);
     //  - the application died while the machine kept running: a failure in this search only (as a wrong
     //    result is), not a crash of the machine, so later searches are not limited by it.
@@ -1754,8 +1759,7 @@ void CoSearchDialog::offerResume() {
         if (!pending)
             text = tr("The search stopped after its previous trial was already resolved. No candidate will be replayed.");
         else if (cleanExit)
-            text = tr("The application was closed during %1, after the CPU curve was reset to stock. Nothing failed: "
-                      "a resume runs this trial again.").arg(what);
+            text = tr("%1 was interrupted. The CPU curve was reset to stock, and resuming will run this trial again.").arg(what);
         else if (crashed && finalStage)
             text = tr("The search was interrupted during %1. Undervolted cores back off by 2 points before it runs again: "
                       "only the core the system logs blame, if they blame one; otherwise every undervolted core.").arg(what);
@@ -2004,6 +2008,8 @@ void CoSearchDialog::launch() {
     bootId_ = readBootId();
     if (bootId_.isEmpty()) { running_ = false; replay_.reset(); QMessageBox::warning(this, tr("Boot identity"), tr("Cannot verify boot ID.")); return; }
     cleanExit_ = false;
+    suspendInterrupted_ = false;
+    suspendBaselineNs_ = sysinfo::suspendOffsetNs();
     for (QWidget *w : std::initializer_list<QWidget *>{go_, mode_, level_, limit_, scene_, verifyBtn_, guardsBtn_}) w->setEnabled(false);
     stop_->setEnabled(true);
     confirmPassed_ = false;
@@ -2020,6 +2026,7 @@ void CoSearchDialog::launch() {
     const auto generation = trialGeneration_;
     auto begin = [this, generation] {
         if (generation != trialGeneration_ || !running_ || resetting_) return;
+        if (stopIfSuspended()) return;
         if (abort_ || scenes::onAc() == std::optional<bool>(false) || scenes::gameSessions() > 0) {
             reset(tr("Search cancelled before the first trial")); return;
         }
@@ -2067,7 +2074,7 @@ void CoSearchDialog::launch() {
 }
 
 void CoSearchDialog::step() {
-    if (!running_ || resetting_) return;
+    if (!running_ || resetting_ || stopIfSuspended()) return;
     if (abort_) { reset(tr("Cancelled")); return; }
     // After a clean exit the trial that was cut short runs again; the snapshot is from after its next().
     const bool replaying = replay_.has_value();
@@ -2082,6 +2089,7 @@ void CoSearchDialog::step() {
         if (!confirmPassed_) { reset(tr("Search finished")); return; }
         note(tr("Measuring single-core throughput with the found curve (clock-stretch check)…"), theme::INFO);
         measureThroughput([this](const QHash<int, int> &chunks, int code) {
+            if (stopIfSuspended()) { reset(tr("Search interrupted by system suspend.")); return; }
             if (abort_) { reset(tr("Cancelled")); return; }
             if (code == 1) {
                 finished_ = false;  // a wrong result with the found curve: not verified
@@ -2123,6 +2131,7 @@ void CoSearchDialog::step() {
     privileged::runUntilExit(privileged::helperPath("ryzen-co-helper"), req, this, [this](const privileged::Result &r) {
         applying_ = false;
         if (!running_) return;
+        if (stopIfSuspended()) { reset(tr("Search interrupted by system suspend.")); return; }
         if (!r.ok()) { reset(tr("SMU write rejected: %1").arg(r.message())); return; }
         if (abort_) { reset(tr("Cancelled after in-flight write")); return; }
         watchSeq_ = kmsgSeq_;
@@ -2137,6 +2146,7 @@ void CoSearchDialog::step() {
 void CoSearchDialog::runTest() {
     const Test &t = trial_->tests[testIndex_];
     test_ = new QProcess(this);
+    consolelog::watch(test_);
     testBuf_.clear();
     testEnd_ = {};
     testStartEv_ = {};
@@ -2211,6 +2221,7 @@ void CoSearchDialog::testFinished(int code, bool crashed) {
     if (!testBuf_.isEmpty()) { testBuf_ += '\n'; testOutput(); }  // a last line without its newline
     test_->deleteLater();
     test_ = nullptr;
+    if (stopIfSuspended()) { reset(tr("Search interrupted by system suspend.")); return; }
     if (abort_) { reset(tr("Cancelled while testing")); return; }
     const QString status = testEnd_.value("status").toString();
     if (crashed) {
@@ -2256,7 +2267,7 @@ void CoSearchDialog::scanKernel(std::function<void(bool, const QJsonArray &, qui
 void CoSearchDialog::validateFaultLog(Outcome o) {
     const auto generation = trialGeneration_;
     scanKernel([this, o, generation](bool ok, const QJsonArray &events, quint64 last) mutable {
-        if (!currentTrial(generation)) return;
+        if (!currentTrial(generation) || stopIfSuspended()) return;
         if (abort_) { reset(tr("Cancelled after CPU test")); return; }
         // An unreadable kernel log is NOT evidence of a clean trial.
         if (!ok) { reset(tr("Cannot read classified kernel events; stopping without claiming a clean test.")); return; }
@@ -2314,6 +2325,7 @@ void CoSearchDialog::validateFaultLog(Outcome o) {
                 }
             }
         }
+        if (stopIfSuspended()) return;
         if (o.interrupted && trial_ && !saveCrashGuard(*search_, *trial_)) {
             reset(tr("Cannot persist a crash guard after a stress worker crash; stopping."));
             return;
@@ -2364,6 +2376,19 @@ void CoSearchDialog::finishTrial(const Outcome &o) {
     });
 }
 
+bool CoSearchDialog::stopIfSuspended() {
+    if (suspendInterrupted_) return true;
+    const auto observed = sysinfo::suspendOffsetNs();
+    if (suspendBaselineNs_ < 0) suspendBaselineNs_ = observed;
+    if (!crossedSuspend(suspendBaselineNs_, observed)) return false;
+    suspendInterrupted_ = true;
+    finished_ = false;
+    confirmPassed_ = false;
+    note(tr("Search interrupted by system suspend."), theme::WARN);
+    cancel();
+    return true;
+}
+
 void CoSearchDialog::cancel() {
     if (preparing_) { probeCancelled_ = true; stop_->setEnabled(false); if (toolProbe_) toolProbe_->kill(); return; }
     if (recoveryBusy_) {
@@ -2390,7 +2415,7 @@ void CoSearchDialog::cancel() {
         return;
     }  // its handler resets
     if (applying_ || sceneApplying_) { note(tr("Waiting for in-flight write before resetting.")); return; }
-    reset(tr("Cancelled by user / guard"));
+    reset(suspendInterrupted_ ? tr("Search interrupted by system suspend.") : tr("Cancelled by user / guard"));
 }
 
 void CoSearchDialog::reset(const QString &reason) {
@@ -2457,6 +2482,7 @@ void CoSearchDialog::saveResultAs() {
     const QString date = QDateTime::currentDateTime().toString("yyyy-MM-dd HHmm");
     QString name = finished_ ? tr("CO search %1").arg(date) : tr("CO search %1 (not verified)").arg(date);
     QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("coSaveProfile"));
     dlg.setWindowTitle(tr("Save Result as Profile"));
     auto *form = new QFormLayout(&dlg);
     if (!finished_) {
@@ -2604,10 +2630,10 @@ void CoSearchDialog::done(bool resetOk, const QString &reason) {
     const bool archived = coarchive::append(path, archiveRecord);
     trialEvidence_ = {};
     if (!archived && !quitting_) note(tr("Could not save CO session history; existing archive was preserved."), theme::WARN);
-    // A freeze or an application quit leaves the journal behind for a resume; a search that ended here does not.
+    // Keep the journal through a freeze, application quit or system suspend for recovery.
     // Never erase evidence merely because the algorithm finished: an unsuccessful stock
     // reset can leave the last CO value applied and the recovery journal is still needed.
-    if (resetOk && quitting_ && search_) {
+    if (resetOk && (quitting_ || suspendInterrupted_) && search_) {
         cleanExit_ = trial_.has_value();
         writeJournal();
     } else if (resetOk) {

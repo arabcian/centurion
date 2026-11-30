@@ -35,12 +35,14 @@ private:
     void select(const QString &name);
     void setEditor(const scenes::Scene &s);
     scenes::Scene fromEditor() const;
+    void refreshTuningOptions(const scenes::Choice &keep);
     void fillOptions();          // option lists come from the other tabs' saved profiles
     void updateDirty();
     void updateFirmwareLabel();
     void updatePowerLabel();
     void reloadAuto();
     void storeAuto();
+    void editRules();
     bool saveCurrent();
     void applyCurrent();
     void newScene(bool duplicate);
@@ -89,6 +91,7 @@ private:
     class QPushButton *pause_ = nullptr;
     QComboBox *onAc_, *onBattery_;
     QLabel *power_, *status_, *empty_;
+    QLabel *rulesNote_ = nullptr;
     QLabel *lastApply_ = nullptr;
     void updateLastApply(const QString &scene);
 
