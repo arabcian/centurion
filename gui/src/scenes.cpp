@@ -1,4 +1,5 @@
 #include "scenes.h"
+#include "consolelog.h"
 #include "gamemodereply.h"
 #include "profileverify.h"
 #include "scenerules.h"
@@ -1864,6 +1865,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             helper("tune-helper", {{"op", "scene_command"}, {"command", cmd}}, [argv, done](bool ok, const QString &m) mutable {
                 if (!ok) { done(false, "command not approved: " + m); return; }
                 const QString prog = argv.takeFirst();
+                consolelog::detached(prog, argv);
                 done(QProcess::startDetached(prog, argv), QStringLiteral("user command launch"));
             });
         });

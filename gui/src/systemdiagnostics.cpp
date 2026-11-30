@@ -1,3 +1,4 @@
+#include "consolelog.h"
 #include "hardwarefields.h"
 #include "diagnosticprotocols.h"
 #include "acpievidence.h"
@@ -1274,6 +1275,7 @@ QString kernelConfig() {
     const QString zcat = QStandardPaths::findExecutable(QStringLiteral("zcat"));
     if (zcat.isEmpty()) return {};
     QProcess p;
+    consolelog::watch(&p);
     p.start(zcat, {QStringLiteral("/proc/config.gz")});
     if (!p.waitForStarted(1000)) return {};
     QByteArray out;

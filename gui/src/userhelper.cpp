@@ -1,3 +1,4 @@
+#include "consolelog.h"
 #include "simulationguard.h"
 #include "userhelper.h"
 #include "privileged.h"
@@ -33,6 +34,7 @@ void runProgram(const QString &exe, const QStringList &args, const QJsonObject &
     if (input.size() > limit || timeoutMs <= 0) { QTimer::singleShot(0, context, [cb] { cb(failure(QStringLiteral("invalid helper request"))); }); return; }
     // The process is not owned by the widget, so closing it never waits for I/O.
     auto *p = new QProcess(QCoreApplication::instance());
+    consolelog::watch(p, input);
     auto *timer = new QTimer(p); timer->setSingleShot(true);
     QPointer<QObject> alive(context);
     struct State {

@@ -1,4 +1,5 @@
 #include "kblayout.h"
+#include "consolelog.h"
 #include <QDir>
 #include <QCoreApplication>
 #include <QProcess>
@@ -203,6 +204,7 @@ std::pair<QString, QString> &detected() {
 // setxkbmap -query without blocking the GUI thread (it can take a second on a busy X server).
 void queryX11Layout() {
     auto *p = new QProcess(&notifier());
+    consolelog::watch(p);
     QObject::connect(p, &QProcess::finished, p, [p](int code, QProcess::ExitStatus st) {
         if (st == QProcess::NormalExit && code == 0) {
             QString layout, variant;

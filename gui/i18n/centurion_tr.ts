@@ -2579,6 +2579,14 @@ Kernel uptime: %2
             <source>This boot's faults per component: CPU, kernel, memory, PCIe, disks, file systems, GPUs, thermal, USB, audio, radios and firmware.</source>
             <translation>Bu açılışın bileşen başına arızaları: CPU, çekirdek, bellek, PCIe, diskler, dosya sistemleri, GPU'lar, sıcaklık, USB, ses, kablosuz ve firmware.</translation>
         </message>
+        <message>
+            <source>Console</source>
+            <translation>Konsol</translation>
+        </message>
+        <message>
+            <source>The commands Centurion runs and what they print, as in a terminal, with search.</source>
+            <translation>Centurion'un çalıştırdığı komutlar ve yazdırdıkları, terminaldeki gibi, arama ile.</translation>
+        </message>
     </context>
     <context>
         <name>HomeTab</name>
@@ -30372,5 +30380,83 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     <context>
         <name>GlobalShortcuts</name>
         <message><source>Apply scene %1</source><translation>%1 sahnesini uygula</translation></message>
+    </context>
+    <context>
+        <name>ConsolePage</name>
+        <message>
+            <source>Every program Centurion starts in this session — the request it is given, what it prints and how it ends — and Centurion's own messages, as a terminal would show them. Kept in memory only (the last %1 lines); PINs and passphrases are hidden.</source>
+            <translation>Centurion'un bu oturumda başlattığı her program — kendisine verilen istek, yazdırdığı çıktı ve nasıl sonlandığı — ile Centurion'un kendi mesajları, bir terminalin göstereceği gibi. Yalnızca bellekte tutulur (son %1 satır); PIN'ler ve parolalar gizlenir.</translation>
+        </message>
+        <message>
+            <source>Search the output… (Ctrl+F)</source>
+            <translation>Çıktıda ara… (Ctrl+F)</translation>
+        </message>
+        <message>
+            <source>Search the console output</source>
+            <translation>Konsol çıktısında ara</translation>
+        </message>
+        <message>
+            <source>Marks every match. Enter: next match, Shift+Enter: previous match. Not case-sensitive.</source>
+            <translation>Tüm eşleşmeleri işaretler. Enter: sonraki eşleşme, Shift+Enter: önceki eşleşme. Büyük/küçük harf ayrımı yapmaz.</translation>
+        </message>
+        <message>
+            <source>Previous match (Shift+Enter)</source>
+            <translation>Önceki eşleşme (Shift+Enter)</translation>
+        </message>
+        <message>
+            <source>Next match (Enter)</source>
+            <translation>Sonraki eşleşme (Enter)</translation>
+        </message>
+        <message>
+            <source>Clear</source>
+            <translation>Temizle</translation>
+        </message>
+        <message>
+            <source>Empties the console. Programs that are still running keep adding their lines.</source>
+            <translation>Konsolu boşaltır. Hâlâ çalışan programlar satır eklemeye devam eder.</translation>
+        </message>
+        <message>
+            <source>No match</source>
+            <translation>Eşleşme yok</translation>
+        </message>
+        <message>
+            <source>%1 / %2</source>
+            <translation>%1 / %2</translation>
+        </message>
+        <message>
+            <source>%1 matches</source>
+            <translation>%1 eşleşme</translation>
+        </message>
+    </context>
+    <context>
+        <name>consolelog</name>
+        <message>
+            <source>… more output is not shown here (over %1 KiB from this program).</source>
+            <translation>… daha fazla çıktı burada gösterilmiyor (bu programdan %1 KiB'tan fazla).</translation>
+        </message>
+        <message>
+            <source>… binary data (audio, video or similar) is not shown here.</source>
+            <translation>… ikili veri (ses, görüntü vb.) burada gösterilmiyor.</translation>
+        </message>
+        <message>
+            <source>could not start: %1</source>
+            <translation>başlatılamadı: %1</translation>
+        </message>
+        <message>
+            <source>crashed or was stopped after %1</source>
+            <translation>%1 sonra çöktü ya da durduruldu</translation>
+        </message>
+        <message>
+            <source>exited with code %1 after %2</source>
+            <translation>%2 sonra %1 koduyla çıktı</translation>
+        </message>
+        <message>
+            <source>started on its own; its output does not come back to Centurion</source>
+            <translation>bağımsız başlatıldı; çıktısı Centurion'a geri gelmez</translation>
+        </message>
+        <message>
+            <source> … (%1 more characters)</source>
+            <translation> … (%1 karakter daha)</translation>
+        </message>
     </context>
 </TS>

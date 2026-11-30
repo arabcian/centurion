@@ -1,4 +1,5 @@
 #include "lighting.h"
+#include "consolelog.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -255,6 +256,7 @@ static void runDirect(const QJsonObject &req, QObject *ctx, privileged::Callback
     // Keep the transaction busy until the actual process exit, even when a
     // device I/O syscall delays SIGKILL. Never start fallback/rollback early.
     auto *proc = new QProcess(QCoreApplication::instance());
+    consolelog::watch(proc, QJsonDocument(req).toJson(QJsonDocument::Compact));
     auto *timer = new QTimer(proc);
     timer->setSingleShot(true);
     struct State { bool done = false; QString failure; QByteArray out; };

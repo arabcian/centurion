@@ -1,4 +1,5 @@
 #include "launcherwatch.h"
+#include "consolelog.h"
 #include "optimizetab.h"
 #include <QDirIterator>
 #include <QFile>
@@ -195,5 +196,6 @@ void LauncherWatch::gamemode(const QString &verb, const QString &game) {
     p.setProgram(tool);
     p.setArguments({verb});
     p.setStandardOutputFile(QProcess::nullDevice());
+    consolelog::detached(p.program(), p.arguments());
     p.startDetached();
 }

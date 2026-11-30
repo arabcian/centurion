@@ -1,4 +1,5 @@
 #include "scenestab.h"
+#include "consolelog.h"
 #include "profilediff.h"
 #include "privileged.h"
 #include "lighting.h"
@@ -786,6 +787,7 @@ void ScenesTab::queryRates() {
     if (ratesAsked_) return;
     ratesAsked_ = true;
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     connect(p, &QProcess::finished, this, [this, p](int, QProcess::ExitStatus) {
         const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput().trimmed()).object();
         p->deleteLater();
@@ -816,6 +818,7 @@ void ScenesTab::syncExtraRows() {
 
 void ScenesTab::captureScreenBrightness() {
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     connect(p, &QProcess::finished, this, [this, p, revision = editorRevision_](int, QProcess::ExitStatus) {
         const QJsonObject o = QJsonDocument::fromJson(p->readAllStandardOutput().trimmed().split('\n').last()).object();
         p->deleteLater();

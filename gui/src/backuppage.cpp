@@ -1,4 +1,5 @@
 #include "backuppage.h"
+#include "consolelog.h"
 #include "archiveidentity.h"
 #include <QTimer>
 
@@ -821,6 +822,7 @@ void BackupPage::run(const QJsonObject &req, bool root, const QString &what, Don
     // Parented to the app: a root child cannot be killed from here, and a
     // QProcess destructor would block on it. It ends when its stdin closes.
     auto *p = new QProcess(QCoreApplication::instance());
+    consolelog::watch(p, QJsonDocument(req).toJson(QJsonDocument::Compact));
     proc_ = p;
     procRoot_ = root;
     final_ = {};
@@ -1197,6 +1199,7 @@ void BackupPage::newKeyPair() {
     if (QFileInfo::exists(file)) { finished(tr("%1 exists; choose a new file name (an existing key is never overwritten).").arg(file), false); return; }
     // Asynchronous, so a hung age-keygen cannot freeze the window; a 15 s watchdog kills it.
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;  // every other error is followed by finished()
         finished(tr("age-keygen failed: %1").arg(p->errorString()), false);

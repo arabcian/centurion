@@ -1,4 +1,5 @@
 #include "reactivelighting.h"
+#include "consolelog.h"
 #include "privileged.h"
 #include "screenportal.h"
 #include "simulationguard.h"
@@ -105,6 +106,8 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent), rotateCol
     restore_.setSingleShot(true);
     tick_.setTimerType(Qt::PreciseTimer);
     tick_.setInterval(25);
+    consolelog::watch(helper_);
+    consolelog::watch(&audio_);
     helper_->setStandardErrorFile(QProcess::nullDevice());
     audio_.setStandardErrorFile(QProcess::nullDevice());
     audio_.setStandardInputFile(QProcess::nullDevice());

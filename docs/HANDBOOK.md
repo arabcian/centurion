@@ -328,6 +328,21 @@ Other notifications (a game detected, a scene switched, fans put back to Auto) a
 - **Compare two…** — select two *Centurion configuration* archives (Ctrl+click); they are put in time order. **Compare with now…** — one archive against the configuration as it is now ("what did I change since this backup?"). A window lists, under *Changed / Added / Removed*, each file and inside it the keys that changed (JSON, `.ini`, and KEY=value files such as a kernel `.config` — `# CONFIG_X is not set` counts — `conf.d` or `make.conf`), or the lines removed and added for other text. When both have a system profile, *Packages* shows installed packages added, removed and at another version. Logs and per-boot facts (mounts, loaded modules) are not compared; files that cannot be read now are listed apart rather than as removed. A filter box and **Copy as text**. Reads only, restores nothing.
 - **Before firmware writes** — the BIOS memory timings, BIOS CPU OC, GPU MUX mode and a forced iGPU-only switch persist in firmware and always ask for the password. Right before each one, the configuration is copied to the same folder as `…-pre-memtiming`, `…-pre-biosoc`, `…-pre-gpumux` or `…-pre-igpu` (no password; a system profile is included when the Backup page has it ticked). Only the newest 5 of these copies are kept. If the copy fails, the write still goes ahead and a notification says why.
 
+### Console
+Health → Maintenance → **Console** shows what a terminal would show if every command Centurion runs had been typed
+there: each program's command line (`$ …`, with a `#N name` tag so the lines of programs running at the same time
+can be told apart), the request it was sent on its standard input (`< {"op": …}`), every line it printed (standard
+error in amber), and how it ended (exit code and time taken, red when it failed or could not start). Programs started
+on their own (a scene's command, game hooks) show only their command line. Centurion's own warnings and messages are
+listed too, and still reach the terminal it was started from.
+
+- **Search** (Ctrl+F) marks every match; **Enter** / **Shift+Enter** (or the arrows) step to the next / previous one,
+  wrapping around, and the counter shows *n / total*. The newest match is selected first. Not case-sensitive.
+- **Clear** empties the console; programs still running keep adding their lines.
+- Kept in memory for the session only (the last 20 000 lines, at most 128 KiB of output per program and channel;
+  raw data such as live-lighting screen or audio capture is replaced by one note), never written to disk. The unlock PIN, backup passphrases and other `pin` / `passphrase` / `password` / `secret` /
+  `token` values in requests and replies, and age secret keys, are shown as `***`.
+
 ## 10. Command-line cheat sheet
 
 ```sh

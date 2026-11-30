@@ -1,3 +1,4 @@
+#include "consolelog.h"
 #include "unlock.h"
 #include "cosearchdialog.h"
 #include "cofirstfailure.h"
@@ -897,6 +898,7 @@ void CoSearchDialog::probeTools(std::function<void(bool)> then) {
     go_->setEnabled(false); verifyBtn_->setEnabled(false); guardsBtn_->setEnabled(false); stop_->setEnabled(true);
     note(tr("Checking CPU stress tool capabilities…"));
     auto *p = new QProcess(this); toolProbe_ = p;
+    consolelog::watch(p);
     auto out = std::make_shared<QByteArray>();
     auto overflow = std::make_shared<bool>(false);
     auto timedOut = std::make_shared<bool>(false);
@@ -1534,6 +1536,7 @@ void CoSearchDialog::measureThroughput(std::function<void(const QHash<int, int> 
     const QStringList args{QStringLiteral("percore"), QStringLiteral("--load"), QStringLiteral("sse"), QStringLiteral("--seconds"),
                            QString::number(PERF_SECONDS), QStringLiteral("--cpus"), cpus.join(',')};
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     perfTest_ = p;
     auto chunks = std::make_shared<QHash<int, int>>();
     auto buf = std::make_shared<QByteArray>();
@@ -2141,6 +2144,7 @@ void CoSearchDialog::step() {
 void CoSearchDialog::runTest() {
     const Test &t = trial_->tests[testIndex_];
     test_ = new QProcess(this);
+    consolelog::watch(test_);
     testBuf_.clear();
     testEnd_ = {};
     testStartEv_ = {};

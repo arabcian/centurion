@@ -1,4 +1,5 @@
 #include "gpustressbox.h"
+#include "consolelog.h"
 
 #include "curvepage.h"
 #include "curvevalues.h"
@@ -152,6 +153,7 @@ void GpuStressBox::refresh(bool blocked) {
 
 void GpuStressBox::loadDevices() {
     listProc_ = new QProcess(this);
+    consolelog::watch(listProc_);
     listProc_->setStandardErrorFile(QProcess::nullDevice());
     auto done = [this] {
         if (!listProc_) return;
@@ -209,6 +211,7 @@ void GpuStressBox::launch(const gpustress::Plan &p, gpustress::Mode m, int secon
     faults_ = 0;
     cancelled_ = false;
     proc_ = new QProcess(this);
+    consolelog::watch(proc_);
     proc_->setStandardErrorFile(QProcess::nullDevice());  // diagnostics only; the verdict is on stdout
     connect(proc_, &QProcess::readyReadStandardOutput, this, [this] {
         partial_ += proc_->readAllStandardOutput();

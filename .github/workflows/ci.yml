@@ -36,6 +36,7 @@ jobs:
       - run: cmake --build build --parallel 2
       - run: ctest --test-dir build --output-on-failure
       - run: python3 gui/tests/translation_tr_test.py
+      - run: python3 gui/tests/console_watch_static_test.py
       - run: python3 gui/tests/chartaxis_native_test.py
       - run: python3 gui/tests/integerunits_native_test.py
       - run: python3 gui/tests/workspacefields_native_test.py

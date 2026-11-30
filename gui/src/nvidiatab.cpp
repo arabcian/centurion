@@ -1,3 +1,4 @@
+#include "consolelog.h"
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "nvidiatab.h"
@@ -878,6 +879,7 @@ void NvidiaTab::startSensorStream() {
     // Parented to the app, not the tab: once pkexec has exec'd the root helper
     // we can't kill it (EPERM) — it exits on its own when stdin closes.
     auto *p = new QProcess(QCoreApplication::instance());
+    consolelog::watch(p);
     sensorStream_ = p;
     p->setProgram(pkexec);
     p->setArguments({helper});

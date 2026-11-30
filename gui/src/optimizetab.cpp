@@ -1,5 +1,6 @@
 #include "unlock.h"
 #include <QUuid>
+#include "consolelog.h"
 #include "autotuneprogress.h"
 #include "autotunehistory.h"
 #include "tuningsemantic.h"
@@ -1599,6 +1600,7 @@ void OptimizeTab::refresh(bool fromPoll) {
     const bool light = !std::exchange(needFull_, false);
     // describe only reads, so it runs unprivileged (no polkit round-trip).
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [this, p, light, gen = opGen_](int exitCode, QProcess::ExitStatus exitStatus) {
         describing_ = false;
@@ -3129,6 +3131,7 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
     showStatus(QCoreApplication::translate("OptimizeTab", "Autotune · Inputs…"), theme::MUTED, 0);
     // Read-only op: runs unprivileged, like describe.
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     QPointer<QProcess> guard(p);
     auto timedOut = std::make_shared<bool>(false);
     auto errorLog = std::make_shared<QByteArray>();
@@ -3320,6 +3323,7 @@ void OptimizeTab::editAutotuneWeights() {
     weightsPending_ = true;
     const QString goal = autoGoal_->currentData().toString();
     auto *p = new QProcess(QCoreApplication::instance());
+    consolelog::watch(p);
     const QPointer<OptimizeTab> alive(this);
     auto complete = [p, alive, goal](bool success) {
         const auto bytes = p->readAllStandardOutput();
@@ -3554,6 +3558,7 @@ void OptimizeTab::importFieldData() {
     // Not parented to this tab: once pkexec has exec'd the root tool our kill() is refused, and a
     // QProcess destructor would block the GUI until it exits (see privileged.cpp).
     auto *proc = new QProcess;
+    consolelog::watch(proc);
     connect(proc, &QProcess::finished, proc, &QObject::deleteLater);
     auto finished = std::make_shared<bool>(false);
     setBusy(true);
@@ -4087,6 +4092,7 @@ void OptimizeTab::applySelected(const QString &home) {
         // Not parented to this tab (see importFieldData). There is no cancel button: the root
         // process cannot be signalled from here; it stops and restores on its own.
         auto *proc = new QProcess;
+        consolelog::watch(proc);
         connect(proc, &QProcess::finished, proc, &QObject::deleteLater);
         auto *progress = new QProgressDialog(tr("Verifying preset using up to four ABBA blocks… This takes several minutes and cannot be cancelled from here."),
             QString(), 0, 0, this);

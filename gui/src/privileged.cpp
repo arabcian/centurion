@@ -1,3 +1,4 @@
+#include "consolelog.h"
 #include "simulationguard.h"
 #include "privileged.h"
 #include "operationregistry.h"
@@ -127,6 +128,7 @@ static void runInternal(const QString &helper, const QByteArray &payload, QObjec
     if(!reservation) return fail(QCoreApplication::translate("privileged", "A conflicting operation is still running; no helper was started."));
     const auto operation=*reservation;
     auto *proc = new QProcess(QCoreApplication::instance());
+    consolelog::watch(proc, payload);
     if (ctx) QObject::connect(ctx, &QObject::destroyed, proc, [operation] {
         registry.transition(operation, operations::Phase::OwnerGone);
     });

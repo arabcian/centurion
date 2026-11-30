@@ -1,4 +1,5 @@
 #include "cpustressbox.h"
+#include "consolelog.h"
 #include "stresscoverage.h"
 
 #include "curvepage.h"
@@ -173,6 +174,7 @@ CpuStressBox::CpuStressBox(QWidget *parent) : QWidget(parent) {
     }
     fill();
     auto *infoProc = new QProcess(this);
+    consolelog::watch(infoProc);
     auto finishInfo = [this,infoProc](bool ok) {
         if (infoProc->property("handled").toBool()) return;
         infoProc->setProperty("handled",true);
@@ -339,6 +341,7 @@ void CpuStressBox::launch() {
     cancelled_ = false;
     cpustress::store(record(QStringLiteral("running")));  // left behind if the machine goes down
     proc_ = new QProcess(this);
+    consolelog::watch(proc_);
     proc_->setStandardErrorFile(QProcess::nullDevice());  // diagnostics only; the verdict is on stdout
     connect(proc_, &QProcess::readyReadStandardOutput, this, [this] {
         partial_ += proc_->readAllStandardOutput();

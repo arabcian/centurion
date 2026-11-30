@@ -1,4 +1,5 @@
 #include "systools.h"
+#include "consolelog.h"
 #include "diagnostictools.h"
 #include "diagreportview.h"
 #include "systemdiagnostics.h"
@@ -390,6 +391,7 @@ void showModuleInfo(QWidget *parent, const QString &input) {
         if (i >= names.size()) { text->moveCursor(QTextCursor::Start); return; }
         const QString name = names.at(i);
         auto *p = new QProcess(guardDlg);
+        consolelog::watch(p);
         p->setProcessChannelMode(QProcess::MergedChannels);
         auto env = QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("LC_ALL"), QStringLiteral("C"));
         p->setProcessEnvironment(env);
@@ -547,6 +549,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
             const QString exe = findExe(QStringLiteral("fwupdmgr"));
             if (exe.isEmpty()) { QMessageBox::warning(page, tl("Firmware Updates"), tl("fwupdmgr is not installed (%1).").arg(installHint(QStringLiteral("fwupdmgr")))); return; }
             auto *list = new QProcess(page);
+            consolelog::watch(list);
             auto *progress = new QProgressDialog(tl("Checking firmware updates…"), tl("Cancel"), 0, 0, page);
             progress->setWindowModality(Qt::WindowModal);
             progress->setAutoClose(false);
@@ -644,6 +647,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
                 }
                 const QString id = ids->takeFirst();
                 auto *p = new QProcess(out);
+                consolelog::watch(p);
                 p->setProcessChannelMode(QProcess::MergedChannels);
                 QObject::connect(p, &QProcess::readyRead, out, [p, out] { out->appendPlainText(QString::fromUtf8(p->readAll()).trimmed()); });
                 QObject::connect(p, &QProcess::finished, out, [p, out, keep, log, close](int code, QProcess::ExitStatus exit) {
@@ -1006,6 +1010,7 @@ private:
             return;
         }
         auto *p = new QProcess(this);
+        consolelog::watch(p);
         p->setProcessChannelMode(QProcess::MergedChannels);
         if (shown == QLatin1String("lspci -nnk") || shown == QLatin1String("lscpu -e") ||
             shown == QLatin1String("lsmod") || shown == QLatin1String("lsusb") || shown == QLatin1String("free -b")) {
@@ -1141,6 +1146,7 @@ private:
         const QString exe = findExe(c.first());
         if (exe.isEmpty()) { outputs_.insert(key, QString()); step(i + 1); return; }
         auto *p = new QProcess(this);
+        consolelog::watch(p);
         p->setProcessChannelMode(QProcess::MergedChannels);
         auto env=QProcessEnvironment::systemEnvironment(); env.insert(QStringLiteral("LC_ALL"),QStringLiteral("C")); p->setProcessEnvironment(env);
         QPointer<QProcess> guard(p);

@@ -1,3 +1,4 @@
+#include "consolelog.h"
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "inteltab.h"
@@ -1098,6 +1099,7 @@ void IntelTab::startMonitorStream() {
     // we cannot kill it (EPERM), and a QProcess destructor would block the GUI
     // waiting for it. Closing stdin makes it exit within one interval.
     auto *p = new QProcess(QCoreApplication::instance());
+    consolelog::watch(p);
     monStream_ = p;
     monStreamGotSample_ = false;
     p->setProgram(pkexec);

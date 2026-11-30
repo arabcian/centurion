@@ -1,3 +1,4 @@
+#include "consolelog.h"
 #include "unlock.h"
 #include "mainwindow.h"
 #include "scenes.h"
@@ -1509,6 +1510,7 @@ void RyzenTab::startMsrStream() {
     // it (EPERM), and a QProcess destructor would block the GUI waiting for it. Closing stdin
     // makes it exit within one interval.
     auto *p = new QProcess(QCoreApplication::instance());
+    consolelog::watch(p);
     msrStream_ = p;
     msrGotSample_ = false;
     limitSecs_.clear();

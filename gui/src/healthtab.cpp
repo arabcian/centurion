@@ -7,6 +7,8 @@
 #include "notifyprefs.h"
 #include "bootpage.h"
 #include "coolingpage.h"
+#include "consolelog.h"
+#include "consolepage.h"
 #include "curvepage.h"
 #include "eventinfo.h"
 #include "diagsources.h"
@@ -178,6 +180,7 @@ static QString pageAbout(const QString &key) {
         {QStringLiteral("smart"), QT_TRANSLATE_NOOP("HealthTab", "Drive status, temperature, wear, media errors and a wear projection.")},
         {QStringLiteral("network"), QT_TRANSLATE_NOOP("HealthTab", "Connections per program, open ports, blocked Windows programs, traffic per day and rules.")},
         {QStringLiteral("backup"), QT_TRANSLATE_NOOP("HealthTab", "Configuration backups and system images, with defaults for this distribution.")},
+        {QStringLiteral("console"), QT_TRANSLATE_NOOP("HealthTab", "The commands Centurion runs and what they print, as in a terminal, with search.")},
         {QStringLiteral("curves"), QT_TRANSLATE_NOOP("HealthTab", "Stability of the CPU/GPU curves: faults seen while each was in effect.")},
         {QStringLiteral("klog"), QT_TRANSLATE_NOOP("HealthTab", "Kernel warnings and errors saved across reboots, with filters and explanations.")},
         {QStringLiteral("tools"), QT_TRANSLATE_NOOP("HealthTab", "Detailed device reports: sensors, CPU, memory, PCI, USB, firmware.")},
@@ -447,6 +450,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     backup_ = new BackupPage;
     connect(backup_, &BackupPage::alert, this, [this](const QString &t, const QString &m) { Q_EMIT alert(notifyprefs::BACKUP, QString(), t, m); });
     addPage(maintenance, backup_, tr("Backups"), QStringLiteral("backup"));
+    addPage(maintenance, new ConsolePage, tr("Console"), QStringLiteral("console"));
     // Search results only: matching System tools, shown in the rail while a search is typed.
     toolResults_ = addGroup(tr("Tool Results"));
     toolResults_->setHidden(true);
@@ -849,6 +853,7 @@ void HealthTab::scan() {
         return;
     }
     auto *p = new QProcess(this);
+    consolelog::watch(p, QJsonDocument(req).toJson(QJsonDocument::Compact));
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus status) {
         busy_ = false;

@@ -1,4 +1,5 @@
 #include "klogpage.h"
+#include "consolelog.h"
 
 #include "diagsources.h"
 #include "eventinfo.h"
@@ -316,6 +317,7 @@ void KlogPage::capture() {
         return;
     }
     auto *p = new QProcess(this);
+    consolelog::watch(p, QJsonDocument(req).toJson(QJsonDocument::Compact));
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [this, p](int exitCode, QProcess::ExitStatus status) {
         busy_ = false;

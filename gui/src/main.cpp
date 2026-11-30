@@ -9,6 +9,7 @@
 // ask the running copy to show its window. A second launch with --window
 // raises the running one, without it exits quietly; if the lock cannot be
 // taken for any other reason the program refuses to start.
+#include "consolelog.h"
 #include "combopopupdefer.h"
 #include "dbusapi.h"
 #include "i18n.h"
@@ -398,6 +399,7 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     app.setApplicationName("Centurion");
     app.setApplicationVersion(CENTURION_VERSION);
+    consolelog::installMessageHandler();  // Health → Console shows the messages too; they still reach the terminal
     app.setDesktopFileName("centurion");
     theme::load();  // palette tokens first: the icon below is drawn in them
     i18n::install(app);  // before any widget or dialog text exists

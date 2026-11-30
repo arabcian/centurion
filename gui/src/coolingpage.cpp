@@ -1,3 +1,4 @@
+#include "consolelog.h"
 #include "insights.h"
 #include "coolingpage.h"
 #include "coolcompare.h"
@@ -277,6 +278,7 @@ void CoolingPage::showEvent(QShowEvent *e) {
 
 void CoolingPage::tool(const QStringList &args, const std::function<void(const QJsonObject &)> &done) {
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     connect(p, &QProcess::finished, this, [p, done](int, QProcess::ExitStatus) {
         const QList<QByteArray> lines = p->readAllStandardOutput().trimmed().split('\n');
         const QJsonObject o = QJsonDocument::fromJson(lines.isEmpty() ? QByteArray() : lines.last()).object();
@@ -436,6 +438,7 @@ void CoolingPage::start() {
     live_->clear();
     buf_.clear();
     proc_ = new QProcess(this);
+    consolelog::watch(proc_);
     proc_->setProcessChannelMode(QProcess::SeparateChannels);
     connect(proc_, &QProcess::readyReadStandardOutput, this, &CoolingPage::onOutput);
     connect(proc_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {

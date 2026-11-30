@@ -1,3 +1,4 @@
+#include "consolelog.h"
 #include "privileged.h"
 #include "mainwindow.h"
 #include <QFile>
@@ -1092,6 +1093,7 @@ void MainWindow::runSafeMode() {
     home_->setAllFansAuto();
     const QString tool = QStandardPaths::findExecutable(QStringLiteral("centurion-safe-mode"));
     auto *p = new QProcess(this);
+    consolelog::watch(p);
     p->setProcessChannelMode(QProcess::MergedChannels);
     connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus st) {
         safeModeRunning_ = false;

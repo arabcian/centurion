@@ -1,4 +1,5 @@
 #include "memtestbox.h"
+#include "consolelog.h"
 
 #include "systools.h"
 #include "theme.h"
@@ -168,6 +169,7 @@ void MemTestBox::launch(const memtest::Plan &p, const QJsonObject &bios) {
     mce_ = 0;
     stopped_ = cancelled_ = false;
     proc_ = new QProcess(this);
+    consolelog::watch(proc_);
     proc_->setProcessChannelMode(QProcess::MergedChannels);
     connect(proc_, &QProcess::readyRead, this, [this] {
         partial_ += proc_->readAll();

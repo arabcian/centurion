@@ -1,4 +1,5 @@
 #include "sysadmin.h"
+#include "consolelog.h"
 
 #include "privileged.h"
 #include "theme.h"
@@ -24,6 +25,7 @@ void restartPipewire(QObject *ctx, Done cb) {
     QStringList args;
     if (const QString l = QStandardPaths::findExecutable(QStringLiteral("gentoo-pipewire-launcher")); !l.isEmpty()) {
         // It forks the servers and stays in the foreground while they run: started detached.
+        consolelog::detached(l, {QStringLiteral("restart")});
         const bool started = QProcess::startDetached(l, {QStringLiteral("restart")});
         QTimer::singleShot(0, ctx, [cb, started] {
             cb(started, started ? tr("PipeWire restarted (gentoo-pipewire-launcher restart).") : tr("gentoo-pipewire-launcher could not be started."));
@@ -37,6 +39,7 @@ void restartPipewire(QObject *ctx, Done cb) {
     }
     args = {QStringLiteral("--user"), QStringLiteral("restart"), QStringLiteral("pipewire"), QStringLiteral("pipewire-pulse"), QStringLiteral("wireplumber")};
     auto *p = new QProcess(ctx);
+    consolelog::watch(p);
     p->setProcessChannelMode(QProcess::MergedChannels);
     QObject::connect(p, &QProcess::finished, ctx, [p, cb](int code, QProcess::ExitStatus st) {
         const bool ok = st == QProcess::NormalExit && code == 0;

@@ -1,4 +1,5 @@
 #include "netpage.h"
+#include "consolelog.h"
 
 #include "blocklistsubs.h"
 #include "charts.h"
@@ -1176,6 +1177,7 @@ void NetPage::poll() {
 void NetPage::runUser(const QJsonObject &req, std::function<void(const QJsonObject &)> cb, int timeoutMs) {
     if (!QFileInfo(helper()).isExecutable()) { status_->setText(QStringLiteral("netguard-helper is not installed.")); cb({}); return; }
     auto *p = new QProcess(this);
+    consolelog::watch(p, QJsonDocument(req).toJson(QJsonDocument::Compact));
     QPointer<QProcess> guard(p);
     connect(p, &QProcess::finished, this, [p, cb](int code, QProcess::ExitStatus exit) {
         const QByteArray out = p->readAllStandardOutput().trimmed();

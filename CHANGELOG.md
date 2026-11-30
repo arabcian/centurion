@@ -16,6 +16,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Diagnostic report: the SMU firmware version is no longer masked as an IPv4 address (`version` is reported as `v4.98.23.71`).
 
 ### Added
+- Health → Maintenance → **Console**: every program the GUI starts (helpers through pkexec, unprivileged helpers,
+  system tools, tests, monitors) with its command line, stdin request, stdout / stderr lines and exit, plus the GUI's
+  own Qt messages, as a terminal would show them. Search marks every match and steps through them (Ctrl+F, Enter /
+  Shift+Enter, *n / total*). In memory only (last 20 000 lines, 128 KiB per program and channel; binary streams such
+  as screen or audio capture get one note); PINs, passphrases and other secret values are masked. Output is read
+  without taking it from the code that started the program (`gui/src/consolelog.cpp`, test
+  `gui/tests/consolelog_test.cpp`).
 - Live lighting remembers the chosen effect (`lighting/live_mode` in `gui.ini`) and starts it again at the next launch.
   A restore that fails before the first frame (sound server or polkit agent not up yet at login) is retried five times,
   3 s apart, without a notification; a dismissed password dialog, a screen-capture error or a missing `parec` is

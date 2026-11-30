@@ -1,4 +1,5 @@
 #include "screenportal.h"
+#include "consolelog.h"
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -89,6 +90,7 @@ Q_DECLARE_METATYPE(PortalStream)
 ScreenPortal::ScreenPortal(QObject *parent) : QObject(parent) {
     qDBusRegisterMetaType<PortalStream>();
     qDBusRegisterMetaType<PortalStreams>();
+    consolelog::watch(&process_);
     connect(&process_, &QProcess::readyReadStandardOutput, this, &ScreenPortal::readFrames);
     connect(&process_, &QProcess::readyReadStandardError, this, [this] {
         errors_ = (errors_ + process_.readAllStandardError()).right(2000);
@@ -118,6 +120,7 @@ bool ScreenPortal::pluginFound() {
     // Without gst-inspect the element cannot be checked here; gst-launch reports it when it is missing.
     if (inspect.isEmpty()) return true;
     QProcess process;
+    consolelog::watch(&process);
     process.setProcessChannelMode(QProcess::MergedChannels);
     process.start(inspect, {QStringLiteral("--exists"), QStringLiteral("pipewiresrc")}, QIODevice::ReadOnly);
     if (!process.waitForFinished(8000)) {

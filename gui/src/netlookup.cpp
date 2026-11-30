@@ -1,4 +1,5 @@
 #include "netlookup.h"
+#include "consolelog.h"
 
 #include "netrules.h"
 #include "theme.h"
@@ -281,6 +282,7 @@ void LookupTab::runCommand(const QString &program, const QStringList &args) {
     const QString path = QStandardPaths::findExecutable(program, {QStringLiteral("/usr/bin"), QStringLiteral("/bin"), QStringLiteral("/usr/sbin"), QStringLiteral("/sbin")});
     if (path.isEmpty()) { finish(tr("%1 is not installed.").arg(program)); return; }
     auto *p = new QProcess(job_);
+    consolelog::watch(p);
     p->setProcessChannelMode(QProcess::MergedChannels);
     connect(p, &QProcess::readyRead, job_, [this, p] {
         output_->moveCursor(QTextCursor::End);
