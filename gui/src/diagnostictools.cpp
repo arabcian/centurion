@@ -13,12 +13,14 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
+#include <QSysInfo>
 
 #include <algorithm>
 #include <cmath>
 
 using diag::Level;
 using diag::Report;
+using diag::ReportTab;
 using diag::Table;
 
 namespace diagnostictools {
@@ -80,9 +82,25 @@ QJsonObject snapshot() {
     o.insert(QStringLiteral("host/cmdline"), cmdline());
     o.insert(QStringLiteral("host/bios_version"), rd(QStringLiteral("/sys/class/dmi/id/bios_version")));
     o.insert(QStringLiteral("host/bios_date"), rd(QStringLiteral("/sys/class/dmi/id/bios_date")));
+    auto addHost = [&o](const char *key, const QString &value) {
+        if (!value.isEmpty()) o.insert(QLatin1String(key), value.left(160));
+    };
+    const QString dmi = QStringLiteral("/sys/class/dmi/id/");
+    const QString model = rd(dmi + QStringLiteral("product_version"), 256);
+    const QString product = rd(dmi + QStringLiteral("product_name"), 256);
+    addHost("host/model", model.isEmpty() ? product : model);
+    addHost("host/board", rd(dmi + QStringLiteral("board_name"), 256));
+    addHost("host/ec_firmware", rd(dmi + QStringLiteral("ec_firmware_release"), 128));
+    addHost("host/architecture", QSysInfo::currentCpuArchitecture());
+    const QString cpuInfo = rd(QStringLiteral("/proc/cpuinfo"), 1 << 20);
+    const QRegularExpression cpuModel(QStringLiteral(R"(^model name[ \t]*:[ \t]*([^\n]+))"), QRegularExpression::MultilineOption);
+    addHost("host/cpu_model", cpuModel.match(cpuInfo).captured(1).trimmed());
+    const QRegularExpression memTotal(QStringLiteral(R"(^MemTotal:[ \t]*([0-9]+)[ \t]+kB)"), QRegularExpression::MultilineOption);
+    const QString memory = memTotal.match(rd(QStringLiteral("/proc/meminfo"), 4096)).captured(1);
+    addHost("host/ram_kib", memory);
     QSet<QString> mc;
     const QRegularExpression mcRe(QStringLiteral(R"(^microcode\s*:\s*(\S+))"), QRegularExpression::MultilineOption);
-    for (auto it = mcRe.globalMatch(rd(QStringLiteral("/proc/cpuinfo"), 1 << 20)); it.hasNext();) mc.insert(it.next().captured(1));
+    for (auto it = mcRe.globalMatch(cpuInfo); it.hasNext();) mc.insert(it.next().captured(1));
     QStringList m = mc.values();
     m.sort();
     o.insert(QStringLiteral("host/microcode"), m.join(QStringLiteral(", ")));
@@ -149,16 +167,31 @@ Report hardwareSnapshot(const QJsonObject &base, const QString &capturedAt, cons
     Table host;
     host.title = tr("System");
     host.headers = {tr("Item"), tr("Baseline"), tr("Now")};
-    const QList<std::pair<const char *, QString>> hostKeys = {{"host/kernel", tr("Kernel")}, {"host/bios_version", tr("BIOS")}, {"host/bios_date", tr("BIOS date")},
-                                                             {"host/microcode", tr("CPU microcode")}, {"host/cmdline", tr("Boot Parameters")}};
+    const QList<std::pair<const char *, QString>> hostKeys = {
+        {"host/model", tr("System Model")}, {"host/board", tr("Motherboard")},
+        {"host/cpu_model", tr("CPU Model")}, {"host/architecture", tr("CPU Architecture")},
+        {"host/ram_kib", tr("Kernel-visible RAM (KiB)")}, {"host/kernel", tr("Kernel")},
+        {"host/bios_version", tr("BIOS")}, {"host/bios_date", tr("BIOS date")},
+        {"host/ec_firmware", tr("EC Firmware")}, {"host/microcode", tr("CPU microcode")},
+        {"host/cmdline", tr("Boot Parameters")},
+    };
     for (const auto &[k, label] : hostKeys) {
         const QString a = base.value(QLatin1String(k)).toString(), b = now.value(QLatin1String(k)).toString();
-        const bool changed = !base.isEmpty() && (QLatin1String(k) == QLatin1String("host/cmdline") ? !sameBootParameters(a, b) : a != b);
-        host.add({label, base.isEmpty() ? QStringLiteral("—") : a, b}, changed ? Level::Review : Level::Info);
+        const bool changed = base.contains(QLatin1String(k)) && now.contains(QLatin1String(k)) &&
+            (QLatin1String(k) == QLatin1String("host/cmdline") ? !sameBootParameters(a, b) : a != b);
+        host.add({label, a.isEmpty() ? QStringLiteral("—") : a, b.isEmpty() ? QStringLiteral("—") : b}, changed ? Level::Review : Level::Info);
         if (changed) r.add(Level::Info, tr("%1 changed").arg(label), QStringLiteral("%1 → %2").arg(a.left(160), b.left(160)));
     }
     r.tables << host;
-    if (base.isEmpty()) return r;
+    Table mod;
+    mod.title = tr("Module Changes");
+    mod.tab = ReportTab::ModuleChanges;
+    mod.headers = {tr("Module"), tr("Change"), tr("Baseline"), tr("Now")};
+    if (base.isEmpty()) {
+        mod.note = tr("Save a baseline to compare loaded modules.");
+        r.tables << mod;
+        return r;
+    }
 
     // PCI devices by address.
     auto devices = [&dynamic](const QJsonObject &o) {
@@ -204,9 +237,6 @@ Report hardwareSnapshot(const QJsonObject &base, const QString &capturedAt, cons
     }
     if (!pci.rows.isEmpty()) r.tables << pci;
     // Modules.
-    Table mod;
-    mod.title = tr("Module Changes");
-    mod.headers = {tr("Module"), tr("Change"), tr("Baseline"), tr("Now")};
     QSet<QString> mk;
     for (auto it = base.begin(); it != base.end(); ++it) if (it.key().startsWith(QStringLiteral("module/"))) mk.insert(it.key());
     for (auto it = now.begin(); it != now.end(); ++it) if (it.key().startsWith(QStringLiteral("module/"))) mk.insert(it.key());
@@ -221,10 +251,9 @@ Report hardwareSnapshot(const QJsonObject &base, const QString &capturedAt, cons
         mod.add({k.mid(7), x.isEmpty() ? tr("loaded now") : y.isEmpty() ? tr("not loaded now") : tr("version"),
                  x.isEmpty() ? QStringLiteral("—") : moduleText(x, k0), y.isEmpty() ? QStringLiteral("—") : moduleText(y, k1)});
     }
-    if (!mod.rows.isEmpty()) {
-        mod.note = tr("Modules load on demand (a USB stick, a VPN); a module not loaded now is not necessarily missing.");
-        r.tables << mod;
-    }
+    mod.note = mod.rows.isEmpty() ? tr("No module changes since the baseline.")
+                                 : tr("Modules load on demand (a USB stick, a VPN); a module not loaded now is not necessarily missing.");
+    r.tables << mod;
     if (pci.rows.isEmpty() && mod.rows.isEmpty() && !r.count(Level::Info))
         r.add(Level::Ok, tr("Nothing changed since the baseline of %1").arg(capturedAt));
     else if (!r.count(Level::Review))
@@ -397,28 +426,34 @@ Report displays(const QString &root) {
     det.headers = {tr("Connector"), tr("Size"), tr("Bit depth"), tr("Colour formats"), tr("HDR"), tr("Colour spaces"), tr("Audio"), tr("Made"), tr("Modes"), tr("State")};
     Table blocks;
     blocks.title = tr("EDID Blocks & Checksums");
+    blocks.tab = ReportTab::Edid;
     blocks.headers = {tr("Connector"), tr("Block"), tr("Type"), tr("Checksum byte"), tr("Sum modulo 256"), tr("Status")};
     blocks.note = tr("Only complete blocks read from the kernel are listed. A zero checksum sum is necessary but does not prove all EDID fields are correct.");
     Table modesTable;
     modesTable.title = tr("Advertised Timings");
+    modesTable.tab = ReportTab::Modes;
     modesTable.headers = {tr("Connector"), tr("Timing"), tr("Source"), tr("DRM mode name listed")};
     modesTable.note = tr("Linux DRM sysfs lists mode names. A match covers the resolution and scan type. Refresh rates and timing parameters require another source.");
     Table kernelModes;
     kernelModes.title = tr("Modes Listed by Linux DRM");
+    kernelModes.tab = ReportTab::Modes;
     kernelModes.headers = {tr("Connector"), tr("Mode name"), tr("Source")};
     kernelModes.note = tr("Multiple modes can share the same name. Refresh rates are unavailable in this source.");
     Table bytes;
     bytes.title = tr("EDID Binary Inspector");
+    bytes.tab = ReportTab::Edid;
     bytes.privateBinary = true;
     bytes.viewKind = QStringLiteral("edid-bytes");
     bytes.headers = {tr("Connector"), tr("Block"), tr("Offset"), tr("Hexadecimal"), tr("ASCII")};
     bytes.note = tr("Read-only bytes from the kernel. EDID may contain a display serial number; review before exporting.");
     Table timingDetails;
     timingDetails.title = tr("Progressive Timing Details");
+    timingDetails.tab = ReportTab::Modes;
     timingDetails.viewKind = QStringLiteral("edid-timings");
     timingDetails.headers = {tr("Connector"), tr("Offset"), tr("Active H/V"), tr("Blanking H/V"), tr("Total H/V"), tr("Pixel Clock (MHz)"), tr("Refresh (Hz)"), tr("Source")};
     Table fields;
     fields.title = tr("EDID Field Map");
+    fields.tab = ReportTab::Edid;
     fields.viewKind = QStringLiteral("edid-fields");
     fields.headers = {tr("Connector"), tr("Offset"), tr("Length (bytes)"), tr("Field"), tr("Tag")};
     fields.note = tr("Offsets refer to the captured binary; unknown fields are not interpreted.");
@@ -567,6 +602,36 @@ Report displays(const QString &root) {
 
 // ── S06 NVIDIA module parameters ──────────────────────────────────────────────
 
+static const QRegularExpression nvidiaModuleName(QStringLiteral(R"(^nvidia[A-Za-z0-9_-]{0,57}$)"));
+
+static QStringList loadedNvidiaModules(const QString &root) {
+    QStringList modules;
+    for (const auto &name : diagsrc::dir(root + QStringLiteral("/sys/module"), {QStringLiteral("nvidia*")}, 64))
+        if (nvidiaModuleName.match(name).hasMatch()) modules << name;
+    return modules;
+}
+
+QStringList nvidiaModules(const QString &root) {
+    QStringList modules{QStringLiteral("nvidia"), QStringLiteral("nvidia_drm"),
+                        QStringLiteral("nvidia_uvm"), QStringLiteral("nvidia_modeset")};
+    auto add = [&modules](QString name) {
+        name.replace(QLatin1Char('-'), QLatin1Char('_'));
+        if (modules.size() < 64 && nvidiaModuleName.match(name).hasMatch() && !modules.contains(name))
+            modules << name;
+    };
+    for (const auto &module : loadedNvidiaModules(root)) add(module);
+    const QString base = root + QStringLiteral("/lib/modules/") + QSysInfo::kernelVersion() + QLatin1Char('/');
+    static const QRegularExpression fileName(QStringLiteral(R"((?:^|/)(nvidia[A-Za-z0-9_-]*)\.ko(?:\.(?:gz|xz|zst))?$)"));
+    for (const auto &index : {QStringLiteral("modules.dep"), QStringLiteral("modules.builtin")}) {
+        const auto entries = diagsrc::read(base + index, 8 * 1024 * 1024);
+        for (const auto &line : entries.split(QLatin1Char('\n'))) {
+            const auto match = fileName.match(line.section(QLatin1Char(':'), 0, 0));
+            if (match.hasMatch()) add(match.captured(1));
+        }
+    }
+    return modules;
+}
+
 QMap<QString, QString> parseNvidiaOptionsText(const QString &raw) {
     QMap<QString, QString> result;
     QString content = raw.left(256 * 1024);
@@ -576,7 +641,7 @@ QMap<QString, QString> parseNvidiaOptionsText(const QString &raw) {
         const QRegularExpressionMatch m = QRegularExpression(QStringLiteral(R"(^options\s+(\S+)\s+(.+)$)"), QRegularExpression::CaseInsensitiveOption).match(line);
         if (!m.hasMatch()) continue;
         const QString module = m.captured(1).replace(QLatin1Char('-'), QLatin1Char('_'));
-        if (!module.startsWith(QStringLiteral("nvidia"))) continue;
+        if (!nvidiaModuleName.match(module).hasMatch()) continue;
         const QRegularExpression arg(QStringLiteral(R"(([^\s=]+)=("[^"]*"|'[^']*'|[^\s]+))"));
         for (auto it = arg.globalMatch(m.captured(2)); it.hasNext();) {
             const auto x = it.next();
@@ -615,7 +680,7 @@ Report nvidiaParams(const QString &root) {
         const int i = line.indexOf(QLatin1Char(':'));
         if (i > 0) proc.insert(line.left(i).trimmed(), line.mid(i + 1).trimmed().remove(QLatin1Char('"')));
     }
-    const bool loaded = QFile::exists(root + QStringLiteral("/sys/module/nvidia"));
+    const auto loadedModules = loadedNvidiaModules(root);
     auto effective = [&](const QString &key) {
         const QString mod = key.section(QLatin1Char('/'), 0, 0), name = key.section(QLatin1Char('/'), 1);
         QString v = diagsrc::read(root + QStringLiteral("/sys/module/") + mod + QStringLiteral("/parameters/") + name);
@@ -629,7 +694,7 @@ Report nvidiaParams(const QString &root) {
             const auto opts = parseNvidiaOptionsText(diagsrc::read(root + dir + QLatin1Char('/') + file, 256 * 1024));
             for (auto it = opts.cbegin(); it != opts.cend(); ++it) config.insert(it.key(), {it.value(), dir + QLatin1Char('/') + file});
         }
-    static const QRegularExpression cmd(QStringLiteral(R"(^(nvidia(?:[_-](?:drm|uvm|modeset))?)\.([A-Za-z0-9_]+)=(\S+)$)"));
+    static const QRegularExpression cmd(QStringLiteral(R"(^(nvidia[A-Za-z0-9_-]{0,57})\.([A-Za-z0-9_]+)=(\S+)$)"));
     for (const QString &tok : diagsrc::read(root + QStringLiteral("/proc/cmdline")).split(QLatin1Char(' '), Qt::SkipEmptyParts))
         if (const auto m = cmd.match(tok); m.hasMatch())
             config.insert(m.captured(1).replace(QLatin1Char('-'), QLatin1Char('_')) + QLatin1Char('/') + m.captured(2), {m.captured(3), QStringLiteral("/proc/cmdline")});
@@ -645,6 +710,7 @@ Report nvidiaParams(const QString &root) {
         {"nvidia/NVreg_TemporaryFilePath", QT_TRANSLATE_NOOP("diagnostictools", "where video memory is saved on suspend")}};
     Table t;
     t.title = tr("Parameters");
+    t.parameterNameColumn = 0;
     t.headers = {tr("Parameter"), tr("Configured"), tr("Source"), tr("In effect"), tr("Meaning")};
     QSet<QString> shown;
     auto row = [&](const QString &key, const QString &meaning) {
@@ -661,12 +727,20 @@ Report nvidiaParams(const QString &root) {
             l = Level::Ok;
         }
         t.add({key, c.value.isEmpty() ? QStringLiteral("—") : c.value, c.value.isEmpty() ? QString() : c.source,
-               eff.isEmpty() ? (loaded ? tr("not exposed") : tr("module not loaded")) : eff, meaning}, l);
+               eff.isEmpty() ? (loadedModules.contains(key.section(QLatin1Char('/'), 0, 0))
+                   ? tr("not exposed") : tr("module not loaded")) : eff, meaning}, l);
     };
     for (const auto &[k, m] : keyParams) row(QLatin1String(k), tr(m));
     for (auto it = config.cbegin(); it != config.cend(); ++it) if (!shown.contains(it.key())) row(it.key(), QString());
+    static const QRegularExpression parameterName(QStringLiteral(R"(^[A-Za-z0-9_]+$)"));
+    for (const auto &module : loadedModules) {
+        for (const auto &name : diagsrc::dir(root + QStringLiteral("/sys/module/") + module + QStringLiteral("/parameters"))) {
+            const QString key = module + QLatin1Char('/') + name;
+            if (parameterName.match(name).hasMatch() && !shown.contains(key)) row(key, QString());
+        }
+    }
     r.tables << t;
-    if (!loaded) r.add(Level::Info, tr("The NVIDIA module is not loaded"), tr("Only the configuration can be shown."));
+    if (loadedModules.isEmpty()) r.add(Level::Info, tr("The NVIDIA module is not loaded"), tr("Only the configuration can be shown."));
     // Wayland needs modeset.
     const QString modeset = effective(QStringLiteral("nvidia_drm/modeset"));
     if (qEnvironmentVariable("XDG_SESSION_TYPE") == QStringLiteral("wayland") && !modeset.isEmpty() && !sameValue(modeset, QStringLiteral("1")))

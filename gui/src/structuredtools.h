@@ -166,8 +166,8 @@ inline std::optional<Data> memory(const QString &raw) {
     for(const auto &row:*parsed){QStringList fields{QString::fromStdString(row.name)};for(auto n:row.bytes)fields<<QString::number(qulonglong(n));data.rows<<fields;}
     return data;
 }
-inline std::optional<Data> moduleParameters(const QString &raw) {
-    const auto lines=section(raw,QStringLiteral("$ modinfo -p nvidia"));
+inline std::optional<Data> moduleParameters(const QString &raw, const QString &module = QStringLiteral("nvidia")) {
+    const auto lines=section(raw,QStringLiteral("$ modinfo -p ") + module);
     if(!lines)return std::nullopt;
     std::vector<std::string> input;
     for(const auto &line:*lines)input.push_back(line.toStdString());

@@ -5,6 +5,7 @@
 // sysadmin-helper, which validates, backs the old file up and writes atomically; any backup can be
 // restored the same way.
 #include <QWidget>
+#include <QHash>
 
 class QComboBox;
 class QLabel;
@@ -45,5 +46,7 @@ private:
     QPushButton *save_, *restore_;
     QString disk_;               // the file as last read
     QStringList base_;           // the text the table rows point into (row UserRole = line index, -1 = new)
+    struct Entry { int end; QStringList cells; };
+    QHash<int, Entry> entries_;  // first line → exclusive end and original table values
     bool syncing_ = false;
 };

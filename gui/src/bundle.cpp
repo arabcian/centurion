@@ -189,7 +189,10 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         if (e.exists && !replace) { ++skipped; continue; }
         if (e.cat.root) { nvidia.append(e); continue; }
         QJsonObject obj = e.obj;
-        if (!keepCommands && QLatin1String(e.cat.key) == QLatin1String("scenes")) obj.remove("command");
+        if (QLatin1String(e.cat.key) == QLatin1String("scenes")) {
+            if (!keepCommands) obj.remove("command");
+            obj = scenes::withShortcutRevision(e.name, obj);
+        }
         writeObj(e.cat.dir + '/' + e.name + ".json", obj) ? ++written : ++failed;
     }
     for (auto [file, o] : singleWrites) {

@@ -11,6 +11,7 @@
 //! Nothing in a request names a path or a program.
 
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -85,14 +86,32 @@ fn module_name_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= 64 && !s.starts_with('-') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
+fn config_lines(kind: Kind, text: &str) -> Vec<(usize, Cow<'_, str>)> {
+    let mut physical = text.lines().enumerate();
+    let mut entries = Vec::new();
+    while let Some((i, first)) = physical.next() {
+        let mut line = Cow::Borrowed(first);
+        if matches!(kind, Kind::Modprobe) {
+            while line.ends_with('\\') {
+                let Some((_, next)) = physical.next() else { break };
+                let joined = line.to_mut();
+                joined.pop();
+                joined.push_str(next);
+            }
+        }
+        entries.push((i + 1, line));
+    }
+    entries
+}
+
 /// Line-level check of a configuration file. A wrong line is reported with its number;
 /// nothing is written then.
 pub fn validate(kind: Kind, text: &str) -> Result<(), String> {
     if text.len() > MAX_CONFIG { return Err(format!("larger than {} KiB", MAX_CONFIG / 1024)); }
     if text.contains('\0') { return Err("contains a NUL byte".into()); }
-    for (n, raw) in text.lines().enumerate() {
+    for (n, raw) in config_lines(kind, text) {
         let line = raw.trim();
-        let bad = |why: &str| Err(format!("line {}: {why}: {}", n + 1, raw.chars().take(80).collect::<String>()));
+        let bad = |why: &str| Err(format!("line {n}: {why}: {}", raw.chars().take(80).collect::<String>()));
         if line.len() > 4096 { return bad("longer than 4096 characters"); }
         if line.is_empty() || line.starts_with('#') || (kind == Kind::Sysctl && line.starts_with(';')) { continue; }
         match kind {
@@ -154,18 +173,22 @@ fn added_lines<'a>(old: &str, new: &'a str) -> Vec<(usize, &'a str)> {
 /// Refuses added lines that would make root run a command or lower a kernel hardening (see SYSCTL_DENY,
 /// MODPROBE_NOOP; udev RUN / PROGRAM / IMPORT{program}, and MODE / OWNER / GROUP). fstab is checked by fstabcheck instead.
 pub fn new_lines_allowed(kind: Kind, old: &str, new: &str) -> Result<(), String> {
+    if matches!(kind, Kind::Modprobe) {
+        // Check whole directives as well as physical lines. Existing hooks can be
+        // preserved, but changing their continuation changes the directive.
+        let previous = config_lines(kind, old);
+        let known: std::collections::HashSet<&str> = previous.iter().map(|(_, line)| line.trim()).collect();
+        for (n, line) in config_lines(kind, new) {
+            if !known.contains(line.trim()) { check_modprobe_hook(n, line.trim())?; }
+        }
+    }
     for (n, line) in added_lines(old, new) {
         let bad = |why: &str| Err(format!("line {n}: {why}: {}", line.chars().take(80).collect::<String>()));
         match kind {
             Kind::Sysctl => if let Some((k, v)) = line.split_once('=') {
                 if sysctl_key_denied(k, v) { return bad("this key cannot be set from Centurion (it runs a command as root or lowers a kernel protection)"); }
             },
-            Kind::Modprobe => {
-                let w: Vec<&str> = line.split_whitespace().collect();
-                if matches!(w.first(), Some(&"install") | Some(&"remove")) && !(w.len() == 3 && MODPROBE_NOOP.contains(&w[2])) {
-                    return bad("install / remove run a command as root; only \"install <module> /bin/false\" (never load it) is accepted here");
-                }
-            }
+            Kind::Modprobe => check_modprobe_hook(n, line)?,
             Kind::Udev => {
                 for part in line.split(',') {
                     let key = part.trim().split(['=', '+', '-', ':', '!']).next().unwrap_or("").trim();
@@ -179,6 +202,15 @@ pub fn new_lines_allowed(kind: Kind, old: &str, new: &str) -> Result<(), String>
             }
             Kind::ModulesLoad | Kind::Fstab | Kind::ShellVars => {}
         }
+    }
+    Ok(())
+}
+
+fn check_modprobe_hook(n: usize, line: &str) -> Result<(), String> {
+    let w: Vec<&str> = line.split_whitespace().collect();
+    if matches!(w.first(), Some(&"install") | Some(&"remove")) && !(w.len() == 3 && MODPROBE_NOOP.contains(&w[2])) {
+        return Err(format!("line {n}: install / remove run a command as root; only \"install <module> /bin/false\" (never load it) is accepted here: {}",
+                           line.chars().take(80).collect::<String>()));
     }
     Ok(())
 }
@@ -518,6 +550,10 @@ mod tests {
         assert!(validate(Kind::Sysctl, "vm.swappiness 100").is_err());
         assert!(validate(Kind::Sysctl, "vm swappiness = 1").is_err());
         assert!(validate(Kind::Modprobe, "options nvidia_drm modeset=1\nblacklist nouveau\n").is_ok());
+        let multiline = concat!("options nvidia \\\n", "\tNVreg_UseKernelSuspendNotifiers=1 \\\n",
+                                "\tNVreg_TemporaryFilePath=/var/tmp\n", "blacklist nouveau\n");
+        assert!(validate(Kind::Modprobe, multiline).is_ok());
+        assert!(new_lines_allowed(Kind::Modprobe, "", multiline).is_ok());
         assert!(validate(Kind::Modprobe, "frobnicate x").is_err());
         assert!(validate(Kind::Modprobe, "options").is_err());
         assert!(validate(Kind::ModulesLoad, "zenpower\n# x\n").is_ok());

@@ -93,6 +93,7 @@ struct ReactiveLighting::ScreenCapture {
     QMediaCaptureSession session;
     QScreenCapture capture;
     QVideoSink sink;
+    QVideoFrame pending;
 #endif
 };
 
@@ -375,9 +376,9 @@ void ReactiveLighting::start(Mode mode) {
                 stop(tr("Screen capture ended."));
             });
             connect(&screen_->sink, &QVideoSink::videoFrameChanged, this, [this](const QVideoFrame &frame) {
-                if (!usesScreen(mode_) || !frame.isValid() || (screenRate_.isValid() && screenRate_.elapsed() + FrameSlackMs < layout_.intervalMs)) return;
-                screenRate_.start();
-                screenImage(frame.toImage());
+                if (!usesScreen(mode_) || !frame.isValid()) return;
+                screen_->pending = frame;
+                captureScreen();
             });
         }
         screen_->capture.start();
@@ -433,6 +434,7 @@ void ReactiveLighting::readHelper() {
                 startup_.stop();
                 restoreAttempts_ = 0;
                 status_.clear();
+                if (usesScreen(mode_)) captureScreen();
                 Q_EMIT changed();
             }
         }
@@ -521,6 +523,19 @@ void ReactiveLighting::captureScreen() {
         screenImage(image);
         return;
     }
+#ifdef CENTURION_SCREEN_CAPTURE
+    // Keep only the latest portal frame while the controller is busy. The timer also
+    // consumes it if the desktop stops producing frames immediately after a change.
+    const bool starting = layout_.lamps.isEmpty() &&
+        (!screenRate_.isValid() || screenRate_.elapsed() >= layout_.intervalMs);
+    if (screen_ && screen_->pending.isValid() && (starting || frameDue())) {
+        screenRate_.start();
+        const QImage image = screen_->pending.toImage();
+        screen_->pending = {};
+        screenImage(image);
+        return;
+    }
+#endif
     renderScreen();
 }
 
@@ -572,7 +587,10 @@ void ReactiveLighting::stop(const QString &status) {
     motion_ = {};
     if (portal_) portal_->stop();
 #ifdef CENTURION_SCREEN_CAPTURE
-    if (screen_) screen_->capture.stop();
+    if (screen_) {
+        screen_->capture.stop();
+        screen_->pending = {};
+    }
 #endif
     if (audio_.state() != QProcess::NotRunning) audio_.kill();
     if (helper_->state() != QProcess::NotRunning && !stopTimer_.isActive()) {

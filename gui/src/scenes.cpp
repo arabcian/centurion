@@ -213,9 +213,35 @@ QJsonObject sceneObject(const Scene &s) {
 }
 bool save(const Scene &s, QString *err) {
     if (!validName(s.name)) { if (err) *err = "invalid scene name"; return false; }
-    return writeObject(sceneFile(s.name), sceneObject(s), err);
+    return writeObject(sceneFile(s.name), withShortcutRevision(s.name, sceneObject(s)), err);
 }
 
+static QString readShortcutRevision(const QJsonObject &scene) {
+    const QUuid id(scene.value("shortcut_revision").toString());
+    return id.isNull() ? QString() : id.toString(QUuid::WithoutBraces);
+}
+
+QString shortcutRevision(const QString &name) {
+    return validName(name) ? readShortcutRevision(readObject(sceneFile(name))) : QString();
+}
+
+QJsonObject withShortcutRevision(const QString &name, QJsonObject scene) {
+    const auto old = validName(name) ? readObject(sceneFile(name)) : QJsonObject{};
+    scene.remove("shortcut_revision");
+    const auto key = [](const QJsonObject &o) {
+        const auto sequence = QKeySequence::fromString(o.value("shortcut").toString(), QKeySequence::PortableText);
+        return sequence.isEmpty() ? QKeySequence() : QKeySequence(sequence[0]);
+    };
+    const auto desired = key(scene);
+    if (!desired.isEmpty()) {
+        // The portal remembers bindings by ID. A new app-side preference needs
+        // a fresh ID, while unrelated edits keep the desktop's existing binding.
+        const auto revision = desired == key(old) ? readShortcutRevision(old)
+                                                  : QUuid::createUuid().toString(QUuid::WithoutBraces);
+        if (!revision.isEmpty()) scene.insert("shortcut_revision", revision);
+    }
+    return scene;
+}
 bool remove(const QString &name) { return validName(name) && QFile::remove(sceneFile(name)); }
 
 QString displayTool() {
@@ -628,7 +654,7 @@ void SceneEngine::startupApply() {
     applyForSource(*ac_, QStringLiteral("login"));
 }
 
-bool SceneEngine::setAuto(const Auto &a, QString *err) {
+bool SceneEngine::setAuto(const Auto &a, QString *err, bool applyAcBaseline) {
     const bool wasOn = auto_.enabled;
     if (!saveAuto(a, err)) return false;
     auto_ = a;
@@ -640,6 +666,7 @@ bool SceneEngine::setAuto(const Auto &a, QString *err) {
     retuneRules();
     retuneResume();
     if (a.enabled && !wasOn && ac_) applyForSource(*ac_, QStringLiteral("auto-switch enabled"));
+    else if (a.enabled && applyAcBaseline && ac_.value_or(false)) applyForSource(true, QStringLiteral("automatic rule baseline"));
     return true;
 }
 
@@ -666,7 +693,7 @@ bool SceneEngine::setPaused(bool on, QString *err) {
 
 // Limit automatic overlays to ordinary platform profiles. A scene is not a
 // hardware snapshot; arbitrary scene components cannot safely be undone.
-static bool ruleScene(const Scene &s) {
+bool scenes::ruleScene(const Scene &s) {
     Scene plain;
     plain.name = s.name;
     plain.platformProfile = s.platformProfile;
@@ -741,7 +768,7 @@ void SceneEngine::requestRuleGameMode() {
     });
 }
 
-static std::optional<QSet<QString>> scanRuleProcesses() {
+static std::optional<QSet<QString>> scanRuleProcesses(bool bestEffort = false) {
     QSet<QString> processes;
     const QDir proc(QStringLiteral("/proc"));
     for (const auto &entry : proc.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
@@ -750,16 +777,25 @@ static std::optional<QSet<QString>> scanRuleProcesses() {
         if (!pidOk || entry.ownerId() != ::getuid()) continue;
         QFile f(entry.filePath() + QStringLiteral("/comm"));
         if (!f.open(QIODevice::ReadOnly)) {
-            if (QFileInfo::exists(entry.filePath())) return std::nullopt; // unknown observation is not a negative match
+            if (!bestEffort && QFileInfo::exists(entry.filePath())) return std::nullopt;
             continue;
         }
         const auto bytes = f.read(64);
-        if (f.error() != QFileDevice::NoError || !bytes.endsWith('\n')) return std::nullopt;
+        if (f.error() != QFileDevice::NoError || !bytes.endsWith('\n')) {
+            if (bestEffort) continue;
+            return std::nullopt;
+        }
         processes.insert(QString::fromUtf8(bytes.chopped(1)));
     }
     return processes;
 }
 
+QStringList scenes::runningRuleProcesses() {
+    auto names = scanRuleProcesses(true).value_or(QSet<QString>{}).values();
+    names.removeIf([](const QString &name) { return name.isEmpty() || name.toUtf8().size() > 15 || name.contains(QLatin1Char('\n')); });
+    names.sort(Qt::CaseInsensitive);
+    return names;
+}
 void SceneEngine::requestRuleProcesses() {
     if (ruleProcessPending_) return;
     ruleProcessPending_ = true;

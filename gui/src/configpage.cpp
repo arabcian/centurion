@@ -72,9 +72,10 @@ QStringList parse(Kind k, const QString &raw) {
         return {line.left(eq).trimmed(), line.mid(eq + 1).trimmed()};
     }
     case Kind::Modprobe: {
-        const QStringList w = line.split(QRegularExpression(QStringLiteral("\\s+")));
-        if (w.size() < 2 || (w[0] != QLatin1String("options") && w[0] != QLatin1String("blacklist"))) return {};
-        return {w[0], w[1], w.mid(2).join(QLatin1Char(' '))};
+        static const QRegularExpression entry(QStringLiteral(R"(^(options|blacklist)\s+(\S+)(?:\s+(.*))?$)"));
+        const auto match = entry.match(line);
+        if (!match.hasMatch()) return {};
+        return {match.captured(1), match.captured(2), match.captured(3)};
     }
     case Kind::ModulesLoad:
         return line.contains(QLatin1Char(' ')) ? QStringList{} : QStringList{line};
@@ -332,22 +333,37 @@ void ConfigPage::textToTable() {
     if (!structured(f.kind)) return;
     syncing_ = true;
     base_ = text_->toPlainText().split(QLatin1Char('\n'));
+    entries_.clear();
     const QStringList hdr = headers(f.kind);
     table_->clear();
     table_->setColumnCount(int(hdr.size()));
     table_->setHorizontalHeaderLabels(hdr);
     table_->setRowCount(0);
-    for (int i = 0; i < base_.size(); ++i) {
-        const QStringList cells = parse(f.kind, base_[i]);
+    table_->verticalHeader()->setSectionResizeMode(f.kind == Kind::Modprobe ? QHeaderView::ResizeToContents : QHeaderView::Interactive);
+    const int lineCount = int(base_.size()) - (base_.last().isEmpty() ? 1 : 0);
+    for (int i = 0; i < base_.size();) {
+        const int start = i;
+        QString line = base_[i++];
+        if (f.kind == Kind::Modprobe) {
+            while (i < lineCount && line.endsWith(QLatin1Char('\\'))) {
+                line.chop(1);
+                line += base_[i++];
+            }
+        }
+        const QStringList cells = parse(f.kind, line);
         if (cells.isEmpty()) continue;
+        entries_.insert(start, {i, cells});
         const int r = table_->rowCount();
         table_->insertRow(r);
         for (int c = 0; c < cells.size(); ++c) table_->setItem(r, c, new QTableWidgetItem(cells[c]));
-        table_->item(r, 0)->setData(Qt::UserRole, i);
+        table_->item(r, 0)->setData(Qt::UserRole, start);
     }
     syncing_ = false;
     fillLive();
-    table_->resizeColumnsToContents();
+    if (f.kind == Kind::Modprobe) {
+        table_->resizeColumnToContents(0);
+        table_->resizeColumnToContents(1);
+    } else table_->resizeColumnsToContents();
 }
 
 // The live column (sysctl: the kernel's value now; modules-load: loaded or not). Read only.
@@ -381,20 +397,29 @@ void ConfigPage::tableToText() {
         QStringList c;
         for (int i = 0; i < cells; ++i) c << (table_->item(r, i) ? table_->item(r, i)->text() : QString());
         if (c.value(0).trimmed().isEmpty()) continue;
-        const int line = table_->item(r, 0) ? table_->item(r, 0)->data(Qt::UserRole).toInt() : -1;
-        const QString text = format(f.kind, c);
-        if (line >= 0 && table_->item(r, 0)->data(Qt::UserRole).isValid()) byLine.insert(line, text); else added << text;
+        const auto *item = table_->item(r, 0);
+        bool hasLine = false;
+        const int line = item ? item->data(Qt::UserRole).toInt(&hasLine) : -1;
+        if (auto entry = hasLine ? entries_.constFind(line) : entries_.cend(); entry != entries_.cend()) {
+            byLine.insert(line, c == entry->cells ? base_.mid(line, entry->end - line).join(QLatin1Char('\n')) : format(f.kind, c));
+        } else added << format(f.kind, c);
     }
     // Comments and lines the table does not show stay where they were; removed rows drop their line.
     QStringList out;
-    for (int i = 0; i < base_.size(); ++i) {
-        if (parse(f.kind, base_[i]).isEmpty()) out << base_[i];
-        else if (byLine.contains(i)) out << byLine.value(i);
+    for (int i = 0; i < base_.size();) {
+        const auto entry = entries_.constFind(i);
+        if (entry == entries_.cend()) {
+            out << base_[i++];
+            continue;
+        }
+        if (byLine.contains(i)) out << byLine.value(i);
+        i = entry->end;
     }
-    while (!out.isEmpty() && out.last().isEmpty()) out.removeLast();
-    out << added;
-    QString t = out.join(QLatin1Char('\n'));
-    if (!t.isEmpty()) t += QLatin1Char('\n');
+    if (!added.isEmpty()) {
+        if (!out.isEmpty() && out.last().isEmpty()) out.removeLast();
+        out << added << QString();
+    }
+    const QString t = out.join(QLatin1Char('\n'));
     QSignalBlocker b(text_);
     text_->setPlainText(t);
 }
@@ -453,7 +478,10 @@ void ConfigPage::addRow() {
     syncing_ = false;
     tableToText();
     fillLive();
-    table_->resizeColumnsToContents();
+    if (f.kind == Kind::Modprobe) {
+        table_->resizeColumnToContents(0);
+        table_->resizeColumnToContents(1);
+    } else table_->resizeColumnsToContents();
 }
 
 namespace {

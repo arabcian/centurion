@@ -58,9 +58,11 @@ A scene is a **name for a whole setup**. It stores power profile, firmware limit
 
 **Automatic switching:** tick *Switch scenes with the power source*, choose a scene for AC and for battery. The tray has *Pause scenes* — while paused nothing is written automatically, even on plug / unplug.
 
+**Automatic app and game rules:** choose a running process or games that request Feral GameMode, then select a power-profile scene. On AC power, the first matching rule temporarily applies its power profile. Centurion returns to the AC scene when no rule matches. The editor can create scenes for the standard power profiles and activate the selected AC scene using the usual automatic switching checks.
+
 **Game start:** Optimizations → Game launch → *System at game start*: the first game switches to the chosen scene, the last exit switches back.
 
-**Shortcut:** click the *Shortcut* field of a scene, press a key combination (e.g. Ctrl+Alt+1) and *Save*. The key is registered with the desktop's global-shortcuts portal (KDE Plasma 5.27+, GNOME 48+, Hyprland); the desktop may ask you to confirm it and can change it later in its own shortcut settings — the line under the field shows the key it actually uses. Where the portal offers it (interface version 2), *Change on desktop…* next to the field opens that dialog directly. Without the portal, bind `centurion-gamemode SCENE "Name"` in the desktop's shortcut settings instead. A copied scene starts without a shortcut.
+**Shortcut:** click the *Shortcut* field of a scene, press a key combination (e.g. Ctrl+Alt+1) and *Save*. To replace it, enter the new combination and save again. Centurion renews its portal session immediately. Confirm the desktop prompt if it opens. The line under the field shows the key the desktop assigned. Where the portal offers it (interface version 2), *Change on desktop…* opens its shortcut dialog directly. Without the portal, bind `centurion-gamemode SCENE "Name"` in the desktop's shortcut settings instead. A copied scene starts without a shortcut.
 
 **In games (MangoHud):** tick *Show the active scene and power profile in games* under Automatic switching. It adds a marked block to `~/.config/MangoHud/MangoHud.conf` (`custom_text=Centurion` + `exec=cat $XDG_RUNTIME_DIR/centurion-overlay`, a file Centurion keeps current while it runs — empty when it is not running), shown from the next game start. Blocks added by older versions run `centurion-gamemode OVERLAY` instead and keep working; untick and tick again for the new form. MangoHud runs `exec` only with `legacy_layout=0`, which draws only the listed elements, so when your file does not use that layout the block also lists MangoHud's defaults (GPU, CPU, FPS, frame time). Unticking removes the block and leaves the file as it was.
 
@@ -150,6 +152,8 @@ Shows kernel parameters that help (ASPM, THP, amdgpu mask…) as copy-paste text
 **⏻ Apply at boot** makes the selected preset the boot preset (needs `centurion-tune`). **Clear boot** removes it.
 
 ## 8. Lighting (Spectrum and 4-zone keyboards)
+
+Spectrum saves the keyboard layout after the first successful read. Later visits can show a grey, read-only preview while Centurion is locked or keyboard access is unavailable. Ordinary reloads reuse the saved map for the same controller. Use **Detect layout again** after replacing the keyboard.
 
 1. Pick one of the 6 hardware **profiles**.
 2. Select keys: click, drag, Ctrl / Shift to add.

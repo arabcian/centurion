@@ -497,34 +497,34 @@ QTabWidget#mainTabs::tab-bar { left: @BRANDWpx; }
 /* The rail: a recessed track (dark, shadowed top edge, lit bottom edge). */
 QTabWidget#mainTabs > QTabBar { background: @RAIL; border: 1px solid @BORDER_SOFT; border-top-color: @RAIL_SHADE;
   border-bottom-color: @EDGE; border-radius: 10px; margin: 8px 0; }
-/* Keys in the rail; the sub-tabs inside a page keep an underline, so the two levels never read alike.
-   One weight for every state: the rail is sized to its keys (MainWindow::fitTabs) and must not change width with the selection. */
-QTabWidget#mainTabs > QTabBar::tab { background: transparent; color: @MUTED; border: 1px solid transparent;
-  border-radius: 7px; padding: 4px 15px; margin: 11px 1px 11px 0; font-weight: 600; }
+/* One weight for every state keeps the main rail width stable when the page changes. */
+QTabWidget#mainTabs > QTabBar::tab { background: @BG2; color: @FG; border: 1px solid @BORDER;
+  border-bottom: 3px solid @BORDER; border-radius: 7px; padding: 5px 15px; margin: 11px 1px 11px 0; font-weight: 600; }
 QTabWidget#mainTabs > QTabBar::tab:first { margin-left: 3px; }
 QTabWidget#mainTabs > QTabBar::tab:last { margin-right: 3px; }
-QTabWidget#mainTabs > QTabBar::tab:hover:!selected { background: @HILITE; color: @FG; }
+QTabWidget#mainTabs > QTabBar::tab:hover:!selected { background: @HILITE; border-color: @ACCENT_LINE; }
 /* The current page: a raised key with a lit amber edge. */
 QTabWidget#mainTabs > QTabBar::tab:selected { color: @ACCENT_HI;
   background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @KEY_TOP, stop:1 @BG3);
-  border-color: @BORDER; border-top-color: @EDGE; border-bottom: 2px solid @ACCENT; }
+  border-color: @ACCENT_LINE; border-top-color: @EDGE; border-bottom-color: @ACCENT; }
+QTabWidget#mainTabs > QTabBar::tab:disabled { color: @MUTED; background: @BG1; border-color: @BORDER_SOFT; }
 QTabWidget#mainTabs > QTabBar::scroller { width: 48px; }
 QTabWidget#mainTabs > QTabBar QToolButton { background: @BG2; border: 1px solid @BORDER; border-radius: 7px; margin: 10px 2px; }
 QTabWidget#mainTabs > QTabBar QToolButton:hover { background: @BG3; border-color: @ACCENT_LINE; }
 QWidget#appMark { background: transparent; }
 QLabel#appWordmark { background: transparent; color: @FG; font-size: @BRANDPTpt; font-weight: 700; }
 
-/* ── sub-tabs (inside a page): quieter, an underline ── */
+/* ── Sub-tabs and standalone tab bars ── */
 QTabWidget::pane { border: none; border-top: 1px solid @BORDER_SOFT; background: transparent; top: -1px; }
 QTabBar { qproperty-drawBase: 0; background: transparent; }
-QTabBar::tab { background: transparent; color: @MUTED; padding: 5px 11px 4px 11px; margin-right: 2px;
-  border: none; border-bottom: 2px solid transparent; }
-QTabBar::tab:hover:!selected { color: @FG; border-bottom-color: @BORDER; }
-QTabBar::tab:selected { color: @FG; font-weight: 600; border-bottom-color: @ACCENT; }
-QTabBar::tab:disabled { color: @BG4; }
+QTabBar::tab { background: @BG2; color: @FG; padding: 5px 11px; margin: 2px 2px @GAP_XSpx 0;
+  border: 1px solid @BORDER; border-bottom: 3px solid @BORDER; border-radius: 6px; font-weight: 600; }
+QTabBar::tab:hover:!selected { background: @HILITE; border-color: @ACCENT_LINE; }
+QTabBar::tab:selected { color: @FG; background: @ACCENT_TINT; border-color: @ACCENT_LINE; border-bottom-color: @ACCENT; }
+QTabBar::tab:disabled { color: @MUTED; background: @BG1; border-color: @BORDER_SOFT; }
 QTabBar::scroller { width: 24px; }
-QTabBar QToolButton { background: @BG1; border: none; border-radius: 5px; margin: 2px 0; }
-QTabBar QToolButton:hover { background: @BG3; }
+QTabBar QToolButton { background: @BG2; border: 1px solid @BORDER; border-radius: 5px; margin: 2px 0; }
+QTabBar QToolButton:hover { background: @HILITE; border-color: @ACCENT_LINE; }
 
 /* ── sections: a machined plate, its title set inside, top left ── */
 QGroupBox { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 @CARD_TOP, stop:0.16 @BG1, stop:1 @BG1);
@@ -843,12 +843,6 @@ QPlainTextEdit, QTextEdit, QListView, QTreeView, QTableView {
     background: @WELL; border: 1px solid @BORDER; border-radius: 6px; }
 QFrame#expInlineDivider { background: @BORDER_SOFT; border: 0; max-height: 1px; }
 
-/* ── Sub-tabs: flat segments on the pane's hairline; the current one carries a faint accent. ── */
-QTabWidget::pane { border-top: 1px solid @BORDER_SOFT; background: transparent; }
-QTabBar::tab { margin: 2px 2px @GAP_XSpx 0; padding: 4px 10px; color: @MUTED;
-    border: 1px solid transparent; border-radius: 6px; background: transparent; }
-QTabBar::tab:hover:!selected { color: @FG; background: @HILITE; }
-QTabBar::tab:selected { color: @FG; background: @ACCENT_TINT; border-color: @ACCENT_EDGE; }
 QHeaderView::section { background: @BG1; border: 0; border-bottom: 1px solid @BORDER;
     color: @FG_DIM; font-weight: 600; font-size: 8pt; padding: 4px @GAP_Spx; }
 QTreeView::item:hover:!selected, QTableView::item:hover:!selected { background: @HILITE; }

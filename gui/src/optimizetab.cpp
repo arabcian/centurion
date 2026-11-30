@@ -531,9 +531,7 @@ void OptimizeTab::buildUi() {
     presetCombo_->setMinimumWidth(160);
     auto *bLoad = new QPushButton(QCoreApplication::translate("OptimizeTab", "Load")), *bSave = new QPushButton(QCoreApplication::translate("OptimizeTab", "Save as…")), *bDel = new QPushButton(QCoreApplication::translate("OptimizeTab", "Delete"));
     bDel->setObjectName("btnDanger");
-    gameBtn_ = new QPushButton(QCoreApplication::translate("OptimizeTab", "★ Use for games"));
-    gameBtn_->setToolTip(QCoreApplication::translate("OptimizeTab", "Make the selected preset the default of centurion-gamemode (Lutris / Steam hooks).\n"
-                         "A built-in preset is copied to your preset folder first."));
+    gameBtn_ = new QPushButton;
     bootBtn_ = new QPushButton(QCoreApplication::translate("OptimizeTab", "⏻ Apply at boot"));
     bootBtn_->setToolTip(QCoreApplication::translate("OptimizeTab", "Store the checked rows as the boot preset (root-owned\n"
                          "/etc/centurion/tune-boot.json, applied by the centurion-tune OpenRC service)."));
@@ -547,6 +545,11 @@ void OptimizeTab::buildUi() {
     auto *summary = muted({});
     connect(presetCombo_, &QComboBox::currentIndexChanged, this, [this, summary, bDel] {
         const QString n = presetCombo_->currentData().toString();
+        const bool isGamePreset = !n.isEmpty() && n == gamePreset();
+        gameBtn_->setText(isGamePreset ? tr("★ Clear game preset") : tr("★ Use for games"));
+        gameBtn_->setToolTip(isGamePreset ? tr("Clear the default game preset selection.")
+            : tr("Make the selected preset the default of centurion-gamemode (Lutris / Steam hooks).\n"
+                 "A built-in preset is copied to your preset folder first."));
         const bool user = QFile::exists(presetsDir() + '/' + n + ".json");
         bDel->setEnabled(user);
         const Builtin *b = user ? nullptr : builtin(n);
@@ -2945,9 +2948,22 @@ void OptimizeTab::deleteSelected() {
 
 void OptimizeTab::useForGames() {
     const QString name = presetCombo_->currentData().toString();
+    if (name.isEmpty()) return;
+    QString err;
+    QJsonObject cfg = readJsonFile(configFile());
+    if (cfg.value("game_preset").toString() == name) {
+        cfg.remove("game_preset");
+        if (!writeJsonFile(configFile(), cfg, &err)) {
+            QMessageBox::critical(this, tr("★ Clear game preset"), err);
+            return;
+        }
+        reloadPresets(name);
+        updateLaunchPreview();
+        showStatus(tr("Default game preset cleared."), theme::OK, 6000);
+        return;
+    }
     QJsonObject p = presetObject(name);
     if (p.isEmpty()) return;
-    QString err;
     const bool copy = !QFile::exists(presetsDir() + '/' + name + ".json");
     // A built-in copied for centurion-gamemode carries every row (the others at their boot-guard
     // defaults), the same state loading it in the tab shows.
@@ -2956,7 +2972,6 @@ void OptimizeTab::useForGames() {
         QMessageBox::critical(this, tr("Use for games"), err);
         return;
     }
-    QJsonObject cfg = readJsonFile(configFile());
     cfg["game_preset"] = name;
     if (!writeJsonFile(configFile(), cfg, &err)) { QMessageBox::critical(this, tr("Use for games"), err); return; }
     reloadPresets(name);

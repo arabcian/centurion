@@ -91,6 +91,22 @@ int main() {
     }
     check(screenFrame(lamps, {}).isEmpty(), "capture failure must not emit a black frame");
 
+    // Two keys inside one tile see adjacent red and green patches of similar luminance.
+    const LampLayout closeKeys{{{1.0 / 63, 0}, {6.0 / 63, 0}, {0, 1}, {0.5, 1}, {1, 1}}};
+    image.fill(Qt::black);
+    for (int y = 0; y < 9; ++y)
+        for (int x = 0; x < 8; ++x)
+            image.setPixel(x, y, x < 4 ? qRgb(255, 0, 0) : qRgb(0, 175, 0));
+    const auto patches = screenFrame(closeKeys, image);
+    check(qRed(lampColor(patches, 0)) > 2 * qGreen(lampColor(patches, 0))
+          && qGreen(lampColor(patches, 1)) > 2 * qRed(lampColor(patches, 1)),
+          "nearby keys resolve hues within the same tile");
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            image.setPixel(x, y, x % 2 ? qRgb(255, 0, 0) : qRgb(0, 175, 0));
+    check(lit(lampColor(screenFrame(lamps, image, LiveMode::InkContour), 0)),
+          "ink outlines chromatic boundaries at equal luminance");
+
     QByteArray pcm(AudioBlockBytes, '\0');
     bool hasSignal = true;
     const auto quiet = audioFrame(lamps, pcm, &hasSignal);

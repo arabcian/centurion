@@ -78,6 +78,8 @@ bool validName(const QString &name);
 QStringList names();
 std::optional<Scene> load(const QString &name);
 QJsonObject sceneObject(const Scene &s);
+QString shortcutRevision(const QString &name);
+QJsonObject withShortcutRevision(const QString &name, QJsonObject scene);
 bool save(const Scene &s, QString *err = nullptr);
 bool remove(const QString &name);
 /// centurion-display (internal-panel refresh rate and brightness; runs as the user).
@@ -85,6 +87,8 @@ QString displayTool();
 QString outcomeLabel(const QString &state);
 Auto loadAuto();
 bool saveAuto(const Auto &a, QString *err = nullptr);
+bool ruleScene(const Scene &s);
+QStringList runningRuleProcesses();
 
 /// true = on mains (barrel or USB-C PD), false = on battery,
 /// nullopt = cannot tell: the machine reports no power supplies, or a sysfs read
@@ -142,8 +146,10 @@ public:
     QString active() const { return scenes::activeScene(); }
 
     scenes::Auto autoConfig() const { return auto_; }
-    /// Persists the setting; enabling it applies the matching scene at once.
-    bool setAuto(const scenes::Auto &a, QString *err = nullptr);
+    bool ruleOverrideActive() const { return !ruleOwner_.isEmpty(); }
+    /// Persists settings and applies the matching scene when enabled. The rule
+    /// editor can also request application of the current AC scene.
+    bool setAuto(const scenes::Auto &a, QString *err = nullptr, bool applyAcBaseline = false);
     bool paused() const { return auto_.paused; }
     bool setPaused(bool on, QString *err = nullptr);
     std::optional<bool> powerSource() const { return ac_; }

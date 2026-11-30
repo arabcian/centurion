@@ -7,7 +7,8 @@
 //!
 //! Request (one JSON object):
 //!   {"op": "probe"}                         -> {"ok", "present"}
-//!   {"op": "state", "profile"?: n}          -> device state, key map, effects of `profile` (default: active)
+//!   {"op": "state", "profile"?: n, "cached_keymap_product"?: n}
+//!       -> device state, keymap_product, key map (omitted for a matching cached product), profile effects
 //!   {"op": "effects", "profile": n}         -> {"ok", "profile", "effects", "bytes"}
 //!   {"op": "set", "profile"?, "brightness"?, "logo"?}
 //!   {"op": "write", "profile": n, "effects": [..], "activate"?: bool}
@@ -34,6 +35,7 @@
 use centurion_spectrum::{self as sp, lamparray::LampArray, Device, Effect, Rgb};
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, Read};
+use std::path::Path;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -194,13 +196,20 @@ pub fn handle(req: &Value) -> Value {
             "state" => {
                 let active = dev.profile().map_err(err)?;
                 let profile = profile_arg(req).map_err(bad)?.unwrap_or(active);
-                let m = dev.keymap().map_err(err)?;
-                let base = json!({
+                let product = dev.path().file_name()
+                    .and_then(|node| sp::hid_ids(&Path::new("/sys/class/hidraw").join(node)))
+                    .filter(|&(vendor, product)| vendor == sp::VENDOR_ID && product != 0)
+                    .map(|(_, product)| product);
+                let mut base = json!({
                     "ok": true, "present": true, "node": dev.path().display().to_string(),
                     "active_profile": active, "brightness": dev.brightness().map_err(err)?,
                     "logo": dev.logo().map_err(err)?, "bytes_max": sp::REPORT_LEN,
-                    "keymap": {"rows": m.rows, "cols": m.cols, "grid": m.grid, "extra": m.extra},
+                    "keymap_product": product,
                 });
+                if !product.is_some_and(|p| req["cached_keymap_product"].as_u64() == Some(u64::from(p))) {
+                    let m = dev.keymap().map_err(err)?;
+                    base["keymap"] = json!({"rows": m.rows, "cols": m.cols, "grid": m.grid, "extra": m.extra});
+                }
                 Ok(merge(base, effects_json(&dev, profile).map_err(err)?))
             }
             "effects" => {

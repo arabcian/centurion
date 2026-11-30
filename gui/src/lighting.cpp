@@ -192,9 +192,19 @@ KeyMap KeyMap::fromJson(const QJsonObject &o) {
     KeyMap m;
     m.rows = o.value("rows").toInt();
     m.cols = o.value("cols").toInt();
-    for (const QJsonValue &v : o.value("grid").toArray()) m.grid << v.toInt();
-    for (const QJsonValue &v : o.value("extra").toArray()) m.extra << v.toInt();
-    if (m.rows <= 0 || m.cols <= 0 || m.grid.size() != m.rows * m.cols) return {};
+    const auto grid = o.value("grid").toArray(), extra = o.value("extra").toArray();
+    if (m.rows <= 0 || m.rows > 255 || m.cols <= 0 || m.cols > (REPORT_LEN - 6) / 3 ||
+        grid.size() != m.rows * m.cols || extra.size() > m.cols) return {};
+    const auto read = [](const QJsonArray &array, QVector<int> &keys) {
+        keys.reserve(array.size());
+        for (const auto &v : array) {
+            const int key = v.toInt(-1);
+            if (key < 0 || key > 65535) return false;
+            keys << key;
+        }
+        return true;
+    };
+    if (!read(grid, m.grid) || !read(extra, m.extra) || m.unique().isEmpty()) return {};
     return m;
 }
 
