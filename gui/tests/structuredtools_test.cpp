@@ -34,5 +34,8 @@ int main(int argc,char **argv) {
     const auto mod=structuredtools::moduleParameters(QStringLiteral("$ modinfo -p nvidia\nNVreg_A: description (int)\nNVreg_B: (charp)\n"));
     CHECK(mod && mod->rows.size()==2 && mod->rows.first().at(0)==QStringLiteral("NVreg_A"));
     CHECK(!structuredtools::moduleParameters(QStringLiteral("$ modinfo -p nvidia\nNVreg_A: (int)\nNVreg_A: (int)\n")));
+    const auto drm = structuredtools::moduleParameters(QStringLiteral("$ modinfo -p nvidia_drm\nmodeset: DRM KMS (bool)\n"),
+                                                       QStringLiteral("nvidia_drm"));
+    CHECK(drm && drm->rows.first().first() == QStringLiteral("modeset"));
     return 0;
 }

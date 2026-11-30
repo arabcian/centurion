@@ -1081,8 +1081,8 @@ public:
             top->addWidget(save);
             connect(save, &QPushButton::clicked, this, [this] {
                 const QString err = diagnostictools::saveHardwareBaseline();
+                if (err.isEmpty()) start();
                 status_->setText(err.isEmpty() ? QCoreApplication::translate("systools", "Baseline saved.") : err);
-                start();
             });
         }
         if (code_ == QLatin1String("S15")) {
@@ -1124,7 +1124,14 @@ private:
         ran_ = busy_ = true;
         run_->setEnabled(false);
         outputs_.clear(); rawOutputs_.clear();
-        view_->setMessage(QCoreApplication::translate("systools", "Reading…"));
+        const QString reading = QCoreApplication::translate("systools", "Reading…");
+        if (tabbedReport() && view_->report().code == code_) status_->setText(reading);
+        else view_->setMessage(reading);
+        if (code_ == QLatin1String("S06")) {
+            cmds_.resize(1);
+            for (const auto &module : diagnostictools::nvidiaModules())
+                cmds_.append(QStringList{QStringLiteral("modinfo"), QStringLiteral("-p"), module});
+        }
         step(1);  // cmds_[0] is the @diag marker
     }
     void step(int i) {
@@ -1177,7 +1184,7 @@ private:
             QString at, err;
             const QJsonObject base = diagnostictools::loadHardwareBaseline(&at, &err);
             r = diagnostictools::hardwareSnapshot(base, at, diagnostictools::snapshot());
-            if (base.isEmpty() && !err.isEmpty()) status_->setText(err);
+            status_->setText(base.isEmpty() ? err : QString());
         } else if (code_ == QLatin1String("S03")) r = diagnostictools::displays();
         else if (code_ == QLatin1String("S04")) {
             QJsonObject next;
@@ -1186,14 +1193,27 @@ private:
         }
         else if (code_ == QLatin1String("S06")) {
             r = diagnostictools::nvidiaParams();
-            const auto captured=outputs_.value(QStringLiteral("modinfo -p nvidia"));
-            const auto parsed=(!captured.startsWith(QStringLiteral("$ ")) && !captured.contains(QStringLiteral("\n$ ")))
-                ? structuredtools::moduleParameters(QStringLiteral("$ modinfo -p nvidia\n")+captured):std::nullopt;
-            if(parsed){diag::Table t;t.title=QCoreApplication::translate("systools","Discovered NVIDIA module parameters");
-                t.headers={QCoreApplication::translate("systools","Parameter"),QCoreApplication::translate("systools","Module description")};
-                t.rows=parsed->rows;for(qsizetype i=0;i<t.rows.size();++i)t.levels<<diag::Level::Info;
-                t.note=QCoreApplication::translate("systools","Installed module metadata only; not a running value or permission to write.");r.tables<<t;
-            }else r.limits<<QCoreApplication::translate("systools","Module parameter metadata is missing or unrecognized.");
+            diag::Table table;
+            table.title = QCoreApplication::translate("systools", "Discovered NVIDIA module parameters");
+            table.tab = diag::ReportTab::ModuleMetadata;
+            table.parameterNameColumn = 1;
+            table.headers = {QCoreApplication::translate("systools", "Module"),
+                             QCoreApplication::translate("systools", "Parameter"),
+                             QCoreApplication::translate("systools", "Module description")};
+            table.note = QCoreApplication::translate("systools", "Installed module metadata only; not a running value or permission to write.");
+            for (qsizetype i = 1; i < cmds_.size(); ++i) {
+                const auto &command = cmds_.at(i);
+                const auto &module = command.last();
+                const auto key = command.join(QLatin1Char(' '));
+                const auto captured = outputs_.value(key);
+                if (captured.startsWith(QStringLiteral("$ ")) || captured.contains(QStringLiteral("\n$ "))) continue;
+                const auto parsed = structuredtools::moduleParameters(QStringLiteral("$ ") + key + QLatin1Char('\n') + captured, module);
+                if (parsed)
+                    for (const auto &row : parsed->rows) table.add({module, row.at(0), row.at(1)});
+            }
+            if (table.rows.isEmpty())
+                table.note += QLatin1Char('\n') + QCoreApplication::translate("systools", "Module parameter metadata is missing or unrecognized.");
+            r.tables << table;
         }
         else if (code_ == QLatin1String("S15")) r = systemdiagnostics::audio(outputs_);
         else r = systemdiagnostics::byCode(code_);
@@ -1206,7 +1226,13 @@ private:
             for (auto it = outputs_.cbegin(); it != outputs_.cend(); ++it)
                 r.raw += QStringLiteral("\n$ %1\n%2").arg(it.key(), rawOutputs_.value(it.key(),it.value().isEmpty() ? QCoreApplication::translate("systools", "(not installed or failed)") : it.value()));
         view_->setReport(r);
+        if (tabbedReport() && code_ != QLatin1String("S01")) status_->clear();
         when_->setText(QCoreApplication::translate("systools", "Read at %1").arg(QTime::currentTime().toString(QStringLiteral("HH:mm"))));
+    }
+
+    bool tabbedReport() const {
+        return code_ == QLatin1String("S01") || code_ == QLatin1String("S03") || code_ == QLatin1String("S04") ||
+               code_ == QLatin1String("S06") || code_ == QLatin1String("S10") || code_ == QLatin1String("S11");
     }
 
     QString code_;
@@ -1259,7 +1285,7 @@ void addPages(QTabWidget *tabs) {
          {{"@diag", "S03"}}},
         {QT_TRANSLATE_NOOP("systools", "NVIDIA Module Parameters"),
          QT_TRANSLATE_NOOP("systools", "NVIDIA options configured against the values in effect, with what they do. Never wakes the GPU."),
-         {{"@diag", "S06"}, {"modinfo", "-p", "nvidia"}}},
+         {{"@diag", "S06"}}},
         {QT_TRANSLATE_NOOP("systools", "Sensors"), QT_TRANSLATE_NOOP("systools", "lm-sensors: temperatures, fan speeds, voltages and power of every hwmon chip."), {{"sensors"}}},
         {QT_TRANSLATE_NOOP("systools", "CPU"), QT_TRANSLATE_NOOP("systools", "Topology, caches, frequencies and the active cpufreq driver/governor."),
          {{"lscpu"}, {"lscpu", "-e"}, {"cpupower", "frequency-info"}}, nullptr, false, true},

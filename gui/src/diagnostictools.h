@@ -50,6 +50,7 @@ QString edidFieldName(edidfields::Kind kind);
 diag::Report displays(const QString &root = {});
 
 // S06.
+QStringList nvidiaModules(const QString &root = {});
 QMap<QString, QString> parseNvidiaOptionsText(const QString &raw);
 /// Same setting value however written: 0x02 = 2, Y = 1, N = 0, quotes ignored.
 bool sameValue(const QString &a, const QString &b);
