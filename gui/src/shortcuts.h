@@ -2,7 +2,7 @@
 // Global keyboard shortcuts for scenes through the desktop's
 // org.freedesktop.portal.GlobalShortcuts (KDE Plasma 5.27+, GNOME 48+,
 // Hyprland, …). Each scene with a "shortcut" gets one portal shortcut, id
-// "scene:<name>", with the scene's key as the preferred trigger; pressing it
+// based on the scene name and its saved shortcut revision; pressing it
 // applies the scene like the tray menu does. The desktop owns the final key:
 // it may show a confirmation dialog when shortcuts are bound, and the user can
 // change them in its own shortcut settings — trigger() reports what it chose.
@@ -52,14 +52,19 @@ public:
     /// false once the portal turned out to be missing (no xdg-desktop-portal, or no GlobalShortcuts in it).
     bool available() const { return state_ != State::Unavailable; }
     /// The desktop's description of the key bound to `scene` ("" = none / not known yet).
-    QString trigger(const QString &scene) const { return triggers_.value(idFor(scene)); }
+    QString trigger(const QString &scene) const { return triggers_.value(ids_.value(scene)); }
+    bool registering() const { return state_ == State::Starting; }
+    bool bindFailed() const { return bindFailed_; }
     /// The portal can open the desktop's own dialog for our shortcuts (GlobalShortcuts version ≥ 2,
     /// once a session exists, i.e. some scene has a shortcut).
-    bool canConfigure() const { return state_ == State::Ready && version_ >= 2; }
+    bool canConfigure() const { return state_ == State::Ready && !desired_.isEmpty() && version_ >= 2; }
     /// Opens that dialog (ConfigureShortcuts); a changed key comes back through ShortcutsChanged.
     void configure();
 
-    static QString idFor(const QString &scene) { return QStringLiteral("scene:") + scene; }
+    static QString idFor(const QString &scene, const QString &revision = {}) {
+        const QString legacy = QStringLiteral("scene:") + scene;
+        return revision.isEmpty() ? legacy : legacy + QLatin1Char(':') + revision;
+    }
 
 Q_SIGNALS:
     /// Availability or the bound triggers changed.
@@ -74,9 +79,9 @@ private:
     enum class State { Idle, Starting, Ready, Unavailable };
     using Reply = std::function<void(uint code, const QVariantMap &results)>;
     void start();
+    void createSession();
+    void bind();
     void request(const QString &method, QVariantList args, QVariantMap options, Reply then);
-    void list();
-    void bindIfNeeded();
     void storeTriggers(const QVariant &shortcuts);
     void readVersion();
 
@@ -85,8 +90,10 @@ private:
     QString session_;
     QHash<QString, Reply> pending_;      // request object path → continuation
     QHash<QString, QString> triggers_;   // shortcut id → trigger description, as the portal reports it
-    QHash<QString, QString> asked_;      // shortcut id → preferred trigger last bound by us
-    bool listed_ = false;
+    QHash<QString, QString> ids_;        // scene name → currently desired shortcut id
+    QHash<QString, QString> desired_, submitted_; // shortcut id → preferred trigger
+    bool registryTried_ = false;
+    bool bindFailed_ = false;
     int serial_ = 0;
     uint version_ = 0;                   // portal interface version (property "version")
 };
