@@ -29064,6 +29064,15 @@ Yine de kaydedilsin mi?</translation>
         <message><source>Revert unavailable: no reset callback.</source><translation>Geri dönüş kullanılamıyor: sıfırlama işlevi yok.</translation></message>
     </context>
 <context><name>NvRegDialog</name>
+        <message><source>Refresh</source><translation>Yenile</translation></message>
+        <message><source>Cannot read driver options: %1</source><translation>Sürücü seçenekleri okunamadı: %1</translation></message>
+        <message><source>Centurion writes only &lt;b&gt;%1&lt;/b&gt;. Modprobe combines options in filename order. For repeated options, a later file or the kernel command line can override this file. Leave a field on &lt;i&gt;Use external setting&lt;/i&gt; or &lt;i&gt;Not set&lt;/i&gt; to omit it from Centurion’s file. Changes apply the next time the module loads. Rebuild the initramfs if it includes NVIDIA modules.%2</source><translation>Centurion yalnızca &lt;b&gt;%1&lt;/b&gt; dosyasına yazar. Modprobe seçenekleri dosya adı sırasına göre birleştirir. Bir seçenek yinelenirse daha sonra okunan dosya veya çekirdek komut satırı öncelik kazanabilir. Seçeneği Centurion dosyasına yazmamak için &lt;i&gt;Dış ayarı kullan&lt;/i&gt; veya &lt;i&gt;Ayarlanmadı&lt;/i&gt; durumunda bırakın. Değişiklikler modül bir sonraki yüklendiğinde uygulanır. Initramfs NVIDIA modüllerini içeriyorsa yeniden oluşturun.%2</translation></message>
+        <message><source>&lt;br&gt;&lt;b&gt;The nvidia module is not loaded.&lt;/b&gt;</source><translation>&lt;br&gt;&lt;b&gt;nvidia modülü yüklü değil.&lt;/b&gt;</translation></message>
+        <message><source>Installed driver options could not be verified. Configured values are shown read-only.</source><translation>Kurulu sürücünün seçenekleri doğrulanamadı. Yapılandırılmış değerler salt okunur gösteriliyor.</translation></message>
+        <message><source>Last configured value: %1 (%2)</source><translation>Son yapılandırılan değer: %1 (%2)</translation></message>
+        <message><source>Not set</source><translation>Ayarlanmadı</translation></message>
+        <message><source>Use external setting (%1)</source><translation>Dış ayarı kullan (%1)</translation></message>
+        <message><source>Centurion’s file was removed. External settings and driver defaults apply on the next load.</source><translation>Centurion dosyası kaldırıldı. Dış ayarlar ve sürücü varsayılanları modülün bir sonraki yüklenmesinde uygulanır.</translation></message>
         <message><source>Driver option discovery failed.</source><translation>Sürücü seçenekleri keşfedilemedi.</translation></message>
         <message><source>Saved options are unavailable in the installed driver. Apply is disabled to avoid deleting them.</source><translation>Kayıtlı seçenekler kurulu sürücüde bulunamadı. Silinmelerini önlemek için Uygula devre dışı.</translation></message>
         <message><source>Read-only (unsupported type)</source><translation>Salt okunur (desteklenmeyen tür)</translation></message>

@@ -146,6 +146,7 @@ protected:
 }
 
 static constexpr int LIVE_POLL_MS = 2000;
+static constexpr int BATTERY_DISPLAY_GRACE_MS = 10000;
 // Fan guard (see noteFanTarget): temperature at which manual fan targets are dropped, and how often it is checked.
 static constexpr double FAN_GUARD_C = 90.0;
 static constexpr int FAN_GUARD_POLL_MS = 3000;
@@ -1117,6 +1118,12 @@ void HomeTab::refreshLive() {
                 const int row = indices.at(i);
                 const QString t = readings.at(i) && !readings.at(i)->fresh() ? QStringLiteral("—") : vals[i].value_or(QStringLiteral("—"));
                 auto &live = self->liveRows_[row];
+                if (live.metric == sysinfo::PresentationMetric::Battery) {
+                    const qint64 now = monoMs();
+                    // A transient ACPI read failure or expired batch can miss several polls.
+                    if (t != QStringLiteral("—")) self->batteryShownAt_ = now;
+                    else if (self->batteryShownAt_ >= 0 && now - self->batteryShownAt_ < BATTERY_DISPLAY_GRACE_MS) continue;
+                }
                 if (live.value->text() != t) live.value->setText(t);
                 if (t != QStringLiteral("—")) { live.key->show(); live.value->show(); }
                 if (live.metric == sysinfo::PresentationMetric::Fans && readings.at(i)) {
