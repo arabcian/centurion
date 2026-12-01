@@ -209,6 +209,7 @@ private:
     void approvePreset(const QString &name, const QJsonObject &values, std::function<void()> then);
     QMap<QString, QPushButton *> homeApply_;
     void refreshEditorLock();
+    void refreshPresetApplyLock();
     void setBusy(bool b);
     void showStatus(const QString &msg, const char *color = nullptr, int ms = 6000);
 
@@ -229,6 +230,7 @@ private:
     QLabel *conflictBanner_ = nullptr;  // hardware policy and swap tier diagnostics (read-only)
     SceneEngine *scenes_ = nullptr;
     QPushButton *defaultsBtn_ = nullptr;
+    QPushButton *presetSave_ = nullptr, *presetApply_ = nullptr;
     QPushButton *restoreBtn_ = nullptr, *applyBtn_ = nullptr, *gameBtn_ = nullptr, *bootBtn_ = nullptr, *bootClear_ = nullptr;
     QComboBox *presetCombo_ = nullptr, *affinity_ = nullptr, *autoGoal_ = nullptr, *autoMode_ = nullptr;
     QPushButton *autoBtn_ = nullptr, *autoExploreBtn_ = nullptr;

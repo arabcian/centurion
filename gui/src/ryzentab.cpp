@@ -508,6 +508,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     applyButtons_ = {bReset, applySaved, bAll, bCores, coSearch, previewAll, previewCores};
     connect(profileCombo_, &QComboBox::currentIndexChanged, this, [this] { setBusy(busy_); });
     applySaved->setProperty("savedProfileAction", true);
+    for (auto *button : {bAll, bCores, coSearch}) button->setProperty("requiresUnlock", true);
     auto refreshLock = [this, acBox, coreBox, bSave](bool unlocked) {
         acBox->setEnabled(unlocked);
         coreBox->setEnabled(unlocked);
@@ -762,8 +763,10 @@ void RyzenTab::fillCcd(int ccd) {
 void RyzenTab::setBusy(bool b) {
     busy_ = b;
     operations::notifyChanged();
+    const bool unlocked = unlock::Manager::instance().unlocked();
     for (QPushButton *p : std::as_const(applyButtons_))
-        p->setEnabled(!b && (!p->property("savedProfileAction").toBool() || !profileCombo_->currentData().toString().isEmpty()));
+        p->setEnabled(!b && (!p->property("requiresUnlock").toBool() || unlocked)
+                      && (!p->property("savedProfileAction").toBool() || !profileCombo_->currentData().toString().isEmpty()));
 }
 
 bool RyzenTab::applyAllCore(std::function<void()> then, bool preview) {

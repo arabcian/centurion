@@ -12527,6 +12527,14 @@ SHA-256: %2</translation>
             <translation>Oyun uclamp üst sınırı</translation>
         </message>
         <message>
+            <source>Minimum scheduler utilization for the game. Raising it can increase power use.</source>
+            <translation>Oyun için zamanlayıcı kullanımının alt sınırı. Yükseltmek güç tüketimini artırabilir.</translation>
+        </message>
+        <message>
+            <source>Caps scheduler utilization, which can sharply reduce performance. The frequency depends on the CPU driver, governor and workload.</source>
+            <translation>Zamanlayıcı kullanımına üst sınır koyar ve performansı belirgin biçimde düşürebilir. Frekans, işlemci sürücüsüne, frekans yönetim politikasına ve iş yüküne bağlıdır.</translation>
+        </message>
+        <message>
             <source>Protect game memory</source>
             <translation>Oyun belleğini koru</translation>
         </message>
@@ -27804,8 +27812,7 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
     <name>BootAdvisor</name>
     <message><source>Let supported AMD CPUs select performance within the limits requested by the operating system.</source><translation>Desteklenen AMD işlemcilerin, işletim sisteminin istediği sınırlar içinde performans düzeyi seçmesine izin verir.</translation></message>
     <message><source>Let the CPU scaling governor request a desired performance level on supported AMD systems.</source><translation>Desteklenen AMD sistemlerinde işlemci ölçekleme yöneticisinin istenen performans düzeyini belirlemesine izin verir.</translation></message>
-    <message><source>%1 · Risk</source><translation>%1 · Riskli</translation></message>
-    <message><source>Risk options are opt-in. Test one change at a time and keep a known-good boot entry. Replace conflicting values already in the boot entry.</source><translation>Riskli seçenekleri elle seçin. Her açılışta tek bir değişiklik deneyin ve çalışan bir açılış girdisini saklayın. Girdideki çakışan değerleri değiştirin.</translation></message>
+    <message><source>Use caution with options marked ! in red. Test one change at a time and keep a known-good boot entry. Replace conflicting values already in the boot entry.</source><translation>Kırmızı ! işaretli seçenekleri dikkatli kullanın. Her seferinde tek bir değişiklik deneyin ve çalıştığı doğrulanmış bir açılış girdisini saklayın. Açılış girdisindeki çakışan değerleri değiştirin.</translation></message>
     <message><source>Use the throughput-oriented preemption mode on PREEMPT_DYNAMIC kernels. Interactive latency can increase.</source><translation>PREEMPT_DYNAMIC çekirdeklerinde aktarım hızı odaklı kesme modunu kullanır. Etkileşim gecikmesi artabilir.</translation></message>
     <message><source>Keep the scheduler tick running on idle CPUs to diagnose timing issues. Idle power and wakeups may rise.</source><translation>Zamanlama sorunlarını incelemek için boşta işlemcilerde zamanlayıcı vuruşunu açık tutar. Boşta güç tüketimi ve uyanmalar artabilir.</translation></message>
     <message><source>Disable automatic anonymous transparent huge pages. Compare latency and memory overhead on the same workload.</source><translation>Anonim bellek için otomatik şeffaf büyük sayfaları kapatır. Gecikmeyi ve bellek yükünü aynı iş yükünde karşılaştırın.</translation></message>

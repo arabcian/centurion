@@ -1262,6 +1262,14 @@ fn prepare_run(preset: &Value, parked: Option<&str>) {
     let weight = run["cpu_weight"].as_u64().filter(|w| (1..=10_000).contains(w));
     let uclamp_min = run["uclamp_min"].as_u64().filter(|n| *n <= 1024);
     let uclamp_max = run["uclamp_max"].as_u64().filter(|n| *n <= 1024);
+    // Presets written by older GUI versions could have inverted bounds.
+    let uclamp_min = match (uclamp_min, uclamp_max) {
+        (Some(min), Some(max)) if min > max => {
+            log!("centurion-gamemode: game uclamp minimum exceeds maximum; using the maximum as both bounds");
+            Some(max)
+        }
+        (min, _) => min,
+    };
     let memory_low_mb = run["memory_low_mb"].as_u64().filter(|n| *n <= 65536);
     // Share of the L3 cache kept for the game (resctrl); everything else gets the remainder while it runs.
     let l3_reserve = run["l3_reserve_pct"].as_u64().filter(|n| (10..=90).contains(n));
