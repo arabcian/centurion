@@ -2,6 +2,7 @@
 #include "presetstorage.h"
 #include "scenestab.h"
 #include "consolelog.h"
+#include "diagsources.h"
 #include "profilediff.h"
 #include "privileged.h"
 #include "lighting.h"
@@ -409,20 +410,44 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
         layout->addWidget(tree,1);
         auto *detail = new QPlainTextEdit; detail->setReadOnly(true); detail->setMaximumHeight(130); layout->addWidget(detail);
         connect(tree,&QTreeWidget::currentItemChanged,&dlg,[detail](QTreeWidgetItem *it,QTreeWidgetItem *){detail->setPlainText(it?it->data(0,Qt::UserRole).toString():QString());});
-        const auto refresh = [this, tree, all] {
+        const QString gameHistory = diagsrc::stateDir() + QStringLiteral("/game-scenes.json");
+        const auto refresh = [this, tree, all, gameHistory] {
             tree->clear(); QHash<QString,QTreeWidgetItem*> groups;
-            for(const auto &e:stepHistory_) {
+            auto events = stepHistory_;
+            const auto data = diagsrc::readRecord(gameHistory, 256 * 1024);
+            if (data) {
+                const auto records = QJsonDocument::fromJson(*data).array();
+                for (qsizetype i = 0; i < records.size(); ++i) {
+                    const auto record = records.at(i).toObject();
+                    const auto phase = record["phase"].toString();
+                    if ((phase != "enter" && phase != "return") || !record["ok"].isBool()) continue;
+                    const auto time = QDateTime::fromSecsSinceEpoch(record["t"].toInteger()).toString(Qt::ISODate);
+                    const auto source = phase == "enter" ? tr("Game Launch · game start") : tr("Game Launch · last game closed");
+                    events.append(StepEvent{time, QStringLiteral("game-launch-%1").arg(i), record["scene"].toString(),
+                                            {}, record["ok"].toBool() ? QStringLiteral("returned_unverified") : QStringLiteral("partial"), source});
+                }
+                std::stable_sort(events.begin(), events.end(), [](const StepEvent &a, const StepEvent &b) {
+                    return QDateTime::fromString(a.time, Qt::ISODate) < QDateTime::fromString(b.time, Qt::ISODate);
+                });
+            }
+            for(const auto &e:events) {
                 const bool routine = e.state=="running" || e.state=="returned_ok" || e.state=="deferred_running" || e.state=="restoring" || e.state=="restore_returned_ok";
                 if(!all->isChecked() && routine) continue;
                 auto *group=groups.value(e.id,nullptr);
                 if(!group){group=new QTreeWidgetItem(tree,{e.time + QStringLiteral("  ·  ") + e.scene}); group->setToolTip(0,e.id); group->setData(0,Qt::UserRole,e.id); groups.insert(e.id,group);}
                 QString label=scenes::outcomeLabel(e.state);
                 if(e.state=="returned_ok" || e.state=="returned_unverified" || e.state=="deferred_returned_unverified")label=tr("Returned (not verified)");
-                if(e.step.isEmpty()){group->setText(2,label); if(e.state=="partial" || e.state=="partial_rollback" || e.state=="interrupted")group->setForeground(2,QColor(theme::WARN));}
+                if(e.step.isEmpty()){group->setText(2,label); if (!e.detail.isEmpty()) {group->setText(3,e.detail); group->setData(0,Qt::UserRole,e.detail);} if(e.state=="partial" || e.state=="partial_rollback" || e.state=="interrupted")group->setForeground(2,QColor(theme::WARN));}
                 else {auto *item=new QTreeWidgetItem(group,{e.time.section('T',1),e.step,label,e.detail.section('\n',0,0)}); item->setToolTip(3,e.detail); item->setData(0,Qt::UserRole,e.detail); if(e.state=="failed" || e.state=="restore_failed" || e.state=="deferred_failed")item->setForeground(2,QColor(theme::DANGER));}
             }
             if(tree->topLevelItemCount()) tree->topLevelItem(tree->topLevelItemCount()-1)->setExpanded(true);
         };
+        QTimer gameHistoryTimer;
+        connect(&gameHistoryTimer, &QTimer::timeout, &dlg, [gameHistory, refresh, last = QFileInfo(gameHistory).lastModified()]() mutable {
+            const auto modified = QFileInfo(gameHistory).lastModified();
+            if (modified != last) { last = modified; refresh(); }
+        });
+        gameHistoryTimer.start(1000);
         refresh(); connect(all,&QCheckBox::toggled,&dlg,refresh); connect(eng_, &SceneEngine::transactionState, &dlg, refresh); connect(eng_, &SceneEngine::finished, &dlg, refresh);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); dlg.exec();

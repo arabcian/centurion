@@ -226,6 +226,7 @@ private:
     QString current_, pending_;
     QString trigger_, nextTrigger_, pendingTrigger_;
     sceneapplysummary::Summary summary_;
+    QString tuningRecoveryAttempt_;
     QString transactionId_, gpuDeferTransactionId_, lastOutcome_;
     QString stepDisposition_;
     bool incomplete_ = false;
@@ -233,7 +234,6 @@ private:
     bool startupPending_ = false;  // login scene waiting for the first readable power source
     bool loginAfterCalibration_ = false;
     QString deferredGeneration_;
-    bool recoveringGame_ = false;
     bool deferred_ = false;  // a power-source switch waiting for the game to end
     bool orphanPruneActive_ = false;
     bool calDeferred_ = false;  // a switch waiting for centurion-calibrate to release its hold

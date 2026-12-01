@@ -405,13 +405,13 @@ static bool finishGpuPending(const QString &id, bool partial) {
 /// The scene's Optimizations preset could not be applied under a running game (the helper keeps the game's
 /// tuning). Remember it (null preset = restore originals) so centurion-gamemode POST applies it when the last
 /// game closes. Tied to this scene's generation: a later scene switch makes the record stale.
-static void deferSceneTuning(const QString &id, const QString &preset) {
+static bool deferSceneTuning(const QString &id, const QString &preset) {
     const StateLock lock;
-    if (lock.fd < 0 || id.isEmpty()) return;
+    if (lock.fd < 0 || id.isEmpty()) return false;
     QJsonObject o = readObject(stateFile());
-    if (o.value("scene_generation").toString() != id) return;
+    if (o.value("scene_generation").toString() != id) return false;
     o["tuning_deferred"] = QJsonObject{{"generation", id}, {"preset", preset.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(preset)}};
-    writeObject(stateFile(), o, nullptr);
+    return writeObject(stateFile(), o, nullptr);
 }
 
 /// /proc/<pid>/stat field 22 (start time): pid + start identify one process.
@@ -1189,7 +1189,17 @@ void SceneEngine::commitPowerChange(bool onAc) {
 //  * the launcher died without POST: the game scene (and, until tune-helper's
 //    next call, the game tuning) stayed active indefinitely.
 void SceneEngine::checkGameEnd() {
-    const bool sceneOn = gameSceneActive();
+    const auto state = readObject(stateFile());
+    const bool sceneOn = !state.value("game_scene").toString().isEmpty();
+    const auto queued = state.value("tuning_deferred").toObject().value("generation").toString();
+    // POST can finish before the GUI receives the helper reply and records its deferred preset.
+    // Give an idle generation one recovery attempt, including after GUI restart.
+    if (!queued.isEmpty() && queued != tuningRecoveryAttempt_ && queued == state.value("scene_generation").toString()
+        && !sceneOn && !busy_ && !orphanPruneActive_ && !gameStarting() && gameSessions() == 0) {
+        tuningRecoveryAttempt_ = queued;
+        if (!QProcess::startDetached(QStringLiteral("/usr/bin/centurion-gamemode"), {QStringLiteral("RETRY-SCENE-TUNING"), queued}))
+            Q_EMIT finished(QString(), false, {QStringLiteral("Could not start deferred scene optimization recovery")});
+    }
     if (sceneOn) sawGameScene_ = true;
     if (!deferred_ && !sceneOn) { gameGoneReads_ = 0; sawGameScene_ = false; return; }
     if (busy_ || orphanPruneActive_ || gameSessions() > 0 || gameStarting()) { gameGoneReads_ = 0; return; }
@@ -1562,7 +1572,6 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         nextTrigger_.clear();
         return;
     }
-    recoveringGame_ = !expectedGeneration.isNull();
     busy_ = true;
     ok_ = true;
     log_.clear();
@@ -1730,7 +1739,12 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                 return;
             }
             // Reset to stock stays immediate. Same 2 s gap after a CPU curve as centurion-gamemode (UNDERVOLT_GAP).
-            QTimer::singleShot(cpuStep ? 2000 : 0, this, [this, done] {
+            QTimer::singleShot(cpuStep ? 2000 : 0, this, [this, done, generation = transactionId_] {
+                if (readObject(stateFile()).value("scene_generation").toString() != generation
+                    || ((autoApply_ || trackedDone_) && (gameStarting() || gameSessions() > 0 || gameSceneActive()))) {
+                    done(true, QStringLiteral("skipped (scene ownership changed before GPU reset)"));
+                    return;
+                }
                 // Two NvAPI sessions writing the ClockBoostTable at once is asking for trouble.
                 if (win_->nvidia() && win_->nvidia()->busy()) { done(false, "the NVIDIA tab is busy; skipped"); return; }
                 helper("nvcurve-root-helper", QJsonObject{{"op", "reset_gpu_curve"}}, [done](bool ok, const QString &m) {
@@ -1749,7 +1763,10 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             auto run = [this, done, c](const QJsonObject &rq) {
                 privileged::runUntilExit(privileged::helperPath("tune-profile-helper"), rq, this, [this, done, c](const privileged::Result &r) {
                     if (r.reached && r.json.value("game_active").toBool()) {
-                        deferSceneTuning(transactionId_, c.kind == Choice::Profile ? c.name : QString());
+                        if (!deferSceneTuning(transactionId_, c.kind == Choice::Profile ? c.name : QString())) {
+                            done(false, QStringLiteral("could not save deferred optimizations for this scene"));
+                            return;
+                        }
                         done(true, QStringLiteral("skipped: a game is running and its game preset owns the optimizations; "
                                                   "this scene's preset is applied when the last game closes"));
                         return;
@@ -1915,8 +1932,10 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
 }
 
 void SceneEngine::next() {
-    if (recoveringGame_ && !steps_.isEmpty()
+    if (!steps_.isEmpty()
         && readObject(stateFile()).value("scene_generation").toString() != transactionId_) {
+        log_ << QStringLiteral("Scene ownership changed or is unavailable; remaining steps skipped");
+        ok_ = false;
         for (const auto &pending : steps_) emitStep(pending.name, QStringLiteral("skipped"));
         steps_.clear();
         incomplete_ = true;
