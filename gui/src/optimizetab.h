@@ -65,8 +65,6 @@ public:
     QString gamePreset() const;
     /// The root-owned approved copy of `name` exists and still holds `values`.
     static bool storeFresh(const QString &name, const QJsonObject &values);
-    /// Records what was just approved for `name` (after a successful preset_save).
-    static void noteApproved(const QString &name, const QJsonObject &values);
 
     static QString presetsDir();
     static QString configFile();

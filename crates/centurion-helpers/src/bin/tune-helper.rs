@@ -1542,7 +1542,15 @@ fn op_preset_save(req: &Value) -> Value {
         match clean_values(m) {
             Ok((c, d)) => {
                 dropped.extend(d.into_iter().map(|mut x| { x["preset"] = json!(n); x }));
-                prepared.push((file, serde_json::to_vec_pretty(&json!({"values": c})).unwrap()));
+                let mut record = json!({"values": c});
+                if record["values"].as_object() != Some(*m) {
+                    record["submitted_values_json"] = json!(serde_json::to_string(m).unwrap());
+                }
+                let body = serde_json::to_vec_pretty(&record).unwrap();
+                if body.len() > 256 * 1024 {
+                    return json!({"ok": false, "error": format!("{n}: approval record exceeds the preset size limit")});
+                }
+                prepared.push((file, body));
             }
             Err(rej) => return json!({"ok": false, "error": "invalid values", "preset": n, "results": rej}),
         }

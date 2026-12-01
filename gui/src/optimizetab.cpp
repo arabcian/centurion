@@ -329,31 +329,23 @@ QString OptimizeTab::configFile() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) +
            QStringLiteral("/centurion/tune.json");
 }
-// The store only helps while it holds what the preset says *now*: a built-in that changed with an update
-// (or a user file edited by hand) left a stale approved copy that was applied by name for ever. The helper may
-// drop values on approval (safety audit), so store and preset cannot simply be compared: the GUI remembers
-// the hash of what it last submitted (a hint in the user's config; the store itself stays root-owned).
-// No record yet (approved by an older version or by `centurion-gamemode APPROVE`): fresh only if identical.
-static QString approvedFile() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/tune-approved.json");
-}
-static QString valuesHash(const QJsonObject &values) {
-    // "v2": approvals before the helper kept rows that were absent at approval time (a parked CCD, SMT off…)
-    // stored a copy without them; a new prefix makes every old record stale, so each preset is approved once more.
-    return QString::fromLatin1(QCryptographicHash::hash("v2" + QJsonDocument(values).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
-}
+// Read the same root-owned record the apply helper uses. Older records
+// contain only the validated values; newer ones also record the submitted
+// values when validation adjusted them.
 bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &values) {
-    if (!storeHas(name)) return false;
-    const QString rec = readJsonFile(approvedFile()).value(name).toString();
-    if (!rec.isEmpty()) return rec == valuesHash(values);
-    QFile f(storeFile(name));
-    if (!f.open(QIODevice::ReadOnly) || f.size() > 256 * 1024) return false;
-    return QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("values")).toObject() == values;
-}
-void OptimizeTab::noteApproved(const QString &name, const QJsonObject &values) {
-    QJsonObject o = readJsonFile(approvedFile());
-    o[name] = valuesHash(values);
-    writeJsonFile(approvedFile(), o, nullptr);
+    if (!validPresetName(name) || values.isEmpty()) return false;
+    const QString path = storeFile(name);
+    const QFileInfo info(path);
+    if (!info.isFile() || info.isSymLink() || info.ownerId() != 0
+        || (info.permissions() & (QFileDevice::WriteGroup | QFileDevice::WriteOther))) return false;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > MAX_PRESET_BYTES) return false;
+    const auto record = QJsonDocument::fromJson(file.read(MAX_PRESET_BYTES + 1)).object();
+    const auto approved = record.value(QStringLiteral("values"));
+    if (!approved.isObject()) return false;
+    const auto submitted = record.value(QStringLiteral("submitted_values_json"));
+    if (submitted.isUndefined()) return approved.toObject() == values;
+    return submitted.isString() && QJsonDocument::fromJson(submitted.toString().toUtf8()).object() == values;
 }
 
 QString OptimizeTab::gamePreset() const {
@@ -2807,9 +2799,8 @@ void OptimizeTab::offerRadioRepairApproval() {
         });
     };
     if (presets.isEmpty()) { fixBoot(); return; }
-    runOp({{"op", "preset_save"}, {"presets", presets}}, tr("Approve repaired presets"), [this, presets, fixBoot](const QJsonObject &res) {
+    runOp({{"op", "preset_save"}, {"presets", presets}}, tr("Approve repaired presets"), [this, fixBoot](const QJsonObject &res) {
         if (!res.value("ok").toBool()) return;
-        for (auto it = presets.begin(); it != presets.end(); ++it) noteApproved(it.key(), it->toObject());
         showStatus(tr("Repaired presets approved; Wi-Fi is no longer switched off by them."), theme::OK, 10000);
         // runOp has cleared busy_ before calling back: the boot preset can follow right away.
         fixBoot();
@@ -3031,11 +3022,20 @@ void OptimizeTab::useForGames() {
         QMessageBox::critical(this, tr("Use for games"), err);
         return;
     }
-    cfg["game_preset"] = name;
-    if (!writeJsonFile(configFile(), cfg, &err)) { QMessageBox::critical(this, tr("Use for games"), err); return; }
-    reloadPresets(name);
-    updateLaunchPreview();
     auto announce = [this, name] {
+        if (!storeFresh(name, presetObject(name).value("values").toObject())) {
+            showStatus(tr("The saved preset needs approval before it can be applied."), theme::WARN);
+            return;
+        }
+        auto config = readJsonFile(configFile());
+        config["game_preset"] = name;
+        QString error;
+        if (!writeJsonFile(configFile(), config, &error)) {
+            QMessageBox::critical(this, tr("Use for games"), error);
+            return;
+        }
+        reloadPresets(name);
+        updateLaunchPreview();
         showStatus(tr("★ \"%1\" is now the game preset. Hook centurion-gamemode into Lutris/Steam (Game launch tab).").arg(name), theme::OK, 10000);
     };
     // centurion-gamemode applies the root-owned approved copy, by name.
@@ -4356,9 +4356,9 @@ void OptimizeTab::returnToBootDefaults() {
 
 void OptimizeTab::approvePreset(const QString &name, const QJsonObject &values, std::function<void()> then) {
     runOp({{"op", "preset_save"}, {"name", name}, {"values", values}}, tr("Approve preset"),
-          [then, name, values](const QJsonObject &res) {
+          [this, then](const QJsonObject &res) {
               if (!res.value(QStringLiteral("ok")).toBool()) return;
-              noteApproved(name, values);
+              reloadPresets();
               if (then) then();
           });
 }

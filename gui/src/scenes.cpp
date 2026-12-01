@@ -1370,8 +1370,8 @@ void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done
         for (const auto &v : d.value("cores").toArray()) {
             const QJsonObject o = v.toObject();
             const int ccd = o.value("ccd").toInt(), ccx = o.value("ccx").toInt();
-            const int slot = o.contains("slot") ? o.value("slot").toInt() : o.value("core").toInt();
-            if (ccx != 0 || ccd >= ccds || o.value("disabled").toBool() || !o.value("coper").isDouble()) continue;
+            const int slot = o.contains("slot") ? o.value("slot").toInt(-1) : o.value("core").toInt(-1);
+            if (ccx != 0 || ccd >= ccds || slot < 0 || o.value("disabled").toBool() || !o.value("coper").isDouble()) continue;
             entries.append(QJsonObject{{"ccd", ccd}, {"ccx", 0}, {"core", slot}, {"coper", o.value("coper").toInt()}});
         }
         const QJsonValue coall = d.value("coall");
@@ -1779,13 +1779,14 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             req["preset"] = c.name;
             const QJsonObject values = p.value("values").toObject();
             if (OptimizeTab::storeFresh(c.name, values)) { run(req); return; }
-            // First use, or the preset changed since it was approved (a built-in updated with the
-            // program): approve (store root-owned) once, then apply by name.
+            if (!approveSteps_) {
+                done(false, tr("Preset '%1' needs approval. Apply the scene once from the unlocked window.").arg(c.name));
+                return;
+            }
             privileged::runUntilExit(privileged::helperPath("tune-helper"),
                             QJsonObject{{"op", "preset_save"}, {"name", c.name}, {"values", values}}, this,
-                            [run, req, done, name = c.name, values](const privileged::Result &r) {
+                            [run, req, done](const privileged::Result &r) {
                                 if (!r.ok()) { done(false, r.message()); return; }
-                                OptimizeTab::noteApproved(name, values);
                                 run(req);
                             }, 120000);
         });
