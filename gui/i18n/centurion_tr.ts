@@ -30805,11 +30805,16 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. NVIDIA overrides can affect the next driver load. Save your work first and keep a record of the original values. Unlock the editors for this visit to Testing?</source><translation>Bu ayarlar hâlâ değerlendiriliyor. Çalışma sırasında PCIe, NVMe, PMF ve firmware ayarlarını değiştirmek aygıtların çalışmasını kesintiye uğratabilir veya sistemi kararsız hâle getirebilir. NVIDIA ayarları, sürücünün sonraki yüklenmesini etkileyebilir. Önce çalışmalarınızı kaydedin ve ilk değerleri not edin. Test sayfasında kaldığınız süre boyunca ayar düzenlemeyi açmak istiyor musunuz?</translation></message>
         <message><source>Edit settings…</source><translation>Ayarları düzenle…</translation></message>
         <message><source>PCIe</source><translation>PCIe</translation></message>
-        <message><source>Capture A and B on battery with the same profile and workload. Change a port's target speed between captures, then repeat with the order reversed. A lower negotiated speed alone is normal at idle.</source><translation>A ve B ölçümlerini pilde, aynı profil ve iş yüküyle alın. İki ölçüm arasında bir portun hedef hızını değiştirin, ardından ölçümleri ters sırayla tekrarlayın. Boşta bağlantının daha düşük bir hızda çalışması normaldir.</translation></message>
+        <message><source>Capture A and B on battery with the same profile and workload. Change one PCIe setting between captures. For ASPM or Runtime PM, keep the generation fixed. Repeat in reverse order.</source><translation>A ve B ölçümlerini pilde, aynı profil ve iş yüküyle alın. Ölçümler arasında tek bir PCIe ayarını değiştirin. ASPM veya Runtime PM ölçerken PCIe neslini sabit tutun. Ölçümleri ters sırayla tekrarlayın.</translation></message>
+        <message><source>Read PCIe state</source><translation>PCIe durumunu oku</translation></message>
         <message><source>Capture A</source><translation>A ölçümünü al</translation></message>
         <message><source>Capture B</source><translation>B ölçümünü al</translation></message>
         <message><source>Stop</source><translation>Durdur</translation></message>
-        <message><source>Take six battery readings, then read the configured target speeds of active ports.</source><translation>Altı pil ölçümü alır, ardından etkin portların yapılandırılmış hedef hızlarını okur.</translation></message>
+        <message><source>Take six battery readings and read PCIe settings and AER counters at both ends of the sample.</source><translation>Altı pil ölçümü alır. Ölçümün başında ve sonunda PCIe ayarlarını ve AER sayaçlarını okur.</translation></message>
+        <message><source>Not entered</source><translation>Girilmedi</translation></message>
+        <message><source>Optional. After each capture, enter the same workload latency statistic, such as p95 read latency or p95 network RTT.</source><translation>İsteğe bağlı. Her ölçümden sonra aynı iş yükü gecikme istatistiğini girin. Örneğin p95 okuma gecikmesini veya p95 ağ gidiş dönüş süresini kullanın.</translation></message>
+        <message><source>Workload latency</source><translation>İş yükü gecikmesi</translation></message>
+        <message><source>Workload latency %1</source><translation>İş yükü gecikmesi %1</translation></message>
         <message><source>NVMe Thermal</source><translation>NVMe Isı Yönetimi</translation></message>
         <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds.</source><translation>Önce boşta, sonra depolama iş yükünün ardından ölçün. Eşiğe kalan sıcaklık farkını ve yeni hız kısma olaylarını karşılaştırın. HCTM eşiklerini değiştirirseniz aynı iş yükünü yeni eşiklerle tekrarlayın.</translation></message>
         <message><source>Read controllers</source><translation>Denetleyicileri oku</translation></message>
@@ -30832,11 +30837,11 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Ready to capture.</source><translation>Ölçüme hazır.</translation></message>
         <message><source>Experimental evidence. Readings require confirmation before the feature is promoted.</source><translation>Deneysel bulgular. Özellik kalıcı bölüme taşınmadan önce ölçümler doğrulanmalıdır.</translation></message>
         <message><source>Observing firmware limits…</source><translation>Firmware limitleri izleniyor…</translation></message>
-        <message><source>Sampling battery draw…</source><translation>Pilden çekilen güç ölçülüyor…</translation></message>
         <message><source>Battery sampling timed out.</source><translation>Pil ölçümü zaman aşımına uğradı.</translation></message>
         <message><source>%1 s elapsed · %2 samples</source><translation>%1 sn geçti · %2 örnek</translation></message>
         <message><source>Battery readings %1 / %2</source><translation>Pil ölçümleri %1 / %2</translation></message>
-        <message><source>Reading active PCIe ports…</source><translation>Etkin PCIe portları okunuyor…</translation></message>
+        <message><source>Reading PCIe settings and state…</source><translation>PCIe ayarları ve durumu okunuyor…</translation></message>
+        <message><source>PCIe state read complete.</source><translation>PCIe durumu okundu.</translation></message>
         <message><source>Capture A complete.</source><translation>A ölçümü tamamlandı.</translation></message>
         <message><source>Capture B complete.</source><translation>B ölçümü tamamlandı.</translation></message>
         <message><source>Observation ended · %1 samples</source><translation>Gözlem bitti · %1 örnek</translation></message>
@@ -30865,6 +30870,10 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Checking writable settings…</source><translation>Yazılabilir ayarlar kontrol ediliyor…</translation></message>
         <message><source>No writable settings in this section are available on the running device.</source><translation>Bu bölümde, çalışan aygıtta yazılabilir bir ayar bulunamadı.</translation></message>
         <message><source>A live speed change can retrain the link and temporarily interrupt the device. A GPU driving the display can briefly blank or freeze it.</source><translation>Çalışma sırasında hız değişikliği, bağlantının yeniden kurulmasına ve aygıtın geçici olarak kesintiye uğramasına neden olabilir. Ekranı süren GPU etkilenirse ekran kısa süreliğine kararabilir veya donabilir.</translation></message>
+        <message><source>Linux can change L1 and its substates together. The current ASPM policy can limit which states become active.</source><translation>Linux, L1 ve alt durumlarını birlikte değiştirebilir. Etkin ASPM politikası hangi durumların kullanılabileceğini sınırlayabilir.</translation></message>
+        <message><source>auto lets the driver suspend an idle device. on keeps runtime power management disabled for this device.</source><translation>auto, sürücünün boşta kalan aygıtı askıya almasına izin verir. on, bu aygıtın çalışma zamanı güç yönetimini devre dışı tutar.</translation></message>
+        <message><source>Disabled</source><translation>Kapalı</translation></message>
+        <message><source>Enabled</source><translation>Açık</translation></message>
         <message><source>Temperatures are in kelvin. Set a threshold to 0 to disable it. Active thresholds must be within the controller range, and T1 must be below T2 when both are active.</source><translation>Sıcaklıklar Kelvin cinsindendir. Bir eşiği devre dışı bırakmak için 0 yazın. Etkin eşikler denetleyicinin aralığında olmalıdır. İkisi de etkinse T1, T2'den düşük olmalıdır.</translation></message>
         <message><source>This saves a modprobe override for the next time NVIDIA loads. Leave the field blank to remove Centurion's override. Rebuild the initramfs first if it carries the module.</source><translation>Değer, NVIDIA modülünün sonraki yüklenmesi için modprobe yapılandırmasına kaydedilir. Centurion'un ayarını kaldırmak için alanı boş bırakın. Modül initramfs içinde yer alıyorsa önce initramfs'i yeniden oluşturun.</translation></message>
         <message><source>Use the firmware's Custom power profile. A profile change can replace a limit.</source><translation>Firmware'in Özel güç profilini kullanın. Profil değiştiğinde limitin üzerine yazılabilir.</translation></message>
@@ -30881,6 +30890,35 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>System</source><translation>Sistem</translation></message>
+        <message><source>Runtime PM</source><translation>Runtime PM</translation></message>
+        <message><source>D3cold allowed</source><translation>D3cold izni</translation></message>
+        <message><source>ASPM policy</source><translation>ASPM politikası</translation></message>
+        <message><source>Disabled</source><translation>Kapalı</translation></message>
+        <message><source>Enabled</source><translation>Açık</translation></message>
+        <message><source>PCIe Power State</source><translation>PCIe Güç Durumu</translation></message>
+        <message><source>PCI address</source><translation>PCI adresi</translation></message>
+        <message><source>Upstream port</source><translation>Üst port</translation></message>
+        <message><source>Runtime state</source><translation>Çalışma durumu</translation></message>
+        <message><source>PCI power state</source><translation>PCI güç durumu</translation></message>
+        <message><source>D3cold depends on the device, other functions and the upstream port. Width is shown in the link tables.</source><translation>D3cold, aygıta, diğer işlevlerine ve üst porta bağlıdır. Bağlantı genişliği, bağlantı tablolarında gösterilir.</translation></message>
+        <message><source>Captured PCIe Settings</source><translation>Kaydedilen PCIe Ayarları</translation></message>
+        <message><source>Setting</source><translation>Ayar</translation></message>
+        <message><source>Value</source><translation>Değer</translation></message>
+        <message><source>PCIe Settings A/B</source><translation>PCIe Ayarları A/B</translation></message>
+        <message><source>Each column shows the value at the start and end of its capture when those readings differ.</source><translation>Değer değiştiğinde ilgili sütun ölçümün başındaki ve sonundaki değeri gösterir.</translation></message>
+        <message><source>AER Increase per Capture</source><translation>Ölçüm Başına AER Artışı</translation></message>
+        <message><source>Counter scope</source><translation>Sayaç kapsamı</translation></message>
+        <message><source>A (corr / non-fatal / fatal)</source><translation>A (düzeltilebilir / ölümcül olmayan / ölümcül)</translation></message>
+        <message><source>B (corr / non-fatal / fatal)</source><translation>B (düzeltilebilir / ölümcül olmayan / ölümcül)</translation></message>
+        <message><source>Root port total</source><translation>Kök port toplamı</translation></message>
+        <message><source>Device</source><translation>Aygıt</translation></message>
+        <message><source>Capture durations A %1 s · B %2 s. Compare counts over similar durations.</source><translation>Ölçüm süreleri A %1 sn · B %2 sn. Sayaçları benzer sürelerle karşılaştırın.</translation></message>
+        <message><source>A fixed PCIe generation and width could not be verified for the changed setting.</source><translation>Değişen ayar için PCIe neslinin ve bağlantı genişliğinin sabit kaldığı doğrulanamadı.</translation></message>
+        <message><source>Some PCIe values changed during a capture, were unreadable or belonged to a different device.</source><translation>Bazı PCIe değerleri ölçüm sırasında değişti, okunamadı veya farklı bir aygıta aitti.</translation></message>
+        <message><source>Workload latency A %1 ms · B %2 ms · Δ %3 ms</source><translation>İş yükü gecikmesi A %1 ms · B %2 ms · Δ %3 ms</translation></message>
+        <message><source>Entered from an external workload measurement.</source><translation>Harici iş yükü ölçümünden girildi.</translation></message>
+        <message><source>Enter workload latency for both captures to compare it.</source><translation>Gecikmeyi karşılaştırmak için her iki ölçümün değerini girin.</translation></message>
         <message><source>Unknown</source><translation>Bilinmiyor</translation></message>
         <message><source>Compare suspend and resume with S0ix enabled, using the same VRAM load.</source><translation>S0ix açıkken, aynı VRAM yüküyle uykuya geçişi ve uykudan dönüşü karşılaştırın.</translation></message>
         <message><source>Compare naturally occurring AER and Xid events across otherwise equivalent runs.</source><translation>Aynı koşullarda kendiliğinden oluşan AER ve Xid olaylarını karşılaştırın.</translation></message>
@@ -30894,12 +30932,12 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Link A</source><translation>A bağlantısı</translation></message>
         <message><source>Link B</source><translation>B bağlantısı</translation></message>
         <message><source>Target A → B</source><translation>Hedef A → B</translation></message>
-        <message><source>AER increase (corr / non-fatal / fatal)</source><translation>AER artışı (düzeltilebilir / ölümcül olmayan / ölümcül)</translation></message>
+        <message><source>AER between captures (corr / non-fatal / fatal)</source><translation>Ölçümler arası AER (düzeltilebilir / ölümcül olmayan / ölümcül)</translation></message>
         <message><source>Power source, profile or boot differed or was unverified.</source><translation>Güç kaynağı, profil veya açılış farklıydı ya da doğrulanamadı.</translation></message>
-        <message><source>No configured target change was verified on a matching endpoint.</source><translation>Eşleşen aygıtlarda hedef hız değişikliği doğrulanamadı.</translation></message>
-        <message><source>More than one port target changed.</source><translation>Birden çok portun hedef hızı değişti.</translation></message>
-        <message><source>One or more PCIe error counters increased between captures.</source><translation>İki ölçüm arasında bir veya daha fazla PCIe hata sayacı yükseldi.</translation></message>
-        <message><source>A power effect cannot be linked to a single verified target change.</source><translation>Tüketim farkı, doğrulanmış tek bir hedef hız değişikliğine bağlanamıyor.</translation></message>
+        <message><source>No PCIe setting change was verified on a matching device or link.</source><translation>Eşleşen aygıt veya bağlantıda PCIe ayarı değişikliği doğrulanamadı.</translation></message>
+        <message><source>More than one PCIe value changed, including any coupled ASPM states.</source><translation>Birden fazla PCIe değeri değişti. Sayı, birlikte değişen ASPM durumlarını da kapsar.</translation></message>
+        <message><source>One or more PCIe error counters increased in the observed interval.</source><translation>Gözlenen aralıkta en az bir PCIe hata sayacı yükseldi.</translation></message>
+        <message><source>Attribution requires one verified PCIe setting change.</source><translation>Farkı bir ayarla ilişkilendirmek için tek bir PCIe ayarı değişikliği doğrulanmalıdır.</translation></message>
         <message><source>The difference exceeds the observed variation. Repeat in B/A order under the same workload before drawing a conclusion.</source><translation>Fark gözlenen dalgalanmayı aşıyor. Sonuç çıkarmadan önce aynı iş yüküyle B/A sırasında tekrarlayın.</translation></message>
         <message><source>The difference is within the observed variation or 0.5 W.</source><translation>Fark gözlenen dalgalanma veya 0,5 W sınırı içinde.</translation></message>
         <message><source>Battery draw A %1 W · B %2 W · Δ %3 W</source><translation>Pil tüketimi A %1 W · B %2 W · Δ %3 W</translation></message>

@@ -294,11 +294,12 @@ static int pcieGen(double gts) { return gts >= 60 ? 6 : gts >= 30 ? 5 : gts >= 1
 
 // ── S04 PCIe Link Negotiation Lab ─────────────────────────────────────────────
 
-Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *sample, const QJsonObject &targetSpeeds) {
+Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *sample,
+                 const QJsonObject &targetSpeeds, bool capturePowerSettings) {
     const QString boot = rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"));
     const bool sameBoot = !boot.isEmpty() && previous.value(QStringLiteral("boot")).toString() == boot;
     const QJsonObject before = sameBoot ? previous.value(QStringLiteral("links")).toObject() : QJsonObject{};
-    QJsonObject captured;
+    QJsonObject captured, powerSettings;
     Table linkDelta;
     linkDelta.title = tr("Link Changes Since Previous Scan");
     linkDelta.headers = {tr("PCI address"), tr("Previous link"), tr("Current link"), tr("Comparison")};
@@ -337,9 +338,45 @@ Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *
         const QString target = devicePath(root, base);
         if (target.isEmpty() || !QFileInfo::exists(target + QStringLiteral("/current_link_speed"))) continue;
         const QString cls = rd(root, base + QStringLiteral("/class"));
-        if (cls.startsWith(QStringLiteral("0x0604"))) { ++bridges; continue; }  // ports: their downstream device is listed
+        const bool bridge = cls.startsWith(QStringLiteral("0x0604"));
+        if (bridge) ++bridges;
+        if (bridge && !capturePowerSettings) continue;
         const QString identityKey = deviceKey(root, base, QStringLiteral("PCI"), boot);
         const QString power = rd(root, base + QStringLiteral("/power/runtime_status"));
+        if (capturePowerSettings) {
+            const QString parentPath = QFileInfo(target).path();
+            const QString parent = QFileInfo(parentPath).fileName();
+            const QString parentBase = QStringLiteral("/sys/bus/pci/devices/") + parent;
+            const QString parentKey = pciAddress.match(parent).hasMatch() && devicePath(root, parentBase) == parentPath
+                ? deviceKey(root, parentBase, QStringLiteral("PCI"), boot) : QString();
+            QJsonObject settings;
+            const auto addSetting = [&](const QString &key, const QString &path, const QStringList &allowed) {
+                const QString file = target + QLatin1Char('/') + path;
+                if (!QFileInfo::exists(file)) return;
+                const QString value = diagsrc::read(file);
+                settings.insert(key, allowed.contains(value) ? value : QString());
+            };
+            for (const QString &name : {QStringLiteral("l1_aspm"), QStringLiteral("l1_1_aspm"), QStringLiteral("l1_2_aspm"),
+                                        QStringLiteral("l1_1_pcipm"), QStringLiteral("l1_2_pcipm"),
+                                        QStringLiteral("l0s_aspm"), QStringLiteral("clkpm")})
+                addSetting(name, QStringLiteral("link/") + name, {QStringLiteral("0"), QStringLiteral("1")});
+            if (cls == QLatin1String("0x010802") || cls.startsWith(QLatin1String("0x02")))
+                addSetting(QStringLiteral("runtime_pm"), QStringLiteral("power/control"), {QStringLiteral("auto"), QStringLiteral("on")});
+            addSetting(QStringLiteral("d3cold_allowed"), QStringLiteral("d3cold_allowed"), {QStringLiteral("0"), QStringLiteral("1")});
+            bool aerMeasured = false;
+            const bool rootPort = bridge && QFileInfo::exists(target + QStringLiteral("/aer_rootport_total_err_cor"));
+            const QString aerValue = treeAer(target, rootPort, aerMeasured);
+            const QString state = diagsrc::read(target + QStringLiteral("/power_state"));
+            const QString runtime = diagsrc::read(target + QStringLiteral("/power/runtime_status"));
+            if (devicePath(root, base) == target && !identityKey.isEmpty() &&
+                deviceKey(root, base, QStringLiteral("PCI"), boot) == identityKey) {
+                powerSettings.insert(id, QJsonObject{{"identity", identityKey}, {"settings", settings},
+                    {"port", parentKey.isEmpty() ? QString() : parent}, {"port_identity", parentKey},
+                    {"runtime_status", runtime}, {"power_state", power == runtime ? state : QString()},
+                    {"aer", aerMeasured ? aerValue : QString()}, {"root_aer", rootPort}});
+            }
+        }
+        if (bridge) continue; // Link readings for ports are listed beside their endpoints.
         if (!deviceidentity::mayReadLink(power.toStdString())) {
             t.add({id, driverOf(root, base), QStringLiteral("—"), QStringLiteral("—"), known(power), QStringLiteral("—"), tr("Link not probed (runtime state)")}, Level::Unknown);
             r.add(Level::Unknown, tr("%1: link not probed (runtime state)").arg(id));
@@ -452,7 +489,13 @@ Report pcieLinks(const QString &root, const QJsonObject &previous, QJsonObject *
         if (!linkDelta.rows.isEmpty()) r.tables << linkDelta;
         else r.limits << tr("No link reading changed among the sampled devices.");
     } else r.limits << tr("Link comparison starts with the next scan of this boot.");
-    if (sample) *sample = QJsonObject{{"boot", boot}, {"links", captured}, {"treeLinks", treeHistory}};
+    if (sample) {
+        *sample = QJsonObject{{"boot", boot}, {"links", captured}, {"treeLinks", treeHistory}};
+        if (capturePowerSettings) {
+            sample->insert(QStringLiteral("power_settings"), powerSettings);
+            sample->insert(QStringLiteral("aspm_policy"), rd(root, QStringLiteral("/sys/module/pcie_aspm/parameters/policy")));
+        }
+    }
     if (t.rows.isEmpty()) r.add(Level::Unknown, tr("No device reports a PCIe link"));
     else if (!r.count(Level::Review) && !r.count(Level::Attention) && !r.count(Level::Unknown)) r.add(Level::Ok, tr("Every device trained at its full link width"),
                                             tr("Lower speeds shown are power saving unless they stay low under load."));

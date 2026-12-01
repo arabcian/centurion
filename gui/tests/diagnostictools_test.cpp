@@ -415,6 +415,26 @@ int main(int argc, char **argv) {
     CHECK(sleepingPort.rows.first().value(5) == QStringLiteral("unknown"));
     CHECK(sleepingPort.rows.first().value(6) == QStringLiteral("unknown"));
 
+    put(portDevice + QStringLiteral("/class"), "0x010802\n");
+    put(portDevice + QStringLiteral("/power/control"), "auto\n");
+    put(portDevice + QStringLiteral("/power/runtime_status"), "suspended\n");
+    put(portDevice + QStringLiteral("/power_state"), "D3cold\n");
+    put(portDevice + QStringLiteral("/d3cold_allowed"), "1\n");
+    put(portDevice + QStringLiteral("/link/l1_1_aspm"), "1\n");
+    put(upstream + QStringLiteral("/aer_rootport_total_err_cor"), "12\n");
+    QJsonObject experiment;
+    systemdiagnostics::pcieLinks(root, {}, &experiment, targetSpeeds, true);
+    const auto observed = experiment.value("power_settings").toObject();
+    const auto nvme = observed.value("0000:01:00.0").toObject();
+    const auto settings = nvme.value("settings").toObject();
+    CHECK(nvme.value("power_state").toString() == QStringLiteral("D3cold"));
+    CHECK(nvme.value("port").toString() == portId);
+    CHECK(settings.value("runtime_pm").toString() == QStringLiteral("auto"));
+    CHECK(settings.value("d3cold_allowed").toString() == QStringLiteral("1"));
+    CHECK(settings.value("l1_1_aspm").toString() == QStringLiteral("1") && !settings.contains("l1_2_aspm"));
+    CHECK(experiment.value("links").toObject().isEmpty());
+    CHECK(observed.value(portId).toObject().value("aer").toString().startsWith(QStringLiteral("12 /")));
+
     CHECK(QFile::remove(pciBus + QStringLiteral("0000:01:00.0")));
     CHECK(QDir().rename(root + portDevice, root + gpu));
     CHECK(QFile::link(root + gpu, pciBus + QStringLiteral("0000:01:00.0")));

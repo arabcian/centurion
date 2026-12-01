@@ -10,6 +10,8 @@
 #include <QCheckBox>
 #include <QMessageBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
 #include <QHideEvent>
 #include <QHBoxLayout>
 #include <QJsonDocument>
@@ -17,10 +19,12 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QTabWidget>
 #include <QThreadPool>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <chrono>
 #include <utility>
 
 namespace {
@@ -84,12 +88,36 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         return b;
     };
     auto &pcie = addTab(Pcie, tr("PCIe"),
-        tr("Capture A and B on battery with the same profile and workload. Change a port's target speed between captures, then repeat with the order reversed. A lower negotiated speed alone is normal at idle."));
+        tr("Capture A and B on battery with the same profile and workload. Change one PCIe setting between captures. For ASPM or Runtime PM, keep the generation fixed. Repeat in reverse order."));
+    linkRead_ = addButton(pcie, tr("Read PCIe state"), [this] { readLink(Capture::LinkState, false); });
     linkA_ = addButton(pcie, tr("Capture A"), [this] { capture(Capture::LinkA); });
     linkB_ = addButton(pcie, tr("Capture B"), [this] { capture(Capture::LinkB); });
     linkStop_ = addButton(pcie, tr("Stop"), [this] { cancelSampling(); });
-    linkA_->setToolTip(tr("Take six battery readings, then read the configured target speeds of active ports."));
+    linkA_->setToolTip(tr("Take six battery readings and read PCIe settings and AER counters at both ends of the sample."));
     linkB_->setToolTip(linkA_->toolTip());
+    auto *latencyForm = new QFormLayout;
+    auto *latencies = new QHBoxLayout;
+    for (int i = 0; i < 2; ++i) {
+        const QString capture = i == 0 ? QStringLiteral("A") : QStringLiteral("B");
+        auto *input = new QDoubleSpinBox(pcie.widget);
+        linkLatency_[i] = input;
+        input->setRange(0, 60000);
+        input->setDecimals(3);
+        input->setSuffix(QStringLiteral(" ms"));
+        input->setSpecialValueText(tr("Not entered"));
+        input->setKeyboardTracking(false);
+        input->setAccessibleName(tr("Workload latency %1").arg(capture));
+        input->setToolTip(tr("Optional. After each capture, enter the same workload latency statistic, such as p95 read latency or p95 network RTT."));
+        latencies->addWidget(new QLabel(capture, pcie.widget));
+        latencies->addWidget(input);
+        connect(input, &QDoubleSpinBox::valueChanged, this, [this, i](double value) {
+            linkRuns_[i].latencyMs = value > 0 ? std::optional<double>(value) : std::nullopt;
+            showReport(Pcie, healthtesting::pcieComparison(linkRuns_[0], linkRuns_[1]));
+        });
+    }
+    latencies->addStretch(1);
+    latencyForm->addRow(tr("Workload latency"), latencies);
+    qobject_cast<QVBoxLayout *>(pcie.widget->layout())->insertLayout(1, latencyForm);
 
     auto &nvme = addTab(Nvme, tr("NVMe Thermal"),
         tr("Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds."));
@@ -177,8 +205,10 @@ void TestingPage::hideEvent(QHideEvent *event) {
 void TestingPage::updateControls() {
     const bool sampling = mode_ != Capture::Idle || samplingWorker_;
     for (auto *button : editButtons_) button->setEnabled(enableWrites_->isChecked() && !sampling && !nvmeBusy_ && !nvidiaBusy_ && !receiver_);
+    linkRead_->setEnabled(!sampling);
     linkA_->setEnabled(!sampling);
     linkB_->setEnabled(!sampling);
+    for (int i = 0; i < 2; ++i) linkLatency_[i]->setEnabled(!sampling && linkRuns_[i].captureOrder != 0);
     linkStop_->setEnabled(mode_ == Capture::LinkA || mode_ == Capture::LinkB || mode_ == Capture::LinkRegisters);
     limitsStart_->setEnabled(!sampling);
     limitsStop_->setEnabled(mode_ == Capture::Limits);
@@ -203,16 +233,16 @@ void TestingPage::openKnobs(const QString &section) {
 
 void TestingPage::capture(Capture mode) {
     if (mode_ != Capture::Idle || samplingWorker_) return;
+    if (mode != Capture::Limits) {
+        power_.clear();
+        readLink(mode, true);
+        return;
+    }
     mode_ = mode;
     ++samplingGeneration_;
     clock_.start();
-    if (mode == Capture::Limits) {
-        limits_.clear();
-        panes_[Limits].status->setText(tr("Observing firmware limits…"));
-    } else {
-        power_.clear();
-        panes_[Pcie].status->setText(tr("Sampling battery draw…"));
-    }
+    limits_.clear();
+    panes_[Limits].status->setText(tr("Observing firmware limits…"));
     updateControls();
     timer_->start();
     tick();
@@ -247,39 +277,70 @@ void TestingPage::tick() {
             if (seq == samplingGeneration_) {
                 power_.append(std::move(sample));
                 panes_[Pcie].status->setText(tr("Battery readings %1 / %2").arg(power_.size()).arg(PcieSamples));
-                if (power_.size() == PcieSamples) completeLink(mode_);
+                if (power_.size() == PcieSamples) readLink(mode_, false);
             }
             updateControls();
         });
     }
 }
 
-void TestingPage::completeLink(Capture mode) {
+void TestingPage::readLink(Capture mode, bool start) {
+    if (samplingWorker_ || (mode == Capture::LinkState && mode_ != Capture::Idle)) return;
     timer_->stop();
     mode_ = Capture::LinkRegisters;
-    const auto seq = samplingGeneration_;
-    panes_[Pcie].status->setText(tr("Reading active PCIe ports…"));
+    const auto seq = ++samplingGeneration_;
+    samplingWorker_ = true;
+    updateControls();
+    panes_[Pcie].status->setText(tr("Reading PCIe settings and state…"));
     privileged::run(privileged::helperPath(QStringLiteral("health-reader")), QJsonObject{{"op", "pcie_targets"}}, this,
-                    [this, mode, seq](const privileged::Result &result) {
-        if (seq != samplingGeneration_) return;
+                    [this, mode, seq, start](const privileged::Result &result) {
+        if (seq != samplingGeneration_) {
+            samplingWorker_ = false;
+            updateControls();
+            return;
+        }
         const auto speeds = result.json.value(QStringLiteral("targets")).toObject();
         const QString error = result.ok() ? QString() : result.message();
-        samplingWorker_ = true;
-        readInBackground(this, [speeds, error] {
+        readInBackground(this, [speeds, error, mode] {
             healthtesting::LinkRun run;
             run.targetsError = error;
-            run.report = systemdiagnostics::pcieLinks({}, {}, &run.snapshot, speeds);
-            run.power.append(healthtesting::powerSample());
-            return run;
-        }, [this, mode, seq](healthtesting::LinkRun run) {
+            const auto capturedAt = std::chrono::steady_clock::now();
+            run.report = systemdiagnostics::pcieLinks({}, {}, &run.snapshot, speeds, true);
+            if (mode != Capture::LinkState) run.power.append(healthtesting::powerSample());
+            return std::make_pair(std::move(run), capturedAt);
+        }, [this, mode, seq, start](auto result) {
+            auto &[run, capturedAt] = result;
             samplingWorker_ = false;
             if (seq == samplingGeneration_) {
-                run.captureOrder = seq;
-                run.power = power_ + run.power;
-                linkRuns_[mode == Capture::LinkA ? 0 : 1] = std::move(run);
-                showReport(Pcie, healthtesting::pcieComparison(linkRuns_[0], linkRuns_[1]));
-                panes_[Pcie].status->setText(mode == Capture::LinkA ? tr("Capture A complete.") : tr("Capture B complete."));
                 mode_ = Capture::Idle;
+                if (mode == Capture::LinkState) {
+                    showReport(Pcie, healthtesting::pcieState(run));
+                    panes_[Pcie].status->setText(tr("PCIe state read complete."));
+                } else if (start) {
+                    linkStart_ = std::move(run.snapshot);
+                    linkStartError_ = std::move(run.targetsError);
+                    linkStartedAt_ = capturedAt;
+                    power_ = std::move(run.power);
+                    mode_ = mode;
+                    clock_.start();
+                    timer_->start();
+                    panes_[Pcie].status->setText(tr("Battery readings %1 / %2").arg(power_.size()).arg(PcieSamples));
+                } else {
+                    run.captureOrder = seq;
+                    run.start = std::move(linkStart_);
+                    if (run.targetsError.isEmpty()) run.targetsError = std::move(linkStartError_);
+                    // The boundary reading confirms power context without adding
+                    // a seventh watt sample outside the fixed six-sample series.
+                    run.closingPower = std::move(run.power.first());
+                    run.power = power_;
+                    run.windowMs = std::chrono::duration_cast<std::chrono::milliseconds>(capturedAt - linkStartedAt_).count();
+                    const int index = mode == Capture::LinkA ? 0 : 1;
+                    linkRuns_[index] = std::move(run);
+                    const QSignalBlocker blocker(linkLatency_[index]);
+                    linkLatency_[index]->setValue(0);
+                    showReport(Pcie, healthtesting::pcieComparison(linkRuns_[0], linkRuns_[1]));
+                    panes_[Pcie].status->setText(mode == Capture::LinkA ? tr("Capture A complete.") : tr("Capture B complete."));
+                }
             }
             updateControls();
         });

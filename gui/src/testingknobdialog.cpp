@@ -112,6 +112,10 @@ void TestingKnobDialog::showFields() {
     const QString kind = selected_.value("kind").toString();
     if (kind == QLatin1String("pcie"))
         hint_->setText(tr("A live speed change can retrain the link and temporarily interrupt the device. A GPU driving the display can briefly blank or freeze it."));
+    else if (kind == QLatin1String("pcie-aspm"))
+        hint_->setText(tr("Linux can change L1 and its substates together. The current ASPM policy can limit which states become active."));
+    else if (kind == QLatin1String("pcie-runtime"))
+        hint_->setText(tr("auto lets the driver suspend an idle device. on keeps runtime power management disabled for this device."));
     else if (kind == QLatin1String("nvme"))
         hint_->setText(tr("Temperatures are in kelvin. Set a threshold to 0 to disable it. Active thresholds must be within the controller range, and T1 must be below T2 when both are active."));
     else if (kind == QLatin1String("nvidia"))
@@ -127,7 +131,19 @@ void TestingKnobDialog::showFields() {
     for (qsizetype i = 0; i < fields.size() && i < current.size(); ++i) {
         const auto field = fields.at(i).toObject();
         const QString name = field.value("label").toString();
-        if (field.value("text").toBool()) {
+        const auto choices = field.value("choices").toArray();
+        if (!choices.isEmpty()) {
+            auto *input = new QComboBox(this);
+            for (const auto &choice : choices) {
+                const auto value = choice.toString();
+                input->addItem(value == QLatin1String("0") ? tr("Disabled") :
+                               value == QLatin1String("1") ? tr("Enabled") : value, value);
+            }
+            input->setCurrentIndex(input->findData(current.at(i).toString()));
+            form_->addRow(name, input);
+            connect(input, &QComboBox::currentIndexChanged, this, [this] { syncButtons(); });
+            inputs_.append(input);
+        } else if (field.value("text").toBool()) {
             auto *input = new QLineEdit(current.at(i).toString(), this);
             input->setMaxLength(24);
             input->setPlaceholderText(tr("No Centurion override"));
@@ -161,6 +177,9 @@ QJsonArray TestingKnobDialog::editedValues() const {
     for (qsizetype i = 0; i < inputs_.size(); ++i) {
         if (const auto *line = qobject_cast<QLineEdit *>(inputs_.at(i))) {
             out.append(line->text().trimmed());
+        } else if (const auto *choice = qobject_cast<QComboBox *>(inputs_.at(i))) {
+            if (choice->currentIndex() < 0) return {};
+            out.append(choice->currentData().toString());
         } else {
             const int value = qobject_cast<QSpinBox *>(inputs_.at(i))->value();
             const auto spec = fields.at(i).toObject();
@@ -202,6 +221,10 @@ void TestingKnobDialog::apply(bool restore) {
     QString helper = QStringLiteral("sysadmin-config-helper");
     QJsonObject request{{"op", "testing_write"}, {"kind", kind}, {"id", id},
                        {"identity", selected_.value("identity")}, {"expected", original}, {"values", values}};
+    if (restore && kind == QLatin1String("pcie-aspm")) {
+        request.insert(QStringLiteral("aspm_restore"), previous.aspmOriginal);
+        request.insert(QStringLiteral("aspm_expected"), previous.aspmApplied);
+    }
     if (kind == QLatin1String("firmware")) {
         helper = QStringLiteral("fwattr-helper");
         request = QJsonObject{{"batch", QJsonArray{QJsonObject{{"path", id}, {"value", values.at(0)}, {"expected", original.at(0)}}}}};
@@ -214,7 +237,8 @@ void TestingKnobDialog::apply(bool restore) {
         writing_ = false;
         if (result.ok()) {
             if (restore) undoLog_.remove(key);
-            else undoLog_.insert(key, Undo{original, values});
+            else undoLog_.insert(key, Undo{original, values, result.json.value("aspm_original").toObject(),
+                                            result.json.value("aspm_applied").toObject()});
         }
         if (!allowed_) {
             reject();

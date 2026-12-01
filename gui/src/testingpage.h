@@ -3,11 +3,13 @@
 #include "testingmodel.h"
 #include <QElapsedTimer>
 #include <QWidget>
+#include <chrono>
 
 class AcpiEvents;
 class DiagReportView;
 class QComboBox;
 class QCheckBox;
+class QDoubleSpinBox;
 class QHBoxLayout;
 class QLabel;
 class QPushButton;
@@ -29,12 +31,12 @@ private:
         DiagReportView *view = nullptr;
     };
     enum Index { Pcie, Nvme, Nvidia, Limits, Wmi, TabCount };
-    enum class Capture { Idle, LinkA, LinkB, Limits, LinkRegisters };
+    enum class Capture { Idle, LinkA, LinkB, Limits, LinkRegisters, LinkState };
     Pane &addTab(Index index, const QString &name, const QString &guide);
     void showReport(Index index, diag::Report report);
     void capture(Capture mode);
     void tick();
-    void completeLink(Capture mode);
+    void readLink(Capture mode, bool start);
     void cancelSampling();
     void readNvme();
     void readNvidia(bool baseline);
@@ -49,7 +51,8 @@ private:
     QCheckBox *enableWrites_;
     QList<QPushButton *> editButtons_;
     TestingKnobDialog::UndoLog knobUndo_;
-    QPushButton *linkA_, *linkB_, *linkStop_, *nvmeRead_, *nvidiaRead_, *nvidiaBaselineButton_;
+    QPushButton *linkRead_, *linkA_, *linkB_, *linkStop_, *nvmeRead_, *nvidiaRead_, *nvidiaBaselineButton_;
+    QDoubleSpinBox *linkLatency_[2];
     QPushButton *limitsStart_, *limitsStop_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
     QTimer *timer_, *wmiTimer_;
     QComboBox *wmiAction_;
@@ -59,6 +62,9 @@ private:
     bool samplingWorker_ = false, nvmeBusy_ = false, nvidiaBusy_ = false;
     QElapsedTimer clock_;
     QList<healthtesting::PowerSample> power_;
+    QJsonObject linkStart_;
+    QString linkStartError_;
+    std::chrono::steady_clock::time_point linkStartedAt_;
     QList<healthtesting::LimitSample> limits_;
     healthtesting::LinkRun linkRuns_[2];
     QJsonObject previousNvme_, nvidiaBaseline_, nvidiaNow_;

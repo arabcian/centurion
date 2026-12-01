@@ -45,17 +45,49 @@ int main(int argc, char **argv) {
     a.power = QList<PowerSample>(6, power);
     b.power = a.power;
     for (auto &sample : b.power) sample.watts = 9.0;
-    a.snapshot = link("32 GT/s", "1 / 9 / 0", "identical");
-    b.snapshot = link("8 GT/s", "3 / 5 / 0", "identical");
+    a.start = a.snapshot = link("32 GT/s", "1 / 9 / 0", "identical");
+    b.start = b.snapshot = link("8 GT/s", "3 / 5 / 0", "identical");
     const auto links = pcieComparison(a, b);
     CHECK(contains(links, "12.0 W") && contains(links, "9.0 W"));
     CHECK(contains(links, "2 / Unknown / 0")); // reset non-fatal counter is not an increase
-    CHECK(!contains(links, "No configured target change"));
+    CHECK(!contains(links, "No PCIe setting change"));
     a.captureOrder = 2;
     b.captureOrder = 1;
     CHECK(contains(pcieComparison(a, b), "Unknown / 4 / 0"));
     b.power[3].profile = "performance";
     CHECK(contains(pcieComparison(a, b), "Comparable battery draw was unavailable"));
+
+    const auto withPower = [&](const char *aspm, const char *runtime, const char *aer, const char *identity = "identical") {
+        auto snapshot = link("8 GT/s", aer, identity);
+        snapshot.insert("power_settings", QJsonObject{{"0000:01:00.0", QJsonObject{{"identity", identity},
+            {"port", "0000:00:01.1"}, {"port_identity", "port-identity"}, {"aer", aer}, {"power_state", "D0"},
+            {"settings", QJsonObject{{"l1_1_aspm", aspm}, {"runtime_pm", runtime}, {"d3cold_allowed", "1"}}}}}});
+        return snapshot;
+    };
+    b.power[3].profile = "balanced";
+    a.start = withPower("0", "on", "11 / 1 / 0");
+    a.snapshot = withPower("0", "on", "13 / 1 / 0");
+    b.start = withPower("1", "on", "17 / 1 / 0");
+    b.snapshot = withPower("1", "on", "22 / 2 / 0");
+    a.latencyMs = .75;
+    b.latencyMs = .9;
+    const auto aspm = pcieComparison(a, b);
+    CHECK(contains(aspm, "ASPM L1.1") && contains(aspm, "Disabled") && contains(aspm, "Enabled"));
+    CHECK(contains(aspm, "2 / 0 / 0") && contains(aspm, "5 / 1 / 0"));
+    CHECK(contains(aspm, "Δ 0.150 ms") && contains(aspm, "D3cold allowed"));
+    CHECK(!contains(aspm, "Attribution requires one") && !contains(aspm, "No PCIe setting change"));
+
+    b.start = b.snapshot = withPower("0", "auto", "22 / 2 / 0");
+    const auto runtime = pcieComparison(a, b);
+    CHECK(contains(runtime, "Runtime PM") && contains(runtime, "auto"));
+    CHECK(!contains(runtime, "Attribution requires one"));
+    b.snapshot.remove("links"); // Auto can suspend the endpoint and hide live link readings.
+    CHECK(contains(pcieComparison(a, b), "fixed PCIe generation and width could not be verified"));
+    b.snapshot = withPower("1", "auto", "22 / 2 / 0");
+    CHECK(contains(pcieComparison(a, b), "Some PCIe values changed during a capture"));
+    CHECK(contains(pcieComparison(a, b), "Attribution requires one"));
+    b.start = b.snapshot = withPower("1", "auto", "22 / 2 / 0");
+    CHECK(contains(pcieComparison(a, b), "More than one PCIe value changed"));
 
     const auto drive = [](const char *boot, int count) {
         return QJsonObject{{"boot", boot}, {"controllers", QJsonArray{QJsonObject{{"identity", "node"},

@@ -16,11 +16,16 @@ PowerSample powerSample(const QString &root = {});
 struct LinkRun {
     quint64 captureOrder = 0;
     QList<PowerSample> power;
+    std::optional<PowerSample> closingPower;
     diag::Report report;
+    QJsonObject start;
     QJsonObject snapshot;
     QString targetsError;
+    std::optional<double> latencyMs;
+    qint64 windowMs = 0;
 };
 
+diag::Report pcieState(const LinkRun &run);
 diag::Report pcieComparison(const LinkRun &a, const LinkRun &b);
 diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now);
 QJsonObject nvidiaSnapshot(const QString &root = {});

@@ -15,6 +15,8 @@ public:
     struct Undo {
         QJsonArray original;
         QJsonArray applied;
+        QJsonObject aspmOriginal;
+        QJsonObject aspmApplied;
     };
     using UndoLog = QHash<QString, Undo>;
     TestingKnobDialog(const QString &section, UndoLog &undoLog, QWidget *parent);

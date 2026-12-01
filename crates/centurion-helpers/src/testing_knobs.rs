@@ -1,9 +1,10 @@
 //! Fixed Testing hardware targets. The GUI never supplies sysfs paths or
 //! NVMe command data to this writer; each operation reconstructs its target.
 use crate::testing_nvme::Controller;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use std::collections::HashSet;
 use std::fs::{self, File, Metadata, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,10 @@ const PMF: &str = "/sys/module/amd_pmf/parameters";
 const PMF_FIELDS: &[&str] = &["pb_actions_ms", "metrics_table_loop_ms", "smart_pc_support"];
 const FIRMWARE_FIELDS: &[&str] = &["ppt_pl1_spl", "ppt_pl2_sppt", "ppt_pl3_fppt", "ppt_cpu_cl",
     "gpu_nv_ctgp", "gpu_nv_ppab", "gpu_nv_cpu_boost", "gpu_nv_ac_offset"];
+const PCI_DEVICES: &str = "/sys/bus/pci/devices";
+// L1 must be restored before any enabled substates. Linux also clears PCI-PM
+// substates when disabling L1, so keep their readbacks for restoration.
+const L1_STATES: &[&str] = &["l1_aspm", "l1_1_aspm", "l1_2_aspm", "l1_1_pcipm", "l1_2_pcipm"];
 
 fn read(p: &Path) -> Option<String> { crate::read_trimmed(p).ok() }
 fn number(p: &Path) -> Option<i64> { read(p)?.parse().ok() }
@@ -55,6 +60,154 @@ impl Attribute {
     }
 }
 
+fn runtime_pm_class(class: &str) -> bool {
+    class == "0x010802" || class.starts_with("0x02")
+}
+
+fn pcie_device(bdf: &str) -> Option<PathBuf> {
+    if !crate::sysadmin::pci_bdf_ok(bdf) { return None; }
+    let device = crate::canonical_in_sysfs(&Path::new(PCI_DEVICES).join(bdf))?;
+    (device.starts_with("/sys/devices") && device.ends_with(bdf)
+        && device.join("current_link_speed").is_file()).then_some(device)
+}
+
+fn pcie_power_attribute(device: &Path, kind: &str, key: &str) -> Option<Attribute> {
+    let path = match kind {
+        "pcie-aspm" if L1_STATES.contains(&key) => device.join("link").join(key),
+        "pcie-runtime" if key == "control" && runtime_pm_class(&read(&device.join("class"))?) => {
+            device.join("power/control")
+        }
+        _ => return None,
+    };
+    Attribute::new(&path).filter(|attr| attr.path == path)
+}
+
+fn pcie_power_rows() -> Vec<Value> {
+    let mut devices: Vec<_> = fs::read_dir(PCI_DEVICES).into_iter().flatten().flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok()).collect();
+    devices.sort();
+    let mut rows = Vec::new();
+    let mut links = HashSet::new();
+    for bdf in devices {
+        let Some(device) = pcie_device(&bdf) else { continue };
+        let parent = device.parent().and_then(Path::file_name).and_then(|name| name.to_str())
+            .filter(|name| crate::sysadmin::pci_bdf_ok(name));
+        for (kind, key, label, choices) in [
+            ("pcie-aspm", "l1_aspm", "ASPM L1", ["0", "1"]),
+            ("pcie-aspm", "l1_1_aspm", "ASPM L1.1", ["0", "1"]),
+            ("pcie-aspm", "l1_2_aspm", "ASPM L1.2", ["0", "1"]),
+            ("pcie-runtime", "control", "Runtime PM", ["auto", "on"]),
+        ] {
+            let Some(attr) = pcie_power_attribute(&device, kind, key) else { continue };
+            let Ok(handle) = attr.open() else { continue };
+            let mut value = String::new();
+            if handle.take(32).read_to_string(&mut value).is_err() || !choices.contains(&value.trim()) { continue; }
+            let address = if kind == "pcie-aspm" {
+                let Some(parent) = parent else { continue };
+                // Functions on the same downstream link expose aliases of the same state.
+                if !links.insert((parent.to_owned(), key)) { continue; }
+                format!("{parent} → {bdf}")
+            } else { bdf.clone() };
+            rows.push(row(&format!("{bdf}/{key}"), &format!("{address} · {label}"), kind, &attr.stamp,
+                          json!([value.trim()]), vec![json!({"label":label,"choices":choices})]));
+        }
+    }
+    rows
+}
+
+fn l1_states(device: &Path) -> Result<Map<String, Value>, String> {
+    let mut states = Map::new();
+    for key in L1_STATES {
+        let path = device.join("link").join(key);
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Ok(m) if m.is_file() => (),
+            _ => return Err("An ASPM state could not be inspected".into()),
+        }
+        let value = read(&path).filter(|s| matches!(s.as_str(), "0" | "1"))
+            .ok_or("An ASPM state could not be read")?;
+        states.insert((*key).into(), json!(value));
+    }
+    Ok(states)
+}
+
+fn valid_aspm_restore(key: &str, current: &Map<String, Value>, restore: &Map<String, Value>) -> bool {
+    let l1 = |states: &Map<String, Value>| states.get("l1_aspm").and_then(Value::as_str) == Some("1");
+    current.keys().eq(restore.keys()) && restore.iter().all(|(state, value)| {
+        let Some(value) = value.as_str().filter(|v| matches!(*v, "0" | "1")) else { return false };
+        if current.get(state).and_then(Value::as_str) == Some(value) || state == key { return true; }
+        // A write can clear related substates by disabling L1, or enable L1
+        // while enabling a substate. Restore only those coupled transitions.
+        if state == "l1_aspm" { return value == "0" && l1(current); }
+        if !l1(restore) { return value == "0" && l1(current); }
+        key == "l1_aspm" && !l1(current) && value == "1"
+    })
+}
+
+fn write_pcie_power(attr: &Attribute, old: &str, new: &str) -> Result<(), String> {
+    let mut handle = attr.open()?;
+    let mut current = String::new();
+    Read::by_ref(&mut handle).take(32).read_to_string(&mut current).map_err(|e| e.to_string())?;
+    if current.trim() != old { return Err("PCIe setting changed. Refresh before applying.".into()); }
+    if new == old { return Ok(()); }
+    handle.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
+    if handle.write(new.as_bytes()).map_err(|e| e.to_string())? != new.len() {
+        return Err("Short write to PCIe sysfs setting".into());
+    }
+    if read(&attr.path).as_deref() != Some(new)
+        || writable(&attr.path).and_then(|metadata| signature(&metadata)).as_deref() != Some(&attr.stamp) {
+        return Err("The kernel did not confirm the requested PCIe setting. Refresh to inspect the effective values.".into());
+    }
+    Ok(())
+}
+
+fn set_pcie_power(req: &Value, kind: &str) -> Result<Value, String> {
+    let (bdf, key) = req["id"].as_str().and_then(|id| id.split_once('/')).ok_or("Invalid PCIe setting ID")?;
+    let device = pcie_device(bdf).ok_or("PCIe device is no longer available")?;
+    let choices = if kind == "pcie-aspm" { ["0", "1"] } else { ["auto", "on"] };
+    let parse = |name: &str| req[name].as_array().filter(|a| a.len() == 1).and_then(|a| a[0].as_str())
+        .filter(|s| choices.contains(s)).ok_or("Invalid PCIe setting value");
+    let (old, new) = (parse("expected")?, parse("values")?);
+    let attr = pcie_power_attribute(&device, kind, key).filter(|attr| Some(attr.stamp.as_str()) == req["identity"].as_str())
+        .ok_or("PCIe setting is no longer writable or changed")?;
+    if kind == "pcie-runtime" {
+        write_pcie_power(&attr, old, new)?;
+        return Ok(json!({"ok":true}));
+    }
+    // PCI-PM substate files participate only in restoring a side effect of an L1 write.
+    if !L1_STATES[..3].contains(&key) { return Err("Unknown ASPM setting".into()); }
+    let before = l1_states(&device)?;
+    if before.get(key).and_then(Value::as_str) != Some(old) {
+        return Err("ASPM state changed. Refresh before applying.".into());
+    }
+    if let Some(restore) = req.get("aspm_restore") {
+        let expected = req["aspm_expected"].as_object().filter(|states| **states == before)
+            .ok_or("Related ASPM states changed. Refresh before restoring.")?;
+        let restore = restore.as_object().filter(|states| valid_aspm_restore(key, expected, states)
+            && states.get(key).and_then(Value::as_str) == Some(new))
+            .ok_or("Invalid ASPM restore values")?;
+        // Preflight every target before applying any writes. Disabling L1 clears
+        // the substates by itself, so read each effective value before writing it.
+        let targets: Vec<_> = L1_STATES.iter().filter_map(|&state| {
+            let value = restore.get(state)?.as_str()?;
+            (expected.get(state).and_then(Value::as_str) != Some(value)).then(|| {
+                let attr = pcie_power_attribute(&device, kind, state).ok_or("Related ASPM state is no longer writable")?;
+                Ok::<_, &str>((attr, value))
+            })
+        }).collect::<Result<_, _>>()?;
+        for (target, value) in targets {
+            let current = read(&target.path).ok_or("Related ASPM state could not be read")?;
+            write_pcie_power(&target, &current, value)?;
+        }
+        if &l1_states(&device)? != restore {
+            return Err("The kernel did not restore all ASPM values. Refresh to inspect the effective values.".into());
+        }
+        return Ok(json!({"ok":true}));
+    }
+    write_pcie_power(&attr, old, new)?;
+    Ok(json!({"ok":true,"aspm_original":before,"aspm_applied":l1_states(&device)?}))
+}
+
 struct Port {
     state: Attribute,
     stamp: String,
@@ -86,9 +239,14 @@ fn matching_ports() -> Vec<(String, Port)> {
 
 fn discover(section: &str) -> Result<Vec<Value>, String> {
     let items = match section {
-        "pcie" => matching_ports().into_iter().map(|(id, port)| {
-            row(&id, &id, "pcie", &port.stamp, json!([port.target]), vec![field("PCIe generation", "Gen", 1, port.max, 1, false)])
-        }).collect(),
+        "pcie" => {
+            let mut rows = pcie_power_rows();
+            rows.extend(matching_ports().into_iter().map(|(id, port)| {
+                row(&id, &format!("{id} · PCIe Gen"), "pcie", &port.stamp, json!([port.target]),
+                    vec![field("PCIe generation", "Gen", 1, port.max, 1, false)])
+            }));
+            rows
+        }
         "nvme" => {
             let mut names: Vec<_> = fs::read_dir("/sys/class/nvme").into_iter().flatten().flatten()
                 .filter_map(|e| e.file_name().into_string().ok())
@@ -207,7 +365,6 @@ fn set(req: &Value) -> Result<(), String> {
             Read::by_ref(&mut handle).take(80).read_to_string(&mut raw).map_err(|e| e.to_string())?;
             if pmf_value(id, &raw) != Some(old) { return Err("PMF value changed. Refresh before applying.".into()); }
             if new == old { return Ok(()); }
-            use std::io::{Seek, SeekFrom};
             handle.seek(SeekFrom::Start(0)).map_err(|e| e.to_string())?;
             handle.write_all(new.to_string().as_bytes()).map_err(|e| e.to_string())?;
             if read(&target.path).and_then(|s| pmf_value(id, &s)) != Some(new) {
@@ -243,9 +400,12 @@ pub fn apply(req: &Value) -> Value {
     if let Some(reply) = crate::unlock::refuse(&Value::Null) { return reply; }
     if let Some(reply) = crate::refuse_during_calibration() { return reply; }
     crate::watchdog(50);
-    let result = crate::helper_lock("testing-knobs").and_then(|_lock| set(req));
+    let result = crate::helper_lock("testing-knobs").and_then(|_lock| match req["kind"].as_str() {
+        Some(kind @ ("pcie-aspm" | "pcie-runtime")) => set_pcie_power(req, kind),
+        _ => set(req).map(|()| json!({"ok":true})),
+    });
     match result {
-        Ok(()) => json!({"ok":true}),
+        Ok(reply) => reply,
         Err(e) => json!({"ok":false,"error":e}),
     }
 }
@@ -260,5 +420,24 @@ mod tests {
         assert!(integers::<1>(&json!([1.5])).is_err());
         assert!(integers::<1>(&json!([1,2])).is_err());
         assert!(!discover("new arbitrary paths").is_ok());
+    }
+
+    #[test]
+    fn pcie_runtime_and_coupled_aspm_restore_are_scoped() {
+        assert!(runtime_pm_class("0x010802"));
+        assert!(runtime_pm_class("0x028000"));
+        assert!(runtime_pm_class("0x020000"));
+        assert!(!runtime_pm_class("0x030000"));
+        assert!(!runtime_pm_class("0x060400"));
+        assert!(pcie_device("0000:02:00.0/../03:00.0").is_none());
+
+        let states = |l1, l11, pci_pm| json!({"l1_aspm":l1,"l1_1_aspm":l11,"l1_1_pcipm":pci_pm})
+            .as_object().unwrap().clone();
+        let all_off = states("0", "0", "0");
+        let all_on = states("1", "1", "1");
+        assert!(valid_aspm_restore("l1_aspm", &all_off, &all_on));
+        assert!(valid_aspm_restore("l1_1_aspm", &states("1", "1", "0"), &all_off));
+        assert!(!valid_aspm_restore("l1_1_aspm", &states("1", "0", "0"), &all_on));
+        assert!(!valid_aspm_restore("l1_aspm", &all_off, &states("1", "2", "0")));
     }
 }
