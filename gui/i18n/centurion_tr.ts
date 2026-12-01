@@ -27784,6 +27784,24 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
   </context>
   <context>
     <name>BootAdvisor</name>
+    <message><source>Let supported AMD CPUs select performance within the limits requested by the operating system.</source><translation>Desteklenen AMD işlemcilerin, işletim sisteminin istediği sınırlar içinde performans düzeyi seçmesine izin verir.</translation></message>
+    <message><source>Let the CPU scaling governor request a desired performance level on supported AMD systems.</source><translation>Desteklenen AMD sistemlerinde işlemci ölçekleme yöneticisinin istenen performans düzeyini belirlemesine izin verir.</translation></message>
+    <message><source>%1 · Risk</source><translation>%1 · Riskli</translation></message>
+    <message><source>Risk options are opt-in. Test one change at a time and keep a known-good boot entry. Replace conflicting values already in the boot entry.</source><translation>Riskli seçenekleri elle seçin. Her açılışta tek bir değişiklik deneyin ve çalışan bir açılış girdisini saklayın. Girdideki çakışan değerleri değiştirin.</translation></message>
+    <message><source>Use the throughput-oriented preemption mode on PREEMPT_DYNAMIC kernels. Interactive latency can increase.</source><translation>PREEMPT_DYNAMIC çekirdeklerinde aktarım hızı odaklı kesme modunu kullanır. Etkileşim gecikmesi artabilir.</translation></message>
+    <message><source>Keep the scheduler tick running on idle CPUs to diagnose timing issues. Idle power and wakeups may rise.</source><translation>Zamanlama sorunlarını incelemek için boşta işlemcilerde zamanlayıcı vuruşunu açık tutar. Boşta güç tüketimi ve uyanmalar artabilir.</translation></message>
+    <message><source>Disable automatic anonymous transparent huge pages. Compare latency and memory overhead on the same workload.</source><translation>Anonim bellek için otomatik şeffaf büyük sayfaları kapatır. Gecikmeyi ve bellek yükünü aynı iş yükünde karşılaştırın.</translation></message>
+    <message><source>Disable zswap at boot. Swap pages go directly to the configured backing device.</source><translation>Açılışta zswap’i kapatır. Takas sayfaları doğrudan yapılandırılan aygıta gider.</translation></message>
+    <message><source>Use PCIe payload sizes supported by the devices on each branch. Useful for comparing compatibility and throughput.</source><translation>Her daldaki aygıtların desteklediği PCIe veri yükü boyutlarını kullanır. Uyumluluğu ve aktarım hızını karşılaştırmaya yarar.</translation></message>
+    <message><source>Log kernel initialization calls and their duration to diagnose a slow or stuck boot.</source><translation>Yavaş veya takılan açılışı incelemek için çekirdek başlatma çağrılarını ve sürelerini kaydeder.</translation></message>
+    <message><source>Print all kernel message levels to the console. Heavy console output can slow boot or resume.</source><translation>Tüm çekirdek mesaj düzeylerini konsola yazdırır. Yoğun çıktı açılışı veya uykudan dönüşü yavaşlatabilir.</translation></message>
+    <message><source>Show kernel messages through informational priority on the console during troubleshooting.</source><translation>Sorun giderme sırasında bilgi önceliğine kadar çekirdek mesajlarını konsolda gösterir.</translation></message>
+    <message><source>Escalate a kernel oops to a panic. The system can stop or reboot and unsaved work can be lost.</source><translation>Çekirdek oops hatasını paniğe dönüştürür. Sistem durabilir veya yeniden başlayabilir. Kaydedilmemiş çalışmalar kaybolabilir.</translation></message>
+    <message><source>Wait indefinitely after a kernel panic so the console can be inspected. Unattended recovery requires a manual restart.</source><translation>Çekirdek paniğinden sonra konsol incelenebilmesi için süresiz bekler. Sistemi elle yeniden başlatmak gerekir.</translation></message>
+    <message><source>Disable PCI message-signaled interrupts system-wide. Devices can lose functionality or performance.</source><translation>PCI mesaj tabanlı kesmelerini sistem genelinde kapatır. Aygıtlarda işlev veya performans kaybı olabilir.</translation></message>
+    <message><source>Use legacy INTx for PCIe root port services. Test wake or interrupt problems on one boot.</source><translation>PCIe kök port hizmetlerinde eski INTx kesmelerini kullanır. Uyanma veya kesme sorunlarını tek bir açılışta deneyin.</translation></message>
+    <message><source>Select suspend-to-idle at boot when available. Compare resume reliability and battery drain with deep sleep.</source><translation>Destekleniyorsa açılışta s2idle seçer. Uykudan dönüşü ve pil tüketimini derin uyku ile karşılaştırın.</translation></message>
+    <message><source>Disable PCIe port power management to diagnose suspend or device availability. Battery drain can increase.</source><translation>Uyku veya aygıt erişimi sorunlarını incelemek için PCIe port güç yönetimini kapatır. Pil tüketimi artabilir.</translation></message>
     <message>
       <source>Boot Service Inspector…</source>
       <translation>Önyükleme Hizmeti İnceleyicisi…</translation>
@@ -30798,6 +30816,9 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingPage</name>
+        <message><source>Unlock Centurion with your PIN to use Testing.</source><translation>Test sayfasını kullanmak için Centurion’un kilidini PIN ile açın.</translation></message>
+        <message><source>Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it.</source><translation>CPU veya GPU güç limitleri beklenmedik şekilde değiştiğinde bu testi kullanın. Önce şarj durumu ve profil sabitken gözlemleyin. Ardından bunlardan birini değiştirerek hangi limitlerin buna bağlı olduğunu inceleyin.</translation></message>
+        <message><source>Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events and any resulting profile change.</source><translation>Kısayol tuşu veya şarj bağlantısı bildirimini incelemek için bu testi kullanın. Önce sessiz bir kayıt alın. Ardından en az iki ayrı kayıtta seçili işlemi birer kez yapın. Olayları ve varsa profil değişimini karşılaştırın.</translation></message>
         <message><source>Experimental</source><translation>Deneysel</translation></message>
         <message><source>Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit.</source><translation>Deneyler salt okunur modda başlar. Tekrarlanabilir testlerde yararı görülen özellikler kalıcı bölümlerine taşınır.</translation></message>
         <message><source>Unlock experimental settings</source><translation>Deneysel ayarların kilidini aç</translation></message>
@@ -30862,6 +30883,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingKnobDialog</name>
+        <message><source>Temperatures are in Celsius. Select Off at the bottom of the range to disable a threshold. T1 must be below T2 when both are active.</source><translation>Sıcaklıklar santigrat cinsindendir. Eşiği devre dışı bırakmak için aralığın en altındaki Kapalı seçeneğini kullanın. İkisi de etkinse T1, T2’den düşük olmalıdır.</translation></message>
+        <message><source>Off</source><translation>Kapalı</translation></message>
         <message><source>Record kernel PCIe link events for this change</source><translation>Bu değişiklik için çekirdeğin PCIe bağlantı olaylarını kaydet</translation></message>
         <message><source>Kernel trace unavailable · %1</source><translation>Çekirdek izleme kullanılamıyor · %1</translation></message>
         <message><source>Kernel trace recorded no PCIe link events for this port.</source><translation>Çekirdek izleme bu port için PCIe bağlantı olayı kaydetmedi.</translation></message>
@@ -30908,6 +30931,32 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>Firmware Limit Coverage</source><translation>Ölçülen Firmware Limitleri</translation></message>
+        <message><source>First (W)</source><translation>İlk ölçüm (W)</translation></message>
+        <message><source>Last (W)</source><translation>Son ölçüm (W)</translation></message>
+        <message><source>Min / max (W)</source><translation>En düşük / en yüksek (W)</translation></message>
+        <message><source>Readable samples</source><translation>Okunabilen örnekler</translation></message>
+        <message><source>Power Context Timeline</source><translation>Güç Profili ve Kaynak Zaman Çizelgesi</translation></message>
+        <message><source>Elapsed</source><translation>Geçen süre</translation></message>
+        <message><source>Profile</source><translation>Profil</translation></message>
+        <message><source>Power source</source><translation>Güç kaynağı</translation></message>
+        <message><source>Readable limits</source><translation>Okunabilen limitler</translation></message>
+        <message><source>%1 s</source><translation>%1 sn</translation></message>
+        <message><source>%1 persistent changes with the same profile and power source</source><translation>Aynı profil ve güç kaynağında %1 kalıcı değişim</translation></message>
+        <message><source>Compare the timestamps with the profile timeline. Repeat under the same workload to check whether the changes recur.</source><translation>Zaman damgalarını profil zaman çizelgesiyle karşılaştırın. Değişimlerin tekrarlanıp tekrarlanmadığını görmek için aynı iş yüküyle yeniden ölçün.</translation></message>
+        <message><source>A limit needs at least three readable samples. Check firmware support and keep the power source steady.</source><translation>Her limit için en az üç okunabilir örnek gerekir. Firmware desteğini kontrol edin ve güç kaynağını sabit tutun.</translation></message>
+        <message><source>Check the min and max columns for brief changes. Observed limits are firmware settings; measure CPU or GPU power separately.</source><translation>Kısa süreli değişimler için en düşük ve en yüksek değerleri inceleyin. Gözlenen limitler firmware ayarlarıdır. CPU veya GPU gücünü ayrı ölçün.</translation></message>
+        <message><source>Notifications by Window</source><translation>Kayıt Başına Bildirimler</translation></message>
+        <message><source>Count</source><translation>Sayı</translation></message>
+        <message><source>First seen</source><translation>İlk görüldüğü an</translation></message>
+        <message><source>Also seen while idle</source><translation>Boştayken de görüldü</translation></message>
+        <message><source>Absent from some action windows</source><translation>Bazı işlem kayıtlarında görülmedi</translation></message>
+        <message><source>No firmware GUID for this code</source><translation>Bu kod için firmware GUID’i yok</translation></message>
+        <message><source>Capture criteria unmet</source><translation>Kayıt koşulları karşılanmadı</translation></message>
+        <message><source>Record a new quiet window if it contains unrelated activity. Then repeat the same action once per window.</source><translation>İlgisiz etkinlik varsa yeni bir sessiz kayıt alın. Sonra aynı işlemi her kayıtta birer kez tekrarlayın.</translation></message>
+        <message><source>No ACPI WMI notifications were observed in the action windows.</source><translation>İşlem kayıtlarında ACPI WMI bildirimi gözlenmedi.</translation></message>
+        <message><source>Check the reported profile change and whether the action works. A driver can handle a hotkey without a visible ACPI notification.</source><translation>Profil değişimini ve işlemin çalışıp çalışmadığını kontrol edin. Sürücü, görünür bir ACPI bildirimi üretmeden kısayol tuşunu işleyebilir.</translation></message>
+        <message><source>Use the assessment and per-window counts to see which notifications also occur in the background.</source><translation>Arka planda da görülen bildirimleri değerlendirme ve kayıt başına sayaçlardan belirleyin.</translation></message>
         <message><source>Autosuspend delay (ms)</source><translation>Otomatik askıya alma gecikmesi (ms)</translation></message>
         <message><source>APST latency tolerance (µs)</source><translation>APST gecikme toleransı (µs)</translation></message>
         <message><source>AER Error Types per Capture</source><translation>Ölçüm Başına AER Hata Türleri</translation></message>

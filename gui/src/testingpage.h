@@ -43,6 +43,7 @@ private:
     void startWmi(bool idle);
     void stopWmi(bool complete);
     void showWmi();
+    void setUnlocked(bool unlocked);
     void updateControls();
     void openKnobs(const QString &section);
 
@@ -60,7 +61,8 @@ private:
     Capture mode_ = Capture::Idle;
     quint64 samplingGeneration_ = 0;
     bool samplingWorker_ = false, nvmeBusy_ = false, nvidiaBusy_ = false;
-    QElapsedTimer clock_;
+    QElapsedTimer clock_, wmiClock_;
+    quint64 lockEpoch_ = 0;
     QList<healthtesting::PowerSample> power_;
     QJsonObject linkStart_;
     QString linkStartError_;

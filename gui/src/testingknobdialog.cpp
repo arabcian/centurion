@@ -6,6 +6,8 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QDoubleSpinBox>
+#include <QtMath>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
@@ -148,7 +150,7 @@ void TestingKnobDialog::showFields() {
     else if (kind == QLatin1String("nvme-apst"))
         hint_->setText(tr("Enter a latency tolerance in microseconds, auto, or any. A value of 0 disables APST on this controller."));
     else if (kind == QLatin1String("nvme"))
-        hint_->setText(tr("Temperatures are in kelvin. Set a threshold to 0 to disable it. Active thresholds must be within the controller range, and T1 must be below T2 when both are active."));
+        hint_->setText(tr("Temperatures are in Celsius. Select Off at the bottom of the range to disable a threshold. T1 must be below T2 when both are active."));
     else if (kind == QLatin1String("nvidia"))
         hint_->setText(tr("This saves a modprobe override for the next time NVIDIA loads. Leave the field blank to remove Centurion's override. Rebuild the initramfs first if it carries the module."));
     else if (kind == QLatin1String("firmware") || kind == QLatin1String("wmae"))
@@ -191,6 +193,20 @@ void TestingKnobDialog::showFields() {
             form_->addRow(name, input);
             connect(input, &QLineEdit::textChanged, this, [this] { syncButtons(); });
             inputs_.append(input);
+        } else if (kind == QLatin1String("nvme")) {
+            constexpr double kelvinOffset = 273.15;
+            const double minimum = field.value("min").toInt() - kelvinOffset;
+            auto *input = new QDoubleSpinBox(this);
+            input->setDecimals(2);
+            input->setRange(minimum - 1, field.value("max").toInt() - kelvinOffset);
+            input->setSingleStep(1);
+            input->setSuffix(QStringLiteral(" °C"));
+            input->setSpecialValueText(tr("Off"));
+            const int kelvin = current.at(i).toInt();
+            input->setValue(kelvin == 0 ? input->minimum() : kelvin - kelvinOffset);
+            form_->addRow(name, input);
+            connect(input, &QDoubleSpinBox::valueChanged, this, [this] { syncButtons(); });
+            inputs_.append(input);
         } else {
             auto *input = new QSpinBox(this);
             const int lo = field.value("min").toInt(), hi = field.value("max").toInt(), step = field.value("step").toInt(1);
@@ -228,6 +244,12 @@ QJsonArray TestingKnobDialog::editedValues() const {
         } else if (const auto *choice = qobject_cast<QComboBox *>(inputs_.at(i))) {
             if (choice->currentIndex() < 0) return {};
             out.append(QJsonValue::fromVariant(choice->currentData()));
+        } else if (const auto *temperature = qobject_cast<QDoubleSpinBox *>(inputs_.at(i))) {
+            const int kelvin = qRound(temperature->value() + 273.15);
+            const auto field = fields.at(i).toObject();
+            if (temperature->value() == temperature->minimum()) out.append(0);
+            else if (kelvin < field.value("min").toInt() || kelvin > field.value("max").toInt()) return {};
+            else out.append(kelvin);
         } else {
             const int value = qobject_cast<QSpinBox *>(inputs_.at(i))->value();
             const auto spec = fields.at(i).toObject();

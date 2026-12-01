@@ -1,5 +1,6 @@
 #include "testingpage.h"
 #include "testingknobdialog.h"
+#include "unlock.h"
 
 #include "acpievents.h"
 #include "diagreportview.h"
@@ -12,6 +13,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QGraphicsOpacityEffect>
 #include <QHideEvent>
 #include <QHBoxLayout>
 #include <QJsonDocument>
@@ -132,7 +134,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     if (!nvidiaBaseline_.isEmpty()) nvidia.status->setText(tr("A local NVIDIA baseline is saved."));
 
     auto &limits = addTab(Limits, tr("Power Limit Drift"),
-        tr("Sample firmware limits for one minute with the profile and charger steady. Repeat while deliberately changing the profile or charger to see expected transitions separately from unexplained drift."));
+        tr("Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it."));
     limitsStart_ = addButton(limits, tr("Start 60-second observation"), [this] { capture(Capture::Limits); });
     limitsStop_ = addButton(limits, tr("Stop"), [this] { cancelSampling(); });
 
@@ -143,7 +145,7 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     }
 
     auto &wmi = addTab(Wmi, tr("WMI Events"),
-        tr("Capture a quiet window first. Then trigger the selected action once per window, in at least two separate windows. Candidates must recur in each action window and be absent from the quiet window."));
+        tr("Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events and any resulting profile change."));
     wmiAction_ = new QComboBox(wmi.widget);
     wmiAction_->setAccessibleName(tr("Action to correlate"));
     wmiAction_->addItems({QStringLiteral("Fn+Q"), QStringLiteral("Fn+Space"), tr("Camera switch"), tr("Charger change"), tr("Other single action")});
@@ -161,13 +163,16 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
         if (index == Wmi) showWmi();
     });
 
-    wmiInventory_ = healthtesting::wmiInventory();
-    showWmi();
+    auto *lockedAppearance = new QGraphicsOpacityEffect(this);
+    lockedAppearance->setOpacity(0.55);
+    setGraphicsEffect(lockedAppearance);
     timer_->setInterval(SampleIntervalMs);
     connect(timer_, &QTimer::timeout, this, &TestingPage::tick);
     wmiTimer_->setSingleShot(true);
     connect(wmiTimer_, &QTimer::timeout, this, [this] { stopWmi(true); });
-    updateControls();
+    auto &lock = unlock::Manager::instance();
+    connect(&lock, &unlock::Manager::changed, this, &TestingPage::setUnlocked);
+    setUnlocked(lock.unlocked());
 }
 
 TestingPage::Pane &TestingPage::addTab(Index index, const QString &name, const QString &guide) {
@@ -202,6 +207,27 @@ void TestingPage::hideEvent(QHideEvent *event) {
     QWidget::hideEvent(event);
 }
 
+void TestingPage::setUnlocked(bool unlocked) {
+    if (!unlocked) {
+        ++lockEpoch_;
+        cancelSampling();
+        if (receiver_) stopWmi(false);
+        enableWrites_->setChecked(false);
+    } else {
+        const auto inventory = healthtesting::wmiInventory();
+        if (inventory != wmiInventory_) {
+            wmiInventory_ = inventory;
+            idleWindow_ = {};
+            actionWindows_.clear();
+        }
+        showWmi();
+    }
+    graphicsEffect()->setEnabled(!unlocked);
+    setEnabled(unlocked);
+    updateControls();
+    setToolTip(unlocked ? QString() : tr("Unlock Centurion with your PIN to use Testing."));
+}
+
 void TestingPage::updateControls() {
     const bool sampling = mode_ != Capture::Idle || samplingWorker_;
     for (auto *button : editButtons_) button->setEnabled(enableWrites_->isChecked() && !sampling && !nvmeBusy_ && !nvidiaBusy_ && !receiver_);
@@ -222,6 +248,7 @@ void TestingPage::updateControls() {
 }
 
 void TestingPage::openKnobs(const QString &section) {
+    if (!unlock::Manager::instance().unlocked() || !isEnabled()) return;
     if (!enableWrites_->isChecked() || mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || nvidiaBusy_ || receiver_) return;
     auto *dialog = new TestingKnobDialog(section, knobUndo_, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -232,6 +259,7 @@ void TestingPage::openKnobs(const QString &section) {
 }
 
 void TestingPage::capture(Capture mode) {
+    if (!unlock::Manager::instance().unlocked() || !isEnabled()) return;
     if (mode_ != Capture::Idle || samplingWorker_) return;
     if (mode != Capture::Limits) {
         power_.clear();
@@ -266,6 +294,7 @@ void TestingPage::tick() {
         readInBackground(this, healthtesting::limitSample, [this, seq](healthtesting::LimitSample sample) {
             samplingWorker_ = false;
             if (seq == samplingGeneration_) {
+                sample.elapsedMs = clock_.elapsed();
                 limits_.append(std::move(sample));
                 panes_[Limits].status->setText(tr("%1 s elapsed · %2 samples").arg(clock_.elapsed() / 1000).arg(limits_.size()));
             }
@@ -285,6 +314,7 @@ void TestingPage::tick() {
 }
 
 void TestingPage::readLink(Capture mode, bool start) {
+    if (!unlock::Manager::instance().unlocked() || !isEnabled()) return;
     if (samplingWorker_ || (mode == Capture::LinkState && mode_ != Capture::Idle)) return;
     timer_->stop();
     mode_ = Capture::LinkRegisters;
@@ -362,13 +392,16 @@ void TestingPage::cancelSampling() {
 }
 
 void TestingPage::readNvme() {
+    if (!unlock::Manager::instance().unlocked() || !isEnabled()) return;
     if (nvmeBusy_) return;
     nvmeBusy_ = true;
     updateControls();
     panes_[Nvme].status->setText(tr("Reading controller capabilities and current thresholds…"));
+    const auto epoch = lockEpoch_;
     privileged::run(privileged::helperPath(QStringLiteral("health-reader")), QJsonObject{{"op", "nvme_thermal"}}, this,
-                    [this](const privileged::Result &result) {
+                    [this, epoch](const privileged::Result &result) {
         nvmeBusy_ = false;
+        if (epoch != lockEpoch_) { updateControls(); return; }
         if (result.ok()) {
             showReport(Nvme, healthtesting::nvmeThermal(previousNvme_, result.json));
             previousNvme_ = result.json;
@@ -379,12 +412,15 @@ void TestingPage::readNvme() {
 }
 
 void TestingPage::readNvidia(bool baseline) {
+    if (!unlock::Manager::instance().unlocked() || !isEnabled()) return;
     if (nvidiaBusy_) return;
     nvidiaBusy_ = true;
     panes_[Nvidia].status->setText(tr("Reading loaded module values…"));
     updateControls();
-    readInBackground(this, [] { return healthtesting::nvidiaSnapshot(); }, [this, baseline](QJsonObject snapshot) {
+    const auto epoch = lockEpoch_;
+    readInBackground(this, [] { return healthtesting::nvidiaSnapshot(); }, [this, baseline, epoch](QJsonObject snapshot) {
         nvidiaBusy_ = false;
+        if (epoch != lockEpoch_) { updateControls(); return; }
         nvidiaNow_ = std::move(snapshot);
         if (baseline) {
             bool readable = false;
@@ -406,6 +442,7 @@ void TestingPage::readNvidia(bool baseline) {
 }
 
 void TestingPage::startWmi(bool idle) {
+    if (!unlock::Manager::instance().unlocked() || !isEnabled()) return;
     if (receiver_) return;
     const auto inventory = healthtesting::wmiInventory();
     if (inventory != wmiInventory_) {
@@ -427,6 +464,8 @@ void TestingPage::startWmi(bool idle) {
     }
     capturingIdle_ = idle;
     currentWindow_ = {};
+    currentWindow_.before = healthtesting::powerSample();
+    wmiClock_.start();
     connect(receiver_, &AcpiEvents::captureGap, this, [this] { ++currentWindow_.gaps; });
     connect(receiver_, &AcpiEvents::notification, this, [this](const QString &cls, const QString &id, uint type, uint, uint) {
         if (!cls.contains(QLatin1String("wmi"), Qt::CaseInsensitive) && !id.startsWith(QLatin1String("PNP0C14"))) return;
@@ -435,7 +474,8 @@ void TestingPage::startWmi(bool idle) {
             ++currentWindow_.gaps;
             return;
         }
-        ++currentWindow_.counts[key];
+        if (++currentWindow_.counts[key] == 1)
+            currentWindow_.firstMs.insert(key, wmiClock_.elapsed());
     });
     panes_[Wmi].status->setText(idle ? tr("Keep the machine quiet for five seconds.")
                                    : tr("Trigger %1 once in the next five seconds.").arg(wmiAction_->currentText()));
@@ -449,6 +489,8 @@ void TestingPage::stopWmi(bool complete) {
     delete std::exchange(receiver_, nullptr);
     if (complete) {
         currentWindow_.complete = true;
+        currentWindow_.elapsedMs = wmiClock_.elapsed();
+        currentWindow_.after = healthtesting::powerSample();
         if (capturingIdle_) {
             idleWindow_ = std::move(currentWindow_);
             actionWindows_.clear();

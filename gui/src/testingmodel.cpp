@@ -580,16 +580,42 @@ LimitSample limitSample() {
 diag::Report firmwareLimits(const QList<LimitSample> &samples) {
     auto out = report(QStringLiteral("limits"), Text::tr("Firmware Limit Drift"));
     if (samples.isEmpty()) return out;
-    diag::Table actors, changes, limits;
-    limits.title = Text::tr("Last Readable Firmware Limits");
-    limits.headers = {Text::tr("Limit"), Text::tr("Last reading (W)")};
+    diag::Table actors, changes, limits, timeline;
+    limits.title = Text::tr("Firmware Limit Coverage");
+    limits.headers = {Text::tr("Limit"), Text::tr("First (W)"), Text::tr("Last (W)"), Text::tr("Min / max (W)"), Text::tr("Readable samples")};
+    timeline.title = Text::tr("Power Context Timeline");
+    timeline.headers = {Text::tr("Elapsed"), Text::tr("Profile"), Text::tr("Power source"), Text::tr("Readable limits")};
+    struct Range { int first, last, low, high, count; };
+    QMap<QString, Range> range;
+    for (const auto &sample : samples) {
+        timeline.add({sample.elapsedMs < 0 ? Text::tr("Unknown") : Text::tr("%1 s").arg(sample.elapsedMs / 1000., 0, 'f', 1),
+                      shown(sample.power.profile), shown(sample.power.supply), QString::number(sample.limits.size())});
+        for (auto it = sample.limits.cbegin(); it != sample.limits.cend(); ++it) {
+            bool valid = false;
+            const int watts = it.value().toInt(&valid);
+            if (!valid) continue;
+            if (!range.contains(it.key())) range.insert(it.key(), {watts, watts, watts, watts, 1});
+            else {
+                auto &r = range[it.key()];
+                r.last = watts;
+                r.low = qMin(r.low, watts);
+                r.high = qMax(r.high, watts);
+                ++r.count;
+            }
+        }
+    }
+    for (auto it = range.cbegin(); it != range.cend(); ++it) {
+        const auto &r = it.value();
+        limits.add({it.key(), QString::number(r.first), QString::number(r.last),
+                    QStringLiteral("%1 / %2").arg(r.low).arg(r.high), QStringLiteral("%1 / %2").arg(r.count).arg(samples.size())});
+    }
     actors.title = Text::tr("Visible Power Policy Interfaces");
     actors.headers = {Text::tr("Interface"), Text::tr("Last reading")};
     const auto &last = samples.last();
-    for (auto it = last.limits.cbegin(); it != last.limits.cend(); ++it) limits.add({it.key(), it.value()});
     for (auto it = last.actors.cbegin(); it != last.actors.cend(); ++it) actors.add({it.key(), shown(it.value())});
     changes.title = Text::tr("Changes That Persisted in a Second Sample");
     changes.headers = {Text::tr("Sample"), Text::tr("Limit"), Text::tr("Previous (W)"), Text::tr("New (W)"), Text::tr("Context")};
+    int stableChanges = 0;
     for (qsizetype i = 1; i + 1 < samples.size(); ++i) {
         const auto &a = samples.at(i - 1), &b = samples.at(i), &c = samples.at(i + 1);
         if (b.power.boot.isEmpty() || b.power.boot != a.power.boot || b.power.boot != c.power.boot) continue;
@@ -597,16 +623,26 @@ diag::Report firmwareLimits(const QList<LimitSample> &samples) {
             const QString prev = a.limits.value(it.key());
             if (prev.isEmpty() || prev == it.value() || c.limits.value(it.key()) != it.value()) continue;
             const bool stable = samePower(a.power, b.power) && samePower(b.power, c.power);
-            changes.add({QString::number(i + 1), it.key(), prev, it.value(),
+            stableChanges += int(stable);
+            changes.add({b.elapsedMs < 0 ? QString::number(i + 1) : Text::tr("%1 s").arg(b.elapsedMs / 1000., 0, 'f', 1), it.key(), prev, it.value(),
                          stable ? Text::tr("Same profile and power source") : Text::tr("Profile or power source changed or is unknown")},
                         stable ? diag::Level::Review : diag::Level::Info);
         }
     }
-    out.tables << actors;
+    if (!changes.rows.isEmpty()) {
+        out.tables << changes;
+        out.add(stableChanges ? diag::Level::Review : diag::Level::Info,
+                Text::tr("%1 persistent changes with the same profile and power source").arg(stableChanges),
+                Text::tr("Compare the timestamps with the profile timeline. Repeat under the same workload to check whether the changes recur."));
+    } else if (std::none_of(range.cbegin(), range.cend(), [](const Range &r) { return r.count >= 3; })) {
+        out.add(diag::Level::Unknown, Text::tr("Not enough readable samples."),
+                Text::tr("A limit needs at least three readable samples. Check firmware support and keep the power source steady."));
+    } else {
+        out.add(diag::Level::Info, Text::tr("No persistent limit change observed."),
+                Text::tr("Check the min and max columns for brief changes. Observed limits are firmware settings; measure CPU or GPU power separately."));
+    }
     if (!limits.rows.isEmpty()) out.tables << limits;
-    if (!changes.rows.isEmpty()) out.tables << changes;
-    else out.add(samples.size() < 3 || last.limits.isEmpty() ? diag::Level::Unknown : diag::Level::Info,
-                 samples.size() < 3 || last.limits.isEmpty() ? Text::tr("Not enough readable samples.") : Text::tr("No persistent limit change observed."));
+    out.tables << timeline << actors;
     out.limits << Text::tr("Visible modules and D-Bus services are candidates. Samples do not identify which process or firmware changed a limit.");
     return out;
 }
@@ -631,11 +667,25 @@ QMap<uint, QStringList> wmiInventory(const QString &root) {
 diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow &idle,
                        const QList<WmiWindow> &actions, const QString &action) {
     auto out = report(QStringLiteral("wmi"), Text::tr("WMI Event Correlation"));
-    diag::Table summary, events, advertised;
+    diag::Table summary, events, advertised, occurrences;
     summary.title = Text::tr("Capture Windows");
-    summary.headers = {Text::tr("Window"), Text::tr("Distinct notifications"), Text::tr("Observed capture gaps"), Text::tr("Complete")};
+    summary.headers = {Text::tr("Window"), Text::tr("Distinct notifications"), Text::tr("Observed capture gaps"), Text::tr("Complete"),
+                       Text::tr("Elapsed"), Text::tr("Profile"), Text::tr("Power source")};
+    occurrences.title = Text::tr("Notifications by Window");
+    occurrences.headers = {Text::tr("Window"), Text::tr("Class / bus ID"), Text::tr("Type"), Text::tr("Count"), Text::tr("First seen")};
+    const auto seconds = [](qint64 ms) {
+        return ms < 0 ? Text::tr("Unknown") : Text::tr("%1 s").arg(ms / 1000., 0, 'f', 2);
+    };
+    const auto transition = [](const QString &a, const QString &b) {
+        return a == b ? shown(a) : QStringLiteral("%1 → %2").arg(shown(a), shown(b));
+    };
     auto append = [&](const QString &label, const WmiWindow &window) {
-        summary.add({label, QString::number(window.counts.size()), QString::number(window.gaps), window.complete ? Text::tr("Yes") : Text::tr("No")});
+        summary.add({label, QString::number(window.counts.size()), QString::number(window.gaps), window.complete ? Text::tr("Yes") : Text::tr("No"),
+                     seconds(window.elapsedMs), transition(window.before.profile, window.after.profile),
+                     transition(window.before.supply, window.after.supply)});
+        for (auto it = window.counts.cbegin(); it != window.counts.cend(); ++it)
+            occurrences.add({label, it.key().deviceClass + QStringLiteral(" / ") + it.key().busId, hex(it.key().type),
+                             QString::number(it.value()), seconds(window.firstMs.value(it.key(), -1))});
     };
     append(Text::tr("Idle"), idle);
     QMap<WmiEvent, int> observed;
@@ -655,18 +705,28 @@ diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow
         const auto guids = inventory.value(key.type);
         const bool candidate = valid && !guids.isEmpty() && it.value() == actions.size() && background == 0;
         candidates += int(candidate);
+        QStringList evidence;
+        if (background > 0) evidence << Text::tr("Also seen while idle");
+        if (it.value() != actions.size()) evidence << Text::tr("Absent from some action windows");
+        if (guids.isEmpty()) evidence << Text::tr("No firmware GUID for this code");
+        if (!valid) evidence << Text::tr("Capture criteria unmet");
         events.add({key.deviceClass + QStringLiteral(" / ") + key.busId, hex(key.type), QString::number(it.value()),
                     QString::number(background), guids.isEmpty() ? Text::tr("Unknown") : guids.join(QStringLiteral(", ")),
-                    candidate ? Text::tr("Repeatable candidate") : Text::tr("Unconfirmed")});
+                    candidate ? Text::tr("Repeatable candidate") : evidence.join(QStringLiteral(" · "))});
     }
     advertised.title = Text::tr("Firmware Notification Inventory");
     advertised.headers = {Text::tr("Notify ID"), Text::tr("Advertised GUIDs")};
     for (auto it = inventory.cbegin(); it != inventory.cend(); ++it) advertised.add({hex(it.key()), it.value().join(QStringLiteral(", "))});
     out.tables << summary;
     if (!events.rows.isEmpty()) out.tables << events;
+    if (!occurrences.rows.isEmpty()) out.tables << occurrences;
     if (!advertised.rows.isEmpty()) out.tables << advertised;
-    if (!valid) out.add(diag::Level::Unknown, Text::tr("A complete idle window and two complete action windows without capture gaps are required."));
-    else out.add(diag::Level::Info, candidates ? Text::tr("Repeatable candidates: %1").arg(candidates) : Text::tr("No repeatable GUID candidate was isolated."));
+    if (!valid) out.add(diag::Level::Unknown, Text::tr("A complete idle window and two complete action windows without capture gaps are required."),
+                         Text::tr("Record a new quiet window if it contains unrelated activity. Then repeat the same action once per window."));
+    else if (observed.isEmpty()) out.add(diag::Level::Info, Text::tr("No ACPI WMI notifications were observed in the action windows."),
+                                         Text::tr("Check the reported profile change and whether the action works. A driver can handle a hotkey without a visible ACPI notification."));
+    else out.add(diag::Level::Info, candidates ? Text::tr("Repeatable candidates: %1").arg(candidates) : Text::tr("No repeatable GUID candidate was isolated."),
+                 Text::tr("Use the assessment and per-window counts to see which notifications also occur in the background."));
     out.limits << Text::tr("A matching code is a candidate. Several GUIDs may share a code, and observations do not prove what caused a notification.");
     return out;
 }

@@ -1,8 +1,7 @@
 #pragma once
 // Optimizations → Boot options: read-only advisor for settings that only
-// exist at boot (kernel command line, NVIDIA module options). Shows what the
-// running system already has, explains each option, and builds a copyable
-// command-line addition and /etc/modprobe.d file. It never writes to the
+// exist on the kernel command line. Shows what the running system already
+// has, explains each option, and builds copyable command-line additions. It never writes to the
 // bootloader: GRUB, systemd-boot, UKIs and a built-in CONFIG_CMDLINE all
 // differ, and a wrong edit there costs a rescue boot.
 #include <QWidget>
@@ -22,10 +21,8 @@ protected:
 
 private:
     struct Item {
-        QString group;          // section: Latency / Performance / Stability / Power saving / Graphics & tools / NVIDIA
-        bool modprobe;          // false: kernel command line; true: /etc/modprobe.d
-        QString module;         // modprobe: module name ("nvidia")
-        QString text;           // "amd_pstate=active" / "NVreg_X=1"
+        QString group;
+        QString text;           // e.g. amd_pstate=active
         QString why;
         bool suggest;           // ticked by default when not yet set
         bool caution;           // trade-off worth a warning colour
@@ -39,5 +36,5 @@ private:
     void updateOutput();
     QList<Item> items_;
     QLabel *cmdline_ = nullptr;
-    QPlainTextEdit *cmdOut_ = nullptr, *modOut_ = nullptr;
+    QPlainTextEdit *cmdOut_ = nullptr;
 };

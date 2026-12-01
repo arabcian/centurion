@@ -127,7 +127,11 @@ int main(int argc, char **argv) {
     CHECK(nvidia.at(3).value(2) == "2" && nvidia.at(3).value(3) == "sysfs");
 
     LimitSample p1{power, {{"PL1", "60"}}, {}}, p2{power, {{"PL1", "75"}}, {}}, p3 = p2;
-    CHECK(contains(firmwareLimits({p1, p2, p3}), "Same profile and power source"));
+    p2.elapsedMs = 2000;
+    const auto drift = firmwareLimits({p1, p2, p3});
+    CHECK(contains(drift, "Same profile and power source"));
+    CHECK(contains(drift, "Firmware Limit Coverage") && contains(drift, "60 / 75"));
+    CHECK(contains(drift, "Power Context Timeline") && contains(drift, "2.0 s"));
     CHECK(!contains(firmwareLimits({p1, p2, p1}), "Same profile and power source"));
     p3.power.supply = "AC";
     CHECK(contains(firmwareLimits({p1, p2, p3}), "Profile or power source changed"));
@@ -137,7 +141,17 @@ int main(int argc, char **argv) {
     const auto inventory = wmiInventory(root);
     CHECK(inventory.value(0xE3) == QStringList{guid});
     const WmiEvent event{QStringLiteral("wmi"), QStringLiteral("PNP0C14:00"), 0xE3};
-    WmiWindow quiet{{}, true, 0}, trial{{{event, 2}}, true, 0};
+    WmiWindow quiet, trial;
+    quiet.complete = trial.complete = true;
+    trial.counts.insert(event, 2);
+    trial.firstMs.insert(event, 750);
+    trial.before = power;
+    trial.after = power;
+    trial.after.profile = "performance";
+    const auto timeline = wmiReport(inventory, quiet, {trial, trial}, "Fn+Q");
+    CHECK(contains(timeline, "Notifications by Window") && contains(timeline, "0.75 s"));
+    CHECK(contains(timeline, "balanced → performance"));
+    CHECK(contains(wmiReport(inventory, trial, {trial, trial}, "Fn+Q"), "Also seen while idle"));
     CHECK(contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q"), "Repeatable candidates: 1"));
     quiet.counts[event] = 1;
     CHECK(!contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q"), "Repeatable candidates: 1"));

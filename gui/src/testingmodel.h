@@ -35,6 +35,7 @@ struct LimitSample {
     PowerSample power;
     QMap<QString, QString> limits;
     QMap<QString, QString> actors;
+    qint64 elapsedMs = -1;
 };
 LimitSample limitSample();
 diag::Report firmwareLimits(const QList<LimitSample> &samples);
@@ -48,6 +49,9 @@ struct WmiWindow {
     QMap<WmiEvent, int> counts;
     bool complete = false;
     int gaps = 0;
+    QMap<WmiEvent, qint64> firstMs;
+    qint64 elapsedMs = -1;
+    PowerSample before, after;
 };
 QMap<uint, QStringList> wmiInventory(const QString &root = {});
 diag::Report wmiReport(const QMap<uint, QStringList> &inventory, const WmiWindow &idle,

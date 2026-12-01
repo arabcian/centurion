@@ -286,6 +286,14 @@ struct Port {
     path: PathBuf,
 }
 
+fn downstream_functions(path: &Path) -> Vec<String> {
+    let mut functions: Vec<_> = fs::read_dir(path).into_iter().flatten().flatten().filter_map(|entry| {
+        entry.file_name().into_string().ok().filter(|name| crate::sysadmin::pci_bdf_ok(name))
+    }).collect();
+    functions.sort_unstable();
+    functions
+}
+
 fn matching_ports() -> Vec<(String, Port)> {
     let data = crate::tools::pcie_targets();
     let Some(targets) = data["targets"].as_object() else { return vec![] };
@@ -318,7 +326,10 @@ fn discover(section: &str) -> Result<Vec<Value>, String> {
             rows.extend(nvme_apst_rows());
             let trace_available = crate::testing_pcie_trace::LinkTrace::available();
             rows.extend(matching_ports().into_iter().filter(|(_, port)| !port.generations.is_empty()).map(|(id, port)| {
-                let mut item = row(&id, &format!("{id} · PCIe Gen"), "pcie", &port.stamp, json!([port.target]),
+                let endpoints = downstream_functions(&port.path);
+                let label = if endpoints.is_empty() { format!("{id} · PCIe Gen") }
+                    else { format!("{id} → {} · PCIe Gen", endpoints.join(", ")) };
+                let mut item = row(&id, &label, "pcie", &port.stamp, json!([port.target]),
                     vec![json!({"label":"PCIe generation","choices":port.generations})]);
                 item["trace_available"] = json!(trace_available);
                 item
@@ -492,10 +503,7 @@ fn set_pcie_generation(req: &Value) -> Result<Value, String> {
     if new == expected { return Ok(json!({"ok":true})); }
     if !port.generations.contains(&new) { return Err("Generation is outside the verified common PCIe link speeds".into()); }
     let mut handle = port.state.open()?;
-    let mut functions: Vec<_> = fs::read_dir(&port.path).into_iter().flatten().flatten().filter_map(|entry| {
-        entry.file_name().into_string().ok().filter(|name| crate::sysadmin::pci_bdf_ok(name))
-    }).collect();
-    functions.sort_unstable();
+    let functions = downstream_functions(&port.path);
     let trace = req["observe_trace"].as_bool().unwrap_or(false)
         .then(|| crate::testing_pcie_trace::LinkTrace::start(id));
     let verified = load()?;
