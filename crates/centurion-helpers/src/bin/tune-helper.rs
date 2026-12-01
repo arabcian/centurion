@@ -1474,7 +1474,7 @@ fn op_isolate_join(req: &Value) -> Value {
             if let Err(e) = centurion_helpers::isolate::setup(&cpus, weight, uclamp_min, uclamp_max, memory_low) { return json!({"ok": false, "error": e}); }
         }
         // The cache group is independent of the cgroup: when it cannot be had, the rest still applies.
-        let l3 = l3_reserve.map(|pct| centurion_helpers::resctrl::setup(pct));
+        let l3 = l3_reserve.map(centurion_helpers::resctrl::setup);
         // Same PID-reuse pin as boost: only while the caller is still our parent.
         if unsafe { libc::getppid() } != ppid { return json!({"ok": false, "error": "caller exited"}); }
         let joined = if cgroup_policy { centurion_helpers::isolate::join(ppid) } else { Ok(()) };

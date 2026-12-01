@@ -1191,6 +1191,7 @@ void HomeTab::startCameraStream() {
 
     // pkexec's child can run as root. Closing its stdin ends the read-only stream.
     auto *p = new QProcess(QCoreApplication::instance());
+    consolelog::watch(p);
     cameraStream_ = p;
     p->setProgram(pkexec);
     p->setArguments({QStringLiteral("--disable-internal-agent"), helper, QStringLiteral("--camera-switch")});
