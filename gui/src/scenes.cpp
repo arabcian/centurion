@@ -396,6 +396,18 @@ static bool finishGpuPending(const QString &id, bool partial) {
     return writeObject(stateFile(), o, nullptr);
 }
 
+/// The scene's Optimizations preset could not be applied under a running game (the helper keeps the game's
+/// tuning). Remember it (null preset = restore originals) so centurion-gamemode POST applies it when the last
+/// game closes. Tied to this scene's generation: a later scene switch makes the record stale.
+static void deferSceneTuning(const QString &id, const QString &preset) {
+    const StateLock lock;
+    if (lock.fd < 0 || id.isEmpty()) return;
+    QJsonObject o = readObject(stateFile());
+    if (o.value("scene_generation").toString() != id) return;
+    o["tuning_deferred"] = QJsonObject{{"generation", id}, {"preset", preset.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(preset)}};
+    writeObject(stateFile(), o, nullptr);
+}
+
 /// /proc/<pid>/stat field 22 (start time): pid + start identify one process.
 static std::optional<quint64> procStart(qint64 pid) {
     if (pid <= 1) return std::nullopt;
@@ -1730,7 +1742,12 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             QJsonObject req{{"op", "apply_scene_preset"}, {"preset", QJsonValue::Null}};
             auto run = [this, done, c](const QJsonObject &rq) {
                 privileged::runUntilExit(privileged::helperPath("tune-profile-helper"), rq, this, [this, done, c](const privileged::Result &r) {
-                    if (r.reached && r.json.value("game_active").toBool()) { done(true, "left alone (game session active)"); return; }
+                    if (r.reached && r.json.value("game_active").toBool()) {
+                        deferSceneTuning(transactionId_, c.kind == Choice::Profile ? c.name : QString());
+                        done(true, QStringLiteral("skipped: a game is running and its game preset owns the optimizations; "
+                                                  "this scene's preset is applied when the last game closes"));
+                        return;
+                    }
                     QString msg = c.kind == Choice::Reset ? QStringLiteral("originals restored") : "'" + c.name + "'";
                     // IRQ steering (irq.affinity, irq.nvme, ...) often cannot be applied (managed IRQs, a driver that
                     // refuses a mask): it is listed, but never makes the scene partial or failed.

@@ -248,7 +248,7 @@ fn post() -> Result<bool, String> {
         // An A launch opened no game session: nothing to release, only the game scene to leave.
         update_scene_state(|st| { st["ab_a"] = Value::Null; st["ab_owner"] = Value::Null; });
         // A game started next to the A launch took a real session: the scene is its POST's to leave.
-        if game_refcount() == 0 { end_session(); leave_game_scene(); }
+        if game_refcount() == 0 { end_session(); leave_game_scene(); apply_deferred_tuning(); }
         return Ok(true);
     }
     let v = pkexec(&json!({"op": "release", "owner_pid": OWNER.load(Ordering::SeqCst)}))?;
@@ -258,6 +258,8 @@ fn post() -> Result<bool, String> {
     // Not while an A launch is still running: the scene and the field session are its POST's to end
     // (the mirror of the A path above, which leaves them to a real session's POST).
     if (v["restored"] == true || v["state"]["refcount"] == 0) && !ab_launch_live(&read_scene_state()) { end_session(); leave_game_scene(); }
+    // No game left: a scene switched to while the game ran could not apply its Optimizations preset then.
+    if game_refcount() == 0 && !ab_launch_live(&read_scene_state()) { apply_deferred_tuning(); }
     if v["restored"] == true && update_scene_state(|st| st.as_object_mut().and_then(|o| o.remove("zram_marked")).is_some()) {
         match pkexec(&json!({"op": "zram", "action": "recompress"})) {
             Ok(r) if r["ok"] == true => log!("centurion-gamemode: zram idle pages recompressed"),
@@ -474,6 +476,49 @@ fn update_scene_state<R: Default>(f: impl FnOnce(&mut Value) -> R) -> R {
     let mut st = read_scene_state();
     let r = f(&mut st);
     if write_scene_state(&st) { r } else { R::default() }
+}
+
+/// Message of a scene's Optimizations step that tune-helper refused because a game session owns tuning.
+/// Starts with "skipped" (the GUI files such a step under "skipped", never "returned_ok").
+const TUNING_DEFERRED_MSG: &str = "skipped: a game is running and its game preset owns the optimizations; \
+    this scene's preset is applied when the last game closes";
+
+/// Remembers the preset (None = restore the originals) a scene wanted but could not apply under a running
+/// game. Tied to that scene's generation: any later scene switch makes the record stale and it is ignored.
+fn defer_tuning(generation: &str, preset: Option<&str>) {
+    let record = json!({"generation": generation, "preset": preset});
+    edit_scene_state(|st| {
+        if st["scene_generation"].as_str() != Some(generation) { return false; }
+        st["tuning_deferred"] = record;
+        true
+    });
+}
+
+/// After the last game: applies the preset a scene could not apply while the game ran, if that scene is still
+/// the active one. The record is claimed under the lock first, so the GUI and a second POST cannot both run it.
+fn apply_deferred_tuning() {
+    let mut claimed = None;
+    edit_scene_state(|st| {
+        let rec = st["tuning_deferred"].take();
+        if rec.is_null() { return false; }
+        if rec["generation"].as_str().is_some() && rec["generation"] == st["scene_generation"] && st["game_scene"].is_null() {
+            claimed = Some(rec);
+        }
+        true
+    });
+    let Some(rec) = claimed else { return };
+    let preset = rec["preset"].as_str().filter(|n| valid_name(n)).map(str::to_owned);
+    let r = pkexec(&json!({"op": "apply_scene_preset", "preset": preset}));
+    match r {
+        Ok(v) if v["game_active"] == true => {
+            // Another game started meanwhile: keep waiting for its end.
+            if let Some(g) = rec["generation"].as_str() { defer_tuning(g, preset.as_deref()); }
+        }
+        Ok(v) if v["ok"] == true => log!("centurion-gamemode: last game closed — the scene's optimizations {} applied",
+                                          preset.as_deref().map_or("originals".to_owned(), |n| format!("\"{n}\""))),
+        Ok(v) => log!("centurion-gamemode: deferred scene optimizations: {}", v["error"].as_str().unwrap_or("failed")),
+        Err(e) => log!("centurion-gamemode: deferred scene optimizations: {e}"),
+    }
 }
 
 /// Running game sessions, from tune-helper's world-readable state (sessions
@@ -872,7 +917,10 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
             let r = (|| -> Result<String, String> {
                 let preset = match &c { Err(()) => Value::Null, Ok(n) => json!(n) };
                 let v = pkexec(&json!({"op": "apply_scene_preset", "preset": preset}))?;
-                if v["game_active"] == true { return Ok("left alone (game session active)".into()); }
+                if v["game_active"] == true {
+                    defer_tuning(&id, c.as_ref().ok().map(String::as_str));
+                    return Ok(TUNING_DEFERRED_MSG.into());
+                }
                 if v["ok"] != true {
                     let mut details = vec![v["error"].as_str().unwrap_or("failed").to_owned()];
                     for row in v["results"].as_array().into_iter().flatten()
@@ -1749,6 +1797,20 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn deferred_tuning_belongs_to_the_scene_that_asked() {
+        let dir = std::env::temp_dir().join(format!("centurion-defer-{}", std::process::id()));
+        std::env::set_var("XDG_RUNTIME_DIR", &dir);
+        assert!(write_scene_state(&json!({"scene_generation": "g1", "active": "Daily"})));
+        defer_tuning("g1", Some("Quiet"));
+        assert_eq!(read_scene_state()["tuning_deferred"], json!({"generation": "g1", "preset": "Quiet"}));
+        // A scene switch since then: the record is stale and a new one for the old generation is refused.
+        assert!(write_scene_state(&json!({"scene_generation": "g2"})));
+        defer_tuning("g1", None);
+        assert!(read_scene_state()["tuning_deferred"].is_null());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn post_restores_only_the_scene_owned_by_the_game() {
         let mut state = json!({"game_scene": "gaming", "game_scene_generation": "game", "scene_generation": "game"});
