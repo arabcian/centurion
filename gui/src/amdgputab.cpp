@@ -1,3 +1,4 @@
+#include <QSaveFile>
 #include "operationevents.h"
 #include "presetstorage.h"
 #include "unlock.h"
@@ -306,6 +307,8 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     auto &lock = unlock::Manager::instance();
     connect(&lock, &unlock::Manager::changed, bDel, &QPushButton::setEnabled);
     bDel->setEnabled(lock.unlocked());
+    connect(&lock, &unlock::Manager::changed, bSave, &QPushButton::setEnabled);
+    bSave->setEnabled(lock.unlocked());
     bottom->addStretch(1);
     uvBtn_ = new QPushButton(QStringLiteral("Undervolt step −%1 mV").arg(UV_STEP_MV));
     uvBtn_->setToolTip(QStringLiteral("Lowers the voltage offset by %1 mV and applies it as a trial. Repeat until the "
@@ -1368,18 +1371,23 @@ void AmdGpuTab::reloadProfiles() {
 }
 
 void AmdGpuTab::saveProfile() {
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     if (!card()) return;
+    const QString devicePath = card()->devicePath;
     bool ok = false;
     const QString name = QInputDialog::getText(this, QStringLiteral("Save profile"), QStringLiteral("Name:"), QLineEdit::Normal,
                                                profileCombo_->currentData().toString(), &ok).trimmed();
     static const QRegularExpression valid(QStringLiteral("^[\\w .-]{1,40}\\z"));
     if (!ok || name.isEmpty()) return;
     if (!valid.match(name).hasMatch() || name.startsWith('.')) { status(QStringLiteral("✗ Use letters, digits, space, . _ -"), theme::DANGER); return; }
-    QFile f(profilesDir() + '/' + name + QStringLiteral(".json"));
+    if (!unlock::Manager::instance().canWrite(session) || !card() || card()->devicePath != devicePath) return;
+    QSaveFile f(profilesDir() + '/' + name + QStringLiteral(".json"));
     const QJsonObject doc{{"pci_id", card()->pciId},
                           {"pci_slot", QFileInfo(card()->devicePath).fileName()},
                           {"settings", collect()}};
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(QJsonDocument(doc).toJson()) < 0) {
+    const QByteArray bytes = QJsonDocument(doc).toJson();
+    if (!f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit()) {
         status(QStringLiteral("✗ Could not write ") + f.fileName(), theme::DANGER);
         return;
     }
@@ -1408,10 +1416,11 @@ void AmdGpuTab::loadProfile() {
 }
 
 void AmdGpuTab::deleteProfile() {
-    if (!unlock::Manager::instance().unlocked()) return;
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     const QString name = profileCombo_->currentData().toString();
     if (name.isEmpty() || QMessageBox::question(this, QStringLiteral("Delete profile"), QStringLiteral("Delete \"%1\"?").arg(name)) != QMessageBox::Yes) return;
-    if (!unlock::Manager::instance().unlocked()) return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     QFile::remove(profilesDir() + '/' + name + QStringLiteral(".json"));
     reloadProfiles();
 }

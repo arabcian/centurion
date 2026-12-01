@@ -1572,11 +1572,14 @@ void NvidiaTab::applyProfileToUi(const QJsonObject &data, const QString &name) {
 }
 
 void NvidiaTab::saveProfileAs() {
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     if (!curveReadbackValid_) { log(tr("Read a valid curve before saving edits.")); return; }
     bool ok = false;
     const QString name = QInputDialog::getText(this, "Profile Name", "Enter profile name:", QLineEdit::Normal,
                                                profiles_->currentData().toString(), &ok).trimmed();
     if (!ok || name.isEmpty()) return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     QJsonObject deltas;
     for (int i = 0; i < base_.size(); ++i)
         if (const int o = offsetOf(i)) deltas.insert(QString::number(pointIds_.at(i)), qint64(o) * 1000);
@@ -1608,13 +1611,14 @@ void NvidiaTab::toggleDefault() {
 }
 
 void NvidiaTab::deleteProfile() {
-    if (!unlock::Manager::instance().unlocked()) return;
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     const QString name = profiles_->currentData().toString();
     if (name.isEmpty()) return;
     if (QMessageBox::question(this, "Delete Profile", "Delete profile '" + name + "'? This cannot be undone.",
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
-    if (!unlock::Manager::instance().unlocked()) return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     runHelper({{"op", "delete_nvcurve_profile"}, {"name", name}}, QString(), "Could not delete '" + name + "'",
               [this](bool, const QJsonObject &) { refreshProfiles(); });
 }

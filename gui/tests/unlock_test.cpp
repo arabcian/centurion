@@ -72,11 +72,12 @@ int main(int argc, char **argv) {
 
     if (!enterPin()) return 1;
     reply({{"ok", true}, {"unlocked", true}});
-    if (!manager.unlocked()) return 2;
+    const auto oldSession = manager.writeSession();
+    if (!manager.canWrite(oldSession)) return 2;
     manager.lock(true);
     if (manager.unlocked() || pendingOp != QStringLiteral("lock") || !pendingReply) return 3;
     reply({{"ok", true}, {"locked", true}, {"scenes_only", true}});
-    if (manager.unlocked() || pendingReply) return 4;
+    if (manager.unlocked() || pendingReply || manager.canWrite(oldSession) || manager.canWrite(0)) return 4;
 
     if (!enterPin()) return 5;
     manager.lock(true);
@@ -94,7 +95,7 @@ int main(int argc, char **argv) {
     if (!timer || timer->interval() != 600000 || timer->isActive()) return 9;
     if (!enterPin()) return 10;
     reply({{"ok", true}, {"unlocked", true}});
-    if (!manager.unlocked() || !timer->isActive()) return 11;
+    if (!manager.canWrite(manager.writeSession()) || manager.canWrite(oldSession) || !timer->isActive()) return 11;
 
     timer->setInterval(25);
     const int timerId = timer->timerId();

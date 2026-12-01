@@ -1,3 +1,4 @@
+#include "unlock.h"
 #include "operationevents.h"
 #include "scenes.h"
 #include "consolelog.h"
@@ -215,7 +216,12 @@ QJsonObject sceneObject(const Scene &s) {
 }
 bool save(const Scene &s, QString *err) {
     if (!validName(s.name)) { if (err) *err = "invalid scene name"; return false; }
-    return writeObject(sceneFile(s.name), withShortcutRevision(s.name, sceneObject(s)), err);
+    const QString path = sceneFile(s.name);
+    if (QFileInfo::exists(path) && !unlock::Manager::instance().unlocked()) {
+        if (err) *err = QCoreApplication::translate("SceneEngine", "Unlock Centurion to change a saved scene.");
+        return false;
+    }
+    return writeObject(path, withShortcutRevision(s.name, sceneObject(s)), err);
 }
 
 static QString readShortcutRevision(const QJsonObject &scene) {

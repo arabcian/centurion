@@ -6889,6 +6889,7 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message><source>Unlock Centurion to save the scene changes before applying.</source><translation>Uygulamadan önce sahne değişikliklerini kaydetmek için Centurion kilidini açın.</translation></message>
         <message><source>Automatic app and game rules…</source><translation>Otomatik uygulama ve oyun kuralları…</translation></message>
         <message><source>Temporarily switch power profiles on AC while an app or GameMode game runs.</source><translation>Adaptör takılıyken bir uygulama veya GameMode oyunu çalıştığı sürece güç profilini geçici olarak değiştir.</translation></message>
         <message><source>Save to update the desktop shortcut.</source><translation>Masaüstü kısayolunu güncellemek için kaydedin.</translation></message>
@@ -27513,6 +27514,7 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
     </context>
     <context>
         <name>SceneEngine</name>
+        <message><source>Unlock Centurion to change a saved scene.</source><translation>Kayıtlı bir sahneyi değiştirmek için Centurion kilidini açın.</translation></message>
         <message><source>Preset '%1' needs approval. Apply the scene once from the unlocked window.</source><translation>'%1' hazır ayarının onaylanması gerekiyor. Kilidi açıp sahneyi bir kez uygulayın.</translation></message>
         <message>
             <source>Started</source>

@@ -286,6 +286,9 @@ fn op_write_nvcurve_profile(p: &Obj) -> OpResult {
     validate_profile_data(obj).map_err(|e| format!("Invalid profile content: {e}"))?;
     ensure_dir(Path::new(PROFILES_DIR), 0o755).map_err(|e| format!("Could not prepare {PROFILES_DIR}: {e}"))?;
     let target = profile_file(name);
+    if p.get("replace_existing").and_then(Value::as_bool) == Some(false) && target.exists() {
+        return Err(format!("Profile already exists: {name}"));
+    }
     write_json(&target, &parsed, 0o644).map_err(|e| format!("Could not write profile: {e}"))?;
     Ok(format!("Profile written: {}", target.display()))
 }
@@ -393,11 +396,8 @@ fn run() -> Value {
     let Some(handler) = dispatch(op) else {
         return json!({"ok": false, "error": format!("Unknown or disallowed op: {}", obj.get("op").cloned().unwrap_or(Value::Null))});
     };
-    if op == "delete_nvcurve_profile" {
-        // Deletion requires the current window grant, independent of scene approvals.
-        if let Some(r) = centurion_helpers::unlock::refuse(&Value::Null) { return r; }
-    }
-    if NEW_VALUE_OPS.contains(&op) {
+    let profile_change = matches!(op, "delete_nvcurve_profile" | "write_nvcurve_profile" | "set_default_gpu_profile");
+    if !profile_change && NEW_VALUE_OPS.contains(&op) {
         if let Some(r) = centurion_helpers::unlock::refuse(&payload) { return r; }
     }
     if CURVE_WRITES.contains(&op) {
@@ -411,6 +411,11 @@ fn run() -> Value {
         Ok(f) => f,
         Err(e) => return json!({"ok": false, "error": e}),
     };
+    // Recheck the live window grant after waiting for the GPU resource.
+    // Profile edits and deletion never replay a scene approval.
+    if profile_change {
+        if let Some(r) = centurion_helpers::unlock::refuse(&Value::Null) { return r; }
+    }
     // A calibration may have acquired its hold while this request waited.
     if CURVE_WRITES.contains(&op) {
         if let Some(pid) = centurion_helpers::calibration_hold() {

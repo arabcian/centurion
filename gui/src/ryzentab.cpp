@@ -941,6 +941,8 @@ QJsonObject RyzenTab::currentState() {
 }
 
 void RyzenTab::saveProfile() {
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     if (!profilesReady_) { QMessageBox::critical(this, tr("Save Error"), tr("Profile directory is not writable:\n%1").arg(ryzen::profilesDir())); return; }
     bool ok = false;
     const QString name = QInputDialog::getText(this, tr("Save Profile"), tr("Profile name:"), QLineEdit::Normal, QString(), &ok).trimmed();
@@ -954,6 +956,7 @@ void RyzenTab::saveProfile() {
     if (QFile::exists(path) && QMessageBox::question(this, tr("Overwrite Profile"), tr("Profile '%1' already exists. Overwrite?").arg(name),
                                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     QJsonObject state = currentState();
     if (QFile old(path); old.open(QIODevice::ReadOnly) && old.size() <= 256 * 1024) {
         // A parked CCD is not in the grid: overwriting must not drop its offsets.
@@ -1017,12 +1020,13 @@ bool RyzenTab::loadProfile() {
 }
 
 void RyzenTab::deleteProfile() {
-    if (!unlock::Manager::instance().unlocked()) return;
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     const QString name = profileCombo_->currentData().toString();
     if (name.isEmpty() || QMessageBox::question(this, tr("Delete Profile"), tr("Delete profile '%1'?").arg(name),
                                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
-    if (!unlock::Manager::instance().unlocked()) return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     if (!QFile::remove(ryzen::profilesDir() + '/' + name + ".json")) { QMessageBox::critical(this, tr("Delete Error"), tr("Could not delete the profile.")); return; }
     reloadProfiles();
     log(tr("Profile deleted: %1").arg(name));

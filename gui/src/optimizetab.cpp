@@ -2952,7 +2952,8 @@ bool OptimizeTab::writeUserPreset(const QString &name, const QJsonObject &p, QSt
 }
 
 void OptimizeTab::saveAs() {
-    if (!unlock::Manager::instance().unlocked()) return;
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     const QJsonObject values = collectValues();
     // Checked rows that have no value to save: say so instead of dropping them.
     QStringList dropped;
@@ -2972,7 +2973,7 @@ void OptimizeTab::saveAs() {
     if (!validPresetName(name)) { QMessageBox::warning(this, tr("Save preset"), tr("Invalid name.")); return; }
     if (QFile::exists(presetsDir() + '/' + name + ".json") &&
         QMessageBox::question(this, tr("Save preset"), tr("Overwrite \"%1\"?").arg(name)) != QMessageBox::Yes) return;
-    if (!unlock::Manager::instance().unlocked()) return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     QString err;
     if (!writeUserPreset(name, {{"values", values}, {"run", collectRun()}}, &err)) {
         QMessageBox::critical(this, tr("Save preset"), err);
@@ -2986,13 +2987,18 @@ void OptimizeTab::saveAs() {
 }
 
 void OptimizeTab::deleteSelected() {
-    if (!unlock::Manager::instance().unlocked()) return;
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     const QString name = presetCombo_->currentData().toString();
     const QString file = presetsDir() + '/' + name + ".json";
     if (!QFile::exists(file)) return;
     const QString extra = builtin(name) ? tr("\n\nThe built-in version comes back.") : QString();
     if (QMessageBox::question(this, tr("Delete preset"), tr("Delete \"%1\"?").arg(name) + extra) != QMessageBox::Yes) return;
-    if (!unlock::Manager::instance().unlocked()) return;
+    if (!unlock::Manager::instance().canWrite(session) || busy_) return;
+    if (storeHas(name) && optimizationHelperActive()) {
+        showStatus(tr("An optimization helper is still running. Wait for its process to exit before retrying."), theme::WARN);
+        return;
+    }
     if (const Builtin *b = builtin(name); b && gamePreset() == name) {
         // Still the game preset: centurion-gamemode reads the user's file and the approved store, never the
         // built-ins. Put the built-in back into both instead of leaving the ★ preset unreadable.
@@ -3006,7 +3012,10 @@ void OptimizeTab::deleteSelected() {
         });
         return;
     }
-    QFile::remove(file);
+    if (!QFile::remove(file)) {
+        QMessageBox::critical(this, tr("Delete preset"), tr("Could not remove '%1'.").arg(file));
+        return;
+    }
     if (gamePreset() == name && !builtin(name)) {
         QJsonObject cfg = readJsonFile(configFile());
         cfg.remove("game_preset");
@@ -3678,6 +3687,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     const QJsonObject why = d.value("rationale").toObject();
     const QString goal = d.value("goal").toString();
 
+    const auto session = unlock::Manager::instance().writeSession();
     QDialog dlg(this);
     dlg.setObjectName(QStringLiteral("autotuneProgress"));
     dlg.setWindowTitle(tr("Autotune — %1").arg(d.value("goal_label").toString()));
@@ -4036,8 +4046,8 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     tabs->setCurrentWidget(recommendations);
 
     auto *bb = new QDialogButtonBox;
-    auto *save = exploreOnly ? nullptr : bb->addButton(tr("Save as preset…"), QDialogButtonBox::AcceptRole);
-    QPushButton *saveGame = !exploreOnly && goal == QLatin1String("gaming") ? bb->addButton(tr("Save + ★ use for games"), QDialogButtonBox::AcceptRole) : nullptr;
+    auto *save = exploreOnly || !session ? nullptr : bb->addButton(tr("Save as preset…"), QDialogButtonBox::AcceptRole);
+    QPushButton *saveGame = !exploreOnly && session && goal == QLatin1String("gaming") ? bb->addButton(tr("Save + ★ use for games"), QDialogButtonBox::AcceptRole) : nullptr;
     bb->addButton(tr("Close"), QDialogButtonBox::RejectRole);
     root->addWidget(bb);
     bool forGames = false;
@@ -4049,7 +4059,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         return;
     }
 
-    if (exploreOnly) return;
+    if (exploreOnly || !unlock::Manager::instance().canWrite(session)) return;
     bool ok = false;
     const QString name = QInputDialog::getText(this, tr("Save autotuned preset"),
         tr("Preset name (letters, digits, space, _ - .):"), QLineEdit::Normal, d.value("name").toString(), &ok).trimmed();
@@ -4057,6 +4067,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     if (!validPresetName(name)) { QMessageBox::warning(this, tr("Save preset"), tr("Invalid name.")); return; }
     if (QFile::exists(presetsDir() + '/' + name + ".json") &&
         QMessageBox::question(this, tr("Save preset"), tr("Overwrite \"%1\"?").arg(name)) != QMessageBox::Yes) return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     // What is saved is what the tab now holds (the user may have edited rows
     // while the report was open), plus the autotune record and summary.
     QJsonObject p{{"values", collectValues()}, {"run", collectRun()}, {"summary", preset.value("summary")}, {"autotune", preset.value("autotune")}};
