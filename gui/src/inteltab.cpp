@@ -774,8 +774,8 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     al->addWidget(bBoot);
     al->addWidget(bApply);
     root->addWidget(aBox);
-    buttons_ = {bRead, bReset, bApply, bBoot, bClear, bTs, bProbe, bSave};
-    for (auto *button : {bApply, bBoot, bClear, bTs, bProbe, bSave}) button->setProperty("requiresUnlock", true);
+    buttons_ = {bRead, bReset, bApply, bBoot, bClear, bTs, bProbe, bSave, bDel};
+    for (auto *button : {bApply, bBoot, bClear, bTs, bProbe, bSave, bDel}) button->setProperty("requiresUnlock", true);
     auto refreshLock = [this, vBox, xBox, lBox, dBox](bool unlocked) {
         for (auto *group : {vBox, xBox, lBox, dBox}) group->setEnabled(unlocked);
         setBusy(busy_);
@@ -1614,10 +1614,12 @@ bool IntelTab::loadProfile(const QString &name) {
 }
 
 void IntelTab::deleteProfile() {
+    if (!unlock::Manager::instance().unlocked()) return;
     const QString name = profileCombo_->currentData().toString();
     if (name.isEmpty() || QMessageBox::question(this, tr("Delete Profile"), tr("Delete profile '%1'?").arg(name),
                                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
+    if (!unlock::Manager::instance().unlocked()) return;
     if (!QFile::remove(inteluv::profilesDir() + '/' + name + ".json")) log(tr("Could not delete '%1'.").arg(name), "err");
     reloadProfiles();
 }

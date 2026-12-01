@@ -1,3 +1,4 @@
+#include "unlock.h"
 #include "presetstorage.h"
 #include "scenestab.h"
 #include "consolelog.h"
@@ -24,6 +25,7 @@
 #include <QProcess>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QStandardItemModel>
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -554,6 +556,11 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
     connect(add, &QPushButton::clicked, this, [this] { newScene(false); });
     connect(dup_, &QPushButton::clicked, this, [this] { newScene(true); });
     connect(del_, &QPushButton::clicked, this, &ScenesTab::deleteScene);
+    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this](bool unlocked) {
+        del_->setEnabled(unlocked && list_->count() > 0);
+        tuning_->hidePopup();
+        refreshTuningOptions(decode(tuning_->currentData().toString()));
+    });
     connect(save_, &QPushButton::clicked, this, [this] { if (saveCurrent()) setStatus("Saved.", theme::OK); });
     connect(apply_, &QPushButton::clicked, this, &ScenesTab::applyCurrent);
     connect(preview_, &QPushButton::clicked, this, [this] {
@@ -679,6 +686,14 @@ void ScenesTab::refreshTuningOptions(const Choice &keep) {
     auto *optimize = win_->optimize();
     fillChoice(tuning_, optimize->presetNames(), tr("Restore originals"), keep,
                [optimize](const QString &name) { return optimize->presetDisplayName(name); });
+    if (unlock::Manager::instance().unlocked()) return;
+    auto *model = qobject_cast<QStandardItemModel *>(tuning_->model());
+    for (int i = 0; i < tuning_->count(); ++i) {
+        const Choice choice = decode(tuning_->itemData(i).toString());
+        if (choice.kind == Choice::Profile)
+            model->item(i)->setEnabled(OptimizeTab::storeFresh(choice.name,
+                optimize->presetObject(choice.name).value("values").toObject()));
+    }
 }
 
 void ScenesTab::setEditor(const Scene &s) {
@@ -899,7 +914,7 @@ void ScenesTab::reloadList(const QString &selectName) {
     editor_->setVisible(any);
     empty_->setVisible(!any);
     dup_->setEnabled(any);
-    del_->setEnabled(any);
+    del_->setEnabled(any && unlock::Manager::instance().unlocked());
     if (!any) { ++editorRevision_; loaded_ = {}; return; }
     const int i = names.indexOf(want);
     list_->setCurrentRow(i < 0 ? 0 : i);  // fires select(); a no-op for the scene already loaded
@@ -1143,10 +1158,12 @@ void ScenesTab::newScene(bool duplicate) {
 }
 
 void ScenesTab::deleteScene() {
+    if (!unlock::Manager::instance().unlocked()) return;
     const QString n = loaded_.name;
     if (n.isEmpty() || QMessageBox::question(this, tr("Delete scene"), tr("Delete scene '%1'?\n\nThe profiles it refers to are kept.").arg(n),
                                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
+    if (!unlock::Manager::instance().unlocked()) return;
     if (!scenes::remove(n)) { setStatus(tr("Could not delete scene '%1'.").arg(n), theme::DANGER); return; }
     ++editorRevision_;
     win_->shortcuts()->sync();

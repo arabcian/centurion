@@ -505,10 +505,11 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     hdr->addWidget(previewCores);
     hdr->addWidget(bCores);
     cl->addLayout(hdr);
-    applyButtons_ = {bReset, applySaved, bAll, bCores, coSearch, previewAll, previewCores};
+    applyButtons_ = {bReset, applySaved, bAll, bCores, coSearch, previewAll, previewCores, bDel};
     connect(profileCombo_, &QComboBox::currentIndexChanged, this, [this] { setBusy(busy_); });
     applySaved->setProperty("savedProfileAction", true);
-    for (auto *button : {bAll, bCores, coSearch}) button->setProperty("requiresUnlock", true);
+    bDel->setProperty("savedProfileAction", true);
+    for (auto *button : {bAll, bCores, coSearch, bDel}) button->setProperty("requiresUnlock", true);
     auto refreshLock = [this, acBox, coreBox, bSave](bool unlocked) {
         acBox->setEnabled(unlocked);
         coreBox->setEnabled(unlocked);
@@ -1016,10 +1017,12 @@ bool RyzenTab::loadProfile() {
 }
 
 void RyzenTab::deleteProfile() {
+    if (!unlock::Manager::instance().unlocked()) return;
     const QString name = profileCombo_->currentData().toString();
     if (name.isEmpty() || QMessageBox::question(this, tr("Delete Profile"), tr("Delete profile '%1'?").arg(name),
                                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
+    if (!unlock::Manager::instance().unlocked()) return;
     if (!QFile::remove(ryzen::profilesDir() + '/' + name + ".json")) { QMessageBox::critical(this, tr("Delete Error"), tr("Could not delete the profile.")); return; }
     reloadProfiles();
     log(tr("Profile deleted: %1").arg(name));

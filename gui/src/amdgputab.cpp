@@ -303,6 +303,9 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     connect(bLoad, &QPushButton::clicked, this, &AmdGpuTab::loadProfile);
     connect(bSave, &QPushButton::clicked, this, &AmdGpuTab::saveProfile);
     connect(bDel, &QPushButton::clicked, this, &AmdGpuTab::deleteProfile);
+    auto &lock = unlock::Manager::instance();
+    connect(&lock, &unlock::Manager::changed, bDel, &QPushButton::setEnabled);
+    bDel->setEnabled(lock.unlocked());
     bottom->addStretch(1);
     uvBtn_ = new QPushButton(QStringLiteral("Undervolt step −%1 mV").arg(UV_STEP_MV));
     uvBtn_->setToolTip(QStringLiteral("Lowers the voltage offset by %1 mV and applies it as a trial. Repeat until the "
@@ -1405,8 +1408,10 @@ void AmdGpuTab::loadProfile() {
 }
 
 void AmdGpuTab::deleteProfile() {
+    if (!unlock::Manager::instance().unlocked()) return;
     const QString name = profileCombo_->currentData().toString();
     if (name.isEmpty() || QMessageBox::question(this, QStringLiteral("Delete profile"), QStringLiteral("Delete \"%1\"?").arg(name)) != QMessageBox::Yes) return;
+    if (!unlock::Manager::instance().unlocked()) return;
     QFile::remove(profilesDir() + '/' + name + QStringLiteral(".json"));
     reloadProfiles();
 }

@@ -1831,9 +1831,10 @@ fn run() -> Value {
         "pin_set" => return centurion_helpers::unlock::set_pin(req["pin"].as_str().unwrap_or("")),
         _ => {}
     }
-    // New values on the kernel need the unlocked GUI (centurion_helpers::unlock); stored presets and restores do not.
+    // Preset deletion always needs the live window grant; it is not a replayable scene step.
     if !profile_role() && !admin_role() && !PROFILE_OPS.contains(&op) {
-        if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; }
+        let authorization = if op == "preset_delete" { &Value::Null } else { &req };
+        if let Some(r) = centurion_helpers::unlock::refuse(authorization) { return r; }
     }
     let boot_receipt = if op == "boot" {
         match BootReceipt::begin() { Ok(r) => Some(r), Err(e) => { eprintln!("tune-helper: boot receipt unavailable: {e}"); None } }

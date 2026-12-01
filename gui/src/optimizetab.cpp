@@ -96,6 +96,7 @@
 #include <QSettings>
 #include "int64spinbox.h"
 #include <QStandardPaths>
+#include <QStandardItemModel>
 #include <QTabWidget>
 #include <QSplitter>
 #include <QTimer>
@@ -533,14 +534,16 @@ void OptimizeTab::buildUi() {
                          "/etc/centurion/tune-boot.json, applied by the centurion-tune OpenRC service)."));
     bootClear_ = new QPushButton(QCoreApplication::translate("OptimizeTab", "Clear boot"));
     connect(bLoad, &QPushButton::clicked, this, &OptimizeTab::loadSelected);
+    presetLoad_ = bLoad;
     presetSave_ = bSave;
+    presetDelete_ = bDel;
     connect(bSave, &QPushButton::clicked, this, &OptimizeTab::saveAs);
     connect(bDel, &QPushButton::clicked, this, &OptimizeTab::deleteSelected);
     connect(gameBtn_, &QPushButton::clicked, this, &OptimizeTab::useForGames);
     connect(bootBtn_, &QPushButton::clicked, this, [this] { setBoot(); });
     connect(bootClear_, &QPushButton::clicked, this, &OptimizeTab::clearBoot);
     auto *summary = muted({});
-    connect(presetCombo_, &QComboBox::currentIndexChanged, this, [this, summary, bDel] {
+    connect(presetCombo_, &QComboBox::currentIndexChanged, this, [this, summary] {
         const QString n = presetCombo_->currentData().toString();
         const bool isGamePreset = !n.isEmpty() && n == gamePreset();
         gameBtn_->setText(isGamePreset ? tr("★ Clear game preset") : tr("★ Use for games"));
@@ -548,7 +551,6 @@ void OptimizeTab::buildUi() {
             : tr("Make the selected preset the default of centurion-gamemode (Lutris / Steam hooks).\n"
                  "A built-in preset is copied to your preset folder first."));
         const bool user = QFile::exists(presetsDir() + '/' + n + ".json");
-        bDel->setEnabled(user);
         const Builtin *b = user ? nullptr : builtin(n);
         const QString s = b ? tr(b->summary) : presetObject(n).value("summary").toString();
         summary->setText(s.isEmpty() ? (user ? tr("Your preset.") : QString()) : s);
@@ -1221,7 +1223,11 @@ void OptimizeTab::buildUi() {
     bar->addWidget(draftBtn);
     applyBtn_ = new QPushButton(QCoreApplication::translate("OptimizeTab", "Apply checked"));
     applyBtn_->setEnabled(unlock::Manager::instance().unlocked());
-    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, &OptimizeTab::refreshEditorLock);
+    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] {
+        presetCombo_->hidePopup();
+        reloadPresets();
+        refreshEditorLock();
+    });
     applyBtn_->setObjectName("btnAccent");
     applyBtn_->setMinimumWidth(132);
     connect(applyBtn_, &QPushButton::clicked, this, [this] { applySelected(); });
@@ -2509,14 +2515,17 @@ QJsonObject OptimizeTab::presetObject(const QString &name) const {
     return {};
 }
 
-QString OptimizeTab::presetDisplayName(const QString &name) const {
+QString OptimizeTab::presetDisplayName(const QString &name, bool *approved) const {
     const bool saved = QFile::exists(presetsDir() + '/' + name + ".json");
     QString label = (builtin(name) && !saved ? QStringLiteral("◆ ") : QString()) + name;
     if (builtin(name) && saved) label += QStringLiteral("  (edited)");
+    bool fresh = false;
     if (storeHas(name)) {
         const QJsonObject values = presetObject(name).value(QStringLiteral("values")).toObject();
-        if (!values.isEmpty() && storeFresh(name, values)) label.prepend(QStringLiteral("[%1]  ").arg(tr("Approved")));
+        fresh = storeFresh(name, values);
+        if (fresh) label.prepend(QStringLiteral("[%1]  ").arg(tr("Approved")));
     }
+    if (approved) *approved = fresh;
     return saved ? presetstorage::label(label) : label;
 }
 
@@ -2526,26 +2535,36 @@ void OptimizeTab::reloadPresets(const QString &select, bool poll) {
     if (poll && presetCombo_->view()->isVisible()) return;
     const QString keep = select.isEmpty() ? presetCombo_->currentData().toString() : select;
     const QString game = gamePreset(), bootName = boot_.value("preset").toString();
-    QList<QPair<QString, QString>> items;  // (label, name)
+    const bool unlocked = unlock::Manager::instance().unlocked();
+    struct Item { QString label, name; bool enabled; };
+    QList<Item> items;
+    auto *model = qobject_cast<QStandardItemModel *>(presetCombo_->model());
     for (const QString &n : presetNames()) {
-        QString label = presetDisplayName(n);
+        bool approved = false;
+        QString label = presetDisplayName(n, &approved);
         if (n == game) label += "  ★";
         if (!bootName.isEmpty() && n == bootName) label += "  ⏻";
-        items.append({label, n});
+        items.append({label, n, unlocked || approved});
     }
     if (poll) {
         // Only refill when a name or marker changes, including changes made outside this tab.
         bool same = presetCombo_->count() == items.size();
         for (int i = 0; same && i < items.size(); ++i)
-            same = presetCombo_->itemText(i) == items[i].first && presetCombo_->itemData(i).toString() == items[i].second;
+            same = presetCombo_->itemText(i) == items[i].label && presetCombo_->itemData(i).toString() == items[i].name
+                && model->item(i)->isEnabled() == items[i].enabled;
         if (same) return;
     }
     {
         const QSignalBlocker b(presetCombo_);
         presetCombo_->clear();
-        for (const auto &[label, n] : items) presetCombo_->addItem(label, n);
-        const int i = presetCombo_->findData(keep);
-        presetCombo_->setCurrentIndex(i < 0 ? 0 : i);
+        int current = -1;
+        for (const auto &[label, name, enabled] : items) {
+            const int index = presetCombo_->count();
+            presetCombo_->addItem(label, name);
+            model->item(index)->setEnabled(enabled);
+            if (enabled && (current < 0 || name == keep)) current = index;
+        }
+        presetCombo_->setCurrentIndex(current);
     }
     Q_EMIT presetCombo_->currentIndexChanged(presetCombo_->currentIndex());
 }
@@ -2911,6 +2930,7 @@ int OptimizeTab::loadPresetObject(const QJsonObject &p, QStringList *skipped, bo
 }
 
 void OptimizeTab::loadSelected() {
+    if (!presetLoad_->isEnabled()) return;
     const QString name = presetCombo_->currentData().toString();
     const QJsonObject p = presetObject(name);
     if (p.isEmpty()) { QMessageBox::warning(this, tr("Load preset"), tr("Cannot read preset \"%1\".").arg(name)); return; }
@@ -2966,11 +2986,13 @@ void OptimizeTab::saveAs() {
 }
 
 void OptimizeTab::deleteSelected() {
+    if (!unlock::Manager::instance().unlocked()) return;
     const QString name = presetCombo_->currentData().toString();
     const QString file = presetsDir() + '/' + name + ".json";
     if (!QFile::exists(file)) return;
     const QString extra = builtin(name) ? tr("\n\nThe built-in version comes back.") : QString();
     if (QMessageBox::question(this, tr("Delete preset"), tr("Delete \"%1\"?").arg(name) + extra) != QMessageBox::Yes) return;
+    if (!unlock::Manager::instance().unlocked()) return;
     if (const Builtin *b = builtin(name); b && gamePreset() == name) {
         // Still the game preset: centurion-gamemode reads the user's file and the approved store, never the
         // built-ins. Put the built-in back into both instead of leaving the ★ preset unreadable.
@@ -4620,7 +4642,11 @@ void OptimizeTab::refreshPresetApplyLock() {
     const bool unlocked = unlock::Manager::instance().unlocked();
     const bool approved = !busy_ && !name.isEmpty() && !unlocked
         && storeFresh(name, presetObject(name).value("values").toObject());
-    presetApply_->setEnabled(!busy_ && !name.isEmpty() && (unlocked || approved));
+    const bool selectable = !busy_ && !name.isEmpty() && (unlocked || approved);
+    presetApply_->setEnabled(selectable);
+    presetLoad_->setEnabled(selectable);
+    presetDelete_->setEnabled(unlocked && !busy_ && !name.isEmpty()
+                             && QFile::exists(presetsDir() + '/' + name + ".json"));
     const bool savedLocally = approved && QFile::exists(presetsDir() + '/' + name + ".json");
     gameBtn_->setEnabled(!busy_ && !name.isEmpty() && (unlocked || savedLocally || name == gamePreset()));
 }

@@ -393,6 +393,10 @@ fn run() -> Value {
     let Some(handler) = dispatch(op) else {
         return json!({"ok": false, "error": format!("Unknown or disallowed op: {}", obj.get("op").cloned().unwrap_or(Value::Null))});
     };
+    if op == "delete_nvcurve_profile" {
+        // Deletion requires the current window grant, independent of scene approvals.
+        if let Some(r) = centurion_helpers::unlock::refuse(&Value::Null) { return r; }
+    }
     if NEW_VALUE_OPS.contains(&op) {
         if let Some(r) = centurion_helpers::unlock::refuse(&payload) { return r; }
     }
