@@ -6313,6 +6313,24 @@ Bir yorumlayıcıyla (python, node, bash) çalışan betik o yorumlayıcı olara
     <context>
         <name>OverviewPage</name>
         <message>
+            <source>Reviewed</source>
+            <translation>İncelendi</translation>
+        </message>
+        <message>
+            <source>  ·  %1 reviewed</source>
+            <translation>  ·  %1 incelendi</translation>
+        </message>
+        <message>
+            <source>Are you sure you want to mark this warning as reviewed?
+%1</source>
+            <translation>Bu uyarıyı incelendi olarak işaretlemek istediğinizden emin misiniz?
+%1</translation>
+        </message>
+        <message>
+            <source>Could not save the review.</source>
+            <translation>İnceleme durumu kaydedilemedi.</translation>
+        </message>
+        <message>
             <source>Mark reviewed</source>
             <translation>İncelendi olarak işaretle</translation>
         </message>
