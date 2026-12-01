@@ -1474,7 +1474,7 @@ fn op_isolate_join(req: &Value) -> Value {
             if let Err(e) = centurion_helpers::isolate::setup(&cpus, weight, uclamp_min, uclamp_max, memory_low) { return json!({"ok": false, "error": e}); }
         }
         // The cache group is independent of the cgroup: when it cannot be had, the rest still applies.
-        let l3 = l3_reserve.map(|pct| centurion_helpers::resctrl::setup(pct));
+        let l3 = l3_reserve.map(centurion_helpers::resctrl::setup);
         // Same PID-reuse pin as boost: only while the caller is still our parent.
         if unsafe { libc::getppid() } != ppid { return json!({"ok": false, "error": "caller exited"}); }
         let joined = if cgroup_policy { centurion_helpers::isolate::join(ppid) } else { Ok(()) };
@@ -1542,7 +1542,15 @@ fn op_preset_save(req: &Value) -> Value {
         match clean_values(m) {
             Ok((c, d)) => {
                 dropped.extend(d.into_iter().map(|mut x| { x["preset"] = json!(n); x }));
-                prepared.push((file, serde_json::to_vec_pretty(&json!({"values": c})).unwrap()));
+                let mut record = json!({"values": c});
+                if record["values"].as_object() != Some(*m) {
+                    record["submitted_values_json"] = json!(serde_json::to_string(m).unwrap());
+                }
+                let body = serde_json::to_vec_pretty(&record).unwrap();
+                if body.len() > 256 * 1024 {
+                    return json!({"ok": false, "error": format!("{n}: approval record exceeds the preset size limit")});
+                }
+                prepared.push((file, body));
             }
             Err(rej) => return json!({"ok": false, "error": "invalid values", "preset": n, "results": rej}),
         }
@@ -1823,9 +1831,10 @@ fn run() -> Value {
         "pin_set" => return centurion_helpers::unlock::set_pin(req["pin"].as_str().unwrap_or("")),
         _ => {}
     }
-    // New values on the kernel need the unlocked GUI (centurion_helpers::unlock); stored presets and restores do not.
+    // Preset deletion always needs the live window grant; it is not a replayable scene step.
     if !profile_role() && !admin_role() && !PROFILE_OPS.contains(&op) {
-        if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; }
+        let authorization = if op == "preset_delete" { &Value::Null } else { &req };
+        if let Some(r) = centurion_helpers::unlock::refuse(authorization) { return r; }
     }
     let boot_receipt = if op == "boot" {
         match BootReceipt::begin() { Ok(r) => Some(r), Err(e) => { eprintln!("tune-helper: boot receipt unavailable: {e}"); None } }

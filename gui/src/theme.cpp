@@ -709,6 +709,7 @@ QComboBox::down-arrow:disabled { image: url(:/theme/chev-down-off.png); }
 QComboBox QAbstractItemView { background: @BG2; color: @FG; border: 1px solid @BORDER; border-radius: 10px; padding: 5px;
   selection-background-color: @ACCENT_TINT; selection-color: @FG; outline: none; }
 QComboBox QAbstractItemView::item { min-height: 24px; padding: 0 8px; border-radius: 6px; }
+QComboBox QAbstractItemView::item:disabled { color: @MUTED; }
 QSpinBox, QDoubleSpinBox, Int64SpinBox { padding-right: 18px; }
 QSpinBox::up-button, QDoubleSpinBox::up-button, Int64SpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right;
   width: 17px; border: none; border-top-right-radius: 7px; background: transparent; }

@@ -96,6 +96,7 @@
 #include <QSettings>
 #include "int64spinbox.h"
 #include <QStandardPaths>
+#include <QStandardItemModel>
 #include <QTabWidget>
 #include <QSplitter>
 #include <QTimer>
@@ -329,31 +330,23 @@ QString OptimizeTab::configFile() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) +
            QStringLiteral("/centurion/tune.json");
 }
-// The store only helps while it holds what the preset says *now*: a built-in that changed with an update
-// (or a user file edited by hand) left a stale approved copy that was applied by name for ever. The helper may
-// drop values on approval (safety audit), so store and preset cannot simply be compared: the GUI remembers
-// the hash of what it last submitted (a hint in the user's config; the store itself stays root-owned).
-// No record yet (approved by an older version or by `centurion-gamemode APPROVE`): fresh only if identical.
-static QString approvedFile() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/tune-approved.json");
-}
-static QString valuesHash(const QJsonObject &values) {
-    // "v2": approvals before the helper kept rows that were absent at approval time (a parked CCD, SMT off…)
-    // stored a copy without them; a new prefix makes every old record stale, so each preset is approved once more.
-    return QString::fromLatin1(QCryptographicHash::hash("v2" + QJsonDocument(values).toJson(QJsonDocument::Compact), QCryptographicHash::Sha256).toHex());
-}
+// Read the same root-owned record the apply helper uses. Older records
+// contain only the validated values; newer ones also record the submitted
+// values when validation adjusted them.
 bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &values) {
-    if (!storeHas(name)) return false;
-    const QString rec = readJsonFile(approvedFile()).value(name).toString();
-    if (!rec.isEmpty()) return rec == valuesHash(values);
-    QFile f(storeFile(name));
-    if (!f.open(QIODevice::ReadOnly) || f.size() > 256 * 1024) return false;
-    return QJsonDocument::fromJson(f.readAll()).object().value(QStringLiteral("values")).toObject() == values;
-}
-void OptimizeTab::noteApproved(const QString &name, const QJsonObject &values) {
-    QJsonObject o = readJsonFile(approvedFile());
-    o[name] = valuesHash(values);
-    writeJsonFile(approvedFile(), o, nullptr);
+    if (!validPresetName(name) || values.isEmpty()) return false;
+    const QString path = storeFile(name);
+    const QFileInfo info(path);
+    if (!info.isFile() || info.isSymLink() || info.ownerId() != 0
+        || (info.permissions() & (QFileDevice::WriteGroup | QFileDevice::WriteOther))) return false;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() > MAX_PRESET_BYTES) return false;
+    const auto record = QJsonDocument::fromJson(file.read(MAX_PRESET_BYTES + 1)).object();
+    const auto approved = record.value(QStringLiteral("values"));
+    if (!approved.isObject()) return false;
+    const auto submitted = record.value(QStringLiteral("submitted_values_json"));
+    if (submitted.isUndefined()) return approved.toObject() == values;
+    return submitted.isString() && QJsonDocument::fromJson(submitted.toString().toUtf8()).object() == values;
 }
 
 QString OptimizeTab::gamePreset() const {
@@ -541,13 +534,16 @@ void OptimizeTab::buildUi() {
                          "/etc/centurion/tune-boot.json, applied by the centurion-tune OpenRC service)."));
     bootClear_ = new QPushButton(QCoreApplication::translate("OptimizeTab", "Clear boot"));
     connect(bLoad, &QPushButton::clicked, this, &OptimizeTab::loadSelected);
+    presetLoad_ = bLoad;
+    presetSave_ = bSave;
+    presetDelete_ = bDel;
     connect(bSave, &QPushButton::clicked, this, &OptimizeTab::saveAs);
     connect(bDel, &QPushButton::clicked, this, &OptimizeTab::deleteSelected);
     connect(gameBtn_, &QPushButton::clicked, this, &OptimizeTab::useForGames);
     connect(bootBtn_, &QPushButton::clicked, this, [this] { setBoot(); });
     connect(bootClear_, &QPushButton::clicked, this, &OptimizeTab::clearBoot);
     auto *summary = muted({});
-    connect(presetCombo_, &QComboBox::currentIndexChanged, this, [this, summary, bDel] {
+    connect(presetCombo_, &QComboBox::currentIndexChanged, this, [this, summary] {
         const QString n = presetCombo_->currentData().toString();
         const bool isGamePreset = !n.isEmpty() && n == gamePreset();
         gameBtn_->setText(isGamePreset ? tr("★ Clear game preset") : tr("★ Use for games"));
@@ -555,7 +551,6 @@ void OptimizeTab::buildUi() {
             : tr("Make the selected preset the default of centurion-gamemode (Lutris / Steam hooks).\n"
                  "A built-in preset is copied to your preset folder first."));
         const bool user = QFile::exists(presetsDir() + '/' + n + ".json");
-        bDel->setEnabled(user);
         const Builtin *b = user ? nullptr : builtin(n);
         const QString s = b ? tr(b->summary) : presetObject(n).value("summary").toString();
         summary->setText(s.isEmpty() ? (user ? tr("Your preset.") : QString()) : s);
@@ -563,14 +558,18 @@ void OptimizeTab::buildUi() {
     pl->addWidget(presetCombo_, 0, 0);
     pl->addWidget(bLoad, 0, 1);
     auto *applySaved = new QPushButton(tr("Apply preset"));
+    presetApply_ = applySaved;
+    connect(presetCombo_, &QComboBox::currentIndexChanged, this, &OptimizeTab::refreshPresetApplyLock);
     connect(applySaved, &QPushButton::clicked, this, [this] {
         if (busy_) return;
         const QString name = presetCombo_->currentData().toString();
         const auto values = presetObject(name).value("values").toObject();
         if (values.isEmpty()) return;
         if (storeFresh(name, values)) applyNamedPreset(name);
-        else if (QMessageBox::question(this, tr("Approve preset"),
-                     tr("Approve and apply the saved values of '%1'?").arg(name)) == QMessageBox::Yes)
+        else if (unlock::Manager::instance().unlocked()
+                 && QMessageBox::question(this, tr("Approve preset"),
+                     tr("Approve and apply the saved values of '%1'?").arg(name)) == QMessageBox::Yes
+                 && unlock::Manager::instance().unlocked())
             approvePreset(name, values, [this, name] { applyNamedPreset(name); });
     });
     applySaved->setToolTip(tr("Apply the selected preset's approved values. Works while the window is locked; "
@@ -1224,7 +1223,11 @@ void OptimizeTab::buildUi() {
     bar->addWidget(draftBtn);
     applyBtn_ = new QPushButton(QCoreApplication::translate("OptimizeTab", "Apply checked"));
     applyBtn_->setEnabled(unlock::Manager::instance().unlocked());
-    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, &OptimizeTab::refreshEditorLock);
+    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] {
+        presetCombo_->hidePopup();
+        reloadPresets();
+        refreshEditorLock();
+    });
     applyBtn_->setObjectName("btnAccent");
     applyBtn_->setMinimumWidth(132);
     connect(applyBtn_, &QPushButton::clicked, this, [this] { applySelected(); });
@@ -1235,6 +1238,7 @@ void OptimizeTab::buildUi() {
     statusTimer_->setSingleShot(true);
     connect(statusTimer_, &QTimer::timeout, status_, &QLabel::clear);
     updateStateBanner();
+    refreshEditorLock();
 }
 
 QWidget *OptimizeTab::buildLaunchPage() {
@@ -1292,13 +1296,13 @@ QWidget *OptimizeTab::buildLaunchPage() {
     for (const auto &[label, val] : std::initializer_list<std::pair<const char *, int>>{
         {"off", 0}, {"12.5%", 128}, {"25%", 256}, {"37.5%", 384}, {"50%", 512}, {"75%", 768}}) uclampMin_->addItem(label, val);
     g->addWidget(uclampMin_, 7, 1);
-    g->addWidget(muted("Minimum utilization clamp for the game's cgroup (0-1024 scale). A performance hint, not a fixed CPU frequency; may increase power use."), 7, 2);
+    g->addWidget(muted(tr("Minimum scheduler utilization for the game. Raising it can increase power use.")), 7, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Game uclamp maximum")), 8, 0);
     uclampMax_ = new QComboBox;
     for (const auto &[label, val] : std::initializer_list<std::pair<const char *, int>>{
-        {"off (100%)", 1024}, {"87.5%", 896}, {"75%", 768}, {"50%", 512}, {"25%", 256}}) uclampMax_->addItem(label, val);
+        {"off (100%)", 1024}, {"93.75%", 960}, {"87.5%", 896}, {"75%", 768}, {"50%", 512}, {"25%", 256}}) uclampMax_->addItem(label, val);
     g->addWidget(uclampMax_, 8, 1);
-    g->addWidget(muted("Upper utilization clamp. Can significantly limit CPU performance. Game launch rejects min > max."), 8, 2);
+    g->addWidget(muted(tr("Caps scheduler utilization, which can sharply reduce performance. The frequency depends on the CPU driver, governor and workload.")), 8, 2);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Protect game memory")), 9, 0);
     memoryLow_ = new QComboBox;
     for (const auto &[label, mib] : std::initializer_list<std::pair<const char *, int>>{
@@ -1452,6 +1456,20 @@ QWidget *OptimizeTab::buildLaunchPage() {
     connect(gameShare_, &QComboBox::currentIndexChanged, this, onRun);
     connect(uclampMin_, &QComboBox::currentIndexChanged, this, onRun);
     connect(uclampMax_, &QComboBox::currentIndexChanged, this, onRun);
+    connect(uclampMin_, &QComboBox::activated, this, [this] {
+        const int minimum = uclampMin_->currentData().toInt();
+        if (minimum <= uclampMax_->currentData().toInt()) return;
+        // Max options are ordered from highest to lowest; keep the tightest valid cap.
+        int index = uclampMax_->currentIndex();
+        while (uclampMax_->itemData(index).toInt() < minimum) --index;
+        uclampMax_->setCurrentIndex(index);
+    });
+    connect(uclampMax_, &QComboBox::activated, this, [this] {
+        const int maximum = uclampMax_->currentData().toInt();
+        if (uclampMin_->currentData().toInt() <= maximum) return;
+        const int index = uclampMin_->findData(maximum);
+        uclampMin_->setCurrentIndex(index < 0 ? 0 : index);
+    });
     connect(memoryLow_, &QComboBox::currentIndexChanged, this, onRun);
     connect(l3Reserve_, &QComboBox::currentIndexChanged, this, onRun);
     connect(zramRecompress_, &QCheckBox::toggled, this, onRun);
@@ -2497,14 +2515,17 @@ QJsonObject OptimizeTab::presetObject(const QString &name) const {
     return {};
 }
 
-QString OptimizeTab::presetDisplayName(const QString &name) const {
+QString OptimizeTab::presetDisplayName(const QString &name, bool *approved) const {
     const bool saved = QFile::exists(presetsDir() + '/' + name + ".json");
     QString label = (builtin(name) && !saved ? QStringLiteral("◆ ") : QString()) + name;
     if (builtin(name) && saved) label += QStringLiteral("  (edited)");
+    bool fresh = false;
     if (storeHas(name)) {
         const QJsonObject values = presetObject(name).value(QStringLiteral("values")).toObject();
-        if (!values.isEmpty() && storeFresh(name, values)) label.prepend(QStringLiteral("[%1]  ").arg(tr("Approved")));
+        fresh = storeFresh(name, values);
+        if (fresh) label.prepend(QStringLiteral("[%1]  ").arg(tr("Approved")));
     }
+    if (approved) *approved = fresh;
     return saved ? presetstorage::label(label) : label;
 }
 
@@ -2514,26 +2535,36 @@ void OptimizeTab::reloadPresets(const QString &select, bool poll) {
     if (poll && presetCombo_->view()->isVisible()) return;
     const QString keep = select.isEmpty() ? presetCombo_->currentData().toString() : select;
     const QString game = gamePreset(), bootName = boot_.value("preset").toString();
-    QList<QPair<QString, QString>> items;  // (label, name)
+    const bool unlocked = unlock::Manager::instance().unlocked();
+    struct Item { QString label, name; bool enabled; };
+    QList<Item> items;
+    auto *model = qobject_cast<QStandardItemModel *>(presetCombo_->model());
     for (const QString &n : presetNames()) {
-        QString label = presetDisplayName(n);
+        bool approved = false;
+        QString label = presetDisplayName(n, &approved);
         if (n == game) label += "  ★";
         if (!bootName.isEmpty() && n == bootName) label += "  ⏻";
-        items.append({label, n});
+        items.append({label, n, unlocked || approved});
     }
     if (poll) {
         // Only refill when a name or marker changes, including changes made outside this tab.
         bool same = presetCombo_->count() == items.size();
         for (int i = 0; same && i < items.size(); ++i)
-            same = presetCombo_->itemText(i) == items[i].first && presetCombo_->itemData(i).toString() == items[i].second;
+            same = presetCombo_->itemText(i) == items[i].label && presetCombo_->itemData(i).toString() == items[i].name
+                && model->item(i)->isEnabled() == items[i].enabled;
         if (same) return;
     }
     {
         const QSignalBlocker b(presetCombo_);
         presetCombo_->clear();
-        for (const auto &[label, n] : items) presetCombo_->addItem(label, n);
-        const int i = presetCombo_->findData(keep);
-        presetCombo_->setCurrentIndex(i < 0 ? 0 : i);
+        int current = -1;
+        for (const auto &[label, name, enabled] : items) {
+            const int index = presetCombo_->count();
+            presetCombo_->addItem(label, name);
+            model->item(index)->setEnabled(enabled);
+            if (enabled && (current < 0 || name == keep)) current = index;
+        }
+        presetCombo_->setCurrentIndex(current);
     }
     Q_EMIT presetCombo_->currentIndexChanged(presetCombo_->currentIndex());
 }
@@ -2787,9 +2818,8 @@ void OptimizeTab::offerRadioRepairApproval() {
         });
     };
     if (presets.isEmpty()) { fixBoot(); return; }
-    runOp({{"op", "preset_save"}, {"presets", presets}}, tr("Approve repaired presets"), [this, presets, fixBoot](const QJsonObject &res) {
+    runOp({{"op", "preset_save"}, {"presets", presets}}, tr("Approve repaired presets"), [this, fixBoot](const QJsonObject &res) {
         if (!res.value("ok").toBool()) return;
-        for (auto it = presets.begin(); it != presets.end(); ++it) noteApproved(it.key(), it->toObject());
         showStatus(tr("Repaired presets approved; Wi-Fi is no longer switched off by them."), theme::OK, 10000);
         // runOp has cleared busy_ before calling back: the boot preset can follow right away.
         fixBoot();
@@ -2890,7 +2920,7 @@ int OptimizeTab::loadPresetObject(const QJsonObject &p, QStringList *skipped, bo
         if (preciseTimers_) preciseTimers_->setChecked(run.value("timerslack_ns").toInt(0) > 0);
         if (sliceUs_) { const int i = sliceUs_->findData(run.value("slice_us").toInt(0)); sliceUs_->setCurrentIndex(i < 0 ? 0 : i); }
         if (gameShare_) { const int i = gameShare_->findData(run.value("cpu_weight").toInt(0)); gameShare_->setCurrentIndex(i < 0 ? 0 : i); }
-        if (uclampMin_) { const int i = uclampMin_->findData(run.value("uclamp_min").toInt(0)); uclampMin_->setCurrentIndex(i < 0 ? 0 : i); }
+        if (uclampMin_) { const int i = uclampMin_->findData(std::min(run.value("uclamp_min").toInt(0), run.value("uclamp_max").toInt(1024))); uclampMin_->setCurrentIndex(i < 0 ? 0 : i); }
         if (uclampMax_) { const int i = uclampMax_->findData(run.value("uclamp_max").toInt(1024)); uclampMax_->setCurrentIndex(i < 0 ? 0 : i); }
         if (memoryLow_) { const int i = memoryLow_->findData(run.value("memory_low_mb").toInt(0)); memoryLow_->setCurrentIndex(i < 0 ? 0 : i); }
         if (l3Reserve_) { const int i = l3Reserve_->findData(run.value("l3_reserve_pct").toInt(0)); l3Reserve_->setCurrentIndex(i < 0 ? 0 : i); }
@@ -2900,6 +2930,7 @@ int OptimizeTab::loadPresetObject(const QJsonObject &p, QStringList *skipped, bo
 }
 
 void OptimizeTab::loadSelected() {
+    if (!presetLoad_->isEnabled()) return;
     const QString name = presetCombo_->currentData().toString();
     const QJsonObject p = presetObject(name);
     if (p.isEmpty()) { QMessageBox::warning(this, tr("Load preset"), tr("Cannot read preset \"%1\".").arg(name)); return; }
@@ -2921,6 +2952,8 @@ bool OptimizeTab::writeUserPreset(const QString &name, const QJsonObject &p, QSt
 }
 
 void OptimizeTab::saveAs() {
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     const QJsonObject values = collectValues();
     // Checked rows that have no value to save: say so instead of dropping them.
     QStringList dropped;
@@ -2940,6 +2973,7 @@ void OptimizeTab::saveAs() {
     if (!validPresetName(name)) { QMessageBox::warning(this, tr("Save preset"), tr("Invalid name.")); return; }
     if (QFile::exists(presetsDir() + '/' + name + ".json") &&
         QMessageBox::question(this, tr("Save preset"), tr("Overwrite \"%1\"?").arg(name)) != QMessageBox::Yes) return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     QString err;
     if (!writeUserPreset(name, {{"values", values}, {"run", collectRun()}}, &err)) {
         QMessageBox::critical(this, tr("Save preset"), err);
@@ -2953,11 +2987,18 @@ void OptimizeTab::saveAs() {
 }
 
 void OptimizeTab::deleteSelected() {
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     const QString name = presetCombo_->currentData().toString();
     const QString file = presetsDir() + '/' + name + ".json";
     if (!QFile::exists(file)) return;
     const QString extra = builtin(name) ? tr("\n\nThe built-in version comes back.") : QString();
     if (QMessageBox::question(this, tr("Delete preset"), tr("Delete \"%1\"?").arg(name) + extra) != QMessageBox::Yes) return;
+    if (!unlock::Manager::instance().canWrite(session) || busy_) return;
+    if (storeHas(name) && optimizationHelperActive()) {
+        showStatus(tr("An optimization helper is still running. Wait for its process to exit before retrying."), theme::WARN);
+        return;
+    }
     if (const Builtin *b = builtin(name); b && gamePreset() == name) {
         // Still the game preset: centurion-gamemode reads the user's file and the approved store, never the
         // built-ins. Put the built-in back into both instead of leaving the ★ preset unreadable.
@@ -2971,7 +3012,10 @@ void OptimizeTab::deleteSelected() {
         });
         return;
     }
-    QFile::remove(file);
+    if (!QFile::remove(file)) {
+        QMessageBox::critical(this, tr("Delete preset"), tr("Could not remove '%1'.").arg(file));
+        return;
+    }
     if (gamePreset() == name && !builtin(name)) {
         QJsonObject cfg = readJsonFile(configFile());
         cfg.remove("game_preset");
@@ -3004,15 +3048,25 @@ void OptimizeTab::useForGames() {
     // A built-in copied for centurion-gamemode carries every row (the others at their boot-guard
     // defaults), the same state loading it in the tab shows.
     if (copy) p["values"] = withBootDefaults(p.value("values").toObject());
+    if (!unlock::Manager::instance().unlocked() && !storeFresh(name, p.value("values").toObject())) return;
     if (copy && !writeUserPreset(name, p, &err)) {
         QMessageBox::critical(this, tr("Use for games"), err);
         return;
     }
-    cfg["game_preset"] = name;
-    if (!writeJsonFile(configFile(), cfg, &err)) { QMessageBox::critical(this, tr("Use for games"), err); return; }
-    reloadPresets(name);
-    updateLaunchPreview();
     auto announce = [this, name] {
+        if (!storeFresh(name, presetObject(name).value("values").toObject())) {
+            showStatus(tr("The saved preset needs approval before it can be applied."), theme::WARN);
+            return;
+        }
+        auto config = readJsonFile(configFile());
+        config["game_preset"] = name;
+        QString error;
+        if (!writeJsonFile(configFile(), config, &error)) {
+            QMessageBox::critical(this, tr("Use for games"), error);
+            return;
+        }
+        reloadPresets(name);
+        updateLaunchPreview();
         showStatus(tr("★ \"%1\" is now the game preset. Hook centurion-gamemode into Lutris/Steam (Game launch tab).").arg(name), theme::OK, 10000);
     };
     // centurion-gamemode applies the root-owned approved copy, by name.
@@ -3633,6 +3687,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     const QJsonObject why = d.value("rationale").toObject();
     const QString goal = d.value("goal").toString();
 
+    const auto session = unlock::Manager::instance().writeSession();
     QDialog dlg(this);
     dlg.setObjectName(QStringLiteral("autotuneProgress"));
     dlg.setWindowTitle(tr("Autotune — %1").arg(d.value("goal_label").toString()));
@@ -3991,8 +4046,8 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     tabs->setCurrentWidget(recommendations);
 
     auto *bb = new QDialogButtonBox;
-    auto *save = exploreOnly ? nullptr : bb->addButton(tr("Save as preset…"), QDialogButtonBox::AcceptRole);
-    QPushButton *saveGame = !exploreOnly && goal == QLatin1String("gaming") ? bb->addButton(tr("Save + ★ use for games"), QDialogButtonBox::AcceptRole) : nullptr;
+    auto *save = exploreOnly || !session ? nullptr : bb->addButton(tr("Save as preset…"), QDialogButtonBox::AcceptRole);
+    QPushButton *saveGame = !exploreOnly && session && goal == QLatin1String("gaming") ? bb->addButton(tr("Save + ★ use for games"), QDialogButtonBox::AcceptRole) : nullptr;
     bb->addButton(tr("Close"), QDialogButtonBox::RejectRole);
     root->addWidget(bb);
     bool forGames = false;
@@ -4004,7 +4059,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         return;
     }
 
-    if (exploreOnly) return;
+    if (exploreOnly || !unlock::Manager::instance().canWrite(session)) return;
     bool ok = false;
     const QString name = QInputDialog::getText(this, tr("Save autotuned preset"),
         tr("Preset name (letters, digits, space, _ - .):"), QLineEdit::Normal, d.value("name").toString(), &ok).trimmed();
@@ -4012,6 +4067,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     if (!validPresetName(name)) { QMessageBox::warning(this, tr("Save preset"), tr("Invalid name.")); return; }
     if (QFile::exists(presetsDir() + '/' + name + ".json") &&
         QMessageBox::question(this, tr("Save preset"), tr("Overwrite \"%1\"?").arg(name)) != QMessageBox::Yes) return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     // What is saved is what the tab now holds (the user may have edited rows
     // while the report was open), plus the autotune record and summary.
     QJsonObject p{{"values", collectValues()}, {"run", collectRun()}, {"summary", preset.value("summary")}, {"autotune", preset.value("autotune")}};
@@ -4333,9 +4389,9 @@ void OptimizeTab::returnToBootDefaults() {
 
 void OptimizeTab::approvePreset(const QString &name, const QJsonObject &values, std::function<void()> then) {
     runOp({{"op", "preset_save"}, {"name", name}, {"values", values}}, tr("Approve preset"),
-          [then, name, values](const QJsonObject &res) {
+          [this, then](const QJsonObject &res) {
               if (!res.value(QStringLiteral("ok")).toBool()) return;
-              noteApproved(name, values);
+              reloadPresets();
               if (then) then();
           });
 }
@@ -4591,10 +4647,27 @@ QWidget *OptimizeTab::homePage(const QString &home) {
     return holder;
 }
 
+void OptimizeTab::refreshPresetApplyLock() {
+    if (!presetApply_) return;
+    const QString name = presetCombo_->currentData().toString();
+    const bool unlocked = unlock::Manager::instance().unlocked();
+    const bool approved = !busy_ && !name.isEmpty() && !unlocked
+        && storeFresh(name, presetObject(name).value("values").toObject());
+    const bool selectable = !busy_ && !name.isEmpty() && (unlocked || approved);
+    presetApply_->setEnabled(selectable);
+    presetLoad_->setEnabled(selectable);
+    presetDelete_->setEnabled(unlocked && !busy_ && !name.isEmpty()
+                             && QFile::exists(presetsDir() + '/' + name + ".json"));
+    const bool savedLocally = approved && QFile::exists(presetsDir() + '/' + name + ".json");
+    gameBtn_->setEnabled(!busy_ && !name.isEmpty() && (unlocked || savedLocally || name == gamePreset()));
+}
+
 void OptimizeTab::refreshEditorLock() {
+    refreshPresetApplyLock();
     const bool unlocked = unlock::Manager::instance().unlocked();
     const QString lockedHint = unlocked ? QString()
         : tr("Locked: unlock to write edited values. An approved preset can still be applied with \"Apply preset\".");
+    if (presetSave_) presetSave_->setEnabled(unlocked && !busy_);
     if (applyBtn_) { applyBtn_->setEnabled(unlocked && !busy_); applyBtn_->setToolTip(lockedHint); }
     for (QPushButton *button : std::as_const(homeApply_)) { button->setEnabled(unlocked && !busy_); button->setToolTip(lockedHint); }
     for (const Row &r : rows_) {
@@ -4612,7 +4685,6 @@ void OptimizeTab::setBusy(bool b) {
     groups_->setEnabled(!b);
     for (QWidget *h : std::as_const(homeHolders_)) h->setEnabled(!b);
     refreshEditorLock();
-    gameBtn_->setEnabled(!b);
     bootBtn_->setEnabled(!b);
     restoreBtn_->setEnabled(!b && active_);
     defaultsBtn_->setEnabled(!b);

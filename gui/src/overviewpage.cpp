@@ -46,6 +46,26 @@ QSettings guiSettings() {
     return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"), QSettings::IniFormat);
 }
 
+QString reviewKey(const QString &id) {
+    return QStringLiteral("health/overview_reviewed/") + id;
+}
+
+QByteArray reviewEvidence(QJsonObject card) {
+    const QString id = card.value(QStringLiteral("id")).toString();
+    if (id == QLatin1String("kernel") && card.value(QStringLiteral("newest")).toInteger() > 0) {
+        // The counts can decrease as old events age out of the rolling windows.
+        return QByteArray::number(card.value(QStringLiteral("newest")).toInteger());
+    }
+    // These values drift while the same day's usage or the same backup is displayed.
+    if (id == QLatin1String("dgpu")) {
+        card.remove(QStringLiteral("awake_pct"));
+        card.remove(QStringLiteral("hours"));
+    } else if (id == QLatin1String("backup") && card.contains(QStringLiteral("backup_at"))) {
+        card.remove(QStringLiteral("age_days"));
+    }
+    return QJsonDocument(card).toJson(QJsonDocument::Compact);
+}
+
 const char *levelColor(int level) {
     if (level == kAttention) return theme::DANGER;
     if (level == kWatch) return theme::WARN;
@@ -74,19 +94,13 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
                                    theme::experimentalEnabled() ? 13 : 18,
                                    theme::experimentalEnabled() ? 10 : 15);
     heroLayout->setSpacing(7);
-    auto *top = new QHBoxLayout;
     summary_ = new QLabel;
     summary_->setWordWrap(true);
     QFont titleFont = summary_->font();
     titleFont.setPointSize(titleFont.pointSize() + 5);
     titleFont.setBold(true);
     summary_->setFont(titleFont);
-    top->addWidget(summary_, 1);
-    auto *bRefresh = new QPushButton(tr("Check now"));
-    bRefresh->setToolTip(tr("Refresh recorded indicators without running a hardware stress test."));
-    connect(bRefresh, &QPushButton::clicked, this, &OverviewPage::refresh);
-    top->addWidget(bRefresh);
-    heroLayout->addLayout(top);
+    heroLayout->addWidget(summary_);
     counts_ = new QLabel;
     counts_->setWordWrap(true);
     counts_->setProperty("tone", "dim");
@@ -185,6 +199,11 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         if (!recommendedTarget_.isEmpty()) Q_EMIT openPage(recommendedTarget_);
     });
     adviceLayout->addWidget(recommendButton_);
+    recommendReviewButton_ = new QPushButton(tr("Mark reviewed"));
+    connect(recommendReviewButton_, &QPushButton::clicked, this, [this] { markReviewed(recommendedCard_); });
+    adviceLayout->addWidget(recommendReviewButton_);
+    recommendButton_->hide();
+    recommendReviewButton_->hide();
     outer->addWidget(recommend);
 
     auto *section = new QLabel(tr("CHECKED AREAS"));
@@ -255,7 +274,10 @@ void OverviewPage::layoutCards() {
 QJsonArray OverviewPage::cards() const { return QJsonDocument::fromJson(shown_).array(); }
 
 void OverviewPage::refresh() {
-    if (busy_) return;
+    if (busy_) {
+        refreshPending_ = true;
+        return;
+    }
     busy_ = true;
     QSettings st = guiSettings();
     QJsonArray dirs;
@@ -276,6 +298,10 @@ void OverviewPage::refresh() {
     userhelper::run(req, this, [this](const QJsonObject &r) {
         busy_ = false;
         onReply(r);
+        if (refreshPending_) {
+            refreshPending_ = false;
+            refresh();
+        }
     });
 }
 
@@ -284,13 +310,54 @@ void OverviewPage::onReply(const QJsonObject &r) {
         status_->setText(tr("Could not read the logs: %1").arg(r.value(QStringLiteral("error")).toString()));
         return;
     }
-    const QJsonArray cards = r.value(QStringLiteral("cards")).toArray();
+    latestCards_ = r.value(QStringLiteral("cards")).toArray();
+    status_->setText(tr("Last checked %1 · Only logged and available indicators are assessed")
+                         .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm"))));
+    updateCards();
+}
+
+void OverviewPage::updateCards() {
+    const QSettings settings = guiSettings();
+    const qint64 uncleanSeen = settings.value(QStringLiteral("health/unclean_seen")).toLongLong();
+    QJsonArray cards;
+    worst_ = kNoData;
+    int normal = 0, watch = 0, attention = 0, unknown = 0, reviewed = 0;
+    for (const QJsonValue &value : latestCards_) {
+        QJsonObject card = value.toObject();
+        const QString id = card.value(QStringLiteral("id")).toString();
+        int level = card.value(QStringLiteral("level")).toInt(kNoData);
+        bool seen = false;
+        if (level > kOk && id == QLatin1String("unclean")) {
+            const qint64 newest = card.value(QStringLiteral("newest")).toInteger();
+            seen = newest > 0 && newest <= uncleanSeen;
+            if (seen) {
+                card.insert(QStringLiteral("reviewed"), card.value(QStringLiteral("reviewed")).toInt()
+                            + card.value(QStringLiteral("unclean")).toInt());
+                card.insert(QStringLiteral("unclean"), 0);
+            }
+        } else if (level > kOk) {
+            seen = settings.value(reviewKey(id)).toByteArray() == reviewEvidence(card);
+        }
+        if (id == QLatin1String("unclean") && level == kOk)
+            seen = card.value(QStringLiteral("unclean")).toInt() == 0
+                && card.value(QStringLiteral("reviewed")).toInt() > 0;
+        if (seen) {
+            ++reviewed;
+            level = kOk;
+            card.insert(QStringLiteral("level"), level);
+            card.insert(QStringLiteral("acknowledged"), true);
+        } else if (level == kOk) ++normal;
+        else if (level == kWatch) ++watch;
+        else if (level == kAttention) ++attention;
+        else ++unknown;
+        worst_ = std::max(worst_, level);
+        cards.append(card);
+    }
     const QByteArray key = QJsonDocument(cards).toJson(QJsonDocument::Compact);
     if (key != shown_) {
         shown_ = key;
         rebuildCards(cards);
     }
-    worst_ = r.value(QStringLiteral("worst")).toInt(kNoData);
     QString text;
     switch (worst_) {
     case kAttention: text = tr("A problem needs attention"); break;
@@ -300,18 +367,10 @@ void OverviewPage::onReply(const QJsonObject &r) {
     }
     summary_->setText(text);
     summary_->setStyleSheet(QStringLiteral("color:%1").arg(QString::fromLatin1(levelColor(worst_))));
-    int normal = 0, watch = 0, attention = 0, unknown = 0;
-    for (const QJsonValue &v : cards) {
-        const int level = v.toObject().value(QStringLiteral("level")).toInt(kNoData);
-        if (level == kOk) ++normal;
-        else if (level == kWatch) ++watch;
-        else if (level == kAttention) ++attention;
-        else ++unknown;
-    }
-    counts_->setText(tr("%1 normal  ·  %2 to review  ·  %3 needing attention  ·  %4 not checked")
-                         .arg(normal).arg(watch).arg(attention).arg(unknown));
-    status_->setText(tr("Last checked %1 · Only logged and available indicators are assessed")
-                         .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm"))));
+    QString counts = tr("%1 normal  ·  %2 to review  ·  %3 needing attention  ·  %4 not checked")
+                         .arg(normal).arg(watch).arg(attention).arg(unknown);
+    if (reviewed > 0) counts += tr("  ·  %1 reviewed").arg(reviewed);
+    counts_->setText(counts);
     showRecommendation(cards);
     Q_EMIT worstChanged(worst_);
 }
@@ -324,6 +383,8 @@ void OverviewPage::showRecommendation(const QJsonArray &cards) {
         const int level = c.value(QStringLiteral("level")).toInt(kNoData);
         if (level > highest) { selected = c; highest = level; }
     }
+    recommendedCard_ = selected;
+    recommendReviewButton_->setVisible(!selected.isEmpty());
     if (selected.isEmpty()) {
         recommendedTarget_.clear();
         recommendButton_->setVisible(false);
@@ -356,7 +417,8 @@ void OverviewPage::showRecommendation(const QJsonArray &cards) {
 
 void OverviewPage::rebuildCards(const QJsonArray &cards) {
     while (QLayoutItem *item = grid_->takeAt(0)) {
-        delete item->widget();
+        item->widget()->hide();
+        item->widget()->deleteLater();
         delete item;
     }
     cards_.clear();
@@ -382,7 +444,8 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         titleFont.setBold(true);
         title->setFont(titleFont);
         head->addWidget(title, 1);
-        auto *tag = new QLabel(levelWord(level));
+        auto *tag = new QLabel(c.value(QStringLiteral("acknowledged")).toBool()
+                              ? tr("Reviewed") : levelWord(level));
         tag->setStyleSheet(QStringLiteral("color:%1;font-weight:600").arg(QString::fromLatin1(levelColor(level))));
         head->addWidget(tag);
         col->addLayout(head);
@@ -393,14 +456,9 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         col->addWidget(body);
         auto *buttons = new QHBoxLayout;
         buttons->addStretch(1);
-        if (id == QLatin1String("unclean") && level > kOk) {
-            const qint64 newest = c.value(QStringLiteral("newest")).toInteger();
+        if (level > kOk) {
             auto *reviewed = new QPushButton(tr("Mark reviewed"));
-            reviewed->setToolTip(tr("Acknowledges these shutdowns; does not repair the cause. New shutdowns will appear again."));
-            connect(reviewed, &QPushButton::clicked, this, [this, newest] {
-                guiSettings().setValue(QStringLiteral("health/unclean_seen"), newest);
-                refresh();
-            });
+            connect(reviewed, &QPushButton::clicked, this, [this, c] { markReviewed(c); });
             buttons->addWidget(reviewed);
         }
         auto *show = new QPushButton(tr("View details"));
@@ -411,6 +469,32 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         cards_.append(card);
     }
     layoutCards();
+}
+
+void OverviewPage::markReviewed(QJsonObject card) {
+    if (card.value(QStringLiteral("level")).toInt(kNoData) <= kOk) return;
+    const QString id = card.value(QStringLiteral("id")).toString();
+    QMessageBox confirm(QMessageBox::Question, tr("Mark reviewed"),
+                        tr("Are you sure you want to mark this warning as reviewed?\n%1").arg(cardTitle(id)),
+                        QMessageBox::Yes | QMessageBox::No, this);
+    confirm.setTextFormat(Qt::PlainText);
+    confirm.setDefaultButton(QMessageBox::No);
+    if (confirm.exec() != QMessageBox::Yes) return;
+
+    QSettings settings = guiSettings();
+    if (id == QLatin1String("unclean")) {
+        const QString key = QStringLiteral("health/unclean_seen");
+        settings.setValue(key, std::max(settings.value(key).toLongLong(),
+                                       card.value(QStringLiteral("newest")).toInteger()));
+    } else {
+        settings.setValue(reviewKey(id), reviewEvidence(card));
+    }
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        QMessageBox::warning(this, tr("Mark reviewed"), tr("Could not save the review."));
+        return;
+    }
+    updateCards();
 }
 
 void OverviewPage::report() {

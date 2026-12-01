@@ -6313,6 +6313,24 @@ Bir yorumlayıcıyla (python, node, bash) çalışan betik o yorumlayıcı olara
     <context>
         <name>OverviewPage</name>
         <message>
+            <source>Reviewed</source>
+            <translation>İncelendi</translation>
+        </message>
+        <message>
+            <source>  ·  %1 reviewed</source>
+            <translation>  ·  %1 incelendi</translation>
+        </message>
+        <message>
+            <source>Are you sure you want to mark this warning as reviewed?
+%1</source>
+            <translation>Bu uyarıyı incelendi olarak işaretlemek istediğinizden emin misiniz?
+%1</translation>
+        </message>
+        <message>
+            <source>Could not save the review.</source>
+            <translation>İnceleme durumu kaydedilemedi.</translation>
+        </message>
+        <message>
             <source>Mark reviewed</source>
             <translation>İncelendi olarak işaretle</translation>
         </message>
@@ -6871,6 +6889,7 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message><source>Unlock Centurion to save the scene changes before applying.</source><translation>Uygulamadan önce sahne değişikliklerini kaydetmek için Centurion kilidini açın.</translation></message>
         <message><source>Automatic app and game rules…</source><translation>Otomatik uygulama ve oyun kuralları…</translation></message>
         <message><source>Temporarily switch power profiles on AC while an app or GameMode game runs.</source><translation>Adaptör takılıyken bir uygulama veya GameMode oyunu çalıştığı sürece güç profilini geçici olarak değiştir.</translation></message>
         <message><source>Save to update the desktop shortcut.</source><translation>Masaüstü kısayolunu güncellemek için kaydedin.</translation></message>
@@ -12507,6 +12526,14 @@ SHA-256: %2</translation>
         <message>
             <source>Game uclamp maximum</source>
             <translation>Oyun uclamp üst sınırı</translation>
+        </message>
+        <message>
+            <source>Minimum scheduler utilization for the game. Raising it can increase power use.</source>
+            <translation>Oyun için zamanlayıcı kullanımının alt sınırı. Yükseltmek güç tüketimini artırabilir.</translation>
+        </message>
+        <message>
+            <source>Caps scheduler utilization, which can sharply reduce performance. The frequency depends on the CPU driver, governor and workload.</source>
+            <translation>Zamanlayıcı kullanımına üst sınır koyar ve performansı belirgin biçimde düşürebilir. Frekans, işlemci sürücüsüne, frekans yönetim politikasına ve iş yüküne bağlıdır.</translation>
         </message>
         <message>
             <source>Protect game memory</source>
@@ -27487,6 +27514,8 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
     </context>
     <context>
         <name>SceneEngine</name>
+        <message><source>Unlock Centurion to change a saved scene.</source><translation>Kayıtlı bir sahneyi değiştirmek için Centurion kilidini açın.</translation></message>
+        <message><source>Preset '%1' needs approval. Apply the scene once from the unlocked window.</source><translation>'%1' hazır ayarının onaylanması gerekiyor. Kilidi açıp sahneyi bir kez uygulayın.</translation></message>
         <message>
             <source>Started</source>
             <translation>Başlatıldı</translation>
@@ -27786,8 +27815,7 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
     <name>BootAdvisor</name>
     <message><source>Let supported AMD CPUs select performance within the limits requested by the operating system.</source><translation>Desteklenen AMD işlemcilerin, işletim sisteminin istediği sınırlar içinde performans düzeyi seçmesine izin verir.</translation></message>
     <message><source>Let the CPU scaling governor request a desired performance level on supported AMD systems.</source><translation>Desteklenen AMD sistemlerinde işlemci ölçekleme yöneticisinin istenen performans düzeyini belirlemesine izin verir.</translation></message>
-    <message><source>%1 · Risk</source><translation>%1 · Riskli</translation></message>
-    <message><source>Risk options are opt-in. Test one change at a time and keep a known-good boot entry. Replace conflicting values already in the boot entry.</source><translation>Riskli seçenekleri elle seçin. Her açılışta tek bir değişiklik deneyin ve çalışan bir açılış girdisini saklayın. Girdideki çakışan değerleri değiştirin.</translation></message>
+    <message><source>Use caution with options marked ! in red. Test one change at a time and keep a known-good boot entry. Replace conflicting values already in the boot entry.</source><translation>Kırmızı ! işaretli seçenekleri dikkatli kullanın. Her seferinde tek bir değişiklik deneyin ve çalıştığı doğrulanmış bir açılış girdisini saklayın. Açılış girdisindeki çakışan değerleri değiştirin.</translation></message>
     <message><source>Use the throughput-oriented preemption mode on PREEMPT_DYNAMIC kernels. Interactive latency can increase.</source><translation>PREEMPT_DYNAMIC çekirdeklerinde aktarım hızı odaklı kesme modunu kullanır. Etkileşim gecikmesi artabilir.</translation></message>
     <message><source>Keep the scheduler tick running on idle CPUs to diagnose timing issues. Idle power and wakeups may rise.</source><translation>Zamanlama sorunlarını incelemek için boşta işlemcilerde zamanlayıcı vuruşunu açık tutar. Boşta güç tüketimi ve uyanmalar artabilir.</translation></message>
     <message><source>Disable automatic anonymous transparent huge pages. Compare latency and memory overhead on the same workload.</source><translation>Anonim bellek için otomatik şeffaf büyük sayfaları kapatır. Gecikmeyi ve bellek yükünü aynı iş yükünde karşılaştırın.</translation></message>
@@ -29039,6 +29067,15 @@ Yine de kaydedilsin mi?</translation>
         <message><source>Revert unavailable: no reset callback.</source><translation>Geri dönüş kullanılamıyor: sıfırlama işlevi yok.</translation></message>
     </context>
 <context><name>NvRegDialog</name>
+        <message><source>Refresh</source><translation>Yenile</translation></message>
+        <message><source>Cannot read driver options: %1</source><translation>Sürücü seçenekleri okunamadı: %1</translation></message>
+        <message><source>Centurion writes only &lt;b&gt;%1&lt;/b&gt;. Modprobe combines options in filename order. For repeated options, a later file or the kernel command line can override this file. Leave a field on &lt;i&gt;Use external setting&lt;/i&gt; or &lt;i&gt;Not set&lt;/i&gt; to omit it from Centurion’s file. Changes apply the next time the module loads. Rebuild the initramfs if it includes NVIDIA modules.%2</source><translation>Centurion yalnızca &lt;b&gt;%1&lt;/b&gt; dosyasına yazar. Modprobe seçenekleri dosya adı sırasına göre birleştirir. Bir seçenek yinelenirse daha sonra okunan dosya veya çekirdek komut satırı öncelik kazanabilir. Seçeneği Centurion dosyasına yazmamak için &lt;i&gt;Dış ayarı kullan&lt;/i&gt; veya &lt;i&gt;Ayarlanmadı&lt;/i&gt; durumunda bırakın. Değişiklikler modül bir sonraki yüklendiğinde uygulanır. Initramfs NVIDIA modüllerini içeriyorsa yeniden oluşturun.%2</translation></message>
+        <message><source>&lt;br&gt;&lt;b&gt;The nvidia module is not loaded.&lt;/b&gt;</source><translation>&lt;br&gt;&lt;b&gt;nvidia modülü yüklü değil.&lt;/b&gt;</translation></message>
+        <message><source>Installed driver options could not be verified. Configured values are shown read-only.</source><translation>Kurulu sürücünün seçenekleri doğrulanamadı. Yapılandırılmış değerler salt okunur gösteriliyor.</translation></message>
+        <message><source>Last configured value: %1 (%2)</source><translation>Son yapılandırılan değer: %1 (%2)</translation></message>
+        <message><source>Not set</source><translation>Ayarlanmadı</translation></message>
+        <message><source>Use external setting (%1)</source><translation>Dış ayarı kullan (%1)</translation></message>
+        <message><source>Centurion’s file was removed. External settings and driver defaults apply on the next load.</source><translation>Centurion dosyası kaldırıldı. Dış ayarlar ve sürücü varsayılanları modülün bir sonraki yüklenmesinde uygulanır.</translation></message>
         <message><source>Driver option discovery failed.</source><translation>Sürücü seçenekleri keşfedilemedi.</translation></message>
         <message><source>Saved options are unavailable in the installed driver. Apply is disabled to avoid deleting them.</source><translation>Kayıtlı seçenekler kurulu sürücüde bulunamadı. Silinmelerini önlemek için Uygula devre dışı.</translation></message>
         <message><source>Read-only (unsupported type)</source><translation>Salt okunur (desteklenmeyen tür)</translation></message>

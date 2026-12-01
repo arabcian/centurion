@@ -162,6 +162,8 @@ pub fn payload_digest(req: &Value) -> String {
     hex(&crate::bootlogo::sha256(v.to_string().as_bytes()))
 }
 
+const APPROVAL_REQUIRED: &str = "this scene step has values that were not approved yet: apply the scene (or profile) once from the unlocked Centurion window";
+
 #[derive(Debug, PartialEq)]
 enum Verdict { Allow, Approve(String) }
 
@@ -172,7 +174,11 @@ fn decide(pin_set: bool, grant: Option<&Value>, uid: u32, chain: impl Fn(i32, u6
     if !pin_set { return Err("no unlock PIN is set: set one in Centurion (the lock button), then unlock to write new values"); }
     // The root-owned approval belongs to the authenticated uid and survives GUI restarts.
     // A manual apply can request approval too: replay an existing entry before checking the PIN grant.
-    if req["scene"] == true && approved(&payload_digest(req)) { return Ok(Verdict::Allow); }
+    let scene_digest = (req["scene"] == true).then(|| payload_digest(req));
+    if let Some(digest) = &scene_digest {
+        if approved(digest) { return Ok(Verdict::Allow); }
+        if req["approve"] != true { return Err(APPROVAL_REQUIRED); }
+    }
     let Some(g) = grant else { return Err("Centurion is locked: unlock it with your PIN (the lock button) to write new values") };
     let (Some(gpid), Some(gstart), Some(guid)) = (g["pid"].as_i64(), g["start"].as_u64(), g["uid"].as_u64()) else {
         return Err("Centurion is locked: unlock it with your PIN");
@@ -181,13 +187,8 @@ fn decide(pin_set: bool, grant: Option<&Value>, uid: u32, chain: impl Fn(i32, u6
         return Err("only the Centurion window that was unlocked with the PIN can write new values");
     }
     let window_open = g["scenes_only"] != true;
-    if req["scene"] != true {
-        return if window_open { Ok(Verdict::Allow) }
-               else { Err("Centurion is locked (the window was closed): unlock it with your PIN to write new values") };
-    }
-    let d = payload_digest(req);
-    if req["approve"] == true && window_open { return Ok(Verdict::Approve(d)); }
-    Err("this scene step has values that were not approved yet: apply the scene (or profile) once from the unlocked Centurion window")
+    if !window_open { return Err("Centurion is locked (the window was closed): unlock it with your PIN to write new values"); }
+    Ok(scene_digest.map_or(Verdict::Allow, Verdict::Approve))
 }
 
 fn approved_list(uid: u32) -> Vec<String> {
@@ -394,7 +395,7 @@ mod tests {
         assert_eq!(decide(true, Some(&open), 1000, gui, &step, known), Ok(Verdict::Allow));
         assert_eq!(decide(true, None, 1000, gui, &step, known), Ok(Verdict::Allow));
         assert_eq!(decide(true, None, 1000, gui, &user_started, known), Ok(Verdict::Allow));
-        assert!(decide(true, None, 1000, gui, &edited, known).is_err());
+        assert_eq!(decide(true, None, 1000, gui, &edited, known), Err(APPROVAL_REQUIRED));
         assert!(decide(true, None, 1001, gui, &step, none).is_err());
         // Someone edited the file: new values, not approved, refused even while the window is open.
         assert!(decide(true, Some(&closed), 1000, gui, &edited, known).is_err());

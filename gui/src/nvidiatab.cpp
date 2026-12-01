@@ -756,7 +756,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
         root->addWidget(ctl);
     }
     actionButtons_ = {bSave, bDef, bApplyProf, bDel, bLock, bUnlock, bCap, bUncap, readBtn_, bValidate, bApply, resetBtn_, bResetAll};
-    for (auto *button : {bSave, bDef, bLock, bCap, bApply}) button->setProperty("requiresUnlock", true);
+    for (auto *button : {bSave, bDef, bLock, bCap, bApply, bDel}) button->setProperty("requiresUnlock", true);
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { setBusy(busy_); });
     setBusy(false);
 
@@ -1572,11 +1572,14 @@ void NvidiaTab::applyProfileToUi(const QJsonObject &data, const QString &name) {
 }
 
 void NvidiaTab::saveProfileAs() {
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     if (!curveReadbackValid_) { log(tr("Read a valid curve before saving edits.")); return; }
     bool ok = false;
     const QString name = QInputDialog::getText(this, "Profile Name", "Enter profile name:", QLineEdit::Normal,
                                                profiles_->currentData().toString(), &ok).trimmed();
     if (!ok || name.isEmpty()) return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     QJsonObject deltas;
     for (int i = 0; i < base_.size(); ++i)
         if (const int o = offsetOf(i)) deltas.insert(QString::number(pointIds_.at(i)), qint64(o) * 1000);
@@ -1608,11 +1611,14 @@ void NvidiaTab::toggleDefault() {
 }
 
 void NvidiaTab::deleteProfile() {
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     const QString name = profiles_->currentData().toString();
     if (name.isEmpty()) return;
     if (QMessageBox::question(this, "Delete Profile", "Delete profile '" + name + "'? This cannot be undone.",
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     runHelper({{"op", "delete_nvcurve_profile"}, {"name", name}}, QString(), "Could not delete '" + name + "'",
               [this](bool, const QJsonObject &) { refreshProfiles(); });
 }

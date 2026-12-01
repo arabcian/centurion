@@ -94,7 +94,7 @@ const STORE_DIR: &str = "/etc/centurion/presets";
 
 /// The approved (root-owned) copy of a preset's values. tune-profile-helper applies from it by name.
 fn store_values(name: &str) -> Option<Value> {
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(format!("{STORE_DIR}/{name}.json")).ok()?).ok()?;
+    let v: Value = serde_json::from_str(&centurion_helpers::read_root_file(&format!("{STORE_DIR}/{name}.json"), 256 * 1024)?).ok()?;
     v["values"].is_object().then(|| v["values"].clone())
 }
 
@@ -842,7 +842,7 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
             let mut details = Vec::new();
             let sysfs = (|| -> Result<(), String> {
                 if batch.is_empty() { return Ok(()); }
-                let v = pkexec_helper(&format!("{HELPER_DIR}/fwattr-helper"), &json!(batch))?;
+                let v = pkexec_helper(&format!("{HELPER_DIR}/fwattr-helper"), &json!({"scene": true, "batch": batch}))?;
                 if v["ok"] == true { return Ok(()); }
                 let bad: Vec<&str> = v["results"].as_array().into_iter().flatten()
                     .filter(|x| x["ok"] != true).filter_map(|x| x["error"].as_str()).collect();
@@ -856,7 +856,7 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
                 if !nvidia_usable() {
                     return Ok(format!("{} GPU value(s) skipped (NVIDIA dGPU is off)", wmi.len()));
                 }
-                let v = pkexec_helper(&format!("{HELPER_DIR}/legion-gpu-helper"), &json!({"op": "apply", "values": wmi}))?;
+                let v = pkexec_helper(&format!("{HELPER_DIR}/legion-gpu-helper"), &json!({"op": "apply", "values": wmi, "scene": true}))?;
                 if v["ok"] != true { return Err(v["error"].as_str().unwrap_or("failed").into()); }
                 Ok(format!("{} GPU value(s) (WMI)", wmi.len()))
             };
@@ -951,7 +951,7 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
         if current_platform_profile().as_deref() != Some("custom") {
             line("Fan curve", Ok("skipped (not the Custom power profile)".into()));
         } else {
-            let v = pkexec_helper(&format!("{HELPER_DIR}/legion-profile-helper"), &json!({"fan_table": "set", "levels": lv}))
+            let v = pkexec_helper(&format!("{HELPER_DIR}/legion-profile-helper"), &json!({"fan_table": "set", "levels": lv, "scene": true}))
                 .unwrap_or_else(|e| json!({"ok": false, "error": e}));
             line("Fan curve", if v["ok"] == true { Ok("table written".into()) } else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) });
         }
@@ -1002,7 +1002,7 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
         line("keyboard light", if v["ok"] == true { Ok(format!("level {n}")) } else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) });
     }
     if let Some(on) = s["panel_od"].as_bool() {
-        let v = pkexec_helper(&format!("{HELPER_DIR}/legion-gpu-helper"), &json!({"op": "set_panel_od", "on": on}))
+        let v = pkexec_helper(&format!("{HELPER_DIR}/legion-gpu-helper"), &json!({"op": "set_panel_od", "on": on, "scene": true}))
             .unwrap_or_else(|e| json!({"ok": false, "error": e}));
         line("panel Over Drive", if v["ok"] == true { Ok(if on { "on".into() } else { "off".into() }) }
                                  else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) });
@@ -1131,37 +1131,37 @@ fn gpu_deferred(name: &str, token: &str) -> i32 {
 
 // ── undervolt ("GAMING" curve presets) ──────────────────────────────────────
 
-/// Ryzen Curve Optimizer profile → ryzen-co-helper, like the GUI: the per-core batch
-/// resets every core to 0 first, so the all-core offset is sent only without per-core values.
-fn apply_ryzen(path: &Path) -> Result<(), String> {
-    let p = read_json(path).ok_or_else(|| format!("cannot read {}", path.display()))?;
-    let helper = format!("{HELPER_DIR}/ryzen-co-helper");
-    let call = |op: &str, params: Value| -> Result<(), String> {
-        let v = pkexec_helper(&helper, &json!({"op": op, "params": params}))?;
-        for r in v["results"].as_array().into_iter().flatten().filter(|r| r["ok"] != true) {
-            log!("  CCD{}/S{}: {}", r["ccd"], r["core"], r["message"].as_str().unwrap_or("failed"));
-        }
-        if v["ok"] == true { Ok(()) } else {
-            Err(v["error"].as_str().or(v["message"].as_str()).unwrap_or("failed").to_owned())
-        }
-    };
-    // Slots on a CCD that is not there (profile from another topology) are skipped, like the GUI does.
-    // Counted like the GUI (a parked CCD still has its SMU slots): with CCD1 parked its per-core
-    // offsets used to be dropped here while the GUI's scene apply sent them.
-    let ccds = tune::ccd_count() as i64;
+/// Build the same saved-profile request as SceneEngine::applyCpuProfile.
+fn ryzen_profile_request(p: &Value, name: &str, ccds: usize) -> Option<Value> {
+    let ccds = ccds.max(1) as i64;
     let entries: Vec<Value> = p["cores"].as_array().into_iter().flatten()
         .filter(|c| c["disabled"] != true && c["coper"].is_i64() && c["ccx"].as_i64().unwrap_or(0) == 0)
         .filter_map(|c| {
-            let ccd = c["ccd"].as_i64()?;
-            let core = c["slot"].as_i64().or_else(|| c["core"].as_i64())?;
-            (ccds == 0 || ccd < ccds).then(|| json!({"ccd": ccd, "ccx": 0, "core": core, "coper": c["coper"]}))
+            let ccd = c["ccd"].as_i64().unwrap_or(0);
+            let core = if c.get("slot").is_some() { c["slot"].as_i64() } else { c["core"].as_i64() }?;
+            (ccd < ccds && core >= 0).then(|| json!({"ccd": ccd, "ccx": 0, "core": core, "coper": c["coper"]}))
         })
         .collect();
-    let coall = p["coall"].as_i64();
-    if coall.is_none() && entries.is_empty() { return Err("profile contains no offsets".into()); }
-    if !entries.is_empty() { call("set_coper_batch", json!({"entries": entries}))?; }
-    else if let Some(v) = coall { call("set_coall", json!({"value": v}))?; }
-    Ok(())
+    // The per-core batch resets every core first, so use the all-core value
+    // only if there are no per-core offsets to apply.
+    if entries.is_empty() {
+        let value = p["coall"].as_i64()?;
+        return Some(json!({"op": "set_coall", "scene": true, "params": {"value": value, "profile": name}}));
+    }
+    Some(json!({"op": "set_coper_batch", "scene": true, "params": {"entries": entries, "profile": name}}))
+}
+
+fn apply_ryzen(path: &Path) -> Result<(), String> {
+    let p = read_json(path).ok_or_else(|| format!("cannot read {}", path.display()))?;
+    let name = path.file_stem().and_then(|n| n.to_str()).ok_or("invalid Ryzen profile name")?;
+    let request = ryzen_profile_request(&p, name, tune::ccd_count()).ok_or("profile contains no offsets")?;
+    let v = pkexec_helper(&format!("{HELPER_DIR}/ryzen-co-helper"), &request)?;
+    for r in v["results"].as_array().into_iter().flatten().filter(|r| r["ok"] != true) {
+        log!("  CCD{}/S{}: {}", r["ccd"], r["core"], r["message"].as_str().unwrap_or("failed"));
+    }
+    if v["ok"] == true { Ok(()) } else {
+        Err(v["error"].as_str().or(v["message"].as_str()).unwrap_or("failed").to_owned())
+    }
 }
 
 /// Intel undervolt profile (Intel Undervolt tab format) → intel-uv-helper.
@@ -1169,7 +1169,7 @@ fn apply_ryzen(path: &Path) -> Result<(), String> {
 /// instead of writing its own boot profile's limits over it at the next interval.
 fn apply_intel(path: &Path, hold: bool) -> Result<(), String> {
     let p = read_json(path).ok_or_else(|| format!("cannot read {}", path.display()))?;
-    let v = pkexec_helper(&format!("{HELPER_DIR}/intel-uv-helper"), &json!({"op": "apply", "profile": p, "hold": hold}))?;
+    let v = pkexec_helper(&format!("{HELPER_DIR}/intel-uv-helper"), &json!({"op": "apply", "profile": p, "hold": hold, "scene": true}))?;
     for r in v["results"].as_array().into_iter().flatten().filter(|r| r["ok"] != true) {
         log!("  {}: {}", r["what"].as_str().unwrap_or("?"), r["message"].as_str().unwrap_or("failed"));
     }
@@ -1310,6 +1310,14 @@ fn prepare_run(preset: &Value, parked: Option<&str>) {
     let weight = run["cpu_weight"].as_u64().filter(|w| (1..=10_000).contains(w));
     let uclamp_min = run["uclamp_min"].as_u64().filter(|n| *n <= 1024);
     let uclamp_max = run["uclamp_max"].as_u64().filter(|n| *n <= 1024);
+    // Presets written by older GUI versions could have inverted bounds.
+    let uclamp_min = match (uclamp_min, uclamp_max) {
+        (Some(min), Some(max)) if min > max => {
+            log!("centurion-gamemode: game uclamp minimum exceeds maximum; using the maximum as both bounds");
+            Some(max)
+        }
+        (min, _) => min,
+    };
     let memory_low_mb = run["memory_low_mb"].as_u64().filter(|n| *n <= 65536);
     // Share of the L3 cache kept for the game (resctrl); everything else gets the remainder while it runs.
     let l3_reserve = run["l3_reserve_pct"].as_u64().filter(|n| (10..=90).contains(n));
@@ -1774,6 +1782,23 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn game_ryzen_curve_reuses_gui_scene_approval() {
+        use centurion_helpers::unlock::payload_digest;
+        let profile = json!({"coall": -10, "cores": [
+            {"ccd": 0, "slot": 4, "coper": -20},
+            {"ccd": 1, "slot": 3, "coper": -25},
+            {"ccd": 0, "slot": 5, "coper": -25, "disabled": true}
+        ]});
+        let gui = json!({"op": "set_coper_batch", "scene": true, "approve": true, "params": {
+            "entries": [{"ccd": 0, "ccx": 0, "core": 4, "coper": -20}], "profile": "GAMING"
+        }});
+        let request = ryzen_profile_request(&profile, "GAMING", 1).unwrap();
+        assert_eq!(request["scene"], true);
+        assert_eq!(payload_digest(&request), payload_digest(&gui));
+        assert_ne!(payload_digest(&ryzen_profile_request(&profile, "GAMING", 2).unwrap()), payload_digest(&gui));
+    }
+
     #[test]
     fn auto_switch_waits_on_every_owner_and_guard() {
         let base = AutoInputs { gui_running: Some(false), auto_enabled: true, target: Some("Battery".into()),

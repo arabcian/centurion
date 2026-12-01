@@ -465,6 +465,7 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
     auto *service = new QPushButton(tr("Boot Service Inspector…"));
     connect(service, &QPushButton::clicked, this, [this] { inspectBootService(this); });
     v->addWidget(service);
+    v->addWidget(muted(tr("Use caution with options marked ! in red. Test one change at a time and keep a known-good boot entry. Replace conflicting values already in the boot entry.")));
 
     // Same column widths in every section, so names / states line up across boxes.
     QList<QLabel *> nameLabels, statusLabels;
@@ -478,9 +479,16 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         for (Item &it : items_) {
             if (it.group != group || !it.applicable()) continue;
             it.box = new QCheckBox;
-            auto *name = new QLabel(it.caution ? tr("%1 · Risk").arg(it.text) : it.text);
+            auto *name = new QLabel(it.text);
             name->setTextFormat(Qt::PlainText);
-            name->setStyleSheet(QStringLiteral("font-family: monospace; color: %1;").arg(it.caution ? theme::WARN : theme::FG));
+            name->setStyleSheet(QStringLiteral("font-family: monospace;"));
+            if (it.caution) {
+                name->setTextFormat(Qt::RichText);
+                theme::setLiveSheet(name, [name, text = it.text.toHtmlEscaped()] {
+                    name->setText(QStringLiteral("%1 <b style='color:%2'>!</b>").arg(text, theme::DANGER));
+                    return QStringLiteral("font-family: monospace;");
+                });
+            }
             nameLabels << name;
             it.status = new QLabel;
             statusLabels << it.status;
@@ -524,7 +532,6 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         l->addLayout(row);
         v->addWidget(box);
     };
-    v->addWidget(muted(tr("Risk options are opt-in. Test one change at a time and keep a known-good boot entry. Replace conflicting values already in the boot entry.")));
     out("Add to the kernel command line", cmdOut_,
         "GRUB: append to GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then grub-mkconfig -o /boot/grub/grub.cfg.  "
         "systemd-boot / UKI (installkernel, dracut): /etc/kernel/cmdline, then reinstall the kernel.  "

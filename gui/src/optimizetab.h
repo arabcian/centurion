@@ -37,7 +37,7 @@ public:
 
     /// Built-in and user presets, as shown in the combo (tray menu).
     QStringList presetNames() const;
-    QString presetDisplayName(const QString &name) const;
+    QString presetDisplayName(const QString &name, bool *approved = nullptr) const;
     /// Read-only focus request, also supported before first describe.
     void navigateSetting(const QString &key);
     /// Saved or built-in preset by name (file I/O only, no UI); {} if unknown.
@@ -65,8 +65,6 @@ public:
     QString gamePreset() const;
     /// The root-owned approved copy of `name` exists and still holds `values`.
     static bool storeFresh(const QString &name, const QJsonObject &values);
-    /// Records what was just approved for `name` (after a successful preset_save).
-    static void noteApproved(const QString &name, const QJsonObject &values);
 
     static QString presetsDir();
     static QString configFile();
@@ -209,6 +207,7 @@ private:
     void approvePreset(const QString &name, const QJsonObject &values, std::function<void()> then);
     QMap<QString, QPushButton *> homeApply_;
     void refreshEditorLock();
+    void refreshPresetApplyLock();
     void setBusy(bool b);
     void showStatus(const QString &msg, const char *color = nullptr, int ms = 6000);
 
@@ -229,6 +228,8 @@ private:
     QLabel *conflictBanner_ = nullptr;  // hardware policy and swap tier diagnostics (read-only)
     SceneEngine *scenes_ = nullptr;
     QPushButton *defaultsBtn_ = nullptr;
+    QPushButton *presetSave_ = nullptr, *presetApply_ = nullptr;
+    QPushButton *presetLoad_ = nullptr, *presetDelete_ = nullptr;
     QPushButton *restoreBtn_ = nullptr, *applyBtn_ = nullptr, *gameBtn_ = nullptr, *bootBtn_ = nullptr, *bootClear_ = nullptr;
     QComboBox *presetCombo_ = nullptr, *affinity_ = nullptr, *autoGoal_ = nullptr, *autoMode_ = nullptr;
     QPushButton *autoBtn_ = nullptr, *autoExploreBtn_ = nullptr;

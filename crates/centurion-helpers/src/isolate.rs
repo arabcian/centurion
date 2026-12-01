@@ -84,20 +84,21 @@ pub fn setup(cpus: &[usize], weight: Option<u32>, uclamp_min: Option<u32>, uclam
     let cpu_needed = weight.is_some() || uclamp_min.is_some() || uclamp_max.is_some();
     if cpu_needed { if let Some(e) = unsupported_for("cpu") { return Err(e); } }
     if memory_low.is_some() { if let Some(e) = unsupported_for("memory") { return Err(e); } }
-    // The cgroup has to expose these files; a missing kernel feature is not silently ignored.
-    if (uclamp_min.is_some() || uclamp_max.is_some()) && !Path::new(&format!("{ROOT}/cpu.uclamp.min")).is_file() {
-        return Err("CPU uclamp files not supported by this kernel".into());
-    }
-    if memory_low.is_some() && !Path::new(&format!("{ROOT}/memory.low")).is_file() {
-        return Err("memory.low not supported by this kernel".into());
-    }
+    // These policy files only exist on non-root cgroups. Write them after
+    // enabling the controllers and creating the child.
+    let clamp_requested = uclamp_min.is_some() || uclamp_max.is_some();
+    let clamp_min = format!("{:.2}", uclamp_min.unwrap_or(0) as f64 * 100.0 / 1024.0);
+    let clamp_max = match uclamp_max.unwrap_or(1024) {
+        1024 => "max".to_owned(),
+        max => format!("{:.2}", max as f64 * 100.0 / 1024.0),
+    };
     let list = crate::tune::fmt_cpu_list(cpus);
     let part_ok = cpus.is_empty() || (Path::new(CG).is_dir() && read(&cg("cpuset.cpus.partition")).as_deref() == Some("root")
         && read(&cg("cpuset.cpus")).map(|c| crate::tune::cpu_list(&c)) == Some(cpus.to_vec()));
     if part_ok
        && weight.map_or(true, |w| read(&cg("cpu.weight")) == Some(w.to_string()))
-       && uclamp_min.map_or(true, |w| read(&cg("cpu.uclamp.min")) == Some(format!("{:.2}", w as f64 * 100.0 / 1024.0)))
-       && uclamp_max.map_or(true, |w| read(&cg("cpu.uclamp.max")) == Some(format!("{:.2}", w as f64 * 100.0 / 1024.0)))
+       && (!clamp_requested || (read(&cg("cpu.uclamp.min")).as_deref() == Some(clamp_min.as_str())
+           && read(&cg("cpu.uclamp.max")).as_deref() == Some(clamp_max.as_str())))
        && memory_low.map_or(true, |w| read(&cg("memory.low")) == Some(w.to_string())) { return Ok(()); }
     let mut st = load_state();
     for (ctrl, mark, need) in [("cpuset", "added", !cpus.is_empty()), ("cpu", "added_cpu", cpu_needed), ("memory", "added_memory", memory_low.is_some())] {
@@ -125,15 +126,17 @@ pub fn setup(cpus: &[usize], weight: Option<u32>, uclamp_min: Option<u32>, uclam
     if let Some(w) = weight {
         if let Err(e) = write(&cg("cpu.weight"), &w.to_string()) { let _ = teardown(); return Err(format!("cpu.weight {w} refused: {e}")); }
     }
-    // cgroup uclamp uses 0.00..100.00 percent, not the sched_setattr 0..1024 representation.
-    // Set max before min when raising min; lower min before max when lowering max.
-    if uclamp_max.is_some() {
-        // A previously raised minimum can make lowering max fail with EINVAL.
-        // This game cgroup is empty until join(), so reset its minimum first.
-        if let Err(e) = write(&cg("cpu.uclamp.min"), "0") { let _ = teardown(); return Err(format!("cpu.uclamp.min reset: {e}")); }
+    if clamp_requested {
+        // Clear the previous floor before lowering the cap. An omitted bound
+        // restores its default when reusing the cgroup for a clamp policy.
+        let result = write(&cg("cpu.uclamp.min"), "0")
+            .and_then(|_| write(&cg("cpu.uclamp.max"), &clamp_max))
+            .and_then(|_| write(&cg("cpu.uclamp.min"), &clamp_min));
+        if let Err(e) = result {
+            let _ = teardown();
+            return Err(format!("CPU utilization clamp refused: {e}"));
+        }
     }
-    if let Some(v) = uclamp_max { if let Err(e) = write(&cg("cpu.uclamp.max"), &format!("{:.2}", v as f64 * 100.0 / 1024.0)) { let _ = teardown(); return Err(format!("cpu.uclamp.max: {e}")); } }
-    if let Some(v) = uclamp_min { if let Err(e) = write(&cg("cpu.uclamp.min"), &format!("{:.2}", v as f64 * 100.0 / 1024.0)) { let _ = teardown(); return Err(format!("cpu.uclamp.min: {e}")); } }
     if let Some(v) = memory_low { if let Err(e) = write(&cg("memory.low"), &v.to_string()) { let _ = teardown(); return Err(format!("memory.low: {e}")); } }
     Ok(())
 }

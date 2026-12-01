@@ -136,8 +136,9 @@ private:
     QTimer *statusTimer_ = nullptr;
     bool applying_ = false;
 
-    struct LiveRow { QLabel *key; QLabel *value; std::function<std::optional<QString>()> getter; std::optional<sysinfo::PresentationMetric> metric; std::optional<sysinfo::PresentationReading> last{}; };
+    struct LiveRow { QLabel *key; QLabel *value; std::function<std::optional<QString>()> getter; std::optional<sysinfo::PresentationMetric> metric; };
     QList<LiveRow> liveRows_;
+    qint64 batteryShownAt_ = -1;
     QGroupBox *livePanel_ = nullptr;
     bool gpuRuntimeActive_ = false;
     QLabel *gpuLiveKey_ = nullptr, *gpuLiveValue_ = nullptr;
@@ -213,7 +214,9 @@ private:
     QLabel *maxBannerText_ = nullptr;
     QPushButton *maxBannerBtn_ = nullptr;
     QPushButton *maxAllBtn_ = nullptr;
+    void refreshFanLock();
     bool maxMode_ = false;
+    bool maxModeEcFullSpeed_ = false;
     void setMaxMode(bool on, bool ecFullSpeed);
     void exitMaxMode();              // session memory: 0 ask, 1 all fans, 2 only this one
     int devicePending_ = 0;

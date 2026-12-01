@@ -49,8 +49,8 @@ main = (SRC / "main.cpp").read_text()
 if "consolelog::installMessageHandler();" not in main:
     failures.append("main.cpp: the Qt message handler is not installed")
 health = (SRC / "healthtab.cpp").read_text()
-if 'addPage(maintenance, new ConsolePage, tr("Console"), QStringLiteral("console"));' not in health:
-    failures.append("healthtab.cpp: Console is not a Maintenance page")
+if 'addPage(advanced, new ConsolePage, tr("Console"), QStringLiteral("console"));' not in health:
+    failures.append("healthtab.cpp: Console is not an Advanced page")
 
 for f in failures:
     print("FAIL", f)

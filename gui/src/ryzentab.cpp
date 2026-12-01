@@ -505,9 +505,11 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     hdr->addWidget(previewCores);
     hdr->addWidget(bCores);
     cl->addLayout(hdr);
-    applyButtons_ = {bReset, applySaved, bAll, bCores, coSearch, previewAll, previewCores};
+    applyButtons_ = {bReset, applySaved, bAll, bCores, coSearch, previewAll, previewCores, bDel};
     connect(profileCombo_, &QComboBox::currentIndexChanged, this, [this] { setBusy(busy_); });
     applySaved->setProperty("savedProfileAction", true);
+    bDel->setProperty("savedProfileAction", true);
+    for (auto *button : {bAll, bCores, coSearch, bDel}) button->setProperty("requiresUnlock", true);
     auto refreshLock = [this, acBox, coreBox, bSave](bool unlocked) {
         acBox->setEnabled(unlocked);
         coreBox->setEnabled(unlocked);
@@ -762,8 +764,10 @@ void RyzenTab::fillCcd(int ccd) {
 void RyzenTab::setBusy(bool b) {
     busy_ = b;
     operations::notifyChanged();
+    const bool unlocked = unlock::Manager::instance().unlocked();
     for (QPushButton *p : std::as_const(applyButtons_))
-        p->setEnabled(!b && (!p->property("savedProfileAction").toBool() || !profileCombo_->currentData().toString().isEmpty()));
+        p->setEnabled(!b && (!p->property("requiresUnlock").toBool() || unlocked)
+                      && (!p->property("savedProfileAction").toBool() || !profileCombo_->currentData().toString().isEmpty()));
 }
 
 bool RyzenTab::applyAllCore(std::function<void()> then, bool preview) {
@@ -937,6 +941,8 @@ QJsonObject RyzenTab::currentState() {
 }
 
 void RyzenTab::saveProfile() {
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     if (!profilesReady_) { QMessageBox::critical(this, tr("Save Error"), tr("Profile directory is not writable:\n%1").arg(ryzen::profilesDir())); return; }
     bool ok = false;
     const QString name = QInputDialog::getText(this, tr("Save Profile"), tr("Profile name:"), QLineEdit::Normal, QString(), &ok).trimmed();
@@ -950,6 +956,7 @@ void RyzenTab::saveProfile() {
     if (QFile::exists(path) && QMessageBox::question(this, tr("Overwrite Profile"), tr("Profile '%1' already exists. Overwrite?").arg(name),
                                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     QJsonObject state = currentState();
     if (QFile old(path); old.open(QIODevice::ReadOnly) && old.size() <= 256 * 1024) {
         // A parked CCD is not in the grid: overwriting must not drop its offsets.
@@ -1013,10 +1020,13 @@ bool RyzenTab::loadProfile() {
 }
 
 void RyzenTab::deleteProfile() {
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     const QString name = profileCombo_->currentData().toString();
     if (name.isEmpty() || QMessageBox::question(this, tr("Delete Profile"), tr("Delete profile '%1'?").arg(name),
                                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     if (!QFile::remove(ryzen::profilesDir() + '/' + name + ".json")) { QMessageBox::critical(this, tr("Delete Error"), tr("Could not delete the profile.")); return; }
     reloadProfiles();
     log(tr("Profile deleted: %1").arg(name));

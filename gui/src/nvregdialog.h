@@ -7,10 +7,12 @@
 #include <QList>
 
 class QComboBox;
+class QFileSystemWatcher;
 class QGridLayout;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QTimer;
 
 class NvRegDialog : public QDialog {
     Q_OBJECT
@@ -19,18 +21,24 @@ public:
 
 private:
     struct Row {
-        QString name, kind, original;
+        QString module, name, kind, original;
+        QString value() const;
         bool reviewed = false;
         QComboBox *combo = nullptr;
         QLineEdit *edit = nullptr;
         QLabel *running = nullptr, *others = nullptr;
     };
-    void load();
+    void load(bool keepEdits = true);
+    void watchConfig();
+    void finishLoad();
     void build(const QJsonObject &d);
     void apply();
 
     QGridLayout *grid_;
     QLabel *info_, *status_;
-    QPushButton *apply_;
+    QPushButton *apply_, *refresh_;
+    QFileSystemWatcher *watch_;
+    QTimer *reload_;
+    bool busy_ = false, reloadPending_ = false;
     QList<Row> rows_;
 };

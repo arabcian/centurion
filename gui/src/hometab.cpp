@@ -146,6 +146,7 @@ protected:
 }
 
 static constexpr int LIVE_POLL_MS = 2000;
+static constexpr int BATTERY_DISPLAY_GRACE_MS = 10000;
 // Fan guard (see noteFanTarget): temperature at which manual fan targets are dropped, and how often it is checked.
 static constexpr double FAN_GUARD_C = 90.0;
 static constexpr int FAN_GUARD_POLL_MS = 3000;
@@ -1066,9 +1067,10 @@ void HomeTab::refreshLive() {
     const bool chart = temperaturePlot_ && temperaturePlot_->isVisible();
     if (sensors || chart || !dgpuProbed_) refreshGpuLive();
     const bool device = hasDeviceRows() && devicePending_ == 0;
-    if (sensors) for (auto &r : liveRows_) if (r.last && !r.last->fresh()) r.value->setText(QStringLiteral("—"));
     if (liveBusy_ || ((!sensors && !chart) && !device)) return;  // never stack sweeps
 
+    // Keep the displayed sample until this sweep completes so the labels
+    // never flash a placeholder just because the next sample is in flight.
     // The sysfs sweep runs off the GUI thread: battery/charger attributes are
     // ACPI method calls (_BST/_PSR) answered by the EC, and an EC that is busy
     // (fan or profile change in flight) can hold a read for tens to hundreds
@@ -1115,7 +1117,13 @@ void HomeTab::refreshLive() {
             for (int i = 0; i < vals.size(); ++i) {
                 const int row = indices.at(i);
                 const QString t = readings.at(i) && !readings.at(i)->fresh() ? QStringLiteral("—") : vals[i].value_or(QStringLiteral("—"));
-                auto &live = self->liveRows_[row]; live.last = readings.at(i);
+                auto &live = self->liveRows_[row];
+                if (live.metric == sysinfo::PresentationMetric::Battery) {
+                    const qint64 now = monoMs();
+                    // A transient ACPI read failure or expired batch can miss several polls.
+                    if (t != QStringLiteral("—")) self->batteryShownAt_ = now;
+                    else if (self->batteryShownAt_ >= 0 && now - self->batteryShownAt_ < BATTERY_DISPLAY_GRACE_MS) continue;
+                }
                 if (live.value->text() != t) live.value->setText(t);
                 if (t != QStringLiteral("—")) { live.key->show(); live.value->show(); }
                 if (live.metric == sysinfo::PresentationMetric::Fans && readings.at(i)) {
@@ -1190,6 +1198,7 @@ void HomeTab::startCameraStream() {
 
     // pkexec's child can run as root. Closing its stdin ends the read-only stream.
     auto *p = new QProcess(QCoreApplication::instance());
+    consolelog::watch(p);
     cameraStream_ = p;
     p->setProgram(pkexec);
     p->setArguments({QStringLiteral("--disable-internal-agent"), helper, QStringLiteral("--camera-switch")});
@@ -1487,9 +1496,12 @@ QGroupBox *HomeTab::buildDeviceBox() {
             if (force) prewrite::backupThen(QStringLiteral("igpu"), this, send);
             else send();
         };
-        auto syncIgpuLock = [ig](bool unlocked) { ig->setEnabled(unlocked); };
-        connect(&unlock::Manager::instance(), &unlock::Manager::changed, ig, syncIgpuLock);
-        syncIgpuLock(unlock::Manager::instance().unlocked());
+        auto syncGpuLock = [ig, od](bool unlocked) {
+            ig->setEnabled(unlocked);
+            od->setEnabled(unlocked && !od->property("writePending").toBool());
+        };
+        connect(&unlock::Manager::instance(), &unlock::Manager::changed, ig, syncGpuLock);
+        syncGpuLock(unlock::Manager::instance().unlocked());
         connect(ig, &QComboBox::activated, this, [setIgpu](int i) { (*setIgpu)(i, false); });
         connect(nvBack, &QPushButton::clicked, this, [this, nvBack, gh] {
             nvBack->setEnabled(false);
@@ -1501,9 +1513,16 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 else QMessageBox::warning(this, QStringLiteral("NVIDIA"), r.message());
             }, 90000);
         });
-        connect(od, &QCheckBox::clicked, this, [this, od, gh](bool on) {
-            privileged::run(gh, QJsonObject{{"op", "set_panel_od"}, {"on", on}}, this, [this, od, on](const privileged::Result &r) {
-                if (!r.ok()) { od->setChecked(!on); QMessageBox::warning(this, tr("Panel Over Drive"), r.message()); } });
+        connect(od, &QCheckBox::clicked, this, [this, od, gh, syncGpuLock](bool on) {
+            od->setProperty("writePending", true);
+            syncGpuLock(unlock::Manager::instance().unlocked());
+            privileged::run(gh, QJsonObject{{"op", "set_panel_od"}, {"on", on}}, this,
+                            [this, od, on, syncGpuLock](const privileged::Result &r) {
+                od->setProperty("writePending", false);
+                if (!r.ok()) od->setChecked(!on);
+                syncGpuLock(unlock::Manager::instance().unlocked());
+                if (!r.ok()) QMessageBox::warning(this, tr("Panel Over Drive"), r.message());
+            });
         });
     }
 
@@ -1697,7 +1716,10 @@ QGroupBox *HomeTab::buildDeviceBox() {
         if (curveBtn) mh->addWidget(curveBtn);
         mh->addWidget(maxAllBtn_);
         mh->addWidget(maxBannerBtn_);
-        connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { refreshDevice(); });
+        connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] {
+            refreshFanLock();
+        });
+        refreshFanLock();
         if (theme::experimentalEnabled() && fullSpeedRow >= 0) {
             // One "Fans" row: Turbo on the left, curve / max on the right.
             g->removeWidget(fullSpeed_);
@@ -1752,15 +1774,19 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 auto *cb = new QCheckBox(tr(d.text));
                 cb->setToolTip(tr(d.tip));
                 cb->setChecked(t.value(d.key).toBool());
-                auto syncLock = [cb](bool unlocked) { cb->setEnabled(unlocked); };
+                auto syncLock = [cb](bool unlocked) {
+                    cb->setEnabled(unlocked && !cb->property("writePending").toBool());
+                };
                 connect(&unlock::Manager::instance(), &unlock::Manager::changed, cb, syncLock);
                 syncLock(unlock::Manager::instance().unlocked());
                 const QString key = d.key;
-                connect(cb, &QCheckBox::clicked, this, [this, cb, key](bool on) {
-                    cb->setEnabled(false);
+                connect(cb, &QCheckBox::clicked, this, [this, cb, key, syncLock](bool on) {
+                    cb->setProperty("writePending", true);
+                    syncLock(false);
                     privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "set"}, {"key", key}, {"on", on}}, this,
-                                    [this, cb, key, on](const privileged::Result &r) {
-                        cb->setEnabled(unlock::Manager::instance().unlocked());
+                                    [this, cb, key, on, syncLock](const privileged::Result &r) {
+                        cb->setProperty("writePending", false);
+                        syncLock(unlock::Manager::instance().unlocked());
                         if (!r.ok()) { QSignalBlocker b(cb); cb->setChecked(!on); showStatus(tr("%1 failed: %2").arg(key, r.message()), 8000); }
                         else showStatus(tr("%1 → %2").arg(key, on ? tr("on") : tr("off")));
                     });
@@ -1922,11 +1948,10 @@ void HomeTab::setMaxMode(bool on, bool ecFullSpeed) {
     if (!maxBannerBtn_) return;
     maxBannerText_->setVisible(on);
     maxBannerBtn_->setVisible(on);
-    const bool unlocked = unlock::Manager::instance().unlocked();
-    maxBannerBtn_->setEnabled(unlocked || ecFullSpeed);
+    maxModeEcFullSpeed_ = ecFullSpeed;
+    refreshFanLock();
     if (maxAllBtn_) {
         maxAllBtn_->setVisible(!on);
-        maxAllBtn_->setEnabled(unlocked);
     }
     if (on) {
         maxBannerText_->setText(ecFullSpeed
@@ -1934,16 +1959,28 @@ void HomeTab::setMaxMode(bool on, bool ecFullSpeed) {
             : tr("<span style='color:%1'><b>Max fans on</b> — all fans at maximum</span>").arg(theme::WARN));
         maxBannerBtn_->setText(ecFullSpeed ? tr("Disable full speed") : tr("Disable max fans"));
     }
-    // The banner stands in for every per-fan control (the RPM readout stays live).
-    for (const FanRow &f : std::as_const(fans_)) {
-        f.autoBox->setEnabled(!on && unlocked);
-        f.maxBox->setEnabled(!on && unlocked);
-        if (on || !unlocked) { f.target->setEnabled(false); f.set->setEnabled(false); }
-    }
     if (fullSpeed_) fullSpeed_->setEnabled(!on || ecFullSpeed);
 }
 
+void HomeTab::refreshFanLock() {
+    const bool unlocked = unlock::Manager::instance().unlocked();
+    if (maxBannerBtn_) maxBannerBtn_->setEnabled(unlocked || maxModeEcFullSpeed_);
+    if (maxAllBtn_) maxAllBtn_->setEnabled(unlocked);
+    const bool editable = unlocked && !maxMode_;
+    for (const FanRow &f : std::as_const(fans_)) {
+        f.autoBox->setEnabled(editable);
+        f.maxBox->setEnabled(editable);
+        const bool manual = editable && !f.autoBox->isChecked() && !f.maxBox->isChecked();
+        f.target->setEnabled(manual);
+        f.set->setEnabled(manual);
+    }
+}
+
 void HomeTab::exitMaxMode() {
+    if (!unlock::Manager::instance().unlocked()) {
+        if (maxModeEcFullSpeed_) clearFullSpeed();
+        return;
+    }
     clearFullSpeed();
     // All targets to 0 together: the only state in which the EC takes the fans back.
     for (const FanRow &f : std::as_const(fans_)) {
@@ -1966,6 +2003,7 @@ QList<HomeTab::FanInfo> HomeTab::fanInfo() const {
 }
 
 void HomeTab::setAllFansMax() {
+    if (!unlock::Manager::instance().unlocked()) return;
     for (const FanRow &f : std::as_const(fans_)) setDevice(f.key, QString::number(f.max));
     setMaxMode(true, false);
 }
@@ -1999,6 +2037,7 @@ void HomeTab::setFanAuto(const QString &key) {
         if (choice && remember->isChecked()) autoAllChoice_ = choice;
         if (!choice) { refreshDevice(); return; }  // cancelled: show the real state again
     }
+    if (!unlock::Manager::instance().unlocked()) { refreshDevice(); return; }
     clearFullSpeed();
     if (choice == 1) {
         for (const FanRow &f : std::as_const(fans_)) {

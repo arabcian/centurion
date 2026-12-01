@@ -19,6 +19,9 @@ class Manager : public QObject {
 public:
     static Manager &instance();
     bool unlocked() const { return unlocked_; }
+    /// Capture before showing a confirmation. A lock followed by a new unlock invalidates it.
+    quint64 writeSession() const { return unlocked_ ? session_ : 0; }
+    bool canWrite(quint64 session) const { return session && session == writeSession(); }
     /// Asks for the PIN (or for a new one when none is set) and unlocks.
     void requestUnlock(QWidget *parent);
     /// Locks the UI. `keepScenes`: scene steps keep the grant (window closed, app still in the tray).
@@ -38,6 +41,7 @@ private:
     void revokeGrant(bool keepScenes);
     void setUnlocked(bool on);
     QTimer idleTimer_;
+    quint64 session_ = 0;
     bool unlocked_ = false;
     bool busy_ = false;
     bool revoking_ = false;

@@ -774,8 +774,8 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     al->addWidget(bBoot);
     al->addWidget(bApply);
     root->addWidget(aBox);
-    buttons_ = {bRead, bReset, bApply, bBoot, bClear, bTs, bProbe, bSave};
-    for (auto *button : {bApply, bBoot, bClear, bTs, bProbe, bSave}) button->setProperty("requiresUnlock", true);
+    buttons_ = {bRead, bReset, bApply, bBoot, bClear, bTs, bProbe, bSave, bDel};
+    for (auto *button : {bApply, bBoot, bClear, bTs, bProbe, bSave, bDel}) button->setProperty("requiresUnlock", true);
     auto refreshLock = [this, vBox, xBox, lBox, dBox](bool unlocked) {
         for (auto *group : {vBox, xBox, lBox, dBox}) group->setEnabled(unlocked);
         setBusy(busy_);
@@ -1578,6 +1578,8 @@ void IntelTab::reloadProfiles() {
 }
 
 void IntelTab::saveProfile() {
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     bool ok = false;
     const QString name = QInputDialog::getText(this, tr("Save Profile"), tr("Profile name:"), QLineEdit::Normal,
                                                profileCombo_->currentData().toString(), &ok).trimmed();
@@ -1591,6 +1593,7 @@ void IntelTab::saveProfile() {
     if (QFile::exists(path) && QMessageBox::question(this, tr("Overwrite Profile"), tr("Profile '%1' already exists. Overwrite?").arg(name),
                                                      QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(currentProfile()).toJson()) < 0 || !f.commit()) {
         QMessageBox::critical(this, tr("Save Error"), f.errorString());
@@ -1614,10 +1617,13 @@ bool IntelTab::loadProfile(const QString &name) {
 }
 
 void IntelTab::deleteProfile() {
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     const QString name = profileCombo_->currentData().toString();
     if (name.isEmpty() || QMessageBox::question(this, tr("Delete Profile"), tr("Delete profile '%1'?").arg(name),
                                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     if (!QFile::remove(inteluv::profilesDir() + '/' + name + ".json")) log(tr("Could not delete '%1'.").arg(name), "err");
     reloadProfiles();
 }
