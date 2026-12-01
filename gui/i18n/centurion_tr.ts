@@ -30862,6 +30862,24 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingKnobDialog</name>
+        <message><source>Record kernel PCIe link events for this change</source><translation>Bu değişiklik için çekirdeğin PCIe bağlantı olaylarını kaydet</translation></message>
+        <message><source>Kernel trace unavailable · %1</source><translation>Çekirdek izleme kullanılamıyor · %1</translation></message>
+        <message><source>Kernel trace recorded no PCIe link events for this port.</source><translation>Çekirdek izleme bu port için PCIe bağlantı olayı kaydetmedi.</translation></message>
+        <message><source>Kernel PCIe link events</source><translation>Çekirdek PCIe bağlantı olayları</translation></message>
+        <message><source>Applying and observing the PCIe link…</source><translation>Ayar uygulanıyor ve PCIe bağlantısı gözleniyor…</translation></message>
+        <message><source>Show PCIe change details</source><translation>PCIe değişikliği ayrıntılarını göster</translation></message>
+        <message><source>Hide PCIe change details</source><translation>PCIe değişikliği ayrıntılarını gizle</translation></message>
+        <message><source>A negative delay prevents runtime autosuspend. The driver applies this delay when runtime PM is allowed.</source><translation>Negatif gecikme, aygıtın otomatik olarak askıya alınmasını önler. Sürücü bu gecikmeyi çalışma zamanı güç yönetimine izin verildiğinde uygular.</translation></message>
+        <message><source>Enter a latency tolerance in microseconds, auto, or any. A value of 0 disables APST on this controller.</source><translation>Mikrosaniye cinsinden gecikme toleransı, auto veya any girin. 0 değeri bu denetleyicide APST’yi kapatır.</translation></message>
+        <message><source>Previous %1 · Requested %2 · Target %3 · Link %4</source><translation>Önceki %1 · İstenen %2 · Hedef %3 · Bağlantı %4</translation></message>
+        <message><source>Port %1</source><translation>Port %1</translation></message>
+        <message><source>Requested generation %1</source><translation>İstenen nesil %1</translation></message>
+        <message><source>Devices on this port %1</source><translation>Bu porttaki aygıtlar %1</translation></message>
+        <message><source>ASPM policy %1</source><translation>ASPM politikası %1</translation></message>
+        <message><source>Kernel error number %1</source><translation>Çekirdek hata numarası %1</translation></message>
+        <message><source>%1 · Target Gen %2 · Link %3 · Width %4</source><translation>%1 · Hedef Gen %2 · Bağlantı %3 · Genişlik %4</translation></message>
+        <message><source>Before apply</source><translation>Uygulamadan önce</translation></message>
+        <message><source>+%1 ms</source><translation>+%1 ms</translation></message>
         <message><source>Experimental Settings</source><translation>Deneysel Ayarlar</translation></message>
         <message><source>Setting or device</source><translation>Ayar veya aygıt</translation></message>
         <message><source>Refresh</source><translation>Yenile</translation></message>
@@ -30890,6 +30908,13 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>Autosuspend delay (ms)</source><translation>Otomatik askıya alma gecikmesi (ms)</translation></message>
+        <message><source>APST latency tolerance (µs)</source><translation>APST gecikme toleransı (µs)</translation></message>
+        <message><source>AER Error Types per Capture</source><translation>Ölçüm Başına AER Hata Türleri</translation></message>
+        <message><source>Device error counter</source><translation>Aygıt hata sayacı</translation></message>
+        <message><source>Runtime PM Time per Capture</source><translation>Ölçüm Başına Runtime PM Süresi</translation></message>
+        <message><source>A active / suspended (ms)</source><translation>A etkin / askıda (ms)</translation></message>
+        <message><source>B active / suspended (ms)</source><translation>B etkin / askıda (ms)</translation></message>
         <message><source>System</source><translation>Sistem</translation></message>
         <message><source>Runtime PM</source><translation>Runtime PM</translation></message>
         <message><source>D3cold allowed</source><translation>D3cold izni</translation></message>

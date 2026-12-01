@@ -4,10 +4,12 @@
 #include <QJsonArray>
 #include <QJsonObject>
 
+class QCheckBox;
 class QComboBox;
 class QFormLayout;
 class QLabel;
 class QPushButton;
+class QPlainTextEdit;
 
 class TestingKnobDialog : public QDialog {
     Q_OBJECT
@@ -32,6 +34,8 @@ private:
     void syncButtons();
     QJsonArray editedValues() const;
     void apply(bool restore);
+    void showPcieChange(const QJsonObject &operation);
+    void showAspmChange(const QJsonObject &before, const QJsonObject &after);
 
     QString section_;
     QComboBox *target_;
@@ -41,6 +45,9 @@ private:
     QPushButton *undo_;
     QPushButton *refresh_;
     QFormLayout *form_;
+    QCheckBox *observeTrace_ = nullptr;
+    QPushButton *detailsButton_ = nullptr;
+    QPlainTextEdit *details_ = nullptr;
     QList<QWidget *> inputs_;
     QJsonObject selected_;
     UndoLog &undoLog_;

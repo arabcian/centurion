@@ -89,6 +89,23 @@ int main(int argc, char **argv) {
     b.start = b.snapshot = withPower("1", "auto", "22 / 2 / 0");
     CHECK(contains(pcieComparison(a, b), "More than one PCIe value changed"));
 
+    const auto addCounters = [](QJsonObject &snapshot, const char *active, const char *suspended, const char *errors) {
+        auto devices = snapshot.value("power_settings").toObject();
+        auto device = devices.value("0000:01:00.0").toObject();
+        device.insert("active_ms", active);
+        device.insert("suspended_ms", suspended);
+        device.insert("aer_details", QJsonObject{{"correctable/RxErr", errors}});
+        devices.insert("0000:01:00.0", device);
+        snapshot.insert("power_settings", devices);
+    };
+    addCounters(a.start, "100", "200", "3");
+    addCounters(a.snapshot, "400", "200", "5");
+    addCounters(b.start, "600", "200", "5");
+    addCounters(b.snapshot, "611", "420", "2"); // Counter reset in B.
+    const auto evidence = pcieComparison(a, b);
+    CHECK(contains(evidence, "Runtime PM Time per Capture") && contains(evidence, "300 / 0") && contains(evidence, "11 / 220"));
+    CHECK(contains(evidence, "AER Error Types per Capture") && contains(evidence, "correctable/RxErr"));
+
     const auto drive = [](const char *boot, int count) {
         return QJsonObject{{"boot", boot}, {"controllers", QJsonArray{QJsonObject{{"identity", "node"},
             {"name", "nvme0"}, {"model", "Drive"}, {"firmware", "1"},

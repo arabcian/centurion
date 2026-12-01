@@ -417,6 +417,16 @@ int main(int argc, char **argv) {
 
     put(portDevice + QStringLiteral("/class"), "0x010802\n");
     put(portDevice + QStringLiteral("/power/control"), "auto\n");
+    put(portDevice + QStringLiteral("/power/autosuspend_delay_ms"), "1000\n");
+    put(portDevice + QStringLiteral("/power/runtime_active_time"), "1500\n");
+    put(portDevice + QStringLiteral("/power/runtime_suspended_time"), "5000\n");
+    put(portDevice + QStringLiteral("/aer_dev_correctable"), "RxErr 4\nTOTAL_ERR_COR 4\n");
+    const QString nvmeController = portDevice + QStringLiteral("/nvme/nvme0");
+    put(nvmeController + QStringLiteral("/transport"), "pcie\n");
+    put(nvmeController + QStringLiteral("/power/pm_qos_latency_tolerance_us"), "10000\n");
+    const auto nvmeClass = root + QStringLiteral("/sys/class/nvme");
+    CHECK(QDir().mkpath(nvmeClass));
+    CHECK(QFile::link(root + nvmeController, nvmeClass + QStringLiteral("/nvme0")));
     put(portDevice + QStringLiteral("/power/runtime_status"), "suspended\n");
     put(portDevice + QStringLiteral("/power_state"), "D3cold\n");
     put(portDevice + QStringLiteral("/d3cold_allowed"), "1\n");
@@ -430,6 +440,12 @@ int main(int argc, char **argv) {
     CHECK(nvme.value("power_state").toString() == QStringLiteral("D3cold"));
     CHECK(nvme.value("port").toString() == portId);
     CHECK(settings.value("runtime_pm").toString() == QStringLiteral("auto"));
+    CHECK(settings.value("autosuspend_delay_ms").toString() == QStringLiteral("1000"));
+    CHECK(settings.value("apst_latency_us").toString() == QStringLiteral("10000"));
+    CHECK(!nvme.value("apst_identity").toString().isEmpty());
+    CHECK(nvme.value("active_ms").toString() == QStringLiteral("1500"));
+    CHECK(nvme.value("suspended_ms").toString() == QStringLiteral("5000"));
+    CHECK(nvme.value("aer_details").toObject().value("correctable/RxErr").toString() == QStringLiteral("4"));
     CHECK(settings.value("d3cold_allowed").toString() == QStringLiteral("1"));
     CHECK(settings.value("l1_1_aspm").toString() == QStringLiteral("1") && !settings.contains("l1_2_aspm"));
     CHECK(experiment.value("links").toObject().isEmpty());
@@ -439,6 +455,8 @@ int main(int argc, char **argv) {
     CHECK(QDir().rename(root + portDevice, root + gpu));
     CHECK(QFile::link(root + gpu, pciBus + QStringLiteral("0000:01:00.0")));
     CHECK(QFile::remove(pciBus + portId));
+
+    CHECK(QFile::remove(nvmeClass + QStringLiteral("/nvme0")));
 
     // ── S10: zram and zswap together.
     put(QStringLiteral("/proc/meminfo"), "MemTotal:       32000000 kB\nMemAvailable:   20000000 kB\nSwapTotal: 8000000 kB\nSwapFree: 8000000 kB\n");

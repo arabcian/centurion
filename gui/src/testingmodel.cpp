@@ -94,10 +94,14 @@ QMap<QString, PcieControl> pcieControls(const QJsonObject &snapshot) {
         const auto device = it.value().toObject();
         const auto settings = device.value("settings").toObject();
         for (auto setting = settings.begin(); setting != settings.end(); ++setting) {
-            const bool link = setting.key() != QLatin1String("runtime_pm") && setting.key() != QLatin1String("d3cold_allowed");
+            const bool link = setting.key().startsWith(QLatin1String("l")) || setting.key() == QLatin1String("clkpm");
             const auto port = device.value("port").toString();
             const auto address = link && !port.isEmpty() ? port : it.key();
             auto identity = device.value("identity").toString();
+            if (setting.key() == QLatin1String("apst_latency_us")) {
+                const auto controller = device.value("apst_identity").toString();
+                identity = identity.isEmpty() || controller.isEmpty() ? QString() : identity + QLatin1Char('/') + controller;
+            }
             if (link) {
                 const auto parentIdentity = device.value("port_identity").toString();
                 identity = parentIdentity.isEmpty() || identity.isEmpty() ? QString() : parentIdentity + QLatin1Char('/') + identity;
@@ -116,6 +120,8 @@ QMap<QString, PcieControl> pcieControls(const QJsonObject &snapshot) {
 
 QString controlLabel(const QString &name) {
     if (name == QLatin1String("runtime_pm")) return Text::tr("Runtime PM");
+    if (name == QLatin1String("autosuspend_delay_ms")) return Text::tr("Autosuspend delay (ms)");
+    if (name == QLatin1String("apst_latency_us")) return Text::tr("APST latency tolerance (µs)");
     if (name == QLatin1String("d3cold_allowed")) return Text::tr("D3cold allowed");
     if (name == QLatin1String("aspm_policy")) return Text::tr("ASPM policy");
     static const QMap<QString, QString> labels{
@@ -127,7 +133,8 @@ QString controlLabel(const QString &name) {
     return labels.value(name);
 }
 
-QString shownSetting(const QString &v) {
+QString shownSetting(const QString &v, const QString &name) {
+    if (name == QLatin1String("autosuspend_delay_ms") || name == QLatin1String("apst_latency_us")) return shown(v);
     if (v == QLatin1String("0")) return Text::tr("Disabled");
     if (v == QLatin1String("1")) return Text::tr("Enabled");
     return shown(v);
@@ -144,6 +151,13 @@ QString aerIncrease(const QJsonObject &first, const QJsonObject &last, bool &err
         else deltas << Text::tr("Unknown");
     }
     return deltas.join(QStringLiteral(" / "));
+}
+
+std::optional<qulonglong> counterIncrease(const QJsonValue &start, const QJsonValue &end) {
+    bool firstOk = false, lastOk = false;
+    const auto first = start.toString().toULongLong(&firstOk), last = end.toString().toULongLong(&lastOk);
+    if (!firstOk || !lastOk || last < first) return {};
+    return last - first;
 }
 
 bool matchesDevice(const QJsonObject &first, const QJsonObject &last) {
@@ -217,7 +231,7 @@ diag::Report pcieState(const LinkRun &run) {
         const auto data = it.value().toObject();
         const auto allowed = data.value("settings").toObject().value("d3cold_allowed").toString();
         power.add({it.key(), shown(data.value("port").toString()), shown(data.value("runtime_status").toString()),
-                   shown(data.value("power_state").toString()), shownSetting(allowed)});
+                   shown(data.value("power_state").toString()), shownSetting(allowed, QStringLiteral("d3cold_allowed"))});
     }
     if (!power.rows.isEmpty()) out.tables.prepend(power);
     return out;
@@ -235,7 +249,7 @@ diag::Report pcieComparison(const LinkRun &a, const LinkRun &b) {
         values.title = Text::tr("Captured PCIe Settings");
         values.headers = {Text::tr("PCI address"), Text::tr("Setting"), Text::tr("Value")};
         const auto controls = pcieControls(latest.snapshot);
-        for (const auto &control : controls) values.add({control.device, controlLabel(control.name), shownSetting(control.value)});
+        for (const auto &control : controls) values.add({control.device, controlLabel(control.name), shownSetting(control.value, control.name)});
         if (!values.rows.isEmpty()) out.tables.prepend(values);
         return out;
     }
@@ -293,9 +307,9 @@ diag::Report pcieComparison(const LinkRun &a, const LinkRun &b) {
     for (const auto &key : orderedKeys) {
         const auto sa = aStart.value(key), ea = aEnd.value(key), sb = bStart.value(key), eb = bEnd.value(key);
         const auto description = bEnd.value(key, aEnd.value(key, bStart.value(key, sa)));
-        const auto displayed = [](const PcieControl &first, const PcieControl &last) {
-            return first.value == last.value ? shownSetting(last.value) :
-                QStringLiteral("%1 → %2").arg(shownSetting(first.value), shownSetting(last.value));
+        const auto displayed = [&](const PcieControl &first, const PcieControl &last) {
+            return first.value == last.value ? shownSetting(last.value, description.name) :
+                QStringLiteral("%1 → %2").arg(shownSetting(first.value, description.name), shownSetting(last.value, description.name));
         };
         const bool verified = context && !sa.identity.isEmpty() && sa.identity == ea.identity && sa.identity == sb.identity &&
             sa.identity == eb.identity && !sa.value.isEmpty() && !sb.value.isEmpty() && sa.value == ea.value && sb.value == eb.value;
@@ -311,13 +325,42 @@ diag::Report pcieComparison(const LinkRun &a, const LinkRun &b) {
     aer.title = Text::tr("AER Increase per Capture");
     aer.headers = {Text::tr("PCI address"), Text::tr("Counter scope"),
                    Text::tr("A (corr / non-fatal / fatal)"), Text::tr("B (corr / non-fatal / fatal)")};
+    diag::Table aerTypes, residency;
+    aerTypes.title = Text::tr("AER Error Types per Capture");
+    aerTypes.headers = {Text::tr("PCI address"), Text::tr("Device error counter"), QStringLiteral("A"), QStringLiteral("B")};
+    residency.title = Text::tr("Runtime PM Time per Capture");
+    residency.headers = {Text::tr("PCI address"), Text::tr("A active / suspended (ms)"), Text::tr("B active / suspended (ms)")};
     const auto startDevicesA = a.start.value("power_settings").toObject(), endDevicesA = a.snapshot.value("power_settings").toObject();
     const auto startDevicesB = b.start.value("power_settings").toObject(), endDevicesB = b.snapshot.value("power_settings").toObject();
     for (auto it = endDevicesA.begin(); it != endDevicesA.end() && context; ++it) {
         const auto ea = it.value().toObject(), eb = endDevicesB.value(it.key()).toObject();
         const auto sa = startDevicesA.value(it.key()).toObject(), sb = startDevicesB.value(it.key()).toObject();
-        if (!matchesDevice(ea, eb) || !matchesDevice(sa, ea) || !matchesDevice(sb, eb) ||
-            sa.value("root_aer") != ea.value("root_aer") || sb.value("root_aer") != ea.value("root_aer") ||
+        if (!matchesDevice(ea, eb) || !matchesDevice(sa, ea) || !matchesDevice(sb, eb)) continue;
+        const auto amount = [](const std::optional<qulonglong> &value) {
+            return value ? QString::number(*value) : Text::tr("Unknown");
+        };
+        const auto activeA = counterIncrease(sa.value("active_ms"), ea.value("active_ms"));
+        const auto activeB = counterIncrease(sb.value("active_ms"), eb.value("active_ms"));
+        const auto suspendedA = counterIncrease(sa.value("suspended_ms"), ea.value("suspended_ms"));
+        const auto suspendedB = counterIncrease(sb.value("suspended_ms"), eb.value("suspended_ms"));
+        if (activeA || activeB || suspendedA || suspendedB) {
+            residency.add({it.key(), QStringLiteral("%1 / %2").arg(amount(activeA), amount(suspendedA)),
+                           QStringLiteral("%1 / %2").arg(amount(activeB), amount(suspendedB))});
+        }
+        const auto firstTypes = sa.value("aer_details").toObject(), lastTypes = ea.value("aer_details").toObject();
+        const auto otherStart = sb.value("aer_details").toObject(), otherEnd = eb.value("aer_details").toObject();
+        QStringList counters = lastTypes.keys();
+        for (const auto &name : otherEnd.keys()) if (!lastTypes.contains(name)) counters << name;
+        counters.sort();
+        for (const auto &name : counters) {
+            const auto deltaA = counterIncrease(firstTypes.value(name), lastTypes.value(name));
+            const auto deltaB = counterIncrease(otherStart.value(name), otherEnd.value(name));
+            if (deltaA.value_or(0) || deltaB.value_or(0)) {
+                aerTypes.add({it.key(), name, amount(deltaA), amount(deltaB)}, diag::Level::Review);
+                errors = true;
+            }
+        }
+        if (sa.value("root_aer") != ea.value("root_aer") || sb.value("root_aer") != ea.value("root_aer") ||
             eb.value("root_aer") != ea.value("root_aer")) continue;
         if (sa.value("aer").toString().isEmpty() && ea.value("aer").toString().isEmpty() &&
             sb.value("aer").toString().isEmpty() && eb.value("aer").toString().isEmpty()) continue;
@@ -330,6 +373,9 @@ diag::Report pcieComparison(const LinkRun &a, const LinkRun &b) {
                 .arg(a.windowMs / 1000.0, 0, 'f', 1).arg(b.windowMs / 1000.0, 0, 'f', 1);
         out.tables.insert(values.rows.isEmpty() ? 0 : 1, aer);
     }
+
+    if (!residency.rows.isEmpty()) out.tables.insert(values.rows.isEmpty() ? 0 : 1, residency);
+    if (!aerTypes.rows.isEmpty()) out.tables.insert(values.rows.isEmpty() ? 0 : 1, aerTypes);
 
     const auto changes = changedPorts.size() + changedSettings.size();
     bool sameLink = true;

@@ -2,15 +2,18 @@
 
 #include "privileged.h"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QVBoxLayout>
+#include <algorithm>
 
 namespace {
 QString token(const QJsonObject &item) {
@@ -51,7 +54,28 @@ TestingKnobDialog::TestingKnobDialog(const QString &section, UndoLog &undoLog, Q
     outer->addLayout(selection);
     outer->addWidget(hint_);
     outer->addLayout(form_);
+    if (section_ == QLatin1String("pcie")) {
+        observeTrace_ = new QCheckBox(tr("Record kernel PCIe link events for this change"), this);
+        observeTrace_->hide();
+        outer->addWidget(observeTrace_);
+    }
     outer->addWidget(status_);
+    if (section_ == QLatin1String("pcie")) {
+        detailsButton_ = new QPushButton(tr("Show PCIe change details"), this);
+        detailsButton_->setCheckable(true);
+        detailsButton_->hide();
+        outer->addWidget(detailsButton_);
+        details_ = new QPlainTextEdit(this);
+        details_->setReadOnly(true);
+        details_->setMinimumHeight(130);
+        details_->hide();
+        outer->addWidget(details_);
+        connect(detailsButton_, &QPushButton::toggled, this, [this](bool expanded) {
+            detailsButton_->setText(expanded ? tr("Hide PCIe change details") : tr("Show PCIe change details"));
+            details_->setVisible(expanded);
+            adjustSize();
+        });
+    }
     outer->addStretch(1);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -79,7 +103,7 @@ void TestingKnobDialog::revoke() {
 void TestingKnobDialog::refresh(const QString &selected, const QString &confirmed) {
     if (!allowed_ || reading_ || writing_) return;
     reading_ = true;
-    status_->setText(tr("Checking writable settings…"));
+    status_->setText(confirmed.isEmpty() ? tr("Checking writable settings…") : confirmed);
     syncButtons();
     privileged::run(privileged::helperPath(QStringLiteral("health-reader")),
         QJsonObject{{"op", "testing_knobs"}, {"section", section_}}, this,
@@ -98,9 +122,11 @@ void TestingKnobDialog::refresh(const QString &selected, const QString &confirme
                     }
                 }
             }
-            if (!result.ok()) status_->setText(result.message());
-            else if (target_->count() == 0) status_->setText(tr("No writable settings in this section are available on the running device."));
-            else status_->setText(confirmed);
+            const QString problem = !result.ok() ? result.message() : target_->count() == 0
+                ? tr("No writable settings in this section are available on the running device.") : QString();
+            QStringList status{confirmed, problem};
+            status.removeAll(QString());
+            status_->setText(status.join(QLatin1Char('\n')));
             showFields();
         }, 60000);
 }
@@ -110,12 +136,17 @@ void TestingKnobDialog::showFields() {
     while (form_->rowCount()) form_->removeRow(0);
     selected_ = target_->currentData().toJsonObject();
     const QString kind = selected_.value("kind").toString();
+    if (observeTrace_) observeTrace_->setVisible(kind == QLatin1String("pcie") && selected_.value("trace_available").toBool());
     if (kind == QLatin1String("pcie"))
         hint_->setText(tr("A live speed change can retrain the link and temporarily interrupt the device. A GPU driving the display can briefly blank or freeze it."));
     else if (kind == QLatin1String("pcie-aspm"))
         hint_->setText(tr("Linux can change L1 and its substates together. The current ASPM policy can limit which states become active."));
     else if (kind == QLatin1String("pcie-runtime"))
         hint_->setText(tr("auto lets the driver suspend an idle device. on keeps runtime power management disabled for this device."));
+    else if (kind == QLatin1String("pcie-delay"))
+        hint_->setText(tr("A negative delay prevents runtime autosuspend. The driver applies this delay when runtime PM is allowed."));
+    else if (kind == QLatin1String("nvme-apst"))
+        hint_->setText(tr("Enter a latency tolerance in microseconds, auto, or any. A value of 0 disables APST on this controller."));
     else if (kind == QLatin1String("nvme"))
         hint_->setText(tr("Temperatures are in kelvin. Set a threshold to 0 to disable it. Active thresholds must be within the controller range, and T1 must be below T2 when both are active."));
     else if (kind == QLatin1String("nvidia"))
@@ -135,20 +166,28 @@ void TestingKnobDialog::showFields() {
         if (!choices.isEmpty()) {
             auto *input = new QComboBox(this);
             for (const auto &choice : choices) {
-                const auto value = choice.toString();
-                input->addItem(value == QLatin1String("0") ? tr("Disabled") :
-                               value == QLatin1String("1") ? tr("Enabled") : value, value);
+                const auto value = choice.toVariant();
+                const auto text = choice.toString();
+                const QString display = choice.isDouble() ? QStringLiteral("Gen %1").arg(choice.toInt()) :
+                    text == QLatin1String("0") ? tr("Disabled") : text == QLatin1String("1") ? tr("Enabled") : text;
+                input->addItem(display, value);
             }
-            input->setCurrentIndex(input->findData(current.at(i).toString()));
+            const auto running = current.at(i);
+            const int index = input->findData(running.toVariant());
+            input->setCurrentIndex(index);
+            if (index < 0 && kind == QLatin1String("pcie"))
+                form_->addRow(tr("Running value"), label(QStringLiteral("Gen %1").arg(running.toInt()), this));
             form_->addRow(name, input);
             connect(input, &QComboBox::currentIndexChanged, this, [this] { syncButtons(); });
             inputs_.append(input);
         } else if (field.value("text").toBool()) {
             auto *input = new QLineEdit(current.at(i).toString(), this);
             input->setMaxLength(24);
-            input->setPlaceholderText(tr("No Centurion override"));
-            const auto running = field.value("running").toString();
-            form_->addRow(tr("Running value"), label(running.isEmpty() ? tr("Unknown") : running, this));
+            if (kind != QLatin1String("nvme-apst")) {
+                input->setPlaceholderText(tr("No Centurion override"));
+                const auto running = field.value("running").toString();
+                form_->addRow(tr("Running value"), label(running.isEmpty() ? tr("Unknown") : running, this));
+            }
             form_->addRow(name, input);
             connect(input, &QLineEdit::textChanged, this, [this] { syncButtons(); });
             inputs_.append(input);
@@ -176,15 +215,24 @@ QJsonArray TestingKnobDialog::editedValues() const {
     const auto fields = selected_.value("fields").toArray();
     for (qsizetype i = 0; i < inputs_.size(); ++i) {
         if (const auto *line = qobject_cast<QLineEdit *>(inputs_.at(i))) {
-            out.append(line->text().trimmed());
+            const auto text = line->text().trimmed();
+            if (selected_.value("kind").toString() == QLatin1String("nvme-apst") &&
+                text != QLatin1String("auto") && text != QLatin1String("any")) {
+                bool numeric = false;
+                const auto value = text.toInt(&numeric);
+                if (!numeric || value < 0 || !std::all_of(text.cbegin(), text.cend(), [](QChar c) {
+                    return c >= QLatin1Char('0') && c <= QLatin1Char('9');
+                })) return {};
+            }
+            out.append(text);
         } else if (const auto *choice = qobject_cast<QComboBox *>(inputs_.at(i))) {
             if (choice->currentIndex() < 0) return {};
-            out.append(choice->currentData().toString());
+            out.append(QJsonValue::fromVariant(choice->currentData()));
         } else {
             const int value = qobject_cast<QSpinBox *>(inputs_.at(i))->value();
             const auto spec = fields.at(i).toObject();
             const int min = spec.value("min").toInt(), step = qMax(1, spec.value("step").toInt());
-            if (!(spec.value("zero").toBool() && value == 0) && (value < min || (value - min) % step)) return {};
+            if (!(spec.value("zero").toBool() && value == 0) && (value < min || (qint64(value) - min) % step)) return {};
             out.append(value);
         }
     }
@@ -202,6 +250,7 @@ void TestingKnobDialog::syncButtons() {
     const auto previous = undoLog_.value(token(selected_));
     target_->setEnabled(!locked && target_->count() > 0);
     for (auto *input : inputs_) input->setEnabled(!locked && !stale_);
+    if (observeTrace_) observeTrace_->setEnabled(!locked && !stale_);
     refresh_->setEnabled(!locked);
     apply_->setEnabled(!locked && !stale_ && !edit.isEmpty() && edit.size() == now.size() && !equalValues(edit, now));
     undo_->setEnabled(!locked && !stale_ && !previous.original.isEmpty() && equalValues(previous.applied, now));
@@ -221,7 +270,9 @@ void TestingKnobDialog::apply(bool restore) {
     QString helper = QStringLiteral("sysadmin-config-helper");
     QJsonObject request{{"op", "testing_write"}, {"kind", kind}, {"id", id},
                        {"identity", selected_.value("identity")}, {"expected", original}, {"values", values}};
-    if (restore && kind == QLatin1String("pcie-aspm")) {
+    if (kind == QLatin1String("pcie") && observeTrace_ && observeTrace_->isChecked() && selected_.value("trace_available").toBool())
+        request.insert(QStringLiteral("observe_trace"), true);
+    if (restore && kind == QLatin1String("pcie-aspm") && !previous.aspmOriginal.isEmpty()) {
         request.insert(QStringLiteral("aspm_restore"), previous.aspmOriginal);
         request.insert(QStringLiteral("aspm_expected"), previous.aspmApplied);
     }
@@ -231,11 +282,21 @@ void TestingKnobDialog::apply(bool restore) {
     }
 
     writing_ = true;
-    status_->setText(tr("Applying and checking the value…"));
+    status_->setText(kind == QLatin1String("pcie") ? tr("Applying and observing the PCIe link…")
+                                                    : tr("Applying and checking the value…"));
     syncButtons();
     privileged::runUntilExit(privileged::helperPath(helper), request, this, [this, key, kind, original, values, restore](const privileged::Result &result) {
         writing_ = false;
-        if (result.ok()) {
+        const auto operation = result.json.value("pcie_change").toObject();
+        if (!operation.isEmpty()) {
+            const auto samples = operation.value("samples").toArray();
+            const auto last = samples.isEmpty() ? QJsonObject{} : samples.last().toObject();
+            const auto actual = last.value("target");
+            if (restore && actual == values.at(0))
+                undoLog_.remove(key);
+            else if (const auto fallback = operation.value("restore_value"); fallback.isDouble())
+                undoLog_.insert(key, Undo{restore ? values : original, QJsonArray{fallback}, {}, {}});
+        } else if (result.ok()) {
             if (restore) undoLog_.remove(key);
             else undoLog_.insert(key, Undo{original, values, result.json.value("aspm_original").toObject(),
                                             result.json.value("aspm_applied").toObject()});
@@ -244,7 +305,23 @@ void TestingKnobDialog::apply(bool restore) {
             reject();
             return;
         }
-        if (result.ok()) {
+        const auto aspmBefore = result.json.value("aspm_original").toObject();
+        const auto aspmAfter = result.json.value("aspm_applied").toObject();
+        if (!aspmBefore.isEmpty() && !aspmAfter.isEmpty()) showAspmChange(aspmBefore, aspmAfter);
+        if (!operation.isEmpty()) {
+            showPcieChange(operation);
+            const auto samples = operation.value("samples").toArray();
+            const auto latest = samples.isEmpty() ? QJsonObject{} : samples.last().toObject();
+            const auto generation = [this](const QJsonValue &value) {
+                return value.isDouble() ? QStringLiteral("Gen %1").arg(value.toInt()) : tr("Unknown");
+            };
+            auto message = tr("Previous %1 · Requested %2 · Target %3 · Link %4").arg(
+                generation(operation.value("before").toObject().value("target")),
+                generation(operation.value("requested")), generation(latest.value("target")),
+                latest.value("speed").toString(tr("Unknown")));
+            if (!result.ok()) message += QLatin1Char('\n') + result.message();
+            refresh(key, message);
+        } else if (result.ok()) {
             const auto confirmed = kind == QLatin1String("nvidia") ? tr("Saved for the next module load.")
                                                                   : tr("Applied and confirmed.");
             refresh(key, confirmed);
@@ -258,4 +335,64 @@ void TestingKnobDialog::apply(bool restore) {
     }, 65000, [this] {
         status_->setText(tr("The helper timed out and is still finishing. Refresh before retrying."));
     });
+}
+
+void TestingKnobDialog::showPcieChange(const QJsonObject &operation) {
+    if (!details_) return;
+    const auto text = [this](const QJsonValue &value) {
+        return value.isString() ? value.toString() : value.isDouble() ? QString::number(value.toInt()) : tr("Unknown");
+    };
+    QStringList lines, functions;
+    for (const auto &item : operation.value("functions").toArray())
+        functions << item.toString();
+    lines << tr("Port %1").arg(text(operation.value("port")))
+          << tr("Requested generation %1").arg(text(operation.value("requested")))
+          << tr("Devices on this port %1").arg(functions.isEmpty() ? tr("Unknown") : functions.join(QStringLiteral(", ")))
+          << tr("ASPM policy %1").arg(text(operation.value("policy")));
+    if (const auto error = operation.value("errno"); error.isDouble())
+        lines << tr("Kernel error number %1").arg(error.toInt());
+    const auto sample = [&](const QJsonObject &value, const QString &when) {
+        if (const auto error = value.value("error"); error.isString()) {
+            lines << QStringLiteral("%1 · %2").arg(when, error.toString());
+            return;
+        }
+        lines << tr("%1 · Target Gen %2 · Link %3 · Width %4").arg(
+            when, text(value.value("target")), text(value.value("speed")), text(value.value("width")));
+    };
+    sample(operation.value("before").toObject(), tr("Before apply"));
+    for (const auto &item : operation.value("samples").toArray()) {
+        const auto value = item.toObject();
+        sample(value, tr("+%1 ms").arg(value.value("elapsed_ms").toInt()));
+    }
+    const auto trace = operation.value("trace").toObject();
+    if (!trace.isEmpty()) {
+        const auto events = trace.value("events").toArray();
+        const auto error = trace.value("error").toString();
+        if (!error.isEmpty()) lines << tr("Kernel trace unavailable · %1").arg(error);
+        else if (events.isEmpty()) lines << tr("Kernel trace recorded no PCIe link events for this port.");
+        else {
+            lines << tr("Kernel PCIe link events");
+            for (const auto &event : events) lines << event.toString();
+        }
+    }
+    details_->setPlainText(lines.join(QLatin1Char('\n')));
+    detailsButton_->show();
+}
+
+void TestingKnobDialog::showAspmChange(const QJsonObject &before, const QJsonObject &after) {
+    if (!details_) return;
+    QStringList lines;
+    const auto enabled = [this](const QJsonValue &value) {
+        if (value.toString() == QLatin1String("1")) return tr("Enabled");
+        return value.toString() == QLatin1String("0") ? tr("Disabled") : tr("Unknown");
+    };
+    for (auto it = before.begin(); it != before.end(); ++it) {
+        const auto current = after.value(it.key());
+        if (it.value() != current)
+            lines << QStringLiteral("%1 · %2 → %3").arg(it.key(), enabled(it.value()), enabled(current));
+    }
+    if (!lines.isEmpty()) lines.prepend(selected_.value("label").toString());
+    details_->setPlainText(lines.join(QLatin1Char('\n')));
+    detailsButton_->setVisible(!lines.isEmpty());
+    details_->setVisible(!lines.isEmpty() && detailsButton_->isChecked());
 }
