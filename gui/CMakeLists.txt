@@ -59,6 +59,7 @@ add_executable(centurion
     src/fwattrtab.cpp    src/fwattrtab.h
     src/ryzentab.cpp     src/ryzentab.h
     src/smutelemetrytab.cpp src/smutelemetrytab.h src/telemetryreadout.h
+    src/smulayout.cpp src/smulayout.h
     src/cosearchdialog.cpp src/cosearchdialog.h
     src/costrategy.cpp src/costrategy.h
     src/coevidence.cpp src/coevidence.h
@@ -403,6 +404,10 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-navigationtargets-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME navigation-targets COMMAND centurion-navigationtargets-test)
     set_tests_properties(navigation-targets PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(centurion-smulayout-test tests/smulayout_test.cpp src/smulayout.cpp src/smulayout.h)
+    target_link_libraries(centurion-smulayout-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-smulayout-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME smulayout COMMAND centurion-smulayout-test)
     add_executable(centurion-lazywidget-test tests/lazywidget_test.cpp src/lazywidget.h)
     target_link_libraries(centurion-lazywidget-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-lazywidget-test PRIVATE QT_NO_KEYWORDS)

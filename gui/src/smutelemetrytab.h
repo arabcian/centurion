@@ -2,64 +2,95 @@
 
 #include <QJsonObject>
 #include <QList>
+#include <QStringList>
 #include <QWidget>
 #include <array>
+#include <utility>
 
-class QBoxLayout;
 class QCheckBox;
 class QGridLayout;
-class QVBoxLayout;
 class QLabel;
 class QProcess;
 class QPushButton;
+class QScrollArea;
 class QTableWidget;
 class QTimer;
-class QToolButton;
+class QVBoxLayout;
 
 class SmuTelemetryTab : public QWidget {
     Q_OBJECT
 public:
     explicit SmuTelemetryTab(QWidget *parent = nullptr);
     ~SmuTelemetryTab() override;
+    // The raw PM table page. It shares this tab's helper stream, which runs
+    // while either page is visible.
+    QWidget *rawView() const { return rawView_; }
 
 protected:
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    enum GroupId { Overview, Power, Clocks, Rails, Cores, Raw, GroupCount };
+    enum GroupId { Overview, Power, Breakdown, Rails, Voltages, Clocks, Cores, GroupCount };
     struct Group {
-        QWidget *card;
-        QWidget *body;
-        QCheckBox *check;
-        QToolButton *collapse;
+        QList<QWidget *> cards;
+        QCheckBox *check = nullptr;
+    };
+    // One table row: a JSON path per numeric column ("" for none). A source
+    // marks a candidate mapping and names where it comes from.
+    struct Line {
+        Line(QString label, QStringList paths, int decimals = 2, QString source = {}, double scale = 1)
+            : label(std::move(label)), paths(std::move(paths)), decimals(decimals), source(std::move(source)),
+              scale(scale) {}
+        QString label;
+        QStringList paths;
+        int decimals;
+        QString source;
+        double scale;
+    };
+    struct Readout {
+        GroupId group;
+        QTableWidget *table;
+        QList<Line> lines;
+        bool limitBars = false;
+    };
+    struct Tile {
+        QLabel *value;
+        QString path, unit;
+        int decimals;
     };
 
+    bool viewed() const;
+    void updateStream();
     void startStream();
     void stopStream();
     void streamFinished(QProcess *process, const QString &reason);
     void showSample(const QJsonObject &sample);
     void showStatus(const QString &message = {});
     void refreshStatus();
-    void renderGroup(GroupId id);
+    void render();
+    void renderRaw();
     void updateGroups();
     void saveGroups() const;
     void reflow();
+    void reflowRaw();
 
     std::array<Group, GroupCount> groups_{};
-    QLabel *version_, *status_, *timestamp_, *rawNote_;
+    QList<Readout> readouts_;
+    QList<Tile> tiles_;
+    QList<QWidget *> tileFrames_;
+    std::array<QTableWidget *, 2> cores_{};
+    std::array<QLabel *, 2> l3_{};
+    QLabel *version_, *status_, *timestamp_, *rawInfo_, *rawStatus_;
+    QWidget *live_, *rawView_;
+    QGridLayout *tileGrid_;
     QVBoxLayout *cardRows_;
-    QGridLayout *readings_;
-    QList<QList<GroupId>> layoutRows_;
-    QBoxLayout *overviewLayout_, *coreLayout_;
-    QWidget *live_;
-    std::array<QWidget *, 5> summaryFields_;
-    std::array<QLabel *, 5> summary_;
-    std::array<QLabel *, 2> l3_;
-    QTableWidget *power_, *clocks_, *rails_, *raw_;
-    std::array<QTableWidget *, 2> cores_;
-    QPushButton *retry_;
+    QScrollArea *scroll_;
+    QTableWidget *raw_;
+    QList<QList<QWidget *>> layoutRows_;
+    QPushButton *retry_, *rawRetry_;
     QTimer *freshness_;
     QProcess *stream_ = nullptr;
     bool closing_ = false;
@@ -67,6 +98,5 @@ private:
     QJsonObject lastSample_;
     QString helperError_, currentVersion_, sampleVersion_, sampleStatus_;
     qint64 sampleMs_ = 0;
-    int summaryWidth_ = 0;
-    int summaryColumns_ = 5;
+    int tileColumns_ = 0, tileMinWidth_ = 0, rawGroups_ = 0, rawGroupWidth_ = 0;
 };

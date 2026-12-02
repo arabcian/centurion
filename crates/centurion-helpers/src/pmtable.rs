@@ -208,12 +208,16 @@ fn decode_fire_range(version: u32, raw: &[u8]) -> Value {
     // The power and boost-limit blocks also appear at these indices in the
     // related 0x620205 table, as candidates rather than exact-version proof:
     // https://github.com/Kyworn/gnr-smu/blob/def79d6/docs/architectures/granite_ridge/9950X3D.md
+    // Core clock and effective clock (GHz) follow ZenMaster's 0x621202 core
+    // map. On the dual-CCD 0x620205 table GNR-SMU reads the clock block as
+    // FIT-related, so both remain candidates.
     let cores: Vec<_> = (0..16).map(|slot| {
         let offset = slot * 4;
         json!({
             "temperature": f(0x534 + offset), "voltage": f(0x4F4 + offset),
             "c0": f(0x5F4 + offset), "cc1": f(0x634 + offset), "cc6": f(0x674 + offset),
             "power": f(0x4B4 + offset), "boost_limit": f(0x6F4 + offset),
+            "clock": f(0x574 + offset), "effective_clock": f(0x5B4 + offset),
         })
     }).collect();
     // Preserve the exact bits for inspection, including non-float fields.
@@ -224,10 +228,21 @@ fn decode_fire_range(version: u32, raw: &[u8]) -> Value {
         "raw_words": raw_words,
         "limits": {
             "ppt_fast": pair(0x008), "ppt_slow": pair(0x010), "stapm": pair(0x000),
+            "apu_ppt": pair(0x018),
             "tdc": pair(0x020), "edc": pair(0x0FC), "tctl": pair(0x028),
         },
         "socket_power": f(0x068),
-        "clocks": {"fclk": f(0x11C), "uclk": f(0x12C), "mclk": f(0x13C)},
+        // Candidates. Rail powers and VID: GNR-SMU's 0x620205 profile
+        // (gnr_smu/profiles.py, def79d6). APU PPT: the RyzenAdj mobile header.
+        // Hotspot and iGPU: GNR-SMU's 0x620105 map. Average clocks: ZenMaster.
+        "power": {"cpu": f(0x050), "soc": f(0x054), "vddio": f(0x058), "vdd18": f(0x05C)},
+        "vid": {"peak": f(0x048), "current": f(0x04C)},
+        "hotspot": f(0x438),
+        "igpu": {"power": f(0x1AC), "clock": f(0x1B0)},
+        "clocks": {
+            "fclk": f(0x11C), "uclk": f(0x12C), "mclk": f(0x13C),
+            "fclk_avg": f(0x1C4), "uclk_avg": f(0x1C8), "mclk_avg": f(0x1CC),
+        },
         "voltages": {
             "vddcr_soc": f(0x0D8), "vdd_misc": f(0x0EC), "vddp": f(0x434),
             "vddg_iod": f(0x40C), "vddg_ccd": f(0x414),
@@ -307,6 +322,10 @@ mod tests {
             (0x530, 1.125), (0x570, 75.0), (0x630, 52.0), (0x670, 8.0), (0x6B0, 40.0),
             (0x4B4, 0.25), (0x4F0, 1.5), (0x6F4, 5.5), (0x730, 5.25),
             (0x94C, 58.0), (0x950, 59.0), (0x990, f32::NAN),
+            (0x018, 85.0), (0x01C, 0.5), (0x048, 1.375), (0x04C, 0.6875),
+            (0x050, 3.25), (0x054, 17.0), (0x058, 9.25), (0x05C, 4.0), (0x438, 67.5),
+            (0x1AC, 2.5), (0x1B0, 600.0), (0x1C4, 2066.0), (0x1C8, 2799.0), (0x1CC, 2798.0),
+            (0x574, 1.75), (0x5B4, 0.0625), (0x5B0, 1.8125), (0x5F0, 0.046875),
         ] {
             raw[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         }
@@ -314,11 +333,17 @@ mod tests {
         assert_eq!(decoded["version"], "0x00621202");
         assert_eq!(decoded["limits"], json!({
             "ppt_fast": {"limit": 75.0, "value": 34.875}, "ppt_slow": {"limit": 70.0, "value": 33.0},
-            "stapm": {"limit": 65.0, "value": 32.5}, "tdc": {"limit": 90.0, "value": 40.0},
+            "stapm": {"limit": 65.0, "value": 32.5}, "apu_ppt": {"limit": 85.0, "value": 0.5},
+            "tdc": {"limit": 90.0, "value": 40.0},
             "edc": {"limit": 125.0, "value": 60.0}, "tctl": {"limit": 100.0, "value": 66.0},
         }));
         assert_eq!(decoded["socket_power"], 38.0);
-        assert_eq!(decoded["clocks"], json!({"fclk": 2067.0, "uclk": 2800.0, "mclk": 3000.0}));
+        assert_eq!(decoded["power"], json!({"cpu": 3.25, "soc": 17.0, "vddio": 9.25, "vdd18": 4.0}));
+        assert_eq!(decoded["vid"], json!({"peak": 1.375, "current": 0.6875}));
+        assert_eq!(decoded["hotspot"], 67.5);
+        assert_eq!(decoded["igpu"], json!({"power": 2.5, "clock": 600.0}));
+        assert_eq!(decoded["clocks"], json!({"fclk": 2067.0, "uclk": 2800.0, "mclk": 3000.0,
+                                             "fclk_avg": 2066.0, "uclk_avg": 2799.0, "mclk_avg": 2798.0}));
         assert_eq!(decoded["voltages"], json!({
             "vddcr_soc": 1.0625, "vdd_misc": 0.875, "vddp": 0.953125,
             "vddg_iod": 0.875, "vddg_ccd": 0.90625,
@@ -330,15 +355,58 @@ mod tests {
         }));
         assert_eq!(decoded["cores"].as_array().unwrap().len(), 16);
         assert_eq!(decoded["cores"][0], json!({"temperature": 65.0, "voltage": 1.25, "c0": 19.0, "cc1": 20.0,
-                                               "cc6": 61.0, "power": 0.25, "boost_limit": 5.5}));
+                                               "cc6": 61.0, "power": 0.25, "boost_limit": 5.5,
+                                               "clock": 1.75, "effective_clock": 0.0625}));
         assert_eq!(decoded["cores"][15], json!({"temperature": 75.0, "voltage": 1.125, "c0": 52.0, "cc1": 8.0,
-                                                "cc6": 40.0, "power": 1.5, "boost_limit": 5.25}));
+                                                "cc6": 40.0, "power": 1.5, "boost_limit": 5.25,
+                                                "clock": 1.8125, "effective_clock": 0.046875}));
         let words = decoded["raw_words"].as_array().unwrap();
         assert_eq!(words.len(), FIRE_RANGE_SIZE / 4);
         assert_eq!(words[0x00C / 4], 34.875f32.to_bits());
         assert_eq!(words[0x990 / 4], f32::NAN.to_bits());
         assert_eq!(decoded["ccd0_l3"], 58.0);
         assert_eq!(decoded["ccd1_l3"], 59.0);
+    }
+
+    // Idle Ryzen 9 9955HX3D dump. The checks are the cross-field identities
+    // that support the candidate mappings, not just the stored numbers.
+    #[test]
+    fn fire_range_dump_is_self_consistent() {
+        let raw = include_bytes!("../tests/fixtures/pm_table_0x621202.bin");
+        let d = decode_fire_range(FIRE_RANGE_VERSION, raw);
+        let n = |v: &Value| v.as_f64().unwrap();
+        assert!((n(&d["limits"]["tctl"]["value"]) - 65.99).abs() < 0.01);
+        assert_eq!(n(&d["limits"]["apu_ppt"]["limit"]), 85.0);
+        // Rail power words equal measured voltage times current.
+        for rail in ["cpu", "soc", "misc"] {
+            let r = &d["rails"][rail];
+            let vi = n(&r["voltage"]) * n(&r["current"]);
+            assert!((vi - n(&r["power"])).abs() < 0.02 * n(&r["power"]), "{rail}");
+        }
+        assert_eq!(d["power"]["cpu"], d["rails"]["cpu"]["power"]);
+        assert_eq!(d["power"]["soc"], d["rails"]["soc"]["power"]);
+        assert_eq!(d["power"]["vddio"], d["rails"]["misc"]["power"]);
+        // The four rail powers account for nearly all of socket power.
+        let parts: f64 = ["cpu", "soc", "vddio", "vdd18"].iter().map(|k| n(&d["power"][*k])).sum();
+        let socket = n(&d["socket_power"]);
+        assert!(parts < socket && parts > 0.9 * socket, "{parts} of {socket}");
+        assert_eq!(d["vid"]["current"], d["rails"]["cpu"]["vid"]);
+        assert!(n(&d["vid"]["peak"]) > n(&d["vid"]["current"]));
+        // DDR5-5600: MCLK 2800 MHz, averages track the set clocks.
+        assert_eq!(n(&d["clocks"]["mclk"]), 2800.0);
+        for clock in ["fclk", "uclk", "mclk"] {
+            let (set, avg) = (n(&d["clocks"][clock]), n(&d["clocks"][&format!("{clock}_avg")]));
+            assert!((set - avg).abs() < 2.0, "{clock}");
+        }
+        assert!((n(&d["hotspot"]) - 67.5).abs() < 0.01);
+        // On CCD1 the effective clock is the active clock scaled by C0.
+        for slot in 8..15 {
+            let core = &d["cores"][slot];
+            let expected = n(&core["clock"]) * n(&core["c0"]) / 100.0;
+            assert!((n(&core["effective_clock"]) / expected - 1.0).abs() < 0.06, "slot {slot}");
+            let residency = n(&core["c0"]) + n(&core["cc1"]) + n(&core["cc6"]);
+            assert!((residency - 100.0).abs() < 0.6, "slot {slot}");
+        }
     }
 
     #[test]

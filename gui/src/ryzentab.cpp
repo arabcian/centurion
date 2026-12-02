@@ -322,7 +322,9 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     curveScroll->setWidgetResizable(true);
     curveScroll->setWidget(curveControls_);
     tabs->addTab(curveScroll, tr("Curve Optimizer"));
-    tabs->addTab(new SmuTelemetryTab, tr("SMU Telemetry"));
+    auto *smu = new SmuTelemetryTab;
+    tabs->addTab(smu, tr("SMU Telemetry"));
+    tabs->addTab(smu->rawView(), tr("Raw PM Table"));
     auto *root = new QVBoxLayout(curveControls_);
     trial_ = new TrialBar(QStringLiteral("ryzen/trial"), TrialBar::Mode::Helper);
     root->addWidget(trial_);

@@ -13182,6 +13182,7 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <name>RyzenTab</name>
         <message><source>Curve Optimizer</source><translation>Curve Optimizer</translation></message>
         <message><source>SMU Telemetry</source><translation>SMU Telemetrisi</translation></message>
+        <message><source>Raw PM Table</source><translation>Ham PM tablosu</translation></message>
         <message><source>Live telemetry</source><translation>Canlı telemetri</translation></message>
         <message><source>Boost</source><translation>Boost</translation></message>
         <message><source>Peak clock</source><translation>En yüksek frekans</translation></message>
@@ -31232,11 +31233,7 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Sensor</source><translation>Sensör</translation></message>
         <message><source>Reading</source><translation>Anlık değer</translation></message>
         <message><source>Limit</source><translation>Limit</translation></message>
-        <message><source>EDC (candidate reading)</source><translation>EDC (anlık değer aday eşleme)</translation></message>
-        <message><source>Clocks and Voltages</source><translation>Saatler ve voltajlar</translation></message>
         <message><source>Supply Rails</source><translation>Besleme hatları</translation></message>
-        <message><source>Requested VID (V)</source><translation>İstenen VID (V)</translation></message>
-        <message><source>Measured voltage (V)</source><translation>Ölçülen voltaj (V)</translation></message>
         <message><source>Current (A)</source><translation>Akım (A)</translation></message>
         <message><source>Power (W)</source><translation>Güç (W)</translation></message>
         <message><source>VRM (°C)</source><translation>VRM (°C)</translation></message>
@@ -31258,7 +31255,6 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Live</source><translation>Canlı</translation></message>
         <message><source>No sample yet</source><translation>Henüz örnek yok</translation></message>
         <message><source>Sample at %1</source><translation>Örnek zamanı %1</translation></message>
-        <message><source>Last sample is stale.</source><translation>Son örnek güncel değil.</translation></message>
         <message><source>Stale sample from %1 (PM table %2)</source><translation>%1 zamanındaki eski örnek (PM tablosu %2)</translation></message>
         <message><source>The ryzen_smu driver was not found.</source><translation>ryzen_smu sürücüsü bulunamadı.</translation></message>
         <message><source>The driver does not expose %1.</source><translation>Sürücü %1 dosyasını sunmuyor.</translation></message>
@@ -31272,23 +31268,35 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Groups</source><translation>Gruplar</translation></message>
         <message><source>candidate</source><translation>aday</translation></message>
         <message><source>Hide %1</source><translation>%1 grubunu gizle</translation></message>
-        <message><source>Expand %1</source><translation>%1 grubunu genişlet</translation></message>
-        <message><source>Collapse %1</source><translation>%1 grubunu daralt</translation></message>
         <message><source>Reset to default</source><translation>Varsayılana dön</translation></message>
-        <message><source>Socket power (W)</source><translation>Soket gücü (W)</translation></message>
         <message><source>Slot</source><translation>Yuva</translation></message>
         <message><source>Temp (°C)</source><translation>Sıc. (°C)</translation></message>
         <message><source>SMU slots %1–%2</source><translation>SMU yuvaları %1–%2</translation></message>
         <message><source>PPT Fast limit %1</source><translation>Hızlı PPT limiti %1</translation></message>
         <message><source>%1% of limit</source><translation>Limit kullanımı %%1</translation></message>
         <message><source>Raw PM Table</source><translation>Ham PM tablosu</translation></message>
-        <message><source>Pwr (W)</source><translation>Güç (W)</translation></message>
         <message><source>Cap (GHz)</source><translation>Tavan (GHz)</translation></message>
         <message><source>Core power candidate (W)</source><translation>Çekirdek gücü adayı (W)</translation></message>
         <message><source>Core boost limit candidate (GHz)</source><translation>Çekirdek boost tavanı adayı (GHz)</translation></message>
-        <message><source>Byte offset</source><translation>Bayt ofseti</translation></message>
         <message><source>Raw hex</source><translation>Ham hex</translation></message>
         <message><source>The installed Ryzen helper does not report raw PM table words.</source><translation>Kurulu Ryzen yardımcısı ham PM tablosunu sunmuyor.</translation></message>
         <message><source>Little-endian 32-bit words. Float32 shows the same bits interpreted as a float.</source><translation>Little-endian 32 bit sözcükler. Float32 sütunu aynı bitlerin kayan noktalı yorumunu gösterir.</translation></message>
+        <message><source>Power Breakdown</source><translation>Güç dağılımı</translation></message>
+        <message><source>Voltages</source><translation>Voltajlar</translation></message>
+        <message><source>Clocks</source><translation>Saatler</translation></message>
+        <message><source>Candidate mapping · %1</source><translation>Aday eşleme · %1</translation></message>
+        <message><source>Hotspot (°C)</source><translation>Sıcak nokta (°C)</translation></message>
+        <message><source>Rail</source><translation>Hat</translation></message>
+        <message><source>Socket</source><translation>Soket</translation></message>
+        <message><source>Core VID (V)</source><translation>Çekirdek VID (V)</translation></message>
+        <message><source>Peak core VID (V)</source><translation>En yüksek çekirdek VID (V)</translation></message>
+        <message><source>Current</source><translation>Anlık</translation></message>
+        <message><source>Average</source><translation>Ortalama</translation></message>
+        <message><source>Memory (MT/s)</source><translation>Bellek (MT/s)</translation></message>
+        <message><source>Twice MCLK: DDR transfers twice per clock.</source><translation>MCLK'nin iki katı: DDR her saat döngüsünde iki aktarım yapar.</translation></message>
+        <message><source>Clock (GHz)</source><translation>Saat (GHz)</translation></message>
+        <message><source>Effective (GHz)</source><translation>Efektif (GHz)</translation></message>
+        <message><source>Offset</source><translation>Ofset</translation></message>
+        <message><source>PM table %1 · %2 bytes · %3</source><translation>PM tablosu %1 · %2 bayt · %3</translation></message>
     </context>
 </TS>
