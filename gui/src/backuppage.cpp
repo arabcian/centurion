@@ -150,8 +150,8 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(8, 6, 8, 6);
     v->setSpacing(6);
-    auto action = [this](const char *text, QBoxLayout *l, const char *objName = nullptr) {
-        auto *b = new QPushButton(QString::fromUtf8(text));
+    auto action = [this](const QString &text, QBoxLayout *l, const char *objName = nullptr) {
+        auto *b = new QPushButton(text);
         if (objName) b->setObjectName(QLatin1String(objName));
         l->addWidget(b);
         actions_.append(b);
@@ -202,12 +202,11 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     ci->setProperty("role", "muted");
     ci->setWordWrap(true);
     cr->addWidget(ci, 1);
-    connect(action("Back up now", cr, "btnAccent"), &QPushButton::clicked, this, &BackupPage::configBackup);
+    connect(action(tr("Back up now"), cr, "btnAccent"), &QPushButton::clicked, this, &BackupPage::configBackup);
     addConfigRow(new QLabel(tr("Backup contents")), cr);
     auto *archives = new QHBoxLayout;
-    connect(action("Restore selected…", archives), &QPushButton::clicked, this, &BackupPage::configRestore);
-    auto *verifyConfig = action("Verify selected", archives);
-    verifyConfig->setText(tr("Verify selected"));
+    connect(action(tr("Restore selected…"), archives), &QPushButton::clicked, this, &BackupPage::configRestore);
+    auto *verifyConfig = action(tr("Verify selected"), archives);
     verifyConfig->setToolTip(tr("Read the selected archives end to end and record the result in Notes."));
     connect(verifyConfig, &QPushButton::clicked, this, &BackupPage::verifySelected);
     auto *bCmp = new QPushButton(tr("Compare two…"));
@@ -271,7 +270,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     sv->setContentsMargins(8, 6, 8, 6);
     sv->setSpacing(4);
     sysDir_ = new QLineEdit(st.value(QStringLiteral("system_dir"), QStringLiteral("/")).toString());
-    auto *fr = folderRow(QStringLiteral("Folder"), sysDir_, this, QStringLiteral("Folder for system images"));
+    auto *fr = folderRow(tr("Folder"), sysDir_, this, tr("Folder for system images"));
     free_ = new QLabel;
     free_->setProperty("role", "muted");
     fr->addWidget(free_);
@@ -374,7 +373,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     connect(defMenu, &QMenu::aboutToShow, this, [this, defMenu] { fillDefaultsMenu(defMenu); });
     bDef->setMenu(defMenu);
     ec->addWidget(bDef);
-    connect(action("Create image", ec, "btnAccent"), &QPushButton::clicked, this, &BackupPage::systemBackup);
+    connect(action(tr("Create image"), ec, "btnAccent"), &QPushButton::clicked, this, &BackupPage::systemBackup);
     ec->addStretch(1);
     er->addLayout(ec);
     sv->addLayout(er, 1);
@@ -390,12 +389,11 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
 
     target_ = new QLineEdit(st.value(QStringLiteral("restore_target")).toString());
     target_->setPlaceholderText(distroprofile::restoreHint(distroprofile::family()));
-    auto *rr = folderRow(QStringLiteral("Restore to"), target_, this, QStringLiteral("Directory to restore the image into"));
-    connect(action("Verify selected", rr), &QPushButton::clicked, this, &BackupPage::verifySelected);
-    auto *previewRestoreButton = action("Preview restore…", rr);
-    previewRestoreButton->setText(tr("Preview restore…"));
+    auto *rr = folderRow(tr("Restore to"), target_, this, tr("Directory to restore the image into"));
+    connect(action(tr("Verify selected"), rr), &QPushButton::clicked, this, &BackupPage::verifySelected);
+    auto *previewRestoreButton = action(tr("Preview restore…"), rr);
     connect(previewRestoreButton, &QPushButton::clicked, this, &BackupPage::previewRestore);
-    connect(action("Restore selected…", rr, "btnDanger"), &QPushButton::clicked, this, &BackupPage::systemRestore);
+    connect(action(tr("Restore selected…"), rr, "btnDanger"), &QPushButton::clicked, this, &BackupPage::systemRestore);
     sv->addLayout(rr);
     // A system image needs the password and minutes of I/O: Centurion only reminds, at the interval you set.
     auto *rm = new QHBoxLayout;
@@ -460,11 +458,11 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     status_->setWordWrap(true);
     pr->addWidget(status_, 1);
-    auto *bAdd = action("Add file…", pr);
+    auto *bAdd = action(tr("Add file…"), pr);
     bAdd->setToolTip(tr("List an archive that lives somewhere else (to verify or restore it)."));
     connect(bAdd, &QPushButton::clicked, this, [this] {
-        const QString f = QFileDialog::getOpenFileName(this, QStringLiteral("Backup archive"), sysDir_->text(),
-                                                       QStringLiteral("tar archives (*.tar *.tar.gz *.tgz *.tar.zst *.tar.xz *.tar.bz2 *.age);;All files (*)"));
+        const QString f = QFileDialog::getOpenFileName(this, tr("Backup archive"), sysDir_->text(),
+                                                       tr("tar archives (*.tar *.tar.gz *.tgz *.tar.zst *.tar.xz *.tar.bz2 *.age);;All files (*)"));
         if (f.isEmpty()) return;
         if (!extra_.contains(f)) extra_.append(f);
         refreshList();
@@ -531,7 +529,7 @@ void BackupPage::pruneAuto(const QString &dir, int keep) {
     for (int i = keep; i < autos.size(); ++i)
         if (QFile::remove(autos.at(i).absoluteFilePath())) {
             QFile::remove(autos.at(i).absoluteFilePath() + QStringLiteral(".RESTORE.txt"));  // its hand-restore guide
-            log(QStringLiteral("removed old automatic backup ") + autos.at(i).fileName(), theme::MUTED);
+            log(tr("removed old automatic backup ") + autos.at(i).fileName(), theme::MUTED);
         }
 }
 
@@ -547,8 +545,8 @@ void BackupPage::autoTick() {
         if ((!img.isValid() || img.daysTo(now) >= rd) && (!last.isValid() || last.secsTo(now) >= 20 * 3600)) {
             st.setValue(QStringLiteral("last_reminder"), now);
             Q_EMIT alert(QStringLiteral("Backup reminder"),
-                         img.isValid() ? QStringLiteral("The newest system image is %1 days old. Health → Backup → Create image.").arg(img.daysTo(now))
-                                       : QStringLiteral("No system image yet. Health → Backup → Create image."));
+                         img.isValid() ? tr("The newest system image is %1 days old. Health → Backup → Create image.").arg(img.daysTo(now))
+                                       : tr("No system image yet. Health → Backup → Create image."));
         }
     }
     // Automatic configuration backup.
@@ -560,10 +558,10 @@ void BackupPage::autoTick() {
     const int keep = autoKeep_->value();
     run({{"op", "config_backup"}, {"dest_dir", dir}, {"include_profile", cfgProfile_->isChecked()}, {"include_logs", cfgLogs_->isChecked()},
          {"tag", "auto"}, {"centurion_version", QStringLiteral(CENTURION_VERSION)}},
-        false, QStringLiteral("Automatic configuration backup…"), [this, dir, keep](const QJsonObject &r) {
-            if (!r.value("ok").toBool()) { finished(QStringLiteral("Automatic configuration backup failed: ") + str(r, "error"), false); return; }
+        false, tr("Automatic configuration backup…"), [this, dir, keep](const QJsonObject &r) {
+            if (!r.value("ok").toBool()) { finished(tr("Automatic configuration backup failed: ") + str(r, "error"), false); return; }
             pruneAuto(dir, keep);
-            finished(QStringLiteral("Automatic configuration backup saved: %1 (%2).").arg(QFileInfo(str(r, "archive")).fileName(), human(num(r, "bytes"))), true);
+            finished(tr("Automatic configuration backup saved: %1 (%2).").arg(QFileInfo(str(r, "archive")).fileName(), human(num(r, "bytes"))), true);
             updateAutoNote();
         });
 }
@@ -610,7 +608,7 @@ void BackupPage::showEvent(QShowEvent *e) {
 
 void BackupPage::updateFree() {
     const QStorageInfo si(sysDir_->text());
-    free_->setText(si.isValid() ? QStringLiteral("%1 free on %2").arg(human(si.bytesAvailable()), si.rootPath()) : QString());
+    free_->setText(si.isValid() ? tr("%1 free on %2").arg(human(si.bytesAvailable()), si.rootPath()) : QString());
     const QString path = cfgDir_->text().trimmed();
     const bool absolute = QDir::isAbsolutePath(path);
     const bool exists = absolute && QFileInfo(path).isDir();
@@ -883,8 +881,8 @@ void BackupPage::onLine(const QByteArray &line) {
             step_ = tr("step %1 of %2").arg(num(o, "step")).arg(num(o, "steps"));
             log(tr("%1: %2").arg(step_, name), theme::MUTED);
         }
-        status_->setText((phase == QLatin1String("backup") ? QStringLiteral("Writing ") : phase == QLatin1String("restore")
-                          ? QStringLiteral("Restoring ") : QStringLiteral("Verifying ")) + name
+        status_->setText((phase == QLatin1String("backup") ? tr("Writing ") : phase == QLatin1String("restore")
+                          ? tr("Restoring ") : tr("Verifying ")) + name
                          + (step_.isEmpty() ? QString() : QStringLiteral(" (") + step_ + QLatin1Char(')')) + QStringLiteral("…"));
         lastBytes_ = lastElapsed_ = 0;
         rate_ = 0;
@@ -902,15 +900,15 @@ void BackupPage::onLine(const QByteArray &line) {
     if (total > 0) {
         bar_->setRange(0, 1000);
         bar_->setValue(int(bytes * 1000 / total));
-        t = QStringLiteral("%1 %2 of %3").arg(phase == QLatin1String("restore") ? QStringLiteral("Restoring:") : QStringLiteral("Verifying:"),
+        t = tr("%1 %2 of %3").arg(phase == QLatin1String("restore") ? tr("Restoring:") : tr("Verifying:"),
                                                human(bytes), human(total));
-        if (rate_ > 0 && bytes < total) t += QStringLiteral(" · about %1 left").arg(clock(qint64(double(total - bytes) / rate_)));
+        if (rate_ > 0 && bytes < total) t += tr(" · about %1 left").arg(clock(qint64(double(total - bytes) / rate_)));
     } else {
         bar_->setRange(0, 0);
-        t = QStringLiteral("Writing: %1").arg(human(bytes));
+        t = tr("Writing: %1").arg(human(bytes));
     }
     if (!step_.isEmpty()) t += QStringLiteral(" · ") + step_;
-    t += QStringLiteral(" · %1/s · %L2 entries · %3").arg(human(qint64(rate_))).arg(num(o, "files")).arg(clock(el));
+    t += tr(" · %1/s · %L2 entries · %3").arg(human(qint64(rate_))).arg(num(o, "files")).arg(clock(el));
     const QString cur = str(o, "current");
     if (!cur.isEmpty()) t += QStringLiteral(" · ") + status_->fontMetrics().elidedText(cur, Qt::ElideLeft, 320);
     status_->setText(t);
@@ -921,18 +919,18 @@ void BackupPage::onLine(const QByteArray &line) {
 void BackupPage::configBackup() {
     saveSettings();
     const QString dir = cfgDir_->text().trimmed();
-    if (!QDir::isAbsolutePath(dir)) { finished(QStringLiteral("Choose a folder for the configuration backups first."), false); return; }
+    if (!QDir::isAbsolutePath(dir)) { finished(tr("Choose a folder for the configuration backups first."), false); return; }
     run({{"op", "config_backup"}, {"dest_dir", dir}, {"include_profile", cfgProfile_->isChecked()},
          {"include_logs", cfgLogs_->isChecked()}, {"centurion_version", QStringLiteral(CENTURION_VERSION)}},
-        false, QStringLiteral("Saving the configuration…"), [this](const QJsonObject &r) {
-            if (!r.value("ok").toBool()) { finished(QStringLiteral("Configuration backup failed: ") + str(r, "error"), false); return; }
+        false, tr("Saving the configuration…"), [this](const QJsonObject &r) {
+            if (!r.value("ok").toBool()) { finished(tr("Configuration backup failed: ") + str(r, "error"), false); return; }
             const QJsonObject c = r.value("contents").toObject();
             const QJsonArray skipped = r.value("skipped").toArray();
-            for (const QJsonValue &s : skipped) log(QStringLiteral("not saved: ") + s.toString(), theme::WARN);
-            finished(QStringLiteral("Saved %1 (%2): %3 user, %4 system, %5 system-profile file(s)%6.")
+            for (const QJsonValue &s : skipped) log(tr("not saved: ") + s.toString(), theme::WARN);
+            finished(tr("Saved %1 (%2): %3 user, %4 system, %5 system-profile file(s)%6.")
                          .arg(QFileInfo(str(r, "archive")).fileName(), human(num(r, "bytes")))
                          .arg(num(c, "user_config") + num(c, "user_state")).arg(num(c, "system")).arg(num(c, "system_profile"))
-                         .arg(skipped.isEmpty() ? QString() : QStringLiteral(", %1 unreadable (see below)").arg(skipped.size())), true);
+                         .arg(skipped.isEmpty() ? QString() : tr(", %1 unreadable (see below)").arg(skipped.size())), true);
             select(str(r, "archive"));
         });
 }
@@ -945,7 +943,7 @@ void BackupPage::systemConfigBackup() {
         false, tr("Saving the system configuration…"), [this](const QJsonObject &r) {
             if (!r.value("ok").toBool()) { finished(tr("System configuration backup failed: ") + str(r, "error"), false); return; }
             const QJsonArray skipped = r.value("skipped").toArray();
-            for (const QJsonValue &s : skipped) log(QStringLiteral("not saved: ") + s.toString(), theme::WARN);
+            for (const QJsonValue &s : skipped) log(tr("not saved: ") + s.toString(), theme::WARN);
             finished(tr("Saved %1 (%2): %3 file(s) of the system configuration%4.")
                          .arg(QFileInfo(str(r, "archive")).fileName(), human(num(r, "bytes")))
                          .arg(num(r.value("contents").toObject(), "system_profile"))
@@ -958,11 +956,11 @@ void BackupPage::configRestore() {
     QString kind;
     const QString archive = selected(&kind);
     if (archive.isEmpty() || kind != QLatin1String("config")) {
-        finished(QStringLiteral("Select an \"Centurion configuration\" archive in the list first."), false);
+        finished(tr("Select an \"Centurion configuration\" archive in the list first."), false);
         return;
     }
-    run({{"op", "config_inspect"}, {"archive", archive}}, false, QStringLiteral("Reading the backup…"), [this, archive](const QJsonObject &r) {
-        if (!r.value("ok").toBool()) { finished(QStringLiteral("Cannot restore: ") + str(r, "error"), false); return; }
+    run({{"op", "config_inspect"}, {"archive", archive}}, false, tr("Reading the backup…"), [this, archive](const QJsonObject &r) {
+        if (!r.value("ok").toBool()) { finished(tr("Cannot restore: ") + str(r, "error"), false); return; }
         const QJsonObject m = r.value("manifest").toObject(), c = m.value("contents").toObject(), mach = m.value("machine").toObject();
         if (m.value("profile_only").toBool()) {
             finished(tr("%1 holds only the system configuration, kept as reference: there is nothing for Centurion to restore. "
@@ -971,7 +969,7 @@ void BackupPage::configRestore() {
             return;
         }
         const QString here = sysinfo::dmiClean(QStringLiteral("product_version")).value_or(QString());
-        QString text = QStringLiteral("<b>%1</b><br>made %2 on %3 (%4, BIOS %5)<br><br>%6 user file(s) → ~/.config/centurion, ~/.config/ryzen-curve-optimizer<br>"
+        QString text = tr("<b>%1</b><br>made %2 on %3 (%4, BIOS %5)<br><br>%6 user file(s) → ~/.config/centurion, ~/.config/ryzen-curve-optimizer<br>"
                                       "%7 system file(s) → presets, boot profiles, network-guard rules, NVIDIA profiles, calibration<br><br>"
                                       "Files in the backup replace the current ones; anything that is not in the backup stays. "
                                       "The current configuration is saved first (…-pre-restore.tar.gz). The system profile is not restored.")
@@ -979,7 +977,7 @@ void BackupPage::configRestore() {
                                 str(m, "host").toHtmlEscaped(), str(mach, "product").toHtmlEscaped(), str(mach, "bios").toHtmlEscaped())
                            .arg(num(c, "user_config")).arg(num(c, "system"));
         if (!str(mach, "product").isEmpty() && !here.isEmpty() && str(mach, "product") != here)
-            text += QStringLiteral("<br><br><span style='color:%1'><b>This backup comes from another model (%2).</b> Firmware limits, "
+            text += tr("<br><br><span style='color:%1'><b>This backup comes from another model (%2).</b> Firmware limits, "
                                    "curves and calibration from it may not suit this machine.</span>").arg(QLatin1String(theme::WARN), str(mach, "product").toHtmlEscaped());
         QMessageBox box(QMessageBox::Question, tr("Restore configuration"), text, QMessageBox::Cancel, this);
         box.setTextFormat(Qt::RichText);
@@ -989,21 +987,21 @@ void BackupPage::configRestore() {
         // 1. safety copy of what is here now, 2. root part (password; nothing changed if dismissed), 3. user part.
         run({{"op", "config_backup"}, {"dest_dir", QFileInfo(archive).absolutePath()}, {"include_profile", false},
              {"tag", "pre-restore"}, {"centurion_version", QStringLiteral(CENTURION_VERSION)}},
-            false, QStringLiteral("Saving the current configuration…"), [this, archive, hasRoot](const QJsonObject &pre) {
-                if (pre.value("ok").toBool()) log(QStringLiteral("current configuration saved as ") + QFileInfo(str(pre, "archive")).fileName());
+            false, tr("Saving the current configuration…"), [this, archive, hasRoot](const QJsonObject &pre) {
+                if (pre.value("ok").toBool()) log(tr("current configuration saved as ") + QFileInfo(str(pre, "archive")).fileName());
                 else if (str(pre, "error") != QLatin1String("nothing to back up yet")) {
-                    finished(QStringLiteral("Restore stopped — the current configuration could not be saved first: ") + str(pre, "error"), false);
+                    finished(tr("Restore stopped — the current configuration could not be saved first: ") + str(pre, "error"), false);
                     return;
                 }
                 auto userPart = [this, archive](qint64 rootFiles) {
-                    run({{"op", "config_restore_user"}, {"archive", archive}}, false, QStringLiteral("Restoring user files…"),
+                    run({{"op", "config_restore_user"}, {"archive", archive}}, false, tr("Restoring user files…"),
                         [this, rootFiles](const QJsonObject &u) {
-                            if (!u.value("ok").toBool()) { finished(QStringLiteral("Restoring the user files failed: ") + str(u, "error"), false); return; }
+                            if (!u.value("ok").toBool()) { finished(tr("Restoring the user files failed: ") + str(u, "error"), false); return; }
                             for (const QJsonValue &d : u.value("commands_dropped").toArray())
-                                log(QStringLiteral("scene \"%1\": its Command step was not restored (re-enter it in the scene editor)").arg(d.toString()));
-                            finished(QStringLiteral("Restored %1 user and %2 system file(s).").arg(num(u, "files")).arg(rootFiles), true);
+                                log(tr("scene \"%1\": its Command step was not restored (re-enter it in the scene editor)").arg(d.toString()));
+                            finished(tr("Restored %1 user and %2 system file(s).").arg(num(u, "files")).arg(rootFiles), true);
                             QMessageBox ask(QMessageBox::Information, tr("Configuration restored"),
-                                            QStringLiteral("Centurion has to restart to load the restored configuration."),
+                                            tr("Centurion has to restart to load the restored configuration."),
                                             QMessageBox::NoButton, this);
                             ask.addButton(tr("Later"), QMessageBox::RejectRole);
                             auto *now = ask.addButton(tr("Restart now"), QMessageBox::AcceptRole);
@@ -1012,11 +1010,11 @@ void BackupPage::configRestore() {
                         });
                 };
                 if (!hasRoot) { userPart(0); return; }
-                run({{"op", "config_restore_root"}, {"archive", archive}}, true, QStringLiteral("Restoring system files (waiting for the password)…"),
+                run({{"op", "config_restore_root"}, {"archive", archive}}, true, tr("Restoring system files (waiting for the password)…"),
                     [this, userPart](const QJsonObject &s) {
-                        if (!s.value("ok").toBool()) { finished(QStringLiteral("Nothing was restored: ") + str(s, "error"), false); return; }
+                        if (!s.value("ok").toBool()) { finished(tr("Nothing was restored: ") + str(s, "error"), false); return; }
                         for (const QJsonValue &r : s.value("refused").toArray())
-                            log(QStringLiteral("not restored (fails the check its save would run): ") + r.toString());
+                            log(tr("not restored (fails the check its save would run): ") + r.toString());
                         userPart(num(s, "files"));
                     });
             });
@@ -1098,7 +1096,7 @@ void BackupPage::updateDistroNote() {
 void BackupPage::systemBackup() {
     saveSettings();
     const QString dir = sysDir_->text().trimmed();
-    if (!QDir::isAbsolutePath(dir) || !QFileInfo(dir).isDir()) { finished(QStringLiteral("The image folder does not exist: ") + dir, false); return; }
+    if (!QDir::isAbsolutePath(dir) || !QFileInfo(dir).isDir()) { finished(tr("The image folder does not exist: ") + dir, false); return; }
     QJsonArray ex;
     for (const QString &l : distroprofile::lines(excludes_->toPlainText())) ex.append(l);
     if (ex.size() > 128) { finished(tr("The exclude list has %1 lines; the helper accepts at most 128.").arg(ex.size()), false); return; }
@@ -1123,21 +1121,21 @@ void BackupPage::systemBackup() {
         log(tr("Encrypted: keep the AGE-SECRET-KEY that goes with this key somewhere other than this computer. Without it the image cannot be read."), theme::WARN);
     else if (mode == QLatin1String("passphrase"))
         log(tr("Encrypted with a passphrase: without it the image cannot be read. Centurion does not keep it."), theme::WARN);
-    run(req, true, QStringLiteral("Waiting for the administrator password…"), [this, mode](const QJsonObject &r) {
+    run(req, true, tr("Waiting for the administrator password…"), [this, mode](const QJsonObject &r) {
             for (const QJsonValue &m : r.value("messages").toArray()) log(m.toString(), theme::WARN);
             // The same notes came with the start line; only ones not shown yet (a job that failed early).
             for (const QJsonValue &n : r.value("notes").toArray())
                 if (!log_->toPlainText().contains(n.toString())) log(n.toString(), theme::MUTED);
-            if (!r.value("ok").toBool()) { finished(QStringLiteral("System image failed: ") + str(r, "error"), false); return; }
-            for (const QJsonValue &d : r.value("removed").toArray()) log(QStringLiteral("removed old image ") + d.toString());
-            QString s = QStringLiteral("%1 written: %2, %L3 entries, %4").arg(QFileInfo(str(r, "archive")).fileName(), human(num(r, "bytes")))
+            if (!r.value("ok").toBool()) { finished(tr("System image failed: ") + str(r, "error"), false); return; }
+            for (const QJsonValue &d : r.value("removed").toArray()) log(tr("removed old image ") + d.toString());
+            QString s = tr("%1 written: %2, %L3 entries, %4").arg(QFileInfo(str(r, "archive")).fileName(), human(num(r, "bytes")))
                             .arg(num(r, "files")).arg(clock(num(r, "elapsed")));
-            if (r.value("verified").toBool()) s += QStringLiteral(", verified");
+            if (r.value("verified").toBool()) s += tr(", verified");
             if (r.value("encrypted").toBool())
                 s += mode == QLatin1String("recipient") && !r.value("verified").toBool() ? tr(", encrypted: verify it with its key") : tr(", encrypted");
             if (num(r, "level") > 0) s += tr(", increment %1").arg(num(r, "level"));
-            if (r.value("degraded").toBool()) s += QStringLiteral(" — tar reported errors on some files (%1 message(s) below)").arg(num(r, "message_count"));
-            else if (num(r, "message_count") > 0) s += QStringLiteral(" — %1 tar note(s), e.g. files that changed while being read").arg(num(r, "message_count"));
+            if (r.value("degraded").toBool()) s += tr(" — tar reported errors on some files (%1 message(s) below)").arg(num(r, "message_count"));
+            else if (num(r, "message_count") > 0) s += tr(" — %1 tar note(s), e.g. files that changed while being read").arg(num(r, "message_count"));
             if (r.value("verified").toBool()) rememberVerify(str(r, "archive"), true, QString());
             finished(s, !r.value("degraded").toBool());
             select(str(r, "archive"));
@@ -1470,7 +1468,7 @@ void BackupPage::showDiff(const QJsonObject &r) {
 // remembered for the list (this user's state), failures in red.
 void BackupPage::verifySelected() {
     const QStringList paths = selectedPaths();
-    if (paths.isEmpty()) { finished(QStringLiteral("Select an archive in the list first."), false); return; }
+    if (paths.isEmpty()) { finished(tr("Select an archive in the list first."), false); return; }
     // A system image is 0600 root: reading it back needs the password too. Encrypted ones need their secret, asked once.
     bool root = false;
     QStringList encrypted;
@@ -1495,7 +1493,7 @@ void BackupPage::verifySelected() {
         identities.insert(p, identity); resultPaths.insert(canonical, p);
     }
     log_->clear();
-    run(req, root, QStringLiteral("Verifying…"), [this, paths, identities, resultPaths](const QJsonObject &r) {
+    run(req, root, tr("Verifying…"), [this, paths, identities, resultPaths](const QJsonObject &r) {
         const auto unchanged = [&identities](const QString &p) {
             const auto before = identities.value(p);
             return !before.isEmpty() && archiveIdentity(p) == before;
@@ -1545,8 +1543,8 @@ void BackupPage::verifySelected() {
         }
         rememberVerify(archive, true, QString(), identities.value(archive));
         chainNote(r);
-        finished(QStringLiteral("%1 is readable end to end: %L2 entries%3.").arg(QFileInfo(archive).fileName()).arg(num(r, "files"))
-                     .arg(r.value("compared").toBool() ? QStringLiteral(", same count as when it was written") : QString()), true);
+        finished(tr("%1 is readable end to end: %L2 entries%3.").arg(QFileInfo(archive).fileName()).arg(num(r, "files"))
+                     .arg(r.value("compared").toBool() ? tr(", same count as when it was written") : QString()), true);
     });
 }
 
@@ -1683,12 +1681,12 @@ void BackupPage::systemRestore() {
     QString kind;
     const QString archive = selected(&kind);
     if (archive.isEmpty() || kind != QLatin1String("system")) {
-        finished(QStringLiteral("Select a \"System image\" in the list first (\"Add file…\" lists one from elsewhere)."), false);
+        finished(tr("Select a \"System image\" in the list first (\"Add file…\" lists one from elsewhere)."), false);
         return;
     }
     const QString target = QFileInfo(target_->text().trimmed()).canonicalFilePath();
     if (target.isEmpty() || !QFileInfo(target).isDir()) {
-        finished(QStringLiteral("\"Restore to\" must be an existing directory (the mounted new root, or /)."), false);
+        finished(tr("\"Restore to\" must be an existing directory (the mounted new root, or /)."), false);
         return;
     }
     const QString name = QFileInfo(archive).fileName();
@@ -1700,22 +1698,22 @@ void BackupPage::systemRestore() {
         : QString();
     if (target == QLatin1String("/")) {
         bool ok = false;
-        const QString typed = QInputDialog::getText(this, QStringLiteral("Restore over the running system"),
-            QStringLiteral("%1 will be unpacked over / — every file in the image replaces the one on this system, while it is running.\n"
+        const QString typed = QInputDialog::getText(this, tr("Restore over the running system"),
+            tr("%1 will be unpacked over / — every file in the image replaces the one on this system, while it is running.\n"
                            "Files created after the image was made stay. Close other programs first and reboot afterwards.").arg(name)
-                + chainText + QStringLiteral("\n\nType RESTORE to continue:"), QLineEdit::Normal, QString(), &ok);
+                + chainText + tr("\n\nType RESTORE to continue:"), QLineEdit::Normal, QString(), &ok);
         if (!ok || typed != QLatin1String("RESTORE")) { status_->setText(tr("Restore cancelled.")); return; }
     } else {
         const int n = QDir(target).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).size();
         if (QMessageBox::warning(this, tr("Restore system image"),
-                QStringLiteral("Unpack %1 into %2?\n\n%3").arg(name, target, n ? QStringLiteral("The directory is not empty (%1 entries): files in the image replace existing ones.").arg(n)
-                                                                                 : QStringLiteral("The directory is empty.")) + chainText,
+                tr("Unpack %1 into %2?\n\n%3").arg(name, target, n ? tr("The directory is not empty (%1 entries): files in the image replace existing ones.").arg(n)
+                                                                                 : tr("The directory is empty.")) + chainText,
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) { status_->setText(tr("Restore cancelled.")); return; }
     }
     QJsonObject req{{"op", "system_restore"}, {"archive", archive}, {"target", target}, {"confirm", target}, {"low_priority", false}};
     if (archive.endsWith(QLatin1String(".age")) && !askSecret({archive}, &req)) { status_->setText(tr("Restore cancelled.")); return; }
     log_->clear();
-    run(req, true, QStringLiteral("Waiting for the administrator password…"), [this, target, name](const QJsonObject &r) {
+    run(req, true, tr("Waiting for the administrator password…"), [this, target, name](const QJsonObject &r) {
             for (const QJsonValue &m : r.value("messages").toArray()) log(m.toString(), theme::WARN);
             if (!r.value("ok").toBool()) {
                 if (r.value("needs_key").toBool()) {
@@ -1723,7 +1721,7 @@ void BackupPage::systemRestore() {
                                 "image again and restore; Centurion asks for its passphrase or key."), false);
                     return;
                 }
-                finished(QStringLiteral("Restore failed: ") + str(r, "error"), false);
+                finished(tr("Restore failed: ") + str(r, "error"), false);
                 return;
             }
             if (num(r, "steps") > 1) {
@@ -1733,10 +1731,10 @@ void BackupPage::systemRestore() {
             for (const QJsonValue &n : r.value("notes").toArray()) log(n.toString(), theme::WARN);
             QStringList made;
             for (const QJsonValue &d : r.value("created_dirs").toArray()) made << d.toString();
-            if (!made.isEmpty()) log(QStringLiteral("created missing mount points: ") + made.join(QLatin1Char(' ')));
+            if (!made.isEmpty()) log(tr("created missing mount points: ") + made.join(QLatin1Char(' ')));
             if (target != QLatin1String("/"))
-                log(QStringLiteral("new disk? check the UUIDs in %1/etc/fstab and reinstall the boot loader before rebooting.").arg(target));
-            QString s = QStringLiteral("%1 restored into %2: %L3 entries, %4").arg(name, target).arg(num(r, "files")).arg(clock(num(r, "elapsed")));
+                log(tr("new disk? check the UUIDs in %1/etc/fstab and reinstall the boot loader before rebooting.").arg(target));
+            QString s = tr("%1 restored into %2: %L3 entries, %4").arg(name, target).arg(num(r, "files")).arg(clock(num(r, "elapsed")));
             if (r.value("degraded").toBool()) s += QStringLiteral(" — tar reported errors on some files (%1 message(s) below)").arg(num(r, "message_count"));
             finished(s, !r.value("degraded").toBool());
         });

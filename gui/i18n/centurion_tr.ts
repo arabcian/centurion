@@ -2832,6 +2832,26 @@ Kernel uptime: %2
             <translation>Centurion'un çalıştırdığı komutlar ve yazdırdıkları, terminaldeki gibi, arama ile.</translation>
         </message>
         <message><source>Testing</source><translation>Test</translation></message>
+        <message>
+            <source>Kernel log restricted and pkexec failed: </source>
+            <translation>Çekirdek günlüğüne erişim kısıtlı ve pkexec başarısız oldu: </translation>
+        </message>
+        <message>
+            <source>Kernel log is restricted (kernel.dmesg_restrict=1): read through pkexec every %1 min. sysctl kernel.dmesg_restrict=0 allows direct, faster checks.</source>
+            <translation>Çekirdek günlüğüne erişim kısıtlı (kernel.dmesg_restrict=1). Günlük her %1 dakikada bir pkexec üzerinden okunur. sysctl kernel.dmesg_restrict=0 komutu doğrudan ve daha hızlı denetim sağlar.</translation>
+        </message>
+        <message>
+            <source>Watching the kernel log directly (scans only when a relevant line appears).</source>
+            <translation>Çekirdek günlüğü doğrudan izleniyor. Yalnızca ilgili bir satır geldiğinde tarama yapılır.</translation>
+        </message>
+        <message>
+            <source>Saved log (all boots): %1 · %2 KiB</source>
+            <translation>Kayıtlı günlük (tüm açılışlar): %1 · %2 KiB</translation>
+        </message>
+        <message>
+            <source>Saved log: empty — new kernel errors are appended to %1</source>
+            <translation>Kayıtlı günlük boş. Yeni çekirdek hataları %1 dosyasına eklenecek.</translation>
+        </message>
     </context>
     <context>
         <name>HomeTab</name>
@@ -4530,6 +4550,14 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
         <message>
             <source>Saved log: %1 · %2 KiB</source>
             <translation>Kayıtlı günlük: %1 · %2 KiB</translation>
+        </message>
+        <message>
+            <source>Kernel log restricted and pkexec failed: </source>
+            <translation>Çekirdek günlüğüne erişim kısıtlı ve pkexec başarısız oldu: </translation>
+        </message>
+        <message>
+            <source>Capture failed: </source>
+            <translation>Kayıt alınamadı: </translation>
         </message>
   </context>
     <context>
@@ -8140,6 +8168,14 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
             <source>Disable %1</source>
             <translation>%1 kaynağını devre dışı bırak</translation>
         </message>
+        <message>
+            <source>No wakeup events counted since boot.</source>
+            <translation>Açılıştan beri sayılan uyandırma olayı yok.</translation>
+        </message>
+        <message>
+            <source>Wakeups since boot by source: </source>
+            <translation>Açılıştan beri kaynağa göre uyandırmalar: </translation>
+        </message>
     </context>
     <context>
         <name>Tray</name>
@@ -10494,6 +10530,296 @@ Yazılmakta olan arşiv, klasördeki eski backup-* imajları ve kullanımda olan
         <message>
             <source>Restore system image</source>
             <translation>Sistem imajını geri yükle</translation>
+        </message>
+        <message>
+            <source>Folder for system images</source>
+            <translation>Sistem imajlarının klasörü</translation>
+        </message>
+        <message>
+            <source>Restore to</source>
+            <translation>Geri yükleme hedefi</translation>
+        </message>
+        <message>
+            <source>Directory to restore the image into</source>
+            <translation>İmajın geri yükleneceği dizin</translation>
+        </message>
+        <message>
+            <source>removed old automatic backup </source>
+            <translation>Eski otomatik yedek kaldırıldı: </translation>
+        </message>
+        <message>
+            <source>The newest system image is %1 days old. Health → Backup → Create image.</source>
+            <translation>En yeni sistem imajı %1 günlük. Sağlık → Yedekler → İmaj oluştur.</translation>
+        </message>
+        <message>
+            <source>No system image yet. Health → Backup → Create image.</source>
+            <translation>Henüz sistem imajı yok. Sağlık → Yedekler → İmaj oluştur.</translation>
+        </message>
+        <message>
+            <source>Automatic configuration backup…</source>
+            <translation>Yapılandırma otomatik olarak yedekleniyor…</translation>
+        </message>
+        <message>
+            <source>Automatic configuration backup failed: </source>
+            <translation>Otomatik yapılandırma yedeği alınamadı: </translation>
+        </message>
+        <message>
+            <source>Automatic configuration backup saved: %1 (%2).</source>
+            <translation>Otomatik yapılandırma yedeği kaydedildi: %1 (%2).</translation>
+        </message>
+        <message>
+            <source>%1 free on %2</source>
+            <translation>%2 üzerinde %1 boş alan</translation>
+        </message>
+        <message>
+            <source>Writing </source>
+            <translation>Yazılıyor: </translation>
+        </message>
+        <message>
+            <source>Restoring </source>
+            <translation>Geri yükleniyor: </translation>
+        </message>
+        <message>
+            <source>Verifying </source>
+            <translation>Doğrulanıyor: </translation>
+        </message>
+        <message>
+            <source>%1 %2 of %3</source>
+            <translation>%1 %3 içinden %2</translation>
+        </message>
+        <message>
+            <source>Restoring:</source>
+            <translation>Geri yükleniyor:</translation>
+        </message>
+        <message>
+            <source>Verifying:</source>
+            <translation>Doğrulanıyor:</translation>
+        </message>
+        <message>
+            <source> · about %1 left</source>
+            <translation> · yaklaşık %1 kaldı</translation>
+        </message>
+        <message>
+            <source>Writing: %1</source>
+            <translation>Yazılıyor: %1</translation>
+        </message>
+        <message>
+            <source> · %1/s · %L2 entries · %3</source>
+            <translation> · %1/sn · %L2 girdi · %3</translation>
+        </message>
+        <message>
+            <source>Saving the configuration…</source>
+            <translation>Yapılandırma kaydediliyor…</translation>
+        </message>
+        <message>
+            <source>Configuration backup failed: </source>
+            <translation>Yapılandırma yedeği alınamadı: </translation>
+        </message>
+        <message>
+            <source>not saved: </source>
+            <translation>Kaydedilemedi: </translation>
+        </message>
+        <message>
+            <source>Saved %1 (%2): %3 user, %4 system, %5 system-profile file(s)%6.</source>
+            <translation>%1 (%2) kaydedildi. %3 kullanıcı dosyası, %4 sistem dosyası, %5 sistem profili dosyası%6.</translation>
+        </message>
+        <message>
+            <source>, %1 unreadable (see below)</source>
+            <translation>, %1 dosya okunamadı (aşağıya bakın)</translation>
+        </message>
+        <message>
+            <source>Select an "Centurion configuration" archive in the list first.</source>
+            <translation>Önce listeden bir “Centurion yapılandırması” arşivi seçin.</translation>
+        </message>
+        <message>
+            <source>Reading the backup…</source>
+            <translation>Yedek okunuyor…</translation>
+        </message>
+        <message>
+            <source>Cannot restore: </source>
+            <translation>Geri yüklenemiyor: </translation>
+        </message>
+        <message>
+            <source>&lt;b&gt;%1&lt;/b&gt;&lt;br&gt;made %2 on %3 (%4, BIOS %5)&lt;br&gt;&lt;br&gt;%6 user file(s) → ~/.config/centurion, ~/.config/ryzen-curve-optimizer&lt;br&gt;%7 system file(s) → presets, boot profiles, network-guard rules, NVIDIA profiles, calibration&lt;br&gt;&lt;br&gt;Files in the backup replace the current ones; anything that is not in the backup stays. The current configuration is saved first (…-pre-restore.tar.gz). The system profile is not restored.</source>
+            <translation>&lt;b&gt;%1&lt;/b&gt;&lt;br&gt;%2 tarihinde %3 üzerinde oluşturuldu (%4, BIOS %5)&lt;br&gt;&lt;br&gt;%6 kullanıcı dosyası → ~/.config/centurion, ~/.config/ryzen-curve-optimizer&lt;br&gt;%7 sistem dosyası → ön ayarlar, önyükleme profilleri, ağ koruması kuralları, NVIDIA profilleri, kalibrasyon&lt;br&gt;&lt;br&gt;Yedekteki dosyalar mevcut dosyaların üzerine yazılır. Yedekte bulunmayan dosyalar korunur. Önce mevcut yapılandırma kaydedilir (…-pre-restore.tar.gz). Sistem profili geri yüklenmez.</translation>
+        </message>
+        <message>
+            <source>Saving the current configuration…</source>
+            <translation>Mevcut yapılandırma kaydediliyor…</translation>
+        </message>
+        <message>
+            <source>current configuration saved as </source>
+            <translation>Mevcut yapılandırmanın kaydedildiği dosya: </translation>
+        </message>
+        <message>
+            <source>Restore stopped — the current configuration could not be saved first: </source>
+            <translation>Mevcut yapılandırma kaydedilemediği için geri yükleme durduruldu: </translation>
+        </message>
+        <message>
+            <source>Restoring user files…</source>
+            <translation>Kullanıcı dosyaları geri yükleniyor…</translation>
+        </message>
+        <message>
+            <source>Restoring the user files failed: </source>
+            <translation>Kullanıcı dosyaları geri yüklenemedi: </translation>
+        </message>
+        <message>
+            <source>scene "%1": its Command step was not restored (re-enter it in the scene editor)</source>
+            <translation>“%1” sahnesinin Komut adımı geri yüklenmedi. Adımı sahne düzenleyicisinde yeniden girin.</translation>
+        </message>
+        <message>
+            <source>Restored %1 user and %2 system file(s).</source>
+            <translation>%1 kullanıcı dosyası ve %2 sistem dosyası geri yüklendi.</translation>
+        </message>
+        <message>
+            <source>Centurion has to restart to load the restored configuration.</source>
+            <translation>Geri yüklenen yapılandırmanın yüklenmesi için Centurion yeniden başlatılmalı.</translation>
+        </message>
+        <message>
+            <source>Restoring system files (waiting for the password)…</source>
+            <translation>Sistem dosyaları geri yükleniyor (parola bekleniyor)…</translation>
+        </message>
+        <message>
+            <source>Nothing was restored: </source>
+            <translation>Hiçbir dosya geri yüklenmedi: </translation>
+        </message>
+        <message>
+            <source>not restored (fails the check its save would run): </source>
+            <translation>Kaydetme sırasında yapılan denetimden geçemediği için geri yüklenmedi: </translation>
+        </message>
+        <message>
+            <source>The image folder does not exist: </source>
+            <translation>İmaj klasörü yok: </translation>
+        </message>
+        <message>
+            <source>Waiting for the administrator password…</source>
+            <translation>Yönetici parolası bekleniyor…</translation>
+        </message>
+        <message>
+            <source>System image failed: </source>
+            <translation>Sistem imajı oluşturulamadı: </translation>
+        </message>
+        <message>
+            <source>removed old image </source>
+            <translation>Eski imaj kaldırıldı: </translation>
+        </message>
+        <message>
+            <source>%1 written: %2, %L3 entries, %4</source>
+            <translation>%1 yazıldı: %2, %L3 girdi, %4</translation>
+        </message>
+        <message>
+            <source>, verified</source>
+            <translation>, doğrulandı</translation>
+        </message>
+        <message>
+            <source> — tar reported errors on some files (%1 message(s) below)</source>
+            <translation> — tar bazı dosyalarda hata bildirdi (aşağıda %1 ileti var)</translation>
+        </message>
+        <message>
+            <source> — %1 tar note(s), e.g. files that changed while being read</source>
+            <translation> — tar %1 not bildirdi. Örneğin bazı dosyalar okunurken değişmiş olabilir</translation>
+        </message>
+        <message>
+            <source>Select an archive in the list first.</source>
+            <translation>Önce listeden bir arşiv seçin.</translation>
+        </message>
+        <message>
+            <source>Verifying…</source>
+            <translation>Doğrulanıyor…</translation>
+        </message>
+        <message>
+            <source>%1 is readable end to end: %L2 entries%3.</source>
+            <translation>%1 baştan sona okunabiliyor: %L2 girdi%3.</translation>
+        </message>
+        <message>
+            <source>, same count as when it was written</source>
+            <translation>, girdi sayısı yazıldığı andakiyle aynı</translation>
+        </message>
+        <message>
+            <source>Select a "System image" in the list first ("Add file…" lists one from elsewhere).</source>
+            <translation>Önce listeden bir “Sistem imajı” seçin. Başka bir konumdaki imajı listeye eklemek için “Dosya ekle…” düğmesini kullanın.</translation>
+        </message>
+        <message>
+            <source>"Restore to" must be an existing directory (the mounted new root, or /).</source>
+            <translation>“Geri yükleme hedefi” mevcut bir dizin olmalıdır (bağlanmış yeni kök dizin veya /).</translation>
+        </message>
+        <message>
+            <source>Restore over the running system</source>
+            <translation>Çalışan sistemin üzerine geri yükle</translation>
+        </message>
+        <message>
+            <source>%1 will be unpacked over / — every file in the image replaces the one on this system, while it is running.
+Files created after the image was made stay. Close other programs first and reboot afterwards.</source>
+            <translation>%1, sistem çalışırken / dizinine açılacak. İmajdaki her dosya sistemdeki karşılığının üzerine yazılacak.
+İmaj oluşturulduktan sonra eklenen dosyalar korunur. Önce diğer programları kapatın, işlemden sonra bilgisayarı yeniden başlatın.</translation>
+        </message>
+        <message>
+            <source>
+
+Type RESTORE to continue:</source>
+            <translation>
+
+Devam etmek için RESTORE yazın:</translation>
+        </message>
+        <message>
+            <source>Unpack %1 into %2?
+
+%3</source>
+            <translation>%1, %2 dizinine açılsın mı?
+
+%3</translation>
+        </message>
+        <message>
+            <source>The directory is not empty (%1 entries): files in the image replace existing ones.</source>
+            <translation>Dizin boş değil (%1 girdi). İmajdaki dosyalar mevcut dosyaların üzerine yazılır.</translation>
+        </message>
+        <message>
+            <source>The directory is empty.</source>
+            <translation>Dizin boş.</translation>
+        </message>
+        <message>
+            <source>Restore failed: </source>
+            <translation>Geri yükleme başarısız oldu: </translation>
+        </message>
+        <message>
+            <source>created missing mount points: </source>
+            <translation>Eksik bağlama noktaları oluşturuldu: </translation>
+        </message>
+        <message>
+            <source>new disk? check the UUIDs in %1/etc/fstab and reinstall the boot loader before rebooting.</source>
+            <translation>Yeni bir disk kullanıyorsanız yeniden başlatmadan önce %1/etc/fstab dosyasındaki UUID’leri kontrol edin ve önyükleyiciyi yeniden kurun.</translation>
+        </message>
+        <message>
+            <source>%1 restored into %2: %L3 entries, %4</source>
+            <translation>%1, %2 konumuna geri yüklendi: %L3 girdi, %4</translation>
+        </message>
+        <message>
+            <source>Back up now</source>
+            <translation>Şimdi yedekle</translation>
+        </message>
+        <message>
+            <source>Restore selected…</source>
+            <translation>Seçileni geri yükle…</translation>
+        </message>
+        <message>
+            <source>Create image</source>
+            <translation>İmaj oluştur</translation>
+        </message>
+        <message>
+            <source>Add file…</source>
+            <translation>Dosya ekle…</translation>
+        </message>
+        <message>
+            <source>Backup archive</source>
+            <translation>Yedek arşivi</translation>
+        </message>
+        <message>
+            <source>tar archives (*.tar *.tar.gz *.tgz *.tar.zst *.tar.xz *.tar.bz2 *.age);;All files (*)</source>
+            <translation>tar arşivleri (*.tar *.tar.gz *.tgz *.tar.zst *.tar.xz *.tar.bz2 *.age);;Tüm dosyalar (*)</translation>
+        </message>
+        <message>
+            <source>&lt;br&gt;&lt;br&gt;&lt;span style='color:%1'&gt;&lt;b&gt;This backup comes from another model (%2).&lt;/b&gt; Firmware limits, curves and calibration from it may not suit this machine.&lt;/span&gt;</source>
+            <translation>&lt;br&gt;&lt;br&gt;&lt;span style='color:%1'&gt;&lt;b&gt;Bu yedek başka bir modele (%2) ait.&lt;/b&gt; Yedekteki donanım yazılımı sınırları, eğriler ve kalibrasyon bu bilgisayara uygun olmayabilir.&lt;/span&gt;</translation>
         </message>
 </context>
     <context>
@@ -33611,6 +33937,54 @@ Xid 79 veya 154 bu işlemi tetiklemez. Bu durumda kart erişilemez ve sürücüy
             <source>No curve history yet — it starts with the first curve applied after this update.</source>
             <translation>Eğri geçmişi henüz yok. Geçmiş, bu güncellemeden sonra uygulanan ilk eğriyle başlar.</translation>
         </message>
+        <message>
+            <source>GPU curve guard</source>
+            <translation>GPU eğri koruması</translation>
+        </message>
+        <message>
+            <source>Could not reset the GPU curve: </source>
+            <translation>GPU eğrisi sıfırlanamadı: </translation>
+        </message>
+        <message>
+            <source>CPU curve guard</source>
+            <translation>İşlemci eğri koruması</translation>
+        </message>
+        <message>
+            <source>Could not reset the CPU curve: </source>
+            <translation>CPU eğrisi sıfırlanamadı: </translation>
+        </message>
+        <message>
+            <source>
+GPU curve in effect: </source>
+            <translation>
+Etkin GPU eğrisi: </translation>
+        </message>
+        <message>
+            <source> Resetting it to stock…</source>
+            <translation> Varsayılan eğri geri yükleniyor…</translation>
+        </message>
+        <message>
+            <source> The card fell off the bus: reboot (the curve is gone with it).</source>
+            <translation> Kart artık veri yolunda görünmüyor. Bilgisayarı yeniden başlatın. Eğri de artık etkin değil.</translation>
+        </message>
+        <message>
+            <source>GPU curve suspect</source>
+            <translation>GPU eğrisiyle ilgili olası sorun</translation>
+        </message>
+        <message>
+            <source>
+CPU curve in effect: </source>
+            <translation>
+Etkin CPU eğrisi: </translation>
+        </message>
+        <message>
+            <source>CPU curve reset to stock.</source>
+            <translation>Varsayılan CPU eğrisi geri yüklendi.</translation>
+        </message>
+        <message>
+            <source>CPU curve suspect</source>
+            <translation>CPU eğrisiyle ilgili olası sorun</translation>
+        </message>
     </context>
     <context>
         <name>FanAssistDialog</name>
@@ -33699,6 +34073,313 @@ Xid 79 veya 154 bu işlemi tetiklemez. Bu durumda kart erişilemez ve sürücüy
         <message>
             <source>Close</source>
             <translation>Kapat</translation>
+        </message>
+    </context>
+    <context>
+        <name>Insights</name>
+        <message>
+            <source>unknown</source>
+            <translation>bilinmiyor</translation>
+        </message>
+        <message>
+            <source>yes</source>
+            <translation>evet</translation>
+        </message>
+        <message>
+            <source>no</source>
+            <translation>hayır</translation>
+        </message>
+        <message>
+            <source>CALIBRATION CONFIDENCE EXPLORER</source>
+            <translation>KALİBRASYON GÜVEN DÜZEYİ İNCELEMESİ</translation>
+        </message>
+        <message>
+            <source>Evidence is not a stability guarantee; estimates and measured samples are distinct.</source>
+            <translation>Kanıtlar kararlılığı garanti etmez. Tahminler ve ölçülen örnekler ayrı değerlendirilir.</translation>
+        </message>
+        <message>
+            <source>PRIORITY: validate in this workload</source>
+            <translation>ÖNCELİK: Bu iş yükünde doğrulayın</translation>
+        </message>
+        <message>
+            <source>uncertainty overlaps zero: test before trusting ranking</source>
+            <translation>belirsizlik aralığı sıfırı içeriyor. Sıralamaya güvenmeden önce test edin</translation>
+        </message>
+        <message>
+            <source>context-bound evidence; repeat after environment changes</source>
+            <translation>kanıt bu koşullara özgü. Ortam değiştiğinde testi tekrarlayın</translation>
+        </message>
+        <message>
+            <source>No structured 'decisions' in this report. Run a recent Autotune helper for evidence details.</source>
+            <translation>Bu raporda yapılandırılmış karar verisi ('decisions') yok. Kanıt ayrıntıları için güncel bir otomatik ayarlama yardımcı programı çalıştırın.</translation>
+        </message>
+        <message>
+            <source>%1 decisions · %2 insufficiently observed · ordered by evidence gap</source>
+            <translation>%1 karar · %2 karar için gözlem yetersiz · kanıt eksikliğine göre sıralandı</translation>
+        </message>
+        <message>
+            <source>confidence not reported</source>
+            <translation>güven düzeyi bildirilmedi</translation>
+        </message>
+        <message>
+            <source>Sensitivity exploration was skipped or truncated. Do not interpret missing alternatives as certainty.</source>
+            <translation>Duyarlılık incelemesi atlandı veya sınırlandırıldı. Alternatiflerin eksik olması sonucun kesin olduğunu göstermez.</translation>
+        </message>
+        <message>
+            <source>Decision/model time (ms): %1 / %2</source>
+            <translation>Karar ve model süreleri (ms): %1 / %2</translation>
+        </message>
+        <message>
+            <source>FAN / TEMPERATURE PARETO LAB</source>
+            <translation>FAN VE SICAKLIK PARETO LABORATUVARI</translation>
+        </message>
+        <message>
+            <source>Uses the existing CPU cooling load only; no gaming frametimes or acoustic dB are measured.</source>
+            <translation>Yalnızca mevcut CPU soğutma iş yükü kullanılır. Oyun kare süreleri ve ses basıncı (dB) ölçülmez.</translation>
+        </message>
+        <message>
+            <source>Lower fan RPM and die temperature are better; higher sustained MHz is better.</source>
+            <translation>Daha düşük fan devri ve yonga sıcaklığı ile daha yüksek sürdürülebilir frekans tercih edilir.</translation>
+        </message>
+        <message>
+            <source>Need at least two clean runs with fan, temperature, MHz and duration data. Run matching cooling tests first.</source>
+            <translation>Fan devri, sıcaklık, frekans ve süre verileri bulunan en az iki sorunsuz çalıştırma gerekir. Önce aynı koşullarda soğutma testleri yapın.</translation>
+        </message>
+        <message>
+            <source>Context %1: start temperatures differ by %2 °C; repeat runs after equal cooldown before comparing.</source>
+            <translation>%1 bağlamında başlangıç sıcaklıkları arasındaki fark %2 °C. Karşılaştırmadan önce aynı düzeyde soğumalarını bekleyip testleri tekrarlayın.</translation>
+        </message>
+        <message>
+            <source>Starting temperatures missing: environmental comparability unverified.</source>
+            <translation>Başlangıç sıcaklıkları eksik. Ortam koşullarının karşılaştırılabilirliği doğrulanamadı.</translation>
+        </message>
+        <message>
+            <source>Context %1 · %2 matching %3-second runs</source>
+            <translation>Bağlam %1 · %3 saniyelik %2 eşleşen çalıştırma</translation>
+        </message>
+        <message>
+            <source>%1 · %2 rpm · %3 °C · %4 MHz · %5</source>
+            <translation>%1 · %2 dev/dk · %3 °C · %4 MHz · %5</translation>
+        </message>
+        <message>
+            <source>dominated</source>
+            <translation>başka bir sonuç en az aynı düzeyde ve bir ölçütte daha iyi</translation>
+        </message>
+        <message>
+            <source>PARETO FRONTIER</source>
+            <translation>PARETO SINIRI</translation>
+        </message>
+        <message>
+            <source>Lowest fan speed: %1 · Highest sustained clock: %2 · Coolest: %3</source>
+            <translation>En düşük fan hızı: %1 · En yüksek sürdürülebilir frekans: %2 · En düşük sıcaklık: %3</translation>
+        </message>
+        <message>
+            <source>No comparable runs: firmware context or test duration differs. Keep the same profile, limits, power source and duration.</source>
+            <translation>Karşılaştırılabilir çalıştırma yok. Donanım yazılımı koşulları veya test süreleri farklı. Aynı profili, sınırları, güç kaynağını ve süreyi kullanın.</translation>
+        </message>
+        <message>
+            <source>Important: RPM is not measured sound pressure. Different room conditions can invalidate comparisons.</source>
+            <translation>Fan devri ses basıncını ölçmez. Farklı oda koşulları karşılaştırmayı geçersiz kılabilir.</translation>
+        </message>
+        <message>
+            <source>CAPABILITY DOCTOR · READ ONLY</source>
+            <translation>DONANIM YETENEKLERİ DENETİMİ · SALT OKUNUR</translation>
+        </message>
+        <message>
+            <source>This probes sysfs, procfs and installed executables. No device is woken or written.</source>
+            <translation>sysfs, procfs ve kurulu çalıştırılabilir dosyalar denetlenir. Aygıtlar uyandırılmaz ve aygıtlara yazılmaz.</translation>
+        </message>
+        <message>
+            <source>available</source>
+            <translation>kullanılabilir</translation>
+        </message>
+        <message>
+            <source>missing</source>
+            <translation>eksik</translation>
+        </message>
+        <message>
+            <source>    Check: %1</source>
+            <translation>    Denetleyin: %1</translation>
+        </message>
+        <message>
+            <source>Ryzen CO (SMU)</source>
+            <translation>Ryzen CO (SMU)</translation>
+        </message>
+        <message>
+            <source>ryzen_smu driver</source>
+            <translation>ryzen_smu sürücüsü</translation>
+        </message>
+        <message>
+            <source>raw SMN mailbox via /sys/bus/pci/devices/0000:00:00.0/config (no ryzen_smu module)</source>
+            <translation>/sys/bus/pci/devices/0000:00:00.0/config üzerinden ham SMN posta kutusu (ryzen_smu modülü yok)</translation>
+        </message>
+        <message>
+            <source>AMD CPU of a supported family, kernel lockdown off; Ryzen Curve → probe shows the exact reason</source>
+            <translation>Desteklenen bir aileden AMD CPU ve devre dışı çekirdek kilitlemesi gerekir. Ryzen Eğrisi ekranındaki algılama işlemi kesin nedeni gösterir.</translation>
+        </message>
+        <message>
+            <source>CPU temperature sensors</source>
+            <translation>CPU sıcaklık sensörleri</translation>
+        </message>
+        <message>
+            <source>k10temp, zenpower or coretemp driver and hwmon support</source>
+            <translation>k10temp, zenpower veya coretemp sürücüsü ve hwmon desteği</translation>
+        </message>
+        <message>
+            <source>Firmware attributes</source>
+            <translation>Donanım yazılımı öznitelikleri</translation>
+        </message>
+        <message>
+            <source>vendor WMI kernel driver, supported BIOS</source>
+            <translation>Üreticinin WMI çekirdek sürücüsü ve desteklenen BIOS</translation>
+        </message>
+        <message>
+            <source>NVIDIA kernel interface</source>
+            <translation>NVIDIA çekirdek arayüzü</translation>
+        </message>
+        <message>
+            <source>nvidia kernel modules and driver build compatibility</source>
+            <translation>nvidia çekirdek modülleri ve sürücü derlemesinin uyumluluğu</translation>
+        </message>
+        <message>
+            <source>NVIDIA dGPU initialized</source>
+            <translation>NVIDIA dGPU başlatılmış</translation>
+        </message>
+        <message>
+            <source>dGPU power state, driver initialization and MUX; intentionally do not wake sleeping GPU</source>
+            <translation>dGPU güç durumu, sürücünün başlatılması ve MUX. Uyuyan GPU bu denetimde uyandırılmaz.</translation>
+        </message>
+        <message>
+            <source>CPU frequency controls</source>
+            <translation>CPU frekans denetimleri</translation>
+        </message>
+        <message>
+            <source>cpufreq policy0</source>
+            <translation>cpufreq policy0</translation>
+        </message>
+        <message>
+            <source>cpufreq scaling driver and kernel configuration</source>
+            <translation>cpufreq ölçekleme sürücüsü ve çekirdek yapılandırması</translation>
+        </message>
+        <message>
+            <source>PCIe AER counters</source>
+            <translation>PCIe AER sayaçları</translation>
+        </message>
+        <message>
+            <source>PCI sysfs</source>
+            <translation>PCI sysfs</translation>
+        </message>
+        <message>
+            <source>CONFIG_PCIEAER and device support; errors may still require kernel log access</source>
+            <translation>CONFIG_PCIEAER ve aygıt desteği. Hataları görmek için çekirdek günlüğüne erişim gerekebilir.</translation>
+        </message>
+        <message>
+            <source>Flight recorder</source>
+            <translation>Uçuş kaydedici</translation>
+        </message>
+        <message>
+            <source>enable the centurion boot service and check state-directory permissions</source>
+            <translation>Centurion önyükleme hizmetini etkinleştirin ve durum dizininin izinlerini denetleyin</translation>
+        </message>
+        <message>
+            <source>install Centurion's compiled helper binaries with matching version</source>
+            <translation>Centurion’un sürümüyle eşleşen derlenmiş yardımcı programları kurun</translation>
+        </message>
+        <message>
+            <source>A missing interface is not proof the hardware lacks that capability. Some files are only visible after driver load, and installed helpers may use a custom prefix.</source>
+            <translation>Bir arayüzün görünmemesi, donanımın o özelliği desteklemediğini kanıtlamaz. Bazı dosyalar yalnızca sürücü yüklendikten sonra görünür. Yardımcı programlar farklı bir dizine kurulmuş olabilir.</translation>
+        </message>
+        <message>
+            <source>HARDWARE INCIDENT TIMELINE</source>
+            <translation>DONANIM OLAYI ZAMAN ÇİZELGESİ</translation>
+        </message>
+        <message>
+            <source>Time proximity suggests correlation, never establishes root cause.</source>
+            <translation>Olayların yakın zamanlarda gerçekleşmesi aralarında ilişki olabileceğini gösterir. Bu bilgi kök nedeni belirlemez.</translation>
+        </message>
+        <message>
+            <source>Event: %1 · %2 · boot %3</source>
+            <translation>Olay: %1 · %2 · açılış %3</translation>
+        </message>
+        <message>
+            <source>Event wall time: %1</source>
+            <translation>Olayın sistem saati: %1</translation>
+        </message>
+        <message>
+            <source>SELECTED EVENT</source>
+            <translation>SEÇİLİ OLAY</translation>
+        </message>
+        <message>
+            <source>Historical event: wall clock timestamp missing; temporal correlation unavailable.</source>
+            <translation>Geçmiş olayın sistem saati kaydedilmemiş. Diğer kayıtlarla zamana göre ilişkilendirilemiyor.</translation>
+        </message>
+        <message>
+            <source>Archived log retained only a boot-ID prefix. Full-boot flight/curve/scene attribution is deliberately unavailable.</source>
+            <translation>Arşiv günlüğünde yalnızca açılış kimliğinin başlangıcı kayıtlı. Telemetri, eğri ve sahne kayıtları bu açılışla eşleştirilemez.</translation>
+        </message>
+        <message>
+            <source>Current kernel: %1</source>
+            <translation>Güncel çekirdek: %1</translation>
+        </message>
+        <message>
+            <source>Current BIOS: %1 · NVIDIA driver: %2</source>
+            <translation>Geçerli BIOS: %1 · NVIDIA sürücüsü: %2</translation>
+        </message>
+        <message>
+            <source>Version data is current; it is not a historical version snapshot.</source>
+            <translation>Gösterilen sürümler geçerli sisteme ait. Olay sırasında kullanılan sürümler kaydedilmemiştir.</translation>
+        </message>
+        <message>
+            <source>Boot ID absent: refusing to attribute samples across boots.</source>
+            <translation>Açılış kimliği eksik. Farklı açılışların örnekleri olayla eşleştirilmiyor.</translation>
+        </message>
+        <message>
+            <source>CURVE</source>
+            <translation>EĞRİ</translation>
+        </message>
+        <message>
+            <source>No matching flight ring for this boot; no cross-boot sample mixing.</source>
+            <translation>Bu açılışa ait telemetri arabelleği yok. Başka açılışlardan örnek kullanılmıyor.</translation>
+        </message>
+        <message>
+            <source>Event time unavailable; flight samples cannot be aligned.</source>
+            <translation>Olay zamanı bilinmiyor. Telemetri örnekleriyle zaman eşleştirmesi yapılamıyor.</translation>
+        </message>
+        <message>
+            <source>SENSOR</source>
+            <translation>SENSÖR</translation>
+        </message>
+        <message>
+            <source>CPU %1°C · GPU %2°C · CPU %3 MHz · %4 W · load %5 · dGPU %6</source>
+            <translation>CPU %1 °C · GPU %2 °C · CPU %3 MHz · %4 W · yük %5 · dGPU %6</translation>
+        </message>
+        <message>
+            <source>No sensor samples within ±180 seconds of the fault (sampling interval may be too long).</source>
+            <translation>Arızadan önceki veya sonraki 180 saniyede sensör örneği yok. Örnekleme aralığı çok uzun olabilir.</translation>
+        </message>
+        <message>
+            <source>SCENE</source>
+            <translation>SAHNE</translation>
+        </message>
+        <message>
+            <source>legacy helper success, unverified</source>
+            <translation>Eski yardımcı program başarı bildirdi. Sonuç doğrulanmadı</translation>
+        </message>
+        <message>
+            <source>failure / rollback</source>
+            <translation>başarısızlık / geri alma</translation>
+        </message>
+        <message>
+            <source>HEALTH</source>
+            <translation>SAĞLIK</translation>
+        </message>
+        <message>
+            <source>CHRONOLOGICAL RECORDS (source / offset from selected event)</source>
+            <translation>ZAMAN SIRASINA GÖRE KAYITLAR (kaynak / seçili olaya göre zaman farkı)</translation>
+        </message>
+        <message>
+            <source>Missing data means unknown, not normal. Incident history is local and no information is uploaded.</source>
+            <translation>Veri eksikse durum bilinmiyor. Olay geçmişi yerel olarak saklanır ve hiçbir bilgi gönderilmez.</translation>
         </message>
     </context>
 </TS>

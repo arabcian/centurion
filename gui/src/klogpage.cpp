@@ -311,7 +311,7 @@ void KlogPage::capture() {
     if (needsRoot_) {
         privileged::run(helperPath(), req, this, [this](const privileged::Result &r) {
             busy_ = false;
-            if (!r.reached) { info_->setText(QStringLiteral("Kernel log restricted and pkexec failed: ") + r.message()); return; }
+            if (!r.reached) { info_->setText(tr("Kernel log restricted and pkexec failed: ") + r.message()); return; }
             onReply(r.json, true);
         });
         return;
@@ -346,7 +346,7 @@ void KlogPage::capture() {
 void KlogPage::onReply(const QJsonObject &r, bool viaRoot) {
     if (!r.value(QStringLiteral("ok")).toBool()) {
         if (r.value(QStringLiteral("needs_root")).toBool() && !needsRoot_) { needsRoot_ = true; updateInfo(); return; }
-        info_->setText(QStringLiteral("Capture failed: ") + r.value(QStringLiteral("error")).toString());
+        info_->setText(tr("Capture failed: ") + r.value(QStringLiteral("error")).toString());
         return;
     }
     const auto replyBoot=r.value(QStringLiteral("boot_id")).toString().toLower();

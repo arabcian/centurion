@@ -325,7 +325,7 @@ void CurvePage::resetGpuCurve(const QString &title) {
     privileged::run(privileged::helperPath(QStringLiteral("nvcurve-root-helper")), QJsonObject{{"op", "reset_gpu_curve"}}, this,
                     [this, title, st](const privileged::Result &r) {
                         if (r.ok()) Q_EMIT curveReset(QStringLiteral("gpu"), profileOf(st), title + QStringLiteral("\nGPU curve reset to stock."));
-                        else Q_EMIT alert(QStringLiteral("GPU curve guard"), QStringLiteral("Could not reset the GPU curve: ") + r.message());
+                        else Q_EMIT alert(tr("GPU curve guard"), tr("Could not reset the GPU curve: ") + r.message());
                         if (isVisible()) recompute();
                     }, 120000);
 }
@@ -348,20 +348,20 @@ void CurvePage::onFault(const QJsonObject &e) {
         if (!curveLike.contains(code)) return;
         const QString st = currentState("gpu");
         if (st == QLatin1String("stock")) return;
-        QString msg = title + QStringLiteral("\nGPU curve in effect: ") + pretty(st) + '.';
+        QString msg = title + tr("\nGPU curve in effect: ") + pretty(st) + '.';
         const bool gone = code == 79;
         const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
         if (gpuReset_->isChecked() && !gone && nowMs - lastGpuReset_ > RESET_BURST_MS && nvidiaUsable()) {
             resetGpuCurve(title);
-            msg += QStringLiteral(" Resetting it to stock…");
+            msg += tr(" Resetting it to stock…");
         } else if (gone) {
-            msg += QStringLiteral(" The card fell off the bus: reboot (the curve is gone with it).");
+            msg += tr(" The card fell off the bus: reboot (the curve is gone with it).");
         }
-        Q_EMIT alert(QStringLiteral("GPU curve suspect"), msg);
+        Q_EMIT alert(tr("GPU curve suspect"), msg);
     } else if (kind == QLatin1String("mce") || kind == QLatin1String("lockup")) {
         const QString st = currentState("cpu");
         if (st == QLatin1String("stock")) return;
-        QString msg = title + QStringLiteral("\nCPU curve in effect: ") + pretty(st) + '.';
+        QString msg = title + tr("\nCPU curve in effect: ") + pretty(st) + '.';
         const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
         if (!privileged::coSearchActive() && cpuReset_->isChecked() && nowMs - lastCpuReset_ > RESET_BURST_MS) {
             lastCpuReset_ = nowMs;
@@ -369,13 +369,13 @@ void CurvePage::onFault(const QJsonObject &e) {
             privileged::run(privileged::helperPath(intel ? QStringLiteral("intel-uv-helper") : QStringLiteral("ryzen-co-helper")),
                             QJsonObject{{"op", "reset"}}, this,
                             [this, st](const privileged::Result &r) {
-                                if (r.ok()) Q_EMIT curveReset(QStringLiteral("cpu"), profileOf(st), QStringLiteral("CPU curve reset to stock."));
-                                else Q_EMIT alert(QStringLiteral("CPU curve guard"), QStringLiteral("Could not reset the CPU curve: ") + r.message());
+                                if (r.ok()) Q_EMIT curveReset(QStringLiteral("cpu"), profileOf(st), tr("CPU curve reset to stock."));
+                                else Q_EMIT alert(tr("CPU curve guard"), tr("Could not reset the CPU curve: ") + r.message());
                                 if (isVisible()) recompute();
                             }, 120000);
-            msg += QStringLiteral(" Resetting it to stock…");
+            msg += tr(" Resetting it to stock…");
         }
-        Q_EMIT alert(QStringLiteral("CPU curve suspect"), msg);
+        Q_EMIT alert(tr("CPU curve suspect"), msg);
     } else {
         return;
     }

@@ -408,7 +408,7 @@ void SleepPage::fillWake() {
     std::sort(top.begin(), top.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
     QStringList l;
     for (const auto &[n, name] : top.mid(0, 6)) l << QStringLiteral("%1 ×%2").arg(name.toHtmlEscaped()).arg(n);
-    sources_->setText(l.isEmpty() ? QStringLiteral("No wakeup events counted since boot.") : QStringLiteral("Wakeups since boot by source: ") + l.join(QStringLiteral(", ")));
+    sources_->setText(l.isEmpty() ? tr("No wakeup events counted since boot.") : tr("Wakeups since boot by source: ") + l.join(QStringLiteral(", ")));
 }
 
 /// Kernel wakeup-source name → the enabled ACPI wake device (/proc/acpi/wakeup) above it, "" if none:

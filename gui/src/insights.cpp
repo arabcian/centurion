@@ -7,6 +7,7 @@
 #include "diagsources.h"
 #include "flightrec.h"
 #include "kernelwalltime.h"
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QMap>
 #include <QDialog>
@@ -29,15 +30,17 @@
 #include <limits>
 
 namespace {
+struct Insights { Q_DECLARE_TR_FUNCTIONS(Insights) };
+
 QByteArray readFile(const QString &path, qint64 max = 4 * 1024 * 1024) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly) || f.size() > max) return {};
     return f.read(max);
 }
 QString human(const QJsonValue &v) {
-    if (v.isNull() || v.isUndefined()) return QStringLiteral("unknown");
+    if (v.isNull() || v.isUndefined()) return Insights::tr("unknown");
     if (v.isString()) return v.toString();
-    if (v.isBool()) return v.toBool() ? QStringLiteral("yes") : QStringLiteral("no");
+    if (v.isBool()) return v.toBool() ? Insights::tr("yes") : Insights::tr("no");
     return QString::number(v.toDouble(), 'g', 8);
 }
 QString firstLine(const QString &p) { return QString::fromUtf8(readFile(p, 4096)).trimmed(); }
@@ -63,8 +66,8 @@ void show(QWidget *parent, const QString &title, const QStringList &lines) {
 }
 
 QStringList confidence(const QJsonObject &report) {
-    QStringList out{QStringLiteral("CALIBRATION CONFIDENCE EXPLORER"),
-        QStringLiteral("Evidence is not a stability guarantee; estimates and measured samples are distinct."), QString()};
+    QStringList out{Insights::tr("CALIBRATION CONFIDENCE EXPLORER"),
+        Insights::tr("Evidence is not a stability guarantee; estimates and measured samples are distinct."), QString()};
     struct Entry { QString key, source, detail, recommendation; double uncertainty = 0; bool unknown = false; };
     QList<Entry> entries;
     for (const auto &v : report.value("decisions").toArray()) {
@@ -81,34 +84,34 @@ QStringList confidence(const QJsonObject &report) {
         const bool noSamples = d.value("n").toDouble() <= 0;
         e.unknown = (d.value("seen").isBool() && !d.value("seen").toBool()) ||
                     (noSamples && (source == "estimate" || source == "joint" || source == "measured"));
-        e.recommendation = e.unknown ? QStringLiteral("PRIORITY: validate in this workload")
+        e.recommendation = e.unknown ? Insights::tr("PRIORITY: validate in this workload")
               : (ci.size() == 2 && e.uncertainty > std::abs(ci.at(0).toDouble())
-                  ? QStringLiteral("uncertainty overlaps zero: test before trusting ranking")
-                  : QStringLiteral("context-bound evidence; repeat after environment changes"));
+                  ? Insights::tr("uncertainty overlaps zero: test before trusting ranking")
+                  : Insights::tr("context-bound evidence; repeat after environment changes"));
         entries << e;
     }
     std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
         if (a.unknown != b.unknown) return a.unknown;
         return a.uncertainty > b.uncertainty;
     });
-    if (entries.isEmpty()) return out << QStringLiteral("No structured 'decisions' in this report. Run a recent Autotune helper for evidence details.");
+    if (entries.isEmpty()) return out << Insights::tr("No structured 'decisions' in this report. Run a recent Autotune helper for evidence details.");
     const int unknown = std::count_if(entries.begin(), entries.end(), [](const Entry &e) { return e.unknown; });
-    out << QStringLiteral("%1 decisions · %2 insufficiently observed · ordered by evidence gap").arg(entries.size()).arg(unknown) << QString();
+    out << Insights::tr("%1 decisions · %2 insufficiently observed · ordered by evidence gap").arg(entries.size()).arg(unknown) << QString();
     for (const Entry &e : entries) {
-        out << QStringLiteral("%1  [%2]  %3").arg(e.key, e.source, e.detail.isEmpty() ? QStringLiteral("confidence not reported") : e.detail)
+        out << QStringLiteral("%1  [%2]  %3").arg(e.key, e.source, e.detail.isEmpty() ? Insights::tr("confidence not reported") : e.detail)
             << QStringLiteral("    %1").arg(e.recommendation);
     }
     const QJsonObject timings = report.value("timings_ms").toObject();
     if (report.value("explore_truncated").toBool() || report.value("explore_available").toBool())
-        out << QString() << QStringLiteral("Sensitivity exploration was skipped or truncated. Do not interpret missing alternatives as certainty.");
-    if (!timings.isEmpty()) out << QStringLiteral("Decision/model time (ms): %1 / %2").arg(human(timings.value("decision")), human(timings.value("model")));
+        out << QString() << Insights::tr("Sensitivity exploration was skipped or truncated. Do not interpret missing alternatives as certainty.");
+    if (!timings.isEmpty()) out << Insights::tr("Decision/model time (ms): %1 / %2").arg(human(timings.value("decision")), human(timings.value("model")));
     return out;
 }
 
 QStringList pareto(const QJsonArray &runs) {
-    QStringList out{QStringLiteral("FAN / TEMPERATURE PARETO LAB"),
-        QStringLiteral("Uses the existing CPU cooling load only; no gaming frametimes or acoustic dB are measured."),
-        QStringLiteral("Lower fan RPM and die temperature are better; higher sustained MHz is better."), QString()};
+    QStringList out{Insights::tr("FAN / TEMPERATURE PARETO LAB"),
+        Insights::tr("Uses the existing CPU cooling load only; no gaming frametimes or acoustic dB are measured."),
+        Insights::tr("Lower fan RPM and die temperature are better; higher sustained MHz is better."), QString()};
     struct Run { QString id, key; double rpm, temp, mhz, start; int secs; };
     QList<Run> usable;
     for (const QJsonValue &v : runs) {
@@ -122,7 +125,7 @@ QStringList pareto(const QJsonArray &runs) {
                      o.value("key").toString(), rpm, temp, mhz,
                      o.value("start_temp").isDouble() ? o.value("start_temp").toDouble() : std::nan(""), secs};
     }
-    if (usable.size() < 2) return out << QStringLiteral("Need at least two clean runs with fan, temperature, MHz and duration data. Run matching cooling tests first.");
+    if (usable.size() < 2) return out << Insights::tr("Need at least two clean runs with fan, temperature, MHz and duration data. Run matching cooling tests first.");
     // No comparing tests with different platform profiles, firmware limits, test revision or duration.
     QMap<QString, QList<Run>> groups;
     for (const auto &r : usable) groups[r.key + ':' + QString::number(r.secs)].append(r);
@@ -138,14 +141,14 @@ QStringList pareto(const QJsonArray &runs) {
             highStart = std::max(highStart, r.start);
         }
         if (std::isfinite(highStart - lowStart) && highStart - lowStart > 3.0) {
-            out << QStringLiteral("Context %1: start temperatures differ by %2 °C; repeat runs after equal cooldown before comparing.")
+            out << Insights::tr("Context %1: start temperatures differ by %2 °C; repeat runs after equal cooldown before comparing.")
                        .arg(it.key().left(15)).arg(highStart - lowStart, 0, 'f', 1);
             continue;
         }
         ++groupsShown;
         if (!std::isfinite(highStart - lowStart))
-            out << QStringLiteral("Starting temperatures missing: environmental comparability unverified.");
-        out << QStringLiteral("Context %1 · %2 matching %3-second runs").arg(it.key().left(15)).arg(g.size()).arg(g.first().secs);
+            out << Insights::tr("Starting temperatures missing: environmental comparability unverified.");
+        out << Insights::tr("Context %1 · %2 matching %3-second runs").arg(it.key().left(15)).arg(g.size()).arg(g.first().secs);
         for (int i = 0; i < g.size(); ++i) {
             const auto &a = g.at(i);
             bool dominated = false;
@@ -155,59 +158,59 @@ QStringList pareto(const QJsonArray &runs) {
                 if (b.rpm <= a.rpm && b.temp <= a.temp && b.mhz >= a.mhz &&
                     (b.rpm < a.rpm || b.temp < a.temp || b.mhz > a.mhz)) { dominated = true; break; }
             }
-            out << QStringLiteral("%1 · %2 rpm · %3 °C · %4 MHz · %5")
+            out << Insights::tr("%1 · %2 rpm · %3 °C · %4 MHz · %5")
                        .arg(a.id).arg(a.rpm, 0, 'f', 0).arg(a.temp, 0, 'f', 1).arg(a.mhz, 0, 'f', 0)
-                       .arg(dominated ? QStringLiteral("dominated") : QStringLiteral("PARETO FRONTIER"));
+                       .arg(dominated ? Insights::tr("dominated") : Insights::tr("PARETO FRONTIER"));
         }
         const auto silent = *std::min_element(g.begin(), g.end(), [](const Run &a, const Run &b) { return a.rpm < b.rpm; });
         const auto fast = *std::max_element(g.begin(), g.end(), [](const Run &a, const Run &b) { return a.mhz < b.mhz; });
         const auto cool = *std::min_element(g.begin(), g.end(), [](const Run &a, const Run &b) { return a.temp < b.temp; });
-        out << QStringLiteral("Lowest fan speed: %1 · Highest sustained clock: %2 · Coolest: %3")
+        out << Insights::tr("Lowest fan speed: %1 · Highest sustained clock: %2 · Coolest: %3")
                        .arg(silent.id, fast.id, cool.id) << QString();
     }
-    if (!groupsShown) out << QStringLiteral("No comparable runs: firmware context or test duration differs. Keep the same profile, limits, power source and duration.");
-    out << QStringLiteral("Important: RPM is not measured sound pressure. Different room conditions can invalidate comparisons.");
+    if (!groupsShown) out << Insights::tr("No comparable runs: firmware context or test duration differs. Keep the same profile, limits, power source and duration.");
+    out << Insights::tr("Important: RPM is not measured sound pressure. Different room conditions can invalidate comparisons.");
     return out;
 }
 
 QStringList capabilities() {
-    QStringList o{QStringLiteral("CAPABILITY DOCTOR · READ ONLY"),
-        QStringLiteral("This probes sysfs, procfs and installed executables. No device is woken or written."), QString()};
+    QStringList o{Insights::tr("CAPABILITY DOCTOR · READ ONLY"),
+        Insights::tr("This probes sysfs, procfs and installed executables. No device is woken or written."), QString()};
     auto report = [&](const QString &name, bool ok, const QString &reason, const QString &fix) {
-        o << QStringLiteral("[%1] %2").arg(ok ? QStringLiteral("available") : QStringLiteral("missing"), name);
+        o << QStringLiteral("[%1] %2").arg(ok ? Insights::tr("available") : Insights::tr("missing"), name);
         o << QStringLiteral("    %1").arg(reason);
-        if (!ok) o << QStringLiteral("    Check: %1").arg(fix);
+        if (!ok) o << Insights::tr("    Check: %1").arg(fix);
     };
     // ryzen-co-helper uses the ryzen_smu driver when it is loaded, else the raw SMN mailbox through the
     // host bridge's PCI config space (centurion_helpers::smu): the module is optional.
     const bool smuDriver = QDir("/sys/kernel/ryzen_smu_drv").exists();
     const bool amd = readFile("/proc/cpuinfo", 1 << 20).contains("AuthenticAMD");
-    report(QStringLiteral("Ryzen CO (SMU)"), amd && (smuDriver || QFile::exists("/sys/bus/pci/devices/0000:00:00.0/config")),
-           smuDriver ? QStringLiteral("ryzen_smu driver") : QStringLiteral("raw SMN mailbox via /sys/bus/pci/devices/0000:00:00.0/config (no ryzen_smu module)"),
-           QStringLiteral("AMD CPU of a supported family, kernel lockdown off; Ryzen Curve → probe shows the exact reason"));
-    report(QStringLiteral("CPU temperature sensors"), QDir("/sys/class/hwmon").exists(),
-           QStringLiteral("/sys/class/hwmon"), QStringLiteral("k10temp, zenpower or coretemp driver and hwmon support"));
-    report(QStringLiteral("Firmware attributes"), QDir("/sys/class/firmware-attributes").exists(),
-           QStringLiteral("/sys/class/firmware-attributes"), QStringLiteral("vendor WMI kernel driver, supported BIOS"));
-    report(QStringLiteral("NVIDIA kernel interface"), QDir("/proc/driver/nvidia").exists(),
-           QStringLiteral("/proc/driver/nvidia"), QStringLiteral("nvidia kernel modules and driver build compatibility"));
-    report(QStringLiteral("NVIDIA dGPU initialized"), !QDir("/proc/driver/nvidia/gpus").entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(),
+    report(Insights::tr("Ryzen CO (SMU)"), amd && (smuDriver || QFile::exists("/sys/bus/pci/devices/0000:00:00.0/config")),
+           smuDriver ? Insights::tr("ryzen_smu driver") : Insights::tr("raw SMN mailbox via /sys/bus/pci/devices/0000:00:00.0/config (no ryzen_smu module)"),
+           Insights::tr("AMD CPU of a supported family, kernel lockdown off; Ryzen Curve → probe shows the exact reason"));
+    report(Insights::tr("CPU temperature sensors"), QDir("/sys/class/hwmon").exists(),
+           QStringLiteral("/sys/class/hwmon"), Insights::tr("k10temp, zenpower or coretemp driver and hwmon support"));
+    report(Insights::tr("Firmware attributes"), QDir("/sys/class/firmware-attributes").exists(),
+           QStringLiteral("/sys/class/firmware-attributes"), Insights::tr("vendor WMI kernel driver, supported BIOS"));
+    report(Insights::tr("NVIDIA kernel interface"), QDir("/proc/driver/nvidia").exists(),
+           QStringLiteral("/proc/driver/nvidia"), Insights::tr("nvidia kernel modules and driver build compatibility"));
+    report(Insights::tr("NVIDIA dGPU initialized"), !QDir("/proc/driver/nvidia/gpus").entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(),
            QStringLiteral("/proc/driver/nvidia/gpus (directory only; no NVML call)"),
-           QStringLiteral("dGPU power state, driver initialization and MUX; intentionally do not wake sleeping GPU"));
-    report(QStringLiteral("CPU frequency controls"), QFile::exists("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"),
-           QStringLiteral("cpufreq policy0"), QStringLiteral("cpufreq scaling driver and kernel configuration"));
-    report(QStringLiteral("PCIe AER counters"), QDir("/sys/bus/pci/devices").exists(),
-           QStringLiteral("PCI sysfs"), QStringLiteral("CONFIG_PCIEAER and device support; errors may still require kernel log access"));
-    report(QStringLiteral("Flight recorder"), QFile::exists("/var/lib/centurion/flight.ring"),
-           QStringLiteral("/var/lib/centurion/flight.ring"), QStringLiteral("enable the centurion boot service and check state-directory permissions"));
+           Insights::tr("dGPU power state, driver initialization and MUX; intentionally do not wake sleeping GPU"));
+    report(Insights::tr("CPU frequency controls"), QFile::exists("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"),
+           Insights::tr("cpufreq policy0"), Insights::tr("cpufreq scaling driver and kernel configuration"));
+    report(Insights::tr("PCIe AER counters"), QDir("/sys/bus/pci/devices").exists(),
+           Insights::tr("PCI sysfs"), Insights::tr("CONFIG_PCIEAER and device support; errors may still require kernel log access"));
+    report(Insights::tr("Flight recorder"), QFile::exists("/var/lib/centurion/flight.ring"),
+           QStringLiteral("/var/lib/centurion/flight.ring"), Insights::tr("enable the centurion boot service and check state-directory permissions"));
     for (const QString &program : {QStringLiteral("centurion-cpustress"), QStringLiteral("centurion-cooltest"), QStringLiteral("ryzen-co-helper")}) {
         const QString p = program == "ryzen-co-helper"
                 ? QStringLiteral(CENTURION_HELPER_DIR "/") + program
                 : QStandardPaths::findExecutable(program);
         report(program, QFileInfo::exists(p) && QFileInfo(p).isExecutable(), p,
-               QStringLiteral("install Centurion's compiled helper binaries with matching version"));
+               Insights::tr("install Centurion's compiled helper binaries with matching version"));
     }
-    o << QString() << QStringLiteral("A missing interface is not proof the hardware lacks that capability. Some files are only visible after driver load, and installed helpers may use a custom prefix.");
+    o << QString() << Insights::tr("A missing interface is not proof the hardware lacks that capability. Some files are only visible after driver load, and installed helpers may use a custom prefix.");
     return o;
 }
 
@@ -229,8 +232,8 @@ QWidget *capabilityPage(QWidget *parent) {
 }
 
 QStringList incident(const QJsonObject &event, const QString &bootId) {
-    QStringList out{QStringLiteral("HARDWARE INCIDENT TIMELINE"),
-        QStringLiteral("Time proximity suggests correlation, never establishes root cause."), QString()};
+    QStringList out{Insights::tr("HARDWARE INCIDENT TIMELINE"),
+        Insights::tr("Time proximity suggests correlation, never establishes root cause."), QString()};
     const QString b = bootId.trimmed().toLower();
     const auto canonicalBoot = [](const QString &id) {
         return QString::fromStdString(diagnostichistory::fullBoot(id.toStdString()));
@@ -239,7 +242,7 @@ QStringList incident(const QJsonObject &event, const QString &bootId) {
     const QString kind = event.value("kind").toString();
     const QString title = event.value("title").toString();
     const qint64 ts = event.value("ts_us").toInteger(-1);
-    out << QStringLiteral("Event: %1 · %2 · boot %3").arg(kind, title, b.left(8));
+    out << Insights::tr("Event: %1 · %2 · boot %3").arg(kind, title, b.left(8));
     const auto validTime = [](double seconds) -> qint64 {
         // Limit to a representable, plausible calendar range; malformed JSON is unknown.
         return std::isfinite(seconds) && seconds > 0 && seconds < 253402300800.0 ? qint64(seconds) : 0;
@@ -256,17 +259,17 @@ QStringList incident(const QJsonObject &event, const QString &bootId) {
         if (const auto clock = kernelwalltime::Anchor::capture())
             when = clock->toWallMs(ts) / 1000;
     }
-    if (when) { out << QStringLiteral("Event wall time: %1").arg(QDateTime::fromSecsSinceEpoch(when).toString(Qt::ISODate)); append(when, QStringLiteral("SELECTED EVENT"), kind + QStringLiteral(" · ") + title); }
-    if (!when && !currentBoot) out << QStringLiteral("Historical event: wall clock timestamp missing; temporal correlation unavailable.");
+    if (when) { out << Insights::tr("Event wall time: %1").arg(QDateTime::fromSecsSinceEpoch(when).toString(Qt::ISODate)); append(when, Insights::tr("SELECTED EVENT"), kind + QStringLiteral(" · ") + title); }
+    if (!when && !currentBoot) out << Insights::tr("Historical event: wall clock timestamp missing; temporal correlation unavailable.");
     if (!b.isEmpty() && b.size() < 32)
-        out << QStringLiteral("Archived log retained only a boot-ID prefix. Full-boot flight/curve/scene attribution is deliberately unavailable.");
+        out << Insights::tr("Archived log retained only a boot-ID prefix. Full-boot flight/curve/scene attribution is deliberately unavailable.");
     if (currentBoot) {
-        out << QStringLiteral("Current kernel: %1").arg(firstLine("/proc/sys/kernel/osrelease"));
-        out << QStringLiteral("Current BIOS: %1 · NVIDIA driver: %2")
+        out << Insights::tr("Current kernel: %1").arg(firstLine("/proc/sys/kernel/osrelease"));
+        out << Insights::tr("Current BIOS: %1 · NVIDIA driver: %2")
                    .arg(firstLine("/sys/class/dmi/id/bios_version"), firstLine("/proc/driver/nvidia/version").section('\n', 0, 0));
-        out << QStringLiteral("Version data is current; it is not a historical version snapshot.");
+        out << Insights::tr("Version data is current; it is not a historical version snapshot.");
     }
-    if (b.isEmpty()) out << QStringLiteral("Boot ID absent: refusing to attribute samples across boots.");
+    if (b.isEmpty()) out << Insights::tr("Boot ID absent: refusing to attribute samples across boots.");
     // Journal is bounded and read-only. Only matching boot records are correlated.
     const QStringList journals = QString::fromUtf8(readFile("/var/lib/centurion/oc-journal.jsonl", 512 * 1024)).split('\n');
     for (const QString &line : journals) {
@@ -274,16 +277,16 @@ QStringList incident(const QJsonObject &event, const QString &bootId) {
         if (identity.isEmpty() || canonicalBoot(j.value("boot").toString()) != identity) continue;
         const qint64 t = validTime(j.value("t").toDouble());
         if (when && t && t <= when && when - t <= 7200)
-            append(t, QStringLiteral("CURVE"), QStringLiteral("%1 = %2").arg(j.value("kind").toString(), j.value("state").toString()));
+            append(t, Insights::tr("CURVE"), QStringLiteral("%1 = %2").arg(j.value("kind").toString(), j.value("state").toString()));
     }
     const QString ring = currentBoot ? QStringLiteral("/var/lib/centurion/flight.ring") : QStringLiteral("/var/lib/centurion/flight-prev.ring");
     const auto bytes = diagsrc::readRecord(ring, flightrec::RING_BYTES).value_or(QByteArray{});
     QList<QJsonObject> samples;
     const auto flight = flightrec::parseRing(bytes);
     if (identity.isEmpty() || flight.value("boot").toString() != identity) {
-        out << QStringLiteral("No matching flight ring for this boot; no cross-boot sample mixing.");
+        out << Insights::tr("No matching flight ring for this boot; no cross-boot sample mixing.");
     } else if (!when) {
-        out << QStringLiteral("Event time unavailable; flight samples cannot be aligned.");
+        out << Insights::tr("Event time unavailable; flight samples cannot be aligned.");
     } else {
         for (const auto &sample : flight.value("samples").toArray())
             samples.append(sample.toObject());
@@ -292,11 +295,11 @@ QStringList incident(const QJsonObject &event, const QString &bootId) {
         for (const auto &s : samples) {
             const qint64 t = validTime(s.value("t").toDouble());
             if (!t || std::abs(t - when) > 180 || (count++ >= 100)) continue;
-            append(t, QStringLiteral("SENSOR"), QStringLiteral("CPU %1°C · GPU %2°C · CPU %3 MHz · %4 W · load %5 · dGPU %6")
+            append(t, Insights::tr("SENSOR"), Insights::tr("CPU %1°C · GPU %2°C · CPU %3 MHz · %4 W · load %5 · dGPU %6")
                   .arg(human(s.value("cpu_c")), human(s.value("gpu_c")), human(s.value("mhz")),
                                      human(s.value("pkg_w")), human(s.value("load")), human(s.value("dgpu"))));
         }
-        if (!count) out << QStringLiteral("No sensor samples within ±180 seconds of the fault (sampling interval may be too long).");
+        if (!count) out << Insights::tr("No sensor samples within ±180 seconds of the fault (sampling interval may be too long).");
     }
     // Keep only the entries the timeline can show. Inserting after equally
     // distant entries preserves file order at the cutoff.
@@ -319,10 +322,10 @@ QStringList incident(const QJsonObject &event, const QString &bootId) {
             const qint64 t = validTime(rec.value("t").toDouble());
             if (!t || !rec.value("scene").isString()) return false;
             if (canonicalBoot(rec.value("boot").toString()) != identity || std::abs(t - when) > 1800) return true;
-            retainNearest(transactions, maxSceneEntries, t, QStringLiteral("SCENE"), [&] {
+            retainNearest(transactions, maxSceneEntries, t, Insights::tr("SCENE"), [&] {
                 const auto outcome = rec.value("outcome").isString() ? rec.value("outcome").toString()
-                    : rec.value("ok").isBool() ? (rec.value("ok").toBool() ? QStringLiteral("legacy helper success, unverified")
-                                                                         : QStringLiteral("failure / rollback")) : QStringLiteral("unknown");
+                    : rec.value("ok").isBool() ? (rec.value("ok").toBool() ? Insights::tr("legacy helper success, unverified")
+                                                                         : Insights::tr("failure / rollback")) : Insights::tr("unknown");
                 return QStringLiteral("%1 · %2").arg(rec.value("scene").toString(), outcome);
             });
             return true;
@@ -343,7 +346,7 @@ QStringList incident(const QJsonObject &event, const QString &bootId) {
             const auto t = timestamp.toSecsSinceEpoch();
             if (std::abs(t - when) <= 300 && !seen.contains(record->seq)) {
                 seen.insert(record->seq);
-                retainNearest(healthEvents, maxHealthEntries, t, QStringLiteral("HEALTH"), [&] {
+                retainNearest(healthEvents, maxHealthEntries, t, Insights::tr("HEALTH"), [&] {
                     return QStringLiteral("%1 · %2").arg(record->title, record->text.left(180));
                 });
             }
@@ -352,10 +355,10 @@ QStringList incident(const QJsonObject &event, const QString &bootId) {
         timeline.append(healthEvents);
     }
     std::stable_sort(timeline.begin(), timeline.end(), [](const Entry &a,const Entry &b){return a.time<b.time;});
-    if (!timeline.isEmpty()) out << QString() << QStringLiteral("CHRONOLOGICAL RECORDS (source / offset from selected event)");
+    if (!timeline.isEmpty()) out << QString() << Insights::tr("CHRONOLOGICAL RECORDS (source / offset from selected event)");
     for (const auto &entry : timeline) out << QStringLiteral("%1 [%2 s] %3: %4")
         .arg(QDateTime::fromSecsSinceEpoch(entry.time).toString(Qt::ISODate)).arg(entry.time-when).arg(entry.source,entry.detail);
-    out << QString() << QStringLiteral("Missing data means unknown, not normal. Incident history is local and no information is uploaded.");
+    out << QString() << Insights::tr("Missing data means unknown, not normal. Incident history is local and no information is uploaded.");
     return out;
 }
 } // namespace insights

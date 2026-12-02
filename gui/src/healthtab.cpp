@@ -856,7 +856,7 @@ void HealthTab::scan() {
         privileged::run(privileged::helperPath(QStringLiteral("health-reader")), req, this, [this](const privileged::Result &r) {
             busy_ = false;
             if (!r.reached) {
-                source_->setText(QStringLiteral("Kernel log restricted and pkexec failed: ") + r.message());
+                source_->setText(tr("Kernel log restricted and pkexec failed: ") + r.message());
                 scanWarning_->setText(tr("Kernel monitoring is unavailable: %1").arg(r.message()));
                 scanWarning_->setVisible(true);
                 return;
@@ -955,9 +955,9 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
 
     scanWarning_->setVisible(false);
     source_->setText(viaRoot
-        ? QStringLiteral("Kernel log is restricted (kernel.dmesg_restrict=1): read through pkexec every %1 min. "
+        ? tr("Kernel log is restricted (kernel.dmesg_restrict=1): read through pkexec every %1 min. "
                          "sysctl kernel.dmesg_restrict=0 allows direct, faster checks.").arg(POLL_ROOT_MS / 60000)
-        : QStringLiteral("Watching the kernel log directly (scans only when a relevant line appears)."));
+        : tr("Watching the kernel log directly (scans only when a relevant line appears)."));
 
     int newBad = 0;
     bool newCritical = false;
@@ -2004,6 +2004,6 @@ bool HealthTab::persist(const QJsonArray &ev, const QString &bootId) {
 void HealthTab::updateLogInfo() {
     const QFileInfo a(logPath()), b(logPath() + QStringLiteral(".1"));
     const qint64 sz = (a.exists() ? a.size() : 0) + (b.exists() ? b.size() : 0);
-    logInfo_->setText(sz ? QStringLiteral("Saved log (all boots): %1 · %2 KiB").arg(a.absoluteFilePath()).arg((sz + 1023) / 1024)
-                         : QStringLiteral("Saved log: empty — new kernel errors are appended to %1").arg(a.absoluteFilePath()));
+    logInfo_->setText(sz ? tr("Saved log (all boots): %1 · %2 KiB").arg(a.absoluteFilePath()).arg((sz + 1023) / 1024)
+                         : tr("Saved log: empty — new kernel errors are appended to %1").arg(a.absoluteFilePath()));
 }
