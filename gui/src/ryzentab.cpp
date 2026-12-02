@@ -70,6 +70,14 @@ static constexpr int COLS = 7;  // Slot, Offset, Disable, CPPC, MHz, V, W
 
 static QString helperPath() { return privileged::helperPath(QStringLiteral("ryzen-co-helper")); }
 
+bool ryzen::confirmExtreme(QWidget *parent, int mostNegative) {
+    if (mostNegative >= ExtremeThreshold) return true;
+    return QMessageBox::warning(parent, QObject::tr("Confirm aggressive Curve Optimizer offsets"),
+        QObject::tr("This operation allows an offset of %1. Offsets below %2 can cause computation errors, freezes or reboots. Apply these offsets?")
+            .arg(mostNegative).arg(ExtremeThreshold),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes;
+}
+
 // ── topology ────────────────────────────────────────────────────────────────
 
 static QList<int> expandCpuList(const QString &s) {
@@ -299,7 +307,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         if (layout_.cores.contains(c) && layout_.cores[c].size() != SLOTS_PER_CCD) mismatch << c;
 
     auto *root = new QVBoxLayout(this);
-    trial_ = new TrialBar(QStringLiteral("ryzen/trial"));
+    trial_ = new TrialBar(QStringLiteral("ryzen/trial"), TrialBar::Mode::Helper);
     root->addWidget(trial_);
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(6);
@@ -773,17 +781,25 @@ bool RyzenTab::applyAllCore(std::function<void()> then, bool preview) {
     }
     QJsonObject params = namedProfile();
     params["value"] = v;
-    runOp("set_coall", params, std::move(then), preview);
-    return true;
+    return runOp("set_coall", params, std::move(then), preview);
 }
 
 void RyzenTab::applyReset() { runOp("reset", {}); }
 
-// Trial time-out: back to stock (0) — after the operation in flight, if there is one.
-void RyzenTab::revertTrial() {
-    if (busy_) { QTimer::singleShot(1500, this, &RyzenTab::revertTrial); return; }
-    log(tr("Trial over: resetting Curve Optimizer to 0."), "cmd");
-    applyReset();
+void RyzenTab::trialControl(const QString &op, const QString &id) {
+    privileged::runUntilExit(helperPath(), QJsonObject{{"op", op}, {"params", QJsonObject{{"trial", id}}}}, this,
+        [this](const privileged::Result &r) {
+            if (r.json.value("kept").toBool()) {
+                trial_->showManagedResult(tr("Trial curve kept."), true);
+                log(tr("Trial curve kept."), "ok");
+            } else if (r.json.value("rollback_verification").toString() == QLatin1String("verified")) {
+                trial_->showManagedResult(tr("Previous CO curve restored and verified."), true);
+            } else {
+                trial_->showManagedResult(tr("Trial outcome unavailable. See the curve log."), false);
+            }
+            if (!r.ok()) log(tr("Trial operation failed: %1").arg(r.message()), "err");
+            reportRollback(r.json);
+        }, PKEXEC_TIMEOUT_MS);
 }
 
 bool RyzenTab::applyPerCore(std::function<void()> then, bool preview) {
@@ -813,21 +829,33 @@ bool RyzenTab::applyPerCore(std::function<void()> then, bool preview) {
     if (skipped) log(tr("Skipping %1 disabled slot(s).").arg(skipped));
     QJsonObject params = namedProfile();
     params["entries"] = entries;
-    runOp("set_coper_batch", params, std::move(then), preview);
-    return true;
+    return runOp("set_coper_batch", params, std::move(then), preview);
 }
 
-void RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function<void()> then, bool preview) {
-    if (busy_) { log(tr("Previous operation still running, please wait."), "err"); return; }
+bool RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function<void()> then, bool preview) {
+    if (busy_) { log(tr("Previous operation still running, please wait."), "err"); return false; }
+    const bool applying = !preview && (op == QLatin1String("set_coall") || op == QLatin1String("set_coper_batch"));
+    if (applying && trial_->running()) {
+        log(tr("Keep or revert the active trial before applying another curve."), "err");
+        return false;
+    }
+    QJsonObject writeParams = params;
+    if (applying) {
+        int mostNegative = params.value("value").toInt();
+        for (const auto &entry : params.value("entries").toArray())
+            mostNegative = std::min(mostNegative, entry.toObject().value("coper").toInt());
+        if (!ryzen::confirmExtreme(this, mostNegative)) return false;
+        if (mostNegative < ryzen::ExtremeThreshold) writeParams["allow_extreme"] = true;
+    }
+    const bool timed = applying && trial_->wanted();
     if (!preview) ++coFieldRevision_;
     log(tr("Sending '%1' via pkexec... (you may be prompted for a password)").arg(op), "cmd");
     setBusy(true);
-    if (!preview && op == QLatin1String("reset")) trial_->cancel();
-    // A separate operation also makes older helpers reject the preview safely.
-    QJsonObject request{{"op", preview ? QStringLiteral("preview") : op}, {"params", params}};
-    if (preview) request["action"] = op;
-    privileged::run(helperPath(), request, this,
-        [this, then, op, preview](const privileged::Result &r) {
+    // A separate trial operation makes older helpers refuse it before any offset write.
+    QJsonObject request{{"op", preview ? QStringLiteral("preview") : timed ? QStringLiteral("trial_apply") : op}, {"params", writeParams}};
+    if (preview || timed) request["action"] = op;
+    privileged::runUntilExit(helperPath(), request, this,
+        [this, then, op, preview, timed](const privileged::Result &r) {
             setBusy(false);
             if (preview) {
                 if (!r.ok()) {
@@ -849,15 +877,40 @@ void RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function
                     lines << tr("CCD%1/S%2: offset %3").arg(core.value("ccd").toInt())
                                 .arg(core.value("core").toInt()).arg(core.value("coper").toInt());
                 }
+                if (r.json.value("requires_extreme_confirmation").toBool())
+                    lines << tr("Offsets below %1 require explicit confirmation.").arg(r.json.value("extreme_threshold").toInt());
                 log(tr("Preview for %1. No SMU commands sent.").arg(r.json.value("family").toString()), "cmd");
                 QMessageBox::information(this, tr("Curve Optimizer preview"), lines.join(QLatin1Char('\n')));
                 return;
             }
-            if (r.ok() && (op == QLatin1String("set_coall") || op == QLatin1String("set_coper_batch")))
-                trial_->offer([this] { revertTrial(); });
             if (!r.reached) { log(r.error, "err"); return; }
-            if (r.ok()) log(tr("The SMU acknowledged the command. Live offsets were not read back."), "ok");
-            else log(tr("Operation failed: %1").arg(r.message().isEmpty() ? tr("see per-core results below") : r.message()), "err");
+            const QString verification = r.json.value("verification").toString();
+            const QString detail = r.json.value("verification_detail").toString();
+            if (verification == QLatin1String("verified")) log(tr("Live CO values verified."), "ok");
+            else if (verification == QLatin1String("mismatch")) log(tr("Live CO values did not match: %1").arg(detail), "err");
+            else if (verification == QLatin1String("unavailable") || r.ok()) {
+                if (r.ok()) log(tr("The SMU acknowledged the write."), "cmd");
+                log(detail.isEmpty() ? tr("Live CO readback unavailable.")
+                                     : tr("Live CO readback unavailable: %1").arg(detail), "cmd");
+            }
+            if (!r.ok()) log(tr("Operation failed: %1").arg(r.message().isEmpty() ? tr("see per-core results below") : r.message()), "err");
+            if (r.ok() && op == QLatin1String("reset")) trial_->cancel();
+            if (r.ok() && timed) {
+                const QString id = r.json.value("trial").toString();
+                const qint64 deadline = r.json.value("deadline_ms").toInteger();
+                if (id.isEmpty() || deadline <= 0) {
+                    log(tr("The helper did not return a trial ID and deadline."), "err");
+                    return;
+                }
+                if (!trial_->wanted()) {
+                    trialControl(QStringLiteral("trial_revert"), id);
+                } else {
+                    trial_->offerManaged(deadline, [this, id](TrialBar::Decision decision) {
+                        trialControl(decision == TrialBar::Decision::Keep ? QStringLiteral("trial_keep")
+                            : decision == TrialBar::Decision::Revert ? QStringLiteral("trial_revert") : QStringLiteral("trial_status"), id);
+                    });
+                }
+            }
             const QJsonArray results = r.json.value("results").toArray();
             for (const auto &v : results) {
                 const QJsonObject o = v.toObject();
@@ -866,22 +919,29 @@ void RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function
                     o.value("ok").toBool() ? "ok" : "err");
             }
             if (results.isEmpty() && r.json.contains("message")) log(r.json.value("message").toString());
-            if (!r.ok()) {
-                for (const auto &entry : r.json.value("rollback").toArray()) {
-                    const auto step = entry.toObject();
-                    const QString target = step.contains("coall")
-                        ? tr("All cores")
-                        : tr("CCD%1/S%2").arg(step.value("ccd").toInt()).arg(step.value("core").toInt());
-                    log(tr("Rollback · %1 · %2").arg(target, step.value("message").toString()),
-                        step.value("ok").toBool() ? "cmd" : "err");
-                }
-                const QString note = r.json.value("note").toString();
-                if (!note.isEmpty()) log(note, "cmd");
-                if (r.json.value("state").toString() == QLatin1String("unknown"))
-                    log(tr("The current Curve Optimizer state is unknown."), "err");
-            }
+            reportRollback(r.json);
             if (r.ok() && then) then();
         }, PKEXEC_TIMEOUT_MS);
+    return true;
+}
+
+void RyzenTab::reportRollback(const QJsonObject &result) {
+    for (const auto &entry : result.value("rollback").toArray()) {
+        const auto step = entry.toObject();
+        const QString target = step.contains("coall") ? tr("All cores")
+            : tr("CCD%1/S%2").arg(step.value("ccd").toInt()).arg(step.value("core").toInt());
+        log(tr("Rollback · %1 · %2").arg(target, step.value("message").toString()),
+            step.value("ok").toBool() ? "cmd" : "err");
+    }
+    const QString verification = result.value("rollback_verification").toString();
+    const QString detail = result.value("rollback_detail").toString();
+    if (verification == QLatin1String("verified")) log(tr("Previous CO curve restored and verified."), "ok");
+    else if (verification == QLatin1String("mismatch")) log(tr("Restored CO values did not match: %1").arg(detail), "err");
+    else if (verification == QLatin1String("unavailable")) log(tr("Rollback readback unavailable: %1").arg(detail), "err");
+    const QString note = result.value("note").toString();
+    if (!note.isEmpty()) log(note, "cmd");
+    if (result.value("state").toString() == QLatin1String("unknown"))
+        log(tr("The current Curve Optimizer state is unknown."), "err");
 }
 
 // ── profiles ────────────────────────────────────────────────────────────────

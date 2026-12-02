@@ -1218,11 +1218,17 @@ fn ryzen_profile_request(p: &Value, name: &str, ccds: usize) -> Option<Value> {
         .collect();
     // The per-core batch resets every core first, so use the all-core value
     // only if there are no per-core offsets to apply.
-    if entries.is_empty() {
+    let threshold = centurion_helpers::smu::CO_EXTREME_THRESHOLD;
+    let (op, mut params, extreme) = if entries.is_empty() {
         let value = p["coall"].as_i64()?;
-        return Some(json!({"op": "set_coall", "scene": true, "params": {"value": value, "profile": name}}));
-    }
-    Some(json!({"op": "set_coper_batch", "scene": true, "params": {"entries": entries, "profile": name}}))
+        ("set_coall", json!({"value": value, "profile": name}), value < threshold)
+    } else {
+        let extreme = entries.iter().any(|entry| entry["coper"].as_i64().is_some_and(|v| v < threshold));
+        ("set_coper_batch", json!({"entries": entries, "profile": name}), extreme)
+    };
+    // Match the GUI's approved payload. The helper checks the approval for this exact profile.
+    if extreme { params["allow_extreme"] = json!(true); }
+    Some(json!({"op": op, "scene": true, "params": params}))
 }
 
 fn apply_ryzen(path: &Path) -> Result<(), String> {
@@ -1923,6 +1929,14 @@ mod tests {
         assert_eq!(request["scene"], true);
         assert_eq!(payload_digest(&request), payload_digest(&gui));
         assert_ne!(payload_digest(&ryzen_profile_request(&profile, "GAMING", 2).unwrap()), payload_digest(&gui));
+        let mut profile = profile;
+        profile["cores"][0]["coper"] = json!(-36);
+        let request = ryzen_profile_request(&profile, "GAMING", 1).unwrap();
+        let mut gui = gui;
+        gui["params"]["entries"][0]["coper"] = json!(-36);
+        assert_ne!(payload_digest(&request), payload_digest(&gui));
+        gui["params"]["allow_extreme"] = json!(true);
+        assert_eq!(payload_digest(&request), payload_digest(&gui));
     }
 
     #[test]

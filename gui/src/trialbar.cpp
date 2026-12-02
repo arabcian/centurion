@@ -8,6 +8,8 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
+#include <ctime>
+#include <utility>
 
 static constexpr int TRIAL_SECONDS = 30;
 
@@ -16,15 +18,21 @@ static QSettings guiIni() {
                      QSettings::IniFormat);
 }
 
-TrialBar::TrialBar(const QString &key, QWidget *parent) : QFrame(parent), key_(key) {
+TrialBar::TrialBar(const QString &key, Mode mode, QWidget *parent) : QFrame(parent), key_(key) {
     setObjectName("trialBar");
     auto *h = new QHBoxLayout(this);
     h->setContentsMargins(6, 2, 6, 2);
     on_ = new QCheckBox(QStringLiteral("Trial apply"));
     on_->setToolTip(QStringLiteral("After every successful apply, revert to stock in %1 s unless you press Keep.\n"
                                    "For testing a new curve: if the screen glitches or a game hangs, just wait.").arg(TRIAL_SECONDS));
+    if (mode == Mode::Helper)
+        on_->setToolTip(tr("The helper restores the previous curve when the trial expires unless you press Keep."));
     on_->setChecked(guiIni().value(key_, false).toBool());
-    connect(on_, &QCheckBox::toggled, this, [this](bool v) { guiIni().setValue(key_, v); if (!v) cancel(); });
+    connect(on_, &QCheckBox::toggled, this, [this](bool value) {
+        guiIni().setValue(key_, value);
+        if (!value && decide_) finish(false);
+        else if (!value) cancel();
+    });
     h->addWidget(on_);
     text_ = new QLabel;
     text_->setTextFormat(Qt::PlainText);
@@ -37,10 +45,7 @@ TrialBar::TrialBar(const QString &key, QWidget *parent) : QFrame(parent), key_(k
     connect(revert_, &QPushButton::clicked, this, [this] { finish(false); });
     timer_ = new QTimer(this);
     timer_->setInterval(1000);
-    connect(timer_, &QTimer::timeout, this, [this] {
-        if (--left_ <= 0) { finish(false); return; }
-        text_->setText(tr("Testing — back to stock in %1 s unless you keep it.").arg(left_));
-    });
+    connect(timer_, &QTimer::timeout, this, &TrialBar::updateCountdown);
 }
 
 bool TrialBar::wanted() const { return on_->isChecked(); }
@@ -58,22 +63,69 @@ void TrialBar::offer(std::function<void()> revert) {
     operations::notifyChanged();
 }
 
-void TrialBar::cancel() {
-    if (!timer_->isActive()) return;  // nothing running (keeps the last result/request note visible)
-    timer_->stop();
+void TrialBar::offerManaged(qint64 deadlineMs, std::function<void(Decision)> decide) {
+    deadlineMs_ = deadlineMs;
+    decide_ = std::move(decide);
+    theme::setLiveSheet(text_, [] { return QStringLiteral("color:%1;font-weight:700;").arg(theme::WARN); });
+    keep_->show();
+    revert_->show();
+    timer_->start();
     operations::notifyChanged();
-    revertFn_ = nullptr;
+    updateCountdown();
+}
+
+void TrialBar::showManagedResult(const QString &text, bool ok) {
+    theme::setLiveSheet(text_, [ok] { return QStringLiteral("color:%1;").arg(ok ? theme::OK : theme::WARN); });
+    text_->setText(text);
+}
+
+void TrialBar::updateCountdown() {
+    if (!decide_) {
+        if (--left_ <= 0) { finish(false); return; }
+        text_->setText(tr("Testing — back to stock in %1 s unless you keep it.").arg(left_));
+        return;
+    }
+    timespec now{};
+    if (::clock_gettime(CLOCK_BOOTTIME, &now) != 0) {
+        text_->setText(tr("Trial active. The helper will restore the previous curve at expiry."));
+        return;
+    }
+    const qint64 remaining = deadlineMs_ - (qint64(now.tv_sec) * 1000 + now.tv_nsec / 1000000);
+    if (remaining <= 0) {
+        auto decide = std::exchange(decide_, {});
+        endCountdown();
+        text_->setText(tr("Trial expired. Checking restoration…"));
+        decide(Decision::Expired);
+        return;
+    }
+    text_->setText(tr("Testing — previous curve restored in %1 s unless you keep it.").arg((remaining + 999) / 1000));
+}
+
+void TrialBar::endCountdown() {
+    timer_->stop();
     keep_->hide();
     revert_->hide();
+    operations::notifyChanged();
+}
+
+void TrialBar::cancel() {
+    if (!running()) return;
+    decide_ = {};
+    revertFn_ = {};
+    endCountdown();
     text_->clear();
 }
 
 void TrialBar::finish(bool keep) {
-    auto fn = std::move(revertFn_);
-    timer_->stop();
-    operations::notifyChanged();
-    keep_->hide();
-    revert_->hide();
+    auto decide = std::exchange(decide_, {});
+    auto fn = std::exchange(revertFn_, {});
+    endCountdown();
+    if (decide) {
+        text_->setText(keep ? tr("Keep requested; see the curve panel for the result.")
+                            : tr("Revert requested; see the curve panel for the result."));
+        decide(keep ? Decision::Keep : Decision::Revert);
+        return;
+    }
     if (keep) {
         theme::setLiveSheet(text_, [] { return QStringLiteral("color:%1;").arg(theme::OK); });
         text_->setText(tr("Kept.")); return;

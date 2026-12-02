@@ -271,14 +271,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, &MainWindow::updateOverlay);
     connect(qApp, &QCoreApplication::aboutToQuit, this, [] { if (const QString f = mangohud::overlayFile(); !f.isEmpty()) QFile::remove(f); });
     updateOverlay();
-    // A scene (ours or a game's) that sets a curve ends a running trial: otherwise the trial's time-out
-    // would reset the scene's curve to stock.
+    // End GUI-owned stock rollback timers when a scene replaces their curves.
+    // Ryzen writes are serialized with the helper-owned trial.
     auto endTrials = [this](const QString &name) {
         const auto s = scenes::load(name);
         if (!s) return;
         auto cancelIn = [](QWidget *tab) { if (tab) for (TrialBar *t : tab->findChildren<TrialBar *>()) t->cancel(); };
         if (s->gpu.kind != scenes::Choice::Unchanged) cancelIn(nvidia_);
-        if (s->cpu.kind != scenes::Choice::Unchanged) { cancelIn(ryzen_); cancelIn(intel_); }
+        if (s->cpu.kind != scenes::Choice::Unchanged) cancelIn(intel_);
     };
     connect(scenes_, &SceneEngine::started, this, endTrials);
     connect(scenes_, &SceneEngine::activeSceneChanged, this, [endTrials](const QString &n, bool) { endTrials(n); });

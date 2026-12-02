@@ -1,9 +1,5 @@
 #pragma once
-// Trial apply for the curve tabs (NVIDIA, Ryzen, Intel): with "Trial apply" ticked, a successful apply
-// starts a countdown; unless Keep is pressed in time, the tab's reset runs (curve back to stock).
-// Same idea as the AMD GPU tab's trial. Protects against a curve that makes the desktop unusable but
-// leaves the machine running (artefacts, a hung game, a black window); a hard freeze or reboot already
-// resets every curve by itself (the SMU, MSRs and NVIDIA driver forget them).
+// Trial controls for Intel and NVIDIA stock resets and for the Ryzen helper deadline.
 #include <QFrame>
 #include <functional>
 
@@ -16,21 +12,30 @@ class TrialBar : public QFrame {
     Q_OBJECT
 public:
     /// `key`: gui.ini key for the "Trial apply" tick (e.g. "nvidia/trial").
-    explicit TrialBar(const QString &key, QWidget *parent = nullptr);
+    enum class Mode { Stock, Helper };
+    enum class Decision { Keep, Revert, Expired };
+    explicit TrialBar(const QString &key, Mode mode = Mode::Stock, QWidget *parent = nullptr);
     bool wanted() const;
     bool running() const;
     /// Starts the countdown if trial apply is ticked; `revert` runs on time-out or "Revert now".
     void offer(std::function<void()> revert);
+    /// Displays a helper-owned deadline. Expiry requests its result.
+    void offerManaged(qint64 deadlineMs, std::function<void(Decision)> decide);
+    void showManagedResult(const QString &text, bool ok);
     /// The tab applied or reset something else meanwhile: the trial is over (no revert).
     void cancel();
 
 private:
     void finish(bool keep);
+    void updateCountdown();
+    void endCountdown();
     QString key_;
     QCheckBox *on_;
     QLabel *text_;
     QPushButton *keep_, *revert_;
     QTimer *timer_;
     int left_ = 0;
+    qint64 deadlineMs_ = 0;
+    std::function<void(Decision)> decide_;
     std::function<void()> revertFn_;
 };

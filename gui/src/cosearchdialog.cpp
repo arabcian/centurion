@@ -1248,8 +1248,8 @@ std::optional<ryzen::Layout> CoSearchDialog::preflight(Mode mode) {
     if (CurvePage::currentState("cpu") != "stock" || scenes::gameSessions() > 0) {
         QMessageBox::warning(this, tr("Search locked"), tr("Reset the CPU curve to stock and end game sessions before searching. Existing offsets must not be overwritten.")); return std::nullopt;
     }
-    // This helper's retained state is only *recorded* state, never an SMU read-back. Require
-    // a known explicit stock write to avoid silently overwriting a saved CO configuration.
+    // Require a stock record to avoid silently overwriting a saved curve.
+    // On hardware with live readback, this record comes from a verified write.
     QFile coState(QStringLiteral("/run/centurion/co-state.json"));
     const QJsonObject co = coState.open(QIODevice::ReadOnly) && coState.size() < (64LL << 10)
         ? QJsonDocument::fromJson(coState.readAll()).object() : QJsonObject{};
@@ -1259,8 +1259,7 @@ std::optional<ryzen::Layout> CoSearchDialog::preflight(Mode mode) {
         (recorded.size() == 1 && recorded.value("all").isDouble() && recorded.value("all").toInt(1) == 0);
     if (!knownStock) {
         QMessageBox::warning(this, tr("Cannot verify stock state"),
-           tr("Use Ryzen Curve → Reset Curve Optimizer first. The SMU cannot read offsets back; "
-              "the last helper-written state must explicitly be reset/0 before this search.")); return std::nullopt;
+           tr("Use Ryzen Curve → Reset Curve Optimizer first. The helper must record a stock curve before this search.")); return std::nullopt;
     }
     const ryzen::Layout layout = ryzen::detect();
     // Only a per-core search writes by slot; the all-core one does not depend on the mapping.
@@ -1300,6 +1299,7 @@ void CoSearchDialog::startPrepared() {
                "This search takes roughly %1 h %2 min. Continue?").arg(minutes / 60).arg(minutes % 60),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
     saveSettings();
+    if (!ryzen::confirmExtreme(this, limit_->value())) return;
     search_.emplace(mode, levelFrom(level_->currentData().toString()).value_or(Level::Fast), limit_->value(), cores, tuning());
     if (!applyCrashGuards(*search_)) {
         search_.reset();
@@ -1428,6 +1428,7 @@ void CoSearchDialog::verifyPrepared() {
         return;
     }
     if (deepest == 0) { QMessageBox::information(this, tr("Verify a profile"), tr("Every core of '%1' is at stock: nothing to verify.").arg(pick)); return; }
+    if (!ryzen::confirmExtreme(this, std::min(limit_->value(), deepest))) return;
     search_.emplace(mode, level, std::min(limit_->value(), deepest), cores, tuning());
     const auto t = search_->startVerification(v) ? search_->inFlight() : std::nullopt;
     if (!t) { search_.reset(); QMessageBox::warning(this, tr("Verify a profile"), tr("The profile's values cannot be verified.")); return; }
@@ -1845,7 +1846,7 @@ void CoSearchDialog::offerResume() {
             });
             return;
         }
-        if (answer != QMessageBox::Yes) return;
+        if (answer != QMessageBox::Yes || !ryzen::confirmExtreme(this, s->limit())) return;
         probeTools([this,j,s,interrupted,pending,cleanExit,crashed,currentBoot,topology,previewGuards,previewAllGuard,failed,rebootCount,what,finalStage,verdict](bool ok) mutable {
         if (!ok) return;
         // Capability probing was asynchronous: the reviewed journal, guards,
@@ -2137,6 +2138,11 @@ void CoSearchDialog::step() {
         }
         req = {{"op", "set_coper_batch"}, {"params", QJsonObject{{"entries", entries}}}};
         expectedCurve_ = QStringLiteral("per-core");
+    }
+    if (search_->limit() < ryzen::ExtremeThreshold) {
+        auto params = req.value("params").toObject();
+        params["allow_extreme"] = true;
+        req["params"] = params;
     }
     note(tr("Trial %1: %2 (about %3 s plus setup). %4").arg(trialNo_).arg(trial_->what).arg(trial_->seconds()).arg(search_->stageText()), theme::INFO);
     note(decisionText(*trial_), theme::INFO);

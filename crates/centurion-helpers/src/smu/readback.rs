@@ -3,7 +3,7 @@
 
 use super::{enc_coper, host_spec, lock_bounded, open_lock_file, rsp_text, DriverLink, DriverMailbox, DriverMb, Family, Spec, RSP_OK};
 use crate::tune::{ccx_groups, online_cpus, present_cpus, CPU_DIR};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;
 
@@ -49,10 +49,10 @@ impl ReadSpec {
 
 pub fn read_curve_supported(spec: &Spec) -> bool { ReadSpec::for_family(spec.family).is_some() }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct CoreOffset { pub ccd: usize, pub slot: usize, pub coper: i16 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 pub struct CurveOffsets {
     pub coall: Option<i16>,
     pub cores: Vec<CoreOffset>,

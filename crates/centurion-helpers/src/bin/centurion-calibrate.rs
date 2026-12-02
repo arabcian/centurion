@@ -2523,6 +2523,16 @@ fn take_hold(why: &str) -> bool {
         if std::env::var("CENTURION_CALIBRATE_OWNER").ok().and_then(|s| s.parse::<i64>().ok()) == Some(p) { return false; }
         if p != std::process::id() as i64 { die(&format!("another calibration (pid {p}) is running")); }
     }
+    use centurion_helpers::calctx::{CO_LOCK, CO_TRIAL};
+    let _co_lock = centurion_helpers::helper_lock(CO_LOCK).unwrap_or_else(|error| die(&error));
+    if centurion_helpers::calctx::recovery_exists(CO_TRIAL) {
+        let completed = centurion_helpers::read_root_file(CO_TRIAL, 64 * 1024)
+            .and_then(|data| serde_json::from_str::<Value>(&data).ok())
+            .is_some_and(|trial| trial["restored"]["state"] == "original");
+        if !completed {
+            die("confirm or resolve the Ryzen CO trial before calibration");
+        }
+    }
     let me = std::process::id() as i32;
     let body = json!({"pid": me, "start": centurion_helpers::proc_start_time(me), "why": why, "t": now()});
     if let Err(e) = centurion_helpers::secure_dir("/run/centurion").and_then(|_| centurion_helpers::write_root_file(centurion_helpers::CALIBRATION_HOLD, body.to_string().as_bytes())) {

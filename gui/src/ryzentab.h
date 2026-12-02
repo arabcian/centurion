@@ -35,6 +35,8 @@ Layout detect();
 /// Empty when each core's list position is its SMU slot (CO Search relies on it); else why it is not.
 QString slotMappingProblem(const Layout &layout);
 QString profilesDir();
+inline constexpr int ExtremeThreshold = -35;
+bool confirmExtreme(QWidget *parent, int mostNegative);
 }
 
 class TrialBar;
@@ -79,7 +81,7 @@ private:
     void clearCores();
     bool applyAllCore(std::function<void()> then = {}, bool preview = false);
     bool applyPerCore(std::function<void()> then = {}, bool preview = false);
-    void runOp(const QString &op, const QJsonObject &params, std::function<void()> then = {}, bool preview = false);
+    bool runOp(const QString &op, const QJsonObject &params, std::function<void()> then = {}, bool preview = false);
     void setBusy(bool b);
     void log(const QString &msg, const QString &level = "info");
     void requestLiveOffsets();
@@ -142,5 +144,6 @@ private:
     QPlainTextEdit *log_ = nullptr;
     bool busy_ = false, profilesReady_ = true;
     TrialBar *trial_ = nullptr;
-    void revertTrial();  // "Trial apply": auto-revert unless kept
+    void trialControl(const QString &op, const QString &id);
+    void reportRollback(const QJsonObject &result);
 };

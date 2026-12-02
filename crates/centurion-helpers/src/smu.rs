@@ -37,7 +37,7 @@ use std::os::unix::io::AsRawFd;
 use std::time::{Duration, Instant};
 
 mod readback;
-pub use readback::{read_curve, read_curve_supported};
+pub use readback::{read_curve, read_curve_supported, CoreOffset, CurveOffsets};
 
 const SMU_TIMEOUT: Duration = Duration::from_secs(1);
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -97,6 +97,7 @@ pub struct Spec {
     pub co_max: i64,
 }
 
+pub const CO_EXTREME_THRESHOLD: i64 = -35;
 const CO_MAX: i64 = 20;
 static SPECS: [Spec; 9] = [
     Spec { family: Family::Cezanne,      name: "Cezanne/Barcelo", mailbox: "MP1",  mbox: MP1_CEZANNE,   op_all: 0x55, op_per: 0x54, per_core: true,  max_ccd: 1, co_min: -30, co_max: CO_MAX },

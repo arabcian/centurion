@@ -1379,7 +1379,8 @@ void SceneEngine::helper(const QString &name, const QJsonObject &req, Done done,
 
 /// Applies a saved CPU profile (Ryzen Curve Optimizer or Intel undervolt, by vendor) straight from its
 /// file through the helper. Used by the scene step and by the tray: nothing is loaded into the tab's
-/// editor (unsaved values there stay as they are) and no dialog is ever opened.
+/// editor (unsaved values there stay as they are). Aggressive Ryzen offsets
+/// require confirmation before a manual scene approval.
 /// `fromScene`: Intel only -- the profile is recorded for centurion-intel-uv-daemon (see intel_uv_daemon).
 void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done, std::uint64_t cpuLease) {
     // From the tray the user picked the profile: approve its values. From a scene: as the scene's apply does.
@@ -1399,16 +1400,23 @@ void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done
         }
         const QJsonValue coall = d.value("coall");
         if (!coall.isDouble() && entries.isEmpty()) { done(false, "profile '" + name + "' has no offsets"); return; }
-        auto perCore = [this, entries, done, name, cpuLease, approve] {
-            if (entries.isEmpty()) { done(true, "'" + name + "'"); return; }
-            helper("ryzen-co-helper", {{"op", "set_coper_batch"}, {"approve", approve}, {"params", QJsonObject{{"entries", entries}, {"profile", name}}}},
-                   [done, name](bool ok, const QString &m) { done(ok, ok ? "'" + name + "'" : m); }, {}, cpuLease);
-        };
-        // Per-core batch resets every core to 0 first, so all-core only without per-core values — as the tab.
-        if (coall.isDouble() && entries.isEmpty())
-            helper("ryzen-co-helper", {{"op", "set_coall"}, {"approve", approve}, {"params", QJsonObject{{"value", coall.toInt()}, {"profile", name}}}},
-                   [perCore, done](bool ok, const QString &m) { if (ok) perCore(); else done(false, m); }, {}, cpuLease);
-        else perCore();
+        const bool allCore = entries.isEmpty();
+        int mostNegative = allCore ? coall.toInt() : 0;
+        for (const auto &entry : entries)
+            mostNegative = std::min(mostNegative, entry.toObject().value("coper").toInt());
+        const bool extreme = mostNegative < ryzen::ExtremeThreshold;
+        if (extreme && approve && !ryzen::confirmExtreme(win_, mostNegative)) {
+            done(false, tr("Aggressive Curve Optimizer offsets were declined."));
+            return;
+        }
+        QJsonObject params{{"profile", name}};
+        if (allCore) params["value"] = coall.toInt();
+        else params["entries"] = entries;
+        // The flag participates in the helper's existing per-user scene digest.
+        // An automatic call can replay only these exact, explicitly approved values.
+        if (extreme) params["allow_extreme"] = true;
+        helper("ryzen-co-helper", {{"op", allCore ? "set_coall" : "set_coper_batch"}, {"approve", approve}, {"params", params}},
+               [done, name](bool ok, const QString &m) { done(ok, ok ? "'" + name + "'" : m); }, {}, cpuLease);
         return;
     }
     if (win_->intel()) {

@@ -1,0 +1,306 @@
+use super::{smu, CoreUpdate, CurveOffsets, Smu, Spec};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{thread, time::Duration};
+
+const SETTLE: Duration = Duration::from_millis(150);
+const WRITE_PACE: Duration = Duration::from_millis(3);
+
+pub(super) enum CurveWrite {
+    All(i64),
+    PerCore { entries: Vec<CoreUpdate>, reset_first: bool },
+}
+
+/// The complete live curve is retained for verification. An in-place patch
+/// restores only its named slots, while an all-core write can affect every slot.
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct Baseline {
+    before: CurveOffsets,
+    restore: Vec<CoreUpdate>,
+    all: Option<i64>,
+}
+
+pub(super) enum Verification {
+    Verified,
+    Mismatch(String),
+    Unavailable(String),
+}
+
+impl Verification {
+    pub(super) fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Verified => None,
+            Self::Mismatch(error) | Self::Unavailable(error) => Some(error),
+        }
+    }
+
+    fn status(&self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::Mismatch(_) => "mismatch",
+            Self::Unavailable(_) => "unavailable",
+        }
+    }
+
+    pub(super) fn report(&self, out: &mut Value) {
+        out["verification"] = json!(self.status());
+        if let Some(error) = self.detail() {
+            out["verification_detail"] = json!(error);
+        }
+    }
+}
+
+impl CurveWrite {
+    pub(super) fn below(&self, threshold: i64) -> bool {
+        match self {
+            Self::All(offset) => *offset < threshold,
+            Self::PerCore { entries, .. } => entries.iter().any(|entry| entry.3 < threshold),
+        }
+    }
+
+    pub(super) fn is_per_core(&self) -> bool {
+        matches!(self, Self::PerCore { .. })
+    }
+
+    pub(super) fn preview(&self) -> Value {
+        match self {
+            Self::All(offset) => json!({"all_core": offset}),
+            Self::PerCore { entries, reset_first } => json!({
+                "reset_first": reset_first,
+                "entries": entries.iter().map(|&(ccd, ccx, core, coper)|
+                    json!({"ccd": ccd, "ccx": ccx, "core": core, "coper": coper})).collect::<Vec<_>>(),
+            }),
+        }
+    }
+
+    pub(super) fn capture(&self, spec: &Spec, before: &CurveOffsets) -> Result<Baseline, String> {
+        if let Self::PerCore { entries, .. } = self {
+            for &(ccd, _, slot, _) in entries {
+                if !before.cores.iter().any(|core| (core.ccd as i64, core.slot as i64) == (ccd, slot)) {
+                    return Err(format!("No offsets written: CCD{ccd}/S{slot} is not a verified physical SMU slot"));
+                }
+            }
+        }
+
+        let patch = match self {
+            Self::PerCore { entries, reset_first: false } => Some(entries),
+            _ => None,
+        };
+        let all = before.coall.map(i64::from).filter(|_| patch.is_none());
+        let mut restore = Vec::new();
+        if let Some(value) = all {
+            spec.check_coall(value).map_err(unrestorable)?;
+        } else {
+            for core in &before.cores {
+                let (ccd, slot, value) = (core.ccd as i64, core.slot as i64, i64::from(core.coper));
+                if patch.is_some_and(|entries| !entries.iter().any(|entry| (entry.0, entry.2) == (ccd, slot))) {
+                    continue;
+                }
+                spec.check_coper(ccd, 0, slot, value).map_err(unrestorable)?;
+                restore.push((ccd, 0, slot, value));
+            }
+        }
+        Ok(Baseline { before: before.clone(), restore, all })
+    }
+
+    pub(super) fn send(&self, smu: &mut Smu) -> (Value, Option<String>) {
+        match self {
+            Self::All(value) => (
+                json!({"applied": {"coall": value}}),
+                smu.set_coall(*value).err().map(|e| e.message().to_owned()),
+            ),
+            Self::PerCore { entries, reset_first } => {
+                if *reset_first {
+                    if let Err(error) = smu.set_coall(0) {
+                        return (json!({}), Some(format!("Reset before batch failed: {}", error.message())));
+                    }
+                    thread::sleep(SETTLE);
+                }
+                let mut results = Vec::with_capacity(entries.len());
+                let mut error = None;
+                for &(ccd, ccx, core, coper) in entries {
+                    if error.is_some() {
+                        results.push(json!({"ok": false, "skipped": true, "message": "Skipped after write failure",
+                            "ccd": ccd, "ccx": ccx, "core": core, "coper": coper}));
+                        continue;
+                    }
+                    let result = smu.set_coper(ccd, ccx, core, coper);
+                    if let Err(e) = &result {
+                        error = Some(format!("CCD{ccd}/S{core}: {}", e.message()));
+                    }
+                    results.push(command_result((ccd, ccx, core, coper), result));
+                    thread::sleep(WRITE_PACE);
+                }
+                (json!({"results": results}), error)
+            }
+        }
+    }
+
+    pub(super) fn verify(&self, before: Option<&CurveOffsets>, after: &Result<CurveOffsets, String>) -> Verification {
+        match self {
+            Self::All(value) => compare(before, after, |_| *value),
+            Self::PerCore { entries, reset_first } => compare(before, after, |core| {
+                entries.iter().find(|entry| (entry.0, entry.2) == (core.ccd as i64, core.slot as i64))
+                    .map_or_else(|| if *reset_first { 0 } else { i64::from(core.coper) }, |entry| entry.3)
+            }),
+        }
+    }
+}
+
+fn unrestorable(error: String) -> String {
+    format!("No offsets written: the live curve cannot be restored within this helper's hardware limits: {error}")
+}
+
+fn command_result((ccd, ccx, core, coper): CoreUpdate, result: Result<(), smu::SmuError>) -> Value {
+    json!({"ok": result.is_ok(), "message": result.as_ref().err().map_or("SMU acknowledged", |e| e.message()),
+        "ccd": ccd, "ccx": ccx, "core": core, "coper": coper})
+}
+
+pub(super) fn read_settled() -> Result<CurveOffsets, String> {
+    thread::sleep(SETTLE);
+    smu::read_curve()
+}
+
+fn compare(
+    before: Option<&CurveOffsets>,
+    after: &Result<CurveOffsets, String>,
+    expected: impl Fn(&smu::CoreOffset) -> i64,
+) -> Verification {
+    let after = match after {
+        Ok(after) => after,
+        Err(error) => return Verification::Unavailable(error.clone()),
+    };
+    let reference = before.unwrap_or(after);
+    let slots = |curve: &CurveOffsets| curve.cores.iter().map(|core| (core.ccd, core.slot)).collect::<Vec<_>>();
+    if slots(reference) != slots(after) {
+        return Verification::Unavailable("Physical SMU slots changed during the operation".into());
+    }
+    for (before, after) in reference.cores.iter().zip(&after.cores) {
+        let target = expected(before);
+        if i64::from(after.coper) != target {
+            return Verification::Mismatch(format!("CCD{}/S{}: expected CO {target}, read {}", after.ccd, after.slot, after.coper));
+        }
+    }
+    Verification::Verified
+}
+
+enum OffsetWrite {
+    All(i64),
+    Core(CoreUpdate),
+}
+
+impl Baseline {
+    pub(super) fn restore(&self, smu: &mut Smu, out: &mut Value) {
+        self.restore_with(
+            |command| match command {
+                OffsetWrite::All(value) => smu.set_coall(value),
+                OffsetWrite::Core((ccd, ccx, core, value)) => {
+                    let result = smu.set_coper(ccd, ccx, core, value);
+                    thread::sleep(WRITE_PACE);
+                    result
+                }
+            },
+            read_settled,
+            out,
+        );
+    }
+
+    fn restore_with(
+        &self,
+        mut write: impl FnMut(OffsetWrite) -> Result<(), smu::SmuError>,
+        read: impl FnOnce() -> Result<CurveOffsets, String>,
+        out: &mut Value,
+    ) {
+        let mut commands = Vec::new();
+        if let Some(value) = self.all {
+            let result = write(OffsetWrite::All(value));
+            commands.push(json!({"ok": result.is_ok(), "coall": value,
+                "message": result.as_ref().err().map_or("SMU acknowledged", |e| e.message())}));
+        }
+        // An error on one core does not prevent the other cores being restored.
+        for &target in &self.restore {
+            commands.push(command_result(target, write(OffsetWrite::Core(target))));
+        }
+        let verification = compare(Some(&self.before), &read(), |core| i64::from(core.coper));
+        out["rollback"] = json!(commands);
+        out["rollback_verification"] = json!(verification.status());
+        out["state"] = json!("unknown");
+        if let Some(error) = verification.detail() {
+            out["rollback_detail"] = json!(error);
+        } else {
+            out["state"] = json!("original");
+            out["restored_offsets"] = json!(self.before);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smu::{CoreOffset, Family};
+
+    fn snapshot(values: &[i16]) -> CurveOffsets {
+        let cores = [1, 3, 6].into_iter().zip(values).map(|(slot, &coper)| CoreOffset { ccd: 0, slot, coper }).collect();
+        CurveOffsets { coall: values.first().copied().filter(|value| values.iter().all(|v| v == value)), cores }
+    }
+
+    #[test]
+    fn harvested_slots_and_unnamed_cores_use_the_live_baseline() {
+        let before = snapshot(&[-16, -12, -7]);
+        let spec = smu::spec_for(Family::FireRange);
+        let entries = vec![(0, 0, 3, -30)];
+        let batch = CurveWrite::PerCore { entries: entries.clone(), reset_first: true };
+        let baseline = batch.capture(spec, &before).unwrap();
+        assert_eq!(baseline.restore, [(0, 0, 1, -16), (0, 0, 3, -12), (0, 0, 6, -7)]);
+        assert!(matches!(batch.verify(Some(&before), &Ok(snapshot(&[0, -30, 0]))), Verification::Verified));
+        assert!(matches!(batch.verify(Some(&before), &Ok(snapshot(&[0, -30, -7]))), Verification::Mismatch(_)));
+        let patch = CurveWrite::PerCore { entries, reset_first: false };
+        assert_eq!(patch.capture(spec, &before).unwrap().restore, [(0, 0, 3, -12)]);
+        assert!(matches!(patch.verify(Some(&before), &Ok(snapshot(&[-16, -30, -7]))), Verification::Verified));
+        assert!(matches!(patch.verify(Some(&before), &Ok(snapshot(&[0, -30, -7]))), Verification::Mismatch(_)));
+    }
+
+    #[test]
+    fn unverifiable_slots_and_unrestorable_offsets_refuse_writes() {
+        let spec = smu::spec_for(Family::DragonRange);
+        let unsupported_slot = CurveWrite::PerCore { entries: vec![(0, 0, 2, -20)], reset_first: true };
+        assert!(unsupported_slot.capture(spec, &snapshot(&[-10, -10])).is_err());
+        assert!(CurveWrite::All(-20).capture(spec, &snapshot(&[22, -10])).is_err());
+        let before = snapshot(&[-10, -10, -10]);
+        let all = CurveWrite::All(-20);
+        assert!(matches!(all.verify(Some(&before), &Ok(snapshot(&[-20, -20]))), Verification::Unavailable(_)));
+        assert!(matches!(all.verify(None, &Ok(snapshot(&[-20, -20]))), Verification::Verified));
+        assert!(matches!(all.verify(Some(&before), &Err("firmware rejected read".into())), Verification::Unavailable(_)));
+    }
+
+    #[test]
+    fn rollback_keeps_writing_after_errors_and_requires_independent_readback() {
+        let before = snapshot(&[-16, -12, -7]);
+        let baseline = CurveWrite::All(-30).capture(smu::spec_for(Family::FireRange), &before).unwrap();
+        let mut attempted = Vec::new();
+        let mut out = json!({});
+        baseline.restore_with(|command| {
+            let OffsetWrite::Core(entry) = command else { panic!("mixed baseline must be restored per-core") };
+            attempted.push(entry);
+            if entry.2 == 3 { Err(smu::SmuError::Fatal("lost SMU reply".into())) } else { Ok(()) }
+        }, || Ok(before.clone()), &mut out);
+        assert_eq!(attempted, baseline.restore);
+        assert_eq!(out["rollback"][1]["ok"], false);
+        assert_eq!(out["rollback_verification"], "verified");
+        assert_eq!(out["state"], "original");
+
+        let mut out = json!({});
+        baseline.restore_with(|_| Ok(()), || Ok(snapshot(&[-16, -30, -7])), &mut out);
+        assert_eq!(out["rollback_verification"], "mismatch");
+        assert_eq!(out["state"], "unknown");
+        assert!(out.get("restored_offsets").is_none());
+    }
+
+    #[test]
+    fn aggressive_confirmation_applies_to_every_requested_offset() {
+        assert!(!CurveWrite::All(-35).below(-35));
+        assert!(CurveWrite::All(-36).below(-35));
+        let batch = CurveWrite::PerCore { entries: vec![(0, 0, 0, -20), (0, 0, 1, -36)], reset_first: false };
+        assert!(batch.below(-35));
+    }
+}
