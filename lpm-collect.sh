@@ -5,12 +5,20 @@ set -u
 export LC_ALL=C
 umask 077
 
+case ${1:-} in
+    --monitor|--share)
+        exec python3 "$(dirname -- "$0")/centurion-monitor.py" "$@"
+        ;;
+esac
+
 OUTDIR=.
 RAW_ACPI=0
 GPU_ACTIVE=0
 usage() {
     cat <<'EOF'
 Usage: lpm-collect.sh [-o DIR] [--raw-acpi] [--gpu-active]
+  lpm-collect.sh --monitor [--interval SECONDS]   Record hardware history until Ctrl-C
+  lpm-collect.sh --share [-o DIR]                 Export shareable capabilities only
 Collects kernel, firmware and D-Bus interface discovery data.
   -o DIR        Output directory (default: current directory)
   --raw-acpi    Include DSDT and SSDT AML for offline inspection (requires root)
