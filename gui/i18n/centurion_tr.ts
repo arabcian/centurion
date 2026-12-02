@@ -31230,6 +31230,7 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Retry</source><translation>Yeniden dene</translation></message>
         <message><source>Candidate mapping</source><translation>Aday eşleme</translation></message>
         <message><source>Power and Limits</source><translation>Güç ve limitler</translation></message>
+        <message><source>Reserved</source><translation>Ayrılmış</translation></message>
         <message><source>Sensor</source><translation>Sensör</translation></message>
         <message><source>Reading</source><translation>Anlık değer</translation></message>
         <message><source>Limit</source><translation>Limit</translation></message>

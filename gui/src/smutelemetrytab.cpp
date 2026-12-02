@@ -82,9 +82,10 @@ QString smuSheet() {
         QWidget#smuTelemetry QToolButton[smuControl="true"] { padding: 0; }
         QWidget#smuTelemetry QTableView { padding: 0; }
         QWidget#smuTelemetry QTableView::item { padding: 0 4px; }
+        QWidget#smuTelemetry QTableView::item:disabled { color: %6; }
         QWidget#smuTelemetry QHeaderView::section { font-size: %4px; padding: 0 4px; }
         QFrame#smuLiveIndicator { background: %3; border-radius: 3px; }
-    )").arg(theme::BG1, theme::BORDER_SOFT, theme::OK).arg(fontPx).arg(fontPx + 2);
+    )").arg(theme::BG1, theme::BORDER_SOFT, theme::OK).arg(fontPx).arg(fontPx + 2).arg(theme::MUTED);
 }
 
 QFont numberFont() {
@@ -185,6 +186,10 @@ public:
     }
 };
 
+void fitTableHeight(QTableWidget *view) {
+    view->setFixedHeight(rowHeight * (view->rowCount() + 1) + 2 * view->frameWidth());
+}
+
 // Sensor label column on the left, numeric columns on the right.
 QTableWidget *table(const QStringList &rows, const QStringList &columns, const QStringList &examples,
                     bool spread = false) {
@@ -227,7 +232,7 @@ QTableWidget *table(const QStringList &rows, const QStringList &columns, const Q
     }
     view->horizontalHeaderItem(0)->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     view->setMinimumWidth(width + 2 * view->frameWidth());
-    view->setFixedHeight(rowHeight * int(rows.size() + 1) + 2 * view->frameWidth());
+    fitTableHeight(view);
     for (int row = 0; row < rows.size(); ++row) {
         view->setItem(row, 0, new QTableWidgetItem(rows[row]));
         for (int column = 1; column < columns.size(); ++column) {
@@ -506,6 +511,23 @@ SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
     });
     clocks->horizontalHeaderItem(2)->setToolTip(candidateTip(zenMaster));
     clocks->item(3, 0)->setToolTip(tr("Twice MCLK: DDR transfers twice per clock."));
+
+    int maxRows = 0;
+    for (const auto &readout : std::as_const(readouts_))
+        maxRows = std::max(maxRows, int(readout.lines.size()));
+    const QString reserved = tr("Reserved");
+    for (const auto &readout : std::as_const(readouts_)) {
+        auto *view = readout.table;
+        const int dataRows = view->rowCount();
+        if (dataRows == maxRows) continue;
+        view->setRowCount(maxRows);
+        for (int row = dataRows; row < maxRows; ++row) {
+            auto *label = new QTableWidgetItem(reserved);
+            label->setFlags(Qt::NoItemFlags);
+            view->setItem(row, 0, label);
+        }
+        fitTableHeight(view);
+    }
 
     // The two CCDs are mirror cards with the same columns.
     for (int half = 0; half < int(cores_.size()); ++half) {
