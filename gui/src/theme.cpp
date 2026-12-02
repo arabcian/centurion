@@ -658,6 +658,8 @@ QLabel { background: transparent; }
 QLabel[role="muted"] { color: @MUTED; font-size: 8pt; }
 QLabel[role="title"] { color: @FG; font-size: 15pt; font-weight: 700; }
 QLabel[role="value"] { color: @FG; font-weight: 600; }
+QFrame#telemetryReading { background: @WELL; border: 1px solid @BORDER_SOFT; border-radius: 6px; }
+QLabel[role="telemetryValue"] { color: @FG; font-size: 11pt; font-weight: 700; }
 /* Text tones (setProperty("tone", …)) instead of per-widget color stylesheets: follow theme switches. */
 *[tone="muted"] { color: @MUTED; }
 *[tone="dim"] { color: @FG_DIM; }

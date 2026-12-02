@@ -291,7 +291,7 @@ static void warnUnknownModel() {
 }
 
 // Change the ID for each new bulletin so earlier dismissals stay scoped to that bulletin.
-static const char WHATS_NEW_ID[] = "experimental-2026-12-02";
+static const char WHATS_NEW_ID[] = "experimental-2026-12-02-v2";
 
 static QString whatsNewSettingsPath() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
@@ -301,6 +301,8 @@ static void showWhatsNew(QWidget *parent) {
     auto item = [](const QString &lead, const QString &rest) { return QStringLiteral("<li><b>%1</b> %2</li>").arg(lead.toHtmlEscaped(), rest.toHtmlEscaped()); };
     const QString html =
         QStringLiteral("<h3>%1</h3><ul>").arg(MainText::tr("Experimental updates · 18 November – 2 December 2026")) +
+        item(MainText::tr("Ryzen CPU Curve and SMU Telemetry"),
+             MainText::tr("See temperature, boost, peak clock and package power in the Live telemetry panel. The read-only SMU Telemetry tab highlights key readings and adapts its tables to the window width.")) +
         item(MainText::tr("Game Launch scenes"),
              MainText::tr("Review what ran at game start and exit, which steps need approval, and which preset will run after the last game closes.")) +
         item(MainText::tr("Keyboard lighting"),

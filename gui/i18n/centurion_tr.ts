@@ -4330,6 +4330,14 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
             <translation>Experimental dalındaki yenilikler · 18 Kasım – 2 Aralık 2026</translation>
         </message>
         <message>
+            <source>Ryzen CPU Curve and SMU Telemetry</source>
+            <translation>Ryzen İşlemci Eğrisi ve SMU Telemetrisi</translation>
+        </message>
+        <message>
+            <source>See temperature, boost, peak clock and package power in the Live telemetry panel. The read-only SMU Telemetry tab highlights key readings and adapts its tables to the window width.</source>
+            <translation>Sıcaklığı, Boost durumunu, en yüksek frekansı ve paket gücünü Canlı telemetri panelinde görebilirsiniz. Salt okunur SMU Telemetrisi sekmesi temel ölçümleri öne çıkarır ve tabloları pencere genişliğine göre düzenler.</translation>
+        </message>
+        <message>
             <source>Game Launch scenes</source>
             <translation>Oyun başlatma sahneleri</translation>
         </message>
@@ -13158,6 +13166,21 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <name>RyzenTab</name>
         <message><source>Curve Optimizer</source><translation>Curve Optimizer</translation></message>
         <message><source>SMU Telemetry</source><translation>SMU Telemetrisi</translation></message>
+        <message><source>Live telemetry</source><translation>Canlı telemetri</translation></message>
+        <message><source>Boost</source><translation>Boost</translation></message>
+        <message><source>Peak clock</source><translation>En yüksek frekans</translation></message>
+        <message><source>Highest effective clock across the displayed cores.</source><translation>Gösterilen çekirdeklerde ölçülen en yüksek etkin frekans.</translation></message>
+        <message><source>Package power</source><translation>Paket gücü</translation></message>
+        <message><source>Requires VID + power.</source><translation>VID + güç seçeneği gerekir.</translation></message>
+        <message><source>VID + power</source><translation>VID + güç</translation></message>
+        <message><source>On</source><translation>Açık</translation></message>
+        <message><source>Off</source><translation>Kapalı</translation></message>
+        <message><source>CCD%1 cores %2 W</source><translation>CCD%1 çekirdekleri %2 W</translation></message>
+        <message><source>Limits: %1</source><translation>Limitler: %1</translation></message>
+        <message><source>none binding</source><translation>etkin sınırlama yok</translation></message>
+        <message><source>held by %1</source><translation>%1 ile sınırlanıyor</translation></message>
+        <message><source>at limit since start: %1</source><translation>başlangıçtan beri limitte: %1</translation></message>
+        <message><source>%1 (PM table %2)</source><translation>%1 (PM tablosu %2)</translation></message>
         <message>
             <source>Detected a partially populated CCD (%1). SMU slot IDs can differ from OS core IDs. Live CO fills only the slots confirmed by the SMU. Check Disable to exclude a slot from writes.</source>
             <translation>Kısmen dolu CCD algılandı (%1). SMU yuva kimlikleri işletim sistemindeki çekirdek kimliklerinden farklı olabilir. Canlı CO, SMU’nun doğruladığı yuvaları doldurur. Bir yuvaya yazmayı engellemek için Devre Dışı kutusunu işaretleyin.</translation>
@@ -31184,6 +31207,7 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>SmuTelemetryTab</name>
+        <message><source>Overview</source><translation>Genel bakış</translation></message>
         <message><source>Unknown CPU model</source><translation>Bilinmeyen CPU modeli</translation></message>
         <message><source>PM table version %1</source><translation>PM tablo sürümü %1</translation></message>
         <message><source>Retry</source><translation>Yeniden dene</translation></message>

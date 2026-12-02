@@ -11,6 +11,7 @@
 #include <optional>
 
 class QButtonGroup;
+class QBoxLayout;
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -56,11 +57,14 @@ protected:
     void showEvent(QShowEvent *e) override;
     void hideEvent(QHideEvent *e) override;
     void changeEvent(QEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
 
 private:
     void updateCurveMonitor();
     void fitCoreScroll();
+    void fitOffsetRow();
     QWidget *curveControls_;
+    QBoxLayout *offsetRow_ = nullptr;
     QScrollArea *coreScroll_ = nullptr;
     QWidget *coreGrid_ = nullptr;
     struct Slot {
@@ -131,13 +135,13 @@ private:
     bool recordingJson_ = false;
     quint64 recordingSample_ = 0;
     QCheckBox *msrOn_ = nullptr;
-    QLabel *monLbl_ = nullptr;
+    QLabel *tctl_ = nullptr, *boost_ = nullptr, *peakClock_ = nullptr, *packagePower_ = nullptr;
+    QLabel *monitorDetails_ = nullptr;
     QMap<int, QLabel *> ccdTemps_;
     class QProcess *msrStream_ = nullptr;  // parented to qApp (root child: exits on stdin EOF)
     bool msrGotSample_ = false;
     QHash<QString, double> limitSecs_;  // seconds each PM-table limit was binding since the monitor started
     QJsonObject msr_;                      // latest helper sample
-    QString boostText_, tempText_;
     class QRadioButton *rAll_ = nullptr;
     QComboBox *profileCombo_ = nullptr;
     QLabel *verified_ = nullptr;  // CPU test result of the selected profile (cpustress.h)

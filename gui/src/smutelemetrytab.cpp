@@ -3,11 +3,11 @@
 #include "privileged.h"
 #include "simulationguard.h"
 #include "sysinfo.h"
+#include "telemetryreadout.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFileInfo>
-#include <QGridLayout>
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QJsonArray>
@@ -16,10 +16,12 @@
 #include <QLocale>
 #include <QProcess>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QTableWidget>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <iterator>
 
 namespace {
 const QString dash = QStringLiteral("—");
@@ -29,11 +31,18 @@ QTableWidget *table(QVBoxLayout *layout, int rows, const QStringList &columns) {
     view->setHorizontalHeaderLabels(columns);
     view->setEditTriggers(QAbstractItemView::NoEditTriggers);
     view->setAlternatingRowColors(true);
+    view->setShowGrid(false);
     view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     view->verticalHeader()->hide();
     auto *header = view->horizontalHeader();
     header->setSectionResizeMode(QHeaderView::Stretch);
+    header->setMinimumSectionSize(48);
+    view->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    for (int column = 0; column < columns.size(); ++column) {
+        const auto alignment = column == 0 ? Qt::AlignLeft : Qt::AlignRight;
+        view->horizontalHeaderItem(column)->setTextAlignment(alignment | Qt::AlignVCenter);
+    }
     const auto fitHeight = [view, header] {
         view->setFixedHeight(header->sizeHint().height() + view->verticalHeader()->length()
                              + 2 * view->frameWidth());
@@ -52,11 +61,14 @@ QTableWidget *table(QVBoxLayout *layout, int rows, const QStringList &columns) {
     return view;
 }
 
-QVBoxLayout *section(QVBoxLayout *parent, const QString &title) {
+QVBoxLayout *section(QBoxLayout *parent, const QString &title, int stretch = 0) {
     auto *group = new QGroupBox(title);
     group->setObjectName(QStringLiteral("box_grey"));
-    parent->addWidget(group);
-    return new QVBoxLayout(group);
+    parent->addWidget(group, stretch);
+    auto *layout = new QVBoxLayout(group);
+    layout->setContentsMargins(theme::GAP_XS, 0, theme::GAP_XS, theme::GAP_XS);
+    layout->setSpacing(theme::GAP_XS);
+    return layout;
 }
 
 QString display(const QJsonValue &value, int decimals, const QString &unit = {}) {
@@ -68,43 +80,52 @@ QString display(const QJsonValue &value, int decimals, const QString &unit = {})
 
 SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(8, 6, 8, 6);
+    root->setSpacing(theme::GAP_S);
+    auto *overview = section(root, tr("Overview"));
     auto *meta = new QHBoxLayout;
     auto *model = new QLabel(sysinfo::cpuModel().value_or(tr("Unknown CPU model")));
     model->setTextFormat(Qt::PlainText);
     model->setWordWrap(true);
+    model->setProperty("role", "value");
     meta->addWidget(model, 1);
     version_ = new QLabel(tr("PM table version %1").arg(dash));
     version_->setTextFormat(Qt::PlainText);
+    version_->setProperty("role", "muted");
     version_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    meta->addWidget(version_, 1);
-    root->addLayout(meta);
+    meta->addWidget(version_);
+    overview->addLayout(meta);
+
+    auto *summary = new QHBoxLayout;
+    summary->setSpacing(theme::GAP_S);
+    const QStringList summaryNames{QStringLiteral("Tctl"), QStringLiteral("PPT Fast"),
+                                   QStringLiteral("FCLK"), QStringLiteral("UCLK"), QStringLiteral("MCLK")};
+    for (int column = 0; column < summaryNames.size(); ++column)
+        summary_[column] = telemetryui::addReading(summary, summaryNames.at(column));
+    overview->addLayout(summary);
 
     auto *statusRow = new QHBoxLayout;
+    liveIndicator_ = new QFrame;
+    liveIndicator_->setObjectName(QStringLiteral("smuLiveIndicator"));
+    liveIndicator_->setFixedSize(8, 8);
+    theme::setLiveSheet(liveIndicator_, [] {
+        return QStringLiteral("QFrame#smuLiveIndicator { background: %1; border-radius: 4px; }").arg(theme::OK);
+    });
+    statusRow->addWidget(liveIndicator_);
     status_ = new QLabel;
     status_->setTextFormat(Qt::PlainText);
     status_->setWordWrap(true);
     statusRow->addWidget(status_, 1);
+    timestamp_ = new QLabel;
+    timestamp_->setProperty("role", "muted");
+    timestamp_->setWordWrap(true);
+    timestamp_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    statusRow->addWidget(timestamp_, 1);
     retry_ = new QPushButton(tr("Retry"));
     retry_->hide();
     connect(retry_, &QPushButton::clicked, this, &SmuTelemetryTab::startStream);
     statusRow->addWidget(retry_);
-    root->addLayout(statusRow);
-    timestamp_ = new QLabel;
-    timestamp_->setProperty("role", "muted");
-    root->addWidget(timestamp_);
-
-    auto *summary = new QGridLayout;
-    const QStringList summaryNames{QStringLiteral("Tctl"), QStringLiteral("PPT Fast"),
-                                   QStringLiteral("FCLK"), QStringLiteral("UCLK"), QStringLiteral("MCLK")};
-    for (int column = 0; column < summaryNames.size(); ++column) {
-        auto *heading = new QLabel(summaryNames.at(column));
-        heading->setProperty("role", "muted");
-        summary->addWidget(heading, 0, column);
-        summary_[column] = new QLabel(dash);
-        summary->addWidget(summary_[column], 1, column);
-        summary->setColumnStretch(column, 1);
-    }
-    root->addLayout(summary);
+    overview->addLayout(statusRow);
 
     auto *scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
@@ -112,31 +133,32 @@ SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
     auto *content = new QWidget;
     auto *body = new QVBoxLayout(content);
     body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(theme::GAP_S);
     scroll->setWidget(content);
     root->addWidget(scroll, 1);
 
     const auto candidate = [this](const QString &name) {
         return tr("%1 · %2").arg(name, tr("Candidate mapping"));
     };
-    auto *power = section(body, tr("Power and Limits"));
-    power_ = table(power, 6, {tr("Sensor"), tr("Reading"), tr("Limit")});
+    powerAndClocks_ = new QBoxLayout(QBoxLayout::TopToBottom);
+    powerAndClocks_->setSpacing(theme::GAP_S);
+    body->addLayout(powerAndClocks_);
+    auto *power = section(powerAndClocks_, tr("Power and Limits"), 1);
+    power_ = table(power, 7, {tr("Sensor"), tr("Reading"), tr("Limit")});
     const QStringList powerNames{QStringLiteral("PPT Fast"), candidate(QStringLiteral("PPT Slow")),
                                  candidate(QStringLiteral("STAPM")), QStringLiteral("TDC"),
-                                 tr("EDC (candidate reading)"), tr("Tctl temperature")};
+                                 tr("EDC (candidate reading)"), tr("Tctl temperature"), candidate(tr("Socket power"))};
     for (int row = 0; row < powerNames.size(); ++row) power_->item(row, 0)->setText(powerNames.at(row));
     power_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    auto *socket = new QHBoxLayout;
-    socket->addWidget(new QLabel(candidate(tr("Socket power"))), 1);
-    socketPower_ = new QLabel(dash);
-    socketPower_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    socket->addWidget(socketPower_, 1);
-    power->addLayout(socket);
+    power->addStretch();
 
-    clocks_ = table(section(body, tr("Clocks and Voltages")), 8, {tr("Sensor"), tr("Reading")});
+    auto *clocks = section(powerAndClocks_, tr("Clocks and Voltages"), 1);
+    clocks_ = table(clocks, 8, {tr("Sensor"), tr("Reading")});
     const QStringList clockNames{QStringLiteral("FCLK"), QStringLiteral("UCLK"), QStringLiteral("MCLK"),
         QStringLiteral("VDDCR SoC"), QStringLiteral("VDD Misc"), QStringLiteral("cLDO VDDP"),
         QStringLiteral("VDDG IOD"), QStringLiteral("VDDG CCD")};
     for (int row = 0; row < clockNames.size(); ++row) clocks_->item(row, 0)->setText(clockNames.at(row));
+    clocks->addStretch();
 
     rails_ = table(section(body, candidate(tr("Supply Rails"))), 3,
                    {tr("Rail"), tr("Requested VID (V)"), tr("Measured voltage (V)"),
@@ -178,6 +200,14 @@ void SmuTelemetryTab::hideEvent(QHideEvent *event) {
     QWidget::hideEvent(event);
     stopStream();
     showStatus(tr("SMU telemetry paused."));
+}
+
+void SmuTelemetryTab::resizeEvent(QResizeEvent *event) {
+    QWidget::resizeEvent(event);
+    // Leave room for the long mapping labels and both numeric columns.
+    const int pairedWidth = 2 * (power_->horizontalHeader()->sectionSize(0)
+        + 2 * fontMetrics().horizontalAdvance(QStringLiteral("999.99 °C")) + 64);
+    powerAndClocks_->setDirection(width() >= pairedWidth ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
 }
 
 void SmuTelemetryTab::startStream() {
@@ -268,6 +298,7 @@ void SmuTelemetryTab::streamFinished(QProcess *process, const QString &reason) {
 
 void SmuTelemetryTab::showStatus(const QString &message) {
     if (!message.isEmpty()) freshness_->stop();
+    liveIndicator_->setVisible(message.isEmpty());
     status_->setText(message.isEmpty() ? tr("Live") : message);
     if (!sampleMs_) {
         timestamp_->setText(tr("No sample yet"));
@@ -308,15 +339,19 @@ void SmuTelemetryTab::showSample(const QJsonObject &sample) {
     const char *const limitKeys[] = {"ppt_fast", "ppt_slow", "stapm", "tdc", "edc", "tctl"};
     const QString units[] = {QStringLiteral("W"), QStringLiteral("W"), QStringLiteral("W"),
                              QStringLiteral("A"), QStringLiteral("A"), QStringLiteral("°C")};
-    for (int row = 0; row < power_->rowCount(); ++row) {
+    for (int row = 0; row < std::ssize(limitKeys); ++row) {
         const auto limit = limits.value(QLatin1String(limitKeys[row])).toObject();
         power_->item(row, 1)->setText(display(limit.value("value"), 2, units[row]));
         power_->item(row, 2)->setText(display(limit.value("limit"), 2, units[row]));
     }
-    socketPower_->setText(display(sample.value("socket_power"), 2, units[0]));
+    power_->item(std::size(limitKeys), 1)->setText(display(sample.value("socket_power"), 2, units[0]));
     summary_[0]->setText(power_->item(5, 1)->text());
     const auto fast = limits.value("ppt_fast").toObject();
-    summary_[1]->setText(tr("%1 / %2 W").arg(display(fast.value("value"), 2), display(fast.value("limit"), 2)));
+    const auto fastReading = fast.value("value");
+    const auto fastLimit = fast.value("limit");
+    summary_[1]->setText(fastReading.isDouble() && fastLimit.isDouble()
+        ? tr("%1 / %2 W").arg(display(fastReading, 2), display(fastLimit, 2))
+        : power_->item(0, 1)->text());
 
     const auto clocks = sample.value("clocks").toObject();
     const char *const clockKeys[] = {"fclk", "uclk", "mclk"};

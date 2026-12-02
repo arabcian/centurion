@@ -4,6 +4,8 @@
 #include <array>
 
 class QJsonObject;
+class QBoxLayout;
+class QFrame;
 class QLabel;
 class QProcess;
 class QPushButton;
@@ -19,6 +21,7 @@ public:
 protected:
     void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     void startStream();
@@ -27,7 +30,9 @@ private:
     void showSample(const QJsonObject &sample);
     void showStatus(const QString &message = {});
 
-    QLabel *version_, *status_, *timestamp_, *socketPower_;
+    QLabel *version_, *status_, *timestamp_;
+    QFrame *liveIndicator_;
+    QBoxLayout *powerAndClocks_;
     std::array<QLabel *, 5> summary_;
     QTableWidget *power_, *clocks_, *rails_, *cores_, *l3_;
     QPushButton *retry_;
