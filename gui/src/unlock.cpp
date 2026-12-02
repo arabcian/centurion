@@ -55,6 +55,7 @@ Manager &Manager::instance() { static Manager m; return m; }
 void Manager::setUnlocked(bool on) {
     if (unlocked_ == on) return;
     unlocked_ = on;
+    if (on) ++session_;
     if (on) idleTimer_.start(); else idleTimer_.stop();
     Q_EMIT changed(on);
 }

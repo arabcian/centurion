@@ -6,7 +6,10 @@
 
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFileSystemWatcher>
 #include <QGridLayout>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -17,7 +20,7 @@
 #include <QScrollArea>
 #include <QVBoxLayout>
 #include <QTimer>
-#include <QPointer>
+#include <utility>
 
 static QString helperPath() { return privileged::helperPath(QStringLiteral("tune-helper")); }
 
@@ -53,46 +56,111 @@ NvRegDialog::NvRegDialog(QWidget *parent) : QDialog(parent) {
     auto *bb = new QDialogButtonBox;
     apply_ = bb->addButton(QStringLiteral("Apply (next boot)"), QDialogButtonBox::AcceptRole);
     apply_->setObjectName(QStringLiteral("btnAccent"));
+    refresh_ = bb->addButton(tr("Refresh"), QDialogButtonBox::ActionRole);
     auto *close = bb->addButton(QDialogButtonBox::Close);
+    connect(refresh_, &QPushButton::clicked, this, [this] { load(); });
     connect(apply_, &QPushButton::clicked, this, &NvRegDialog::apply);
     connect(close, &QPushButton::clicked, this, &QDialog::reject);
     root->addWidget(bb);
 
+    watch_ = new QFileSystemWatcher(this);
+    reload_ = new QTimer(this);
+    reload_->setSingleShot(true);
+    reload_->setInterval(250);
+    connect(watch_, &QFileSystemWatcher::directoryChanged, reload_, qOverload<>(&QTimer::start));
+    connect(watch_, &QFileSystemWatcher::fileChanged, reload_, qOverload<>(&QTimer::start));
+    connect(reload_, &QTimer::timeout, this, [this] { load(); });
     load();
 }
 
-void NvRegDialog::load() {
+void NvRegDialog::watchConfig() {
+    const QDir dir(QStringLiteral("/etc/modprobe.d"));
+    const QString directory = dir.exists() ? dir.path() : QStringLiteral("/etc");
+    const QStringList oldDirectories = watch_->directories();
+    for (const QString &path : oldDirectories)
+        if (path != directory) watch_->removePath(path);
+    if (!oldDirectories.contains(directory)) watch_->addPath(directory);
+
+    QStringList files;
+    for (const QString &name : dir.entryList({QStringLiteral("*.conf")}, QDir::Files))
+        files << dir.filePath(name);
+    const QStringList watched = watch_->files();
+    for (const QString &path : watched)
+        if (!files.contains(path)) watch_->removePath(path);
+    for (const QString &path : files)
+        if (!watched.contains(path)) watch_->addPath(path);
+}
+
+void NvRegDialog::finishLoad() {
+    busy_ = false;
+    refresh_->setEnabled(true);
+    if (reloadPending_) reload_->start();
+}
+
+void NvRegDialog::load(bool keepEdits) {
+    if (busy_) { reloadPending_ = true; return; }
+    busy_ = true;
+    reloadPending_ = false;
+    watchConfig();
+    refresh_->setEnabled(false);
     apply_->setEnabled(false);
     auto *p = new QProcess(this);
     consolelog::watch(p);
     QTimer::singleShot(12000,p,[p]{ if(p->state()!=QProcess::NotRunning)p->kill(); });
-    connect(p,&QProcess::errorOccurred,this,[this,p](QProcess::ProcessError e){ if(e==QProcess::FailedToStart){status_->setText(tr("Driver option discovery failed.")); p->deleteLater();} });
-    connect(p, &QProcess::finished, this, [this, p](int code, QProcess::ExitStatus exit) {
+    connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart) return;
+        status_->setText(tr("Driver option discovery failed."));
+        p->deleteLater();
+        finishLoad();
+    });
+    connect(p, &QProcess::finished, this, [this, p, keepEdits](int code, QProcess::ExitStatus exit) {
         const QByteArray out = p->readAllStandardOutput().trimmed();
         p->deleteLater();
         const QJsonObject d = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
-        if (exit==QProcess::NormalExit && code==0 && d.value(QStringLiteral("ok")).toBool()) build(d);
-        else status_->setText(QStringLiteral("Cannot read driver options: ") + d.value(QStringLiteral("error")).toString());
+        if (exit == QProcess::NormalExit && code == 0 && d.value(QStringLiteral("ok")).toBool()) {
+            if (!keepEdits) rows_.clear();
+            else status_->clear();
+            build(d);
+        } else {
+            status_->setText(tr("Cannot read driver options: %1").arg(d.value(QStringLiteral("error")).toString()));
+            // The last external entry may have been removed on a system without modinfo data.
+            if (exit == QProcess::NormalExit && code == 0 && d.contains(QStringLiteral("params"))) {
+                rows_.clear();
+                build(d);
+            }
+        }
+        finishLoad();
     });
     p->start(helperPath(), {});
     p->write(R"({"op":"nvreg_describe"})");
     p->closeWriteChannel();
 }
 
+QString NvRegDialog::Row::value() const {
+    return combo ? combo->currentData().toString() : edit->text().trimmed();
+}
+
 void NvRegDialog::build(const QJsonObject &d) {
+    QHash<QString, QString> edits;
+    for (const Row &row : std::as_const(rows_)) {
+        if (row.kind != QLatin1String("readonly") && row.value() != row.original)
+            edits.insert(row.module + '/' + row.name, row.value());
+    }
     while (QLayoutItem *it = grid_->takeAt(0)) { delete it->widget(); delete it; }
     rows_.clear();
     const QString file = d.value(QStringLiteral("file")).toString();
-    info_->setText(QStringLiteral(
-        "Values are written to <b>%1</b>, which loads after other modprobe.d files, so it wins over them "
-        "(the kernel command line still wins over everything). They take effect the next time the module "
-        "loads — reboot. If your initramfs carries the nvidia modules, rebuild it (e.g. <tt>dracut --force</tt>). "
-        "Leave a row on <i>not set</i> to keep the driver default.%2")
-        .arg(file, d.value(QStringLiteral("loaded")).toBool() ? QString()
-                                                               : QStringLiteral("<br><b>The nvidia module is not loaded:</b> no running values.")));
+    info_->setText(tr(
+        "Centurion writes only <b>%1</b>. Modprobe combines options in filename order. "
+        "For repeated options, a later file or the kernel command line can override this file. "
+        "Leave a field on <i>Use external setting</i> or <i>Not set</i> to omit it from Centurion’s file. "
+        "Changes apply the next time the module loads. Rebuild the initramfs if it includes NVIDIA modules.%2")
+        .arg(file.toHtmlEscaped(), d.value(QStringLiteral("loaded")).toBool() ? QString()
+                                   : tr("<br><b>The nvidia module is not loaded.</b>")));
 
-    bool canApply = d.value("unavailable_saved").toArray().isEmpty();
-    if(!canApply) status_->setText(tr("Saved options are unavailable in the installed driver. Apply is disabled to avoid deleting them."));
+    const bool writable = d.value(QStringLiteral("can_write")).toBool(true);
+    bool canApply = writable && d.value(QStringLiteral("unavailable_saved")).toArray().isEmpty();
+    if (!writable) status_->setText(tr("Installed driver options could not be verified. Configured values are shown read-only."));
+    else if (!canApply) status_->setText(tr("Saved options are unavailable in the installed driver. Apply is disabled to avoid deleting them."));
     int r = 0;
     const char *heads[] = {"Option", "Running", "Also set in", "Centurion value"};
     for (int c = 0; c < 4; ++c) grid_->addWidget(new QLabel(QStringLiteral("<b>%1</b>").arg(QString::fromLatin1(heads[c]))), r, c);
@@ -102,31 +170,46 @@ void NvRegDialog::build(const QJsonObject &d) {
         Row row;
         row.name = o.value(QStringLiteral("name")).toString();
         row.kind = o.value(QStringLiteral("kind")).toString();
-        const QString module = o.value(QStringLiteral("module")).toString();
+        row.module = o.value(QStringLiteral("module")).toString();
         const QString centurion = o.value(QStringLiteral("centurion")).toString();
-        row.original=centurion; row.reviewed=o.value("reviewed").toBool();
+        row.original = centurion;
+        row.reviewed = o.value(QStringLiteral("reviewed")).toBool();
+        const QString editValue = edits.value(row.module + '/' + row.name, centurion);
 
         auto *name = new QLabel(QStringLiteral("%1 <span style='color:%2'>(%3)</span>")
-                                    .arg(row.name, QString::fromLatin1(theme::MUTED), module));
+                                    .arg(row.name.toHtmlEscaped(), QString::fromLatin1(theme::MUTED), row.module.toHtmlEscaped()));
         name->setToolTip(o.value(QStringLiteral("desc")).toString());
         grid_->addWidget(name, r, 0);
         row.running = new QLabel(o.value(QStringLiteral("running")).isString() ? o.value(QStringLiteral("running")).toString()
                                                                                  : QStringLiteral("—"));
         row.running->setTextFormat(Qt::PlainText);
         grid_->addWidget(row.running, r, 1);
-        QStringList others;
+        QStringList others, sourcePaths;
+        QString inherited;
+        QJsonObject last;
         for (const QJsonValue &s : o.value(QStringLiteral("sources")).toArray()) {
             const QJsonObject so = s.toObject();
+            last = so;
             const QString src = so.value(QStringLiteral("source")).toString();
             if (src == file) continue;
-            others << QStringLiteral("%1 = %2").arg(src.section(QLatin1Char('/'), -1), so.value(QStringLiteral("value")).toString());
+            inherited = so.value(QStringLiteral("value")).toString();
+            others << QStringLiteral("%1 = %2").arg(src.section(QLatin1Char('/'), -1), inherited);
+            sourcePaths << QStringLiteral("%1 = %2").arg(src, inherited);
         }
         row.others = dim(others.join(QStringLiteral("\n")), others.isEmpty() ? theme::MUTED : theme::WARN);
+        if (!last.isEmpty())
+            sourcePaths << tr("Last configured value: %1 (%2)")
+                .arg(last.value(QStringLiteral("value")).toString(), last.value(QStringLiteral("source")).toString());
+        if (!sourcePaths.isEmpty())
+            row.others->setToolTip(QStringLiteral("<qt>%1</qt>")
+                .arg(sourcePaths.join(QLatin1Char('\n')).toHtmlEscaped()
+                     .replace(QLatin1Char('\n'), QStringLiteral("<br>"))));
         grid_->addWidget(row.others, r, 2);
+        const QString unset = others.isEmpty() ? tr("Not set") : tr("Use external setting (%1)").arg(inherited);
 
         if (row.kind == QLatin1String("bool") || row.kind == QLatin1String("choice")) {
             row.combo = new QComboBox;
-            row.combo->addItem(QStringLiteral("not set"), QString());
+            row.combo->addItem(unset, QString());
             if (row.kind == QLatin1String("bool")) {
                 row.combo->addItem(QStringLiteral("0 (off)"), QStringLiteral("0"));
                 row.combo->addItem(QStringLiteral("1 (on)"), QStringLiteral("1"));
@@ -136,15 +219,18 @@ void NvRegDialog::build(const QJsonObject &d) {
                     row.combo->addItem(a.at(0).toString() + QStringLiteral(" — ") + a.at(1).toString(), a.at(0).toString());
                 }
             }
-            const int i = row.combo->findData(centurion);
-            if(i<0 && !centurion.isEmpty()) row.combo->addItem(centurion,centurion);
-            row.combo->setCurrentIndex(row.combo->findData(centurion));
+            if (row.combo->findData(editValue) < 0) row.combo->addItem(editValue, editValue);
+            row.combo->setCurrentIndex(row.combo->findData(editValue));
             grid_->addWidget(row.combo, r, 3);
         } else {
-            row.edit = new QLineEdit(centurion);
-            row.edit->setPlaceholderText(QStringLiteral("not set"));
-            if(row.kind=="readonly") {row.edit->setReadOnly(true); row.edit->setPlaceholderText(tr("Read-only (unsupported type)")); if(!centurion.isEmpty())canApply=false;}
-            if (row.kind == QLatin1String("int")) {
+            row.edit = new QLineEdit(row.kind == QLatin1String("readonly") ? centurion : editValue);
+            row.edit->setPlaceholderText(unset);
+            if (row.kind == QLatin1String("readonly")) {
+                row.edit->setReadOnly(true);
+                if (!centurion.isEmpty()) canApply = false;
+                if (others.isEmpty()) row.edit->setPlaceholderText(tr("Read-only (unsupported type)"));
+            }
+            if (row.kind == QLatin1String("int") && others.isEmpty()) {
                 const QJsonArray mm = o.value(QStringLiteral("options")).toArray();
                 row.edit->setPlaceholderText(QStringLiteral("not set (%1–%2)").arg(mm.at(0).toInteger()).arg(mm.at(1).toInteger()));
             }
@@ -163,29 +249,49 @@ void NvRegDialog::build(const QJsonObject &d) {
 }
 
 void NvRegDialog::apply() {
+    if (busy_ || !apply_->isEnabled()) return;
     QJsonObject values;
-    bool advanced=false;
-    for (const Row &row : rows_) {
-        const QString v = row.combo ? row.combo->currentData().toString() : row.edit->text().trimmed();
-        if(row.kind=="readonly") continue;
-        if(!row.reviewed && v!=row.original)advanced=true;
+    bool advanced = false;
+    for (const Row &row : std::as_const(rows_)) {
+        if (row.kind == QLatin1String("readonly")) continue;
+        const QString v = row.value();
+        if (!row.reviewed && v != row.original) advanced = true;
         if (!v.isEmpty()) values.insert(row.name, v);
     }
-    if(advanced && QMessageBox::question(this,windowTitle(),tr("Discovered options have type checks only, not reviewed driver-specific safety limits. Incorrect values can prevent the GPU driver from starting. Write these changes for the next boot?"))!=QMessageBox::Yes)return;
+    busy_ = true;
+    apply_->setEnabled(false);
+    refresh_->setEnabled(false);
+    const auto cancelled = [this] {
+        apply_->setEnabled(true);
+        finishLoad();
+    };
+    if (advanced && QMessageBox::question(this, windowTitle(),
+            tr("Discovered options have type checks only, not reviewed driver-specific safety limits. "
+               "Incorrect values can prevent the GPU driver from starting. Write these changes for the next boot?"))
+            != QMessageBox::Yes) {
+        cancelled();
+        return;
+    }
     if (values.contains(QStringLiteral("NVreg_EnableGpuFirmware")) && values.value(QStringLiteral("NVreg_EnableGpuFirmware")).toString() == QLatin1String("0")
         && QMessageBox::question(this, windowTitle(),
                QStringLiteral("GSP firmware off has no effect on RTX 50 / the open kernel modules, and on other GPUs "
-                              "changes how the whole driver runs. Write it anyway?")) != QMessageBox::Yes)
+                              "changes how the whole driver runs. Write it anyway?")) != QMessageBox::Yes) {
+        cancelled();
         return;
-    apply_->setEnabled(false);
+    }
     status_->setText(QStringLiteral("Writing…"));
     privileged::run(privileged::helperPath(QStringLiteral("sysadmin-config-helper")), QJsonObject{{QStringLiteral("op"), QStringLiteral("nvreg_set")}, {QStringLiteral("values"), values}},
                     this, [this](const privileged::Result &r) {
-        apply_->setEnabled(true);
-        if (!r.ok()) { status_->setText(QStringLiteral("Not written: ") + r.message()); return; }
+        finishLoad();
+        if (!r.ok()) {
+            apply_->setEnabled(true);
+            status_->setText(QStringLiteral("Not written: ") + r.message());
+            return;
+        }
         const int n = r.json.value(QStringLiteral("written")).toInt();
         status_->setText(n ? QStringLiteral("%1 option(s) written. Reboot (and rebuild the initramfs if it carries nvidia) to apply.").arg(n)
-                           : QStringLiteral("No options set: Centurion's file was removed; driver defaults apply after reboot."));
-        load();
+                           : tr("Centurion’s file was removed. External settings and driver defaults apply on the next load."));
+        reload_->stop();
+        load(false);
     });
 }

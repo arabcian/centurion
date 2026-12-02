@@ -1,5 +1,4 @@
 #include "bootadvisor.h"
-#include "amdgpu.h"
 #include "sysinfo.h"
 #include "theme.h"
 #include "userhelper.h"
@@ -56,13 +55,6 @@ static QString readAll(const QString &p) {
 static QStringList g_cmdline;
 static void reloadCmdline() { g_cmdline = readAll("/proc/cmdline").split(' ', Qt::SkipEmptyParts); }
 static bool onCmdline(const QString &tok) { return g_cmdline.contains(tok); }
-
-/// "Key: value" from /proc/driver/nvidia/params (the running module's options).
-static QString nvParam(const QString &key) {
-    for (const QString &l : readAll("/proc/driver/nvidia/params").split('\n'))
-        if (l.startsWith(key + ':')) return l.section(':', 1).trimmed();
-    return {};
-}
 
 static bool cpuFlag(const QString &f) {
     // First "flags" line of /proc/cpuinfo, parsed once (the file is ~100 KB on a 32-thread CPU).
@@ -197,15 +189,13 @@ void inspectBootService(QWidget *parent) {
 
 BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
     reloadCmdline();
-    const bool amd = sysinfo::isAmd(), intel = sysinfo::isIntel();
-    const bool nvidia = QFile::exists("/proc/driver/nvidia/params");
+    const bool amd = sysinfo::isAmd();
     const auto always = [] { return true; };
     QString grp;  // section the following cmd() items go to
     auto cmd = [&](QString text, QString why, bool suggest, bool caution, std::function<bool()> app, std::function<int()> st) {
-        items_.append({grp, false, {}, text, why, suggest, caution, app, st, {}});
-    };
-    auto mod = [&](QString module, QString text, QString why, bool suggest, bool caution, std::function<bool()> app, std::function<int()> st) {
-        items_.append({QStringLiteral("NVIDIA"), true, module, text, why, suggest, caution, app, st, {}});
+        const QString key = text.contains('=') && !text.contains(' ') && !text.startsWith("pci=")
+            ? text.section('=', 0, 0) : QString();
+        items_.append({grp, text, why, suggest && !caution, caution, app, st, key});
     };
     auto param = [](const QString &mod, const QString &p) { return readAll("/sys/module/" + mod + "/parameters/" + p); };
     auto hasParam = [](const QString &mod, const QString &p) { return QFile::exists("/sys/module/" + mod + "/parameters/" + p); };
@@ -219,8 +209,6 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
             if (readAll(d.filePath(e) + "/vendor") == "0x1002" && readAll(d.filePath(e) + "/class").startsWith("0x03")) return true;
         return false;
     }();
-    // The open kernel modules always run the GSP firmware (and Blackwell only has those).
-    const bool nvOpen = readAll("/proc/driver/nvidia/version").contains("Open Kernel Module");
     auto tokenOr = [](QString tok, std::function<int()> live) { return [tok, live] { return onCmdline(tok) ? 1 : live ? live() : 0; }; };
 
     // ── kernel command line ──
@@ -231,13 +219,13 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         tokenOr("preempt=full", {}));
     excl("preempt-mode");
     cmd("nowatchdog", "Disables the soft/hard lockup detectors (a periodic timer interrupt on every CPU). Less background jitter; "
-        "the kernel no longer reports lockups by itself.", true, false, always, tokenOr("nowatchdog", {}));
+        "the kernel no longer reports lockups by itself.", false, true, always, tokenOr("nowatchdog", {}));
     cmd("nmi_watchdog=0", "No NMI watchdog: frees one hardware performance counter per CPU (profilers, MangoHud) and removes its "
-        "periodic NMI.", true, false, always,
+        "periodic NMI.", false, true, always,
         tokenOr("nmi_watchdog=0", [] { return readAll("/proc/sys/kernel/nmi_watchdog") == "0" ? 1 : 0; }));
     cmd("tsc=nowatchdog", "Stops the clocksource watchdog from periodically cross-checking the TSC against HPET: one less "
         "timer interrupt source, meant for tight latency requirements. Only on a stable TSC — if dmesg ever shows "
-        "\"Marking TSC unstable\", leave this out.", false, false, always, tokenOr("tsc=nowatchdog", {}));
+        "\"Marking TSC unstable\", leave this out.", false, true, always, tokenOr("tsc=nowatchdog", {}));
     excl("tsc-reliability");
     cmd("threadirqs", "Runs device interrupt handlers as kernel threads, so their priority can be set (rtirq, rtkit): "
         "the classic fix for audio crackle and input jitter under load. Slightly more overhead per interrupt.",
@@ -286,7 +274,7 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         tokenOr("amd_pstate=active", [] { return readAll("/sys/devices/system/cpu/amd_pstate/status") == "active" ? 1 : 0; }));
     cmd("split_lock_detect=off", "Games that do split-locked atomics (some Windows titles under Proton) get throttled by the kernel's "
         "split-/bus-lock mitigation, which shows as sudden stutter. off = never throttle them.",
-        true, false, [] { return cpuFlag("split_lock_detect") || cpuFlag("bus_lock_detect"); }, tokenOr("split_lock_detect=off", {}));
+        false, true, [] { return cpuFlag("split_lock_detect") || cpuFlag("bus_lock_detect"); }, tokenOr("split_lock_detect=off", {}));
     cmd("transparent_hugepage=madvise", "THP only where programs ask for it — the low-stutter default for gaming (Memory tab has the "
         "runtime switch).", false, false, always,
         tokenOr("transparent_hugepage=madvise", [] { return readAll("/sys/kernel/mm/transparent_hugepage/enabled").contains("[madvise]") ? 1 : 0; }));
@@ -296,9 +284,9 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         tokenOr("zswap.enabled=1", [] { return readAll("/sys/module/zswap/parameters/enabled") == "Y" ? 1 : 0; }));
     cmd("iommu=pt", "IOMMU in pass-through for devices the host drives itself: no DMA address translation on NVMe / GPU / "
         "network I/O. VFIO passthrough still works; only matters if you do not rely on DMA isolation.",
-        false, false, always, tokenOr("iommu=pt", {}));
+        false, true, always, tokenOr("iommu=pt", {}));
     cmd("audit=0", "Turns the kernel audit subsystem off: less overhead on every audited syscall. Only if nothing on the "
-        "system uses auditd / SELinux audit logs.", false, false, always, tokenOr("audit=0", {}));
+        "system uses auditd / SELinux audit logs.", false, true, always, tokenOr("audit=0", {}));
     cmd("nvme_core.default_ps_max_latency_us=0", "Disables NVMe autonomous power states (APST): no wake-up delay on the first "
         "access after idle. Costs idle power on battery — the opposite of a battery setup.", false, false,
         [] { return QFile::exists("/sys/module/nvme_core/parameters/default_ps_max_latency_us"); },
@@ -331,6 +319,23 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         "narrower.", false, true,
         [vuln] { const QString v = vuln("spec_rstack_overflow"); return !v.isEmpty() && !v.startsWith("Not affected"); },
         tokenOr("spec_rstack_overflow=off", [vuln] { return vuln("spec_rstack_overflow").startsWith("Vulnerable") ? 1 : 0; }));
+    cmd("tsa=off", "Only the Transient Scheduler Attacks (TSA, AMD Zen 3/4/5) mitigation off, the rest stay on: it clears CPU buffers "
+        "(VERW) on every return to user mode and from a guest. The mitigation needs a CPU microcode (BIOS) update that provides the "
+        "VERW behaviour; until then the kernel reports \"Vulnerable: No microcode\" and this switch changes nothing. Same risk "
+        "class as mitigations=off, narrower.", false, true,
+        [vuln] { const QString v = vuln("tsa"); return !v.isEmpty() && !v.startsWith("Not affected"); },
+        tokenOr("tsa=off", [vuln] { return vuln("tsa") == "Vulnerable" ? 1 : 0; }));
+    cmd("vmscape=off", "Only the VMSCAPE mitigation off (an IBPB when the CPU leaves a KVM guest for the host's user space): it costs "
+        "something only while virtual machines run (QEMU, libvirt, Waydroid); on a machine without VMs it does nothing either way. "
+        "Off lets a malicious guest read the host's user-space memory.", false, true,
+        [vuln] { const QString v = vuln("vmscape"); return !v.isEmpty() && !v.startsWith("Not affected"); },
+        tokenOr("vmscape=off", [vuln] { return vuln("vmscape") == "Vulnerable" ? 1 : 0; }));
+    cmd("sched_proxy_exec", "Proxy execution (kernel 6.17+, needs CONFIG_SCHED_PROXY_EXEC; ignored without it): when a task waits on a "
+        "mutex held by a lower-priority task, the lock holder runs with the waiter's scheduling context, so a busy background task "
+        "cannot hold up a game or audio thread through a lock. Experimental: whether it is already on depends on the kernel "
+        "build, and it can cost some throughput under heavy lock contention. Compare frame times before keeping it.", false, true,
+        [] { const auto v = QSysInfo::kernelVersion().split(QLatin1Char('.')); return v.size() >= 2 && (v[0].toInt() > 6 || (v[0].toInt() == 6 && v[1].toInt() >= 17)); },
+        tokenOr("sched_proxy_exec", {}));
 
     cmd("page_alloc.shuffle=1", "Randomize page allocator free lists; workload-dependent cache placement and less predictable allocation order.", false,false,
         [hasParam]{return hasParam("page_alloc","shuffle");},tokenOr("page_alloc.shuffle=1",{}));
@@ -348,6 +353,7 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
     excl("numa-balancing");
     cmd("pci=pcie_bus_perf", "Tune PCIe payload/read request sizes against the upstream bus; compare throughput and device stability.",false,true,
         []{return QFile::exists("/sys/bus/pci/devices");},tokenOr("pci=pcie_bus_perf",{}));
+    excl("pci-payload");
     cmd("iommu.strict=1", "Synchronous DMA unmap invalidation; improves device isolation where supported, with possible throughput cost.",false,false,
         []{return QFile::exists("/sys/class/iommu");},tokenOr("iommu.strict=1",{}));
     excl("iommu-strict");
@@ -356,16 +362,15 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
     excl("iommu-strict");
     grp = QStringLiteral("Stability");
     cmd("amdgpu.sg_display=0", "Keeps the AMD iGPU's scanout buffer in VRAM instead of system memory: the known fix for white "
-        "or flickering screens on Raphael / Phoenix iGPUs (Hybrid mode).", false, false,
+        "or flickering screens on Raphael / Phoenix iGPUs (Hybrid mode).", false, true,
         [hybrid] { return hybrid; },
         tokenOr("amdgpu.sg_display=0", [param] { return param("amdgpu", "sg_display") == "0" ? 1 : 0; }));
     cmd("amdgpu.dcdebugmask=0x10", "Disables Panel Self Refresh on the AMD iGPU: fixes freezes, stale frames and artifacts on "
-        "the internal panel when the desktop is idle or scrolling. Costs a little idle power.", false, false,
+        "the internal panel when the desktop is idle or scrolling. Costs a little idle power.", false, true,
         [hybrid] { return hybrid; },
         tokenOr("amdgpu.dcdebugmask=0x10", [param] { const QString v = param("amdgpu", "dcdebugmask");
             bool ok = false; return (v.toUInt(&ok, 0) & 0x10) && ok ? 1 : 0; }));
-    cmd("pcie_aspm=off", "No PCIe link power management at all: the fix for NVMe / Wi-Fi / GPU links that drop out or log AER "
-        "errors after idle. Costs idle power on battery.", false, false,
+    cmd("pcie_aspm=off", "Stops Linux from changing ASPM. Firmware-configured link states can remain enabled. Use to investigate devices that drop out after idle.", false, true,
         [] { return QFile::exists("/sys/module/pcie_aspm"); }, tokenOr("pcie_aspm=off", {}));
     excl("aspm");
     cmd("pci=noaer", "Silences PCIe Advanced Error Reporting: stops a flood of corrected-error messages (and the interrupt "
@@ -379,10 +384,10 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         [hasParam] { return hasParam("btusb", "enable_autosuspend"); },
         tokenOr("btusb.enable_autosuspend=0", [param] { return param("btusb", "enable_autosuspend") == "N" ? 1 : 0; }));
     cmd("sysrq_always_enabled=1", "Magic SysRq always on: Alt+SysRq+R/E/I/S/U/B syncs and reboots cleanly when the desktop "
-        "or GPU is hung, instead of a hard power-off.", false, false, always,
+        "or GPU is hung, instead of a hard power-off.", false, true, always,
         tokenOr("sysrq_always_enabled=1", [] { return readAll("/proc/sys/kernel/sysrq") == "1" ? 1 : 0; }));
     cmd("panic=10", "Reboot 10 s after a kernel panic instead of hanging with a frozen screen (the log survives in pstore if "
-        "the platform has it).", false, false, always,
+        "the platform has it). Repeated panics can cause a reboot loop.", false, true, always,
         tokenOr("panic=10", [] { return readAll("/proc/sys/kernel/panic") == "10" ? 1 : 0; }));
 
     cmd("log_buf_len=4M", "Increase the kernel log ring for long failure traces; reserves more memory.",false,false,always,tokenOr("log_buf_len=4M",{}));
@@ -392,7 +397,7 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
     cmd("cpuhp.parallel=0", "Serialize secondary CPU bring-up for boot/hotplug troubleshooting; may slow boot and has no effect without parallel hotplug support.",false,true,always,tokenOr("cpuhp.parallel=0",{}));
     grp = QStringLiteral("Power saving");
     cmd("mem_sleep_default=deep", "Suspend to S3 instead of s2idle by default: far lower overnight drain, slower resume. "
-        "(Devices tab: Suspend mode switches it at runtime.)", false, false,
+        "(Devices tab: Suspend mode switches it at runtime.)", false, true,
         [] { return readAll("/sys/power/mem_sleep").contains("deep"); },
         tokenOr("mem_sleep_default=deep", [] { return readAll("/sys/power/mem_sleep").contains("[deep]") ? 1 : 0; }));
     cmd("rcu_nocbs=all rcutree.enable_rcu_lazy=1", "Lazy RCU: batches RCU callbacks and delays them by seconds instead of waking "
@@ -410,52 +415,39 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         [] { return QFile::exists("/sys/module/workqueue/parameters/power_efficient"); },
         tokenOr("workqueue.power_efficient=1", [param] { return param("workqueue", "power_efficient") == "Y" ? 1 : 0; }));
 
-    grp = QStringLiteral("Graphics & tools");
-    cmd("nvidia-drm.modeset=1", "Kernel modesetting for the NVIDIA driver: required for Wayland, PRIME offload and a flicker-free "
-        "boot. Default on recent drivers.", true, false, [nvidia] { return nvidia; },
-        tokenOr("nvidia-drm.modeset=1", [] { return readAll("/sys/module/nvidia_drm/parameters/modeset") == "Y" ? 1 : 0; }));
-    cmd("nvidia-drm.fbdev=1", "NVIDIA's own framebuffer console (driver 545+): a real-resolution VT and no simpledrm hand-over glitch.",
-        true, false, [nvidia] { return nvidia; },
-        tokenOr("nvidia-drm.fbdev=1", [] { return readAll("/sys/module/nvidia_drm/parameters/fbdev") == "Y" ? 1 : 0; }));
-    // AMD overdrive: the current mask with bit 0x4000 added (never a fixed
-    // magic value — that would also flip whatever else this kernel disabled).
-    if (const auto mask = amdgpu::featureMask()) {
-        const QString tok = QStringLiteral("amdgpu.ppfeaturemask=0x%1").arg(*mask | amdgpu::OVERDRIVE_BIT, 0, 16);
-        const bool on = *mask & amdgpu::OVERDRIVE_BIT;
-        cmd(tok, "Enables amdgpu overdrive: clock, voltage and fan control in the AMD GPU tab (overclock / undervolt). "
-            "The kernel marks itself tainted while it is on.", false, false, always,
-            [on] { return on ? 1 : 0; });
-    }
-    cmd("msr.allow_writes=on", "Lets the Intel undervolt helper write MSRs without the kernel logging a warning on every write.",
-        true, false, [intel] { return intel; }, tokenOr("msr.allow_writes=on", [] { return readAll("/sys/module/msr/parameters/allow_writes") == "on" ? 1 : 0; }));
+    // Build-time availability varies across kernels. These options are opt-in.
+    const auto documented = [&](const char *option, const char *purpose, bool risk) {
+        const QString token = QString::fromLatin1(option);
+        cmd(token, tr(purpose), false, risk, always, tokenOr(token, {}));
+    };
+    grp = QStringLiteral("Latency");
+    documented("preempt=none", QT_TR_NOOP("Use the throughput-oriented preemption mode on PREEMPT_DYNAMIC kernels. Interactive latency can increase."), true);
+    excl("preempt-mode");
+    documented("nohz=off", QT_TR_NOOP("Keep the scheduler tick running on idle CPUs to diagnose timing issues. Idle power and wakeups may rise."), true);
 
-    // ── NVIDIA module options (/etc/modprobe.d) ──
-    auto nv = [](QString key, QString want) { return [key, want] { const QString v = nvParam(key); return v.isEmpty() ? -1 : v == want ? 1 : 0; }; };
-    mod("nvidia", "NVreg_PreserveVideoMemoryAllocations=1", "Saves VRAM across suspend (with the nvidia-suspend / elogind "
-        "hooks): no corrupted desktop or crashed games after resume.", true, false, [nvidia] { return nvidia; },
-        nv("PreserveVideoMemoryAllocations", "1"));
-    mod("nvidia", "NVreg_TemporaryFilePath=/var/tmp", "Where that VRAM copy goes. /tmp is often a small tmpfs, which makes "
-        "suspend fail with a full GPU.", true, false, [nvidia] { return nvidia; },
-        [] { const QString v = nvParam("TemporaryFilePath"); return v.isEmpty() ? -1 : v.contains("/var/tmp") ? 1 : 0; });
-    mod("nvidia", "NVreg_EnableS0ixPowerManagement=1", "Lets the GPU enter its lowest state during s2idle suspend.", true, false,
-        [nvidia] { return nvidia && readAll("/sys/power/mem_sleep").contains("[s2idle]"); }, nv("EnableS0ixPowerManagement", "1"));
-    mod("nvidia", "NVreg_DynamicPowerManagement=0x02", "Fine-grained runtime power management: the NVIDIA GPU powers off "
-        "completely when idle. Only matters in Hybrid mode (in dGPU-only mode it drives the display).", true, false,
-        [nvidia, hybrid] { return nvidia && hybrid; }, nv("DynamicPowerManagement", "2"));
-    mod("nvidia", "NVreg_UsePageAttributeTable=1", "Uses PAT for write-combined memory mappings: slightly faster CPU→GPU uploads.",
-        true, false, [nvidia] { return nvidia; }, nv("UsePageAttributeTable", "1"));
-    mod("nvidia", "NVreg_EnableResizableBar=1", "Lets the driver resize BAR1 so the CPU can map all of VRAM (Resizable BAR; "
-        "off by default on Linux). Check with nvidia-smi -q | grep -A3 BAR1 — Total should equal the VRAM size. Needs "
-        "Above-4G decoding / ReBAR in the firmware.", false, false, [nvidia] { return nvidia; }, nv("EnableResizableBar", "1"));
-    mod("nvidia", "NVreg_EnableGpuFirmware=0", "Runs the driver on the CPU instead of the GSP firmware (proprietary module "
-        "only): the known cure for periodic frame-time spikes on some 555+ drivers. The open modules ignore it.",
-        false, false, [nvidia, nvOpen] { return nvidia && !nvOpen; }, nv("EnableGpuFirmware", "0"));
-    mod("nvidia", "NVreg_RegistryDwords=\"RMUseSwI2c=0x01;RMI2cSpeed=100\"", "Software I²C at 100 kHz: makes DDC/CI "
-        "(ddcutil — external monitor brightness/input) reliable on NVIDIA outputs.", false, false,
-        [nvidia] { return nvidia; }, [] { return -1; });
-    mod("nvidia", "NVreg_InitializeSystemMemoryAllocations=0", "Skips zeroing system memory the driver allocates: faster "
-        "allocations, but freed data from other processes could show up in GPU buffers.", false, true,
-        [nvidia] { return nvidia; }, nv("InitializeSystemMemoryAllocations", "0"));
+    grp = QStringLiteral("Performance");
+    cmd("amd_pstate=guided", tr("Let supported AMD CPUs select performance within the limits requested by the operating system."),
+        false, false, [amd] { return amd; }, tokenOr("amd_pstate=guided", [] { return readAll("/sys/devices/system/cpu/amd_pstate/status") == "guided" ? 1 : 0; }));
+    cmd("amd_pstate=passive", tr("Let the CPU scaling governor request a desired performance level on supported AMD systems."),
+        false, false, [amd] { return amd; }, tokenOr("amd_pstate=passive", [] { return readAll("/sys/devices/system/cpu/amd_pstate/status") == "passive" ? 1 : 0; }));
+    documented("transparent_hugepage=never", QT_TR_NOOP("Disable automatic anonymous transparent huge pages. Compare latency and memory overhead on the same workload."), false);
+    documented("zswap.enabled=0", QT_TR_NOOP("Disable zswap at boot. Swap pages go directly to the configured backing device."), false);
+    documented("pci=pcie_bus_safe", QT_TR_NOOP("Use PCIe payload sizes supported by the devices on each branch. Useful for comparing compatibility and throughput."), true);
+    excl("pci-payload");
+
+    grp = QStringLiteral("Stability");
+    documented("initcall_debug", QT_TR_NOOP("Log kernel initialization calls and their duration to diagnose a slow or stuck boot."), false);
+    documented("ignore_loglevel", QT_TR_NOOP("Print all kernel message levels to the console. Heavy console output can slow boot or resume."), true);
+    documented("loglevel=7", QT_TR_NOOP("Show kernel messages through informational priority on the console during troubleshooting."), false);
+    documented("oops=panic", QT_TR_NOOP("Escalate a kernel oops to a panic. The system can stop or reboot and unsaved work can be lost."), true);
+    documented("panic=0", QT_TR_NOOP("Wait indefinitely after a kernel panic so the console can be inspected. Unattended recovery requires a manual restart."), true);
+    documented("pci=nomsi", QT_TR_NOOP("Disable PCI message-signaled interrupts system-wide. Devices can lose functionality or performance."), true);
+    documented("pcie_pme=nomsi", QT_TR_NOOP("Use legacy INTx for PCIe root port services. Test wake or interrupt problems on one boot."), true);
+
+    grp = QStringLiteral("Power saving");
+    cmd("mem_sleep_default=s2idle", tr("Select suspend-to-idle at boot when available. Compare resume reliability and battery drain with deep sleep."),
+        false, false, [] { return readAll("/sys/power/mem_sleep").contains("s2idle"); }, tokenOr("mem_sleep_default=s2idle", {}));
+    documented("pcie_port_pm=off", QT_TR_NOOP("Disable PCIe port power management to diagnose suspend or device availability. Battery drain can increase."), true);
 
     // ── layout ──
     auto *outer = new QVBoxLayout(this);
@@ -473,6 +465,7 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
     auto *service = new QPushButton(tr("Boot Service Inspector…"));
     connect(service, &QPushButton::clicked, this, [this] { inspectBootService(this); });
     v->addWidget(service);
+    v->addWidget(muted(tr("Use caution with options marked ! in red. Test one change at a time and keep a known-good boot entry. Replace conflicting values already in the boot entry.")));
 
     // Same column widths in every section, so names / states line up across boxes.
     QList<QLabel *> nameLabels, statusLabels;
@@ -487,7 +480,15 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
             if (it.group != group || !it.applicable()) continue;
             it.box = new QCheckBox;
             auto *name = new QLabel(it.text);
-            name->setStyleSheet(QStringLiteral("font-family: monospace; color: %1;").arg(it.caution ? theme::WARN : theme::FG));
+            name->setTextFormat(Qt::PlainText);
+            name->setStyleSheet(QStringLiteral("font-family: monospace;"));
+            if (it.caution) {
+                name->setTextFormat(Qt::RichText);
+                theme::setLiveSheet(name, [name, text = it.text.toHtmlEscaped()] {
+                    name->setText(QStringLiteral("%1 <b style='color:%2'>!</b>").arg(text, theme::DANGER));
+                    return QStringLiteral("font-family: monospace;");
+                });
+            }
             nameLabels << name;
             it.status = new QLabel;
             statusLabels << it.status;
@@ -509,8 +510,6 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
     section("Kernel command line — performance", "Performance");
     section("Kernel command line — stability && recovery", "Stability");
     section("Kernel command line — power saving", "Power saving");
-    section("Kernel command line — graphics && tools", "Graphics & tools");
-    section("NVIDIA module options  (/etc/modprobe.d)", "NVIDIA");
     int nameW = 0;
     for (QLabel *l : nameLabels) nameW = std::max(nameW, l->sizeHint().width());
     for (QLabel *l : nameLabels) l->setMinimumWidth(nameW);
@@ -537,8 +536,6 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         "GRUB: append to GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then grub-mkconfig -o /boot/grub/grub.cfg.  "
         "systemd-boot / UKI (installkernel, dracut): /etc/kernel/cmdline, then reinstall the kernel.  "
         "Built-in: CONFIG_CMDLINE.  Only options not already active are listed.");
-    out("/etc/modprobe.d/nvidia-centurion.conf", modOut_,
-        "Save as that file (root). If the NVIDIA modules are in your initramfs (dracut), regenerate it; takes effect at the next boot.");
     v->addStretch(1);
     scroll->setWidget(page);
     outer->addWidget(scroll);
@@ -568,14 +565,10 @@ void BootAdvisor::refresh() {
 
 void BootAdvisor::updateOutput() {
     QStringList cmd;
-    QMap<QString, QStringList> mods;
     for (const Item &it : items_) {
         if (!it.box || !it.box->isChecked() || !it.box->isEnabled()) continue;
-        if (it.modprobe) mods[it.module] << it.text;
-        else for (const QString &t : it.text.split(' ', Qt::SkipEmptyParts)) if (!cmd.contains(t)) cmd << t;
+        for (const QString &token : it.text.split(' ', Qt::SkipEmptyParts))
+            if (!onCmdline(token) && !cmd.contains(token)) cmd << token;
     }
     cmdOut_->setPlainText(cmd.isEmpty() ? QStringLiteral("# nothing to add") : cmd.join(' '));
-    QString m = QStringLiteral("# Generated by Centurion (Optimizations → Boot options)\n");
-    for (auto it = mods.cbegin(); it != mods.cend(); ++it) m += "options " + it.key() + ' ' + it.value().join(' ') + '\n';
-    modOut_->setPlainText(mods.isEmpty() ? QStringLiteral("# nothing to add") : m.trimmed());
 }

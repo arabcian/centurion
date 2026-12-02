@@ -186,6 +186,7 @@ private:
     void watchSceneState();
     void externalStateChanged();
     void checkGameEnd();
+    void recoverGameScene(const QString &generation, bool orphan);
     void armVerify();
     void verifyPass();
     void retuneResume();
@@ -226,6 +227,9 @@ private:
     QString current_, pending_;
     QString trigger_, nextTrigger_, pendingTrigger_;
     sceneapplysummary::Summary summary_;
+    QString recoveryKey_;
+    int recoveryAttempts_ = 0;
+    QElapsedTimer recoveryDelay_;
     QString transactionId_, gpuDeferTransactionId_, lastOutcome_;
     QString stepDisposition_;
     bool incomplete_ = false;
@@ -233,7 +237,6 @@ private:
     bool startupPending_ = false;  // login scene waiting for the first readable power source
     bool loginAfterCalibration_ = false;
     QString deferredGeneration_;
-    bool recoveringGame_ = false;
     bool deferred_ = false;  // a power-source switch waiting for the game to end
     bool orphanPruneActive_ = false;
     bool calDeferred_ = false;  // a switch waiting for centurion-calibrate to release its hold

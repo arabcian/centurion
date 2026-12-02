@@ -1,3 +1,4 @@
+#include "unlock.h"
 #include "bundle.h"
 #include "inteltab.h"
 #include "optimizetab.h"
@@ -93,6 +94,8 @@ QString exportTo(const QString &path, QString *err) {
 }
 
 void importFrom(const QString &path, QWidget *parent, std::function<void(const QString &)> done) {
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) { done("Import failed: unlock Centurion first."); return; }
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly) || f.size() > MAX_BUNDLE) { done("Import failed: cannot read " + path); return; }
     const QJsonObject b = QJsonDocument::fromJson(f.readAll()).object();
@@ -154,8 +157,9 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
     }
     box.addButton(QMessageBox::Cancel);
     box.exec();
-    if (box.clickedButton() != overwrite && box.clickedButton() != keep && box.clickedButton() != go) { done({}); return; }
-    const bool replace = box.clickedButton() != keep;
+    const auto *selected = box.clickedButton();
+    if (!selected || (selected != overwrite && selected != keep && selected != go)) { done({}); return; }
+    const bool replace = selected == overwrite;
 
     // Scene "command" fields are programs this app starts on its own (at
     // login, on every AC/battery switch, from game hooks). One arriving in a
@@ -183,10 +187,12 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         keepCommands = cb.clickedButton() == withCmd;
     }
 
+    if (!unlock::Manager::instance().canWrite(session)) { done("Import failed: the window was locked."); return; }
+
     int written = 0, skipped = 0, failed = 0;
     QList<Entry> nvidia;
     for (const Entry &e : entries) {
-        if (e.exists && !replace) { ++skipped; continue; }
+        if (!replace && QFile::exists(e.cat.dir + '/' + e.name + ".json")) { ++skipped; continue; }
         if (e.cat.root) { nvidia.append(e); continue; }
         QJsonObject obj = e.obj;
         if (QLatin1String(e.cat.key) == QLatin1String("scenes")) {
@@ -196,8 +202,8 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         writeObj(e.cat.dir + '/' + e.name + ".json", obj) ? ++written : ++failed;
     }
     for (auto [file, o] : singleWrites) {
-        const bool ex = o.take("__exists").toBool();
-        if (ex && !replace) { ++skipped; continue; }
+        o.remove("__exists");
+        if (!replace && QFile::exists(file)) { ++skipped; continue; }
         writeObj(file, o) ? ++written : ++failed;
     }
 
@@ -221,9 +227,15 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
     // none was given (a null QPointer would read as "parent destroyed").
     QPointer<QObject> ctx(parent ? static_cast<QObject *>(parent) : QCoreApplication::instance());
     *step = [=](int i) {
-        if (i >= nvidia.size() || !ctx) { done(result(state->first, state->second)); return; }
+        if (!ctx) return;
+        if (i >= nvidia.size()) { done(result(state->first, state->second)); return; }
+        if (!unlock::Manager::instance().canWrite(session)) {
+            state->second << QStringLiteral("import stopped because the window was locked");
+            done(result(state->first, state->second));
+            return;
+        }
         const Entry &e = nvidia[i];
-        const QJsonObject req{{"op", "write_nvcurve_profile"}, {"name", e.name},
+        const QJsonObject req{{"op", "write_nvcurve_profile"}, {"name", e.name}, {"replace_existing", replace},
                               {"content", QString::fromUtf8(QJsonDocument(e.obj).toJson(QJsonDocument::Compact))}};
         auto self = weak.lock();
         privileged::run(privileged::helperPath("nvcurve-root-helper"), req, ctx, [=, name = e.name](const privileged::Result &r) {

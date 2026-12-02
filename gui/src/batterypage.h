@@ -50,6 +50,9 @@ private:
     };
 
     void tick();
+    void sampleUsbPower();
+    QString lastUsbState_;
+    QTreeWidget *usbEvents_;
     void sampleCapacity();
     void accountCharger(double sec, bool full);
     void closeDrain();

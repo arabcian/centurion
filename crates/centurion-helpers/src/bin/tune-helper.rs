@@ -30,7 +30,7 @@
 //!       captured early in this boot (defaults.json) — also what TLP or anything else changed since; calibration anchor
 //!   {"op":"snapshot"}                                  refresh the readable copy of debugfs values (also done after every root op)
 //!   {"op":"boost","nice":-5,"autogroup":true}          renice the process that ran pkexec
-//!   {"op":"isolate_join","park":"ccd1"?,"weight":400?}  game RUN/WRAP: move the caller into the game cgroup (partition without park's CCD and/or cpu.weight)
+//!   {"op":"isolate_join","park":"ccd1"?,"weight":400?,"l3_reserve_pct":75?}  game RUN/WRAP: move the caller into the game cgroup (partition without park's CCD and/or cpu.weight) and/or the game's resctrl cache group (the rest of the system keeps 100 - l3_reserve_pct of the L3 ways)
 //!   {"op":"zram","action":"mark_idle"|"recompress"}   game start / end: mark zram pages idle, recompress the still-idle ones (bounded)
 //!   {"op":"set_boot","values":{..}|null,"preset":".."} store/clear the boot preset (root-owned file)
 //!   {"op":"set_wireless_pm_lock","on":bool}            tune-helper only: master switch — Wi-Fi/Bluetooth power management stays off
@@ -1443,7 +1443,11 @@ fn op_isolate_join(req: &Value) -> Value {
             .unwrap_or(0).saturating_mul(1024);
         if ram == 0 || low > ram / 2 { return json!({"ok": false, "error": "memory.low cannot exceed half of physical RAM"}); }
     }
-    if park.is_none() && weight.is_none() && uclamp_min.is_none() && uclamp_max.is_none() && memory_low.is_none() {
+    // Share of the L3 ways kept for the game through resctrl (the rest of the system gets the remainder).
+    let l3_reserve = req["l3_reserve_pct"].as_u64().filter(|n| (10..=90).contains(n)).map(|n| n as u32);
+    if !req["l3_reserve_pct"].is_null() && l3_reserve.is_none() { return json!({"ok": false, "error": "l3_reserve_pct must be in 10..90"}); }
+    let cgroup_policy = park.is_some() || weight.is_some() || uclamp_min.is_some() || uclamp_max.is_some() || memory_low.is_some();
+    if !cgroup_policy && l3_reserve.is_none() {
         return json!({"ok": false, "error": "no game cgroup policy requested"});
     }
     let ppid = unsafe { libc::getppid() };
@@ -1466,12 +1470,20 @@ fn op_isolate_join(req: &Value) -> Value {
             cpus = groups.iter().flat_map(|g| g.cpus.iter().copied()).filter(|c| !pg.cpus.contains(c)).collect();
             cpus.sort_unstable();
         }
-        if let Err(e) = centurion_helpers::isolate::setup(&cpus, weight, uclamp_min, uclamp_max, memory_low) { return json!({"ok": false, "error": e}); }
+        if cgroup_policy {
+            if let Err(e) = centurion_helpers::isolate::setup(&cpus, weight, uclamp_min, uclamp_max, memory_low) { return json!({"ok": false, "error": e}); }
+        }
+        // The cache group is independent of the cgroup: when it cannot be had, the rest still applies.
+        let l3 = l3_reserve.map(centurion_helpers::resctrl::setup);
         // Same PID-reuse pin as boost: only while the caller is still our parent.
         if unsafe { libc::getppid() } != ppid { return json!({"ok": false, "error": "caller exited"}); }
-        match centurion_helpers::isolate::join(ppid) {
-            Ok(()) => json!({"ok": true, "pid": ppid, "cpus": tune::fmt_cpu_list(&cpus)}),
-           Err(e) => json!({"ok": false, "error": e}),
+        let joined = if cgroup_policy { centurion_helpers::isolate::join(ppid) } else { Ok(()) };
+        let l3 = match l3 { Some(Ok(())) => Some(centurion_helpers::resctrl::join(ppid)), other => other };
+        match (joined, l3) {
+            (Err(e), _) => json!({"ok": false, "error": e}),
+            (Ok(()), Some(Err(e))) if !cgroup_policy => json!({"ok": false, "error": e}),
+            (Ok(()), l3) => json!({"ok": true, "pid": ppid, "cpus": tune::fmt_cpu_list(&cpus),
+                                   "l3": l3.as_ref().map(|r| r.is_ok()), "l3_error": l3.and_then(|r| r.err())}),
         }
     })
 }
@@ -1485,26 +1497,36 @@ fn preset_name(s: &str) -> Option<String> {
 fn preset_file(name: &str) -> Option<String> { preset_name(name).map(|n| format!("{PRESET_DIR}/{n}.json")) }
 
 /// The approved values of a preset; they are validated again knob by knob when applied.
-fn store_preset(name: &str) -> Result<Map<String, Value>, String> {
+fn preset_omissions(record: &Value, approved: &Map<String, Value>) -> Vec<String> {
+    let submitted = record["submitted_values_json"].as_str()
+        .and_then(|text| serde_json::from_str::<Map<String, Value>>(text).ok());
+    submitted.into_iter().flatten()
+        .filter_map(|(key, _)| (!approved.contains_key(&key)).then_some(key)).collect()
+}
+
+fn store_preset(name: &str) -> Result<(Map<String, Value>, Vec<String>), String> {
     let file = preset_file(name).ok_or("invalid preset name")?;
     let text = read_root_file(&file, 256 * 1024).ok_or_else(|| format!(
-        "preset '{name}' is not approved (save it in Centurion → Optimizations, or run: centurion-gamemode APPROVE '{name}')"))?;
+        "preset '{name}' has no readable approved copy (save it in Centurion → Optimizations)"))?;
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("preset '{name}': {e}"))?;
-    v["values"].as_object().cloned().ok_or_else(|| format!("preset '{name}' has no values"))
+    let values = v["values"].as_object().cloned().ok_or_else(|| format!("preset '{name}' has no values"))?;
+    let omitted = preset_omissions(&v, &values);
+    Ok((values, omitted))
 }
 
 fn op_apply_preset(req: &Value, scene_apply: bool) -> Value {
     let mode = if scene_apply { "manual" } else { req["mode"].as_str().unwrap_or("manual") };
-    let mut values = match req["preset"].as_str() {
-        Some(n) => match store_preset(n) { Ok(m) => m, Err(e) => return json!({"ok": false, "error": e}) },
+    let (mut values, omitted) = match req["preset"].as_str() {
+        Some(n) => match store_preset(n) { Ok(record) => record, Err(e) => return json!({"ok": false, "error": e}) },
         // No preset + replace (a scene that resets tuning): restore what the previous preset had set.
-        None if req["preset"].is_null() && (scene_apply || (mode == "manual" && req["replace"].as_bool() == Some(true))) => Map::new(),
+        None if req["preset"].is_null() && (scene_apply || (mode == "manual" && req["replace"].as_bool() == Some(true))) => (Map::new(), Vec::new()),
         None => return json!({"ok": false, "error": "preset must be a name"}),
     };
     let stripped = strip_auto_home(&req["preset"], &mut values);
     let parked = if mode == "game" && req["soft_park"].as_bool().unwrap_or(false) { tune::soft_park_values(&mut values) } else { None };
     let mut r = apply_with(&values, req, scene_apply);
     if let (Some(role), true) = (parked, r.is_object()) { r["parked"] = json!(role); }
+    if !omitted.is_empty() { r["approval_omitted_keys"] = json!(omitted); }
     note_stripped(r, stripped)
 }
 
@@ -1530,7 +1552,15 @@ fn op_preset_save(req: &Value) -> Value {
         match clean_values(m) {
             Ok((c, d)) => {
                 dropped.extend(d.into_iter().map(|mut x| { x["preset"] = json!(n); x }));
-                prepared.push((file, serde_json::to_vec_pretty(&json!({"values": c})).unwrap()));
+                let mut record = json!({"values": c});
+                if record["values"].as_object() != Some(*m) {
+                    record["submitted_values_json"] = json!(serde_json::to_string(m).unwrap());
+                }
+                let body = serde_json::to_vec_pretty(&record).unwrap();
+                if body.len() > 256 * 1024 {
+                    return json!({"ok": false, "error": format!("{n}: approval record exceeds the preset size limit")});
+                }
+                prepared.push((file, body));
             }
             Err(rej) => return json!({"ok": false, "error": "invalid values", "preset": n, "results": rej}),
         }
@@ -1811,9 +1841,10 @@ fn run() -> Value {
         "pin_set" => return centurion_helpers::unlock::set_pin(req["pin"].as_str().unwrap_or("")),
         _ => {}
     }
-    // New values on the kernel need the unlocked GUI (centurion_helpers::unlock); stored presets and restores do not.
+    // Preset deletion always needs the live window grant; it is not a replayable scene step.
     if !profile_role() && !admin_role() && !PROFILE_OPS.contains(&op) {
-        if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; }
+        let authorization = if op == "preset_delete" { &Value::Null } else { &req };
+        if let Some(r) = centurion_helpers::unlock::refuse(authorization) { return r; }
     }
     let boot_receipt = if op == "boot" {
         match BootReceipt::begin() { Ok(r) => Some(r), Err(e) => { eprintln!("tune-helper: boot receipt unavailable: {e}"); None } }
@@ -2026,6 +2057,14 @@ mod tests {
         assert!(guard_payload(&guard_request(&keys, &base, &applied[..1])).is_none());
         assert!(guard_payload(&json!({"op": GUARD_OP, "keys": keys, "base": [1.0], "applied": []})).is_none());
     }
+    #[test]
+    fn approval_omissions_exclude_normalized_and_legacy_values() {
+        let record = json!({"values": {"kept": "1"}, "submitted_values_json": r#"{"kept":1,"omitted":2}"#});
+        let approved = record["values"].as_object().unwrap();
+        assert_eq!(preset_omissions(&record, approved), vec!["omitted"]);
+        assert!(preset_omissions(&json!({"values": approved}), approved).is_empty());
+    }
+
     #[test]
     fn preset_names() {
         assert!(preset_name("Gaming 2").is_some());

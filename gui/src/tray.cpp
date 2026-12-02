@@ -444,12 +444,18 @@ void Tray::rebuild() {
     QMenu *om = menu_->addMenu(glyphIcon(glyph::TUNE, theme::FG_DIM), tr("Optimizations"));
     OptimizeTab *opt = win_->optimize();
     const QString game = opt->gamePreset();
-    for (const QString &n : opt->presetNames())
-        connect(om->addAction(opt->presetDisplayName(n) + (n == game ? QStringLiteral("  ★") : QString())), &QAction::triggered, this, [this, opt, n] {
+    for (const QString &n : opt->presetNames()) {
+        bool approved = false;
+        QString label = opt->presetDisplayName(n, &approved);
+        if (n == game) label += QStringLiteral("  ★");
+        auto *action = om->addAction(label);
+        action->setEnabled(approved);
+        connect(action, &QAction::triggered, this, [this, opt, n] {
             if (!claimCooldown()) return;
             if (opt->applyNamedPreset(n)) notify(tr("Optimizations"), tr("Applying preset '%1'…").arg(n));
             else notify(tr("Optimizations"), tr("Preset '%1' has nothing applicable here.").arg(n));
         });
+    }
     om->addSeparator();
     QAction *restore = om->addAction(glyphIcon(glyph::RESET, theme::WARN), tr("Restore originals"));
     restore->setEnabled(opt->tuningActive());

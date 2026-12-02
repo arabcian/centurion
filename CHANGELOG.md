@@ -153,6 +153,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   running (live USB): plain, encrypted (age key or passphrase), incremental (every file of the chain in order, without
   tar's own `--listed-incremental`), or both; the exact `tar`/`age`/decompressor commands and flags, mount points,
   fstab/bootloader steps. Retention and the automatic-backup pruning remove the guide with its archive.
+- Game mode: *Reserve L3 cache for the game* (Optimizations → Game launch, `run.l3_reserve_pct`, 50 / 75 / 90 %). While a
+  game runs, its threads go into their own resctrl group that may use every L3 way and the rest of the system is limited
+  to the remaining lowest ways, so on an X3D chip background programs cannot evict the game from the V-Cache. Needs
+  `cat_l3` (resctrl is mounted when nobody has, and unmounted again only then); the default group's schemata is saved
+  first and written back by the restore that ends game mode. The game group's cache use and memory traffic show in the
+  Optimizations banner. New `resctrl` module, `isolate_join` takes `l3_reserve_pct`.
+- Optimizations → Devices: *PCIe link speed cap · device 1–4* (`pci.link_cap1…4`) caps the highest link speed of the port
+  an NVMe drive or network adapter sits behind, through the kernel's `PCIe_Port_Link_Speed` cooling device (6.13+): 0 = no
+  cap, each step is one PCIe generation lower. Restore always writes 0. The GPU's own link is deliberately not offered.
+- Boot Advisor: `tsa=off`, `vmscape=off` and `sched_proxy_exec` rows, shown from the kernel's own vulnerability files / version.
+- `lpm-collect.sh` also collects the scheduler debugfs (`llc_balancing`), resctrl `info/` and its mount state, so a dump shows
+  whether those interfaces exist.
 - System tools → Kernel: *Info…* next to Load / Unload runs `modinfo` for the module names typed in the field
   (several allowed), or for every loaded module when it is empty, and adds each module's current parameter values from
   `/sys/module/<name>/parameters`. Read-only, runs as the user.

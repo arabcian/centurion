@@ -1,6 +1,8 @@
+#include "unlock.h"
 #include "presetstorage.h"
 #include "scenestab.h"
 #include "consolelog.h"
+#include "diagsources.h"
 #include "profilediff.h"
 #include "privileged.h"
 #include "lighting.h"
@@ -24,6 +26,7 @@
 #include <QProcess>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QStandardItemModel>
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -51,6 +54,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QSignalBlocker>
+#include <QSet>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
@@ -149,9 +153,15 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
         const QString r = bundle::exportTo(path, &err);
         setStatus(r.isEmpty() ? "Export failed: " + err : r + "  →  " + path, r.isEmpty() ? theme::DANGER : theme::OK);
     });
+    auto &lock = unlock::Manager::instance();
+    imp->setEnabled(lock.unlocked());
+    connect(&lock, &unlock::Manager::changed, imp, &QPushButton::setEnabled);
     connect(imp, &QPushButton::clicked, this, [this] {
+        const auto session = unlock::Manager::instance().writeSession();
+        if (!session) return;
         const QString path = QFileDialog::getOpenFileName(this, "Import settings", QDir::homePath(), "Centurion bundle (*.centurion.json *.json)");
         if (path.isEmpty()) return;
+        if (!unlock::Manager::instance().canWrite(session)) return;
         bundle::importFrom(path, this, [this](const QString &r) {
             if (r.isEmpty()) return;  // cancelled
             setStatus(r, r.startsWith("Import failed") ? theme::DANGER : theme::OK);
@@ -401,20 +411,69 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
         layout->addWidget(tree,1);
         auto *detail = new QPlainTextEdit; detail->setReadOnly(true); detail->setMaximumHeight(130); layout->addWidget(detail);
         connect(tree,&QTreeWidget::currentItemChanged,&dlg,[detail](QTreeWidgetItem *it,QTreeWidgetItem *){detail->setPlainText(it?it->data(0,Qt::UserRole).toString():QString());});
-        const auto refresh = [this, tree, all] {
+        const QString gameHistory = diagsrc::stateDir() + QStringLiteral("/game-scenes.json");
+        const auto refresh = [this, tree, all, gameHistory] {
             tree->clear(); QHash<QString,QTreeWidgetItem*> groups;
-            for(const auto &e:stepHistory_) {
+            auto events = stepHistory_;
+            QSet<QString> liveIds;
+            for (const auto &event : stepHistory_) liveIds.insert(event.id);
+            QList<QJsonObject> recent;
+            diagsrc::scanSavedLog(diagsrc::SavedLog::SceneTransactions, 512LL << 10,
+                [&](const QString &line, bool) {
+                    const auto record = QJsonDocument::fromJson(line.toUtf8()).object();
+                    const auto id = record["transaction_id"].toString();
+                    if (id.isEmpty() || !record["t"].isDouble()) return false;
+                    if (!liveIds.contains(id)) {
+                        recent.append(record);
+                        if (recent.size() > 100) recent.removeFirst();
+                    }
+                    return true;
+                });
+            for (const auto &record : recent) {
+                const auto id = record["transaction_id"].toString();
+                const auto scene = record["scene"].toString();
+                const auto time = QDateTime::fromSecsSinceEpoch(record["t"].toInteger()).toString(Qt::ISODate);
+                events.append(StepEvent{time, id, scene, {}, record["outcome"].toString(), record["trigger"].toString()});
+                for (const auto &value : record["components"].toArray()) {
+                    const auto component = value.toObject();
+                    events.append(StepEvent{time, id, scene, component["step"].toString(),
+                                            component["state"].toString(), component["detail"].toString()});
+                }
+            }
+            const auto data = diagsrc::readRecord(gameHistory, 256 * 1024);
+            if (data) {
+                const auto records = QJsonDocument::fromJson(*data).array();
+                for (qsizetype i = 0; i < records.size(); ++i) {
+                    const auto record = records.at(i).toObject();
+                    const auto phase = record["phase"].toString();
+                    if ((phase != "enter" && phase != "return") || !record["ok"].isBool()) continue;
+                    const auto time = QDateTime::fromSecsSinceEpoch(record["t"].toInteger()).toString(Qt::ISODate);
+                    const auto source = phase == "enter" ? tr("Game Launch · game start") : tr("Game Launch · last game closed");
+                    events.append(StepEvent{time, QStringLiteral("game-launch-%1").arg(i), record["scene"].toString(),
+                                            {}, record["ok"].toBool() ? QStringLiteral("returned_unverified") : QStringLiteral("partial"), source});
+                }
+            }
+            std::stable_sort(events.begin(), events.end(), [](const StepEvent &a, const StepEvent &b) {
+                return QDateTime::fromString(a.time, Qt::ISODate) < QDateTime::fromString(b.time, Qt::ISODate);
+            });
+            for(const auto &e:events) {
                 const bool routine = e.state=="running" || e.state=="returned_ok" || e.state=="deferred_running" || e.state=="restoring" || e.state=="restore_returned_ok";
                 if(!all->isChecked() && routine) continue;
                 auto *group=groups.value(e.id,nullptr);
                 if(!group){group=new QTreeWidgetItem(tree,{e.time + QStringLiteral("  ·  ") + e.scene}); group->setToolTip(0,e.id); group->setData(0,Qt::UserRole,e.id); groups.insert(e.id,group);}
                 QString label=scenes::outcomeLabel(e.state);
                 if(e.state=="returned_ok" || e.state=="returned_unverified" || e.state=="deferred_returned_unverified")label=tr("Returned (not verified)");
-                if(e.step.isEmpty()){group->setText(2,label); if(e.state=="partial" || e.state=="partial_rollback" || e.state=="interrupted")group->setForeground(2,QColor(theme::WARN));}
-                else {auto *item=new QTreeWidgetItem(group,{e.time.section('T',1),e.step,label,e.detail.section('\n',0,0)}); item->setToolTip(3,e.detail); item->setData(0,Qt::UserRole,e.detail); if(e.state=="failed" || e.state=="restore_failed" || e.state=="deferred_failed")item->setForeground(2,QColor(theme::DANGER));}
+                if(e.step.isEmpty()){group->setText(2,label); if (!e.detail.isEmpty()) {group->setText(3,e.detail); group->setData(0,Qt::UserRole,e.detail);} if(e.state=="partial" || e.state=="partial_rollback" || e.state=="interrupted")group->setForeground(2,QColor(theme::WARN));}
+                else {auto *item=new QTreeWidgetItem(group,{e.time.section('T',1),e.step,label,e.detail.section('\n',0,0)}); item->setToolTip(3,e.detail); item->setData(0,Qt::UserRole,e.detail); if(e.state=="failed" || e.state=="approval_required" || e.state=="restore_failed" || e.state=="deferred_failed")item->setForeground(2,QColor(theme::DANGER));}
             }
             if(tree->topLevelItemCount()) tree->topLevelItem(tree->topLevelItemCount()-1)->setExpanded(true);
         };
+        QTimer gameHistoryTimer;
+        connect(&gameHistoryTimer, &QTimer::timeout, &dlg, [gameHistory, refresh, last = QFileInfo(gameHistory).lastModified()]() mutable {
+            const auto modified = QFileInfo(gameHistory).lastModified();
+            if (modified != last) { last = modified; refresh(); }
+        });
+        gameHistoryTimer.start(1000);
         refresh(); connect(all,&QCheckBox::toggled,&dlg,refresh); connect(eng_, &SceneEngine::transactionState, &dlg, refresh); connect(eng_, &SceneEngine::finished, &dlg, refresh);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); dlg.exec();
@@ -554,6 +613,12 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
     connect(add, &QPushButton::clicked, this, [this] { newScene(false); });
     connect(dup_, &QPushButton::clicked, this, [this] { newScene(true); });
     connect(del_, &QPushButton::clicked, this, &ScenesTab::deleteScene);
+    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this](bool unlocked) {
+        del_->setEnabled(unlocked && list_->count() > 0);
+        updateDirty();
+        tuning_->hidePopup();
+        refreshTuningOptions(decode(tuning_->currentData().toString()));
+    });
     connect(save_, &QPushButton::clicked, this, [this] { if (saveCurrent()) setStatus("Saved.", theme::OK); });
     connect(apply_, &QPushButton::clicked, this, &ScenesTab::applyCurrent);
     connect(preview_, &QPushButton::clicked, this, [this] {
@@ -679,6 +744,14 @@ void ScenesTab::refreshTuningOptions(const Choice &keep) {
     auto *optimize = win_->optimize();
     fillChoice(tuning_, optimize->presetNames(), tr("Restore originals"), keep,
                [optimize](const QString &name) { return optimize->presetDisplayName(name); });
+    if (unlock::Manager::instance().unlocked()) return;
+    auto *model = qobject_cast<QStandardItemModel *>(tuning_->model());
+    for (int i = 0; i < tuning_->count(); ++i) {
+        const Choice choice = decode(tuning_->itemData(i).toString());
+        if (choice.kind == Choice::Profile)
+            model->item(i)->setEnabled(OptimizeTab::storeFresh(choice.name,
+                optimize->presetObject(choice.name).value("values").toObject()));
+    }
 }
 
 void ScenesTab::setEditor(const Scene &s) {
@@ -899,7 +972,7 @@ void ScenesTab::reloadList(const QString &selectName) {
     editor_->setVisible(any);
     empty_->setVisible(!any);
     dup_->setEnabled(any);
-    del_->setEnabled(any);
+    del_->setEnabled(any && unlock::Manager::instance().unlocked());
     if (!any) { ++editorRevision_; loaded_ = {}; return; }
     const int i = names.indexOf(want);
     list_->setCurrentRow(i < 0 ? 0 : i);  // fires select(); a no-op for the scene already loaded
@@ -947,7 +1020,7 @@ bool ScenesTab::hasUnappliedChanges() const {
 
 void ScenesTab::updateDirty() {
     const bool dirty = hasUnappliedChanges();
-    save_->setEnabled(dirty);
+    save_->setEnabled(dirty && unlock::Manager::instance().unlocked());
     editor_->setTitle(dirty ? tr("%1 (unsaved changes)").arg(loaded_.name) : presetstorage::label(loaded_.name));
     // Firmware limits need Custom: say so where the choice is made.
     if (!firmware_.isEmpty() && profile_->currentData().toString() != QLatin1String("custom"))
@@ -1100,6 +1173,7 @@ void ScenesTab::captureFanTable(const QString &note) {
 }
 
 bool ScenesTab::saveCurrent() {
+    if (!unlock::Manager::instance().unlocked()) return false;
     const Scene s = fromEditor();
     QString err;
     if (!scenes::save(s, &err)) { setStatus(tr("Could not save: %1").arg(err), theme::DANGER); return false; }
@@ -1112,7 +1186,13 @@ bool ScenesTab::saveCurrent() {
 
 void ScenesTab::applyCurrent() {
     if (loaded_.name.isEmpty()) return;
-    if (fromEditor() != loaded_ && !saveCurrent()) return;
+    if (fromEditor() != loaded_) {
+        if (!unlock::Manager::instance().unlocked()) {
+            setStatus(tr("Unlock Centurion to save the scene changes before applying."), theme::WARN);
+            return;
+        }
+        if (!saveCurrent()) return;
+    }
     eng_->apply(loaded_.name);
 }
 
@@ -1143,10 +1223,13 @@ void ScenesTab::newScene(bool duplicate) {
 }
 
 void ScenesTab::deleteScene() {
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session) return;
     const QString n = loaded_.name;
     if (n.isEmpty() || QMessageBox::question(this, tr("Delete scene"), tr("Delete scene '%1'?\n\nThe profiles it refers to are kept.").arg(n),
                                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     if (!scenes::remove(n)) { setStatus(tr("Could not delete scene '%1'.").arg(n), theme::DANGER); return; }
     ++editorRevision_;
     win_->shortcuts()->sync();

@@ -1,3 +1,4 @@
+#include <sys/stat.h>
 // System tools reports over a fake sysfs / procfs tree and synthetic EDIDs: no real hardware is read.
 #include <cmath>
 #include <algorithm>
@@ -373,6 +374,90 @@ int main(int argc, char **argv) {
     put(QStringLiteral("/proc/sys/kernel/random/boot_id"), "new-boot\n");
     CHECK(systemdiagnostics::pcieLinks(root, sample).tables.size() == 3);
 
+    // Link Control 2 is an optional privileged reading. The port and cooling
+    // state still belong to the same upstream device and must be active.
+    const QString portId = QStringLiteral("0000:00:01.1");
+    const QString upstream = QStringLiteral("/sys/devices/pci0000:00/") + portId;
+    const QString portDevice = upstream + QStringLiteral("/0000:01:00.0");
+    put(upstream + QStringLiteral("/class"), "0x060400\n");
+    put(upstream + QStringLiteral("/vendor"), "0x1022\n");
+    put(upstream + QStringLiteral("/device"), "0x14db\n");
+    put(upstream + QStringLiteral("/power/runtime_status"), "active\n");
+    put(upstream + QStringLiteral("/current_link_speed"), "2.5 GT/s PCIe\n");
+    put(upstream + QStringLiteral("/max_link_speed"), "32.0 GT/s PCIe\n");
+    put(upstream + QStringLiteral("/current_link_width"), "16\n");
+    put(upstream + QStringLiteral("/max_link_width"), "16\n");
+    const QString pciBus = root + QStringLiteral("/sys/bus/pci/devices/");
+    CHECK(QFile::link(root + upstream, pciBus + portId));
+    CHECK(QFile::remove(pciBus + QStringLiteral("0000:01:00.0")));
+    CHECK(QDir().rename(root + gpu, root + portDevice));
+    CHECK(QFile::link(root + portDevice, pciBus + QStringLiteral("0000:01:00.0")));
+    put(QStringLiteral("/sys/class/thermal/cooling_device0/type"), "PCIe_Port_Link_Speed_0000:00:01.1\n");
+    put(QStringLiteral("/sys/class/thermal/cooling_device0/cur_state"), "4\n");
+    put(QStringLiteral("/sys/class/thermal/cooling_device0/max_state"), "4\n");
+    struct stat info{};
+    CHECK(::stat(QFile::encodeName(root + upstream).constData(), &info) == 0);
+    const auto targetSpeeds = QJsonObject{
+        {portId, QJsonObject{{"path", root + upstream}, {"code", 5},
+            {"dev", QString::number(qulonglong(info.st_dev))}, {"ino", QString::number(qulonglong(info.st_ino))}}}};
+    const auto pcieTopology = systemdiagnostics::pcieLinks(root, {}, nullptr, targetSpeeds).tables.at(1);
+    CHECK(pcieTopology.rows.first().value(4) == QStringLiteral("2.5 GT/s ×16"));
+    CHECK(pcieTopology.rows.first().value(5) == QStringLiteral("32 GT/s"));
+    CHECK(pcieTopology.rows.first().value(6) == QStringLiteral("4 / 4"));
+    QJsonObject wrongIdentity = targetSpeeds;
+    auto wrongPort = wrongIdentity.value(portId).toObject();
+    wrongPort.insert(QStringLiteral("ino"), QStringLiteral("invalid"));
+    wrongIdentity.insert(portId, wrongPort);
+    const auto unverified = systemdiagnostics::pcieLinks(root, {}, nullptr, wrongIdentity).tables.at(1);
+    CHECK(unverified.rows.first().value(5) == QStringLiteral("unknown"));
+    put(upstream + QStringLiteral("/power/runtime_status"), "suspended\n");
+    const auto sleepingPort = systemdiagnostics::pcieLinks(root, {}, nullptr, targetSpeeds).tables.at(1);
+    CHECK(sleepingPort.rows.first().value(5) == QStringLiteral("unknown"));
+    CHECK(sleepingPort.rows.first().value(6) == QStringLiteral("unknown"));
+
+    put(portDevice + QStringLiteral("/class"), "0x010802\n");
+    put(portDevice + QStringLiteral("/power/control"), "auto\n");
+    put(portDevice + QStringLiteral("/power/autosuspend_delay_ms"), "1000\n");
+    put(portDevice + QStringLiteral("/power/runtime_active_time"), "1500\n");
+    put(portDevice + QStringLiteral("/power/runtime_suspended_time"), "5000\n");
+    put(portDevice + QStringLiteral("/aer_dev_correctable"), "RxErr 4\nTOTAL_ERR_COR 4\n");
+    const QString nvmeController = portDevice + QStringLiteral("/nvme/nvme0");
+    put(nvmeController + QStringLiteral("/transport"), "pcie\n");
+    put(nvmeController + QStringLiteral("/power/pm_qos_latency_tolerance_us"), "10000\n");
+    const auto nvmeClass = root + QStringLiteral("/sys/class/nvme");
+    CHECK(QDir().mkpath(nvmeClass));
+    CHECK(QFile::link(root + nvmeController, nvmeClass + QStringLiteral("/nvme0")));
+    put(portDevice + QStringLiteral("/power/runtime_status"), "suspended\n");
+    put(portDevice + QStringLiteral("/power_state"), "D3cold\n");
+    put(portDevice + QStringLiteral("/d3cold_allowed"), "1\n");
+    put(portDevice + QStringLiteral("/link/l1_1_aspm"), "1\n");
+    put(upstream + QStringLiteral("/aer_rootport_total_err_cor"), "12\n");
+    QJsonObject experiment;
+    systemdiagnostics::pcieLinks(root, {}, &experiment, targetSpeeds, true);
+    const auto observed = experiment.value("power_settings").toObject();
+    const auto nvme = observed.value("0000:01:00.0").toObject();
+    const auto settings = nvme.value("settings").toObject();
+    CHECK(nvme.value("power_state").toString() == QStringLiteral("D3cold"));
+    CHECK(nvme.value("port").toString() == portId);
+    CHECK(settings.value("runtime_pm").toString() == QStringLiteral("auto"));
+    CHECK(settings.value("autosuspend_delay_ms").toString() == QStringLiteral("1000"));
+    CHECK(settings.value("apst_latency_us").toString() == QStringLiteral("10000"));
+    CHECK(!nvme.value("apst_identity").toString().isEmpty());
+    CHECK(nvme.value("active_ms").toString() == QStringLiteral("1500"));
+    CHECK(nvme.value("suspended_ms").toString() == QStringLiteral("5000"));
+    CHECK(nvme.value("aer_details").toObject().value("correctable/RxErr").toString() == QStringLiteral("4"));
+    CHECK(settings.value("d3cold_allowed").toString() == QStringLiteral("1"));
+    CHECK(settings.value("l1_1_aspm").toString() == QStringLiteral("1") && !settings.contains("l1_2_aspm"));
+    CHECK(experiment.value("links").toObject().isEmpty());
+    CHECK(observed.value(portId).toObject().value("aer").toString().startsWith(QStringLiteral("12 /")));
+
+    CHECK(QFile::remove(pciBus + QStringLiteral("0000:01:00.0")));
+    CHECK(QDir().rename(root + portDevice, root + gpu));
+    CHECK(QFile::link(root + gpu, pciBus + QStringLiteral("0000:01:00.0")));
+    CHECK(QFile::remove(pciBus + portId));
+
+    CHECK(QFile::remove(nvmeClass + QStringLiteral("/nvme0")));
+
     // ── S10: zram and zswap together.
     put(QStringLiteral("/proc/meminfo"), "MemTotal:       32000000 kB\nMemAvailable:   20000000 kB\nSwapTotal: 8000000 kB\nSwapFree: 8000000 kB\n");
     put(QStringLiteral("/sys/block/zram0/disksize"), "8589934592\n");
@@ -505,10 +590,21 @@ int main(int argc, char **argv) {
     CHECK(typec.rename(QStringLiteral("detached-partner"),QStringLiteral("port0-partner")));
 
 
-    // New topology and measurement fixtures: explicit relationships only, no added link probes.
+    // New topology and measurement fixtures: explicit relationships, port measurements and independent AER.
     const QString bridge = QStringLiteral("/sys/devices/pci0000:00/0000:00:1c.0");
     const QString endpoint = bridge + QStringLiteral("/0000:06:00.0");
     put(bridge + QStringLiteral("/vendor"), "0x8086");
+    put(bridge + QStringLiteral("/device"), "0x1234");
+    put(bridge + QStringLiteral("/class"), "0x060400");
+    put(bridge + QStringLiteral("/power/runtime_status"), "active");
+    put(bridge + QStringLiteral("/current_link_speed"), "16 GT/s");
+    put(bridge + QStringLiteral("/current_link_width"), "4");
+    put(bridge + QStringLiteral("/aer_rootport_total_err_cor"), "0");
+    put(endpoint + QStringLiteral("/power/runtime_status"), "suspended");
+    put(endpoint + QStringLiteral("/current_link_speed"), "32 GT/s");
+    put(endpoint + QStringLiteral("/numa_node"), "-1");
+    put(endpoint + QStringLiteral("/aer_dev_correctable"), "TOTAL_ERR_COR 0");
+    put(endpoint + QStringLiteral("/aer_dev_fatal"), "broken");
     put(endpoint + QStringLiteral("/vendor"), "0x1234");
     put(endpoint + QStringLiteral("/device"), "0x5678");
     CHECK(QFile::link(root + bridge, root + QStringLiteral("/sys/bus/pci/devices/0000:00:1c.0")));
@@ -519,7 +615,21 @@ int main(int argc, char **argv) {
     for (int i = 0; i < tree.rows.size(); ++i) if (tree.rows[i].value(0) == QStringLiteral("0000:06:00.0")) child = i;
     CHECK(child >= 0 && tree.parents.at(child) >= 0 && tree.parents.at(child) < child);
     CHECK(tree.rows.at(tree.parents.at(child)).value(0) == QStringLiteral("0000:00:1c.0"));
-    CHECK(tree.rows.at(child).value(5) == QStringLiteral("unknown"));
+    CHECK(tree.rows.at(child).value(5) == QStringLiteral("Suspended · not measured"));
+    CHECK(tree.rows.at(child).value(7) == QStringLiteral("No node assigned"));
+    CHECK(tree.rows.at(child).value(9) == QStringLiteral("0 / Not exposed / Invalid reading"));
+    CHECK(tree.rows.at(child).value(10) == QStringLiteral("Not measured"));
+    CHECK(tree.rows.at(child).value(11).endsWith(QLatin1Char('Z')));
+    const auto portRow = tree.rows.at(tree.parents.at(child));
+    CHECK(portRow.value(2) == QStringLiteral("Root device"));
+    CHECK(portRow.value(5) == QStringLiteral("16 GT/s · ×4"));
+    CHECK(portRow.value(12) == QStringLiteral("0 / Not exposed / Not exposed"));
+    QJsonObject treeHistory;
+    systemdiagnostics::deviceTopology(root, {}, {}, &treeHistory);
+    put(bridge + QStringLiteral("/power/runtime_status"), "suspended");
+    const auto withHistory = systemdiagnostics::deviceTopology(root, {}, treeHistory);
+    CHECK(withHistory.rows.at(tree.parents.at(child)).value(5).contains(QStringLiteral("last: 16 GT/s")));
+    CHECK(withHistory.rows.at(tree.parents.at(child)).value(10).startsWith(QStringLiteral("Last: ")));
     CHECK(!tree.rowKeys.at(child).isEmpty());
     HierarchyViewModel hierarchy(tree);
     const auto childIndex = hierarchy.byKey(tree.rowKeys.at(child));

@@ -40,6 +40,10 @@
 //! stdin:  {"op": "boot_logo"}   Home → Boot logo: the firmware's logo variables (LBLDESP / LBLDVC) and
 //!                               the files in the ESP's EFI/Lenovo/Logo. Read-only.
 //!                               See centurion_helpers::bootlogo::status.
+//!
+//! stdin:  {"op": "testing_knobs", "section": "pcie" | "nvme" | "nvidia" | "limits"}
+//!                               Health → Advanced → Testing: discover the current values and
+//!                               ranges of the supported editors. Applies no settings.
 
 fn main() {
     centurion_helpers::init();
@@ -58,6 +62,19 @@ fn main() {
     }
     if req["op"].as_str() == Some("debugfs_snapshot") {
         std::process::exit(centurion_helpers::finish(centurion_helpers::tune::refresh_debugfs_snapshot()));
+    }
+    if req["op"].as_str() == Some("pcie_targets") {
+        centurion_helpers::watchdog(15);
+        std::process::exit(centurion_helpers::finish(centurion_helpers::tools::pcie_targets()));
+    }
+    if req["op"].as_str() == Some("testing_knobs") {
+        centurion_helpers::watchdog(50);
+        let section = req["section"].as_str().unwrap_or("");
+        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_knobs::describe(section)));
+    }
+    if req["op"].as_str() == Some("nvme_thermal") {
+        centurion_helpers::watchdog(105);
+        std::process::exit(centurion_helpers::finish(centurion_helpers::health_nvme::thermal_report()));
     }
     if req["op"].as_str() == Some("nvme_deep") {
         std::process::exit(centurion_helpers::finish(centurion_helpers::health_nvme::report()));

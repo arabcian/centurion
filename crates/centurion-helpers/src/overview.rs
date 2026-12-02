@@ -143,7 +143,7 @@ pub fn read_json(path: &Path) -> Option<Value> {
 // ── kernel faults (health.log) ───────────────────────────────────────────────
 
 #[derive(Default, Debug, PartialEq)]
-pub struct KernelCounts { pub crit24: u64, pub err24: u64, pub crit7: u64, pub err7: u64 }
+pub struct KernelCounts { pub crit24: u64, pub err24: u64, pub crit7: u64, pub err7: u64, pub newest: i64 }
 
 /// Read rotated and current logs successively so only one tail is resident.
 pub(crate) fn health_logs(st: &Path) -> impl Iterator<Item = String> + '_ {
@@ -165,7 +165,10 @@ fn kernel_counts(logs: impl IntoIterator<Item = impl AsRef<str>>, now: i64, offs
             let Some(t) = parse_local(&format!("{date} {time}"), offset) else { continue };
             if seen > 0 && t <= seen { continue; }
             let age = (now - t).max(0);
-            if age <= WEEK { *week += 1; }
+            if age <= WEEK {
+                *week += 1;
+                counts.newest = counts.newest.max(t);
+            }
             if age <= DAY { *day += 1; }
         }
     }
@@ -259,7 +262,7 @@ pub fn disk_health(store: &Value, cutoff: &str) -> Option<Disks> {
 // ── sleeps (sleep.log) ───────────────────────────────────────────────────────
 
 #[derive(Default, Debug, PartialEq)]
-pub struct SleepStats { pub sleeps: u64, pub pct: f64, pub hours: f64, pub dgpu_errors: u64 }
+pub struct SleepStats { pub sleeps: u64, pub pct: f64, pub hours: f64, pub dgpu_errors: u64, pub newest: i64 }
 
 /// Sleeps of the last week. Drain counts sleeps that started on battery and lasted SLEEP_MIN_H or more.
 pub fn sleep_stats(log: &str, now: i64) -> SleepStats {
@@ -269,6 +272,7 @@ pub fn sleep_stats(log: &str, now: i64) -> SleepStats {
         let start = o["start"].as_i64().unwrap_or(0);
         if !(0..=WEEK).contains(&(now - start)) { continue; }
         s.sleeps += 1;
+        s.newest = s.newest.max(start);
         if o["dgpu_after"] == "error" { s.dgpu_errors += 1; }
         let h = (o["end"].as_i64().unwrap_or(start) - start) as f64 / 3600.0;
         let (e0, e1, full) = (o["energy_before"].as_f64().unwrap_or(0.0), o["energy_after"].as_f64().unwrap_or(0.0), o["full"].as_f64().unwrap_or(0.0));
@@ -373,7 +377,7 @@ pub fn cards(i: &Inputs) -> Vec<Value> {
 
     let k = &i.kernel;
     let lvl = if k.crit24 > 0 { BAD } else if k.crit7 + k.err7 > 0 { WARN } else { OK };
-    out.push(card("kernel", lvl, json!({"crit24": k.crit24, "err24": k.err24, "crit7": k.crit7, "err7": k.err7})));
+    out.push(card("kernel", lvl, json!({"crit24": k.crit24, "err24": k.err24, "crit7": k.crit7, "err7": k.err7, "newest": k.newest})));
 
     let dirty = i.exposure.as_ref().map(|e| dirty_boots(e, i.now, i.unclean_seen)).filter(|d| d.boots > 0);
     match dirty {
@@ -417,7 +421,7 @@ pub fn cards(i: &Inputs) -> Vec<Value> {
         Some(age) => {
             let days = age / DAY;
             let lvl = if days <= BACKUP_OK_DAYS { OK } else if days <= BACKUP_WARN_DAYS { WARN } else { BAD };
-            out.push(card("backup", lvl, json!({"age_days": days})));
+            out.push(card("backup", lvl, json!({"age_days": days, "backup_at": i.now - age})));
         }
         None => out.push(card("backup", NODATA, json!({}))),
     }
@@ -425,7 +429,7 @@ pub fn cards(i: &Inputs) -> Vec<Value> {
     if i.has_dgpu {
         let u = dgpu_usage(i.dgpu_state.as_ref().unwrap_or(&Value::Null), &i.today);
         match u["today"]["awake_pct"].as_f64() {
-            Some(pct) => out.push(card("dgpu", u["level"].as_i64().unwrap_or(NODATA), json!({"awake_pct": pct, "hours": u["today"]["hours"]}))),
+            Some(pct) => out.push(card("dgpu", u["level"].as_i64().unwrap_or(NODATA), json!({"awake_pct": pct, "hours": u["today"]["hours"], "date": i.today}))),
             None => out.push(card("dgpu", NODATA, json!({}))),
         }
     }
@@ -433,7 +437,7 @@ pub fn cards(i: &Inputs) -> Vec<Value> {
     let s = sleep_stats(&i.sleep_log, i.now);
     let per_hour = (s.hours > 0.0).then(|| s.pct / s.hours);
     let lvl = if s.dgpu_errors > 0 { BAD } else if s.sleeps == 0 { NODATA } else if per_hour.is_some_and(|p| p > SLEEP_WARN_PCT_H) { WARN } else { OK };
-    out.push(card("sleep", lvl, json!({"sleeps": s.sleeps, "per_hour": per_hour, "dgpu_errors": s.dgpu_errors})));
+    out.push(card("sleep", lvl, json!({"sleeps": s.sleeps, "per_hour": per_hour, "dgpu_errors": s.dgpu_errors, "newest": s.newest})));
 
     out
 }
@@ -526,7 +530,7 @@ mod tests {
             "not a log line".to_owned(),
         ]
         .join("\n");
-        assert_eq!(kernel_counts([&log], now, 0, 0), KernelCounts { crit24: 1, err24: 1, crit7: 1, err7: 2 });
+        assert_eq!(kernel_counts([&log], now, 0, 0), KernelCounts { crit24: 1, err24: 1, crit7: 1, err7: 2, newest: now - 3600 });
     }
 
     #[test]
@@ -537,7 +541,7 @@ mod tests {
         let logs = [&rotated, &current];
         assert_eq!(kernel_counts(logs, now, 0, 0).crit24, 1);
         // The mark includes the event exactly at its timestamp.
-        assert_eq!(kernel_counts(logs, now, 0, now - 1800), KernelCounts { crit24: 0, err24: 1, crit7: 0, err7: 1 });
+        assert_eq!(kernel_counts(logs, now, 0, now - 1800), KernelCounts { crit24: 0, err24: 1, crit7: 0, err7: 1, newest: now - 600 });
     }
 
     #[test]
@@ -665,7 +669,7 @@ mod tests {
             "{broken".to_owned(),
         ]
         .join("\n");
-        assert_eq!(sleep_stats(&log, now), SleepStats { sleeps: 3, pct: 10.0, hours: 10.0, dgpu_errors: 1 });
+        assert_eq!(sleep_stats(&log, now), SleepStats { sleeps: 3, pct: 10.0, hours: 10.0, dgpu_errors: 1, newest: now - 3600 });
     }
 
     #[test]

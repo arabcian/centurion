@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include <QPlainTextEdit>
 #include "unlock.h"
 #include "navigationtargets.h"
 #include <algorithm>
@@ -409,6 +410,22 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     top->addWidget(applyAll_);
     lay->addLayout(top);
 
+    auto *compare = new QPushButton(tr("Compare GPU power limits"));
+    top->addWidget(compare);
+    comparison_ = new QPlainTextEdit;
+    comparison_->setReadOnly(true);
+    comparison_->setMaximumBlockCount(80);
+    comparison_->setMaximumHeight(110);
+    comparison_->hide();
+    lay->addWidget(comparison_);
+    compare->setCheckable(true);
+    connect(compare, &QPushButton::toggled, this, [this](bool enabled) {
+        comparison_->setVisible(enabled);
+        if (enabled) readWmi();
+    });
+    connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, [this] {
+        if (comparison_->isVisible()) QTimer::singleShot(500, this, &FwattrTab::readWmi);
+    });
     tabs_ = new QTabWidget;
     tabs_->setDocumentMode(true);
     lay->addWidget(tabs_);
@@ -772,6 +789,14 @@ void FwattrTab::applyWmi(const QList<int> &indices) {
         if (i < 0 || i >= rows_.size() || rows_[i].info.readOnly || !rows_[i].info.viaWmi() || !rows_[i].wmiKnown || wmiStale_) return;
         vals[rows_[i].info.wmiKey] = rows_[i].spin->value();
     }
+    if (comparison_->isVisible()) {
+        QStringList changes;
+        for (int index : indices) {
+            const Row &row = rows_[index];
+            changes << tr("%1: %2 → %3").arg(row.info.wmiKey).arg(row.info.current).arg(row.spin->value());
+        }
+        comparison_->appendPlainText(tr("Before apply → requested (WMAE): %1").arg(changes.join(", ")));
+    }
     setBusy(true);
     privileged::run(gpuHelperPath(), QJsonObject{{"op", "apply"}, {"values", vals}}, this,
         [this](const privileged::Result &r) {
@@ -793,12 +818,12 @@ void FwattrTab::applyWmi(const QList<int> &indices) {
 void FwattrTab::readWmi() {
     bool any = false;
     for (const Row &r : std::as_const(rows_)) any |= r.info.viaWmi();
-    if (!any || busy_ || wmiReading_) return;
+    if ((!any && !comparison_->isVisible()) || busy_ || wmiReading_) return;
     wmiReading_ = true;
     operations::notifyChanged();
     const auto revision = rowsRevision_;
     setBusy(false);
-    privileged::run(gpuHelperPath(), QJsonObject{{"op", "status"}}, this, [this, revision](const privileged::Result &r) {
+    privileged::run(gpuHelperPath(), QJsonObject{{"op", "status"}, {"envelope", comparison_->isVisible()}}, this, [this, revision](const privileged::Result &r) {
         wmiReading_ = false;
         operations::notifyChanged();
         setBusy(false);
@@ -806,6 +831,15 @@ void FwattrTab::readWmi() {
         wmiReady_ = r.ok() && r.json.value("acpi").toBool();
         wmiStale_ = !wmiReady_;
         const QJsonObject vals = r.json.value("values").toObject();
+        if (comparison_->isVisible()) {
+            const auto ctgp = vals.value("ctgp").toObject().value("value");
+            const auto current = r.json.value("envelope").toObject().value("gpu_current_w");
+            comparison_->appendPlainText(tr("%1  %2  ·  Lenovo cTGP (WMAE): %3  ·  NVIDIA current power limit: %4")
+                .arg(QDateTime::currentDateTime().toString(Qt::ISODate),
+                     r.json.value("profile").toString(QStringLiteral("—")),
+                     ctgp.isDouble() ? QString::number(ctgp.toInt()) + " W" : tr("unavailable"),
+                     current.isDouble() ? QString::number(current.toDouble()) + " W" : tr("unavailable")));
+        }
         tauSeconds_ = r.json.value("pl1_tau_s").toInt();
         showTau();
         {   // WMAE id check for the CPU limits: the fallback is only offered

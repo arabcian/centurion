@@ -1,9 +1,8 @@
 #pragma once
 // Health → Overview: one card per health area, colored by its level, and the diagnostic report button.
-// The levels come from tune-profile-helper ("overview" op, read-only, Rust, no root); this page only lays
-// them out. It refreshes when it is shown, once at start-up, when a kernel fault arrives (debounced), and
-// on Refresh — no recurring diagnostic scans. The CPU temperature uses the shared
-// presentation service only while this page is visible.
+// The read-only helper supplies the levels and the page applies saved reviews. It refreshes when
+// shown, at startup, and after debounced kernel faults. CPU temperature uses the shared presentation
+// service while this page is visible.
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QWidget>
@@ -22,10 +21,10 @@ class OverviewPage : public QWidget {
     Q_OBJECT
 public:
     explicit OverviewPage(QWidget *parent = nullptr);
-    void refresh();          // one helper call, unless one is already running
+    void refresh();          // coalesce refresh requests while the helper is running
     void scheduleRefresh();  // a kernel fault arrived: refresh once the burst is over
     int worst() const { return worst_; }  // -1 no data, 0 ok, 1 watch, 2 attention
-    /// The cards on screen, as the helper last returned them (empty before the first reading).
+    /// The cards on screen, with saved reviews applied (empty before the first reading).
     QJsonArray cards() const;
 
 Q_SIGNALS:
@@ -43,6 +42,8 @@ protected:
 
 private:
     void onReply(const QJsonObject &r);
+    void updateCards();
+    void markReviewed(QJsonObject card);
     void rebuildCards(const QJsonArray &cards);
     void report();
     void layoutCards();
@@ -59,11 +60,14 @@ private:
     std::optional<sysinfo::PresentationReading> lastCpuReading_;
     QLabel *summary_, *status_, *counts_ = nullptr, *recommendation_ = nullptr;
     QPushButton *recommendButton_ = nullptr;
+    QPushButton *recommendReviewButton_ = nullptr;
     QScrollArea *scroll_ = nullptr;
     QList<QFrame *> cards_;
     QString recommendedTarget_;
+    QJsonObject recommendedCard_;
+    QJsonArray latestCards_;
     QTimer *debounce_;
     QByteArray shown_;  // JSON of the cards on screen (an identical reply does not rebuild them)
     int worst_ = -1;
-    bool busy_ = false, reporting_ = false;
+    bool busy_ = false, refreshPending_ = false, reporting_ = false;
 };

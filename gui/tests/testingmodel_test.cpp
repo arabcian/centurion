@@ -1,0 +1,162 @@
+#include "../src/testingmodel.h"
+
+#include <QCoreApplication>
+#include <QDebug>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QTemporaryDir>
+
+using namespace healthtesting;
+
+#define CHECK(condition) do { if (!(condition)) { qCritical() << "FAILED" << #condition << __LINE__; return 1; } } while (false)
+
+static bool contains(const diag::Report &report, const QString &needle) {
+    return report.toText().contains(needle);
+}
+
+static void put(const QString &root, const QString &path, const QByteArray &text) {
+    QDir().mkpath(QFileInfo(root + path).path());
+    QFile f(root + path);
+    if (!f.open(QIODevice::WriteOnly) || f.write(text) != text.size()) qFatal("Could not write fixture");
+}
+
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    QTemporaryDir dir;
+    CHECK(dir.isValid());
+    const auto root = dir.path();
+    put(root, "/proc/sys/kernel/random/boot_id", "test-boot");
+    put(root, "/sys/firmware/acpi/platform_profile", "balanced");
+    put(root, "/sys/class/power_supply/BAT0/type", "Battery");
+    put(root, "/sys/class/power_supply/BAT0/status", "Discharging");
+    put(root, "/sys/class/power_supply/BAT0/current_now", "1000000");
+    put(root, "/sys/class/power_supply/BAT0/voltage_now", "12000000");
+    put(root, "/sys/class/power_supply/USB0/scope", "Device");
+    put(root, "/sys/class/power_supply/USB0/online", "1");
+    const auto power = powerSample(root);
+    CHECK(power.supply == "battery" && power.profile == "balanced" && power.watts == 12.0);
+
+    const auto link = [](const char *target, const char *aer, const char *identity) {
+        return QJsonObject{{"links", QJsonObject{{"0000:01:00.0", QJsonObject{{"identity", identity},
+            {"port", "0000:00:01.1"}, {"link", "8 GT/s ×16"}, {"target_speed", target}, {"aer", aer}}}}}};
+    };
+    LinkRun a, b;
+    a.power = QList<PowerSample>(6, power);
+    b.power = a.power;
+    for (auto &sample : b.power) sample.watts = 9.0;
+    a.start = a.snapshot = link("32 GT/s", "1 / 9 / 0", "identical");
+    b.start = b.snapshot = link("8 GT/s", "3 / 5 / 0", "identical");
+    const auto links = pcieComparison(a, b);
+    CHECK(contains(links, "12.0 W") && contains(links, "9.0 W"));
+    CHECK(contains(links, "2 / Unknown / 0")); // reset non-fatal counter is not an increase
+    CHECK(!contains(links, "No PCIe setting change"));
+    a.captureOrder = 2;
+    b.captureOrder = 1;
+    CHECK(contains(pcieComparison(a, b), "Unknown / 4 / 0"));
+    b.power[3].profile = "performance";
+    CHECK(contains(pcieComparison(a, b), "Comparable battery draw was unavailable"));
+
+    const auto withPower = [&](const char *aspm, const char *runtime, const char *aer, const char *identity = "identical") {
+        auto snapshot = link("8 GT/s", aer, identity);
+        snapshot.insert("power_settings", QJsonObject{{"0000:01:00.0", QJsonObject{{"identity", identity},
+            {"port", "0000:00:01.1"}, {"port_identity", "port-identity"}, {"aer", aer}, {"power_state", "D0"},
+            {"settings", QJsonObject{{"l1_1_aspm", aspm}, {"runtime_pm", runtime}, {"d3cold_allowed", "1"}}}}}});
+        return snapshot;
+    };
+    b.power[3].profile = "balanced";
+    a.start = withPower("0", "on", "11 / 1 / 0");
+    a.snapshot = withPower("0", "on", "13 / 1 / 0");
+    b.start = withPower("1", "on", "17 / 1 / 0");
+    b.snapshot = withPower("1", "on", "22 / 2 / 0");
+    a.latencyMs = .75;
+    b.latencyMs = .9;
+    const auto aspm = pcieComparison(a, b);
+    CHECK(contains(aspm, "ASPM L1.1") && contains(aspm, "Disabled") && contains(aspm, "Enabled"));
+    CHECK(contains(aspm, "2 / 0 / 0") && contains(aspm, "5 / 1 / 0"));
+    CHECK(contains(aspm, "Δ 0.150 ms") && contains(aspm, "D3cold allowed"));
+    CHECK(!contains(aspm, "Attribution requires one") && !contains(aspm, "No PCIe setting change"));
+
+    b.start = b.snapshot = withPower("0", "auto", "22 / 2 / 0");
+    const auto runtime = pcieComparison(a, b);
+    CHECK(contains(runtime, "Runtime PM") && contains(runtime, "auto"));
+    CHECK(!contains(runtime, "Attribution requires one"));
+    b.snapshot.remove("links"); // Auto can suspend the endpoint and hide live link readings.
+    CHECK(contains(pcieComparison(a, b), "fixed PCIe generation and width could not be verified"));
+    b.snapshot = withPower("1", "auto", "22 / 2 / 0");
+    CHECK(contains(pcieComparison(a, b), "Some PCIe values changed during a capture"));
+    CHECK(contains(pcieComparison(a, b), "Attribution requires one"));
+    b.start = b.snapshot = withPower("1", "auto", "22 / 2 / 0");
+    CHECK(contains(pcieComparison(a, b), "More than one PCIe value changed"));
+
+    const auto addCounters = [](QJsonObject &snapshot, const char *active, const char *suspended, const char *errors) {
+        auto devices = snapshot.value("power_settings").toObject();
+        auto device = devices.value("0000:01:00.0").toObject();
+        device.insert("active_ms", active);
+        device.insert("suspended_ms", suspended);
+        device.insert("aer_details", QJsonObject{{"correctable/RxErr", errors}});
+        devices.insert("0000:01:00.0", device);
+        snapshot.insert("power_settings", devices);
+    };
+    addCounters(a.start, "100", "200", "3");
+    addCounters(a.snapshot, "400", "200", "5");
+    addCounters(b.start, "600", "200", "5");
+    addCounters(b.snapshot, "611", "420", "2"); // Counter reset in B.
+    const auto evidence = pcieComparison(a, b);
+    CHECK(contains(evidence, "Runtime PM Time per Capture") && contains(evidence, "300 / 0") && contains(evidence, "11 / 220"));
+    CHECK(contains(evidence, "AER Error Types per Capture") && contains(evidence, "correctable/RxErr"));
+
+    const auto drive = [](const char *boot, int count) {
+        return QJsonObject{{"boot", boot}, {"controllers", QJsonArray{QJsonObject{{"identity", "node"},
+            {"name", "nvme0"}, {"model", "Drive"}, {"firmware", "1"},
+            {"thermal", QJsonObject{{"supported", true}, {"min_k", 318}, {"max_k", 356},
+                                     {"warning_k", 356}, {"critical_k", 358}, {"tmt1_k", 343}, {"tmt2_k", 0}}},
+            {"smart", QJsonObject{{"temp_c", 65}, {"throttle_light", count}, {"throttle_heavy", 0}}}}}}};
+    };
+    const auto nvme = nvmeThermal(drive("boot", 10), drive("boot", 12));
+    CHECK(nvme.tables.first().rows.first().value(6) == QStringLiteral("5 °C"));
+    CHECK(nvme.tables.first().rows.first().value(7) == "2 / 0");
+    CHECK(nvmeThermal(drive("other", 10), drive("boot", 12)).tables.first().rows.first().value(7) == "Unknown / Unknown");
+
+    put(root, "/sys/module/nvidia/version", "620.73.04");
+    put(root, "/sys/module/nvidia/parameters/NVreg_EnableGpuFirmwareLogs", "0x2");
+    put(root, "/proc/driver/nvidia/params", "EnableGpuFirmwareLogs: 0\nRestrictProfilingToAdminUsers: Y\nEnablePCIeErrorRecovery: 1\n");
+    const auto nvidia = nvidiaOptions({}, nvidiaSnapshot(root)).tables.first().rows;
+    CHECK(nvidia.at(1).value(2) == "1" && nvidia.at(1).value(3) == "procfs");
+    CHECK(nvidia.at(2).value(2) == "1");
+    CHECK(nvidia.at(3).value(2) == "2" && nvidia.at(3).value(3) == "sysfs");
+
+    LimitSample p1{power, {{"PL1", "60"}}, {}}, p2{power, {{"PL1", "75"}}, {}}, p3 = p2;
+    p2.elapsedMs = 2000;
+    const auto drift = firmwareLimits({p1, p2, p3});
+    CHECK(contains(drift, "Same profile and power source"));
+    CHECK(contains(drift, "Firmware Limit Coverage") && contains(drift, "60 / 75"));
+    CHECK(contains(drift, "Power Context Timeline") && contains(drift, "2.0 s"));
+    CHECK(!contains(firmwareLimits({p1, p2, p1}), "Same profile and power source"));
+    p3.power.supply = "AC";
+    CHECK(contains(firmwareLimits({p1, p2, p3}), "Profile or power source changed"));
+
+    const QString guid = QStringLiteral("12345678-90AB-CDEF-1234-567890ABCDEF");
+    put(root, QStringLiteral("/sys/bus/wmi/devices/") + guid + QStringLiteral("/notify_id"), "E3");
+    const auto inventory = wmiInventory(root);
+    CHECK(inventory.value(0xE3) == QStringList{guid});
+    const WmiEvent event{QStringLiteral("wmi"), QStringLiteral("PNP0C14:00"), 0xE3};
+    WmiWindow quiet, trial;
+    quiet.complete = trial.complete = true;
+    trial.counts.insert(event, 2);
+    trial.firstMs.insert(event, 750);
+    trial.before = power;
+    trial.after = power;
+    trial.after.profile = "performance";
+    const auto timeline = wmiReport(inventory, quiet, {trial, trial}, "Fn+Q");
+    CHECK(contains(timeline, "Notifications by Window") && contains(timeline, "0.75 s"));
+    CHECK(contains(timeline, "balanced → performance"));
+    CHECK(contains(wmiReport(inventory, trial, {trial, trial}, "Fn+Q"), "Also seen while idle"));
+    CHECK(contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q"), "Repeatable candidates: 1"));
+    quiet.counts[event] = 1;
+    CHECK(!contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q"), "Repeatable candidates: 1"));
+    quiet.counts.clear();
+    trial.gaps = 1;
+    CHECK(!contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q"), "Repeatable candidates: 1"));
+    return 0;
+}

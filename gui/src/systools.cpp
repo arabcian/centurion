@@ -1093,6 +1093,27 @@ public:
                 status_->setText(err.isEmpty() ? QCoreApplication::translate("systools", "Baseline saved.") : err);
             });
         }
+        if (code_ == QLatin1String("S04")) {
+            auto *targets = new QPushButton(QCoreApplication::translate("systools", "Read target speeds"));
+            targets->setToolTip(QCoreApplication::translate("systools", "Read the configured target speed of active PCIe ports."));
+            top->addWidget(targets);
+            connect(targets, &QPushButton::clicked, this, [this, targets] {
+                if (busy_) return;
+                busy_ = true;
+                targets->setEnabled(false);
+                run_->setEnabled(false);
+                status_->setText(QCoreApplication::translate("systools", "Reading…"));
+                privileged::run(QStringLiteral("health-reader"), QJsonObject{{"op", "pcie_targets"}}, this,
+                    [this, targets](const privileged::Result &result) {
+                        QJsonObject next;
+                        auto report = systemdiagnostics::pcieLinks({}, previousLinks_, &next, result.json.value("targets").toObject());
+                        previousLinks_ = next;
+                        present(report);
+                        targets->setEnabled(true);
+                        if (!result.ok()) status_->setText(result.message());
+                    });
+            });
+        }
         if (code_ == QLatin1String("S15")) {
             auto *settings = new QPushButton(QCoreApplication::translate("systools", "Settings…"));
             settings->setToolTip(QCoreApplication::translate("systools", "Edit well-known PipeWire and WirePlumber options, with a hint for each."));

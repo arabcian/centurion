@@ -17,6 +17,7 @@
 #include "klogpage.h"
 #include "kmsgwake.h"
 #include "kernelparamspage.h"
+#include "testingpage.h"
 #include "lazywidget.h"
 #include "dgpupage.h"
 #include "netpage.h"
@@ -322,6 +323,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     klog_ = new KlogPage;
     addPage(advanced, klog_, tr("Kernel Log"), QStringLiteral("klog"));
     addPage(advanced, new LazyWidget([] { return new KernelParamsPage; }), tr("Kernel Parameters"), QStringLiteral("kernelparams"));
+    addPage(advanced, new ConsolePage, tr("Console"), QStringLiteral("console"));
     addPage(hardware, new LazyWidget([] { return new SleepPage; }), tr("Sleep & Wake"), QStringLiteral("sleep"));
     if (BatteryPage::present()) {
         auto *battery = new BatteryPage;
@@ -450,7 +452,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     backup_ = new BackupPage;
     connect(backup_, &BackupPage::alert, this, [this](const QString &t, const QString &m) { Q_EMIT alert(notifyprefs::BACKUP, QString(), t, m); });
     addPage(maintenance, backup_, tr("Backups"), QStringLiteral("backup"));
-    addPage(maintenance, new ConsolePage, tr("Console"), QStringLiteral("console"));
+    addPage(maintenance, new LazyWidget([] { return new TestingPage; }), tr("Testing"), QStringLiteral("testing"));
     // Search results only: matching System tools, shown in the rail while a search is typed.
     toolResults_ = addGroup(tr("Tool Results"));
     toolResults_->setHidden(true);

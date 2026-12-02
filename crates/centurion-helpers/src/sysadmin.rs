@@ -21,7 +21,7 @@ pub const MAX_CONFIG: usize = 256 * 1024;
 
 /// Operations served only by sysadmin-config-helper: each can make root run a command or change what boots
 /// (modprobe install, udev RUN, fstab, a kernel module), so they never ride on a cached authorization.
-pub const CONFIG_OPS: &[&str] = &["config_write", "config_append", "config_restore", "module", "nvreg_set"];
+pub const CONFIG_OPS: &[&str] = &["config_write", "config_append", "config_restore", "module", "nvreg_set", "testing_write"];
 const BACKUP_ROOT: &str = "/var/lib/centurion/config-backups";
 const KEEP_BACKUPS: usize = 10;
 const BIN_DIRS: &[&str] = &["/usr/sbin", "/usr/bin", "/sbin", "/bin"];
@@ -495,9 +495,10 @@ pub fn handle(req: &Value) -> Value {
             from(write_sysfs(&path, control).map(|_| format!("{dev}: power/control = {control}")))
         }
         "sysfs_set" => from(sysfs_set(s("key"), s("value"))),
+        "testing_write" => crate::testing_knobs::apply(req),
         // NVIDIA modprobe options persist and change driver behaviour: password, never a silent grant.
         "nvreg_set" => match req.get("values").and_then(Value::as_object) {
-            Some(v) => match crate::nvreg::set(v) {
+            Some(v) => match crate::helper_lock("nvreg-options").and_then(|_lock| crate::nvreg::set(v)) {
                 Ok(n) => json!({"ok": true, "written": n, "file": crate::nvreg::CENTURION_FILE}),
                 Err(e) => fail(e),
             },

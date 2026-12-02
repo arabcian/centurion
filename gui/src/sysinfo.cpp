@@ -7,7 +7,10 @@
 #include <QMutex>
 #include <QHash>
 #include <QMap>
+#include <QLocale>
 #include "platformprofile.h"
+#include "ryzentab.h"
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -747,6 +750,62 @@ Opt cpuPowerSummary() {
     QString boost = trimmed(QStringLiteral("/sys/devices/system/cpu/cpufreq/boost"));
     if (!boost.isEmpty()) b << QStringLiteral("boost ") + (boost == QLatin1String("1") ? QStringLiteral("on") : QStringLiteral("off"));
     return joined(b);
+}
+
+Opt ccdPowerSummary() {
+    const QString base = QStringLiteral("/sys/devices/system/cpu/");
+    if (!isAmd()) return {};
+    if (!QFileInfo::exists(base + QStringLiteral("cpufreq/policy0/scaling_driver"))) return {};
+
+    static thread_local ryzen::Layout layout;
+    static thread_local QElapsedTimer refreshed;
+    static thread_local QString online;
+    const QString current = trimmed(base + QStringLiteral("online"));
+    if (!refreshed.isValid() || refreshed.elapsed() >= 5000 || online != current) {
+        layout = ryzen::detect();
+        online = current;
+        refreshed.start();
+    }
+    if (layout.ccdCount < 2) return {};
+
+    const auto distinct = [&](const QSet<QString> &values) {
+        if (values.isEmpty() || values.contains(QString())) return QCoreApplication::translate("sysinfo", "Unknown");
+        return values.size() == 1 ? *values.cbegin() : QCoreApplication::translate("sysinfo", "Mixed");
+    };
+    QStringList lines;
+    for (auto it = layout.cores.cbegin(); it != layout.cores.cend(); ++it) {
+        const QString label = QStringLiteral("CCD%1").arg(it.key());
+        if (layout.parked.contains(it.key())) {
+            lines << QCoreApplication::translate("sysinfo", "%1 · Parked").arg(label);
+            continue;
+        }
+        QSet<QString> policies;
+        for (const auto &core : *it)
+            for (int cpu : core.cpus) {
+                const QString path = QFileInfo(base + QStringLiteral("cpu%1/cpufreq").arg(cpu)).canonicalFilePath();
+                if (!path.isEmpty()) policies.insert(path + QLatin1Char('/'));
+            }
+        QSet<QString> epp, boost;
+        QList<qlonglong> caps;
+        for (const QString &p : policies) {
+            const QString preference = trimmed(p + QStringLiteral("energy_performance_preference"));
+            epp.insert(preference);
+            const QString b = trimmed(p + QStringLiteral("boost"));
+            if (b == QLatin1String("1")) boost.insert(QCoreApplication::translate("sysinfo", "On"));
+            else if (b == QLatin1String("0")) boost.insert(QCoreApplication::translate("sysinfo", "Off"));
+            else boost.insert(QString());
+            if (const qlonglong cap = trimmed(p + QStringLiteral("scaling_max_freq")).toLongLong(); cap > 0) caps.append(cap);
+        }
+        QString cap = QCoreApplication::translate("sysinfo", "Unknown");
+        const QLocale locale;
+        if (!caps.isEmpty() && caps.size() == policies.size()) {
+            const auto [min, max] = std::minmax_element(caps.cbegin(), caps.cend());
+            const auto ghz = [&](qlonglong kHz) { return locale.toString(double(kHz) / 1000000., 'f', 2); };
+            cap = *min == *max ? QCoreApplication::translate("sysinfo", "%1 GHz").arg(ghz(*max)) : QCoreApplication::translate("sysinfo", "%1–%2 GHz").arg(ghz(*min), ghz(*max));
+        }
+        lines << QCoreApplication::translate("sysinfo", "%1 · EPP %2 · Boost %3 · cap %4").arg(label, distinct(epp), distinct(boost), cap);
+    }
+    return lines.isEmpty() ? Opt{} : Opt{lines.join(QLatin1Char('\n'))};
 }
 
 Opt memoryPolicy() {

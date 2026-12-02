@@ -1,9 +1,8 @@
 //! NVIDIA kernel module options (modprobe.d) — a curated, validated subset.
 //!
-//! Centurion owns one file, loaded last (`zz-` sorts after the usual nvidia.conf),
-//! so its values win over other modprobe.d files; the kernel command line
-//! still wins over all of them. Changes apply the next time the module loads
-//! (reboot); an initramfs that carries the nvidia modules must be rebuilt.
+//! Centurion writes its own drop-in. modprobe combines options in filename
+//! order, then adds kernel command-line options. Changes take effect on module
+//! reload. An initramfs carrying the NVIDIA modules must be rebuilt.
 
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -116,38 +115,78 @@ fn running(p: &Param) -> Option<String> {
 }
 
 /// modprobe.d files in load order (a same-named file in an earlier directory masks the later one).
-fn conf_files() -> Vec<PathBuf> {
+fn conf_files(dirs: &[&str]) -> Vec<PathBuf> {
     let mut by_name: std::collections::BTreeMap<String, PathBuf> = std::collections::BTreeMap::new();
-    for d in DIRS.iter().rev() {
+    for d in dirs.iter().rev() {
         for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
-            if n.ends_with(".conf") && e.path().is_file() { by_name.insert(n, e.path()); }
+            if !n.starts_with('.') && n.ends_with(".conf")
+                && std::fs::metadata(e.path()).is_ok_and(|m| !m.is_dir()) {
+                by_name.insert(n, e.path());
+            }
         }
     }
     by_name.into_values().collect()
 }
 
-/// (source, module, name, value) for every nvidia option set anywhere, in effect order.
-fn configured() -> Vec<(String, String, String, String)> {
-    let mut out = Vec::new();
-    let mut push = |src: &str, module: &str, kv: &str| {
-        let module = module.replace('-', "_");
-        if module != "nvidia" && module != "nvidia_drm" { return; }
-        if let Some((k, v)) = kv.split_once('=') { out.push((src.to_owned(), module, k.to_owned(), v.trim_matches('"').to_owned())); }
-    };
-    for f in conf_files() {
-        let Ok(s) = std::fs::read_to_string(&f) else { continue };
-        for l in s.lines() {
-            let l = l.split('#').next().unwrap_or("").trim();
-            let mut w = l.split_whitespace();
-            if w.next() != Some("options") { continue; }
-            let Some(m) = w.next() else { continue };
-            for kv in w { push(&f.display().to_string(), m, kv); }
+/// Split module arguments at whitespace outside double quotes, as the kernel does.
+fn option_words(text: &str) -> impl Iterator<Item = &str> {
+    let mut quoted = false;
+    text.split(move |c: char| {
+        if c == '"' { quoted = !quoted; }
+        !quoted && c.is_ascii_whitespace()
+    }).filter(|word| !word.is_empty())
+}
+
+fn module_name(module: &str) -> Option<&'static str> {
+    match module {
+        "nvidia" => Some("nvidia"),
+        "nvidia-drm" | "nvidia_drm" => Some("nvidia_drm"),
+        _ => None,
+    }
+}
+
+fn option_assignment(word: &str) -> Option<(&str, &str)> {
+    let (key, value) = word.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(word).split_once('=')?;
+    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return None;
+    }
+    Some((key, value.trim_matches('"')))
+}
+
+fn modprobe_options(text: &str) -> Vec<(&'static str, String, String)> {
+    let joined = text.replace("\\\r\n", "").replace("\\\n", "");
+    let mut options = Vec::new();
+    for line in joined.lines() {
+        let mut words = option_words(line);
+        if words.next() != Some("options") { continue; }
+        let Some(module) = words.next().and_then(module_name) else { continue };
+        for word in words.take_while(|word| !word.starts_with('#')) {
+            if let Some((name, value)) = option_assignment(word) {
+                options.push((module, name.into(), value.into()));
+            }
         }
     }
-    if let Ok(c) = std::fs::read_to_string("/proc/cmdline") {
-        for t in c.split_whitespace() {
-            if let Some((m, kv)) = t.split_once('.') { push("kernel command line", m, kv); }
+    options
+}
+
+/// (source, module, name, value) for NVIDIA options in modprobe's file order.
+fn configured() -> Vec<(String, &'static str, String, String)> {
+    let mut out = Vec::new();
+    for f in conf_files(DIRS) {
+        // A symlink to /dev/null can mask a vendor file without supplying options.
+        if !f.is_file() { continue; }
+        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let source = f.to_string_lossy();
+        out.extend(modprobe_options(&text).into_iter()
+            .map(|(module, name, value)| (source.to_string(), module, name, value)));
+    }
+    if let Ok(cmdline) = std::fs::read_to_string("/proc/cmdline") {
+        for word in option_words(&cmdline) {
+            let Some((module, arg)) = word.strip_prefix('"').and_then(|s| s.strip_suffix('"')).unwrap_or(word).split_once('.') else { continue };
+            if let (Some(module), Some((name, value))) = (module_name(module), option_assignment(arg)) {
+                out.push(("kernel command line".into(), module, name.into(), value.into()));
+            }
         }
     }
     out
@@ -216,7 +255,7 @@ pub fn describe() -> Value {
     let conf = configured();
     let catalog = discover();
     let loaded = Path::new("/proc/driver/nvidia/params").is_file();
-    let params: Vec<Value> = catalog.iter().map(|p| {
+    let mut params: Vec<Value> = catalog.iter().map(|p| {
         let srcs: Vec<Value> = conf.iter().filter(|c| c.1 == p.module && c.2 == p.name)
             .map(|c| json!({"source": c.0, "value": c.3})).collect();
         let centurion = conf.iter().rfind(|c| c.0 == CENTURION_FILE && c.1 == p.module && c.2 == p.name).map(|c| c.3.clone());
@@ -233,10 +272,77 @@ pub fn describe() -> Value {
         json!({"module": p.module, "name": p.name, "kind": kind, "options": extra, "desc": description,
                "discovered_type": p.ty, "reviewed": known.is_some(), "running": running_dynamic(p), "sources": srcs, "centurion": centurion, "next_boot": next})
     }).collect();
+    let mut extra = std::collections::BTreeMap::<_, Vec<Value>>::new();
+    for (source, module, name, value) in &conf {
+        if (*module == "nvidia" && !name.starts_with("NVreg_"))
+            || catalog.iter().any(|p| p.module == *module && p.name == *name) { continue; }
+        extra.entry((*module, name)).or_default().push(json!({"source":source,"value":value}));
+    }
+    for ((module, name), sources) in extra {
+        let centurion = sources.iter().rfind(|s| s["source"] == CENTURION_FILE).map(|s| &s["value"]);
+        let next = sources.last().map(|s| &s["value"]);
+        params.push(json!({"module":module,"name":name,"kind":"readonly","sources":sources,
+                           "centurion":centurion,"next_boot":next}));
+    }
     let unavailable: Vec<Value> = conf.iter().filter(|c| c.0 == CENTURION_FILE && (unique(&catalog, &c.2).is_none() || !catalog.iter().any(|p| p.module == c.1 && p.name == c.2)))
         .map(|c| json!({"module":c.1,"name":c.2,"value":c.3})).collect();
-    json!({"ok": !catalog.is_empty(), "error": if catalog.is_empty() { "modinfo could not discover NVIDIA module parameters" } else { "" },
+    json!({"ok": !params.is_empty(), "can_write": !catalog.is_empty(), "error": if catalog.is_empty() { "modinfo could not discover NVIDIA module parameters" } else { "" },
            "loaded": loaded, "file": CENTURION_FILE, "params": params, "unavailable_saved":unavailable})
+}
+
+const TESTING_OPTIONS: &[&str] = &[
+    "NVreg_S0ixPowerManagementVideoMemoryThreshold",
+    "NVreg_EnablePCIeErrorRecovery",
+    "NVreg_RestrictProfilingToAdminUsers",
+    "NVreg_EnableGpuFirmwareLogs",
+];
+
+fn owned_options() -> Map<String, Value> {
+    configured().into_iter().filter(|(source, _, _, _)| source == CENTURION_FILE)
+        .map(|(_, _, key, value)| (key, json!(value))).collect()
+}
+
+pub(crate) fn testing_rows() -> Result<Vec<Value>, String> {
+    let catalog = discover();
+    let saved = owned_options();
+    Ok(TESTING_OPTIONS.iter().filter_map(|&key| {
+        let option = unique(&catalog, key).filter(|p| p.module == "nvidia")?;
+        dynamic_kind(&option.ty)?;
+        let value = saved.get(key).and_then(Value::as_str).unwrap_or("");
+        let running = running_dynamic(option).unwrap_or_default();
+        Some(json!({"id":key,"kind":"nvidia","label":key,"identity":"","values":[value],
+                    "fields":[{"label":key,"text":true,"running":running}]}))
+    }).collect())
+}
+
+pub(crate) fn testing_set(key: &str, expected: &Value, values: &Value) -> Result<(), String> {
+    if !TESTING_OPTIONS.contains(&key) { return Err("Not an NVIDIA Testing option".into()); }
+    fn one(value: &Value) -> Option<&str> {
+        let items = value.as_array().filter(|v| v.len() == 1)?;
+        items.first()?.as_str()
+    }
+    let old = one(expected).ok_or("Expected the original NVIDIA override")?;
+    let new = one(values).ok_or("Expected one NVIDIA override")?.trim();
+    let _lock = crate::helper_lock("nvreg-options")?;
+    let mut saved = owned_options();
+    if saved.get(key).and_then(Value::as_str).unwrap_or("") != old {
+        return Err("The saved NVIDIA override changed. Refresh before applying.".into());
+    }
+    if new == old { return Ok(()); }
+    if new.is_empty() {
+        saved.remove(key);
+    } else {
+        let catalog = discover();
+        let option = unique(&catalog, key).filter(|p| p.module == "nvidia").ok_or("Option is unavailable")?;
+        let value = validate_dynamic(option, new)?;
+        if matches!(key, "NVreg_RestrictProfilingToAdminUsers" | "NVreg_EnablePCIeErrorRecovery")
+            && !matches!(value.as_str(), "0" | "1") {
+            return Err("This option accepts 0 or 1".into());
+        }
+        saved.insert(key.to_owned(), json!(value));
+    }
+    set(&saved)?;
+    Ok(())
 }
 
 /// Rewrites Centurion's file from `values` (name -> value; null or absent = not set).
@@ -321,6 +427,40 @@ pub fn restore_from(text: &str) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reads_continued_nvidia_options_and_quoted_arguments() {
+        let text = "options nvidia NVreg_EnableMSI=1 \\\n\tNVreg_TemporaryFilePath=\"/var/tmp/NVIDIA cache\"\n\
+                    options nvidia-drm modeset=1 # explanation\n\
+                    install nvidia command NVreg_EnableMSI=0\noptions loop NVreg_EnableMSI=0";
+        assert_eq!(modprobe_options(text), vec![
+            ("nvidia", "NVreg_EnableMSI".into(), "1".into()),
+            ("nvidia", "NVreg_TemporaryFilePath".into(), "/var/tmp/NVIDIA cache".into()),
+            ("nvidia_drm", "modeset".into(), "1".into()),
+        ]);
+    }
+
+    #[test]
+    fn conf_files_follow_order_and_unmask_vendor_files_after_removal() {
+        let fixture = std::env::temp_dir().join(format!("centurion-nvreg-{}", std::process::id()));
+        let local = fixture.join("etc");
+        let vendor = fixture.join("vendor");
+        std::fs::create_dir(&fixture).unwrap();
+        std::fs::create_dir(&local).unwrap();
+        std::fs::create_dir(&vendor).unwrap();
+        let vendor_conf = vendor.join("10-nvidia.conf");
+        let mask = local.join("10-nvidia.conf");
+        let centurion = local.join("zz-centurion-nvidia.conf");
+        std::fs::write(&vendor_conf, "").unwrap();
+        std::fs::write(&centurion, "").unwrap();
+        std::fs::write(local.join(".hidden.conf"), "").unwrap();
+        std::os::unix::fs::symlink("/dev/null", &mask).unwrap();
+        let dirs = [local.to_str().unwrap(), vendor.to_str().unwrap()];
+        assert_eq!(conf_files(&dirs), vec![mask.clone(), centurion.clone()]);
+        std::fs::remove_file(mask).unwrap();
+        assert_eq!(conf_files(&dirs), vec![vendor_conf, centurion]);
+        std::fs::remove_dir_all(fixture).unwrap();
+    }
+
     #[test]
     fn discovered_types_and_injection() {
         let catalog = parse_modinfo("nvidia", "NVreg_Test:example: description (uint)\nNVreg_Text:(charp)\nnot valid:(int)\nNVreg_Ambiguous:one (int)\nNVreg_Ambiguous:two (uint)\nFlag:(bool)");

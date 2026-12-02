@@ -446,3 +446,34 @@ Third-party license texts: [NOTICE](NOTICE).
 Copyright © 2026 arabcian.
 Free software under the **GNU General Public License v3.0 or later** — see
 [LICENSE](LICENSE). No warranty; see [DISCLAIMER.md](DISCLAIMER.md).
+
+### Hardware session monitor
+
+From the repository checkout, run `bash lpm-collect.sh --monitor` as your normal
+user. Open the printed local HTML file and refresh to see the latest samples.
+Ctrl-C ends recording. Use `--interval 10` for ten-second sampling. Each run
+creates a session report under the XDG state directory. Battery observations and
+kernel capability snapshots persist across runs in the adjacent SQLite database.
+GPU limiting times cover intervals with two consecutive readable NVIDIA counters.
+Run the monitor before and after a kernel upgrade to compare the exposed interfaces.
+
+Use `bash lpm-collect.sh --share -o DIRECTORY` for a compact gzip-compressed JSON
+report containing sensor types, platform profile choices and Lenovo firmware
+ranges. This mode collects its own allowlisted data and requires no root access.
+
+In **Firmware**, enable **Compare GPU power limits** to keep timestamped profile,
+Lenovo WMAE cTGP and NVIDIA current-limit samples during the session. Rescan
+takes another sample. Applying WMAE changes shows the previous and requested
+values followed by hardware readback. NVIDIA's current limit and Lenovo's
+configured baseline describe different quantities.
+
+After a verified write, the **Fan curve** editor observes the available Lenovo
+fan channels and CCD temperatures for 60 seconds. Response time is the first
+observed change of at least 100 RPM from the pre-write baseline. A stable range
+covers five consecutive readings spanning at most 100 RPM. Load changes can
+also affect these measurements.
+
+**Health → Battery** keeps the last 100 observed USB-C power changes while
+Centurion is running. It samples UCSI supplies every five seconds, records
+advertised voltage/current limits when available, and includes battery state
+at observation time. Brief changes between samples may be missed.

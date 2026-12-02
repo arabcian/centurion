@@ -41,11 +41,11 @@
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>
   </action>
   <action id="com.centurion.ec.sensors">
-    <description>Read the GPU temperature from the embedded controller (read-only)</description>
-    <description xml:lang="tr">GPU sıcaklığını gömülü denetleyiciden (EC) oku (salt okunur)</description>
-    <message>Authentication is required to read EC sensors</message>
-    <message xml:lang="tr">EC sensörlerini okumak için kimlik doğrulama gerekiyor</message>
-    <!-- Read-only, one fixed WMI feature id, no input: the active local session gets it without a prompt. -->
+    <description>Read EC sensors or the camera privacy switch (read-only)</description>
+    <description xml:lang="tr">EC sensörlerini veya kamera gizlilik anahtarını oku (salt okunur)</description>
+    <message>Authentication is required to read EC sensors or the camera privacy switch</message>
+    <message xml:lang="tr">EC sensörlerini veya kamera gizlilik anahtarını okumak için kimlik doğrulama gerekiyor</message>
+    <!-- Read-only: firmware sensor values or camera switch events from the IdeaPad input device. -->
     <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>yes</allow_active></defaults>
     <annotate key="org.freedesktop.policykit.exec.path">@LIBEXEC@/legion-ec-sensors</annotate>
     <annotate key="org.freedesktop.policykit.exec.allow_gui">true</annotate>

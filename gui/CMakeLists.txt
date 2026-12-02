@@ -105,6 +105,8 @@ add_executable(centurion
     src/evidencereports.cpp src/evidencereports.h
     src/componentreports.cpp src/componentreports.h
     src/systemdiagnostics.cpp src/systemdiagnostics.h
+    src/testingpage.cpp src/testingpage.h src/testingmodel.cpp src/testingmodel.h
+    src/testingknobdialog.cpp src/testingknobdialog.h
     src/distroprofile.cpp src/distroprofile.h
     src/eventinfo.cpp    src/eventinfo.h
     src/klogpage.cpp     src/klogpage.h
@@ -442,6 +444,11 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-diagnostictools-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-diagnostictools-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME diagnostictools COMMAND centurion-diagnostictools-test)
+    add_executable(centurion-testingmodel-test tests/testingmodel_test.cpp
+        src/testingmodel.cpp src/diagreport.cpp src/diagsources.cpp)
+    target_link_libraries(centurion-testingmodel-test PRIVATE Qt6::Core Qt6::DBus)
+    target_compile_definitions(centurion-testingmodel-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME health-testing-model COMMAND centurion-testingmodel-test)
     add_executable(centurion-gui-tests tests/int64spinbox_test.cpp src/int64spinbox.cpp src/int64spinbox.h)
     target_link_libraries(centurion-gui-tests PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-gui-tests PRIVATE QT_NO_KEYWORDS)

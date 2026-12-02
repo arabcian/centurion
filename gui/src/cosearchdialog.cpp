@@ -2496,7 +2496,8 @@ void CoSearchDialog::updateResultButtons() {
 }
 
 void CoSearchDialog::saveResultAs() {
-    if (operationActive() || !search_) return;
+    const auto session = unlock::Manager::instance().writeSession();
+    if (!session || operationActive() || !search_) return;
     const QString date = QDateTime::currentDateTime().toString("yyyy-MM-dd HHmm");
     QString name = finished_ ? tr("CO search %1").arg(date) : tr("CO search %1 (not verified)").arg(date);
     QDialog dlg(this);
@@ -2532,6 +2533,7 @@ void CoSearchDialog::saveResultAs() {
     if (QFileInfo::exists(ryzen::profilesDir() + '/' + name + ".json") &&
         QMessageBox::question(this, tr("Overwrite profile"), tr("A profile named '%1' exists. Replace it?").arg(name),
                               QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+    if (!unlock::Manager::instance().canWrite(session)) return;
     if (!saveProfile(name, margin->value())) { QMessageBox::critical(this, tr("Save failed"), tr("Could not write the profile.")); return; }
     reloadPresets();
     note((finished_ ? tr("Result saved as Ryzen Curve profile '%1'.").arg(name)
@@ -2694,8 +2696,11 @@ void CoSearchDialog::done(bool resetOk, const QString &reason) {
         QStringList v;
         for (int x : search_->values()) v << QString::number(x);
         const QString date = QDateTime::currentDateTime().toString("yyyy-MM-dd HHmm");
-        const QString profile = verifiedProfile_.isEmpty() ? QStringLiteral("CO search %1").arg(date)
+        const QString baseName = verifiedProfile_.isEmpty() ? QStringLiteral("CO search %1").arg(date)
                                                            : QStringLiteral("%1 (verified %2)").arg(verifiedProfile_.left(60), date);
+        QString profile = baseName;
+        for (int suffix = 2; QFileInfo::exists(ryzen::profilesDir() + '/' + profile + ".json"); ++suffix)
+            profile = baseName + QStringLiteral(" (%1)").arg(suffix);
         const bool saved = saveProfile(profile);
         reloadPresets();  // the result can be the next search's preset
         note(tr("SMU reset confirmed. Result: %1. %2").arg(v.join(' '),

@@ -181,6 +181,10 @@ pub enum Target {
     WifiPowerSave,
     /// Per-link PCIe ASPM overrides: link/l1_aspm (+ l1_1_aspm, l1_2_aspm) of every PCI function.
     PciAspm,
+    /// cur_state of one PCIe_Port_Link_Speed_<port> cooling device (kernel 6.13+ bandwidth
+    /// controller): the Nth port, sorted by address, whose downstream function is an NVMe
+    /// drive or a network adapter. 0 = no cap, each step lowers the highest link speed by one generation.
+    PcieLinkCap(usize),
     /// sched_ext BPF scheduler: starts / stops an scx_* binary (value = its name or "none").
     SchedExt,
     /// The first of these files that exists (a knob that moved between
@@ -1056,6 +1060,18 @@ pub const TUNABLES: &[Tunable] = &[
     warn(t("pci.aspm_links", "Devices", "PCIe ASPM per link",
       "Overrides ASPM on each PCIe link where a driver or the firmware turned it off - the global policy above cannot re-enable those. l1 = allow L1 on every link; l1ss = also L1.1/L1.2 substates, the ones that matter for idle power (a Wi-Fi card or NVMe drive stuck without L1.2 can cost ~0.5-1 W at idle). Some devices disable ASPM on purpose because it breaks them (MediaTek Wi-Fi drops the connection on some firmware, older NVMe controllers stall): try it, and restore originals if a device misbehaves. Links that refuse are skipped.",
       Kind::Choice, Options::Fixed(&["l1", "l1ss"]), Target::PciAspm)),
+    warn(t("pci.link_cap1", "Devices", "PCIe link speed cap · device 1",
+      "Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).",
+      int(0, 8), NO, Target::PcieLinkCap(0))),
+    warn(t("pci.link_cap2", "Devices", "PCIe link speed cap · device 2",
+      "Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).",
+      int(0, 8), NO, Target::PcieLinkCap(1))),
+    warn(t("pci.link_cap3", "Devices", "PCIe link speed cap · device 3",
+      "Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).",
+      int(0, 8), NO, Target::PcieLinkCap(2))),
+    warn(t("pci.link_cap4", "Devices", "PCIe link speed cap · device 4",
+      "Caps the highest PCIe link speed of the port this device sits behind (kernel 6.13+ PCIe bandwidth controller, the port's PCIe_Port_Link_Speed cooling device). 0 = no cap; every step lowers the allowed speed by one PCIe generation (for a Gen5 port: 1 = Gen4, 2 = Gen3, ...). The link retrains right away, so a drive can pause for a moment. Useful to cut heat and idle power of a Gen4/Gen5 NVMe whose speed you do not need, or to test whether a link speed is behind errors. Only NVMe drives and network adapters are offered: the GPU's own link is left alone on purpose (retraining it under the driver is what causes GPU resets). Slots follow the port addresses, so check the device named in the row before saving a preset. Restore always writes 0 (no cap).",
+      int(0, 8), NO, Target::PcieLinkCap(3))),
     t("pm.mem_sleep", "Devices", "Suspend mode (mem_sleep)",
       "What 'suspend' means. s2idle = modern standby: fast resume, firmware-managed, but the SoC and some devices stay partly powered, so overnight drain is higher and a laptop in a bag can warm up if something keeps waking it. deep = classic S3: everything but RAM powered off, lowest drain, slightly slower resume; only offered when the firmware advertises it. Put it in the boot preset to make it stick.",
       Kind::Choice, BR, Target::File("/sys/power/mem_sleep")),
@@ -2138,7 +2154,7 @@ pub fn home(key: &str) -> &'static str {
 }
 
 pub fn best_effort(t: &Tunable) -> bool {
-    matches!(t.target, Target::Irq | Target::DeviceIrq(_) | Target::NetQueueMask(_) | Target::PciLatency | Target::PciAspm | Target::PciRuntimePm | Target::UsbRuntimePm | Target::UsbAutosuspendMs | Target::AhciPortRuntime | Target::AhciDisk(_))
+    matches!(t.target, Target::Irq | Target::DeviceIrq(_) | Target::NetQueueMask(_) | Target::PciLatency | Target::PciAspm | Target::PcieLinkCap(_) | Target::PciRuntimePm | Target::UsbRuntimePm | Target::UsbAutosuspendMs | Target::AhciPortRuntime | Target::AhciDisk(_))
 }
 
 // ── command-backed targets (Wi-Fi power save, sched_ext) ─────────────────
@@ -2509,6 +2525,9 @@ pub fn row_label(t: &Tunable) -> String {
         dirs.sort();
         if let Some(name) = dirs.get(slot) { return format!("{} · {name}", t.label); }
     }
+    if let Target::PcieLinkCap(slot) = t.target {
+        if let Some(name) = pcie_cap_name(slot) { return format!("PCIe link speed cap · {name}"); }
+    }
     if let Target::DiskApm(i) = t.target {
         if let Some((n, d)) = apm_disks().into_iter().nth(i) {
             let model = read(&d.join("device/model")).unwrap_or_default();
@@ -2744,6 +2763,48 @@ fn nvme_slot_path(slot: usize, subfile: &str) -> Vec<PathBuf> {
     nvme_namespaces().get(slot).map(|(_, d)| d.join(subfile)).filter(|p| p.is_file())
         .and_then(|p| canonical_in_sysfs(&p)).into_iter().collect()
 }
+/// One PCIe port whose bandwidth-controller cooling device may cap its link: the port, the
+/// function behind it and the file to write.
+struct PcieCapPort { port: String, child: String, class: u32, state: PathBuf }
+
+/// Ports (sorted by address) with a `PCIe_Port_Link_Speed_<port>` cooling device whose downstream
+/// function is an NVMe drive or a network adapter and is awake. Display devices are never offered:
+/// retraining a GPU link under its driver is not something to do from a tuning row.
+fn pcie_cap_ports_in(thermal: &Path, pci: &Path) -> Vec<PcieCapPort> {
+    let bdf_ok = |b: &str| b.len() <= 16 && b.contains(':') && b.bytes().all(|c| c.is_ascii_hexdigit() || c == b':' || c == b'.');
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(thermal).into_iter().flatten().flatten() {
+        let dir = e.path();
+        let Some(port) = read(&dir.join("type")).and_then(|t| t.strip_prefix("PCIe_Port_Link_Speed_").map(str::to_owned)) else { continue };
+        let state = dir.join("cur_state");
+        if !bdf_ok(&port) || !state.is_file() || !dir.join("max_state").is_file() { continue; }
+        for c in std::fs::read_dir(pci.join(&port)).into_iter().flatten().flatten() {
+            let child = c.file_name().to_string_lossy().to_string();
+            if !bdf_ok(&child) { continue; }
+            let class = read(&c.path().join("class")).and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()).unwrap_or(0);
+            let wanted = class >> 8 == 0x0108 || class >> 16 == 0x02;
+            if !wanted || read(&c.path().join("power/runtime_status")).as_deref() == Some("suspended") { continue; }
+            out.push(PcieCapPort { port: port.clone(), child, class, state: state.clone() });
+            break;
+        }
+    }
+    out.sort_by(|a, b| a.port.cmp(&b.port));
+    out
+}
+fn pcie_cap_ports() -> Vec<PcieCapPort> { pcie_cap_ports_in(Path::new("/sys/class/thermal"), Path::new("/sys/bus/pci/devices")) }
+fn pcie_cap_files(slot: usize) -> Vec<PathBuf> {
+    pcie_cap_ports().get(slot).and_then(|p| canonical_in_sysfs(&p.state)).into_iter().collect()
+}
+/// "NVMe SAMSUNG … (0000:02:00.0)" for the row of one capped port.
+fn pcie_cap_name(slot: usize) -> Option<String> {
+    let p = pcie_cap_ports().into_iter().nth(slot)?;
+    let dev = Path::new("/sys/bus/pci/devices").join(&p.child);
+    let what = if p.class >> 8 == 0x0108 {
+        let model = std::fs::read_dir(dev.join("nvme")).ok().and_then(|d| d.flatten().find_map(|e| read(&e.path().join("model")))).unwrap_or_default();
+        format!("NVMe {}", model.trim()).trim().to_owned()
+    } else { "network".to_owned() };
+    Some(format!("{what} ({})", p.child))
+}
 fn f2fs_slot_path(slot: usize, attr: &str) -> Vec<PathBuf> {
     let mut dirs: Vec<_> = std::fs::read_dir("/sys/fs/f2fs").into_iter().flatten().flatten()
         .map(|e| e.path()).filter(|p| p.is_dir()).collect();
@@ -2949,6 +3010,8 @@ pub fn write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), String> {
             write_checked(f, data)
         }
         Target::DirtyBytes { ratio, .. } if data.starts_with("ratio:") => write_checked(Path::new(ratio), &data[6..]),
+        _ if f.file_name().is_some_and(|name| name == "energy_performance_preference") =>
+            write_checked(f, epp_mode(data)),
         _ => write_checked(f, data),
     }
 }
@@ -3045,6 +3108,7 @@ pub fn files(t: &Tunable) -> Vec<PathBuf> {
         Target::SchedDomain(level, a) => sched_domain_files(Path::new("/sys/kernel/debug/sched/domains"), level, a),
         Target::EthEee => eth_ifaces().into_iter().filter(|p| eee_get(p).is_some()).collect(),
         Target::PciAspm => pci_aspm_files(),
+        Target::PcieLinkCap(slot) => pcie_cap_files(slot),
         Target::SchedExt => if scx_available().is_empty() { vec![] } else { vec![PathBuf::from(SCX_STATE)] },
         Target::CcdPark => {
             // Stays available while a CCD is parked, so "none" can bring it back.
@@ -3055,15 +3119,31 @@ pub fn files(t: &Tunable) -> Vec<PathBuf> {
     }
 }
 
+fn epp_options(targets: &[PathBuf]) -> Vec<String> {
+    let mut lists = targets.iter().map(|p| read(&p.with_file_name("energy_performance_available_preferences")));
+    let Some(Some(first)) = lists.next() else { return vec![] };
+    let mut choices: Vec<_> = first.split_whitespace().filter(|o| *o != "custom").map(str::to_owned).collect();
+    for other in lists {
+        let Some(other) = other else { return vec![] };
+        choices.retain(|o| other.split_whitespace().any(|v| v == o));
+    }
+    choices
+}
+
 /// Live option list (value, label).
 pub fn options(t: &Tunable) -> Vec<(String, String)> {
     let same = |v: Vec<String>| v.into_iter().map(|s| (s.clone(), s)).collect();
     match (t.options, t.target) {
         (Options::Fixed(o), _) => o.iter().map(|s| ((*s).to_string(), (*s).to_string())).collect(),
+        (Options::ListFile("energy_performance_available_preferences"), _) => {
+            // Governors can differ between CCDs and even across policies in one CCD.
+            // Offer only values accepted by every policy this row will change.
+            let targets = files(t);
+            same(epp_options(&targets))
+        }
         (Options::ListFile(f), _) => {
             let p = policies().into_iter().next().map(|p| p.join(f));
-            // "custom" is what EPP reads back after a raw numeric write; it cannot be written as a string.
-            same(p.and_then(|p| read(&p)).map(|s| s.split_whitespace().filter(|o| *o != "custom").map(str::to_owned).collect())
+            same(p.and_then(|p| read(&p)).map(|s| s.split_whitespace().map(str::to_owned).collect())
                 .unwrap_or_default())
         }
         (Options::ListAt(f), _) => same(read(Path::new(f)).map(|s| s.split_whitespace().map(str::to_owned).collect()).unwrap_or_default()),
@@ -3166,6 +3246,38 @@ fn bool_norm(raw: &str) -> Option<&'static str> {
 /// Raw file content -> the value that writes it back unchanged.
 fn restorable(raw: &str) -> String {
     if raw.contains('[') || raw.contains('(') { parse_bracketed(raw).0.unwrap_or_else(|| raw.to_owned()) } else { raw.to_owned() }
+}
+
+/// CPPC reports both the selected mode and its effective bias in one string.
+fn epp_mode(raw: &str) -> &str {
+    if raw.strip_prefix("dynamic(profile:").and_then(|s| s.strip_suffix(')')).is_some() {
+        "dynamic"
+    } else {
+        raw
+    }
+}
+
+fn restorable_at(path: &Path, raw: &str) -> String {
+    if !path.file_name().is_some_and(|name| name == "energy_performance_preference") {
+        return restorable(raw);
+    }
+    // If the effective bias isn't one of the named values, amd-pstate prints
+    // a number even in dynamic mode. Only a dynamic policy has this child.
+    if raw.parse::<u8>().is_ok() {
+        let profile = (|| {
+            let policy = path.parent()?;
+            let cpu = policy.file_name()?.to_str()?.strip_prefix("policy")?;
+            let profiles = policy.parent()?.parent()?.join(format!("cpu{cpu}/platform-profile"));
+            Some((profiles, format!("amd-pstate-epp-cpu{cpu}")))
+        })();
+        if let Some((profiles, name)) = profile {
+            if std::fs::read_dir(profiles).into_iter().flatten().flatten()
+                .any(|entry| read(&entry.path().join("name")).as_deref() == Some(name.as_str())) {
+                return "dynamic".into();
+            }
+        }
+    }
+    epp_mode(raw).to_owned()
 }
 
 fn parse_int(raw: &str) -> Option<i64> {
@@ -3276,7 +3388,7 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
         Kind::Bool if inverted(p) => match bool_norm(&raw) { Some("1") => "0".to_owned(), Some(_) => "1".to_owned(), None => raw },
         Kind::Bool => bool_norm(&raw).map(str::to_owned).unwrap_or(raw),
         Kind::Int { .. } => parse_int(&raw).map(|n| n.to_string()).unwrap_or(raw),
-        Kind::Choice => restorable(&raw),
+        Kind::Choice => restorable_at(p, &raw),
     });
     let first = vals.next()?;
     Some(if vals.all(|v| v == first) { first } else { "mixed".into() })
@@ -3378,6 +3490,12 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
             fs.into_iter().filter(|f| f.file_name().and_then(|n| n.to_str()).is_some_and(|n| want.contains(&n)))
                 .map(|f| (f, "1".to_owned())).collect()
         }
+        Target::PcieLinkCap(_) => {
+            let n: i64 = value.parse().map_err(|_| format!("'{value}' is not a step count"))?;
+            let max = read(&fs[0].with_file_name("max_state")).and_then(|r| parse_int(&r)).unwrap_or(0);
+            if n > max { return Err(format!("{n} is above this port's {max} steps below its highest speed")); }
+            vec![(fs[0].clone(), n.to_string())]
+        }
         Target::SchedExt => vec![(fs[0].clone(), value.to_owned())],
         Target::WifiPowerSave | Target::EthWol | Target::EthEee => fs.into_iter().map(|f| (f, value.to_owned())).collect(),
         Target::RaplWatts(_) => {
@@ -3422,6 +3540,9 @@ pub fn baseline_value(t: &Tunable, f: &Path) -> Option<String> {
         Target::EthEee => return eee_get(f),
         Target::DiskApm(_) => return apm_get(f),
         Target::SchedExt => return scx_current(),
+        // cur_state follows the link's live speed, so the "original" would be a cap at whatever speed
+        // it idled at: restoring means no cap.
+        Target::PcieLinkCap(_) => return Some("0".into()),
         Target::SchedFeature(n) => return read(f).and_then(|raw| sched_feature_state(&raw, n)).map(|v| if v == "1" { n.to_owned() } else { format!("NO_{n}") }),
         Target::DirtyBytes { ratio, .. } if read(f).as_deref() == Some("0") => return read(Path::new(ratio)).map(|r| format!("ratio:{r}")),
         _ => {}
@@ -3429,13 +3550,16 @@ pub fn baseline_value(t: &Tunable, f: &Path) -> Option<String> {
     let raw = read(f)?;
     Some(match t.kind {
         Kind::Int { .. } => parse_int(&raw).map(|n| n.to_string()).unwrap_or(raw),
-        _ => restorable(&raw),
+        _ => restorable_at(f, &raw),
     })
 }
 
 /// True if writing `data` over a file whose saved value is `orig` changes nothing.
 pub fn same_value(t: &Tunable, orig: &str, data: &str) -> bool {
     if orig == data { return true; }
+    if matches!(t.options, Options::ListFile("energy_performance_available_preferences")) {
+        return epp_mode(orig) == epp_mode(data);
+    }
     match t.target {
         Target::WqCpumask => parse_cpumask(orig) == parse_cpumask(data),
         Target::Irq | Target::DeviceIrq(_) => cpu_list(orig) == cpu_list(data),
@@ -3956,6 +4080,48 @@ mod tests {
         }
     }
     #[test]
+    fn pcie_link_cap_offers_only_nvme_and_network_ports() {
+        let root = std::env::temp_dir().join(format!("centurion-pcie-{}", std::process::id()));
+        let (thermal, pci) = (root.join("thermal"), root.join("pci"));
+        let mk = |n: usize, port: &str, child: &str, class: &str| {
+            let cd = thermal.join(format!("cooling_device{n}"));
+            std::fs::create_dir_all(&cd).unwrap();
+            std::fs::write(cd.join("type"), format!("PCIe_Port_Link_Speed_{port}\n")).unwrap();
+            std::fs::write(cd.join("cur_state"), "0\n").unwrap();
+            std::fs::write(cd.join("max_state"), "4\n").unwrap();
+            let c = pci.join(port).join(child);
+            std::fs::create_dir_all(&c).unwrap();
+            std::fs::write(c.join("class"), format!("{class}\n")).unwrap();
+        };
+        mk(0, "0000:00:01.1", "0000:01:00.0", "0x030000");  // GPU: never offered
+        mk(1, "0000:00:02.1", "0000:03:00.0", "0x010802");  // NVMe
+        mk(2, "0000:00:01.2", "0000:02:00.0", "0x010802");  // NVMe, lower address
+        mk(3, "0000:00:02.2", "0000:04:00.0", "0x028000");  // network
+        mk(4, "0000:00:08.1", "0000:08:00.0", "0x060400");  // bridge: not offered
+        std::fs::create_dir_all(thermal.join("cooling_device9")).unwrap();
+        std::fs::write(thermal.join("cooling_device9/type"), "Processor\n").unwrap();
+        let ports: Vec<String> = pcie_cap_ports_in(&thermal, &pci).into_iter().map(|p| p.port).collect();
+        assert_eq!(ports, ["0000:00:01.2", "0000:00:02.1", "0000:00:02.2"]);
+        std::fs::write(pci.join("0000:00:02.2/0000:04:00.0/class"), "0x028000\n").unwrap();
+        std::fs::create_dir_all(pci.join("0000:00:02.2/0000:04:00.0/power")).unwrap();
+        std::fs::write(pci.join("0000:00:02.2/0000:04:00.0/power/runtime_status"), "suspended\n").unwrap();
+        assert_eq!(pcie_cap_ports_in(&thermal, &pci).len(), 2, "a sleeping device is not woken by a link change");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn pcie_link_cap_steps_are_bounded_by_the_port() {
+        let root = std::env::temp_dir().join(format!("centurion-pcie-plan-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("cur_state"), "1").unwrap();
+        std::fs::write(root.join("max_state"), "4").unwrap();
+        let t = find("pci.link_cap1").unwrap();
+        assert_eq!(plan_with(t, "2", vec![root.join("cur_state")]).unwrap(), vec![(root.join("cur_state"), "2".to_owned())]);
+        assert!(plan_with(t, "5", vec![root.join("cur_state")]).is_err());
+        assert_eq!(baseline_value(t, &root.join("cur_state")).as_deref(), Some("0"));
+        assert!(validate(t, &json!("9")).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn xps_needs_a_multi_queue_nic() {
         let root = std::env::temp_dir().join(format!("centurion-nic-{}", std::process::id()));
         let mk = |nic: &str, q: &str, f: &str| {
@@ -4279,6 +4445,34 @@ mod tests {
         assert!(sched_domain_files(&root, "NUMA", "imbalance_pct").is_empty());
         assert!(sched_domain_files(&root, "MC", "busy_factor").is_empty());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+    #[test]
+    fn dynamic_epp_readback_and_policy_choices() {
+        let epp = find("cpu.epp_ccd1").unwrap();
+        assert!(same_value(epp, "dynamic(profile:performance)", "dynamic"));
+        assert!(same_value(epp, "dynamic", "dynamic(profile:balance_power)"));
+        assert!(!same_value(epp, "balance_power", "dynamic"));
+        let dir = std::env::temp_dir().join(format!("centurion-epp-{}", std::process::id()));
+        let paths: Vec<_> = (0..2).map(|i| dir.join(format!("cpufreq/policy{i}/energy_performance_preference"))).collect();
+        for path in &paths {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path.with_file_name("energy_performance_available_preferences"),
+                "default performance balance_power custom dynamic\n").unwrap();
+            std::fs::write(path, "dynamic(profile:balance_power)\n").unwrap();
+        }
+        assert_eq!(baseline_value(epp, &paths[1]).as_deref(), Some("dynamic"));
+        assert_eq!(current_with(epp, &paths).as_deref(), Some("dynamic"));
+        assert_eq!(epp_options(&paths), ["default", "performance", "balance_power", "dynamic"]);
+        std::fs::write(paths[0].with_file_name("energy_performance_available_preferences"), "performance\n").unwrap();
+        assert_eq!(epp_options(&paths[1..]), ["default", "performance", "balance_power", "dynamic"]);
+        assert_eq!(epp_options(&paths), ["performance"]);
+        std::fs::write(&paths[1], "137\n").unwrap();
+        assert_eq!(baseline_value(epp, &paths[1]).as_deref(), Some("137"));
+        let handler = dir.join("cpu1/platform-profile/platform-profile-7");
+        std::fs::create_dir_all(&handler).unwrap();
+        std::fs::write(handler.join("name"), "amd-pstate-epp-cpu1\n").unwrap();
+        assert_eq!(baseline_value(epp, &paths[1]).as_deref(), Some("dynamic"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn same_values() {

@@ -41,9 +41,11 @@ class HealthDiagnosticsContract(unittest.TestCase):
         self.assertIn('co-search-crash-guards.json', a)
         self.assertNotRegex(a, r'saveJson\([^)]*co-search')
 
-    def test_nvme_helper_runs_only_log_reads(self):
+    def test_nvme_helper_runs_only_controller_reads(self):
         r = (ROOT / 'crates/centurion-helpers/src/health_nvme.rs').read_text()
-        self.assertEqual(set(re.findall(r'"(smart-log|error-log|[a-z-]+)" => vec!\[', r)), {'smart-log', 'error-log'})
+        self.assertEqual(set(re.findall(r'"([a-z-]+)" => vec!\[', r)), {'smart-log', 'error-log', 'id-ctrl', 'hctm'})
+        self.assertIn('"id-ctrl" => vec!["id-ctrl", device, "-o", "json"]', r)
+        self.assertIn('"hctm" => vec!["get-feature", device, "-f", "0x10", "-s", "0", "-o", "json"]', r)
         for verb in ['format', 'sanitize', 'fw-download', 'fw-commit', 'set-feature', 'device-self-test', 'reset']:
             self.assertNotIn(f'"{verb}"', r)
 

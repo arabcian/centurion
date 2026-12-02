@@ -103,6 +103,7 @@ Opt gpuMode();          // "Hybrid" / "dGPU only (MUX)"
 Opt schedulerSummary();  // "EEVDF + BORE · PREEMPT_DYNAMIC · sched_ext"
 Opt cpuLayout();         // "16C/32T · SMT on · L3 96 MiB + 32 MiB"
 Opt cpuPowerSummary();   // "amd-pstate-epp · powersave · EPP balance_performance · boost on"
+Opt ccdPowerSummary();   // Live policy values by AMD L3 domain.
 Opt memoryPolicy();      // "THP madvise · swappiness 150 · zram 2"
 
 // nvidia-smi output parsers (the process itself is run by the caller)

@@ -37,7 +37,7 @@ public:
 
     /// Built-in and user presets, as shown in the combo (tray menu).
     QStringList presetNames() const;
-    QString presetDisplayName(const QString &name) const;
+    QString presetDisplayName(const QString &name, bool *approved = nullptr) const;
     /// Read-only focus request, also supported before first describe.
     void navigateSetting(const QString &key);
     /// Saved or built-in preset by name (file I/O only, no UI); {} if unknown.
@@ -64,9 +64,7 @@ public:
     bool tuningActive() const { return active_; }
     QString gamePreset() const;
     /// The root-owned approved copy of `name` exists and still holds `values`.
-    static bool storeFresh(const QString &name, const QJsonObject &values);
-    /// Records what was just approved for `name` (after a successful preset_save).
-    static void noteApproved(const QString &name, const QJsonObject &values);
+    static bool storeFresh(const QString &name, const QJsonObject &values, bool *partial = nullptr);
 
     static QString presetsDir();
     static QString configFile();
@@ -209,6 +207,7 @@ private:
     void approvePreset(const QString &name, const QJsonObject &values, std::function<void()> then);
     QMap<QString, QPushButton *> homeApply_;
     void refreshEditorLock();
+    void refreshPresetApplyLock();
     void setBusy(bool b);
     void showStatus(const QString &msg, const char *color = nullptr, int ms = 6000);
 
@@ -229,6 +228,8 @@ private:
     QLabel *conflictBanner_ = nullptr;  // hardware policy and swap tier diagnostics (read-only)
     SceneEngine *scenes_ = nullptr;
     QPushButton *defaultsBtn_ = nullptr;
+    QPushButton *presetSave_ = nullptr, *presetApply_ = nullptr;
+    QPushButton *presetLoad_ = nullptr, *presetDelete_ = nullptr;
     QPushButton *restoreBtn_ = nullptr, *applyBtn_ = nullptr, *gameBtn_ = nullptr, *bootBtn_ = nullptr, *bootClear_ = nullptr;
     QComboBox *presetCombo_ = nullptr, *affinity_ = nullptr, *autoGoal_ = nullptr, *autoMode_ = nullptr;
     QPushButton *autoBtn_ = nullptr, *autoExploreBtn_ = nullptr;
@@ -237,7 +238,7 @@ private:
     bool autoRunning_ = false;
     QStringList autoTimeline_;
     QSpinBox *nice_ = nullptr;
-    QComboBox *sliceUs_ = nullptr, *gameShare_ = nullptr, *uclampMin_ = nullptr, *uclampMax_ = nullptr, *memoryLow_ = nullptr;
+    QComboBox *sliceUs_ = nullptr, *gameShare_ = nullptr, *uclampMin_ = nullptr, *uclampMax_ = nullptr, *memoryLow_ = nullptr, *l3Reserve_ = nullptr;
     QCheckBox *zramRecompress_ = nullptr;
     QCheckBox *autogroup_ = nullptr, *preciseTimers_ = nullptr, *uvCpu_ = nullptr, *uvGpu_ = nullptr, *wirelessLock_ = nullptr;
     QLabel *uvInfo_ = nullptr;

@@ -42,16 +42,22 @@ const DYN_BOOST_MAX: i64 = 25;
 const CTGP_CACHE: &str = "/var/cache/centurion/ctgp_max";
 
 fn ctgp_cap() -> i64 {
+    cached_ctgp_cap().unwrap_or_else(|| probe_ctgp_cap(true))
+}
+
+fn cached_ctgp_cap() -> Option<i64> {
     // The GPU's maximum power limit is a property of the card: once probed, the cached value is used.
     // status() / apply used to run nvidia-smi on every call while the dGPU was awake, which reset its
     // idle timer each time (the GPU never reached D3cold with the Firmware tab polling).
-    let cached = crate::read_root_file(CTGP_CACHE, 64).and_then(|t| t.trim().parse::<i64>().ok())
-        .filter(|&c| (CTGP_MIN..=300).contains(&c));
-    if let Some(c) = cached { return c; }
-    if let Some((_, maxp)) = nvidia_power_limits().filter(|&(_, m)| m > DYN_BOOST_MAX) {
+    crate::read_root_file(CTGP_CACHE, 64).and_then(|t| t.trim().parse::<i64>().ok())
+        .filter(|&c| (CTGP_MIN..=300).contains(&c))
+}
+
+fn probe_ctgp_cap(cache: bool) -> i64 {
+    if let Some((_, maxp, _)) = nvidia_power_limits().filter(|&(_, m, _)| m > DYN_BOOST_MAX) {
         let cap = (maxp - DYN_BOOST_MAX).max(CTGP_MIN);
         // Root-owned dir + atomic O_EXCL/O_NOFOLLOW write: never through a symlink someone planted there.
-        if crate::secure_dir("/var/cache/centurion").is_ok() { let _ = crate::write_root_file(CTGP_CACHE, cap.to_string().as_bytes()); }
+        if cache && crate::secure_dir("/var/cache/centurion").is_ok() { let _ = crate::write_root_file(CTGP_CACHE, cap.to_string().as_bytes()); }
         return cap;
     }
     CTGP_FALLBACK_MAX
@@ -497,7 +503,7 @@ fn dgpu_runtime_status() -> Option<String> {
 /// including at login, with the app still hidden in the tray. Bounded by a
 /// timeout because nvidia-smi can hang on a wedged GPU, and this runs as root
 /// inside a pkexec call the GUI is waiting on.
-fn nvidia_power_limits() -> Option<(i64, i64)> {
+fn nvidia_power_limits() -> Option<(i64, i64, Option<f64>)> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -519,7 +525,10 @@ fn nvidia_power_limits() -> Option<(i64, i64)> {
     let grab = |label: &str| text.lines().find(|l| l.contains(label))
         .and_then(|l| l.split(':').nth(1)).and_then(|v| v.split_whitespace().next())
         .and_then(|n| n.parse::<f64>().ok()).map(|f| f as i64);
-    Some((grab("Min Power Limit")?, grab("Max Power Limit")?))
+    let current = text.lines().filter_map(|line| line.split_once(':'))
+        .filter(|(key, _)| key.trim() == "Current Power Limit")
+        .find_map(|(_, value)| value.trim().strip_suffix(" W")?.trim().parse::<f64>().ok());
+    Some((grab("Min Power Limit")?, grab("Max Power Limit")?, current))
 }
 
 // ── read one knob (through its owning channel) ──────────────────────────────
@@ -565,6 +574,39 @@ fn read_value(f: &Feat) -> Result<i64, String> {
 /// brought it back.
 const ZERO_REFUSED: &str = "0 is refused: the firmware treats it as \"feature off\" and the attribute disappears from sysfs";
 const GPU_OFF: &str = "skipped: the NVIDIA dGPU is off (iGPU-only mode or driver unloaded), its WMI limits are not touched";
+
+fn testing_gpu_feature(key: &str) -> Option<&'static Feat> {
+    feat(key).filter(|f| f.via_acpi)
+}
+
+pub(crate) fn testing_gpu_limits() -> Vec<(&'static Feat, i64, i64)> {
+    if !acpi_available() || !crate::dgpu_usable() { return Vec::new(); }
+    let caps = cached_capabilities().or_else(|| read_capdata00(false));
+    FEATURES.iter().filter(|f| f.via_acpi && testing_gpu_access(caps.as_deref(), f.id)).filter_map(|f| {
+        let current = read_value(f).ok()?;
+        let max = if f.key == "ctgp" { cached_ctgp_cap().unwrap_or_else(|| probe_ctgp_cap(false)) } else { f.hi };
+        (f.lo..=max).contains(&current).then_some((f, current, max))
+    }).collect()
+}
+
+pub(crate) fn testing_gpu_set(key: &str, expected: i64, value: i64) -> Result<(), String> {
+    let f = testing_gpu_feature(key).ok_or("Unknown WMAE GPU limit")?;
+    let _lock = crate::helper_lock("legion-power-limits")?;
+    if !acpi_available() || !crate::dgpu_usable() { return Err("WMAE GPU limit is no longer available".into()); }
+    let caps = cached_capabilities().or_else(|| read_capdata00(false));
+    if !testing_gpu_access(caps.as_deref(), f.id) { return Err("Firmware marks this WMAE limit as unavailable for writing".into()); }
+    let values = serde_json::Map::from_iter([(f.key.to_owned(), json!(value))]);
+    let result = apply_locked(&values, Some(expected));
+    if result["ok"] == true { return Ok(()); }
+    let detail = result["results"][0]["message"].as_str().or_else(|| result["error"].as_str());
+    Err(detail.unwrap_or("Could not verify WMAE GPU limit").to_owned())
+}
+
+fn testing_gpu_access(caps: Option<&[Cap]>, id: u32) -> bool {
+    // Older firmware may omit the list. In that case the existing Legion
+    // writer still requires a successful read of the fixed feature ID.
+    caps.map_or(true, |list| cap_usable_in(Some(list), id, CAP_GET | CAP_SET))
+}
 
 // ── operations ──────────────────────────────────────────────────────────────
 
@@ -612,9 +654,9 @@ pub fn status(want_envelope: bool) -> Value {
         vals.insert(f.key.into(), o);
     }
     // cTGP recommended envelope from nvidia-smi (advisory, opt-in).
-    if let Some((minp, maxp)) = want_envelope.then(nvidia_power_limits).flatten() {
+    if let Some((minp, maxp, current)) = (want_envelope && dgpu_runtime_status().as_deref() == Some("active")).then(nvidia_power_limits).flatten() {
         let ceil = vals.get("boost_up").and_then(|v| v["value"].as_i64()).unwrap_or(25);
-        out["envelope"] = json!({"gpu_min_w": minp, "gpu_max_w": maxp, "ctgp_max_w": (maxp - ceil).max(minp), "ctgp_min_w": minp});
+        out["envelope"] = json!({"gpu_current_w": current, "gpu_min_w": minp, "gpu_max_w": maxp, "ctgp_max_w": (maxp - ceil).max(minp), "ctgp_min_w": minp});
     }
     out["values"] = Value::Object(vals);
     // CPU PL1 tau (WMAE 0x01070000), shown read-only: the firmware has it (20-160 s in the steps of Intel's
@@ -631,10 +673,18 @@ pub fn status(want_envelope: bool) -> Value {
 
 /// Apply pre-validated integer values by key.
 pub fn apply(values: &serde_json::Map<String, Value>) -> Value {
+    match crate::helper_lock("legion-power-limits") {
+        Ok(_lock) => apply_locked(values, None),
+        Err(error) => json!({"ok": false, "error": error}),
+    }
+}
+
+// The Testing path sends an expected value for its single WMAE GPU limit.
+fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i64>) -> Value {
     let mut results = Vec::new();
     let mut all = true;
     let need_acpi = values.keys().any(|k| feat(k).map(use_wmae).unwrap_or(false));
-    if need_acpi && !acpi_available() { modprobe_acpi_call(); }
+    if need_acpi && expected_wmae.is_none() && !acpi_available() { modprobe_acpi_call(); }
 
     // Validate the whole request first: a bad value anywhere means nothing
     // is written, instead of a half-applied set of EC power limits.
@@ -696,7 +746,13 @@ pub fn apply(values: &serde_json::Map<String, Value>) -> Value {
             if wmae {
                 if !acpi_available() { return Err("acpi_call not available".into()); }
                 // Preflight: the id must answer a read on this firmware before it is written.
-                wmae_get(f.id).map_err(|e| format!("{}: WMAE id not readable on this firmware ({e}); refusing to write", f.label))?;
+                let before = wmae_get(f.id).map_err(|e| format!("{}: WMAE id not readable on this firmware ({e}); refusing to write", f.label))?;
+                if expected_wmae.is_some_and(|expected| expected != before) {
+                    return Err("WMAE limit changed. Refresh before applying.".into());
+                }
+                if expected_wmae.is_some() && v == before {
+                    return Ok(format!("{} = {} {} (WMAE)", f.label, before, f.unit));
+                }
                 wmae_set(f.id, v)?;
                 let back = wmae_get(f.id)?;
                 if back != v { return Err(format!("readback {back} ≠ {v}")); }
@@ -733,6 +789,17 @@ mod tests {
         assert_eq!(feat("spl").unwrap().id, 0x0102_0000);
         assert_eq!(feat("sppt").unwrap().attr, "ppt_pl2_sppt");
         assert!(FEATURES.iter().all(|f| f.lo >= 1), "no knob may allow 0");
+    }
+
+    #[test]
+    fn testing_gpu_limits_require_write_capability_when_reported() {
+        let gpu = testing_gpu_feature("ctgp").unwrap();
+        assert!(testing_gpu_feature("spl").is_none());
+        let readable = Cap { id: gpu.id, flags: CAP_VALID | CAP_GET, default: 100 };
+        assert!(!testing_gpu_access(Some(&[readable]), gpu.id));
+        let writable = Cap { id: gpu.id, flags: CAP_VALID | CAP_GET | CAP_SET, default: 100 };
+        assert!(testing_gpu_access(Some(&[writable]), gpu.id));
+        assert!(testing_gpu_access(None, gpu.id));
     }
     #[test]
     fn battery_info_fields() {
@@ -1043,9 +1110,9 @@ fn parse_capdata00(reply: &str) -> Option<Cap> {
     Some(Cap { id: u(0), flags: u(4), default: u(8) })
 }
 
-fn read_capdata00() -> Option<Vec<Cap>> {
+fn read_capdata00(load_module: bool) -> Option<Vec<Cap>> {
     let (path, n) = crate::fan_table::wmi_query_path(CAPDATA00_GUID).ok()?;
-    if !acpi_available() { modprobe_acpi_call(); }
+    if load_module && !acpi_available() { modprobe_acpi_call(); }
     if !acpi_available() || n == 0 || n > 256 { return None; }
     let mut v = Vec::with_capacity(n as usize);
     for i in 0..n {
@@ -1058,18 +1125,21 @@ fn read_capdata00() -> Option<Vec<Cap>> {
     Some(v)
 }
 
+fn cached_capabilities() -> Option<Vec<Cap>> {
+    crate::read_root_file(CAP_CACHE, 64 * 1024).and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_array().map(|a| a.iter().filter_map(|e| {
+            let u = |i: usize| e.get(i).and_then(Value::as_u64).filter(|&x| x <= u32::MAX as u64).map(|x| x as u32);
+            Some(Cap { id: u(0)?, flags: u(1)?, default: u(2)? })
+        }).collect::<Vec<_>>())).filter(|v| !v.is_empty())
+}
+
 /// The firmware's capability list; None when the block is absent or unreadable.
 /// Read once per boot (it is static firmware data) and kept in /run.
 pub fn capabilities() -> Option<&'static [Cap]> {
     static C: std::sync::OnceLock<Option<Vec<Cap>>> = std::sync::OnceLock::new();
     C.get_or_init(|| {
-        let cached = crate::read_root_file(CAP_CACHE, 64 * 1024).and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|v| v.as_array().map(|a| a.iter().filter_map(|e| {
-                let u = |i: usize| e.get(i).and_then(Value::as_u64).filter(|&x| x <= u32::MAX as u64).map(|x| x as u32);
-                Some(Cap { id: u(0)?, flags: u(1)?, default: u(2)? })
-            }).collect::<Vec<_>>())).filter(|v| !v.is_empty());
-        if cached.is_some() { return cached; }
-        let list = read_capdata00()?;
+        if let Some(cached) = cached_capabilities() { return Some(cached); }
+        let list = read_capdata00(true)?;
         let j: Vec<Value> = list.iter().map(|c| json!([c.id, c.flags, c.default])).collect();
         let _ = crate::secure_dir("/run/centurion").and_then(|_| crate::write_root_file(CAP_CACHE, Value::Array(j).to_string().as_bytes()));
         Some(list)
