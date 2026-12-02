@@ -58,7 +58,9 @@ protected:
     void changeEvent(QEvent *e) override;
 
 private:
+    void updateCurveMonitor();
     void fitCoreScroll();
+    QWidget *curveControls_;
     QScrollArea *coreScroll_ = nullptr;
     QWidget *coreGrid_ = nullptr;
     struct Slot {

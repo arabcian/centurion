@@ -13156,6 +13156,8 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
 </context>
     <context>
         <name>RyzenTab</name>
+        <message><source>Curve Optimizer</source><translation>Curve Optimizer</translation></message>
+        <message><source>SMU Telemetry</source><translation>SMU Telemetrisi</translation></message>
         <message>
             <source>Detected a partially populated CCD (%1). SMU slot IDs can differ from OS core IDs. Live CO fills only the slots confirmed by the SMU. Check Disable to exclude a slot from writes.</source>
             <translation>Kısmen dolu CCD algılandı (%1). SMU yuva kimlikleri işletim sistemindeki çekirdek kimliklerinden farklı olabilir. Canlı CO, SMU’nun doğruladığı yuvaları doldurur. Bir yuvaya yazmayı engellemek için Devre Dışı kutusunu işaretleyin.</translation>
@@ -31179,5 +31181,60 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Repeatable candidates: %1</source><translation>Tekrarlanabilir adaylar: %1</translation></message>
         <message><source>No repeatable GUID candidate was isolated.</source><translation>Tekrarlanabilir bir GUID adayı ayrıştırılamadı.</translation></message>
         <message><source>A matching code is a candidate. Several GUIDs may share a code, and observations do not prove what caused a notification.</source><translation>Eşleşen kod bir adaydır. Birden çok GUID aynı kodu kullanabilir ve gözlemler bildirimin nedenini kanıtlamaz.</translation></message>
+    </context>
+    <context>
+        <name>SmuTelemetryTab</name>
+        <message><source>Unknown CPU model</source><translation>Bilinmeyen CPU modeli</translation></message>
+        <message><source>PM table version %1</source><translation>PM tablo sürümü %1</translation></message>
+        <message><source>Retry</source><translation>Yeniden dene</translation></message>
+        <message><source>%1 · %2</source><translation>%1 · %2</translation></message>
+        <message><source>Candidate mapping</source><translation>Aday eşleme</translation></message>
+        <message><source>Power and Limits</source><translation>Güç ve limitler</translation></message>
+        <message><source>Sensor</source><translation>Sensör</translation></message>
+        <message><source>Reading</source><translation>Anlık değer</translation></message>
+        <message><source>Limit</source><translation>Limit</translation></message>
+        <message><source>EDC (candidate reading)</source><translation>EDC (anlık değer aday eşleme)</translation></message>
+        <message><source>Tctl temperature</source><translation>Tctl sıcaklığı</translation></message>
+        <message><source>Socket power</source><translation>Soket gücü</translation></message>
+        <message><source>Clocks and Voltages</source><translation>Saatler ve voltajlar</translation></message>
+        <message><source>Supply Rails</source><translation>Besleme hatları</translation></message>
+        <message><source>Rail</source><translation>Hat</translation></message>
+        <message><source>Requested VID (V)</source><translation>İstenen VID (V)</translation></message>
+        <message><source>Measured voltage (V)</source><translation>Ölçülen voltaj (V)</translation></message>
+        <message><source>Current (A)</source><translation>Akım (A)</translation></message>
+        <message><source>Power (W)</source><translation>Güç (W)</translation></message>
+        <message><source>VRM (°C)</source><translation>VRM (°C)</translation></message>
+        <message><source>Cores</source><translation>Çekirdekler</translation></message>
+        <message><source>CCD0 L3 temperature</source><translation>CCD0 L3 sıcaklığı</translation></message>
+        <message><source>CCD1 L3 temperature</source><translation>CCD1 L3 sıcaklığı</translation></message>
+        <message><source>SMU slot</source><translation>SMU yuvası</translation></message>
+        <message><source>Temperature (°C)</source><translation>Sıcaklık (°C)</translation></message>
+        <message><source>Voltage (V)</source><translation>Voltaj (V)</translation></message>
+        <message><source>No new SMU sample received.</source><translation>Yeni SMU örneği alınamadı.</translation></message>
+        <message><source>Waiting for an SMU sample…</source><translation>SMU örneği bekleniyor…</translation></message>
+        <message><source>SMU telemetry paused.</source><translation>SMU telemetrisi duraklatıldı.</translation></message>
+        <message><source>Live SMU telemetry is disabled in this session.</source><translation>Bu oturumda canlı SMU telemetrisi devre dışı.</translation></message>
+        <message><source>pkexec or ryzen-co-helper is unavailable.</source><translation>pkexec veya ryzen-co-helper kullanılamıyor.</translation></message>
+        <message><source>The installed Ryzen helper does not support SMU telemetry.</source><translation>Kurulu Ryzen yardımcısı SMU telemetrisini desteklemiyor.</translation></message>
+        <message><source>SMU telemetry is unavailable. %1</source><translation>SMU telemetrisi kullanılamıyor. %1</translation></message>
+        <message><source>Invalid SMU telemetry response.</source><translation>Geçersiz SMU telemetri yanıtı.</translation></message>
+        <message><source>The Ryzen helper stopped unexpectedly.</source><translation>Ryzen yardımcısı beklenmedik şekilde durdu.</translation></message>
+        <message><source>Authorization was dismissed.</source><translation>Yetkilendirme iptal edildi.</translation></message>
+        <message><source>Polkit did not authorize SMU telemetry.</source><translation>Polkit, SMU telemetrisi için izin vermedi.</translation></message>
+        <message><source>SMU telemetry stream ended (exit code %1).</source><translation>SMU telemetri akışı sona erdi (çıkış kodu %1).</translation></message>
+        <message><source>Could not start the Ryzen helper. %1</source><translation>Ryzen yardımcısı başlatılamadı. %1</translation></message>
+        <message><source>Live</source><translation>Canlı</translation></message>
+        <message><source>No sample yet</source><translation>Henüz örnek yok</translation></message>
+        <message><source>Sample at %1</source><translation>Örnek zamanı %1</translation></message>
+        <message><source>Stale sample from %1 (PM table %2)</source><translation>%1 zamanındaki eski örnek (PM tablosu %2)</translation></message>
+        <message><source>The ryzen_smu driver was not found.</source><translation>ryzen_smu sürücüsü bulunamadı.</translation></message>
+        <message><source>The driver does not expose %1.</source><translation>Sürücü %1 dosyasını sunmuyor.</translation></message>
+        <message><source>Permission denied reading %1.</source><translation>%1 okumak için izin yetersiz.</translation></message>
+        <message><source>The PM table changed during reading. Waiting for the next sample.</source><translation>PM tablosu okuma sırasında değişti. Sonraki örnek bekleniyor.</translation></message>
+        <message><source>Read %1 bytes for the PM table version. Expected 4.</source><translation>PM tablo sürümü için %1 bayt okundu. Beklenen boyut 4 bayt.</translation></message>
+        <message><source>Unsupported PM table version. Expected 0x00621202.</source><translation>PM tablo sürümü desteklenmiyor. Beklenen sürüm 0x00621202.</translation></message>
+        <message><source>Read %1 bytes for the PM table. Expected 2452.</source><translation>PM tablosu için %1 bayt okundu. Beklenen boyut 2452 bayt.</translation></message>
+        <message><source>Could not read %1. %2</source><translation>%1 okunamadı. %2</translation></message>
+        <message><source>%1 / %2 W</source><translation>%1 / %2 W</translation></message>
     </context>
 </TS>

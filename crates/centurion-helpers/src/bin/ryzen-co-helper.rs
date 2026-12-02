@@ -20,6 +20,8 @@
 //!       read-only: one line of per-CPU VID volts / core watts + package watts
 //!       (ryzen_mon) every interval (500..10000 ms) until stdin reaches EOF.
 //!       The request line must end with '\n' so stdin can stay open.
+//!   {"op": "pm_telemetry_stream"}
+//!       read-only: one Fire Range PM table sample per second until stdin EOF.
 //!
 //! The SMU is driven natively (centurion_helpers::smu): family table, mailbox addresses and
 //! opcodes are fixed constants cross-checked against RyzenAdj, the answer is polled for at most
@@ -244,6 +246,24 @@ fn monitor_stream(p: &Map<String, Value>) -> Value {
     json!({"ok": true, "stream_end": true})
 }
 
+fn pm_telemetry_stream() -> Value {
+    let stop_at = stream::monitor_deadline();
+    let mut pending = Vec::new();
+    let mut delay_ms = 1;
+    while stream::wait_stdin(delay_ms, &mut pending).is_some() {
+        let started = Instant::now();
+        if started >= stop_at {
+            return json!({"ok": true, "stream_end": true, "renew": true});
+        }
+        let sample = centurion_helpers::pmtable::telemetry();
+        if !stream::emit_line(&json!({"pm": sample})) {
+            break;
+        }
+        delay_ms = 1000_u64.saturating_sub(started.elapsed().as_millis() as u64).max(1);
+    }
+    json!({"ok": true, "stream_end": true})
+}
+
 fn run() -> Value {
     let req = match stream::read_request_line(MAX_STDIN_BYTES) { Ok(v) => v, Err(e) => return e };
     let Some(obj) = req.as_object() else {
@@ -272,6 +292,7 @@ fn run() -> Value {
             json!({"ok": false, "dry_run": true, "error": format!("invalid request: {m}")}));
     }
     if op == "monitor_stream" { return monitor_stream(params); }
+    if op == "pm_telemetry_stream" { return pm_telemetry_stream(); }
     if matches!(op, "read_curve" | "probe") {
         if op == "probe" {
             if let Some(r) = refuse_during_calibration() { return r; }

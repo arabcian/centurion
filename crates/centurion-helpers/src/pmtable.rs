@@ -5,7 +5,9 @@
 
 use serde_json::{json, Value};
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, Read};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const DIR: &str = "/sys/kernel/ryzen_smu_drv";
 const MAX_TABLE_BYTES: usize = 4096;
@@ -167,11 +169,199 @@ pub fn sample() -> Value {
     json!({"version": version_label, "layout": layout.name, "limits": limits})
 }
 
+const FIRE_RANGE_VERSION: u32 = 0x0062_1202;
+const FIRE_RANGE_SIZE: usize = 0x994;
+
+fn read_snapshot<R: Read>(mut open: impl FnMut() -> io::Result<R>) -> io::Result<Vec<u8>> {
+    let mut retries = 2;
+    loop {
+        let mut raw = Vec::new();
+        match open().and_then(|mut file| file.read_to_end(&mut raw)) {
+            Ok(_) => return Ok(raw),
+            // The driver reports EAGAIN when a continuation belongs to an old
+            // generation. Reopen at offset zero and discard every partial byte.
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock && retries > 0 => retries -= 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+// Fire Range profile from arabcian/ryzen_smu scripts/monitor_cpu.py (88eb16b).
+// PPT Slow, STAPM, EDC value, socket power, L3 temperatures, SVI3 rails and
+// per-slot fields are candidate mappings. The UI carries that distinction.
+fn decode_fire_range(version: u32, raw: &[u8]) -> Value {
+    let version_label = format!("{version:#010x}");
+    if version != FIRE_RANGE_VERSION {
+        return json!({"error": "unsupported_version", "version": version_label});
+    }
+    if raw.len() != FIRE_RANGE_SIZE {
+        return json!({"error": "table_size", "version": version_label, "bytes": raw.len()});
+    }
+    let f = |offset: usize| f32::from_le_bytes(raw[offset..offset + 4].try_into().unwrap());
+    let pair = |limit: usize| json!({"value": f(limit + 4), "limit": f(limit)});
+    let rail = |base: usize| json!({
+        "vid": f(base), "voltage": f(base + 4), "current": f(base + 8),
+        "power": f(base + 12), "temperature": f(base + 16),
+    });
+    let cores: Vec<_> = (0..16).map(|slot| {
+        let offset = slot * 4;
+        json!({
+            "temperature": f(0x534 + offset), "voltage": f(0x4F4 + offset),
+            "c0": f(0x5F4 + offset), "cc1": f(0x634 + offset), "cc6": f(0x674 + offset),
+        })
+    }).collect();
+    json!({
+        "version": version_label,
+        "limits": {
+            "ppt_fast": pair(0x008), "ppt_slow": pair(0x010), "stapm": pair(0x000),
+            "tdc": pair(0x020), "edc": pair(0x0FC), "tctl": pair(0x028),
+        },
+        "socket_power": f(0x068),
+        "clocks": {"fclk": f(0x11C), "uclk": f(0x12C), "mclk": f(0x13C)},
+        "voltages": {
+            "vddcr_soc": f(0x0D8), "vdd_misc": f(0x0EC), "vddp": f(0x434),
+            "vddg_iod": f(0x40C), "vddg_ccd": f(0x414),
+        },
+        "rails": {"cpu": rail(0x0C0), "soc": rail(0x0D4), "misc": rail(0x0E8)},
+        "cores": cores,
+        "ccd0_l3": f(0x94C),
+        "ccd1_l3": f(0x950),
+    })
+}
+
+fn telemetry_io_error(error: io::Error, source: &str) -> Value {
+    let reason = match error.kind() {
+        io::ErrorKind::PermissionDenied => "permission",
+        io::ErrorKind::NotFound => "missing_file",
+        io::ErrorKind::WouldBlock => "stale_read",
+        _ => "read_failed",
+    };
+    json!({"error": reason, "source": source, "detail": error.to_string()})
+}
+
+/// A read-only snapshot for the SMU Telemetry tab.
+pub fn telemetry() -> Value {
+    let dir = Path::new(DIR);
+    if let Err(e) = fs::metadata(dir) {
+        if e.kind() == io::ErrorKind::NotFound {
+            return json!({"error": "missing_driver"});
+        }
+        return telemetry_io_error(e, DIR);
+    }
+    let version = match fs::read(dir.join("pm_table_version")) {
+        Ok(raw) => match raw.as_slice().try_into() {
+            Ok(bytes) => u32::from_le_bytes(bytes),
+            Err(_) => return json!({"error": "version_size", "bytes": raw.len()}),
+        },
+        Err(e) => return telemetry_io_error(e, "pm_table_version"),
+    };
+    if version != FIRE_RANGE_VERSION {
+        return decode_fire_range(version, &[]);
+    }
+    match read_snapshot(|| File::open(dir.join("pm_table"))) {
+        Ok(raw) => {
+            let mut sample = decode_fire_range(version, &raw);
+            if sample.get("error").is_none() {
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+                sample["sample_ms"] = json!(now.as_millis() as u64);
+            }
+            sample
+        }
+        Err(e) => {
+            let mut failure = telemetry_io_error(e, "pm_table");
+            failure["version"] = json!(format!("{version:#010x}"));
+            failure
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn table(v: &[f32]) -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() }
+
+    #[test]
+    fn fire_range_snapshot_offsets() {
+        let mut raw = vec![0; 0x994];
+        for (offset, value) in [
+            (0x000, 65.0f32), (0x004, 32.5), (0x008, 75.0), (0x00C, 34.875),
+            (0x010, 70.0), (0x014, 33.0), (0x020, 90.0), (0x024, 40.0),
+            (0x028, 100.0), (0x02C, 66.0), (0x068, 38.0),
+            (0x0C0, 1.25), (0x0C4, 1.125), (0x0C8, 24.0), (0x0CC, 27.0), (0x0D0, 50.0),
+            (0x0D4, 1.1875), (0x0D8, 1.0625), (0x0DC, 8.0), (0x0E0, 8.5), (0x0E4, 51.0),
+            (0x0E8, 0.9375), (0x0EC, 0.875), (0x0F0, 4.0), (0x0F4, 3.5), (0x0F8, 52.0),
+            (0x0FC, 125.0), (0x100, 60.0), (0x11C, 2067.0), (0x12C, 2800.0), (0x13C, 3000.0),
+            (0x40C, 0.875), (0x414, 0.90625), (0x434, 0.953125),
+            (0x4F4, 1.25), (0x534, 65.0), (0x5F4, 19.0), (0x634, 20.0), (0x674, 61.0),
+            (0x530, 1.125), (0x570, 75.0), (0x630, 52.0), (0x670, 8.0), (0x6B0, 40.0),
+            (0x94C, 58.0), (0x950, 59.0),
+        ] {
+            raw[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let decoded = decode_fire_range(0x0062_1202, &raw);
+        assert_eq!(decoded["version"], "0x00621202");
+        assert_eq!(decoded["limits"], json!({
+            "ppt_fast": {"limit": 75.0, "value": 34.875}, "ppt_slow": {"limit": 70.0, "value": 33.0},
+            "stapm": {"limit": 65.0, "value": 32.5}, "tdc": {"limit": 90.0, "value": 40.0},
+            "edc": {"limit": 125.0, "value": 60.0}, "tctl": {"limit": 100.0, "value": 66.0},
+        }));
+        assert_eq!(decoded["socket_power"], 38.0);
+        assert_eq!(decoded["clocks"], json!({"fclk": 2067.0, "uclk": 2800.0, "mclk": 3000.0}));
+        assert_eq!(decoded["voltages"], json!({
+            "vddcr_soc": 1.0625, "vdd_misc": 0.875, "vddp": 0.953125,
+            "vddg_iod": 0.875, "vddg_ccd": 0.90625,
+        }));
+        assert_eq!(decoded["rails"], json!({
+            "cpu": {"vid": 1.25, "voltage": 1.125, "current": 24.0, "power": 27.0, "temperature": 50.0},
+            "soc": {"vid": 1.1875, "voltage": 1.0625, "current": 8.0, "power": 8.5, "temperature": 51.0},
+            "misc": {"vid": 0.9375, "voltage": 0.875, "current": 4.0, "power": 3.5, "temperature": 52.0},
+        }));
+        assert_eq!(decoded["cores"].as_array().unwrap().len(), 16);
+        assert_eq!(decoded["cores"][0], json!({"temperature": 65.0, "voltage": 1.25, "c0": 19.0, "cc1": 20.0, "cc6": 61.0}));
+        assert_eq!(decoded["cores"][15], json!({"temperature": 75.0, "voltage": 1.125, "c0": 52.0, "cc1": 8.0, "cc6": 40.0}));
+        assert_eq!(decoded["ccd0_l3"], 58.0);
+        assert_eq!(decoded["ccd1_l3"], 59.0);
+    }
+
+    #[test]
+    fn fire_range_requires_exact_version_and_size() {
+        let raw = vec![0; 0x995];
+        assert_eq!(decode_fire_range(0x0062_0205, &raw[..0x994]),
+            json!({"error": "unsupported_version", "version": "0x00620205"}));
+        for size in [0x993, 0x995] {
+            assert_eq!(decode_fire_range(0x0062_1202, &raw[..size]),
+                json!({"error": "table_size", "version": "0x00621202", "bytes": size}));
+        }
+    }
+
+    #[test]
+    fn snapshot_reopens_after_eagain_in_the_middle() {
+        struct Chunks(std::vec::IntoIter<Result<u8, io::ErrorKind>>);
+        impl Read for Chunks {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                match self.0.next().transpose()? {
+                    Some(byte) => {
+                        buf[0] = byte;
+                        Ok(1)
+                    }
+                    None => Ok(0),
+                }
+            }
+        }
+        let mut opens = 0;
+        let raw = read_snapshot(|| {
+            opens += 1;
+            let reads = if opens == 1 {
+                vec![Ok(0xaa), Err(io::ErrorKind::WouldBlock)]
+            } else {
+                vec![Ok(0x11), Ok(0x22)]
+            };
+            Ok(Chunks(reads.into_iter()))
+        });
+        assert_eq!(raw.unwrap(), [0x11, 0x22]);
+        assert_eq!(opens, 2);
+    }
 
     #[test]
     fn desktop_head() {

@@ -9,6 +9,7 @@
 #include <QFontMetrics>
 #include "cosearchdialog.h"
 #include "ryzentab.h"
+#include "smutelemetrytab.h"
 #include "slotmap.h"
 #include "profilediff.h"
 #include "ryzenprofilediff.h"
@@ -55,6 +56,7 @@
 #include <QScrollArea>
 #include <QSet>
 #include <QStandardPaths>
+#include <QTabWidget>
 #include <QGridLayout>
 #include <QVBoxLayout>
 #include <climits>
@@ -306,7 +308,14 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     for (int c = 0; c < ccdCount_; ++c)
         if (layout_.cores.contains(c) && layout_.cores[c].size() != SLOTS_PER_CCD) mismatch << c;
 
-    auto *root = new QVBoxLayout(this);
+    auto *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    auto *tabs = new QTabWidget;
+    outer->addWidget(tabs);
+    curveControls_ = new QWidget;
+    tabs->addTab(curveControls_, tr("Curve Optimizer"));
+    tabs->addTab(new SmuTelemetryTab, tr("SMU Telemetry"));
+    auto *root = new QVBoxLayout(curveControls_);
     trial_ = new TrialBar(QStringLiteral("ryzen/trial"), TrialBar::Mode::Helper);
     root->addWidget(trial_);
     root->setContentsMargins(8, 6, 8, 6);
@@ -476,7 +485,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     connect(msrOn_, &QCheckBox::toggled, this, [this](bool on) {
         QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"),
                   QSettings::IniFormat).setValue("ryzen/msr_monitor", on);
-        if (on && isVisible()) startMsrStream(); else { stopMsrStream(); showMsr({}); }
+        if (on && curveControls_->isVisible()) startMsrStream(); else { stopMsrStream(); showMsr({}); }
     });
     hdr->addWidget(msrOn_);
     recordButton_ = new QPushButton(tr("Record telemetry…"));
@@ -677,6 +686,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     monTimer_ = new QTimer(this);
     monTimer_->setInterval(MONITOR_MS);
     connect(monTimer_, &QTimer::timeout, this, &RyzenTab::monitorTick);
+    connect(tabs, &QTabWidget::currentChanged, this, &RyzenTab::updateCurveMonitor);
 
     reloadProfiles();
     for (int c = 0; c < ccdCount_; ++c) activeCcds_.insert(c);
@@ -1130,6 +1140,15 @@ void RyzenTab::changeEvent(QEvent *e) {
 
 void RyzenTab::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
+    updateCurveMonitor();
+}
+
+void RyzenTab::updateCurveMonitor() {
+    if (!curveControls_->isVisible()) {
+        monTimer_->stop();
+        stopMsrStream();
+        return;
+    }
     updateVerified();
     updateParked();
     requestLiveOffsets();
@@ -1157,7 +1176,7 @@ void RyzenTab::requestLiveOffsets() {
 }
 
 void RyzenTab::refreshLiveOffsets() {
-    if (!liveReadPending_ || liveReadInFlight_ || busy_ || !isVisible()) return;
+    if (!liveReadPending_ || liveReadInFlight_ || busy_ || !curveControls_->isVisible()) return;
     liveReadPending_ = false;
     // Expire values from the previous read while preserving any manual edits.
     for (QLineEdit *field : std::exchange(liveCoFields_, {})) field->clear();
@@ -1462,7 +1481,7 @@ static QString findHwmon(const QStringList &names) {
 }
 
 void RyzenTab::monitorTick() {
-    if (!isVisible()) return;
+    if (!curveControls_->isVisible()) return;
     // Effective clock per CPU: /proc/cpuinfo "cpu MHz" is the kernel's APERF/MPERF sample on
     // x86 (what CoreFreq computes from the same counters), readable without root.
     QHash<int, double> mhz;
@@ -1706,8 +1725,10 @@ void RyzenTab::startMsrStream() {
             return;  // no re-prompt loop; untick and tick again to retry
         }
         // The helper's 4 h ceiling (or a crash after samples): carry on if still wanted.
-        if (msrGotSample_ && msrOn_->isChecked() && isVisible())
-            QTimer::singleShot(MONITOR_MS, this, [this] { if (msrOn_->isChecked() && isVisible() && !msrStream_) startMsrStream(); });
+        if (msrGotSample_ && msrOn_->isChecked() && curveControls_->isVisible())
+            QTimer::singleShot(MONITOR_MS, this, [this] {
+                if (msrOn_->isChecked() && curveControls_->isVisible()) startMsrStream();
+            });
     });
     connect(p, &QProcess::errorOccurred, p, [self, this, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;

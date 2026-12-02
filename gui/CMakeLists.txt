@@ -58,6 +58,7 @@ add_executable(centurion
     src/deviceinfodialog.cpp src/deviceinfodialog.h
     src/fwattrtab.cpp    src/fwattrtab.h
     src/ryzentab.cpp     src/ryzentab.h
+    src/smutelemetrytab.cpp src/smutelemetrytab.h
     src/cosearchdialog.cpp src/cosearchdialog.h
     src/costrategy.cpp src/costrategy.h
     src/coevidence.cpp src/coevidence.h
