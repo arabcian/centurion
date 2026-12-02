@@ -222,7 +222,11 @@ pub fn require(req: &Value) -> Result<(), Value> {
     match decide(pin_set, grant().as_ref(), uid, |pid, start| on_chain(ppid, pid, start), req, |d| list.iter().any(|x| x == d)) {
         Ok(Verdict::Allow) => Ok(()),
         Ok(Verdict::Approve(d)) => approve(uid, d).map_err(|e| json!({"ok": false, "error": format!("could not record the approval: {e}")})),
-        Err(why) => Err(locked_reply(why)),
+        Err(why) => {
+            let mut reply = locked_reply(why);
+            if why == APPROVAL_REQUIRED { reply["scene_approval_required"] = json!(true); }
+            Err(reply)
+        }
     }
 }
 

@@ -54,6 +54,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QSignalBlocker>
+#include <QSet>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
@@ -414,6 +415,31 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
         const auto refresh = [this, tree, all, gameHistory] {
             tree->clear(); QHash<QString,QTreeWidgetItem*> groups;
             auto events = stepHistory_;
+            QSet<QString> liveIds;
+            for (const auto &event : stepHistory_) liveIds.insert(event.id);
+            QList<QJsonObject> recent;
+            diagsrc::scanSavedLog(diagsrc::SavedLog::SceneTransactions, 512LL << 10,
+                [&](const QString &line, bool) {
+                    const auto record = QJsonDocument::fromJson(line.toUtf8()).object();
+                    const auto id = record["transaction_id"].toString();
+                    if (id.isEmpty() || !record["t"].isDouble()) return false;
+                    if (!liveIds.contains(id)) {
+                        recent.append(record);
+                        if (recent.size() > 100) recent.removeFirst();
+                    }
+                    return true;
+                });
+            for (const auto &record : recent) {
+                const auto id = record["transaction_id"].toString();
+                const auto scene = record["scene"].toString();
+                const auto time = QDateTime::fromSecsSinceEpoch(record["t"].toInteger()).toString(Qt::ISODate);
+                events.append(StepEvent{time, id, scene, {}, record["outcome"].toString(), record["trigger"].toString()});
+                for (const auto &value : record["components"].toArray()) {
+                    const auto component = value.toObject();
+                    events.append(StepEvent{time, id, scene, component["step"].toString(),
+                                            component["state"].toString(), component["detail"].toString()});
+                }
+            }
             const auto data = diagsrc::readRecord(gameHistory, 256 * 1024);
             if (data) {
                 const auto records = QJsonDocument::fromJson(*data).array();
@@ -426,10 +452,10 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
                     events.append(StepEvent{time, QStringLiteral("game-launch-%1").arg(i), record["scene"].toString(),
                                             {}, record["ok"].toBool() ? QStringLiteral("returned_unverified") : QStringLiteral("partial"), source});
                 }
-                std::stable_sort(events.begin(), events.end(), [](const StepEvent &a, const StepEvent &b) {
-                    return QDateTime::fromString(a.time, Qt::ISODate) < QDateTime::fromString(b.time, Qt::ISODate);
-                });
             }
+            std::stable_sort(events.begin(), events.end(), [](const StepEvent &a, const StepEvent &b) {
+                return QDateTime::fromString(a.time, Qt::ISODate) < QDateTime::fromString(b.time, Qt::ISODate);
+            });
             for(const auto &e:events) {
                 const bool routine = e.state=="running" || e.state=="returned_ok" || e.state=="deferred_running" || e.state=="restoring" || e.state=="restore_returned_ok";
                 if(!all->isChecked() && routine) continue;
@@ -438,7 +464,7 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
                 QString label=scenes::outcomeLabel(e.state);
                 if(e.state=="returned_ok" || e.state=="returned_unverified" || e.state=="deferred_returned_unverified")label=tr("Returned (not verified)");
                 if(e.step.isEmpty()){group->setText(2,label); if (!e.detail.isEmpty()) {group->setText(3,e.detail); group->setData(0,Qt::UserRole,e.detail);} if(e.state=="partial" || e.state=="partial_rollback" || e.state=="interrupted")group->setForeground(2,QColor(theme::WARN));}
-                else {auto *item=new QTreeWidgetItem(group,{e.time.section('T',1),e.step,label,e.detail.section('\n',0,0)}); item->setToolTip(3,e.detail); item->setData(0,Qt::UserRole,e.detail); if(e.state=="failed" || e.state=="restore_failed" || e.state=="deferred_failed")item->setForeground(2,QColor(theme::DANGER));}
+                else {auto *item=new QTreeWidgetItem(group,{e.time.section('T',1),e.step,label,e.detail.section('\n',0,0)}); item->setToolTip(3,e.detail); item->setData(0,Qt::UserRole,e.detail); if(e.state=="failed" || e.state=="approval_required" || e.state=="restore_failed" || e.state=="deferred_failed")item->setForeground(2,QColor(theme::DANGER));}
             }
             if(tree->topLevelItemCount()) tree->topLevelItem(tree->topLevelItemCount()-1)->setExpanded(true);
         };

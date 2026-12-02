@@ -333,7 +333,8 @@ QString OptimizeTab::configFile() {
 // Read the same root-owned record the apply helper uses. Older records
 // contain only the validated values; newer ones also record the submitted
 // values when validation adjusted them.
-bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &values) {
+bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &values, bool *partial) {
+    if (partial) *partial = false;
     if (!validPresetName(name) || values.isEmpty()) return false;
     const QString path = storeFile(name);
     const QFileInfo info(path);
@@ -346,7 +347,14 @@ bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &values) {
     if (!approved.isObject()) return false;
     const auto submitted = record.value(QStringLiteral("submitted_values_json"));
     if (submitted.isUndefined()) return approved.toObject() == values;
-    return submitted.isString() && QJsonDocument::fromJson(submitted.toString().toUtf8()).object() == values;
+    if (!submitted.isString() || QJsonDocument::fromJson(submitted.toString().toUtf8()).object() != values) return false;
+    if (partial) {
+        const auto stored = approved.toObject();
+        for (auto it = values.constBegin(); it != values.constEnd(); ++it) {
+            if (!stored.contains(it.key())) { *partial = true; break; }
+        }
+    }
+    return true;
 }
 
 QString OptimizeTab::gamePreset() const {
@@ -524,7 +532,7 @@ void OptimizeTab::buildUi() {
     auto *pl = new QGridLayout(pbox);
     pl->setHorizontalSpacing(6);
     presetCombo_ = new QComboBox;
-    presetCombo_->setToolTip(tr("✓ Saved preset · Approved applies to the current preset values."));
+    presetCombo_->setToolTip(tr("✓ Saved preset · Approval covers the stored values. System availability is checked when applied."));
     presetCombo_->setMinimumWidth(160);
     auto *bLoad = new QPushButton(QCoreApplication::translate("OptimizeTab", "Load")), *bSave = new QPushButton(QCoreApplication::translate("OptimizeTab", "Save as…")), *bDel = new QPushButton(QCoreApplication::translate("OptimizeTab", "Delete"));
     bDel->setObjectName("btnDanger");
@@ -2522,8 +2530,10 @@ QString OptimizeTab::presetDisplayName(const QString &name, bool *approved) cons
     bool fresh = false;
     if (storeHas(name)) {
         const QJsonObject values = presetObject(name).value(QStringLiteral("values")).toObject();
-        fresh = storeFresh(name, values);
-        if (fresh) label.prepend(QStringLiteral("[%1]  ").arg(tr("Approved")));
+        bool partial = false;
+        fresh = storeFresh(name, values, &partial);
+        if (fresh) label.prepend(QStringLiteral("[%1]  ").arg(partial ? tr("Approved with omissions") : tr("Approved")));
+        else label.prepend(QStringLiteral("[%1]  ").arg(tr("Approval needs review")));
     }
     if (approved) *approved = fresh;
     return saved ? presetstorage::label(label) : label;
@@ -4256,6 +4266,8 @@ void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, 
         }
         QString msg = tr("Applied: %1 file(s) written").arg(written);
         if (skipped) msg += tr(", %1 not available").arg(skipped);
+        const auto omitted = res.value("approval_omitted_keys").toArray();
+        if (!omitted.isEmpty()) msg += tr(" · %1 setting(s) omitted from the approved copy").arg(omitted.size());
         if (refused) msg += tr(", %1 refused by the kernel (IRQ/PCI, expected)").arg(refused);
         if (res.contains(QStringLiteral("guard")))
             msg += tr(" · pressure guard watching %1 memory/writeback setting(s) for %2 s")
@@ -4268,7 +4280,7 @@ void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, 
             verified &= !key.isEmpty() && values.contains(key) && !covered.contains(key) && tunejournal::status(receipt) == tunereceipt::Status::Match;
             covered.insert(key);
         }
-        verified &= covered.size() == values.size();
+        verified &= covered.size() == values.size() && omitted.isEmpty();
         if (!verified) msg += tr(" · not fully verified");
         showStatus(msg, verified ? theme::OK : theme::WARN, 10000);
         if (!errors.isEmpty()) QMessageBox::warning(this, tr("Apply"), tr("Some settings failed:\n\n%1").arg(errors.join('\n')));

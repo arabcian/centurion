@@ -64,7 +64,7 @@ public:
     bool tuningActive() const { return active_; }
     QString gamePreset() const;
     /// The root-owned approved copy of `name` exists and still holds `values`.
-    static bool storeFresh(const QString &name, const QJsonObject &values);
+    static bool storeFresh(const QString &name, const QJsonObject &values, bool *partial = nullptr);
 
     static QString presetsDir();
     static QString configFile();

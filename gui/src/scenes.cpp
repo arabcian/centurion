@@ -78,6 +78,7 @@ QString outcomeLabel(const QString &state) {
     if (state == "deferred_running") return QCoreApplication::translate("SceneEngine", "Deferred GPU step running");
     if (state == "deferred_superseded") return QCoreApplication::translate("SceneEngine", "Deferred GPU step superseded");
     if (state == "deferred_skipped" || state == "skipped") return QCoreApplication::translate("SceneEngine", "Skipped");
+    if (state == "approval_required") return QCoreApplication::translate("SceneEngine", "Approval required");
     if (state == "deferred_failed" || state == "failed") return QCoreApplication::translate("SceneEngine", "Failed");
     if (state == "deferred_returned_unverified") return QCoreApplication::translate("SceneEngine", "Deferred GPU helper returned success; verification unavailable");
     if (state == "restoring") return QCoreApplication::translate("SceneEngine", "Restoring");
@@ -1361,7 +1362,8 @@ void SceneEngine::addStep(const QString &what, Step step) {
 
 void SceneEngine::helper(const QString &name, const QJsonObject &req, Done done,
                          std::function<QString(const QJsonObject &)> describe, std::uint64_t cpuLease) {
-    auto callback = [done, describe](const privileged::Result &r) {
+    auto callback = [this, done, describe](const privileged::Result &r) {
+        if (r.json.value("scene_approval_required").toBool()) stepDisposition_ = QStringLiteral("approval_required");
         if (!r.ok()) { done(false, r.message().isEmpty() ? QStringLiteral("failed") : r.message()); return; }
         done(true, describe ? describe(r.json) : QString());
     };
@@ -1802,6 +1804,8 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                     }
                     if (const int n = restore.value("deferred").toInt(); n > 0)
                         exceptions << QStringLiteral("%1 obsolete settings could not be restored yet").arg(n);
+                    for (const auto &key : r.json.value("approval_omitted_keys").toArray())
+                        note(key.toString(), tr("omitted from the approved preset"));
                     if (!exceptions.isEmpty()) {
                         incomplete_ = true;
                         stepDisposition_ = QStringLiteral("partial");
@@ -1825,6 +1829,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             const QJsonObject values = p.value("values").toObject();
             if (OptimizeTab::storeFresh(c.name, values)) { run(req); return; }
             if (!approveSteps_) {
+                stepDisposition_ = QStringLiteral("approval_required");
                 done(false, tr("Preset '%1' needs approval. Apply the scene once from the unlocked window.").arg(c.name));
                 return;
             }
@@ -1961,7 +1966,7 @@ void SceneEngine::next() {
     step.apply([this, step](bool ok, const QString &msg) {
         ok_ &= ok;
         QString state = ok ? QStringLiteral("returned_ok") : QStringLiteral("failed");
-        if (ok && !stepDisposition_.isEmpty()) state = stepDisposition_;
+        if (stepDisposition_ == QStringLiteral("approval_required") || (ok && !stepDisposition_.isEmpty())) state = stepDisposition_;
         else if (ok && (msg.startsWith("skipped") || msg.startsWith("left alone"))) state = QStringLiteral("skipped");
         if (state == QStringLiteral("skipped")) incomplete_ = true;
         emitStep(step.name, state, msg);

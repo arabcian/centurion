@@ -1497,26 +1497,36 @@ fn preset_name(s: &str) -> Option<String> {
 fn preset_file(name: &str) -> Option<String> { preset_name(name).map(|n| format!("{PRESET_DIR}/{n}.json")) }
 
 /// The approved values of a preset; they are validated again knob by knob when applied.
-fn store_preset(name: &str) -> Result<Map<String, Value>, String> {
+fn preset_omissions(record: &Value, approved: &Map<String, Value>) -> Vec<String> {
+    let submitted = record["submitted_values_json"].as_str()
+        .and_then(|text| serde_json::from_str::<Map<String, Value>>(text).ok());
+    submitted.into_iter().flatten()
+        .filter_map(|(key, _)| (!approved.contains_key(&key)).then_some(key)).collect()
+}
+
+fn store_preset(name: &str) -> Result<(Map<String, Value>, Vec<String>), String> {
     let file = preset_file(name).ok_or("invalid preset name")?;
     let text = read_root_file(&file, 256 * 1024).ok_or_else(|| format!(
-        "preset '{name}' is not approved (save it in Centurion → Optimizations, or run: centurion-gamemode APPROVE '{name}')"))?;
+        "preset '{name}' has no readable approved copy (save it in Centurion → Optimizations)"))?;
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("preset '{name}': {e}"))?;
-    v["values"].as_object().cloned().ok_or_else(|| format!("preset '{name}' has no values"))
+    let values = v["values"].as_object().cloned().ok_or_else(|| format!("preset '{name}' has no values"))?;
+    let omitted = preset_omissions(&v, &values);
+    Ok((values, omitted))
 }
 
 fn op_apply_preset(req: &Value, scene_apply: bool) -> Value {
     let mode = if scene_apply { "manual" } else { req["mode"].as_str().unwrap_or("manual") };
-    let mut values = match req["preset"].as_str() {
-        Some(n) => match store_preset(n) { Ok(m) => m, Err(e) => return json!({"ok": false, "error": e}) },
+    let (mut values, omitted) = match req["preset"].as_str() {
+        Some(n) => match store_preset(n) { Ok(record) => record, Err(e) => return json!({"ok": false, "error": e}) },
         // No preset + replace (a scene that resets tuning): restore what the previous preset had set.
-        None if req["preset"].is_null() && (scene_apply || (mode == "manual" && req["replace"].as_bool() == Some(true))) => Map::new(),
+        None if req["preset"].is_null() && (scene_apply || (mode == "manual" && req["replace"].as_bool() == Some(true))) => (Map::new(), Vec::new()),
         None => return json!({"ok": false, "error": "preset must be a name"}),
     };
     let stripped = strip_auto_home(&req["preset"], &mut values);
     let parked = if mode == "game" && req["soft_park"].as_bool().unwrap_or(false) { tune::soft_park_values(&mut values) } else { None };
     let mut r = apply_with(&values, req, scene_apply);
     if let (Some(role), true) = (parked, r.is_object()) { r["parked"] = json!(role); }
+    if !omitted.is_empty() { r["approval_omitted_keys"] = json!(omitted); }
     note_stripped(r, stripped)
 }
 
@@ -2047,6 +2057,14 @@ mod tests {
         assert!(guard_payload(&guard_request(&keys, &base, &applied[..1])).is_none());
         assert!(guard_payload(&json!({"op": GUARD_OP, "keys": keys, "base": [1.0], "applied": []})).is_none());
     }
+    #[test]
+    fn approval_omissions_exclude_normalized_and_legacy_values() {
+        let record = json!({"values": {"kept": "1"}, "submitted_values_json": r#"{"kept":1,"omitted":2}"#});
+        let approved = record["values"].as_object().unwrap();
+        assert_eq!(preset_omissions(&record, approved), vec!["omitted"]);
+        assert!(preset_omissions(&json!({"values": approved}), approved).is_empty());
+    }
+
     #[test]
     fn preset_names() {
         assert!(preset_name("Gaming 2").is_some());

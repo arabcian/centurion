@@ -215,6 +215,8 @@ fn report(tag: &str, v: &Value) -> bool {
             log!("  {}: {}", e["key"].as_str().unwrap_or("?"), e["error"].as_str().unwrap_or(""));
         }
     }
+    let omitted: Vec<_> = v["approval_omitted_keys"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if !omitted.is_empty() { log!("centurion-gamemode {tag}: omitted from approved preset: {}", omitted.join(", ")); }
     if !ok { log!("centurion-gamemode {tag}: {}", v["error"].as_str().unwrap_or("failed")); }
     ok
 }
@@ -996,6 +998,10 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
                         }
                     }
                     return Err(details.join("; "));
+                }
+                let omitted: Vec<_> = v["approval_omitted_keys"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+                if !omitted.is_empty() {
+                    return Err(format!("preset applied with settings omitted from approval: {}", omitted.join(", ")));
                 }
                 let mut out = match c { Err(()) => "originals restored".to_owned(), Ok(n) => format!("\"{n}\"") };
                 // Same note as the GUI scene step: written, but read back differently.
