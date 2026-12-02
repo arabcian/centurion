@@ -1,4 +1,8 @@
 #include "unlock.h"
+#include <QElapsedTimer>
+#include <QFile>
+#include <QTimer>
+#include <QMap>
 #include "fancurvedialog.h"
 #include "fanassist.h"
 #include "privileged.h"
@@ -154,6 +158,9 @@ FanCurveDialog::FanCurveDialog(const QString &helper, const QString &profile, QW
     table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     v->addWidget(table_, 1);
 
+    response_ = new QLabel;
+    response_->setWordWrap(true);
+    v->addWidget(response_);
     status_ = new QLabel;
     status_->setWordWrap(true);
     status_->setTextFormat(Qt::RichText);
@@ -259,17 +266,90 @@ void FanCurveDialog::load() {
     });
 }
 
+// Use the owning Lenovo driver for all channels, including non-contiguous fan4.
+static QMap<QString, int> responseReadings() {
+    auto read = [](const QString &path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readLine().trimmed() : QByteArray{};
+    };
+    QMap<QString, int> out;
+    const QDir chips("/sys/class/hwmon");
+    for (const auto &entry : chips.entryList({"hwmon*"}, QDir::Dirs)) {
+        const QDir chip(chips.filePath(entry));
+        const auto name = read(chip.filePath("name"));
+        if (name != "lenovo_wmi_other" && name != "k10temp") continue;
+        for (const auto &node : chip.entryList({name == "k10temp" ? "temp*_input" : "fan*_input"}, QDir::Files)) {
+            QString key = node.section('_', 0, 0);
+            if (name == "k10temp") {
+                key = QString::fromLatin1(read(chip.filePath(key + "_label")));
+                if (!key.startsWith("Tccd")) continue;
+            }
+            bool ok = false;
+            int value = read(chip.filePath(node)).toInt(&ok);
+            if (ok) out.insert(key, value);
+        }
+    }
+    return out;
+}
+
+void FanCurveDialog::measureResponse(const QMap<QString, int> &baseline) {
+    auto *timer = new QTimer(this);
+    responseTimer_ = timer;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    connect(timer, &QTimer::timeout, this,
+            [this, timer, elapsed, baseline, first = QMap<QString, int>{},
+             recent = QMap<QString, QList<int>>{}]() mutable {
+        const int seconds = int(elapsed.elapsed() / 1000);
+        const auto values = responseReadings();
+        QStringList lines;
+        for (auto it = baseline.begin(); it != baseline.end(); ++it) {
+            const auto key = it.key();
+            if (!values.contains(key)) {
+                recent.remove(key);
+                lines << tr("%1: unavailable").arg(key);
+                continue;
+            }
+            const int v = values[key];
+            if (key.startsWith("Tccd")) {
+                lines << tr("%1: %2 → %3 °C").arg(key).arg(it.value()/1000.0).arg(v/1000.0);
+                continue;
+            }
+            auto &window = recent[key];
+            window.append(v);
+            if (window.size() > 5) window.removeFirst();
+            if (!first.contains(key) && qAbs(v - it.value()) >= 100) first[key] = seconds;
+            QString line = tr("%1: %2 → %3 RPM").arg(key).arg(it.value()).arg(v);
+            if (first.contains(key)) line += tr(", response at %1 s").arg(first[key]);
+            if (window.size() == 5) {
+                const auto bounds = std::minmax_element(window.cbegin(), window.cend());
+                if (*bounds.second - *bounds.first <= 100)
+                    line += tr(", stable %1–%2 RPM").arg(*bounds.first).arg(*bounds.second);
+            }
+            lines << line;
+        }
+        response_->setText(tr("Measured after apply (%1 s)\n%2").arg(seconds).arg(lines.join("  ·  ")));
+        if (seconds >= 60) { timer->stop(); timer->deleteLater(); responseTimer_ = nullptr; }
+    });
+    timer->start(1000);
+}
+
 void FanCurveDialog::apply() {
     if (!unlock::Manager::instance().unlocked()) return;
     const QVector<int> lv = curve_->levels();
     QJsonArray a;
     for (int x : lv) a << x;
     setBusy(true);
+    if (responseTimer_) { delete responseTimer_; responseTimer_ = nullptr; }
+    response_->clear();
+    const auto baseline = responseReadings();
     status("Writing the fan table…");
-    privileged::run(helper_, QJsonObject{{"fan_table", "set"}, {"levels", a}}, this, [this](const privileged::Result &r) {
+    privileged::run(helper_, QJsonObject{{"fan_table", "set"}, {"levels", a}}, this, [this, baseline](const privileged::Result &r) {
         if (r.ok()) {
             takeReply(r.json);
             status("Written and verified.", theme::OK);
+            if (!baseline.isEmpty()) measureResponse(baseline);
+            else response_->setText(tr("Fan response sensors unavailable."));
         } else {
             status("Write failed: " + r.message(), theme::DANGER);
         }

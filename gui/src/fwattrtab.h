@@ -7,6 +7,7 @@
 #include <QWidget>
 
 class QLabel;
+class QPlainTextEdit;
 class QPushButton;
 class QTabWidget;
 class QTimer;
@@ -53,6 +54,7 @@ private:
     void showStatus(const QString &msg, int timeoutMs = 3000);
     int snapped(const Row &r) const;
 
+    QPlainTextEdit *comparison_;
     QList<Row> rows_;
     QLabel *banner_, *status_;
     // CPU PL1 tau, read-only row in the CPU box (legion-gpu-helper status "pl1_tau_s").

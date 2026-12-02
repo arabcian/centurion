@@ -54,7 +54,7 @@ fn cached_ctgp_cap() -> Option<i64> {
 }
 
 fn probe_ctgp_cap(cache: bool) -> i64 {
-    if let Some((_, maxp)) = nvidia_power_limits().filter(|&(_, m)| m > DYN_BOOST_MAX) {
+    if let Some((_, maxp, _)) = nvidia_power_limits().filter(|&(_, m, _)| m > DYN_BOOST_MAX) {
         let cap = (maxp - DYN_BOOST_MAX).max(CTGP_MIN);
         // Root-owned dir + atomic O_EXCL/O_NOFOLLOW write: never through a symlink someone planted there.
         if cache && crate::secure_dir("/var/cache/centurion").is_ok() { let _ = crate::write_root_file(CTGP_CACHE, cap.to_string().as_bytes()); }
@@ -503,7 +503,7 @@ fn dgpu_runtime_status() -> Option<String> {
 /// including at login, with the app still hidden in the tray. Bounded by a
 /// timeout because nvidia-smi can hang on a wedged GPU, and this runs as root
 /// inside a pkexec call the GUI is waiting on.
-fn nvidia_power_limits() -> Option<(i64, i64)> {
+fn nvidia_power_limits() -> Option<(i64, i64, Option<f64>)> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -525,7 +525,10 @@ fn nvidia_power_limits() -> Option<(i64, i64)> {
     let grab = |label: &str| text.lines().find(|l| l.contains(label))
         .and_then(|l| l.split(':').nth(1)).and_then(|v| v.split_whitespace().next())
         .and_then(|n| n.parse::<f64>().ok()).map(|f| f as i64);
-    Some((grab("Min Power Limit")?, grab("Max Power Limit")?))
+    let current = text.lines().filter_map(|line| line.split_once(':'))
+        .filter(|(key, _)| key.trim() == "Current Power Limit")
+        .find_map(|(_, value)| value.trim().strip_suffix(" W")?.trim().parse::<f64>().ok());
+    Some((grab("Min Power Limit")?, grab("Max Power Limit")?, current))
 }
 
 // ── read one knob (through its owning channel) ──────────────────────────────
@@ -651,9 +654,9 @@ pub fn status(want_envelope: bool) -> Value {
         vals.insert(f.key.into(), o);
     }
     // cTGP recommended envelope from nvidia-smi (advisory, opt-in).
-    if let Some((minp, maxp)) = want_envelope.then(nvidia_power_limits).flatten() {
+    if let Some((minp, maxp, current)) = (want_envelope && dgpu_runtime_status().as_deref() == Some("active")).then(nvidia_power_limits).flatten() {
         let ceil = vals.get("boost_up").and_then(|v| v["value"].as_i64()).unwrap_or(25);
-        out["envelope"] = json!({"gpu_min_w": minp, "gpu_max_w": maxp, "ctgp_max_w": (maxp - ceil).max(minp), "ctgp_min_w": minp});
+        out["envelope"] = json!({"gpu_current_w": current, "gpu_min_w": minp, "gpu_max_w": maxp, "ctgp_max_w": (maxp - ceil).max(minp), "ctgp_min_w": minp});
     }
     out["values"] = Value::Object(vals);
     // CPU PL1 tau (WMAE 0x01070000), shown read-only: the firmware has it (20-160 s in the steps of Intel's

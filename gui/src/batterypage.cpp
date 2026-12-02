@@ -120,6 +120,19 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     root->addWidget(muted(tr("Stretches on the charger while the battery still drained: the adapter could not carry the load "
                              "(a heavy scene on a small brick). The advice counts the last %1 days.").arg(batteryadvice::WINDOW_DAYS)));
 
+    usbEvents_ = table({tr("Observed"), tr("USB-C power"), tr("Battery")});
+    usbEvents_->setMaximumHeight(145);
+    for (const auto &event : data_.value("usb_power_events").toArray()) {
+        const auto o = event.toObject();
+        new QTreeWidgetItem(usbEvents_, {o["time"].toString(), o["ports"].toString(), o["battery"].toString()});
+    }
+    usbEvents_->setVisible(usbEvents_->topLevelItemCount() > 0);
+    root->addWidget(usbEvents_);
+    auto *usbTimer = new QTimer(this);
+    connect(usbTimer, &QTimer::timeout, this, &BatteryPage::sampleUsbPower);
+    usbTimer->start(5000);
+    sampleUsbPower();
+
     auto *row = new QHBoxLayout;
     row->addStretch(1);
     auto *reset = new QPushButton(QStringLiteral("Reset scene statistics"));
@@ -143,6 +156,48 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
         timer_->start(TICK_MS);
         QTimer::singleShot(20000, this, [this] { sampleCapacity(); tick(); });
     }
+}
+
+void BatteryPage::sampleUsbPower() {
+    auto read = [](const QString &path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readLine()).trimmed() : QString{};
+    };
+    const QDir supplies("/sys/class/power_supply");
+    QStringList ports;
+    bool online = false;
+    for (const auto &name : supplies.entryList({"ucsi-source-psy*"}, QDir::Dirs)) {
+        const QDir port(supplies.filePath(name));
+        const QString state = read(port.filePath("online"));
+        QString description = name.section(':', -1) + " ";
+        if (state == "1") {
+            online = true;
+            description += tr("online") + " " + read(port.filePath("usb_type")).section('[', -1).section(']', 0, 0);
+            for (const auto &key : {QStringLiteral("voltage_max"), QStringLiteral("current_max")}) {
+                bool ok = false;
+                double value = read(port.filePath(key)).toDouble(&ok);
+                if (ok && value > 0) description += tr(" · max %1 %2").arg(value / 1e6).arg(key == "voltage_max" ? "V" : "A");
+            }
+        } else description += state == "0" ? tr("offline") : tr("unknown");
+        ports << description;
+    }
+    if (ports.isEmpty() && lastUsbState_.isEmpty()) return;
+    const auto battery = sysinfo::batteryState();
+    const QString summary = ports.isEmpty() ? tr("No UCSI supplies") : ports.join(" / ");
+    const QString signature = summary + (online ? battery.status : QString{});
+    if (signature == lastUsbState_) return;
+    lastUsbState_ = signature;
+    const QString stamp = QDateTime::currentDateTime().toString(Qt::ISODate);
+    QString detail = battery.status;
+    if (battery.capacity >= 0) detail += tr(" (%1%)").arg(battery.capacity);
+    auto events = data_.value("usb_power_events").toArray();
+    events.prepend(QJsonObject{{"time", stamp}, {"ports", summary}, {"battery", detail}});
+    while (events.size() > 100) events.removeLast();
+    data_["usb_power_events"] = events;
+    save();
+    usbEvents_->insertTopLevelItem(0, new QTreeWidgetItem({stamp, summary, detail}));
+    while (usbEvents_->topLevelItemCount() > 100) delete usbEvents_->takeTopLevelItem(100);
+    usbEvents_->show();
 }
 
 BatteryPage::~BatteryPage() { if (dirty_) save(); }

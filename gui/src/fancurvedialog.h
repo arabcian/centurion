@@ -4,6 +4,8 @@
 // steps. Reads/writes through legion-profile-helper {"fan_table": ...}.
 #include <QDialog>
 #include <QVector>
+#include <QMap>
+class QTimer;
 
 class QLabel;
 class QPushButton;
@@ -44,6 +46,9 @@ class FanCurveDialog : public QDialog {
 public:
     FanCurveDialog(const QString &helper, const QString &profile, QWidget *parent = nullptr);
 private:
+    void measureResponse(const QMap<QString, int> &baseline);
+    QTimer *responseTimer_ = nullptr;
+    QLabel *response_;
     void load();
     void apply();
     void refreshTable();
