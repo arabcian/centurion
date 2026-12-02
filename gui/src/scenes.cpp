@@ -1239,6 +1239,7 @@ void SceneEngine::recoverGameScene(const QString &generation, bool orphan) {
     orphanPruneActive_ = true;
     operations::notifyChanged();
     auto *process = new QProcess(this);
+    consolelog::watch(process);
     const auto complete = [this, process](bool ok) {
         const auto detail = QString::fromUtf8(process->readAllStandardError()).trimmed();
         process->deleteLater();

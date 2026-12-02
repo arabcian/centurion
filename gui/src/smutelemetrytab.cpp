@@ -1,5 +1,6 @@
 #include "smutelemetrytab.h"
 
+#include "consolelog.h"
 #include "privileged.h"
 #include "simulationguard.h"
 #include "sysinfo.h"
@@ -229,7 +230,9 @@ void SmuTelemetryTab::startStream() {
     helperError_.clear();
 
     // The root helper can outlive this widget. Stdin EOF ends sampling.
-    auto *process = stream_ = new QProcess(QCoreApplication::instance());
+    auto *process = new QProcess(QCoreApplication::instance());
+    consolelog::watch(process);
+    stream_ = process;
     connect(process, &QProcess::readyReadStandardOutput, this, [this, process] {
         while (process->canReadLine()) {
             const auto reply = QJsonDocument::fromJson(process->readLine(64 * 1024)).object();
