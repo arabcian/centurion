@@ -381,6 +381,7 @@ fn run() -> Value {
     if gated { if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; } }
     if writes { if let Some(r) = centurion_helpers::refuse_during_calibration() { return r; } }
     let _lock = match writes.then(|| centurion_helpers::helper_lock("legion-profile-helper")).transpose() { Ok(l) => l, Err(e) => return json!({"ok": false, "error": e}) };
+    if writes { if let Some(r) = centurion_helpers::refuse_during_calibration() { return r; } }
     if let Some(op) = obj.get("fan_table") {
         return match op.as_str() {
             Some(op) => centurion_helpers::fan_table::handle(op, obj.get("levels")),

@@ -20,13 +20,15 @@ SYS = Path('/sys')
 def read(path):
     try:
         return path.read_text().strip()
-    except OSError:
+    except (OSError, UnicodeError):
         return ''
 
 
 def numeric(path):
-    value = read(path)
-    return int(value) if value.lstrip('-').isdigit() else None
+    try:
+        return int(read(path))
+    except ValueError:
+        return None
 
 
 def sensors():
@@ -35,6 +37,11 @@ def sensors():
                    key=lambda p: read(p / 'name') == 'lenovo_wmi_other', reverse=True)
     for chip in chips:
         name = read(chip / 'name')
+        device = chip / 'device'
+        display = read(device / 'class').startswith('0x03')
+        if display or name in ('amdgpu', 'nouveau', 'nvidia'):
+            if not display or read(device / 'power/runtime_status') != 'active':
+                continue
         for node in chip.glob('fan*_input'):
             label = node.name.split('_')[0]
             if name not in ('yogafan', 'lenovo_wmi_other'):

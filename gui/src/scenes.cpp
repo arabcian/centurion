@@ -1565,9 +1565,20 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     {
         const StateLock writeLock(QStringLiteral("scene-write.lock"), true);
         if (writeLock.contended) {
+            // Process rules are sampled again by their timer. An old observation
+            // must never be replayed after its expected power profile is gone.
+            if (rulePending_ && nextTrigger_ == QStringLiteral("automatic process rule")) {
+                nextAuto_ = false;
+                nextTrigger_.clear();
+                return;
+            }
+            const bool automatic = std::exchange(nextAuto_, false);
+            const QString trigger = std::exchange(nextTrigger_, QString());
             busy_ = true;
-            QTimer::singleShot(250, this, [this, s, expectedGeneration] {
+            QTimer::singleShot(250, this, [this, s, expectedGeneration, automatic, trigger] {
                 busy_ = false;
+                nextAuto_ = automatic;
+                nextTrigger_ = trigger;
                 start(s, expectedGeneration);
             });
             return;

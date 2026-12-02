@@ -72,11 +72,15 @@ pub fn validate(p: &Param, v: &str) -> Result<String, String> {
             if !ok { return Err(format!("{}: absolute path of letters, digits, / _ . - only", p.name)); }
             // The driver dumps video memory there at suspend: the directory and every parent must be
             // root-owned, and a world-writable one sticky (/var/tmp passes, a user's directory does not).
-            if !root_dir_chain(Path::new(v)) {
+            let real = std::fs::canonicalize(v).map_err(|e| format!("{}: {v}: {e}", p.name))?;
+            let canonical = real.to_str().filter(|s| s.len() <= 200 &&
+                s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/_.-".contains(&b)))
+                .ok_or_else(|| format!("{}: resolved path is not a valid module option", p.name))?;
+            if !root_dir_chain(&real) {
                 return Err(format!("{}: {v} must be an existing directory that only root controls (root-owned, \
                                     not writable by other users unless sticky, like /var/tmp)", p.name));
             }
-            Ok(v.into())
+            Ok(canonical.into())
         }
         Kind::Dwords => {
             let ok = !v.is_empty() && v.len() <= 512 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b"_=;,".contains(&b))
@@ -90,8 +94,7 @@ pub fn validate(p: &Param, v: &str) -> Result<String, String> {
 /// rename or replace entries in.
 fn root_dir_chain(dir: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
-    let Ok(real) = std::fs::canonicalize(dir) else { return false };
-    real.ancestors().all(|d| std::fs::metadata(d).is_ok_and(|m| {
+    dir.ancestors().all(|d| std::fs::symlink_metadata(d).is_ok_and(|m| {
         m.is_dir() && m.uid() == 0
             && (m.mode() & 0o020 == 0 || m.gid() == 0)
             && (m.mode() & 0o002 == 0 || m.mode() & 0o1000 != 0)
@@ -388,38 +391,28 @@ pub fn set(values: &Map<String, Value>) -> Result<usize, String> {
 /// Everything else in the text — other modules, unknown or invalid options, `install` / `alias` /
 /// `blacklist` lines — is dropped. A later occurrence of an option replaces the earlier one.
 pub fn parse_saved(text: &str) -> Map<String, Value> {
+    parse_saved_with_catalog(text, &[])
+}
+
+fn parse_saved_with_catalog(text: &str, catalog: &[Discovered]) -> Map<String, Value> {
     let mut out = Map::new();
-    for l in text.lines() {
-        let l = l.split('#').next().unwrap_or("").trim();
-        let mut w = l.split_whitespace();
-        if w.next() != Some("options") { continue; }
-        let Some(module) = w.next().map(|m| m.replace('-', "_")) else { continue };
-        for kv in w {
-            let Some((k, v)) = kv.split_once('=') else { continue };
-            let Some(p) = find(k).filter(|p| p.module == module) else { continue };
-            if let Ok(v) = validate(p, v.trim_matches('"')) { out.insert(k.to_owned(), json!(v)); }
-        }
+    for (module, key, raw) in modprobe_options(text) {
+        let value = if let Some(p) = find(&key).filter(|p| p.module == module) {
+            validate(p, &raw)
+        } else if let Some(p) = unique(catalog, &key).filter(|p| p.module == module) {
+            validate_dynamic(p, &raw)
+        } else {
+            continue;
+        };
+        if let Ok(value) = value { out.insert(key, json!(value)); }
     }
     out
 }
 
-/// Restore from a backup: rebuilds Centurion's file from the options of `text` that pass validation.
-/// Returns how many were written; with none, the current file is left as it is.
+/// Restore only validated options, serialized with both settings editors.
 pub fn restore_from(text: &str) -> Result<usize, String> {
-    let mut values = parse_saved(text);
-    let catalog = discover();
-    for line in text.lines() {
-        let mut tokens = line.split('#').next().unwrap_or("").split_whitespace();
-        if tokens.next()!=Some("options") { continue; }
-        let Some(module)=tokens.next().map(|s|s.replace('-',"_")) else {continue};
-        for kv in tokens {
-            let Some((key,value))=kv.split_once('=') else {continue};
-            if find(key).is_some() {continue;}
-            if let Some(p)=unique(&catalog,key).filter(|p|p.module==module) {
-                if let Ok(v)=validate_dynamic(p,value) { values.insert(key.to_owned(),json!(v)); }
-            }
-        }
-    }
+    let _lock = crate::helper_lock("nvreg-options")?;
+    let values = parse_saved_with_catalog(text, &discover());
     if values.is_empty() { return Ok(0); }
     set(&values)
 }
@@ -472,6 +465,15 @@ mod tests {
         assert!(validate_dynamic(unique(&catalog,"NVreg_Text").unwrap(),"/tmp/x").is_err());
         assert_eq!(validate_dynamic(unique(&catalog,"Flag").unwrap(),"Y").unwrap(),"1");
     }
+    #[test]
+    fn restore_reads_continuations_and_quoted_dynamic_values() {
+        let catalog = parse_modinfo("nvidia", "NVreg_Test:(uint)");
+        let options = "options nvidia NVreg_EnableMSI=Y \\\n NVreg_Test=\"0x2\"";
+        let parsed = parse_saved_with_catalog(options, &catalog);
+        assert_eq!(parsed["NVreg_Test"], "2");
+        assert_eq!(parsed["NVreg_EnableMSI"], "1");
+    }
+
     #[test]
     fn validation() {
         let d = find("NVreg_DynamicPowerManagement").unwrap();

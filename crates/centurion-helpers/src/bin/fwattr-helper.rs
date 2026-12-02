@@ -160,7 +160,9 @@ fn write_verified(targets: &[&Target]) -> Vec<Option<String>> {
                 .map(|e| format!("write failed: {e}"));
         }
         std::thread::sleep(SETTLE * (pass + 1));
-        todo.retain(|&i| {
+        // Re-read the entire batch. Retrying one coupled power limit can
+        // change a neighbour that had already matched on the first pass.
+        todo = order.iter().copied().filter(|&i| {
             let t = targets[i];
             match read_i64(&t.real) {
                 Some(b) if b == t.value => { out[i] = None; false }
@@ -174,7 +176,7 @@ fn write_verified(targets: &[&Target]) -> Vec<Option<String>> {
                     true
                 }
             }
-        });
+        }).collect();
         if todo.is_empty() { break; }
     }
     out
@@ -202,6 +204,7 @@ fn run() -> Value {
     let req = match req { Value::Object(mut o) if o.get("batch").is_some_and(Value::is_array) => o.remove("batch").unwrap_or_default(), v => v };
     if let Some(r) = centurion_helpers::refuse_during_calibration() { return r; }
     let _lock = match centurion_helpers::helper_lock("fwattr-helper") { Ok(l) => l, Err(e) => return json!({"ok": false, "error": e}) };
+    if let Some(r) = centurion_helpers::refuse_during_calibration() { return r; }
     match &req {
         Value::Array(items) => {
             if items.len() > MAX_BATCH {

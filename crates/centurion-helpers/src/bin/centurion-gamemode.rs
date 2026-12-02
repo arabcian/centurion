@@ -858,8 +858,11 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
         let r = pkexec_helper(&format!("{HELPER_DIR}/legion-profile-helper"),
                               &json!({"profile": p, "handler": platform_profile_node()}))
             .and_then(|v| if v["ok"] != true { Err(v["error"].as_str().unwrap_or("failed").to_owned()) }
-                          else { v["effective"].as_str().map(str::to_owned).ok_or_else(|| format!(
-                              "profile written but not verified: {}", v["readback_error"].as_str().unwrap_or("no readback"))) });
+                          else { match v["effective"].as_str() {
+                              Some(actual) if actual == p => Ok(actual.to_owned()),
+                              Some(actual) => Err(format!("requested {p}, firmware reports {actual}")),
+                              None => Err(format!("profile written but not verified: {}", v["readback_error"].as_str().unwrap_or("no readback"))),
+                          } });
         line("power profile", r);
     }
 
@@ -1090,13 +1093,8 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
     // 7. user command — as the user, no shell, detached
     if let Some(cmd) = s["command"].as_str().map(str::trim).filter(|c| !c.is_empty()) {
         // Same quoting rules as the GUI (QProcess::splitCommand).
-        let argv = split_command(cmd);
-        if !argv.is_empty() {
-            let mut c = Command::new(&argv[0]);
-            c.args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-            unsafe { c.pre_exec(|| { libc::setsid(); Ok(()) }); }
-            line("command", c.spawn().map(|_| argv[0].clone()).map_err(|e| format!("{}: {e}", argv[0])));
-        }
+        let result = run_scene_command(cmd, |req| pkexec_helper(&format!("{HELPER_DIR}/tune-helper"), req), superseded);
+        line("command", result);
     }
 
     if superseded() { return false; }
@@ -1509,6 +1507,23 @@ fn split_command(cmd: &str) -> Vec<String> {
     }
     if !tmp.is_empty() { args.push(tmp); }
     args
+}
+
+fn run_scene_command(cmd: &str, authorize: impl FnOnce(&Value) -> Result<Value, String>,
+                     superseded: impl FnOnce() -> bool) -> Result<String, String> {
+    let argv = split_command(cmd);
+    let program = argv.first().ok_or("empty command")?;
+    let reply = authorize(&json!({"op": "scene_command", "command": cmd, "scene": true}))?;
+    if reply["ok"] != true {
+        return Err(reply["error"].as_str().unwrap_or("command not approved").to_owned());
+    }
+    if superseded() { return Err("scene changed during command approval".into()); }
+    let mut child = Command::new(program);
+    child.args(&argv[1..]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    unsafe { child.pre_exec(|| { libc::setsid(); Ok(()) }); }
+    let mut child = child.spawn().map_err(|e| e.to_string())?;
+    std::thread::spawn(move || { let _ = child.wait(); });
+    Ok(program.clone())
 }
 
 static CHILD: AtomicI32 = AtomicI32::new(0);
@@ -1957,6 +1972,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn command_requires_approval_for_the_exact_scene_payload() {
+        let cmd = "/bin/true";
+        let approve = |req: &Value| {
+            assert_eq!(*req, json!({"op": "scene_command", "command": cmd, "scene": true}));
+            Ok(json!({"ok": true}))
+        };
+        assert!(run_scene_command(cmd, approve, || false).is_ok());
+        assert!(run_scene_command(cmd, approve, || true).is_err());
+        assert!(run_scene_command(cmd, |_| Ok(json!({"ok": false})), || false).is_err());
+        assert!(run_scene_command(cmd, |_| Err("helper unavailable".into()), || false).is_err());
     }
 
     #[test]
