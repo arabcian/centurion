@@ -31276,5 +31276,14 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Read %1 bytes for the PM table. Expected 2452.</source><translation>PM tablosu için %1 bayt okundu. Beklenen boyut 2452 bayt.</translation></message>
         <message><source>Could not read %1. %2</source><translation>%1 okunamadı. %2</translation></message>
         <message><source>%1 / %2 W</source><translation>%1 / %2 W</translation></message>
+        <message><source>Sensor groups</source><translation>Sensör grupları</translation></message>
+        <message><source>Show or hide sensor groups</source><translation>Sensör gruplarını göster veya gizle</translation></message>
+        <message><source>Reset to default</source><translation>Varsayılana sıfırla</translation></message>
+        <message><source>L3 temperatures</source><translation>L3 sıcaklıkları</translation></message>
+        <message><source>candidate</source><translation>aday</translation></message>
+        <message><source>Collapse or expand</source><translation>Daralt veya genişlet</translation></message>
+        <message><source>Hide this group</source><translation>Bu grubu gizle</translation></message>
+        <message><source>Meas. (V)</source><translation>Ölçülen (V)</translation></message>
+        <message><source>Slot</source><translation>Yuva</translation></message>
     </context>
 </TS>
