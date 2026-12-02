@@ -4330,12 +4330,28 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
             <translation>Experimental dalındaki yenilikler · 18 Kasım – 2 Aralık 2026</translation>
         </message>
         <message>
-            <source>Ryzen CPU Curve and SMU Telemetry</source>
-            <translation>Ryzen İşlemci Eğrisi ve SMU Telemetrisi</translation>
+            <source>Ryzen CPU Curve layout and live readings</source>
+            <translation>Ryzen İşlemci Eğrisi yerleşimi ve canlı ölçümler</translation>
         </message>
         <message>
-            <source>See temperature, boost, peak clock and package power in the Live telemetry panel. The read-only SMU Telemetry tab highlights key readings and adapts its tables to the window width.</source>
-            <translation>Sıcaklığı, Boost durumunu, en yüksek frekansı ve paket gücünü Canlı telemetri panelinde görebilirsiniz. Salt okunur SMU Telemetrisi sekmesi temel ölçümleri öne çıkarır ve tabloları pencere genişliğine göre düzenler.</translation>
+            <source>The Live telemetry panel groups temperature, boost, peak clock and package power. It shows which limits are active and how long they have been active since monitoring started. On smaller windows, the controls stack and the page scrolls.</source>
+            <translation>Canlı telemetri paneli sıcaklığı, Boost durumunu, en yüksek frekansı ve paket gücünü bir araya getirir. Etkin limitler ve izleme başladığından beri her limitte geçirilen süre gösterilir. Pencere daraldığında kontroller alt alta gelir ve sayfa kaydırılabilir.</translation>
+        </message>
+        <message>
+            <source>SMU Telemetry and PM table</source>
+            <translation>SMU Telemetrisi ve PM tablosu</translation>
+        </message>
+        <message>
+            <source>The read-only SMU Telemetry tab reads the supported ryzen_smu pm_table version 0x00621202. It shows power limits, clocks, voltages and core readings, marks tentative sensor mappings, and labels stale samples. Missing readings appear as a dash.</source>
+            <translation>Salt okunur SMU Telemetrisi sekmesi, ryzen_smu sürücüsünün desteklenen 0x00621202 sürümlü pm_table verisini okur. Güç limitleri, frekanslar, voltajlar ve çekirdek ölçümleri gösterilir. Aday sensör eşlemeleri ve eski örnekler işaretlenir. Alınamayan ölçümler çizgiyle gösterilir.</translation>
+        </message>
+        <message>
+            <source>Ryzen Curve Optimizer readback</source>
+            <translation>Ryzen Curve Optimizer ofset doğrulaması</translation>
+        </message>
+        <message>
+            <source>Read active offsets when opening the page or using Refresh live CO. Curve writes are checked against the values read back from the processor, and trials can restore the previous live curve.</source>
+            <translation>Sayfa açıldığında veya Canlı CO’yu yenile düğmesine basıldığında etkin ofsetler okunur. Yazılan ofsetler işlemciden geri okunarak doğrulanır ve deneme uygulamasında önceki etkin eğri geri yüklenebilir.</translation>
         </message>
         <message>
             <source>Game Launch scenes</source>

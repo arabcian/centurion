@@ -291,7 +291,7 @@ static void warnUnknownModel() {
 }
 
 // Change the ID for each new bulletin so earlier dismissals stay scoped to that bulletin.
-static const char WHATS_NEW_ID[] = "experimental-2026-12-02-v2";
+static const char WHATS_NEW_ID[] = "experimental-2026-12-02-v3";
 
 static QString whatsNewSettingsPath() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
@@ -301,8 +301,12 @@ static void showWhatsNew(QWidget *parent) {
     auto item = [](const QString &lead, const QString &rest) { return QStringLiteral("<li><b>%1</b> %2</li>").arg(lead.toHtmlEscaped(), rest.toHtmlEscaped()); };
     const QString html =
         QStringLiteral("<h3>%1</h3><ul>").arg(MainText::tr("Experimental updates · 18 November – 2 December 2026")) +
-        item(MainText::tr("Ryzen CPU Curve and SMU Telemetry"),
-             MainText::tr("See temperature, boost, peak clock and package power in the Live telemetry panel. The read-only SMU Telemetry tab highlights key readings and adapts its tables to the window width.")) +
+        item(MainText::tr("Ryzen CPU Curve layout and live readings"),
+             MainText::tr("The Live telemetry panel groups temperature, boost, peak clock and package power. It shows which limits are active and how long they have been active since monitoring started. On smaller windows, the controls stack and the page scrolls.")) +
+        item(MainText::tr("SMU Telemetry and PM table"),
+             MainText::tr("The read-only SMU Telemetry tab reads the supported ryzen_smu pm_table version 0x00621202. It shows power limits, clocks, voltages and core readings, marks tentative sensor mappings, and labels stale samples. Missing readings appear as a dash.")) +
+        item(MainText::tr("Ryzen Curve Optimizer readback"),
+             MainText::tr("Read active offsets when opening the page or using Refresh live CO. Curve writes are checked against the values read back from the processor, and trials can restore the previous live curve.")) +
         item(MainText::tr("Game Launch scenes"),
              MainText::tr("Review what ran at game start and exit, which steps need approval, and which preset will run after the last game closes.")) +
         item(MainText::tr("Keyboard lighting"),
