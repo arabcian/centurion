@@ -111,8 +111,7 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(6);
-    auto *intro = new QLabel(QStringLiteral(
-        "Each curve the tabs, scenes or game hooks applied, against the kernel errors logged while it was in effect "
+    auto *intro = new QLabel(tr("Each curve the tabs, scenes or game hooks applied, against the kernel errors logged while it was in effect "
         "(Monitor page's saved log). GPU curve ↔ NVIDIA Xid / GSP / D3cold; CPU curve ↔ machine checks and lockups. "
         "A curve that collects errors much faster than stock is the first thing to back off."));
     intro->setWordWrap(true);
@@ -121,8 +120,8 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
 
     table_ = new QTreeWidget;
     table_->setColumnCount(6);
-    table_->setHeaderLabels({QStringLiteral("Curve"), QStringLiteral("State"), QStringLiteral("In Effect"), QStringLiteral("Errors"),
-                             QStringLiteral("Per 10 h"), QStringLiteral("Last error")});
+    table_->setHeaderLabels({tr("Curve"), tr("State"), tr("In Effect"), tr("Errors"),
+                             tr("Per 10 h"), tr("Last error")});
     table_->setRootIsDecorated(false);
     table_->setAlternatingRowColors(true);
     for (int i = 0; i < 5; ++i) table_->header()->setSectionResizeMode(i, QHeaderView::ResizeToContents);
@@ -133,10 +132,10 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     note_->setTextFormat(Qt::RichText);
     root->addWidget(note_);
 
-    gpuReset_ = new QCheckBox(QStringLiteral("Take the GPU curve back to stock after an Xid while one is applied"));
-    gpuReset_->setToolTip(QStringLiteral("Xid 13/31/43/61/62/69/109/119/120 while a GPU curve is in effect: the curve is reset at once\n"
+    gpuReset_ = new QCheckBox(tr("Take the GPU curve back to stock after an Xid while one is applied"));
+    gpuReset_->setToolTip(tr("Xid 13/31/43/61/62/69/109/119/120 while a GPU curve is in effect: the curve is reset at once\n"
                                          "(not after Xid 79 / 154 — the card is gone then and the driver must not be touched)."));
-    cpuReset_ = new QCheckBox(QStringLiteral("Take the CPU curve back to stock after a machine check or lockup while one is applied"));
+    cpuReset_ = new QCheckBox(tr("Take the CPU curve back to stock after a machine check or lockup while one is applied"));
     gpuReset_->setChecked(guiIni().value("guard/gpu_reset", false).toBool());
     cpuReset_->setChecked(guiIni().value("guard/cpu_reset", false).toBool());
     connect(gpuReset_, &QCheckBox::toggled, this, [](bool on) { guiIni().setValue("guard/gpu_reset", on); });
@@ -144,8 +143,8 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     root->addWidget(gpuReset_);
     root->addWidget(cpuReset_);
     auto *row = new QHBoxLayout;
-    row->addWidget(new QLabel(QStringLiteral("<span style='color:%1'>Without these ticked, such an error only raises a notification naming the curve.</span>").arg(theme::MUTED)), 1);
-    auto *bRefresh = new QPushButton(QStringLiteral("Refresh"));
+    row->addWidget(new QLabel(tr("<span style='color:%1'>Without these ticked, such an error only raises a notification naming the curve.</span>").arg(theme::MUTED)), 1);
+    auto *bRefresh = new QPushButton(tr("Refresh"));
     connect(bRefresh, &QPushButton::clicked, this, &CurvePage::recompute);
     row->addWidget(bRefresh);
     root->addLayout(row);
@@ -297,11 +296,11 @@ void CurvePage::recompute() {
         }
         if (!values.isEmpty()) item->setToolTip(1, values.join(QLatin1Char('\n')));
         else if (state != QLatin1String("stock"))
-            item->setToolTip(1, QStringLiteral("Recorded before Centurion kept the values of each curve: only the name is known."));
+            item->setToolTip(1, tr("Recorded before Centurion kept the values of each curve: only the name is known."));
         table_->addTopLevelItem(item);
     }
     if (!table_->topLevelItemCount())
-        table_->addTopLevelItem(new QTreeWidgetItem({QStringLiteral("No curve history yet — it starts with the first curve applied after this update."),
+        table_->addTopLevelItem(new QTreeWidgetItem({tr("No curve history yet — it starts with the first curve applied after this update."),
                                                      QString(), QString(), QString(), QString(), QString()}));
     note_->setText(QStringLiteral("<span style='color:%1'>Now: GPU curve %2 · CPU curve %3%4</span>")
                        .arg(theme::MUTED, pretty(currentState("gpu")), pretty(currentState("cpu")),

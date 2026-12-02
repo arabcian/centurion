@@ -43,8 +43,8 @@ MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(par
     v->addWidget(status_);
 
     auto *h = new QHBoxLayout;
-    auto *reload = new QPushButton("Reload");
-    auto *edit = new QPushButton("Edit timings…");
+    auto *reload = new QPushButton(tr("Reload"));
+    auto *edit = new QPushButton(tr("Edit timings…"));
     edit->setToolTip("Change BIOS memory timings (Legion Pro 7 16AFR10H only). Applied on next boot.");
     connect(edit, &QPushButton::clicked, this, &MemoryDialog::openEditor);
     // Editor is mapped for one model only; hide it elsewhere (the helper refuses too).
@@ -55,7 +55,7 @@ MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(par
     edit->setVisible((dmi("product_version") + ' ' + dmi("product_family")).contains(QLatin1String("16AFR10H"))
                      && (dmi("bios_version").startsWith(QLatin1String("SMCN19WW"))
                          || dmi("bios_version").startsWith(QLatin1String("SMCN20WW"))));  // keep in step with AOD_VERIFIED_BIOS
-    auto *close = new QPushButton("Close");
+    auto *close = new QPushButton(tr("Close"));
     h->addWidget(reload);
     h->addWidget(edit);
     h->addStretch(1);
@@ -67,7 +67,7 @@ MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(par
 }
 
 void MemoryDialog::load() {
-    status_->setText("Reading SPD and memory controller…");
+    status_->setText(tr("Reading SPD and memory controller…"));
     privileged::run(helper_, QJsonObject{{"memory", "all"}}, this, [this](const privileged::Result &r) {
         if (!r.ok()) {
             status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::DANGER, r.message().toHtmlEscaped()));
@@ -157,7 +157,7 @@ void MemoryDialog::load() {
                     const int spdClk = mods[0].toObject().value(k).toObject().value("clk").toInt();
                     if (spdClk > 0 && run.value(rows[i].live).toInt() < spdClk) {
                         it->setForeground(tightened);
-                        it->setToolTip(QStringLiteral("Tighter than the module's JEDEC %1").arg(spdClk));
+                        it->setToolTip(tr("Tighter than the module's JEDEC %1").arg(spdClk));
                     }
                 }
                 table_->setItem(i, liveCol, it);
@@ -190,8 +190,7 @@ void MemoryDialog::openEditor() {
         dlg->setWindowTitle("Edit memory timings");
         dlg->resize(460, 680);
         auto *v = new QVBoxLayout(dlg);
-        auto *warn = new QLabel(QStringLiteral(
-            "<span style='color:%1'><b>Warning — memory overclocking.</b></span> These values are written to the BIOS "
+        auto *warn = new QLabel(tr("<span style='color:%1'><b>Warning — memory overclocking.</b></span> These values are written to the BIOS "
             "setup variable and applied on the <b>next boot</b>. Unstable timings can prevent the machine from booting, "
             "corrupt data, or damage hardware; this is not covered by warranty and you do it at your own risk.<br><br>"
             "If it does not boot: hold the power button 8–15 s to restore default overclocking settings. A backup of the "
@@ -202,7 +201,7 @@ void MemoryDialog::openEditor() {
         warn->setTextFormat(Qt::RichText);
         v->addWidget(warn);
         if (r.json.value("protected").toBool()) {
-            auto *pl = new QLabel(QStringLiteral("<span style='color:%1'><b>AMD Variable Protection is ON</b> — the firmware "
+            auto *pl = new QLabel(tr("<span style='color:%1'><b>AMD Variable Protection is ON</b> — the firmware "
                 "will refuse the write. Disable it in the BIOS advanced menu first; it cannot be changed from the OS.</span>")
                 .arg(theme::WARN));
             pl->setWordWrap(true);
@@ -210,7 +209,7 @@ void MemoryDialog::openEditor() {
             v->addWidget(pl);
         }
         if (r.json.value("pending").toBool()) {
-            auto *pd = new QLabel(QStringLiteral("<span style='color:%1'>A change written since the last boot is waiting for a "
+            auto *pd = new QLabel(tr("<span style='color:%1'>A change written since the last boot is waiting for a "
                 "reboot: the values below are the stored ones, not what is running.</span>").arg(theme::WARN));
             pd->setWordWrap(true);
             pd->setTextFormat(Qt::RichText);
@@ -243,16 +242,16 @@ void MemoryDialog::openEditor() {
         }
         area->setWidget(form);
         v->addWidget(area, 1);
-        auto *ack = new QCheckBox("I understand the risks");
+        auto *ack = new QCheckBox(tr("I understand the risks"));
         v->addWidget(ack);
         auto *h = new QHBoxLayout;
-        auto *apply = new QPushButton("Write to BIOS");
+        auto *apply = new QPushButton(tr("Write to BIOS"));
         apply->setObjectName("btnDanger");
         apply->setEnabled(false);
-        auto *cancel = new QPushButton("Cancel");
+        auto *cancel = new QPushButton(tr("Cancel"));
         // Undo of the last write: puts the backup taken before it back.
         if (const QString bk = r.json.value("backup").toString(); !bk.isEmpty()) {
-            auto *restore = new QPushButton("Restore previous…");
+            auto *restore = new QPushButton(tr("Restore previous…"));
             restore->setToolTip("Write back the variable as it was before the last change (" + bk + ").\n"
                                 "The current state is backed up first. Takes effect on the next boot.");
             h->addWidget(restore);

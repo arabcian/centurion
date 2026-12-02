@@ -28,7 +28,7 @@ Zone4Tab::Zone4Tab(QWidget *parent) : QWidget(parent) {
     v->setContentsMargins(8, 6, 8, 6);
     v->setSpacing(5);
 
-    auto *box = new QGroupBox("Keyboard Backlight (4 Zones)");
+    auto *box = new QGroupBox(tr("Keyboard Backlight (4 Zones)"));
     auto *g = new QGridLayout(box);
     g->setContentsMargins(10, 6, 10, 8);
     g->setHorizontalSpacing(10);
@@ -78,7 +78,7 @@ Zone4Tab::Zone4Tab(QWidget *parent) : QWidget(parent) {
     for (int i = 0; i < 4; ++i) {
         zone_[i] = new QPushButton;
         zone_[i]->setMinimumSize(fontMetrics().horizontalAdvance(QStringLiteral("#FFFFFF"))+18,fontMetrics().height()+20);
-        zone_[i]->setToolTip(QStringLiteral("Zone %1 (left to right) — click to pick its colour.").arg(i + 1));
+        zone_[i]->setToolTip(tr("Zone %1 (left to right) — click to pick its colour.").arg(i + 1));
         connect(zone_[i], &QPushButton::clicked, this, [this, i] { editZone(i); });
         zonesLayout_->addWidget(zone_[i],i/2,i%2);
     }
@@ -109,8 +109,8 @@ Zone4Tab::Zone4Tab(QWidget *parent) : QWidget(parent) {
     auto *bh = new QHBoxLayout;
     status_ = new QLabel;
     status_->setWordWrap(true);
-    off_ = new QPushButton("Lights off");
-    apply_ = new QPushButton("Apply");
+    off_ = new QPushButton(tr("Lights off"));
+    apply_ = new QPushButton(tr("Apply"));
     apply_->setDefault(true);
     bh->addWidget(status_, 1);
     bh->addWidget(off_);

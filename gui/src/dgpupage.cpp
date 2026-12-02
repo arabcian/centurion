@@ -362,18 +362,17 @@ DgpuPage::DgpuPage(QWidget *parent) : QWidget(parent) {
     verdict_ = new QLabel(QStringLiteral("…"));
     verdict_->setWordWrap(true);
     top->addWidget(verdict_, 1);
-    auto *bRefresh = new QPushButton(QStringLiteral("Refresh"));
+    auto *bRefresh = new QPushButton(tr("Refresh"));
     connect(bRefresh, &QPushButton::clicked, this, [this] { refresh(true); });
     top->addWidget(bRefresh, 0, Qt::AlignTop);
-    auto *bCopy = new QPushButton(QStringLiteral("Copy report"));
+    auto *bCopy = new QPushButton(tr("Copy report"));
     connect(bCopy, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(shown_); });
     top->addWidget(bCopy, 0, Qt::AlignTop);
     root->addLayout(top);
 
     // Master switch: pin the dGPU in D0 (workaround for a card that cannot wake from D3cold).
-    awake_ = new QCheckBox(QStringLiteral("Keep the dGPU awake"));
-    awake_->setToolTip(QStringLiteral(
-        "Turns runtime PM off for the NVIDIA GPU, its sibling functions and upstream port, and forbids D3cold, "
+    awake_ = new QCheckBox(tr("Keep the dGPU awake"));
+    awake_->setToolTip(tr("Turns runtime PM off for the NVIDIA GPU, its sibling functions and upstream port, and forbids D3cold, "
         "so the card is never powered down. Use it when the GPU fails to wake from D3cold "
         "(\"Unable to change power state from D3cold to D0\"). Survives reboots (udev rule); costs idle power."));
     awake_->setChecked(QFile::exists(QStringLiteral("/etc/centurion/dgpu-awake")));
@@ -431,8 +430,7 @@ DgpuPage::DgpuPage(QWidget *parent) : QWidget(parent) {
         closeProcess_->setEnabled(!closingProcess_ && item && item->data(0, Qt::UserRole).toInt() > 0);
     });
 
-    auto *hint = new QLabel(QStringLiteral(
-        "Looking at this page does not wake the GPU. For D3cold the GPU, every sibling function and "
+    auto *hint = new QLabel(tr("Looking at this page does not wake the GPU. For D3cold the GPU, every sibling function and "
         "the upstream port need power/control = auto and d3cold_allowed, and the driver needs NVreg_DynamicPowerManagement "
         "2 or 3. With all of that in place a GPU that stays awake is being used — the open-handles list shows by whom."));
     hint->setWordWrap(true);
@@ -502,7 +500,7 @@ void DgpuPage::setAwake(bool on) {
         if (!r.ok()) {
             const bool flag = QFile::exists(QStringLiteral("/etc/centurion/dgpu-awake"));
             if (flag != awake_->isChecked()) { const QSignalBlocker b(awake_); awake_->setChecked(flag); }
-            QMessageBox::warning(this, QStringLiteral("Keep the dGPU awake"), r.message());
+            QMessageBox::warning(this, tr("Keep the dGPU awake"), r.message());
         }
         refresh(false);
     });

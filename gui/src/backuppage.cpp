@@ -133,7 +133,7 @@ QHBoxLayout *folderRow(const QString &label, QLineEdit *edit, QWidget *owner, co
     auto *h = new QHBoxLayout;
     if (!label.isEmpty()) h->addWidget(new QLabel(label));
     h->addWidget(edit, 1);
-    auto *b = new QPushButton(QStringLiteral("Browse…"));
+    auto *b = new QPushButton(BackupPage::tr("Browse…"));
     QObject::connect(b, &QPushButton::clicked, owner, [edit, owner, title] {
         const QString d = QFileDialog::getExistingDirectory(owner, title, edit->text());
         if (!d.isEmpty()) { edit->setText(d); Q_EMIT edit->editingFinished(); }
@@ -159,7 +159,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     };
 
     // ── Centurion configuration ──
-    auto *cb = new QGroupBox(QStringLiteral("Centurion Configuration"));
+    auto *cb = new QGroupBox(tr("Centurion Configuration"));
     auto *cv = new QGridLayout(cb);
     cv->setContentsMargins(8, 6, 8, 6);
     cv->setHorizontalSpacing(theme::GAP_S);
@@ -190,15 +190,15 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     cfgFree_->setProperty("role", "muted");
     cv->addWidget(cfgFree_, configRow++, 1);
     auto *cr = new QHBoxLayout;
-    cfgProfile_ = new QCheckBox(QStringLiteral("System profile"));
+    cfgProfile_ = new QCheckBox(tr("System profile"));
     cfgProfile_->setChecked(st.value(QStringLiteral("config_profile"), true).toBool());
     cfgProfile_->setToolTip(distroprofile::profileAbout(distroprofile::family()));
-    cfgLogs_ = new QCheckBox(QStringLiteral("Logs"));
+    cfgLogs_ = new QCheckBox(tr("Logs"));
     cfgLogs_->setChecked(st.value(QStringLiteral("config_logs"), false).toBool());
-    cfgLogs_->setToolTip(QStringLiteral("Health / kernel-log history, the write log and the network-guard log."));
+    cfgLogs_->setToolTip(tr("Health / kernel-log history, the write log and the network-guard log."));
     cr->addWidget(cfgProfile_);
     cr->addWidget(cfgLogs_);
-    auto *ci = new QLabel(QStringLiteral("Scenes, presets, CPU/GPU curves, lighting, boot profiles, network-guard rules, calibration — one dated .tar.gz."));
+    auto *ci = new QLabel(tr("Scenes, presets, CPU/GPU curves, lighting, boot profiles, network-guard rules, calibration — one dated .tar.gz."));
     ci->setProperty("role", "muted");
     ci->setWordWrap(true);
     cr->addWidget(ci, 1);
@@ -246,15 +246,15 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     autoDays_->setSpecialValueText(QStringLiteral("off"));
     autoDays_->setSuffix(QStringLiteral(" days"));
     autoDays_->setValue(st.value(QStringLiteral("auto_days"), 7).toInt());
-    autoDays_->setToolTip(QStringLiteral("Centurion makes a configuration backup on its own when the newest one in the folder is this old\n"
+    autoDays_->setToolTip(tr("Centurion makes a configuration backup on its own when the newest one in the folder is this old\n"
                                          "(checked a few minutes after login and every 6 hours while it runs). Same options as Back up now."));
     autoKeep_ = new QSpinBox;
     autoKeep_->setRange(1, 99);
     autoKeep_->setValue(st.value(QStringLiteral("auto_keep"), 8).toInt());
-    autoKeep_->setToolTip(QStringLiteral("Only automatic backups (…-auto.tar.gz) are pruned; the ones you make by hand are never deleted."));
+    autoKeep_->setToolTip(tr("Only automatic backups (…-auto.tar.gz) are pruned; the ones you make by hand are never deleted."));
     ar->addWidget(new QLabel(tr("Every")));
     ar->addWidget(autoDays_);
-    ar->addWidget(new QLabel(QStringLiteral("keep newest")));
+    ar->addWidget(new QLabel(tr("keep newest")));
     ar->addWidget(autoKeep_);
     autoNote_ = new QLabel;
     autoNote_->setProperty("role", "muted");
@@ -266,7 +266,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     if (!experimental) v->addWidget(cb);
 
     // ── System image ──
-    auto *sb = new QGroupBox(QStringLiteral("System Image (tar of /)"));
+    auto *sb = new QGroupBox(tr("System Image (tar of /)"));
     auto *sv = new QVBoxLayout(sb);
     sv->setContentsMargins(8, 6, 8, 6);
     sv->setSpacing(4);
@@ -290,27 +290,27 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     levelRange(true);
     if (st.contains(QStringLiteral("level"))) level_->setValue(st.value(QStringLiteral("level")).toInt());
     connect(comp_, &QComboBox::currentIndexChanged, this, [levelRange] { levelRange(true); });
-    low_ = new QCheckBox(QStringLiteral("Low priority"));
+    low_ = new QCheckBox(tr("Low priority"));
     low_->setChecked(st.value(QStringLiteral("low_priority"), true).toBool());
-    low_->setToolTip(QStringLiteral("tar and the compressor run at nice 19 and the lowest I/O priority: the desktop stays responsive."));
-    verify_ = new QCheckBox(QStringLiteral("Verify"));
+    low_->setToolTip(tr("tar and the compressor run at nice 19 and the lowest I/O priority: the desktop stays responsive."));
+    verify_ = new QCheckBox(tr("Verify"));
     verify_->setChecked(st.value(QStringLiteral("verify"), true).toBool());
-    verify_->setToolTip(QStringLiteral("Reads the finished archive back (decompress + tar listing) and compares the entry count."));
-    home_ = new QCheckBox(QStringLiteral("Include /home"));
+    verify_->setToolTip(tr("Reads the finished archive back (decompress + tar listing) and compares the entry count."));
+    home_ = new QCheckBox(tr("Include /home"));
     home_->setChecked(st.value(QStringLiteral("include_home"), false).toBool());
     keep_ = new QSpinBox;
     keep_->setRange(0, 99);
     keep_->setSpecialValueText(QStringLiteral("all"));
     keep_->setValue(st.value(QStringLiteral("keep"), 0).toInt());
     keep_->setToolTip(tr("After a successful image, older image sets in this folder beyond this count are deleted. A set is a full image with its increments, removed whole."));
-    o->addWidget(new QLabel(QStringLiteral("Compression")));
+    o->addWidget(new QLabel(tr("Compression")));
     o->addWidget(comp_);
-    o->addWidget(new QLabel(QStringLiteral("Level")));
+    o->addWidget(new QLabel(tr("Level")));
     o->addWidget(level_);
     o->addWidget(low_);
     o->addWidget(verify_);
     o->addWidget(home_);
-    o->addWidget(new QLabel(QStringLiteral("Keep newest")));
+    o->addWidget(new QLabel(tr("Keep newest")));
     o->addWidget(keep_);
     o->addStretch(1);
     sv->addLayout(o);
@@ -353,7 +353,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     updateEncryptionUi();
 
     auto *er = new QHBoxLayout;
-    auto *el = new QLabel(QStringLiteral("Exclude"));
+    auto *el = new QLabel(tr("Exclude"));
     el->setAlignment(Qt::AlignTop);
     er->addWidget(el);
     // A saved list equal to the old built-in default was never edited: it follows this distribution's defaults.
@@ -363,8 +363,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     excludes_ = new QPlainTextEdit(savedExcludes);
     excludes_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     excludes_->setMinimumHeight(fontMetrics().lineSpacing() * 4 + 12);   // grows with the page; the archive list gives up the room
-    excludes_->setToolTip(QStringLiteral(
-        "One tar --exclude pattern per line. \"/proc/*\" (not \"/proc\") keeps the empty mount point,\n"
+    excludes_->setToolTip(tr("One tar --exclude pattern per line. \"/proc/*\" (not \"/proc\") keeps the empty mount point,\n"
         "so a restore onto a fresh disk can still mount /proc, /sys, /dev and /run.\n"
         "The archive being written, older backup-* images in the folder and swap files in use are always excluded."));
     er->addWidget(excludes_, 1);
@@ -405,8 +404,8 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     remindDays_->setSpecialValueText(QStringLiteral("off"));
     remindDays_->setSuffix(QStringLiteral(" days"));
     remindDays_->setValue(st.value(QStringLiteral("remind_days"), 30).toInt());
-    remindDays_->setToolTip(QStringLiteral("A notification when the newest system image in the folder is older than this (at most once a day)."));
-    rm->addWidget(new QLabel(QStringLiteral("Remind me when the newest image is older than")));
+    remindDays_->setToolTip(tr("A notification when the newest system image in the folder is older than this (at most once a day)."));
+    rm->addWidget(new QLabel(tr("Remind me when the newest image is older than")));
     rm->addWidget(remindDays_);
     remindNote_ = new QLabel;
     remindNote_->setProperty("role", "muted");
@@ -457,12 +456,12 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     bar_->setTextVisible(false);
     bar_->hide();
     pr->addWidget(bar_);
-    status_ = new QLabel(QStringLiteral("Idle."));
+    status_ = new QLabel(tr("Idle."));
     status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     status_->setWordWrap(true);
     pr->addWidget(status_, 1);
     auto *bAdd = action("Add file…", pr);
-    bAdd->setToolTip(QStringLiteral("List an archive that lives somewhere else (to verify or restore it)."));
+    bAdd->setToolTip(tr("List an archive that lives somewhere else (to verify or restore it)."));
     connect(bAdd, &QPushButton::clicked, this, [this] {
         const QString f = QFileDialog::getOpenFileName(this, QStringLiteral("Backup archive"), sysDir_->text(),
                                                        QStringLiteral("tar archives (*.tar *.tar.gz *.tgz *.tar.zst *.tar.xz *.tar.bz2 *.age);;All files (*)"));
@@ -471,7 +470,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
         refreshList();
         select(f);
     });
-    cancel_ = new QPushButton(QStringLiteral("Cancel"));
+    cancel_ = new QPushButton(tr("Cancel"));
     cancel_->setEnabled(false);
     connect(cancel_, &QPushButton::clicked, this, &BackupPage::cancel);
     pr->addWidget(cancel_);
@@ -864,7 +863,7 @@ void BackupPage::run(const QJsonObject &req, bool root, const QString &what, Don
 void BackupPage::cancel() {
     if (!proc_ || cancelling_) return;
     cancelling_ = true;
-    status_->setText(QStringLiteral("Cancelling…"));
+    status_->setText(tr("Cancelling…"));
     proc_->closeWriteChannel();
     // Still waiting for the password: the helper is not running yet, pkexec can be stopped.
     if (procRoot_ && final_.isEmpty() && lastElapsed_ == 0 && bar_->maximum() == 0) proc_->terminate();
@@ -982,10 +981,10 @@ void BackupPage::configRestore() {
         if (!str(mach, "product").isEmpty() && !here.isEmpty() && str(mach, "product") != here)
             text += QStringLiteral("<br><br><span style='color:%1'><b>This backup comes from another model (%2).</b> Firmware limits, "
                                    "curves and calibration from it may not suit this machine.</span>").arg(QLatin1String(theme::WARN), str(mach, "product").toHtmlEscaped());
-        QMessageBox box(QMessageBox::Question, QStringLiteral("Restore configuration"), text, QMessageBox::Cancel, this);
+        QMessageBox box(QMessageBox::Question, tr("Restore configuration"), text, QMessageBox::Cancel, this);
         box.setTextFormat(Qt::RichText);
-        box.addButton(QStringLiteral("Restore"), QMessageBox::AcceptRole);
-        if (box.exec() == QMessageBox::Cancel) { status_->setText(QStringLiteral("Idle.")); return; }
+        box.addButton(tr("Restore"), QMessageBox::AcceptRole);
+        if (box.exec() == QMessageBox::Cancel) { status_->setText(tr("Idle.")); return; }
         const bool hasRoot = num(c, "system") > 0;
         // 1. safety copy of what is here now, 2. root part (password; nothing changed if dismissed), 3. user part.
         run({{"op", "config_backup"}, {"dest_dir", QFileInfo(archive).absolutePath()}, {"include_profile", false},
@@ -1003,11 +1002,11 @@ void BackupPage::configRestore() {
                             for (const QJsonValue &d : u.value("commands_dropped").toArray())
                                 log(QStringLiteral("scene \"%1\": its Command step was not restored (re-enter it in the scene editor)").arg(d.toString()));
                             finished(QStringLiteral("Restored %1 user and %2 system file(s).").arg(num(u, "files")).arg(rootFiles), true);
-                            QMessageBox ask(QMessageBox::Information, QStringLiteral("Configuration restored"),
+                            QMessageBox ask(QMessageBox::Information, tr("Configuration restored"),
                                             QStringLiteral("Centurion has to restart to load the restored configuration."),
                                             QMessageBox::NoButton, this);
-                            ask.addButton(QStringLiteral("Later"), QMessageBox::RejectRole);
-                            auto *now = ask.addButton(QStringLiteral("Restart now"), QMessageBox::AcceptRole);
+                            ask.addButton(tr("Later"), QMessageBox::RejectRole);
+                            auto *now = ask.addButton(tr("Restart now"), QMessageBox::AcceptRole);
                             ask.exec();
                             if (ask.clickedButton() == now) theme::requestRestart();
                         });
@@ -1541,7 +1540,7 @@ void BackupPage::verifySelected() {
         }
         if (!r.value("ok").toBool()) {
             if (reached && !r.value("needs_key").toBool() && !r.value("cancelled").toBool()) rememberVerify(archive, false, str(r, "error"), identities.value(archive));
-            finished(QStringLiteral("%1 did NOT verify: %2").arg(QFileInfo(archive).fileName(), str(r, "error")), false);
+            finished(tr("%1 did NOT verify: %2").arg(QFileInfo(archive).fileName(), str(r, "error")), false);
             return;
         }
         rememberVerify(archive, true, QString(), identities.value(archive));
@@ -1705,16 +1704,16 @@ void BackupPage::systemRestore() {
             QStringLiteral("%1 will be unpacked over / — every file in the image replaces the one on this system, while it is running.\n"
                            "Files created after the image was made stay. Close other programs first and reboot afterwards.").arg(name)
                 + chainText + QStringLiteral("\n\nType RESTORE to continue:"), QLineEdit::Normal, QString(), &ok);
-        if (!ok || typed != QLatin1String("RESTORE")) { status_->setText(QStringLiteral("Restore cancelled.")); return; }
+        if (!ok || typed != QLatin1String("RESTORE")) { status_->setText(tr("Restore cancelled.")); return; }
     } else {
         const int n = QDir(target).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System).size();
-        if (QMessageBox::warning(this, QStringLiteral("Restore system image"),
+        if (QMessageBox::warning(this, tr("Restore system image"),
                 QStringLiteral("Unpack %1 into %2?\n\n%3").arg(name, target, n ? QStringLiteral("The directory is not empty (%1 entries): files in the image replace existing ones.").arg(n)
                                                                                  : QStringLiteral("The directory is empty.")) + chainText,
-                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) { status_->setText(QStringLiteral("Restore cancelled.")); return; }
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) { status_->setText(tr("Restore cancelled.")); return; }
     }
     QJsonObject req{{"op", "system_restore"}, {"archive", archive}, {"target", target}, {"confirm", target}, {"low_priority", false}};
-    if (archive.endsWith(QLatin1String(".age")) && !askSecret({archive}, &req)) { status_->setText(QStringLiteral("Restore cancelled.")); return; }
+    if (archive.endsWith(QLatin1String(".age")) && !askSecret({archive}, &req)) { status_->setText(tr("Restore cancelled.")); return; }
     log_->clear();
     run(req, true, QStringLiteral("Waiting for the administrator password…"), [this, target, name](const QJsonObject &r) {
             for (const QJsonValue &m : r.value("messages").toArray()) log(m.toString(), theme::WARN);

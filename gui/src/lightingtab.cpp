@@ -129,7 +129,7 @@ void KeyboardView::setKeyMap(const KeyMap &m) {
 
 void KeyboardView::updateToolTip() {
     if (!isEnabled()) { setToolTip(tr("Read-only keyboard layout")); return; }
-    setToolTip(QStringLiteral("Click a key to select it · drag to select several · Ctrl/Shift-click to add or remove")
+    setToolTip(tr("Click a key to select it · drag to select several · Ctrl/Shift-click to add or remove")
                + (phys_.isEmpty() ? QStringLiteral("\nLayout: controller matrix (unknown board)")
                                   : QStringLiteral("\nLayout: %1 · legends: %2")
                                         .arg(kblayout::formName(kblayout::formOf(map_)), kblayout::activeLayoutName()))
@@ -469,7 +469,7 @@ void LightingTab::buildUi() {
     elevate_->hide();
 
     // ── device: profile / brightness / logo ──
-    auto *dev = new QGroupBox("Keyboard");
+    auto *dev = new QGroupBox(tr("Keyboard"));
     auto *dl = new QHBoxLayout(dev);
     dl->setSpacing(5);
     profile_ = new QComboBox;
@@ -484,7 +484,7 @@ void LightingTab::buildUi() {
     bright_->setToolTip("Backlight brightness (0 = off). Applies immediately.");
     brightLabel_ = new QLabel("–");
     brightLabel_->setMinimumWidth(fontMetrics().horizontalAdvance(QStringLiteral("100%")) + 4);
-    logoCheck_ = new QCheckBox("Lid logo");
+    logoCheck_ = new QCheckBox(tr("Lid logo"));
     logoCheck_->setToolTip("Turns the LEGION logo on the lid on or off (its colour is set like a key below).");
     reloadBtn_ = mini("Reload", tr("Read the current lighting settings from the keyboard"));
     detectLayout_ = mini(tr("Detect layout again"), tr("Read the key map again if the keyboard has been replaced."));
@@ -505,7 +505,7 @@ void LightingTab::buildUi() {
     auto *mid = new QHBoxLayout;
     mid->setSpacing(5);
 
-    auto *kbBox = new QGroupBox("Layout");
+    auto *kbBox = new QGroupBox(tr("Layout"));
     layoutEditor_=kbBox;
     auto *kl = new QVBoxLayout(kbBox);
     kb_ = new KeyboardView;
@@ -559,7 +559,7 @@ void LightingTab::buildUi() {
     kl->addStretch(1);
     if (!theme::experimentalEnabled()) mid->addWidget(kbBox, 1);
 
-    auto *fxBox = new QGroupBox("Effects in This Profile");
+    auto *fxBox = new QGroupBox(tr("Effects in This Profile"));
     effectsEditor_=fxBox;
     if (theme::experimentalEnabled()) {
         fxBox->setMinimumWidth(260);
@@ -580,7 +580,7 @@ void LightingTab::buildUi() {
     listBtns->addStretch(1);
     fl->addLayout(listBtns);
 
-    editor_ = new QGroupBox("Effect");
+    editor_ = new QGroupBox(tr("Effect"));
     auto *eg = new QGridLayout(editor_);
     eg->setVerticalSpacing(4);
     eg->setColumnStretch(1, 1);
@@ -616,7 +616,7 @@ void LightingTab::buildUi() {
     auto *cl = new QVBoxLayout(colorRow_);
     cl->setContentsMargins(0, 0, 0, 0);
     cl->setSpacing(3);
-    random_ = new QCheckBox("Random colours");
+    random_ = new QCheckBox(tr("Random colours"));
     cl->addWidget(random_);
     auto *chipHost = new QWidget;
     chips_ = new QHBoxLayout(chipHost);
@@ -661,10 +661,10 @@ void LightingTab::buildUi() {
     budget_->setToolTip("The whole profile has to fit one 960-byte report to the controller. "
                         "Each colour group costs ~19 bytes, each key 2 — roughly 36 distinct colours "
                         "when every light is used.");
-    reset_ = new QPushButton("Factory reset profile");
+    reset_ = new QPushButton(tr("Factory reset profile"));
     reset_->setObjectName("btnDanger");
-    revert_ = new QPushButton("Revert");
-    apply_ = new QPushButton("Apply to profile");
+    revert_ = new QPushButton(tr("Revert"));
+    apply_ = new QPushButton(tr("Apply to profile"));
     apply_->setObjectName("btnAccent");
     apply_->setToolTip("Writes the effect list into the keyboard controller. It is stored there "
                        "(survives reboots and Windows), so apply when done rather than after every click.");
@@ -1054,7 +1054,7 @@ void LightingTab::write() {
 void LightingTab::factoryReset() {
     if (!canEditEffects()) return;
     const int p = editProfile_;
-    if (QMessageBox::warning(this, "Lighting", QStringLiteral("Put profile %1 back to its factory effects?").arg(p),
+    if (QMessageBox::warning(this, "Lighting", tr("Put profile %1 back to its factory effects?").arg(p),
                              QMessageBox::Reset | QMessageBox::Cancel) != QMessageBox::Reset || !canEditEffects())
         return;
     setBusy(true);
@@ -1257,7 +1257,7 @@ void LightingTab::refreshEditor() {
         cwRow_->setVisible(hasClockwise(e.type));
         colorRow_->setVisible(hasColorMode(e.type));
         keysLabel_->setText(e.allKeys() ? QStringLiteral("All lights") : QStringLiteral("%1 lights").arg(e.keys.size()));
-        editor_->setTitle(QStringLiteral("Effect %1").arg(i + 1));
+        editor_->setTitle(tr("Effect %1").arg(i + 1));
     } else {
         keysLabel_->clear();
         editor_->setTitle("Effect");

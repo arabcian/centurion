@@ -119,10 +119,9 @@ const FanCurveFan *FanAssistDialog::cpuFan() const {
 }
 
 FanAssistDialog::FanAssistDialog(const QVector<FanCurveFan> &fans, QWidget *parent) : QDialog(parent), fans_(fans) {
-    setWindowTitle(QStringLiteral("Fan Curve Assistant"));
+    setWindowTitle(tr("Fan Curve Assistant"));
     auto *v = new QVBoxLayout(this);
-    auto *intro = new QLabel(QStringLiteral(
-        "Sets the firmware's CPU and GPU temperature limits — the chip throttles there instead of running hotter — and "
+    auto *intro = new QLabel(tr("Sets the firmware's CPU and GPU temperature limits — the chip throttles there instead of running hotter — and "
         "proposes a curve for a noise level. Under sustained load the CPU sits at its limit, so the noise level is the fan "
         "level the curve holds there. The limits are set when you put the proposal in the editor (Custom profile); press "
         "Apply there to keep the curve."));
@@ -180,9 +179,9 @@ FanAssistDialog::FanAssistDialog(const QVector<FanCurveFan> &fans, QWidget *pare
     v->addWidget(status_);
     auto *b = new QHBoxLayout;
     b->addStretch(1);
-    use_ = new QPushButton(QStringLiteral("Set limits and put the curve in the editor"));
+    use_ = new QPushButton(tr("Set limits and put the curve in the editor"));
     use_->setObjectName("btnAccent");
-    auto *close = new QPushButton(QStringLiteral("Cancel"));
+    auto *close = new QPushButton(tr("Cancel"));
     b->addWidget(use_);
     b->addWidget(close);
     v->addLayout(b);

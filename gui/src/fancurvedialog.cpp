@@ -126,15 +126,15 @@ FanCurveDialog::FanCurveDialog(const QString &helper, const QString &profile, QW
     resize(760, 640);
     auto *v = new QVBoxLayout(this);
 
-    auto *intro = new QLabel("One curve for all fans: each point sets the fan <b>level</b> (1–10) for a temperature "
+    auto *intro = new QLabel(tr("One curve for all fans: each point sets the fan <b>level</b> (1–10) for a temperature "
                              "step. Every fan turns the level into its own RPM at its own sensor's temperature — see the "
                              "table. Drag a point; the curve never goes down. The EC keeps the table across reboots and "
-                             "profile changes, and follows it only in the <b>Custom</b> profile (on AC).");
+                             "profile changes, and follows it only in the <b>Custom</b> profile (on AC)."));
     intro->setWordWrap(true);
     intro->setTextFormat(Qt::RichText);
     v->addWidget(intro);
     if (profile != QLatin1String("custom")) {
-        auto *w = new QLabel(QStringLiteral("<span style='color:%1'>Current profile is <b>%2</b> — the curve is stored "
+        auto *w = new QLabel(tr("<span style='color:%1'>Current profile is <b>%2</b> — the curve is stored "
                                             "but only takes effect in Custom.</span>").arg(theme::WARN, profile.toHtmlEscaped()));
         w->setTextFormat(Qt::RichText);
         w->setWordWrap(true);
@@ -167,14 +167,14 @@ FanCurveDialog::FanCurveDialog(const QString &helper, const QString &profile, QW
     v->addWidget(status_);
 
     auto *h = new QHBoxLayout;
-    reload_ = new QPushButton("Reload");
+    reload_ = new QPushButton(tr("Reload"));
     reload_->setToolTip("Read the table the EC holds now.");
-    stock_ = new QPushButton("Stock (1…10)");
+    stock_ = new QPushButton(tr("Stock (1…10)"));
     stock_->setToolTip("Put the factory table in the editor (press Apply to write it).");
-    apply_ = new QPushButton("Apply");
+    apply_ = new QPushButton(tr("Apply"));
     apply_->setObjectName("btnAccent");
-    auto *close = new QPushButton("Close");
-    assist_ = new QPushButton("Assistant…");
+    auto *close = new QPushButton(tr("Close"));
+    assist_ = new QPushButton(tr("Assistant…"));
     assist_->setToolTip("Propose a curve for a goal (Quiet / Balanced / Cool), from the firmware's temperature steps or measured on this machine.");
     h->addWidget(reload_);
     h->addWidget(stock_);

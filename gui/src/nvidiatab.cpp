@@ -307,7 +307,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     root->setSpacing(5);
 
     // Status + profiles
-    auto *status = new QGroupBox("GPU Status");
+    auto *status = new QGroupBox(tr("GPU Status"));
     auto *sv = new QVBoxLayout(status);
     auto *stats = new QHBoxLayout;
     const bool experimental = theme::experimentalEnabled();
@@ -332,7 +332,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
 
     auto *prow = new QHBoxLayout;
     if (!theme::experimentalEnabled()) prow->addWidget(lbl("Profile:", theme::MUTED));
-    auto *bSave = new QPushButton("Save As…");
+    auto *bSave = new QPushButton(tr("Save As…"));
     bSave->setObjectName("btnAccent");
     connect(bSave, &QPushButton::clicked, this, &NvidiaTab::saveProfileAs);
     prow->addWidget(bSave);
@@ -345,17 +345,17 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     auto *bDef = new QPushButton("★ Default");
     bDef->setToolTip(tr("Toggle this profile as the boot-time auto-load profile"));
     connect(bDef, &QPushButton::clicked, this, &NvidiaTab::toggleDefault);
-    auto *bApplyProf = new QPushButton("Apply Profile");
+    auto *bApplyProf = new QPushButton(tr("Apply Profile"));
     bApplyProf->setToolTip(tr("Apply the selected saved profile to the GPU as-is"));
     bApplyProf->setToolTip(tr("Apply the saved profile. Available while the GUI is locked."));
     connect(bApplyProf, &QPushButton::clicked, this, [this] {
         const QString n = profiles_->currentData().toString();
         if (!n.isEmpty()) applyNamedProfile(n);
     });
-    auto *bDel = new QPushButton("Delete");
+    auto *bDel = new QPushButton(tr("Delete"));
     bDel->setObjectName("btnDanger");
     connect(bDel, &QPushButton::clicked, this, &NvidiaTab::deleteProfile);
-    auto *bDrv = new QPushButton("Driver options…");
+    auto *bDrv = new QPushButton(tr("Driver options…"));
     navigationtargets::mark(bDrv, QStringLiteral("nv.driver"), QStringLiteral("Driver options"), QStringLiteral("module parameters sürücü seçenekleri"));
     bDrv->setToolTip(tr("nvidia / nvidia-drm module options (modprobe.d), applied at the next boot."));
     connect(bDrv, &QPushButton::clicked, this, [this] { NvRegDialog(this).exec(); });
@@ -431,7 +431,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     ih->addWidget(flattenSpin_);
 
     // Curve
-    auto *curve = new QGroupBox("V/F Curve");
+    auto *curve = new QGroupBox(tr("V/F Curve"));
     navigationtargets::mark(curve, QStringLiteral("nv.curve"), QStringLiteral("V/F Curve"), QStringLiteral("voltage frequency undervolt voltaj frekans eğrisi"));
     auto *cv = new QVBoxLayout(curve);
     cv->setSpacing(4);
@@ -521,7 +521,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     zoomLbl->setFixedWidth(34);
     auto *panSl = mini(0, 1000, 180);
     panSl->setToolTip(tr("Move the zoomed window left/right (Shift+wheel over the graph)"));
-    auto *bFit = new QPushButton("Fit");
+    auto *bFit = new QPushButton(tr("Fit"));
     bFit->setObjectName("btnMini");
     bFit->setToolTip(tr("Show the whole curve (key: 0)"));
     observeButton_ = new QPushButton(tr("Record used region"));
@@ -574,9 +574,9 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     });
     panSl->setEnabled(false);
     gb->addStretch();
-    auto *bAll = new QPushButton("Select All");
+    auto *bAll = new QPushButton(tr("Select All"));
     connect(bAll, &QPushButton::clicked, vf_, &VfCurveWidget::selectAll);
-    auto *bRg = new QPushButton("Reset Graph");
+    auto *bRg = new QPushButton(tr("Reset Graph"));
     bRg->setToolTip(tr("Discard unapplied edits and show the last curve read from the GPU"));
     connect(bRg, &QPushButton::clicked, this, [this] { if (busy_) return; flatFrom_ = -1; profiles_->setCurrentIndex(-1); resetGraphToLastRead(); });
     gb->addWidget(bAll);
@@ -593,7 +593,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     if (!theme::experimentalEnabled()) root->addWidget(curve, 1);
 
     // Controls
-    auto *ctl = new QGroupBox("Controls");
+    auto *ctl = new QGroupBox(tr("Controls"));
     auto *cvl = new QVBoxLayout(ctl);
     cvl->setSpacing(4);
     auto *ch = new QHBoxLayout;
@@ -623,7 +623,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     ch->addWidget(lockMinSpin_);
     ch->addWidget(lbl("–", theme::MUTED));
     ch->addWidget(lockMaxSpin_);
-    auto *bLock = new QPushButton("Lock"), *bUnlock = new QPushButton("Unlock");
+    auto *bLock = new QPushButton(tr("Lock")), *bUnlock = new QPushButton(tr("Unlock"));
     bLock->setToolTip(tr("Lock VRAM clock to Min–Max now"));
     bUnlock->setToolTip(tr("Unlock VRAM clock"));
     connect(bLock, &QPushButton::clicked, this, &NvidiaTab::vramLock);
@@ -674,7 +674,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     connect(capCompSpin_, &QSpinBox::valueChanged, this, syncCapComp);
     syncCapComp();
     ch2->addWidget(capCompSpin_);
-    auto *bCap = new QPushButton("Cap"), *bUncap = new QPushButton("Uncap");
+    auto *bCap = new QPushButton(tr("Cap")), *bUncap = new QPushButton(tr("Uncap"));
     connect(bCap, &QPushButton::clicked, this, [this] {
         const int mx = capSent();
         if (mx < 210) { log("⚠️ Enter a core clock cap in MHz first."); return; }
@@ -703,9 +703,9 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     });
     ch2->addWidget(powerMizer_);
     ch2->addStretch();
-    readBtn_ = new QPushButton("Read Curve");
+    readBtn_ = new QPushButton(tr("Read Curve"));
     connect(readBtn_, &QPushButton::clicked, this, &NvidiaTab::readCurve);
-    auto *bApply = new QPushButton("Apply Offsets");
+    auto *bApply = new QPushButton(tr("Apply Offsets"));
     bApply->setObjectName("btnAccent");
     connect(bApply, &QPushButton::clicked, this, &NvidiaTab::applyOffsets);
     auto *bValidate = new QPushButton(tr("Validate Draft"));
@@ -713,10 +713,10 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     connect(bValidate, &QPushButton::clicked, this, &NvidiaTab::validateDraft);
     for (auto *spin : {coreCapSpin_, capCompSpin_, memSpin_, lockMinSpin_, lockMaxSpin_})
         connect(spin, &QSpinBox::valueChanged, vf_, [this] { vf_->setInvalidPoints({}); });
-    resetBtn_ = new QPushButton("Reset Curve");
+    resetBtn_ = new QPushButton(tr("Reset Curve"));
     resetBtn_->setObjectName("btnDanger");
     connect(resetBtn_, &QPushButton::clicked, this, &NvidiaTab::resetCurve);
-    auto *bResetAll = new QPushButton("Reset All");
+    auto *bResetAll = new QPushButton(tr("Reset All"));
     bResetAll->setObjectName("btnDanger");
     bResetAll->setToolTip(tr("Everything back to stock: curve offsets, NVML offsets in every P-state (other tools\n"
                           "can leave some in P2/P5), core and VRAM clock locks, power limit, PowerMizer → Auto."));
@@ -1227,10 +1227,10 @@ void NvidiaTab::onSelectionChanged() {
     const auto &sel = vf_->selection();
     const QSignalBlocker pb(pointSpin_), fb(flattenSpin_);
     if (sel.isEmpty() || vf_->points().isEmpty()) {
-        selLabel_->setText("Selected: -");
-        voltLabel_->setText("Voltage: - mV");
-        freqLabel_->setText("Freq: - MHz");
-        offLabel_->setText("Offset: - MHz");
+        selLabel_->setText(tr("Selected: -"));
+        voltLabel_->setText(tr("Voltage: - mV"));
+        freqLabel_->setText(tr("Freq: - MHz"));
+        offLabel_->setText(tr("Offset: - MHz"));
         pointSpin_->setEnabled(false);
         pointSpin_->setValue(0);
         // Typed-in index survives until a selection that filled it goes away.
@@ -1271,10 +1271,10 @@ void NvidiaTab::resetGraphToLastRead() {
 void NvidiaTab::readCurve() {
     if (!qEnvironmentVariableIsEmpty("CENTURION_NVCURVE_FAKE")) return;
     if (busy_) { log("⏳ Another operation is still running — please wait."); return; }  // else the button text would stick
-    readBtn_->setText("Reading…");
+    readBtn_->setText(tr("Reading…"));
     const QString t0 = QUuid::createUuid().toString(QUuid::WithoutBraces);
     runHelper({{"op", "read_gpu_curve"}, {"request_id", t0}}, QString(), "Curve read failed", [this, t0](bool ok, const QJsonObject &) {
-        readBtn_->setText("Read Curve");
+        readBtn_->setText(tr("Read Curve"));
         curveReadbackValid_ = false;
         updateObservedOverlay();
         QJsonArray pts;
@@ -1440,10 +1440,10 @@ void NvidiaTab::resetCurveImpl(bool fromTrial) {
     if (!qEnvironmentVariableIsEmpty("CENTURION_NVCURVE_FAKE")) return;
     if (busy_) { log("⏳ Another operation is still running — please wait."); return; }  // tray can call this while busy
     trial_->cancel();
-    resetBtn_->setText("Resetting…");
+    resetBtn_->setText(tr("Resetting…"));
     const QString t0 = QUuid::createUuid().toString(QUuid::WithoutBraces);
     runHelper({{"op", "reset_gpu_curve"}, {"request_id", t0}, {"origin", fromTrial ? QStringLiteral("trial") : QStringLiteral("manual")}}, "Reset successful.", "Reset failed", [this, t0](bool ok, const QJsonObject &) {
-        resetBtn_->setText("Reset Curve");
+        resetBtn_->setText(tr("Reset Curve"));
         curveReadbackValid_ = false;
         updateObservedOverlay();
         if (!ok) return;

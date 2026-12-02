@@ -1104,7 +1104,7 @@ void ScenesTab::updateFirmwareLabel() {
     QStringList tip;
     for (const Line &l : lines) tip << l.key + " = " + QString::number(l.value);
     fwLabel_->setText(html);
-    fwLabel_->setToolTip(QStringLiteral("%1 firmware value(s) stored in this scene (attribute = value):\n").arg(firmware_.size()) + tip.join('\n'));
+    fwLabel_->setToolTip(tr("%1 firmware value(s) stored in this scene (attribute = value):\n").arg(firmware_.size()) + tip.join('\n'));
 }
 
 void ScenesTab::updateFanTableLabel() {

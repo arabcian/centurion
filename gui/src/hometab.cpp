@@ -1593,7 +1593,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
             edit->setValidator(new QIntValidator(1, top, edit));
             edit->setPlaceholderText(tr("RPM"));
             edit->setMaximumWidth(80);
-            edit->setToolTip(QStringLiteral("Type a target RPM (1–%1) and press Enter or Set.\n"
+            edit->setToolTip(tr("Type a target RPM (1–%1) and press Enter or Set.\n"
                                             "Firmware-reported range is %2–%1; below %2 the EC may clamp it —\n"
                                             "the RPM column shows what it really runs at.\n"
                                             "Fan targets are usually honoured only in the Custom profile.").arg(top).arg(lo));
@@ -1612,7 +1612,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
             connect(set, &QPushButton::clicked, this, apply);
             connect(edit, &QLineEdit::returnPressed, this, apply);
             auto *maxBox = new QCheckBox(tr("Max"));
-            maxBox->setToolTip(QStringLiteral("Run this fan at its maximum, %1 RPM.").arg(top));
+            maxBox->setToolTip(tr("Run this fan at its maximum, %1 RPM.").arg(top));
             connect(maxBox, &QCheckBox::clicked, this, [this, key, edit, set, autoBox, top](bool on) {
                 if (on) {
                     autoBox->setChecked(false);
@@ -1936,11 +1936,11 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
             f.autoBox->setChecked(false);
             f.target->setEnabled(false);
             f.set->setEnabled(false);
-            f.maxBox->setToolTip(QStringLiteral("Held at maximum by the EC's Full Speed mode%1.")
+            f.maxBox->setToolTip(tr("Held at maximum by the EC's Full Speed mode%1.")
                 .arg(fullSpeed_ ? QString() : QStringLiteral(" (detected from RPM; cannot be cleared from this kernel)")));
             continue;
         }
-        f.maxBox->setToolTip(QStringLiteral("Run this fan at its maximum, %1 RPM.").arg(f.max));
+        f.maxBox->setToolTip(tr("Run this fan at its maximum, %1 RPM.").arg(f.max));
         if (!f.target->hasFocus()) {
             // Auto only reflects the hardware while the user is not mid-edit
             // (unticked Auto + empty box = about to type a value).

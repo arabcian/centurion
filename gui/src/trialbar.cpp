@@ -22,8 +22,8 @@ TrialBar::TrialBar(const QString &key, Mode mode, QWidget *parent) : QFrame(pare
     setObjectName("trialBar");
     auto *h = new QHBoxLayout(this);
     h->setContentsMargins(6, 2, 6, 2);
-    on_ = new QCheckBox(QStringLiteral("Trial apply"));
-    on_->setToolTip(QStringLiteral("After every successful apply, revert to stock in %1 s unless you press Keep.\n"
+    on_ = new QCheckBox(tr("Trial apply"));
+    on_->setToolTip(tr("After every successful apply, revert to stock in %1 s unless you press Keep.\n"
                                    "For testing a new curve: if the screen glitches or a game hangs, just wait.").arg(TRIAL_SECONDS));
     if (mode == Mode::Helper)
         on_->setToolTip(tr("The helper restores the previous curve when the trial expires unless you press Keep."));
@@ -37,9 +37,9 @@ TrialBar::TrialBar(const QString &key, Mode mode, QWidget *parent) : QFrame(pare
     text_ = new QLabel;
     text_->setTextFormat(Qt::PlainText);
     h->addWidget(text_, 1);
-    keep_ = new QPushButton(QStringLiteral("Keep"));
+    keep_ = new QPushButton(tr("Keep"));
     keep_->setObjectName("btnAccent");
-    revert_ = new QPushButton(QStringLiteral("Revert now"));
+    revert_ = new QPushButton(tr("Revert now"));
     for (QPushButton *b : {keep_, revert_}) { b->setObjectName(b == keep_ ? "btnAccent" : "btnMini"); b->hide(); h->addWidget(b); }
     connect(keep_, &QPushButton::clicked, this, [this] { finish(true); });
     connect(revert_, &QPushButton::clicked, this, [this] { finish(false); });

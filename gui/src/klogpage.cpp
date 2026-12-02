@@ -81,14 +81,14 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     v->setContentsMargins(8, 6, 8, 6);
 
     auto *top = new QHBoxLayout;
-    auto *about = new QLabel(QStringLiteral("Kernel messages of level warning or worse, plus the hardware faults Centurion recognises "
+    auto *about = new QLabel(tr("Kernel messages of level warning or worse, plus the hardware faults Centurion recognises "
                                             "(NVIDIA Xid, machine checks, PCIe, NVMe, …) even when the kernel logged them at a lower level "
                                             "(shown as WARN), saved across reboots (the kernel's own ring buffer is lost at every boot)."));
     about->setWordWrap(true);
     about->setProperty("role", "muted");
     v->addWidget(about);
     scope_ = new QComboBox;
-    scope_->addItems({QStringLiteral("This boot"), QStringLiteral("All saved boots")});
+    scope_->addItems({tr("This boot"), tr("All saved boots")});
     top->addWidget(scope_);
     filter_ = new QLineEdit;
     filter_->setPlaceholderText(tr("Filter… (a|b = either)"));
@@ -100,12 +100,12 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     connect(presets, &QMenu::aboutToShow, this, [this, presets] { fillPresets(presets); });
     bPresets->setMenu(presets);
     top->addWidget(bPresets);
-    auto *bRefresh = new QPushButton(QStringLiteral("Refresh"));
-    auto *bCopy = new QPushButton(QStringLiteral("Copy"));
-    auto *bOpen = new QPushButton(QStringLiteral("Open saved log"));
+    auto *bRefresh = new QPushButton(tr("Refresh"));
+    auto *bCopy = new QPushButton(tr("Copy"));
+    auto *bOpen = new QPushButton(tr("Open saved log"));
     auto *bSave = new QPushButton(tr("Save view…"));
     bSave->setToolTip(tr("Save the lines shown now (with the current filters) to a text file, e.g. for a bug report."));
-    auto *bClear = new QPushButton(QStringLiteral("Clear saved log"));
+    auto *bClear = new QPushButton(tr("Clear saved log"));
     bClear->setObjectName(QStringLiteral("btnDanger"));
     top->addWidget(bRefresh);
     v->addLayout(top);
@@ -198,8 +198,8 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     connect(bCopy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(text_->toPlainText()); });
     connect(bOpen, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(QUrl::fromLocalFile(logPath())); });
     connect(bClear, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, QStringLiteral("Clear saved log"),
-                QStringLiteral("Delete the saved kernel log of every boot?")) != QMessageBox::Yes) return;
+        if (QMessageBox::question(this, tr("Clear saved log"),
+                tr("Delete the saved kernel log of every boot?")) != QMessageBox::Yes) return;
         const bool cleared = diagsrc::clearSavedLog(diagsrc::SavedLog::Kernel);
         // Keep savedSeq_: what this boot already showed is not written again.
         render();
@@ -413,7 +413,7 @@ bool KlogPage::persist(const QJsonArray &records, const QString &bootId) {
 void KlogPage::updateInfo() {
     const QFileInfo a(logPath()), b(logPath() + QStringLiteral(".1"));
     const qint64 sz = (a.exists() ? a.size() : 0) + (b.exists() ? b.size() : 0);
-    QString s = QStringLiteral("Saved log: %1 · %2 KiB").arg(a.absoluteFilePath()).arg((sz + 1023) / 1024);
+    QString s = tr("Saved log: %1 · %2 KiB").arg(a.absoluteFilePath()).arg((sz + 1023) / 1024);
     if (needsRoot_) s += QStringLiteral("\nKernel log is restricted (kernel.dmesg_restrict=1): captured through pkexec when this page is opened or on Refresh, "
                                         "not in the background. sysctl kernel.dmesg_restrict=0 enables continuous capture.");
     else s += QStringLiteral("\nCapturing continuously (a scan runs only when the kernel logs a warning, an error or a recognised hardware fault).");

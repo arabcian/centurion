@@ -525,7 +525,7 @@ BootAdvisor::BootAdvisor(QWidget *parent) : QWidget(parent) {
         edit->setMaximumHeight(64);
         auto *row = new QHBoxLayout;
         row->addWidget(muted(howto), 1);
-        auto *copy = new QPushButton("Copy");
+        auto *copy = new QPushButton(QCoreApplication::translate("BootServiceInspector", "Copy"));
         connect(copy, &QPushButton::clicked, this, [edit] { QApplication::clipboard()->setText(edit->toPlainText()); });
         row->addWidget(copy, 0, Qt::AlignTop);
         l->addWidget(edit);

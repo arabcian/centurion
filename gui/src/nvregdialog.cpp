@@ -33,7 +33,7 @@ static QLabel *dim(const QString &t, const char *color = theme::MUTED) {
 }
 
 NvRegDialog::NvRegDialog(QWidget *parent) : QDialog(parent) {
-    setWindowTitle(QStringLiteral("NVIDIA Driver Options"));
+    setWindowTitle(tr("NVIDIA Driver Options"));
     resize(900, 640);
     auto *root = new QVBoxLayout(this);
 
@@ -232,7 +232,7 @@ void NvRegDialog::build(const QJsonObject &d) {
             }
             if (row.kind == QLatin1String("int") && others.isEmpty()) {
                 const QJsonArray mm = o.value(QStringLiteral("options")).toArray();
-                row.edit->setPlaceholderText(QStringLiteral("not set (%1–%2)").arg(mm.at(0).toInteger()).arg(mm.at(1).toInteger()));
+                row.edit->setPlaceholderText(tr("not set (%1–%2)").arg(mm.at(0).toInteger()).arg(mm.at(1).toInteger()));
             }
             grid_->addWidget(row.edit, r, 3);
         }

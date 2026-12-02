@@ -118,7 +118,7 @@ QString csvText(QString value) {
 
 void writeCsv(QWidget *parent, const QString &title, const QString &header, qsizetype count,
               const std::function<void(QTextStream &, qsizetype)> &writeRow) {
-    const QString path = QFileDialog::getSaveFileName(parent, title, {}, QStringLiteral("CSV (*.csv)"));
+    const QString path = QFileDialog::getSaveFileName(parent, title, {}, QCoreApplication::translate("ChartData", "CSV (*.csv)"));
     if (path.isEmpty()) return;
     QSaveFile file(path);
     const auto reportError = [&] {

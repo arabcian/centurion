@@ -65,19 +65,19 @@ static constexpr int SANE_MHZ = 4000;
 static const char *const HELPER = "amdgpu-helper";
 
 static const std::pair<const char *, const char *> PERF_LEVELS[] = {
-    {"auto", "Automatic (driver decides)"},
-    {"high", "High — hold the highest clocks"},
-    {"low", "Low — hold the lowest clocks"},
-    {"manual", "Manual — required for power profiles"},
-    {"profile_standard", "Profiling: standard (fixed, for benchmarks)"},
-    {"profile_peak", "Profiling: peak"},
-    {"profile_min_sclk", "Profiling: minimum GPU clock"},
-    {"profile_min_mclk", "Profiling: minimum memory clock"},
+    {"auto", QT_TRANSLATE_NOOP("AmdGpuTab", "Automatic (driver decides)")},
+    {"high", QT_TRANSLATE_NOOP("AmdGpuTab", "High — hold the highest clocks")},
+    {"low", QT_TRANSLATE_NOOP("AmdGpuTab", "Low — hold the lowest clocks")},
+    {"manual", QT_TRANSLATE_NOOP("AmdGpuTab", "Manual — required for power profiles")},
+    {"profile_standard", QT_TRANSLATE_NOOP("AmdGpuTab", "Profiling: standard (fixed, for benchmarks)")},
+    {"profile_peak", QT_TRANSLATE_NOOP("AmdGpuTab", "Profiling: peak")},
+    {"profile_min_sclk", QT_TRANSLATE_NOOP("AmdGpuTab", "Profiling: minimum GPU clock")},
+    {"profile_min_mclk", QT_TRANSLATE_NOOP("AmdGpuTab", "Profiling: minimum memory clock")},
 };
 static const std::pair<const char *, const char *> FAN_FIELDS[] = {
-    {"zero_rpm_stop", "Zero-RPM stop below (°C)"}, {"min_pwm", "Minimum fan speed (%)"},
-    {"target_temp", "Target temperature (°C)"}, {"acoustic_limit", "Acoustic limit (RPM)"},
-    {"acoustic_target", "Acoustic target (RPM)"},
+    {"zero_rpm_stop", QT_TRANSLATE_NOOP("AmdGpuTab", "Zero-RPM stop below (°C)")}, {"min_pwm", QT_TRANSLATE_NOOP("AmdGpuTab", "Minimum fan speed (%)")},
+    {"target_temp", QT_TRANSLATE_NOOP("AmdGpuTab", "Target temperature (°C)")}, {"acoustic_limit", QT_TRANSLATE_NOOP("AmdGpuTab", "Acoustic limit (RPM)")},
+    {"acoustic_target", QT_TRANSLATE_NOOP("AmdGpuTab", "Acoustic target (RPM)")},
 };
 
 static QLabel *muted(const QString &t) {
@@ -106,13 +106,13 @@ static QString storePath() {
 }
 static QString kindName(Od::Kind k) {
     switch (k) {
-    case Od::PerState: return QStringLiteral("per-state clock/voltage table (Polaris / Vega)");
-    case Od::Curve: return QStringLiteral("voltage/frequency curve (Vega 20 / RDNA1)");
-    case Od::MinMax: return QStringLiteral("clock limits (+ voltage offset where the SMU has one) — RDNA2 / RDNA3 / APU");
-    case Od::Offset: return QStringLiteral("clock offset + voltage offset (RDNA4)");
+    case Od::PerState: return AmdGpuTab::tr("per-state clock/voltage table (Polaris / Vega)");
+    case Od::Curve: return AmdGpuTab::tr("voltage/frequency curve (Vega 20 / RDNA1)");
+    case Od::MinMax: return AmdGpuTab::tr("clock limits (+ voltage offset where the SMU has one) — RDNA2 / RDNA3 / APU");
+    case Od::Offset: return AmdGpuTab::tr("clock offset + voltage offset (RDNA4)");
     case Od::None: break;
     }
-    return QStringLiteral("not available");
+    return AmdGpuTab::tr("not available");
 }
 
 namespace {
@@ -267,7 +267,7 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     auto *keepResume = new QPushButton(tr("Keep + resume"));
     keepResume->setToolTip(tr("Keep these settings and allow safe reapplication after sleep in this boot only."));
     keep->setObjectName("btnAccent");
-    auto *revert = new QPushButton(QStringLiteral("Revert now"));
+    auto *revert = new QPushButton(tr("Revert now"));
     tb->addWidget(keep);
     tb->addWidget(keepResume);
     tb->addWidget(revert);
@@ -281,24 +281,23 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     connect(trialTimer_, &QTimer::timeout, this, &AmdGpuTab::updateTrialCountdown);
 
     auto *bottom = new QHBoxLayout;
-    bottom->addWidget(new QLabel(QStringLiteral("Preset")));
+    bottom->addWidget(new QLabel(tr("Preset")));
     presetCombo_ = new QComboBox;
-    presetCombo_->addItems({QStringLiteral("—"), QStringLiteral("Stock"), QStringLiteral("Efficiency"), QStringLiteral("Performance")});
-    presetCombo_->setToolTip(QStringLiteral(
-        "Fills the form (nothing is written until Apply):\n"
+    presetCombo_->addItems({QStringLiteral("—"), tr("Stock"), tr("Efficiency"), tr("Performance")});
+    presetCombo_->setToolTip(tr("Fills the form (nothing is written until Apply):\n"
         "Stock — the values the driver started with.\n"
         "Efficiency — power limit −15 %, max GPU clock −10 %, −30 mV where the card allows it.\n"
         "Performance — highest power limit and the 3D full-screen profile; clocks stay stock."));
     bottom->addWidget(presetCombo_);
     connect(presetCombo_, &QComboBox::activated, this, [this](int i) { if (i > 0) applyPreset(i); presetCombo_->setCurrentIndex(0); });
     bottom->addSpacing(12);
-    bottom->addWidget(new QLabel(QStringLiteral("Profile")));
+    bottom->addWidget(new QLabel(tr("Profile")));
     profileCombo_ = new QComboBox;
     profileCombo_->setToolTip(tr("✓ Saved profile"));
     profileCombo_->setMinimumWidth(140);
     bottom->addWidget(profileCombo_);
-    auto *bLoad = new QPushButton(QStringLiteral("Load")), *bSave = new QPushButton(QStringLiteral("Save…")),
-         *bDel = new QPushButton(QStringLiteral("Delete"));
+    auto *bLoad = new QPushButton(tr("Load")), *bSave = new QPushButton(tr("Save…")),
+         *bDel = new QPushButton(tr("Delete"));
     bDel->setObjectName("btnDanger");
     for (QPushButton *b : {bLoad, bSave, bDel}) bottom->addWidget(b);
     connect(bLoad, &QPushButton::clicked, this, &AmdGpuTab::loadProfile);
@@ -310,11 +309,11 @@ AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     connect(&lock, &unlock::Manager::changed, bSave, &QPushButton::setEnabled);
     bSave->setEnabled(lock.unlocked());
     bottom->addStretch(1);
-    uvBtn_ = new QPushButton(QStringLiteral("Undervolt step −%1 mV").arg(UV_STEP_MV));
-    uvBtn_->setToolTip(QStringLiteral("Lowers the voltage offset by %1 mV and applies it as a trial. Repeat until the "
+    uvBtn_ = new QPushButton(tr("Undervolt step −%1 mV").arg(UV_STEP_MV));
+    uvBtn_->setToolTip(tr("Lowers the voltage offset by %1 mV and applies it as a trial. Repeat until the "
                                       "game or stress test crashes, then keep the last step that held.").arg(UV_STEP_MV));
-    resetBtn_ = new QPushButton(QStringLiteral("Reset to stock"));
-    applyBtn_ = new QPushButton(QStringLiteral("Apply"));
+    resetBtn_ = new QPushButton(tr("Reset to stock"));
+    applyBtn_ = new QPushButton(tr("Apply"));
     applyBtn_->setObjectName("btnAccent");
     for (QPushButton *b : {uvBtn_, resetBtn_, applyBtn_}) bottom->addWidget(b);
     connect(uvBtn_, &QPushButton::clicked, this, &AmdGpuTab::undervoltStep);
@@ -509,10 +508,10 @@ void AmdGpuTab::selectCard(int) {
     QSettings st(storePath(), QSettings::IniFormat);
     const QString key = QStringLiteral("amdgpu/stock/") + card()->pciId + '/' + card()->name;
     if (!st.contains(key)) st.setValue(key, QString::fromUtf8(QJsonDocument(now).toJson(QJsonDocument::Compact)));
-    kindLabel_->setText(QStringLiteral("Overdrive: ") + kindName(snap_.od.kind));
+    kindLabel_->setText(tr("Overdrive: %1").arg(kindName(snap_.od.kind)));
     updateBanner();
     const QString stable = st.value(QStringLiteral("amdgpu/stable/") + card()->pciId).toString();
-    stableLabel_->setText(stable.isEmpty() ? QString() : QStringLiteral("Last kept: ") + stable);
+    stableLabel_->setText(stable.isEmpty() ? QString() : tr("Last kept: %1").arg(stable));
     uvBtn_->setVisible(voltOffset_ != nullptr);
     pollLive();
 }
@@ -523,19 +522,19 @@ void AmdGpuTab::updateBanner() {
     if (snap_.od.kind == Od::None) {
         if (mask && !(*mask & OVERDRIVE_BIT)) {
             const QString param = QStringLiteral("amdgpu.ppfeaturemask=0x%1").arg(*mask | OVERDRIVE_BIT, 0, 16);
-            lines << QStringLiteral("<b>Overdrive is disabled.</b> Clock and voltage control needs the overdrive bit in the "
+            lines << tr("<b>Overdrive is disabled.</b> Clock and voltage control needs the overdrive bit in the "
                                     "driver's feature mask. Add <code>%1</code> to the kernel command line "
                                     "(Optimizations → Boot options lists it too) and reboot. Note: the kernel marks itself "
                                     "tainted while overdrive is on.").arg(param);
         } else if (snap_.odFilePresent) {
-            lines << QStringLiteral("The driver exposes no overdrive table for this GPU (firmware-locked or unsupported "
+            lines << tr("The driver exposes no overdrive table for this GPU (firmware-locked or unsupported "
                                     "generation). Power limit, profile and fan settings still work where shown.");
         } else {
-            lines << QStringLiteral("This GPU has no overdrive interface. Performance level and power profile still work.");
+            lines << tr("This GPU has no overdrive interface. Performance level and power profile still work.");
         }
     }
     if (card() && card()->integrated && snap_.od.kind != Od::None)
-        lines << QStringLiteral("Integrated GPU: the SMU only lets you move the clock window; there is no voltage "
+        lines << tr("Integrated GPU: the SMU only lets you move the clock window; there is no voltage "
                                 "control and power comes out of the CPU's budget — lowering the maximum clock "
                                 "leaves more power for the CPU cores.");
     banner_->setText(lines.join(QStringLiteral("<br>")));
@@ -576,20 +575,21 @@ void AmdGpuTab::rebuildForm() {
         }
         return g;
     };
-    auto row = [](QGridLayout *g, const QString &name, QWidget *w, const QString &hint = {}) {
+    auto row = [](QGridLayout *g, const char *source, QWidget *w, const QString &hint = {}) {
         const int r = g->rowCount();
+        const QString name = QString::fromUtf8(source);
         navigationtargets::markAmd(w, name);
-        g->addWidget(new QLabel(name), r, 0);
+        g->addWidget(new QLabel(tr(source)), r, 0);
         g->addWidget(w, r, 1, Qt::AlignLeft);
         if (!hint.isEmpty()) g->addWidget(muted(hint), r, 2);
     };
 
     // Power
-    QGridLayout *pg = box(QStringLiteral("Power && performance"));
+    QGridLayout *pg = box(tr("Power && performance"));
     if (!snap_.perfLevel.isEmpty()) {
         perf_ = new QComboBox;
-        for (const auto &[k, label] : PERF_LEVELS) perf_->addItem(QString::fromUtf8(label), QString::fromLatin1(k));
-        row(pg, QStringLiteral("Performance level"), perf_, QStringLiteral("Automatic is right for almost everything; "
+        for (const auto &[k, label] : PERF_LEVELS) perf_->addItem(tr(label), QString::fromLatin1(k));
+        row(pg, QT_TR_NOOP("Performance level"), perf_, tr("Automatic is right for almost everything; "
             "a power profile switches this to Manual by itself."));
     }
     if (!snap_.profiles.isEmpty()) {
@@ -601,7 +601,7 @@ void AmdGpuTab::rebuildForm() {
             if (perf_ && profile_->currentText() != QLatin1String("bootup default") && perf_->currentData() == QStringLiteral("auto"))
                 perf_->setCurrentIndex(perf_->findData(QStringLiteral("manual")));
         });
-        row(pg, QStringLiteral("Power profile"), profile_, QStringLiteral("How eagerly the SMU raises clocks. "
+        row(pg, QT_TR_NOOP("Power profile"), profile_, tr("How eagerly the SMU raises clocks. "
             "3D full screen: games · Compute: long GPU jobs · Power saving: battery."));
     }
     if (snap_.capW && snap_.capMinW && snap_.capMaxW && *snap_.capMaxW > *snap_.capMinW) {
@@ -618,8 +618,8 @@ void AmdGpuTab::rebuildForm() {
         capSlider_->setValue(cap_->value());
         h->addWidget(capSlider_, 1);
         h->addWidget(cap_);
-        row(pg, QStringLiteral("Power limit"), w, snap_.capDefaultW
-            ? QStringLiteral("Default %1 W. Lower = cooler and quieter at a small FPS cost.").arg(int(*snap_.capDefaultW)) : QString());
+        row(pg, QT_TR_NOOP("Power limit"), w, snap_.capDefaultW
+            ? tr("Default %1 W. Lower = cooler and quieter at a small FPS cost.").arg(int(*snap_.capDefaultW)) : QString());
     }
     // QGridLayout::rowCount() is never 0 (a new grid already has one row): count the items instead.
     if (pg->count() == 0) pg->parentWidget()->hide();
@@ -628,11 +628,11 @@ void AmdGpuTab::rebuildForm() {
     const Od &od = snap_.od;
     auto rangeOf = [&](const QString &k, QPair<int, int> fallback) { return od.range(k).value_or(fallback); };
     if (od.kind != Od::None) {
-        QGridLayout *og = box(QStringLiteral("Clocks && voltage (overclock / undervolt)"));
+        QGridLayout *og = box(tr("Clocks && voltage (overclock / undervolt)"));
         const auto sr = rangeOf(QStringLiteral("SCLK"), {0, SANE_MHZ}), mr = rangeOf(QStringLiteral("MCLK"), {0, SANE_MHZ});
         const int shi = std::min(sr.second, SANE_MHZ), mhi = std::min(mr.second, SANE_MHZ);
         if (od.kind == Od::PerState) {
-            auto table = [&](const QString &title, const QList<State> &states, QPair<int, int> r, QList<Pair> &out) {
+            auto table = [&](const char *title, const QList<State> &states, QPair<int, int> r, QList<Pair> &out) {
                 const auto vr = rangeOf(QStringLiteral("VDDC"), {700, 1200});
                 auto *w = new QWidget;
                 auto *g = new QGridLayout(w);
@@ -648,29 +648,29 @@ void AmdGpuTab::rebuildForm() {
                 }
                 row(og, title, w);
             };
-            table(QStringLiteral("GPU states"), od.sclk, sr, sclkStates_);
-            if (!od.mclk.isEmpty()) table(QStringLiteral("Memory states"), od.mclk, mr, mclkStates_);
-            og->addWidget(muted(QStringLiteral("Undervolt: lower the mV of the top states in 10–25 mV steps. Overclock: raise the "
+            table(QT_TR_NOOP("GPU states"), od.sclk, sr, sclkStates_);
+            if (!od.mclk.isEmpty()) table(QT_TR_NOOP("Memory states"), od.mclk, mr, mclkStates_);
+            og->addWidget(muted(tr("Undervolt: lower the mV of the top states in 10–25 mV steps. Overclock: raise the "
                                                "top state's MHz. Clocks must not decrease from left to right.")), og->rowCount(), 0, 1, 3);
         } else {
             if (od.kind != Od::Offset) {
                 if (od.sclkAt(0)) { sclkMin_ = spin(sr.first, shi, *od.sclkAt(0), QStringLiteral(" MHz"));
-                    row(og, QStringLiteral("GPU clock minimum"), sclkMin_, QStringLiteral("Raise it only to stop down-clocking stutter.")); }
+                    row(og, QT_TR_NOOP("GPU clock minimum"), sclkMin_, tr("Raise it only to stop down-clocking stutter.")); }
                 if (od.sclkAt(1)) { sclkMax_ = spin(sr.first, shi, *od.sclkAt(1), QStringLiteral(" MHz"));
-                    row(og, QStringLiteral("GPU clock maximum"), sclkMax_, QStringLiteral("Lower = efficiency; higher = overclock (needs the power to back it)."));
+                    row(og, QT_TR_NOOP("GPU clock maximum"), sclkMax_, tr("Lower = efficiency; higher = overclock (needs the power to back it)."));
                 }
             }
             if (od.sclkOffset) {
                 const auto r = rangeOf(QStringLiteral("SCLK_OFFSET"), {-500, 1000});
                 sclkOffset_ = spin(r.first, r.second, *od.sclkOffset, QStringLiteral(" MHz"));
-                row(og, QStringLiteral("GPU clock offset"), sclkOffset_, QStringLiteral("Shifts the whole boost curve."));
+                row(og, QT_TR_NOOP("GPU clock offset"), sclkOffset_, tr("Shifts the whole boost curve."));
             }
             if (od.mclkAt(0) && od.kind != Od::Curve) {
                 mclkMin_ = spin(mr.first, mhi, *od.mclkAt(0), QStringLiteral(" MHz"));
-                row(og, QStringLiteral("Memory clock minimum"), mclkMin_);
+                row(og, QT_TR_NOOP("Memory clock minimum"), mclkMin_);
             }
             if (od.mclkAt(1)) { mclkMax_ = spin(mr.first, mhi, *od.mclkAt(1), QStringLiteral(" MHz"));
-                row(og, QStringLiteral("Memory clock maximum"), mclkMax_, QStringLiteral("VRAM overclock: +50 MHz steps; artifacts mean too far."));
+                row(og, QT_TR_NOOP("Memory clock maximum"), mclkMax_, tr("VRAM overclock: +50 MHz steps; artifacts mean too far."));
             }
             if (od.kind == Od::Curve) {
                 auto *w = new QWidget;
@@ -681,19 +681,19 @@ void AmdGpuTab::rebuildForm() {
                     const auto vr = rangeOf(QStringLiteral("VDDC_CURVE_VOLT[%1]").arg(i), {700, 1200});
                     auto *mhz = spin(cr.first, std::min(cr.second, SANE_MHZ), od.curve[i].mhz, QStringLiteral(" MHz"));
                     auto *mv = spin(vr.first, vr.second, od.curve[i].mv, QStringLiteral(" mV"));
-                    g->addWidget(muted(QStringLiteral("Point %1").arg(i)), 0, i, Qt::AlignHCenter);
+                    g->addWidget(muted(tr("Point %1").arg(i)), 0, i, Qt::AlignHCenter);
                     g->addWidget(mhz, 1, i);
                     g->addWidget(mv, 2, i);
                     curve_ << Pair{mhz, mv};
                 }
-                row(og, QStringLiteral("V/F curve"), w, QStringLiteral("Undervolt: lower the mV of the top point."));
+                row(og, QT_TR_NOOP("V/F curve"), w, tr("Undervolt: lower the mV of the top point."));
             }
             if (od.voltageOffset) {
                 const auto r = od.range(QStringLiteral("VDDGFX_OFFSET")).value_or(QPair<int, int>{-250, 0});
                 voltOffset_ = spin(r.first, std::min(r.second, 0), *od.voltageOffset, QStringLiteral(" mV"));
                 voltOffset_->setSingleStep(5);
-                row(og, QStringLiteral("Voltage offset"), voltOffset_,
-                    QStringLiteral("Undervolt across the whole curve: same clocks at lower power and heat. "
+                row(og, QT_TR_NOOP("Voltage offset"), voltOffset_,
+                    tr("Undervolt across the whole curve: same clocks at lower power and heat. "
                                    "Typical stable range −30…−100 mV; every chip differs."));
             }
         }
@@ -701,17 +701,17 @@ void AmdGpuTab::rebuildForm() {
 
     // PMFW fan (RDNA3+)
     if (!snap_.fan.isEmpty() || snap_.fanCurve) {
-        QGridLayout *fg = box(QStringLiteral("Fan (firmware control)"));
+        QGridLayout *fg = box(tr("Fan (firmware control)"));
         if (snap_.fan.contains(QStringLiteral("zero_rpm"))) {
-            zeroRpm_ = new QCheckBox(QStringLiteral("Stop the fans at low temperature"));
-            row(fg, QStringLiteral("Zero RPM"), zeroRpm_);
+            zeroRpm_ = new QCheckBox(tr("Stop the fans at low temperature"));
+            row(fg, QT_TR_NOOP("Zero RPM"), zeroRpm_);
         }
         for (const auto &[k, label] : FAN_FIELDS) {
             const QString key = QString::fromLatin1(k);
             if (!snap_.fan.contains(key)) continue;
             const FanValue f = snap_.fan.value(key);
             fan_.insert(key, spin(f.min, f.max, f.value, {}));
-            row(fg, QString::fromUtf8(label), fan_.value(key));
+            row(fg, label, fan_.value(key));
             navigationtargets::mark(fan_.value(key), QStringLiteral("amd.fan.") + key, QString::fromUtf8(label), key + QStringLiteral(" fan RPM sıcaklık devir"));
         }
         if (snap_.fanCurve) {
@@ -726,7 +726,7 @@ void AmdGpuTab::rebuildForm() {
                 g->addWidget(ps, 1, i);
                 fanCurve_ << Pair{ts, ps};
             }
-            row(fg, QStringLiteral("Fan curve"), w, QStringLiteral("Hotspot temperature → fan speed; must not fall."));
+            row(fg, QT_TR_NOOP("Fan curve"), w, tr("Hotspot temperature → fan speed; must not fall."));
         }
     }
     if (grid) {
@@ -1354,7 +1354,7 @@ void AmdGpuTab::applyPreset(int which) {
         s[QStringLiteral("power_cap_w")] = std::floor(*snap_.capMaxW);
     }
     fill(s);
-    status(QStringLiteral("Preset loaded into the form — review it, then Apply."));
+    status(tr("Preset loaded into the form — review it, then Apply."));
 }
 
 // ── profiles ────────────────────────────────────────────────────────────────
@@ -1376,11 +1376,11 @@ void AmdGpuTab::saveProfile() {
     if (!card()) return;
     const QString devicePath = card()->devicePath;
     bool ok = false;
-    const QString name = QInputDialog::getText(this, QStringLiteral("Save profile"), QStringLiteral("Name:"), QLineEdit::Normal,
+    const QString name = QInputDialog::getText(this, tr("Save profile"), tr("Name:"), QLineEdit::Normal,
                                                profileCombo_->currentData().toString(), &ok).trimmed();
     static const QRegularExpression valid(QStringLiteral("^[\\w .-]{1,40}\\z"));
     if (!ok || name.isEmpty()) return;
-    if (!valid.match(name).hasMatch() || name.startsWith('.')) { status(QStringLiteral("✗ Use letters, digits, space, . _ -"), theme::DANGER); return; }
+    if (!valid.match(name).hasMatch() || name.startsWith('.')) { status(tr("✗ Use letters, digits, space, . _ -"), theme::DANGER); return; }
     if (!unlock::Manager::instance().canWrite(session) || !card() || card()->devicePath != devicePath) return;
     QSaveFile f(profilesDir() + '/' + name + QStringLiteral(".json"));
     const QJsonObject doc{{"pci_id", card()->pciId},
@@ -1393,7 +1393,7 @@ void AmdGpuTab::saveProfile() {
     }
     reloadProfiles();
     if (const int index = profileCombo_->findData(name); index >= 0) profileCombo_->setCurrentIndex(index);
-    status(QStringLiteral("✓ Saved \"%1\"").arg(name), theme::OK);
+    status(tr("✓ Saved \"%1\"").arg(name), theme::OK);
 }
 
 void AmdGpuTab::loadProfile() {
@@ -1412,14 +1412,14 @@ void AmdGpuTab::loadProfile() {
             return;
     }
     fill(doc.value(QStringLiteral("settings")).toObject());
-    status(QStringLiteral("Loaded \"%1\" into the form — Apply to use it.").arg(name));
+    status(tr("Loaded \"%1\" into the form — Apply to use it.").arg(name));
 }
 
 void AmdGpuTab::deleteProfile() {
     const auto session = unlock::Manager::instance().writeSession();
     if (!session) return;
     const QString name = profileCombo_->currentData().toString();
-    if (name.isEmpty() || QMessageBox::question(this, QStringLiteral("Delete profile"), QStringLiteral("Delete \"%1\"?").arg(name)) != QMessageBox::Yes) return;
+    if (name.isEmpty() || QMessageBox::question(this, tr("Delete profile"), tr("Delete \"%1\"?").arg(name)) != QMessageBox::Yes) return;
     if (!unlock::Manager::instance().canWrite(session)) return;
     QFile::remove(profilesDir() + '/' + name + QStringLiteral(".json"));
     reloadProfiles();

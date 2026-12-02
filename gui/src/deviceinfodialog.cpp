@@ -17,8 +17,8 @@ DeviceInfoDialog::DeviceInfoDialog(const QString &helper, QWidget *parent) : QDi
     setAttribute(Qt::WA_DeleteOnClose);
     resize(700, 620);
     auto *v = new QVBoxLayout(this);
-    auto *intro = new QLabel("What this machine's firmware reports about itself. Centurion offers an optional "
-                             "feature only where the firmware lists it here. Nothing on this page changes a setting.");
+    auto *intro = new QLabel(tr("What this machine's firmware reports about itself. Centurion offers an optional "
+                             "feature only where the firmware lists it here. Nothing on this page changes a setting."));
     intro->setWordWrap(true);
     v->addWidget(intro);
 
@@ -34,10 +34,10 @@ DeviceInfoDialog::DeviceInfoDialog(const QString &helper, QWidget *parent) : QDi
     v->addWidget(status_);
 
     auto *h = new QHBoxLayout;
-    auto *reload = new QPushButton("Reload");
-    auto *copy = new QPushButton("Copy report");
+    auto *reload = new QPushButton(tr("Reload"));
+    auto *copy = new QPushButton(tr("Copy report"));
     copy->setToolTip("Copy the text — e.g. to attach to a bug report for a model other than the developer's.");
-    auto *close = new QPushButton("Close");
+    auto *close = new QPushButton(tr("Close"));
     h->addWidget(reload);
     h->addWidget(copy);
     h->addStretch(1);

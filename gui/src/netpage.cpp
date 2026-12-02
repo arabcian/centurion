@@ -286,12 +286,12 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
     status_->setWordWrap(true);
     status_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     v->addWidget(status_);
-    guard_ = new QCheckBox("Block non-whitelisted Wine / .exe programs");
+    guard_ = new QCheckBox(tr("Block non-whitelisted Wine / .exe programs"));
     guard_->setToolTip("A Windows program (Wine, Proton, any runner) that is not on the whitelist and opens an\n"
                        "internet connection is cut off at its first packet and written to the Blocked log.");
-    lan_ = new QCheckBox("LAN exempt");
+    lan_ = new QCheckBox(tr("LAN exempt"));
     lan_->setToolTip("Private, link-local and multicast addresses (router DNS, LAN play) are not guarded.");
-    logConns_ = new QCheckBox("Log connections");
+    logConns_ = new QCheckBox(tr("Log connections"));
     logConns_->setToolTip("While on, the daemon writes every new connection this machine opens and every new connection\n"
                           "made to it (TCP/UDP, loopback excluded) to the Log tab, with the program behind it.\n"
                           "The same program ↔ address ↔ port is written once a minute.");
@@ -320,11 +320,11 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
     vc->setContentsMargins(6, 6, 6, 6);
     auto *rc = new QHBoxLayout;
     filter_ = new QLineEdit;
-    filter_->setPlaceholderText(QStringLiteral("Filter (program, address)…"));
+    filter_->setPlaceholderText(tr("Filter (program, address)…"));
     filter_->setClearButtonEnabled(true);
     filter_->setMaximumWidth(240);
     rc->addWidget(filter_);
-    listening_ = new QCheckBox("Listening sockets");
+    listening_ = new QCheckBox(tr("Listening sockets"));
     rc->addWidget(listening_);
     connInfo_ = new QLabel;
     connInfo_->setTextFormat(Qt::PlainText);
@@ -361,7 +361,7 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
     auto *vb = new QVBoxLayout(pb);
     vb->setContentsMargins(6, 6, 6, 6);
     auto *rb = new QHBoxLayout;
-    auto *about = new QLabel("Connections the guard cut off. Whitelist the program to let it online, or blacklist the address for everything.");
+    auto *about = new QLabel(tr("Connections the guard cut off. Whitelist the program to let it online, or blacklist the address for everything."));
     about->setProperty("role", "muted");
     about->setWordWrap(true);
     rb->addWidget(about, 1);
@@ -385,7 +385,7 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
     vl->setContentsMargins(6, 6, 6, 6);
     auto *rlog = new QHBoxLayout;
     logFilter_ = new QLineEdit;
-    logFilter_->setPlaceholderText(QStringLiteral("Filter (program, address, port)…"));
+    logFilter_->setPlaceholderText(tr("Filter (program, address, port)…"));
     logFilter_->setClearButtonEnabled(true);
     logFilter_->setMaximumWidth(240);
     rlog->addWidget(logFilter_);
@@ -1605,8 +1605,8 @@ void NetPage::readConnLog() {
         it->setData(0, ExeRole, exe);
         it->setData(0, UidRole, o.value(QLatin1String("uid")).toInteger(-1));
         it->setData(0, SortRole, double(o.value(QLatin1String("ts")).toInteger()) * 1e6 + double(seq++ % 1000000));
-        it->setToolTip(2, pid ? QStringLiteral("%1 (pid %2)").arg(exe).arg(pid) : exe);
-        it->setToolTip(5, in ? QStringLiteral("local port; the peer used port %1").arg(o.value(QLatin1String("rport")).toInt())
+        it->setToolTip(2, pid ? tr("%1 (pid %2)").arg(exe).arg(pid) : exe);
+        it->setToolTip(5, in ? tr("local port; the peer used port %1").arg(o.value(QLatin1String("rport")).toInt())
                              : QStringLiteral("remote port; local port %1").arg(o.value(QLatin1String("lport")).toInt()));
         if (blocked || in) {
             const QColor col(QLatin1String(blocked ? theme::DANGER : closed ? theme::WARN : theme::OK));
@@ -1799,7 +1799,7 @@ void NetPage::connDetails(const QString &ip, int pid, const QString &exe, qint64
     auto *d = new QDialog(this);
     d->setObjectName(QStringLiteral("connectionDetails"));
     d->setAttribute(Qt::WA_DeleteOnClose);
-    d->setWindowTitle(QStringLiteral("Connection Details — ") + ip);
+    d->setWindowTitle(tr("Connection Details — ") + ip);
     d->resize(760, 560);
     auto *v = new QVBoxLayout(d);
     auto *txt = new QPlainTextEdit(out.join(QLatin1Char('\n')));
@@ -1823,7 +1823,7 @@ void NetPage::ipInfo(const QString &ip) {
     auto *d = new QDialog(this);
     d->setObjectName(QStringLiteral("ipInfo"));
     d->setAttribute(Qt::WA_DeleteOnClose);
-    d->setWindowTitle(QStringLiteral("IP Info — ") + ip);
+    d->setWindowTitle(tr("IP Info — ") + ip);
     d->resize(640, 520);
     auto *v = new QVBoxLayout(d);
     auto *head = new QLabel;
@@ -2312,7 +2312,7 @@ void NetPage::rescanWifi() {
 void NetPage::blacklistNetwork(const QString &ip) {
     whois(ip, [this, ip](const QJsonObject &r) {
         if (!r.value(QLatin1String("ok")).toBool()) {
-            QMessageBox::warning(this, "Blacklist network", r.isEmpty() ? QStringLiteral("No answer from the whois lookup.") : str(r, "error"));
+            QMessageBox::warning(this, "Blacklist network", r.isEmpty() ? tr("No answer from the whois lookup.") : str(r, "error"));
             return;
         }
         QString range, cidr, org, net;
@@ -2327,11 +2327,11 @@ void NetPage::blacklistNetwork(const QString &ip) {
         if (!range.isEmpty()) entries << range;  // the registered block itself; a route can be far wider
         else for (const QString &c : cidr.split(QLatin1Char(','), Qt::SkipEmptyParts)) entries << c.trimmed();
         if (entries.isEmpty() || str(r, "server").isEmpty()) {
-            QMessageBox::information(this, "Blacklist network", QStringLiteral("The registry record of %1 names no address range.").arg(ip));
+            QMessageBox::information(this, "Blacklist network", tr("The registry record of %1 names no address range.").arg(ip));
             return;
         }
         const QString label = (net.isEmpty() || org.isEmpty() ? net + org : net + QStringLiteral(" — ") + org).left(64);
-        if (QMessageBox::question(this, "Blacklist network", QStringLiteral("Block this whole range for every program?\n\n%1\n%2\n\nIt is added as one group; remove the group in Rules to undo it.")
+        if (QMessageBox::question(this, "Blacklist network", tr("Block this whole range for every program?\n\n%1\n%2\n\nIt is added as one group; remove the group in Rules to undo it.")
                                       .arg(entries.join(QStringLiteral(", ")), label)) != QMessageBox::Yes) return;
         runRoot({{"op", "blacklist"}, {"add", QJsonArray::fromStringList(entries)}, {"label", label.isEmpty() ? ip : label}});
     });
@@ -2480,21 +2480,21 @@ void NetPage::subscriptions() {
 void NetPage::bulkBlacklist() {
     QDialog d(this);
     d.setObjectName(QStringLiteral("blacklistMany"));
-    d.setWindowTitle(QStringLiteral("Blacklist Many Addresses"));
+    d.setWindowTitle(tr("Blacklist Many Addresses"));
     d.resize(520, 420);
     auto *v = new QVBoxLayout(&d);
-    auto *hint = new QLabel(QStringLiteral("One entry per line (commas work too): an address, a CIDR block, or a range \"first - last\". Text after # is ignored."));
+    auto *hint = new QLabel(tr("One entry per line (commas work too): an address, a CIDR block, or a range \"first - last\". Text after # is ignored."));
     hint->setWordWrap(true);
     v->addWidget(hint);
     auto *text = new QPlainTextEdit;
     text->setPlaceholderText(QStringLiteral("203.0.113.7\n198.51.100.0/24\n192.0.2.10 - 192.0.2.80\n2001:db8::/32"));
     v->addWidget(text, 1);
     auto *row = new QHBoxLayout;
-    row->addWidget(new QLabel(QStringLiteral("Group:")));
+    row->addWidget(new QLabel(tr("Group:")));
     auto *label = new QLineEdit(QStringLiteral("Bulk ") + QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm")));
-    label->setToolTip(QStringLiteral("The entries are listed under this name in Rules; removing the group removes them all."));
+    label->setToolTip(tr("The entries are listed under this name in Rules; removing the group removes them all."));
     row->addWidget(label, 1);
-    auto *bFile = new QPushButton(QStringLiteral("Load file…"));
+    auto *bFile = new QPushButton(tr("Load file…"));
     row->addWidget(bFile);
     v->addLayout(row);
     auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -2502,7 +2502,7 @@ void NetPage::bulkBlacklist() {
     connect(box, &QDialogButtonBox::accepted, &d, &QDialog::accept);
     connect(box, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     connect(bFile, &QPushButton::clicked, &d, [&d, text, label] {
-        const QString path = QFileDialog::getOpenFileName(&d, QStringLiteral("Address list"), QDir::homePath());
+        const QString path = QFileDialog::getOpenFileName(&d, tr("Address list"), QDir::homePath());
         QFile f(path);
         if (path.isEmpty() || !f.open(QIODevice::ReadOnly)) return;
         text->setPlainText(QString::fromUtf8(f.read(1 << 20)));
@@ -2522,7 +2522,7 @@ void NetPage::bulkBlacklist() {
 /// Removes the selected entries; a selected group takes all of its entries with it.
 void NetPage::removeBlacklisted(bool all) {
     if (all) {
-        if (blacklist_.isEmpty() || QMessageBox::question(this, "Blacklist", QStringLiteral("Remove all %1 blacklist entries?").arg(blacklist_.size())) != QMessageBox::Yes) return;
+        if (blacklist_.isEmpty() || QMessageBox::question(this, "Blacklist", tr("Remove all %1 blacklist entries?").arg(blacklist_.size())) != QMessageBox::Yes) return;
         runRoot({{"op", "blacklist"}, {"remove_all", true}});
         return;
     }

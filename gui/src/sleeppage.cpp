@@ -93,18 +93,18 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     mh->addWidget(setMode);
     modeBox_->setVisible(false);
     top->addWidget(modeBox_, 0, Qt::AlignTop);
-    auto *bRefresh = new QPushButton(QStringLiteral("Refresh"));
+    auto *bRefresh = new QPushButton(tr("Refresh"));
     connect(bRefresh, &QPushButton::clicked, this, &SleepPage::refresh);
     top->addWidget(bRefresh, 0, Qt::AlignTop);
     root->addLayout(top);
 
     auto *historyHead = new QHBoxLayout;
-    historyHead->addWidget(new QLabel(QStringLiteral("<b>Recent Sleeps</b>")), 1);
+    historyHead->addWidget(new QLabel(tr("<b>Recent Sleeps</b>")), 1);
     auto *history = new QPushButton(tr("Sleep History…")); historyHead->addWidget(history);
     connect(history, &QPushButton::clicked, this, &SleepPage::historyWorkspace);
     root->addLayout(historyHead);
-    sleeps_ = table({QStringLiteral("Went to sleep"), QStringLiteral("Slept"), QStringLiteral("Mode"), QStringLiteral("Battery used"),
-                     QStringLiteral("Per hour"), QStringLiteral("HW sleep"), QStringLiteral("dGPU in → out"), QStringLiteral("Woken by")});
+    sleeps_ = table({tr("Went to sleep"), tr("Slept"), tr("Mode"), tr("Battery used"),
+                     tr("Per hour"), tr("HW sleep"), tr("dGPU in → out"), tr("Woken by")});
     root->addWidget(sleeps_, 2);
     hint_ = muted(QString());
     root->addWidget(hint_);
@@ -129,8 +129,8 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     hibOut_->setVisible(false);
     root->addWidget(hibOut_);
 
-    root->addWidget(new QLabel(QStringLiteral("<b>Wake Sources (ACPI)</b>")));
-    wake_ = table({QStringLiteral("Device"), QStringLiteral("Sleep state"), QStringLiteral("May wake"), QStringLiteral("Sysfs node")});
+    root->addWidget(new QLabel(tr("<b>Wake Sources (ACPI)</b>")));
+    wake_ = table({tr("Device"), tr("Sleep state"), tr("May wake"), tr("Sysfs node")});
     root->addWidget(wake_, 1);
     sources_ = muted(QString());
     root->addWidget(sources_);
@@ -155,7 +155,7 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
         const QString dev = it->text(0);
         const bool on = it->checkState(2) == Qt::Checked;
         if (!on && dev.startsWith(QLatin1String("LID"))
-            && QMessageBox::question(this, QStringLiteral("Wake sources"), QStringLiteral("Opening the lid will no longer wake the machine. Continue?")) != QMessageBox::Yes) {
+            && QMessageBox::question(this, tr("Wake sources"), tr("Opening the lid will no longer wake the machine. Continue?")) != QMessageBox::Yes) {
             fillWake();
             return;
         }
@@ -166,7 +166,7 @@ SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
 void SleepPage::setWake(const QString &dev, bool on) {
     privileged::run(privileged::helperPath(QStringLiteral("tune-admin-helper")), QJsonObject{{"op", "wakeup_set"}, {"device", dev}, {"enabled", on}}, this,
                     [this, dev](const privileged::Result &r) {
-                        if (!r.ok()) QMessageBox::warning(this, QStringLiteral("Wake sources"), dev + QStringLiteral(": ") + r.message());
+                        if (!r.ok()) QMessageBox::warning(this, tr("Wake sources"), dev + QStringLiteral(": ") + r.message());
                         refresh();
                     });
 }
@@ -295,7 +295,7 @@ void SleepPage::refresh() {
         mode_->setCurrentText(mode);
     }
     if (!mode.isEmpty())
-        p << QStringLiteral("Suspend mode: <b>%1</b>%2").arg(mode == QLatin1String("s2idle") ? QStringLiteral("s2idle (modern standby)") : mode == QLatin1String("deep") ? QStringLiteral("deep (S3)") : mode,
+        p << tr("Suspend mode: <b>%1</b>%2").arg(mode == QLatin1String("s2idle") ? tr("s2idle (modern standby)") : mode == QLatin1String("deep") ? tr("deep (S3)") : mode,
                                                            modes.split(' ').size() > 1 ? QStringLiteral(" (offered: %1)").arg(QString(modes).remove('[').remove(']')) : QString());
     if (const QString ok = rd(s + "success"); !ok.isEmpty())
         p << QStringLiteral("since boot: %1 suspends, <span style='color:%2'>%3 failed</span>").arg(ok, rd(s + "fail").toInt() ? theme::DANGER : theme::OK, rd(s + "fail"));
@@ -307,7 +307,7 @@ void SleepPage::refresh() {
     }
     if (const QString hw = rd(s + "total_hw_sleep"); !hw.isEmpty())
         p << QStringLiteral("hardware sleep since boot: %1 h (longest %2 h)").arg(hw.toDouble() / 3.6e9, 0, 'f', 1).arg(rd(s + "max_hw_sleep").toDouble() / 3.6e9, 0, 'f', 1);
-    summary_->setText(p.isEmpty() ? QStringLiteral("This kernel reports no suspend statistics.") : p.join(QStringLiteral(" &nbsp;·&nbsp; ")));
+    summary_->setText(p.isEmpty() ? tr("This kernel reports no suspend statistics.") : p.join(QStringLiteral(" &nbsp;·&nbsp; ")));
     fillSleeps();
     fillWake();
 }
@@ -317,7 +317,7 @@ void SleepPage::fillSleeps() {
     historyRows_.clear();
     QFile f(QString::fromLatin1(SLEEP_LOG));
     if (!f.open(QIODevice::ReadOnly)) {
-        hint_->setText(QStringLiteral("No sleep log yet. It is written by the centurion-sleep-log system-sleep hook (installed by install.sh / the ebuild) "
+        hint_->setText(tr("No sleep log yet. It is written by the centurion-sleep-log system-sleep hook (installed by install.sh / the ebuild) "
                                       "from the next suspend on."));
         fillAdvice({});
         diag_->setVisible(false);
@@ -379,9 +379,9 @@ void SleepPage::fillSleeps() {
             for (int i = 0; i < 8; ++i) it->setForeground(i, QColor(QLatin1String(theme::DANGER)));
         sleeps_->addTopLevelItem(it);
     }
-    hint_->setText(hoursSum > 0 ? QStringLiteral("Average on battery: %1 %/h over %2 h of sleep. Orange rows: hardware sleep under half the time, or more than 2 %/h. "
+    hint_->setText(hoursSum > 0 ? tr("Average on battery: %1 %/h over %2 h of sleep. Orange rows: hardware sleep under half the time, or more than 2 %/h. "
                                                  "Red: the dGPU did not come back.").arg(drainSum / hoursSum, 0, 'f', 2).arg(hoursSum, 0, 'f', 1)
-                                : QStringLiteral("Battery drain shows for sleeps of 15 min or more that started on battery."));
+                                : tr("Battery drain shows for sleeps of 15 min or more that started on battery."));
 }
 
 void SleepPage::fillWake() {
@@ -443,15 +443,15 @@ void SleepPage::fillAdvice(const QList<QJsonObject> &rowsOldestFirst) {
         const QString cost = a.awakePct > 0
             ? QStringLiteral("; afterwards the machine spent <b>%1%</b> of the battery awake before sleeping again").arg(a.awakePct, 0, 'f', 1)
             : QString();
-        auto *l = new QLabel(QStringLiteral("<span style='color:%1'>Suggestion:</span> <b>%2</b> woke the machine %3 times with the lid closed%4. "
+        auto *l = new QLabel(tr("<span style='color:%1'>Suggestion:</span> <b>%2</b> woke the machine %3 times with the lid closed%4. "
                                             "Switch it off as a wake source?")
                                  .arg(theme::WARN, a.device.toHtmlEscaped()).arg(a.wakes).arg(cost));
         l->setWordWrap(true);
         l->setTextFormat(Qt::RichText);
-        l->setToolTip(QStringLiteral("Counted from the sleep log: sleeps that ended without the lid or the power button among the wake sources. "
+        l->setToolTip(tr("Counted from the sleep log: sleeps that ended without the lid or the power button among the wake sources. "
                                      "Battery cost is measured only when the machine was on battery and fell asleep again within %1 h.")
                           .arg(sleepadvice::MAX_AWAKE_S / 3600));
-        auto *b = new QPushButton(QStringLiteral("Disable %1").arg(a.device));
+        auto *b = new QPushButton(tr("Disable %1").arg(a.device));
         connect(b, &QPushButton::clicked, this, [this, dev = a.device] { setWake(dev, false); });
         h->addWidget(l, 1);
         h->addWidget(b, 0, Qt::AlignTop);

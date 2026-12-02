@@ -82,15 +82,15 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     now_->setTextFormat(Qt::RichText);
     root->addWidget(now_);
 
-    root->addWidget(new QLabel(QStringLiteral("<b>On Battery, per Scene</b>")));
-    scenes_ = table({QStringLiteral("Scene"), QStringLiteral("Time on battery"), QStringLiteral("Average draw"), QStringLiteral("Full charge lasts ~")});
+    root->addWidget(new QLabel(tr("<b>On Battery, per Scene</b>")));
+    scenes_ = table({tr("Scene"), tr("Time on battery"), tr("Average draw"), tr("Full charge lasts ~")});
     root->addWidget(scenes_, 1);
     scenesChart_ = new BarChart;
     root->addWidget(scenesChart_);
-    root->addWidget(muted(QStringLiteral("Energy actually taken from the battery while each scene was active (energy counter differences, "
+    root->addWidget(muted(tr("Energy actually taken from the battery while each scene was active (energy counter differences, "
                                          "sleep excluded). \"Full charge lasts\" = today's full capacity ÷ the average draw.")));
 
-    root->addWidget(new QLabel(QStringLiteral("<b>Capacity History</b>")));
+    root->addWidget(new QLabel(tr("<b>Capacity History</b>")));
     root->addWidget(muted(tr("Historical capacity readings do not identify battery replacement. Interpret wear trends only for the same battery.")));
     batInfo_ = new QLabel;
     batInfo_->setTextFormat(Qt::RichText);
@@ -104,7 +104,7 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     root->addWidget(forecast_);
     healthChart_ = new LineChart;
     root->addWidget(healthChart_);
-    capacity_ = table({QStringLiteral("Date"), QStringLiteral("Full charge"), QStringLiteral("Health"), QStringLiteral("Cycles")});
+    capacity_ = table({tr("Date"), tr("Full charge"), tr("Health"), tr("Cycles")});
     root->addWidget(capacity_, 1);
 
     root->addWidget(new QLabel(tr("<b>Charger Use</b>")));
@@ -135,9 +135,9 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
 
     auto *row = new QHBoxLayout;
     row->addStretch(1);
-    auto *reset = new QPushButton(QStringLiteral("Reset scene statistics"));
+    auto *reset = new QPushButton(tr("Reset scene statistics"));
     connect(reset, &QPushButton::clicked, this, [this] {
-        if (QMessageBox::question(this, QStringLiteral("Battery"), QStringLiteral("Forget the per-scene battery statistics? The capacity history is kept.")) != QMessageBox::Yes) return;
+        if (QMessageBox::question(this, tr("Battery"), tr("Forget the per-scene battery statistics? The capacity history is kept.")) != QMessageBox::Yes) return;
         data_.remove(QStringLiteral("scenes"));
         prevValid_ = false;
         save();
@@ -382,7 +382,7 @@ void BatteryPage::save() {
 
 void BatteryPage::refreshNow() {
     const sysinfo::BatteryState b = sysinfo::batteryState();
-    if (!b.present) { now_->setText(QStringLiteral("No battery reported.")); return; }
+    if (!b.present) { now_->setText(tr("No battery reported.")); return; }
     QStringList p;
     if (b.capacity >= 0) p << QStringLiteral("<b>%1%</b>").arg(b.capacity);
     if (!b.status.isEmpty()) p << b.status;
@@ -428,7 +428,7 @@ void BatteryPage::refreshTables() {
     }
     scenesChart_->setBars(bars);
     if (!scenes_->topLevelItemCount())
-        scenes_->addTopLevelItem(new QTreeWidgetItem({QStringLiteral("No time on battery recorded yet."), QString(), QString(), QString()}));
+        scenes_->addTopLevelItem(new QTreeWidgetItem({tr("No time on battery recorded yet."), QString(), QString(), QString()}));
 
     capacity_->clear();
     const QJsonArray cap = data_.value(QStringLiteral("capacity")).toArray();
@@ -447,7 +447,7 @@ void BatteryPage::refreshTables() {
         const double fa = a.value(QStringLiteral("full")).toDouble(), fz = z.value(QStringLiteral("full")).toDouble();
         const qint64 days = QDate::fromString(a.value(QStringLiteral("d")).toString(), Qt::ISODate).daysTo(QDate::fromString(z.value(QStringLiteral("d")).toString(), Qt::ISODate));
         const double lost = fa > 0 ? 100 * (fa - fz) / fa : 0;
-        wear_->setText(QStringLiteral("Since %1 (%2 days): <b>%3%</b> of the full charge %4.")
+        wear_->setText(tr("Since %1 (%2 days): <b>%3%</b> of the full charge %4.")
                            .arg(a.value(QStringLiteral("d")).toString()).arg(days).arg(std::abs(lost), 0, 'f', 1)
                            .arg(lost >= 0 ? QStringLiteral("lost") : QStringLiteral("regained (recalibration)")));
     } else {

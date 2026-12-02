@@ -249,7 +249,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     // firmware's read-back is compared with them (nextbootcheck), so a limited value shows at once. Same store as the
     // BIOS setup page; applied by the firmware at the next boot.
     {
-        auto *oc = new QGroupBox(QStringLiteral("CPU Overclocking (Firmware, Next Boot)"));
+        auto *oc = new QGroupBox(tr("CPU Overclocking (Firmware, Next Boot)"));
         auto *ol = new QHBoxLayout(oc);
         ol->setSpacing(10);
         auto *note = new QLabel;
@@ -273,7 +273,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
             };
             // One Apply for all tunes: writes only the changed ones, in one helper call.
             auto spins = std::make_shared<QList<std::pair<QString, QSpinBox *>>>();
-            auto *btn = new QPushButton("Apply");
+            auto *btn = new QPushButton(tr("Apply"));
             btn->setObjectName("btnAccent");
             btn->setEnabled(false);
             btn->setToolTip("Stored in the BIOS, applied at the next boot. Asks for the administrator password.");
@@ -331,7 +331,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     src->setProperty("role", "muted");
     top->addWidget(src);
     top->addStretch();
-    rescan_ = new QPushButton("Rescan");
+    rescan_ = new QPushButton(tr("Rescan"));
     connect(rescan_, &QPushButton::clicked, this, &FwattrTab::rebuild);
     top->addWidget(rescan_);
     auto *inspect = new QPushButton(tr("Parameter inspector…"));
@@ -403,7 +403,7 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
         layout->addWidget(bb); dlg.exec();
     });
     top->addWidget(inspect);
-    applyAll_ = new QPushButton("Apply All");
+    applyAll_ = new QPushButton(tr("Apply All"));
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { setBusy(busy_); });
     applyAll_->setObjectName("btnAccent");
     connect(applyAll_, &QPushButton::clicked, this, &FwattrTab::applyAll);
@@ -504,7 +504,7 @@ void FwattrTab::rebuild() {
         }
         writeRangeCache(cache);
     }
-    if (attrs.isEmpty()) { tabs_->addTab(new QLabel("No firmware-attributes device found."), QStringLiteral("—")); return; }
+    if (attrs.isEmpty()) { tabs_->addTab(new QLabel(tr("No firmware-attributes device found.")), QStringLiteral("—")); return; }
 
     QMap<QString, QList<FwAttr>> byDev;
     for (const FwAttr &a : attrs) byDev[a.device].append(a);
@@ -549,7 +549,7 @@ void FwattrTab::rebuild() {
                                                                          "QSlider::sub-page:horizontal:disabled { background: %2; }").arg(theme::PURPLE, theme::BG4); });
                     g->addWidget(slider, r, 1);
                 } else {
-                    auto *w = new QLabel(QStringLiteral("⚠ no range"));
+                    auto *w = new QLabel(tr("⚠ no range"));
                     w->setProperty("tone", "warn");
                     g->addWidget(w, r, 1);
                 }
@@ -565,11 +565,11 @@ void FwattrTab::rebuild() {
                     connect(slider, &QSlider::valueChanged, spin, &QSpinBox::setValue);
                     connect(spin, &QSpinBox::valueChanged, slider, &QSlider::setValue);
                 }
-                auto *apply = new QPushButton("Apply");
+                auto *apply = new QPushButton(tr("Apply"));
                 apply->setMinimumWidth(64);
                 connect(apply, &QPushButton::clicked, this, [this, index] { applyRow(index); });
                 g->addWidget(apply, r, 3);
-                auto *def = new QPushButton("Default");
+                auto *def = new QPushButton(tr("Default"));
                 def->setMinimumWidth(72);
                 connect(def, &QPushButton::clicked, spin, [spin, d = a.def] { spin->setValue(d); });
                 g->addWidget(def, r, 4);
@@ -587,7 +587,7 @@ void FwattrTab::rebuild() {
                     "(WMI feature 0x01070000) without a kernel attribute, in the steps of Intel's time-window encoding\n"
                     "(20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160 s). On AMD nothing in the ACPI tables passes it on,\n"
                     "so whether changing it would do anything is unknown: shown, not offered.");
-                tauLabel_ = new QLabel(QStringLiteral("CPU PL1 tau (time window)"));
+                tauLabel_ = new QLabel(tr("CPU PL1 tau (time window)"));
                 tauSlider_ = new QSlider(Qt::Horizontal);
                 tauSlider_->setRange(20, 160);
                 tauSlider_->setEnabled(false);
@@ -597,7 +597,7 @@ void FwattrTab::rebuild() {
                 tauSpin_->setSuffix(QStringLiteral(" s"));
                 tauSpin_->setButtonSymbols(QAbstractSpinBox::NoButtons);
                 tauSpin_->setEnabled(false);
-                tauNote_ = new QLabel(QStringLiteral("🔒 read-only"));
+                tauNote_ = new QLabel(tr("🔒 read-only"));
                 tauNote_->setProperty("role", "muted");
                 tauNote_->setAlignment(Qt::AlignCenter);
                 for (QWidget *w : {static_cast<QWidget *>(tauLabel_), static_cast<QWidget *>(tauSlider_),
@@ -614,8 +614,7 @@ void FwattrTab::rebuild() {
             bool anyWmi = false;
             for (const FwAttr &a : items) anyWmi |= a.viaWmi();
             if (anyWmi) {
-                auto *note = new QLabel(QStringLiteral(
-                    "<span style='color:%1'>⚙</span> <b>cTGP</b>, <b>power performance aware boost</b> and <b>GPU to CPU dynamic "
+                auto *note = new QLabel(tr("<span style='color:%1'>⚙</span> <b>cTGP</b>, <b>power performance aware boost</b> and <b>GPU to CPU dynamic "
                     "boost</b> are reported by the firmware without a valid range (min = max = 0), so the kernel refuses "
                     "to write them through sysfs. These three are written directly through the Lenovo WMI method "
                     "(<tt>\\_SB.GZFD.WMAE</tt>) with <tt>acpi_call</tt> and read back from it. Boost limits use 1–25 W (0 is never written: the firmware would drop the attribute); "
@@ -780,7 +779,7 @@ void FwattrTab::applyAll() {
 void FwattrTab::applyWmi(const QList<int> &indices) {
     if (busy_ || wmiReading_ || locked_ || indices.isEmpty()) return;
     if (!wmiReady_) {
-        QMessageBox::warning(this, "acpi_call needed", QStringLiteral("These attributes are written through acpi_call, which is not available.\n"
+        QMessageBox::warning(this, "acpi_call needed", tr("These attributes are written through acpi_call, which is not available.\n"
                                             "Load it with: modprobe acpi_call (install: %1).").arg(systools::installCommand(QStringLiteral("acpi_call"))));
         return;
     }
@@ -881,7 +880,7 @@ void FwattrTab::readWmi() {
             if (row.slider) row.slider->setEnabled(have);
             if (row.apply) row.apply->setEnabled(have);
             if (row.def) row.def->setEnabled(have);
-            if (!have) row.spin->setToolTip(wmiReady_ ? o.value("error").toString() : QStringLiteral("acpi_call not loaded"));
+            if (!have) row.spin->setToolTip(wmiReady_ ? o.value("error").toString() : tr("acpi_call not loaded"));
         }
         if (!wmiReady_ && r.reached) showStatus("acpi_call not loaded — the three WMI-handled GPU attributes are read-only (modprobe acpi_call).", 8000);
     });

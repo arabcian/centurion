@@ -354,7 +354,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     profileCombo_->setToolTip(tr("✓ Saved profile"));
     navigationtargets::mark(profileCombo_, QStringLiteral("ryzen.profile"), QStringLiteral("Curve profile"), QStringLiteral("CO profil"));
     profileCombo_->setMinimumWidth(160);
-    auto *bLoad = new QPushButton("Load"), *bSave = new QPushButton("Save"), *bDel = new QPushButton("Delete");
+    auto *bLoad = new QPushButton(tr("Load")), *bSave = new QPushButton(tr("Save")), *bDel = new QPushButton(tr("Delete"));
     bDel->setObjectName("btnDanger");
     connect(bLoad, &QPushButton::clicked, this, [this] { loadProfile(); });
     connect(bSave, &QPushButton::clicked, this, &RyzenTab::saveProfile);
@@ -387,7 +387,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     auto *rl = new QHBoxLayout(resetBox);
     if (experimental) rl->addStretch();
     (experimental ? rl : pl)->addWidget(liveCoRefresh_);
-    auto *bReset = new QPushButton("Reset Curve Optimizer");
+    auto *bReset = new QPushButton(tr("Reset Curve Optimizer"));
     bReset->setObjectName("btnDanger");
     bReset->setToolTip("Send --set-coall=0: clears the all-core offset AND every per-core offset.");
     connect(bReset, &QPushButton::clicked, this, [this] {
@@ -400,7 +400,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     // All-core
     auto *acBox = box("All-Core Offset  (--set-coall)", "box_yellow");
     auto *al = new QHBoxLayout(acBox);
-    al->addWidget(new QLabel("Offset:"));
+    al->addWidget(new QLabel(tr("Offset:")));
     coall_ = new QLineEdit;
     navigationtargets::mark(coall_, QStringLiteral("ryzen.coall"), QStringLiteral("All-Core Offset"), QStringLiteral("curve optimizer undervolt tüm çekirdek ofset"));
     coall_->setPlaceholderText(QStringLiteral("%1 … %2").arg(CO_MIN).arg(CO_MAX));
@@ -410,7 +410,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     trackOffsetEdits(coall_);
     connect(coall_, &QLineEdit::returnPressed, this, [this] { applyAllCore(); });
     al->addWidget(coall_);
-    auto *acHint = new QLabel("Same offset on every core. Negative = undervolt.");
+    auto *acHint = new QLabel(tr("Same offset on every core. Negative = undervolt."));
     acHint->setProperty("role", "muted");
     al->addWidget(acHint);
     al->addStretch();
@@ -432,7 +432,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     previewAll->setToolTip(tr("Check the all-core setting without sending an SMU command."));
     connect(previewAll, &QPushButton::clicked, this, [this] { applyAllCore({}, true); });
     al->addWidget(previewAll);
-    auto *bAll = new QPushButton("Apply All-Core");
+    auto *bAll = new QPushButton(tr("Apply All-Core"));
     bAll->setObjectName("btnAccent");
     bAll->setFixedWidth(APPLY_W);
     connect(bAll, &QPushButton::clicked, this, [this] { applyAllCore(); });
@@ -464,8 +464,8 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     auto *modeBox = new QWidget;
     auto *ml = new QHBoxLayout(modeBox);
     ml->setContentsMargins(0, 0, 0, 0);
-    auto *rPrimary = new QRadioButton(QStringLiteral("CCD0 only (%1 slots)").arg(SLOTS_PER_CCD));
-    auto *rAll = rAll_ = new QRadioButton(QStringLiteral("All CCDs (%1 slots)").arg(ccdCount_ * SLOTS_PER_CCD));
+    auto *rPrimary = new QRadioButton(tr("CCD0 only (%1 slots)").arg(SLOTS_PER_CCD));
+    auto *rAll = rAll_ = new QRadioButton(tr("All CCDs (%1 slots)").arg(ccdCount_ * SLOTS_PER_CCD));
     rAll->setChecked(true);
     auto *mg = new QButtonGroup(this);
     mg->addButton(rPrimary);
@@ -539,9 +539,9 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     connect(msrOn_, &QCheckBox::toggled, this, [this](bool on) {
         recordButton_->setEnabled(msrOn_->isEnabled() && on);
     });
-    auto *bClear = new QPushButton("Clear");
+    auto *bClear = new QPushButton(tr("Clear"));
     bClear->setToolTip("Empty every per-core field and untick Disable (nothing is sent)");
-    auto *bCores = new QPushButton("Apply Per-Core");
+    auto *bCores = new QPushButton(tr("Apply Per-Core"));
     bCores->setObjectName("btnAccent");
     bCores->setFixedWidth(APPLY_W);
     connect(bClear, &QPushButton::clicked, this, &RyzenTab::clearCores);
@@ -615,8 +615,8 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         fill->setFixedWidth(84);
         fill->setAlignment(Qt::AlignCenter);
         fill->setValidator(new QIntValidator(CO_MIN, CO_MAX, fill));
-        fill->setToolTip(QStringLiteral("Fill every enabled slot of CCD%1 with this offset").arg(ccd));
-        auto *fb = new QPushButton("Fill");
+        fill->setToolTip(tr("Fill every enabled slot of CCD%1 with this offset").arg(ccd));
+        auto *fb = new QPushButton(tr("Fill"));
         applyButtons_.append(fb);
         connect(fill, &QLineEdit::returnPressed, this, [this, ccd] { fillCcd(ccd); });
         connect(fb, &QPushButton::clicked, this, [this, ccd] { fillCcd(ccd); });
@@ -626,7 +626,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         fillBar->addWidget(fb);
         auto *temp = new QLabel;
         temp->setProperty("role", "muted");
-        temp->setToolTip(QStringLiteral("k10temp / zenpower Tccd%1 (CCD die temperature)").arg(ccd + 1));
+        temp->setToolTip(tr("k10temp / zenpower Tccd%1 (CCD die temperature)").arg(ccd + 1));
         ccdTemps_[ccd] = temp;
         g->addWidget(title, 0, 0, 1, 3, Qt::AlignLeft | Qt::AlignVCenter);
         auto *power = new QLabel;
@@ -649,7 +649,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
             auto *h = new QLabel(QString::fromLatin1(heads[c]));
             h->setProperty("role", "muted");
             h->setAlignment(Qt::AlignCenter);
-            if (c == 3) h->setToolTip(QStringLiteral("Firmware preferred-core rank of each core (CPPC highest_perf).\n"
+            if (c == 3) h->setToolTip(tr("Firmware preferred-core rank of each core (CPPC highest_perf).\n"
                 "On X3D chips the 3D V-Cache mode (Optimizations) changes these ranks; the column always shows\n"
                 "the frequency-mode ranking (recorded in frequency mode, reused in cache mode)."));
             if (c == 4) h->setToolTip("Effective clock (APERF/MPERF, /proc/cpuinfo), highest thread of the core.");
@@ -672,7 +672,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
 
             auto *id = new QLabel(QStringLiteral("S%1").arg(s));
             theme::setLiveSheet(id, [accent] { return QStringLiteral("color:%1; font-weight:600; background:transparent;").arg(accent); });
-            id->setToolTip(QStringLiteral("Fixed SMU slot %1 of CCD%2 (hardware addressing, not the OS core id)\n").arg(s).arg(ccd) + cpuHint);
+            id->setToolTip(tr("Fixed SMU slot %1 of CCD%2 (hardware addressing, not the OS core id)\n").arg(s).arg(ccd) + cpuHint);
             g->addWidget(id, r, 0, Qt::AlignCenter);
 
             auto *e = new QLineEdit;
@@ -685,7 +685,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
             e->setAlignment(Qt::AlignCenter);
             e->setValidator(new QIntValidator(CO_MIN, CO_MAX, e));
             trackOffsetEdits(e);
-            e->setToolTip(QStringLiteral("Curve Optimizer offset for this slot (%1..%2)").arg(CO_MIN).arg(CO_MAX));
+            e->setToolTip(tr("Curve Optimizer offset for this slot (%1..%2)").arg(CO_MIN).arg(CO_MAX));
             g->addWidget(e, r, 1, Qt::AlignCenter);
 
             auto *d = new QCheckBox;
@@ -1060,7 +1060,7 @@ void RyzenTab::updateVerified() {
     verified_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(pass ? theme::OK : theme::DANGER,
         pass ? QStringLiteral("✓ verified") : v == QLatin1String("crashed") ? QStringLiteral("✗ crashed") : QStringLiteral("✗ failed")));
     const QString test = r.value(QStringLiteral("mode")).toString() == QLatin1String("percore") ? QStringLiteral("per-core") : QStringLiteral("all-core");
-    verified_->setToolTip(QStringLiteral("CPU test (Health → Curve stability), %1 %2, %3: %4")
+    verified_->setToolTip(tr("CPU test (Health → Curve stability), %1 %2, %3: %4")
         .arg(test, r.value(QStringLiteral("load")).toString().toUpper(),
              QDateTime::fromSecsSinceEpoch(r.value(QStringLiteral("t")).toInteger()).toString(QStringLiteral("yyyy-MM-dd HH:mm")),
              pass ? QStringLiteral("passed") : v == QLatin1String("crashed") ? QStringLiteral("the machine went down") : QStringLiteral("failed")));
@@ -1366,7 +1366,7 @@ void RyzenTab::updateParked() {
         if (isParked) parkedNow_.insert(ccd);
         if (QWidget *card = ccdColumns_.value(ccd)) {
             card->setEnabled(!isParked);
-            card->setToolTip(isParked ? QStringLiteral("CCD%1 is parked (offline) by Optimizations. Its offsets are kept in the "
+            card->setToolTip(isParked ? tr("CCD%1 is parked (offline) by Optimizations. Its offsets are kept in the "
                                                        "profile but not sent until it is back online.").arg(ccd) : QString());
         }
         if (QLabel *t = ccdTitles_.value(ccd))
@@ -1377,7 +1377,7 @@ void RyzenTab::updateParked() {
             const ryzen::PhysCore *pc = s.slot < cores.size() ? &cores[s.slot] : nullptr;
             QStringList cpus;
             if (pc) for (int c : pc->cpus) cpus << QString::number(c);
-            s.row->setToolTip(QStringLiteral("Fixed SMU slot %1 of CCD%2 (hardware addressing, not the OS core id)\n").arg(s.slot).arg(ccd) +
+            s.row->setToolTip(tr("Fixed SMU slot %1 of CCD%2 (hardware addressing, not the OS core id)\n").arg(s.slot).arg(ccd) +
                               (pc ? QStringLiteral("OS CPU%1 %2").arg(cpus.size() == 1 ? "" : "s", cpus.join(", "))
                                   : QStringLiteral("OS CPU mapping unknown (topology mismatch)")));
         }
@@ -1546,7 +1546,7 @@ void RyzenTab::refreshCppc() {
                        "One visit to frequency mode (Optimizations) records it.";
             if (unresolved && v)
                 tip += QStringLiteral("\n↑ = live cache-mode value (the other CCD is not readable, e.g. parked).");
-            s.cppc->setToolTip(tip + (ranked ? QStringLiteral("\n★ marks the two best on this CCD.") : QStringLiteral("\nAll cores report the same rank.")));
+            s.cppc->setToolTip(tip + (ranked ? tr("\n★ marks the two best on this CCD.") : tr("\nAll cores report the same rank.")));
         }
     }
     if (dirty) st.setValue(cppcBaseKey(), QJsonDocument(base).toJson(QJsonDocument::Compact));
