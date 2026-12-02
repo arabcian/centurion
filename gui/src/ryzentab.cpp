@@ -509,8 +509,25 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     recordButton_->setToolTip(tr("Record VID, power and SMU limits from the visible monitor."));
     connect(recordButton_, &QPushButton::clicked, this, &RyzenTab::toggleRecording);
     monitorActions->addWidget(recordButton_);
-    readings->addLayout(monitorActions);
-    monitor->addLayout(readings);
+    auto *limits = new QHBoxLayout;
+    limits->setSpacing(theme::GAP_S);
+    limitReadings_ = {
+        {QStringLiteral("PPT"), telemetryui::addReading(limits, QStringLiteral("PPT"))},
+        {QStringLiteral("TDC"), telemetryui::addReading(limits, QStringLiteral("TDC"))},
+        {QStringLiteral("EDC"), telemetryui::addReading(limits, QStringLiteral("EDC"))},
+        {QStringLiteral("THM"), telemetryui::addReading(limits, tr("Thermal limit"))},
+    };
+    for (auto *reading : std::as_const(limitReadings_)) reading->setTextFormat(Qt::RichText);
+    auto *telemetryCards = new QVBoxLayout;
+    telemetryCards->setSpacing(theme::GAP_XS);
+    telemetryCards->addLayout(readings);
+    telemetryCards->addLayout(limits);
+    auto *monitorRow = new QHBoxLayout;
+    monitorRow->setSpacing(theme::GAP_S);
+    monitorRow->addLayout(telemetryCards, 1);
+    monitorActions->addStretch();
+    monitorRow->addLayout(monitorActions);
+    monitor->addLayout(monitorRow);
     monitorDetails_ = new QLabel;
     monitorDetails_->setTextFormat(Qt::RichText);
     monitorDetails_->setProperty("tone", "dim");
@@ -612,7 +629,18 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         temp->setToolTip(QStringLiteral("k10temp / zenpower Tccd%1 (CCD die temperature)").arg(ccd + 1));
         ccdTemps_[ccd] = temp;
         g->addWidget(title, 0, 0, 1, 3, Qt::AlignLeft | Qt::AlignVCenter);
-        g->addWidget(temp, 0, 3, 1, 2, Qt::AlignCenter);
+        auto *power = new QLabel;
+        power->hide();
+        power->setProperty("role", "muted");
+        power->setToolTip(tr("Sum of the available core power readings for this CCD."));
+        ccdPowers_[ccd] = power;
+        auto *ccdReadings = new QHBoxLayout;
+        ccdReadings->setSpacing(theme::GAP_S);
+        ccdReadings->addStretch();
+        ccdReadings->addWidget(temp);
+        ccdReadings->addWidget(power);
+        ccdReadings->addStretch();
+        g->addLayout(ccdReadings, 0, 3, 1, 2);
         g->addLayout(fillBar, 0, 5, 1, 2);
 
         // Row 1: column headers — same grid, so they line up with the cells.
@@ -1622,32 +1650,40 @@ void RyzenTab::showMsr(const QJsonObject &s) {
     const auto package = s.value("pkg_w");
     packagePower_->setText(package.isDouble() ? QStringLiteral("%1 W").arg(QLocale().toString(package.toDouble(), 'f', 1))
                                              : QStringLiteral("—"));
-    QStringList details, ccdPower;
-    for (int ccd = 0; ccd < ccdCount_; ++ccd)
-        if (ccdW.contains(ccd)) ccdPower << tr("CCD%1 cores %2 W").arg(ccd).arg(QLocale().toString(ccdW.value(ccd), 'f', 1));
-    if (!ccdPower.isEmpty()) details << ccdPower.join(QStringLiteral(" · "));
+    for (auto it = ccdPowers_.cbegin(); it != ccdPowers_.cend(); ++it) {
+        const bool available = ccdW.contains(it.key());
+        it.value()->setVisible(available);
+        if (available) it.value()->setText(tr("Core total %1 W").arg(QLocale().toString(ccdW.value(it.key()), 'f', 1)));
+    }
+    QMap<QString, QString> readings;
+    QStringList powerLimits;
+
+    QStringList details;
     if (s.contains("error"))
         details << QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::DANGER, s.value("error").toString().toHtmlEscaped());
     // Limit reasons (SMU PM table through ryzen_smu): which limit is holding the clocks right now, and
     // how many seconds each one has held them since the monitor started.
     const QJsonObject pm = s.value("pm").toObject();
     if (!pm.isEmpty()) {
-        QStringList parts, binding;
-        for (const QJsonValue &v : pm.value("limits").toArray()) {
+        QStringList binding;
+        const auto limitsArray = pm.value("limits").toArray();
+        for (const QJsonValue &v : limitsArray) {
             const QJsonObject l = v.toObject();
             const QString n = l.value("name").toString();
-            const double pct = l.value("pct").toDouble();
-            const bool at = pct >= LIMIT_PCT;
+            const bool at = l.value("pct").toDouble() >= LIMIT_PCT;
             if (at && fresh) limitSecs_[n] += MONITOR_MS / 1000.0;
             if (at) binding << n;
-            parts << QStringLiteral("<span style='color:%1'>%2 %3/%4 %5</span>")
-                         .arg(at ? theme::WARN : theme::FG_DIM, n.toHtmlEscaped())
-                         .arg(l.value("value").toDouble(), 0, 'f', 0).arg(l.value("limit").toDouble(), 0, 'f', 0)
-                         .arg(l.value("unit").toString().toHtmlEscaped());
+            const QString unit = l.value("unit").toString();
+            const QString value = QStringLiteral("%1 / %2 %3")
+                .arg(l.value("value").toDouble(), 0, 'f', 0).arg(l.value("limit").toDouble(), 0, 'f', 0).arg(unit);
+            if (unit == QLatin1String("W")) powerLimits << n + QStringLiteral("  ") + value;
+            readings[n] = at ? QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::WARN, value.toHtmlEscaped())
+                             : value.toHtmlEscaped();
         }
-        if (!parts.isEmpty()) {
-            QString limits = tr("Limits: %1").arg(parts.join(QStringLiteral(" · ")));
-            limits += QStringLiteral(" — <b style='color:%1'>%2</b>").arg(
+        if (!readings.contains(QStringLiteral("PPT")) && readings.contains(QStringLiteral("PPT fast")))
+            readings[QStringLiteral("PPT")] = readings.value(QStringLiteral("PPT fast"));
+        if (!limitsArray.isEmpty()) {
+            QString limits = QStringLiteral("<b style='color:%1'>%2</b>").arg(
                 binding.isEmpty() ? theme::OK : theme::WARN,
                 binding.isEmpty() ? tr("none binding") : tr("held by %1").arg(binding.join('+').toHtmlEscaped()));
             QStringList held;
@@ -1661,6 +1697,9 @@ void RyzenTab::showMsr(const QJsonObject &s) {
             details << tr("Limits: %1").arg(version.isEmpty() ? error : tr("%1 (PM table %2)").arg(error, version));
         }
     }
+    for (auto it = limitReadings_.cbegin(); it != limitReadings_.cend(); ++it)
+        it.value()->setText(readings.value(it.key(), QStringLiteral("—")));
+    limitReadings_.value(QStringLiteral("PPT"))->setToolTip(powerLimits.join(QLatin1Char('\n')));
     monitorDetails_->setText(details.join(QStringLiteral("<br>")));
     monitorDetails_->setVisible(!details.isEmpty());
 }

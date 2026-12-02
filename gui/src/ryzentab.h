@@ -139,7 +139,8 @@ private:
     QCheckBox *msrOn_ = nullptr;
     QLabel *tctl_ = nullptr, *boost_ = nullptr, *peakClock_ = nullptr, *packagePower_ = nullptr;
     QLabel *monitorDetails_ = nullptr;
-    QMap<int, QLabel *> ccdTemps_;
+    QMap<QString, QLabel *> limitReadings_;
+    QMap<int, QLabel *> ccdTemps_, ccdPowers_;
     class QProcess *msrStream_ = nullptr;  // parented to qApp (root child: exits on stdin EOF)
     bool msrGotSample_ = false;
     QHash<QString, double> limitSecs_;  // seconds each PM-table limit was binding since the monitor started

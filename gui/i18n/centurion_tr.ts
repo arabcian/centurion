@@ -13192,7 +13192,9 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
         <message><source>VID + power</source><translation>VID + güç</translation></message>
         <message><source>On</source><translation>Açık</translation></message>
         <message><source>Off</source><translation>Kapalı</translation></message>
-        <message><source>CCD%1 cores %2 W</source><translation>CCD%1 çekirdekleri %2 W</translation></message>
+        <message><source>Core total %1 W</source><translation>Çekirdek toplamı %1 W</translation></message>
+        <message><source>Thermal limit</source><translation>Sıcaklık limiti</translation></message>
+        <message><source>Sum of the available core power readings for this CCD.</source><translation>Bu CCD için okunabilen çekirdek güçlerinin toplamı.</translation></message>
         <message><source>Limits: %1</source><translation>Limitler: %1</translation></message>
         <message><source>none binding</source><translation>etkin sınırlama yok</translation></message>
         <message><source>held by %1</source><translation>%1 ile sınırlanıyor</translation></message>
