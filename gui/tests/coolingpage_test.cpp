@@ -3,6 +3,7 @@
 //   cmake -DCENTURION_BUILD_TESTS=ON .. && make centurion-cooling-test && ctest
 // Plain asserts (no QtTest dependency); runs on the offscreen platform.
 #include "../src/coolingpage.h"
+#include "../src/privileged.h"
 
 #include <QApplication>
 #include <QDir>
@@ -16,6 +17,11 @@
 #include <QTemporaryDir>
 #include <QTreeWidget>
 #include <cstdio>
+
+// This fixture drives a fake cooling helper without a CO Search session.
+namespace privileged {
+bool coSearchActive() { return false; }
+}
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
