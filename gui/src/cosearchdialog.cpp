@@ -58,6 +58,7 @@
 #include <QScopeGuard>
 #include <QSignalBlocker>
 #include <QTableWidget>
+#include <QTextBrowser>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <memory>
@@ -401,7 +402,9 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     }, Qt::QueuedConnection);
     connect(this, &QObject::destroyed, &operations::events(), operations::notifyChanged, Qt::QueuedConnection);
     setWindowTitle(tr("Ryzen CO Search Assistant (Experimental)"));
-    resize(1000, 680);
+    // Start with the compact layout before remembering any subsequent resizes.
+    setObjectName(QStringLiteral("coSearchAssistant"));
+    resize(900, 560);
     const auto syncLock = [this](bool unlocked) {
         if (!unlocked && operationActive()) cancel();
         setEnabled(unlocked || cpuLease_);
@@ -411,23 +414,6 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
             [this] { setEnabled(unlock::Manager::instance().unlocked() || cpuLease_); });
     syncLock(unlock::Manager::instance().unlocked());
     auto *v = new QVBoxLayout(this);
-    auto *explainer = new QLabel(tr(
-        "Finds negative Curve Optimizer offsets with FFT / integer workload and boost/idle transitions. "
-        "All-core runs 60-second cycles (40 s steady + 20 s transitions) to find one "
-        "offset for every core, from its Start. Per-core tests one core at a time (the others at stock) from that "
-        "core's Start (typed in the table, or taken from a saved preset), going more negative by your step; the "
-        "first failure ends that core and keeps its last passing value, and nothing as negative as the failed "
-        "value is tried on it again. If a core's Start fails, it climbs back towards stock by the step. A value "
-        "that crashed the machine is never tried on that core again, in any later search either. Untick a core to "
-        "leave it at stock. The final per-core set is then verified for 30 minutes with the whole curve applied, "
-        "single-core loads alternating with all-core loads up to the power limit, and one thread hopping from core to core. "
-        "The curve is reset to stock when the search ends; the result is saved as a Ryzen Curve profile, not applied. "
-        "Passing is NOT proof of long-term stability. A hard freeze may still require rebooting: the search can resume after it."));
-    explainer->setWordWrap(true);
-    explainer->setObjectName("coExplainer");
-    theme::setLiveSheet(explainer, [] { return theme::banner(theme::INFO, "#coExplainer") + QStringLiteral(" #coExplainer { padding: 6px 10px; }"); });
-    v->addWidget(explainer);
-
     auto *form = new QFormLayout;
     auto *row1 = new QHBoxLayout;
     mode_ = new QComboBox;
@@ -460,6 +446,42 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     row1->addWidget(new QLabel(tr("All-core start:")));
     row1->addWidget(allStart_);
     row1->addStretch();
+    auto *readme = new QPushButton(QStringLiteral("README"));
+    readme->setAutoDefault(false);
+    readme->setToolTip(tr("Read how CO Search works"));
+    connect(readme, &QPushButton::clicked, this, [this] {
+        if (auto *existing = findChild<QDialog *>(QStringLiteral("coSearchReadme"), Qt::FindDirectChildrenOnly)) {
+            existing->showNormal();
+            existing->raise();
+            existing->activateWindow();
+            return;
+        }
+        auto *dialog = new QDialog(this);
+        dialog->setObjectName(QStringLiteral("coSearchReadme"));
+        dialog->setWindowTitle(tr("CO Search README"));
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        dialog->resize(620, 380);
+        auto *layout = new QVBoxLayout(dialog);
+        auto *text = new QTextBrowser;
+        text->setPlainText(tr(
+            "Finds negative Curve Optimizer offsets with FFT / integer workload and boost/idle transitions. "
+            "All-core runs 60-second cycles (40 s steady + 20 s transitions) to find one "
+            "offset for every core, from its Start. Per-core tests one core at a time (the others at stock) from that "
+            "core's Start (typed in the table, or taken from a saved preset), going more negative by your step; the "
+            "first failure ends that core and keeps its last passing value, and nothing as negative as the failed "
+            "value is tried on it again. If a core's Start fails, it climbs back towards stock by the step. A value "
+            "that crashed the machine is never tried on that core again, in any later search either. Untick a core to "
+            "leave it at stock. The final per-core set is then verified for 30 minutes with the whole curve applied, "
+            "single-core loads alternating with all-core loads up to the power limit, and one thread hopping from core to core. "
+            "The curve is reset to stock when the search ends; the result is saved as a Ryzen Curve profile, not applied. "
+            "Passing is NOT proof of long-term stability. A hard freeze may still require rebooting: the search can resume after it."));
+        layout->addWidget(text, 1);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+        dialog->show();
+    });
+    row1->addWidget(readme);
     form->addRow(tr("Search:"), row1);
     auto *tuningRow = new QHBoxLayout;
     preset_ = new QComboBox;

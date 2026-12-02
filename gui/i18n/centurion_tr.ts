@@ -18709,6 +18709,8 @@ Açık bağlantılar çalışmaya devam eder. Devam edilsin mi?</translation>
     </context>
     <context>
         <name>CoSearchDialog</name>
+        <message><source>CO Search README</source><translation>CO Arama Kılavuzu</translation></message>
+        <message><source>Read how CO Search works</source><translation>CO Araması'nın nasıl çalıştığını okuyun</translation></message>
         <message><source>Resume benchmark</source><translation>Ölçüme devam et</translation></message>
         <message><source>Benchmark paused.</source><translation>Ölçüm duraklatıldı.</translation></message>
         <message><source>Benchmark paused. Reconnect the charger and select Resume benchmark.</source><translation>Ölçüm duraklatıldı. Şarj cihazını yeniden takın ve Ölçüme devam et düğmesini seçin.</translation></message>
