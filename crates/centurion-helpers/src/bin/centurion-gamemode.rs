@@ -143,6 +143,10 @@ fn preset_exists(name: &str) -> bool { valid_name(name) && presets_dir().join(fo
 fn pkexec(req: &Value) -> Result<Value, String> { pkexec_helper(&helper(), req) }
 
 fn pkexec_helper(helper: &str, req: &Value) -> Result<Value, String> {
+    pkexec_helper_wait(helper, req, false)
+}
+
+fn pkexec_helper_wait(helper: &str, req: &Value, wait_for_exit: bool) -> Result<Value, String> {
     let short = helper.rsplit('/').next().unwrap_or(helper);
     let pk = PKEXEC.iter().find(|p| Path::new(p).is_file()).ok_or("pkexec not found (install sys-auth/polkit)")?;
     let mut child = Command::new(pk).arg(helper)
@@ -160,6 +164,7 @@ fn pkexec_helper(helper: &str, req: &Value) -> Result<Value, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || { let _ = tx.send(child.wait_with_output()); });
     let t0 = std::time::Instant::now();
+    let mut cancelled = false;
     let out = loop {
         match rx.recv_timeout(std::time::Duration::from_millis(500)) {
             Ok(r) => break r.map_err(|e| format!("pkexec: {e}"))?,
@@ -168,11 +173,14 @@ fn pkexec_helper(helper: &str, req: &Value) -> Result<Value, String> {
                 let waited = t0.elapsed();
                 if awaiting_authorization(pid) {
                     // pkexec keeps the caller's real uid until polkit says yes: it can still be signalled.
-                    if waited >= PKEXEC_TIMEOUT {
+                    if waited >= PKEXEC_TIMEOUT && !cancelled {
                         unsafe { libc::kill(pid, libc::SIGTERM); }
-                        return Err(format!("{short}: not authorized within {} s — skipped", PKEXEC_TIMEOUT.as_secs()));
+                        if !wait_for_exit {
+                            return Err(format!("{short}: not authorized within {} s — skipped", PKEXEC_TIMEOUT.as_secs()));
+                        }
+                        cancelled = true;
                     }
-                } else if waited >= HELPER_TIMEOUT {
+                } else if !wait_for_exit && waited >= HELPER_TIMEOUT {
                     return Err(format!("{short}: {STILL_RUNNING} after {} s — its result is unknown", HELPER_TIMEOUT.as_secs()));
                 }
             }
@@ -507,34 +515,40 @@ fn defer_tuning(generation: &str, preset: Option<&str>) {
 /// POST holds gamemode-start.lock. Leave the request durable across helper failure
 /// or process death. Only acknowledge the exact request the helper accepted.
 fn apply_deferred_tuning() {
-    retry_scene_tuning(None, pkexec);
+    retry_scene_tuning(None, guarded_tuning_apply);
 }
 
-fn retry_scene_tuning(expected: Option<&str>, apply: impl FnOnce(&Value) -> Result<Value, String>) {
+fn guarded_tuning_apply(req: &Value) -> Result<Value, String> {
+    pkexec_helper_wait(&helper(), req, true)
+}
+
+fn retry_scene_tuning(expected: Option<&str>, apply: impl FnOnce(&Value) -> Result<Value, String>) -> bool {
+    let Some(_write_lock) = user_lock("scene-write.lock") else { return false };
     let state = read_scene_state();
     let record = &state["tuning_deferred"];
-    if expected.is_some_and(|id| state["scene_generation"].as_str() != Some(id)) { return; }
+    if expected.is_some_and(|id| state["scene_generation"].as_str() != Some(id)) { return true; }
     if !state["game_scene"].is_null() || record["generation"].as_str().is_none()
         || record["generation"] != state["scene_generation"] {
-        return;
+        return true;
     }
-    let Some(preset) = record.get("preset") else { return };
+    let Some(preset) = record.get("preset") else { return false };
     if !preset.is_null() && !preset.as_str().is_some_and(valid_name) {
         log!("centurion-gamemode: invalid deferred scene preset");
-        return;
+        return false;
     }
     match apply(&json!({"op": "apply_scene_preset", "preset": preset})) {
-        Ok(v) if v["game_active"] == true => {}
+        Ok(v) if v["game_active"] == true => false,
         Ok(v) if v["ok"] == true => {
-            edit_scene_state(|st| {
+            let saved = edit_scene_state(|st| {
                 if st["scene_generation"] != record["generation"] || st["tuning_deferred"] != *record { return false; }
                 st["tuning_deferred"] = Value::Null;
                 true
             });
             log!("centurion-gamemode: deferred scene optimizations applied");
+            saved
         }
-        Ok(v) => log!("centurion-gamemode: deferred scene optimizations: {}", v["error"].as_str().unwrap_or("failed")),
-        Err(e) => log!("centurion-gamemode: deferred scene optimizations: {e}"),
+        Ok(v) => { log!("centurion-gamemode: deferred scene optimizations: {}", v["error"].as_str().unwrap_or("failed")); false }
+        Err(e) => { log!("centurion-gamemode: deferred scene optimizations: {e}"); false }
     }
 }
 
@@ -792,6 +806,8 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
     static NEXT_SCENE: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let id = format!("{}-{nanos}-{}", std::process::id(), NEXT_SCENE.fetch_add(1, Ordering::Relaxed));
+    // A deferred write that already owns the generation finishes before a new one can claim it.
+    let Some(write_lock) = user_lock("scene-write.lock") else { return false };
     let owns_state = edit_scene_state(|st| {
         if let Some(expected) = restore_generation {
             if st["scene_generation"].as_str().unwrap_or("") != expected || !st["game_scene"].is_null() {
@@ -813,6 +829,7 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
         }
         true
     });
+    drop(write_lock);
     if !owns_state { return false; }
     let superseded = || read_scene_state()["scene_generation"].as_str() != Some(id.as_str());
     let mut ok = true;
@@ -1160,12 +1177,13 @@ fn gpu_deferred(name: &str, token: &str) -> i32 {
     if !valid_name(name) { note("invalid profile name"); return 2; }
     std::thread::sleep(GPU_DEFER);
     // Claim it under the state lock: a scene applied meanwhile replaced or cleared the token.
+    let Some(_write_lock) = user_lock("scene-write.lock") else { return 1 };
     if !claim_gpu_curve(token) { note("dropped, the scene changed meanwhile"); return 0; }
     let (code, partial) = if !nvidia_usable() {
         note(GPU_OFF);
         (0, true)
     } else {
-        match apply_nvidia_named(name) {
+        match apply_nvidia_named_wait(name, true) {
             Ok(()) => { note("applied"); (0, false) }
             Err(e) => { note(&format!("failed: {e}")); (1, true) }
         }
@@ -1231,8 +1249,12 @@ fn apply_intel(path: &Path, hold: bool) -> Result<(), String> {
 fn apply_nvidia() -> Result<(), String> { apply_nvidia_named(UNDERVOLT_PROFILE) }
 
 fn apply_nvidia_named(name: &str) -> Result<(), String> {
-    let v = pkexec_helper(&format!("{HELPER_DIR}/nvcurve-root-helper"),
-        &json!({"op": "apply_named_profile", "name": name}))?;
+    apply_nvidia_named_wait(name, false)
+}
+
+fn apply_nvidia_named_wait(name: &str, wait_for_exit: bool) -> Result<(), String> {
+    let v = pkexec_helper_wait(&format!("{HELPER_DIR}/nvcurve-root-helper"),
+        &json!({"op": "apply_named_profile", "name": name}), wait_for_exit)?;
     if v["ok"] == true { Ok(()) } else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) }
 }
 
@@ -1787,6 +1809,35 @@ fn auto_loop() -> i32 {
     }
 }
 
+fn recover_scene(expected: &str, orphan: bool) -> bool {
+    let Some(_start_lock) = user_lock("gamemode-start.lock") else { return false };
+    let st = read_scene_state();
+    if st["scene_generation"].as_str() != Some(expected) { return true; }
+    if game_refcount() != 0 || ab_launch_live(&st) { return false; }
+    if orphan && !st["game_scene"].is_null() && !recover_orphan_game(guarded_tuning_apply) {
+        return false;
+    }
+    retry_scene_tuning(Some(expected), guarded_tuning_apply)
+}
+
+fn recover_orphan_game(prune: impl FnOnce(&Value) -> Result<Value, String>) -> bool {
+    // Preserve the return target until the helper confirms both restore and state save.
+    match prune(&json!({"op": "prune"})) {
+        Ok(reply) if release_finished(&reply) => {
+            leave_game_scene();
+            true
+        }
+        Ok(reply) => {
+            log!("centurion-gamemode: orphan game recovery: {}", reply["error"].as_str().unwrap_or("game session still active"));
+            false
+        }
+        Err(error) => {
+            log!("centurion-gamemode: orphan game recovery: {error}");
+            false
+        }
+    }
+}
+
 fn usage() -> i32 {
     log!("usage: centurion-gamemode PRE [preset] | POST | RUN [preset] [--] cmd… | WRAP [preset] [--] cmd…\n\
                \x20                   | APPLY preset | UNDERVOLT | SCENE name | RESTORE | STATUS | OVERLAY | AUTO | APPROVE [preset…]");
@@ -1819,13 +1870,8 @@ fn main() {
             (!apply_scene(&args[1], SceneParts { cpu: true, gpu: true, tuning: true }, false, None)) as i32,
         Some("STATUS") => status(),
         Some("AUTO") if args.len() == 1 => auto_loop(),
-        Some("RETRY-SCENE-TUNING") if args.len() == 2 => {
-            let Some(_lock) = user_lock("gamemode-start.lock") else { std::process::exit(1) };
-            if game_refcount() == 0 && !ab_launch_live(&read_scene_state()) {
-                retry_scene_tuning(Some(&args[1]), pkexec);
-            }
-            0
-        }
+        Some("RECOVER-GAME-SCENE" | "RETRY-SCENE-TUNING") if args.len() == 2 =>
+            (!recover_scene(&args[1], args[0].eq_ignore_ascii_case("RECOVER-GAME-SCENE"))) as i32,
         Some("OVERLAY") => {
             println!("{}", overlay_line(read_scene_state()["active"].as_str(), current_platform_profile().as_deref()));
             0
@@ -1931,7 +1977,13 @@ mod tests {
         assert!(!apply_scene("Manual", parts(), false, Some("")));
         enter_game_scene("Game", true, true);
         assert_eq!(read_scene_state()["before_game"], "Daily");
-        leave_game_scene();
+        assert!(!recover_orphan_game(|req| {
+            assert_eq!(req["op"], "prune");
+            Ok(json!({"ok": false, "state": {"refcount": 0}}))
+        }));
+        assert_eq!(read_scene_state()["before_game"], "Daily");
+        assert_eq!(read_scene_state()["active"], "Game");
+        assert!(recover_orphan_game(|_| Ok(json!({"ok": true, "state": {"refcount": 0}}))));
         assert_eq!(read_scene_state()["active"], "Daily");
         enter_game_scene("Game", true, true);
         let old = read_scene_state()["scene_generation"].as_str().unwrap().to_owned();
@@ -1958,15 +2010,29 @@ mod tests {
             retry_scene_tuning(None, |_| panic!("duplicate POST replayed an acknowledged request"));
         }
         defer_tuning(&generation, Some("Quiet"));
-        retry_scene_tuning(None, |_| {
-            assert!(apply_scene("Daily", parts(), false, None));
-            let next = read_scene_state()["scene_generation"].as_str().unwrap().to_owned();
-            defer_tuning(&next, Some("Daily preset"));
-            Ok(json!({"ok": true}))
-        });
-        assert_eq!(read_scene_state()["tuning_deferred"]["preset"], "Daily preset");
         assert!(apply_scene("Manual", parts(), false, None));
         retry_scene_tuning(None, |_| panic!("stale preset was applied"));
+        let generation = read_scene_state()["scene_generation"].as_str().unwrap().to_owned();
+        defer_tuning(&generation, Some("Manual preset"));
+        std::thread::scope(|scope| {
+            let (helper_started, in_helper) = std::sync::mpsc::channel();
+            let (finish_helper, finish) = std::sync::mpsc::channel();
+            let deferred = scope.spawn(move || retry_scene_tuning(None, |_| {
+                helper_started.send(()).unwrap();
+                finish.recv().unwrap();
+                Ok(json!({"ok": true}))
+            }));
+            in_helper.recv().unwrap();
+            let (published, result) = std::sync::mpsc::channel();
+            let newer = scope.spawn(move || published.send(apply_scene("Daily", parts(), false, None)).unwrap());
+            assert!(result.recv_timeout(std::time::Duration::from_millis(30)).is_err());
+            assert_eq!(read_scene_state()["scene_generation"], generation);
+            finish_helper.send(()).unwrap();
+            assert!(deferred.join().unwrap());
+            newer.join().unwrap();
+            assert!(result.recv().unwrap());
+            assert_eq!(read_scene_state()["active"], "Daily");
+        });
         // Two simultaneous returns from the same game snapshot: exactly one can publish.
         for _ in 0..32 {
             let snapshot = read_scene_state()["scene_generation"].as_str().unwrap().to_owned();

@@ -28,7 +28,8 @@ assert 'steps_.clear()' not in completion and 'rollback' not in completion
 assert 'if (unknown) incomplete_ = true;' in sc
 assert 'eff.isEmpty() || eff == p' not in sc
 assert 'r.json.value("effective").toString(old)' not in sc
-assert sc.count('privileged::run(')==1 # game prune emergency cleanup retained separately
+assert 'privileged::run(' not in sc
+assert 'RECOVER-GAME-SCENE' in sc  # orphan recovery uses the same lock as PRE/POST
 assert 'runUntilExit(const QString &helper, const QByteArray &payload' in pr
 assert 'if (waitForExit) claims.recoveryOverride = false;' in pr
 assert 'privileged::runUntilExit(privileged::helperPath(QStringLiteral("lighting-helper"))' in li

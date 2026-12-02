@@ -186,6 +186,7 @@ private:
     void watchSceneState();
     void externalStateChanged();
     void checkGameEnd();
+    void recoverGameScene(const QString &generation, bool orphan);
     void armVerify();
     void verifyPass();
     void retuneResume();
@@ -226,7 +227,9 @@ private:
     QString current_, pending_;
     QString trigger_, nextTrigger_, pendingTrigger_;
     sceneapplysummary::Summary summary_;
-    QString tuningRecoveryAttempt_;
+    QString recoveryKey_;
+    int recoveryAttempts_ = 0;
+    QElapsedTimer recoveryDelay_;
     QString transactionId_, gpuDeferTransactionId_, lastOutcome_;
     QString stepDisposition_;
     bool incomplete_ = false;

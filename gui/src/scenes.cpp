@@ -24,6 +24,7 @@
 #include "userhelper.h"
 #include <algorithm>
 #include <utility>
+#include <memory>
 #include <QDir>
 #include <QDateTime>
 #include <QFile>
@@ -333,14 +334,19 @@ static QString stateFile() {
 namespace {
 struct StateLock {
     int fd = -1;
-    StateLock() {
+    bool contended = false;
+    explicit StateLock(const QString &name = QStringLiteral("scene.json.lock"), bool nonblocking = false) {
         const QString dir = QFileInfo(stateFile()).absolutePath();
         QDir().mkpath(dir);
-        fd = ::open(QFile::encodeName(dir + QStringLiteral("/scene.json.lock")).constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        fd = ::open(QFile::encodeName(dir + QLatin1Char('/') + name).constData(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
         if (fd < 0) return;
         int result;
-        do { result = ::flock(fd, LOCK_EX); } while (result != 0 && errno == EINTR);
-        if (result != 0) { ::close(fd); fd = -1; }
+        do { result = ::flock(fd, LOCK_EX | (nonblocking ? LOCK_NB : 0)); } while (result != 0 && errno == EINTR);
+        if (result != 0) {
+            contended = nonblocking && errno == EWOULDBLOCK;
+            ::close(fd);
+            fd = -1;
+        }
     }
     ~StateLock() { if (fd >= 0) ::close(fd); }
     StateLock(const StateLock &) = delete;
@@ -1191,14 +1197,11 @@ void SceneEngine::commitPowerChange(bool onAc) {
 void SceneEngine::checkGameEnd() {
     const auto state = readObject(stateFile());
     const bool sceneOn = !state.value("game_scene").toString().isEmpty();
+    const auto generation = state.value("scene_generation").toString();
     const auto queued = state.value("tuning_deferred").toObject().value("generation").toString();
-    // POST can finish before the GUI receives the helper reply and records its deferred preset.
-    // Give an idle generation one recovery attempt, including after GUI restart.
-    if (!queued.isEmpty() && queued != tuningRecoveryAttempt_ && queued == state.value("scene_generation").toString()
-        && !sceneOn && !busy_ && !orphanPruneActive_ && !gameStarting() && gameSessions() == 0) {
-        tuningRecoveryAttempt_ = queued;
-        if (!QProcess::startDetached(QStringLiteral("/usr/bin/centurion-gamemode"), {QStringLiteral("RETRY-SCENE-TUNING"), queued}))
-            Q_EMIT finished(QString(), false, {QStringLiteral("Could not start deferred scene optimization recovery")});
+    if (!sceneOn && !generation.isEmpty() && queued == generation && !busy_ && !orphanPruneActive_
+        && !gameStarting() && gameSessions() == 0) {
+        recoverGameScene(generation, false);
     }
     if (sceneOn) sawGameScene_ = true;
     if (!deferred_ && !sceneOn) { gameGoneReads_ = 0; sawGameScene_ = false; return; }
@@ -1217,52 +1220,42 @@ void SceneEngine::checkGameEnd() {
         if (auto_.enabled && ac_) applyForSource(*ac_, QStringLiteral("game ended"), deferredGeneration_);
         return;
     }
-    // Game scene still set with no game left: give a normal POST time to
-    // switch back (it clears game_scene first), then clean up ourselves.
+    // Give the normal POST hook time to finish before recovering an orphaned session.
     if (gameGoneReads_ < GAME_ORPHAN_READS) return;
     gameGoneReads_ = 0;
-    deferred_ = sawGameScene_ = false;
-    QString before, generation;
-    bool gameOwnsScene = false;
-    {
-        // Claim the clean-up under the lock: a POST that got there first has already left the scene.
-        const StateLock lock;
-        if (lock.fd < 0) return;
-        QJsonObject st = readObject(stateFile());
-        if (const QJsonValue g = st.value("game_scene"); !g.isString() || g.toString().isEmpty()) return;
-        before = st.value("before_game").toString();
-        generation = st.value("scene_generation").toString();
-        gameOwnsScene = !generation.isEmpty() && st.value("game_scene_generation").toString() == generation;
-        st["game_scene"] = QJsonValue::Null;
-        st["game_scene_generation"] = QJsonValue::Null;
-        st["before_game"] = QJsonValue::Null;
-        st["ab_a"] = QJsonValue::Null;     // a dead A launch (gameSessions() no longer counts it)
-        st["ab_owner"] = QJsonValue::Null;
-        if (!writeObject(stateFile(), st, nullptr)) return;
+    if (!generation.isEmpty()) recoverGameScene(generation, true);
+}
+
+void SceneEngine::recoverGameScene(const QString &generation, bool orphan) {
+    const auto operation = orphan ? QStringLiteral("RECOVER-GAME-SCENE") : QStringLiteral("RETRY-SCENE-TUNING");
+    const auto key = operation + generation;
+    if (recoveryKey_ != key) {
+        recoveryKey_ = key;
+        recoveryAttempts_ = 0;
     }
-    const auto localTransaction = transactionId_;
+    if (recoveryAttempts_ >= 3 || (recoveryDelay_.isValid() && !recoveryDelay_.hasExpired(5000))) return;
+    ++recoveryAttempts_;
     orphanPruneActive_ = true;
     operations::notifyChanged();
-    Q_EMIT finished(QString(), true, {QStringLiteral("the game launcher exited without its POST hook — leaving the game scene")});
-    // Ends the dead session and restores the game tuning (tune-helper prune).
-    privileged::run(privileged::helperPath("tune-profile-helper"), QJsonObject{{"op", "prune"}}, this,
-        [this, before, generation, localTransaction, gameOwnsScene](const privileged::Result &) {
-            orphanPruneActive_ = false;
-            operations::notifyChanged();
-            if (!pending_.isEmpty() && !pendingAuto_) {
-                apply(std::exchange(pending_, QString()), std::exchange(pendingTrigger_, QString()));
-                return;
-            }
-            if (!gameOwnsScene || busy_ || auto_.paused || transactionId_ != localTransaction || gameSessions() > 0 || gameStarting()) return;
-            const auto state = readObject(stateFile());
-            if (state.value("scene_generation").toString() != generation || !state.value("game_scene").toString().isEmpty()) return;
-            if (auto_.enabled) {
-                const auto source = onAc();
-                if (source || ac_) applyForSource(source.value_or(ac_.value_or(false)) && !flapHold_, QStringLiteral("game ended"), generation);
-            } else if (validName(before)) {
-                applyScene(before, QStringLiteral("game ended"), generation);
-            }
-        }, 120000);
+    auto *process = new QProcess(this);
+    const auto complete = [this, process](bool ok) {
+        const auto detail = QString::fromUtf8(process->readAllStandardError()).trimmed();
+        process->deleteLater();
+        orphanPruneActive_ = false;
+        recoveryDelay_.start();
+        operations::notifyChanged();
+        if (!ok || !detail.isEmpty())
+            Q_EMIT finished(QString(), ok, {detail.isEmpty() ? QStringLiteral("Deferred scene recovery could not run") : detail});
+        if (!pending_.isEmpty() && !pendingAuto_)
+            apply(std::exchange(pending_, QString()), std::exchange(pendingTrigger_, QString()));
+    };
+    connect(process, &QProcess::finished, this, [complete](int code, QProcess::ExitStatus status) {
+        complete(status == QProcess::NormalExit && code == 0);
+    });
+    connect(process, &QProcess::errorOccurred, this, [complete](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) complete(false);
+    });
+    process->start(QStringLiteral("/usr/bin/centurion-gamemode"), {operation, generation});
 }
 
 void SceneEngine::applyForSource(bool onAc, const QString &why, const QString &expectedGeneration) {
@@ -1566,7 +1559,19 @@ void SceneEngine::emitStep(const QString &step, const QString &state, const QStr
 void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QString previous;
-    const bool ownsScene = beginScene(id, previous, expectedGeneration);
+    bool ownsScene = false;
+    {
+        const StateLock writeLock(QStringLiteral("scene-write.lock"), true);
+        if (writeLock.contended) {
+            busy_ = true;
+            QTimer::singleShot(250, this, [this, s, expectedGeneration] {
+                busy_ = false;
+                start(s, expectedGeneration);
+            });
+            return;
+        }
+        if (writeLock.fd >= 0) ownsScene = beginScene(id, previous, expectedGeneration);
+    }
     if (!ownsScene && !expectedGeneration.isNull()) {
         nextAuto_ = false;
         nextTrigger_.clear();
@@ -2074,9 +2079,14 @@ void SceneEngine::finish() {
 
 void SceneEngine::gpuDeferredFire() {
     // Claimed under the state lock: a scene applied since (here or by centurion-gamemode) replaced or cancelled it.
+    auto writeLock = std::make_shared<StateLock>(QStringLiteral("scene-write.lock"), true);
+    if (writeLock->contended) {
+        gpuDefer_->start(250);
+        return;
+    }
     const QString id = std::exchange(gpuDeferTransactionId_, QString());
     const QString name = gpuDeferProfile_, scene = gpuDeferScene_;
-    if (!claimGpuPending(id)) {
+    if (writeLock->fd < 0 || !claimGpuPending(id)) {
         Q_EMIT transactionState(id, scene, QStringLiteral("GPU curve"), QStringLiteral("deferred_superseded"), {});
         return;
     }
@@ -2097,7 +2107,8 @@ void SceneEngine::gpuDeferredFire() {
     ++deferredInFlight_;
     Q_EMIT transactionState(id, scene, QStringLiteral("GPU curve"), QStringLiteral("deferred_running"), {});
     helper("nvcurve-root-helper", QJsonObject{{"op", "apply_named_profile"}, {"name", name}},
-           [this, report](bool ok, const QString &m) {
+           [this, report, writeLock = std::move(writeLock)](bool ok, const QString &m) mutable {
+               writeLock.reset();
                --deferredInFlight_;
                operations::notifyChanged();
                report(ok, ok ? QStringLiteral("applied") : m);
