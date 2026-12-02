@@ -8,6 +8,8 @@
 //!       Also accepts set_coper_batch and reset. Validates without opening the SMU.
 //!   {"op": "readback_status"}
 //!       CPU identification only; no mailbox commands, no inferred live values.
+//!   {"op": "read_curve"}
+//!       Read the active offsets by physical SMU slot. No CO writes or journal updates.
 //!   {"op": "probe"}
 //!       read-only: detected family, SMU transport, kernel lockdown, allowed offset range (no CO write).
 //!   {"op": "monitor_stream", "params": {"interval_ms": n, "limits": bool}}   ("limits": + PM table head, see pmtable)
@@ -64,12 +66,10 @@ fn readback_status() -> Value {
         Ok(s) => s,
         Err(e) => return json!({"ok": false, "error": e, "live_readback": false}),
     };
-    let reason = match spec.family {
-        smu::Family::FireRange => "Mobile Fire Range read opcode and physical slot mapping are not verified; desktop Granite Ridge is not sufficient evidence.",
-        smu::Family::StrixHalo => "Reference Strix Halo firmware returned a constant invalid CO margin; no verified replacement read opcode.",
-        _ => "No Centurion-verified live CO read transport, firmware and slot mapping combination.",
-    };
-    json!({"ok": true, "family": spec.name, "live_readback": false,
+    let supported = smu::read_curve_supported(spec);
+    let reason = if supported { "Use read_curve to check the driver, firmware, topology and active offsets." }
+                 else { "No verified live CO query for this CPU family." };
+    json!({"ok": true, "family": spec.name, "readback_supported": supported, "live_readback": false,
         "physical_slot_map_verified": false, "verification": "unavailable", "reason": reason})
 }
 
@@ -167,8 +167,8 @@ fn op_set_coper_batch(p: &Map<String, Value>) -> Result<Value, Invalid> {
     let mut smu = match open_smu() { Ok(s) => s, Err(e) => return Ok(e) };
     check_core_updates(smu.spec(), &validated)?;
 
-    // The SMU cannot be read back, so the value to restore is the caller's "prev" (the last applied
-    // offset it knows of) and otherwise 0 = stock.
+    // This write path does not take a live snapshot. Restore the caller's "prev"
+    // (the last applied offset it knows of) when provided, or stock otherwise.
     let prevs: Vec<Option<i64>> = entries.iter().zip(&validated).map(|(e, &(ccd, ccx, core, _))| {
         e.get("prev").and_then(Value::as_i64)
             .filter(|&v| smu.spec().check_coper(ccd, ccx, core, v).is_ok())
@@ -206,7 +206,7 @@ fn op_set_coper_batch(p: &Map<String, Value>) -> Result<Value, Invalid> {
     }
     if reset_first {
         // Stock is the only safe fallback when the caller lacks a complete prior
-        // snapshot: SMU has no read-back operation. When every entry supplies a
+        // snapshot. When every entry supplies a
         // previous value, first reset to stock then replay those values. This
         // restores the named slots; unnamed prior slots cannot be reconstructed.
         let reset = smu.set_coall(0);
@@ -247,7 +247,7 @@ fn op_set_coper_batch(p: &Map<String, Value>) -> Result<Value, Invalid> {
     // slot never establishes the state of the rest of the curve.
     let state = if !clean { "unknown" } else if explicit { "original" } else { "partial_original" };
     Ok(json!({"ok": false, "results": results, "rollback": rolled, "state": state,
-              "note": "SMU offsets cannot be read back; undo writes the caller's 'prev' per entry, else 0 (stock)"}))
+              "note": "No live snapshot was taken; undo writes the caller's 'prev' per entry, else 0 (stock)"}))
 }
 
 fn op_reset(_: &Map<String, Value>) -> Result<Value, Invalid> {
@@ -292,6 +292,17 @@ fn run() -> Value {
             json!({"ok": false, "dry_run": true, "error": format!("invalid request: {m}")}));
     }
     if op == "monitor_stream" { return monitor_stream(params); }
+    if op == "read_curve" {
+        // Share the lock with CO writers so a reset/batch cannot split the snapshot.
+        let _lock = match helper_lock("ryzen-co-helper") {
+            Ok(lock) => lock,
+            Err(error) => return json!({"ok": false, "error": error}),
+        };
+        return match smu::read_curve() {
+            Ok(offsets) => json!({"ok": true, "live_readback": true, "offsets": offsets}),
+            Err(error) => json!({"ok": false, "error": error}),
+        };
+    }
     let handler: fn(&Map<String, Value>) -> Result<Value, Invalid> = match op {
         "set_coall" => op_set_coall,
         "set_coper_batch" => op_set_coper_batch,

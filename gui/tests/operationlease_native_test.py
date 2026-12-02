@@ -10,19 +10,20 @@ using namespace operations;
 int main() {
     Registry r;
     const auto w=classify("ryzen-co-helper","set_coall");
-    const auto rd=classify("ryzen-co-helper","probe");
+    const auto rd=classify("ryzen-co-helper","read_curve");
     auto reset=classify("ryzen-co-helper","reset"); reset.recoveryOverride=false;
     const auto claim=std::vector<Claim>{{Resource::CpuCurve,Access::Write}};
     auto lease=r.tryLease("search",claim); assert(lease);
     assert(!r.tryLease("other search",claim));
     assert(!r.tryBegin("external write",w));
     assert(!r.tryBegin("scene reset",reset));
-    auto read=r.tryBegin("probe",rd); assert(read);
+    auto read=r.tryBegin("live CO readback",rd); assert(read);
     assert(!r.tryBegin("owned write",w,*lease)); // live reader conflicts
     assert(r.finish(*read,Outcome::ReportedOk));
     assert(!r.tryBegin("wrong resource",classify("tune-helper","apply"),*lease));
     assert(!r.tryBegin("empty claims",{},*lease));
     auto child=r.tryBegin("owned write",w,*lease); assert(child);
+    assert(!r.tryBegin("live CO readback",rd));
     assert(!r.releaseLease(*lease));
     assert(!r.finish(*lease,Outcome::ReportedOk));
     assert(r.transition(*child,Phase::TimedOut));

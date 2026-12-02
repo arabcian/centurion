@@ -59,6 +59,7 @@
 #include <QVBoxLayout>
 #include <climits>
 #include <numeric>
+#include <utility>
 
 static constexpr int SLOTS_PER_CCD = 8, CCD_FALLBACK = 2;
 static constexpr int CO_MIN = -50, CO_MAX = 20;
@@ -308,9 +309,9 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         for (int c : mismatch) d << QStringLiteral("CCD%1: %2/%3 cores").arg(c).arg(layout_.cores[c].size()).arg(SLOTS_PER_CCD);
         auto *b = box("Notice", "box_yellow");
         auto *l = new QVBoxLayout(b);
-        auto *t = new QLabel("Detected a partially-populated CCD (" + d.join(", ") + "). On chips like this, the SMU's 8 fixed "
-            "core slots per CCD and the OS's core numbering do not necessarily line up 1:1 — some slots may not correspond "
-            "to a real core at all, and this cannot be auto-detected. Check Disable for any slot with no real core behind it.");
+        auto *t = new QLabel(tr("Detected a partially populated CCD (%1). SMU slot IDs can differ from OS core IDs. "
+                                "Live CO fills only the slots confirmed by the SMU. Check Disable to exclude a slot from writes.")
+                             .arg(d.join(", ")));
         t->setWordWrap(true);
         l->addWidget(t);
         root->addWidget(b);
@@ -359,26 +360,10 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         },tr("Compared by recorded CCD / CCX / slot, not by array order. All-core and per-core values are separate. Matching slot numbers do not establish matching physical CPUs or stability."), presetstorage::label);
     });
     pl->addWidget(compareProfiles);
-    auto *liveEvidence = new QPushButton(tr("Live CO verification status…"));
-    liveEvidence->setToolTip(tr("Check whether live hardware verification is available. No SMU commands are sent."));
-    connect(liveEvidence, &QPushButton::clicked, this, [this] {
-        if (busy_) return;
-        setBusy(true);
-        privileged::run(helperPath(), QJsonObject{{"op", "readback_status"}}, this,
-            [this](const privileged::Result &r) {
-                setBusy(false);
-                if (!r.ok()) {
-                    QMessageBox::warning(this, tr("Live CO verification"),
-                        tr("Verification status unavailable: %1").arg(r.message()));
-                    return;
-                }
-                // A status response is never a hardware snapshot or profile match.
-                QMessageBox::information(this, tr("Live CO verification"),
-                    tr("Live hardware profile comparison is unavailable. Saved profiles and mailbox acknowledgements are not live offsets.\n\n%1")
-                        .arg(r.json.value("reason").toString()));
-            });
-    });
-    pl->addWidget(liveEvidence);
+    liveCoRefresh_ = new QPushButton(tr("Refresh live CO"));
+    liveCoRefresh_->setToolTip(tr("Read the active offsets from the processor."));
+    connect(liveCoRefresh_, &QPushButton::clicked, this, &RyzenTab::requestLiveOffsets);
+    pl->addWidget(liveCoRefresh_);
     top->addWidget(profBox, 1);
 
     auto *resetBox = box("Global", "box_grey");
@@ -406,6 +391,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     coall_->setFixedWidth(96);
     coall_->setAlignment(Qt::AlignCenter);
     coall_->setValidator(new QIntValidator(CO_MIN, CO_MAX, coall_));
+    trackOffsetEdits(coall_);
     connect(coall_, &QLineEdit::returnPressed, this, [this] { applyAllCore(); });
     al->addWidget(coall_);
     auto *acHint = new QLabel("Same offset on every core. Negative = undervolt.");
@@ -604,12 +590,13 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
             auto *e = new QLineEdit;
             navigationtargets::mark(e, QStringLiteral("ryzen.ccd.%1.slot.%2").arg(ccd).arg(s),
                 tr("CCD %1 / SMU slot %2").arg(ccd).arg(s), cpuHint + QStringLiteral(" CO per-core çekirdek ofset"));
-            e->setPlaceholderText("0");
+            e->setPlaceholderText(QStringLiteral("–"));
             e->setMinimumWidth(std::max(72, e->fontMetrics().horizontalAdvance(QString::number(CO_MIN)) + 18));
             e->setMinimumHeight(std::max(20, e->fontMetrics().height() + 6));
             e->setStyleSheet("padding: 0 4px;");
             e->setAlignment(Qt::AlignCenter);
             e->setValidator(new QIntValidator(CO_MIN, CO_MAX, e));
+            trackOffsetEdits(e);
             e->setToolTip(QStringLiteral("Curve Optimizer offset for this slot (%1..%2)").arg(CO_MIN).arg(CO_MAX));
             g->addWidget(e, r, 1, Qt::AlignCenter);
 
@@ -617,6 +604,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
             d->setToolTip("Disable this SMU slot.\nTick it if your CPU has no physical core here (e.g. a 6-core CCD uses "
                           "only 6 of the 8 SMU slots). Disabled slots are skipped entirely.");
             connect(d, &QCheckBox::toggled, e, [e](bool on) { e->setEnabled(!on); if (on) e->clear(); });
+            connect(d, &QCheckBox::toggled, this, [this] { ++coFieldRevision_; });
             g->addWidget(d, r, 2, Qt::AlignCenter);
 
             auto *cppc = new QLabel(QStringLiteral("–"));  // filled by refreshCppc()
@@ -734,7 +722,10 @@ void RyzenTab::setCoreMode(bool all) {
         const bool vis = activeCcds_.contains(it.key());
         it.value()->setVisible(vis);
     }
-    for (Slot &s : slots_) if (!activeCcds_.contains(s.ccd)) { s.disable->setChecked(false); s.entry->clear(); }
+    for (Slot &s : slots_) if (!activeCcds_.contains(s.ccd) && !liveCoFields_.contains(s.entry)) {
+        s.disable->setChecked(false);
+        s.entry->clear();
+    }
     log(all ? tr("Core mode: All CCDs (%1 slots)").arg(ccdCount_ * SLOTS_PER_CCD)
             : tr("Core mode: CCD0 Only (%1 slots)").arg(SLOTS_PER_CCD));
 }
@@ -768,6 +759,7 @@ void RyzenTab::setBusy(bool b) {
     for (QPushButton *p : std::as_const(applyButtons_))
         p->setEnabled(!b && (!p->property("requiresUnlock").toBool() || unlocked)
                       && (!p->property("savedProfileAction").toBool() || !profileCombo_->currentData().toString().isEmpty()));
+    if (!b && liveReadPending_) QTimer::singleShot(0, this, &RyzenTab::refreshLiveOffsets);
 }
 
 bool RyzenTab::applyAllCore(std::function<void()> then, bool preview) {
@@ -827,6 +819,7 @@ bool RyzenTab::applyPerCore(std::function<void()> then, bool preview) {
 
 void RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function<void()> then, bool preview) {
     if (busy_) { log(tr("Previous operation still running, please wait."), "err"); return; }
+    if (!preview) ++coFieldRevision_;
     log(tr("Sending '%1' via pkexec... (you may be prompted for a password)").arg(op), "cmd");
     setBusy(true);
     if (!preview && op == QLatin1String("reset")) trial_->cancel();
@@ -993,6 +986,9 @@ bool RyzenTab::loadProfile() {
     const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &pe);
     if (!doc.isObject()) { QMessageBox::critical(this, tr("Load Error"), pe.error ? pe.errorString() : tr("Profile file is not a JSON object.")); return false; }
     const QJsonObject d = doc.object();
+    ++coFieldRevision_;
+    liveCoFields_.clear();
+    coall_->setPlaceholderText(QStringLiteral("%1 … %2").arg(CO_MIN).arg(CO_MAX));
     const QJsonValue coall = d.value("coall");
     coall_->setText(coall.isDouble() ? QString::number(coall.toInt()) : QString());
     for (Slot &s : slots_) { s.disable->setChecked(false); s.entry->clear(); }
@@ -1076,6 +1072,7 @@ void RyzenTab::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     updateVerified();
     updateParked();
+    requestLiveOffsets();
     monitorTick();
     monTimer_->start();
     if (msrOn_->isChecked()) startMsrStream();
@@ -1085,6 +1082,95 @@ void RyzenTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     monTimer_->stop();
     stopMsrStream();  // no root sampling while the tab (or window) is hidden
+}
+
+void RyzenTab::trackOffsetEdits(QLineEdit *entry) {
+    connect(entry, &QLineEdit::textChanged, this, [this, entry] {
+        liveCoFields_.remove(entry);
+        ++coFieldRevision_;
+    });
+}
+
+void RyzenTab::requestLiveOffsets() {
+    liveReadPending_ = true;
+    QTimer::singleShot(0, this, &RyzenTab::refreshLiveOffsets);
+}
+
+void RyzenTab::refreshLiveOffsets() {
+    if (!liveReadPending_ || liveReadInFlight_ || busy_ || !isVisible()) return;
+    liveReadPending_ = false;
+    // Expire values from the previous read while preserving any manual edits.
+    for (QLineEdit *field : std::exchange(liveCoFields_, {})) field->clear();
+    coall_->setPlaceholderText(QStringLiteral("%1 … %2").arg(CO_MIN).arg(CO_MAX));
+    const auto unavailable = [this](const QString &reason) {
+        const QString message = tr("Live CO readback unavailable: %1").arg(reason);
+        liveCoRefresh_->setToolTip(message);
+        log(message, "err");
+    };
+    if (!QFileInfo::exists(QStringLiteral("/sys/kernel/ryzen_smu_drv/codename"))) {
+        unavailable(tr("Load a supported ryzen_smu driver to read active offsets."));
+        return;
+    }
+
+    liveReadInFlight_ = true;
+    liveCoRefresh_->setToolTip(tr("Reading active offsets…"));
+    const quint64 revision = coFieldRevision_;
+    privileged::runUntilExit(helperPath(), QJsonObject{{"op", "read_curve"}}, this,
+        [this, unavailable, revision](const privileged::Result &r) {
+            liveReadInFlight_ = false;
+            if (liveReadPending_) { refreshLiveOffsets(); return; }
+            if (!isVisible()) return;
+            if (!r.ok() || !r.json.value("live_readback").toBool()) {
+                unavailable(r.message().isEmpty() ? tr("The helper did not return live offsets.") : r.message());
+                return;
+            }
+            if (revision != coFieldRevision_) {
+                liveCoRefresh_->setToolTip(tr("The fields were edited during the read. Refresh to load the active offsets."));
+                return;
+            }
+
+            const auto offsets = r.json.value("offsets").toObject();
+            QMap<QPair<int, int>, int> perCore;
+            for (const auto &value : offsets.value("cores").toArray()) {
+                const auto core = value.toObject();
+                const auto key = qMakePair(core.value("ccd").toInt(-1), core.value("slot").toInt(-1));
+                const int margin = core.value("coper").toInt(51);
+                if (key.first < 0 || key.first >= ccdCount_ || key.second < 0 || key.second >= SLOTS_PER_CCD
+                    || margin < -50 || margin > 50 || perCore.contains(key)) {
+                    unavailable(tr("The helper returned an invalid SMU slot or offset."));
+                    return;
+                }
+                perCore.insert(key, margin);
+            }
+            if (perCore.isEmpty()) {
+                unavailable(tr("The helper did not return any SMU slots."));
+                return;
+            }
+
+            const auto setValue = [this](QLineEdit *field, const QString &value) {
+                field->setText(value);
+                if (!value.isEmpty()) liveCoFields_.insert(field);
+            };
+            const auto all = offsets.value("coall");
+            const int common = all.toInt(51);
+            const bool uniform = std::all_of(perCore.cbegin(), perCore.cend(), [first = perCore.first()](int value) {
+                return value == first;
+            });
+            if ((uniform && common != perCore.first()) || (!uniform && !all.isNull())) {
+                unavailable(tr("The helper returned inconsistent all-core and per-core offsets."));
+                return;
+            }
+            if (all.isNull()) coall_->setPlaceholderText(tr("Mixed"));
+            setValue(coall_, uniform ? QString::number(common) : QString());
+            for (const Slot &slot : std::as_const(slots_)) {
+                const auto it = perCore.constFind(qMakePair(slot.ccd, slot.slot));
+                setValue(slot.entry, it == perCore.cend() ? QString() : QString::number(it.value()));
+            }
+            loadedName_.clear();
+            loadedState_ = {};
+            liveCoRefresh_->setToolTip(tr("Active offsets read from the processor. Click to refresh."));
+            log(tr("Active Curve Optimizer offsets read from the processor."), "ok");
+        }, PKEXEC_TIMEOUT_MS);
 }
 
 RyzenTab::~RyzenTab() { stopMsrStream(); }

@@ -7,15 +7,15 @@
 //!  * mailbox addresses: all 9 families agree (MP1 for APUs, PSMU/RSMU for Dragon/Fire Range);
 //!  * opcodes: set-coall / set-coper agree for every family below. Not used because upstream does
 //!    not confirm them: the CSV's extra RSMU CO opcodes for FP6/FT6 (0xB1, 0x52, 0x5D, 0x53), the
-//!    AM5_V1 MP1 CO opcodes (0x35/0x36), and every `get-coper-options` query (0xC3/0xE1/0xD5);
-//!  * family detection: RyzenAdj's family/model table (ZenTune's "name contains hx" guess is not used);
+//!    AM5_V1 MP1 CO opcodes (0x35/0x36). The separate readback table follows ZenSMU.
+//!  * family detection: RyzenAdj's CPUID family/model table with ZenSMU's Fire Range model IDs;
 //!  * arg0 encoding: bit-identical to what `ryzenadj --set-coall/--set-coper` sent (see `enc_*`).
 //!
 //! Zen 2 parts (Renoir/Lucienne/Mendocino/VanGogh) are deliberately absent: no per-core CO in
 //! their firmware (the GUI already hides the tab below family 0x19).
 //!
 //! Transport (chosen in `Smu::open`, first that passes the self-test wins):
-//!  1. ryzen_smu's own mailbox (`smu_args` + `rsmu_cmd`/`mp1_smu_cmd`). The driver runs the whole
+//!  1. ryzen_smu's own mailbox (atomic transaction ioctl, or `smu_args` + `rsmu_cmd`/`mp1_smu_cmd`). The driver runs the whole
 //!     transaction in the kernel under its `amd_smu_mutex`, the same lock its PM-table refresh takes,
 //!     so a CO message can never interleave with a TransferTableToDram on the RSMU mailbox. It works
 //!     with kernel lockdown (Secure Boot): the PCI config writes happen inside the signed module.
@@ -35,6 +35,9 @@ use std::io;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::io::AsRawFd;
 use std::time::{Duration, Instant};
+
+mod readback;
+pub use readback::{read_curve, read_curve_supported};
 
 const SMU_TIMEOUT: Duration = Duration::from_secs(1);
 const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -63,7 +66,7 @@ pub fn detect(family: u32, model: u32) -> Option<Family> {
         (0x19, 116) | (0x19, 120) => Phoenix,
         (0x19, 117) => HawkPoint,
         (0x1A, 32) | (0x1A, 36) => StrixPoint,
-        (0x1A, 68) => FireRange,
+        (0x1A, 68) | (0x1A, 71) => FireRange,
         (0x1A, 96) => KrackanPoint,
         (0x1A, 112) => StrixHalo,
         _ => return None,
@@ -226,18 +229,23 @@ fn kmod_usable() -> bool {
     std::fs::read_to_string(format!("{KMOD_DIR}/drv_version")).is_ok_and(|v| driver_version_ok(&v))
 }
 
+fn open_lock_file(path: &str) -> io::Result<File> {
+    let file = OpenOptions::new().read(true).write(true).create(true).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK).open(path)?;
+    let md = file.metadata()?;
+    if !md.is_file() || md.uid() != 0 {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "not a root-owned regular file"));
+    }
+    Ok(file)
+}
+
 fn open_lock() -> Result<File, String> {
     let mut last = String::new();
     for (i, p) in PCI_LOCKS.iter().enumerate() {
         if i == 1 { crate::secure_dir("/run/centurion")?; }
-        match OpenOptions::new().read(true).write(true).create(true).mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(p)
-        {
-            Ok(f) => {
-                let md = f.metadata().map_err(|e| format!("{p}: {e}"))?;
-                if !md.is_file() || md.uid() != 0 { return Err(format!("{p} is not a root-owned regular file")); }
-                return Ok(f);
-            }
+        match open_lock_file(p) {
+            Ok(f) => return Ok(f),
+            Err(e) if e.kind() == io::ErrorKind::InvalidData => return Err(format!("{p}: {e}")),
             Err(e) => last = format!("{p}: {e}"),
         }
     }
@@ -400,12 +408,8 @@ fn driver_status(r: u32) -> Result<u32, SmuError> {
 
 fn drv_io(what: &str, e: io::Error) -> SmuError {
     if e.raw_os_error() == Some(libc::EPERM) {
-        // Stock ryzen_smu never refuses root. The Centurion fork (0.1.9+) refuses under kernel lockdown
-        // every mailbox message except TestMessage/GetVersion and this CPU's CO opcodes; an EPERM here
-        // means a build that blocks all SMU access under lockdown, or a missing CAP_SYS_RAWIO.
-        SmuError::Fatal(format!("ryzen_smu {what}: operation not permitted (missing CAP_SYS_RAWIO, or this \
-                                 ryzen_smu build refuses the message under kernel lockdown; the Centurion fork \
-                                 allows the Curve Optimizer messages there)"))
+        SmuError::Fatal(format!("ryzen_smu {what}: operation not permitted (missing CAP_SYS_RAWIO, \
+                                 or the driver restricts this operation under kernel lockdown)"))
     } else {
         SmuError::Fatal(format!("ryzen_smu {what}: {e}"))
     }
@@ -417,14 +421,25 @@ fn is_race(e: &io::Error) -> bool {
     matches!(e.raw_os_error(), Some(libc::EBUSY) | Some(libc::EAGAIN))
 }
 
-/// Commands go through the driver: `smu_args` (6 x u32) then the opcode to `rsmu_cmd` or
-/// `mp1_smu_cmd`; the store runs smu_send_command() synchronously and the same file then reads
-/// back its status. smu_args/smu_rsp are driver globals, so the whole sequence runs under the
-/// shared tool lock.
-pub struct DriverMb { args: File, cmd: File, lock: File }
+#[derive(Clone, Copy)]
+#[repr(u32)]
+enum DriverMailbox { Rsmu = 0, Mp1 = 1 }
+
+// Linux ryzen_smu >= 0.3.0 ABI (ryzen_smu_ioctl.h, struct ryzen_smu_transaction).
+const SMU_TRANSACTION: libc::c_ulong = 0xC024_B700;
+#[repr(C)]
+struct DriverTransaction { kind: u32, selector: u32, status: u32, args: [u32; 6] }
+const _: () = assert!(std::mem::size_of::<DriverTransaction>() == 36);
+
+enum DriverLink {
+    Atomic(File),
+    Sysfs { args: File, cmd: File },
+}
+
+struct DriverMb { mailbox: DriverMailbox, link: DriverLink, lock: File }
 
 impl DriverMb {
-    fn open(spec: &Spec) -> Result<DriverMb, String> {
+    fn open(spec: &Spec, mailbox: DriverMailbox) -> Result<DriverMb, String> {
         if !kmod_usable() { return Err("ryzen_smu >= 0.1.9 not loaded".into()); }
         let code: u32 = std::fs::read_to_string(format!("{KMOD_DIR}/codename")).ok()
             .and_then(|t| t.trim().parse().ok()).ok_or("ryzen_smu: codename unreadable")?;
@@ -433,16 +448,37 @@ impl DriverMb {
             return Err(format!("ryzen_smu reports codename {code}, expected {want} for {}: its mailbox table \
                                 is not the verified one", spec.name));
         }
-        let attr = if spec.mailbox == "RSMU" { "rsmu_cmd" } else { "mp1_smu_cmd" };
+        let attr = match mailbox { DriverMailbox::Rsmu => "rsmu_cmd", DriverMailbox::Mp1 => "mp1_smu_cmd" };
         let rw = |n: &str| OpenOptions::new().read(true).write(true).custom_flags(libc::O_CLOEXEC)
             .open(format!("{KMOD_DIR}/{n}")).map_err(|e| format!("ryzen_smu {n}: {e}"));
-        let cmd = rw(attr).map_err(|e| if attr == "rsmu_cmd" {
-            format!("{e} (the driver hides rsmu_cmd when RSMU did not answer at probe)") } else { e })?;
-        Ok(DriverMb { args: rw("smu_args")?, cmd, lock: open_lock()? })
+        let link = match OpenOptions::new().read(true).write(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open("/dev/ryzen_smu") {
+            Ok(device) => DriverLink::Atomic(device),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let cmd = rw(attr).map_err(|e| if attr == "rsmu_cmd" {
+                    format!("{e} (RSMU did not answer at driver probe)") } else { e })?;
+                DriverLink::Sysfs { args: rw("smu_args")?, cmd }
+            }
+            Err(e) => return Err(format!("/dev/ryzen_smu: {e}")),
+        };
+        Ok(DriverMb { mailbox, link, lock: open_lock()? })
     }
 
-    fn transact(&mut self, opcode: u32, arg0: u32) -> Result<u32, SmuError> {
+    fn transact(&self, opcode: u32, arg0: u32, read_output: bool, rsmu_rsp: Option<u32>) -> Result<(u32, u32), SmuError> {
         let _g = lock_bounded(&self.lock).map_err(SmuError::Fatal)?;
+        let (args, cmd) = match &self.link {
+            DriverLink::Atomic(device) => {
+                let mut tx = DriverTransaction {
+                    kind: self.mailbox as u32, selector: opcode, status: 0, args: [arg0, 0, 0, 0, 0, 0],
+                };
+                if unsafe { libc::ioctl(device.as_raw_fd(), SMU_TRANSACTION, &mut tx) } != 0 {
+                    // The kernel may already have sent the command. Never replay this via sysfs.
+                    return Err(drv_io("transaction ioctl", io::Error::last_os_error()));
+                }
+                return Ok((driver_status(tx.status)?, tx.args[0]));
+            }
+            DriverLink::Sysfs { args, cmd } => (args, cmd),
+        };
         let mut a = [0u8; 24];
         a[..4].copy_from_slice(&arg0.to_le_bytes());
         // ryzen_smu >= 0.1.9 ties smu_args/status to the writing process: a tool outside our flock
@@ -451,15 +487,33 @@ impl DriverMb {
         // whole transaction; every opcode sent here is idempotent.
         let mut attempt = 0u32;
         loop {
-            let r = (|| -> Result<u32, (&'static str, io::Error)> {
-                self.args.write_all_at(&a, 0).map_err(|e| ("smu_args", e))?;
-                self.cmd.write_all_at(&opcode.to_le_bytes(), 0).map_err(|e| ("command", e))?;
+            let r = (|| -> Result<(u32, u32), (&'static str, io::Error)> {
+                args.write_all_at(&a, 0).map_err(|e| ("smu_args", e))?;
+                cmd.write_all_at(&opcode.to_le_bytes(), 0).map_err(|e| ("command", e))?;
                 let mut b = [0u8; 4];
-                self.cmd.read_exact_at(&mut b, 0).map_err(|e| ("status", e))?;
-                Ok(u32::from_le_bytes(b))
+                cmd.read_exact_at(&mut b, 0).map_err(|e| ("status", e))?;
+                let status = u32::from_le_bytes(b);
+                if read_output && status == RSP_OK {
+                    args.read_exact_at(&mut b, 0).map_err(|e| ("response args", e))?;
+                }
+                let output = u32::from_le_bytes(b);
+                // The legacy interface can report OK even when firmware rejected a command.
+                // Only write the SMN address selector (four bytes), which requests a read.
+                if let Some(address) = rsmu_rsp.filter(|_| status == RSP_OK) {
+                    let smn = OpenOptions::new().read(true).write(true).open(format!("{KMOD_DIR}/smn"))
+                        .map_err(|e| ("RSMU response register", e))?;
+                    let _smn_guard = lock_bounded(&smn)
+                        .map_err(|e| ("RSMU response register", io::Error::other(e)))?;
+                    smn.write_all_at(&address.to_le_bytes(), 0).map_err(|e| ("RSMU response register", e))?;
+                    smn.read_exact_at(&mut b, 0).map_err(|e| ("RSMU response register", e))?;
+                    if u32::from_le_bytes(b) != RSP_OK {
+                        return Err(("RSMU response register", io::Error::other("response did not match the driver's acknowledgement")));
+                    }
+                }
+                Ok((status, output))
             })();
             match r {
-                Ok(v) => return driver_status(v),
+                Ok((status, output)) => return Ok((driver_status(status)?, output)),
                 Err((_, e)) if attempt < 3 && is_race(&e) => {
                     attempt += 1;
                     std::thread::sleep(Duration::from_millis(5 << attempt));
@@ -469,10 +523,11 @@ impl DriverMb {
         }
     }
 
-    fn selftest(&mut self) -> Result<(), String> {
-        match self.transact(TEST_MSG, TEST_ARG) {
-            Ok(RSP_OK) => Ok(()),
-            Ok(r) => Err(format!("SMU self-test via ryzen_smu failed: {}", rsp_text(r))),
+    fn selftest(&self) -> Result<(), String> {
+        match self.transact(TEST_MSG, TEST_ARG, true, None) {
+            Ok((RSP_OK, output)) if output == TEST_ARG + 1 => Ok(()),
+            Ok((RSP_OK, output)) => Err(format!("SMU self-test returned {output:#x}, expected {:#x}", TEST_ARG + 1)),
+            Ok((r, _)) => Err(format!("SMU self-test via ryzen_smu failed: {}", rsp_text(r))),
             Err(e) => Err(format!("SMU self-test via ryzen_smu failed: {}", e.message())),
         }
     }
@@ -514,7 +569,8 @@ impl Smu {
             if !kmod_usable() {
                 return Err("ryzen_smu is present but unsupported/unreadable; raw SMN fallback disabled while the driver is loaded".into());
             }
-            let mut d = DriverMb::open(spec)?;
+            let mailbox = if spec.mailbox == "RSMU" { DriverMailbox::Rsmu } else { DriverMailbox::Mp1 };
+            let d = DriverMb::open(spec, mailbox)?;
             d.selftest()?;
             return Ok(Smu { spec, link: Link::Driver(d) });
         }
@@ -540,7 +596,7 @@ impl Smu {
 
     fn transact(&mut self, opcode: u32, arg0: u32) -> Result<u32, SmuError> {
         match &mut self.link {
-            Link::Driver(d) => d.transact(opcode, arg0),
+            Link::Driver(d) => d.transact(opcode, arg0, false, None).map(|(status, _)| status),
             Link::Raw(bus) => {
                 let _g = bus.guard().map_err(SmuError::Fatal)?;
                 if !raw_co_available(bus.kind, ryzen_smu_present()) {

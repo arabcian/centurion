@@ -13157,6 +13157,62 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
     <context>
         <name>RyzenTab</name>
         <message>
+            <source>Detected a partially populated CCD (%1). SMU slot IDs can differ from OS core IDs. Live CO fills only the slots confirmed by the SMU. Check Disable to exclude a slot from writes.</source>
+            <translation>Kısmen dolu CCD algılandı (%1). SMU yuva kimlikleri işletim sistemindeki çekirdek kimliklerinden farklı olabilir. Canlı CO, SMU’nun doğruladığı yuvaları doldurur. Bir yuvaya yazmayı engellemek için Devre Dışı kutusunu işaretleyin.</translation>
+        </message>
+        <message>
+            <source>Refresh live CO</source>
+            <translation>Canlı CO’yu yenile</translation>
+        </message>
+        <message>
+            <source>Read the active offsets from the processor.</source>
+            <translation>Etkin ofsetleri işlemciden oku.</translation>
+        </message>
+        <message>
+            <source>Live CO readback unavailable: %1</source>
+            <translation>Canlı CO okunamadı (%1).</translation>
+        </message>
+        <message>
+            <source>Load a supported ryzen_smu driver to read active offsets.</source>
+            <translation>Etkin ofsetleri okumak için desteklenen bir ryzen_smu sürücüsü yükleyin.</translation>
+        </message>
+        <message>
+            <source>Reading active offsets…</source>
+            <translation>Etkin ofsetler okunuyor…</translation>
+        </message>
+        <message>
+            <source>The helper did not return live offsets.</source>
+            <translation>Yardımcı program canlı ofsetleri döndürmedi.</translation>
+        </message>
+        <message>
+            <source>The fields were edited during the read. Refresh to load the active offsets.</source>
+            <translation>Okuma sırasında kutular düzenlendi. Etkin ofsetleri yüklemek için yenileyin.</translation>
+        </message>
+        <message>
+            <source>The helper returned an invalid SMU slot or offset.</source>
+            <translation>Yardımcı program geçersiz bir SMU yuvası veya ofseti döndürdü.</translation>
+        </message>
+        <message>
+            <source>The helper did not return any SMU slots.</source>
+            <translation>Yardımcı program herhangi bir SMU yuvası döndürmedi.</translation>
+        </message>
+        <message>
+            <source>The helper returned inconsistent all-core and per-core offsets.</source>
+            <translation>Yardımcı program birbiriyle tutarsız tüm çekirdek ve çekirdek başına ofsetler döndürdü.</translation>
+        </message>
+        <message>
+            <source>Mixed</source>
+            <translation>Karışık</translation>
+        </message>
+        <message>
+            <source>Active offsets read from the processor. Click to refresh.</source>
+            <translation>Etkin ofsetler işlemciden okundu. Yenilemek için tıklayın.</translation>
+        </message>
+        <message>
+            <source>Active Curve Optimizer offsets read from the processor.</source>
+            <translation>Etkin Curve Optimizer ofsetleri işlemciden okundu.</translation>
+        </message>
+        <message>
             <source>Compare…</source>
             <translation>Karşılaştır…</translation>
         </message>

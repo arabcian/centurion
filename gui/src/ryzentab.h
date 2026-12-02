@@ -82,6 +82,9 @@ private:
     void runOp(const QString &op, const QJsonObject &params, std::function<void()> then = {}, bool preview = false);
     void setBusy(bool b);
     void log(const QString &msg, const QString &level = "info");
+    void requestLiveOffsets();
+    void refreshLiveOffsets();
+    void trackOffsetEdits(QLineEdit *entry);
 
     void reloadProfiles();
     void updateVerified();
@@ -99,6 +102,10 @@ private:
     QMap<int, QLineEdit *> fillEntries_;
     QList<QPushButton *> applyButtons_;
     QLineEdit *coall_ = nullptr;
+    QPushButton *liveCoRefresh_ = nullptr;
+    QSet<QLineEdit *> liveCoFields_;
+    quint64 coFieldRevision_ = 0;
+    bool liveReadPending_ = false, liveReadInFlight_ = false;
     QMap<int, QLabel *> ccdTitles_;
     QSet<int> parkedNow_;
     QString x3dMode_;
