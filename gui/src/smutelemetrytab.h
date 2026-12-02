@@ -1,25 +1,20 @@
 #pragma once
 
 #include <QJsonObject>
-#include <QSet>
-#include <QString>
+#include <QList>
 #include <QWidget>
 #include <array>
-#include <map>
-#include <vector>
 
 class QBoxLayout;
 class QCheckBox;
-class QFrame;
+class QGridLayout;
+class QVBoxLayout;
 class QLabel;
-class QMenu;
 class QProcess;
 class QPushButton;
-class QScrollArea;
 class QTableWidget;
 class QTimer;
 class QToolButton;
-class QVBoxLayout;
 
 class SmuTelemetryTab : public QWidget {
     Q_OBJECT
@@ -33,46 +28,45 @@ protected:
     void resizeEvent(QResizeEvent *event) override;
 
 private:
-    struct Card {
-        QString id, title;
-        QFrame *frame;
+    enum GroupId { Overview, Power, Clocks, Rails, Cores, Raw, GroupCount };
+    struct Group {
+        QWidget *card;
         QWidget *body;
-        QToolButton *fold;
+        QCheckBox *check;
+        QToolButton *collapse;
     };
 
     void startStream();
     void stopStream();
     void streamFinished(QProcess *process, const QString &reason);
     void showSample(const QJsonObject &sample);
-    void fill(const QJsonObject &sample);
     void showStatus(const QString &message = {});
-
-    // Sensor groups: each one can be hidden or folded; the choice is kept in gui.ini.
-    QVBoxLayout *addCard(const QString &id, const QString &title, bool candidate = false);
-    void buildGroupMenu(QMenu *menu);
-    bool shown(const QString &id) const { return !hidden_.contains(id); }
-    void setShown(const QString &id, bool visible);
-    void setFolded(const QString &id, bool folded);
+    void refreshStatus();
+    void renderGroup(GroupId id);
+    void updateGroups();
     void saveGroups() const;
-    void layoutCards(bool force = false);
+    void reflow();
 
-    QLabel *version_, *status_, *timestamp_;
-    QFrame *liveIndicator_, *strip_, *board_;
-    QBoxLayout *columns_;
-    QScrollArea *scroll_;
+    std::array<Group, GroupCount> groups_{};
+    QLabel *version_, *status_, *timestamp_, *rawNote_;
+    QVBoxLayout *cardRows_;
+    QGridLayout *readings_;
+    QList<QList<GroupId>> layoutRows_;
+    QBoxLayout *overviewLayout_, *coreLayout_;
+    QWidget *live_;
+    std::array<QWidget *, 5> summaryFields_;
     std::array<QLabel *, 5> summary_;
-    QTableWidget *power_, *clocks_, *rails_, *cores_, *l3_;
+    std::array<QLabel *, 2> l3_;
+    QTableWidget *power_, *clocks_, *rails_, *raw_;
+    std::array<QTableWidget *, 2> cores_;
     QPushButton *retry_;
     QTimer *freshness_;
     QProcess *stream_ = nullptr;
     bool closing_ = false;
     bool renew_ = false;
-    QString helperError_, sampleVersion_;
-    qint64 sampleMs_ = 0;
     QJsonObject lastSample_;
-
-    std::vector<Card> cards_;
-    std::map<QString, QCheckBox *> toggles_;
-    QSet<QString> hidden_, folded_;
-    int columnCount_ = 0;
+    QString helperError_, currentVersion_, sampleVersion_, sampleStatus_;
+    qint64 sampleMs_ = 0;
+    int summaryWidth_ = 0;
+    int summaryColumns_ = 5;
 };

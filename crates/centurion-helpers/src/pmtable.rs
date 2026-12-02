@@ -203,15 +203,25 @@ fn decode_fire_range(version: u32, raw: &[u8]) -> Value {
         "vid": f(base), "voltage": f(base + 4), "current": f(base + 8),
         "power": f(base + 12), "temperature": f(base + 16),
     });
+    // Core power is mapped by ZenMaster for the dual-CCD 0x62 layout:
+    // https://github.com/HorizonUnix/ZenMaster/blob/7434df1/zenmaster/sensors.py
+    // The power and boost-limit blocks also appear at these indices in the
+    // related 0x620205 table, as candidates rather than exact-version proof:
+    // https://github.com/Kyworn/gnr-smu/blob/def79d6/docs/architectures/granite_ridge/9950X3D.md
     let cores: Vec<_> = (0..16).map(|slot| {
         let offset = slot * 4;
         json!({
             "temperature": f(0x534 + offset), "voltage": f(0x4F4 + offset),
             "c0": f(0x5F4 + offset), "cc1": f(0x634 + offset), "cc6": f(0x674 + offset),
+            "power": f(0x4B4 + offset), "boost_limit": f(0x6F4 + offset),
         })
     }).collect();
+    // Preserve the exact bits for inspection, including non-float fields.
+    let raw_words: Vec<_> = raw.chunks_exact(4)
+        .map(|word| u32::from_le_bytes(word.try_into().unwrap())).collect();
     json!({
         "version": version_label,
+        "raw_words": raw_words,
         "limits": {
             "ppt_fast": pair(0x008), "ppt_slow": pair(0x010), "stapm": pair(0x000),
             "tdc": pair(0x020), "edc": pair(0x0FC), "tctl": pair(0x028),
@@ -295,7 +305,8 @@ mod tests {
             (0x40C, 0.875), (0x414, 0.90625), (0x434, 0.953125),
             (0x4F4, 1.25), (0x534, 65.0), (0x5F4, 19.0), (0x634, 20.0), (0x674, 61.0),
             (0x530, 1.125), (0x570, 75.0), (0x630, 52.0), (0x670, 8.0), (0x6B0, 40.0),
-            (0x94C, 58.0), (0x950, 59.0),
+            (0x4B4, 0.25), (0x4F0, 1.5), (0x6F4, 5.5), (0x730, 5.25),
+            (0x94C, 58.0), (0x950, 59.0), (0x990, f32::NAN),
         ] {
             raw[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
         }
@@ -318,8 +329,14 @@ mod tests {
             "misc": {"vid": 0.9375, "voltage": 0.875, "current": 4.0, "power": 3.5, "temperature": 52.0},
         }));
         assert_eq!(decoded["cores"].as_array().unwrap().len(), 16);
-        assert_eq!(decoded["cores"][0], json!({"temperature": 65.0, "voltage": 1.25, "c0": 19.0, "cc1": 20.0, "cc6": 61.0}));
-        assert_eq!(decoded["cores"][15], json!({"temperature": 75.0, "voltage": 1.125, "c0": 52.0, "cc1": 8.0, "cc6": 40.0}));
+        assert_eq!(decoded["cores"][0], json!({"temperature": 65.0, "voltage": 1.25, "c0": 19.0, "cc1": 20.0,
+                                               "cc6": 61.0, "power": 0.25, "boost_limit": 5.5}));
+        assert_eq!(decoded["cores"][15], json!({"temperature": 75.0, "voltage": 1.125, "c0": 52.0, "cc1": 8.0,
+                                                "cc6": 40.0, "power": 1.5, "boost_limit": 5.25}));
+        let words = decoded["raw_words"].as_array().unwrap();
+        assert_eq!(words.len(), FIRE_RANGE_SIZE / 4);
+        assert_eq!(words[0x00C / 4], 34.875f32.to_bits());
+        assert_eq!(words[0x990 / 4], f32::NAN.to_bits());
         assert_eq!(decoded["ccd0_l3"], 58.0);
         assert_eq!(decoded["ccd1_l3"], 59.0);
     }

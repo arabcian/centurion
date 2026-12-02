@@ -31227,28 +31227,20 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Unknown CPU model</source><translation>Bilinmeyen CPU modeli</translation></message>
         <message><source>PM table version %1</source><translation>PM tablo sürümü %1</translation></message>
         <message><source>Retry</source><translation>Yeniden dene</translation></message>
-        <message><source>%1 · %2</source><translation>%1 · %2</translation></message>
         <message><source>Candidate mapping</source><translation>Aday eşleme</translation></message>
         <message><source>Power and Limits</source><translation>Güç ve limitler</translation></message>
         <message><source>Sensor</source><translation>Sensör</translation></message>
         <message><source>Reading</source><translation>Anlık değer</translation></message>
         <message><source>Limit</source><translation>Limit</translation></message>
         <message><source>EDC (candidate reading)</source><translation>EDC (anlık değer aday eşleme)</translation></message>
-        <message><source>Tctl temperature</source><translation>Tctl sıcaklığı</translation></message>
-        <message><source>Socket power</source><translation>Soket gücü</translation></message>
         <message><source>Clocks and Voltages</source><translation>Saatler ve voltajlar</translation></message>
         <message><source>Supply Rails</source><translation>Besleme hatları</translation></message>
-        <message><source>Rail</source><translation>Hat</translation></message>
         <message><source>Requested VID (V)</source><translation>İstenen VID (V)</translation></message>
         <message><source>Measured voltage (V)</source><translation>Ölçülen voltaj (V)</translation></message>
         <message><source>Current (A)</source><translation>Akım (A)</translation></message>
         <message><source>Power (W)</source><translation>Güç (W)</translation></message>
         <message><source>VRM (°C)</source><translation>VRM (°C)</translation></message>
         <message><source>Cores</source><translation>Çekirdekler</translation></message>
-        <message><source>CCD0 L3 temperature</source><translation>CCD0 L3 sıcaklığı</translation></message>
-        <message><source>CCD1 L3 temperature</source><translation>CCD1 L3 sıcaklığı</translation></message>
-        <message><source>SMU slot</source><translation>SMU yuvası</translation></message>
-        <message><source>Temperature (°C)</source><translation>Sıcaklık (°C)</translation></message>
         <message><source>Voltage (V)</source><translation>Voltaj (V)</translation></message>
         <message><source>No new SMU sample received.</source><translation>Yeni SMU örneği alınamadı.</translation></message>
         <message><source>Waiting for an SMU sample…</source><translation>SMU örneği bekleniyor…</translation></message>
@@ -31266,6 +31258,7 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Live</source><translation>Canlı</translation></message>
         <message><source>No sample yet</source><translation>Henüz örnek yok</translation></message>
         <message><source>Sample at %1</source><translation>Örnek zamanı %1</translation></message>
+        <message><source>Last sample is stale.</source><translation>Son örnek güncel değil.</translation></message>
         <message><source>Stale sample from %1 (PM table %2)</source><translation>%1 zamanındaki eski örnek (PM tablosu %2)</translation></message>
         <message><source>The ryzen_smu driver was not found.</source><translation>ryzen_smu sürücüsü bulunamadı.</translation></message>
         <message><source>The driver does not expose %1.</source><translation>Sürücü %1 dosyasını sunmuyor.</translation></message>
@@ -31275,15 +31268,27 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Unsupported PM table version. Expected 0x00621202.</source><translation>PM tablo sürümü desteklenmiyor. Beklenen sürüm 0x00621202.</translation></message>
         <message><source>Read %1 bytes for the PM table. Expected 2452.</source><translation>PM tablosu için %1 bayt okundu. Beklenen boyut 2452 bayt.</translation></message>
         <message><source>Could not read %1. %2</source><translation>%1 okunamadı. %2</translation></message>
-        <message><source>%1 / %2 W</source><translation>%1 / %2 W</translation></message>
-        <message><source>Sensor groups</source><translation>Sensör grupları</translation></message>
-        <message><source>Show or hide sensor groups</source><translation>Sensör gruplarını göster veya gizle</translation></message>
-        <message><source>Reset to default</source><translation>Varsayılana sıfırla</translation></message>
-        <message><source>L3 temperatures</source><translation>L3 sıcaklıkları</translation></message>
+        <message><source>SMU Telemetry</source><translation>SMU Telemetrisi</translation></message>
+        <message><source>Groups</source><translation>Gruplar</translation></message>
         <message><source>candidate</source><translation>aday</translation></message>
-        <message><source>Collapse or expand</source><translation>Daralt veya genişlet</translation></message>
-        <message><source>Hide this group</source><translation>Bu grubu gizle</translation></message>
-        <message><source>Meas. (V)</source><translation>Ölçülen (V)</translation></message>
+        <message><source>Hide %1</source><translation>%1 grubunu gizle</translation></message>
+        <message><source>Expand %1</source><translation>%1 grubunu genişlet</translation></message>
+        <message><source>Collapse %1</source><translation>%1 grubunu daralt</translation></message>
+        <message><source>Reset to default</source><translation>Varsayılana dön</translation></message>
+        <message><source>Socket power (W)</source><translation>Soket gücü (W)</translation></message>
         <message><source>Slot</source><translation>Yuva</translation></message>
+        <message><source>Temp (°C)</source><translation>Sıc. (°C)</translation></message>
+        <message><source>SMU slots %1–%2</source><translation>SMU yuvaları %1–%2</translation></message>
+        <message><source>PPT Fast limit %1</source><translation>Hızlı PPT limiti %1</translation></message>
+        <message><source>%1% of limit</source><translation>Limit kullanımı %%1</translation></message>
+        <message><source>Raw PM Table</source><translation>Ham PM tablosu</translation></message>
+        <message><source>Pwr (W)</source><translation>Güç (W)</translation></message>
+        <message><source>Cap (GHz)</source><translation>Tavan (GHz)</translation></message>
+        <message><source>Core power candidate (W)</source><translation>Çekirdek gücü adayı (W)</translation></message>
+        <message><source>Core boost limit candidate (GHz)</source><translation>Çekirdek boost tavanı adayı (GHz)</translation></message>
+        <message><source>Byte offset</source><translation>Bayt ofseti</translation></message>
+        <message><source>Raw hex</source><translation>Ham hex</translation></message>
+        <message><source>The installed Ryzen helper does not report raw PM table words.</source><translation>Kurulu Ryzen yardımcısı ham PM tablosunu sunmuyor.</translation></message>
+        <message><source>Little-endian 32-bit words. Float32 shows the same bits interpreted as a float.</source><translation>Little-endian 32 bit sözcükler. Float32 sütunu aynı bitlerin kayan noktalı yorumunu gösterir.</translation></message>
     </context>
 </TS>

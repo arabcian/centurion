@@ -6,124 +6,62 @@
 #include "sysinfo.h"
 #include "theme.h"
 
-#include <QApplication>
 #include <QCheckBox>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QFontMetrics>
+#include <QGridLayout>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLocale>
 #include <QMenu>
+#include <QPainter>
 #include <QProcess>
 #include <QPushButton>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QSettings>
-#include <QStandardPaths>
+#include <QSignalBlocker>
 #include <QStyle>
+#include <QStyledItemDelegate>
 #include <QTableWidget>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QWidgetAction>
 #include <algorithm>
+#include <bit>
+#include <cmath>
 #include <iterator>
 
 namespace {
 const QString dash = QStringLiteral("—");
-constexpr int kMinCardWidth = 330, kMaxColumns = 5;
+const QStringList groupKeys{QStringLiteral("overview"), QStringLiteral("power"), QStringLiteral("clocks"),
+                            QStringLiteral("rails"), QStringLiteral("cores"), QStringLiteral("raw")};
+const QStringList defaultCollapsed{QStringLiteral("raw")};
+const auto hiddenKey = QStringLiteral("ryzen/smu_telemetry/hidden_groups");
+const auto collapsedKey = QStringLiteral("ryzen/smu_telemetry/collapsed_groups");
+const auto legacyHiddenKey = QStringLiteral("smu_telemetry/hidden");
+const auto legacyFoldedKey = QStringLiteral("smu_telemetry/folded");
+constexpr int gap = 6;
+constexpr int rowHeight = 19;
+constexpr int slotsPerTable = 8;
+constexpr int rawWords = 0x994 / 4;
+constexpr int usageRole = Qt::UserRole;
 
-QString iniPath() {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-         + QStringLiteral("/centurion/gui.ini");
+QSettings settings() {
+    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"),
+                     QStringLiteral("gui"));
 }
 
-// Telemetry is read at a glance, so it is set a step below the body size. The style sheet's
-// font-size wins over QWidget::setFont, so the same size is also written into cardSheet().
-double smallPt() {
-    QLabel probe;
-    probe.ensurePolished();
-    return std::max(6.0, probe.font().pointSizeF() * theme::SMALL_PT / theme::FONT_PT);
-}
-
-QFont smallFont(const QWidget *w, bool bold = false, bool fixed = false) {
-    QFont font = fixed ? QFontDatabase::systemFont(QFontDatabase::FixedFont) : w->font();
-    font.setPointSizeF(smallPt());
-    font.setBold(bold);
+QFont numberFont() {
+    QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    font.setPixelSize(11);
     return font;
-}
-
-// A read-only table at a fixed, tight row height. Numbers are right-aligned in a fixed-pitch face
-// so columns do not shift when a value changes width. Full header names go in tooltips.
-QTableWidget *table(QVBoxLayout *layout, int rows, const QStringList &columns, const QStringList &tips = {}) {
-    auto *view = new QTableWidget(rows, columns.size());
-    view->setHorizontalHeaderLabels(columns);
-    view->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    view->setAlternatingRowColors(true);
-    view->setShowGrid(false);
-    view->setFont(smallFont(view));
-    view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    view->verticalHeader()->hide();
-    auto *header = view->horizontalHeader();
-    header->setSectionResizeMode(QHeaderView::Stretch);
-    header->setMinimumSectionSize(32);
-    const int rowHeight = QFontMetrics(view->font()).height() + 5;
-    header->setFixedHeight(rowHeight);
-    view->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
-    view->verticalHeader()->setDefaultSectionSize(rowHeight);
-    view->setFixedHeight(rowHeight * (rows + 1) + 2 * view->frameWidth());
-    for (int column = 0; column < columns.size(); ++column) {
-        const auto alignment = column == 0 ? Qt::AlignLeft : Qt::AlignRight;
-        auto *head = view->horizontalHeaderItem(column);
-        head->setTextAlignment(alignment | Qt::AlignVCenter);
-        if (column < tips.size() && !tips.at(column).isEmpty()) head->setToolTip(tips.at(column));
-    }
-    for (int row = 0; row < rows; ++row) {
-        for (int column = 0; column < columns.size(); ++column) {
-            auto *item = new QTableWidgetItem(dash);
-            if (column) {
-                item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-                item->setFont(smallFont(view, false, true));
-            }
-            view->setItem(row, column, item);
-        }
-    }
-    layout->addWidget(view);
-    return view;
-}
-
-// Label of a row whose offset in the PM table is a guess: italic, with a tooltip.
-void candidateRow(QTableWidget *view, int row, const QString &name) {
-    auto *item = view->item(row, 0);
-    item->setText(name);
-    auto font = item->font();
-    font.setItalic(true);
-    item->setFont(font);
-    item->setToolTip(QObject::tr("Candidate mapping"));
-}
-
-// "Caption value" pair for the summary strip.
-QLabel *addChip(QBoxLayout *row, const QString &caption) {
-    auto *chip = new QWidget;
-    auto *layout = new QHBoxLayout(chip);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(theme::GAP_XS);
-    auto *name = new QLabel(caption);
-    name->setProperty("role", "muted");
-    layout->addWidget(name);
-    auto *reading = new QLabel(dash);
-    reading->setTextFormat(Qt::PlainText);
-    reading->setFont(smallFont(reading, true));
-    reading->setAccessibleDescription(caption);
-    layout->addWidget(reading);
-    layout->addStretch();
-    row->addWidget(chip, 1);
-    return reading;
 }
 
 QString display(const QJsonValue &value, int decimals, const QString &unit = {}) {
@@ -132,152 +70,383 @@ QString display(const QJsonValue &value, int decimals, const QString &unit = {})
     return unit.isEmpty() ? number : number + QLatin1Char(' ') + unit;
 }
 
-QString pageSheet() {
-    return QStringLiteral(
-        "QFrame#smuCard, QFrame#smuStrip { background: %1; border: 1px solid %2; border-radius: 6px; }"
-        "QFrame#smuCard QLabel#smuCardTitle { color: %5; font-weight: 700; }"
-        "QFrame#smuCard QTableView { border-radius: 4px; padding: 0; }"
-        "QFrame#smuCard QHeaderView::section { padding: 0 4px; }"
-        "QFrame#smuCard QTableView::item { padding: 0 3px; }"
-        "QToolButton#smuCardButton { border: none; background: transparent; color: %3; padding: 0 3px; }"
-        "QToolButton#smuCardButton:hover { color: %4; }"
-        "QFrame#smuCard QTableView, QFrame#smuCard QLabel, QFrame#smuStrip QLabel, QLabel[smu=\"small\"]"
-        " { font-size: %6pt; }")
-        .arg(QLatin1String(theme::BG1), QLatin1String(theme::BORDER_SOFT), QLatin1String(theme::MUTED),
-             QLatin1String(theme::FG), QLatin1String(theme::FG_DIM), QString::number(smallPt(), 'f', 1));
+class CpuNameLabel final : public QLabel {
+public:
+    explicit CpuNameLabel(const QString &name) : QLabel(name), name_(name) {
+        setTextFormat(Qt::PlainText);
+        setToolTip(name);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        QLabel::resizeEvent(event);
+        setText(fontMetrics().elidedText(name_, Qt::ElideRight, contentsRect().width()));
+    }
+
+private:
+    const QString name_;
+};
+
+class LimitDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override {
+        QStyledItemDelegate::paint(painter, option, index);
+        const auto usage = index.data(usageRole);
+        if (!usage.isValid()) return;
+        const double ratio = usage.toDouble();
+        const QColor color(ratio >= 1.0 ? theme::DANGER : ratio >= 0.85 ? theme::WARN : theme::ACCENT_SOFT);
+        const int width = option.rect.width() - 8;
+        const int filled = qRound(std::clamp(ratio, 0.0, 1.0) * width);
+        const QRect track(option.rect.left() + 4, option.rect.bottom() - 2, width, 2);
+        painter->fillRect(track, QColor(theme::BORDER_SOFT));
+        painter->fillRect(QRect(track.topLeft(), QSize(filled, track.height())), color);
+    }
+};
+
+QTableWidget *table(QVBoxLayout *layout, const QStringList &rows, const QStringList &columns,
+                    const QStringList &numericExamples) {
+    auto *view = new QTableWidget(rows.size(), columns.size(), layout->parentWidget());
+    view->ensurePolished();
+    view->setHorizontalHeaderLabels(columns);
+    view->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    view->setAlternatingRowColors(true);
+    view->setShowGrid(false);
+    view->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    view->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    view->verticalHeader()->hide();
+    view->verticalHeader()->setSectionResizeMode(QHeaderView::Fixed);
+    view->verticalHeader()->setMinimumSectionSize(rowHeight);
+    view->verticalHeader()->setDefaultSectionSize(rowHeight);
+    auto *header = view->horizontalHeader();
+    header->setFixedHeight(rowHeight);
+    header->setMinimumSectionSize(0);
+    header->setSectionResizeMode(QHeaderView::Fixed);
+    header->setSectionResizeMode(0, QHeaderView::Stretch);
+    QFont labelFont = view->font();
+    labelFont.setPixelSize(11);
+    const QFontMetrics labels(labelFont);
+    labelFont.setBold(true);
+    const QFontMetrics headings(labelFont);
+    const QFont mono = numberFont();
+    const QFontMetrics numbers(mono);
+    int width = headings.horizontalAdvance(columns.first()) + 12;
+    for (const auto &row : rows) width = std::max(width, labels.horizontalAdvance(row) + 12);
+    for (int column = 1; column < columns.size(); ++column) {
+        const int columnWidth = std::max(headings.horizontalAdvance(columns[column]),
+                                         numbers.horizontalAdvance(numericExamples[column - 1])) + 10;
+        header->resizeSection(column, columnWidth);
+        view->horizontalHeaderItem(column)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        width += columnWidth;
+    }
+    view->horizontalHeaderItem(0)->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    view->setMinimumWidth(width + 2 * view->frameWidth());
+    view->setFixedHeight(rowHeight * (rows.size() + 1) + 2 * view->frameWidth());
+    for (int row = 0; row < rows.size(); ++row) {
+        view->setItem(row, 0, new QTableWidgetItem(rows[row]));
+        for (int column = 1; column < columns.size(); ++column) {
+            auto *item = new QTableWidgetItem(dash);
+            item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            item->setFont(mono);
+            view->setItem(row, column, item);
+        }
+    }
+    layout->addWidget(view);
+    return view;
+}
+
+QLabel *valueLabel(const QString &example) {
+    auto *label = new QLabel(dash);
+    label->setTextFormat(Qt::PlainText);
+    const auto mono = numberFont();
+    label->setFont(mono);
+    label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    label->setFixedWidth(QFontMetrics(mono).horizontalAdvance(example) + 2);
+    return label;
 }
 } // namespace
 
 SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
-    const QSettings saved(iniPath(), QSettings::IniFormat);
-    const auto hidden = saved.value(QStringLiteral("smu_telemetry/hidden")).toStringList();
-    const auto folded = saved.value(QStringLiteral("smu_telemetry/folded")).toStringList();
-    hidden_ = QSet<QString>(hidden.begin(), hidden.end());
-    folded_ = QSet<QString>(folded.begin(), folded.end());
+    setObjectName(QStringLiteral("smuTelemetry"));
+    theme::setLiveSheet(this, [] {
+        return QStringLiteral(R"(
+            QWidget#smuTelemetry QLabel, QWidget#smuTelemetry QCheckBox,
+            QWidget#smuTelemetry QToolButton, QWidget#smuTelemetry QPushButton,
+            QWidget#smuTelemetry QTableWidget { font-size: 11px; }
+            QWidget#smuTelemetry QLabel[smuTitle="true"] { font-size: 12px; font-weight: 600; }
+            QWidget#smuTelemetry QFrame[smuCard="true"] {
+                background: %1; border: 1px solid %2; border-radius: 6px;
+            }
+            QWidget#smuTelemetry QToolButton, QWidget#smuTelemetry QPushButton { padding: 0 4px; }
+            QWidget#smuTelemetry QToolButton[smuControl="true"] { padding: 0; }
+            QWidget#smuTelemetry QTableView { padding: 0; }
+            QWidget#smuTelemetry QTableView::item { padding: 0 3px; }
+            QWidget#smuTelemetry QHeaderView::section { font-size: 11px; padding: 0 3px; }
+            QFrame#smuLiveIndicator { background: %3; border-radius: 3px; }
+        )").arg(theme::BG1, theme::BORDER_SOFT, theme::OK);
+    });
 
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
-    root->setSpacing(theme::GAP_XS);
-    theme::setLiveSheet(this, pageSheet);
+    root->setContentsMargins(8, 6, 8, 6);
+    root->setSpacing(gap);
 
-    // Row 1: CPU, PM table version, live state and the group menu. Always shown.
-    auto *meta = new QHBoxLayout;
-    meta->setSpacing(theme::GAP_S);
-    auto *model = new QLabel(sysinfo::cpuModel().value_or(tr("Unknown CPU model")));
-    model->setTextFormat(Qt::PlainText);
-    model->setFont(smallFont(model, true));
-    model->setProperty("smu", "small");
-    meta->addWidget(model);
-    version_ = new QLabel(tr("PM table version %1").arg(dash));
-    version_->setTextFormat(Qt::PlainText);
-    version_->setProperty("role", "muted");
-    meta->addWidget(version_);
-    liveIndicator_ = new QFrame;
-    liveIndicator_->setObjectName(QStringLiteral("smuLiveIndicator"));
-    liveIndicator_->setFixedSize(7, 7);
-    theme::setLiveSheet(liveIndicator_, [] {
-        return QStringLiteral("QFrame#smuLiveIndicator { background: %1; border-radius: 3px; }").arg(theme::OK);
-    });
-    meta->addStretch(1);
-    meta->addWidget(liveIndicator_);
+    auto *heading = new QHBoxLayout;
+    auto *title = new QLabel(tr("SMU Telemetry"));
+    title->setProperty("smuTitle", true);
+    heading->addWidget(title);
+    heading->addStretch();
+    auto *groupButton = new QToolButton;
+    groupButton->setText(tr("Groups"));
+    groupButton->setFocusPolicy(Qt::StrongFocus);
+    groupButton->setPopupMode(QToolButton::InstantPopup);
+    auto *menu = new QMenu(groupButton);
+    auto *menuAction = new QWidgetAction(menu);
+    auto *menuContent = new QWidget;
+    auto *options = new QVBoxLayout(menuContent);
+    options->setContentsMargins(8, 6, 8, 6);
+    options->setSpacing(2);
+    menuAction->setDefaultWidget(menuContent);
+    menu->addAction(menuAction);
+    groupButton->setMenu(menu);
+    heading->addWidget(groupButton);
+    root->addLayout(heading);
+
+    auto *statusRow = new QHBoxLayout;
     status_ = new QLabel;
     status_->setTextFormat(Qt::PlainText);
-    status_->setProperty("smu", "small");
-    meta->addWidget(status_);
-    timestamp_ = new QLabel;
-    timestamp_->setProperty("role", "muted");
-    meta->addWidget(timestamp_);
+    status_->setWordWrap(true);
+    statusRow->addWidget(status_, 1);
     retry_ = new QPushButton(tr("Retry"));
-    retry_->setFixedHeight(theme::CONTROL_H - 4);
     retry_->hide();
     connect(retry_, &QPushButton::clicked, this, &SmuTelemetryTab::startStream);
-    meta->addWidget(retry_);
-    // Let the long labels give way (clip) instead of setting a wide minimum for the page.
-    for (auto *label : {model, version_, status_, timestamp_}) label->setMinimumWidth(1);
-    auto *groups = new QPushButton(tr("Sensor groups"));
-    groups->setFixedHeight(theme::CONTROL_H - 4);
-    groups->setToolTip(tr("Show or hide sensor groups"));
-    groups->setMenu(new QMenu(groups));
-    meta->addWidget(groups);
-    root->addLayout(meta);
+    statusRow->addWidget(retry_);
+    root->addLayout(statusRow);
 
-    // Row 2: the five headline readings.
-    strip_ = new QFrame;
-    strip_->setObjectName(QStringLiteral("smuStrip"));
-    auto *summary = new QHBoxLayout(strip_);
-    summary->setContentsMargins(theme::GAP_S, 3, theme::GAP_S, 3);
-    summary->setSpacing(theme::GAP_S);
-    const QStringList summaryNames{QStringLiteral("Tctl"), QStringLiteral("PPT Fast"),
-                                   QStringLiteral("FCLK"), QStringLiteral("UCLK"), QStringLiteral("MCLK")};
-    for (int column = 0; column < summaryNames.size(); ++column)
-        summary_[column] = addChip(summary, summaryNames.at(column));
-    root->addWidget(strip_);
-
-    // Sensor groups flow into columns over the free width (see layoutCards).
-    scroll_ = new QScrollArea;
-    scroll_->setWidgetResizable(true);
-    scroll_->setFrameShape(QFrame::NoFrame);
-    board_ = new QFrame;
-    columns_ = new QHBoxLayout(board_);
-    columns_->setContentsMargins(0, 0, 0, 0);
-    columns_->setSpacing(theme::GAP_S);
-    scroll_->setWidget(board_);
-    root->addWidget(scroll_, 1);
-
-    auto *power = addCard(QStringLiteral("power"), tr("Power and Limits"));
-    power_ = table(power, 7, {tr("Sensor"), tr("Reading"), tr("Limit")});
-    power_->item(0, 0)->setText(QStringLiteral("PPT Fast"));
-    candidateRow(power_, 1, QStringLiteral("PPT Slow"));
-    candidateRow(power_, 2, QStringLiteral("STAPM"));
-    power_->item(3, 0)->setText(QStringLiteral("TDC"));
-    candidateRow(power_, 4, QStringLiteral("EDC"));
-    power_->item(5, 0)->setText(tr("Tctl temperature"));
-    candidateRow(power_, 6, tr("Socket power"));
-    power_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-
-    auto *clocks = addCard(QStringLiteral("clocks"), tr("Clocks and Voltages"));
-    clocks_ = table(clocks, 8, {tr("Sensor"), tr("Reading")});
-    const QStringList clockNames{QStringLiteral("FCLK"), QStringLiteral("UCLK"), QStringLiteral("MCLK"),
-        QStringLiteral("VDDCR SoC"), QStringLiteral("VDD Misc"), QStringLiteral("cLDO VDDP"),
-        QStringLiteral("VDDG IOD"), QStringLiteral("VDDG CCD")};
-    for (int row = 0; row < clockNames.size(); ++row) clocks_->item(row, 0)->setText(clockNames.at(row));
-
-    auto *rails = addCard(QStringLiteral("rails"), tr("Supply Rails"), true);
-    rails_ = table(rails, 3, {tr("Rail"), QStringLiteral("VID (V)"), tr("Meas. (V)"),
-                              QStringLiteral("I (A)"), QStringLiteral("P (W)"), tr("VRM (°C)")},
-                   {{}, tr("Requested VID (V)"), tr("Measured voltage (V)"), tr("Current (A)"), tr("Power (W)")});
-    rails_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    rails_->item(0, 0)->setText(QStringLiteral("CPU"));
-    rails_->item(1, 0)->setText(QStringLiteral("SoC"));
-    rails_->item(2, 0)->setText(QStringLiteral("Misc"));
-
-    auto *l3 = addCard(QStringLiteral("l3"), tr("L3 temperatures"), true);
-    l3_ = table(l3, 2, {tr("Sensor"), tr("Reading")});
-    l3_->item(0, 0)->setText(QStringLiteral("CCD0 L3"));
-    l3_->item(1, 0)->setText(QStringLiteral("CCD1 L3"));
-
-    auto *cores = addCard(QStringLiteral("cores"), tr("Cores"), true);
-    cores_ = table(cores, 16, {tr("Slot"), QStringLiteral("°C"), QStringLiteral("V"),
-                               QStringLiteral("C0 %"), QStringLiteral("CC1 %"), QStringLiteral("CC6 %")},
-                   {tr("SMU slot"), tr("Temperature (°C)"), tr("Voltage (V)")});
-    for (int slot = 0; slot < cores_->rowCount(); ++slot) cores_->item(slot, 0)->setText(QString::number(slot));
-
-    buildGroupMenu(groups->menu());
-    for (const auto &card : cards_) {
-        card.frame->setVisible(shown(card.id));
-        card.body->setVisible(!folded_.contains(card.id));
-        card.fold->setText(folded_.contains(card.id) ? QStringLiteral("▸") : QStringLiteral("▾"));
+    const QStringList titles{tr("Overview"), tr("Power and Limits"), tr("Clocks and Voltages"),
+                             tr("Supply Rails"), tr("Cores"), tr("Raw PM Table")};
+    const auto prefs = settings();
+    const auto hidden = prefs.value(hiddenKey, prefs.value(legacyHiddenKey)).toStringList();
+    const auto collapsed = prefs.value(collapsedKey,
+        prefs.value(legacyFoldedKey).toStringList() + defaultCollapsed).toStringList();
+    for (int i = 0; i < GroupCount; ++i) {
+        auto *card = new QFrame;
+        card->setProperty("smuCard", true);
+        auto *layout = new QVBoxLayout(card);
+        layout->setContentsMargins(gap, 3, gap, 4);
+        layout->setSpacing(2);
+        auto *header = new QHBoxLayout;
+        header->setSpacing(3);
+        auto *label = new QLabel(titles[i]);
+        label->setProperty("smuTitle", true);
+        header->addWidget(label);
+        if (i == Rails || i == Cores) {
+            auto *candidate = new QLabel(tr("candidate"));
+            candidate->setProperty("role", "muted");
+            candidate->setToolTip(tr("Candidate mapping"));
+            header->addWidget(candidate);
+        }
+        header->addStretch();
+        const auto control = [header] {
+            auto *button = new QToolButton;
+            button->setProperty("smuControl", true);
+            button->setFixedSize(19, 19);
+            button->setFocusPolicy(Qt::StrongFocus);
+            header->addWidget(button);
+            return button;
+        };
+        auto *disclosure = control();
+        disclosure->setCheckable(true);
+        disclosure->setChecked(collapsed.contains(groupKeys[i]));
+        auto *hide = control();
+        hide->setText(QStringLiteral("×"));
+        hide->setToolTip(tr("Hide %1").arg(titles[i]));
+        hide->setAccessibleName(hide->toolTip());
+        layout->addLayout(header);
+        auto *body = new QWidget;
+        auto *bodyLayout = new QVBoxLayout(body);
+        bodyLayout->setContentsMargins(0, 0, 0, 0);
+        bodyLayout->setSpacing(3);
+        layout->addWidget(body);
+        auto *check = new QCheckBox(titles[i], menuContent);
+        check->setChecked(!hidden.contains(groupKeys[i]));
+        options->addWidget(check);
+        groups_[i] = {card, body, check, disclosure};
+        const auto change = [this] { updateGroups(); saveGroups(); };
+        connect(check, &QCheckBox::toggled, this, change);
+        connect(disclosure, &QToolButton::toggled, this, change);
+        connect(hide, &QToolButton::clicked, check, [check] { check->setChecked(false); });
     }
-    strip_->setVisible(shown(QStringLiteral("summary")));
-    layoutCards(true);
+    auto *reset = new QPushButton(tr("Reset to default"), menuContent);
+    options->addWidget(reset);
+    connect(reset, &QPushButton::clicked, this, [this] {
+        for (int i = 0; i < GroupCount; ++i) {
+            const auto &group = groups_[i];
+            const QSignalBlocker check(group.check);
+            const QSignalBlocker collapse(group.collapse);
+            group.check->setChecked(true);
+            group.collapse->setChecked(defaultCollapsed.contains(groupKeys[i]));
+        }
+        updateGroups();
+        saveGroups();
+    });
+
+    root->addWidget(groups_[Overview].card);
+    const auto body = [this](GroupId id) {
+        return static_cast<QVBoxLayout *>(groups_[id].body->layout());
+    };
+    overviewLayout_ = new QHBoxLayout;
+    overviewLayout_->setSpacing(gap);
+    body(Overview)->addLayout(overviewLayout_);
+    auto *overviewMeta = new QWidget;
+    auto *meta = new QHBoxLayout(overviewMeta);
+    meta->setContentsMargins(0, 0, 0, 0);
+    meta->setSpacing(gap);
+    const QString cpu = sysinfo::cpuModel().value_or(tr("Unknown CPU model"));
+    meta->addWidget(new CpuNameLabel(cpu), 1);
+    QFont uiFont = font();
+    uiFont.setPixelSize(11);
+    const int versionWidth = QFontMetrics(uiFont).horizontalAdvance(
+        tr("PM table version %1").arg(QStringLiteral("0x00621202")));
+    version_ = new QLabel;
+    version_->setTextFormat(Qt::PlainText);
+    version_->setMinimumWidth(versionWidth);
+    version_->setProperty("role", "muted");
+    meta->addWidget(version_);
+    live_ = new QWidget;
+    auto *liveLayout = new QHBoxLayout(live_);
+    liveLayout->setContentsMargins(0, 0, 0, 0);
+    liveLayout->setSpacing(3);
+    auto livePolicy = live_->sizePolicy();
+    livePolicy.setRetainSizeWhenHidden(true);
+    live_->setSizePolicy(livePolicy);
+    auto *dot = new QFrame;
+    dot->setObjectName(QStringLiteral("smuLiveIndicator"));
+    dot->setFixedSize(6, 6);
+    liveLayout->addWidget(dot);
+    liveLayout->addWidget(new QLabel(tr("Live")));
+    meta->addWidget(live_);
+    timestamp_ = valueLabel(QStringLiteral("23:59:59"));
+    meta->addWidget(timestamp_);
+    overviewLayout_->addWidget(overviewMeta, 1);
+    auto *overviewReadings = new QWidget;
+    readings_ = new QGridLayout(overviewReadings);
+    readings_->setContentsMargins(0, 0, 0, 0);
+    readings_->setSpacing(gap);
+    const QStringList summaryNames{QStringLiteral("Tctl"), QStringLiteral("PPT"),
+                                   QStringLiteral("FCLK"), QStringLiteral("UCLK"), QStringLiteral("MCLK")};
+    const QStringList summaryWidths{QStringLiteral("115.00 °C"), QStringLiteral("500.00 W"),
+                                    QStringLiteral("9,999 MHz")};
+    for (int i = 0; i < int(summary_.size()); ++i) {
+        auto *field = new QWidget;
+        auto *pair = new QHBoxLayout(field);
+        pair->setContentsMargins(0, 0, 0, 0);
+        pair->setSpacing(2);
+        auto *name = new QLabel(summaryNames[i]);
+        name->setProperty("role", "muted");
+        pair->addWidget(name);
+        summary_[i] = valueLabel(summaryWidths[std::min(i, 2)]);
+        summary_[i]->setAccessibleName(summaryNames[i]);
+        pair->addWidget(summary_[i]);
+        summaryFields_[i] = field;
+        readings_->addWidget(field, 0, i);
+        summaryWidth_ += QFontMetrics(uiFont).horizontalAdvance(summaryNames[i])
+                         + summary_[i]->width() + gap + 2;
+    }
+    overviewReadings->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Preferred);
+    overviewLayout_->addWidget(overviewReadings);
+
+    auto *scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto *content = new QWidget;
+    auto *stack = new QVBoxLayout(content);
+    stack->setContentsMargins(0, 0, 0, 0);
+    stack->setSizeConstraint(QLayout::SetMinimumSize);
+    cardRows_ = new QVBoxLayout;
+    cardRows_->setSpacing(gap);
+    for (int i = Power; i < GroupCount; ++i) groups_[i].card->setParent(content);
+    stack->addLayout(cardRows_);
+    stack->addStretch();
+    scroll->setWidget(content);
+    root->addWidget(scroll, 1);
+
+    power_ = table(body(Power), {QStringLiteral("PPT Fast (W)"), QStringLiteral("PPT Slow (W)"),
+                                 QStringLiteral("STAPM (W)"), QStringLiteral("TDC (A)"),
+                                 QStringLiteral("EDC (A)"), QStringLiteral("Tctl (°C)"),
+                                 tr("Socket power (W)")}, {tr("Sensor"), tr("Reading"), tr("Limit")},
+                   {QStringLiteral("999.99"), QStringLiteral("999.99")});
+    power_->setItemDelegateForColumn(1, new LimitDelegate(power_));
+    for (int row : {1, 2, 6}) power_->item(row, 0)->setToolTip(tr("Candidate mapping"));
+    power_->item(4, 0)->setToolTip(tr("EDC (candidate reading)"));
+    power_->item(6, 1)->setToolTip(tr("Candidate mapping"));
+
+    clocks_ = table(body(Clocks), {QStringLiteral("FCLK (MHz)"), QStringLiteral("UCLK (MHz)"),
+                    QStringLiteral("MCLK (MHz)"), QStringLiteral("VDDCR SoC (V)"),
+                    QStringLiteral("VDD Misc (V)"), QStringLiteral("cLDO VDDP (V)"),
+                    QStringLiteral("VDDG IOD (V)"), QStringLiteral("VDDG CCD (V)")},
+                    {tr("Sensor"), tr("Reading")}, {QStringLiteral("99999")});
+
+    rails_ = table(body(Rails), {tr("Requested VID (V)"), tr("Measured voltage (V)"),
+                   tr("Current (A)"), tr("Power (W)"), tr("VRM (°C)")},
+                   {tr("Sensor"), QStringLiteral("CPU"), QStringLiteral("SoC"), QStringLiteral("Misc")},
+                   {QStringLiteral("999.99"), QStringLiteral("999.99"), QStringLiteral("999.99")});
+
+    auto *l3Row = new QHBoxLayout;
+    l3Row->setSpacing(gap);
+    for (int i = 0; i < int(l3_.size()); ++i) {
+        l3Row->addWidget(new QLabel(QStringLiteral("CCD%1 L3").arg(i)));
+        l3_[i] = valueLabel(QStringLiteral("115.00 °C"));
+        l3Row->addWidget(l3_[i]);
+    }
+    l3Row->addStretch();
+    body(Cores)->addLayout(l3Row);
+
+    coreLayout_ = new QVBoxLayout;
+    coreLayout_->setSpacing(gap);
+    body(Cores)->addLayout(coreLayout_);
+    for (int half = 0; half < int(cores_.size()); ++half) {
+        QStringList rows;
+        for (int row = 0; row < slotsPerTable; ++row)
+            rows.append(QString::number(half * slotsPerTable + row));
+        auto *column = new QWidget;
+        coreLayout_->addWidget(column, 1);
+        auto *layout = new QVBoxLayout(column);
+        layout->setContentsMargins(0, 0, 0, 0);
+        cores_[half] = table(layout, rows, {tr("Slot"), tr("Temp (°C)"), tr("Voltage (V)"),
+                             QStringLiteral("C0 (%)"), QStringLiteral("CC1 (%)"), QStringLiteral("CC6 (%)"),
+                             tr("Pwr (W)"), tr("Cap (GHz)")},
+                             {QStringLiteral("115.00"), QStringLiteral("1.999"), QStringLiteral("100.00"),
+                              QStringLiteral("100.00"), QStringLiteral("100.00"), QStringLiteral("99.999"),
+                              QStringLiteral("9.999")});
+        cores_[half]->horizontalHeaderItem(6)->setToolTip(tr("Core power candidate (W)"));
+        cores_[half]->horizontalHeaderItem(7)->setToolTip(tr("Core boost limit candidate (GHz)"));
+        cores_[half]->setAccessibleName(tr("SMU slots %1–%2").arg(rows.first(), rows.last()));
+    }
+
+    rawNote_ = new QLabel(tr("No sample yet"));
+    rawNote_->setWordWrap(true);
+    rawNote_->setProperty("role", "muted");
+    body(Raw)->addWidget(rawNote_);
+    QStringList offsets;
+    for (int i = 0; i < rawWords; ++i)
+        offsets.append(QStringLiteral("0x%1").arg(i * 4, 3, 16, QLatin1Char('0')));
+    raw_ = table(body(Raw), offsets, {tr("Byte offset"), tr("Raw hex"), QStringLiteral("Float32")},
+                 {QStringLiteral("0xffffffff"), QStringLiteral("-3.40282347e+38")});
+    raw_->hide();
+
+    setMinimumWidth(cores_[0]->minimumWidth() + 2 * gap + root->contentsMargins().left()
+                    + root->contentsMargins().right() + style()->pixelMetric(QStyle::PM_ScrollBarExtent));
 
     freshness_ = new QTimer(this);
     freshness_->setSingleShot(true);
     freshness_->setInterval(3500);
     connect(freshness_, &QTimer::timeout, this, [this] { showStatus(tr("No new SMU sample received.")); });
+    updateGroups();
     showStatus(tr("Waiting for an SMU sample…"));
 }
-
 SmuTelemetryTab::~SmuTelemetryTab() { stopStream(); }
 
 void SmuTelemetryTab::showEvent(QShowEvent *event) {
@@ -294,145 +463,92 @@ void SmuTelemetryTab::hideEvent(QHideEvent *event) {
 
 void SmuTelemetryTab::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
-    layoutCards();
+    reflow();
 }
 
-QVBoxLayout *SmuTelemetryTab::addCard(const QString &id, const QString &title, bool candidate) {
-    auto *frame = new QFrame(board_);
-    frame->setObjectName(QStringLiteral("smuCard"));
-    frame->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    auto *outer = new QVBoxLayout(frame);
-    outer->setContentsMargins(theme::GAP_XS + 2, 3, theme::GAP_XS + 2, theme::GAP_XS + 2);
-    outer->setSpacing(3);
-
-    auto *head = new QHBoxLayout;
-    head->setSpacing(theme::GAP_XS);
-    auto *name = new QLabel(title);
-    name->setObjectName(QStringLiteral("smuCardTitle"));
-    name->setFont(smallFont(name, true));
-    head->addWidget(name);
-    if (candidate) {
-        auto *tag = new QLabel(tr("candidate"));
-        tag->setProperty("role", "muted");
-        tag->setToolTip(tr("Candidate mapping"));
-        head->addWidget(tag);
-    }
-    head->addStretch(1);
-    const auto button = [&](const QString &text, const QString &tip) {
-        auto *b = new QToolButton;
-        b->setObjectName(QStringLiteral("smuCardButton"));
-        b->setText(text);
-        b->setToolTip(tip);
-        b->setAutoRaise(true);
-        b->setCursor(Qt::PointingHandCursor);
-        head->addWidget(b);
-        return b;
-    };
-    auto *fold = button(QStringLiteral("▾"), tr("Collapse or expand"));
-    auto *close = button(QStringLiteral("×"), tr("Hide this group"));
-    outer->addLayout(head);
-
-    auto *body = new QWidget;
-    auto *content = new QVBoxLayout(body);
-    content->setContentsMargins(0, 0, 0, 0);
-    content->setSpacing(theme::GAP_XS);
-    outer->addWidget(body);
-
-    connect(fold, &QToolButton::clicked, this, [this, id] { setFolded(id, !folded_.contains(id)); });
-    connect(close, &QToolButton::clicked, this, [this, id] { setShown(id, false); });
-    cards_.push_back({id, title, frame, body, fold});
-    return content;
-}
-
-// One checkbox per group. A widget action keeps the menu open while several groups are toggled.
-void SmuTelemetryTab::buildGroupMenu(QMenu *menu) {
-    const auto add = [this, menu](const QString &id, const QString &title) {
-        auto *box = new QCheckBox(title);
-        box->setStyleSheet(QStringLiteral("QCheckBox { padding: 3px 12px; }"));
-        box->setChecked(shown(id));
-        connect(box, &QCheckBox::toggled, this, [this, id](bool on) { setShown(id, on); });
-        auto *action = new QWidgetAction(menu);
-        action->setDefaultWidget(box);
-        menu->addAction(action);
-        toggles_[id] = box;
-    };
-    add(QStringLiteral("summary"), tr("Overview"));
-    for (const auto &card : cards_) add(card.id, card.title);
-    menu->addSeparator();
-    menu->addAction(tr("Reset to default"), this, [this] {
-        setShown(QStringLiteral("summary"), true);
-        for (const auto &card : cards_) {
-            setShown(card.id, true);
-            setFolded(card.id, false);
+void SmuTelemetryTab::reflow() {
+    const int available = width() - 16 - style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+    overviewLayout_->setDirection(available >= summaryWidth_ + 380
+                                      ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+    const int summaryColumns = available >= summaryWidth_ + 12 ? 5 : 3;
+    if (summaryColumns_ != summaryColumns) {
+        summaryColumns_ = summaryColumns;
+        for (int i = 0; i < int(summaryFields_.size()); ++i) {
+            readings_->removeWidget(summaryFields_[i]);
+            readings_->addWidget(summaryFields_[i], i / summaryColumns_, i % summaryColumns_);
         }
-    });
+    }
+
+    const int corePairWidth = 2 * cores_[0]->minimumWidth() + 3 * gap;
+    QList<QList<GroupId>> rows;
+    int used = 0;
+    for (int index = Power; index < Raw; ++index) {
+        const auto id = static_cast<GroupId>(index);
+        const auto &group = groups_[id];
+        if (!group.check->isChecked()) continue;
+        const int cardWidth = id == Cores && !group.collapse->isChecked()
+            ? corePairWidth : group.card->minimumSizeHint().width();
+        if (rows.isEmpty() || used + gap + cardWidth > available) {
+            rows.append(QList<GroupId>{});
+            used = 0;
+        }
+        if (id == Cores) {
+            const auto direction = available >= used + (used ? gap : 0) + corePairWidth
+                ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom;
+            if (coreLayout_->direction() != direction) {
+                coreLayout_->setDirection(direction);
+                group.body->updateGeometry();
+                group.card->updateGeometry();
+            }
+        }
+        rows.last().append(id);
+        used += (used ? gap : 0) + cardWidth;
+    }
+    if (groups_[Raw].check->isChecked()) rows.append(QList<GroupId>{Raw});
+    if (rows != layoutRows_) {
+        layoutRows_ = rows;
+        while (auto *item = cardRows_->takeAt(0)) delete item;
+        for (const auto &ids : rows) {
+            auto *row = new QHBoxLayout;
+            row->setSpacing(gap);
+            for (GroupId id : ids) row->addWidget(groups_[id].card, 1, Qt::AlignTop);
+            cardRows_->addLayout(row);
+        }
+    }
+    cardRows_->parentWidget()->layout()->activate();
 }
 
-void SmuTelemetryTab::setShown(const QString &id, bool visible) {
-    if (visible == shown(id)) return;
-    if (visible) hidden_.remove(id); else hidden_.insert(id);
-    if (const auto it = toggles_.find(id); it != toggles_.end()) {
-        const QSignalBlocker block(it->second);
-        it->second->setChecked(visible);
+void SmuTelemetryTab::updateGroups() {
+    for (int index = 0; index < GroupCount; ++index) {
+        const auto &group = groups_[index];
+        const bool visible = group.check->isChecked();
+        const bool collapsed = group.collapse->isChecked();
+        const bool reveal = visible && !collapsed && (group.card->isHidden() || group.body->isHidden());
+        group.collapse->setArrowType(collapsed ? Qt::RightArrow : Qt::DownArrow);
+        group.collapse->setToolTip(collapsed ? tr("Expand %1").arg(group.check->text())
+                                             : tr("Collapse %1").arg(group.check->text()));
+        group.collapse->setAccessibleName(group.collapse->toolTip());
+        group.body->setVisible(!collapsed);
+        group.card->setVisible(visible);
+        if (reveal) renderGroup(static_cast<GroupId>(index));
     }
-    saveGroups();
-    if (id == QLatin1String("summary")) strip_->setVisible(visible);
-    for (const auto &card : cards_) if (card.id == id) card.frame->setVisible(visible);
-    layoutCards(true);
-    // A group that was hidden missed the samples that arrived meanwhile.
-    if (visible && !lastSample_.isEmpty()) fill(lastSample_);
-}
-
-void SmuTelemetryTab::setFolded(const QString &id, bool folded) {
-    if (folded) folded_.insert(id); else folded_.remove(id);
-    for (const auto &card : cards_) {
-        if (card.id != id) continue;
-        card.body->setVisible(!folded);
-        card.fold->setText(folded ? QStringLiteral("▸") : QStringLiteral("▾"));
-    }
-    saveGroups();
-    layoutCards(true);
+    refreshStatus();
+    reflow();
 }
 
 void SmuTelemetryTab::saveGroups() const {
-    QSettings out(iniPath(), QSettings::IniFormat);
-    const auto write = [&out](const QString &key, const QSet<QString> &ids) {
-        if (ids.isEmpty()) out.remove(key); else out.setValue(key, QStringList(ids.begin(), ids.end()));
-    };
-    write(QStringLiteral("smu_telemetry/hidden"), hidden_);
-    write(QStringLiteral("smu_telemetry/folded"), folded_);
-}
-
-// Cards are dealt, in order, to whichever column is currently shortest.
-void SmuTelemetryTab::layoutCards(bool force) {
-    const int gap = columns_->spacing();
-    const int available = width() - contentsMargins().left() - contentsMargins().right()
-                        - 2 * theme::GAP_S - style()->pixelMetric(QStyle::PM_ScrollBarExtent);
-    const int visible = int(std::count_if(cards_.begin(), cards_.end(),
-                                          [this](const Card &c) { return shown(c.id); }));
-    const int count = std::clamp((available + gap) / (kMinCardWidth + gap), 1, std::max(1, std::min(visible, kMaxColumns)));
-    if (!force && count == columnCount_) return;
-    columnCount_ = count;
-
-    while (auto *item = columns_->takeAt(0)) {
-        if (auto *column = item->layout()) while (auto *child = column->takeAt(0)) delete child;
-        delete item;
+    auto prefs = settings();
+    QStringList hidden, collapsed;
+    for (int i = 0; i < GroupCount; ++i) {
+        if (!groups_[i].check->isChecked()) hidden.append(groupKeys[i]);
+        if (groups_[i].collapse->isChecked()) collapsed.append(groupKeys[i]);
     }
-    std::vector<QVBoxLayout *> columns;
-    std::vector<int> heights(size_t(count), 0);
-    for (int i = 0; i < count; ++i) {
-        auto *column = new QVBoxLayout;
-        column->setSpacing(gap);
-        columns_->addLayout(column, 1);
-        columns.push_back(column);
-    }
-    for (const auto &card : cards_) {
-        if (!shown(card.id)) continue;
-        const auto shortest = std::min_element(heights.begin(), heights.end()) - heights.begin();
-        columns[size_t(shortest)]->addWidget(card.frame);
-        heights[size_t(shortest)] += card.frame->sizeHint().height() + gap;
-    }
-    for (auto *column : columns) column->addStretch(1);
+    if (hidden.isEmpty()) prefs.remove(hiddenKey);
+    else prefs.setValue(hiddenKey, hidden);
+    if (collapsed == defaultCollapsed) prefs.remove(collapsedKey);
+    else prefs.setValue(collapsedKey, collapsed);
+    prefs.remove(legacyHiddenKey);
+    prefs.remove(legacyFoldedKey);
 }
 
 void SmuTelemetryTab::startStream() {
@@ -525,23 +641,40 @@ void SmuTelemetryTab::streamFinished(QProcess *process, const QString &reason) {
 
 void SmuTelemetryTab::showStatus(const QString &message) {
     if (!message.isEmpty()) freshness_->stop();
-    liveIndicator_->setVisible(message.isEmpty());
-    status_->setText(message.isEmpty() ? tr("Live") : message);
-    if (!sampleMs_) {
-        timestamp_->setText(tr("No sample yet"));
-        return;
-    }
-    const auto sampleTime = QDateTime::fromMSecsSinceEpoch(sampleMs_);
-    const QString time = QLocale().toString(sampleTime.date(), QLocale::ShortFormat)
-                       + QLatin1Char(' ') + sampleTime.time().toString(QStringLiteral("HH:mm:ss"));
-    timestamp_->setText(message.isEmpty()
-        ? tr("Sample at %1").arg(time) : tr("Stale sample from %1 (PM table %2)").arg(time, sampleVersion_));
+    sampleStatus_ = message;
+    refreshStatus();
 }
 
+void SmuTelemetryTab::refreshStatus() {
+    const auto &overview = groups_[Overview];
+    const bool showOverview = overview.check->isChecked() && !overview.collapse->isChecked();
+    const bool live = sampleMs_ && sampleStatus_.isEmpty();
+    const auto sampleTime = QDateTime::fromMSecsSinceEpoch(sampleMs_);
+    status_->setVisible(!sampleStatus_.isEmpty());
+    if (!sampleStatus_.isEmpty()) {
+        QString text = sampleStatus_;
+        if (sampleMs_) {
+            if (showOverview) {
+                const QString time = QLocale().toString(sampleTime.date(), QLocale::ShortFormat)
+                                     + QLatin1Char(' ') + sampleTime.time().toString(QStringLiteral("HH:mm:ss"));
+                text += QStringLiteral(" · ") + tr("Stale sample from %1 (PM table %2)").arg(time, sampleVersion_);
+            } else {
+                text += QStringLiteral(" · ") + tr("Last sample is stale.");
+            }
+        }
+        status_->setText(text);
+    }
+    if (showOverview) {
+        live_->setVisible(live);
+        version_->setText(tr("PM table version %1").arg(currentVersion_.isEmpty() ? dash : currentVersion_));
+        timestamp_->setText(sampleMs_ ? sampleTime.time().toString(QStringLiteral("HH:mm:ss")) : dash);
+        timestamp_->setToolTip(sampleMs_
+            ? tr("Sample at %1").arg(QLocale().toString(sampleTime, QLocale::ShortFormat)) : tr("No sample yet"));
+    }
+}
 
 void SmuTelemetryTab::showSample(const QJsonObject &sample) {
-    const QString version = sample.value("version").toString(dash);
-    version_->setText(tr("PM table version %1").arg(version));
+    currentVersion_ = sample.value("version").toString(dash);
     const auto error = sample.value("error").toString();
     if (!error.isEmpty()) {
         const QString source = sample.value("source").toString();
@@ -556,84 +689,119 @@ void SmuTelemetryTab::showSample(const QJsonObject &sample) {
         else showStatus(tr("Could not read %1. %2").arg(source, sample.value("detail").toString()));
         return;
     }
+    const auto cores = sample.value("cores").toArray();
     const auto stamp = sample.value("sample_ms").toInteger();
-    if (sample.value("cores").toArray().size() != cores_->rowCount() || stamp <= 0) {
+    if (cores.size() != slotsPerTable * int(cores_.size()) || stamp <= 0) {
         showStatus(tr("Invalid SMU telemetry response."));
         return;
     }
 
     lastSample_ = sample;
-    fill(sample);
     sampleMs_ = stamp;
-    sampleVersion_ = version;
+    sampleVersion_ = currentVersion_;
     showStatus();
+    for (int i = Overview; i < GroupCount; ++i) renderGroup(static_cast<GroupId>(i));
     freshness_->start();
 }
 
-// Only groups that are on screen are updated.
-void SmuTelemetryTab::fill(const QJsonObject &sample) {
-    const auto set = [](QTableWidget *view, int row, int column, const QString &text) {
-        view->item(row, column)->setText(text);
-    };
-    const auto limits = sample.value("limits").toObject();
-    const auto clocks = sample.value("clocks").toObject();
-    const QString watts = QStringLiteral("W"), amps = QStringLiteral("A"), celsius = QStringLiteral("°C");
-
-    if (shown(QStringLiteral("summary"))) {
+void SmuTelemetryTab::renderGroup(GroupId id) {
+    const auto &group = groups_[id];
+    if (!group.check->isChecked() || group.collapse->isChecked()) return;
+    const auto &sample = lastSample_;
+    switch (id) {
+    case Overview: {
+        const auto limits = sample.value("limits").toObject();
         const auto fast = limits.value("ppt_fast").toObject();
-        summary_[0]->setText(display(limits.value("tctl").toObject().value("value"), 2, celsius));
-        summary_[1]->setText(fast.value("value").isDouble() && fast.value("limit").isDouble()
-            ? tr("%1 / %2 W").arg(display(fast.value("value"), 2), display(fast.value("limit"), 2))
-            : display(fast.value("value"), 2, watts));
-        const char *const clockKeys[] = {"fclk", "uclk", "mclk"};
+        summary_[0]->setText(display(limits.value("tctl").toObject().value("value"), 2, QStringLiteral("°C")));
+        summary_[1]->setText(display(fast.value("value"), 2, QStringLiteral("W")));
+        summary_[1]->setToolTip(tr("PPT Fast limit %1").arg(display(fast.value("limit"), 2, QStringLiteral("W"))));
+        const auto clocks = sample.value("clocks").toObject();
+        const char *const keys[] = {"fclk", "uclk", "mclk"};
         for (int i = 0; i < 3; ++i)
-            summary_[i + 2]->setText(display(clocks.value(QLatin1String(clockKeys[i])), 0, QStringLiteral("MHz")));
+            summary_[i + 2]->setText(display(clocks.value(QLatin1String(keys[i])), 0, QStringLiteral("MHz")));
+        break;
     }
-
-    if (shown(QStringLiteral("power"))) {
-        const char *const limitKeys[] = {"ppt_fast", "ppt_slow", "stapm", "tdc", "edc", "tctl"};
-        const QString units[] = {watts, watts, watts, amps, amps, celsius};
-        for (int row = 0; row < std::ssize(limitKeys); ++row) {
-            const auto limit = limits.value(QLatin1String(limitKeys[row])).toObject();
-            set(power_, row, 1, display(limit.value("value"), 2, units[row]));
-            set(power_, row, 2, display(limit.value("limit"), 2, units[row]));
+    case Power: {
+        const auto limits = sample.value("limits").toObject();
+        const char *const keys[] = {"ppt_fast", "ppt_slow", "stapm", "tdc", "edc", "tctl"};
+        for (int row = 0; row < int(std::size(keys)); ++row) {
+            const auto pair = limits.value(QLatin1String(keys[row])).toObject();
+            const auto reading = pair.value("value");
+            const auto limit = pair.value("limit");
+            auto *item = power_->item(row, 1);
+            item->setText(display(reading, 2));
+            power_->item(row, 2)->setText(display(limit, 2));
+            const bool hasRatio = reading.isDouble() && limit.isDouble() && limit.toDouble() > 0;
+            const double ratio = hasRatio ? reading.toDouble() / limit.toDouble() : 0.0;
+            item->setData(usageRole, hasRatio ? QVariant(ratio) : QVariant());
+            QString tooltip;
+            if (row == 1 || row == 2) tooltip = tr("Candidate mapping");
+            if (row == 4) tooltip = tr("EDC (candidate reading)");
+            if (hasRatio) {
+                if (!tooltip.isEmpty()) tooltip += QStringLiteral(" · ");
+                tooltip += tr("%1% of limit").arg(QLocale().toString(ratio * 100, 'f', 1));
+            }
+            item->setToolTip(tooltip);
         }
-        set(power_, std::ssize(limitKeys), 1, display(sample.value("socket_power"), 2, watts));
+        power_->item(std::size(keys), 1)->setText(display(sample.value("socket_power"), 2));
+        break;
     }
-
-    if (shown(QStringLiteral("clocks"))) {
+    case Clocks: {
+        const auto clocks = sample.value("clocks").toObject();
         const char *const clockKeys[] = {"fclk", "uclk", "mclk"};
         for (int row = 0; row < 3; ++row)
-            set(clocks_, row, 1, display(clocks.value(QLatin1String(clockKeys[row])), 0, QStringLiteral("MHz")));
+            clocks_->item(row, 1)->setText(display(clocks.value(QLatin1String(clockKeys[row])), 0));
         const auto volts = sample.value("voltages").toObject();
         const char *const voltageKeys[] = {"vddcr_soc", "vdd_misc", "vddp", "vddg_iod", "vddg_ccd"};
         for (int i = 0; i < 5; ++i)
-            set(clocks_, i + 3, 1, display(volts.value(QLatin1String(voltageKeys[i])), 3, QStringLiteral("V")));
+            clocks_->item(i + 3, 1)->setText(display(volts.value(QLatin1String(voltageKeys[i])), 3));
+        break;
     }
-
-    if (shown(QStringLiteral("rails"))) {
+    case Rails: {
         const auto rails = sample.value("rails").toObject();
-        const char *const railKeys[] = {"cpu", "soc", "misc"};
-        const char *const railFields[] = {"vid", "voltage", "current", "power", "temperature"};
-        for (int row = 0; row < rails_->rowCount(); ++row) {
-            const auto rail = rails.value(QLatin1String(railKeys[row])).toObject();
-            for (int i = 0; i < 5; ++i)
-                set(rails_, row, i + 1, display(rail.value(QLatin1String(railFields[i])), i < 2 ? 3 : 2));
+        const char *const keys[] = {"cpu", "soc", "misc"};
+        const char *const fields[] = {"vid", "voltage", "current", "power", "temperature"};
+        for (int column = 0; column < 3; ++column) {
+            const auto rail = rails.value(QLatin1String(keys[column])).toObject();
+            for (int row = 0; row < 5; ++row)
+                rails_->item(row, column + 1)->setText(display(rail.value(QLatin1String(fields[row])), row < 2 ? 3 : 2));
         }
+        break;
     }
-
-    if (shown(QStringLiteral("l3"))) {
-        set(l3_, 0, 1, display(sample.value("ccd0_l3"), 2, celsius));
-        set(l3_, 1, 1, display(sample.value("ccd1_l3"), 2, celsius));
-    }
-
-    if (shown(QStringLiteral("cores"))) {
+    case Cores: {
         const auto cores = sample.value("cores").toArray();
-        const char *const coreFields[] = {"temperature", "voltage", "c0", "cc1", "cc6"};
+        const char *const fields[] = {"temperature", "voltage", "c0", "cc1", "cc6", "power", "boost_limit"};
         for (int slot = 0; slot < cores.size(); ++slot) {
             const auto core = cores.at(slot).toObject();
-            for (int i = 0; i < 5; ++i)
-                set(cores_, slot, i + 1, display(core.value(QLatin1String(coreFields[i])), i == 1 ? 3 : 2));
+            auto *view = cores_[slot / slotsPerTable];
+            for (int i = 0; i < int(std::size(fields)); ++i) {
+                const int decimals = i == 1 || i >= 5 ? 3 : 2;
+                view->item(slot % slotsPerTable, i + 1)->setText(display(core.value(QLatin1String(fields[i])), decimals));
+            }
         }
+        l3_[0]->setText(display(sample.value("ccd0_l3"), 2, QStringLiteral("°C")));
+        l3_[1]->setText(display(sample.value("ccd1_l3"), 2, QStringLiteral("°C")));
+        break;
+    }
+    case Raw: {
+        const auto words = sample.value("raw_words").toArray();
+        const bool hasWords = words.size() == rawWords;
+        raw_->setVisible(hasWords);
+        if (!hasWords) {
+            rawNote_->setText(sample.isEmpty() ? tr("No sample yet")
+                                               : tr("The installed Ryzen helper does not report raw PM table words."));
+            break;
+        }
+        rawNote_->setText(tr("Little-endian 32-bit words. Float32 shows the same bits interpreted as a float."));
+        for (int i = 0; i < rawWords; ++i) {
+            const auto bits = static_cast<quint32>(words[i].toInteger());
+            const float value = std::bit_cast<float>(bits);
+            raw_->item(i, 1)->setText(QStringLiteral("0x%1").arg(bits, 8, 16, QLatin1Char('0')));
+            raw_->item(i, 2)->setText(std::isfinite(value) ? QString::number(value, 'g', 9) : dash);
+        }
+        break;
+    }
+    case GroupCount:
+        break;
     }
 }
