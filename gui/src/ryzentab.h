@@ -47,6 +47,7 @@ public:
     explicit RyzenTab(QWidget *parent = nullptr);
     ~RyzenTab() override;
     bool operationActive() const { return busy_; }
+    bool trialActive() const;
 
     QStringList savedProfileNames() const;
     /// Load + apply in one step (tray). All-core then per-core, chained.
@@ -89,6 +90,7 @@ private:
     bool applyPerCore(std::function<void()> then = {}, bool preview = false);
     bool runOp(const QString &op, const QJsonObject &params, std::function<void()> then = {}, bool preview = false);
     void setBusy(bool b);
+    void refreshWriteButtons();
     void log(const QString &msg, const QString &level = "info");
     void requestLiveOffsets();
     void refreshLiveOffsets();

@@ -3183,6 +3183,7 @@ void OptimizeTab::showAutotuneHistory() {
 }
 
 void OptimizeTab::runAutotune(bool exploreOnly) {
+    if (privileged::coSearchActive()) { showStatus(privileged::coSearchUnavailable(), theme::WARN); return; }
     if (autoRunning_ || busy_) return;
     if (exploreOnly && exploreReq_.isEmpty()) return;
     if (rows_.isEmpty()) { showStatus(tr("The tunable list is not loaded yet."), theme::WARN); return; }
@@ -4134,6 +4135,9 @@ static bool verifiedAutotunePreset(const QString &name, const QJsonObject &value
 // ── apply / restore ─────────────────────────────────────────────────────────
 
 void OptimizeTab::applySelected(const QString &home) {
+    if (privileged::coSearchActive() && (home.isEmpty() || home == QLatin1String("kernel"))) {
+        showStatus(privileged::coSearchUnavailable(), theme::WARN); return;
+    }
     if (!unlock::Manager::instance().unlocked()) return;
     QJsonObject values = collectValues();
     if (!home.isEmpty()) for (const Row &r : rows_) if (r.home != home) values.remove(r.key);
@@ -4234,6 +4238,13 @@ void OptimizeTab::applySelected(const QString &home) {
                 tr("Failed to start pkexec. Nothing has been applied: %1").arg(proc->errorString()));
             proc->deleteLater();
         });
+        if (privileged::coSearchActive()) {
+            setBusy(false);
+            progress->deleteLater();
+            proc->deleteLater();
+            showStatus(privileged::coSearchUnavailable(), theme::WARN);
+            return;
+        }
         proc->start(pkexec,
             QStringList{CALIBRATE, QStringLiteral("--verify"), loadedPreset_,
                         QStringLiteral("--goal"), criteria.value(QStringLiteral("goal")).toString(),
@@ -4474,6 +4485,11 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
     }
     setBusy(true);
     const QString op = req.value("op").toString();
+    if (privileged::coSearchActive() && privileged::coSearchBlocks(QFileInfo(helperForOp(op)).fileName(), req)) {
+        setBusy(false);
+        showStatus(privileged::coSearchUnavailable(), theme::WARN);
+        return;
+    }
     const bool tracked = !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && (op == "apply" || op == "restore" || op == "restore_keys" || op == "restore_defaults" || op == "set_boot");
     const QString path = tracked ? tuneJournalPath() : QString();
     QJsonObject tx;

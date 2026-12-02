@@ -1,6 +1,7 @@
 #include "testingknobdialog.h"
 
 #include "privileged.h"
+#include "operationevents.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -90,6 +91,10 @@ TestingKnobDialog::TestingKnobDialog(const QString &section, UndoLog &undoLog, Q
     connect(apply_, &QPushButton::clicked, this, [this] { apply(false); });
     connect(undo_, &QPushButton::clicked, this, [this] { apply(true); });
     connect(target_, &QComboBox::currentIndexChanged, this, [this] { showFields(); });
+    connect(&operations::events(), &operations::Events::changed, this, [this] {
+        syncButtons();
+        if (privileged::coSearchActive()) status_->setText(privileged::coSearchUnavailable());
+    });
     refresh();
 }
 
@@ -266,7 +271,7 @@ QJsonArray TestingKnobDialog::editedValues() const {
 }
 
 void TestingKnobDialog::syncButtons() {
-    const bool locked = !allowed_ || writing_ || reading_;
+    const bool locked = !allowed_ || writing_ || reading_ || privileged::coSearchActive();
     const auto now = selected_.value("values").toArray();
     const auto edit = editedValues();
     const auto previous = undoLog_.value(token(selected_));
@@ -279,6 +284,7 @@ void TestingKnobDialog::syncButtons() {
 }
 
 void TestingKnobDialog::apply(bool restore) {
+    if (privileged::coSearchActive()) { status_->setText(privileged::coSearchUnavailable()); return; }
     if (!allowed_ || reading_ || writing_ || stale_ || selected_.isEmpty()) return;
     const QString key = token(selected_);
     const QString kind = selected_.value("kind").toString();

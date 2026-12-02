@@ -129,7 +129,7 @@ public:
     // Starts only when idle; no name-based matching or replaceable pending request.
     // Callback reports the main transaction outcome (deferred GPU work is separate).
     bool applyTracked(const QString &name, std::uint64_t cpuLease,
-                      std::function<void(const QString &outcome)> done);
+                      std::function<void(const QString &outcome, bool ok)> done, bool restoring = true);
     /// Dry run: one line per component of what applying `s` would do here, read-only (nothing is written).
     /// "✗ " = would fail or be skipped, "⚠ " = conflict or cannot be undone.
     QStringList preview(const scenes::Scene &s) const;
@@ -223,7 +223,7 @@ private:
     QStringList log_;
     bool ok_ = true, busy_ = false;
     std::uint64_t trackedCpuLease_ = 0;
-    std::function<void(const QString &)> trackedDone_;
+    std::function<void(const QString &, bool)> trackedDone_;
     QString current_, pending_;
     QString trigger_, nextTrigger_, pendingTrigger_;
     sceneapplysummary::Summary summary_;

@@ -27,6 +27,7 @@
 #include "userhelper.h"
 
 #include "privileged.h"
+#include "operationevents.h"
 #include "sysinfo.h"
 #include "systools.h"
 #include "diagnosticspage.h"
@@ -256,6 +257,11 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     auto *pageLayout = new QVBoxLayout(pageArea);
     pageLayout->setContentsMargins(0, 0, 0, 0);
     pageLayout->setSpacing(0);
+    coSearchNotice_ = new QLabel(privileged::coSearchUnavailable());
+    coSearchNotice_->setProperty("tone", "warn");
+    coSearchNotice_->setContentsMargins(8, 4, 8, 4);
+    coSearchNotice_->hide();
+    pageLayout->addWidget(coSearchNotice_);
     relatedBar_ = new QWidget;
     relatedBar_->setLayout(new QHBoxLayout);
     relatedBar_->layout()->setContentsMargins(8, 4, 8, 0);
@@ -507,6 +513,11 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     // currentItemChanged selects the page synchronously; no tool is run in the background. System tools
     // opens on its catalog: the last tool is not reopened (it could run a command or wake the dGPU).
     rebuildToolCatalog();
+    connect(&operations::events(), &operations::Events::changed, this, &HealthTab::refreshCoSearchLock);
+    connect(pages_, &QStackedWidget::currentChanged, this, &HealthTab::updateCoSearchNotice);
+    connect(toolMode_, &QStackedWidget::currentChanged, this, &HealthTab::updateCoSearchNotice);
+    connect(toolPages_, &QStackedWidget::currentChanged, this, &HealthTab::updateCoSearchNotice);
+    refreshCoSearchLock();
 
     connect(overview_, &OverviewPage::openPage, this, [monitor, this](const QString &target) {
         QWidget *page = nullptr;
@@ -1104,6 +1115,13 @@ void HealthTab::showDiagnostics(int tab) {
 }
 
 void HealthTab::addToolPage(QWidget *page, const QString &label, const QString &key) {
+    if (key == QLatin1String("Kernel tuning")) {
+        auto *wrapper = new QWidget;
+        auto *layout = new QVBoxLayout(wrapper);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(page);
+        page = wrapper;
+    }
     addTool(page, label, key);
     if (toolResults_) {
         auto *item = new QTreeWidgetItem(toolResults_, {label});
@@ -1114,6 +1132,21 @@ void HealthTab::addToolPage(QWidget *page, const QString &label, const QString &
     rebuildToolCatalog();
     if (QTreeWidgetItem *current = navigation_->currentItem())  // the open page may link to this tool
         updateRelated(current->data(0, Qt::UserRole).toString());
+}
+
+void HealthTab::refreshCoSearchLock() {
+    const bool searching = privileged::coSearchActive();
+    for (const auto &key : {QStringLiteral("cooling"), QStringLiteral("backup"), QStringLiteral("testing")})
+        if (auto *page = pageByKey(key)) page->setEnabled(!searching);
+    for (const auto &key : {QStringLiteral("CPU"), QStringLiteral("Kernel tuning"), QStringLiteral("Firmware updates")})
+        if (const auto *tool = toolByKey(key)) tool->page->setEnabled(!searching);
+    updateCoSearchNotice();
+}
+
+void HealthTab::updateCoSearchNotice() {
+    QWidget *page = pages_->currentWidget();
+    if (page == toolDirectory_ && toolMode_->currentIndex() == 1) page = toolPages_->currentWidget();
+    coSearchNotice_->setVisible(privileged::coSearchActive() && page && !page->isEnabled());
 }
 
 // ── System tools ───────────────────────────────────────────────────────────────

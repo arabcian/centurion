@@ -258,6 +258,13 @@ void TestingPage::openKnobs(const QString &section) {
     dialog->open();
 }
 
+bool TestingPage::operationActive() const {
+    if (mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || nvidiaBusy_ || receiver_) return true;
+    for (auto *dialog : findChildren<TestingKnobDialog *>())
+        if (dialog->operationActive()) return true;
+    return false;
+}
+
 void TestingPage::capture(Capture mode) {
     if (!unlock::Manager::instance().unlocked() || !isEnabled()) return;
     if (mode_ != Capture::Idle || samplingWorker_) return;

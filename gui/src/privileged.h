@@ -43,6 +43,11 @@ using Callback = std::function<void(const Result &)>;
 // Ordinary helpers cannot write a leased CPU curve. Emergency recovery stays available.
 std::uint64_t acquireCpuCurveLease(QObject *context);
 bool releaseCpuCurveLease(std::uint64_t id);
+
+std::uint64_t acquireCoSearchLease(QObject *context);
+bool coSearchActive();
+QString coSearchUnavailable();
+bool coSearchBlocks(const QString &helper, const QJsonObject &request);
 // Timeout is reported immediately via onTimeout, but the result callback is
 // deferred until the actual process exit. A timed-out reply is never success.
 void runUntilExit(const QString &helper, const QJsonObject &payload, QObject *context,

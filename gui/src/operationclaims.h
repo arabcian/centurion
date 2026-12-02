@@ -4,7 +4,7 @@
 #include <string_view>
 #include <vector>
 namespace operations {
-enum class Resource { CpuCurve, GpuCurve, GpuProfiles, Tuning };
+enum class Resource { CpuCurve, GpuCurve, GpuProfiles, Tuning, CoSearchProtection };
 enum class Access { Read, Write };
 struct Claim { Resource resource; Access access; };
 struct RequestClaims { std::vector<Claim> claims; bool recoveryOverride=false; };

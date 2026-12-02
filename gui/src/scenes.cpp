@@ -685,6 +685,7 @@ void SceneEngine::startupApply() {
 }
 
 bool SceneEngine::setAuto(const Auto &a, QString *err, bool applyAcBaseline) {
+    if (privileged::coSearchActive()) { if (err) *err = privileged::coSearchUnavailable(); return false; }
     const bool wasOn = auto_.enabled;
     if (!saveAuto(a, err)) return false;
     auto_ = a;
@@ -701,6 +702,7 @@ bool SceneEngine::setAuto(const Auto &a, QString *err, bool applyAcBaseline) {
 }
 
 bool SceneEngine::setPaused(bool on, QString *err) {
+    if (privileged::coSearchActive()) { if (err) *err = privileged::coSearchUnavailable(); return false; }
     if (auto_.paused == on) return true;
     Auto a = auto_;
     a.paused = on;
@@ -847,7 +849,7 @@ void SceneEngine::requestRuleProcesses() {
 }
 
 void SceneEngine::ruleTick() {
-    if ((!auto_.enabled && ruleOwner_.isEmpty()) || auto_.paused || operationActive() || !pending_.isEmpty() ||
+    if (privileged::coSearchActive() || (!auto_.enabled && ruleOwner_.isEmpty()) || auto_.paused || operationActive() || !pending_.isEmpty() ||
         startupPending_ || loginAfterCalibration_ || calibrationHold() || flapHold_ || candidate_ ||
         !bootGuardReason().isEmpty() || !loginGuardReason().isEmpty() ||
         readObject(loginGuardFile()).value("state").toString() == QStringLiteral("applying") ||
@@ -1164,7 +1166,7 @@ void SceneEngine::pollPower(bool timerTick) {
 void SceneEngine::commitPowerChange(bool onAc) {
     ac_ = onAc;
     Q_EMIT powerSourceChanged(onAc);
-    if (!auto_.enabled) return;
+    if (privileged::coSearchActive() || !auto_.enabled) return;
     // Paused: nothing is switched, so there is nothing to hold or to report either
     // (the flap breaker used to announce "staying on the battery scene" while paused).
     if (auto_.paused) { deferred_ = false; return; }
@@ -1196,6 +1198,7 @@ void SceneEngine::commitPowerChange(bool onAc) {
 //  * the launcher died without POST: the game scene (and, until tune-helper's
 //    next call, the game tuning) stayed active indefinitely.
 void SceneEngine::checkGameEnd() {
+    if (privileged::coSearchActive()) return;
     const auto state = readObject(stateFile());
     const bool sceneOn = !state.value("game_scene").toString().isEmpty();
     const auto generation = state.value("scene_generation").toString();
@@ -1261,6 +1264,7 @@ void SceneEngine::recoverGameScene(const QString &generation, bool orphan) {
 }
 
 void SceneEngine::applyForSource(bool onAc, const QString &why, const QString &expectedGeneration) {
+    if (privileged::coSearchActive()) return;
     if (loginAfterCalibration_ || orphanPruneActive_) return;
     if (sceneplan::sourceAction(auto_.paused,false,false,true,false,false)==sceneplan::SourceAction::Paused) { deferred_ = false; return; }
     if (sceneplan::sourceAction(false,calibrationHold(),false,true,false,false)==sceneplan::SourceAction::CalibrationDeferred) {
@@ -1307,6 +1311,12 @@ void SceneEngine::apply(const QString &name, const QString &trigger) {
 }
 
 void SceneEngine::applyScene(const QString &name, const QString &trigger, const QString &expectedGeneration) {
+    if (privileged::coSearchActive()) {
+        nextAuto_ = false;
+        if (expectedGeneration.isNull())
+            Q_EMIT finished(QString(), false, {privileged::coSearchUnavailable()});
+        return;
+    }
     if (busy_ || orphanPruneActive_) {
         const bool automatic = std::exchange(nextAuto_, false);
         if (!expectedGeneration.isNull()) return;
@@ -1328,12 +1338,13 @@ void SceneEngine::applyScene(const QString &name, const QString &trigger, const 
     start(*s, expectedGeneration);
 }
 
-bool SceneEngine::applyTracked(const QString &name, std::uint64_t cpuLease, std::function<void(const QString &)> done) {
+bool SceneEngine::applyTracked(const QString &name, std::uint64_t cpuLease,
+                               std::function<void(const QString &, bool)> done, bool restoring) {
     if (!done || !cpuLease || operationActive() || !pending_.isEmpty() || gameSessions() > 0 || gameStarting() || gameSceneActive()) return false;
     const auto s = load(name);
     if (!s) return false;
     nextAuto_ = false;
-    nextTrigger_ = QStringLiteral("co-search: restore prior scene");
+    nextTrigger_ = restoring ? QStringLiteral("co-search: restore prior scene") : QStringLiteral("co-search");
     trackedCpuLease_ = cpuLease;
     trackedDone_ = std::move(done);
     start(*s);
@@ -1375,7 +1386,8 @@ void SceneEngine::helper(const QString &name, const QJsonObject &req, Done done,
     QJsonObject marked = req;
     marked.insert(QStringLiteral("scene"), true);
     if (approveSteps_ && !marked.contains(QStringLiteral("approve"))) marked.insert(QStringLiteral("approve"), true);
-    privileged::runUntilExit(privileged::helperPath(name), marked, this, callback, 120000, {}, cpuLease);
+    privileged::runUntilExit(privileged::helperPath(name), marked, this, callback, 120000, {},
+                             cpuLease ? cpuLease : trackedCpuLease_);
 }
 
 /// Applies a saved CPU profile (Ryzen Curve Optimizer or Intel undervolt, by vendor) straight from its
@@ -1384,6 +1396,7 @@ void SceneEngine::helper(const QString &name, const QJsonObject &req, Done done,
 /// require confirmation before a manual scene approval.
 /// `fromScene`: Intel only -- the profile is recorded for centurion-intel-uv-daemon (see intel_uv_daemon).
 void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done, std::uint64_t cpuLease) {
+    if (!cpuLease && privileged::coSearchActive()) { done(false, privileged::coSearchUnavailable()); return; }
     // From the tray the user picked the profile: approve its values. From a scene: as the scene's apply does.
     const bool approve = fromScene ? approveSteps_ : true;
     if (win_->ryzen()) {
@@ -1668,7 +1681,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                     const auto cur = pp::currentProfile(h);
                     settle(cur && !cur->isEmpty() ? *cur : eff);
                 });
-            }, 120000);
+            }, 120000, {}, trackedCpuLease_);
         });
     }
 
@@ -1759,14 +1772,14 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             win_->ensureNvidiaTab();  // the card came back after start-up
             // A curve profile (undervolt / overclock) is applied GPU_DEFER_MS after the scene, in the background
             // (armed by finish()): never in the middle of the power-profile / firmware-limit / CPU-curve switch.
-            if (c.kind == Choice::Profile) {
+            if (c.kind == Choice::Profile && !trackedCpuLease_) {
                 deferGpu_ = c.name;
                 stepDisposition_ = QStringLiteral("deferred_pending");
                 done(true, QStringLiteral("'%1' in %2 s, in the background").arg(c.name).arg(GPU_DEFER_MS / 1000));
                 return;
             }
             // Reset to stock stays immediate. Same 2 s gap after a CPU curve as centurion-gamemode (UNDERVOLT_GAP).
-            QTimer::singleShot(cpuStep ? 2000 : 0, this, [this, done, generation = transactionId_] {
+            QTimer::singleShot(cpuStep ? 2000 : 0, this, [this, done, c, generation = transactionId_] {
                 if (readObject(stateFile()).value("scene_generation").toString() != generation
                     || ((autoApply_ || trackedDone_) && (gameStarting() || gameSessions() > 0 || gameSceneActive()))) {
                     done(true, QStringLiteral("skipped (scene ownership changed before GPU reset)"));
@@ -1774,6 +1787,10 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                 }
                 // Two NvAPI sessions writing the ClockBoostTable at once is asking for trouble.
                 if (win_->nvidia() && win_->nvidia()->busy()) { done(false, "the NVIDIA tab is busy; skipped"); return; }
+                if (c.kind == Choice::Profile) {
+                    helper("nvcurve-root-helper", {{"op", "apply_named_profile"}, {"name", c.name}}, done);
+                    return;
+                }
                 helper("nvcurve-root-helper", QJsonObject{{"op", "reset_gpu_curve"}}, [done](bool ok, const QString &m) {
                     done(ok, ok ? QStringLiteral("reset") : m);
                 });
@@ -1840,7 +1857,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                         return;
                     }
                     done(true, msg);
-                }, 120000);
+                }, 120000, {}, trackedCpuLease_);
             };
             if (c.kind != Choice::Profile) { run(req); return; }
             const QJsonObject p = win_->optimize()->presetObject(c.name);
@@ -1858,7 +1875,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                             [run, req, done](const privileged::Result &r) {
                                 if (!r.ok()) { done(false, r.message()); return; }
                                 run(req);
-                            }, 120000);
+                            }, 120000, {}, trackedCpuLease_);
         });
     }
 
@@ -2075,7 +2092,7 @@ void SceneEngine::finish() {
     auto tracked = std::exchange(trackedDone_, {});
     trackedCpuLease_ = 0;
     Q_EMIT finished(current_, ok_, log_);
-    if (tracked) tracked(outcomeReceipt);
+    if (tracked) tracked(outcomeReceipt, ok_);
     busy_ = false;
     operations::notifyChanged();
     if (!published && stateTimer_) stateTimer_->start(0);
@@ -2149,6 +2166,7 @@ void SceneEngine::armVerify() {
 }
 
 void SceneEngine::verifyPass() {
+    if (privileged::coSearchActive()) return;
     if (verifyTriesLeft_ <= 0 || busy_ || orphanPruneActive_ || !auto_.enabled || auto_.paused || expectedProfile_.isEmpty()) return;
     const auto source = onAc();
     if (!source || calibrationHold() || (*source && flapHold_)

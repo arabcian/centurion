@@ -112,6 +112,8 @@ private:
     /// Select `page` in its group (or in the top level), so it shows wherever it sits. A System tool opens
     /// in the tool view. Null does nothing.
     void showPage(QWidget *page);
+    void refreshCoSearchLock();
+    void updateCoSearchNotice();
     /// The Diagnostics page on one of its tabs (DiagnosticsPage::Tab).
     void showDiagnostics(int tab);
 
@@ -199,6 +201,7 @@ private:
     QHash<QString, Group> groups_;
     qint64 seenMs_ = 0;    // Mark all seen: events up to this wall-clock time (ms since epoch) are not new; 0 = never
     BackupPage *backup_ = nullptr;
+    QLabel *coSearchNotice_ = nullptr;
     BootPage *boot_ = nullptr;
     KlogPage *klog_ = nullptr;
     CurvePage *curves_ = nullptr;

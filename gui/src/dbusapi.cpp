@@ -3,6 +3,7 @@
 #include "hometab.h"
 #include "mainwindow.h"
 #include "platformprofile.h"
+#include "privileged.h"
 #include "scenes.h"
 #include "sysinfo.h"
 #include "telemetryservice.h"
@@ -50,6 +51,7 @@ QStringList DbusApi::ListScenes() { return scenes::names(); }
 QString DbusApi::ActiveScene() { return win_->scenes()->active(); }
 
 void DbusApi::ApplyScene(const QString &name) {
+    if (privileged::coSearchActive()) { sendErrorReply(QDBusError::Failed, privileged::coSearchUnavailable()); return; }
     if (!scenes::names().contains(name)) {
         sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("no scene named '%1'").arg(name));
         return;
@@ -64,6 +66,7 @@ QStringList DbusApi::PowerProfiles() { return win_->home()->offeredProfiles(); }
 QString DbusApi::PowerProfile() { return pp::Watcher::instance().current().value_or(QString()); }
 
 void DbusApi::SetPowerProfile(const QString &profile) {
+    if (privileged::coSearchActive()) { sendErrorReply(QDBusError::Failed, privileged::coSearchUnavailable()); return; }
     if (!win_->home()->offeredProfiles().contains(profile)) {
         sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("profile '%1' is not offered (see PowerProfiles)").arg(profile));
         return;

@@ -4,21 +4,90 @@
 #include "privileged.h"
 #include "operationregistry.h"
 #include "systools.h"
+#include "tuningnavigation.h"
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QTimeZone>
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
+#include <QDir>
+#include <QFile>
 #include <QPointer>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTimer>
 #include <memory>
+#include <algorithm>
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 namespace privileged {
 
 static operations::Registry registry;
+static std::uint64_t coSearchLease = 0;
+static int coSearchLockFd = -1;
+
+bool coSearchActive() { return coSearchLease && registry.active().contains(coSearchLease); }
+
+QString coSearchUnavailable() {
+    return QCoreApplication::translate("privileged", "Unavailable during CO Search.");
+}
+
+bool coSearchBlocks(const QString &helper, const QJsonObject &request) {
+    const QString op = request.value("op").toString();
+    if (helper == QLatin1String("ryzen-co-helper") || helper == QLatin1String("intel-uv-helper")) {
+        const auto claims = operations::classify(helper.toStdString(), op.toStdString());
+        return std::any_of(claims.claims.begin(), claims.claims.end(),
+                           [](const operations::Claim &claim) { return claim.access == operations::Access::Write; });
+    }
+    if (helper == QLatin1String("legion-profile-helper")) {
+        const QString device = request.value("device").toString();
+        const QString key = request.value("key").toString();
+        return request.contains("profile") || device == QLatin1String("charge_type")
+            || (request.value("wmae_toggle").toString() == QLatin1String("set")
+                && (key == QLatin1String("rapid_charge") || key == QLatin1String("dgpu")));
+    }
+    if (helper == QLatin1String("legion-firmware-helper") || helper == QLatin1String("legion-gpu-helper"))
+        return op == QLatin1String("set_gpu_mode") || op == QLatin1String("set_igpu_mode") || op == QLatin1String("dgpu_restore");
+    if (helper == QLatin1String("sysadmin-helper")) {
+        const QString key = request.value("key").toString();
+        return op == QLatin1String("drop_caches") || (op == QLatin1String("sysfs_set")
+            && (key == QLatin1String("cpu_boost") || key == QLatin1String("cpu_uncap")
+                || key == QLatin1String("zswap") || key == QLatin1String("dgpu_power")));
+    }
+    if (helper == QLatin1String("sysadmin-config-helper"))
+        return op == QLatin1String("module") || op == QLatin1String("testing_write");
+    if (helper == QLatin1String("tune-helper") || helper == QLatin1String("tune-profile-helper")) {
+        if (op == QLatin1String("apply") || op == QLatin1String("restore_keys")) {
+            QStringList keys = request.value("values").toObject().keys();
+            for (const auto &key : request.value("keys").toArray()) keys.append(key.toString());
+            return keys.isEmpty() || std::any_of(keys.begin(), keys.end(), [](const QString &key) {
+                return std::none_of(std::begin(tuningnavigation::entries), std::end(tuningnavigation::entries),
+                                    [&key](const auto &entry) {
+                    const QLatin1String home(entry.home);
+                    return key == QLatin1String(entry.key)
+                        && (home == QLatin1String("network") || home == QLatin1String("storage"));
+                });
+            });
+        }
+        static const QStringList blocked{"apply_preset", "apply_scene_preset", "restore", "restore_defaults",
+            "boot", "set_boot", "snapshot", "preset_save", "preset_delete", "boost", "isolate_join",
+            "release", "prune", "calibrate_on_boot"};
+        return blocked.contains(op);
+    }
+    return helper == QLatin1String("backup-helper");
+}
+
+static void clearCoSearchLock() {
+    if (!coSearchLease || coSearchActive()) return;
+    coSearchLease = 0;
+    ::close(std::exchange(coSearchLockFd, -1));
+    operations::notifyChanged();
+}
 static QString describe(const operations::Entry &e) {
     const char *phase = QT_TRANSLATE_NOOP("privileged", "Running");
     switch (e.phase) {
@@ -65,9 +134,40 @@ std::uint64_t acquireCpuCurveLease(QObject *ctx) {
     });
     return *id;
 }
+
+std::uint64_t acquireCoSearchLease(QObject *ctx) {
+    if (!ctx || coSearchActive()) return 0;
+    const QString runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    const QString dir = runtime + QStringLiteral("/centurion");
+    if (runtime.isEmpty() || !QDir().mkpath(dir)) return 0;
+    const int fd = ::open(QFile::encodeName(dir + QStringLiteral("/co-search.lock")).constData(),
+                          O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return 0;
+    int locked;
+    do { locked = ::flock(fd, LOCK_EX | LOCK_NB); } while (locked != 0 && errno == EINTR);
+    using operations::Access;
+    using operations::Resource;
+    const auto id = locked == 0
+        ? registry.tryLease("CO Search session", {{Resource::CpuCurve, Access::Write}, {Resource::CoSearchProtection, Access::Write}})
+        : std::nullopt;
+    if (!id) { ::close(fd); return 0; }
+    coSearchLease = *id;
+    coSearchLockFd = fd;
+    QObject::connect(ctx, &QObject::destroyed, QCoreApplication::instance(), [id] {
+        registry.abandonLease(*id);
+        clearCoSearchLock();
+        Q_EMIT operations::events().helperChanged();
+    });
+    Q_EMIT operations::events().helperChanged();
+    operations::notifyChanged();
+    return *id;
+}
 bool releaseCpuCurveLease(std::uint64_t id) {
     const bool released = registry.releaseLease(id);
-    if (released) Q_EMIT operations::events().helperChanged();
+    if (released) {
+        clearCoSearchLock();
+        Q_EMIT operations::events().helperChanged();
+    }
     return released;
 }
 
@@ -108,6 +208,11 @@ static void runInternal(const QString &helper, const QByteArray &payload, QObjec
     // install.sh's PGO training run walks every tab of a real GUI build: it
     // must never reach a root helper (hardware writes during a compile).
     if (qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return fail(QStringLiteral("disabled during the PGO training run"));
+    const QString basename = QFileInfo(helper).fileName();
+    const auto request = QJsonDocument::fromJson(payload).object();
+    const bool protectedOperation = coSearchBlocks(basename, request);
+    const bool searchOwner = lease && lease == coSearchLease && coSearchActive();
+    if (protectedOperation && coSearchActive() && !searchOwner) return fail(coSearchUnavailable());
     // Fixed locations, like the Rust side: never resolve pkexec through $PATH.
     QString pkexec;
 #ifdef CENTURION_PRIVILEGED_FIXTURE
@@ -127,9 +232,14 @@ static void runInternal(const QString &helper, const QByteArray &payload, QObjec
     // and only then deletes itself; `guard` decides whether the callback runs.
     // Reservation and registration occur in the same event-loop turn, before pkexec starts.
     // No new GUI-side gate is imposed on emergency reset or session cleanup; backend locks remain authoritative.
-    const auto helperName=QFileInfo(helper).fileName().toStdString();
-    const auto op=QJsonDocument::fromJson(payload).object().value(QStringLiteral("op")).toString().toStdString();
+    const auto helperName=basename.toStdString();
+    const auto op=request.value(QStringLiteral("op")).toString().toStdString();
     auto claims = operations::classify(helperName,op);
+    if (protectedOperation && !lease)
+        claims.claims.push_back({operations::Resource::CoSearchProtection, operations::Access::Read});
+    if (searchOwner && std::none_of(claims.claims.begin(), claims.claims.end(), [](const operations::Claim &claim) {
+        return claim.resource == operations::Resource::CpuCurve;
+    })) lease = 0;
     // Orchestrated sequences must not use the unowned emergency override:
     // starting a reset before a previous write exits can leave the curve dirty.
     if (waitForExit) claims.recoveryOverride = false;
@@ -198,6 +308,7 @@ static void runInternal(const QString &helper, const QByteArray &payload, QObjec
     QObject::connect(proc, &QProcess::errorOccurred, proc, [=](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
         registry.finish(operation, operations::Outcome::NotStarted);
+        clearCoSearchLock();
         Q_EMIT operations::events().helperChanged();
         Result r; r.error = QCoreApplication::translate("privileged", "could not start pkexec: %1").arg(proc->errorString());
         proc->deleteLater();
@@ -207,6 +318,7 @@ static void runInternal(const QString &helper, const QByteArray &payload, QObjec
         proc->deleteLater();
         if (*done) {
             registry.finish(operation, operations::Outcome::Unknown); // timeout: process has actually exited
+            clearCoSearchLock();
             Q_EMIT operations::events().helperChanged();
             return;
         }
@@ -249,6 +361,7 @@ static void runInternal(const QString &helper, const QByteArray &payload, QObjec
         }
         registry.finish(operation, !r.reached ? operations::Outcome::Unknown :
             r.ok() ? operations::Outcome::ReportedOk : operations::Outcome::ReportedFailure);
+        clearCoSearchLock();
         Q_EMIT operations::events().helperChanged();
         finish(r);
     });

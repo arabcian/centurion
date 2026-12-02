@@ -29,7 +29,10 @@ Manager::Manager() : idleTimer_(this) {
     idleTimer_.setSingleShot(true);
     idleTimer_.setTimerType(Qt::PreciseTimer);
     idleTimer_.setInterval(10 * 60 * 1000);
-    connect(&idleTimer_, &QTimer::timeout, this, [this] { lock(true); });
+    connect(&idleTimer_, &QTimer::timeout, this, [this] {
+        if (privileged::coSearchActive()) idleTimer_.start();
+        else lock(true);
+    });
     qApp->installEventFilter(this);
 }
 

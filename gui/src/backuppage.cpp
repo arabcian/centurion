@@ -537,6 +537,7 @@ void BackupPage::pruneAuto(const QString &dir, int keep) {
 }
 
 void BackupPage::autoTick() {
+    if (privileged::coSearchActive()) return;
     QSettings st(settingsPath(), QSettings::IniFormat);
     st.beginGroup(QStringLiteral("backup"));
     const QDateTime now = QDateTime::currentDateTime();
@@ -812,6 +813,7 @@ void BackupPage::finished(const QString &summary, bool good) {
 
 void BackupPage::run(const QJsonObject &req, bool root, const QString &what, Done done) {
     auto failNow = [&](const QString &msg) { done(QJsonObject{{QStringLiteral("ok"), false}, {QStringLiteral("error"), msg}}); };
+    if (privileged::coSearchActive()) return failNow(privileged::coSearchUnavailable());
     if (proc_) return failNow(QStringLiteral("another backup job is running"));
     if (qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return failNow(QStringLiteral("disabled during the PGO training run"));
     if (!QFileInfo(helper()).isExecutable()) return failNow(QStringLiteral("backup-helper is not installed (") + helper() + QLatin1Char(')'));

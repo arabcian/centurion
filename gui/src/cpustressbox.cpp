@@ -253,6 +253,7 @@ int CpuStressBox::totalSeconds() const {
 }
 
 void CpuStressBox::start() {
+    if (privileged::coSearchActive()) { note(privileged::coSearchUnavailable(), theme::WARN); return; }
     if (info_.cores.isEmpty() || load_->count()==0) return;
     if (releasingPreset_) { note(tr("Wait for the previous tuning preset to be restored."), theme::WARN); return; }
     runMode_ = static_cast<cpustress::Mode>(mode_->currentData().toInt());

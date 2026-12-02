@@ -10,6 +10,7 @@
 #include "ryzentab.h"
 
 #include <QDialog>
+#include <QDBusUnixFileDescriptor>
 #include <QElapsedTimer>
 #include <QPointer>
 #include <QHash>
@@ -38,6 +39,7 @@ class CoSearchDialog : public QDialog {
 public:
     explicit CoSearchDialog(QWidget *parent = nullptr);
     bool prepareForShutdown();
+    void stopForSafeMode();
     bool operationActive() const { return finalizing_ || running_ || applying_ || resetting_ || sceneApplying_ || preparing_ || recoveryBusy_ || !perfTest_.isNull() || cpuLease_ != 0; }
 protected:
     void closeEvent(QCloseEvent *event) override;
@@ -57,6 +59,10 @@ private:
     void measureThroughput(std::function<void(const QHash<int, int> &, int code)> then);
     /// After a finished search: the curve's run (curveRun_) against a stock run made right after the reset.
     void compareThroughput(std::function<void()> then);
+    void updateMeasurementPause();
+    bool deferMeasurement(std::function<void()> resume);
+    void resumeMeasurement();
+    void restartInterruptedTrial();
     void offerResume();
     void beginRecovery();
     void endRecovery();
@@ -108,6 +114,7 @@ private:
     QGridLayout *coreMap_ = nullptr;
     QPlainTextEdit *log_;
     QPushButton *go_, *stop_, *saveResult_, *loadResult_, *verifyBtn_, *guardsBtn_;
+    QPushButton *resume_;
     QProcess *test_ = nullptr;
     QPointer<QProcess> toolProbe_;
     bool preparing_ = false, probeCancelled_ = false, recoveryBusy_ = false, recoveryCancelled_ = false;
@@ -124,12 +131,17 @@ private:
     QJsonObject testStartEv_, lastPhaseEv_;
     QJsonObject firstFailure_;  // first wrong result of the running trial (cofirstfailure)
     QString expectedCurve_;              // CurvePage::currentState("cpu") while the trial's offsets are applied
+    QJsonObject expectedCurveRecord_;
     int trialNo_ = 0;
     int hardReboots_ = 0;              // suspected reboots in this search, shown when resuming
     bool cleanExit_ = false;           // application quit with a confirmed stock reset: the pending trial is repeated, not failed
     std::optional<cosearch::Trial> replay_;  // resume after a clean exit: run this in-flight trial again instead of next()
 
     std::uint64_t cpuLease_ = 0; // retained until stock reset/throughput actually exits
+    QDBusUnixFileDescriptor sleepInhibitor_;
+    bool pausedMeasurement_ = false, restoringProfile_ = false, safeModeRequested_ = false;
+    std::function<void()> resumeWork_;
+    QString measurementProfile_;
     bool running_ = false, abort_ = false, applying_ = false, resetting_ = false, finished_ = false;
     bool sceneApplying_ = false, quitting_ = false, finalizing_ = false;
     bool suspendInterrupted_ = false;

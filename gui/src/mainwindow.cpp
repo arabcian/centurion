@@ -43,6 +43,7 @@
 #include "backuppage.h"
 #include "cosearchdialog.h"
 #include "cpustressbox.h"
+#include "testingpage.h"
 #include "gpustressbox.h"
 #include "memtestbox.h"
 #include <QDialog>
@@ -63,6 +64,7 @@
 #include <QCloseEvent>
 #include <QHBoxLayout>
 #include <QAction>
+#include <QStatusBar>
 #include <QKeySequence>
 #include <QMenu>
 #include <QSettings>
@@ -267,6 +269,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     });
     // MangoHud overlay line: kept in a file the overlay's `exec=cat` reads (see mangohud.h).
     connect(scenes_, &SceneEngine::finished, this, &MainWindow::updateOverlay);
+    connect(scenes_, &SceneEngine::finished, this, [this](const QString &, bool ok, const QStringList &log) {
+        if (!ok && privileged::coSearchActive() && log.contains(privileged::coSearchUnavailable()))
+            statusBar()->showMessage(privileged::coSearchUnavailable(), 5000);
+    });
     connect(scenes_, &SceneEngine::activeSceneChanged, this, &MainWindow::updateOverlay);
     connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, &MainWindow::updateOverlay);
     connect(qApp, &QCoreApplication::aboutToQuit, this, [] { if (const QString f = mangohud::overlayFile(); !f.isEmpty()) QFile::remove(f); });
@@ -303,6 +309,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         arrangeTabs();
         installExperimentalShell();
     }
+    connect(&operations::events(), &operations::Events::changed, this, &MainWindow::refreshCoSearchLock);
     // Keep startup history independent across the two shells. Migrate the old
     // Experimental preference without changing Classic's previous Home default.
     const QString workspace = theme::experimentalEnabled() ? QStringLiteral("ui/experimental/") : QStringLiteral("ui/classic/");
@@ -645,7 +652,10 @@ void MainWindow::installExperimentalShell() {
     for (int n = 1; n <= 9; ++n) {
         auto *page = new QShortcut(QKeySequence(QStringLiteral("Ctrl+%1").arg(n)), this);
         connect(page, &QShortcut::activated, this, [this, n] {
-            if (n <= expNavButtons_.size() && expNavButtons_[n - 1]->isEnabled()) expNavButtons_[n - 1]->click();
+            if (n > expNavButtons_.size()) return;
+            auto *button = expNavButtons_[n - 1];
+            if (button->isEnabled()) button->click();
+            else if (coSearchNavigationLocked_) statusBar()->showMessage(privileged::coSearchUnavailable(), 5000);
         });
     }
     QSettings widthSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
@@ -719,7 +729,7 @@ void MainWindow::rebuildExperimentalNavigation() {
         QWidget *page = tabs_->widget(i);
         connect(button, &QPushButton::clicked, this, [this, page] {
             const int index = tabs_->indexOf(page);
-            if (index >= 0) tabs_->setCurrentIndex(index);
+            if (index >= 0 && tabs_->isTabEnabled(index)) tabs_->setCurrentIndex(index);
         });
         expNavLayout_->addWidget(button);
         expNavButtons_.append(button);
@@ -1046,7 +1056,11 @@ void MainWindow::stepPageHistory(int delta) {
     const int next = pageHistoryPos_ + delta;
     if (next < 0 || next >= pageHistory_.size()) return;
     const int index = tabs_->indexOf(pageHistory_.at(next));
-    if (index < 0 || !tabs_->isTabEnabled(index)) return;
+    if (index < 0) return;
+    if (!tabs_->isTabEnabled(index)) {
+        if (coSearchNavigationLocked_) statusBar()->showMessage(privileged::coSearchUnavailable(), 5000);
+        return;
+    }
     replayingPageHistory_ = true;
     pageHistoryPos_ = next;
     tabs_->setCurrentIndex(index);
@@ -1099,6 +1113,12 @@ void MainWindow::showEvent(QShowEvent *e) {
 
 void MainWindow::runSafeMode() {
     if (safeModeRunning_) return;
+    if (privileged::coSearchActive()) {
+        safeModePending_ = true;
+        for (auto *dialog : findChildren<CoSearchDialog *>()) dialog->stopForSafeMode();
+        return;
+    }
+    safeModePending_ = false;
     safeModeRunning_ = true;
     operations::notifyChanged();
     home_->setAllFansAuto();
@@ -1122,6 +1142,44 @@ void MainWindow::runSafeMode() {
     p->start(tool.isEmpty() ? QStringLiteral("/usr/bin/centurion-safe-mode") : tool, {});
 }
 
+bool MainWindow::coSearchConflictingOperation() const {
+    if (safeModeRunning_ || safeModePending_ || scenes_->operationActive() || optimize_->busy()
+        || health_->backup()->operationActive() || health_->cooling()->operationActive()
+        || (ryzen_ && (ryzen_->operationActive() || ryzen_->trialActive())))
+        return true;
+    for (auto *box : findChildren<CpuStressBox *>())
+        if (box->operationActive()) return true;
+    for (auto *page : findChildren<TestingPage *>())
+        if (page->operationActive()) return true;
+    for (auto *process : findChildren<QProcess *>(QStringLiteral("firmwareUpdateProcess")))
+        if (process->state() != QProcess::NotRunning) return true;
+    return false;
+}
+
+void MainWindow::refreshCoSearchLock() {
+    const bool searching = privileged::coSearchActive();
+    if (coSearchNavigationLocked_ != searching) {
+        coSearchNavigationLocked_ = searching;
+        for (int i = 0; i < tabs_->count(); ++i) {
+            const auto id = tabs_->tabBar()->tabData(i).toString();
+            if (id != QLatin1String("Scenes") && id != QLatin1String("Optimizations")) continue;
+            tabs_->setTabEnabled(i, !searching);
+            tabs_->setTabToolTip(i, searching ? privileged::coSearchUnavailable() : QString());
+        }
+        for (int i = 0; i < expNavButtons_.size(); ++i) {
+            auto *button = expNavButtons_[i];
+            const auto id = button->property("pageId").toString();
+            if (id != QLatin1String("Scenes") && id != QLatin1String("Optimizations")) continue;
+            button->setEnabled(!searching);
+            button->setToolTip(searching ? privileged::coSearchUnavailable()
+                : QStringLiteral("%1  ·  Ctrl+%2").arg(button->property("navLabel").toString()).arg(i + 1));
+        }
+    }
+    if (!searching && safeModePending_) QTimer::singleShot(0, this, [this] {
+        if (safeModePending_) runSafeMode();
+    });
+}
+
 void MainWindow::updateOverlay() {
     mangohud::updateOverlayFile(mangohud::overlayLine(scenes::activeScene(),
                                                       HomeTab::profileLabel(pp::Watcher::instance().current().value_or(QString()), false)));
@@ -1132,6 +1190,10 @@ void MainWindow::showTab(const QString &label) {
         // HealthPage sends canonical English names, not the new short caption.
         if (tabs_->tabBar()->tabData(i).toString() == label ||
             tabs_->tabText(i) == tr(label.toUtf8().constData())) {
+            if (!tabs_->isTabEnabled(i)) {
+                if (coSearchNavigationLocked_) statusBar()->showMessage(privileged::coSearchUnavailable(), 5000);
+                break;
+            }
             tabs_->setCurrentIndex(i);
             break;
         }

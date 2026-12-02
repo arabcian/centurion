@@ -16269,6 +16269,7 @@ Bu değişiklikler kararlılığı azaltabilir, sıcaklığı veya boşta güç 
     </context>
     <context>
         <name>privileged</name>
+        <message><source>Unavailable during CO Search.</source><translation>CO Araması sırasında kullanılamaz.</translation></message>
         <message>
             <location filename="work/gui/src/privileged.cpp"/>
             <source>pkexec was not found. Install polkit (sys-auth/polkit).</source>
@@ -18706,6 +18707,18 @@ Açık bağlantılar çalışmaya devam eder. Devam edilsin mi?</translation>
     </context>
     <context>
         <name>CoSearchDialog</name>
+        <message><source>Resume benchmark</source><translation>Ölçüme devam et</translation></message>
+        <message><source>Benchmark paused.</source><translation>Ölçüm duraklatıldı.</translation></message>
+        <message><source>Benchmark paused. Reconnect the charger and select Resume benchmark.</source><translation>Ölçüm duraklatıldı. Şarj cihazını yeniden takın ve Ölçüme devam et düğmesini seçin.</translation></message>
+        <message><source>The power profile changed. Resume to restore the search profile and repeat the interrupted measurement.</source><translation>Güç profili değişti. Arama profilini geri yükleyip yarım kalan ölçümü tekrarlamak için devam edin.</translation></message>
+        <message><source>Scene or CPU curve changed while the benchmark was paused.</source><translation>Ölçüm duraklatılmışken sahne veya CPU eğrisi değişti.</translation></message>
+        <message><source>Resuming the benchmark.</source><translation>Ölçüm devam ediyor.</translation></message>
+        <message><source>The search power profile could not be restored. The benchmark is still paused.</source><translation>Aramanın güç profili geri yüklenemedi. Ölçüm duraklatılmış durumda.</translation></message>
+        <message><source>The CPU curve journal does not match the benchmark candidate.</source><translation>CPU eğrisi kaydı, ölçümde denenen değerlerle eşleşmiyor.</translation></message>
+        <message><source>Cannot durably save the recovery journal; no test was started.</source><translation>Kurtarma günlüğü kalıcı olarak kaydedilemedi. Test başlatılmadı.</translation></message>
+        <message><source>Wait for active tuning, CPU tests, cooling tests, firmware updates and backups to finish before starting CO Search.</source><translation>CO Araması'nı başlatmadan önce ayarlama, CPU testi, soğutma testi, aygıt yazılımı güncellemesi ve yedekleme işlemlerinin bitmesini bekleyin.</translation></message>
+        <message><source>The system sleep inhibitor could not be acquired. CO Search was not started.</source><translation>Sistemin uykuya geçmesi engellenemedi. CO Araması başlatılmadı.</translation></message>
+        <message><source>A conflicting operation is active. No CO Search trial was started.</source><translation>Çakışan bir işlem sürüyor. CO Araması denemesi başlatılmadı.</translation></message>
         <message>
             <source>Wait until the current scene operation finishes before starting CO Search.</source>
             <translation>CO Araması başlatmadan önce mevcut sahne işleminin bitmesini bekleyin.</translation>

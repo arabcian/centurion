@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "privileged.h"
 #include "consolelog.h"
 #include "insights.h"
 #include "coolingpage.h"
@@ -278,6 +279,7 @@ void CoolingPage::showEvent(QShowEvent *e) {
 }
 
 void CoolingPage::tool(const QStringList &args, const std::function<void(const QJsonObject &)> &done) {
+    if (privileged::coSearchActive()) return;
     auto *p = new QProcess(this);
     consolelog::watch(p);
     connect(p, &QProcess::finished, this, [p, done](int, QProcess::ExitStatus) {
@@ -434,6 +436,7 @@ void CoolingPage::setRunning(bool on) {
 }
 
 void CoolingPage::start() {
+    if (privileged::coSearchActive()) return;
     if (proc_ || fanTesting_ || fanRestoring_) return;
     verdict_->setVisible(false);
     live_->clear();
@@ -514,6 +517,7 @@ void CoolingPage::setFanControls(const FanControls &controls) {
 }
 
 void CoolingPage::fanMaxStart() {
+    if (privileged::coSearchActive()) return;
     if (!fans_.allMax || fanTesting_ || fanRestoring_ || proc_) return;
     if (QMessageBox::question(this, tr("Fan max test"),
             tr("All fans will run at maximum speed for %1 seconds, so they will be loud. Afterwards they go back to their Home-tab setting. "

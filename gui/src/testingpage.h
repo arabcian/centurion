@@ -20,6 +20,7 @@ class TestingPage : public QWidget {
     Q_OBJECT
 public:
     explicit TestingPage(QWidget *parent = nullptr);
+    bool operationActive() const;
 protected:
     void hideEvent(QHideEvent *event) override;
 private:

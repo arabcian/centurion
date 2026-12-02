@@ -63,6 +63,7 @@ public:
     /// Emergency safe mode: runs centurion-safe-mode (CPU/GPU curves, optimizations, fan boost, profile → safe
     /// defaults) and sets every fan back to Auto. Result in safeModeFinished; a second call while running is ignored.
     void runSafeMode();
+    bool coSearchConflictingOperation() const;
 
 Q_SIGNALS:
     void operationHistoryChanged();
@@ -88,12 +89,15 @@ private:
     void syncStatusChips();
     void refreshStatusChipTheme();
     void stepPageHistory(int delta);
+    void refreshCoSearchLock();
     QStringList activeOperations() const;
     void showOperations();
     QStringList activeGuiOperations() const;
     void sampleOperations();
     QStringList observedOperations_, operationHistory_;
     bool safeModeRunning_ = false;
+    bool safeModePending_ = false;
+    bool coSearchNavigationLocked_ = false;
     QList<QWidget *> pageHistory_;
     int pageHistoryPos_ = -1;
     bool replayingPageHistory_ = false;

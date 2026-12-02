@@ -420,9 +420,12 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     coSearch->setToolTip(tr("CO Search (experimental): all-core or per-core offset search with 60-second CPU cycles; "
                             "the curve is reset to stock afterwards and the result saved as a profile."));
     connect(coSearch, &QPushButton::clicked, this, [this] {
+        if (auto *open = findChild<CoSearchDialog *>()) { open->showNormal(); open->raise(); open->activateWindow(); return; }
         if (busy_ || trial_->running()) { QMessageBox::warning(this, tr("Busy"), tr("Finish the current CPU curve write or trial first.")); return; }
-        CoSearchDialog dlg(this); dlg.exec();
-        reloadProfiles();  // the search saves its result as a profile
+        auto *dialog = new CoSearchDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        connect(dialog, &QDialog::finished, this, [this] { reloadProfiles(); });
+        dialog->show();
     });
     al->addWidget(coSearch);
     auto *previewAll = new QPushButton(tr("Preview"));
@@ -533,20 +536,32 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     hdr->addWidget(previewCores);
     hdr->addWidget(bCores);
     cl->addLayout(hdr);
-    applyButtons_ = {bReset, applySaved, bAll, bCores, coSearch, previewAll, previewCores, bDel};
-    connect(profileCombo_, &QComboBox::currentIndexChanged, this, [this] { setBusy(busy_); });
+    applyButtons_ = {bReset, applySaved, bAll, bCores, previewAll, previewCores, bDel, bLoad, bClear};
+    connect(profileCombo_, &QComboBox::currentIndexChanged, this, &RyzenTab::refreshWriteButtons);
     applySaved->setProperty("savedProfileAction", true);
     bDel->setProperty("savedProfileAction", true);
     for (auto *button : {bAll, bCores, coSearch, bDel}) button->setProperty("requiresUnlock", true);
-    auto refreshLock = [this, acBox, coreBox, bSave](bool unlocked) {
-        acBox->setEnabled(unlocked);
-        coreBox->setEnabled(unlocked);
+    auto refreshLock = [this, acBox, coreBox, bSave, coSearch, profileCombo = profileCombo_](bool unlocked) {
+        const bool searching = privileged::coSearchActive();
+        acBox->setEnabled(unlocked || searching);
+        coall_->setEnabled(unlocked && !searching);
+        coreBox->setEnabled(unlocked || searching);
+        trial_->setEnabled(!searching);
+        for (auto *field : std::as_const(fillEntries_)) field->setEnabled(!searching);
+        for (const auto &slot : std::as_const(slots_)) {
+            slot.disable->setEnabled(!searching);
+            slot.entry->setEnabled(!searching && !slot.disable->isChecked());
+        }
         msrOn_->setEnabled(unlocked);
         recordButton_->setEnabled(unlocked && msrOn_->isChecked());
-        bSave->setEnabled(unlocked);
-        setBusy(busy_);
+        bSave->setEnabled(unlocked && !searching);
+        profileCombo->setEnabled(!searching);
+        coSearch->setEnabled(searching || (!busy_ && unlocked));
+        refreshWriteButtons();
     };
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, refreshLock);
+    connect(&operations::events(), &operations::Events::changed, this,
+            [refreshLock] { refreshLock(unlock::Manager::instance().unlocked()); });
     refreshLock(unlock::Manager::instance().unlocked());
 
     const char *const accents[] = {theme::OK, theme::ACCENT, theme::PURPLE, theme::INFO};
@@ -585,6 +600,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         fill->setValidator(new QIntValidator(CO_MIN, CO_MAX, fill));
         fill->setToolTip(QStringLiteral("Fill every enabled slot of CCD%1 with this offset").arg(ccd));
         auto *fb = new QPushButton("Fill");
+        applyButtons_.append(fb);
         connect(fill, &QLineEdit::returnPressed, this, [this, ccd] { fillCcd(ccd); });
         connect(fb, &QPushButton::clicked, this, [this, ccd] { fillCcd(ccd); });
         fillEntries_[ccd] = fill;
@@ -647,7 +663,10 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
             auto *d = new QCheckBox;
             d->setToolTip("Disable this SMU slot.\nTick it if your CPU has no physical core here (e.g. a 6-core CCD uses "
                           "only 6 of the 8 SMU slots). Disabled slots are skipped entirely.");
-            connect(d, &QCheckBox::toggled, e, [e](bool on) { e->setEnabled(!on); if (on) e->clear(); });
+            connect(d, &QCheckBox::toggled, e, [e](bool on) {
+                e->setEnabled(!on && !privileged::coSearchActive());
+                if (on) e->clear();
+            });
             connect(d, &QCheckBox::toggled, this, [this] { ++coFieldRevision_; });
             g->addWidget(d, r, 2, Qt::AlignCenter);
 
@@ -709,6 +728,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     connect(tabs, &QTabWidget::currentChanged, this, &RyzenTab::updateCurveMonitor);
 
     reloadProfiles();
+    refreshLock(unlock::Manager::instance().unlocked());
     for (int c = 0; c < ccdCount_; ++c) activeCcds_.insert(c);
     updateParked();
 
@@ -792,12 +812,18 @@ void RyzenTab::fillCcd(int ccd) {
 
 void RyzenTab::setBusy(bool b) {
     busy_ = b;
+    refreshWriteButtons();
     operations::notifyChanged();
+    if (!b && liveReadPending_) QTimer::singleShot(0, this, &RyzenTab::refreshLiveOffsets);
+}
+
+bool RyzenTab::trialActive() const { return trial_->running(); }
+
+void RyzenTab::refreshWriteButtons() {
     const bool unlocked = unlock::Manager::instance().unlocked();
     for (QPushButton *p : std::as_const(applyButtons_))
-        p->setEnabled(!b && (!p->property("requiresUnlock").toBool() || unlocked)
+        p->setEnabled(!busy_ && !privileged::coSearchActive() && (!p->property("requiresUnlock").toBool() || unlocked)
                       && (!p->property("savedProfileAction").toBool() || !profileCombo_->currentData().toString().isEmpty()));
-    if (!b && liveReadPending_) QTimer::singleShot(0, this, &RyzenTab::refreshLiveOffsets);
 }
 
 bool RyzenTab::applyAllCore(std::function<void()> then, bool preview) {
@@ -817,6 +843,7 @@ bool RyzenTab::applyAllCore(std::function<void()> then, bool preview) {
 void RyzenTab::applyReset() { runOp("reset", {}); }
 
 void RyzenTab::trialControl(const QString &op, const QString &id) {
+    if (privileged::coSearchActive()) return;
     privileged::runUntilExit(helperPath(), QJsonObject{{"op", op}, {"params", QJsonObject{{"trial", id}}}}, this,
         [this](const privileged::Result &r) {
             if (r.json.value("kept").toBool()) {
@@ -863,6 +890,7 @@ bool RyzenTab::applyPerCore(std::function<void()> then, bool preview) {
 }
 
 bool RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function<void()> then, bool preview) {
+    if (privileged::coSearchActive()) { log(privileged::coSearchUnavailable(), "err"); return false; }
     if (busy_) { log(tr("Previous operation still running, please wait."), "err"); return false; }
     const bool applying = !preview && (op == QLatin1String("set_coall") || op == QLatin1String("set_coper_batch"));
     if (applying && trial_->running()) {
@@ -1119,6 +1147,7 @@ void RyzenTab::deleteProfile() {
 }
 
 bool RyzenTab::applyNamedProfile(const QString &name) {
+    if (privileged::coSearchActive()) { log(privileged::coSearchUnavailable(), "err"); return false; }
     if (busy_) { log(tr("Previous operation still running, please wait."), "err"); return false; }
     const int i = profileCombo_->findData(name);
     if (i < 0) { reloadProfiles(); QMessageBox::warning(this, tr("No Profile"), tr("Profile '%1' no longer exists.").arg(name)); return false; }

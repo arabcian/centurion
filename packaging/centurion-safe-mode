@@ -6,6 +6,28 @@
 # a locked-up NVIDIA driver is reported, never "fixed" by reloading the module.
 set -u
 H=@LIBEXEC@
+runtime_dir=${XDG_RUNTIME_DIR:-/run/user/$UID}
+if [[ -d $runtime_dir && -w $runtime_dir ]]; then
+    if ! mkdir -p -- "$runtime_dir/centurion" || ! (umask 077; touch -- "$runtime_dir/centurion/co-search.lock"); then
+        echo "Safe mode: cannot coordinate with CO Search." >&2
+        exit 1
+    fi
+    exec {co_search_lock}<>"$runtime_dir/centurion/co-search.lock" || exit 1
+    flock --shared --nonblock --conflict-exit-code 75 "$co_search_lock"
+    lock_status=$?
+    if [[ $lock_status -eq 75 ]]; then
+        if gdbus call --session --dest com.centurion.Centurion --object-path /com/centurion/Centurion \
+                --method com.centurion.Centurion.SafeMode >/dev/null; then
+            echo "Safe mode: requested after CO Search stops."
+            exit 0
+        fi
+        echo "Safe mode: stop CO Search first." >&2
+        exit 1
+    elif [[ $lock_status -ne 0 ]]; then
+        echo "Safe mode: cannot coordinate with CO Search." >&2
+        exit 1
+    fi
+fi
 # Fixed locations, like the GUI: never resolve pkexec through $PATH.
 PK=/usr/bin/pkexec; [[ -x $PK ]] || PK=/bin/pkexec
 fail=0

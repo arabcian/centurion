@@ -572,6 +572,23 @@ fn user_lock(name: &str) -> Option<std::fs::File> {
     }
 }
 
+// Held only while changing tuning. A game can still launch during CO Search.
+fn tuning_allowed() -> Option<std::fs::File> {
+    use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
+    let dir = runtime_dir();
+    let file = std::fs::create_dir_all(&dir).and_then(|_| {
+        std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false)
+            .mode(0o600).custom_flags(libc::O_NOFOLLOW).open(dir.join("co-search.lock"))
+    });
+    match file {
+        Ok(f) if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 => Some(f),
+        _ => {
+            log!("centurion-gamemode: tuning unavailable while CO Search owns the session");
+            None
+        }
+    }
+}
+
 // ── game-session owner ──────────────────────────────────────────────────────
 //
 // tune-helper ends a game session on its own when the owner process is gone,
@@ -800,6 +817,7 @@ fn scene_choice(v: &Value) -> Option<Result<String, ()>> {
 /// Applies a saved scene in dependency order, printing one line per part.
 /// A failing part is reported and the rest still runs. Returns overall ok.
 fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_generation: Option<&str>) -> bool {
+    let Some(_tuning_guard) = tuning_allowed() else { return false };
     if !valid_name(name) { log!("centurion-gamemode: invalid scene name '{name}'"); return false; }
     let Some(s) = read_json(&scenes_dir().join(format!("{name}.json"))).filter(Value::is_object) else {
         log!("centurion-gamemode: scene \"{name}\" not found ({})", scenes_dir().display());
@@ -1545,6 +1563,7 @@ fn wrap(args: &[String]) -> i32 {
     OWNER.store(std::process::id() as i32, Ordering::SeqCst);
     let (name, cmd) = split_cmd(args);
     if cmd.is_empty() { log!("centurion-gamemode WRAP: no command"); return 2; }
+    let Some(tuning_guard) = tuning_allowed() else { return exec_game(&cmd) };
     let (pname, mut preset) = match load_preset(name.as_deref()) {
         Ok(p) => p,
         Err(e) => {
@@ -1575,6 +1594,7 @@ fn wrap(args: &[String]) -> i32 {
     }
     for s in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] { unsafe { libc::signal(s, forward as *const () as libc::sighandler_t) }; }
     let spawned = Command::new(&cmd[0]).args(&cmd[1..]).spawn();
+    drop(tuning_guard);
     if let Ok(c) = &spawned { CHILD.store(c.id() as i32, Ordering::SeqCst); }
     // The game took the slice request with it; this waiting parent (and the POST it runs) goes back to the default.
     if preset["run"]["slice_us"].as_u64().is_some() { let _ = tune::set_thread_slice_us(0); }
@@ -1591,7 +1611,11 @@ fn wrap(args: &[String]) -> i32 {
         }
         Err(e) => { log!("centurion-gamemode: {}: {e}", cmd[0]); 127 }
     };
-    if entered { if let Err(e) = post() { log!("centurion-gamemode: {e}"); } }
+    if entered {
+        if let Some(_tuning_guard) = tuning_allowed() {
+            if let Err(e) = post() { log!("centurion-gamemode: {e}"); }
+        }
+    }
     code
 }
 
@@ -1669,6 +1693,7 @@ fn run_exec(args: &[String]) -> i32 {
     ntsync_env();
     let (name, cmd) = split_cmd(args);
     if cmd.is_empty() { log!("centurion-gamemode RUN: no command"); return 2; }
+    let Some(_tuning_guard) = tuning_allowed() else { return exec_game(&cmd) };
     match load_preset(name.as_deref()) {
         Ok((_, mut p)) => {
             let parked = soft_park(&mut p);
@@ -1678,6 +1703,10 @@ fn run_exec(args: &[String]) -> i32 {
         }
         Err(e) => log!("centurion-gamemode: {e} — starting without boost"),
     }
+    exec_game(&cmd)
+}
+
+fn exec_game(cmd: &[String]) -> i32 {
     let err = Command::new(&cmd[0]).args(&cmd[1..]).exec();
     log!("centurion-gamemode: {}: {err}", cmd[0]);
     127
@@ -1886,7 +1915,16 @@ fn main() {
         std::process::exit(1);
     }
     let fail = |e: String| { log!("centurion-gamemode: {e}"); 1 };
-    let code = match args.first().map(|s| s.to_ascii_uppercase()).as_deref() {
+    let mode = args.first().map(|s| s.to_ascii_uppercase());
+    let _tuning_guard = match mode.as_deref() {
+        Some("PRE" | "POST" | "APPLY" | "APPROVE" | "RESTORE" | "UNDERVOLT" | "SCENE"
+             | "RECOVER-GAME-SCENE" | "RETRY-SCENE-TUNING" | GPU_DEFERRED) => {
+            let Some(guard) = tuning_allowed() else { std::process::exit(1) };
+            Some(guard)
+        }
+        _ => None,
+    };
+    let code = match mode.as_deref() {
         Some("PRE") => { OWNER.store(owner_override().unwrap_or_else(launcher_pid), Ordering::SeqCst); pre(args.get(1).map(String::as_str)) }
         Some("POST") => { OWNER.store(owner_override().unwrap_or_else(launcher_pid), Ordering::SeqCst); post().map_or_else(fail, |ok| (!ok) as i32) }
         Some("APPLY") if args.len() == 2 => apply(Some(&args[1]), "manual").map_or_else(fail, |ok| (!ok) as i32),

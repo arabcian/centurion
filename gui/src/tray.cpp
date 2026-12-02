@@ -1,4 +1,5 @@
 #include "presetstorage.h"
+#include "privileged.h"
 #include "tray.h"
 #include "experimentalui.h"
 #include "coolingpage.h"
@@ -359,12 +360,13 @@ void Tray::rebuild() {
         pa->setChecked(eng->paused());
         pa->setToolTip(tr("No automatic scene changes (power source, login, game) until unchecked"));
         connect(pa, &QAction::toggled, this, [eng](bool on) { eng->setPaused(on); });
-        sm->setEnabled(!eng->busy());
+        sm->setEnabled(!eng->busy() && !privileged::coSearchActive());
         menu_->addSeparator();
     }
 
     // Power profile
     QMenu *pm = menu_->addMenu(glyphIcon(glyph::POWER, theme::ACCENT), tr("Power Profile"));
+    pm->setEnabled(!privileged::coSearchActive());
     HomeTab *home = win_->home();
     const QStringList profiles = home->offeredProfiles();
     if (profiles.isEmpty()) disabledEntry(pm, tr("(no platform-profile driver)"));
@@ -382,6 +384,7 @@ void Tray::rebuild() {
     // Ryzen (AMD only — the window has no Ryzen tab on Intel)
     if (RyzenTab *ryzen = win_->ryzen()) {
     QMenu *rm = menu_->addMenu(experimentalui::navigationIcon(QStringLiteral("Ryzen Curve")), tr("CPU Curve"));
+    rm->setEnabled(!privileged::coSearchActive());
     const QStringList rnames = ryzen->savedProfileNames();
     if (rnames.isEmpty()) disabledEntry(rm, tr("(no saved profiles)"));
     for (const QString &n : rnames)
@@ -395,6 +398,7 @@ void Tray::rebuild() {
         });
     rm->addSeparator();
     connect(rm->addAction(glyphIcon(glyph::RESET, theme::WARN), tr("Reset curve")), &QAction::triggered, this, [this, ryzen] {
+        if (privileged::coSearchActive()) { notify(tr("CPU Curve"), privileged::coSearchUnavailable()); return; }
         if (!claimCooldown()) return;
         ryzen->applyReset();
         notify(tr("CPU Curve"), tr("Resetting Curve Optimizer (coall=0)…"));

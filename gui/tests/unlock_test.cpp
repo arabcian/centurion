@@ -29,6 +29,7 @@ bool experimentalEnabled() { return false; }
 }
 
 namespace privileged {
+bool coSearchActive() { return false; }
 // Keep the helper reply pending until the test releases it, with no root calls.
 QString helperPath(const QString &) { return QCoreApplication::applicationFilePath(); }
 QString Result::message() const { return error; }

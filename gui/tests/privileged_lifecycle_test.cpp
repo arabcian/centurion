@@ -2,7 +2,10 @@
 #include "../src/privileged.h"
 #include <QCoreApplication>
 #include <QEventLoop>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QTimer>
+#include <sys/file.h>
 #include <cstdio>
 #include <cstring>
 
@@ -20,6 +23,41 @@ int main(int argc, char **argv) {
         return app.exec();
     }
     QObject owner;
+    QTemporaryDir runtime;
+    if (!runtime.isValid()) return 1;
+    qputenv("XDG_RUNTIME_DIR", QFile::encodeName(runtime.path()));
+    {
+        const auto session = privileged::acquireCoSearchLease(&owner);
+        if (!session || !privileged::coSearchActive()) return 1;
+        QFile external(runtime.filePath(QStringLiteral("centurion/co-search.lock")));
+        if (!external.open(QIODevice::ReadWrite) || ::flock(external.handle(), LOCK_SH | LOCK_NB) == 0) return 1;
+        QEventLoop protection;
+        bool allowed = true;
+        int replies = 0;
+        auto check = [&](bool correct) {
+            allowed &= correct;
+            if (++replies == 7) protection.quit();
+        };
+        const auto mustBlock = [&](const privileged::Result &r) {
+            check(!r.reached && r.message() == privileged::coSearchUnavailable());
+        };
+        privileged::run(QStringLiteral("ryzen-co-helper"), QJsonObject{{"op", "reset"}}, &protection, mustBlock);
+        privileged::run(QStringLiteral("legion-profile-helper"), QJsonObject{{"profile", "balanced"}}, &protection, mustBlock);
+        privileged::run(QStringLiteral("tune-helper"), QJsonObject{{"op", "apply_preset"}}, &protection, mustBlock);
+        privileged::run(QStringLiteral("legion-profile-helper"), QJsonObject{{"device", "fan_fullspeed"}}, &protection,
+                        [&](const privileged::Result &r) { check(r.ok()); });
+        privileged::run(QStringLiteral("tune-helper"), QJsonObject{{"op", "apply"}, {"values", QJsonObject{{"blk.bfq_low_latency", "1"}}}},
+                        &protection, [&](const privileged::Result &r) { check(r.ok()); });
+        privileged::run(QStringLiteral("fwattr-helper"), QJsonObject{{"path", "/fixture/ppt_pl1_spl"}, {"value", 120}},
+                        &protection, [&](const privileged::Result &r) { check(r.ok()); });
+        privileged::runUntilExit(QStringLiteral("legion-profile-helper"), QJsonObject{{"profile", "balanced"}}, &protection,
+                                 [&](const privileged::Result &r) { check(r.ok()); }, 1000, {}, session);
+        QTimer::singleShot(3000, &protection, &QEventLoop::quit);
+        protection.exec();
+        if (!allowed || replies != 7 || !privileged::releaseCpuCurveLease(session) || privileged::coSearchActive()
+            || ::flock(external.handle(), LOCK_SH | LOCK_NB) != 0)
+            return 1;
+    }
     QEventLoop loop;
     QTimer heartbeat;
     int ticks=0, notices=0, callbacks=0;

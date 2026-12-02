@@ -4,6 +4,7 @@
 #include "cpustressbox.h"
 #include "gpustressbox.h"
 #include "privileged.h"
+#include "operationevents.h"
 #include "sysinfo.h"
 #include "experimentalui.h"
 #include <QTabWidget>
@@ -160,6 +161,16 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     gpuTest_ = new GpuStressBox;
     connect(gpuTest_, &GpuStressBox::alert, this, &CurvePage::alert);
     tests->insertTab(1, gpuTest_, experimentalui::navigationIcon(nvidiaOnBus() ? "NVIDIA Curve" : "GPU"), gpuTest_->tr("GPU Test"));
+    auto syncSearch = [this, tests] {
+        const bool searching = privileged::coSearchActive();
+        const int index = tests->indexOf(cpuTest_);
+        tests->setTabEnabled(index, !searching);
+        tests->setTabToolTip(index, searching ? privileged::coSearchUnavailable() : QString());
+        cpuReset_->setEnabled(!searching);
+        cpuReset_->setToolTip(searching ? privileged::coSearchUnavailable() : QString());
+    };
+    connect(&operations::events(), &operations::Events::changed, this, syncSearch);
+    syncSearch();
 }
 
 void CurvePage::showEvent(QShowEvent *e) {
@@ -353,7 +364,7 @@ void CurvePage::onFault(const QJsonObject &e) {
         if (st == QLatin1String("stock")) return;
         QString msg = title + QStringLiteral("\nCPU curve in effect: ") + pretty(st) + '.';
         const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-        if (cpuReset_->isChecked() && nowMs - lastCpuReset_ > RESET_BURST_MS) {
+        if (!privileged::coSearchActive() && cpuReset_->isChecked() && nowMs - lastCpuReset_ > RESET_BURST_MS) {
             lastCpuReset_ = nowMs;
             const bool intel = sysinfo::isIntel();
             privileged::run(privileged::helperPath(intel ? QStringLiteral("intel-uv-helper") : QStringLiteral("ryzen-co-helper")),

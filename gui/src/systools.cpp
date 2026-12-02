@@ -6,6 +6,7 @@
 
 #include "lazywidget.h"
 #include "privileged.h"
+#include "operationevents.h"
 #include "smartpage.h"
 #include "configpage.h"
 #include "panelcontrols.h"
@@ -439,10 +440,23 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
     if (QStringList{"CPU", "Memory", "USB", "PCIe detail", "Kernel"}.contains(key))
         status->setText(tl("Changes here last until the next boot. To keep one, use Configuration Files."));
     auto after = [rerun](bool ok) { if (ok) rerun(); };
-    auto button = [&](const QString &text, const QString &tip, std::function<void()> f) {
+    auto lockWrite = [](QPushButton *b, const QString &tip) {
+        auto sync = [b, tip] {
+            const bool searching = privileged::coSearchActive();
+            b->setEnabled(!searching);
+            b->setToolTip(searching ? privileged::coSearchUnavailable() : tip);
+        };
+        QObject::connect(&operations::events(), &operations::Events::changed, b, sync);
+        sync();
+    };
+    auto button = [&](const QString &text, const QString &tip, std::function<void()> f, bool lockedDuringSearch = false) {
         auto *b = new QPushButton(text);
         b->setToolTip(tip);
-        QObject::connect(b, &QPushButton::clicked, page, std::move(f));
+        QObject::connect(b, &QPushButton::clicked, page, [f = std::move(f), status, lockedDuringSearch] {
+            if (lockedDuringSearch && privileged::coSearchActive()) { status->setText(privileged::coSearchUnavailable()); return; }
+            f();
+        });
+        if (lockedDuringSearch) lockWrite(b, tip);
         h->addWidget(b);
         return b;
     };
@@ -460,6 +474,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
             sysadmin::act(page, title, QString(), request(isOn()), [rerun, show](bool ok) { show(); if (ok) rerun(); }, status);
         });
         h->addWidget(b);
+        return b;
     };
     if (key == QLatin1String("CPU")) {
         QString boostFile = QStringLiteral("/sys/devices/system/cpu/cpufreq/boost");
@@ -473,12 +488,14 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
             act(tl("CPU clock cap"), tl("Raise scaling_max_freq to the hardware maximum on every CPU policy?"), req("sysfs_set", {{"key", "cpu_uncap"}})); });
     } else if (key == QLatin1String("Memory")) {
         button(tl("Drop caches"), tl("Writes the page cache back and empties it (sync; drop_caches=3). Only useful before a measurement: the next reads come from disk."), [act] {
-            act(tl("Drop caches"), tl("Empty the page cache, dentries and inodes? Programs get slower for a while as files are read from disk again."), req("drop_caches")); });
-        if (QFile::exists(QStringLiteral("/sys/module/zswap/parameters/enabled")))
-            toggle(tl("zswap"), [] { return readFile(QStringLiteral("/sys/module/zswap/parameters/enabled")).trimmed() == QLatin1String("Y"); },
+            act(tl("Drop caches"), tl("Empty the page cache, dentries and inodes? Programs get slower for a while as files are read from disk again."), req("drop_caches")); }, true);
+        if (QFile::exists(QStringLiteral("/sys/module/zswap/parameters/enabled"))) {
+            auto *b = toggle(tl("zswap"), [] { return readFile(QStringLiteral("/sys/module/zswap/parameters/enabled")).trimmed() == QLatin1String("Y"); },
                    tl("zswap: on — turn off"), tl("zswap: off — turn on"),
                    tl("The compressed swap cache (zswap.enabled= on the kernel command line keeps the choice)."),
                    [](bool on) { return req("sysfs_set", {{"key", "zswap"}, {"value", on ? "N" : "Y"}}); });
+            lockWrite(b, b->toolTip());
+        }
     } else if (key == QLatin1String("Storage")) {
         button(tl("TRIM all filesystems"), tl("fstrim -av: tells the SSDs which blocks are free. Safe; may take a minute."), [act] {
             act(tl("TRIM"), tl("Run fstrim on every mounted filesystem that supports it?"), req("fstrim")); });
@@ -537,16 +554,17 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
         mod->setCompleter(comp);
         h->addWidget(mod);
         button(tl("Load"), tl("modprobe <name>: until the next boot (Configuration files → modules-load keeps it)."), [act, mod] {
-            if (!mod->text().trimmed().isEmpty()) act(tl("Load module"), QString(), req("module", {{"name", mod->text().trimmed()}, {"load", true}})); });
+            if (!mod->text().trimmed().isEmpty()) act(tl("Load module"), QString(), req("module", {{"name", mod->text().trimmed()}, {"load", true}})); }, true);
         button(tl("Info…"), tl("modinfo <name>: description, version, firmware, aliases and parameters, with the values in effect now. Several names may be given; empty = every loaded module. Read-only."), [page, mod] {
             showModuleInfo(page, mod->text()); });
         button(tl("Unload"), tl("modprobe -r <name>: refused while something uses the module."), [act, mod] {
             if (!mod->text().trimmed().isEmpty())
                 act(tl("Unload module"), tl("Unload %1? Devices it drives stop working until it is loaded again.").arg(mod->text().trimmed()),
-                    req("module", {{"name", mod->text().trimmed()}, {"load", false}})); });
+                    req("module", {{"name", mod->text().trimmed()}, {"load", false}})); }, true);
     } else if (key == QLatin1String("Firmware updates")) {
         // fwupd asks for authorisation itself (its own polkit action): run as the user.
         button(tl("Install updates…"), tl("Pick which of the updates fwupd offers to install; most apply at the next reboot."), [page, rerun] {
+            if (privileged::coSearchActive()) return;
             const QString exe = findExe(QStringLiteral("fwupdmgr"));
             if (exe.isEmpty()) { QMessageBox::warning(page, tl("Firmware Updates"), tl("fwupdmgr is not installed (%1).").arg(installHint(QStringLiteral("fwupdmgr")))); return; }
             auto *list = new QProcess(page);
@@ -575,7 +593,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
             const QByteArray output = list->readAllStandardOutput();
             const QString error = QString::fromUtf8(list->readAllStandardError()).trimmed();
             progress->hide(); progress->deleteLater(); list->deleteLater();
-            if (*cancelled) return;
+            if (*cancelled || privileged::coSearchActive()) return;
             if (*timedOut) { QMessageBox::warning(page, tl("Firmware Updates"), tl("Firmware query timed out.")); return; }
             QJsonParseError parse;
             const QJsonDocument document = QJsonDocument::fromJson(output, &parse);
@@ -614,7 +632,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
             QObject::connect(buttons, &QDialogButtonBox::accepted, &pick, &QDialog::accept);
             QObject::connect(buttons, &QDialogButtonBox::rejected, &pick, &QDialog::reject);
             pv->addWidget(buttons);
-            if (pick.exec() != QDialog::Accepted) return;
+            if (pick.exec() != QDialog::Accepted || privileged::coSearchActive()) return;
             auto ids = std::make_shared<QStringList>();
             for (int i = 0; i < choices->count(); ++i)
                 if (choices->item(i)->checkState() == Qt::Checked) *ids << choices->item(i)->data(Qt::UserRole).toString();
@@ -650,6 +668,7 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
                 }
                 const QString id = ids->takeFirst();
                 auto *p = new QProcess(out);
+                p->setObjectName(QStringLiteral("firmwareUpdateProcess"));
                 consolelog::watch(p);
                 p->setProcessChannelMode(QProcess::MergedChannels);
                 QObject::connect(p, &QProcess::readyRead, out, [p, out] { out->appendPlainText(QString::fromUtf8(p->readAll()).trimmed()); });

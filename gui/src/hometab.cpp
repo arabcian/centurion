@@ -897,6 +897,13 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
 
     // Profile changes arrive as sysfs notifications (Fn+Q, scenes, helpers): no polling.
     connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, &HomeTab::refreshSelection);
+    connect(&operations::events(), &operations::Events::changed, this, [this] {
+        const bool searching = privileged::coSearchActive();
+        for (auto *button : std::as_const(buttons_)) button->setEnabled(!applying_ && !searching);
+        if (charge_) charge_->setEnabled(!searching);
+        if (gpuMode_) gpuMode_->setEnabled(!searching && gpuMode_->property("modeAvailable").toBool()
+                                           && !gpuMode_->property("writePending").toBool());
+    });
     // Live readings only while the tab is on screen: hidden in the tray the
     // app used to wake every 2 s just to find out it had nothing to do.
     live_ = new QTimer(this);
@@ -1470,6 +1477,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
         // (dGPU/MUX mode, no amdgpu); the user can still insist.
         auto setIgpu = std::make_shared<std::function<void(int, bool)>>();
         *setIgpu = [this, ig, gh, weak = std::weak_ptr<std::function<void(int, bool)>>(setIgpu)](int i, bool force) {
+            if (privileged::coSearchActive()) { ig->setCurrentIndex(ig->property("applied").toInt()); return; }
             // The forced override is a firmware-helper call: it asks for the password, after a safety copy.
             auto send = [this, ig, gh, i, force, weak] {
                 privileged::run(force ? privileged::helperPath(privileged::FIRMWARE_HELPER) : gh,
@@ -1496,17 +1504,24 @@ QGroupBox *HomeTab::buildDeviceBox() {
             if (force) prewrite::backupThen(QStringLiteral("igpu"), this, send);
             else send();
         };
-        auto syncGpuLock = [ig, od](bool unlocked) {
-            ig->setEnabled(unlocked);
+        auto syncGpuLock = [ig, od, nvBack](bool unlocked) {
+            ig->setEnabled(unlocked && !privileged::coSearchActive());
+            nvBack->setEnabled(!privileged::coSearchActive() && !nvBack->property("writePending").toBool());
             od->setEnabled(unlocked && !od->property("writePending").toBool());
         };
         connect(&unlock::Manager::instance(), &unlock::Manager::changed, ig, syncGpuLock);
+        connect(&operations::events(), &operations::Events::changed, ig, [syncGpuLock] {
+            syncGpuLock(unlock::Manager::instance().unlocked());
+        });
         syncGpuLock(unlock::Manager::instance().unlocked());
         connect(ig, &QComboBox::activated, this, [setIgpu](int i) { (*setIgpu)(i, false); });
         connect(nvBack, &QPushButton::clicked, this, [this, nvBack, gh] {
+            if (privileged::coSearchActive()) return;
+            nvBack->setProperty("writePending", true);
             nvBack->setEnabled(false);
             privileged::run(gh, QJsonObject{{"op", "dgpu_restore"}}, this, [this, nvBack](const privileged::Result &r) {
-                nvBack->setEnabled(true);
+                nvBack->setProperty("writePending", false);
+                nvBack->setEnabled(!privileged::coSearchActive());
                 if (r.ok()) Q_EMIT dgpuRestored();
                 if (r.ok()) QMessageBox::information(this, QStringLiteral("NVIDIA"), r.json.value("note").toString().isEmpty()
                                                      ? tr("NVIDIA driver loaded.") : tr("%1; driver loaded.").arg(r.json.value("note").toString()));
@@ -2075,6 +2090,10 @@ void HomeTab::clearFullSpeed() {
 }
 
 void HomeTab::setDevice(const QString &key, const QString &value) {
+    if (privileged::coSearchActive() && key == QLatin1String("charge_type")) {
+        showStatus(privileged::coSearchUnavailable(), 5000);
+        return;
+    }
     if (key.startsWith(QLatin1String("fan"))) fanTouched_ = true;  // also for queued writes
     noteFanTarget(key, value.toInt());  // armed by the request; the next device read corrects it
     // One pkexec at a time: rapid clicks would otherwise stack polkit dialogs
@@ -2184,6 +2203,7 @@ void HomeTab::rebuild() {
         b->setProperty("profile", name);
         b->setToolTip(profileDescription(name, name));
         b->setChecked(current == name);
+        b->setEnabled(!applying_ && !privileged::coSearchActive());
         group_->addButton(b);
         buttons_.insert(name, b);
         grid_->setRowStretch(i, 1);
@@ -2209,6 +2229,7 @@ void HomeTab::refreshSelection() {
 }
 
 void HomeTab::applyProfile(const QString &profile) {
+    if (privileged::coSearchActive()) { showStatus(privileged::coSearchUnavailable(), 5000); return; }
     if (applying_) return;
     const auto previous = pp::currentProfile(handler_);
     QJsonObject req{{"profile", profile}};
@@ -2222,7 +2243,7 @@ void HomeTab::applyProfile(const QString &profile) {
     privileged::run(helperPath(), req, this, [this, profile, previous](const privileged::Result &r) {
         applying_ = false;
         operations::notifyChanged();
-        for (QPushButton *b : std::as_const(buttons_)) b->setEnabled(true);
+        for (QPushButton *b : std::as_const(buttons_)) b->setEnabled(!privileged::coSearchActive());
         pp::Watcher::instance().check();  // don't wait for the notification to update everyone
         if (!r.reached) {
             showStatus(QString());
@@ -2332,11 +2353,13 @@ void HomeTab::readGpuMode() {
             gpuMode_->setCurrentIndex(i);
         }
         theme::setSheet(gpuMode_, pending ? QStringLiteral("QComboBox { color: %1; }").arg(theme::WARN) : QString());
-        gpuMode_->setEnabled(true);
+        gpuMode_->setProperty("modeAvailable", true);
+        gpuMode_->setEnabled(!privileged::coSearchActive() && !gpuMode_->property("writePending").toBool());
     }, 60000);
 }
 
 void HomeTab::setGpuMode(const QString &mode, bool force) {
+    if (privileged::coSearchActive()) { showStatus(privileged::coSearchUnavailable(), 5000); return; }
     if (!force) {
         const QString msg = mode == QLatin1String("hybrid")
             ? tr("Switch to Hybrid at the next boot?\n\nThe AMD iGPU will drive the internal display; the NVIDIA GPU can "
@@ -2347,12 +2370,15 @@ void HomeTab::setGpuMode(const QString &mode, bool force) {
                  "latency, G-SYNC on the panel). The iGPU is hidden and the NVIDIA GPU never powers off — shorter battery life.");
         if (QMessageBox::question(this, tr("GPU mode"), msg) != QMessageBox::Yes) { readGpuMode(); return; }
     }
+    if (privileged::coSearchActive()) { readGpuMode(); return; }
+    gpuMode_->setProperty("writePending", true);
     gpuMode_->setEnabled(false);
     // A MUX change persists in firmware: legion-firmware-helper, password every time, after a safety copy.
     prewrite::backupThen(QStringLiteral("gpumux"), this, [this, mode, force] {
         privileged::run(privileged::helperPath(privileged::FIRMWARE_HELPER), QJsonObject{{"op", "set_gpu_mode"}, {"mode", mode}, {"force", force}}, this,
                         [this, mode](const privileged::Result &r) {
-            gpuMode_->setEnabled(true);
+            gpuMode_->setProperty("writePending", false);
+            gpuMode_->setEnabled(!privileged::coSearchActive());
             if (r.reached && r.json.value("needs_force").toBool()) {
                 const auto a = QMessageBox::warning(this, tr("GPU mode — iGPU driver missing"), r.message() +
                     tr("\n\nSwitch anyway? Only do this if you are about to boot a kernel that has the iGPU driver, "

@@ -19,7 +19,7 @@ assert 'applyCpuProfile(c.name, true, done, trackedCpuLease_)' in sc
 assert '}, {}, trackedCpuLease_);' in sc
 assert 'auto tracked = std::exchange(trackedDone_, {});' in sc
 finish=sc.split('void SceneEngine::finish()',1)[1].split('void SceneEngine::gpuDeferredFire()',1)[0]
-assert finish.index('Q_EMIT finished(current_, ok_, log_);') < finish.index('if (tracked) tracked(outcomeReceipt);') < finish.index('busy_ = false;')
+assert finish.index('Q_EMIT finished(current_, ok_, log_);') < finish.index('if (tracked) tracked(outcomeReceipt, ok_);') < finish.index('busy_ = false;')
 next_step=sc.split('void SceneEngine::next()',1)[1].split('void SceneEngine::finish()',1)[0]
 completion=next_step.split('step.apply([this, step]',1)[1]
 assert 'ok_ &= ok;' in completion

@@ -23,6 +23,7 @@ public:
     using UndoLog = QHash<QString, Undo>;
     TestingKnobDialog(const QString &section, UndoLog &undoLog, QWidget *parent);
     void revoke();
+    bool operationActive() const { return writing_; }
 
 protected:
     void reject() override;
