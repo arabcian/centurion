@@ -290,9 +290,8 @@ static void warnUnknownModel() {
     if (dontAsk->isChecked()) st.setValue(QStringLiteral("unknown_model/dismissed"), model);
 }
 
-/// After an update: the security changes and what to do about them. Shown the first time the window appears,
-/// until "Don't show again" is ticked; the choice is stored per note (WHATS_NEW_ID), so a later note shows again.
-static const char WHATS_NEW_ID[] = "2.0-security";
+// Change the ID for each new bulletin so earlier dismissals stay scoped to that bulletin.
+static const char WHATS_NEW_ID[] = "experimental-2026-12-02";
 
 static QString whatsNewSettingsPath() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
@@ -301,25 +300,27 @@ static QString whatsNewSettingsPath() {
 static void showWhatsNew(QWidget *parent) {
     auto item = [](const QString &lead, const QString &rest) { return QStringLiteral("<li><b>%1</b> %2</li>").arg(lead.toHtmlEscaped(), rest.toHtmlEscaped()); };
     const QString html =
-        QStringLiteral("<h3>%1</h3><ul>").arg(MainText::tr("Important")) +
-        item(MainText::tr("Unlock PIN."), MainText::tr("Writing new values (undervolt, curves, power limits, fan tables, kernel settings) now needs "
-                                                       "the window unlocked with a 4-digit PIN. Click \"Locked\" in the side bar and set your PIN once "
-                                                       "(the administrator password is asked for that). The window locks again when it is closed and "
-                                                       "after 10 minutes without use.")) +
-        item(MainText::tr("Scenes and presets."), MainText::tr("Apply each scene that runs automatically (and each one with a command) once by hand "
-                                                               "from the unlocked window. Automatic runs only use values you approved. A saved preset is "
-                                                               "approved once the same way; then Optimize → Apply preset works while locked.")) +
-        item(MainText::tr("Keyboard lighting."), MainText::tr("The old udev rule is gone. Lighting now uses administrator rights: press \"Use "
-                                                              "administrator rights\" on the Lighting page, or tray → Keyboard Lighting → Enable. "
-                                                              "They end when the window closes, or one minute after the tray menu closes.")) +
-        item(MainText::tr("Update completely."), MainText::tr("Reinstall with your usual method (your package manager, or ./install.sh) so the new "
-                                                              "helpers and polkit rules are installed together. A half-updated install refuses writes.")) +
-        QStringLiteral("</ul><h3>%1</h3><ul>").arg(MainText::tr("Also changed")) +
-        item(MainText::tr("Password every time:"), MainText::tr("boot preset, preset store, wake sources, system files (fstab, sysctl, modprobe, udev), "
-                                                                "kernel modules, driver options, firmware and backups.")) +
-        item(MainText::tr("Checks:"), MainText::tr("fstab edits are compared with your disks first; risky sysctl, modprobe and udev lines are refused.")) +
-        item(MainText::tr("Intel undervolt:"), MainText::tr("never below -200 mV (-50 mV on Core Ultra).")) +
-        item(MainText::tr("Health reader:"), MainText::tr("asks for a password unless you are an administrator at the machine.")) +
+        QStringLiteral("<h3>%1</h3><ul>").arg(MainText::tr("Experimental updates · 18 November – 2 December 2026")) +
+        item(MainText::tr("Game Launch scenes"),
+             MainText::tr("Review what ran at game start and exit, which steps need approval, and which preset will run after the last game closes.")) +
+        item(MainText::tr("Keyboard lighting"),
+             MainText::tr("On supported LampArray keyboards, choose effects that follow the sound or the screen. On Wayland, the screen picker can remember your selection.")) +
+        item(MainText::tr("Power and cooling"),
+             MainText::tr("Compare firmware and driver GPU power limits, track fan speed for 60 seconds after a verified curve change, and see recent USB-C power changes under Health → Battery.")) +
+        item(MainText::tr("Hardware session reports"),
+             MainText::tr("Use lpm-collect.sh --monitor to record a session and open its local HTML report. Use --share to export a compact hardware capability report.")) +
+        item(MainText::tr("Diagnostics"),
+             MainText::tr("Filter incident history by boot and source, export the report you reviewed, and search command output in Health → Maintenance → Console.")) +
+        item(MainText::tr("Experimental hardware testing"),
+             MainText::tr("Inspect available PCIe link controls and compare readings before and after a change. The device tree explains missing readings.")) +
+        item(MainText::tr("System tools"),
+             MainText::tr("Inspect loaded kernel modules, edit more PipeWire settings, and back up system configuration separately on Gentoo, Arch and NixOS.")) +
+        item(MainText::tr("Network Guard"),
+             MainText::tr("Network rules can also block native Linux programs.")) +
+        item(MainText::tr("Window and presets"),
+             MainText::tr("Follow the active KDE Plasma colour scheme, see which presets are saved, and reopen dialogs at their remembered size.")) +
+        item(MainText::tr("Unlock PIN"),
+             MainText::tr("Unlock the window before writing new tuning values. Apply automatic scenes once from the unlocked window to approve their values.")) +
         QStringLiteral("</ul>");
 
     QDialog dlg(parent);

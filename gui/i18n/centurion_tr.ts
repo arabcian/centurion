@@ -4326,94 +4326,88 @@ Kapalı: artık klavyeyi izlemez; kendi parlaklığı buradan ayarlanamaz.</tran
     <context>
         <name>MainText</name>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Important</source>
-            <translation>Önemli</translation>
+            <source>Experimental updates · 18 November – 2 December 2026</source>
+            <translation>Experimental dalındaki yenilikler · 18 Kasım – 2 Aralık 2026</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Unlock PIN.</source>
-            <translation>Kilit PIN'i.</translation>
+            <source>Game Launch scenes</source>
+            <translation>Oyun başlatma sahneleri</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Writing new values (undervolt, curves, power limits, fan tables, kernel settings) now needs the window unlocked with a 4-digit PIN. Click "Locked" in the side bar and set your PIN once (the administrator password is asked for that). The window locks again when it is closed and after 10 minutes without use.</source>
-            <translation>Yeni değer yazmak (undervolt, eğriler, güç sınırları, fan tabloları, çekirdek ayarları) artık pencerenin 4 haneli PIN ile açılmasını gerektiriyor. Kenar çubuğundaki "Locked" düğmesine tıklayıp PIN'inizi bir kez belirleyin (bunun için yönetici parolası sorulur). Pencere kapatılınca ve 10 dakika kullanılmayınca yeniden kilitlenir.</translation>
+            <source>Review what ran at game start and exit, which steps need approval, and which preset will run after the last game closes.</source>
+            <translation>Oyun açılırken ve kapanırken hangi adımların çalıştığını, hangilerinin onay beklediğini ve son oyun kapandığında hangi hazır ayarın uygulanacağını görebilirsiniz.</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Scenes and presets.</source>
-            <translation>Sahneler ve presetler.</translation>
+            <source>Keyboard lighting</source>
+            <translation>Klavye aydınlatması</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Apply each scene that runs automatically (and each one with a command) once by hand from the unlocked window. Automatic runs only use values you approved. A saved preset is approved once the same way; then Optimize → Apply preset works while locked.</source>
-            <translation>Otomatik çalışan her sahneyi (ve komutu olan her sahneyi) kilidi açık pencereden bir kez elle uygulayın. Otomatik çalıştırmalar yalnızca onayladığınız değerleri kullanır. Kayıtlı bir preset de aynı şekilde bir kez onaylanır; sonrasında Optimize → Apply preset kilitliyken çalışır.</translation>
+            <source>On supported LampArray keyboards, choose effects that follow the sound or the screen. On Wayland, the screen picker can remember your selection.</source>
+            <translation>Desteklenen LampArray klavyelerde sese veya ekrandaki renklere tepki veren efektler seçebilirsiniz. Wayland'da ekran seçici tercihinizi hatırlayabilir.</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Keyboard lighting.</source>
-            <translation>Klavye aydınlatması.</translation>
+            <source>Power and cooling</source>
+            <translation>Güç ve soğutma</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>The old udev rule is gone. Lighting now uses administrator rights: press "Use administrator rights" on the Lighting page, or tray → Keyboard Lighting → Enable. They end when the window closes, or one minute after the tray menu closes.</source>
-            <translation>Eski udev kuralı kaldırıldı. Aydınlatma artık yönetici haklarıyla çalışır: Lighting sayfasında "Use administrator rights"a basın ya da tepsi → Keyboard Lighting → Enable seçin. Haklar pencere kapanınca veya tepsi menüsü kapandıktan bir dakika sonra biter.</translation>
+            <source>Compare firmware and driver GPU power limits, track fan speed for 60 seconds after a verified curve change, and see recent USB-C power changes under Health → Battery.</source>
+            <translation>Ürün yazılımının ve sürücünün GPU güç sınırlarını karşılaştırabilir, doğrulanan eğri değişikliğinden sonra fan hızını 60 saniye izleyebilir ve Sağlık → Pil bölümünde son USB-C güç değişikliklerini görebilirsiniz.</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Update completely.</source>
-            <translation>Güncellemeyi tamamlayın.</translation>
+            <source>Hardware session reports</source>
+            <translation>Donanım oturumu raporları</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Reinstall with your usual method (your package manager, or ./install.sh) so the new helpers and polkit rules are installed together. A half-updated install refuses writes.</source>
-            <translation>Yeni yardımcıların ve polkit kurallarının birlikte kurulması için her zamanki yöntemle (paket yöneticiniz veya ./install.sh) yeniden kurun. Yarım güncellenmiş kurulum yazma isteklerini reddeder.</translation>
+            <source>Use lpm-collect.sh --monitor to record a session and open its local HTML report. Use --share to export a compact hardware capability report.</source>
+            <translation>Bir oturumu kaydetmek için lpm-collect.sh --monitor komutunu çalıştırıp yerel HTML raporunu açabilirsiniz. Donanımın desteklediği özellikleri paylaşmak için --share seçeneğini kullanabilirsiniz.</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Also changed</source>
-            <translation>Diğer değişiklikler</translation>
+            <source>Diagnostics</source>
+            <translation>Tanılama</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Password every time:</source>
-            <translation>Her seferinde parola:</translation>
+            <source>Filter incident history by boot and source, export the report you reviewed, and search command output in Health → Maintenance → Console.</source>
+            <translation>Olay geçmişini açılışa ve kaynağa göre süzebilir, incelediğiniz raporu dışa aktarabilir ve Sağlık → Bakım → Konsol bölümünde komut çıktılarında arama yapabilirsiniz.</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>boot preset, preset store, wake sources, system files (fstab, sysctl, modprobe, udev), kernel modules, driver options, firmware and backups.</source>
-            <translation>açılış preseti, preset deposu, uyandırma kaynakları, sistem dosyaları (fstab, sysctl, modprobe, udev), çekirdek modülleri, sürücü seçenekleri, donanım yazılımı ve yedekler.</translation>
+            <source>Experimental hardware testing</source>
+            <translation>Deneysel donanım testleri</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Checks:</source>
-            <translation>Denetimler:</translation>
+            <source>Inspect available PCIe link controls and compare readings before and after a change. The device tree explains missing readings.</source>
+            <translation>Kullanılabilen PCIe bağlantı ayarlarını inceleyebilir ve değişiklik öncesi ile sonrası ölçümleri karşılaştırabilirsiniz. Aygıt ağacında eksik ölçümlerin nedenini görebilirsiniz.</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>fstab edits are compared with your disks first; risky sysctl, modprobe and udev lines are refused.</source>
-            <translation>fstab düzenlemeleri önce disklerinizle karşılaştırılır; riskli sysctl, modprobe ve udev satırları reddedilir.</translation>
+            <source>System tools</source>
+            <translation>Sistem araçları</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Intel undervolt:</source>
-            <translation>Intel undervolt:</translation>
+            <source>Inspect loaded kernel modules, edit more PipeWire settings, and back up system configuration separately on Gentoo, Arch and NixOS.</source>
+            <translation>Yüklü çekirdek modüllerini inceleyebilir, daha fazla PipeWire ayarını düzenleyebilir ve Gentoo, Arch veya NixOS sistem yapılandırmasını ayrı olarak yedekleyebilirsiniz.</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>never below -200 mV (-50 mV on Core Ultra).</source>
-            <translation>hiçbir zaman -200 mV'nin altına inmez (Core Ultra'da -50 mV).</translation>
+            <source>Network Guard</source>
+            <translation>Ağ koruması</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>Health reader:</source>
-            <translation>Sağlık okuyucusu:</translation>
+            <source>Network rules can also block native Linux programs.</source>
+            <translation>Ağ kurallarıyla yerel Linux programlarını da engelleyebilirsiniz.</translation>
         </message>
         <message>
-            <location filename="work/gui/src/main.cpp" line="0"/>
-            <source>asks for a password unless you are an administrator at the machine.</source>
-            <translation>makinenin başındaki bir yönetici değilseniz parola ister.</translation>
+            <source>Window and presets</source>
+            <translation>Pencere ve hazır ayarlar</translation>
+        </message>
+        <message>
+            <source>Follow the active KDE Plasma colour scheme, see which presets are saved, and reopen dialogs at their remembered size.</source>
+            <translation>Etkin KDE Plasma renk şemasını kullanabilir, kayıtlı hazır ayarları ayırt edebilir ve iletişim kutularını son kullandığınız boyutta açabilirsiniz.</translation>
+        </message>
+        <message>
+            <source>Unlock PIN</source>
+            <translation>Kilit PIN’i</translation>
+        </message>
+        <message>
+            <source>Unlock the window before writing new tuning values. Apply automatic scenes once from the unlocked window to approve their values.</source>
+            <translation>Yeni ayar değerleri yazmadan önce pencerenin kilidini açın. Otomatik sahnelerin kullanacağı değerleri onaylamak için sahneyi kilit açıkken bir kez uygulayın.</translation>
         </message>
         <message>
             <location filename="work/gui/src/main.cpp" line="0"/>
