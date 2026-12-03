@@ -80,6 +80,11 @@ Opt battery();
 /// igpu_temp_c, battery_percent, battery_power_w, battery_health_percent — each only when present.
 QMap<QString, double> sensorValues();
 
+/// Every hwmon temperature input. `id` survives reboots (device path, driver, input number). A GPU that is
+/// runtime-suspended is not woken: its sensors are listed without a value. Call from a worker thread.
+struct TemperatureSensor { QString id, hardware, name; std::optional<double> celsius; };
+QList<TemperatureSensor> temperatureSensors();
+
 /// One battery's numbers in watts / watt-hours (charge_* × voltage where the driver reports µAh).
 struct BatteryState {
     bool present = false;

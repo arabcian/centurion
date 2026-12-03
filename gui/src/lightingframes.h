@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QColor>
+#include <QHash>
 #include <QImage>
 #include <QJsonObject>
 #include <QPointF>
@@ -36,6 +37,8 @@ struct LampLayout {
     QVector<QPointF> lamps;
     int intervalMs = 25;
     double aspect = 1.0;
+    /// HID keyboard usage under each lamp (0 = not on a key); empty when the helper does not report it.
+    QVector<int> keys;
 };
 
 /// Band brightness carried between audio frames: a band rises at once and fades out slowly,
@@ -83,5 +86,9 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
                       std::optional<double> paletteTurns = {});
 QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode = LiveMode::Screen,
                        MotionHistory *motion = nullptr, std::optional<double> paletteTurns = {});
+/// Replaces the given lamps (index → colour) in an encoded frame, through the same LED drive curve.
+void overlay(QByteArray &frame, const QHash<int, QRgb> &colors);
+/// The colours an encoded frame sends to each lamp.
+QVector<QRgb> frameColors(const QByteArray &frame);
 
 } // namespace lighting

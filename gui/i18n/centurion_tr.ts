@@ -34406,4 +34406,32 @@ Etkin CPU eğrisi: </translation>
             <translation>Veri eksikse durum bilinmiyor. Olay geçmişi yerel olarak saklanır ve hiçbir bilgi gönderilmez.</translation>
         </message>
     </context>
+<context>
+    <name>SensorGraph</name>
+    <message><source>Sensor graph</source><translation>Sensör grafiği</translation></message>
+    <message><source>Draw temperature columns over the running live effect.</source><translation>Çalışan canlı efektin üzerine sıcaklık sütunları çizer.</translation></message>
+    <message><source>Instant</source><translation>Anlık</translation></message>
+    <message><source>Smooth</source><translation>Yumuşak</translation></message>
+    <message><source>Instant shows the latest reading. Smooth follows it with a one-second time constant.</source><translation>Anlık son geçerli ölçümü doğrudan gösterir. Yumuşak, ölçümü yaklaşık 1 saniyelik zaman sabitiyle izler.</translation></message>
+    <message><source>Hardware</source><translation>Donanım</translation></message>
+    <message><source>Sensor</source><translation>Sensör</translation></message>
+    <message><source>°C</source><translation>°C</translation></message>
+    <message><source>The key layout is read when a live effect starts.</source><translation>Tuş düzeni canlı efekt başladığında okunur.</translation></message>
+    <message><source>No room for another column on the keyboard. Remove a sensor first.</source><translation>Klavyede başka bir sütun için yer yok. Önce bir sensörü kaldırın.</translation></message>
+    <message><source>Columns are placed once the key layout is known.</source><translation>Sütunlar tuş düzeni okunduğunda yerleştirilir.</translation></message>
+    <message><source>No room for another column on the keyboard.</source><translation>Klavyede başka bir sütun için yer yok.</translation></message>
+    <message><source>Place</source><translation>Konum</translation></message>
+    <message><source>Low °C</source><translation>Alt °C</translation></message>
+    <message><source>High °C</source><translation>Üst °C</translation></message>
+    <message><source>Reading</source><translation>Ölçüm</translation></message>
+    <message><source>Waiting for the key layout</source><translation>Tuş düzeni bekleniyor</translation></message>
+    <message><source>Column %1</source><translation>Sütun %1</translation></message>
+    <message><source>No data</source><translation>Veri yok</translation></message>
+    <message numerus="yes">
+        <source>Room for %n more column(s) on the keyboard.</source>
+        <translation>
+            <numerusform>Klavyede %n sütunluk daha yer var.</numerusform>
+        </translation>
+    </message>
+</context>
 </TS>

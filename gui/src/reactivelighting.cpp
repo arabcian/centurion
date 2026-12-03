@@ -20,6 +20,7 @@
 #include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QStandardItemModel>
+#include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
 #include <iterator>
@@ -103,7 +104,10 @@ struct ReactiveLighting::ScreenCapture {
 };
 
 ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
-    : QObject(parent), access_(access), rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()) {
+    : QObject(parent), access_(access), graph_(new SensorGraph(access, this)),
+      rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()) {
+    // New readings, a changed column or the graph switched off: a still screen effect draws again.
+    connect(graph_, &SensorGraph::changed, this, [this] { screenDirty_ = true; });
     startup_.setSingleShot(true);
     stopTimer_.setSingleShot(true);
     restore_.setSingleShot(true);
@@ -240,7 +244,11 @@ bool ReactiveLighting::modeAvailable(Mode mode) const {
 }
 
 QWidget *ReactiveLighting::controls(QWidget *parent) {
-    auto *row = new QWidget(parent);
+    auto *box = new QWidget(parent);
+    auto *rows = new QVBoxLayout(box);
+    rows->setContentsMargins(0, 0, 0, 0);
+    auto *row = new QWidget(box);
+    rows->addWidget(row);
     auto *layout = new QHBoxLayout(row);
     layout->setContentsMargins(0, 0, 0, 0);
     auto *label = new QLabel(tr("Live lighting"), row);
@@ -256,7 +264,9 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
     auto *rotate = new QCheckBox(tr("Rotate colors"), row);
     rotate->setToolTip(tr("Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors."));
     layout->addWidget(rotate);
+    graph_->addRowControls(row, layout);
     layout->addWidget(status, 1);
+    rows->addWidget(graph_->panel(box));
     connect(rotate, &QCheckBox::toggled, this, [this](bool enabled) {
         if (!access_.granted() || stopping()) {
             Q_EMIT changed();
@@ -281,7 +291,7 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
     };
     connect(this, &ReactiveLighting::changed, row, refresh);
     refresh();
-    return row;
+    return box;
 }
 
 void ReactiveLighting::addMenuActions(QMenu *menu) {
@@ -482,6 +492,7 @@ void ReactiveLighting::readHelper() {
             layout_ = lighting::streamLayout(reply);
             if (layout_.lamps.isEmpty()) stop(tr("The lighting helper returned an invalid lamp layout."));
             else {
+                graph_->setLayout(reply);
                 tick_.setInterval(std::min(layout_.intervalMs, 250));
                 startup_.stop();
                 restoreAttempts_ = 0;
@@ -605,7 +616,8 @@ void ReactiveLighting::screenImage(const QImage &image) {
 
 void ReactiveLighting::renderScreen() {
     if (captured_.isNull() || !frameDue()) return;
-    const bool animated = rotateColors_ || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass || mode_ == Mode::SceneCurtain;
+    const bool animated = rotateColors_ || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass || mode_ == Mode::SceneCurtain
+        || graph_->drawing();
     if (!screenDirty_ && !animated) return;
     motion_.seconds = frameSeconds();
     const auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
@@ -613,13 +625,16 @@ void ReactiveLighting::renderScreen() {
 }
 
 // The helper shows the newest frame at the controller's pace and drops older ones, so a frame is
-// written whenever the pipe is drained.
-bool ReactiveLighting::submitFrame(const QByteArray &frame) {
+// written whenever the pipe is drained. The sensor graph is drawn over the effect first: the keyboard
+// and the preview get one combined frame.
+bool ReactiveLighting::submitFrame(const QByteArray &effect) {
     if (!access_.granted()) return false;
+    const QByteArray frame = graph_->compose(effect);
     if (frame == previousFrame_) return true;
     if (helper_->state() != QProcess::Running || helper_->bytesToWrite() != 0) return false;
     if (helper_->write(frame) == frame.size()) {
         previousFrame_ = frame;
+        graph_->shown(frame);
         return true;
     }
     return false;

@@ -222,7 +222,7 @@ static QStringList cachedDirs(const QString &dir, bool (*keep)(const QString &pa
 
 /// One `<kind>N_input` file with its N and lower-cased label (both fixed for the
 /// chip's lifetime, so they are read once per scan, not once per poll).
-struct Input { QString path; int index; QString label; };
+struct Input { QString path; int index; QString label, text; };  // text: the label as the driver writes it
 struct Chip { QString name, path; QList<Input> temp, fan, power; std::optional<sensorincarnation::Identity> identity; QString canonical; };
 static bool chipCurrent(const Chip &c) {
     return !c.canonical.isEmpty() && QFileInfo(c.path).canonicalFilePath() == c.canonical &&
@@ -272,8 +272,9 @@ static void scanInputs(Chip &c) {
     const QStringList all = QDir(c.path).entryList({QStringLiteral("temp*_input"), QStringLiteral("fan*_input"),
                                                     QStringLiteral("power*_input")}, QDir::Files | QDir::System);
     for (const QString &f : all) {
-        Input in{c.path + '/' + f, trailingIndex(f), QString()};
-        in.label = rd(in.path.chopped(6) + QStringLiteral("_label")).value_or(QString()).trimmed().toLower();
+        Input in{c.path + '/' + f, trailingIndex(f), QString(), QString()};
+        in.text = rd(in.path.chopped(6) + QStringLiteral("_label")).value_or(QString()).trimmed();
+        in.label = in.text.toLower();
         (f.startsWith(QLatin1String("temp")) ? c.temp : f.startsWith(QLatin1String("fan")) ? c.fan : c.power).append(in);
     }
     for (QList<Input> *l : {&c.temp, &c.fan, &c.power})
@@ -601,6 +602,29 @@ PresentationSnapshot presentationSnapshot() {
         {QStringLiteral("igpu"), igpuPresentation()}, {QStringLiteral("battery"), batteryPresentation()}}};
 }
 QMap<QString, double> sensorValues() { return presentationSnapshot().values(); }
+
+QList<TemperatureSensor> temperatureSensors() {
+    QList<TemperatureSensor> out;
+    const auto cs = chips();
+    QHash<QString, int> sameName;
+    for (const Chip &c : cs) ++sameName[c.name];
+    for (const Chip &c : cs) {
+        // hwmonN is renumbered at boot; the device it hangs off is not.
+        QString device = c.canonical.section('/', 0, -2);
+        if (device.endsWith(QLatin1String("/hwmon"))) device.chop(6);
+        QString hardware = c.name;
+        if (sameName.value(c.name) > 1) hardware += QStringLiteral(" (%1)").arg(device.section('/', -1));
+        const bool readable = presentationHwmonAllowed(c);
+        for (const Input &f : c.temp) {
+            TemperatureSensor t{device + '/' + c.name + QStringLiteral("/temp") + QString::number(f.index), hardware,
+                                f.text.isEmpty() ? QStringLiteral("temp%1").arg(f.index) : f.text, std::nullopt};
+            if (readable)
+                if (auto v = chipRead(c, f.path)) t.celsius = *v / 1000.0;
+            out.append(t);
+        }
+    }
+    return out;
+}
 
 Opt cpuPackagePower() {
     // energy_uj is a free-running counter: power = Δenergy / Δt between two polls.

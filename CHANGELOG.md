@@ -16,6 +16,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Diagnostic report: the SMU firmware version is no longer masked as an IPv4 address (`version` is reported as `v4.98.23.71`).
 
 ### Added
+- Live lighting → **Sensor graph**: temperature columns drawn over any running live effect (audio or screen). Each
+  chosen hwmon sensor (listed with hardware, name and current °C, saved by a boot-stable id) owns one column of
+  side-by-side key pairs, planned from the LampArray lamp positions; a one-lamp wide key never counts as two cells and
+  no two sensors share a key. Per-sensor range (default 40–80 °C), height `1 + round(p × (H − 1))`, one colour from
+  off-white → blue → green → yellow → red for the whole column. Presets **Instant** and **Smooth** (1 s exponential).
+  A sensor without a valid reading for 3 s loses only its column ("No data"); the effect shows through freed keys in
+  the same frame. Settings in `gui.ini` (`lighting/sensor_graph`, older files open with the graph off); the page
+  preview draws the frame the keyboard was sent. `lighting-helper stream --layout` now also reports each lamp's key
+  usage (`gui/src/sensorgraph.cpp`, test `gui/tests/sensorgraph_test.cpp`).
 - Health → Maintenance → **Console**: every program the GUI starts (helpers through pkexec, unprivileged helpers,
   system tools, tests, monitors) with its command line, stdin request, stdout / stderr lines and exit, plus the GUI's
   own Qt messages, as a terminal would show them. Search marks every match and steps through them (Ctrl+F, Enter /

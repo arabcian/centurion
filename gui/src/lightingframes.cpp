@@ -18,14 +18,22 @@ LampLayout streamLayout(const QJsonObject &status) {
     const auto map = status.value("layout").toArray();
     if (lamps <= 0 || lamps > maxLamps || map.size() != lamps) return {};
     QVector<QPointF> points(lamps, QPointF(-1, -1));
+    QVector<int> keys;
     QPointF low(4294967295.0, 4294967295.0), high;
     for (const auto &entry : map) {
         const auto row = entry.toArray();
-        if (row.size() != 3) return {};
+        // [id, x, y] or, from helpers that report it, [id, x, y, key usage]; all rows alike.
+        if ((row.size() != 3 && row.size() != 4) || row.size() != map.first().toArray().size()) return {};
         const int id = row.at(0).toInt(-1);
         const double x = row.at(1).toDouble(-1), y = row.at(2).toDouble(-1);
         if (id < 0 || id >= lamps || points[id].x() >= 0 ||
             !(x >= 0 && x <= 4294967295.0 && y >= 0 && y <= 4294967295.0)) return {};
+        if (row.size() == 4) {
+            const int key = row.at(3).toInt(-1);
+            if (key < 0 || key > 255) return {};
+            keys.resize(lamps);
+            keys[id] = key;
+        }
         points[id] = QPointF(x, y);
         low = QPointF(std::min(x, low.x()), std::min(y, low.y()));
         high = QPointF(std::max(x, high.x()), std::max(y, high.y()));
@@ -38,7 +46,7 @@ LampLayout streamLayout(const QJsonObject &status) {
     if (!(intervalUs >= 0 && intervalUs <= 4294967295.0)) return {};
     const double width = high.x() - low.x(), height = high.y() - low.y();
     return {std::move(points), std::max(25, int(std::ceil(intervalUs / 1000.0))),
-            width > 0 && height > 0 ? width / height : 1.0};
+            width > 0 && height > 0 ? width / height : 1.0, std::move(keys)};
 }
 
 static void appendRgb(QByteArray &out, QRgb color) {
@@ -738,6 +746,26 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
         appendRgb(out, paletteColor(overAmbient(color, ambient), p, paletteTurns));
     }
     out.append('\n');
+    return out;
+}
+
+void overlay(QByteArray &frame, const QHash<int, QRgb> &colors) {
+    for (auto it = colors.cbegin(); it != colors.cend(); ++it) {
+        if (it.key() < 0 || (it.key() + 1) * 6 > frame.size() - 1) continue;
+        QByteArray lamp;
+        appendRgb(lamp, it.value());
+        frame.replace(it.key() * 6, 6, lamp);
+    }
+}
+
+QVector<QRgb> frameColors(const QByteArray &frame) {
+    QVector<QRgb> out;
+    for (qsizetype i = 0; i + 6 <= frame.size(); i += 6) {
+        bool ok;
+        const uint rgb = frame.mid(i, 6).toUInt(&ok, 16);
+        if (!ok) break;
+        out.append(0xff000000 | rgb);
+    }
     return out;
 }
 
