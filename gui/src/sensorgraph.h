@@ -96,6 +96,7 @@ public:
     void shown(const QByteArray &frame);
     /// Columns are on: frames change with the readings even when the effect itself stands still.
     bool drawing() const;
+    void setResourceMode(bool on);
 
     /// The switch and the preset, for the live lighting row.
     void addRowControls(QWidget *row, QBoxLayout *layout);
@@ -163,5 +164,7 @@ private:
     qint64 composedAt_ = -1, sampledAt_ = -1;
     QString notice_;
     QTimer timer_;
+    bool enabled() const { return resourceMode_ || config_.enabled; }
+    bool resourceMode_ = false;
     bool sampling_ = false;
 };

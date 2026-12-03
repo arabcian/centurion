@@ -31,7 +31,7 @@ inline constexpr double EffectTick = 0.05;
 
 enum class LiveMode { Off, Audio, Screen, BassBloom, ScreenEdge, SpiralRainbow, SoundLoom, StereoWings, MotionEmbers, StainedGlass,
                       CrossEcho, VinylGroove, Pendulum, ChordGarden, RhythmWeave,
-                      PanCompass, SceneCurtain, InkContour, ShadowTheatre, DepthOfField };
+                      PanCompass, SceneCurtain, InkContour, ShadowTheatre, DepthOfField, ResourceReactive };
 
 struct LampLayout {
     QVector<QPointF> lamps;

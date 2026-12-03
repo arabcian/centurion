@@ -432,9 +432,15 @@ bool SensorGraph::addSensor(const QString &id) {
     return true;
 }
 
+void SensorGraph::setResourceMode(bool on) {
+    if (resourceMode_ == on) return;
+    resourceMode_ = on;
+    Q_EMIT changed();
+}
+
 bool SensorGraph::drawing() const {
-    if (config_.enabled && config_.battery && !numpad_.isEmpty()) return true;
-    return config_.enabled && std::any_of(config_.sensors.cbegin(), config_.sensors.cend(),
+    if (enabled() && config_.battery && !numpad_.isEmpty()) return true;
+    return enabled() && std::any_of(config_.sensors.cbegin(), config_.sensors.cend(),
                                           [this](const Sensor &s) { return s.slot >= 0 && s.slot < slots_.size(); });
 }
 
@@ -501,7 +507,7 @@ QVector<QRgb> SensorGraph::previewColors() const {
 
 // Readings are needed while the columns are drawn or the sensor list is on screen.
 void SensorGraph::sample() {
-    if (!config_.enabled || sampling_) return;
+    if (!enabled() || sampling_) return;
     const qint64 now = clock_.elapsed();
     const bool panelShown = std::any_of(panels_.cbegin(), panels_.cend(), [](const QPointer<QWidget> &p) { return p && p->isVisible(); });
     if (!panelShown && (composedAt_ < 0 || now - composedAt_ > 1000)) return;
@@ -588,10 +594,10 @@ void SensorGraph::addRowControls(QWidget *row, QBoxLayout *layout) {
     });
     const auto refresh = [this, toggle, preset] {
         const QSignalBlocker a(toggle), b(preset);
-        toggle->setChecked(config_.enabled);
+        toggle->setChecked(enabled());
         preset->setCurrentIndex(config_.smooth ? 1 : 0);
-        toggle->setEnabled(access_.granted());
-        preset->setEnabled(access_.granted() && config_.enabled);
+        toggle->setEnabled(access_.granted() && !resourceMode_);
+        preset->setEnabled(access_.granted() && enabled());
     };
     connect(this, &SensorGraph::changed, toggle, refresh);
     refresh();
@@ -656,9 +662,9 @@ QWidget *SensorGraph::panel(QWidget *parent) {
     // so a spin box being edited keeps its focus.
     auto structure = std::make_shared<QString>();
     const auto refresh = [this, panel, list, capacity, battery, charge, rows, grid, structure] {
-        panel->setVisible(config_.enabled);
+        panel->setVisible(enabled());
         panel->setEnabled(access_.granted());
-        if (!config_.enabled) return;
+        if (!enabled()) return;
         {
             const QSignalBlocker blocked(list);
             QHash<QString, QTreeWidgetItem *> items;

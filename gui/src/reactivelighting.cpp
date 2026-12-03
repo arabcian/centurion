@@ -61,7 +61,7 @@ constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::ChordGarden, "chord-garden"}, {lighting::LiveMode::RhythmWeave, "rhythm-weave"},
     {lighting::LiveMode::PanCompass, "panoramic-compass"}, {lighting::LiveMode::SceneCurtain, "scene-curtain"},
     {lighting::LiveMode::InkContour, "ink-contour"}, {lighting::LiveMode::ShadowTheatre, "shadow-theatre"},
-    {lighting::LiveMode::DepthOfField, "depth-of-field"}};
+    {lighting::LiveMode::DepthOfField, "depth-of-field"}, {lighting::LiveMode::ResourceReactive, "resource-reactive"}};
 
 QSettings guiSettings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
@@ -157,6 +157,10 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     connect(&tick_, &QTimer::timeout, this, [this] {
         if (usesAudio(mode_)) renderAudio();
         else if (usesScreen(mode_)) captureScreen();
+        else if (mode_ == Mode::ResourceReactive && frameDue()) {
+            lastRender_.start();
+            submitFrame(QByteArray(layout_.lamps.size() * 6, 'f') + '\n');
+        }
     });
     connect(&audio_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readAudio);
     connect(&audio_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -231,7 +235,7 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
             {Mode::SceneCurtain, tr("Scene curtain")},
             {Mode::InkContour, tr("Ink contour")},
             {Mode::ShadowTheatre, tr("Shadow theatre")},
-            {Mode::DepthOfField, tr("Depth of field")}};
+            {Mode::DepthOfField, tr("Depth of field")}, {Mode::ResourceReactive, tr("Resource Reactive")}};
 }
 
 bool ReactiveLighting::modeAvailable(Mode mode) const {
@@ -283,7 +287,7 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
         rotate->setChecked(rotateColors_);
         select->setCurrentIndex(select->findData(int(mode_)));
         select->setEnabled(access_.granted() && !stopping());
-        rotate->setEnabled(access_.granted() && !stopping());
+        rotate->setEnabled(access_.granted() && !stopping() && mode_ != Mode::ResourceReactive);
         auto *items = qobject_cast<QStandardItemModel *>(select->model());
         for (int i = 0; i < select->count(); ++i)
             items->item(i)->setEnabled(modeAvailable(static_cast<Mode>(select->itemData(i).toInt())));
@@ -313,7 +317,7 @@ void ReactiveLighting::addMenuActions(QMenu *menu) {
     bind(off, Mode::Off);
     for (const auto &[mode, name] : modes()) {
         if (mode == Mode::Off) continue;
-        auto *category = usesAudio(mode) ? audio : screen;
+        auto *category = usesAudio(mode) ? audio : usesScreen(mode) ? screen : menu;
         bind(category->addAction(name, this, [this, mode] { select(mode); }), mode);
     }
 }
@@ -403,6 +407,11 @@ void ReactiveLighting::start(Mode mode) {
         audio_.start(parec, {QStringLiteral("--device=@DEFAULT_MONITOR@"), QStringLiteral("--raw"),
                             QStringLiteral("--format=s16le"), QStringLiteral("--rate=48000"),
                             QStringLiteral("--channels=%1").arg(lighting::AudioChannels), QStringLiteral("--latency-msec=12")}, QIODevice::ReadOnly);
+        return;
+    }
+    if (mode == Mode::ResourceReactive) {
+        graph_->setResourceMode(true);
+        startHelper();
         return;
     }
     if (portal) {
@@ -643,6 +652,7 @@ bool ReactiveLighting::submitFrame(const QByteArray &effect) {
 void ReactiveLighting::stop(const QString &status) {
     const bool retry = !status.isEmpty() && restoreAttempts_ > 0;
     mode_ = Mode::Off;
+    graph_->setResourceMode(false);
     status_ = retry ? tr("%1 Trying again…").arg(status) : status;
     startup_.stop();
     tick_.stop();

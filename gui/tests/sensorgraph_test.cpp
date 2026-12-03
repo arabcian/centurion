@@ -238,6 +238,16 @@ int main(int argc, char **argv) {
     check(toggle && toggle->isChecked(), "the switch shows the graph on");
     toggle->click();
     check(graph->compose(screen) == screen, "switching the graph off leaves the effect on every key in the next frame");
+    graph->setResourceMode(true);
+    const auto white = effect(84, "ffffff");
+    frame = run(*graph, white, [&](const QByteArray &f) { return litPairs(f, cpu, blue) == 2; });
+    QByteArray expected = white;
+    for (const auto *column : {&cpu, &gpu})
+        for (int row = 0; row < 2; ++row)
+            for (int lamp : column->pairs[row]) expected.replace(6 * lamp, 6, blue);
+    check(frame == expected, "resource mode paints only active sensor cells over white");
+    graph->setResourceMode(false);
+    check(!toggle->isChecked() && !graph->config().enabled, "resource mode preserves the saved overlay switch");
     toggle->click();
     frame = run(*graph, screen, [&](const QByteArray &f) { return litPairs(f, cpu, blue) == 2; });
     check(litPairs(frame, cpu, blue) == 2 && litPairs(frame, gpu, blue) == 2 && graph->config().sensors[0].slot == five,

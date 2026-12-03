@@ -33216,6 +33216,10 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Gölge tiyatrosu</translation>
     </message>
     <message>
+        <source>Resource Reactive</source>
+        <translation>Kaynağa duyarlı</translation>
+    </message>
+    <message>
         <source>Depth of field</source>
         <translation>Alan derinliği</translation>
     </message>
