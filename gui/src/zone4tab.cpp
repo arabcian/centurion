@@ -1,6 +1,7 @@
 #include "zone4tab.h"
 #include "zone4canvas.h"
 #include "lighting.h"
+#include "lightingaccess.h"
 #include "theme.h"
 #include <QColorDialog>
 #include <QComboBox>
@@ -23,7 +24,7 @@ static QString storePath() {
            + QStringLiteral("/centurion/zone4.ini");
 }
 
-Zone4Tab::Zone4Tab(QWidget *parent) : QWidget(parent) {
+Zone4Tab::Zone4Tab(LightingAccess &access, QWidget *parent) : QWidget(parent), access_(access) {
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(8, 6, 8, 6);
     v->setSpacing(5);
@@ -121,6 +122,7 @@ Zone4Tab::Zone4Tab(QWidget *parent) : QWidget(parent) {
     connect(effect_, &QComboBox::currentIndexChanged, this, [this] { syncEnabled(); });
     connect(apply_, &QPushButton::clicked, this, [this] { apply(false); });
     connect(off_, &QPushButton::clicked, this, [this] { apply(true); });
+    connect(&access_, &LightingAccess::changed, this, &Zone4Tab::syncEnabled);
 
     load();
     for (int i = 0; i < 4; ++i) paintZone(i);
@@ -141,10 +143,10 @@ void Zone4Tab::reflowZones() {
 }
 
 void Zone4Tab::editZone(int i) {
-    if(busy_ || i<0 || i>=4) return;
+    if(busy_ || !access_.granted() || i<0 || i>=4) return;
     canvas_->selectZone(i);
     const QColor c=QColorDialog::getColor(colors_[i],this,tr("Zone %1 colour").arg(i+1));
-    if(c.isValid() && !busy_){colors_[i]=c;paintZone(i);}
+    if(c.isValid() && !busy_ && access_.granted()){colors_[i]=c;paintZone(i);}
 }
 
 void Zone4Tab::paintZone(int i) {
@@ -167,11 +169,12 @@ void Zone4Tab::syncEnabled() {
     directionLabel_->setVisible(dir);
     direction_->setVisible(dir);
     zonesLabel_->setVisible(colors);
-    for (QPushButton *b : zone_) {b->setVisible(colors);b->setEnabled(!busy_);}
-    canvasHost_->setVisible(colors);canvasHost_->setEnabled(!busy_);
-    for(auto *control:{effect_,brightness_,speed_,direction_})control->setEnabled(!busy_);
-    apply_->setEnabled(!busy_);
-    off_->setEnabled(!busy_);
+    const bool editable = !busy_ && access_.granted();
+    for (QPushButton *b : zone_) {b->setVisible(colors);b->setEnabled(editable);}
+    canvasHost_->setVisible(colors);canvasHost_->setEnabled(editable);
+    for(auto *control:{effect_,brightness_,speed_,direction_})control->setEnabled(editable);
+    apply_->setEnabled(editable);
+    off_->setEnabled(editable);
 }
 
 void Zone4Tab::load() {
@@ -198,7 +201,7 @@ void Zone4Tab::save() const {
 }
 
 void Zone4Tab::apply(bool off) {
-    if (busy_) return;
+    if (busy_ || !access_.granted()) return;
     QJsonObject req{{"op", "z4_set"}};
     if (off) {
         req["effect"] = "off";
@@ -223,5 +226,5 @@ void Zone4Tab::apply(bool off) {
         }
         if (!off) save();
         status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::OK, off ? QStringLiteral("Lights off") : tr("Sent to controller; readback unavailable")));
-    });
+    }, &access_);
 }

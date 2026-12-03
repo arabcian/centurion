@@ -155,19 +155,20 @@ Shows kernel parameters that help (ASPM, THP, amdgpu mask…) as copy-paste text
 
 Spectrum saves the keyboard layout after the first successful read. Later visits can show a grey, read-only preview while Centurion is locked or keyboard access is unavailable. Ordinary reloads reuse the saved map for the same controller. Use **Detect layout again** after replacing the keyboard.
 
+Use **Enable administrator rights** in the Lighting tab or under **Keyboard Lighting** in the tray to change built-in or live effects. Closing the main window releases the rights. A grant from the tray expires one minute after the menu closes. An already running live effect stays on when the controls lock again.
+
 1. Pick one of the 6 hardware **profiles**.
 2. Select keys: click, drag, Ctrl / Shift to add.
 3. **Paint selection** (static colour) or add an **effect** (colour change, pulse, wave, rain, ripple, type lighting, rainbow…) with speed, direction, colours.
 4. **Apply to profile** writes it to the keyboard (limit: 960 bytes, shown under the editor). *Revert* discards edits; *Factory reset profile* restores defaults.
-5. **Brightness (0–9)** and **Lid logo** apply immediately. Tray: *Keyboard Lighting*. Scenes can set profile + brightness.
+5. **Brightness (0–9)** and **Lid logo** apply immediately. In the tray, profiles and brightness are in **Keyboard Lighting → Built-in effects**. Scenes can set profile + brightness.
 
 Apply when finished — do not apply in a loop (writes go to non-volatile memory).
 
 **4-zone RGB keyboards** (older Legion 5 / LOQ / IdeaPad Gaming) get a smaller Lighting tab: effect (static, breath, wave, smooth), brightness, speed and four zone colours, then **Apply**. The keyboard cannot be read back, so the tab shows what it applied last.
 
-On keyboards with a supported **LampArray** interface, select **Live lighting** in the Lighting tab or tray.
-Centurion remembers the effect and starts it again at the next launch, at login too (choose **Off** to stop that); if the
-sound server or the password prompt is not ready yet, it tries again for a few seconds before it reports a problem.
+On keyboards with a supported **LampArray** interface, select **Live lighting** in the Lighting tab or open **Keyboard Lighting → Live lighting** in the tray for audio and screen effects.
+Centurion remembers the last effect and resumes it after you unlock lighting at the next launch. Choose **Off** to restore the built-in effect and clear the saved choice. If the sound server is still starting, Centurion retries for a few seconds.
 
 - No key goes dark while an effect runs: a key the effect leaves unlit glows dimly in the complement of the colour the
   effect paints there (screen effects: in the picture's leading colour). Quiet playback is raised automatically, up to
@@ -176,7 +177,7 @@ sound server or the password prompt is not ready yet, it tries again for a few s
   a new screen picture arrives.
 
 - **Audio reactive** uses the default playback monitor and turns the keyboard into a 16-band graphic equalizer: rainbow bars rise from the bottom row, each capped by a peak marker in the complementary colour (four-zone keyboards show four coloured zones). Install `parec` (PulseAudio tools) and use PulseAudio or PipeWire's PulseAudio-compatible server.
-- **Screen color sync** samples the primary screen on X11. On Wayland it uses the desktop's ScreenCast portal and needs `gst-launch-1.0` with GStreamer's PipeWire element (`pipewiresrc`: Arch `gst-plugin-pipewire`, Debian / Ubuntu `gstreamer1.0-pipewire` and `gstreamer1.0-tools`, Fedora `pipewire-gstreamer`, Gentoo `media-video/pipewire[gstreamer]`). The desktop asks which screen to share **the first time only**: Centurion asks the portal to remember the choice and keeps its token in `~/.config/centurion/screen-restore-token` (readable by you only), so the effect starts silently at the next launch, at login too. Delete that file to be asked again, or revoke the permission in the desktop's settings. The desktop asks again whenever it can no longer restore the choice (the screen is gone, the permission was withdrawn). Only monitors are offered. Sway and other wlroots desktops need no token: set `chooser_type=none` and `output_name=<screen>` under `[screencast]` in `~/.config/xdg-desktop-portal-wlr/config`. Without GStreamer, a build with Qt Multimedia 6.8 or newer uses Qt's own capture, which asks every time (`CENTURION_SCREEN_BACKEND=qt` forces it). The screen modes favour coloured details over grey areas and saturate and brighten the colours for the LEDs.
+- **Screen color sync** samples the primary screen on X11. On Wayland it uses the desktop's ScreenCast portal and needs `gst-launch-1.0` with GStreamer's PipeWire element (`pipewiresrc`: Arch `gst-plugin-pipewire`, Debian / Ubuntu `gstreamer1.0-pipewire` and `gstreamer1.0-tools`, Fedora `pipewire-gstreamer`, Gentoo `media-video/pipewire[gstreamer]`). Centurion asks the portal to remember the chosen monitor and keeps its token in `~/.config/centurion/screen-restore-token` (readable by you only). After you unlock lighting, the saved effect can resume with the remembered monitor. Delete that file to be asked again, or revoke the permission in the desktop's settings. The desktop asks again whenever it can no longer restore the choice (the screen is gone, the permission was withdrawn). Only monitors are offered. Sway and other wlroots desktops need no token: set `chooser_type=none` and `output_name=<screen>` under `[screencast]` in `~/.config/xdg-desktop-portal-wlr/config`. Without GStreamer, a build with Qt Multimedia 6.8 or newer uses Qt's own capture, which asks every time (`CENTURION_SCREEN_BACKEND=qt` forces it). The screen modes favour coloured details over grey areas and saturate and brighten the colours for the LEDs.
 - **Bass bloom** expands a glow from the keyboard center as bass gets louder, shading from a pink core to a blue rim, with treble sparks. **Screen edge glow** follows the bottom strip of the display across the keyboard.
 - **Sound loom** scrolls a short history of bass, mids and treble across the keys as three threads in contrasting colours. **Stereo wings** opens two complementary wings (cyan to violet on the left, amber to magenta on the right), following each playback channel independently. The audio effects' colours keep turning, faster while the music is loud.
 - **Motion embers** catches moving objects in their screen colours and lets their trails cool down. **Stained glass** picks a leading hue in each screen region, bringing coloured accents through muted backgrounds.

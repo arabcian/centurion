@@ -1,9 +1,11 @@
 #include "reactivelighting.h"
 #include "consolelog.h"
+#include "lightingaccess.h"
 #include "privileged.h"
 #include "screenportal.h"
 #include "simulationguard.h"
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
@@ -64,7 +66,7 @@ QSettings guiSettings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
 }
 
-// A restored effect can start before the sound server or the authorization agent at login.
+// The sound server or capture portal can still be starting when lighting is unlocked.
 // It gets this many more tries, this far apart, before the failure is reported.
 constexpr int RestoreRetries = 5;
 constexpr int RestoreDelayMs = 1000, RestoreRetryMs = 3000;
@@ -100,7 +102,8 @@ struct ReactiveLighting::ScreenCapture {
 #endif
 };
 
-ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent), rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()) {
+ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
+    : QObject(parent), access_(access), rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()) {
     startup_.setSingleShot(true);
     stopTimer_.setSingleShot(true);
     restore_.setSingleShot(true);
@@ -126,13 +129,25 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent), rotateCol
         }
     });
     connect(&restore_, &QTimer::timeout, this, [this] {
-        if (restoreAttempts_ <= 0 || mode_ != Mode::Off) return;
+        if (!access_.granted() || restoreAttempts_ <= 0 || mode_ != Mode::Off) return;
         if (stopping()) {
             restore_.start(500);  // the previous attempt's helper is still putting the keyboard back
             return;
         }
         --restoreAttempts_;
         start(saved_);
+    });
+    connect(&access_, &LightingAccess::changed, this, [this] {
+        if (!access_.granted()) {
+            restore_.stop();
+            // A running effect can stay on while locked; an unfinished start has no grant.
+            if (mode_ != Mode::Off && layout_.lamps.isEmpty()) stop({});
+            if (restoreAttempts_ > 0) status_ = tr("Unlock keyboard lighting to resume the saved effect.");
+        } else if (restoreAttempts_ > 0 && mode_ == Mode::Off && !restore_.isActive()) {
+            status_ = tr("Starting the saved live lighting effect…");
+            restore_.start(RestoreDelayMs);
+        }
+        Q_EMIT changed();
     });
     // Audio frames are drawn as soon as new samples arrive (readAudio); the tick keeps fades
     // and screen animations running when no new input comes.
@@ -155,7 +170,7 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent), rotateCol
     connect(helper_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus exitStatus) {
         readHelper();
         stopTimer_.stop();
-        if (mode_ != Mode::Off && retryWithAuthorization_) {
+        if (mode_ != Mode::Off && retryWithAuthorization_ && access_.granted()) {
             retryWithAuthorization_ = false;
             const QString pkexec = privileged::pkexecPath();
             if (pkexec.isEmpty()) {
@@ -172,12 +187,12 @@ ReactiveLighting::ReactiveLighting(QObject *parent) : QObject(parent), rotateCol
             return;
         }
         if (mode_ != Mode::Off) {
-            // 126: the password dialog was dismissed. Do not ask again behind the user's back.
-            if (usingPkexec_ && code == 126) restoreAttempts_ = 0;
-            if (usingPkexec_ && (code == 126 || code == 127))
+            if (usingPkexec_ && (code == 126 || code == 127)) {
+                restoreAttempts_ = 0;
                 stop(tr("Live lighting authorization was cancelled or denied."));
-            else
+            } else {
                 stop(tr("The lighting helper disconnected."));
+            }
         }
         else if (code != 0 || exitStatus != QProcess::NormalExit) {
             if (status_.isEmpty()) {
@@ -260,6 +275,10 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
     layout->addWidget(rotate);
     layout->addWidget(status, 1);
     connect(rotate, &QCheckBox::toggled, this, [this](bool enabled) {
+        if (!access_.granted() || stopping()) {
+            Q_EMIT changed();
+            return;
+        }
         rotateColors_ = enabled;
         guiSettings().setValue(QLatin1String(RotateColorsKey), enabled);
         screenDirty_ = true;
@@ -270,7 +289,8 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
         const QSignalBlocker blocked(select), blockRotation(rotate);
         rotate->setChecked(rotateColors_);
         select->setCurrentIndex(select->findData(int(mode_)));
-        select->setEnabled(!stopping());
+        select->setEnabled(access_.granted() && !stopping());
+        rotate->setEnabled(access_.granted() && !stopping());
         auto *items = qobject_cast<QStandardItemModel *>(select->model());
         for (int i = 0; i < select->count(); ++i)
             items->item(i)->setEnabled(modeAvailable(static_cast<Mode>(select->itemData(i).toInt())));
@@ -281,13 +301,27 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
     return row;
 }
 
-void ReactiveLighting::addMenuActions(QMenu *menu, const QIcon &icon) {
-    auto *live = menu->addMenu(icon, tr("Live lighting"));
-    for (const auto &[mode, name] : modes()) {
-        auto *action = live->addAction(name, this, [this, mode] { select(mode); });
+void ReactiveLighting::addMenuActions(QMenu *menu) {
+    auto *off = menu->addAction(tr("Live effects off"), this, [this] { select(Mode::Off); });
+    menu->addSeparator();
+    auto *audio = menu->addMenu(QIcon::fromTheme(QStringLiteral("audio-volume-high")), tr("Audio effects"));
+    auto *screen = menu->addMenu(QIcon::fromTheme(QStringLiteral("video-display")), tr("Screen effects"));
+    auto *group = new QActionGroup(menu);
+    const auto bind = [this, group](QAction *action, Mode mode) {
+        group->addAction(action);
         action->setCheckable(true);
-        action->setChecked(mode == mode_);
-        action->setEnabled(mode != mode_ && modeAvailable(mode) && !stopping());
+        const auto refresh = [this, action, mode] {
+            action->setChecked(mode == mode_);
+            action->setEnabled(access_.granted() && !stopping() && modeAvailable(mode));
+        };
+        connect(this, &ReactiveLighting::changed, action, refresh);
+        refresh();
+    };
+    bind(off, Mode::Off);
+    for (const auto &[mode, name] : modes()) {
+        if (mode == Mode::Off) continue;
+        auto *category = usesAudio(mode) ? audio : screen;
+        bind(category->addAction(name, this, [this, mode] { select(mode); }), mode);
     }
 }
 
@@ -301,15 +335,19 @@ void ReactiveLighting::restoreSaved() {
     if (saved == std::end(ModeNames) || saved->first == Mode::Off || mode_ != Mode::Off) return;
     saved_ = saved->first;
     restoreAttempts_ = RestoreRetries + 1;
-    status_ = tr("Starting the saved live lighting effect…");
-    restore_.start(RestoreDelayMs);
+    if (access_.granted()) {
+        status_ = tr("Starting the saved live lighting effect…");
+        restore_.start(RestoreDelayMs);
+    } else {
+        status_ = tr("Unlock keyboard lighting to resume the saved effect.");
+    }
     Q_EMIT changed();
 }
 
-// A choice from the Lighting tab or the tray. Once the effect runs (or for Off) it is saved, and
-// the next launch starts it again.
+// A choice from the Lighting tab or the tray. Save it after the helper starts streaming.
 void ReactiveLighting::select(Mode mode) {
-    const bool restoring = restore_.isActive();
+    if (!access_.granted() || stopping()) return;
+    const bool restoring = restoreAttempts_ > 0;
     restore_.stop();
     restoreAttempts_ = 0;
     start(mode);
@@ -317,13 +355,17 @@ void ReactiveLighting::select(Mode mode) {
         status_.clear();  // the pending restore's message
         Q_EMIT changed();
     }
-    if (mode != mode_) return;
+    if (mode == mode_ && (mode == Mode::Off || !layout_.lamps.isEmpty())) remember(mode);
+}
+
+void ReactiveLighting::remember(Mode mode) {
     const auto *entry = std::find_if(std::begin(ModeNames), std::end(ModeNames),
                                      [mode](const auto &named) { return named.first == mode; });
     if (entry != std::end(ModeNames)) guiSettings().setValue(QLatin1String(SavedModeKey), QLatin1String(entry->second));
 }
 
 void ReactiveLighting::start(Mode mode) {
+    if (!access_.granted()) return;
     if (mode == Mode::Off) {
         if (mode_ != Mode::Off) stop({});
         return;
@@ -404,7 +446,7 @@ void ReactiveLighting::start(Mode mode) {
 }
 
 void ReactiveLighting::startHelper() {
-    if (helper_->state() != QProcess::NotRunning || mode_ == Mode::Off) return;
+    if (!access_.granted() || helper_->state() != QProcess::NotRunning || mode_ == Mode::Off) return;
     startup_.start(10000);
     helper_->start(privileged::helperPath(QStringLiteral("lighting-helper")),
                   {QStringLiteral("stream"), QStringLiteral("--layout")});
@@ -432,7 +474,7 @@ void ReactiveLighting::readHelper() {
             continue;
         }
         if (!reply.value("ok").toBool()) {
-            if (reply.value("denied").toBool() && layout_.lamps.isEmpty() && !usingPkexec_
+            if (reply.value("denied").toBool() && layout_.lamps.isEmpty() && !usingPkexec_ && access_.granted()
                 && !simulationguard::active.load() && !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) {
                 retryWithAuthorization_ = true;
                 continue;
@@ -450,6 +492,7 @@ void ReactiveLighting::readHelper() {
                 tick_.setInterval(std::min(layout_.intervalMs, 250));
                 startup_.stop();
                 restoreAttempts_ = 0;
+                remember(mode_);
                 status_.clear();
                 if (usesScreen(mode_)) captureScreen();
                 Q_EMIT changed();

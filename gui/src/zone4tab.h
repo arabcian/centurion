@@ -8,6 +8,7 @@
 #include <array>
 
 class QComboBox;
+class LightingAccess;
 class Zone4Canvas;
 class QLabel;
 class QGridLayout;
@@ -16,7 +17,7 @@ class QPushButton;
 class Zone4Tab : public QWidget {
     Q_OBJECT
 public:
-    explicit Zone4Tab(QWidget *parent = nullptr);
+    explicit Zone4Tab(LightingAccess &access, QWidget *parent = nullptr);
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -29,6 +30,7 @@ private:
     void editZone(int i);
     void apply(bool off);
 
+    LightingAccess &access_;
     std::array<QColor, 4> colors_{QColor("#ffffff"), QColor("#ffffff"), QColor("#ffffff"), QColor("#ffffff")};
     std::array<QPushButton *, 4> zone_{};
     QGridLayout *zonesLayout_=nullptr;

@@ -1,5 +1,6 @@
 #include "lighting.h"
 #include "consolelog.h"
+#include "lightingaccess.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -310,10 +311,14 @@ static void runDirect(const QJsonObject &req, QObject *ctx, privileged::Callback
     timer->start(DIRECT_TIMEOUT_MS);
 }
 
-void run(const QJsonObject &req, QObject *ctx, privileged::Callback cb, bool elevate) {
+void run(const QJsonObject &req, QObject *ctx, privileged::Callback cb, LightingAccess *access) {
     QPointer<QObject> guard(ctx);
-    runDirect(req, ctx, [req, guard, cb, elevate](const privileged::Result &r) {
-        if (elevate && r.reached && r.json.value("denied").toBool() && guard) {
+    const QPointer<LightingAccess> sessionOwner(access);
+    const auto session = access ? access->session() : 0;
+    const bool fromScene = !access;
+    runDirect(req, ctx, [req, guard, cb, fromScene, sessionOwner, session](const privileged::Result &r) {
+        const bool canElevate = fromScene || (session && sessionOwner && sessionOwner->session() == session);
+        if (canElevate && r.reached && r.json.value("denied").toBool() && guard) {
             privileged::runUntilExit(privileged::helperPath(QStringLiteral("lighting-helper")), req, guard.data(), cb, 60000);
             return;
         }

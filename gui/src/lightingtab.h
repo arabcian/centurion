@@ -7,6 +7,7 @@
 #include "kblayout.h"
 #include "canvasviewport.h"
 #include "lighting.h"
+#include "lightingaccess.h"
 #include <QPainterPath>
 #include <QElapsedTimer>
 #include <QSet>
@@ -79,7 +80,7 @@ private:
 class LightingTab : public QWidget {
     Q_OBJECT
 public:
-    explicit LightingTab(QWidget *parent = nullptr);
+    explicit LightingTab(LightingAccess &access, QWidget *parent = nullptr);
 
     bool ready() const { return ready_; }
     bool busy() const { return busy_; }
@@ -91,15 +92,10 @@ public:
     void activateProfile(int p);
     void setBrightness(int b);
     void setLightsOn(bool on);  // off = brightness 0; on = last non-zero level
-    void reload(bool elevate = false, bool detectLayout = false);
-    bool adminGranted() const { return adminGranted_; }
-    /// Asks for administrator rights now and reads the keyboard through them (Lighting banner, tray).
-    void grantAdmin();
-    /// Drops the rights: the tab stops using pkexec until the next grant. No-op when none were granted.
-    void releaseAdmin();
+    void reload(bool detectLayout = false);
     bool hasUnappliedChanges() const { return dirty(); }
     /// Something else (scene, tray) changed the device: re-read unless edits are pending.
-    void refreshIfClean() { if (ready_ && !busy_ && !dirty()) reload(false); }
+    void refreshIfClean() { if (ready_ && !busy_ && !dirty()) reload(); }
 
 Q_SIGNALS:
     void stateChanged();
@@ -112,7 +108,7 @@ private:
     void buildUi();
     void setBusy(bool b);
     void showStatus(const QString &msg, const char *color = nullptr);
-    void showBanner(const QString &msg, bool offerElevate);
+    void showBanner(const QString &msg);
     bool applyState(const QJsonObject &j, bool requireKeyMap);
     void showZone4Preview();
     void sendSet(const QJsonObject &fields, const QString &what);
@@ -142,6 +138,7 @@ private:
     int current() const;
     QSet<int> zoneKeys(lighting::Zone z) const;
 
+    LightingAccess &access_;
     lighting::KeyMap map_;
     int mapProduct_ = 0;
     QList<kblayout::Key> phys_;      // empty → draw the controller matrix
@@ -153,13 +150,11 @@ private:
     QPushButton *undo_ = nullptr, *redo_ = nullptr;
     int active_ = 0, editProfile_ = 0, brightness_ = 0, lastOn_ = 5;
     bool logo_ = false, ready_ = false, busy_ = false, filling_ = false;
-    bool adminGranted_ = false;  // "Use administrator rights" succeeded: later reloads go through pkexec too
-    bool adminReadPending_ = false, discardAdminRead_ = false;
     QColor paint_ = QColor(0xe0, 0xa4, 0x58);
 
     QLabel *banner_, *status_, *brightLabel_, *selLabel_, *budget_, *keysLabel_;
     QLabel *layoutNote_;
-    QPushButton *elevate_, *apply_, *revert_, *reset_, *reloadBtn_;
+    QPushButton *apply_, *revert_, *reset_, *reloadBtn_;
     QPushButton *detectLayout_;
     QComboBox *profile_;
     QSlider *bright_;

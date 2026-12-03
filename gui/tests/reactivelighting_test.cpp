@@ -1,10 +1,14 @@
 #include "../src/reactivelighting.h"
+#include "../src/lightingaccess.h"
+#include "../src/privileged.h"
 
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QFile>
+#include <QJsonDocument>
 #include <QLabel>
+#include <QMenu>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QThread>
@@ -17,6 +21,19 @@ static QString testDirectory;
 namespace privileged {
 QString helperPath(const QString &name) { return testDirectory + '/' + name; }
 QString pkexecPath() { return helperPath(QStringLiteral("pkexec")); }
+QString Result::message() const { return error; }
+void runUntilExit(const QString &helper, const QJsonObject &payload, QObject *context, Callback callback,
+                  int, std::function<void()>, std::uint64_t) {
+    auto *process = new QProcess(context);
+    QObject::connect(process, &QProcess::finished, context, [process, callback](int code) {
+        const auto reply = QJsonDocument::fromJson(process->readAllStandardOutput()).object();
+        process->deleteLater();
+        callback({code == 0, reply, {}});
+    });
+    process->start(pkexecPath(), {QStringLiteral("--disable-internal-agent"), helper});
+    process->write(QJsonDocument(payload).toJson(QJsonDocument::Compact));
+    process->closeWriteChannel();
+}
 }
 
 static void check(bool ok, const char *message) {
@@ -73,10 +90,19 @@ while True:
     time.sleep(0.02)
 )");
     script("pkexec", R"(#!/usr/bin/python3
-import os, pathlib, sys
+import json, os, pathlib, sys, time
 assert sys.argv[1] == "--disable-internal-agent"
-assert sys.argv[3:] == ["stream", "--layout"]
 directory = pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"])
+if len(sys.argv) == 3:
+    assert json.load(sys.stdin) == {"op": "authorize"}
+    with (directory / "grant").open("a") as calls:
+        calls.write("1")
+    if os.environ.get("CENTURION_TEST_CANCEL_AUTH"):
+        sys.exit(126)
+    time.sleep(0.1)
+    print('{"ok":true}', flush=True)
+    sys.exit(0)
+assert sys.argv[3:] == ["stream", "--layout"]
 with (directory / "authorized").open("a") as calls:
     calls.write("1")
 if os.environ.get("CENTURION_TEST_CANCEL_AUTH"):
@@ -100,14 +126,46 @@ for line in sys.stdin:
 print('{"ok":true,"frames":1}', flush=True)
 )");
 
-    ReactiveLighting controller;
+    const auto framePath = testDirectory + "/frame";
+    const auto eofPath = testDirectory + "/eof";
+    const auto authPath = testDirectory + "/authorized";
+    const auto grantPath = testDirectory + "/grant";
+    LightingAccess access;
+    const auto grant = [&] {
+        access.grant();
+        check(waitFor([&] { return access.granted(); }), "administrator authorization unlocks the controls");
+    };
+    ReactiveLighting controller(access);
     QWidget parent;
     auto *select = controller.controls(&parent)->findChild<QComboBox *>();
     auto *rotation = parent.findChild<QCheckBox *>();
+    QMenu live;
+    controller.addMenuActions(&live);
+    auto *audioMenu = live.actions().at(2)->menu();
+    auto *screenMenu = live.actions().at(3)->menu();
+    check(audioMenu && audioMenu->title() == "Audio effects" && screenMenu && screenMenu->title() == "Screen effects",
+          "tray groups effects by capture source");
+    auto *audioAction = audioMenu->actions().first();
+    check(!select->isEnabled() && !rotation->isEnabled() && !audioAction->isEnabled(), "lighting starts locked");
+    select->activated(1);
+    audioAction->trigger();
+    rotation->setChecked(false);
+    check(select->currentIndex() == 0 && rotation->isChecked() && !QFile::exists(framePath) && !QFile::exists(grantPath),
+          "locked controls cannot change an effect, change its colors, or open an authorization dialog");
+    qputenv("CENTURION_TEST_CANCEL_AUTH", "1");
+    access.grant();
+    check(waitFor([&] { return !access.pending(); }) && !access.granted() && !select->isEnabled(),
+          "cancelling authorization leaves both controls locked");
+    qunsetenv("CENTURION_TEST_CANCEL_AUTH");
+    access.grant();
+    access.release();
+    check(waitFor([&] { return !access.pending(); }) && !access.granted() && !audioAction->isEnabled(),
+          "a late authorization response cannot unlock a released session");
+    grant();
     check(rotation && rotation->isChecked(), "full-wheel rotation defaults on");
     rotation->click();
     {
-        ReactiveLighting restored;
+        ReactiveLighting restored(access);
         QWidget page;
         auto *choice = restored.controls(&page)->findChild<QCheckBox *>();
         check(choice && !choice->isChecked(), "original colours preference survives a relaunch");
@@ -115,10 +173,11 @@ print('{"ok":true,"frames":1}', flush=True)
     rotation->click();
     check(select && select->currentIndex() == 0, "live lighting is off at startup");
     check(!QFile::exists(testDirectory + "/frame"), "no capture before opt-in");
-    select->activated(1);
+    audioAction->trigger();
     check(waitFor([] { return QFile::exists(testDirectory + "/frame"); }), "audio flows to helper in lamp format");
     check(select->currentIndex() == 1, "audio mode selected");
     check(saved() == "audio", "the running effect is remembered");
+    check(audioAction->isChecked(), "tray marks the running effect");
     check(waitFor([&] {
         for (auto *label : parent.findChildren<QLabel *>())
             if (label->text().startsWith("Waiting for sound")) return true;
@@ -136,15 +195,20 @@ print('{"ok":true,"frames":1}', flush=True)
     select->activated(2);
     check(select->currentIndex() == 1, "a second capture cannot replace a live session");
     check(saved() == "audio", "a refused choice is not remembered");
+    access.release();
+    check(!select->isEnabled() && !rotation->isEnabled() && !live.actions().first()->isEnabled(),
+          "releasing rights also locks an active stream's controls");
+    select->activated(select->findText("Sound loom"));
+    select->activated(0);
+    check(select->currentIndex() == 1 && !QFile::exists(eofPath) && saved() == "audio",
+          "the running effect stays selected while locked");
+    grant();
     select->activated(0);
     check(waitFor([&] { return QFile::exists(testDirectory + "/eof") && select->isEnabled(); }),
           "Off closes the stream and waits for a graceful helper exit");
     check(select->currentIndex() == 0, "capture mode resets after stop");
     check(saved() == "off", "Off is remembered");
-    const auto framePath = testDirectory + "/frame";
-    const auto eofPath = testDirectory + "/eof";
-    const auto authPath = testDirectory + "/authorized";
-    check(!QFile::exists(authPath), "direct access does not invoke pkexec");
+    check(!QFile::exists(authPath), "streaming with direct hardware access needs no further authorization");
     check(QFile::remove(framePath) && QFile::remove(eofPath), "reset frame and EOF markers");
     qputenv("CENTURION_TEST_NEEDS_AUTH", "1");
     select->activated(1);
@@ -160,7 +224,7 @@ print('{"ok":true,"frames":1}', flush=True)
     qputenv("CENTURION_TEST_CANCEL_AUTH", "1");
     select->activated(1);
     check(waitFor([&] { return !failure.isEmpty() && select->isEnabled(); }), "cancelled authorization returns to Off");
-    check(failure.contains("cancelled or denied") && select->currentIndex() == 0 && !QFile::exists(framePath),
+    check(failure.contains("cancelled or denied") && select->currentIndex() == 0 && !QFile::exists(framePath) && saved() == "off",
           "cancelled authorization reports its cause without streaming");
     qunsetenv("CENTURION_TEST_NEEDS_AUTH");
     qunsetenv("CENTURION_TEST_CANCEL_AUTH");
@@ -173,16 +237,20 @@ print('{"ok":true,"frames":1}', flush=True)
     select->activated(0);
     check(waitFor([&] { return QFile::exists(eofPath) && select->isEnabled(); }), "effect restores on EOF");
 
-    // The next launch starts the saved effect by itself.
+    // The next launch resumes the saved effect after administrator authorization.
     settings.setValue(QStringLiteral("lighting/live_mode"), QStringLiteral("spiral-rainbow"));
     settings.sync();
     check(QFile::remove(framePath) && QFile::remove(eofPath), "reset markers before restore");
     {
-        ReactiveLighting relaunched;
+        LightingAccess launchAccess;
+        ReactiveLighting relaunched(launchAccess);
         QWidget page;
         auto *choice = relaunched.controls(&page)->findChild<QComboBox *>();
         relaunched.restoreSaved();
-        check(waitFor([&] { return QFile::exists(framePath); }), "the saved effect starts at launch without a click");
+        waitFor([] { return false; }, 1200);
+        check(!QFile::exists(framePath) && !choice->isEnabled(), "a saved effect never starts while locked");
+        launchAccess.grant();
+        check(waitFor([&] { return QFile::exists(framePath); }), "the saved effect resumes after unlocking");
         check(choice->currentText() == "Spiral rainbow", "the restored effect is shown as selected");
         choice->activated(0);
         check(waitFor([&] { return QFile::exists(eofPath) && choice->isEnabled(); }), "a restored effect stops on Off");
@@ -194,7 +262,7 @@ print('{"ok":true,"frames":1}', flush=True)
     settings.sync();
     check(QFile::remove(framePath) && QFile::remove(eofPath), "reset markers before a cancelled restore");
     {
-        ReactiveLighting relaunched;
+        ReactiveLighting relaunched(access);
         QWidget page;
         auto *choice = relaunched.controls(&page)->findChild<QComboBox *>();
         relaunched.restoreSaved();
@@ -208,7 +276,7 @@ print('{"ok":true,"frames":1}', flush=True)
     settings.sync();
     qputenv("CENTURION_TEST_PAREC_FAILURES", "1");
     {
-        ReactiveLighting relaunched;
+        ReactiveLighting relaunched(access);
         QWidget page;
         auto *choice = relaunched.controls(&page)->findChild<QComboBox *>();
         QString notice;

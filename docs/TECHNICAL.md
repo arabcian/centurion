@@ -374,8 +374,8 @@ backlight is a level selector on Home (the kernel's `platform::kbd_backlight`).
   fit one 960-byte report (shown under the editor): about 36 distinct colours
   when every light is used. Writes land in the controller's non-volatile
   store — apply when done, not in a loop.
-- **Brightness (0–9) and the lid logo** apply immediately; the tray has
-  *Keyboard Lighting* (profile, brightness, lights off) and scenes can set a
+- **Brightness (0–9) and the lid logo** apply immediately. The tray has
+  *Keyboard Lighting → Built-in effects* (profile, brightness, lights off) and scenes can set a
   profile and brightness.
 - **Not available:** Audio bounce/ripple and Aurora (screen) sync need host
   processing that exists only in Windows; profiles containing them are shown
@@ -384,7 +384,10 @@ backlight is a level selector on Home (the kernel's `platform::kbd_backlight`).
 - **Live LampArray effects.** The Lighting tab and tray offer audio spectrum, bass bloom, screen sync,
   screen edge glow and spiral rainbow. Centurion renders them using
   the detected lamp positions and restores the hardware effect on Off.
-- **Access.** There is no udev `uaccess` rule: a process of the session must not be able to send
+- **Access.** The Lighting tab and tray share a session lock. Unlocking runs the lighting helper's
+  `authorize` request through pkexec before either set of controls can change the lighting. A saved
+  live effect waits for this authorization before resuming.
+  There is no udev `uaccess` rule: a process of the session must not be able to send
   arbitrary HID reports to the controller. `lighting-helper` is tried as the user first (it only
   succeeds if the node happens to be readable) and otherwise runs through pkexec (polkit action
   `com.centurion.lighting.write`: silent for a wheel/sudo admin at the machine, password for anyone

@@ -10,6 +10,7 @@
 #include "healthtab.h"
 #include "hometab.h"
 #include "inteltab.h"
+#include "lightingaccess.h"
 #include "lightingtab.h"
 #include "reactivelighting.h"
 #include "mainwindow.h"
@@ -19,6 +20,7 @@
 #include "ryzentab.h"
 #include "scenes.h"
 #include "theme.h"
+#include <QActionGroup>
 #include <QApplication>
 #include <algorithm>
 #include <QDateTime>
@@ -74,14 +76,25 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
     // Rebuilt on every open: profiles can change behind our back.
     connect(menu_, &QMenu::aboutToShow, this, &Tray::rebuild);
     // Keyboard administrator rights enabled from this menu end one minute after the menu closes.
-    adminRelease_.setSingleShot(true);
-    adminRelease_.setInterval(60 * 1000);
-    connect(&adminRelease_, &QTimer::timeout, this, [this] {
-        adminFromTray_ = false;
-        if (LightingTab *lt = win_->lighting()) lt->releaseAdmin();
-    });
-    connect(menu_, &QMenu::aboutToShow, &adminRelease_, &QTimer::stop);
-    connect(menu_, &QMenu::aboutToHide, this, [this] { if (adminFromTray_) adminRelease_.start(); });
+    if (auto *access = win_->lightingAccess()) {
+        adminRelease_.setSingleShot(true);
+        adminRelease_.setInterval(60 * 1000);
+        connect(&adminRelease_, &QTimer::timeout, access, &LightingAccess::release);
+        connect(menu_, &QMenu::aboutToShow, &adminRelease_, &QTimer::stop);
+        connect(menu_, &QMenu::aboutToHide, this, [this, access] {
+            if (adminFromTray_ && access->granted()) adminRelease_.start();
+        });
+        connect(access, &LightingAccess::changed, this, [this, access] {
+            if (!adminFromTray_ || access->pending()) return;
+            if (!access->granted()) {
+                adminFromTray_ = false;
+                adminRelease_.stop();
+            } else if (!menu_->isVisible()) {
+                adminRelease_.start();
+            }
+        });
+        connect(access, &LightingAccess::failed, this, [this](const QString &msg) { notify(tr("Keyboard lighting"), msg); });
+    }
     setContextMenu(menu_);
     connect(this, &QSystemTrayIcon::activated, this, [this](ActivationReason r) {
         if (r == Trigger || r == DoubleClick) toggleWindow();
@@ -291,6 +304,94 @@ QIcon sessionLockIcon(bool unlocked) {
     return glyphIcon(body.constData(), unlocked ? theme::OK : theme::ACCENT);
 }
 
+void Tray::addLightingMenu() {
+    auto *access = win_->lightingAccess();
+    if (!access) return;
+
+    auto *lights = menu_->addMenu(glyphIcon(glyph::KEYBOARD, theme::ACCENT), tr("Keyboard Lighting"));
+    auto *toggle = lights->addAction(QString(), this, [this, access] {
+        if (access->granted()) access->release();
+        else if (!access->pending()) {
+            adminFromTray_ = true;
+            access->grant();
+        }
+    });
+    const auto refreshToggle = [access, toggle] {
+        const bool granted = access->granted();
+        toggle->setText(access->pending() ? tr("Waiting for administrator authorization…")
+                        : granted ? tr("Release administrator rights") : tr("Enable administrator rights"));
+        toggle->setIcon(sessionLockIcon(granted));
+        toggle->setEnabled(!access->pending());
+    };
+    connect(access, &LightingAccess::changed, toggle, refreshToggle);
+    refreshToggle();
+    lights->addSeparator();
+
+    if (auto *lt = win_->lighting()) {
+        auto *builtIn = lights->addMenu(glyphIcon(glyph::SCENE, theme::FG_DIM), tr("Built-in effects"));
+        auto *noKeyboard = builtIn->addAction(tr("(keyboard not read — see the Lighting tab)"));
+        noKeyboard->setEnabled(false);
+        const auto refreshStatus = [access, lt, noKeyboard] {
+            noKeyboard->setVisible(access->granted() && !lt->ready() && !lt->busy());
+        };
+        connect(access, &LightingAccess::changed, noKeyboard, refreshStatus);
+        connect(lt, &LightingTab::stateChanged, noKeyboard, refreshStatus);
+        connect(builtIn, &QMenu::aboutToShow, noKeyboard, refreshStatus);
+        refreshStatus();
+        const auto addChoice = [this, access, lt](QMenu *menu, QActionGroup *group, const QString &label,
+                                                const auto &checked, const auto &apply) {
+            auto *choice = menu->addAction(label, this, apply);
+            group->addAction(choice);
+            choice->setCheckable(true);
+            const auto refresh = [access, lt, choice, checked] {
+                choice->setChecked(lt->ready() && checked());
+                choice->setEnabled(access->granted() && lt->ready() && !lt->busy());
+            };
+            connect(access, &LightingAccess::changed, choice, refresh);
+            connect(lt, &LightingTab::stateChanged, choice, refresh);
+            connect(menu, &QMenu::aboutToShow, choice, refresh);
+            refresh();
+        };
+        auto *profiles = new QActionGroup(builtIn);
+        for (int p = lighting::MIN_PROFILE; p <= lighting::MAX_PROFILE; ++p) {
+            addChoice(builtIn, profiles, tr("Profile %1").arg(p), [lt, p] { return p == lt->activeProfile(); },
+                      [this, lt, p] {
+                if (lt->hasUnappliedChanges()) {
+                    notify(tr("Keyboard lighting"), tr("The Lighting tab has changes not applied yet — apply or revert them first."));
+                    return;
+                }
+                lt->activateProfile(p);
+            });
+        }
+        builtIn->addSeparator();
+        auto *brightness = builtIn->addMenu(glyphIcon(glyph::SUN, theme::ACCENT), tr("Brightness"));
+        auto *levels = new QActionGroup(builtIn);
+        auto *off = builtIn->addAction(tr("Lights off"), this, [lt](bool checked) { lt->setLightsOn(!checked); });
+        off->setCheckable(true);
+        const auto refreshOff = [access, lt, off] {
+            off->setChecked(lt->ready() && lt->brightness() == 0);
+            off->setEnabled(access->granted() && lt->ready() && !lt->busy());
+        };
+        connect(access, &LightingAccess::changed, off, refreshOff);
+        connect(lt, &LightingTab::stateChanged, off, refreshOff);
+        connect(builtIn, &QMenu::aboutToShow, off, refreshOff);
+        refreshOff();
+        for (int b = 1; b <= lighting::MAX_BRIGHTNESS; ++b) {
+            addChoice(brightness, levels, QString::number(b), [lt, b] { return b == lt->brightness(); },
+                      [lt, b] { lt->setBrightness(b); });
+        }
+    }
+
+    if (auto *reactive = win_->reactiveLighting()) {
+        auto *live = lights->addMenu(glyphIcon(glyph::LIVE, theme::ACCENT), tr("Live lighting"));
+        reactive->addMenuActions(live);
+    }
+
+    if (lights->actions().size() > 2) lights->addSeparator();
+    lights->addAction(glyphIcon(glyph::TUNE, theme::FG_DIM), tr("Open lighting settings"), this,
+                      [this] { win_->showTab(QStringLiteral("Lighting")); });
+}
+
 /// Only when the user asks: one GET of the latest GitHub release, nothing sent but the request itself.
 [[maybe_unused]] static void checkForUpdates() {
     static const QString releases = QStringLiteral("https://github.com/arabcian/centurion/releases");
@@ -470,55 +571,7 @@ void Tray::rebuild() {
     });
     om->setEnabled(!opt->busy());
 
-    if (auto *reactive = win_->reactiveLighting()) reactive->addMenuActions(menu_, glyphIcon(glyph::LIVE, theme::ACCENT));
-
-    // Keyboard lighting (Spectrum controller) — immediate, no cooldown needed.
-    if (LightingTab *lt = win_->lighting()) {
-        QMenu *lm = menu_->addMenu(glyphIcon(glyph::KEYBOARD, theme::FG_DIM), tr("Keyboard Lighting"));
-        // Lighting goes through administrator rights; give them here when the keyboard is not readable without.
-        if (lt->adminGranted()) {
-            connect(lm->addAction(tr("Release administrator rights")), &QAction::triggered, this, [this, lt] {
-                adminRelease_.stop();
-                adminFromTray_ = false;
-                lt->releaseAdmin();
-            });
-            lm->addSeparator();
-        } else if (!lt->ready()) {
-            connect(lm->addAction(tr("Enable administrator rights")), &QAction::triggered, this, [this, lt] {
-                adminFromTray_ = true;
-                adminRelease_.start();  // the menu is closing; aboutToHide restarts it from the moment it is closed
-                lt->grantAdmin();
-                notify(tr("Keyboard lighting"), tr("Administrator rights are released one minute after this menu closes."));
-            });
-            lm->addSeparator();
-        }
-        if (!lt->ready()) {
-            disabledEntry(lm, tr("(keyboard not read — see the Lighting tab)"));
-        } else {
-            for (int p = lighting::MIN_PROFILE; p <= lighting::MAX_PROFILE; ++p) {
-                QAction *a = lm->addAction(tr("Profile %1").arg(p));
-                a->setCheckable(true);
-                a->setChecked(p == lt->activeProfile());
-                connect(a, &QAction::triggered, this, [this, lt, p] {
-                    if (lt->hasUnappliedChanges()) { notify(tr("Keyboard lighting"), tr("The Lighting tab has changes not applied yet — apply or revert them first.")); return; }
-                    lt->activateProfile(p);
-                });
-            }
-            lm->addSeparator();
-            QAction *off = lm->addAction(tr("Lights off"));
-            off->setCheckable(true);
-            off->setChecked(lt->brightness() == 0);
-            connect(off, &QAction::triggered, this, [lt](bool checked) { lt->setLightsOn(!checked); });
-            QMenu *bm = lm->addMenu(glyphIcon(glyph::SUN, theme::ACCENT), tr("Brightness"));
-            for (int b = 1; b <= lighting::MAX_BRIGHTNESS; ++b) {
-                QAction *a = bm->addAction(QString::number(b));
-                a->setCheckable(true);
-                a->setChecked(b == lt->brightness());
-                connect(a, &QAction::triggered, this, [lt, b] { lt->setBrightness(b); });
-            }
-        }
-        lm->setEnabled(!lt->busy());
-    }
+    addLightingMenu();
 
     // Fans: all to max / Auto, or one fan at a fixed RPM (multiples of 100).
     const QList<HomeTab::FanInfo> fans = home->fanInfo();

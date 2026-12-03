@@ -422,7 +422,7 @@ private:
 };
 } // namespace
 
-LightingTab::LightingTab(QWidget *parent) : QWidget(parent) {
+LightingTab::LightingTab(LightingAccess &access, QWidget *parent) : QWidget(parent), access_(access) {
     buildUi();
     brightDebounce_ = new QTimer(this);
     brightDebounce_->setSingleShot(true);
@@ -444,9 +444,19 @@ LightingTab::LightingTab(QWidget *parent) : QWidget(parent) {
         }
     }
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { setBusy(busy_); });
+    connect(&access_, &LightingAccess::changed, this, [this] {
+        if (!access_.granted() && brightDebounce_->isActive()) {
+            brightDebounce_->stop();
+            filling_ = true;
+            bright_->setValue(brightness_);
+            filling_ = false;
+        }
+        setBusy(busy_);
+        if (access_.granted() && !ready_ && !dirty()) reload();
+    });
     setBusy(false);
     // Startup read for the tray: as the user only — never a password prompt at login.
-    QTimer::singleShot(0, this, [this] { reload(false); });
+    QTimer::singleShot(0, this, [this] { reload(); });
 }
 
 void LightingTab::buildUi() {
@@ -461,12 +471,9 @@ void LightingTab::buildUi() {
     bannerRow->setContentsMargins(10, 5, 6, 5);
     banner_ = new QLabel;
     banner_->setWordWrap(true);
-    elevate_ = mini("Use administrator rights", "Read and write the keyboard through pkexec this time");
     bannerRow->addWidget(banner_, 1);
-    bannerRow->addWidget(elevate_);
     root->addWidget(bannerFrame);
     bannerFrame->hide();
-    elevate_->hide();
 
     // ── device: profile / brightness / logo ──
     auto *dev = new QGroupBox(tr("Keyboard"));
@@ -688,12 +695,11 @@ void LightingTab::buildUi() {
     root->addWidget(status_);
 
     // ── wiring ──
-    connect(elevate_, &QPushButton::clicked, this, [this] { grantAdmin(); });
     connect(reloadBtn_, &QPushButton::clicked, this, [this] {
-        if (confirmDiscard()) reload(false);
+        if (confirmDiscard()) reload();
     });
     connect(detectLayout_, &QPushButton::clicked, this, [this] {
-        if (confirmDiscard()) reload(false, true);
+        if (confirmDiscard()) reload(true);
     });
     connect(profile_, &QComboBox::activated, this, [this] {
         const int p = profile_->currentData().toInt();
@@ -855,15 +861,16 @@ int LightingTab::current() const {
 }
 
 bool LightingTab::canEditEffects() const {
-    return ready_ && !busy_ && unlock::Manager::instance().unlocked();
+    return ready_ && !busy_ && access_.granted() && unlock::Manager::instance().unlocked();
 }
 
 void LightingTab::setBusy(bool b) {
     busy_ = b;
     operations::notifyChanged();
-    const bool en = ready_ && !b;
-    for (QWidget *w : std::initializer_list<QWidget *>{profile_, bright_, logoCheck_, detectLayout_})
+    const bool en = ready_ && !b && access_.granted();
+    for (QWidget *w : std::initializer_list<QWidget *>{profile_, bright_, logoCheck_})
         w->setEnabled(en);
+    detectLayout_->setEnabled(ready_ && !b);
     reloadBtn_->setEnabled(!b);
     const bool edit = canEditEffects();
     layoutEditor_->setEnabled(edit);
@@ -872,6 +879,7 @@ void LightingTab::setBusy(bool b) {
     QString note;
     if (!map_.isEmpty()) {
         if (!ready_) note = tr("Saved keyboard layout · read-only until the keyboard can be accessed.");
+        else if (!access_.granted()) note = tr("Keyboard layout is read-only while lighting is locked.");
         else if (!unlock::Manager::instance().unlocked()) note = tr("Saved keyboard layout · unlock Centurion to edit key effects.");
     }
     layoutNote_->setText(note);
@@ -885,10 +893,9 @@ void LightingTab::showStatus(const QString &msg, const char *color) {
     statusTimer_->start(color == theme::DANGER ? 15000 : 5000);
 }
 
-void LightingTab::showBanner(const QString &msg, bool offerElevate) {
+void LightingTab::showBanner(const QString &msg) {
     banner_->setText(msg);
     banner_->parentWidget()->setVisible(!msg.isEmpty());  // the callout frame
-    elevate_->setVisible(offerElevate);
 }
 
 bool LightingTab::confirmDiscard() {
@@ -897,51 +904,31 @@ bool LightingTab::confirmDiscard() {
                                  QMessageBox::Discard | QMessageBox::Cancel) == QMessageBox::Discard;
 }
 
-void LightingTab::reload(bool elevate, bool detectLayout) {
+void LightingTab::reload(bool detectLayout) {
     if (busy_) return;
     setBusy(true);
     QJsonObject req{{"op", "state"}};
     if (editProfile_ >= MIN_PROFILE && editProfile_ != active_) req["profile"] = editProfile_;
     const bool requireKeyMap = detectLayout || map_.isEmpty() || !mapProduct_;
     if (!requireKeyMap) req["cached_keymap_product"] = mapProduct_;
-    adminReadPending_ = elevate || adminGranted_;
-    discardAdminRead_ = false;
-    run(req, this, [this, elevate, requireKeyMap](const privileged::Result &r) {
-        adminReadPending_ = false;
-        if (discardAdminRead_) { setBusy(false); return; }
+    const auto session = access_.session();
+    run(req, this, [this, session, requireKeyMap](const privileged::Result &r) {
         const bool replied = r.reached && r.json.value("ok").toBool();
         if (replied && applyState(r.json, requireKeyMap)) {
-            if (elevate) adminGranted_ = true;
-            showBanner({}, false);
+            showBanner({});
         } else {
             ready_ = false;
-            adminGranted_ = false;
-            if (replied) showBanner(tr("The controller did not return a valid keyboard layout."), true);
+            if (replied) showBanner(tr("The controller did not return a valid keyboard layout."));
             else if (r.reached && r.json.value("denied").toBool())
-                showBanner("No direct access to the keyboard controller: lighting goes through administrator rights.", true);
+                showBanner(tr("Administrator rights are required to read the keyboard controller."));
             else if (r.reached && r.json.contains("present") && !r.json.value("present").toBool())
-                showBanner("The Spectrum keyboard controller is not responding.", false);
-            else showBanner("Could not read the keyboard: " + r.message(), true);
+                showBanner(tr("The Spectrum keyboard controller is not responding."));
+            else showBanner(tr("Could not read the keyboard. %1").arg(r.message()));
         }
         setBusy(false);
         Q_EMIT stateChanged();
-    }, adminReadPending_);
-}
-
-void LightingTab::grantAdmin() {
-    if (busy_) return;
-    if (!confirmDiscard()) return;  // reading the keyboard again replaces the unapplied draft
-    reload(true);
-}
-
-void LightingTab::releaseAdmin() {
-    if (!adminGranted_ && !adminReadPending_) return;
-    discardAdminRead_ = adminReadPending_;
-    adminGranted_ = false;
-    ready_ = false;  // the shown state is no longer backed by access; the draft stays until the next read
-    setBusy(busy_);
-    showBanner(tr("Administrator rights released. Use them again to read or change the keyboard."), true);
-    Q_EMIT stateChanged();
+        if (!ready_ && access_.granted() && access_.session() != session && !dirty()) reload();
+    }, &access_);
 }
 
 bool LightingTab::applyState(const QJsonObject &j, bool requireKeyMap) {
@@ -992,7 +979,7 @@ bool LightingTab::operationActive() const {
 }
 
 void LightingTab::sendSet(const QJsonObject &fields, const QString &what) {
-    if (!ready_) return;
+    if (!ready_ || !access_.granted()) return;
     QJsonObject req = fields;
     req["op"] = "set";
     ++pendingSets_;
@@ -1000,7 +987,7 @@ void LightingTab::sendSet(const QJsonObject &fields, const QString &what) {
     run(req, this, [this, what](const privileged::Result &r) {
         --pendingSets_;
         operations::notifyChanged();
-        if (!r.ok()) { showStatus(what + " failed: " + r.message(), theme::DANGER); reload(false); return; }
+        if (!r.ok()) { showStatus(what + " failed: " + r.message(), theme::DANGER); if (!dirty()) reload(); return; }
         active_ = r.json.value("profile").toInt(active_);
         brightness_ = r.json.value("brightness").toInt(brightness_);
         if (brightness_ > 0) lastOn_ = brightness_;
@@ -1011,19 +998,19 @@ void LightingTab::sendSet(const QJsonObject &fields, const QString &what) {
         filling_ = false;
         showStatus(what + ".", theme::OK);
         Q_EMIT stateChanged();
-    }, adminGranted_);
+    }, &access_);
 }
 
 void LightingTab::activateProfile(int p) {
-    if (!ready_ || p < 0 || p > MAX_PROFILE) return;
+    if (!ready_ || busy_ || !access_.granted() || p < 0 || p > MAX_PROFILE) return;
     setBusy(true);
     run({{"op", "set"}, {"profile", p}}, this, [this, p](const privileged::Result &r) {
         setBusy(false);
         if (!r.ok()) { showStatus("Switching profile failed: " + r.message(), theme::DANGER); return; }
         active_ = editProfile_ = p;
         showStatus(QStringLiteral("Profile %1 active.").arg(p), theme::OK);
-        reload(false);  // loads that profile's effects (and emits stateChanged)
-    }, adminGranted_);
+        reload();  // loads that profile's effects (and emits stateChanged)
+    }, &access_);
 }
 
 void LightingTab::setBrightness(int b) {
@@ -1048,7 +1035,7 @@ void LightingTab::write() {
         showStatus(tr("Profile %1 sent (%2 / %3 bytes); independent readback not verified.").arg(p).arg(r.json.value("bytes").toInt()).arg(REPORT_LEN), theme::OK);
         refreshAll();
         Q_EMIT stateChanged();
-    }, adminGranted_);
+    }, &access_);
 }
 
 void LightingTab::factoryReset() {
@@ -1065,8 +1052,8 @@ void LightingTab::factoryReset() {
         work_.clear();  // so reload() does not ask to discard
         resetEditHistory();
         showStatus(QStringLiteral("Profile %1 reset to factory defaults.").arg(p), theme::OK);
-        reload(false);
-    }, adminGranted_);
+        reload();
+    }, &access_);
 }
 
 // ── editing ─────────────────────────────────────────────────────────────────

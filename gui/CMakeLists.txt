@@ -78,6 +78,7 @@ add_executable(centurion
     src/bootadvisor.cpp  src/bootadvisor.h
     src/bundle.cpp       src/bundle.h
     src/lighting.cpp     src/lighting.h
+    src/lightingaccess.cpp src/lightingaccess.h
     src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/lightingframes.h
     src/screenportal.cpp src/screenportal.h
     src/canvasviewport.h src/lightingpreview.h src/zone4canvas.h src/lightingtab.cpp  src/lightingtab.h
@@ -493,6 +494,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME lightingframes COMMAND centurion-lightingframes-test)
     add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
         src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screenportal.cpp src/screenportal.h
+        src/lightingaccess.cpp src/lightingaccess.h
         src/consolelog.cpp src/consolelog.h)
     target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Widgets Qt6::DBus)
     target_compile_definitions(centurion-reactivelighting-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")

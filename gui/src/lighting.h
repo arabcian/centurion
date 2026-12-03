@@ -18,6 +18,8 @@
 #include <QString>
 #include <QVector>
 
+class LightingAccess;
+
 namespace lighting {
 
 inline constexpr int REPORT_LEN = 960, MAX_BRIGHTNESS = 9, MIN_PROFILE = 1, MAX_PROFILE = 6;
@@ -81,8 +83,8 @@ struct KeyMap {
     QList<Span> spans() const;           // horizontal runs of one code per row
 };
 
-/// Starts lighting-helper with `req`. `elevate`: on "denied", repeat through
-/// pkexec (polkit action com.centurion.lighting.write).
-void run(const QJsonObject &req, QObject *ctx, privileged::Callback cb, bool elevate = true);
+/// Starts lighting-helper with `req`. Interactive calls can retry a denied
+/// request through pkexec while their original lighting session is still open.
+void run(const QJsonObject &req, QObject *ctx, privileged::Callback cb, LightingAccess *access = nullptr);
 
 } // namespace lighting

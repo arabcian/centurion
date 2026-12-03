@@ -7,7 +7,7 @@
 #include <QTimer>
 #include <memory>
 
-class QIcon;
+class LightingAccess;
 class QMenu;
 class QWidget;
 class ScreenPortal;
@@ -15,11 +15,11 @@ class ScreenPortal;
 class ReactiveLighting : public QObject {
     Q_OBJECT
 public:
-    explicit ReactiveLighting(QObject *parent = nullptr);
+    explicit ReactiveLighting(LightingAccess &access, QObject *parent = nullptr);
     ~ReactiveLighting() override;
     QWidget *controls(QWidget *parent);
-    void addMenuActions(QMenu *menu, const QIcon &icon);
-    /// Starts the effect chosen last time, if any, shortly after launch.
+    void addMenuActions(QMenu *menu);
+    /// Resumes the last effect after the user unlocks keyboard lighting.
     void restoreSaved();
 
     Q_SIGNAL void failed(const QString &error);
@@ -29,6 +29,7 @@ private:
     struct ScreenCapture;
 
     void select(Mode mode);
+    void remember(Mode mode);
     void start(Mode mode);
     void stop(const QString &status);
     void startHelper();
@@ -55,6 +56,7 @@ private:
 
     Q_SIGNAL void changed();
 
+    LightingAccess &access_;
     QProcess *const helper_ = new QProcess;
     QProcess audio_;
     QTimer startup_;

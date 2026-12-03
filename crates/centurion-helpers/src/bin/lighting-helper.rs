@@ -12,6 +12,12 @@ fn main() {
         std::process::exit(finish(lighting::stream(args.next().as_deref() == Some("--layout"))));
     }
     let code = match read_request(lighting::MAX_REQUEST) {
+        // Confirm the Polkit grant without touching either lighting interface.
+        Ok(req) if req["op"] == "authorize" => finish(if unsafe { libc::geteuid() } == 0 {
+            serde_json::json!({"ok": true})
+        } else {
+            serde_json::json!({"ok": false, "denied": true})
+        }),
         Ok(req) => finish(lighting::handle(&req)),
         Err(e) => finish(e),
     };

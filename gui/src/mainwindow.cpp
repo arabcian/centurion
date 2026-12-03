@@ -20,6 +20,7 @@
 #include "lighting.h"
 #include "lightingtab.h"
 #include "reactivelighting.h"
+#include "lightingaccess.h"
 #include "nvidiatab.h"
 #include "optimizetab.h"
 #include "ryzentab.h"
@@ -196,13 +197,24 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     }
     optimize_ = new OptimizeTab;
     tabs_->addTab(optimize_, tr("Optimizations"));
-    if (lighting::lampArrayPresent()) reactiveLighting_ = new ReactiveLighting(this);
+    const bool spectrum = lighting::present();
+    const bool zone4 = !spectrum && lighting::zone4Present();
+    const bool liveLighting = lighting::lampArrayPresent();
+    if (spectrum || zone4 || liveLighting) {
+        lightingAccess_ = new LightingAccess(this);
+        connect(&unlock::Manager::instance(), &unlock::Manager::changed, lightingAccess_, [this](bool unlocked) {
+            if (!unlocked) lightingAccess_->release();
+        });
+    }
+    if (liveLighting) reactiveLighting_ = new ReactiveLighting(*lightingAccess_, this);
     // Per-key RGB keyboard (Legion Gen10 Spectrum controller) — only when present.
-    if (lighting::present()) {
-        lighting_ = new LightingTab;
+    if (spectrum) {
+        lighting_ = new LightingTab(*lightingAccess_);
         tabs_->addTab(lighting_, tr("Lighting"));
+        auto *layout = static_cast<QVBoxLayout *>(lighting_->layout());
+        layout->insertWidget(0, lightingAccess_->controls(lighting_));
         if (reactiveLighting_)
-            static_cast<QVBoxLayout *>(lighting_->layout())->insertWidget(2, reactiveLighting_->controls(lighting_));
+            layout->insertWidget(3, reactiveLighting_->controls(lighting_));
         // Fn+Space cycles the brightness inside the EC; its WMI notification (d0 and e8, both per press) is the
         // only sign of it. Coalesced, and late enough for the controller to report the new level.
         auto *acpi = new AcpiEvents(this);
@@ -213,15 +225,18 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         connect(acpi, &AcpiEvents::event, fnSpace, [fnSpace](const QString &, const QString &, uint type, uint) {
             if (type == 0xd0 || type == 0xe8) fnSpace->start();
         });
-    } else if (lighting::zone4Present()) {
+    } else if (zone4) {
         // Older 4-zone RGB keyboard: its own, much smaller page under the same tab name.
-        auto *zone = new Zone4Tab;
+        auto *zone = new Zone4Tab(*lightingAccess_);
         tabs_->addTab(zone, tr("Lighting"));
+        auto *layout = static_cast<QVBoxLayout *>(zone->layout());
+        layout->insertWidget(0, lightingAccess_->controls(zone));
         if (reactiveLighting_)
-            static_cast<QVBoxLayout *>(zone->layout())->insertWidget(1, reactiveLighting_->controls(zone));
+            layout->insertWidget(1, reactiveLighting_->controls(zone));
     } else if (reactiveLighting_) {
         auto *page = new QWidget;
         auto *layout = new QVBoxLayout(page);
+        layout->addWidget(lightingAccess_->controls(page));
         layout->addWidget(reactiveLighting_->controls(page));
         layout->addStretch();
         tabs_->addTab(page, tr("Lighting"));
@@ -1207,7 +1222,7 @@ void MainWindow::hideEvent(QHideEvent *e) {
     if (!isMinimized()) QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")).setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
     if (!isMinimized()) {
         unlock::Manager::instance().lock(true);
-        if (lighting_) lighting_->releaseAdmin();  // closing the window also drops the keyboard's administrator rights
+        if (lightingAccess_) lightingAccess_->release();
     }
     QMainWindow::hideEvent(e);
     QTimer::singleShot(2000, this, [this] { if (!isVisible()) trimHeap(); });
@@ -1217,13 +1232,13 @@ void MainWindow::closeEvent(QCloseEvent *e) {
     if (!isMinimized()) QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")).setValue(QStringLiteral("ui/window_geometry"), saveGeometry());
     if (hideOnClose_ && !forceQuit_) {
         unlock::Manager::instance().lock(true);
-        if (lighting_) lighting_->releaseAdmin();
+        if (lightingAccess_) lightingAccess_->release();
         e->ignore();
         hide();
         return;
     }
     if (!canQuit()) { e->ignore(); return; }
     unlock::Manager::instance().lock(true);
-    if (lighting_) lighting_->releaseAdmin();
+    if (lightingAccess_) lightingAccess_->release();
     QMainWindow::closeEvent(e);
 }

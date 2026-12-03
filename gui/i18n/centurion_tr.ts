@@ -8179,6 +8179,10 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
     </context>
     <context>
         <name>Tray</name>
+        <message><source>Waiting for administrator authorization…</source><translation>Yönetici onayı bekleniyor…</translation></message>
+        <message><source>Built-in effects</source><translation>Yerleşik efektler</translation></message>
+        <message><source>Live lighting</source><translation>Canlı aydınlatma</translation></message>
+        <message><source>Open lighting settings</source><translation>Aydınlatma ayarlarını aç</translation></message>
         <message>
             <location filename="work/gui/src/tray.cpp" line="0"/>
             <source>Release administrator rights</source>
@@ -29738,7 +29742,22 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         </message>
     </context>
     <context>
+        <name>LightingAccess</name>
+        <message><source>Keyboard lighting access</source><translation>Klavye aydınlatması erişimi</translation></message>
+        <message><source>Waiting for administrator authorization…</source><translation>Yönetici onayı bekleniyor…</translation></message>
+        <message><source>Keyboard lighting unlocked</source><translation>Klavye aydınlatması kilidi açık</translation></message>
+        <message><source>Unlock to change keyboard lighting.</source><translation>Klavye aydınlatmasını değiştirmek için kilidi açın.</translation></message>
+        <message><source>Release administrator rights</source><translation>Yönetici haklarını bırak</translation></message>
+        <message><source>Enable administrator rights</source><translation>Yönetici haklarını etkinleştir</translation></message>
+        <message><source>Keyboard lighting authorization was cancelled or denied.</source><translation>Klavye aydınlatması yetkilendirmesi iptal edildi veya reddedildi.</translation></message>
+        <message><source>Could not unlock keyboard lighting. %1</source><translation>Klavye aydınlatması kilidi açılamadı. %1</translation></message>
+    </context>
+    <context>
         <name>LightingTab</name>
+        <message><source>Keyboard layout is read-only while lighting is locked.</source><translation>Aydınlatma kilitliyken klavye düzeni salt okunurdur.</translation></message>
+        <message><source>Administrator rights are required to read the keyboard controller.</source><translation>Klavye denetleyicisini okumak için yönetici hakları gerekiyor.</translation></message>
+        <message><source>The Spectrum keyboard controller is not responding.</source><translation>Spectrum klavye denetleyicisi yanıt vermiyor.</translation></message>
+        <message><source>Could not read the keyboard. %1</source><translation>Klavye okunamadı. %1</translation></message>
         <message><source>Read the current lighting settings from the keyboard</source><translation>Klavyenin geçerli aydınlatma ayarlarını oku</translation></message>
         <message><source>Detect layout again</source><translation>Düzeni yeniden algıla</translation></message>
         <message><source>Read the key map again if the keyboard has been replaced.</source><translation>Klavye değiştirildiyse tuş haritasını yeniden oku.</translation></message>
@@ -33108,6 +33127,10 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
 
 <context>
     <name>ReactiveLighting</name>
+    <message><source>Live effects off</source><translation>Canlı efektler kapalı</translation></message>
+    <message><source>Audio effects</source><translation>Ses efektleri</translation></message>
+    <message><source>Screen effects</source><translation>Ekran efektleri</translation></message>
+    <message><source>Unlock keyboard lighting to resume the saved effect.</source><translation>Kayıtlı efekti sürdürmek için klavye aydınlatmasının kilidini açın.</translation></message>
     <message>
         <source>Rotate colors</source>
         <translation>Renkleri döndür</translation>

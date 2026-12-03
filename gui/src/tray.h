@@ -19,6 +19,7 @@ public:
 
 private:
     void rebuild();
+    void addLightingMenu();
     bool claimCooldown();
     void notify(const QString &title, const QString &msg, const QList<NotifyAction> &actions = {});
     /// notify() through the Health → Notifications settings (notifyprefs): hidden, held while a game runs, or shown.
