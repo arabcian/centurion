@@ -1463,8 +1463,7 @@ fn joint_pass(r: &mut Rules) {
     for key in joint.keys() {
         // The target context's reference (references are kept per measurement context).
         let Some(reference) = cal.model_ref(&key) else { continue };
-        let scoped = format!("{key}_");
-        if tune::find(&key).is_none() || calib::excluded(&key) || r.out.iter().any(|d| d.key.starts_with(&scoped)) {
+        if tune::find(&key).is_none() || calib::excluded(&key) || covered(&r.out, &key) {
             if let Some(v) = r.context_value(&key) { if v != reference { fixed.push((key.clone(), v)); } }
             continue;
         }
@@ -1962,6 +1961,19 @@ fn device_rules(r: &mut Rules) {
     }
 }
 
+/// Whether a decision already made covers the row `key`, so measurements leave it alone: a per-CCD or
+/// per-core-class row of the same knob (cpu.epp_ccd0, cpu.epp_pcore for cpu.epp: the roles stay
+/// structural), or dynamic EPP handed to the kernel, which owns every EPP row. A longer name that only
+/// shares the prefix is another knob (cpu.epp_boost, pci.aspm_links).
+fn covered(out: &[Decision], key: &str) -> bool {
+    out.iter().any(|d| {
+        let role = d.key.strip_prefix(key).is_some_and(|s| ["_ccd", "_pcore", "_ecore"].iter().any(|r| s.starts_with(r)));
+        let kernel_epp = d.key == "cpu.dynamic_epp" && d.value.as_str() == Some("enabled")
+            && tune::SHADOWS.iter().any(|(g, _, owned)| *g == d.key && owned.contains(&key));
+        role || kernel_epp
+    })
+}
+
 /// Every key the machine signature measured and no rule handled yet is decided
 /// from the measurements. A key a structural rule decided keeps the rule's value
 /// here: the joint pass weighs it against the model's posterior and takes it back
@@ -1976,8 +1988,7 @@ fn signature_pass(r: &mut Rules) {
         // Measured by an older version and no longer part of the plan (frequency caps, dynamic EPP):
         // the rule's value stands, the old rows only serve the model as context.
         if calib::excluded(key) { continue; }
-        let scoped = format!("{key}_");
-        if r.out.iter().any(|d| d.key.starts_with(&scoped)) { continue; }
+        if covered(&r.out, key) { continue; }
         let before: Vec<Decision> = r.out.iter().filter(|d| d.key == key).cloned().collect();
         if !before.is_empty() && r.jkeys.contains(key) { continue; }
         r.out.retain(|d| d.key != key);
@@ -3593,6 +3604,45 @@ mod tests {
         assert!((700_000..=2_300_000).contains(&v), "dose between the measured points: {v}");
         assert!(sc["sched.migration_cost_ns"].as_array().unwrap().len() > 4, "interpolated doses were scored");
         assert!(get(&d, "cpu.epp").is_none() && get(&d, "cpu.epp_ccd0").is_some());
+    }
+
+    #[test]
+    fn single_ccd_global_epp_is_decided_from_measurements() {
+        // One CCD, not hybrid: cpu.epp is the only EPP row. cpu.epp_boost shares its name prefix but is
+        // a different knob, so it must not make the global row look like a CCD/core-class role.
+        let mut p = with_defaults(legion(), &[("cpu.epp", "balance_performance")]);
+        p.ccds.truncate(1);
+        p.cache_ccd = None;
+        p.freq_ccd = None;
+        p.x3d_driver = false;
+        p.battery = false;
+        p.dynamic_epp = false;
+        let mut cal = calib::Calibration::default();
+        sig(&mut cal, "cpu.epp", "balance_performance", "performance", false, meas(0.3, 0.3, None), 4);
+        sig(&mut cal, "cpu.epp", "balance_performance", "performance", true, meas(0.3, 0.3, None), 4);
+        p.calibration = Some(cal);
+        let (d, sc, _) = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop));
+        assert_eq!(get(&d, "cpu.epp"), Some(&json!("performance")), "{:?}", sc.get("cpu.epp"));
+    }
+
+    #[test]
+    fn dynamic_epp_keeps_measurements_off_the_epp_rows() {
+        // Desktop on a laptop hands EPP to the kernel: a measured EPP must not be decided beside it
+        // (the apply skips every EPP row while dynamic EPP is enabled).
+        let mut p = with_defaults(legion(), &[("cpu.epp", "balance_performance")]);
+        p.ccds.truncate(1);
+        p.cache_ccd = None;
+        p.freq_ccd = None;
+        p.x3d_driver = false;
+        p.battery = true;
+        p.dynamic_epp = true;
+        let mut cal = calib::Calibration::default();
+        sig(&mut cal, "cpu.epp", "balance_performance", "performance", false, meas(0.3, 0.3, None), 4);
+        sig(&mut cal, "cpu.epp", "balance_performance", "performance", true, meas(0.3, 0.3, None), 4);
+        p.calibration = Some(cal);
+        let (d, _, _) = decide_weighted(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop));
+        assert_eq!(get(&d, "cpu.dynamic_epp"), Some(&json!("enabled")));
+        assert!(get(&d, "cpu.epp").is_none(), "{d:?}");
     }
 
     #[test]

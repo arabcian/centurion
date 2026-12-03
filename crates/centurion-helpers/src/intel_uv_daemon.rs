@@ -213,6 +213,23 @@ fn write_guard(boot_id: &str, config: &str) -> Result<(), String> {
     crate::write_root_file(GUARD_FILE, json!({"boot_id": boot_id, "config": config}).to_string().as_bytes())
 }
 
+/// How long after this daemon's own apply the guard file may go, `None` = it is not this daemon's to
+/// remove. `Fresh` wrote the file just now (`write` does that). `SameBoot` means an earlier instance of
+/// this boot wrote it and is gone — restarted (`Restart=on-failure`, `systemctl restart`) or crashed
+/// before its own timer ran out — and the file is still there: this instance re-applies the profile
+/// and must take over the timer, or the file stays and the next boot, finding it from an "earlier
+/// boot" with the same configuration, quarantines a profile that ran fine.
+fn guard_settle_after(verdict: &Guard, write: impl FnOnce() -> Result<(), String>) -> Option<Duration> {
+    match verdict {
+        Guard::Quarantine => None,
+        Guard::SameBoot => Some(GUARD_SETTLE),
+        Guard::Fresh => match write() {
+            Ok(()) => Some(GUARD_SETTLE),
+            Err(e) => { eprintln!("centurion-intel-uv: boot guard not written ({e}); applying anyway"); None }
+        },
+    }
+}
+
 /// Retry pacing for a full apply that failed (and was rolled back): a few tries, further apart each
 /// time, then nothing until something changes (config, power source, resume). Every try writes the
 /// hardware and puts it back, so it must not repeat every interval.
@@ -523,17 +540,13 @@ pub fn run_daemon() -> i32 {
         let bid = crate::bootguard::boot_id();
         if let (Some(fp), false) = (fingerprint(), bid.is_empty()) {
             let stored = read_guard();
-            match guard_verdict(stored.as_ref().map(|(b, c)| (b.as_str(), c.as_str())), &bid, &fp) {
-                Guard::Quarantine => {
-                    eprintln!("centurion-intel-uv: the previous boot did not outlast applying this boot configuration — NOT applying it. \
-                               Change {BOOT_FILE} or remove {GUARD_FILE} to try again");
-                    quarantined = Some(fp);
-                }
-                Guard::Fresh => match write_guard(&bid, &fp) {
-                    Ok(()) => guard_settle = Some(Instant::now() + GUARD_SETTLE),
-                    Err(e) => eprintln!("centurion-intel-uv: boot guard not written ({e}); applying anyway"),
-                },
-                Guard::SameBoot => {}
+            let verdict = guard_verdict(stored.as_ref().map(|(b, c)| (b.as_str(), c.as_str())), &bid, &fp);
+            if verdict == Guard::Quarantine {
+                eprintln!("centurion-intel-uv: the previous boot did not outlast applying this boot configuration — NOT applying it. \
+                           Change {BOOT_FILE} or remove {GUARD_FILE} to try again");
+                quarantined = Some(fp);
+            } else {
+                guard_settle = guard_settle_after(&verdict, || write_guard(&bid, &fp)).map(|d| Instant::now() + d);
             }
         }
     }
@@ -803,6 +816,16 @@ mod tests {
         assert_eq!(guard_verdict(Some(("b2", "c")), "b2", "c"), Guard::SameBoot);   // daemon restarted in the same boot
         assert_eq!(guard_verdict(Some(("b1", "c")), "b2", "c"), Guard::Quarantine); // earlier boot never finished with this config
         assert_eq!(guard_verdict(Some(("b1", "old")), "b2", "new"), Guard::Fresh);   // the config was changed since
+    }
+
+    #[test]
+    fn restarted_daemon_takes_over_the_guard_timer() {
+        let ok = || -> Result<(), String> { Ok(()) };
+        // Same boot, file still there: the earlier instance never cleared it, so this one must.
+        assert_eq!(guard_settle_after(&Guard::SameBoot, || panic!("the file is already written")), Some(GUARD_SETTLE));
+        assert_eq!(guard_settle_after(&Guard::Fresh, ok), Some(GUARD_SETTLE));
+        assert_eq!(guard_settle_after(&Guard::Fresh, || Err("read-only".into())), None);
+        assert_eq!(guard_settle_after(&Guard::Quarantine, || panic!("nothing is applied")), None);
     }
 
     #[test]

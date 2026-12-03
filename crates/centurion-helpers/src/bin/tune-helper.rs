@@ -1341,9 +1341,9 @@ fn op_restore_defaults() -> Value {
         return json!({"ok": false, "error": "no boot-default snapshot yet: centurion-boot-guard writes it early in every boot (enable the centurion-boot-guard service and reboot)"});
     };
     // Snapshots written before capture() filtered them can hold "mixed" / 0-byte dirty limits: not values.
-    let values: Map<String, Value> = d.values.iter()
+    let values = without_shadowed(d.values.iter()
         .filter(|(k, v)| tune::find(k).is_some_and(|t| centurion_helpers::defaults::storable(t, v)))
-        .map(|(k, v)| (k.clone(), json!(v))).collect();
+        .map(|(k, v)| (k.clone(), json!(v))).collect());
     if values.is_empty() { return json!({"ok": false, "error": "the boot-default snapshot holds no known settings"}); }
     locked_mode(true, |st| {
         let r = restore_entries(st, None);
@@ -1364,6 +1364,14 @@ fn op_restore_defaults() -> Value {
                "snapshot": {"clean": d.clean, "kernel": d.kernel, "keys": values.len()},
                "error": (!ok).then_some("some settings could not be returned to their boot default")})
     })
+}
+
+/// The snapshot rows to write back. A key that a global key of the same snapshot covers (tune::SHADOWS: blk.scheduler
+/// over blk.nvme1.scheduler, ...) is not one: apply leaves it out with a "skipped" result that carries no readback,
+/// so it was never "verified" and every return to the boot defaults reported it as one that could not be written back.
+fn without_shadowed(mut values: Map<String, Value>) -> Map<String, Value> {
+    for (key, _) in tune::shadowed(&values) { values.remove(key); }
+    values
 }
 
 /// Real uid of `pid` from /proc/<pid>/status.
@@ -2063,6 +2071,19 @@ mod tests {
         let approved = record["values"].as_object().unwrap();
         assert_eq!(preset_omissions(&record, approved), vec!["omitted"]);
         assert!(preset_omissions(&json!({"values": approved}), approved).is_empty());
+    }
+
+    #[test]
+    fn boot_defaults_do_not_expect_rows_a_global_row_covers() {
+        let snapshot = |pairs: &[(&str, &str)]| -> Map<String, Value> { pairs.iter().map(|(k, v)| ((*k).to_owned(), json!(v))).collect() };
+        let kept = without_shadowed(snapshot(&[("blk.scheduler", "none"), ("blk.nvme1.scheduler", "none"), ("blk.nvme1.read_ahead_kb", "128"),
+                                               ("cpu.dynamic_epp", "enabled"), ("cpu.epp_ccd0", "balance_performance"), ("vm.swappiness", "60")]));
+        // blk.nvme1.read_ahead_kb stays: its global row (blk.read_ahead_kb) is not in the snapshot.
+        assert_eq!(kept.keys().map(String::as_str).collect::<Vec<_>>(),
+                   ["blk.nvme1.read_ahead_kb", "blk.scheduler", "cpu.dynamic_epp", "vm.swappiness"]);
+        // Only while the global row is in the snapshot, and (dynamic EPP) at the value that makes the kernel own EPP.
+        let alone = snapshot(&[("blk.nvme1.scheduler", "none"), ("cpu.dynamic_epp", "disabled"), ("cpu.epp_ccd0", "balance_performance")]);
+        assert_eq!(without_shadowed(alone.clone()), alone);
     }
 
     #[test]
