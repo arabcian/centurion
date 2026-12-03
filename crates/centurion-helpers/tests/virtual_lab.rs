@@ -64,11 +64,17 @@ fn sensors_on_a_fake_amd_laptop() {
     assert_eq!(m["load"], json!(1.5));
     assert!(!m.contains_key("pkg_w"), "power needs two energy readings");
 
+    // The old hwmon number is reused by another chip after a driver reload.
+    put(&r, "sys/class/hwmon/hwmon0/name", "nvme");
+    put(&r, "sys/class/hwmon/hwmon3/name", "zenpower");
+    put(&r, "sys/class/hwmon/hwmon3/temp1_input", "63500");
+
     // The energy counter wraps between two readings; the dGPU goes to sleep.
     std::thread::sleep(Duration::from_millis(600));
     put(&r, "sys/class/powercap/intel-rapl:0/energy_uj", "200000\n");
     put(&r, "sys/bus/pci/devices/0000:01:00.0/power/runtime_status", "suspended\n");
     let m = s.read(&mut || panic!("the EC must not be asked while the dGPU sleeps"));
+    assert_eq!(m["cpu_c"], json!(64.0));
     let w = m["pkg_w"].as_f64().unwrap();
     assert!((1.0..=2.1).contains(&w), "1.2 J over ~0.6 s after a wrap, got {w}");
     assert!(!m.contains_key("gpu_c"));
@@ -92,6 +98,7 @@ fn ring_wraps_continues_and_rotates() {
     let (ring, prev) = (r.join("flight.ring"), r.join("flight-prev.ring"));
     let read = |p: &Path| flight::parse(&String::from_utf8_lossy(&std::fs::read(p).unwrap()));
     let mut rec = Recorder::open_at(&ring, &prev, "00000000-0000-0000-0000-00000000000a", Sensors::discover(&r), false, flight::INTERVAL_S).unwrap();
+    assert!(Recorder::open_at(&ring, &prev, "00000000-0000-0000-0000-00000000000a", Sensors::discover(&r), false, flight::INTERVAL_S).is_err());
     for _ in 0..730 { rec.sample(); }
     let size = std::fs::metadata(&ring).unwrap().len();
     let v = read(&ring);
