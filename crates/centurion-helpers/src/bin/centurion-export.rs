@@ -285,8 +285,13 @@ fn prometheus(file: Option<&str>, headless: bool) -> Result<(), String> {
         if text.is_empty() { return Err("no readable headless sensors".into()); }
     }
     let Some(file) = file else { print!("{text}"); return Ok(()) };
-    let tmp = format!("{file}.tmp");
-    std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, file)).map_err(|e| format!("{file}: {e}"))
+    use std::io::Write;
+    let nonce = std::fs::read_to_string("/proc/sys/kernel/random/uuid").map_err(|e| e.to_string())?;
+    let tmp = format!("{file}.{}.tmp", nonce.trim());
+    let mut out = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).map_err(|e| e.to_string())?;
+    let result = out.write_all(text.as_bytes()).and_then(|_| std::fs::rename(&tmp, file));
+    if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+    result.map_err(|e| format!("{file}: {e}"))
 }
 
 fn mqtt(host: &str, topic: &str, extra: &[String]) -> Result<(), String> {
