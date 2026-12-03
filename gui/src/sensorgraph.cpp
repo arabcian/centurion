@@ -5,6 +5,9 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QGridLayout>
 #include <QHeaderView>
 #include <QJsonArray>
@@ -17,7 +20,9 @@
 #include <QThreadPool>
 #include <QTreeWidget>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <numbers>
 
 namespace sensorgraph {
 
@@ -100,6 +105,49 @@ bool overlaps(const Slot &a, const Slot &b) {
     return false;
 }
 
+QList<QVector<int>> numpadLevels(const lighting::LampLayout &layout) {
+    QVector<int> lamps;
+    for (int i = 0; i < layout.keys.size(); ++i)
+        if (layout.keys[i] >= 0x53 && layout.keys[i] <= 0x63) lamps.append(i);  // Num Lock … keypad .
+    const double pitch = keyPitch(layout);
+    std::sort(lamps.begin(), lamps.end(), [&](int a, int b) { return layout.lamps[a].y() > layout.lamps[b].y(); });
+    QList<QVector<int>> rows;
+    for (int i = 0; i < lamps.size(); ++i) {
+        if (i == 0 || layout.lamps[lamps[i - 1]].y() - layout.lamps[lamps[i]].y() > pitch / 3) rows.append(QVector<int>());
+        rows.last().append(lamps[i]);
+    }
+    return rows;
+}
+
+std::optional<double> memoryPercent(const QByteArray &meminfo) {
+    qint64 total = -1, available = -1;
+    for (const QByteArray &line : meminfo.split('\n')) {
+        const auto value = [&] { return line.mid(line.indexOf(':') + 1).trimmed().split(' ').value(0).toLongLong(); };
+        if (line.startsWith("MemTotal:")) total = value();
+        else if (line.startsWith("MemAvailable:")) available = value();
+    }
+    if (total <= 0 || available < 0) return std::nullopt;
+    return std::clamp(100.0 * double(total - available) / double(total), 0.0, 100.0);
+}
+
+QHash<QString, qint64> busyTicks(const QByteArray &diskstats, const QStringList &disks) {
+    QHash<QString, qint64> out;
+    for (const QByteArray &line : diskstats.split('\n')) {
+        const auto fields = line.simplified().split(' ');
+        bool ok = false;
+        // major minor name, then the stat fields; io_ticks is the tenth.
+        if (fields.size() >= 13 && disks.contains(QString::fromLatin1(fields[2]))) {
+            const qint64 ticks = fields[12].toLongLong(&ok);
+            if (ok) out.insert(QString::fromLatin1(fields[2]), ticks);
+        }
+    }
+    return out;
+}
+
+bool percentSource(const QString &id) {
+    return id.startsWith(QLatin1String("memory/")) || id.startsWith(QLatin1String("disk/"));
+}
+
 double scaled(double celsius, double low, double high) {
     if (!(high > low) || !std::isfinite(celsius)) return 0;
     return std::clamp((celsius - low) / (high - low), 0.0, 1.0);
@@ -120,6 +168,16 @@ QRgb color(double p) {
     return qRgb(blend(qRed(a), qRed(b)), blend(qGreen(a), qGreen(b)), blend(qBlue(a), qBlue(b)));
 }
 
+QRgb batteryColor(double p) {
+    static constexpr QRgb stops[] = {0xFF3838, 0xFFD34A, 0x48D878};
+    const double at = std::clamp(p, 0.0, 1.0) * 2;
+    const int i = std::min(1, int(at));
+    const double t = at - i;
+    const auto blend = [t](int a, int b) { return int(std::lround(a + (b - a) * t)); };
+    const QRgb a = stops[i], b = stops[i + 1];
+    return qRgb(blend(qRed(a), qRed(b)), blend(qGreen(a), qGreen(b)), blend(qBlue(a), qBlue(b)));
+}
+
 double smooth(double shown, double sample, double seconds) {
     return shown + (sample - shown) * (1.0 - std::exp(-std::max(0.0, seconds) / 1.0));
 }
@@ -128,20 +186,25 @@ QJsonObject toJson(const Config &config) {
     QJsonArray sensors;
     for (const Sensor &s : config.sensors)
         sensors.append(QJsonObject{{"id", s.id}, {"slot", s.slot}, {"low", s.low}, {"high", s.high}});
-    return {{"enabled", config.enabled}, {"preset", config.smooth ? "smooth" : "instant"}, {"sensors", sensors}};
+    return {{"enabled", config.enabled}, {"preset", config.smooth ? "smooth" : "instant"}, {"battery", config.battery},
+            {"sensors", sensors}};
 }
 
 Config fromJson(const QJsonObject &o) {
     Config config;
     config.enabled = o.value("enabled").toBool(false);
     config.smooth = o.value("preset").toString() == QLatin1String("smooth");
+    config.battery = o.value("battery").toBool(false);
     for (const auto &value : o.value("sensors").toArray()) {
         const auto s = value.toObject();
         Sensor sensor{s.value("id").toString(), s.value("slot").toInt(-1), s.value("low").toInt(DefaultLow),
                       s.value("high").toInt(DefaultHigh)};
         if (sensor.id.isEmpty() || std::any_of(config.sensors.cbegin(), config.sensors.cend(),
                                                [&](const Sensor &c) { return c.id == sensor.id; })) continue;
-        if (sensor.high <= sensor.low) sensor.low = DefaultLow, sensor.high = DefaultHigh;
+        if (sensor.high <= sensor.low) {
+            sensor.low = percentSource(sensor.id) ? PercentLow : DefaultLow;
+            sensor.high = percentSource(sensor.id) ? PercentHigh : DefaultHigh;
+        }
         config.sensors.append(sensor);
     }
     return config;
@@ -159,8 +222,22 @@ QSettings guiSettings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
 }
 
-bool valid(const std::optional<double> &celsius) {
-    return celsius && std::isfinite(*celsius) && *celsius > -40 && *celsius < 150;
+bool valid(const std::optional<double> &value, bool percent) {
+    if (!value || !std::isfinite(*value)) return false;
+    return percent ? *value >= 0 && *value <= 100 : *value > -40 && *value < 150;
+}
+
+QString withUnit(double value, bool percent) {
+    return percent ? SensorGraph::tr("%1 %").arg(value, 0, 'f', 0) : QStringLiteral("%1 °C").arg(value, 0, 'f', 0);
+}
+
+qint64 steadyMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+QByteArray readAll(const QString &path) {
+    QFile f(path);
+    return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
 }
 }
 
@@ -210,11 +287,19 @@ protected:
         for (const Sensor &s : sensors)
             if (s.slot >= 0 && s.slot < slots.size()) taken.insert(s.slot);
         for (int i = 0; i < slots.size(); ++i) {
-            if (taken.contains(i) || std::any_of(taken.cbegin(), taken.cend(), [&](int t) { return overlaps(slots[t], slots[i]); }))
+            if (!graph_.usable(i) || taken.contains(i) || std::any_of(taken.cbegin(), taken.cend(), [&](int t) { return overlaps(slots[t], slots[i]); }))
                 continue;
             painter.setPen(QPen(palette().color(QPalette::PlaceholderText), 1, Qt::DotLine));
             const auto &pairs = slots[i].pairs;
             painter.drawLine((at(pairs.first()[0]) + at(pairs.first()[1])) / 2, (at(pairs.last()[0]) + at(pairs.last()[1])) / 2);
+        }
+        if (graph_.config().battery && !graph_.numpad().isEmpty()) {
+            QRectF box;
+            for (const auto &row : graph_.numpad())
+                for (int lamp : row) box |= QRectF(at(lamp) - QPointF(key / 2, key / 2), QSizeF(key, key));
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(palette().color(QPalette::Highlight), 1.5, Qt::DashLine));
+            painter.drawRoundedRect(box.adjusted(-2, -2, 2, 2), 4, 4);  // dashed: the battery's, not a column
         }
         for (int n = 0; n < sensors.size(); ++n) {
             if (sensors[n].slot < 0 || sensors[n].slot >= slots.size()) continue;
@@ -240,6 +325,7 @@ SensorGraph::SensorGraph(LightingAccess &access, QObject *parent) : QObject(pare
     const auto cached = QJsonDocument::fromJson(settings.value(QLatin1String(LayoutKey)).toByteArray()).object();
     layout_ = lighting::streamLayout(cached);
     slots_ = plan(layout_);
+    numpad_ = numpadLevels(layout_);
     for (const Sensor &s : config_.sensors) live_[s.id].since = clock_.elapsed();
     place();
     timer_.setInterval(SampleMs);
@@ -257,13 +343,23 @@ void SensorGraph::setLayout(const QJsonObject &status) {
     if (layout.lamps == layout_.lamps && layout.keys == layout_.keys) return;
     layout_ = layout;
     slots_ = plan(layout_);
+    numpad_ = numpadLevels(layout_);
     place();
     guiSettings().setValue(QLatin1String(ConfigKey), QJsonDocument(toJson(config_)).toJson(QJsonDocument::Compact));
     Q_EMIT changed();
 }
 
-bool SensorGraph::free(int slot, int except) const {
+bool SensorGraph::usable(int slot) const {
     if (slot < 0 || slot >= slots_.size()) return false;
+    if (!config_.battery) return true;
+    for (const auto &row : numpad_)
+        for (const auto &pair : slots_[slot].pairs)
+            if (row.contains(pair[0]) || row.contains(pair[1])) return false;
+    return true;
+}
+
+bool SensorGraph::free(int slot, int except) const {
+    if (!usable(slot)) return false;
     for (int i = 0; i < config_.sensors.size(); ++i) {
         const int other = config_.sensors[i].slot;
         if (i != except && other >= 0 && other < slots_.size() && overlaps(slots_[other], slots_[slot])) return false;
@@ -277,7 +373,7 @@ void SensorGraph::place() {
     if (slots_.isEmpty()) return;
     for (int i = 0; i < config_.sensors.size(); ++i) {
         auto &s = config_.sensors[i];
-        bool shared = s.slot < 0 || s.slot >= slots_.size();
+        bool shared = !usable(s.slot);
         for (int j = 0; j < i && !shared; ++j) {
             const int other = config_.sensors[j].slot;
             shared = other >= 0 && other < slots_.size() && overlaps(slots_[other], slots_[s.slot]);
@@ -296,6 +392,7 @@ void SensorGraph::update(const std::function<void(Config &)> &edit) {
     }
     const bool wasEnabled = config_.enabled;
     edit(config_);
+    place();  // the battery may have taken the numpad from a column
     if (config_.enabled && !wasEnabled)
         for (const Sensor &s : config_.sensors) live_[s.id] = {std::nullopt, std::nullopt, -1, clock_.elapsed()};
     guiSettings().setValue(QLatin1String(ConfigKey), QJsonDocument(toJson(config_)).toJson(QJsonDocument::Compact));
@@ -315,11 +412,15 @@ bool SensorGraph::addSensor(const QString &id) {
     }
     notice_.clear();
     live_[id] = {std::nullopt, std::nullopt, -1, clock_.elapsed()};
-    update([&](Config &c) { c.sensors.append({id, slot, DefaultLow, DefaultHigh}); });
+    const bool percent = percentSource(id);
+    update([&](Config &c) {
+        c.sensors.append({id, slot, percent ? PercentLow : DefaultLow, percent ? PercentHigh : DefaultHigh});
+    });
     return true;
 }
 
 bool SensorGraph::drawing() const {
+    if (config_.enabled && config_.battery && !numpad_.isEmpty()) return true;
     return config_.enabled && std::any_of(config_.sensors.cbegin(), config_.sensors.cend(),
                                           [this](const Sensor &s) { return s.slot >= 0 && s.slot < slots_.size(); });
 }
@@ -354,6 +455,20 @@ QByteArray SensorGraph::compose(const QByteArray &frame) {
             colors.insert(pairs[i][1], c);
         }
     }
+    // Battery: numpad rows fill from the bottom; while charging the top lit row breathes.
+    if (config_.battery && charge_ && now - chargeAt_ <= StaleMs && !numpad_.isEmpty()) {
+        const double p = *charge_ / 100.0;
+        const int lit = height(p, int(numpad_.size()));
+        const QRgb c = batteryColor(p);
+        for (int i = 0; i < lit; ++i) {
+            QRgb shade = c;
+            if (charging_ && i == lit - 1) {
+                const double level = 0.35 + 0.65 * (0.5 + 0.5 * std::cos(2 * std::numbers::pi * now / 1600.0));
+                shade = qRgb(int(qRed(c) * level), int(qGreen(c) * level), int(qBlue(c) * level));
+            }
+            for (int lamp : numpad_[i]) colors.insert(lamp, shade);
+        }
+    }
     QByteArray out = frame;
     lighting::overlay(out, colors);
     return out;
@@ -385,22 +500,54 @@ void SensorGraph::sample() {
     sampling_ = true;
     QPointer<SensorGraph> self(this);
     QThreadPool::globalInstance()->start([self] {
-        const auto sensors = sysinfo::temperatureSensors();
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, sensors] {
-            if (self) self->sampled(sensors);
+        Raw raw;
+        raw.temps = sysinfo::temperatureSensors();
+        raw.meminfo = readAll(QStringLiteral("/proc/meminfo"));
+        raw.diskstats = readAll(QStringLiteral("/proc/diskstats"));
+        // Whole physical disks only: partitions are not in /sys/block, and loop, zram and dm devices have no device link.
+        const QDir block(QStringLiteral("/sys/block"));
+        for (const QString &disk : block.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name))
+            if (QFileInfo::exists(block.filePath(disk) + QStringLiteral("/device"))) raw.disks.append(disk);
+        raw.battery = sysinfo::batteryState();
+        raw.at = steadyMs();
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, raw] {
+            if (self) self->sampled(raw);
         });
     });
 }
 
-void SensorGraph::sampled(const QList<sysinfo::TemperatureSensor> &sensors) {
+void SensorGraph::sampled(const Raw &raw) {
     sampling_ = false;
-    available_ = sensors;
+    // Memory first (its temperature where spd5118 / jc42 report it), then disks, then the other temperatures.
+    QList<Source> memory, disks, other;
+    for (const auto &t : raw.temps) {
+        const bool dimm = t.hardware.startsWith(QLatin1String("spd5118")) || t.hardware.startsWith(QLatin1String("jc42"));
+        (dimm ? memory : other).append({t.id, dimm ? tr("Memory") + QStringLiteral(" (%1)").arg(t.hardware) : t.hardware,
+                                        t.name, false, t.celsius});
+    }
+    memory.append({QStringLiteral("memory/usage"), tr("Memory"), tr("Usage"), true, memoryPercent(raw.meminfo)});
+    // Activity: the share of the time since the last reading that the disk spent doing I/O.
+    const auto ticks = busyTicks(raw.diskstats, raw.disks);
+    for (const QString &disk : raw.disks) {
+        std::optional<double> busy;
+        if (diskAt_ >= 0 && raw.at > diskAt_ && ticks.contains(disk) && diskTicks_.contains(disk))
+            busy = std::clamp(100.0 * double(ticks[disk] - diskTicks_[disk]) / double(raw.at - diskAt_), 0.0, 100.0);
+        disks.append({QStringLiteral("disk/%1/busy").arg(disk), tr("Disk"), tr("%1 activity").arg(disk), true, busy});
+    }
+    diskTicks_ = ticks;
+    diskAt_ = raw.at;
+    available_ = memory + disks + other;
     const qint64 now = clock_.elapsed();
-    for (const auto &sensor : sensors) {
-        if (!valid(sensor.celsius)) continue;
-        auto &live = live_[sensor.id];
-        live.sample = sensor.celsius;
+    for (const auto &source : available_) {
+        if (!valid(source.value, source.percent)) continue;
+        auto &live = live_[source.id];
+        live.sample = source.value;
         live.sampledAt = now;
+    }
+    if (raw.battery.present && raw.battery.capacity >= 0 && raw.battery.capacity <= 100) {
+        charge_ = raw.battery.capacity;
+        charging_ = raw.battery.status == QLatin1String("Charging");
+        chargeAt_ = now;
     }
     Q_EMIT changed();
 }
@@ -413,7 +560,7 @@ QString SensorGraph::title(const QString &id) const {
 
 void SensorGraph::addRowControls(QWidget *row, QBoxLayout *layout) {
     auto *toggle = new QCheckBox(tr("Sensor graph"), row);
-    toggle->setToolTip(tr("Draw temperature columns over the running live effect."));
+    toggle->setToolTip(tr("Draw sensor columns over the running live effect."));
     auto *preset = new QComboBox(row);
     preset->addItem(tr("Instant"), false);
     preset->addItem(tr("Smooth"), true);
@@ -446,15 +593,23 @@ QWidget *SensorGraph::panel(QWidget *parent) {
 
     auto *left = new QVBoxLayout;
     auto *list = new QTreeWidget(panel);
-    list->setHeaderLabels({tr("Hardware"), tr("Sensor"), tr("°C")});
+    list->setHeaderLabels({tr("Hardware"), tr("Sensor"), tr("Value")});
     list->setRootIsDecorated(false);
     list->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     list->setMinimumHeight(150);
     auto *capacity = new QLabel(panel);
     capacity->setWordWrap(true);
     capacity->setProperty("role", "muted");
+    auto *battery = new QCheckBox(tr("Show battery charge on the numpad"), panel);
+    auto *charge = new QLabel(panel);
+    charge->setProperty("role", "muted");
+    auto *batteryRow = new QHBoxLayout;
+    batteryRow->addWidget(battery);
+    batteryRow->addWidget(charge, 1);
     left->addWidget(list, 1);
     left->addWidget(capacity);
+    left->addLayout(batteryRow);
+    connect(battery, &QCheckBox::toggled, this, [this](bool on) { update([on](Config &c) { c.battery = on; }); });
     columns->addLayout(left, 1);
     // Right: the keyboard with its columns over the settings of each chosen sensor.
     auto *right = new QVBoxLayout;
@@ -479,7 +634,7 @@ QWidget *SensorGraph::panel(QWidget *parent) {
     // The per-sensor rows are rebuilt when sensors, places or the layout change, and only updated otherwise,
     // so a spin box being edited keeps its focus.
     auto structure = std::make_shared<QString>();
-    const auto refresh = [this, panel, list, capacity, rows, grid, structure] {
+    const auto refresh = [this, panel, list, capacity, battery, charge, rows, grid, structure] {
         panel->setVisible(config_.enabled);
         panel->setEnabled(access_.granted());
         if (!config_.enabled) return;
@@ -495,11 +650,23 @@ QWidget *SensorGraph::panel(QWidget *parent) {
                     item->setData(0, Qt::UserRole, s.id);
                     item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
                 }
-                item->setText(2, valid(s.celsius) ? QString::number(*s.celsius, 'f', 0) : QStringLiteral("—"));
+                item->setText(2, valid(s.value, s.percent) ? withUnit(*s.value, s.percent) : QStringLiteral("—"));
                 const bool chosen = std::any_of(config_.sensors.cbegin(), config_.sensors.cend(), [&](const Sensor &c) { return c.id == s.id; });
                 item->setCheckState(0, chosen ? Qt::Checked : Qt::Unchecked);
             }
             qDeleteAll(items);
+        }
+        {
+            const QSignalBlocker blocked(battery);
+            battery->setChecked(config_.battery);
+            // Before the first live effect the layout is unknown: the choice is kept until it is.
+            const bool noNumpad = !layout_.lamps.isEmpty() && numpad_.isEmpty();
+            battery->setEnabled(!noNumpad || config_.battery);
+            const bool fresh = charge_ && clock_.elapsed() - chargeAt_ <= StaleMs;
+            charge->setText(noNumpad ? tr("This keyboard has no numpad.")
+                            : !config_.battery ? QString()
+                            : !fresh ? (chargeAt_ < 0 && clock_.elapsed() < StaleMs ? QStringLiteral("…") : tr("No battery found."))
+                            : charging_ ? tr("Battery %1 %, charging").arg(*charge_) : tr("Battery %1 %").arg(*charge_));
         }
         int open = 0;
         for (int i = 0; i < slots_.size(); ++i)
@@ -519,7 +686,7 @@ QWidget *SensorGraph::panel(QWidget *parent) {
             }
             if (!config_.sensors.isEmpty()) {
                 int column = 0;
-                for (const QString &h : {QString(), tr("Sensor"), tr("Place"), tr("Low °C"), tr("High °C"), tr("Reading")}) {
+                for (const QString &h : {QString(), tr("Sensor"), tr("Place"), tr("Low"), tr("High"), tr("Reading")}) {
                     auto *head = new QLabel(h, rows);
                     head->setProperty("role", "muted");
                     grid->addWidget(head, 0, column++);
@@ -544,13 +711,14 @@ QWidget *SensorGraph::panel(QWidget *parent) {
                         for (auto &x : c.sensors) if (x.id == id) x.slot = slot;
                     });
                 });
+                const bool percent = percentSource(id);
                 auto *low = new QSpinBox(rows), *high = new QSpinBox(rows);
-                low->setRange(-20, s.high - 1);
-                high->setRange(s.low + 1, 150);
+                low->setRange(percent ? 0 : -20, s.high - 1);
+                high->setRange(s.low + 1, percent ? 100 : 150);
                 low->setValue(s.low);
                 high->setValue(s.high);
                 for (auto *box : {low, high}) {
-                    box->setSuffix(QStringLiteral(" °C"));
+                    box->setSuffix(percent ? QStringLiteral(" %") : QStringLiteral(" °C"));
                     connect(box, &QSpinBox::valueChanged, this, [this, id, low, high] {
                         // The upper limit always stays above the lower one.
                         low->setMaximum(high->value() - 1);
@@ -577,7 +745,7 @@ QWidget *SensorGraph::panel(QWidget *parent) {
             if (!reading) continue;
             const auto it = live_.constFind(s.id);
             const bool fresh = it != live_.cend() && it->sample && clock_.elapsed() - it->sampledAt <= StaleMs;
-            reading->setText(fresh ? QStringLiteral("%1 °C").arg(*it->sample, 0, 'f', 0)
+            reading->setText(fresh ? withUnit(*it->sample, percentSource(s.id))
                              : stale(s.id) ? tr("No data") : QStringLiteral("…"));
         }
         for (auto *preview : panel->findChildren<QWidget *>(QStringLiteral("lampPreview"))) preview->update();

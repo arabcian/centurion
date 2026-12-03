@@ -46,6 +46,7 @@ void runUntilExit(const QString &helper, const QJsonObject &payload, QObject *co
 // The sensor graph's readings: none here, so no column is drawn over the effects under test.
 namespace sysinfo {
 QList<TemperatureSensor> temperatureSensors() { return {}; }
+BatteryState batteryState() { return {}; }
 }
 
 static void check(bool ok, const char *message) {
