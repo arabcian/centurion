@@ -668,8 +668,8 @@ QWidget *actionBar(const QString &key, QWidget *page, const std::function<void()
                 }
                 const QString id = ids->takeFirst();
                 auto *p = new QProcess(out);
-                p->setObjectName(QStringLiteral("firmwareUpdateProcess"));
                 consolelog::watch(p);
+                p->setObjectName(QStringLiteral("firmwareUpdateProcess"));
                 p->setProcessChannelMode(QProcess::MergedChannels);
                 QObject::connect(p, &QProcess::readyRead, out, [p, out] { out->appendPlainText(QString::fromUtf8(p->readAll()).trimmed()); });
                 QObject::connect(p, &QProcess::finished, out, [p, out, keep, log, close](int code, QProcess::ExitStatus exit) {

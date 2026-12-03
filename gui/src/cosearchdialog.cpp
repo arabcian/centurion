@@ -916,7 +916,7 @@ bool CoSearchDialog::writeJournal() const {
 }
 
 bool CoSearchDialog::acAvailable() {
-    if (!scenes::onAc().value_or(false)) {
+    if (scenes::onAc() == std::optional<bool>(false)) {
         QMessageBox::warning(this, tr("On battery"), tr("Connect the charger first. CO Search runs on AC power only."));
         return false;
     }
@@ -1656,7 +1656,8 @@ void CoSearchDialog::compareThroughput(std::function<void()> then) {
 
 void CoSearchDialog::updateMeasurementPause() {
     if (abort_ || safeModeRequested_) return;
-    const bool onAc = scenes::onAc().value_or(false);
+    // Unknown (no supply nodes, or a transient unreadable read) is not "on battery".
+    const bool onAc = scenes::onAc() != std::optional<bool>(false);
     const bool profileMatches = sceneApplying_ || measurementProfile_.isEmpty()
         || pp::currentProfile(pp::primaryHandler()) == measurementProfile_;
     if (!pausedMeasurement_ && (!onAc || !profileMatches)) {
@@ -1711,10 +1712,10 @@ void CoSearchDialog::restartInterruptedTrial() {
 }
 
 void CoSearchDialog::resumeMeasurement() {
-    if (!pausedMeasurement_ || !resume_->isEnabled() || !scenes::onAc().value_or(false)) return;
+    if (!pausedMeasurement_ || !resume_->isEnabled() || scenes::onAc() == std::optional<bool>(false)) return;
     if (running_ && stopIfSuspended()) return;
     const auto continueWork = [this] {
-        if (!scenes::onAc().value_or(false)) { updateMeasurementPause(); return; }
+        if (scenes::onAc() == std::optional<bool>(false)) { updateMeasurementPause(); return; }
         if (running_ && (scenes::gameSessions() > 0 || scenes::activeScene() != startScene_
             || ((trial_ || confirmPassed_) && CurvePage::currentCurve("cpu") != expectedCurveRecord_))) {
             reset(tr("Scene or CPU curve changed while the benchmark was paused."));
