@@ -12,6 +12,7 @@
 #include <QLabel>
 #include <QMutex>
 #include <QSettings>
+#include <QSpinBox>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTreeWidget>
@@ -158,6 +159,10 @@ int main(int argc, char **argv) {
     const Config roundTrip{true, true, {{"a", 3, 30, 60}}};
     check(fromJson(toJson(roundTrip)) == roundTrip, "settings round trip");
 
+    const auto partial = fromJson({{"sensors", QJsonArray{QJsonObject{{"id", "memory/usage"}}}}});
+    check(partial.sensors.first().low == 0 && partial.sensors.first().high == 100, "missing percent thresholds use percent defaults");
+    check(!memoryPercent("MemTotal: 100 kB\nMemAvailable: invalid kB\n"), "invalid memory data is not full memory");
+
     // Columns.
     const auto status = keyboard();
     const auto layout = lighting::streamLayout(status);
@@ -257,6 +262,12 @@ int main(int argc, char **argv) {
     check(settled(frame), "Smooth settles on the reading: four pairs, all in the colour of the smoothed value");
     preset->activated(0);
 
+    graph->shown(screen);
+    run(*graph, screen, [](const QByteArray &) { return false; }, 1100);
+    check(graph->previewColors() == lighting::frameColors(screen), "steady frames remain visible until the stream stops");
+    graph->shown({});
+    check(graph->previewColors().isEmpty(), "stopping clears the preview");
+
     // Lost data: only that column goes, and comes back in its place.
     setReadings(70, std::nullopt);
     frame = run(*graph, screen, [&](const QByteArray &f) { return litPairs(f, gpu, blue) == 0; }, 5000);
@@ -296,6 +307,12 @@ int main(int argc, char **argv) {
     check(graph->config().sensors.size() == 4 && graph->config().sensors[3].low == 0 && graph->config().sensors[3].high == 100,
           "memory use starts on 0–100 %");
     item("memory/usage")->setCheckState(0, Qt::Unchecked);
+    QWidget otherHost;
+    auto *otherPanel = graph->panel(&otherHost);
+    const QString lowName = QStringLiteral("low:pci/k10temp/temp1");
+    panel->findChild<QSpinBox *>(lowName)->setValue(35);
+    check(otherPanel->findChild<QSpinBox *>(lowName)->value() == 35, "both lighting panels show the edited threshold");
+    panel->findChild<QSpinBox *>(lowName)->setValue(40);
     // Many sensors: when the keyboard is full the choice is refused and the capacity is reported.
     {
         const QMutexLocker lock(&readingsLock);
@@ -366,6 +383,26 @@ int main(int argc, char **argv) {
     noticed = noBattery();
     check(padLit(frame, "506070") == 7 && noticed, "without a battery reading the numpad shows the effect again");
     setBattery(true, 60, "Discharging");
+    // Reserving the numpad also updates choices when every sensor already sits outside it.
+    batteryBox->click();
+    batteryBox->click();
+    for (auto *combo : panel->findChildren<QComboBox *>(QStringLiteral("place")))
+        for (int i = 0; i < combo->count(); ++i)
+            check(graph->usable(combo->itemData(i).toInt()), "every offered column respects the battery reservation");
+
+    {
+        const QMutexLocker lock(&readingsLock);
+        readings.removeIf([](const auto &s) { return s.id == "pci/nvme/temp1"; });
+    }
+    run(*graph, screen, [&](const QByteArray &) {
+        return item("pci/nvme/temp1") && item("pci/nvme/temp1")->text(2) == QStringLiteral("—");
+    });
+    auto *missing = item("pci/nvme/temp1");
+    check(missing && missing->checkState(0) == Qt::Checked && missing->text(2) == QStringLiteral("—"),
+          "a disconnected configured sensor remains removable");
+    missing->setCheckState(0, Qt::Unchecked);
+    QCoreApplication::processEvents();
+    check(graph->config().sensors.size() == 2, "unchecking a missing sensor releases its column");
 
     // Persistence: a new instance (next launch) has the same switch, preset, sensors, places and ranges.
     const Config saved = graph->config();

@@ -104,6 +104,7 @@ public:
 
     const sensorgraph::Config &config() const { return config_; }
     const QList<sensorgraph::Slot> &columns() const { return slots_; }
+    double pitch() const { return pitch_; }
     const lighting::LampLayout &layout() const { return layout_; }
     const QList<QVector<int>> &numpad() const { return numpad_; }
     QVector<QRgb> previewColors() const;
@@ -134,6 +135,7 @@ private:
         qint64 at = 0;  // steady clock, ms
     };
     void update(const std::function<void(sensorgraph::Config &)> &edit);
+    void rebuildGeometry();
     void place();
     bool free(int slot, int except) const;
     bool addSensor(const QString &id);
@@ -144,6 +146,8 @@ private:
     LightingAccess &access_;
     sensorgraph::Config config_;
     lighting::LampLayout layout_;
+    double pitch_ = 0;
+    quint64 layoutRevision_ = 0;
     QList<sensorgraph::Slot> slots_;
     QList<Source> available_;
     QList<QVector<int>> numpad_;
@@ -156,7 +160,7 @@ private:
     QList<QPointer<QWidget>> panels_;
     QByteArray shownFrame_;
     QElapsedTimer clock_;
-    qint64 shownAt_ = -1, composedAt_ = -1, sampledAt_ = -1;
+    qint64 composedAt_ = -1, sampledAt_ = -1;
     QString notice_;
     QTimer timer_;
     bool sampling_ = false;

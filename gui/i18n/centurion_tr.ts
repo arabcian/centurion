@@ -34438,9 +34438,9 @@ Etkin CPU eğrisi: </translation>
     <message><source>Column %1</source><translation>Sütun %1</translation></message>
     <message><source>No data</source><translation>Veri yok</translation></message>
     <message numerus="yes">
-        <source>Room for %n more column(s) on the keyboard.</source>
+        <source>%n available column position(s).</source>
         <translation>
-            <numerusform>Klavyede %n sütunluk daha yer var.</numerusform>
+            <numerusform>Sütun için %n kullanılabilir konum var.</numerusform>
         </translation>
     </message>
 </context>

@@ -650,6 +650,7 @@ void ReactiveLighting::stop(const QString &status) {
     pcm_.clear();
     captured_ = {};
     previousFrame_.clear();
+    graph_->shown({});
     reply_.clear();
     screenRate_.invalidate();
     lastRender_.invalidate();
