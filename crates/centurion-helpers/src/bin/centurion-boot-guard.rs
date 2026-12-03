@@ -108,8 +108,7 @@ fn main() {
         Some("status") => { println!("{}", bootguard::read()); 0 }
         Some("reset") => bootguard::reset().map_or_else(fail, |v| { println!("{v}"); 0 }),
         Some("dgpu-awake") => {
-            if !centurion_helpers::dgpu::awake_enabled() { 0 }
-            else { centurion_helpers::dgpu::awake_apply(true).map_or_else(fail, |_| 0) }
+            centurion_helpers::dgpu::reapply_awake().map_or_else(fail, |()| 0)
         }
         _ => { eprintln!("usage: centurion-boot-guard arm|watch|disarm|shutdown|check|status|reset|dgpu-awake"); 2 }
     };

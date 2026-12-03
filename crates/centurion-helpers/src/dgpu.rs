@@ -282,7 +282,7 @@ fn put(p: &Path, val: &str) -> Result<(), String> {
 }
 
 /// Apply the switch to the hardware now (does not touch the flag).
-pub fn awake_apply(on: bool) -> Result<usize, String> {
+fn awake_apply(on: bool) -> Result<usize, String> {
     let t = awake_targets();
     let mut errs = Vec::new();
     for d in &t {
@@ -295,9 +295,20 @@ pub fn awake_apply(on: bool) -> Result<usize, String> {
 
 pub fn awake_enabled() -> bool { Path::new(AWAKE_FLAG).exists() }
 
+/// Replay the current preference on device bind, serialized with GUI changes.
+pub fn reapply_awake() -> Result<(), String> {
+    let _lock = crate::helper_lock("dgpu-awake")?;
+    if awake_enabled() { awake_apply(true)?; }
+    Ok(())
+}
+
 /// Helper op `dgpu_awake`: {"on": bool} sets and applies; without "on" just reports.
 pub fn awake_op(on: Option<bool>) -> Value {
     let Some(on) = on else { return json!({"ok": true, "on": awake_enabled()}) };
+    let _lock = match crate::helper_lock("dgpu-awake") {
+        Ok(lock) => lock,
+        Err(e) => return json!({"ok": false, "error": e}),
+    };
     let flag = if on {
         // Root-owned dir check + atomic, no-symlink write (like every other flag in /etc/centurion).
         crate::secure_dir("/etc/centurion").and_then(|_| crate::write_root_file(AWAKE_FLAG, b"1\n"))
