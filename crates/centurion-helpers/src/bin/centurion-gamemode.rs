@@ -573,6 +573,7 @@ fn user_lock(name: &str) -> Option<std::fs::File> {
 }
 
 // Held only while changing tuning. A game can still launch during CO Search.
+// INTENTIONAL: a protected CO Search keeps writing trial offsets while games and the GUI run.
 fn tuning_allowed() -> Option<std::fs::File> {
     use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
     let dir = runtime_dir();

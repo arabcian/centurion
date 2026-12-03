@@ -103,14 +103,31 @@ impl CurveWrite {
         Ok(Baseline { before: before.clone(), restore, all })
     }
 
-    pub(super) fn send(&self, smu: &mut Smu) -> (Value, Option<String>) {
+    /// Per-core writes that take the live curve to the target. Every physical slot moves
+    /// straight from its current offset to its target: the batch never passes through
+    /// stock (an all-core 0 followed by one slot at a time), and a slot that already holds
+    /// its target gets no SMU message. None without a live baseline.
+    fn core_writes(&self, before: Option<&CurveOffsets>) -> Option<Vec<CoreUpdate>> {
+        if !self.is_per_core() { return None; }
+        let before = before.filter(|before| !before.cores.is_empty())?;
+        Some(before.cores.iter()
+            .map(|core| (core.ccd as i64, 0, core.slot as i64, core.coper, self.expected_offset(core)))
+            .filter(|&(_, _, _, current, target)| i64::from(current) != target)
+            .map(|(ccd, ccx, slot, _, target)| (ccd, ccx, slot, target))
+            .collect())
+    }
+
+    pub(super) fn send(&self, smu: &mut Smu, before: Option<&CurveOffsets>) -> (Value, Option<String>) {
         match self {
             Self::All(value) => (
                 json!({"applied": {"coall": value}}),
                 smu.set_coall(*value).err().map(|e| e.message().to_owned()),
             ),
             Self::PerCore { entries, reset_first } => {
-                if *reset_first {
+                let planned = self.core_writes(before);
+                let reset_first = *reset_first && planned.is_none();
+                let entries = planned.as_ref().unwrap_or(entries);
+                if reset_first {
                     if let Err(error) = smu.set_coall(0) {
                         return (json!({}), Some(format!("Reset before batch failed: {}", error.message())));
                     }
@@ -131,7 +148,9 @@ impl CurveWrite {
                     results.push(command_result((ccd, ccx, core, coper), result));
                     thread::sleep(WRITE_PACE);
                 }
-                (json!({"results": results}), error)
+                let mut out = json!({"results": results});
+                if planned.is_some() { out["direct"] = json!(true); }
+                (out, error)
             }
         }
     }
@@ -268,6 +287,22 @@ mod tests {
         assert_eq!(patch.capture(spec, &before).unwrap().restore, [(0, 0, 3, -12)]);
         assert!(matches!(patch.verify(Some(&before), &Ok(snapshot(&[-16, -30, -7]))), Verification::Verified));
         assert!(matches!(patch.verify(Some(&before), &Ok(snapshot(&[0, -30, -7]))), Verification::Mismatch(_)));
+    }
+
+    #[test]
+    fn per_core_batches_write_only_changed_slots_without_a_stock_pass() {
+        let before = snapshot(&[-16, -12, -7]);
+        let reset = CurveWrite::PerCore { entries: vec![(0, 0, 3, -30)], reset_first: true };
+        // Unnamed slots go straight to 0; no all-core reset precedes them.
+        assert_eq!(reset.core_writes(Some(&before)), Some(vec![(0, 0, 1, 0), (0, 0, 3, -30), (0, 0, 6, 0)]));
+        let patch = CurveWrite::PerCore { entries: vec![(0, 0, 3, -30), (0, 0, 6, -7)], reset_first: false };
+        assert_eq!(patch.core_writes(Some(&before)), Some(vec![(0, 0, 3, -30)]));
+        let same = CurveWrite::PerCore { entries: vec![(0, 0, 1, -16), (0, 0, 3, -12), (0, 0, 6, -7)], reset_first: true };
+        assert_eq!(same.core_writes(Some(&before)), Some(vec![]));
+        // Without a live curve the batch keeps the reset + full write.
+        assert_eq!(reset.core_writes(None), None);
+        assert_eq!(reset.core_writes(Some(&snapshot(&[]))), None);
+        assert_eq!(CurveWrite::All(-20).core_writes(Some(&before)), None);
     }
 
     #[test]

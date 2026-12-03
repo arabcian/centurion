@@ -2277,6 +2277,9 @@ void CoSearchDialog::step() {
     trialEvidence_["event_id"] = QUuid::createUuid().toString(QUuid::WithoutBraces);
     trialEvidence_["selected_ms"] = QDateTime::currentMSecsSinceEpoch();
     if (!writeJournal()) { reset(tr("Cannot durably save the recovery journal; no CO offset was written.")); return; }
+    // INTENTIONAL: CO Search writes trial offsets on its own schedule while the rest of
+    // Centurion stays usable (protected session, d174155). The live curve during a search
+    // is the trial value below, not a saved profile. This is by design, not a stability bug.
     const bool all = trial_->allCore.has_value();
     QJsonObject req;
     if (all) {

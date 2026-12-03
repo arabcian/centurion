@@ -22,6 +22,8 @@ pub const CO_STATE: &str = "/run/centurion/co-state.json";
 /// The CO helper and calibration take this lock before arming a trial or a hold.
 pub const CO_LOCK: &str = "ryzen-co-helper";
 pub const CO_TRIAL: &str = "/run/centurion/ryzen-co-trial.json";
+/// Last Ryzen CO write whose live readback did not verify; the desktop session notifies it.
+pub const CO_VERIFY_ALERT: &str = "/run/centurion/ryzen-co-verify-alert.json";
 /// What `apply_scene_power` changed, for `restore` after an interrupted run.
 pub const SCENE_JOURNAL: &str = "/run/centurion/calibrate-scene.json";
 const HELPER_DIR: &str = match option_env!("CENTURION_HELPER_DIR") { Some(d) => d, None => "/usr/libexec/centurion" };

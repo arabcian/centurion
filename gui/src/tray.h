@@ -29,6 +29,9 @@ private:
     void flushDeferred();
     /// Health → Cooling: one notification when the newest clean cooling test is overdue (at most once a week).
     void coolingReminder();
+    /// Ryzen CO: notifies a write whose live readback was a mismatch or unavailable, whichever
+    /// path sent it (ryzen-co-helper leaves the newest one in /run/centurion).
+    void checkCoVerifyAlert();
 
     MainWindow *win_;
     QMenu *menu_;
@@ -38,4 +41,6 @@ private:
     bool adminFromTray_ = false;
     quint64 deferredCount_ = 0;
     QStringList deferred_;  // first alerts shown in the post-game summary
+    QTimer coVerifyPoll_;
+    qint64 coVerifySeen_ = -1;  // mtime of the alert already handled (or present at startup)
 };

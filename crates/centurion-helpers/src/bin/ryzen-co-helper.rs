@@ -205,7 +205,7 @@ fn apply(
         None
     };
     write_state(&json!({"state": "unknown"}));
-    let (mut out, write_error) = write.send(&mut smu);
+    let (mut out, write_error) = write.send(&mut smu, before.as_ref());
     let after = curve::read_settled();
     let verification = write.verify(before.as_ref(), &after);
     verification.report(&mut out);
@@ -358,6 +358,7 @@ fn run() -> Value {
         && profile.is_some() && !timed && op != "reset";
     let mut out = apply(op, timed, &write, spec, skip_unchanged, smu::read_curve, Smu::open)
         .unwrap_or_else(|error| json!({"ok": false, "error": error}));
+    report_verification(op, profile, &out);
     if op == "reset" && out["ok"] == true {
         if let Err(error) = trial::clear() {
             out["ok"] = json!(false);
@@ -394,6 +395,19 @@ fn run() -> Value {
         }
     }
     out
+}
+
+/// Leaves a mismatched or unavailable live verification for the desktop session to
+/// notify, whichever caller (tab, scene, tray, game mode, resume) sent the write.
+fn report_verification(op: &str, profile: Option<&str>, out: &Value) {
+    if !matches!(out["verification"].as_str(), Some("mismatch" | "unavailable")) { return; }
+    let t_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let alert = json!({"t_ms": t_ms, "op": op, "profile": profile, "verification": out["verification"],
+        "detail": out["verification_detail"], "error": out["error"], "state": out["state"],
+        "rollback_verification": out["rollback_verification"]});
+    if secure_dir("/run/centurion").is_ok() {
+        let _ = write_root_file(centurion_helpers::calctx::CO_VERIFY_ALERT, alert.to_string().as_bytes());
+    }
 }
 
 /// A failed write either restored an observed curve or invalidated the last record.

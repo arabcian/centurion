@@ -94,6 +94,8 @@ private:
     void log(const QString &msg, const QString &level = "info");
     void requestLiveOffsets();
     void refreshLiveOffsets();
+    /// The fields still show the last live read: no CO write (co-state.json) and no suspend since.
+    bool liveOffsetsCurrent() const;
     void trackOffsetEdits(QLineEdit *entry);
 
     void reloadProfiles();
@@ -116,6 +118,8 @@ private:
     QSet<QLineEdit *> liveCoFields_;
     quint64 coFieldRevision_ = 0;
     bool liveReadPending_ = false, liveReadInFlight_ = false;
+    QString liveReadToken_;       // co-state.json identity at the last successful live read
+    qint64 liveReadSuspend_ = -1;  // suspend offset at that read
     QMap<int, QLabel *> ccdTitles_;
     QSet<int> parkedNow_;
     QString x3dMode_;

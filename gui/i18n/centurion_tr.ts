@@ -8179,6 +8179,13 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
     </context>
     <context>
         <name>Tray</name>
+        <message><source>Operation: %1</source><translation>İşlem: %1</translation></message>
+        <message><source>Profile &apos;%1&apos; (%2)</source><translation>Profil &apos;%1&apos; (%2)</translation></message>
+        <message><source>The live offsets did not match the requested curve.</source><translation>Canlı ofsetler istenen eğriyle eşleşmedi.</translation></message>
+        <message><source>The live offsets could not be read back.</source><translation>Canlı ofsetler geri okunamadı.</translation></message>
+        <message><source>The previous curve was restored and verified.</source><translation>Önceki eğri geri yüklendi ve doğrulandı.</translation></message>
+        <message><source>The active Curve Optimizer state is unknown.</source><translation>Etkin Curve Optimizer durumu bilinmiyor.</translation></message>
+        <message><source>Curve Optimizer verification</source><translation>Curve Optimizer doğrulaması</translation></message>
         <message><source>Waiting for administrator authorization…</source><translation>Yönetici onayı bekleniyor…</translation></message>
         <message><source>Built-in effects</source><translation>Yerleşik efektler</translation></message>
         <message><source>Live lighting</source><translation>Canlı aydınlatma</translation></message>
