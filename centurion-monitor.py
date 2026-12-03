@@ -138,6 +138,7 @@ def main():
     db = sqlite3.connect(state / 'history.sqlite')
     db.execute('create table if not exists boots(kernel text, caps text)')
     db.execute('create table if not exists battery(time integer, value text)')
+    db.execute('begin immediate')
     last = db.execute('select kernel,caps from boots order by rowid desc limit 1').fetchone()
     if not last or last[0] != kernel or json.loads(last[1]) != caps:
         db.execute('insert into boots values (?,?)', (kernel,json.dumps(caps)))
