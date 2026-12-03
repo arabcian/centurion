@@ -494,7 +494,11 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME lightingframes COMMAND centurion-lightingframes-test)
     add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
         src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screenportal.cpp src/screenportal.h
+        src/lighting.cpp src/lighting.h
         src/lightingaccess.cpp src/lightingaccess.h
+        src/lightingtab.cpp src/lightingtab.h src/zone4tab.cpp src/zone4tab.h
+        src/kblayout.cpp src/kblayout.h src/diagsources.cpp src/theme.cpp src/theme.h
+        src/unlock.cpp src/unlock.h src/operationevents.h
         src/consolelog.cpp src/consolelog.h)
     target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Widgets Qt6::DBus)
     target_compile_definitions(centurion-reactivelighting-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")
@@ -502,7 +506,7 @@ if(CENTURION_BUILD_TESTS)
         target_link_libraries(centurion-reactivelighting-test PRIVATE Qt6::Multimedia)
     endif()
     add_test(NAME reactivelighting COMMAND centurion-reactivelighting-test)
-    set_tests_properties(reactivelighting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
+    set_tests_properties(reactivelighting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
     add_executable(centurion-cpustress-test tests/cpustress_test.cpp src/cpustress.cpp src/cpustress.h)
     target_link_libraries(centurion-cpustress-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-cpustress-test PRIVATE QT_NO_KEYWORDS)

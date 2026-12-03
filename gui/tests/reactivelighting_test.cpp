@@ -1,6 +1,9 @@
 #include "../src/reactivelighting.h"
+#include "../src/lighting.h"
 #include "../src/lightingaccess.h"
+#include "../src/lightingtab.h"
 #include "../src/privileged.h"
+#include "../src/zone4tab.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -9,7 +12,9 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QMenu>
+#include <QPushButton>
 #include <QSettings>
+#include <QSlider>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QWidget>
@@ -22,6 +27,8 @@ namespace privileged {
 QString helperPath(const QString &name) { return testDirectory + '/' + name; }
 QString pkexecPath() { return helperPath(QStringLiteral("pkexec")); }
 QString Result::message() const { return error; }
+bool coSearchActive() { return false; }
+void run(const QString &, const QJsonObject &, QObject *, Callback, int) { std::abort(); }
 void runUntilExit(const QString &helper, const QJsonObject &payload, QObject *context, Callback callback,
                   int, std::function<void()>, std::uint64_t) {
     auto *process = new QProcess(context);
@@ -65,6 +72,7 @@ int main(int argc, char **argv) {
     testDirectory = temp.path();
     // The saved live effect goes to this directory's gui.ini, never the user's.
     qputenv("XDG_CONFIG_HOME", testDirectory.toUtf8());
+    qputenv("XDG_STATE_HOME", testDirectory.toUtf8());
     QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
     check(settings.fileName().startsWith(testDirectory), "settings stay in the fixture directory");
     const auto saved = [&settings] {
@@ -102,21 +110,56 @@ if len(sys.argv) == 3:
     time.sleep(0.1)
     print('{"ok":true}', flush=True)
     sys.exit(0)
-assert sys.argv[3:] == ["stream", "--layout"]
-with (directory / "authorized").open("a") as calls:
-    calls.write("1")
+assert sys.argv[3:] in [["--request"], ["stream", "--layout", "--wait-start"]]
 if os.environ.get("CENTURION_TEST_CANCEL_AUTH"):
     sys.exit(126)
 os.environ["CENTURION_TEST_AUTHORIZED"] = "1"
 os.execv(sys.argv[2], sys.argv[2:])
 )");
     script("lighting-helper", R"(#!/usr/bin/python3
-import os, pathlib, sys
-assert sys.argv[1:] == ["stream", "--layout"]
+import json, os, pathlib, sys, time
 directory = pathlib.Path(os.environ["CENTURION_TEST_LIGHTING_DIR"])
-if os.environ.get("CENTURION_TEST_NEEDS_AUTH") and not os.environ.get("CENTURION_TEST_AUTHORIZED"):
-    print('{"ok":false,"denied":true}', flush=True)
-    sys.exit(1)
+profile = directory / "profile"
+if len(sys.argv) == 1 or sys.argv[1:] == ["--request"]:
+    if len(sys.argv) > 1:
+        assert os.environ.get("CENTURION_TEST_AUTHORIZED")
+        if os.environ.get("CENTURION_TEST_DELAY_REQUEST"):
+            (directory / "request-pending").touch()
+            for _ in range(200):
+                if (directory / "request-ready").exists():
+                    break
+                time.sleep(0.01)
+        print('{"ready":true}', flush=True)
+    payload = sys.stdin.read()
+    if not payload:
+        print('{"ok":false}', flush=True)
+        sys.exit(1)
+    request = json.loads(payload)
+    state = {"ok": True, "profile": int(profile.read_text()) if profile.exists() else 1,
+             "brightness": 5, "logo": False}
+    if request["op"] == "state":
+        state.update(active_profile=state["profile"], keymap_product=1, effects=[],
+                     keymap={"rows": 1, "cols": 1, "grid": [66]})
+    else:
+        (directory / "write").write_text(payload)
+        if "profile" in request:
+            state["profile"] = request["profile"]
+            profile.write_text(str(request["profile"]))
+    print(json.dumps(state), flush=True)
+    sys.exit(0)
+assert sys.argv[1:] == ["stream", "--layout", "--wait-start"]
+assert os.environ.get("CENTURION_TEST_AUTHORIZED")
+if os.environ.get("CENTURION_TEST_DELAY_STREAM"):
+    (directory / "stream-pending").touch()
+    for _ in range(200):
+        if (directory / "stream-ready").exists():
+            break
+        time.sleep(0.01)
+print('{"ready":true}', flush=True)
+if sys.stdin.readline() != "start\n":
+    print('{"ok":true,"started":false}', flush=True)
+    sys.exit(0)
+(directory / "stream-start").touch()
 print('{"ok":true,"streaming":true,"lamps":1,"layout":[[0,10,20]],"min_update_us":32000}', flush=True)
 for line in sys.stdin:
     # One lamp in "rrggbb". Silent playback still lights it with the dim backdrop.
@@ -128,13 +171,41 @@ print('{"ok":true,"frames":1}', flush=True)
 
     const auto framePath = testDirectory + "/frame";
     const auto eofPath = testDirectory + "/eof";
-    const auto authPath = testDirectory + "/authorized";
+    const auto streamStart = testDirectory + "/stream-start";
+    const auto writePath = testDirectory + "/write";
     const auto grantPath = testDirectory + "/grant";
     LightingAccess access;
+    for (const auto &request : QList<QJsonObject>{{{"op", "set"}, {"profile", 2}}, {{"op", "set"}, {"brightness", 0}},
+                                                 {{"op", "set"}, {"logo", true}}, {{"op", "write"}}, {{"op", "reset"}},
+                                                 {{"op", "z4_set"}, {"effect", "off"}}}) {
+        for (auto *owner : {&access, static_cast<LightingAccess *>(nullptr)}) {
+            bool finished = false;
+            lighting::run(request, &access, [&](const privileged::Result &result) {
+                check(!result.ok(), "reject a locked RGB write with or without an access object");
+                finished = true;
+            }, owner);
+            check(waitFor([&] { return finished; }) && !QFile::exists(writePath),
+                  "locked writes never reach a directly accessible controller");
+        }
+    }
     const auto grant = [&] {
         access.grant();
         check(waitFor([&] { return access.granted(); }), "administrator authorization unlocks the controls");
     };
+    LightingTab spectrum(access);
+    Zone4Tab zone4(access);
+    check(waitFor([&] { return spectrum.ready() && !spectrum.busy(); }), "read-only Spectrum preview loads while locked");
+    auto *profile = spectrum.findChild<QComboBox *>();
+    auto *brightness = spectrum.findChild<QSlider *>();
+    QPushButton *zoneApply = nullptr;
+    for (auto *button : zone4.findChildren<QPushButton *>())
+        if (button->text() == "Apply") zoneApply = button;
+    check(profile && brightness && zoneApply && !profile->isEnabled() && !brightness->isEnabled() && !zoneApply->isEnabled(),
+          "profile, brightness and 4-zone apply controls are disabled while locked");
+    spectrum.activateProfile(2);
+    spectrum.setBrightness(0);
+    zoneApply->clicked();
+    check(spectrum.activeProfile() == 1 && !QFile::exists(writePath), "locked UI entry points leave the hardware unchanged");
     ReactiveLighting controller(access);
     QWidget parent;
     auto *select = controller.controls(&parent)->findChild<QComboBox *>();
@@ -162,6 +233,42 @@ print('{"ok":true,"frames":1}', flush=True)
     check(waitFor([&] { return !access.pending(); }) && !access.granted() && !audioAction->isEnabled(),
           "a late authorization response cannot unlock a released session");
     grant();
+    check(profile->isEnabled() && brightness->isEnabled() && zoneApply->isEnabled(), "the real RGB widgets unlock together");
+    profile->setCurrentIndex(profile->findData(2));
+    profile->activated(profile->currentIndex());
+    check(waitFor([&] { return spectrum.activeProfile() == 2 && !spectrum.busy(); }) && QFile::remove(writePath),
+          "Spectrum profile selection writes and reloads after approval");
+    qputenv("CENTURION_TEST_CANCEL_AUTH", "1");
+    profile->setCurrentIndex(profile->findData(3));
+    profile->activated(profile->currentIndex());
+    check(waitFor([&] { return !spectrum.busy(); }) && profile->currentData().toInt() == 2
+              && spectrum.activeProfile() == 2 && !QFile::exists(writePath),
+          "denied profile selection restores the last applied profile in the UI");
+    qunsetenv("CENTURION_TEST_CANCEL_AUTH");
+    zoneApply->click();
+    check(waitFor([&] { return QFile::exists(writePath) && zoneApply->isEnabled(); }) && QFile::remove(writePath),
+          "4-zone RGB Apply reaches the controller after approval");
+    brightness->setValue(6);
+    access.release();
+    check(brightness->value() == 5 && !brightness->isEnabled(), "lock cancels the queued brightness change and restores its UI");
+    grant();
+    waitFor([] { return false; }, 350);
+    check(!QFile::exists(writePath), "the cancelled brightness change is not replayed after a new grant");
+
+    qputenv("CENTURION_TEST_DELAY_REQUEST", "1");
+    bool finished = false;
+    lighting::run({{"op", "set"}, {"profile", 3}}, &access, [&](const privileged::Result &result) {
+        check(!result.ok(), "a delayed helper reports cancellation after release");
+        finished = true;
+    }, &access);
+    check(waitFor([&] { return QFile::exists(testDirectory + "/request-pending"); }), "profile write is waiting for the helper");
+    access.release();
+    grant();
+    QFile requestReady(testDirectory + "/request-ready");
+    check(requestReady.open(QIODevice::WriteOnly), "finish the simulated request authorization");
+    requestReady.close();
+    check(waitFor([&] { return finished; }) && !QFile::exists(writePath), "late approval cannot submit a stale profile write");
+    qunsetenv("CENTURION_TEST_DELAY_REQUEST");
     check(rotation && rotation->isChecked(), "full-wheel rotation defaults on");
     rotation->click();
     {
@@ -200,25 +307,26 @@ print('{"ok":true,"frames":1}', flush=True)
           "releasing rights also locks an active stream's controls");
     select->activated(select->findText("Sound loom"));
     select->activated(0);
-    check(select->currentIndex() == 1 && !QFile::exists(eofPath) && saved() == "audio",
-          "the running effect stays selected while locked");
+    check(waitFor([&] { return QFile::exists(eofPath); }) && select->currentIndex() == 0 && saved() == "audio",
+          "releasing rights stops live output and restores the stored hardware lighting");
     grant();
     select->activated(0);
     check(waitFor([&] { return QFile::exists(testDirectory + "/eof") && select->isEnabled(); }),
           "Off closes the stream and waits for a graceful helper exit");
     check(select->currentIndex() == 0, "capture mode resets after stop");
     check(saved() == "off", "Off is remembered");
-    check(!QFile::exists(authPath), "streaming with direct hardware access needs no further authorization");
-    check(QFile::remove(framePath) && QFile::remove(eofPath), "reset frame and EOF markers");
-    qputenv("CENTURION_TEST_NEEDS_AUTH", "1");
+    check(QFile::remove(framePath) && QFile::remove(eofPath) && QFile::remove(streamStart), "reset stream markers");
+    qputenv("CENTURION_TEST_DELAY_STREAM", "1");
     select->activated(1);
-    check(waitFor([&] { return QFile::exists(framePath); }), "access denial retries with authorization");
-    select->activated(0);
-    check(waitFor([&] { return QFile::exists(eofPath) && select->isEnabled(); }),
-          "authorized stream restores on EOF");
-    QFile calls(authPath);
-    check(calls.open(QIODevice::ReadOnly) && calls.readAll() == "1", "one authorization attempt per stream");
-    check(QFile::remove(framePath), "reset frame marker after authorized stream");
+    check(waitFor([&] { return QFile::exists(testDirectory + "/stream-pending"); }), "live effect is waiting for the helper");
+    access.release();
+    grant();
+    QFile streamReady(testDirectory + "/stream-ready");
+    check(streamReady.open(QIODevice::WriteOnly), "finish the simulated stream authorization");
+    streamReady.close();
+    check(waitFor([&] { return select->isEnabled(); }) && !QFile::exists(streamStart) && !QFile::exists(framePath),
+          "late approval cannot start a stream after release, even after a new grant");
+    qunsetenv("CENTURION_TEST_DELAY_STREAM");
     QString failure;
     QObject::connect(&controller, &ReactiveLighting::failed, &parent, [&](const QString &message) { failure = message; });
     qputenv("CENTURION_TEST_CANCEL_AUTH", "1");
@@ -226,10 +334,8 @@ print('{"ok":true,"frames":1}', flush=True)
     check(waitFor([&] { return !failure.isEmpty() && select->isEnabled(); }), "cancelled authorization returns to Off");
     check(failure.contains("cancelled or denied") && select->currentIndex() == 0 && !QFile::exists(framePath) && saved() == "off",
           "cancelled authorization reports its cause without streaming");
-    qunsetenv("CENTURION_TEST_NEEDS_AUTH");
     qunsetenv("CENTURION_TEST_CANCEL_AUTH");
 
-    check(QFile::remove(eofPath), "reset EOF marker before effect");
     const int effect = select->findText("Spiral rainbow");
     check(effect >= 0, "LampArray effect is available in the live lighting menu");
     select->activated(effect);

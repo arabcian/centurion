@@ -81,6 +81,5 @@ private:
     Mode mode_ = Mode::Off;
     Mode saved_ = Mode::Off;
     int restoreAttempts_ = 0;
-    bool retryWithAuthorization_ = false;
-    bool usingPkexec_ = false;
+    bool streamRequested_ = false;
 };

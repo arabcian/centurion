@@ -32,7 +32,9 @@ assert 'privileged::run(' not in sc
 assert 'RECOVER-GAME-SCENE' in sc  # orphan recovery uses the same lock as PRE/POST
 assert 'runUntilExit(const QString &helper, const QByteArray &payload' in pr
 assert 'if (waitForExit) claims.recoveryOverride = false;' in pr
-assert 'privileged::runUntilExit(privileged::helperPath(QStringLiteral("lighting-helper"))' in li
+assert 'QStringLiteral("--request")' in li
+assert 'if (guard && sessionValid() && proc->state() == QProcess::Running) send();' in li
+assert 'QObject::connect(proc, &QProcess::finished' in li
 on_timeout=li.split('QObject::connect(timer, &QTimer::timeout',1)[1].split('QObject::connect(proc, &QProcess::errorOccurred',1)[0]
 assert 'finish(' not in on_timeout and 'proc->kill();' in on_timeout
 assert 'if (!state->failure.isEmpty()) r.error = state->failure;' in li

@@ -1,6 +1,8 @@
 #include "dbusapi.h"
 #include "healthtab.h"
 #include "hometab.h"
+#include "lighting.h"
+#include "lightingtab.h"
 #include "mainwindow.h"
 #include "platformprofile.h"
 #include "privileged.h"
@@ -11,6 +13,7 @@
 #include <QDBusError>
 #include <QDBusMetaType>
 #include <QCoreApplication>
+#include <QJsonDocument>
 #include <QPointer>
 #include <QThreadPool>
 #include <QTimer>
@@ -59,6 +62,29 @@ void DbusApi::ApplyScene(const QString &name) {
     // A D-Bus apply never approves values: root writes only scene values the user approved from the window
     // (crates/centurion-helpers/src/unlock.rs), so an edited scene file is refused, locked or not.
     win_->scenes()->apply(name, QStringLiteral("dbus"));
+}
+
+void DbusApi::ApplyKeyboardLighting(const QString &request) {
+    if (!calledFromDBus()) return;
+    if (privileged::coSearchActive()) { sendErrorReply(QDBusError::Failed, privileged::coSearchUnavailable()); return; }
+    const auto req = request.size() <= 4096 ? QJsonDocument::fromJson(request.toUtf8()).object() : QJsonObject{};
+    const auto op = req.value("op").toString();
+    if (op != QLatin1String("set") && op != QLatin1String("z4_set")) {
+        sendErrorReply(QDBusError::InvalidArgs, QStringLiteral("expected a Spectrum or 4-zone RGB setting"));
+        return;
+    }
+    const auto msg = message();
+    const auto bus = connection();
+    setDelayedReply(true);
+    lighting::run(req, this, [this, msg, bus](const privileged::Result &result) {
+        if (!result.ok()) {
+            const auto error = result.message();
+            bus.send(msg.createErrorReply(QDBusError::Failed, error.isEmpty() ? QStringLiteral("keyboard lighting failed") : error));
+            return;
+        }
+        if (auto *tab = win_->lighting()) tab->refreshIfClean();
+        bus.send(msg.createReply());
+    }, win_->lightingAccess());
 }
 
 QStringList DbusApi::PowerProfiles() { return win_->home()->offeredProfiles(); }

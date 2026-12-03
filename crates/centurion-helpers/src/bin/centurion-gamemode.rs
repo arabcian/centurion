@@ -814,6 +814,20 @@ fn scene_choice(v: &Value) -> Option<Result<String, ()>> {
     v["profile"].as_str().filter(|n| valid_name(n)).map(|n| Ok(n.to_owned()))
 }
 
+fn apply_keyboard_lighting(req: &Value) -> Result<String, String> {
+    let out = Command::new("dbus-send")
+        .args(["--session", "--print-reply", "--reply-timeout=65000", "--dest=com.centurion.Centurion",
+               "/com/centurion/Centurion", "com.centurion.Centurion.ApplyKeyboardLighting", &format!("string:{req}")])
+        .output()
+        .map_err(|e| format!("keyboard lighting needs the running Centurion app with administrator rights enabled ({e})"))?;
+    if out.status.success() {
+        Ok("applied".into())
+    } else {
+        Err(format!("keyboard lighting needs the running Centurion app with administrator rights enabled ({})",
+                    String::from_utf8_lossy(&out.stderr).trim()))
+    }
+}
+
 /// Applies a saved scene in dependency order, printing one line per part.
 /// A failing part is reported and the rest still runs. Returns overall ok.
 fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_generation: Option<&str>) -> bool {
@@ -1051,23 +1065,13 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
     }
 
     if superseded() { return false; }
-    // 6. keyboard lighting — in-process as the user if the hidraw
-    //    node is readable; lighting-helper through pkexec if that is denied.
+    // 6. Keyboard lighting uses the running app's administrator session.
     // A machine without the keyboard skips the step (as the GUI does); it is not a failed scene.
     let light = lighting::scene_request(&s["lighting"]);
     if light.is_some() && !centurion_spectrum::present() {
         line("lighting", Ok("no Spectrum keyboard here; skipped".into()));
     } else if let Some(req) = light {
-        let mut v = lighting::handle(&req);
-        if v["denied"] == true {
-            v = pkexec_helper(&format!("{HELPER_DIR}/lighting-helper"), &req)
-                .unwrap_or_else(|e| json!({"ok": false, "error": e}));
-        }
-        line("lighting", if v["ok"] == true {
-            Ok(format!("profile {} · brightness {}", v["profile"], v["brightness"]))
-        } else {
-            Err(v["error"].as_str().unwrap_or("failed").to_owned())
-        });
+        line("lighting", apply_keyboard_lighting(&req));
     }
 
     if superseded() { return false; }
@@ -1078,12 +1082,7 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
         if !centurion_spectrum::zone4::present() {
             line("4-zone lighting", Ok("no 4-zone keyboard here; skipped".into()));
         } else {
-            let mut v = lighting::handle(&req);
-            if v["denied"] == true {
-                v = pkexec_helper(&format!("{HELPER_DIR}/lighting-helper"), &req).unwrap_or_else(|e| json!({"ok": false, "error": e}));
-            }
-            line("4-zone lighting", if v["ok"] == true { Ok(req["effect"].as_str().unwrap_or("set").to_owned()) }
-                                    else { Err(v["error"].as_str().unwrap_or("failed").to_owned()) });
+            line("4-zone lighting", apply_keyboard_lighting(&req));
         }
     }
 

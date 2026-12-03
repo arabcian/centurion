@@ -387,12 +387,11 @@ backlight is a level selector on Home (the kernel's `platform::kbd_backlight`).
 - **Access.** The Lighting tab and tray share a session lock. Unlocking runs the lighting helper's
   `authorize` request through pkexec before either set of controls can change the lighting. A saved
   live effect waits for this authorization before resuming.
-  There is no udev `uaccess` rule: a process of the session must not be able to send
-  arbitrary HID reports to the controller. `lighting-helper` is tried as the user first (it only
-  succeeds if the node happens to be readable) and otherwise runs through pkexec (polkit action
-  `com.centurion.lighting.write`: silent for a wheel/sudo admin at the machine, password for anyone
-  else). Live lighting uses the same action if the stream cannot access the LampArray
-  directly. Closing the stream's stdin lets the helper restore the stored effect.
+  Read-only requests can run as the user. Writes and live streams require pkexec (polkit action
+  `com.centurion.lighting.write`). The GUI waits for the helper to start under pkexec, then
+  sends the request or starts the stream only if the original lighting session is still open.
+  Closing the stream's stdin drops any queued frames and restores the stored effect.
+  The standalone game-mode program delegates RGB steps to the running app over the session bus.
   An older install's `70-centurion-lighting.rules` is removed by the installer.
 - Protocol: `crates/centurion-spectrum` (feature reports, report id 7, from
   LenovoLegionToolkit; key legends after legion-spectrum-control, MIT).

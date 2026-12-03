@@ -1,11 +1,10 @@
 //! Keyboard lighting (Spectrum per-key RGB, and the 4-zone RGB keyboard) — shared by
 //! lighting-helper and centurion-gamemode.
 //!
-//! Unlike the other helpers this one is first tried *as the user*; there is no udev
-//! `uaccess` rule any more, so the hidraw node is normally root-only. Callers fall
-//! back to pkexec when the reply carries `"denied": true`.
+//! Read-only requests can run as the user. Writes and live streams require root.
 //!
 //! Request (one JSON object):
+//!   {"op": "authorize"}                     -> {"ok"} (root only, no hardware access)
 //!   {"op": "probe"}                         -> {"ok", "present"}
 //!   {"op": "state", "profile"?: n, "cached_keymap_product"?: n}
 //!       -> device state, keymap_product, key map (omitted for a matching cached product), profile effects
@@ -175,8 +174,20 @@ fn handle_zone4(op: &str, req: &Value) -> Value {
     }
 }
 
+pub fn administrator_required() -> Value {
+    json!({"ok": false, "denied": true, "error": "administrator rights are required for keyboard lighting"})
+}
+
 pub fn handle(req: &Value) -> Value {
+    handle_request(req, unsafe { libc::geteuid() } == 0)
+}
+
+fn handle_request(req: &Value, administrator: bool) -> Value {
     let op = req.get("op").and_then(Value::as_str).unwrap_or("");
+    if matches!(op, "authorize" | "set" | "write" | "reset" | "z4_set" | "la_restore" | "la_fill") && !administrator {
+        return administrator_required();
+    }
+    if op == "authorize" { return json!({"ok": true}); }
     if matches!(op, "z4_probe" | "z4_set") { return handle_zone4(op, req); }
     if op == "la_probe" { return la_probe(); }
     if op == "la_restore" { return la_restore(); }
@@ -358,6 +369,7 @@ impl Drop for Restore<'_> {
 /// autonomous mode (the stored effect) comes back on return, on SIGTERM / SIGINT / SIGHUP / SIGPIPE,
 /// and on abort (panics abort in release builds). Only SIGKILL leaves the lamps as last drawn.
 pub fn stream(include_layout: bool) -> Value {
+    if unsafe { libc::geteuid() } != 0 { return administrator_required(); }
     let a = match LampArray::open() { Ok(a) => a, Err(e) => return la_err(e) };
     if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return json!({"ok": false, "error": "another lighting stream is already running"});
@@ -397,7 +409,9 @@ pub fn stream(include_layout: bool) -> Value {
             changed.notify_one();
             if bad { break; }
         }
-        state.lock().unwrap().1 = true;
+        let mut slot = state.lock().unwrap();
+        if slot.0.as_ref().is_some_and(Result::is_ok) { slot.0 = None; }
+        slot.1 = true;
         changed.notify_one();
     });
     let (state, changed) = &*latest;
@@ -409,7 +423,7 @@ pub fn stream(include_layout: bool) -> Value {
         if !remaining.is_zero() {
             (slot, _) = changed.wait_timeout_while(slot, remaining, |(frame, _)| frame.as_ref().is_some_and(Result::is_ok)).unwrap();
         }
-        let frame = slot.0.take().unwrap();
+        let Some(frame) = slot.0.take() else { break; };
         drop(slot);
         let colors = match frame { Ok(c) => c, Err(m) => return json!({"ok": false, "error": m, "frames": shown}) };
         if let Err(e) = a.show(&positions, &colors) { return merge(la_err(e), json!({"frames": shown})); }
@@ -436,6 +450,14 @@ pub fn scene_request(v: &Value) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_require_an_administrator_before_device_access() {
+        for op in ["authorize", "set", "write", "reset", "z4_set", "la_restore", "la_fill"] {
+            assert_eq!(handle_request(&json!({"op": op, "profile": 2}), false), administrator_required(), "{op}");
+        }
+        assert_eq!(handle_request(&json!({"op": "authorize"}), true), json!({"ok": true}));
+    }
 
     #[test]
     fn effect_json_roundtrip() {

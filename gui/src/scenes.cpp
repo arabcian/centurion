@@ -12,6 +12,7 @@
 #include "inteltab.h"
 #include "lighting.h"
 #include "lightingtab.h"
+#include "lightingaccess.h"
 #include "mainwindow.h"
 #include "nvidiatab.h"
 #include "optimizetab.h"
@@ -1894,9 +1895,15 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         });
     }
 
-    // 6. Keyboard lighting — as the user if the node is readable, pkexec otherwise.
+    // Bind RGB to the grant that was active when this scene started.
+    auto *lightingAccess = win_->lightingAccess();
+    const auto lightingSession = lightingAccess ? lightingAccess->session() : 0;
+    const auto sceneLightingAccess = [lightingAccess, lightingSession] {
+        return lightingAccess && lightingAccess->session() == lightingSession ? lightingAccess : nullptr;
+    };
+    // 6. Spectrum keyboard lighting.
     if (has(PlanStep::Spectrum)) {
-        addStep("Lighting", [this, p = s.lightProfile, b = s.lightBrightness](Done done) {
+        addStep("Lighting", [this, sceneLightingAccess, p = s.lightProfile, b = s.lightBrightness](Done done) {
             if (!lighting::present()) { stepDisposition_ = QStringLiteral("skipped"); done(true, "no Spectrum keyboard here; skipped"); return; }
             QJsonObject req{{"op", "set"}};
             if (p >= 0) req["profile"] = p;
@@ -1906,19 +1913,19 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                 if (LightingTab *lt = win_->lighting()) lt->refreshIfClean();
                 done(true, QStringLiteral("profile %1 · brightness %2").arg(r.json.value("profile").toInt())
                                .arg(r.json.value("brightness").toInt()));
-            });
+            }, sceneLightingAccess());
         });
     }
 
     // 6a. 4-zone RGB keyboard — the same request as the Lighting tab's Apply.
     if (has(PlanStep::Zone4)) {
-        addStep("4-zone lighting", [this, z = s.zone4](Done done) {
+        addStep("4-zone lighting", [this, sceneLightingAccess, z = s.zone4](Done done) {
             if (!lighting::zone4Present()) { stepDisposition_ = QStringLiteral("skipped"); done(true, "no 4-zone keyboard here; skipped"); return; }
             QJsonObject req = z;
             req["op"] = "z4_set";
             lighting::run(req, this, [done, eff = z.value("effect").toString()](const privileged::Result &r) {
                 done(r.ok(), r.ok() ? eff : (r.message().isEmpty() ? QStringLiteral("failed") : r.message()));
-            });
+            }, sceneLightingAccess());
         });
     }
 

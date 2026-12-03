@@ -1,23 +1,39 @@
 //! Keyboard lighting helper (Spectrum per-key RGB; 4-zone RGB keyboards).
-//! Protocol and access model: see centurion_helpers::lighting. Tried as the
-//! user first; the hidraw node is normally root-only, so it runs through pkexec.
+//! Protocol and access model: see centurion_helpers::lighting. Writes and live
+//! streams require root. The GUI launches them through pkexec.
 
 use centurion_helpers::*;
+use serde_json::json;
+use std::io::Read;
 
 fn main() {
     init();
     // Long-running: frames on stdin until EOF (see lighting::stream), not one request.
     let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("stream") {
-        std::process::exit(finish(lighting::stream(args.next().as_deref() == Some("--layout"))));
+    let command = args.next();
+    let root = unsafe { libc::geteuid() } == 0;
+    if command.as_deref() == Some("stream") {
+        if !root {
+            std::process::exit(finish(lighting::administrator_required()));
+        }
+        let layout = args.next().as_deref() == Some("--layout");
+        if args.next().as_deref() == Some("--wait-start") {
+            emit(&json!({"ready": true}));
+            let mut start = [0; 6];
+            if std::io::stdin().lock().read_exact(&mut start).is_err() || &start != b"start\n" {
+                std::process::exit(finish(json!({"ok": true, "started": false})));
+            }
+        }
+        std::process::exit(finish(lighting::stream(layout)));
+    }
+    // The GUI sends a request only after pkexec has completed and the session is still valid.
+    if command.as_deref() == Some("--request") {
+        if !root {
+            std::process::exit(finish(lighting::administrator_required()));
+        }
+        emit(&json!({"ready": true}));
     }
     let code = match read_request(lighting::MAX_REQUEST) {
-        // Confirm the Polkit grant without touching either lighting interface.
-        Ok(req) if req["op"] == "authorize" => finish(if unsafe { libc::geteuid() } == 0 {
-            serde_json::json!({"ok": true})
-        } else {
-            serde_json::json!({"ok": false, "denied": true})
-        }),
         Ok(req) => finish(lighting::handle(&req)),
         Err(e) => finish(e),
     };

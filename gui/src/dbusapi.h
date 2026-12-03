@@ -9,6 +9,7 @@
 //   ListScenes()            → as      saved scene names
 //   ActiveScene()           → s       "" when none
 //   ApplyScene(s name)                queued like a tray click; result in SceneApplied
+//   ApplyKeyboardLighting(s json)     game mode RGB step; requires an open lighting session
 //   PowerProfiles()         → as      profiles the firmware offers
 //   PowerProfile()          → s
 //   SetPowerProfile(s)                same path as the Home cards / tray menu
@@ -49,6 +50,7 @@ public Q_SLOTS:
     QStringList ListScenes();
     QString ActiveScene();
     void ApplyScene(const QString &name);
+    void ApplyKeyboardLighting(const QString &request);
     QStringList PowerProfiles();
     QString PowerProfile();
     void SetPowerProfile(const QString &profile);

@@ -987,26 +987,39 @@ void LightingTab::sendSet(const QJsonObject &fields, const QString &what) {
     run(req, this, [this, what](const privileged::Result &r) {
         --pendingSets_;
         operations::notifyChanged();
-        if (!r.ok()) { showStatus(what + " failed: " + r.message(), theme::DANGER); if (!dirty()) reload(); return; }
-        active_ = r.json.value("profile").toInt(active_);
-        brightness_ = r.json.value("brightness").toInt(brightness_);
-        if (brightness_ > 0) lastOn_ = brightness_;
-        logo_ = r.json.value("logo").toBool(logo_);
+        if (r.ok()) {
+            active_ = r.json.value("profile").toInt(active_);
+            brightness_ = r.json.value("brightness").toInt(brightness_);
+            if (brightness_ > 0) lastOn_ = brightness_;
+            logo_ = r.json.value("logo").toBool(logo_);
+        }
         filling_ = true;
         bright_->setValue(brightness_);
         logoCheck_->setChecked(logo_);
         filling_ = false;
+        if (!r.ok()) {
+            showStatus(what + " failed: " + r.message(), theme::DANGER);
+            if (!dirty()) reload();
+            return;
+        }
         showStatus(what + ".", theme::OK);
         Q_EMIT stateChanged();
     }, &access_);
 }
 
 void LightingTab::activateProfile(int p) {
-    if (!ready_ || busy_ || !access_.granted() || p < 0 || p > MAX_PROFILE) return;
+    if (!ready_ || busy_ || !access_.granted() || p < 0 || p > MAX_PROFILE) {
+        profile_->setCurrentIndex(profile_->findData(editProfile_));
+        return;
+    }
     setBusy(true);
     run({{"op", "set"}, {"profile", p}}, this, [this, p](const privileged::Result &r) {
         setBusy(false);
-        if (!r.ok()) { showStatus("Switching profile failed: " + r.message(), theme::DANGER); return; }
+        if (!r.ok()) {
+            profile_->setCurrentIndex(profile_->findData(editProfile_));
+            showStatus("Switching profile failed: " + r.message(), theme::DANGER);
+            return;
+        }
         active_ = editProfile_ = p;
         showStatus(QStringLiteral("Profile %1 active.").arg(p), theme::OK);
         reload();  // loads that profile's effects (and emits stateChanged)

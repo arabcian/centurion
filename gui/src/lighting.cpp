@@ -1,6 +1,7 @@
 #include "lighting.h"
 #include "consolelog.h"
 #include "lightingaccess.h"
+#include "simulationguard.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -244,24 +245,52 @@ QList<KeyMap::Span> KeyMap::spans() const {
 
 // ── helper call ─────────────────────────────────────────────────────────────
 
-static void runDirect(const QJsonObject &req, QObject *ctx, privileged::Callback cb) {
+static QString lockedMessage() {
+    return QCoreApplication::translate("LightingAccess", "Unlock keyboard lighting before making changes.");
+}
+
+static void runRequest(const QJsonObject &req, QObject *ctx, privileged::Callback cb,
+                       LightingAccess *access = nullptr) {
     QPointer<QObject> guard(ctx);
     auto fail = [&](const QString &msg) {
         privileged::Result r; r.error = msg;
         QTimer::singleShot(0, ctx, [cb, r] { cb(r); });
     };
-    if (qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return fail(QStringLiteral("disabled during the PGO training run"));
+    if (simulationguard::active.load() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN"))
+        return fail(QStringLiteral("lighting helper disabled during simulation or training"));
     const QString helper = privileged::helperPath(QStringLiteral("lighting-helper"));
     if (!QFileInfo(helper).isFile()) return fail(QStringLiteral("helper not found: ") + helper);
+    const bool elevated = access != nullptr;
+    const auto session = access ? access->session() : 0;
+    if (elevated && !session) return fail(lockedMessage());
+    const auto program = elevated ? privileged::pkexecPath() : helper;
+    if (program.isEmpty()) return fail(QStringLiteral("pkexec was not found"));
+    const QByteArray payload = QJsonDocument(req).toJson(QJsonDocument::Compact);
 
     // Keep the transaction busy until the actual process exit, even when a
     // device I/O syscall delays SIGKILL. Never start fallback/rollback early.
     auto *proc = new QProcess(QCoreApplication::instance());
-    consolelog::watch(proc, QJsonDocument(req).toJson(QJsonDocument::Compact));
+    consolelog::watch(proc, payload);
     auto *timer = new QTimer(proc);
     timer->setSingleShot(true);
-    struct State { bool done = false; QString failure; QByteArray out; };
+    struct State { bool done = false, sent = false; QString failure; QByteArray out; };
     auto state = std::make_shared<State>();
+    const QPointer<LightingAccess> sessionOwner(access);
+    const auto sessionValid = [sessionOwner, session] { return sessionOwner && sessionOwner->session() == session; };
+    const auto send = [=] {
+        state->sent = true;
+        proc->write(payload);
+        proc->closeWriteChannel();
+    };
+    const auto cancel = [=] {
+        if (state->sent || !state->failure.isEmpty()) return;
+        state->failure = lockedMessage();
+        proc->closeWriteChannel();
+    };
+    if (access) {
+        QObject::connect(access, &LightingAccess::changed, proc, [=] { if (!sessionValid()) cancel(); });
+        QObject::connect(ctx, &QObject::destroyed, proc, cancel);
+    }
     auto finish = [=](const privileged::Result &r) {
         if (std::exchange(state->done, true)) return;
         timer->stop();
@@ -275,7 +304,18 @@ static void runDirect(const QJsonObject &req, QObject *ctx, privileged::Callback
         if (chunk.size() > limit - state->out.size()) {
             state->failure = QStringLiteral("lighting-helper exceeded the reply size limit");
             state->out.clear(); proc->kill();
-        } else state->out.append(chunk);
+            return;
+        }
+        state->out.append(chunk);
+        if (elevated && !state->sent) {
+            const auto newline = state->out.indexOf('\n');
+            if (newline < 0) return;
+            const auto first = QJsonDocument::fromJson(state->out.left(newline)).object();
+            if (!first.value("ready").toBool()) return;
+            state->out.remove(0, newline + 1);
+            if (guard && sessionValid() && proc->state() == QProcess::Running) send();
+            else cancel();
+        }
     };
     QObject::connect(proc, &QProcess::readyReadStandardOutput, proc, drain);
     QObject::connect(proc, &QProcess::readyReadStandardError, proc, drain);
@@ -293,33 +333,46 @@ static void runDirect(const QJsonObject &req, QObject *ctx, privileged::Callback
         privileged::Result r;
         if (!state->failure.isEmpty()) r.error = state->failure;
         else if (status != QProcess::NormalExit) r.error = QStringLiteral("lighting-helper crashed; result unknown");
-        else {
+        else if (elevated && !state->sent && (code == 126 || code == 127)) {
+            r.error = QCoreApplication::translate("LightingAccess", "Keyboard lighting authorization was cancelled or denied.");
+        } else {
             const QByteArray out = state->out.trimmed();
             const auto doc = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1));
             const auto reply = doc.object();
-            if (reply.value("ok").isBool() && (code == 0 || !reply.value("ok").toBool())) { r.reached = true; r.json = reply; }
+            if (reply.value("ok").isBool() && (state->sent || !reply.value("ok").toBool())
+                && (code == 0 || !reply.value("ok").toBool())) { r.reached = true; r.json = reply; }
             else r.error = QStringLiteral("lighting-helper invalid reply or unsuccessful exit (%1)").arg(code);
         }
         finish(r);
     });
-    proc->setProgram(helper);
+    proc->setProgram(program);
+    if (elevated) proc->setArguments({QStringLiteral("--disable-internal-agent"), helper, QStringLiteral("--request")});
     proc->setProcessChannelMode(QProcess::SeparateChannels);
     proc->start();
     if (proc->state() == QProcess::NotRunning) return;
-    proc->write(QJsonDocument(req).toJson(QJsonDocument::Compact));
-    proc->closeWriteChannel();
-    timer->start(DIRECT_TIMEOUT_MS);
+    if (!elevated) send();
+    timer->start(elevated ? 60000 : DIRECT_TIMEOUT_MS);
 }
 
 void run(const QJsonObject &req, QObject *ctx, privileged::Callback cb, LightingAccess *access) {
-    QPointer<QObject> guard(ctx);
+    const auto op = req.value("op").toString();
+    const bool readOnly = op == QLatin1String("state") || op == QLatin1String("probe")
+        || op == QLatin1String("effects") || op == QLatin1String("la_probe") || op == QLatin1String("z4_probe");
+    if (!readOnly) {
+        if (!access || !access->granted()) {
+            privileged::Result r;
+            r.error = lockedMessage();
+            QTimer::singleShot(0, ctx, [cb, r] { cb(r); });
+            return;
+        }
+        runRequest(req, ctx, std::move(cb), access);
+        return;
+    }
     const QPointer<LightingAccess> sessionOwner(access);
     const auto session = access ? access->session() : 0;
-    const bool fromScene = !access;
-    runDirect(req, ctx, [req, guard, cb, fromScene, sessionOwner, session](const privileged::Result &r) {
-        const bool canElevate = fromScene || (session && sessionOwner && sessionOwner->session() == session);
-        if (canElevate && r.reached && r.json.value("denied").toBool() && guard) {
-            privileged::runUntilExit(privileged::helperPath(QStringLiteral("lighting-helper")), req, guard.data(), cb, 60000);
+    runRequest(req, ctx, [req, ctx, cb, sessionOwner, session](const privileged::Result &r) {
+        if (session && sessionOwner && sessionOwner->session() == session && r.reached && r.json.value("denied").toBool()) {
+            runRequest(req, ctx, cb, sessionOwner);
             return;
         }
         cb(r);

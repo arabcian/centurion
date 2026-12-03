@@ -83,8 +83,8 @@ struct KeyMap {
     QList<Span> spans() const;           // horizontal runs of one code per row
 };
 
-/// Starts lighting-helper with `req`. Interactive calls can retry a denied
-/// request through pkexec while their original lighting session is still open.
-void run(const QJsonObject &req, QObject *ctx, privileged::Callback cb, LightingAccess *access = nullptr);
+/// Read-only requests can run while locked. Writes are sent through pkexec
+/// only while the lighting session that initiated them is still open.
+void run(const QJsonObject &req, QObject *ctx, privileged::Callback cb, LightingAccess *access);
 
 } // namespace lighting

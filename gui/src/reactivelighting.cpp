@@ -140,8 +140,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     connect(&access_, &LightingAccess::changed, this, [this] {
         if (!access_.granted()) {
             restore_.stop();
-            // A running effect can stay on while locked; an unfinished start has no grant.
-            if (mode_ != Mode::Off && layout_.lamps.isEmpty()) stop({});
+            if (mode_ != Mode::Off) stop({});
             if (restoreAttempts_ > 0) status_ = tr("Unlock keyboard lighting to resume the saved effect.");
         } else if (restoreAttempts_ > 0 && mode_ == Mode::Off && !restore_.isActive()) {
             status_ = tr("Starting the saved live lighting effect…");
@@ -170,31 +169,15 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     connect(helper_, &QProcess::finished, this, [this](int code, QProcess::ExitStatus exitStatus) {
         readHelper();
         stopTimer_.stop();
-        if (mode_ != Mode::Off && retryWithAuthorization_ && access_.granted()) {
-            retryWithAuthorization_ = false;
-            const QString pkexec = privileged::pkexecPath();
-            if (pkexec.isEmpty()) {
-                stop(tr("Live lighting requires local access to the LampArray device."));
-                return;
-            }
-            usingPkexec_ = true;
-            status_ = tr("Waiting for authorization to use live lighting…");
-            startup_.start(90000);
-            helper_->start(pkexec, {QStringLiteral("--disable-internal-agent"),
-                                    privileged::helperPath(QStringLiteral("lighting-helper")),
-                                    QStringLiteral("stream"), QStringLiteral("--layout")});
-            Q_EMIT changed();
-            return;
-        }
         if (mode_ != Mode::Off) {
-            if (usingPkexec_ && (code == 126 || code == 127)) {
+            if (!streamRequested_ && (code == 126 || code == 127)) {
                 restoreAttempts_ = 0;
                 stop(tr("Live lighting authorization was cancelled or denied."));
             } else {
                 stop(tr("The lighting helper disconnected."));
             }
         }
-        else if (code != 0 || exitStatus != QProcess::NormalExit) {
+        else if (streamRequested_ && (code != 0 || exitStatus != QProcess::NormalExit)) {
             if (status_.isEmpty()) {
                 status_ = tr("Keyboard restoration could not be confirmed.");
                 Q_EMIT failed(status_);
@@ -365,7 +348,7 @@ void ReactiveLighting::remember(Mode mode) {
 }
 
 void ReactiveLighting::start(Mode mode) {
-    if (!access_.granted()) return;
+    if (!access_.granted() || simulationguard::active.load() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
     if (mode == Mode::Off) {
         if (mode_ != Mode::Off) stop({});
         return;
@@ -401,8 +384,7 @@ void ReactiveLighting::start(Mode mode) {
     }
     paletteClock_.start();
     mode_ = mode;
-    retryWithAuthorization_ = false;
-    usingPkexec_ = false;
+    streamRequested_ = false;
     status_ = tr("Starting live lighting…");
     startup_.start(usesScreen(mode) ? 90000 : 10000);
     tick_.start(25);
@@ -447,9 +429,18 @@ void ReactiveLighting::start(Mode mode) {
 
 void ReactiveLighting::startHelper() {
     if (!access_.granted() || helper_->state() != QProcess::NotRunning || mode_ == Mode::Off) return;
-    startup_.start(10000);
-    helper_->start(privileged::helperPath(QStringLiteral("lighting-helper")),
-                  {QStringLiteral("stream"), QStringLiteral("--layout")});
+    const auto pkexec = privileged::pkexecPath();
+    if (pkexec.isEmpty()) {
+        restoreAttempts_ = 0;
+        stop(tr("Live lighting requires local access to the LampArray device."));
+        return;
+    }
+    startup_.start(90000);
+    status_ = tr("Waiting for authorization to use live lighting…");
+    helper_->start(pkexec, {QStringLiteral("--disable-internal-agent"),
+                            privileged::helperPath(QStringLiteral("lighting-helper")),
+                            QStringLiteral("stream"), QStringLiteral("--layout"), QStringLiteral("--wait-start")});
+    Q_EMIT changed();
 }
 
 void ReactiveLighting::readHelper() {
@@ -465,8 +456,15 @@ void ReactiveLighting::readHelper() {
         }
         const auto reply = QJsonDocument::fromJson(reply_.left(newline)).object();
         reply_.remove(0, newline + 1);
+        if (reply.value("ready").toBool()) {
+            if (mode_ != Mode::Off && access_.granted() && !streamRequested_ && helper_->state() == QProcess::Running) {
+                streamRequested_ = helper_->write("start\n", 6) == 6;
+                startup_.start(10000);
+            }
+            continue;
+        }
         if (mode_ == Mode::Off) {
-            if (!reply.value("ok").toBool() && status_.isEmpty()) {
+            if (streamRequested_ && !reply.value("ok").toBool() && status_.isEmpty()) {
                 status_ = tr("Keyboard restoration could not be confirmed.");
                 Q_EMIT failed(status_);
                 Q_EMIT changed();
@@ -474,18 +472,13 @@ void ReactiveLighting::readHelper() {
             continue;
         }
         if (!reply.value("ok").toBool()) {
-            if (reply.value("denied").toBool() && layout_.lamps.isEmpty() && !usingPkexec_ && access_.granted()
-                && !simulationguard::active.load() && !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) {
-                retryWithAuthorization_ = true;
-                continue;
-            }
             const auto error = reply.value("error").toString();
             stop(reply.value("denied").toBool() ? tr("Live lighting requires local access to the LampArray device.")
                  : error.isEmpty() ? tr("The lighting helper returned an invalid lamp layout.")
                                    : tr("Lighting helper: %1").arg(error));
             continue;
         }
-        if (reply.value("streaming").toBool()) {
+        if (streamRequested_ && reply.value("streaming").toBool()) {
             layout_ = lighting::streamLayout(reply);
             if (layout_.lamps.isEmpty()) stop(tr("The lighting helper returned an invalid lamp layout."));
             else {
@@ -622,6 +615,7 @@ void ReactiveLighting::renderScreen() {
 // The helper shows the newest frame at the controller's pace and drops older ones, so a frame is
 // written whenever the pipe is drained.
 bool ReactiveLighting::submitFrame(const QByteArray &frame) {
+    if (!access_.granted()) return false;
     if (frame == previousFrame_) return true;
     if (helper_->state() != QProcess::Running || helper_->bytesToWrite() != 0) return false;
     if (helper_->write(frame) == frame.size()) {
@@ -667,12 +661,6 @@ void ReactiveLighting::stop(const QString &status) {
 
 void ReactiveLighting::finishShutdown() {
     if (mode_ != Mode::Off) stop({});
-    if (helper_->state() != QProcess::NotRunning && !helper_->waitForFinished(1000) && !usingPkexec_) {
-        helper_->terminate();
-        if (!helper_->waitForFinished(1000)) {
-            helper_->kill();
-            helper_->waitForFinished(1000);
-        }
-    }
+    if (helper_->state() != QProcess::NotRunning) helper_->waitForFinished(1000);
     if (audio_.state() != QProcess::NotRunning) audio_.waitForFinished(1000);
 }

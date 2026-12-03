@@ -155,7 +155,8 @@ Shows kernel parameters that help (ASPM, THP, amdgpu mask…) as copy-paste text
 
 Spectrum saves the keyboard layout after the first successful read. Later visits can show a grey, read-only preview while Centurion is locked or keyboard access is unavailable. Ordinary reloads reuse the saved map for the same controller. Use **Detect layout again** after replacing the keyboard.
 
-Use **Enable administrator rights** in the Lighting tab or under **Keyboard Lighting** in the tray to change built-in or live effects. Closing the main window releases the rights. A grant from the tray expires one minute after the menu closes. An already running live effect stays on when the controls lock again.
+Use **Enable administrator rights** in the Lighting tab or under **Keyboard Lighting** in the tray to change built-in profiles, brightness, colours or live effects. Closing the main window releases the rights. A grant from the tray expires one minute after the menu closes. When lighting locks, a live effect stops and the controller returns to its stored effect.
+Scene and game-mode RGB steps also require an enabled lighting session in the running Centurion app. Locked RGB steps are reported in the scene result. Other scene steps still run.
 
 1. Pick one of the 6 hardware **profiles**.
 2. Select keys: click, drag, Ctrl / Shift to add.

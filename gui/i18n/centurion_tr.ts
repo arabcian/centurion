@@ -29743,6 +29743,7 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
     </context>
     <context>
         <name>LightingAccess</name>
+        <message><source>Unlock keyboard lighting before making changes.</source><translation>Değişiklik yapmak için klavye aydınlatmasının kilidini açın.</translation></message>
         <message><source>Keyboard lighting access</source><translation>Klavye aydınlatması erişimi</translation></message>
         <message><source>Waiting for administrator authorization…</source><translation>Yönetici onayı bekleniyor…</translation></message>
         <message><source>Keyboard lighting unlocked</source><translation>Klavye aydınlatması kilidi açık</translation></message>
