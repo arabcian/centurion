@@ -405,6 +405,7 @@ void SensorGraph::update(const std::function<void(Config &)> &edit) {
     }
     const bool wasEnabled = config_.enabled;
     edit(config_);
+    if (wasEnabled != config_.enabled) ++sampleGeneration_;
     place();  // the battery may have taken the numpad from a column
     if (config_.enabled && !wasEnabled)
         for (const Sensor &s : config_.sensors) live_[s.id] = {std::nullopt, std::nullopt, -1, clock_.elapsed()};
@@ -434,6 +435,7 @@ bool SensorGraph::addSensor(const QString &id) {
 
 void SensorGraph::setResourceMode(bool on) {
     if (resourceMode_ == on) return;
+    ++sampleGeneration_;
     resourceMode_ = on;
     Q_EMIT changed();
 }
@@ -519,7 +521,7 @@ void SensorGraph::sample() {
     sampledAt_ = now;
     sampling_ = true;
     QPointer<SensorGraph> self(this);
-    QThreadPool::globalInstance()->start([self] {
+    QThreadPool::globalInstance()->start([self, generation = sampleGeneration_, now] {
         Raw raw;
         raw.temps = sysinfo::temperatureSensors();
         raw.meminfo = readAll(QStringLiteral("/proc/meminfo"));
@@ -530,14 +532,15 @@ void SensorGraph::sample() {
             if (QFileInfo::exists(block.filePath(disk) + QStringLiteral("/device"))) raw.disks.append(disk);
         raw.battery = sysinfo::batteryState();
         raw.at = steadyMs();
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, raw] {
-            if (self) self->sampled(raw);
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, raw, generation, now] {
+            if (!self) return;
+            self->sampling_ = false;
+            if (self->sampleGeneration_ == generation && self->clock_.elapsed() - now <= StaleMs) self->sampled(raw, now);
         });
     });
 }
 
-void SensorGraph::sampled(const Raw &raw) {
-    sampling_ = false;
+void SensorGraph::sampled(const Raw &raw, qint64 captured) {
     // Memory first (its temperature where spd5118 / jc42 report it), then disks, then the other temperatures.
     QList<Source> memory, disks, other;
     for (const auto &t : raw.temps) {
@@ -557,17 +560,16 @@ void SensorGraph::sampled(const Raw &raw) {
     diskTicks_ = ticks;
     diskAt_ = raw.at;
     available_ = memory + disks + other;
-    const qint64 now = clock_.elapsed();
     for (const auto &source : available_) {
         if (!valid(source.value, source.percent)) continue;
         auto &live = live_[source.id];
         live.sample = source.value;
-        live.sampledAt = now;
+        live.sampledAt = captured;
     }
     if (raw.battery.present && raw.battery.capacity >= 0 && raw.battery.capacity <= 100) {
         charge_ = raw.battery.capacity;
         charging_ = raw.battery.status == QLatin1String("Charging");
-        chargeAt_ = now;
+        chargeAt_ = captured;
     }
     Q_EMIT changed();
 }

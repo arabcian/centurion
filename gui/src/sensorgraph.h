@@ -141,7 +141,8 @@ private:
     bool free(int slot, int except) const;
     bool addSensor(const QString &id);
     void sample();
-    void sampled(const Raw &raw);
+    void sampled(const Raw &raw, qint64 captured);
+    quint64 sampleGeneration_ = 0;
     QString title(const QString &id) const;
 
     LightingAccess &access_;
