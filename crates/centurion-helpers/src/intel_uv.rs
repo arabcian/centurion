@@ -1085,15 +1085,6 @@ fn stored_turbo_stock() -> Option<u64> {
     serde_json::from_str::<Value>(&crate::read_root_file(TURBO_STOCK_FILE, 4096)?).ok()?["raw"].as_u64()
 }
 
-/// The stock value to cap from: the stored one, or `cur` (recorded first: without it the cap
-/// could never be lifted again before a reboot).
-fn turbo_stock(cur: u64) -> Result<u64, String> {
-    if let Some(s) = stored_turbo_stock() { return Ok(s); }
-    crate::secure_dir("/run/centurion")?;
-    crate::write_root_file(TURBO_STOCK_FILE, json!({"raw": cur}).to_string().as_bytes())?;
-    Ok(cur)
-}
-
 /// Firmware's PL1/PL2, TCC offset, BD PROCHOT and IccMax as first seen this boot, noted just before
 /// this tool first writes them. A power-source switch or a reset can then put back what a profile
 /// changed but the next one does not name. /run is cleared on reboot, like the registers.
@@ -1104,30 +1095,82 @@ pub fn stock_load() -> Value {
         .filter(Value::is_object).unwrap_or_else(|| json!({}))
 }
 
-/// Records `val` at `key` (or `key.sub`) unless this boot already has a value there: the first one
-/// seen is the firmware's.
-fn stock_note(key: &str, sub: Option<&str>, val: Value) {
-    // The daemon and intel-uv-helper both note fields: without the lock, two first records at once kept only
-    // the later file, and the field the other one noted could no longer be put back. Best effort, as before.
-    let _l = crate::helper_lock("intel-stock").ok();
-    let mut s = stock_load();
-    let slot = match sub {
-        None => &mut s[key],
-        Some(k) => { if !s[key].is_object() { s[key] = json!({}); } &mut s[key][k] }
-    };
-    if !slot.is_null() { return; }
-    *slot = val;
-    if crate::secure_dir("/run/centurion").is_ok() {
-        let _ = crate::write_root_file(STOCK_FILE, s.to_string().as_bytes());
+fn read_stock(path: &str) -> Result<Value, String> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(json!({})),
+        _ => crate::read_root_file(path, 16384)
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_object)
+            .ok_or_else(|| format!("invalid or unreadable stock file: {path}")),
     }
 }
 
-fn stock_note_pl(raw: u64, u: Units) {
-    let (a, b, _) = decode_pl(raw, u);
-    for (k, t) in [("pl1", a), ("pl2", b)] {
-        // A term firmware left disabled cannot be put back by writing a limit: not recorded.
-        if t.enabled { stock_note(k, None, json!({"watts": t.watts, "seconds": t.seconds, "clamp": t.clamp})); }
+#[derive(Default)]
+struct ProfileStock { turbo: Option<u64>, pl4: Option<u64> }
+
+// Called under the stock lock. Only a missing file permits recording a new baseline.
+fn capture_counter(path: &str, key: &str, read: impl FnOnce() -> Result<u64, String>) -> Result<u64, String> {
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let value = read()?;
+            crate::write_root_file(path, json!({(key): value}).to_string().as_bytes())?;
+            Ok(value)
+        }
+        _ => read_stock(path)?[key].as_u64().ok_or_else(|| format!("invalid stock {key} in {path}")),
     }
+}
+
+fn capture_stock(p: &Profile, msr: &Msr) -> Result<ProfileStock, String> {
+    let mut saved = ProfileStock::default();
+    let turbo = p.turbo_ratio_max.is_some() || !p.turbo_ratios.is_empty();
+    let limits = p.pl1.is_some() || p.pl2.is_some();
+    if !turbo && p.pl4.is_none() && !limits && p.iccmax.is_empty() && p.tjoffset.is_none() && p.disable_bdprochot.is_none() {
+        return Ok(saved);
+    }
+    let _lock = crate::helper_lock("intel-stock")?;
+    let read = |reg| msr.read(reg).map_err(|e| err_str(&e));
+    let before = read_stock(STOCK_FILE)?;
+    let mut stock = before.clone();
+    for &(name, idx, _) in &p.iccmax {
+        if !stock["icc"].is_null() && !stock["icc"].is_object() { return Err("invalid stock IccMax map".into()); }
+        if stock["icc"][name].is_null() {
+            if !uv_map_verified() { return Err(uv_map_refusal()); }
+            let raw = msr.mailbox(icc_read_cmd(idx)).map_err(|e| err_str(&e))?;
+            if mb_status(raw) != 0 { return Err(format!("cannot read stock IccMax for {name}")); }
+            stock["icc"][name] = json!((raw & ICC_MAX_FIELD) as f64 / 4.0);
+        }
+        if stock["icc"][name].as_f64().is_none() { return Err(format!("invalid stock IccMax for {name}")); }
+    }
+    if p.tjoffset.is_some() {
+        if stock["tcc"].is_null() { stock["tcc"] = json!((read(MSR_TEMPERATURE_TARGET)? >> 24) & 0x3f); }
+        if stock["tcc"].as_u64().is_none() { return Err("invalid stock TCC".into()); }
+    }
+    if p.disable_bdprochot.is_some() {
+        if stock["bdprochot_disabled"].is_null() { stock["bdprochot_disabled"] = json!(read(MSR_POWER_CTL)? & 1 == 0); }
+        if !stock["bdprochot_disabled"].is_boolean() { return Err("invalid stock BD PROCHOT".into()); }
+    }
+    if limits {
+        let (a,b,_) = decode_pl(read(MSR_PKG_POWER_LIMIT)?, decode_units(read(MSR_RAPL_POWER_UNIT)?));
+        for (key,term,requested) in [("pl1",a,p.pl1.is_some()), ("pl2",b,p.pl2.is_some())] {
+            if stock[key].is_null() && term.enabled {
+                stock[key] = json!({"watts":term.watts,"seconds":term.seconds,"clamp":term.clamp});
+            }
+            if requested && (stock[key]["watts"].as_f64().is_none() || stock[key]["seconds"].as_f64().is_none()
+                || !stock[key]["clamp"].is_boolean()) { return Err(format!("no restorable stock {key}")); }
+        }
+    }
+    if stock != before { crate::write_root_file(STOCK_FILE, stock.to_string().as_bytes())?; }
+    if turbo {
+        saved.turbo = Some(capture_counter(TURBO_STOCK_FILE, "raw", || read(MSR_TURBO_RATIO_LIMIT))?);
+    }
+    if p.pl4.is_some() {
+        saved.pl4 = Some(capture_counter(PL4_STOCK_FILE, "uw", || {
+            if read_trim(&Path::new(RAPL_PKG).join("name"))? != "package-0" {
+                return Err("missing RAPL package-0".into());
+            }
+            read_u64(&rapl_constraint(RAPL_PKG, "peak_power").ok_or("missing PL4 constraint")?)
+        })?);
+    }
+    Ok(saved)
 }
 
 /// The fields of `stock` as a profile that puts them back. `wanted` = only the fields that profile
@@ -1276,6 +1319,11 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
         Err(e) => return json!({"ok": false, "error": format!("/dev/cpu/0/msr: {}", err_str(&e))}),
     };
 
+    let stock = match capture_stock(p, &msr) {
+        Ok(s) => s,
+        Err(e) => return json!({"ok":false,"state":"original","error":format!("Stock capture failed: {e}")}),
+    };
+
     for &(k, idx, mv) in &p.voltage {
         let mut prior = None;
         let r = (|| {
@@ -1340,7 +1388,6 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
         })();
         // `prior` is also set when the build closure vetoed: only keep it if a write happened.
         if let (Some(c), true) = (prior, r.is_ok() || !r.as_ref().err().is_some_and(|e| e.contains("nothing written"))) {
-            stock_note("icc", Some(k), json!((c & ICC_MAX_FIELD) as f64 / 4.0));
             undo.push((format!("iccmax.{k}"), Undo::Icc(idx, c)));
         }
         all &= step(&mut results, format!("iccmax.{k}"), r);
@@ -1364,7 +1411,6 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
             // throttled keeps the trip point ≥ 40 °C.
             if tjmax > 0 && tjmax.saturating_sub(off) < 40 { return Err(format!("offset {off} would put the target below 40 °C (TjMax {tjmax})")); }
             let new = (cur & !(0x3Fu64 << 24)) | (off << 24);
-            stock_note("tcc", None, json!((cur >> 24) & 0x3F));
             prior = Some(cur);
             msr.write(MSR_TEMPERATURE_TARGET, new).map_err(|e| err_str(&e))?;
             let back = (msr.read(MSR_TEMPERATURE_TARGET).map_err(|e| err_str(&e))? >> 24) & 0x3F;
@@ -1381,7 +1427,6 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
             let units = decode_units(msr.read(MSR_RAPL_POWER_UNIT).map_err(|e| err_str(&e))?);
             let cur = msr.read(MSR_PKG_POWER_LIMIT).map_err(|e| err_str(&e))?;
             if cur >> 63 == 1 { return Err("MSR_PKG_POWER_LIMIT is locked by firmware until reset".into()); }
-            stock_note_pl(cur, units);
             let mut v = cur;
             if let Some(t) = &p.pl1 { v = encode_pl_term(v, false, t.watts, t.seconds, units)?; }
             if let Some(t) = &p.pl2 { v = encode_pl_term(v, true, t.watts, t.seconds, units)?; }
@@ -1425,7 +1470,6 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
         let r = (|| {
             let cur = msr.read(MSR_POWER_CTL).map_err(|e| err_str(&e))?;
             let new = if dis { cur & !1 } else { cur | 1 };
-            stock_note("bdprochot_disabled", None, json!(cur & 1 == 0));
             prior = Some(cur);
             msr.write(MSR_POWER_CTL, new).map_err(|e| err_str(&e))?;
             let back = msr.read(MSR_POWER_CTL).map_err(|e| err_str(&e))? & 1;
@@ -1466,7 +1510,7 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
             let base = (pi >> 8) & 0xFF;
             if cap < base { return Err(format!("ratio {cap} is below the base (non-turbo) ratio {base}")); }
             let cur = msr.read(MSR_TURBO_RATIO_LIMIT).map_err(|e| err_str(&e))?;
-            let new = cap_turbo_ratios(turbo_stock(cur)?, cap);
+            let new = cap_turbo_ratios(stock.turbo.ok_or("missing stock turbo ratios")?, cap);
             prior = Some(cur);
             msr.write(MSR_TURBO_RATIO_LIMIT, new).map_err(|e| err_str(&e))?;
             let back = msr.read(MSR_TURBO_RATIO_LIMIT).map_err(|e| err_str(&e))?;
@@ -1483,7 +1527,7 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
             let pi = msr.read(MSR_PLATFORM_INFO).map_err(|e| err_str(&e))?;
             if (pi >> 28) & 1 == 0 { return Err("turbo ratio limits are not programmable on this CPU".into()); }
             let cur = msr.read(MSR_TURBO_RATIO_LIMIT).map_err(|e| err_str(&e))?;
-            let new = set_turbo_ratios(turbo_stock(cur)?, &p.turbo_ratios, (pi >> 8) & 0xFF)?;
+            let new = set_turbo_ratios(stock.turbo.ok_or("missing stock turbo ratios")?, &p.turbo_ratios, (pi >> 8) & 0xFF)?;
             prior = Some(cur);
             msr.write(MSR_TURBO_RATIO_LIMIT, new).map_err(|e| err_str(&e))?;
             let back = msr.read(MSR_TURBO_RATIO_LIMIT).map_err(|e| err_str(&e))?;
@@ -1500,11 +1544,7 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
         let r = (|| {
             if read_trim(&Path::new(RAPL_PKG).join("name"))? != "package-0" { return Err(format!("{RAPL_PKG} is not package-0")); }
             let f = rapl_constraint(RAPL_PKG, "peak_power").ok_or("no peak_power (PL4) constraint: kernel or CPU without PL4 support")?;
-            let cur = read_u64(&f)?;
-            let stock = match crate::read_root_file(PL4_STOCK_FILE, 4096).and_then(|s| serde_json::from_str::<Value>(&s).ok()).and_then(|v| v["uw"].as_u64()) {
-                Some(s) => s,
-                None => { crate::secure_dir("/run/centurion")?; crate::write_root_file(PL4_STOCK_FILE, json!({"uw": cur}).to_string().as_bytes())?; cur }
-            };
+            let stock = stock.pl4.ok_or("missing stock PL4")?;
             pl4_check(stock, w)?;
             let unit = decode_units(msr.read(MSR_RAPL_POWER_UNIT).map_err(|e| err_str(&e))?).power_w;
             rapl_write(&f, w, unit, &mut files)
@@ -2151,6 +2191,16 @@ mod tests {
         assert!(!rapl_close(44_750_000, 45_000_000, 0.125));
         assert!(rapl_close(44_000_001, 45_000_000, 1.0));   // coarse 1 W unit: 0.25 W was too strict
         assert!(!rapl_close(45_250_000, 45_000_000, 0.125)); // above the request: never from rounding
+    }
+
+    #[test]
+    fn unreadable_baseline_must_not_be_replaced_with_live_value() {
+        let path = std::env::temp_dir().join(format!("centurion-corrupt-stock-{}", std::process::id()));
+        let path = path.to_str().unwrap();
+        std::io::Write::write_all(&mut std::fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap(), b"{").unwrap();
+        assert!(capture_counter(path, "raw", || panic!("would relearn stock")).is_err());
+        assert_eq!(std::fs::read(path).unwrap(), b"{");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]
