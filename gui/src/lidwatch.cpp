@@ -58,15 +58,18 @@ LidWatch::LidWatch(QObject *parent) : QObject(parent), timer_(new QTimer(this)) 
     timer_->setSingleShot(true);
     connect(timer_, &QTimer::timeout, this, &LidWatch::fire);
     // The signal only reports changes: read the state once. Without UPower the property is invalid (= open) and nothing happens.
-    QDBusInterface upower(QLatin1String(UPOWER), QLatin1String(UPOWER_PATH), QStringLiteral("org.freedesktop.UPower"), QDBusConnection::systemBus());
-    setClosed(upower.property("LidIsClosed").toBool());
     QDBusConnection::systemBus().connect(QLatin1String(UPOWER), QLatin1String(UPOWER_PATH), QStringLiteral("org.freedesktop.DBus.Properties"),
                                          QStringLiteral("PropertiesChanged"), this, SLOT(onPropertiesChanged(QString, QVariantMap, QStringList)));
+    QDBusInterface upower(QLatin1String(UPOWER), QLatin1String(UPOWER_PATH), QStringLiteral("org.freedesktop.UPower"), QDBusConnection::systemBus());
+    const bool initial = upower.property("LidIsClosed").toBool();
+    if (!receivedLidChange_) setClosed(initial);
 }
 
 void LidWatch::onPropertiesChanged(const QString &iface, const QVariantMap &changed, const QStringList &) {
-    if (iface == QLatin1String(UPOWER) && changed.contains(QStringLiteral("LidIsClosed")))
+    if (iface == QLatin1String(UPOWER) && changed.contains(QStringLiteral("LidIsClosed"))) {
+        receivedLidChange_ = true;
         setClosed(changed.value(QStringLiteral("LidIsClosed")).toBool());
+    }
 }
 
 void LidWatch::setClosed(bool closed) {

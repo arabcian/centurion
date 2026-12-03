@@ -362,7 +362,8 @@ impl Drop for Restore<'_> {
 }
 
 /// `lighting-helper stream`: host-driven lighting on the LampArray interface. Writes one status
-/// line ({"ok", "streaming", "lamps", "min_update_us"}), then reads frames from stdin, one per line
+/// line ({"ok", "streaming", "lamps", "min_update_us"}, with `--layout` also "layout": [[id, x_um, y_um,
+/// key_usage], ..]), then reads frames from stdin, one per line
 /// (see `parse_frame`), and shows the newest one at most once per the controller's minimum update
 /// interval (frames arriving faster are dropped, so the colours never lag behind). Nothing is written
 /// to the controller's profile store. Ends at EOF or on a bad frame, with the final status line;
@@ -383,7 +384,7 @@ pub fn stream(include_layout: bool) -> Value {
         Err(e) => return la_err(e),
     };
     if include_layout {
-        status["layout"] = json!(positions.iter().map(|lamp| [u32::from(lamp.id), lamp.x, lamp.y]).collect::<Vec<_>>());
+        status["layout"] = json!(positions.iter().map(|lamp| [u32::from(lamp.id), lamp.x, lamp.y, u32::from(lamp.key)]).collect::<Vec<_>>());
     }
     STREAM_FD.store(a.raw_fd(), Ordering::SeqCst);
     for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGPIPE, libc::SIGABRT] {

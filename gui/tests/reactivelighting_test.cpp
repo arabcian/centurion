@@ -43,6 +43,12 @@ void runUntilExit(const QString &helper, const QJsonObject &payload, QObject *co
 }
 }
 
+// The sensor graph's readings: none here, so no column is drawn over the effects under test.
+namespace sysinfo {
+QList<TemperatureSensor> temperatureSensors() { return {}; }
+BatteryState batteryState() { return {}; }
+}
+
 static void check(bool ok, const char *message) {
     if (ok) return;
     std::cerr << message << '\n';
@@ -164,7 +170,7 @@ print('{"ok":true,"streaming":true,"lamps":1,"layout":[[0,10,20]],"min_update_us
 for line in sys.stdin:
     # One lamp in "rrggbb". Silent playback still lights it with the dim backdrop.
     assert len(line) == 7 and line.endswith("\n") and int(line, 16) > 0
-    (directory / "frame").touch()
+    (directory / "frame").write_text(line)
 (directory / "eof").touch()
 print('{"ok":true,"frames":1}', flush=True)
 )");
@@ -335,6 +341,17 @@ print('{"ok":true,"frames":1}', flush=True)
     check(failure.contains("cancelled or denied") && select->currentIndex() == 0 && !QFile::exists(framePath) && saved() == "off",
           "cancelled authorization reports its cause without streaming");
     qunsetenv("CENTURION_TEST_CANCEL_AUTH");
+
+    const int resource = select->findText("Resource Reactive");
+    check(resource >= 0, "resource effect is listed");
+    select->activated(resource);
+    check(waitFor([&] {
+        QFile frame(framePath);
+        return frame.open(QIODevice::ReadOnly) && frame.readAll() == "ffffff\n";
+    }) && saved() == "resource-reactive" && !rotation->isEnabled(), "resource effect streams fixed white and is remembered");
+    select->activated(0);
+    check(waitFor([&] { return QFile::exists(eofPath) && select->isEnabled(); }), "resource effect restores on EOF");
+    check(QFile::remove(framePath) && QFile::remove(eofPath), "reset resource markers");
 
     const int effect = select->findText("Spiral rainbow");
     check(effect >= 0, "LampArray effect is available in the live lighting menu");

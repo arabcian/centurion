@@ -20,6 +20,7 @@
 #include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QStandardItemModel>
+#include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
 #include <iterator>
@@ -60,7 +61,7 @@ constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::ChordGarden, "chord-garden"}, {lighting::LiveMode::RhythmWeave, "rhythm-weave"},
     {lighting::LiveMode::PanCompass, "panoramic-compass"}, {lighting::LiveMode::SceneCurtain, "scene-curtain"},
     {lighting::LiveMode::InkContour, "ink-contour"}, {lighting::LiveMode::ShadowTheatre, "shadow-theatre"},
-    {lighting::LiveMode::DepthOfField, "depth-of-field"}};
+    {lighting::LiveMode::DepthOfField, "depth-of-field"}, {lighting::LiveMode::ResourceReactive, "resource-reactive"}};
 
 QSettings guiSettings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
@@ -103,7 +104,10 @@ struct ReactiveLighting::ScreenCapture {
 };
 
 ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
-    : QObject(parent), access_(access), rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()) {
+    : QObject(parent), access_(access), graph_(new SensorGraph(access, this)),
+      rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()) {
+    // New readings, a changed column or the graph switched off: a still screen effect draws again.
+    connect(graph_, &SensorGraph::changed, this, [this] { screenDirty_ = true; });
     startup_.setSingleShot(true);
     stopTimer_.setSingleShot(true);
     restore_.setSingleShot(true);
@@ -153,6 +157,10 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     connect(&tick_, &QTimer::timeout, this, [this] {
         if (usesAudio(mode_)) renderAudio();
         else if (usesScreen(mode_)) captureScreen();
+        else if (mode_ == Mode::ResourceReactive && frameDue()) {
+            lastRender_.start();
+            submitFrame(QByteArray(layout_.lamps.size() * 6, 'f') + '\n');
+        }
     });
     connect(&audio_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readAudio);
     connect(&audio_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
@@ -227,7 +235,7 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
             {Mode::SceneCurtain, tr("Scene curtain")},
             {Mode::InkContour, tr("Ink contour")},
             {Mode::ShadowTheatre, tr("Shadow theatre")},
-            {Mode::DepthOfField, tr("Depth of field")}};
+            {Mode::DepthOfField, tr("Depth of field")}, {Mode::ResourceReactive, tr("Resource Reactive")}};
 }
 
 bool ReactiveLighting::modeAvailable(Mode mode) const {
@@ -240,7 +248,11 @@ bool ReactiveLighting::modeAvailable(Mode mode) const {
 }
 
 QWidget *ReactiveLighting::controls(QWidget *parent) {
-    auto *row = new QWidget(parent);
+    auto *box = new QWidget(parent);
+    auto *rows = new QVBoxLayout(box);
+    rows->setContentsMargins(0, 0, 0, 0);
+    auto *row = new QWidget(box);
+    rows->addWidget(row);
     auto *layout = new QHBoxLayout(row);
     layout->setContentsMargins(0, 0, 0, 0);
     auto *label = new QLabel(tr("Live lighting"), row);
@@ -256,7 +268,9 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
     auto *rotate = new QCheckBox(tr("Rotate colors"), row);
     rotate->setToolTip(tr("Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors."));
     layout->addWidget(rotate);
+    graph_->addRowControls(row, layout);
     layout->addWidget(status, 1);
+    rows->addWidget(graph_->panel(box));
     connect(rotate, &QCheckBox::toggled, this, [this](bool enabled) {
         if (!access_.granted() || stopping()) {
             Q_EMIT changed();
@@ -273,7 +287,7 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
         rotate->setChecked(rotateColors_);
         select->setCurrentIndex(select->findData(int(mode_)));
         select->setEnabled(access_.granted() && !stopping());
-        rotate->setEnabled(access_.granted() && !stopping());
+        rotate->setEnabled(access_.granted() && !stopping() && mode_ != Mode::ResourceReactive);
         auto *items = qobject_cast<QStandardItemModel *>(select->model());
         for (int i = 0; i < select->count(); ++i)
             items->item(i)->setEnabled(modeAvailable(static_cast<Mode>(select->itemData(i).toInt())));
@@ -281,7 +295,7 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
     };
     connect(this, &ReactiveLighting::changed, row, refresh);
     refresh();
-    return row;
+    return box;
 }
 
 void ReactiveLighting::addMenuActions(QMenu *menu) {
@@ -303,7 +317,7 @@ void ReactiveLighting::addMenuActions(QMenu *menu) {
     bind(off, Mode::Off);
     for (const auto &[mode, name] : modes()) {
         if (mode == Mode::Off) continue;
-        auto *category = usesAudio(mode) ? audio : screen;
+        auto *category = usesAudio(mode) ? audio : usesScreen(mode) ? screen : menu;
         bind(category->addAction(name, this, [this, mode] { select(mode); }), mode);
     }
 }
@@ -395,6 +409,11 @@ void ReactiveLighting::start(Mode mode) {
                             QStringLiteral("--channels=%1").arg(lighting::AudioChannels), QStringLiteral("--latency-msec=12")}, QIODevice::ReadOnly);
         return;
     }
+    if (mode == Mode::ResourceReactive) {
+        graph_->setResourceMode(true);
+        startHelper();
+        return;
+    }
     if (portal) {
         startPortal();
         return;
@@ -482,6 +501,7 @@ void ReactiveLighting::readHelper() {
             layout_ = lighting::streamLayout(reply);
             if (layout_.lamps.isEmpty()) stop(tr("The lighting helper returned an invalid lamp layout."));
             else {
+                graph_->setLayout(reply);
                 tick_.setInterval(std::min(layout_.intervalMs, 250));
                 startup_.stop();
                 restoreAttempts_ = 0;
@@ -605,7 +625,8 @@ void ReactiveLighting::screenImage(const QImage &image) {
 
 void ReactiveLighting::renderScreen() {
     if (captured_.isNull() || !frameDue()) return;
-    const bool animated = rotateColors_ || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass || mode_ == Mode::SceneCurtain;
+    const bool animated = rotateColors_ || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass || mode_ == Mode::SceneCurtain
+        || graph_->drawing();
     if (!screenDirty_ && !animated) return;
     motion_.seconds = frameSeconds();
     const auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
@@ -613,13 +634,16 @@ void ReactiveLighting::renderScreen() {
 }
 
 // The helper shows the newest frame at the controller's pace and drops older ones, so a frame is
-// written whenever the pipe is drained.
-bool ReactiveLighting::submitFrame(const QByteArray &frame) {
+// written whenever the pipe is drained. The sensor graph is drawn over the effect first: the keyboard
+// and the preview get one combined frame.
+bool ReactiveLighting::submitFrame(const QByteArray &effect) {
     if (!access_.granted()) return false;
+    const QByteArray frame = graph_->compose(effect);
     if (frame == previousFrame_) return true;
     if (helper_->state() != QProcess::Running || helper_->bytesToWrite() != 0) return false;
     if (helper_->write(frame) == frame.size()) {
         previousFrame_ = frame;
+        graph_->shown(frame);
         return true;
     }
     return false;
@@ -628,6 +652,7 @@ bool ReactiveLighting::submitFrame(const QByteArray &frame) {
 void ReactiveLighting::stop(const QString &status) {
     const bool retry = !status.isEmpty() && restoreAttempts_ > 0;
     mode_ = Mode::Off;
+    graph_->setResourceMode(false);
     status_ = retry ? tr("%1 Trying again…").arg(status) : status;
     startup_.stop();
     tick_.stop();
@@ -635,6 +660,7 @@ void ReactiveLighting::stop(const QString &status) {
     pcm_.clear();
     captured_ = {};
     previousFrame_.clear();
+    graph_->shown({});
     reply_.clear();
     screenRate_.invalidate();
     lastRender_.invalidate();

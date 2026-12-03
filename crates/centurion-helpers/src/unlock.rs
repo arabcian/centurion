@@ -282,7 +282,7 @@ pub fn unlock(pin: &str) -> Value {
 /// {"op":"lock","scenes":bool}: the caller gives up its grant ("scenes": keep it for scene requests only).
 /// Anyone may lock; a grant held by another process is left alone unless it is stale.
 pub fn lock(scenes: bool) -> Value {
-    let _l = crate::helper_lock(LOCK_NAME).ok();
+    let _lock = match crate::helper_lock(LOCK_NAME) { Ok(lock) => lock, Err(e) => return json!({"ok":false,"error":e}) };
     let Some(g) = grant() else { return json!({"ok": true, "locked": true}) };
     let (gpid, gstart) = (g["pid"].as_i64().unwrap_or(0) as i32, g["start"].as_u64().unwrap_or(0));
     let mine = pkexec_caller().is_some_and(|(ppid, _)| on_chain(ppid, gpid, gstart));

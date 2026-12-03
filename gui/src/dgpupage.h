@@ -54,6 +54,7 @@ private:
     bool busy_ = false, closingProcess_ = false;
     int tick_ = 0;
     QList<Row> holders_;   // last "open handles" scan (rescanned every few ticks)
+    quint64 usageRequest_ = 0;
     QList<Row> usageRows_; // "Usage on battery" and "Wake-ups" sections, from the tracker
     Report last_;          // last sysfs report, so the usage rows can be shown without a new scan
     QString shown_;        // text of what the tree shows (skip identical rebuilds)

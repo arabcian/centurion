@@ -277,10 +277,11 @@ static QMap<QString, int> responseReadings() {
     for (const auto &entry : chips.entryList({"hwmon*"}, QDir::Dirs)) {
         const QDir chip(chips.filePath(entry));
         const auto name = read(chip.filePath("name"));
-        if (name != "lenovo_wmi_other" && name != "k10temp") continue;
-        for (const auto &node : chip.entryList({name == "k10temp" ? "temp*_input" : "fan*_input"}, QDir::Files)) {
+        const bool cpu = name == "k10temp" || name == "zenpower";
+        if (!cpu && name != "lenovo_wmi_other") continue;
+        for (const auto &node : chip.entryList({cpu ? "temp*_input" : "fan*_input"}, QDir::Files)) {
             QString key = node.section('_', 0, 0);
-            if (name == "k10temp") {
+            if (cpu) {
                 key = QString::fromLatin1(read(chip.filePath(key + "_label")));
                 if (!key.startsWith("Tccd")) continue;
             }

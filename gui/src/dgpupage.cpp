@@ -537,14 +537,14 @@ void DgpuPage::refresh(bool scanHolders) {
 }
 
 void DgpuPage::refreshUsage() {
+    const auto request = ++usageRequest_;
     QPointer<DgpuPage> self(this);
-    userhelper::run(QJsonObject{{QStringLiteral("op"), QStringLiteral("dgpu_usage")}}, this, [self](const QJsonObject &r) {
-        if (self) self->onUsage(r);
+    userhelper::run(QJsonObject{{QStringLiteral("op"), QStringLiteral("dgpu_usage")}}, this, [self, request](const QJsonObject &r) {
+        if (self && self->usageRequest_ == request) self->onUsage(r);
     });
 }
 
 void DgpuPage::onUsage(const QJsonObject &r) {
-    if (last_.rows.isEmpty()) return;  // no sysfs report yet: apply() will show the rows with the first one
     const QString usage = tr("Usage on battery (this app's record)");
     const QString wakes = tr("Wake-ups (last 20)");
     usageRows_.clear();
@@ -581,7 +581,7 @@ void DgpuPage::onUsage(const QJsonObject &r) {
     } else {
         usageRows_.append({usage, tr("Unavailable"), r.value(QStringLiteral("error")).toString(), 0});
     }
-    apply(last_);
+    if (!last_.rows.isEmpty()) apply(last_);
 }
 
 void DgpuPage::apply(const Report &sysfs) {

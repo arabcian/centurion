@@ -325,6 +325,8 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     auto *smu = new SmuTelemetryTab;
     tabs->addTab(smu, tr("SMU Telemetry"));
     tabs->addTab(smu->rawView(), tr("Raw PM Table"));
+    // The Curve Optimizer monitor runs only while its own page is shown, not behind SMU Telemetry.
+    connect(tabs, &QTabWidget::currentChanged, this, [this] { QTimer::singleShot(0, this, &RyzenTab::updateCurveMonitor); });
     auto *root = new QVBoxLayout(curveControls_);
     trial_ = new TrialBar(QStringLiteral("ryzen/trial"), TrialBar::Mode::Helper);
     root->addWidget(trial_);
@@ -1246,7 +1248,7 @@ void RyzenTab::updateCurveMonitor() {
     }
     updateVerified();
     updateParked();
-    requestLiveOffsets();
+    if (!liveOffsetsCurrent()) requestLiveOffsets();
     monitorTick();
     monTimer_->start();
     if (msrOn_->isChecked()) startMsrStream();
@@ -1270,6 +1272,20 @@ void RyzenTab::requestLiveOffsets() {
     QTimer::singleShot(0, this, &RyzenTab::refreshLiveOffsets);
 }
 
+static QString coStateToken() {
+    const QFileInfo state(QStringLiteral("/run/centurion/co-state.json"));
+    return state.exists() ? QStringLiteral("%1:%2").arg(state.lastModified().toMSecsSinceEpoch()).arg(state.size())
+                          : QStringLiteral("none");
+}
+
+// Every CO write rewrites co-state.json, and a resume can reset the SMU: either one needs a new read.
+// The Refresh button always reads.
+bool RyzenTab::liveOffsetsCurrent() const {
+    const qint64 suspend = sysinfo::suspendOffsetNs();
+    return !liveReadToken_.isEmpty() && liveReadToken_ == coStateToken()
+        && suspend >= 0 && liveReadSuspend_ >= 0 && qAbs(suspend - liveReadSuspend_) < 1'000'000'000;
+}
+
 void RyzenTab::refreshLiveOffsets() {
     if (!liveReadPending_ || liveReadInFlight_ || busy_ || !curveControls_->isVisible()) return;
     liveReadPending_ = false;
@@ -1289,8 +1305,11 @@ void RyzenTab::refreshLiveOffsets() {
     liveReadInFlight_ = true;
     liveCoRefresh_->setToolTip(tr("Reading active offsets…"));
     const quint64 revision = coFieldRevision_;
+    liveReadToken_.clear();
+    const QString token = coStateToken();
+    const qint64 suspend = sysinfo::suspendOffsetNs();
     privileged::runUntilExit(helperPath(), QJsonObject{{"op", "read_curve"}}, this,
-        [this, unavailable, revision](const privileged::Result &r) {
+        [this, unavailable, revision, token, suspend](const privileged::Result &r) {
             liveReadInFlight_ = false;
             if (liveReadPending_) { refreshLiveOffsets(); return; }
             if (!isVisible()) return;
@@ -1344,6 +1363,8 @@ void RyzenTab::refreshLiveOffsets() {
             loadedState_ = {};
             liveCoRefresh_->setToolTip(tr("Active offsets read from the processor. Click to refresh."));
             log(tr("Active Curve Optimizer offsets read from the processor."), "ok");
+            liveReadToken_ = token;
+            liveReadSuspend_ = suspend;
         }, PKEXEC_TIMEOUT_MS);
 }
 

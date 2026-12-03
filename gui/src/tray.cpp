@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <QDateTime>
 #include <QFile>
+#include <QFileInfo>
 #include <QMenu>
 #include <QMessageBox>
 #include <QDesktopServices>
@@ -43,6 +44,8 @@
 static constexpr int MAX_ALERT_PREVIEWS = 5;
 static constexpr int APPLY_COOLDOWN_MS = 2500;
 static constexpr int COOLING_CHECK_MS = 3 * 60 * 1000;  // after login settles
+static constexpr int CO_VERIFY_POLL_MS = 5000;
+static const QString CO_VERIFY_ALERT = QStringLiteral("/run/centurion/ryzen-co-verify-alert.json");
 
 QIcon appIcon(int size) {
     // The installed centurion.svg (compiled in), recoloured to theme::ACCENT / BG1 so window,
@@ -95,6 +98,12 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
         });
         connect(access, &LightingAccess::failed, this, [this](const QString &msg) { notify(tr("Keyboard lighting"), msg); });
     }
+    // An alert left before this session started was not caused by it: do not replay it.
+    if (const QFileInfo alert(CO_VERIFY_ALERT); alert.exists()) coVerifySeen_ = alert.lastModified().toMSecsSinceEpoch();
+    coVerifyPoll_.setTimerType(Qt::VeryCoarseTimer);
+    coVerifyPoll_.setInterval(CO_VERIFY_POLL_MS);
+    connect(&coVerifyPoll_, &QTimer::timeout, this, &Tray::checkCoVerifyAlert);
+    coVerifyPoll_.start();
     setContextMenu(menu_);
     connect(this, &QSystemTrayIcon::activated, this, [this](ActivationReason r) {
         if (r == Trigger || r == DoubleClick) toggleWindow();
@@ -205,6 +214,32 @@ void Tray::coolingReminder() {
     QSettings(coolingreminder::settingsPath(), QSettings::IniFormat).setValue(QStringLiteral("cooling/last_reminder"), now);
     gatedNotify(notifyprefs::COOLING, QString(), tr("Cooling test overdue"),
                 tr("The last clean cooling test was %1 days ago. Health → Cooling → Run cooling test.").arg((now - lastClean) / 86400));
+}
+
+void Tray::checkCoVerifyAlert() {
+    const QFileInfo info(CO_VERIFY_ALERT);
+    if (!info.exists() || info.ownerId() != 0 || info.size() > 16 * 1024) return;
+    const qint64 mtime = info.lastModified().toMSecsSinceEpoch();
+    if (mtime == coVerifySeen_) return;
+    coVerifySeen_ = mtime;
+    QFile file(CO_VERIFY_ALERT);
+    if (!file.open(QIODevice::ReadOnly)) return;
+    const QJsonObject alert = QJsonDocument::fromJson(file.read(16 * 1024)).object();
+    const QString verification = alert.value(QStringLiteral("verification")).toString();
+    if (verification != QLatin1String("mismatch") && verification != QLatin1String("unavailable")) return;
+    QStringList lines;
+    const QString profile = alert.value(QStringLiteral("profile")).toString();
+    const QString op = alert.value(QStringLiteral("op")).toString();
+    lines << (profile.isEmpty() ? tr("Operation: %1").arg(op) : tr("Profile '%1' (%2)").arg(profile, op));
+    lines << (verification == QLatin1String("mismatch") ? tr("The live offsets did not match the requested curve.")
+                                                        : tr("The live offsets could not be read back."));
+    const QString detail = alert.value(QStringLiteral("detail")).toString(alert.value(QStringLiteral("error")).toString());
+    if (!detail.isEmpty()) lines << detail;
+    const QString rollback = alert.value(QStringLiteral("rollback_verification")).toString();
+    if (rollback == QLatin1String("verified")) lines << tr("The previous curve was restored and verified.");
+    else if (alert.value(QStringLiteral("state")).toString() == QLatin1String("unknown"))
+        lines << tr("The active Curve Optimizer state is unknown.");
+    notify(tr("Curve Optimizer verification"), lines.join(QLatin1Char('\n')));
 }
 
 void Tray::toggleWindow() {

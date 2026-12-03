@@ -8179,6 +8179,13 @@ Uyanma sonrası sayaç birimi: %3</translation></message>
     </context>
     <context>
         <name>Tray</name>
+        <message><source>Operation: %1</source><translation>İşlem: %1</translation></message>
+        <message><source>Profile &apos;%1&apos; (%2)</source><translation>Profil &apos;%1&apos; (%2)</translation></message>
+        <message><source>The live offsets did not match the requested curve.</source><translation>Canlı ofsetler istenen eğriyle eşleşmedi.</translation></message>
+        <message><source>The live offsets could not be read back.</source><translation>Canlı ofsetler geri okunamadı.</translation></message>
+        <message><source>The previous curve was restored and verified.</source><translation>Önceki eğri geri yüklendi ve doğrulandı.</translation></message>
+        <message><source>The active Curve Optimizer state is unknown.</source><translation>Etkin Curve Optimizer durumu bilinmiyor.</translation></message>
+        <message><source>Curve Optimizer verification</source><translation>Curve Optimizer doğrulaması</translation></message>
         <message><source>Waiting for administrator authorization…</source><translation>Yönetici onayı bekleniyor…</translation></message>
         <message><source>Built-in effects</source><translation>Yerleşik efektler</translation></message>
         <message><source>Live lighting</source><translation>Canlı aydınlatma</translation></message>
@@ -33209,6 +33216,10 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Gölge tiyatrosu</translation>
     </message>
     <message>
+        <source>Resource Reactive</source>
+        <translation>Kaynağa duyarlı</translation>
+    </message>
+    <message>
         <source>Depth of field</source>
         <translation>Alan derinliği</translation>
     </message>
@@ -34406,4 +34417,42 @@ Etkin CPU eğrisi: </translation>
             <translation>Veri eksikse durum bilinmiyor. Olay geçmişi yerel olarak saklanır ve hiçbir bilgi gönderilmez.</translation>
         </message>
     </context>
+<context>
+    <name>SensorGraph</name>
+    <message><source>Draw sensor columns over the running live effect.</source><translation>Çalışan canlı efektin üzerine sensör sütunları çizer.</translation></message>
+    <message><source>Value</source><translation>Değer</translation></message>
+    <message><source>Low</source><translation>Alt</translation></message>
+    <message><source>High</source><translation>Üst</translation></message>
+    <message><source>Memory</source><translation>Bellek</translation></message>
+    <message><source>Usage</source><translation>Doluluk</translation></message>
+    <message><source>Disk</source><translation>Disk</translation></message>
+    <message><source>%1 activity</source><translation>%1 etkinliği</translation></message>
+    <message><source>%1 %</source><translation>%%1</translation></message>
+    <message><source>Show battery charge on the numpad</source><translation>Pil doluluğunu numpad'de göster</translation></message>
+    <message><source>This keyboard has no numpad.</source><translation>Bu klavyede numpad yok.</translation></message>
+    <message><source>No battery found.</source><translation>Pil bulunamadı.</translation></message>
+    <message><source>Battery %1 %, charging</source><translation>Pil %%1, şarj oluyor</translation></message>
+    <message><source>Battery %1 %</source><translation>Pil %%1</translation></message>
+    <message><source>Sensor graph</source><translation>Sensör grafiği</translation></message>
+    <message><source>Instant</source><translation>Anlık</translation></message>
+    <message><source>Smooth</source><translation>Yumuşak</translation></message>
+    <message><source>Instant shows the latest reading. Smooth follows it with a one-second time constant.</source><translation>Anlık son geçerli ölçümü doğrudan gösterir. Yumuşak, ölçümü yaklaşık 1 saniyelik zaman sabitiyle izler.</translation></message>
+    <message><source>Hardware</source><translation>Donanım</translation></message>
+    <message><source>Sensor</source><translation>Sensör</translation></message>
+    <message><source>The key layout is read when a live effect starts.</source><translation>Tuş düzeni canlı efekt başladığında okunur.</translation></message>
+    <message><source>No room for another column on the keyboard. Remove a sensor first.</source><translation>Klavyede başka bir sütun için yer yok. Önce bir sensörü kaldırın.</translation></message>
+    <message><source>Columns are placed once the key layout is known.</source><translation>Sütunlar tuş düzeni okunduğunda yerleştirilir.</translation></message>
+    <message><source>No room for another column on the keyboard.</source><translation>Klavyede başka bir sütun için yer yok.</translation></message>
+    <message><source>Place</source><translation>Konum</translation></message>
+    <message><source>Reading</source><translation>Ölçüm</translation></message>
+    <message><source>Waiting for the key layout</source><translation>Tuş düzeni bekleniyor</translation></message>
+    <message><source>Column %1</source><translation>Sütun %1</translation></message>
+    <message><source>No data</source><translation>Veri yok</translation></message>
+    <message numerus="yes">
+        <source>%n available column position(s).</source>
+        <translation>
+            <numerusform>Sütun için %n kullanılabilir konum var.</numerusform>
+        </translation>
+    </message>
+</context>
 </TS>

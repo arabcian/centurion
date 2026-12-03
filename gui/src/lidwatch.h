@@ -28,6 +28,7 @@ private:
     void fire();
 
     QTimer *timer_;
+    bool receivedLidChange_ = false;
     bool closed_ = false;
     int minutes_ = 0;  // the limit read when the lid closed
 };

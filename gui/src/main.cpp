@@ -450,36 +450,45 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    theme::applyBase(app);
-    MainWindow win;
-    installQuitSignals(app, win);
-    theme::applySheet(app);  // after the build: see theme.h
-    if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && !sysinfo::knownModel()) warnUnknownModel();
-
     // We own the lock, so any socket left behind is from a dead instance.
     QLocalServer::removeServer(instanceKey());
+    QPointer<MainWindow> instanceWindow;
+    bool raisePending = false;
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     if (server.listen(instanceKey())) {
-        QObject::connect(&server, &QLocalServer::newConnection, &win, [&] {
+        QObject::connect(&server, &QLocalServer::newConnection, &server, [&] {
             QLocalSocket *c = server.nextPendingConnection();
-            QObject::connect(c, &QLocalSocket::readyRead, &win, [c, &win] {
-                if (c->readAll().startsWith("raise")) { win.showNormal(); win.raise(); win.activateWindow(); }
+            const auto receive = [c, &instanceWindow, &raisePending] {
+                if (!c->canReadLine()) return;
+                if (c->readLine() == "raise\n") {
+                    if (instanceWindow) { instanceWindow->showNormal(); instanceWindow->raise(); instanceWindow->activateWindow(); }
+                    else raisePending = true;
+                }
                 c->disconnectFromServer();
                 c->deleteLater();
-            });
+            };
+            QObject::connect(c, &QLocalSocket::readyRead, c, receive);
+            receive();
         });
     } else {
         std::fprintf(stderr, "centurion: instance socket unavailable (%s); a second launch cannot raise this window.\n",
                      qPrintable(server.errorString()));
     }
 
+    theme::applyBase(app);
+    MainWindow win;
+    installQuitSignals(app, win);
+    theme::applySheet(app);  // after the build: see theme.h
+    if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && !sysinfo::knownModel()) warnUnknownModel();
+
     (new DbusApi(&win))->registerOnBus();
     if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && qEnvironmentVariableIsEmpty("CENTURION_SCREENSHOT") &&
         QSettings(whatsNewSettingsPath(), QSettings::IniFormat).value(QStringLiteral("whats_new/hidden")).toString() != QLatin1String(WHATS_NEW_ID))
         win.installEventFilter(new WhatsNewOnShow(&win));
     installTray(&win, withWindow);
-    if (withWindow) win.show();
+    instanceWindow = &win;
+    if (withWindow || raisePending) win.show();
 
     if (auto *t = win.findChild<QTabWidget *>(); t && qEnvironmentVariableIsSet("CENTURION_TAB"))
         t->setCurrentIndex(qEnvironmentVariableIntValue("CENTURION_TAB"));
@@ -500,6 +509,7 @@ int main(int argc, char **argv) {
             app.quit();
         });
     const int rc = app.exec();
+    instanceWindow.clear();
     if (!theme::restartRequested()) return rc;
     // Theme change: start again in place with the window open. Lock and socket
     // go first, or the new process would find this one still running.

@@ -107,7 +107,7 @@ pub fn changed_now() -> BTreeMap<String, String> {
 
 /// Adds a segment to this boot when the configuration changed (root; best effort).
 pub fn record(cfg: &BTreeMap<String, String>) {
-    let _l = exposure_lock();
+    let Some(_lock) = exposure_lock() else { return };
     let mut v = load();
     let Some(b) = this_boot(&mut v) else { return };
     let cfg_v: Map<String, Value> = cfg.iter().map(|(k, x)| (k.clone(), json!(x))).collect();
@@ -170,7 +170,7 @@ pub fn on_shutdown() {
         let k = format!("{}:{}", e["kind"].as_str().unwrap_or("?"), e["level"].as_str().unwrap_or(""));
         *ev.entry(k).or_default() += 1;
     }
-    let _l = exposure_lock();
+    let Some(_lock) = exposure_lock() else { return };
     let mut v = load();
     let Some(b) = this_boot(&mut v) else { return };
     b["end"] = json!(now());
@@ -191,7 +191,7 @@ fn inflight_clear_if_this_boot() {
 pub fn on_boot() -> Vec<String> {
     let mut msgs = Vec::new();
     let cur = boot_id();
-    let l = exposure_lock();
+    let Some(l) = exposure_lock() else { return vec!["exposure history busy".into()] };
     let mut v = load();
     let mut unclean_prev: Option<String> = None;
     // Runs before bootguard::arm(): the guard file still names the last boot centurion-boot-guard

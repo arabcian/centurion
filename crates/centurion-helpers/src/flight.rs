@@ -15,6 +15,7 @@
 
 use serde_json::{json, Map, Value};
 use std::fs::File;
+use std::os::fd::AsRawFd;
 use std::io::Read;
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -41,6 +42,7 @@ fn dirs(p: &Path) -> Vec<PathBuf> {
 /// Sensor paths, found once (under `root`: "/" on a real machine, a fake tree in tests).
 #[derive(Default, Debug)]
 pub struct Sensors {
+    hwmon: PathBuf,
     cpu_temp: Option<PathBuf>,
     fans: Vec<PathBuf>,
     freqs: Vec<PathBuf>,
@@ -53,10 +55,10 @@ pub struct Sensors {
 
 impl Sensors {
     pub fn discover(root: &Path) -> Sensors {
-        let mut s = Sensors { loadavg: root.join("proc/loadavg"), ..Default::default() };
+        let mut s = Sensors { hwmon: root.join("sys/class/hwmon"), loadavg: root.join("proc/loadavg"), ..Default::default() };
         for h in dirs(&root.join("sys/class/hwmon")) {
             if s.cpu_temp.is_none() && rd(&h.join("name")).is_some_and(|n| matches!(n.as_str(), "k10temp" | "zenpower" | "coretemp")) {
-                s.cpu_temp = Some(h.join("temp1_input")).filter(|p| p.is_file());
+                s.cpu_temp = Some(h.clone());
             }
             s.fans.extend(dirs(&h).into_iter().filter(|p| {
                 p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("fan") && n.ends_with("_input"))
@@ -80,7 +82,24 @@ impl Sensors {
     /// One reading; missing sensors are left out. `ec_gpu` is asked only while the dGPU is awake.
     pub fn read(&mut self, ec_gpu: &mut dyn FnMut() -> Option<i64>) -> Map<String, Value> {
         let mut m = Map::new();
-        if let Some(t) = self.cpu_temp.as_deref().and_then(num) { m.insert("cpu_c".into(), json!((t / 1000.0).round())); }
+        // Pin the chip directory so name and input cannot resolve to different devices.
+        let read_cpu = |path: &Path| {
+            let dir = File::open(path).ok()?;
+            let chip = PathBuf::from(format!("/proc/self/fd/{}", dir.as_raw_fd()));
+            match rd(&chip.join("name"))?.as_str() {
+                "k10temp" | "zenpower" | "coretemp" => num(&chip.join("temp1_input")),
+                _ => None,
+            }
+        };
+        let temp = self.cpu_temp.as_deref().and_then(read_cpu).or_else(|| {
+            self.cpu_temp = None;
+            dirs(&self.hwmon).into_iter().find_map(|p| {
+                let t = read_cpu(&p)?;
+                self.cpu_temp = Some(p);
+                Some(t)
+            })
+        });
+        if let Some(t) = temp { m.insert("cpu_c".into(), json!((t / 1000.0).round())); }
         let dgpu = self.dgpu.as_deref().and_then(rd);
         if let Some(d) = &dgpu { m.insert("dgpu".into(), json!(d)); }
         if dgpu.as_deref() == Some("active") { if let Some(t) = ec_gpu() { m.insert("gpu_c".into(), json!(t)); } }
@@ -167,7 +186,7 @@ fn parse_ring(bytes: &[u8]) -> Value {
 }
 
 /// `ec`: consecutive EC read failures; None = given up for this boot (no Legion WMI / acpi_call).
-pub struct Recorder { f: File, seq: u64, sensors: Sensors, ec: Option<u32> }
+pub struct Recorder { _writer: File, f: File, seq: u64, sensors: Sensors, ec: Option<u32> }
 
 impl Recorder {
     /// Production: the root-owned directory, this boot, the real sensors.
@@ -183,6 +202,11 @@ impl Recorder {
         let boot = full_boot(boot).ok_or_else(|| "invalid flight recorder boot ID".to_owned())?;
         if interval_s == 0 || interval_s > i32::MAX as u64 {
             return Err("invalid flight recorder interval".into());
+        }
+        let writer = std::fs::OpenOptions::new().create(true).write(true).mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(ring.with_extension("lock")).map_err(|e| e.to_string())?;
+        if unsafe { libc::flock(writer.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(format!("flight recorder lock: {}", std::io::Error::last_os_error()));
         }
         let mut seq = 0;
         if let Ok(old) = std::fs::OpenOptions::new().read(true)
@@ -205,7 +229,7 @@ impl Recorder {
             h.insert("interval".into(), json!(interval_s));   // at the start; may change during the boot
             f.set_len(0).and_then(|_| f.write_all_at(&slot_line(h), 0)).map_err(|e| e.to_string())?;
         }
-        Ok(Recorder { f, seq, sensors, ec: ec.then_some(0) })
+        Ok(Recorder { _writer: writer, f, seq, sensors, ec: ec.then_some(0) })
     }
 
     /// One sample into its slot, then fdatasync (it has to survive the hang it is there to explain).

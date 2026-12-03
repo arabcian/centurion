@@ -573,6 +573,7 @@ fn user_lock(name: &str) -> Option<std::fs::File> {
 }
 
 // Held only while changing tuning. A game can still launch during CO Search.
+// INTENTIONAL: a protected CO Search keeps writing trial offsets while games and the GUI run.
 fn tuning_allowed() -> Option<std::fs::File> {
     use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
     let dir = runtime_dir();
@@ -1549,10 +1550,51 @@ fn run_scene_command(cmd: &str, authorize: impl FnOnce(&Value) -> Result<Value, 
     Ok(program.clone())
 }
 
-static CHILD: AtomicI32 = AtomicI32::new(0);
-extern "C" fn forward(sig: libc::c_int) {
-    let pid = CHILD.load(Ordering::SeqCst);
-    if pid > 0 { unsafe { libc::kill(pid, sig) }; }
+const WRAP_SIGNALS: [i32; 3] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP];
+static WRAP_PENDING: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn request_stop(sig: libc::c_int) {
+    WRAP_PENDING.fetch_or(1 << sig, Ordering::SeqCst);
+}
+
+fn spawn_game(cmd: &[String]) -> std::io::Result<std::process::Child> {
+    let mut command = Command::new(&cmd[0]);
+    command.args(&cmd[1..]);
+    // The fork snapshot also catches cancellation between the parent's check and fork.
+    unsafe {
+        command.pre_exec(|| {
+            if WRAP_PENDING.load(Ordering::SeqCst) != 0 {
+                return Err(std::io::Error::from_raw_os_error(libc::ECANCELED));
+            }
+            Ok(())
+        });
+    }
+    command.spawn()
+}
+
+fn wait_for_game(mut child: std::process::Child) -> i32 {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    let pid = child.id() as i32;
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    let fd = (raw >= 0).then(|| unsafe { OwnedFd::from_raw_fd(raw as i32) });
+    loop {
+        let pending = WRAP_PENDING.swap(0, Ordering::SeqCst);
+        for sig in WRAP_SIGNALS {
+            if pending & (1 << sig) == 0 { continue; }
+            if let Some(fd) = &fd {
+                unsafe { libc::syscall(libc::SYS_pidfd_send_signal, fd.as_raw_fd(), sig, std::ptr::null::<libc::siginfo_t>(), 0); }
+            } else {
+                // This thread alone reaps the child, and returns immediately after reaping.
+                unsafe { libc::kill(pid, sig); }
+            }
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => return st.code().unwrap_or(1),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return 1,
+        }
+    }
 }
 
 fn wrap(args: &[String]) -> i32 {
@@ -1573,42 +1615,26 @@ fn wrap(args: &[String]) -> i32 {
             return 127;
         }
     };
+    for sig in WRAP_SIGNALS {
+        if unsafe { libc::signal(sig, request_stop as *const () as libc::sighandler_t) } == libc::SIG_ERR {
+            return 1;
+        }
+    }
     let parked = soft_park(&mut preset);
     // The refcount is taken as soon as the helper was reached, even if a knob failed.
     let (entered, _) = game_start(Some(&pname), &game_name(Some(&cmd)));
     // An A launch of the A/B comparison runs exactly at the boot state: no launch boost either.
     if !ab_launch_of(&read_scene_state(), OWNER.load(Ordering::SeqCst)) { prepare_run(&preset, parked.as_deref()); }
-    // Forward termination so POST still runs when the launcher stops us.
-    // `as *const ()` first: casting a function item straight to an integer type is
-    // deprecated (function pointers aren't guaranteed integer-representable), even
-    // though it's always fine in practice on the platforms this runs on.
-    // Signals are held back until the child's pid is known: one that arrived
-    // in between used to be dropped (nothing to forward to yet). The child
-    // itself starts with an empty mask (std resets it before exec).
-    let mut held: libc::sigset_t = unsafe { std::mem::zeroed() };
-    unsafe {
-        libc::sigemptyset(&mut held);
-        for s in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] { libc::sigaddset(&mut held, s); }
-        libc::sigprocmask(libc::SIG_BLOCK, &held, std::ptr::null_mut());
-    }
-    for s in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] { unsafe { libc::signal(s, forward as *const () as libc::sighandler_t) }; }
-    let spawned = Command::new(&cmd[0]).args(&cmd[1..]).spawn();
+    let pending = WRAP_PENDING.load(Ordering::SeqCst);
+    let spawned = if pending == 0 { Some(spawn_game(&cmd)) } else { None };
     drop(tuning_guard);
-    if let Ok(c) = &spawned { CHILD.store(c.id() as i32, Ordering::SeqCst); }
-    // The game took the slice request with it; this waiting parent (and the POST it runs) goes back to the default.
     if preset["run"]["slice_us"].as_u64().is_some() { let _ = tune::set_thread_slice_us(0); }
-    unsafe { libc::sigprocmask(libc::SIG_UNBLOCK, &held, std::ptr::null_mut()); }
     let code = match spawned {
-        Ok(mut c) => {
-            loop {
-                match c.wait() {
-                    Ok(st) => break st.code().unwrap_or(1),
-                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => break 1,
-                }
-            }
-        }
-        Err(e) => { log!("centurion-gamemode: {}: {e}", cmd[0]); 127 }
+        None => 128 + pending.trailing_zeros() as i32,
+        Some(Ok(child)) => wait_for_game(child),
+        Some(Err(e)) if e.raw_os_error() == Some(libc::ECANCELED) =>
+            128 + WRAP_PENDING.load(Ordering::SeqCst).trailing_zeros() as i32,
+        Some(Err(e)) => { log!("centurion-gamemode: {}: {e}", cmd[0]); 127 }
     };
     if entered {
         if let Some(_tuning_guard) = tuning_allowed() {
@@ -1951,6 +1977,16 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wrap_cancel_before_exec_and_after_spawn() {
+        super::request_stop(libc::SIGTERM);
+        assert_eq!(super::spawn_game(&["/bin/true".into()]).unwrap_err().raw_os_error(), Some(libc::ECANCELED));
+        super::WRAP_PENDING.store(0, super::Ordering::SeqCst);
+        let child = super::spawn_game(&["/bin/sleep".into(), "2".into()]).unwrap();
+        super::request_stop(libc::SIGTERM);
+        assert_eq!(super::wait_for_game(child), 1);
+    }
+
     #[test]
     fn game_ryzen_curve_reuses_gui_scene_approval() {
         use centurion_helpers::unlock::payload_digest;

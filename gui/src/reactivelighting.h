@@ -1,6 +1,7 @@
 #pragma once
 
 #include "lightingframes.h"
+#include "sensorgraph.h"
 #include <QElapsedTimer>
 #include <QObject>
 #include <QProcess>
@@ -57,6 +58,7 @@ private:
     Q_SIGNAL void changed();
 
     LightingAccess &access_;
+    SensorGraph *const graph_;
     QProcess *const helper_ = new QProcess;
     QProcess audio_;
     QTimer startup_;

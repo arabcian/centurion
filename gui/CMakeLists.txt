@@ -80,6 +80,7 @@ add_executable(centurion
     src/lighting.cpp     src/lighting.h
     src/lightingaccess.cpp src/lightingaccess.h
     src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/lightingframes.h
+    src/sensorgraph.cpp  src/sensorgraph.h
     src/screenportal.cpp src/screenportal.h
     src/canvasviewport.h src/lightingpreview.h src/zone4canvas.h src/lightingtab.cpp  src/lightingtab.h
     src/zone4tab.cpp     src/zone4tab.h
@@ -494,6 +495,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME lightingframes COMMAND centurion-lightingframes-test)
     add_executable(centurion-reactivelighting-test tests/reactivelighting_test.cpp
         src/reactivelighting.cpp src/reactivelighting.h src/lightingframes.cpp src/screenportal.cpp src/screenportal.h
+        src/sensorgraph.cpp src/sensorgraph.h
         src/lighting.cpp src/lighting.h
         src/lightingaccess.cpp src/lightingaccess.h
         src/lightingtab.cpp src/lightingtab.h src/zone4tab.cpp src/zone4tab.h
@@ -507,6 +509,12 @@ if(CENTURION_BUILD_TESTS)
     endif()
     add_test(NAME reactivelighting COMMAND centurion-reactivelighting-test)
     set_tests_properties(reactivelighting PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+    add_executable(centurion-sensorgraph-test tests/sensorgraph_test.cpp src/sensorgraph.cpp src/sensorgraph.h
+        src/lightingframes.cpp src/lightingaccess.cpp src/lightingaccess.h)
+    target_link_libraries(centurion-sensorgraph-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-sensorgraph-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CENTURION_HELPER_DIR}")
+    add_test(NAME sensorgraph COMMAND centurion-sensorgraph-test)
+    set_tests_properties(sensorgraph PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
     add_executable(centurion-cpustress-test tests/cpustress_test.cpp src/cpustress.cpp src/cpustress.h)
     target_link_libraries(centurion-cpustress-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-cpustress-test PRIVATE QT_NO_KEYWORDS)
