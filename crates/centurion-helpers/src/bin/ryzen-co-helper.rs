@@ -2,7 +2,8 @@
 //! Port of ryzen_curve_optimizer_helper.py -- same JSON protocol:
 //!   {"op": "set_coall", "params": {"value": -20}}
 //!   {"op": "set_coper_batch", "params": {"entries": [{ccd,ccx,core,coper}, ...]}}
-//!       both take an optional "profile": NAME (≤ 64 bytes) — only the curve journal uses it
+//!       both take an optional "profile": NAME (≤ 64 bytes, used in the curve journal)
+//!       Named scene requests return "unchanged": true if verified active offsets already match.
 //!   {"op": "trial_apply", "action": "set_coall" | "set_coper_batch", "params": {...}}
 //!       Returns a trial ID and boot-clock deadline on success.
 //!   {"op": "trial_keep" | "trial_revert" | "trial_status", "params": {"trial": ID}}
@@ -165,13 +166,20 @@ fn preview(op: &str, params: &Map<String, Value>) -> Result<Value, Invalid> {
         "live_readback": false, "physical_slot_map_verified": false}))
 }
 
-fn apply(op: &str, timed: bool, write: &CurveWrite) -> Result<Value, String> {
+fn apply(
+    op: &str,
+    timed: bool,
+    write: &CurveWrite,
+    spec: &Spec,
+    skip_unchanged: bool,
+    read_before: impl FnOnce() -> Result<CurveOffsets, String>,
+    open_writer: impl FnOnce() -> Result<Smu, String>,
+) -> Result<Value, String> {
     let reset = op == "reset";
-    let mut smu = Smu::open()?;
     let before = if reset {
         None
     } else {
-        match smu::read_curve() {
+        match read_before() {
             Ok(before) => Some(before),
             Err(error) if timed || write.is_per_core() => {
                 return Ok(json!({"ok": false, "verification": "unavailable",
@@ -182,7 +190,13 @@ fn apply(op: &str, timed: bool, write: &CurveWrite) -> Result<Value, String> {
             Err(_) => None,
         }
     };
-    let baseline = before.as_ref().map(|before| write.capture(smu.spec(), before)).transpose()?;
+    let baseline = before.as_ref().map(|before| write.capture(spec, before)).transpose()?;
+    if skip_unchanged {
+        if let Some(offsets) = baseline.as_ref().and_then(|baseline| write.matching_offsets(baseline)) {
+            return Ok(json!({"ok": true, "unchanged": true, "verification": "verified", "offsets": offsets}));
+        }
+    }
+    let mut smu = open_writer()?;
     // Arm the detached rollback before the first write. The worker and all
     // other Centurion CO requests share the lock held by run().
     let mut pending = if timed {
@@ -316,8 +330,9 @@ fn run() -> Value {
         return trial::control(op, params).unwrap_or_else(|error| json!({"ok": false, "error": error}));
     }
 
-    let write = match smu::host_spec().map_err(Invalid).and_then(|spec| parse_write(op, params, spec)) {
-        Ok(write) => write,
+    let (spec, write) = match smu::host_spec().map_err(Invalid)
+        .and_then(|spec| parse_write(op, params, spec).map(|write| (spec, write))) {
+        Ok(plan) => plan,
         Err(Invalid(m)) => return json!({"ok": false, "error": format!("invalid request: {m}")}),
     };
     // Validate the confirmation before unlock::refuse can record a scene approval.
@@ -338,7 +353,11 @@ fn run() -> Value {
     if let Err(error) = trial::before_write(op == "reset") {
         return json!({"ok": false, "error": error});
     }
-    let mut out = apply(op, timed, &write).unwrap_or_else(|error| json!({"ok": false, "error": error}));
+    let profile = params.get("profile").and_then(Value::as_str).filter(|n| !n.is_empty() && n.len() <= 64);
+    let skip_unchanged = obj.get("scene").and_then(Value::as_bool) == Some(true)
+        && profile.is_some() && !timed && op != "reset";
+    let mut out = apply(op, timed, &write, spec, skip_unchanged, smu::read_curve, Smu::open)
+        .unwrap_or_else(|error| json!({"ok": false, "error": error}));
     if op == "reset" && out["ok"] == true {
         if let Err(error) = trial::clear() {
             out["ok"] = json!(false);
@@ -351,16 +370,16 @@ fn run() -> Value {
     }
 
     if out["ok"] == true {
-        // The whole Curve Optimizer state after this write (per-core batches update their cores).
+        // Keep the context current even when the matching curve was applied elsewhere.
         let values = if let Ok(offsets) = serde_json::from_value(out["offsets"].clone()) {
             record_readback(&offsets)
         } else {
             record_state(op, params)
         };
+        if out["unchanged"] == true { return out; }
         let rec = |state: &str| centurion_helpers::ocjournal::record_values("cpu_co", state, values.as_ref());
         // Curve journal (Health → Curve stability). A saved profile applied by name (scenes, tray) is
         // journalled by that name, like the Intel and NVIDIA helpers, so the curve guard can offer it back.
-        let profile = params.get("profile").and_then(Value::as_str).filter(|n| !n.is_empty() && n.len() <= 64);
         match (op, profile) {
             ("reset", _) => centurion_helpers::ocjournal::record("cpu_co", "reset"),
             ("set_coall", p) => match (params.get("value").and_then(Value::as_i64), p) {
@@ -456,6 +475,33 @@ mod tests {
         let p = json!({"entries": [{"ccd":0,"ccx":0,"core":1,"coper":-10},
                                     {"ccd":0,"ccx":0,"core":1,"coper":-5}]});
         assert!(parse_core_updates(p.as_object().unwrap()).is_err());
+    }
+
+    #[test]
+    fn scene_only_skips_opening_writer_on_verified_match() {
+        let spec = smu::spec_for(smu::Family::FireRange);
+        let live = || Ok(CurveOffsets { coall: Some(-20), cores: vec![smu::CoreOffset { ccd: 0, slot: 3, coper: -20 }] });
+        let missing = || Err("readback unavailable".into());
+        let writer = || Err("reached writer".into());
+
+        let all = CurveWrite::All(-20);
+        let out = apply("set_coall", false, &all, spec, true, live, writer).unwrap();
+        assert_eq!(out["ok"], true);
+        assert_eq!(out["unchanged"], true);
+        assert_eq!(out["verification"], "verified");
+        assert_eq!(out["offsets"], json!(live().unwrap()));
+
+        let different = CurveWrite::All(-25);
+        assert_eq!(apply("set_coall", false, &different, spec, true, live, writer).unwrap_err(), "reached writer");
+        assert_eq!(apply("set_coall", false, &all, spec, true, missing, writer).unwrap_err(), "reached writer");
+        assert_eq!(apply("set_coall", false, &all, spec, false, live, writer).unwrap_err(), "reached writer");
+
+        let batch = CurveWrite::PerCore { entries: vec![(0, 0, 3, -20)], reset_first: true };
+        let out = apply("set_coper_batch", false, &batch, spec, true, live, writer).unwrap();
+        assert_eq!(out["unchanged"], true);
+        let out = apply("set_coper_batch", false, &batch, spec, true, missing, writer).unwrap();
+        assert_eq!(out["ok"], false);
+        assert_eq!(out["verification"], "unavailable");
     }
 
     // ── property tests ──────────────────────────────────────────────────────

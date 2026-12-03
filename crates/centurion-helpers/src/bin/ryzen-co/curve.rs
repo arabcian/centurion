@@ -136,14 +136,24 @@ impl CurveWrite {
         }
     }
 
-    pub(super) fn verify(&self, before: Option<&CurveOffsets>, after: &Result<CurveOffsets, String>) -> Verification {
+    /// A captured baseline already proves that every requested slot exists.
+    pub(super) fn matching_offsets<'a>(&self, baseline: &'a Baseline) -> Option<&'a CurveOffsets> {
+        let before = &baseline.before;
+        (!before.cores.is_empty() && before.cores.iter().all(|core| i64::from(core.coper) == self.expected_offset(core)))
+            .then_some(before)
+    }
+
+    fn expected_offset(&self, core: &smu::CoreOffset) -> i64 {
         match self {
-            Self::All(value) => compare(before, after, |_| *value),
-            Self::PerCore { entries, reset_first } => compare(before, after, |core| {
-                entries.iter().find(|entry| (entry.0, entry.2) == (core.ccd as i64, core.slot as i64))
-                    .map_or_else(|| if *reset_first { 0 } else { i64::from(core.coper) }, |entry| entry.3)
-            }),
+            Self::All(value) => *value,
+            Self::PerCore { entries, reset_first } => entries.iter()
+                .find(|entry| (entry.0, entry.2) == (core.ccd as i64, core.slot as i64))
+                .map_or_else(|| if *reset_first { 0 } else { i64::from(core.coper) }, |entry| entry.3),
         }
+    }
+
+    pub(super) fn verify(&self, before: Option<&CurveOffsets>, after: &Result<CurveOffsets, String>) -> Verification {
+        compare(before, after, |core| self.expected_offset(core))
     }
 }
 
@@ -258,6 +268,49 @@ mod tests {
         assert_eq!(patch.capture(spec, &before).unwrap().restore, [(0, 0, 3, -12)]);
         assert!(matches!(patch.verify(Some(&before), &Ok(snapshot(&[-16, -30, -7]))), Verification::Verified));
         assert!(matches!(patch.verify(Some(&before), &Ok(snapshot(&[0, -30, -7]))), Verification::Mismatch(_)));
+    }
+
+    #[test]
+    fn repeated_all_core_scene_uses_current_offsets() {
+        let spec = smu::spec_for(Family::FireRange);
+        let preset = CurveWrite::All(-20);
+        let first = preset.capture(spec, &snapshot(&[0, 0, 0])).unwrap();
+        assert!(preset.matching_offsets(&first).is_none());
+
+        let active = snapshot(&[-20, -20, -20]);
+        let repeated = preset.capture(spec, &active).unwrap();
+        assert_eq!(preset.matching_offsets(&repeated), Some(&active));
+        assert_eq!(CurveWrite::All(-20).matching_offsets(&repeated), Some(&active));
+        assert!(CurveWrite::All(-25).matching_offsets(&repeated).is_none());
+
+        let drifted = preset.capture(spec, &snapshot(&[-20, -19, -20])).unwrap();
+        assert!(preset.matching_offsets(&drifted).is_none());
+        let empty = preset.capture(spec, &snapshot(&[])).unwrap();
+        assert!(preset.matching_offsets(&empty).is_none());
+    }
+
+    #[test]
+    fn per_core_scene_checks_physical_slots_and_reset_semantics() {
+        let spec = smu::spec_for(Family::FireRange);
+        let entries = vec![(1, 0, 3, -18), (0, 0, 3, -28)];
+        let preset = CurveWrite::PerCore { entries: entries.clone(), reset_first: true };
+        let patch = CurveWrite::PerCore { entries, reset_first: false };
+        let mut active = snapshot(&[0, -28, 0]);
+        active.cores.push(CoreOffset { ccd: 1, slot: 3, coper: -18 });
+        let repeated = preset.capture(spec, &active).unwrap();
+        assert_eq!(preset.matching_offsets(&repeated), Some(&active));
+
+        active.cores[2].coper = -5;
+        let unnamed_drift = preset.capture(spec, &active).unwrap();
+        assert!(preset.matching_offsets(&unnamed_drift).is_none());
+        let unchanged_patch = patch.capture(spec, &active).unwrap();
+        assert_eq!(patch.matching_offsets(&unchanged_patch), Some(&active));
+
+        active.cores[3].coper = -28;
+        let named_drift = patch.capture(spec, &active).unwrap();
+        assert!(patch.matching_offsets(&named_drift).is_none());
+        active.cores.pop();
+        assert!(preset.capture(spec, &active).is_err());
     }
 
     #[test]
