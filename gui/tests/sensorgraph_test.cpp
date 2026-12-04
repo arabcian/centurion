@@ -472,6 +472,38 @@ int main(int argc, char **argv) {
     batteryEditor->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
     check(graph->config().batteryKeys.isEmpty() && graph->resourceBands(int(graph->config().sensors.size())).isEmpty(),
           "saving zero battery keys leaves the numpad free");
+    // A sensor may take the keys a hidden battery indicator still remembers. Showing the battery again must
+    // not make that sensor vanish: the battery gives the contested keys up.
+    {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        const int sensorCount = int(graph->config().sensors.size());
+        const auto saveKeys = [&](QPushButton *opener, int usage) {
+            opener->click();
+            auto *dialog = panel->findChild<QDialog *>();
+            check(dialog, "a key picker opens");
+            for (auto *key : dialog->findChildren<QToolButton *>())
+                if (key->property("resourceKey").toInt() == usage) {
+                    check(key->isEnabled(), "the key is free to take");
+                    key->click();
+                }
+            dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        };
+        saveKeys(panel->findChild<QPushButton *>(QStringLiteral("batteryKeys")), 0x2e0);
+        check(graph->config().batteryKeys == QList<int>{0x2e0}, "the battery remembers its key");
+        batteryBox->click();
+        check(!graph->config().battery, "battery hidden");
+        saveKeys(panel->findChild<QPushButton *>(QStringLiteral("keys:pci/amdgpu/temp1")), 0x2e0);
+        check(graph->config().sensors[1].resourceKeys == QList<int>{0x2e0}, "a sensor takes the hidden battery's key");
+        batteryBox->click();
+        check(graph->config().battery, "battery shown again");
+        check(graph->config().sensors[1].resourceKeys == QList<int>{0x2e0} && !graph->resourceBands(1).isEmpty(),
+              "the sensor that took the key is still drawn");
+        check(graph->config().batteryKeys.isEmpty() && graph->resourceBands(sensorCount).isEmpty(),
+              "the battery lost the contested key and says it needs keys");
+        saveKeys(panel->findChild<QPushButton *>(QStringLiteral("keys:pci/amdgpu/temp1")), 0x2e0);  // unchoose it
+        check(graph->config().sensors[1].resourceKeys.isEmpty(), "the sensor's key is released again");
+    }
     graph->setResourceMode(false);
 
     {

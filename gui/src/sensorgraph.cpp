@@ -301,6 +301,7 @@ QString hidLegend(int usage) {
     if (usage >= 0x04 && usage <= 0x1d) return QString(QChar('A' + usage - 0x04));
     if (usage >= 0x1e && usage <= 0x27) return QString::number((usage - 0x1e + 1) % 10);
     if (usage >= 0x3a && usage <= 0x45) return QStringLiteral("F%1").arg(usage - 0x3a + 1);
+    if (usage >= 0x68 && usage <= 0x73) return QStringLiteral("F%1").arg(usage - 0x68 + 13);
     if (usage >= 0x59 && usage <= 0x62) return QString::number((usage - 0x59 + 1) % 10);
     static const QHash<int, QString> labels{
         {0x28, QStringLiteral("Enter")}, {0x29, QStringLiteral("Esc")}, {0x2a, QStringLiteral("Bksp")},
@@ -316,6 +317,7 @@ QString hidLegend(int usage) {
         {0x52, QStringLiteral("↑")}, {0x53, QStringLiteral("Num")}, {0x54, QStringLiteral("/")},
         {0x55, QStringLiteral("*")}, {0x56, QStringLiteral("-")}, {0x57, QStringLiteral("+")},
         {0x58, QStringLiteral("Enter")}, {0x63, QStringLiteral(".")}, {0x64, QStringLiteral("\\")},
+        {0x67, QStringLiteral("=")},
         {0xe0, QStringLiteral("Ctrl")}, {0xe1, QStringLiteral("Shift")}, {0xe2, QStringLiteral("Alt")},
         {0xe3, QStringLiteral("Super")}, {0xe4, QStringLiteral("Ctrl")}, {0xe5, QStringLiteral("Shift")},
         {0xe6, QStringLiteral("AltGr")}, {0xe7, QStringLiteral("Super")}};
@@ -615,6 +617,12 @@ void SensorGraph::place() {
 }
 
 void SensorGraph::planResource() {
+    // The picker reserves the battery's keys only while the battery is shown, so a sensor may have taken keys
+    // the hidden battery still remembers. The sensor's choice stays; the battery gives those keys up.
+    if (config_.battery && !config_.batteryKeys.isEmpty()) {
+        const QSet<int> taken = reservedResourceKeys({});
+        config_.batteryKeys.removeIf([&](int key) { return taken.contains(key); });
+    }
     const qsizetype battery = config_.sensors.size();
     resourceBands_ = QList<Bands>(battery + 1);
     QSet<int> occupied;
