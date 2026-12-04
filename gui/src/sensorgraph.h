@@ -12,6 +12,7 @@
 #include <QList>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 #include <array>
 #include <functional>
@@ -69,12 +70,14 @@ struct Sensor {
     QString id;
     int slot = -1;
     int low = DefaultLow, high = DefaultHigh;
+    QList<int> resourceKeys; // USB HID usages, with a position suffix if the usage is repeated
     bool operator==(const Sensor &) const = default;
 };
 struct Config {
     bool enabled = false, smooth = false;
     QList<Sensor> sensors;
     bool battery = false;
+    QList<int> batteryKeys;
     bool operator==(const Config &) const = default;
 };
 QJsonObject toJson(const Config &config);
@@ -108,6 +111,8 @@ public:
     double pitch() const { return pitch_; }
     const lighting::LampLayout &layout() const { return layout_; }
     const QList<QVector<int>> &numpad() const { return numpad_; }
+    bool resourceMode() const { return resourceMode_; }
+    const QList<QVector<int>> &resourceBands(int indicator) const { return resourceBands_[indicator]; }
     QVector<QRgb> previewColors() const;
     /// The numpad belongs to the battery while it is shown there.
     bool usable(int slot) const;
@@ -138,6 +143,9 @@ private:
     void update(const std::function<void(sensorgraph::Config &)> &edit);
     void rebuildGeometry();
     void place();
+    void planResource();
+    void chooseResourceKeys(QWidget *parent, const QString &id);
+    QSet<int> reservedResourceKeys(const QString &id) const;
     bool free(int slot, int except) const;
     bool addSensor(const QString &id);
     void sample();
@@ -153,6 +161,9 @@ private:
     QList<sensorgraph::Slot> slots_;
     QList<Source> available_;
     QList<QVector<int>> numpad_;
+    QVector<int> resourceKeyIds_;
+    QList<QList<QVector<int>>> resourceBands_; // one entry per sensor, followed by the battery
+    QVector<QRgb> resourceColors_;
     QHash<QString, qint64> diskTicks_;
     qint64 diskAt_ = -1;
     std::optional<int> charge_;

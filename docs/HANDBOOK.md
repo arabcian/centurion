@@ -168,8 +168,8 @@ Apply when finished — do not apply in a loop (writes go to non-volatile memory
 
 **4-zone RGB keyboards** (older Legion 5 / LOQ / IdeaPad Gaming) get a smaller Lighting tab: effect (static, breath, wave, smooth), brightness, speed and four zone colours, then **Apply**. The keyboard cannot be read back, so the tab shows what it applied last.
 
-On keyboards with a supported **LampArray** interface, select **Live lighting** in the Lighting tab or open **Keyboard Lighting → Live lighting** in the tray for audio and screen effects.
-Centurion remembers the last effect and resumes it after you unlock lighting at the next launch. Choose **Off** to restore the built-in effect and clear the saved choice. If the sound server is still starting, Centurion retries for a few seconds.
+On keyboards with a supported **LampArray** interface, use **Live lighting** in the Lighting tab or the **Keyboard Lighting** tray menu.
+An active effect continues after you release administrator rights or close the window to the tray. To change the effect or edit it, unlock keyboard lighting again. **Live effects off** restores the built-in effect and clears the saved choice. Quitting Centurion restores the built-in effect. Centurion can resume the saved effect after you unlock lighting at the next launch.
 
 - No key goes dark while an effect runs: a key the effect leaves unlit glows dimly in the complement of the colour the
   effect paints there (screen effects: in the picture's leading colour). Quiet playback is raised automatically, up to
@@ -186,8 +186,9 @@ Centurion remembers the last effect and resumes it after you unlock lighting at 
 - **Chord garden** grows coloured stems from sustained pitch classes detected in playback. **Rhythm weave** uses the bass pulse to estimate a four-beat cycle and highlights repeated hits in gold and new hits in purple.
 - **Panoramic compass** follows broad horizontal or vertical screen motion. **Scene curtain** wipes to the new palette on large image changes. **Ink contour** traces strong contrast edges, **Shadow theatre** darkens silhouettes against brighter areas, and **Depth of field** lights regions with strong local detail.
 - **Spiral rainbow** rotates two bright arms around the keyboard center. Per-key profile editors also offer the firmware's **Spiral rainbow** effect.
+- **Resource Reactive** shows selected sensor readings and battery charge on a white keyboard. Use **Choose keys** beside a source to select its indicator keys, or clear the selection to use automatic placement. Centurion assigns contrasting tones to nearby indicators. The stronger shade shows the current level on that indicator's keys.
 - Legion Gen 10 (048D:C193): the keyboard accepts live frames but shows them only when **Dynamic Lighting** is enabled in the BIOS; with it off the stored effect keeps running.
-- Switch between effects using the same input directly. Choose **Off** before switching between audio, screen and the animations. Stopping the stream returns control to the stored effect. Live frames stay in memory and use local udev access to the keyboard.
+- Switch between effects using the same input directly. Choose **Off** before switching between audio, screen and Resource Reactive. Live frames stay in memory.
 
 ## 9. Health
 

@@ -390,7 +390,9 @@ backlight is a level selector on Home (the kernel's `platform::kbd_backlight`).
   Read-only requests can run as the user. Writes and live streams require pkexec (polkit action
   `com.centurion.lighting.write`). The GUI waits for the helper to start under pkexec, then
   sends the request or starts the stream only if the original lighting session is still open.
-  Closing the stream's stdin drops any queued frames and restores the stored effect.
+  The streaming helper opens the LampArray device, drops administrator credentials, and
+  confirms the change before processing frames. An established user stream can continue when
+  the lighting session locks. Closing its stdin drops queued frames and restores the stored effect.
   The standalone game-mode program delegates RGB steps to the running app over the session bus.
   An older install's `70-centurion-lighting.rules` is removed by the installer.
 - Protocol: `crates/centurion-spectrum` (feature reports, report id 7, from

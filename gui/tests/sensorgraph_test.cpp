@@ -4,6 +4,8 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QComboBox>
 #include <QElapsedTimer>
@@ -11,10 +13,12 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QMutex>
+#include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <cmath>
 #include <cstdlib>
@@ -240,15 +244,62 @@ int main(int argc, char **argv) {
     check(graph->compose(screen) == screen, "switching the graph off leaves the effect on every key in the next frame");
     graph->setResourceMode(true);
     const auto white = effect(84, "ffffff");
-    frame = run(*graph, white, [&](const QByteArray &f) { return litPairs(f, cpu, blue) == 2; });
-    QByteArray expected = white;
-    for (const auto *column : {&cpu, &gpu})
-        for (int row = 0; row < 2; ++row)
-            for (int lamp : column->pairs[row]) expected.replace(6 * lamp, 6, blue);
-    check(frame == expected, "resource mode paints only active sensor cells over white");
+    setReadings(35, 35);
+    frame = run(*graph, white, [&](const QByteArray &f) {
+        const auto active = lampAt(f, cpu.pairs[0][0]);
+        return active != "ffffff" && active != lampAt(f, cpu.pairs[1][0]) &&
+            lampAt(f, cpu.pairs[1][0]) == lampAt(f, cpu.pairs[2][0]);
+    });
+    check(lampAt(frame, cpu.pairs[0][0]) != "ffffff" && lampAt(frame, cpu.pairs[1][0]) != "ffffff" &&
+              lampAt(frame, cpu.pairs[0][0]) != lampAt(frame, cpu.pairs[1][0]) &&
+              lampAt(frame, cpu.pairs[0][0]) != lampAt(frame, gpu.pairs[0][0]) && lampAt(frame, logo) == "ffffff",
+          "low resource readings use contrasting active and inactive colours, with different colours for the indicators");
+    {
+        QWidget editor;
+        auto *panel = graph->panel(&editor);
+        editor.show();
+        const auto pick = [&](const QString &id) {
+            panel->findChild<QPushButton *>(QStringLiteral("keys:") + id)->click();
+            return panel->findChild<QDialog *>();
+        };
+        const auto key = [](QDialog *dialog, int id) -> QToolButton * {
+            for (auto *button : dialog->findChildren<QToolButton *>())
+                if (button->property("resourceKey").toInt() == id) return button;
+            return nullptr;
+        };
+        auto *dialog = pick("pci/k10temp/temp1");
+        check(dialog && key(dialog, 0x2c) && key(dialog, 0x1e0) && key(dialog, 0x2e0),
+              "the keyboard picker exposes Space and each distinct position of a repeated HID usage");
+        key(dialog, 0x2c)->click();
+        key(dialog, 0x1e0)->click();
+        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        check(graph->config().sensors[0].resourceKeys == QList<int>{0x2c, 0x1e0},
+              "the picker saves just the chosen keys");
+        frame = graph->compose(white);
+        check(lampAt(frame, 60) != "ffffff" && lampAt(frame, spaceBar) != "ffffff" && lampAt(frame, 61) == "ffffff"
+                  && lampAt(frame, 60) != lampAt(frame, spaceBar),
+              "a low reading fills the first custom key and shades the second with no effect on the adjacent unassigned key");
+        dialog = pick("pci/amdgpu/temp1");
+        check(dialog && !key(dialog, 0x2c)->isEnabled() && key(dialog, 0x2e0)->isEnabled(),
+              "a manual assignment reserves only its own physical keys");
+        key(dialog, 0x2e0)->click();
+        access.release();
+        check(!dialog->isVisible() && graph->config().sensors[1].resourceKeys.isEmpty(),
+              "releasing administrator access cancels the open editor without editing the graph");
+        setReadings(80, 35);
+        frame = run(*graph, white, [&](const QByteArray &f) {
+            return lampAt(f, 60) == lampAt(f, spaceBar) && lampAt(f, 60) != "ffffff";
+        });
+        check(lampAt(frame, 60) == lampAt(frame, spaceBar) && lampAt(frame, 60) != "ffffff",
+              "both selected keys fill at a high reading while the configuration is locked");
+        access.grant();
+        QCoreApplication::processEvents();
+    }
     graph->setResourceMode(false);
     check(!toggle->isChecked() && !graph->config().enabled, "resource mode preserves the saved overlay switch");
     toggle->click();
+    setReadings(50, 50);
     frame = run(*graph, screen, [&](const QByteArray &f) { return litPairs(f, cpu, blue) == 2; });
     check(litPairs(frame, cpu, blue) == 2 && litPairs(frame, gpu, blue) == 2 && graph->config().sensors[0].slot == five,
           "switching it on again brings the columns back to their saved places");
@@ -399,6 +450,20 @@ int main(int argc, char **argv) {
     for (auto *combo : panel->findChildren<QComboBox *>(QStringLiteral("place")))
         for (int i = 0; i < combo->count(); ++i)
             check(graph->usable(combo->itemData(i).toInt()), "every offered column respects the battery reservation");
+    graph->setResourceMode(true);
+    panel->findChild<QPushButton *>(QStringLiteral("batteryKeys"))->click();
+    auto *batteryEditor = panel->findChild<QDialog *>();
+    check(batteryEditor, "Resource Reactive offers a battery key picker");
+    for (auto *key : batteryEditor->findChildren<QToolButton *>()) {
+        const int id = key->property("resourceKey").toInt();
+        if (id == 0x2c) check(!key->isEnabled(), "the battery picker respects manual sensor assignments");
+        if (id == 0x2e0) key->click();
+    }
+    batteryEditor->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+    check(graph->config().batteryKeys == QList<int>{0x2e0} &&
+              graph->resourceBands(int(graph->config().sensors.size())) == QList<QVector<int>>{{61}},
+          "custom battery keys replace the numpad in Resource Reactive");
+    graph->setResourceMode(false);
 
     {
         const QMutexLocker lock(&readingsLock);

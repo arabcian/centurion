@@ -15,6 +15,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPixmap>
+#include <QPushButton>
 #include <QScreen>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -144,7 +145,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     connect(&access_, &LightingAccess::changed, this, [this] {
         if (!access_.granted()) {
             restore_.stop();
-            if (mode_ != Mode::Off) stop({});
+            if (mode_ != Mode::Off && !userStream_) stop({});
             if (restoreAttempts_ > 0) status_ = tr("Unlock keyboard lighting to resume the saved effect.");
         } else if (restoreAttempts_ > 0 && mode_ == Mode::Off && !restore_.isActive()) {
             status_ = tr("Starting the saved live lighting effect…");
@@ -247,6 +248,12 @@ bool ReactiveLighting::modeAvailable(Mode mode) const {
     return true;
 }
 
+bool ReactiveLighting::canSelect(Mode mode) const {
+    if (stopping()) return false;
+    if (mode == Mode::Off && (mode_ != Mode::Off || restoreAttempts_ > 0)) return true;
+    return access_.granted() && modeAvailable(mode);
+}
+
 QWidget *ReactiveLighting::controls(QWidget *parent) {
     auto *box = new QWidget(parent);
     auto *rows = new QVBoxLayout(box);
@@ -269,6 +276,9 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
     rotate->setToolTip(tr("Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors."));
     layout->addWidget(rotate);
     graph_->addRowControls(row, layout);
+    auto *off = new QPushButton(tr("Live effects off"), row);
+    layout->addWidget(off);
+    connect(off, &QPushButton::clicked, this, [this] { this->select(Mode::Off); });
     layout->addWidget(status, 1);
     rows->addWidget(graph_->panel(box));
     connect(rotate, &QCheckBox::toggled, this, [this](bool enabled) {
@@ -282,7 +292,7 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
         Q_EMIT changed();
     });
     connect(select, &QComboBox::activated, this, [this, select](int index) { this->select(static_cast<Mode>(select->itemData(index).toInt())); });
-    const auto refresh = [this, select, rotate, status] {
+    const auto refresh = [this, select, rotate, off, status] {
         const QSignalBlocker blocked(select), blockRotation(rotate);
         rotate->setChecked(rotateColors_);
         select->setCurrentIndex(select->findData(int(mode_)));
@@ -290,8 +300,10 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
         rotate->setEnabled(access_.granted() && !stopping() && mode_ != Mode::ResourceReactive);
         auto *items = qobject_cast<QStandardItemModel *>(select->model());
         for (int i = 0; i < select->count(); ++i)
-            items->item(i)->setEnabled(modeAvailable(static_cast<Mode>(select->itemData(i).toInt())));
-        status->setText(status_);
+            items->item(i)->setEnabled(canSelect(static_cast<Mode>(select->itemData(i).toInt())));
+        const bool lockedStream = !access_.granted() && userStream_;
+        off->setVisible(lockedStream);
+        status->setText(lockedStream ? tr("Live lighting is running with keyboard-only access.") : status_);
     };
     connect(this, &ReactiveLighting::changed, row, refresh);
     refresh();
@@ -309,7 +321,7 @@ void ReactiveLighting::addMenuActions(QMenu *menu) {
         action->setCheckable(true);
         const auto refresh = [this, action, mode] {
             action->setChecked(mode == mode_);
-            action->setEnabled(access_.granted() && !stopping() && modeAvailable(mode));
+            action->setEnabled(canSelect(mode));
         };
         connect(this, &ReactiveLighting::changed, action, refresh);
         refresh();
@@ -343,7 +355,7 @@ void ReactiveLighting::restoreSaved() {
 
 // A choice from the Lighting tab or the tray. Save it after the helper starts streaming.
 void ReactiveLighting::select(Mode mode) {
-    if (!access_.granted() || stopping()) return;
+    if (!canSelect(mode)) return;
     const bool restoring = restoreAttempts_ > 0;
     restore_.stop();
     restoreAttempts_ = 0;
@@ -362,11 +374,11 @@ void ReactiveLighting::remember(Mode mode) {
 }
 
 void ReactiveLighting::start(Mode mode) {
-    if (!access_.granted() || simulationguard::active.load() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
     if (mode == Mode::Off) {
         if (mode_ != Mode::Off) stop({});
         return;
     }
+    if (!access_.granted() || simulationguard::active.load() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
     if (mode_ != Mode::Off || stopping()) {
         if (!stopping() && mode != mode_ && modeAvailable(mode)) {
             screenDirty_ = true;
@@ -501,6 +513,7 @@ void ReactiveLighting::readHelper() {
             layout_ = lighting::streamLayout(reply);
             if (layout_.lamps.isEmpty()) stop(tr("The lighting helper returned an invalid lamp layout."));
             else {
+                userStream_ = reply.value("user_stream").toBool();
                 graph_->setLayout(reply);
                 tick_.setInterval(std::min(layout_.intervalMs, 250));
                 startup_.stop();
@@ -637,7 +650,7 @@ void ReactiveLighting::renderScreen() {
 // written whenever the pipe is drained. The sensor graph is drawn over the effect first: the keyboard
 // and the preview get one combined frame.
 bool ReactiveLighting::submitFrame(const QByteArray &effect) {
-    if (!access_.granted()) return false;
+    if (!userStream_ && !access_.granted()) return false;
     const QByteArray frame = graph_->compose(effect);
     if (frame == previousFrame_) return true;
     if (helper_->state() != QProcess::Running || helper_->bytesToWrite() != 0) return false;
@@ -652,6 +665,7 @@ bool ReactiveLighting::submitFrame(const QByteArray &effect) {
 void ReactiveLighting::stop(const QString &status) {
     const bool retry = !status.isEmpty() && restoreAttempts_ > 0;
     mode_ = Mode::Off;
+    userStream_ = false;
     graph_->setResourceMode(false);
     status_ = retry ? tr("%1 Trying again…").arg(status) : status;
     startup_.stop();

@@ -1,7 +1,7 @@
 //! Keyboard lighting (Spectrum per-key RGB, and the 4-zone RGB keyboard) — shared by
 //! lighting-helper and centurion-gamemode.
 //!
-//! Read-only requests can run as the user. Writes and live streams require root.
+//! Read-only requests can run as the user. Writes and opening the live device require root.
 //!
 //! Request (one JSON object):
 //!   {"op": "authorize"}                     -> {"ok"} (root only, no hardware access)
@@ -383,6 +383,12 @@ pub fn stream(include_layout: bool) -> Value {
         Ok(positions) => positions,
         Err(e) => return la_err(e),
     };
+    // pkexec supplies the caller's UID. Keep the already-open LampArray descriptor
+    // and discard administrator credentials before processing any frame data.
+    match drop_stream_privileges() {
+        Ok(user_stream) => status["user_stream"] = json!(user_stream),
+        Err(e) => return json!({"ok": false, "error": format!("could not drop lighting stream privileges: {e}")}),
+    }
     if include_layout {
         status["layout"] = json!(positions.iter().map(|lamp| [u32::from(lamp.id), lamp.x, lamp.y, u32::from(lamp.key)]).collect::<Vec<_>>());
     }
@@ -434,6 +440,34 @@ pub fn stream(include_layout: bool) -> Value {
     if let Err(e) = a.set_autonomous(true) { return merge(la_err(e), json!({"frames": shown})); }
     restore.0 = None;
     json!({"ok": true, "frames": shown})
+}
+
+fn drop_stream_privileges() -> std::io::Result<bool> {
+    let Some(owner) = std::env::var_os("PKEXEC_UID") else { return Ok(false); };
+    let uid = owner.to_str().and_then(|s| s.parse::<libc::uid_t>().ok())
+        .filter(|&uid| uid != libc::uid_t::MAX)
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid pkexec caller"))?;
+    if uid == 0 { return Ok(false); }
+    // The helper is still single-threaded here. Resolve the primary group using
+    // the system account database and discard all supplementary groups.
+    let user = unsafe { libc::getpwuid(uid) };
+    if user.is_null() {
+        return Err(std::io::Error::new(std::io::ErrorKind::NotFound, "pkexec caller has no local account"));
+    }
+    let gid = unsafe { (*user).pw_gid };
+    if gid == 0 || gid == libc::gid_t::MAX {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid primary group for lighting stream"));
+    }
+    unsafe {
+        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+            || libc::setgroups(0, std::ptr::null()) != 0
+            || libc::setresgid(gid, gid, gid) != 0
+            || libc::setresuid(uid, uid, uid) != 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(true)
 }
 
 /// A scene's "lighting" object: {"profile"?, "brightness"?, "logo"?}.

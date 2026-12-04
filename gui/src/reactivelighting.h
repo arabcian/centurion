@@ -49,6 +49,7 @@ private:
     QString audioTool() const;
     bool screenAvailable() const;
     bool modeAvailable(Mode mode) const;
+    bool canSelect(Mode mode) const;
     QList<QPair<Mode, QString>> modes() const;
     bool stopping() const {
         return mode_ == Mode::Off &&
@@ -84,4 +85,5 @@ private:
     Mode saved_ = Mode::Off;
     int restoreAttempts_ = 0;
     bool streamRequested_ = false;
+    bool userStream_ = false;
 };

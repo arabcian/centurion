@@ -33136,6 +33136,7 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
 <context>
     <name>ReactiveLighting</name>
     <message><source>Live effects off</source><translation>Canlı efektler kapalı</translation></message>
+    <message><source>Live lighting is running with keyboard-only access.</source><translation>Canlı aydınlatma, yalnızca klavyeye erişerek çalışıyor.</translation></message>
     <message><source>Audio effects</source><translation>Ses efektleri</translation></message>
     <message><source>Screen effects</source><translation>Ekran efektleri</translation></message>
     <message><source>Unlock keyboard lighting to resume the saved effect.</source><translation>Kayıtlı efekti sürdürmek için klavye aydınlatmasının kilidini açın.</translation></message>
@@ -34419,6 +34420,18 @@ Etkin CPU eğrisi: </translation>
     </context>
 <context>
     <name>SensorGraph</name>
+    <message><source>%1 is assigned to another indicator.</source><translation>%1 tuşu başka bir göstergeye atanmış.</translation></message>
+    <message><source>Indicator keys · %1</source><translation>Gösterge tuşları · %1</translation></message>
+    <message><source>Battery</source><translation>Pil</translation></message>
+    <message><source>Select the keys for this indicator. They fill from the bottom up and left to right. Clear the selection to use automatic placement.</source><translation>Bu göstergenin tuşlarını seçin. Tuşlar aşağıdan yukarıya ve soldan sağa dolar. Otomatik yerleşime dönmek için seçimi temizleyin.</translation></message>
+    <message><source>Clear selection</source><translation>Seçimi temizle</translation></message>
+    <message><source>Choose keys…</source><translation>Tuş seç…</translation></message>
+    <message numerus="yes"><source>Choose keys (%n)</source><translation><numerusform>Tuş seç (%n)</numerusform></translation></message>
+    <message><source>Show battery charge</source><translation>Pil doluluğunu göster</translation></message>
+    <message><source>Choose keys for the battery indicator.</source><translation>Pil göstergesi için tuş seçin.</translation></message>
+    <message><source>Select a source, then choose its indicator keys.</source><translation>Bir kaynak seçin ve gösterge tuşlarını belirleyin.</translation></message>
+    <message><source>Indicator keys</source><translation>Gösterge tuşları</translation></message>
+    <message><source>Choose indicator keys for %1</source><translation>%1 için gösterge tuşlarını seç</translation></message>
     <message><source>Draw sensor columns over the running live effect.</source><translation>Çalışan canlı efektin üzerine sensör sütunları çizer.</translation></message>
     <message><source>Value</source><translation>Değer</translation></message>
     <message><source>Low</source><translation>Alt</translation></message>

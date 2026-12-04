@@ -5,6 +5,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -14,14 +16,18 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QPainter>
+#include <QPushButton>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QThreadPool>
 #include <QTreeWidget>
+#include <QToolButton>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <iterator>
 #include <numbers>
 
 namespace sensorgraph {
@@ -188,12 +194,34 @@ double smooth(double shown, double sample, double seconds) {
     return shown + (sample - shown) * (1.0 - std::exp(-std::max(0.0, seconds) / 1.0));
 }
 
+static QList<int> parseKeys(const QJsonValue &value) {
+    QList<int> keys;
+    for (const auto &item : value.toArray()) {
+        const int key = item.toInt();
+        if (key > 0 && key <= 0x400ff && (key & 0xff) && !keys.contains(key)) keys.append(key);
+    }
+    return keys;
+}
+
 QJsonObject toJson(const Config &config) {
     QJsonArray sensors;
-    for (const Sensor &s : config.sensors)
-        sensors.append(QJsonObject{{"id", s.id}, {"slot", s.slot}, {"low", s.low}, {"high", s.high}});
-    return {{"enabled", config.enabled}, {"preset", config.smooth ? "smooth" : "instant"}, {"battery", config.battery},
-            {"sensors", sensors}};
+    for (const Sensor &s : config.sensors) {
+        QJsonObject sensor{{"id", s.id}, {"slot", s.slot}, {"low", s.low}, {"high", s.high}};
+        if (!s.resourceKeys.isEmpty()) {
+            QJsonArray keys;
+            for (int usage : s.resourceKeys) keys.append(usage);
+            sensor.insert("resource_keys", keys);
+        }
+        sensors.append(sensor);
+    }
+    QJsonObject out{{"enabled", config.enabled}, {"preset", config.smooth ? "smooth" : "instant"},
+                    {"battery", config.battery}, {"sensors", sensors}};
+    if (!config.batteryKeys.isEmpty()) {
+        QJsonArray keys;
+        for (int usage : config.batteryKeys) keys.append(usage);
+        out.insert("battery_keys", keys);
+    }
+    return out;
 }
 
 Config fromJson(const QJsonObject &o) {
@@ -201,12 +229,14 @@ Config fromJson(const QJsonObject &o) {
     config.enabled = o.value("enabled").toBool(false);
     config.smooth = o.value("preset").toString() == QLatin1String("smooth");
     config.battery = o.value("battery").toBool(false);
+    config.batteryKeys = parseKeys(o.value("battery_keys"));
     for (const auto &value : o.value("sensors").toArray()) {
         const auto s = value.toObject();
         const QString id = s.value("id").toString();
         const bool percent = percentSource(id);
         const int defaultLow = percent ? PercentLow : DefaultLow, defaultHigh = percent ? PercentHigh : DefaultHigh;
-        Sensor sensor{id, s.value("slot").toInt(-1), s.value("low").toInt(defaultLow), s.value("high").toInt(defaultHigh)};
+        Sensor sensor{id, s.value("slot").toInt(-1), s.value("low").toInt(defaultLow),
+                      s.value("high").toInt(defaultHigh), parseKeys(s.value("resource_keys"))};
         if (sensor.id.isEmpty() || std::any_of(config.sensors.cbegin(), config.sensors.cend(),
                                                [&](const Sensor &c) { return c.id == sensor.id; })) continue;
         if (sensor.high <= sensor.low || sensor.low < (percent ? 0 : -20) || sensor.high > (percent ? 100 : 150)) {
@@ -247,6 +277,159 @@ QByteArray readAll(const QString &path) {
     QFile f(path);
     return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
 }
+
+struct KeyboardGeometry {
+    KeyboardGeometry(const QRect &rect, const lighting::LampLayout &layout, double pitch)
+        : aspect(layout.aspect) {
+        pitch = pitch > 0 ? pitch : 0.15;
+        const double width = aspect + pitch, height = 1 + 2 * pitch;
+        scale = std::min((rect.width() - 8) / width, (rect.height() - 8) / height);
+        origin = QPointF((rect.width() - width * scale) / 2 + pitch * scale / 2,
+                         (rect.height() - height * scale) / 2 + 1.5 * pitch * scale);
+        key = std::max(2.0, pitch * scale * 0.82);
+    }
+    QRectF cell(const QPointF &point) const {
+        const QPointF center = origin + QPointF(point.x() * aspect, point.y()) * scale;
+        return QRectF(center - QPointF(key / 2, key / 2), QSizeF(key, key));
+    }
+    QPointF origin;
+    double aspect, scale, key;
+};
+
+QString hidLegend(int usage) {
+    if (usage >= 0x04 && usage <= 0x1d) return QString(QChar('A' + usage - 0x04));
+    if (usage >= 0x1e && usage <= 0x27) return QString::number((usage - 0x1e + 1) % 10);
+    if (usage >= 0x3a && usage <= 0x45) return QStringLiteral("F%1").arg(usage - 0x3a + 1);
+    if (usage >= 0x59 && usage <= 0x62) return QString::number((usage - 0x59 + 1) % 10);
+    static const QHash<int, QString> labels{
+        {0x28, QStringLiteral("Enter")}, {0x29, QStringLiteral("Esc")}, {0x2a, QStringLiteral("Bksp")},
+        {0x2b, QStringLiteral("Tab")}, {0x2c, QStringLiteral("Space")}, {0x2d, QStringLiteral("-")},
+        {0x2e, QStringLiteral("=")}, {0x2f, QStringLiteral("[")}, {0x30, QStringLiteral("]")},
+        {0x31, QStringLiteral("\\")}, {0x32, QStringLiteral("#")}, {0x33, QStringLiteral(";")},
+        {0x34, QStringLiteral("'")}, {0x35, QStringLiteral("`")}, {0x36, QStringLiteral(",")},
+        {0x37, QStringLiteral(".")}, {0x38, QStringLiteral("/")}, {0x39, QStringLiteral("Caps")},
+        {0x46, QStringLiteral("PrtSc")}, {0x47, QStringLiteral("ScrLk")}, {0x48, QStringLiteral("Pause")},
+        {0x49, QStringLiteral("Ins")}, {0x4a, QStringLiteral("Home")}, {0x4b, QStringLiteral("PgUp")},
+        {0x4c, QStringLiteral("Del")}, {0x4d, QStringLiteral("End")}, {0x4e, QStringLiteral("PgDn")},
+        {0x4f, QStringLiteral("→")}, {0x50, QStringLiteral("←")}, {0x51, QStringLiteral("↓")},
+        {0x52, QStringLiteral("↑")}, {0x53, QStringLiteral("Num")}, {0x54, QStringLiteral("/")},
+        {0x55, QStringLiteral("*")}, {0x56, QStringLiteral("-")}, {0x57, QStringLiteral("+")},
+        {0x58, QStringLiteral("Enter")}, {0x63, QStringLiteral(".")}, {0x64, QStringLiteral("\\")},
+        {0xe0, QStringLiteral("Ctrl")}, {0xe1, QStringLiteral("Shift")}, {0xe2, QStringLiteral("Alt")},
+        {0xe3, QStringLiteral("Super")}, {0xe4, QStringLiteral("Ctrl")}, {0xe5, QStringLiteral("Shift")},
+        {0xe6, QStringLiteral("AltGr")}, {0xe7, QStringLiteral("Super")}};
+    return labels.value(usage, QStringLiteral("%1").arg(usage, 2, 16, QLatin1Char('0')).toUpper());
+}
+
+class ResourceKeyPicker : public QWidget {
+public:
+    ResourceKeyPicker(const lighting::LampLayout &layout, double pitch, const QVector<int> &ids, const QList<int> &keys,
+                      const QSet<int> &reserved, QWidget *parent)
+        : QWidget(parent), layout_(layout), pitch_(pitch) {
+        setMinimumSize(620, 205);
+        for (int lamp = 0; lamp < ids.size(); ++lamp) {
+            const int id = ids[lamp];
+            if (id == 0 || buttons_.contains(id)) continue;
+            auto *button = new QToolButton(this);
+            button->setProperty("resourceKey", id);
+            button->setCheckable(true);
+            button->setChecked(keys.contains(id) && !reserved.contains(id));
+            button->setEnabled(!reserved.contains(id));
+            const QString label = hidLegend(layout_.keys[lamp]);
+            button->setText(label);
+            button->setAccessibleName(label);
+            button->setToolTip(reserved.contains(id) ? SensorGraph::tr("%1 is assigned to another indicator.").arg(label)
+                                                     : label);
+            buttons_.insert(id, {lamp, button});
+        }
+    }
+
+    QList<int> selected() const {
+        QList<int> keys;
+        for (auto it = buttons_.cbegin(); it != buttons_.cend(); ++it)
+            if (it.value().second->isChecked()) keys.append(it.key());
+        std::sort(keys.begin(), keys.end());
+        return keys;
+    }
+
+    void clear() {
+        for (const auto &entry : buttons_) entry.second->setChecked(false);
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *) override {
+        const KeyboardGeometry geometry(rect(), layout_, pitch_);
+        for (const auto &entry : buttons_)
+            entry.second->setGeometry(geometry.cell(layout_.lamps[entry.first]).toAlignedRect());
+    }
+
+private:
+    lighting::LampLayout layout_;
+    double pitch_;
+    QHash<int, QPair<int, QToolButton *>> buttons_;
+};
+
+using Bands = QList<QVector<int>>;
+
+Bands columnBands(const Slot &slot) {
+    Bands bands;
+    for (const auto &pair : slot.pairs) bands.append(QVector<int>{pair[0], pair[1]});
+    return bands;
+}
+
+QVector<int> resourceKeyIds(const lighting::LampLayout &layout) {
+    QVector<int> ids(layout.keys.size());
+    std::array<QVector<int>, 256> groups;
+    for (int lamp = 0; lamp < layout.keys.size(); ++lamp)
+        if (const int usage = layout.keys[lamp]) groups[usage].append(lamp);
+    for (int usage = 1; usage < int(groups.size()); ++usage) {
+        auto &lamps = groups[usage];
+        std::sort(lamps.begin(), lamps.end(), [&](int a, int b) {
+            const auto left = layout.lamps[a], right = layout.lamps[b];
+            return left.y() != right.y() ? left.y() < right.y() : left.x() < right.x();
+        });
+        int rank = 0;
+        const bool repeated = lamps.size() > 1 && layout.lamps[lamps.first()] != layout.lamps[lamps.last()];
+        for (qsizetype i = 0; i < lamps.size(); ++i) {
+            if (repeated && (i == 0 || layout.lamps[lamps[i]] != layout.lamps[lamps[i - 1]])) ++rank;
+            ids[lamps[i]] = usage | (rank << 8);
+        }
+    }
+    return ids;
+}
+
+Bands selectedBands(const lighting::LampLayout &layout, const QVector<int> &ids, const QList<int> &keys, double pitch) {
+    Bands bands;
+    for (int key : keys) {
+        QVector<int> lamps;
+        for (int lamp = 0; lamp < ids.size(); ++lamp)
+            if (ids[lamp] == key) lamps.append(lamp);
+        if (!lamps.isEmpty()) bands.append(lamps);
+    }
+    std::sort(bands.begin(), bands.end(), [&](const auto &a, const auto &b) {
+        return layout.lamps[a.first()].y() > layout.lamps[b.first()].y();
+    });
+    auto row = bands.begin();
+    while (row != bands.end()) {
+        auto end = std::next(row);
+        while (end != bands.end() && layout.lamps[row->first()].y() - layout.lamps[end->first()].y() <= pitch / 3) ++end;
+        std::sort(row, end, [&](const auto &a, const auto &b) {
+            return layout.lamps[a.first()].x() < layout.lamps[b.first()].x();
+        });
+        row = end;
+    }
+    return bands;
+}
+
+QRgb mix(QRgb a, QRgb b, double weight) {
+    const auto channel = [weight](int from, int to) { return qRound(from + (to - from) * weight); };
+    return qRgb(channel(qRed(a), qRed(b)), channel(qGreen(a), qGreen(b)), channel(qBlue(a), qBlue(b)));
+}
+
+double colorDistance(QRgb a, QRgb b) {
+    const int r = qRed(a) - qRed(b), g = qGreen(a) - qGreen(b), blue = qBlue(a) - qBlue(b);
+    return std::sqrt(r * r + g * g + blue * blue);
+}
 }
 
 // The keyboard as the lamps are placed, painted with the last frame sent to it. Free column places
@@ -270,27 +453,38 @@ protected:
                              SensorGraph::tr("The key layout is read when a live effect starts."));
             return;
         }
-        const double pitch = graph_.pitch();
-        // One key of room around the keys and another above them for the column numbers.
-        const double width = layout.aspect + pitch, height = 1 + 2 * pitch;
-        const double scale = std::min((this->width() - 8) / width, (this->height() - 8) / height);
-        const QPointF origin((this->width() - width * scale) / 2 + pitch * scale / 2,
-                             (this->height() - height * scale) / 2 + 1.5 * pitch * scale);
-        const auto at = [&](int lamp) {
-            return origin + QPointF(layout.lamps[lamp].x() * layout.aspect, layout.lamps[lamp].y()) * scale;
-        };
-        const double key = std::max(2.0, pitch * scale * 0.82);
+        const KeyboardGeometry geometry(rect(), layout, graph_.pitch());
+        const auto cell = [&](int lamp) { return geometry.cell(layout.lamps[lamp]); };
+        const auto at = [&](int lamp) { return cell(lamp).center(); };
+        const double key = geometry.key;
         const auto colors = graph_.previewColors();
         const QColor dark = palette().color(QPalette::Mid);
         for (int i = 0; i < layout.lamps.size(); ++i) {
             if (!layout.keys.isEmpty() && layout.keys[i] == 0) continue;
-            const QPointF c = at(i);
             painter.setPen(Qt::NoPen);
             painter.setBrush(i < colors.size() ? QColor(colors[i]) : dark);
-            painter.drawRoundedRect(QRectF(c.x() - key / 2, c.y() - key / 2, key, key), key / 5, key / 5);
+            painter.drawRoundedRect(cell(i), key / 5, key / 5);
+        }
+        const auto &sensors = graph_.config().sensors;
+        if (graph_.resourceMode()) {
+            for (int n = 0; n <= sensors.size(); ++n) {
+                const bool battery = n == sensors.size();
+                for (const auto &band : graph_.resourceBands(n)) {
+                    for (int lamp : band) {
+                        const QColor fill = lamp < colors.size() ? QColor(colors[lamp]) : dark;
+                        painter.setPen(fill.lightness() > 140 ? Qt::black : Qt::white);
+                        if (battery) {
+                            painter.setBrush(Qt::NoBrush);
+                            painter.drawRoundedRect(cell(lamp).adjusted(3, 3, -3, -3), 2, 2);
+                        } else {
+                            painter.drawText(cell(lamp), Qt::AlignCenter, QString::number(n + 1));
+                        }
+                    }
+                }
+            }
+            return;
         }
         const auto &slots = graph_.columns();
-        const auto &sensors = graph_.config().sensors;
         QSet<int> taken;
         for (const Sensor &s : sensors)
             if (s.slot >= 0 && s.slot < slots.size()) taken.insert(s.slot);
@@ -304,7 +498,7 @@ protected:
         if (graph_.config().battery && !graph_.numpad().isEmpty()) {
             QRectF box;
             for (const auto &row : graph_.numpad())
-                for (int lamp : row) box |= QRectF(at(lamp) - QPointF(key / 2, key / 2), QSizeF(key, key));
+                for (int lamp : row) box |= cell(lamp);
             painter.setBrush(Qt::NoBrush);
             painter.setPen(QPen(palette().color(QPalette::Highlight), 1.5, Qt::DashLine));
             painter.drawRoundedRect(box.adjusted(-2, -2, 2, 2), 4, 4);  // dashed: the battery's, not a column
@@ -313,7 +507,7 @@ protected:
             if (sensors[n].slot < 0 || sensors[n].slot >= slots.size()) continue;
             QRectF box;
             for (const auto &pair : slots[sensors[n].slot].pairs)
-                for (int lamp : pair) box |= QRectF(at(lamp) - QPointF(key / 2, key / 2), QSizeF(key, key));
+                for (int lamp : pair) box |= cell(lamp);
             painter.setBrush(Qt::NoBrush);
             painter.setPen(QPen(palette().color(QPalette::Highlight), 1.5));
             painter.drawRoundedRect(box.adjusted(-2, -2, 2, 2), 4, 4);
@@ -346,6 +540,7 @@ void SensorGraph::rebuildGeometry() {
     pitch_ = keyPitch(layout_);
     slots_ = plan(layout_, pitch_);
     numpad_ = numpadLevels(layout_, pitch_);
+    resourceKeyIds_ = resourceKeyIds(layout_);
 }
 
 void SensorGraph::setLayout(const QJsonObject &status) {
@@ -383,8 +578,7 @@ bool SensorGraph::free(int slot, int except) const {
 // Sensors keep their saved place where it still exists and is not shared; the others get the first free one.
 // Without a known layout the saved places are left as they are.
 void SensorGraph::place() {
-    if (slots_.isEmpty()) return;
-    for (int i = 0; i < config_.sensors.size(); ++i) {
+    for (int i = 0; !slots_.isEmpty() && i < config_.sensors.size(); ++i) {
         auto &s = config_.sensors[i];
         bool shared = !usable(s.slot);
         for (int j = 0; j < i && !shared; ++j) {
@@ -395,6 +589,81 @@ void SensorGraph::place() {
         s.slot = -1;
         for (int slot = 0; slot < slots_.size(); ++slot)
             if (free(slot, i)) { s.slot = slot; break; }
+    }
+    planResource();
+}
+
+void SensorGraph::planResource() {
+    const qsizetype battery = config_.sensors.size();
+    resourceBands_ = QList<Bands>(battery + 1);
+    QSet<int> occupied;
+    const auto reserve = [&](qsizetype index, const Bands &bands) {
+        if (bands.isEmpty()) return false;
+        for (const auto &band : bands)
+            for (int lamp : band)
+                if (occupied.contains(lamp)) return false;
+        for (const auto &band : bands)
+            for (int lamp : band) occupied.insert(lamp);
+        resourceBands_[index] = bands;
+        return true;
+    };
+    if (config_.battery && !config_.batteryKeys.isEmpty())
+        reserve(battery, selectedBands(layout_, resourceKeyIds_, config_.batteryKeys, pitch_));
+    for (qsizetype i = 0; i < battery; ++i)
+        if (!config_.sensors[i].resourceKeys.isEmpty())
+            reserve(i, selectedBands(layout_, resourceKeyIds_, config_.sensors[i].resourceKeys, pitch_));
+    if (config_.battery && config_.batteryKeys.isEmpty()) {
+        Bands available = numpad_;
+        for (auto &band : available)
+            band.removeIf([&](int lamp) { return occupied.contains(lamp); });
+        available.removeIf([](const auto &band) { return band.isEmpty(); });
+        reserve(battery, available);
+    }
+    // Retain each free saved column before finding alternatives for displaced columns.
+    for (qsizetype i = 0; i < battery; ++i) {
+        const auto &s = config_.sensors[i];
+        if (s.resourceKeys.isEmpty() && s.slot >= 0 && s.slot < slots_.size())
+            reserve(i, columnBands(slots_[s.slot]));
+    }
+    for (qsizetype i = 0; i < battery; ++i)
+        if (config_.sensors[i].resourceKeys.isEmpty() && resourceBands_[i].isEmpty())
+            for (const Slot &slot : slots_)
+                if (reserve(i, columnBands(slot))) break;
+
+    // A dark, saturated palette stands out on the white keyboard. Penalize reusing
+    // similar colours for indicators that sit close to one another.
+    static constexpr QRgb palette[] = {0x115bbb, 0x9e2028, 0x08755e, 0x673eb2,
+                                      0x924613, 0x086e94, 0x891c70, 0x54620a};
+    resourceColors_.fill(0, resourceBands_.size());
+    QList<QVector<int>> lamps;
+    for (const Bands &bands : resourceBands_) {
+        QVector<int> group;
+        for (const auto &band : bands) group.append(band);
+        lamps.append(group);
+    }
+    const double pitch = std::max(0.001, pitch_);
+    for (qsizetype i = 0; i < lamps.size(); ++i) {
+        if (lamps[i].isEmpty()) continue;
+        QVector<double> weight(i);
+        for (qsizetype j = 0; j < i; ++j) {
+            double nearest = INFINITY;
+            for (int a : lamps[i])
+                for (int b : lamps[j]) {
+                    const auto delta = point(layout_, a) - point(layout_, b);
+                    nearest = std::min(nearest, std::hypot(delta.x(), delta.y()));
+                }
+            weight[j] = 1.0 / (1.0 + nearest / pitch);
+        }
+        double best = INFINITY;
+        for (QRgb candidate : palette) {
+            double cost = 0;
+            for (qsizetype j = 0; j < i; ++j)
+                cost += weight[j] / (16.0 + colorDistance(candidate, resourceColors_[j]));
+            if (cost < best) {
+                best = cost;
+                resourceColors_[i] = candidate;
+            }
+        }
     }
 }
 
@@ -418,7 +687,7 @@ bool SensorGraph::addSensor(const QString &id) {
     if (!slots_.isEmpty()) {
         for (int i = 0; i < slots_.size() && slot < 0; ++i)
             if (free(i, -1)) slot = i;
-        if (slot < 0) {
+        if (slot < 0 && !resourceMode_) {
             notice_ = tr("No room for another column on the keyboard. Remove a sensor first.");
             Q_EMIT changed();
             return false;
@@ -428,7 +697,7 @@ bool SensorGraph::addSensor(const QString &id) {
     live_[id] = {std::nullopt, std::nullopt, -1, clock_.elapsed()};
     const bool percent = percentSource(id);
     update([&](Config &c) {
-        c.sensors.append({id, slot, percent ? PercentLow : DefaultLow, percent ? PercentHigh : DefaultHigh});
+        c.sensors.append({id, slot, percent ? PercentLow : DefaultLow, percent ? PercentHigh : DefaultHigh, {}});
     });
     return true;
 }
@@ -437,10 +706,73 @@ void SensorGraph::setResourceMode(bool on) {
     if (resourceMode_ == on) return;
     ++sampleGeneration_;
     resourceMode_ = on;
+    notice_.clear();
     Q_EMIT changed();
 }
 
+QSet<int> SensorGraph::reservedResourceKeys(const QString &id) const {
+    QSet<int> keys;
+    for (const Sensor &s : config_.sensors)
+        if (s.id != id)
+            for (int usage : s.resourceKeys) keys.insert(usage);
+    if (!id.isEmpty() && config_.battery) {
+        if (config_.batteryKeys.isEmpty()) {
+            for (const auto &band : resourceBands_.last())
+                for (int lamp : band) keys.insert(resourceKeyIds_[lamp]);
+        } else {
+            for (int usage : config_.batteryKeys) keys.insert(usage);
+        }
+    }
+    return keys;
+}
+
+void SensorGraph::chooseResourceKeys(QWidget *parent, const QString &id) {
+    if (!resourceMode_ || !access_.granted() || layout_.keys.isEmpty()) return;
+    const bool battery = id.isEmpty();
+    const auto sensor = std::find_if(config_.sensors.cbegin(), config_.sensors.cend(),
+                                     [&](const Sensor &s) { return s.id == id; });
+    if (battery ? !config_.battery : sensor == config_.sensors.cend()) return;
+    auto *dialog = new QDialog(parent);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Indicator keys · %1").arg(battery ? tr("Battery") : title(id)));
+    auto *rows = new QVBoxLayout(dialog);
+    auto *hint = new QLabel(tr("Select the keys for this indicator. They fill from the bottom up and left to right. Clear the selection to use automatic placement."), dialog);
+    hint->setWordWrap(true);
+    rows->addWidget(hint);
+    auto *picker = new ResourceKeyPicker(layout_, pitch_, resourceKeyIds_, battery ? config_.batteryKeys : sensor->resourceKeys,
+                                         reservedResourceKeys(id), dialog);
+    rows->addWidget(picker);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, dialog);
+    auto *automatic = buttons->addButton(tr("Clear selection"), QDialogButtonBox::ResetRole);
+    connect(automatic, &QPushButton::clicked, picker, &ResourceKeyPicker::clear);
+    rows->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
+    const auto session = access_.session(), revision = layoutRevision_;
+    const auto current = [this, session, revision] {
+        return resourceMode_ && access_.session() == session && layoutRevision_ == revision;
+    };
+    connect(this, &SensorGraph::changed, dialog, [dialog, current] {
+        if (!current()) dialog->reject();
+    });
+    connect(dialog, &QDialog::accepted, this, [this, current, picker, id, battery] {
+        if (!current() || (battery && !config_.battery)) return;
+        const auto keys = picker->selected();
+        const auto reserved = reservedResourceKeys(id);
+        if (std::any_of(keys.cbegin(), keys.cend(), [&](int usage) { return reserved.contains(usage); })) return;
+        update([&](Config &config) {
+            if (battery) config.batteryKeys = keys;
+            else
+                for (Sensor &s : config.sensors)
+                    if (s.id == id) s.resourceKeys = keys;
+        });
+    });
+    dialog->open();
+}
+
 bool SensorGraph::drawing() const {
+    if (resourceMode_)
+        return std::any_of(resourceBands_.cbegin(), resourceBands_.cend(), [](const Bands &bands) { return !bands.isEmpty(); });
     if (enabled() && config_.battery && !numpad_.isEmpty()) return true;
     return enabled() && std::any_of(config_.sensors.cbegin(), config_.sensors.cend(),
                                           [this](const Sensor &s) { return s.slot >= 0 && s.slot < slots_.size(); });
@@ -459,8 +791,9 @@ QByteArray SensorGraph::compose(const QByteArray &frame) {
     composedAt_ = now;
     if (!drawing()) return frame;
     QHash<int, QRgb> colors;
-    for (const Sensor &s : config_.sensors) {
-        if (s.slot < 0 || s.slot >= slots_.size()) continue;
+    for (qsizetype n = 0; n < config_.sensors.size(); ++n) {
+        const Sensor &s = config_.sensors[n];
+        if (resourceMode_ ? resourceBands_[n].isEmpty() : s.slot < 0 || s.slot >= slots_.size()) continue;
         Live &live = live_[s.id];
         // Until the first valid reading, and after StaleMs without one, the effect shows where the column was.
         if (!live.sample || now - live.sampledAt > StaleMs) {
@@ -469,6 +802,15 @@ QByteArray SensorGraph::compose(const QByteArray &frame) {
         }
         live.shown = config_.smooth && live.shown ? smooth(*live.shown, *live.sample, seconds) : *live.sample;
         const double p = scaled(*live.shown, s.low, s.high);
+        if (resourceMode_) {
+            const auto &bands = resourceBands_[n];
+            const QRgb active = mix(0, resourceColors_[n], 0.65 + 0.35 * p);
+            const QRgb idle = mix(resourceColors_[n], 0xffffff, 0.44);
+            const int lit = height(p, int(bands.size()));
+            for (qsizetype i = 0; i < bands.size(); ++i)
+                for (int lamp : bands[i]) colors.insert(lamp, i < lit ? active : idle);
+            continue;
+        }
         const auto &pairs = slots_[s.slot].pairs;
         const QRgb c = color(p);
         for (int i = 0; i < height(p, int(pairs.size())); ++i) {
@@ -477,17 +819,20 @@ QByteArray SensorGraph::compose(const QByteArray &frame) {
         }
     }
     // Battery: numpad rows fill from the bottom; while charging the top lit row breathes.
-    if (config_.battery && charge_ && now - chargeAt_ <= StaleMs && !numpad_.isEmpty()) {
+    const auto &batteryBands = resourceMode_ ? resourceBands_.last() : numpad_;
+    if (config_.battery && charge_ && now - chargeAt_ <= StaleMs && !batteryBands.isEmpty()) {
         const double p = *charge_ / 100.0;
-        const int lit = height(p, int(numpad_.size()));
-        const QRgb c = batteryColor(p);
-        for (int i = 0; i < lit; ++i) {
-            QRgb shade = c;
+        const int lit = height(p, int(batteryBands.size()));
+        const QRgb c = resourceMode_ ? mix(0, resourceColors_.last(), 0.65 + 0.35 * p) : batteryColor(p);
+        const QRgb idle = resourceMode_ ? mix(resourceColors_.last(), 0xffffff, 0.44) : 0;
+        const int shown = resourceMode_ ? int(batteryBands.size()) : lit;
+        for (int i = 0; i < shown; ++i) {
+            QRgb shade = i < lit ? c : idle;
             if (charging_ && i == lit - 1) {
                 const double level = 0.35 + 0.65 * (0.5 + 0.5 * std::cos(2 * std::numbers::pi * now / 1600.0));
                 shade = qRgb(int(qRed(c) * level), int(qGreen(c) * level), int(qBlue(c) * level));
             }
-            for (int lamp : numpad_[i]) colors.insert(lamp, shade);
+            for (int lamp : batteryBands[i]) colors.insert(lamp, shade);
         }
     }
     QByteArray out = frame;
@@ -623,10 +968,15 @@ QWidget *SensorGraph::panel(QWidget *parent) {
     capacity->setWordWrap(true);
     capacity->setProperty("role", "muted");
     auto *battery = new QCheckBox(tr("Show battery charge on the numpad"), panel);
+    auto *batteryKeys = new QPushButton(panel);
+    batteryKeys->setObjectName(QStringLiteral("batteryKeys"));
+    batteryKeys->setAccessibleName(tr("Choose indicator keys for %1").arg(tr("Battery")));
+    connect(batteryKeys, &QPushButton::clicked, this, [this, panel] { chooseResourceKeys(panel, {}); });
     auto *charge = new QLabel(panel);
     charge->setProperty("role", "muted");
     auto *batteryRow = new QHBoxLayout;
     batteryRow->addWidget(battery);
+    batteryRow->addWidget(batteryKeys);
     batteryRow->addWidget(charge, 1);
     left->addWidget(list, 1);
     left->addWidget(capacity);
@@ -663,10 +1013,14 @@ QWidget *SensorGraph::panel(QWidget *parent) {
     // The per-sensor rows are rebuilt when sensors, places or the layout change, and only updated otherwise,
     // so a spin box being edited keeps its focus.
     auto structure = std::make_shared<QString>();
-    const auto refresh = [this, panel, list, capacity, battery, charge, rows, grid, structure] {
+    const auto refresh = [this, panel, list, capacity, battery, batteryKeys, charge, rows, grid, structure] {
         panel->setVisible(enabled());
         panel->setEnabled(access_.granted());
         if (!enabled()) return;
+        const bool assignable = std::any_of(layout_.keys.cbegin(), layout_.keys.cend(), [](int usage) { return usage != 0; });
+        const auto keyButtonText = [this](qsizetype count) {
+            return count ? tr("Choose keys (%n)", nullptr, int(count)) : tr("Choose keys…");
+        };
         {
             const QSignalBlocker blocked(list);
             QHash<QString, QTreeWidgetItem *> items;
@@ -704,9 +1058,15 @@ QWidget *SensorGraph::panel(QWidget *parent) {
             battery->setChecked(config_.battery);
             // Before the first live effect the layout is unknown: the choice is kept until it is.
             const bool noNumpad = !layout_.lamps.isEmpty() && numpad_.isEmpty();
-            battery->setEnabled(!noNumpad || config_.battery);
+            battery->setText(resourceMode_ ? tr("Show battery charge") : tr("Show battery charge on the numpad"));
+            battery->setEnabled(!noNumpad || config_.battery || (resourceMode_ && assignable));
+            batteryKeys->setVisible(resourceMode_ && config_.battery);
+            batteryKeys->setEnabled(assignable);
+            batteryKeys->setText(keyButtonText(config_.batteryKeys.size()));
             const bool fresh = charge_ && clock_.elapsed() - chargeAt_ <= StaleMs;
-            charge->setText(noNumpad ? tr("This keyboard has no numpad.")
+            charge->setText(resourceMode_ && config_.battery && resourceBands_.last().isEmpty() && assignable
+                            ? tr("Choose keys for the battery indicator.")
+                            : noNumpad && (!resourceMode_ || config_.batteryKeys.isEmpty()) ? tr("This keyboard has no numpad.")
                             : !config_.battery ? QString()
                             : !fresh ? (chargeAt_ < 0 && clock_.elapsed() < StaleMs ? QStringLiteral("…") : tr("No battery found."))
                             : charging_ ? tr("Battery %1 %, charging").arg(*charge_) : tr("Battery %1 %").arg(*charge_));
@@ -715,11 +1075,12 @@ QWidget *SensorGraph::panel(QWidget *parent) {
         for (int i = 0; i < slots_.size(); ++i)
             if (free(i, -1)) ++open;
         capacity->setText(!notice_.isEmpty() ? notice_
+                          : resourceMode_ && assignable ? tr("Select a source, then choose its indicator keys.")
                           : slots_.isEmpty() ? tr("Columns are placed once the key layout is known.")
                           : open ? tr("%n available column position(s).", nullptr, open)
                                  : tr("No room for another column on the keyboard."));
 
-        QString shape = QStringLiteral("%1/%2").arg(layoutRevision_).arg(config_.battery);
+        QString shape = QStringLiteral("%1/%2/%3").arg(layoutRevision_).arg(config_.battery).arg(resourceMode_);
         for (const Sensor &s : config_.sensors) shape += QStringLiteral("|%1@%2").arg(s.id).arg(s.slot);
         if (shape != *structure) {
             *structure = shape;
@@ -732,7 +1093,8 @@ QWidget *SensorGraph::panel(QWidget *parent) {
             }
             if (!config_.sensors.isEmpty()) {
                 int column = 0;
-                for (const QString &h : {QString(), tr("Sensor"), tr("Place"), tr("Low"), tr("High"), tr("Reading")}) {
+                for (const QString &h : {QString(), tr("Sensor"), resourceMode_ ? tr("Indicator keys") : tr("Place"),
+                                         tr("Low"), tr("High"), tr("Reading")}) {
                     auto *head = new QLabel(h, rows);
                     head->setProperty("role", "muted");
                     grid->addWidget(head, 0, column++);
@@ -745,18 +1107,26 @@ QWidget *SensorGraph::panel(QWidget *parent) {
                 auto *name = new QLabel(rows);
                 name->setObjectName(QStringLiteral("title:") + id);
                 grid->addWidget(name, n + 1, 1);
-                auto *place = new QComboBox(rows);
-                place->setObjectName(QStringLiteral("place"));
-                if (slots_.isEmpty()) place->addItem(tr("Waiting for the key layout"), -1);
-                for (int i = 0; i < slots_.size(); ++i)
-                    if (i == s.slot || free(i, n)) place->addItem(tr("Column %1").arg(i + 1), i);
-                place->setCurrentIndex(std::max(0, place->findData(s.slot)));
-                connect(place, &QComboBox::activated, this, [this, place, id](int index) {
-                    const int slot = place->itemData(index).toInt();
-                    update([&](Config &c) {
-                        for (auto &x : c.sensors) if (x.id == id) x.slot = slot;
+                if (resourceMode_) {
+                    auto *keys = new QPushButton(rows);
+                    keys->setObjectName(QStringLiteral("keys:") + id);
+                    connect(keys, &QPushButton::clicked, this, [this, panel, id] { chooseResourceKeys(panel, id); });
+                    grid->addWidget(keys, n + 1, 2);
+                } else {
+                    auto *place = new QComboBox(rows);
+                    place->setObjectName(QStringLiteral("place"));
+                    if (slots_.isEmpty()) place->addItem(tr("Waiting for the key layout"), -1);
+                    for (int i = 0; i < slots_.size(); ++i)
+                        if (i == s.slot || free(i, n)) place->addItem(tr("Column %1").arg(i + 1), i);
+                    place->setCurrentIndex(std::max(0, place->findData(s.slot)));
+                    connect(place, &QComboBox::activated, this, [this, place, id](int index) {
+                        const int slot = place->itemData(index).toInt();
+                        update([&](Config &c) {
+                            for (auto &x : c.sensors) if (x.id == id) x.slot = slot;
+                        });
                     });
-                });
+                    grid->addWidget(place, n + 1, 2);
+                }
                 const bool percent = percentSource(id);
                 auto *low = new QSpinBox(rows), *high = new QSpinBox(rows);
                 low->setObjectName(QStringLiteral("low:") + id);
@@ -777,7 +1147,6 @@ QWidget *SensorGraph::panel(QWidget *parent) {
                         });
                     });
                 }
-                grid->addWidget(place, n + 1, 2);
                 grid->addWidget(low, n + 1, 3);
                 grid->addWidget(high, n + 1, 4);
                 auto *reading = new QLabel(rows);
@@ -787,6 +1156,11 @@ QWidget *SensorGraph::panel(QWidget *parent) {
             grid->setColumnStretch(6, 1);
         }
         for (const Sensor &s : config_.sensors) {
+            if (auto *keys = rows->findChild<QPushButton *>(QStringLiteral("keys:") + s.id)) {
+                keys->setEnabled(assignable);
+                keys->setText(keyButtonText(s.resourceKeys.size()));
+                keys->setAccessibleName(tr("Choose indicator keys for %1").arg(title(s.id)));
+            }
             auto *low = rows->findChild<QSpinBox *>(QStringLiteral("low:") + s.id);
             auto *high = rows->findChild<QSpinBox *>(QStringLiteral("high:") + s.id);
             if (low && high) {

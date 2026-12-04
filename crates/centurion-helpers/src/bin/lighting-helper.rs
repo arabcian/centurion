@@ -1,6 +1,6 @@
 //! Keyboard lighting helper (Spectrum per-key RGB; 4-zone RGB keyboards).
 //! Protocol and access model: see centurion_helpers::lighting. Writes and live
-//! streams require root. The GUI launches them through pkexec.
+//! streams open the device as root. The GUI launches them through pkexec.
 
 use centurion_helpers::*;
 use serde_json::json;

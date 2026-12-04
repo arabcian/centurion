@@ -166,7 +166,10 @@ if sys.stdin.readline() != "start\n":
     print('{"ok":true,"started":false}', flush=True)
     sys.exit(0)
 (directory / "stream-start").touch()
-print('{"ok":true,"streaming":true,"lamps":1,"layout":[[0,10,20]],"min_update_us":32000}', flush=True)
+status = {"ok": True, "streaming": True, "lamps": 1, "layout": [[0, 10, 20]], "min_update_us": 32000}
+if not os.environ.get("CENTURION_TEST_OLD_LIGHTING_HELPER"):
+    status["user_stream"] = True
+print(json.dumps(status), flush=True)
 for line in sys.stdin:
     # One lamp in "rrggbb". Silent playback still lights it with the dim backdrop.
     assert len(line) == 7 and line.endswith("\n") and int(line, 16) > 0
@@ -309,16 +312,17 @@ print('{"ok":true,"frames":1}', flush=True)
     check(select->currentIndex() == 1, "a second capture cannot replace a live session");
     check(saved() == "audio", "a refused choice is not remembered");
     access.release();
-    check(!select->isEnabled() && !rotation->isEnabled() && !live.actions().first()->isEnabled(),
-          "releasing rights also locks an active stream's controls");
+    check(!select->isEnabled() && !rotation->isEnabled() && !audioAction->isEnabled() && live.actions().first()->isEnabled(),
+          "releasing rights locks effect changes but still offers Off");
     select->activated(select->findText("Sound loom"));
-    select->activated(0);
-    check(waitFor([&] { return QFile::exists(eofPath); }) && select->currentIndex() == 0 && saved() == "audio",
-          "releasing rights stops live output and restores the stored hardware lighting");
+    waitFor([] { return false; }, 250);
+    check(select->currentIndex() == 1 && saved() == "audio" && !QFile::exists(eofPath),
+          "a user-owned stream continues after release without permitting a different effect");
+    live.actions().first()->trigger();
+    check(waitFor([&] { return QFile::exists(eofPath); }),
+          "Off closes the stream and restores the stored hardware lighting while locked");
     grant();
-    select->activated(0);
-    check(waitFor([&] { return QFile::exists(testDirectory + "/eof") && select->isEnabled(); }),
-          "Off closes the stream and waits for a graceful helper exit");
+    check(waitFor([&] { return select->isEnabled(); }), "Off waits for a graceful helper exit");
     check(select->currentIndex() == 0, "capture mode resets after stop");
     check(saved() == "off", "Off is remembered");
     check(QFile::remove(framePath) && QFile::remove(eofPath) && QFile::remove(streamStart), "reset stream markers");
@@ -349,8 +353,12 @@ print('{"ok":true,"frames":1}', flush=True)
         QFile frame(framePath);
         return frame.open(QIODevice::ReadOnly) && frame.readAll() == "ffffff\n";
     }) && saved() == "resource-reactive" && !rotation->isEnabled(), "resource effect streams fixed white and is remembered");
-    select->activated(0);
-    check(waitFor([&] { return QFile::exists(eofPath) && select->isEnabled(); }), "resource effect restores on EOF");
+    access.release();
+    check(select->currentText() == "Resource Reactive" && !QFile::exists(eofPath), "resource effect persists in a locked session");
+    live.actions().first()->trigger();
+    check(waitFor([&] { return QFile::exists(eofPath); }), "resource effect restores on EOF");
+    grant();
+    check(waitFor([&] { return select->isEnabled(); }), "the resource stream has stopped");
     check(QFile::remove(framePath) && QFile::remove(eofPath), "reset resource markers");
 
     const int effect = select->findText("Spiral rainbow");
@@ -359,6 +367,16 @@ print('{"ok":true,"frames":1}', flush=True)
     check(waitFor([&] { return QFile::exists(framePath); }), "audio spiral streams silence through the playback monitor");
     select->activated(0);
     check(waitFor([&] { return QFile::exists(eofPath) && select->isEnabled(); }), "effect restores on EOF");
+
+    check(QFile::remove(framePath) && QFile::remove(eofPath), "reset markers before testing an older helper");
+    qputenv("CENTURION_TEST_OLD_LIGHTING_HELPER", "1");
+    select->activated(resource);
+    check(waitFor([&] { return QFile::exists(framePath); }), "old helper supports a live effect while unlocked");
+    access.release();
+    check(waitFor([&] { return QFile::exists(eofPath); }) && select->currentIndex() == 0,
+          "a helper without privilege-drop confirmation stops after release");
+    qunsetenv("CENTURION_TEST_OLD_LIGHTING_HELPER");
+    grant();
 
     // The next launch resumes the saved effect after administrator authorization.
     settings.setValue(QStringLiteral("lighting/live_mode"), QStringLiteral("spiral-rainbow"));
