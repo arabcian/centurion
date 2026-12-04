@@ -166,6 +166,11 @@ if sys.stdin.readline() != "start\n":
     print('{"ok":true,"started":false}', flush=True)
     sys.exit(0)
 (directory / "stream-start").touch()
+if os.environ.get("CENTURION_TEST_DELAY_STATUS"):
+    for _ in range(200):
+        if (directory / "status-ready").exists():
+            break
+        time.sleep(0.01)
 status = {"ok": True, "streaming": True, "lamps": 1, "layout": [[0, 10, 20]], "min_update_us": 32000}
 if not os.environ.get("CENTURION_TEST_OLD_LIGHTING_HELPER"):
     status["user_stream"] = True
@@ -348,7 +353,15 @@ print('{"ok":true,"frames":1}', flush=True)
 
     const int resource = select->findText("Resource Reactive");
     check(resource >= 0, "resource effect is listed");
+    QFile::remove(streamStart);
+    qputenv("CENTURION_TEST_DELAY_STATUS", "1");
     select->activated(resource);
+    check(waitFor([&] { return QFile::exists(streamStart); }), "authorized helper accepted start");
+    access.release();
+    QFile statusReady(testDirectory + "/status-ready");
+    check(statusReady.open(QIODevice::WriteOnly), "allow the privilege-drop confirmation to arrive after release");
+    statusReady.close();
+    qunsetenv("CENTURION_TEST_DELAY_STATUS");
     check(waitFor([&] {
         QFile frame(framePath);
         return frame.open(QIODevice::ReadOnly) && frame.readAll() == "ffffff\n";

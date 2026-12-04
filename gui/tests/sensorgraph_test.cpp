@@ -245,15 +245,8 @@ int main(int argc, char **argv) {
     graph->setResourceMode(true);
     const auto white = effect(84, "ffffff");
     setReadings(35, 35);
-    frame = run(*graph, white, [&](const QByteArray &f) {
-        const auto active = lampAt(f, cpu.pairs[0][0]);
-        return active != "ffffff" && active != lampAt(f, cpu.pairs[1][0]) &&
-            lampAt(f, cpu.pairs[1][0]) == lampAt(f, cpu.pairs[2][0]);
-    });
-    check(lampAt(frame, cpu.pairs[0][0]) != "ffffff" && lampAt(frame, cpu.pairs[1][0]) != "ffffff" &&
-              lampAt(frame, cpu.pairs[0][0]) != lampAt(frame, cpu.pairs[1][0]) &&
-              lampAt(frame, cpu.pairs[0][0]) != lampAt(frame, gpu.pairs[0][0]) && lampAt(frame, logo) == "ffffff",
-          "low resource readings use contrasting active and inactive colours, with different colours for the indicators");
+    check(graph->compose(white) == white && graph->resourceBands(0).isEmpty(),
+          "unassigned indicators leave all keys on the background");
     {
         QWidget editor;
         auto *panel = graph->panel(&editor);
@@ -270,13 +263,21 @@ int main(int argc, char **argv) {
         auto *dialog = pick("pci/k10temp/temp1");
         check(dialog && key(dialog, 0x2c) && key(dialog, 0x1e0) && key(dialog, 0x2e0),
               "the keyboard picker exposes Space and each distinct position of a repeated HID usage");
+        QPushButton *letters = nullptr;
+        for (auto *button : dialog->findChildren<QPushButton *>())
+            if (button->text() == "Letters") letters = button;
+        check(letters, "keyboard groups are offered for the detected keys");
+        letters->click();
+        check(key(dialog, 0x104)->isChecked() && !key(dialog, 0x2c)->isChecked(), "group selects its keys");
+        letters->click();
+        check(!key(dialog, 0x104)->isChecked(), "group can be removed independently");
         key(dialog, 0x2c)->click();
         key(dialog, 0x1e0)->click();
         dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         check(graph->config().sensors[0].resourceKeys == QList<int>{0x2c, 0x1e0},
               "the picker saves just the chosen keys");
-        frame = graph->compose(white);
+        frame = run(*graph, white, [&](const QByteArray &f) { return lampAt(f, 60) != lampAt(f, spaceBar); });
         check(lampAt(frame, 60) != "ffffff" && lampAt(frame, spaceBar) != "ffffff" && lampAt(frame, 61) == "ffffff"
                   && lampAt(frame, 60) != lampAt(frame, spaceBar),
               "a low reading fills the first custom key and shades the second with no effect on the adjacent unassigned key");
@@ -463,6 +464,14 @@ int main(int argc, char **argv) {
     check(graph->config().batteryKeys == QList<int>{0x2e0} &&
               graph->resourceBands(int(graph->config().sensors.size())) == QList<QVector<int>>{{61}},
           "custom battery keys replace the numpad in Resource Reactive");
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    panel->findChild<QPushButton *>(QStringLiteral("batteryKeys"))->click();
+    batteryEditor = panel->findChild<QDialog *>();
+    for (auto *key : batteryEditor->findChildren<QToolButton *>())
+        if (key->isChecked()) key->click();
+    batteryEditor->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
+    check(graph->config().batteryKeys.isEmpty() && graph->resourceBands(int(graph->config().sensors.size())).isEmpty(),
+          "saving zero battery keys leaves the numpad free");
     graph->setResourceMode(false);
 
     {

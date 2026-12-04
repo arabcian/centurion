@@ -145,7 +145,9 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     connect(&access_, &LightingAccess::changed, this, [this] {
         if (!access_.granted()) {
             restore_.stop();
-            if (mode_ != Mode::Off && !userStream_) stop({});
+            // Once start has been sent, the helper may already have dropped its
+            // privileges. Let its bounded startup handshake finish before deciding.
+            if (mode_ != Mode::Off && !userStream_ && (!streamSession_ || !layout_.lamps.isEmpty())) stop({});
             if (restoreAttempts_ > 0) status_ = tr("Unlock keyboard lighting to resume the saved effect.");
         } else if (restoreAttempts_ > 0 && mode_ == Mode::Off && !restore_.isActive()) {
             status_ = tr("Starting the saved live lighting effect…");
@@ -179,14 +181,14 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
         readHelper();
         stopTimer_.stop();
         if (mode_ != Mode::Off) {
-            if (!streamRequested_ && (code == 126 || code == 127)) {
+            if (!streamSession_ && (code == 126 || code == 127)) {
                 restoreAttempts_ = 0;
                 stop(tr("Live lighting authorization was cancelled or denied."));
             } else {
                 stop(tr("The lighting helper disconnected."));
             }
         }
-        else if (streamRequested_ && (code != 0 || exitStatus != QProcess::NormalExit)) {
+        else if (streamSession_ && (code != 0 || exitStatus != QProcess::NormalExit)) {
             if (status_.isEmpty()) {
                 status_ = tr("Keyboard restoration could not be confirmed.");
                 Q_EMIT failed(status_);
@@ -410,7 +412,7 @@ void ReactiveLighting::start(Mode mode) {
     }
     paletteClock_.start();
     mode_ = mode;
-    streamRequested_ = false;
+    streamSession_ = 0;
     status_ = tr("Starting live lighting…");
     startup_.start(usesScreen(mode) ? 90000 : 10000);
     tick_.start(25);
@@ -488,14 +490,14 @@ void ReactiveLighting::readHelper() {
         const auto reply = QJsonDocument::fromJson(reply_.left(newline)).object();
         reply_.remove(0, newline + 1);
         if (reply.value("ready").toBool()) {
-            if (mode_ != Mode::Off && access_.granted() && !streamRequested_ && helper_->state() == QProcess::Running) {
-                streamRequested_ = helper_->write("start\n", 6) == 6;
+            if (mode_ != Mode::Off && access_.granted() && !streamSession_ && helper_->state() == QProcess::Running) {
+                if (helper_->write("start\n", 6) == 6) streamSession_ = access_.session();
                 startup_.start(10000);
             }
             continue;
         }
         if (mode_ == Mode::Off) {
-            if (streamRequested_ && !reply.value("ok").toBool() && status_.isEmpty()) {
+            if (streamSession_ && !reply.value("ok").toBool() && status_.isEmpty()) {
                 status_ = tr("Keyboard restoration could not be confirmed.");
                 Q_EMIT failed(status_);
                 Q_EMIT changed();
@@ -509,11 +511,15 @@ void ReactiveLighting::readHelper() {
                                    : tr("Lighting helper: %1").arg(error));
             continue;
         }
-        if (streamRequested_ && reply.value("streaming").toBool()) {
+        if (streamSession_ && reply.value("streaming").toBool()) {
             layout_ = lighting::streamLayout(reply);
             if (layout_.lamps.isEmpty()) stop(tr("The lighting helper returned an invalid lamp layout."));
             else {
                 userStream_ = reply.value("user_stream").toBool();
+                if (!userStream_ && streamSession_ != access_.session()) {
+                    stop({});
+                    continue;
+                }
                 graph_->setLayout(reply);
                 tick_.setInterval(std::min(layout_.intervalMs, 250));
                 startup_.stop();

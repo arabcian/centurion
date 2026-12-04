@@ -34423,7 +34423,14 @@ Etkin CPU eğrisi: </translation>
     <message><source>%1 is assigned to another indicator.</source><translation>%1 tuşu başka bir göstergeye atanmış.</translation></message>
     <message><source>Indicator keys · %1</source><translation>Gösterge tuşları · %1</translation></message>
     <message><source>Battery</source><translation>Pil</translation></message>
-    <message><source>Select the keys for this indicator. They fill from the bottom up and left to right. Clear the selection to use automatic placement.</source><translation>Bu göstergenin tuşlarını seçin. Tuşlar aşağıdan yukarıya ve soldan sağa dolar. Otomatik yerleşime dönmek için seçimi temizleyin.</translation></message>
+    <message><source>Letters</source><translation>Harfler</translation></message>
+    <message><source>Number row</source><translation>Sayı sırası</translation></message>
+    <message><source>Function keys</source><translation>İşlev tuşları</translation></message>
+    <message><source>Arrow keys</source><translation>Yön tuşları</translation></message>
+    <message><source>Numpad</source><translation>Sayısal tuş takımı</translation></message>
+    <message><source>Modifiers</source><translation>Değiştirici tuşlar</translation></message>
+    <message><source>Other keys</source><translation>Diğer tuşlar</translation></message>
+    <message><source>Select the keys for this indicator. They fill from the bottom up and left to right. An empty selection leaves this indicator off.</source><translation>Bu göstergenin tuşlarını seçin. Tuşlar aşağıdan yukarıya ve soldan sağa dolar. Hiç tuş seçmezseniz bu gösterge kapalı kalır.</translation></message>
     <message><source>Clear selection</source><translation>Seçimi temizle</translation></message>
     <message><source>Choose keys…</source><translation>Tuş seç…</translation></message>
     <message numerus="yes"><source>Choose keys (%n)</source><translation><numerusform>Tuş seç (%n)</numerusform></translation></message>

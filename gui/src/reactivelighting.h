@@ -84,6 +84,6 @@ private:
     Mode mode_ = Mode::Off;
     Mode saved_ = Mode::Off;
     int restoreAttempts_ = 0;
-    bool streamRequested_ = false;
+    quint64 streamSession_ = 0; // Lighting access session that authorized start.
     bool userStream_ = false;
 };

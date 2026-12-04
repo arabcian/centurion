@@ -15,6 +15,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QMap>
 #include <QPainter>
 #include <QPushButton>
 #include <QSettings>
@@ -352,6 +353,32 @@ public:
         return keys;
     }
 
+    void addGroupButtons(QHBoxLayout *row) {
+        QMap<QString, QList<QToolButton *>> groups;
+        for (const auto &entry : buttons_) {
+            if (!entry.second->isEnabled()) continue;
+            const int usage = layout_.keys[entry.first];
+            QString group;
+            if (usage >= 0x04 && usage <= 0x1d) group = SensorGraph::tr("Letters");
+            else if (usage >= 0x1e && usage <= 0x27) group = SensorGraph::tr("Number row");
+            else if ((usage >= 0x3a && usage <= 0x45) || (usage >= 0x68 && usage <= 0x73))
+                group = SensorGraph::tr("Function keys");
+            else if (usage >= 0x4f && usage <= 0x52) group = SensorGraph::tr("Arrow keys");
+            else if ((usage >= 0x53 && usage <= 0x63) || usage == 0x67) group = SensorGraph::tr("Numpad");
+            else if (usage >= 0xe0 && usage <= 0xe7) group = SensorGraph::tr("Modifiers");
+            else group = SensorGraph::tr("Other keys");
+            groups[group].append(entry.second);
+        }
+        for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
+            auto *button = new QPushButton(it.key());
+            row->addWidget(button);
+            connect(button, &QPushButton::clicked, this, [keys = it.value()] {
+                const bool select = !std::all_of(keys.cbegin(), keys.cend(), [](auto *key) { return key->isChecked(); });
+                for (auto *key : keys) key->setChecked(select);
+            });
+        }
+    }
+
     void clear() {
         for (const auto &entry : buttons_) entry.second->setChecked(false);
     }
@@ -370,12 +397,6 @@ private:
 };
 
 using Bands = QList<QVector<int>>;
-
-Bands columnBands(const Slot &slot) {
-    Bands bands;
-    for (const auto &pair : slot.pairs) bands.append(QVector<int>{pair[0], pair[1]});
-    return bands;
-}
 
 QVector<int> resourceKeyIds(const lighting::LampLayout &layout) {
     QVector<int> ids(layout.keys.size());
@@ -598,38 +619,18 @@ void SensorGraph::planResource() {
     resourceBands_ = QList<Bands>(battery + 1);
     QSet<int> occupied;
     const auto reserve = [&](qsizetype index, const Bands &bands) {
-        if (bands.isEmpty()) return false;
         for (const auto &band : bands)
             for (int lamp : band)
-                if (occupied.contains(lamp)) return false;
+                if (occupied.contains(lamp)) return;
         for (const auto &band : bands)
             for (int lamp : band) occupied.insert(lamp);
         resourceBands_[index] = bands;
-        return true;
     };
     if (config_.battery && !config_.batteryKeys.isEmpty())
         reserve(battery, selectedBands(layout_, resourceKeyIds_, config_.batteryKeys, pitch_));
     for (qsizetype i = 0; i < battery; ++i)
         if (!config_.sensors[i].resourceKeys.isEmpty())
             reserve(i, selectedBands(layout_, resourceKeyIds_, config_.sensors[i].resourceKeys, pitch_));
-    if (config_.battery && config_.batteryKeys.isEmpty()) {
-        Bands available = numpad_;
-        for (auto &band : available)
-            band.removeIf([&](int lamp) { return occupied.contains(lamp); });
-        available.removeIf([](const auto &band) { return band.isEmpty(); });
-        reserve(battery, available);
-    }
-    // Retain each free saved column before finding alternatives for displaced columns.
-    for (qsizetype i = 0; i < battery; ++i) {
-        const auto &s = config_.sensors[i];
-        if (s.resourceKeys.isEmpty() && s.slot >= 0 && s.slot < slots_.size())
-            reserve(i, columnBands(slots_[s.slot]));
-    }
-    for (qsizetype i = 0; i < battery; ++i)
-        if (config_.sensors[i].resourceKeys.isEmpty() && resourceBands_[i].isEmpty())
-            for (const Slot &slot : slots_)
-                if (reserve(i, columnBands(slot))) break;
-
     // A dark, saturated palette stands out on the white keyboard. Penalize reusing
     // similar colours for indicators that sit close to one another.
     static constexpr QRgb palette[] = {0x115bbb, 0x9e2028, 0x08755e, 0x673eb2,
@@ -715,14 +716,8 @@ QSet<int> SensorGraph::reservedResourceKeys(const QString &id) const {
     for (const Sensor &s : config_.sensors)
         if (s.id != id)
             for (int usage : s.resourceKeys) keys.insert(usage);
-    if (!id.isEmpty() && config_.battery) {
-        if (config_.batteryKeys.isEmpty()) {
-            for (const auto &band : resourceBands_.last())
-                for (int lamp : band) keys.insert(resourceKeyIds_[lamp]);
-        } else {
-            for (int usage : config_.batteryKeys) keys.insert(usage);
-        }
-    }
+    if (!id.isEmpty() && config_.battery)
+        for (int usage : config_.batteryKeys) keys.insert(usage);
     return keys;
 }
 
@@ -736,15 +731,18 @@ void SensorGraph::chooseResourceKeys(QWidget *parent, const QString &id) {
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(tr("Indicator keys · %1").arg(battery ? tr("Battery") : title(id)));
     auto *rows = new QVBoxLayout(dialog);
-    auto *hint = new QLabel(tr("Select the keys for this indicator. They fill from the bottom up and left to right. Clear the selection to use automatic placement."), dialog);
+    auto *hint = new QLabel(tr("Select the keys for this indicator. They fill from the bottom up and left to right. An empty selection leaves this indicator off."), dialog);
     hint->setWordWrap(true);
     rows->addWidget(hint);
     auto *picker = new ResourceKeyPicker(layout_, pitch_, resourceKeyIds_, battery ? config_.batteryKeys : sensor->resourceKeys,
                                          reservedResourceKeys(id), dialog);
+    auto *groups = new QHBoxLayout;
+    rows->addLayout(groups);
+    picker->addGroupButtons(groups);
     rows->addWidget(picker);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, dialog);
-    auto *automatic = buttons->addButton(tr("Clear selection"), QDialogButtonBox::ResetRole);
-    connect(automatic, &QPushButton::clicked, picker, &ResourceKeyPicker::clear);
+    auto *clear = buttons->addButton(tr("Clear selection"), QDialogButtonBox::ResetRole);
+    connect(clear, &QPushButton::clicked, picker, &ResourceKeyPicker::clear);
     rows->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
