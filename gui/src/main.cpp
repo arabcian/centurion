@@ -291,7 +291,7 @@ static void warnUnknownModel() {
 }
 
 // Change the ID for each new bulletin so earlier dismissals stay scoped to that bulletin.
-static const char WHATS_NEW_ID[] = "experimental-2026-12-02-v3";
+static const char WHATS_NEW_ID[] = "experimental-2026-12-05";
 
 static QString whatsNewSettingsPath() {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
@@ -300,33 +300,19 @@ static QString whatsNewSettingsPath() {
 static void showWhatsNew(QWidget *parent) {
     auto item = [](const QString &lead, const QString &rest) { return QStringLiteral("<li><b>%1</b> %2</li>").arg(lead.toHtmlEscaped(), rest.toHtmlEscaped()); };
     const QString html =
-        QStringLiteral("<h3>%1</h3><ul>").arg(MainText::tr("Experimental updates · 18 November – 2 December 2026")) +
-        item(MainText::tr("Ryzen CPU Curve layout and live readings"),
-             MainText::tr("The Live telemetry panel groups temperature, boost, peak clock and package power. It shows which limits are active and how long they have been active since monitoring started. On smaller windows, the controls stack and the page scrolls.")) +
-        item(MainText::tr("SMU Telemetry and PM table"),
-             MainText::tr("The read-only SMU Telemetry tab reads the supported ryzen_smu pm_table version 0x00621202. It shows power limits, clocks, voltages and core readings, marks tentative sensor mappings, and labels stale samples. Missing readings appear as a dash.")) +
-        item(MainText::tr("Ryzen Curve Optimizer readback"),
-             MainText::tr("Read active offsets when opening the page or using Refresh live CO. Curve writes are checked against the values read back from the processor, and trials can restore the previous live curve.")) +
-        item(MainText::tr("Game Launch scenes"),
-             MainText::tr("Review what ran at game start and exit, which steps need approval, and which preset will run after the last game closes.")) +
-        item(MainText::tr("Keyboard lighting"),
-             MainText::tr("On supported LampArray keyboards, choose effects that follow the sound or the screen. On Wayland, the screen picker can remember your selection.")) +
-        item(MainText::tr("Power and cooling"),
-             MainText::tr("Compare firmware and driver GPU power limits, track fan speed for 60 seconds after a verified curve change, and see recent USB-C power changes under Health → Battery.")) +
-        item(MainText::tr("Hardware session reports"),
-             MainText::tr("Use lpm-collect.sh --monitor to record a session and open its local HTML report. Use --share to export a compact hardware capability report.")) +
-        item(MainText::tr("Diagnostics"),
-             MainText::tr("Filter incident history by boot and source, export the report you reviewed, and search command output in Health → Maintenance → Console.")) +
-        item(MainText::tr("Experimental hardware testing"),
-             MainText::tr("Inspect available PCIe link controls and compare readings before and after a change. The device tree explains missing readings.")) +
-        item(MainText::tr("System tools"),
-             MainText::tr("Inspect loaded kernel modules, edit more PipeWire settings, and back up system configuration separately on Gentoo, Arch and NixOS.")) +
-        item(MainText::tr("Network Guard"),
-             MainText::tr("Network rules can also block native Linux programs.")) +
-        item(MainText::tr("Window and presets"),
-             MainText::tr("Follow the active KDE Plasma colour scheme, see which presets are saved, and reopen dialogs at their remembered size.")) +
-        item(MainText::tr("Unlock PIN"),
-             MainText::tr("Unlock the window before writing new tuning values. Apply automatic scenes once from the unlocked window to approve their values.")) +
+        QStringLiteral("<h3>%1</h3><ul>").arg(MainText::tr("Experimental updates · 4–5 December 2026")) +
+        item(MainText::tr("Lighting in three sections"),
+             MainText::tr("The Lighting tab now has Profile editor, Live effects and Resource Reactive sections, each with room of its own. The tab opens on the section you used last.")) +
+        item(MainText::tr("Resource Reactive"),
+             MainText::tr("Turn the keyboard into gauges for CPU load, AMD GPU load, memory use, disk activity, temperatures and battery charge. Keys fill from the bottom row up like a level meter, over a background colour you choose.")) +
+        item(MainText::tr("Choose keys on the keyboard itself"),
+             MainText::tr("Click or drag across keys on a large, zoomable keyboard, or add a whole group such as the number row or the numpad. Chosen keys are outlined in the gauge's colour and numbered in the order they fill.")) +
+        item(MainText::tr("Live effects keep running"),
+             MainText::tr("A running live effect continues after you release administrator rights or close the window to the tray. Unlock keyboard lighting again to change it.")) +
+        item(MainText::tr("Switch effects in one click"),
+             MainText::tr("Go straight from a sound effect to a screen effect or Resource Reactive; there is no need to turn live effects off first.")) +
+        item(MainText::tr("Sensor graph"),
+             MainText::tr("Columns over a live effect can now also show CPU and AMD GPU load, and the preview shows the keyboard with its key labels.")) +
         QStringLiteral("</ul>");
 
     QDialog dlg(parent);

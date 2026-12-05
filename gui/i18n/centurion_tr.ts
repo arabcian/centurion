@@ -4823,6 +4823,58 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
             <source>Don't show again for this model</source>
             <translation>Bu model için bir daha gösterme</translation>
         </message>
+            <message>
+            <source>Experimental updates · 4–5 December 2026</source>
+            <translation>Deneysel güncellemeler · 4–5 Aralık 2026</translation>
+        </message>
+        <message>
+            <source>Lighting in three sections</source>
+            <translation>Üç bölümlü aydınlatma</translation>
+        </message>
+        <message>
+            <source>The Lighting tab now has Profile editor, Live effects and Resource Reactive sections, each with room of its own. The tab opens on the section you used last.</source>
+            <translation>Aydınlatma sekmesi artık her biri kendi alanına sahip Profil düzenleyici, Canlı efektler ve Kaynağa duyarlı bölümlerinden oluşuyor. Sekme, en son kullandığınız bölümle açılır.</translation>
+        </message>
+        <message>
+            <source>Resource Reactive</source>
+            <translation>Kaynağa duyarlı</translation>
+        </message>
+        <message>
+            <source>Turn the keyboard into gauges for CPU load, AMD GPU load, memory use, disk activity, temperatures and battery charge. Keys fill from the bottom row up like a level meter, over a background colour you choose.</source>
+            <translation>Klavyeyi CPU yükü, AMD GPU yükü, bellek kullanımı, disk etkinliği, sıcaklıklar ve pil şarjı için göstergelere dönüştürün. Tuşlar, seçtiğiniz arka plan renginin üzerinde, seviye ölçer gibi alt sıradan yukarı dolar.</translation>
+        </message>
+        <message>
+            <source>Choose keys on the keyboard itself</source>
+            <translation>Tuşları doğrudan klavye üzerinde seçin</translation>
+        </message>
+        <message>
+            <source>Click or drag across keys on a large, zoomable keyboard, or add a whole group such as the number row or the numpad. Chosen keys are outlined in the gauge&apos;s colour and numbered in the order they fill.</source>
+            <translation>Büyük ve yakınlaştırılabilir klavyede tuşlara tıklayın ya da üzerlerinden sürükleyin; isterseniz sayı sırası veya sayısal tuş takımı gibi bütün bir grubu ekleyin. Seçilen tuşlar göstergenin rengiyle çerçevelenir ve dolma sırasına göre numaralanır.</translation>
+        </message>
+        <message>
+            <source>Live effects keep running</source>
+            <translation>Canlı efektler çalışmaya devam eder</translation>
+        </message>
+        <message>
+            <source>A running live effect continues after you release administrator rights or close the window to the tray. Unlock keyboard lighting again to change it.</source>
+            <translation>Çalışan bir canlı efekt, yönetici haklarını bıraktıktan ya da pencereyi tepsiye kapattıktan sonra da sürer. Değiştirmek için klavye aydınlatmasının kilidini yeniden açın.</translation>
+        </message>
+        <message>
+            <source>Switch effects in one click</source>
+            <translation>Efektler arasında tek tıkla geçin</translation>
+        </message>
+        <message>
+            <source>Go straight from a sound effect to a screen effect or Resource Reactive; there is no need to turn live effects off first.</source>
+            <translation>Bir ses efektinden doğrudan bir ekran efektine ya da Kaynağa duyarlıya geçin; önce canlı efektleri kapatmanız gerekmez.</translation>
+        </message>
+        <message>
+            <source>Sensor graph</source>
+            <translation>Sensör grafiği</translation>
+        </message>
+        <message>
+            <source>Columns over a live effect can now also show CPU and AMD GPU load, and the preview shows the keyboard with its key labels.</source>
+            <translation>Canlı efektin üzerindeki sütunlar artık CPU ve AMD GPU yükünü de gösterebilir; önizleme klavyeyi tuş etiketleriyle gösterir.</translation>
+        </message>
     </context>
     <context>
         <name>MainWindow</name>
