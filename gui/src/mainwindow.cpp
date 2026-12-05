@@ -18,6 +18,7 @@
 #include "hometab.h"
 #include "inteltab.h"
 #include "lighting.h"
+#include "lightingpages.h"
 #include "lightingtab.h"
 #include "reactivelighting.h"
 #include "lightingaccess.h"
@@ -213,8 +214,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         tabs_->addTab(lighting_, tr("Lighting"));
         auto *layout = static_cast<QVBoxLayout *>(lighting_->layout());
         layout->insertWidget(0, lightingAccess_->controls(lighting_));
-        if (reactiveLighting_)
-            layout->insertWidget(3, reactiveLighting_->controls(lighting_));
+        if (reactiveLighting_) {
+            lighting_->addPage(reactiveLighting_->liveEffectsPage(lighting_), QStringLiteral("live"), tr("Live effects"),
+                               tr("Sound and screen effects, sensor columns"));
+            lighting_->addPage(reactiveLighting_->resourcePage(lighting_), QStringLiteral("resource"),
+                               tr("Resource Reactive"), tr("System load and sensors as key gauges"));
+        }
+        lighting_->restorePage();
         // Fn+Space cycles the brightness inside the EC; its WMI notification (d0 and e8, both per press) is the
         // only sign of it. Coalesced, and late enough for the controller to report the new level.
         auto *acpi = new AcpiEvents(this);
@@ -228,17 +234,35 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     } else if (zone4) {
         // Older 4-zone RGB keyboard: its own, much smaller page under the same tab name.
         auto *zone = new Zone4Tab(*lightingAccess_);
-        tabs_->addTab(zone, tr("Lighting"));
-        auto *layout = static_cast<QVBoxLayout *>(zone->layout());
-        layout->insertWidget(0, lightingAccess_->controls(zone));
-        if (reactiveLighting_)
-            layout->insertWidget(1, reactiveLighting_->controls(zone));
+        if (reactiveLighting_) {
+            // The zones, live effects and Resource Reactive as sections under the access bar.
+            auto *page = new QWidget;
+            auto *layout = new QVBoxLayout(page);
+            layout->addWidget(lightingAccess_->controls(page));
+            auto *pages = new LightingPages(page);
+            pages->addPage(zone, QStringLiteral("zones"), tr("Zones"), tr("Effect, brightness and four zone colours"));
+            pages->addPage(reactiveLighting_->liveEffectsPage(pages), QStringLiteral("live"), tr("Live effects"),
+                           tr("Sound and screen effects, sensor columns"));
+            pages->addPage(reactiveLighting_->resourcePage(pages), QStringLiteral("resource"), tr("Resource Reactive"),
+                           tr("System load and sensors as key gauges"));
+            pages->restore();
+            layout->addWidget(pages, 1);
+            tabs_->addTab(page, tr("Lighting"));
+        } else {
+            tabs_->addTab(zone, tr("Lighting"));
+            static_cast<QVBoxLayout *>(zone->layout())->insertWidget(0, lightingAccess_->controls(zone));
+        }
     } else if (reactiveLighting_) {
         auto *page = new QWidget;
         auto *layout = new QVBoxLayout(page);
         layout->addWidget(lightingAccess_->controls(page));
-        layout->addWidget(reactiveLighting_->controls(page));
-        layout->addStretch();
+        auto *pages = new LightingPages(page);
+        pages->addPage(reactiveLighting_->liveEffectsPage(pages), QStringLiteral("live"), tr("Live effects"),
+                       tr("Sound and screen effects, sensor columns"));
+        pages->addPage(reactiveLighting_->resourcePage(pages), QStringLiteral("resource"), tr("Resource Reactive"),
+                       tr("System load and sensors as key gauges"));
+        pages->restore();
+        layout->addWidget(pages, 1);
         tabs_->addTab(page, tr("Lighting"));
     }
     if (reactiveLighting_) reactiveLighting_->restoreSaved();

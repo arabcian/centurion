@@ -17,6 +17,7 @@
 #include <QSlider>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QToolButton>
 #include <QWidget>
 #include <cstdlib>
 #include <iostream>
@@ -70,6 +71,33 @@ static bool waitFor(const auto &predicate, qint64 limit = 5000) {
     }
     return predicate();
 }
+
+// The Live effects page, driven like a list of effects: the checked tile names the running one ("Off" when
+// none is). choose() sends the click even to a disabled tile, so the controller's own refusal is tested.
+struct Effects {
+    QWidget *page;
+    QList<QToolButton *> tiles() const { return page->findChildren<QToolButton *>(QStringLiteral("effectTile")); }
+    QToolButton *tile(const QString &name) const {
+        for (auto *t : tiles())
+            if (t->accessibleName() == name) return t;
+        return nullptr;
+    }
+    void choose(const QString &name) const {
+        if (name == QLatin1String("Off")) {
+            Q_EMIT page->findChild<QPushButton *>(QStringLiteral("liveOff"))->clicked();
+            return;
+        }
+        auto *t = tile(name);
+        check(t, "the effect has a tile");
+        Q_EMIT t->clicked();
+    }
+    QString current() const {
+        for (auto *t : tiles())
+            if (t->isChecked()) return t->accessibleName();
+        return QStringLiteral("Off");
+    }
+    bool enabled() const { return tile(QStringLiteral("Audio reactive"))->isEnabled(); }
+};
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
@@ -222,8 +250,18 @@ print('{"ok":true,"frames":1}', flush=True)
     check(spectrum.activeProfile() == 1 && !QFile::exists(writePath), "locked UI entry points leave the hardware unchanged");
     ReactiveLighting controller(access);
     QWidget parent;
-    auto *select = controller.controls(&parent)->findChild<QComboBox *>();
-    auto *rotation = parent.findChild<QCheckBox *>();
+    auto *livePage = controller.liveEffectsPage(&parent);
+    const Effects effects{livePage};
+    const Effects *select = &effects;
+    auto *rotation = livePage->findChild<QCheckBox *>(QStringLiteral("rotateColors"));
+    auto *resourcePage = controller.resourcePage(&parent);
+    QPushButton *startResource = nullptr;
+    for (auto *button : resourcePage->findChildren<QPushButton *>())
+        if (button->property("rrRun").toString() == "start") startResource = button;
+    check(livePage->findChildren<QToolButton *>(QStringLiteral("effectTile")).size() == 19 && startResource,
+          "every sound and screen effect has a tile and Resource Reactive its own start button");
+    // The start button hides while Resource Reactive runs (or is about to); the page is never shown here.
+    const auto resourceOn = [&] { return startResource->isHidden(); };
     QMenu live;
     controller.addMenuActions(&live);
     auto *audioMenu = live.actions().at(2)->menu();
@@ -231,15 +269,15 @@ print('{"ok":true,"frames":1}', flush=True)
     check(audioMenu && audioMenu->title() == "Audio effects" && screenMenu && screenMenu->title() == "Screen effects",
           "tray groups effects by capture source");
     auto *audioAction = audioMenu->actions().first();
-    check(!select->isEnabled() && !rotation->isEnabled() && !audioAction->isEnabled(), "lighting starts locked");
-    select->activated(1);
+    check(!select->enabled() && !rotation->isEnabled() && !audioAction->isEnabled(), "lighting starts locked");
+    select->choose("Audio reactive");
     audioAction->trigger();
     rotation->setChecked(false);
-    check(select->currentIndex() == 0 && rotation->isChecked() && !QFile::exists(framePath) && !QFile::exists(grantPath),
+    check(select->current() == "Off" && rotation->isChecked() && !QFile::exists(framePath) && !QFile::exists(grantPath),
           "locked controls cannot change an effect, change its colors, or open an authorization dialog");
     qputenv("CENTURION_TEST_CANCEL_AUTH", "1");
     access.grant();
-    check(waitFor([&] { return !access.pending(); }) && !access.granted() && !select->isEnabled(),
+    check(waitFor([&] { return !access.pending(); }) && !access.granted() && !select->enabled(),
           "cancelling authorization leaves both controls locked");
     qunsetenv("CENTURION_TEST_CANCEL_AUTH");
     access.grant();
@@ -288,74 +326,70 @@ print('{"ok":true,"frames":1}', flush=True)
     {
         ReactiveLighting restored(access);
         QWidget page;
-        auto *choice = restored.controls(&page)->findChild<QCheckBox *>();
+        auto *choice = restored.liveEffectsPage(&page)->findChild<QCheckBox *>(QStringLiteral("rotateColors"));
         check(choice && !choice->isChecked(), "original colours preference survives a relaunch");
     }
     rotation->click();
-    check(select && select->currentIndex() == 0, "live lighting is off at startup");
+    check(select && select->current() == "Off", "live lighting is off at startup");
     check(!QFile::exists(testDirectory + "/frame"), "no capture before opt-in");
     audioAction->trigger();
     check(waitFor([] { return QFile::exists(testDirectory + "/frame"); }), "audio flows to helper in lamp format");
-    check(select->currentIndex() == 1, "audio mode selected");
+    check(select->current() == "Audio reactive", "audio mode selected");
     check(saved() == "audio", "the running effect is remembered");
     check(audioAction->isChecked(), "tray marks the running effect");
     check(waitFor([&] {
         for (auto *label : parent.findChildren<QLabel *>())
-            if (label->text().startsWith("Waiting for sound")) return true;
+            if (label->text().contains("Waiting for sound")) return true;
         return false;
     }), "silent playback is distinguished from startup or a helper error");
     for (const char *name : {"Sound loom", "Stereo wings", "Cross echo", "Vinyl groove", "Pendulum",
                              "Chord garden", "Rhythm weave", "Audio reactive"}) {
-        const int index = select->findText(QString::fromLatin1(name));
-        check(index >= 0, "audio effect listed");
-        select->activated(index);
-        check(select->currentIndex() == index && !QFile::exists(testDirectory + "/eof"),
+        select->choose(QString::fromLatin1(name));
+        check(select->current() == QLatin1String(name) && !QFile::exists(testDirectory + "/eof"),
               "switch audio effects without closing the existing stream");
-        if (index == select->findText("Sound loom")) check(saved() == "sound-loom", "a switched effect is remembered");
+        if (QLatin1String(name) == QLatin1String("Sound loom")) check(saved() == "sound-loom", "a switched effect is remembered");
     }
-    select->activated(2);
-    check(select->currentIndex() == 1, "a second capture cannot replace a live session");
+    select->choose("Screen color sync");
+    check(select->current() == "Audio reactive", "an effect this computer cannot capture does not replace the running one");
     check(saved() == "audio", "a refused choice is not remembered");
     access.release();
-    check(!select->isEnabled() && !rotation->isEnabled() && !audioAction->isEnabled() && live.actions().first()->isEnabled(),
+    check(!select->enabled() && !rotation->isEnabled() && !audioAction->isEnabled() && live.actions().first()->isEnabled(),
           "releasing rights locks effect changes but still offers Off");
-    select->activated(select->findText("Sound loom"));
+    select->choose("Sound loom");
     waitFor([] { return false; }, 250);
-    check(select->currentIndex() == 1 && saved() == "audio" && !QFile::exists(eofPath),
+    check(select->current() == "Audio reactive" && saved() == "audio" && !QFile::exists(eofPath),
           "a user-owned stream continues after release without permitting a different effect");
     live.actions().first()->trigger();
     check(waitFor([&] { return QFile::exists(eofPath); }),
           "Off closes the stream and restores the stored hardware lighting while locked");
     grant();
-    check(waitFor([&] { return select->isEnabled(); }), "Off waits for a graceful helper exit");
-    check(select->currentIndex() == 0, "capture mode resets after stop");
+    check(waitFor([&] { return select->enabled(); }), "Off waits for a graceful helper exit");
+    check(select->current() == "Off", "capture mode resets after stop");
     check(saved() == "off", "Off is remembered");
     check(QFile::remove(framePath) && QFile::remove(eofPath) && QFile::remove(streamStart), "reset stream markers");
     qputenv("CENTURION_TEST_DELAY_STREAM", "1");
-    select->activated(1);
+    select->choose("Audio reactive");
     check(waitFor([&] { return QFile::exists(testDirectory + "/stream-pending"); }), "live effect is waiting for the helper");
     access.release();
     grant();
     QFile streamReady(testDirectory + "/stream-ready");
     check(streamReady.open(QIODevice::WriteOnly), "finish the simulated stream authorization");
     streamReady.close();
-    check(waitFor([&] { return select->isEnabled(); }) && !QFile::exists(streamStart) && !QFile::exists(framePath),
+    check(waitFor([&] { return select->enabled(); }) && !QFile::exists(streamStart) && !QFile::exists(framePath),
           "late approval cannot start a stream after release, even after a new grant");
     qunsetenv("CENTURION_TEST_DELAY_STREAM");
     QString failure;
     QObject::connect(&controller, &ReactiveLighting::failed, &parent, [&](const QString &message) { failure = message; });
     qputenv("CENTURION_TEST_CANCEL_AUTH", "1");
-    select->activated(1);
-    check(waitFor([&] { return !failure.isEmpty() && select->isEnabled(); }), "cancelled authorization returns to Off");
-    check(failure.contains("cancelled or denied") && select->currentIndex() == 0 && !QFile::exists(framePath) && saved() == "off",
+    select->choose("Audio reactive");
+    check(waitFor([&] { return !failure.isEmpty() && select->enabled(); }), "cancelled authorization returns to Off");
+    check(failure.contains("cancelled or denied") && select->current() == "Off" && !QFile::exists(framePath) && saved() == "off",
           "cancelled authorization reports its cause without streaming");
     qunsetenv("CENTURION_TEST_CANCEL_AUTH");
 
-    const int resource = select->findText("Resource Reactive");
-    check(resource >= 0, "resource effect is listed");
     QFile::remove(streamStart);
     qputenv("CENTURION_TEST_DELAY_STATUS", "1");
-    select->activated(resource);
+    startResource->click();
     check(waitFor([&] { return QFile::exists(streamStart); }), "authorized helper accepted start");
     access.release();
     QFile statusReady(testDirectory + "/status-ready");
@@ -365,28 +399,36 @@ print('{"ok":true,"frames":1}', flush=True)
     check(waitFor([&] {
         QFile frame(framePath);
         return frame.open(QIODevice::ReadOnly) && frame.readAll() == "ffffff\n";
-    }) && saved() == "resource-reactive" && !rotation->isEnabled(), "resource effect streams fixed white and is remembered");
+    }) && saved() == "resource-reactive" && !rotation->isEnabled(), "Resource Reactive streams its background where no gauge has keys and is remembered");
     access.release();
-    check(select->currentText() == "Resource Reactive" && !QFile::exists(eofPath), "resource effect persists in a locked session");
+    check(resourceOn() && !QFile::exists(eofPath), "resource effect persists in a locked session");
     live.actions().first()->trigger();
     check(waitFor([&] { return QFile::exists(eofPath); }), "resource effect restores on EOF");
     grant();
-    check(waitFor([&] { return select->isEnabled(); }), "the resource stream has stopped");
+    check(waitFor([&] { return select->enabled(); }), "the resource stream has stopped");
     check(QFile::remove(framePath) && QFile::remove(eofPath), "reset resource markers");
 
-    const int effect = select->findText("Spiral rainbow");
-    check(effect >= 0, "LampArray effect is available in the live lighting menu");
-    select->activated(effect);
+    select->choose("Spiral rainbow");
     check(waitFor([&] { return QFile::exists(framePath); }), "audio spiral streams silence through the playback monitor");
-    select->activated(0);
-    check(waitFor([&] { return QFile::exists(eofPath) && select->isEnabled(); }), "effect restores on EOF");
+    // Another input: the sound effect stops and Resource Reactive starts on a new stream, in one click.
+    check(QFile::remove(framePath) && QFile::remove(streamStart), "reset markers before switching inputs");
+    startResource->click();
+    check(waitFor([&] {
+        QFile frame(framePath);
+        return QFile::exists(eofPath) && QFile::exists(streamStart) && frame.open(QIODevice::ReadOnly)
+            && frame.readAll() == "ffffff\n";
+    }) && resourceOn() && saved() == "resource-reactive",
+          "a sound effect switches straight to Resource Reactive");
+    check(QFile::remove(eofPath), "reset the switch marker");
+    select->choose("Off");
+    check(waitFor([&] { return QFile::exists(eofPath) && select->enabled(); }), "effect restores on EOF");
 
     check(QFile::remove(framePath) && QFile::remove(eofPath), "reset markers before testing an older helper");
     qputenv("CENTURION_TEST_OLD_LIGHTING_HELPER", "1");
-    select->activated(resource);
+    startResource->click();
     check(waitFor([&] { return QFile::exists(framePath); }), "old helper supports a live effect while unlocked");
     access.release();
-    check(waitFor([&] { return QFile::exists(eofPath); }) && select->currentIndex() == 0,
+    check(waitFor([&] { return QFile::exists(eofPath); }) && select->current() == "Off",
           "a helper without privilege-drop confirmation stops after release");
     qunsetenv("CENTURION_TEST_OLD_LIGHTING_HELPER");
     grant();
@@ -399,15 +441,16 @@ print('{"ok":true,"frames":1}', flush=True)
         LightingAccess launchAccess;
         ReactiveLighting relaunched(launchAccess);
         QWidget page;
-        auto *choice = relaunched.controls(&page)->findChild<QComboBox *>();
+        const Effects effects{relaunched.liveEffectsPage(&page)};
+        const Effects *choice = &effects;
         relaunched.restoreSaved();
         waitFor([] { return false; }, 1200);
-        check(!QFile::exists(framePath) && !choice->isEnabled(), "a saved effect never starts while locked");
+        check(!QFile::exists(framePath) && !choice->enabled(), "a saved effect never starts while locked");
         launchAccess.grant();
         check(waitFor([&] { return QFile::exists(framePath); }), "the saved effect resumes after unlocking");
-        check(choice->currentText() == "Spiral rainbow", "the restored effect is shown as selected");
-        choice->activated(0);
-        check(waitFor([&] { return QFile::exists(eofPath) && choice->isEnabled(); }), "a restored effect stops on Off");
+        check(choice->current() == "Spiral rainbow", "the restored effect is shown as selected");
+        choice->choose("Off");
+        check(waitFor([&] { return QFile::exists(eofPath) && choice->enabled(); }), "a restored effect stops on Off");
         check(saved() == "off", "Off after a restore is remembered");
     }
 
@@ -418,11 +461,12 @@ print('{"ok":true,"frames":1}', flush=True)
     {
         ReactiveLighting relaunched(access);
         QWidget page;
-        auto *choice = relaunched.controls(&page)->findChild<QComboBox *>();
+        const Effects effects{relaunched.liveEffectsPage(&page)};
+        const Effects *choice = &effects;
         relaunched.restoreSaved();
-        choice->activated(0);
+        choice->choose("Off");
         waitFor([] { return false; }, 1800);
-        check(!QFile::exists(framePath) && saved() == "off" && choice->currentIndex() == 0, "Off cancels a pending restore");
+        check(!QFile::exists(framePath) && saved() == "off" && choice->current() == "Off", "Off cancels a pending restore");
     }
 
     // At login the sound server may come up after Centurion: the restore tries again, quietly.
@@ -432,7 +476,8 @@ print('{"ok":true,"frames":1}', flush=True)
     {
         ReactiveLighting relaunched(access);
         QWidget page;
-        auto *choice = relaunched.controls(&page)->findChild<QComboBox *>();
+        const Effects effects{relaunched.liveEffectsPage(&page)};
+        const Effects *choice = &effects;
         QString notice;
         QObject::connect(&relaunched, &ReactiveLighting::failed, &page, [&](const QString &message) { notice = message; });
         relaunched.restoreSaved();
@@ -440,9 +485,9 @@ print('{"ok":true,"frames":1}', flush=True)
         QFile runs(testDirectory + "/parec-runs");
         check(runs.open(QIODevice::ReadOnly) && runs.readAll() == "11", "one retry after the first failure");
         check(notice.isEmpty(), "a retried restore does not raise a notification");
-        check(choice->currentIndex() == 1 && saved() == "audio", "the retried restore runs the saved effect");
-        choice->activated(0);
-        check(waitFor([&] { return QFile::exists(eofPath) && choice->isEnabled(); }), "the retried stream stops on Off");
+        check(choice->current() == "Audio reactive" && saved() == "audio", "the retried restore runs the saved effect");
+        choice->choose("Off");
+        check(waitFor([&] { return QFile::exists(eofPath) && choice->enabled(); }), "the retried stream stops on Off");
     }
     qunsetenv("CENTURION_TEST_PAREC_FAILURES");
 }

@@ -168,7 +168,7 @@ Apply when finished — do not apply in a loop (writes go to non-volatile memory
 
 **4-zone RGB keyboards** (older Legion 5 / LOQ / IdeaPad Gaming) get a smaller Lighting tab: effect (static, breath, wave, smooth), brightness, speed and four zone colours, then **Apply**. The keyboard cannot be read back, so the tab shows what it applied last.
 
-On keyboards with a supported **LampArray** interface, use **Live lighting** in the Lighting tab or the **Keyboard Lighting** tray menu.
+On keyboards with a supported **LampArray** interface the Lighting tab has three sections under the keyboard controls: **Profile editor** (the effects stored in the keyboard), **Live effects** and **Resource Reactive**; it opens on the section used last. 4-zone keyboards show **Zones** in place of the profile editor. Live effects are also in the **Keyboard Lighting** tray menu.
 An active effect continues after you release administrator rights or close the window to the tray. To change the effect or edit it, unlock keyboard lighting again. **Live effects off** restores the built-in effect and clears the saved choice. Quitting Centurion restores the built-in effect. Centurion can resume the saved effect after you unlock lighting at the next launch.
 
 - No key goes dark while an effect runs: a key the effect leaves unlit glows dimly in the complement of the colour the
@@ -186,9 +186,10 @@ An active effect continues after you release administrator rights or close the w
 - **Chord garden** grows coloured stems from sustained pitch classes detected in playback. **Rhythm weave** uses the bass pulse to estimate a four-beat cycle and highlights repeated hits in gold and new hits in purple.
 - **Panoramic compass** follows broad horizontal or vertical screen motion. **Scene curtain** wipes to the new palette on large image changes. **Ink contour** traces strong contrast edges, **Shadow theatre** darkens silhouettes against brighter areas, and **Depth of field** lights regions with strong local detail.
 - **Spiral rainbow** rotates two bright arms around the keyboard center. Per-key profile editors also offer the firmware's **Spiral rainbow** effect.
-- **Resource Reactive** shows selected sensor readings and battery charge on a white keyboard. Use **Choose keys** beside a source to select groups or individual keys. An empty selection leaves that indicator off. Centurion assigns contrasting tones to nearby indicators. The stronger shade shows the current level on that indicator's keys.
+- **Sensor graph over the effect** (Live effects): columns of key pairs that rise with temperatures, CPU or AMD GPU load, memory use or disk activity, drawn over any running sound or screen effect; the battery charge can fill the numpad.
+- **Resource Reactive** has its own section: the keyboard becomes a set of gauges over a background colour (white unless changed under **Background**). **Add source…** adds an indicator (CPU load, AMD GPU load, memory use, a disk's activity, a temperature or the battery charge); then click keys on the keyboard, drag across several, or use the group buttons (number row, letters, function keys, numpad, arrows) to give it keys. Clicking a key the indicator has takes it away; a key belongs to one indicator. Its keys fill from the bottom row up and left to right, like a level meter (green → yellow → red), the battery in the colour of its charge; numbers on the keys show the order. Set the range of each indicator on its card; **Smooth** lets the gauges glide. Keys of an indicator without a reading glow dimly in its colour. A first start shows CPU load on the number row and memory use on Q–P. Ctrl+wheel zooms the keyboard, a double click beside the keys fits it again.
 - Legion Gen 10 (048D:C193): the keyboard accepts live frames but shows them only when **Dynamic Lighting** is enabled in the BIOS; with it off the stored effect keeps running.
-- Switch between effects using the same input directly. Choose **Off** before switching between audio, screen and Resource Reactive. Live frames stay in memory.
+- Choose another effect at any time. An effect that uses the same input (sound or screen) takes over at once; one on another input (or Resource Reactive) starts after the running one has stopped, so the stored effect shows for a moment. Live frames stay in memory.
 
 ## 9. Health
 

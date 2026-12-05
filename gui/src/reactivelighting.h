@@ -1,6 +1,8 @@
 #pragma once
 
 #include "lightingframes.h"
+#include "lightingsources.h"
+#include "resourcereactive.h"
 #include "sensorgraph.h"
 #include <QElapsedTimer>
 #include <QObject>
@@ -18,7 +20,10 @@ class ReactiveLighting : public QObject {
 public:
     explicit ReactiveLighting(LightingAccess &access, QObject *parent = nullptr);
     ~ReactiveLighting() override;
-    QWidget *controls(QWidget *parent);
+    /// The Live effects section: the effect gallery, rotation, status and the sensor graph over the effects.
+    QWidget *liveEffectsPage(QWidget *parent);
+    /// The Resource Reactive section: start / stop, its gauges and the keys they use.
+    QWidget *resourcePage(QWidget *parent);
     void addMenuActions(QMenu *menu);
     /// Resumes the last effect after the user unlocks keyboard lighting.
     void restoreSaved();
@@ -40,7 +45,7 @@ private:
     double frameSeconds();
     std::optional<double> paletteTurns() const;
     void renderAudio();
-    bool submitFrame(const QByteArray &frame);
+    bool submitFrame(const QByteArray &frame, bool sensorGraph = true);
     void captureScreen();
     void startPortal();
     void screenImage(const QImage &image);
@@ -50,6 +55,8 @@ private:
     bool screenAvailable() const;
     bool modeAvailable(Mode mode) const;
     bool canSelect(Mode mode) const;
+    void startPending();
+    QWidget *statusLine(QWidget *parent);
     QList<QPair<Mode, QString>> modes() const;
     bool stopping() const {
         return mode_ == Mode::Off &&
@@ -59,7 +66,9 @@ private:
     Q_SIGNAL void changed();
 
     LightingAccess &access_;
+    LightingSources *const sources_;
     SensorGraph *const graph_;
+    ResourceReactive *const resource_;
     QProcess *const helper_ = new QProcess;
     QProcess audio_;
     QTimer startup_;
@@ -83,6 +92,8 @@ private:
     QString status_;
     Mode mode_ = Mode::Off;
     Mode saved_ = Mode::Off;
+    /// An effect that needs another input than the running one: started once the running one has stopped.
+    Mode pending_ = Mode::Off;
     int restoreAttempts_ = 0;
     quint64 streamSession_ = 0; // Lighting access session that authorized start.
     bool userStream_ = false;

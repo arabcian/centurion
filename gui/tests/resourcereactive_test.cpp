@@ -1,0 +1,259 @@
+#include "../src/resourcereactive.h"
+#include "../src/lampcanvas.h"
+#include "../src/lightingaccess.h"
+#include "../src/privileged.h"
+
+#include <QApplication>
+#include <QElapsedTimer>
+#include <QFrame>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QMutex>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QThread>
+#include <QToolButton>
+#include <cstdlib>
+#include <iostream>
+
+// Administrator authorization always succeeds here; Resource Reactive never reaches a helper itself.
+namespace privileged {
+QString helperPath(const QString &name) { return name; }
+QString Result::message() const { return error; }
+void runUntilExit(const QString &, const QJsonObject &, QObject *context, Callback callback, int,
+                  std::function<void()>, std::uint64_t) {
+    QMetaObject::invokeMethod(context, [callback] { callback({true, {{"ok", true}}, {}}); }, Qt::QueuedConnection);
+}
+}
+
+static QMutex readingsLock;
+static std::optional<double> cpuTemperature;
+namespace sysinfo {
+QList<TemperatureSensor> temperatureSensors() {
+    const QMutexLocker lock(&readingsLock);
+    return {{"pci/k10temp/temp1", "k10temp", "Tctl", cpuTemperature}};
+}
+BatteryState batteryState() { return {}; }
+}
+static void setTemperature(std::optional<double> celsius) {
+    const QMutexLocker lock(&readingsLock);
+    cpuTemperature = celsius;
+}
+
+static void check(bool ok, const char *message) {
+    if (ok) return;
+    std::cerr << "FAIL: " << message << '\n';
+    std::exit(1);
+}
+
+using namespace resourcereactive;
+
+// The number row 1–4 over Q W E R (lamps 0–3 and 4–7).
+constexpr int One = 0x1e, Two = 0x1f, Three = 0x20, Q = 0x14, W = 0x1a, E = 0x08;
+static QJsonObject keyboard() {
+    QJsonArray map;
+    constexpr int pitch = 19000;
+    const int numbers[] = {One, Two, Three, 0x21}, letters[] = {Q, W, E, 0x15};
+    for (int i = 0; i < 4; ++i) map.append(QJsonArray{i, i * pitch, 0, numbers[i]});
+    for (int i = 0; i < 4; ++i) map.append(QJsonArray{4 + i, int((i + 0.5) * pitch), pitch, letters[i]});
+    return {{"lamps", 8}, {"layout", map}, {"min_update_us", 32000}};
+}
+
+static QByteArray encoded(QRgb color) {
+    QByteArray one("000000\n");
+    lighting::overlay(one, {{0, color}});
+    return one.left(6);
+}
+
+static QByteArray lampAt(const QByteArray &frame, int lamp) { return frame.mid(lamp * 6, 6); }
+
+// Composes frames like the live stream does until `done` holds (readings arrive every 500 ms).
+static QByteArray run(ResourceReactive &rr, const std::function<bool(const QByteArray &)> &done, int limit = 4000) {
+    QElapsedTimer timeout;
+    timeout.start();
+    QByteArray frame;
+    do {
+        frame = rr.compose();
+        QCoreApplication::processEvents();
+        QThread::msleep(25);
+    } while (!done(frame) && timeout.elapsed() < limit);
+    return frame;
+}
+
+int main(int argc, char **argv) {
+    QApplication app(argc, argv);
+
+    // ── the pieces ──
+    check(level(50, 0, 100) == 0.5 && level(-5, 0, 100) == 0 && level(200, 0, 100) == 1 && level(5, 10, 10) == 0,
+          "level clamps to 0–1 and survives an empty range");
+    check(levelColor(0, false) == qRgb(0x16, 0xc4, 0x5a) && levelColor(1, false) == qRgb(0xe8, 0x26, 0x2e),
+          "loads run from green to red");
+    check(levelColor(1, true) == qRgb(0x16, 0xc4, 0x5a) && levelColor(0, true) == qRgb(0xe8, 0x26, 0x2e),
+          "the battery runs the other way");
+    check(blend(qRgb(0, 0, 0), qRgb(200, 100, 50), 0.5) == qRgb(100, 50, 25) && blend(1, 2, 7) == qRgb(0, 0, 2),
+          "blend is linear and clamped");
+
+    const auto parsed = fromJson(QJsonDocument::fromJson(R"({"preset":"instant","background":"#102030","indicators":[
+        {"id":"cpu/usage","low":10,"high":90,"keys":[30,31,31,0,-4]},
+        {"id":"memory/usage","low":50,"high":20,"keys":[31,20]},
+        {"id":"cpu/usage","keys":[40]},
+        {"id":"","keys":[41]},
+        {"id":"pci/k10temp/temp1","low":30,"high":95,"keys":[]}]})").object());
+    check(!parsed.smooth && parsed.background == qRgb(0x10, 0x20, 0x30), "preset and background load");
+    check(parsed.indicators.size() == 3, "a repeated or unnamed source is dropped");
+    check(parsed.indicators[0] == Indicator{"cpu/usage", 10, 90, {30, 31}}, "keys are deduplicated, invalid ones dropped");
+    check(parsed.indicators[1] == Indicator{"memory/usage", 0, 100, {20}},
+          "an inverted range falls back to the default; a shared key stays with the first indicator");
+    check(parsed.indicators[2] == Indicator{"pci/k10temp/temp1", 30, 95, {}}, "temperatures keep their range");
+    check(fromJson(toJson(parsed)) == parsed, "settings survive a round trip");
+    check(fromJson({}).smooth && fromJson({}).background == qRgb(255, 255, 255) && fromJson({}).indicators.isEmpty(),
+          "empty settings: smooth, white, no indicators");
+
+    const auto migrated = migrate(QJsonDocument::fromJson(R"({"preset":"smooth","battery":true,"battery_keys":[98,30],
+        "sensors":[{"id":"pci/k10temp/temp1","low":45,"high":85,"resource_keys":[30,31]},{"id":"pci/nvme/temp1"}]})").object());
+    check(migrated && migrated->smooth && migrated->indicators.size() == 2
+              && migrated->indicators[0] == Indicator{"pci/k10temp/temp1", 45, 85, {30, 31}}
+              && migrated->indicators[1] == Indicator{"battery/charge", 0, 100, {98}},
+          "the first version's keys are taken over, each key kept once");
+    check(!migrate(QJsonDocument::fromJson(R"({"battery":false,"battery_keys":[98]})").object()),
+          "nothing to take over from a hidden battery or a graph without keys");
+    const Config standard = defaults();
+    check(standard.indicators.size() == 2 && standard.indicators[0].id == "cpu/usage" && standard.indicators[0].keys.size() == 10
+              && standard.indicators[1].id == "memory/usage" && standard.indicators[1].keys.size() == 10,
+          "defaults: CPU load on the number row, memory use on Q–P");
+
+    const auto layout = lighting::streamLayout(keyboard());
+    const auto caps = lampcanvas::keys(layout);
+    check(caps.size() == 8, "one cap per key");
+    check(fillOrder(caps, {Two, One, W, Q}) == QList<QVector<int>>{{4}, {5}, {0}, {1}},
+          "gauges fill the bottom row first, left to right");
+    check(fillOrder(caps, {0x99}).isEmpty(), "unknown keys are skipped");
+
+    const QRgb white = qRgb(255, 255, 255), idle = idleColor(lampcanvas::identity(0).rgb());
+    auto colors = paint(layout, {{{4}, {5}, {0}, {1}}}, {2.5}, {false}, white);
+    check(colors[4] == levelColor(0.125, false) && colors[5] == levelColor(0.375, false), "filled keys take their place's colour");
+    check(colors[0] == blend(idle, levelColor(0.625, false), 0.5), "the key the level ends in is filled in part");
+    check(colors[1] == idle && colors[2] == white && colors[7] == white, "the rest of the gauge idles, other keys keep the background");
+    colors = paint(layout, {{{4}}}, {0.3}, {false}, white);
+    check(colors[4] == blend(idle, levelColor(0.3, false), 0.3), "a lone key shows the level's colour");
+    colors = paint(layout, {{{4}, {5}, {0}, {1}}}, {3.0}, {true}, white);
+    check(colors[4] == levelColor(0.75, true) && colors[0] == levelColor(0.75, true) && colors[1] == idleColor(lampcanvas::identity(0).rgb()),
+          "the battery's keys all show the charge colour");
+    colors = paint(layout, {{{4}, {5}}}, {std::nullopt}, {false}, white);
+    check(colors[4] == idle && colors[5] == idle, "without a reading the gauge only shows where it is");
+
+    // ── the effect ──
+    QTemporaryDir temp;
+    check(temp.isValid(), "create fixture directory");
+    qputenv("XDG_CONFIG_HOME", temp.path().toUtf8());
+    QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+    check(settings.fileName().startsWith(temp.path()), "settings stay in the fixture directory");
+    settings.setValue("lighting/lamp_layout", QJsonDocument(keyboard()).toJson(QJsonDocument::Compact));
+    settings.setValue("lighting/sensor_graph", QJsonDocument::fromJson(R"({"preset":"instant","sensors":[
+        {"id":"pci/k10temp/temp1","low":40,"high":80,"resource_keys":[20,26,30,31]}]})").toJson(QJsonDocument::Compact));
+    settings.sync();
+    LightingAccess access;
+    access.grant();
+    QCoreApplication::processEvents();
+    check(access.granted(), "fixture authorization");
+    LightingSources sources;
+    auto rr = std::make_unique<ResourceReactive>(access, sources);
+    check(rr->config().indicators.size() == 1 && rr->config().indicators[0] == Indicator{"pci/k10temp/temp1", 40, 80, {20, 26, 30, 31}}
+              && !rr->config().smooth,
+          "the first version's settings are taken over");
+    settings.sync();
+    check(settings.contains("lighting/resource_reactive"), "and saved under Resource Reactive's own key");
+    check(rr->layout().lamps.size() == 8, "the saved layout loads");
+
+    setTemperature(60);  // half way: Q and W
+    const auto full = [](double place) { return encoded(levelColor(place, false)); };
+    QByteArray frame = run(*rr, [&](const QByteArray &f) { return lampAt(f, 4) == full(0.125); });
+    check(lampAt(frame, 4) == full(0.125) && lampAt(frame, 5) == full(0.375), "60 °C on 40–80: the bottom row fills");
+    check(lampAt(frame, 0) == encoded(idle) && lampAt(frame, 1) == encoded(idle), "the keys above wait in the gauge's tint");
+    check(lampAt(frame, 2) == encoded(white) && lampAt(frame, 6) == encoded(white), "every other key shows the background");
+    setTemperature(65);
+    frame = run(*rr, [&](const QByteArray &f) { return lampAt(f, 0) != encoded(idle); });
+    check(lampAt(frame, 0) == encoded(blend(idle, levelColor(0.625, false), 0.5)) && lampAt(frame, 1) == encoded(idle),
+          "65 °C: the third key half filled");
+
+    // Smooth: the gauge glides to a new reading instead of jumping.
+    rr->setSmooth(true);
+    setTemperature(80);
+    QElapsedTimer waited;
+    waited.start();
+    while ((!sources.reading("pci/k10temp/temp1") || sources.reading("pci/k10temp/temp1")->value != 80) && waited.elapsed() < 3000) {
+        rr->compose();
+        QCoreApplication::processEvents();
+        QThread::msleep(10);
+    }
+    frame = rr->compose();
+    check(lampAt(frame, 1) != full(0.875), "Smooth does not jump to the new reading");
+    frame = run(*rr, [&](const QByteArray &f) { return lampAt(f, 1) == full(0.875); }, 8000);
+    check(lampAt(frame, 1) == full(0.875), "Smooth reaches it");
+    rr->setSmooth(false);
+
+    // Lost data: the gauge goes back to its tint.
+    setTemperature(std::nullopt);
+    frame = run(*rr, [&](const QByteArray &f) { return lampAt(f, 4) == encoded(idle); }, 6000);
+    check(lampAt(frame, 4) == encoded(idle) && lampAt(frame, 1) == encoded(idle), "a lost reading leaves the gauge idle");
+    setTemperature(60);
+
+    // Editing: one owner per key; locked lighting refuses every edit.
+    rr->addIndicator("memory/usage");
+    check(rr->config().indicators.size() == 2 && rr->selected() == 1, "a new indicator is selected for its keys");
+    rr->assign(Q, true);
+    check(rr->config().indicators[1].keys == QList<int>{Q} && !rr->config().indicators[0].keys.contains(Q),
+          "a key moves to the selected indicator");
+    rr->toggleKeys({E, Three});
+    check(rr->config().indicators[1].keys == QList<int>{Q, E, Three}, "a group adds its keys");
+    rr->toggleKeys({E, Three});
+    check(rr->config().indicators[1].keys == QList<int>{Q}, "and takes them away when it has them all");
+    rr->setRange("memory/usage", 20, 10);
+    rr->setRange("memory/usage", 10, 101);
+    check(rr->config().indicators[1].low == 0 && rr->config().indicators[1].high == 100, "invalid ranges are refused");
+    rr->setRange("memory/usage", 10, 60);
+    check(rr->config().indicators[1].low == 10 && rr->config().indicators[1].high == 60, "a valid range is kept");
+    rr->setBackground(qRgba(1, 2, 3, 4));
+    check(rr->config().background == qRgb(1, 2, 3), "the background is opaque");
+    access.release();
+    QCoreApplication::processEvents();
+    const Config locked = rr->config();
+    rr->assign(W, true);
+    rr->removeIndicator("memory/usage");
+    rr->setBackground(white);
+    check(rr->config() == locked, "edits are refused while keyboard lighting is locked");
+    access.grant();
+    QCoreApplication::processEvents();
+
+    // The page: cards for the indicators, keys picked on the keyboard.
+    {
+        QWidget host;
+        auto *page = rr->page(&host, new QWidget);
+        host.resize(1400, 700);
+        host.show();
+        QCoreApplication::processEvents();
+        auto *canvas = page->findChild<LampCanvas *>(QStringLiteral("rrCanvas"));
+        check(canvas && canvas->hasLayout() && canvas->keyCaps().size() == 8, "the keyboard is drawn from the layout");
+        check(page->findChildren<QFrame *>(QStringLiteral("rrIndicator")).size() == 2, "one card per indicator");
+        Q_EMIT canvas->keyPressed(W);
+        check(rr->config().indicators[1].keys == QList<int>{Q, W}, "clicking a key gives it to the selected indicator");
+        Q_EMIT canvas->keyPressed(Q);
+        Q_EMIT canvas->keyDragged(W);
+        check(rr->config().indicators[1].keys.isEmpty(), "a drag that began on a chosen key takes keys away");
+        page->findChild<QToolButton *>(QStringLiteral("remove:memory/usage"))->click();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        check(rr->config().indicators.size() == 1 && page->findChildren<QFrame *>(QStringLiteral("rrIndicator")).size() == 1,
+              "removing an indicator removes its card");
+    }
+
+    // A relaunch keeps everything; with nothing saved anywhere the defaults are used.
+    const Config saved = rr->config();
+    rr.reset();
+    check(ResourceReactive(access, sources).config() == saved, "settings survive a relaunch");
+    settings.remove("lighting/resource_reactive");
+    settings.remove("lighting/sensor_graph");
+    settings.sync();
+    check(ResourceReactive(access, sources).config() == defaults(), "a first start uses the defaults");
+    std::cout << "resourcereactive: ok\n";
+    return 0;
+}

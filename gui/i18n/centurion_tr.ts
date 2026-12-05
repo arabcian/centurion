@@ -5192,7 +5192,31 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
             <source>Writing new values (undervolt, curves, power limits, kernel tunables) needs the PIN. Click to unlock.</source>
             <translation>Yeni değer yazmak (undervolt, eğriler, güç sınırları, çekirdek ayarları) PIN gerektirir. Kilidi açmak için tıklayın.</translation>
         </message>
-    </context>
+        <message>
+        <source>Live effects</source>
+        <translation>Canlı efektler</translation>
+    </message>
+    <message>
+        <source>Sound and screen effects, sensor columns</source>
+        <translation>Ses ve ekran efektleri, sensör sütunları</translation>
+    </message>
+    <message>
+        <source>Resource Reactive</source>
+        <translation>Kaynağa duyarlı</translation>
+    </message>
+    <message>
+        <source>System load and sensors as key gauges</source>
+        <translation>Sistem yükü ve sensörler tuş göstergeleri olarak</translation>
+    </message>
+    <message>
+        <source>Zones</source>
+        <translation>Bölgeler</translation>
+    </message>
+    <message>
+        <source>Effect, brightness and four zone colours</source>
+        <translation>Efekt, parlaklık ve dört bölge rengi</translation>
+    </message>
+</context>
     <context>
         <name>NetPage</name>
         <message><source>Only observations within 60 s</source><translation>Yalnızca son 60 saniyedeki gözlemler</translation></message>
@@ -29972,6 +29996,14 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>Apply to profile</source>
             <translation>Profile uygula</translation>
         </message>
+    <message>
+        <source>Profile editor</source>
+        <translation>Profil düzenleyici</translation>
+    </message>
+    <message>
+        <source>Effects stored in the keyboard&apos;s six profiles</source>
+        <translation>Klavyenin altı profilinde saklanan efektler</translation>
+    </message>
 </context>
     <context>
         <name>theme</name>
@@ -33348,6 +33380,74 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <source>Screen capture on Wayland needs the GStreamer PipeWire plugin (pipewiresrc).</source>
         <translation>Wayland'da ekran yakalama için GStreamer PipeWire eklentisi (pipewiresrc) gerekir.</translation>
     </message>
+    <message>
+        <source>Running: %1</source>
+        <translation>Çalışıyor: %1</translation>
+    </message>
+    <message>
+        <source>Starting: %1</source>
+        <translation>Başlatılıyor: %1</translation>
+    </message>
+    <message>
+        <source>Switching…</source>
+        <translation>Geçiliyor…</translation>
+    </message>
+    <message>
+        <source>Off: the keyboard shows its stored effect</source>
+        <translation>Kapalı: klavye kayıtlı efektini gösteriyor</translation>
+    </message>
+    <message>
+        <source>Stop the live effect: the keyboard shows its stored effect again.</source>
+        <translation>Canlı efekti durdurur: klavye yeniden kayıtlı efektini gösterir.</translation>
+    </message>
+    <message>
+        <source>Sound effects</source>
+        <translation>Ses efektleri</translation>
+    </message>
+    <message>
+        <source>Sensor graph over the effect</source>
+        <translation>Efektin üzerinde sensör grafiği</translation>
+    </message>
+    <message>
+        <source>Columns of keys that rise with temperatures, loads, memory use or disk activity, drawn over any sound or screen effect.</source>
+        <translation>Sıcaklık, yük, bellek kullanımı ya da disk etkinliğiyle yükselen tuş sütunları; her ses ya da ekran efektinin üzerine çizilir.</translation>
+    </message>
+    <message>
+        <source>Needs parec and a playback monitor.</source>
+        <translation>parec ve bir oynatma izleyicisi gerekir.</translation>
+    </message>
+    <message>
+        <source>Needs X11 or Wayland screen capture support.</source>
+        <translation>X11 ya da Wayland ekran yakalama desteği gerekir.</translation>
+    </message>
+    <message>
+        <source>Unlock keyboard lighting to choose an effect.</source>
+        <translation>Efekt seçmek için klavye aydınlatmasının kilidini açın.</translation>
+    </message>
+    <message>
+        <source>Sound effects · needs parec and a playback monitor</source>
+        <translation>Ses efektleri · parec ve bir oynatma izleyicisi gerekir</translation>
+    </message>
+    <message>
+        <source>Screen effects · needs X11 or Wayland screen capture</source>
+        <translation>Ekran efektleri · X11 ya da Wayland ekran yakalama gerekir</translation>
+    </message>
+    <message>
+        <source>Stop</source>
+        <translation>Durdur</translation>
+    </message>
+    <message>
+        <source>Switch to Resource Reactive</source>
+        <translation>Kaynağa duyarlıya geç</translation>
+    </message>
+    <message>
+        <source>Start Resource Reactive</source>
+        <translation>Kaynağa duyarlıyı başlat</translation>
+    </message>
+    <message>
+        <source>Switching to %1…</source>
+        <translation>%1 efektine geçiliyor…</translation>
+    </message>
 </context>
 <context>
     <name>ScreenPortal</name>
@@ -34472,6 +34572,238 @@ Etkin CPU eğrisi: </translation>
         <source>%n available column position(s).</source>
         <translation>
             <numerusform>Sütun için %n kullanılabilir konum var.</numerusform>
+        </translation>
+    </message>
+</context>
+<context>
+    <name>LightingSources</name>
+    <message>
+        <source>GPU load</source>
+        <translation>GPU yükü</translation>
+    </message>
+    <message>
+        <source>CPU · Load</source>
+        <translation>CPU · Yük</translation>
+    </message>
+    <message>
+        <source>Memory · Usage</source>
+        <translation>Bellek · Kullanım</translation>
+    </message>
+    <message>
+        <source>Battery · Charge</source>
+        <translation>Pil · Şarj</translation>
+    </message>
+    <message>
+        <source>CPU</source>
+        <translation>CPU</translation>
+    </message>
+    <message>
+        <source>Load</source>
+        <translation>Yük</translation>
+    </message>
+    <message>
+        <source>Battery</source>
+        <translation>Pil</translation>
+    </message>
+    <message>
+        <source>Charge</source>
+        <translation>Şarj</translation>
+    </message>
+    <message>
+        <source>Memory</source>
+        <translation>Bellek</translation>
+    </message>
+    <message>
+        <source>Usage</source>
+        <translation>Kullanım</translation>
+    </message>
+    <message>
+        <source>Disk</source>
+        <translation>Disk</translation>
+    </message>
+    <message>
+        <source>%1 activity</source>
+        <translation>%1 etkinliği</translation>
+    </message>
+</context>
+<context>
+    <name>ResourceReactive</name>
+    <message>
+        <source>%1 %</source>
+        <translation>%%1</translation>
+    </message>
+    <message>
+        <source>Number row</source>
+        <translation>Sayı sırası</translation>
+    </message>
+    <message>
+        <source>Letters</source>
+        <translation>Harfler</translation>
+    </message>
+    <message>
+        <source>Function keys</source>
+        <translation>İşlev tuşları</translation>
+    </message>
+    <message>
+        <source>Numpad</source>
+        <translation>Sayısal tuş takımı</translation>
+    </message>
+    <message>
+        <source>Arrow keys</source>
+        <translation>Yön tuşları</translation>
+    </message>
+    <message>
+        <source>Resource Reactive</source>
+        <translation>Kaynağa duyarlı</translation>
+    </message>
+    <message>
+        <source>Response</source>
+        <translation>Tepki</translation>
+    </message>
+    <message>
+        <source>Instant</source>
+        <translation>Anlık</translation>
+    </message>
+    <message>
+        <source>Smooth</source>
+        <translation>Yumuşak</translation>
+    </message>
+    <message>
+        <source>The gauges jump to each new reading.</source>
+        <translation>Göstergeler her yeni ölçüme doğrudan atlar.</translation>
+    </message>
+    <message>
+        <source>The gauges glide to each new reading (one-second time constant).</source>
+        <translation>Göstergeler her yeni ölçüme yumuşakça kayar (bir saniyelik zaman sabiti).</translation>
+    </message>
+    <message>
+        <source>Background</source>
+        <translation>Arka plan</translation>
+    </message>
+    <message>
+        <source>The colour of every key that is not part of a gauge.</source>
+        <translation>Hiçbir göstergeye ait olmayan tuşların rengi.</translation>
+    </message>
+    <message>
+        <source>White</source>
+        <translation>Beyaz</translation>
+    </message>
+    <message>
+        <source>Warm white</source>
+        <translation>Sıcak beyaz</translation>
+    </message>
+    <message>
+        <source>Dim white</source>
+        <translation>Loş beyaz</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Kapalı</translation>
+    </message>
+    <message>
+        <source>Background colour</source>
+        <translation>Arka plan rengi</translation>
+    </message>
+    <message>
+        <source>Indicators</source>
+        <translation>Göstergeler</translation>
+    </message>
+    <message>
+        <source>Add source…</source>
+        <translation>Kaynak ekle…</translation>
+    </message>
+    <message>
+        <source>Add a source, then click keys on the keyboard to make its gauge.</source>
+        <translation>Bir kaynak ekleyin, ardından göstergesini oluşturmak için klavyedeki tuşlara tıklayın.</translation>
+    </message>
+    <message>
+        <source>Keys</source>
+        <translation>Tuşlar</translation>
+    </message>
+    <message>
+        <source>The key layout is read when a live effect starts. Start Resource Reactive once to choose keys.</source>
+        <translation>Tuş düzeni bir canlı efekt başladığında okunur. Tuş seçmek için Kaynağa duyarlıyı bir kez başlatın.</translation>
+    </message>
+    <message>
+        <source>Give these keys to the selected indicator, or take them away if it has them all.</source>
+        <translation>Bu tuşları seçili göstergeye verir; hepsi zaten onundaysa geri alır.</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>Temizle</translation>
+    </message>
+    <message>
+        <source>Take every key away from the selected indicator.</source>
+        <translation>Seçili göstergenin bütün tuşlarını kaldırır.</translation>
+    </message>
+    <message>
+        <source>Fit</source>
+        <translation>Sığdır</translation>
+    </message>
+    <message>
+        <source>Zoom out (Ctrl+wheel)</source>
+        <translation>Uzaklaştır (Ctrl+tekerlek)</translation>
+    </message>
+    <message>
+        <source>Zoom in (Ctrl+wheel)</source>
+        <translation>Yakınlaştır (Ctrl+tekerlek)</translation>
+    </message>
+    <message>
+        <source>Show the whole keyboard (double click beside the keys)</source>
+        <translation>Klavyenin tamamını göster (tuşların yanına çift tıklayın)</translation>
+    </message>
+    <message>
+        <source>Reading the sensors…</source>
+        <translation>Sensörler okunuyor…</translation>
+    </message>
+    <message>
+        <source>Load</source>
+        <translation>Yük</translation>
+    </message>
+    <message>
+        <source>Battery</source>
+        <translation>Pil</translation>
+    </message>
+    <message>
+        <source>Memory</source>
+        <translation>Bellek</translation>
+    </message>
+    <message>
+        <source>Disks</source>
+        <translation>Diskler</translation>
+    </message>
+    <message>
+        <source>Temperatures</source>
+        <translation>Sıcaklıklar</translation>
+    </message>
+    <message>
+        <source>Remove this indicator</source>
+        <translation>Bu göstergeyi kaldır</translation>
+    </message>
+    <message>
+        <source>Range</source>
+        <translation>Aralık</translation>
+    </message>
+    <message>
+        <source>No data</source>
+        <translation>Veri yok</translation>
+    </message>
+    <message>
+        <source>No keys yet</source>
+        <translation>Henüz tuş yok</translation>
+    </message>
+    <message>
+        <source>No indicators yet. Use &lt;b&gt;Add source…&lt;/b&gt; on the left.</source>
+        <translation>Henüz gösterge yok. Soldaki &lt;b&gt;Kaynak ekle…&lt;/b&gt; düğmesini kullanın.</translation>
+    </message>
+    <message>
+        <source>&lt;span style=&apos;color:%1&apos;&gt;●&lt;/span&gt; &lt;b&gt;%2&lt;/b&gt; — click keys to add or remove them, or drag across several. They fill from the bottom row up, left to right.</source>
+        <translation>&lt;span style=&apos;color:%1&apos;&gt;●&lt;/span&gt; &lt;b&gt;%2&lt;/b&gt; — tuş eklemek ya da kaldırmak için tıklayın veya birkaçının üzerinden sürükleyin. Tuşlar alt sıradan yukarı, soldan sağa dolar.</translation>
+    </message>
+    <message numerus="yes">
+        <source>%n key(s)</source>
+        <translation>
+            <numerusform>%n tuş</numerusform>
         </translation>
     </message>
 </context>

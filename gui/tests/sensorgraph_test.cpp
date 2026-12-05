@@ -4,8 +4,6 @@
 
 #include <QApplication>
 #include <QCheckBox>
-#include <QDialog>
-#include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QComboBox>
 #include <QElapsedTimer>
@@ -18,7 +16,6 @@
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QThread>
-#include <QToolButton>
 #include <QTreeWidget>
 #include <cmath>
 #include <cstdlib>
@@ -203,7 +200,8 @@ int main(int argc, char **argv) {
     access.grant();
     QCoreApplication::processEvents();
     check(access.granted(), "fixture authorization");
-    auto graph = std::make_unique<SensorGraph>(access);
+    LightingSources sources;
+    auto graph = std::make_unique<SensorGraph>(access, sources);
     check(graph->columns().size() == slots.size() && graph->drawing(), "saved layout and columns load");
 
     const QByteArray audio = effect(84, "203040"), screen = effect(84, "506070");
@@ -242,63 +240,6 @@ int main(int argc, char **argv) {
     check(toggle && toggle->isChecked(), "the switch shows the graph on");
     toggle->click();
     check(graph->compose(screen) == screen, "switching the graph off leaves the effect on every key in the next frame");
-    graph->setResourceMode(true);
-    const auto white = effect(84, "ffffff");
-    setReadings(35, 35);
-    check(graph->compose(white) == white && graph->resourceBands(0).isEmpty(),
-          "unassigned indicators leave all keys on the background");
-    {
-        QWidget editor;
-        auto *panel = graph->panel(&editor);
-        editor.show();
-        const auto pick = [&](const QString &id) {
-            panel->findChild<QPushButton *>(QStringLiteral("keys:") + id)->click();
-            return panel->findChild<QDialog *>();
-        };
-        const auto key = [](QDialog *dialog, int id) -> QToolButton * {
-            for (auto *button : dialog->findChildren<QToolButton *>())
-                if (button->property("resourceKey").toInt() == id) return button;
-            return nullptr;
-        };
-        auto *dialog = pick("pci/k10temp/temp1");
-        check(dialog && key(dialog, 0x2c) && key(dialog, 0x1e0) && key(dialog, 0x2e0),
-              "the keyboard picker exposes Space and each distinct position of a repeated HID usage");
-        QPushButton *letters = nullptr;
-        for (auto *button : dialog->findChildren<QPushButton *>())
-            if (button->text() == "Letters") letters = button;
-        check(letters, "keyboard groups are offered for the detected keys");
-        letters->click();
-        check(key(dialog, 0x104)->isChecked() && !key(dialog, 0x2c)->isChecked(), "group selects its keys");
-        letters->click();
-        check(!key(dialog, 0x104)->isChecked(), "group can be removed independently");
-        key(dialog, 0x2c)->click();
-        key(dialog, 0x1e0)->click();
-        dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        check(graph->config().sensors[0].resourceKeys == QList<int>{0x2c, 0x1e0},
-              "the picker saves just the chosen keys");
-        frame = run(*graph, white, [&](const QByteArray &f) { return lampAt(f, 60) != lampAt(f, spaceBar); });
-        check(lampAt(frame, 60) != "ffffff" && lampAt(frame, spaceBar) != "ffffff" && lampAt(frame, 61) == "ffffff"
-                  && lampAt(frame, 60) != lampAt(frame, spaceBar),
-              "a low reading fills the first custom key and shades the second with no effect on the adjacent unassigned key");
-        dialog = pick("pci/amdgpu/temp1");
-        check(dialog && !key(dialog, 0x2c)->isEnabled() && key(dialog, 0x2e0)->isEnabled(),
-              "a manual assignment reserves only its own physical keys");
-        key(dialog, 0x2e0)->click();
-        access.release();
-        check(!dialog->isVisible() && graph->config().sensors[1].resourceKeys.isEmpty(),
-              "releasing administrator access cancels the open editor without editing the graph");
-        setReadings(80, 35);
-        frame = run(*graph, white, [&](const QByteArray &f) {
-            return lampAt(f, 60) == lampAt(f, spaceBar) && lampAt(f, 60) != "ffffff";
-        });
-        check(lampAt(frame, 60) == lampAt(frame, spaceBar) && lampAt(frame, 60) != "ffffff",
-              "both selected keys fill at a high reading while the configuration is locked");
-        access.grant();
-        QCoreApplication::processEvents();
-    }
-    graph->setResourceMode(false);
-    check(!toggle->isChecked() && !graph->config().enabled, "resource mode preserves the saved overlay switch");
     toggle->click();
     setReadings(50, 50);
     frame = run(*graph, screen, [&](const QByteArray &f) { return litPairs(f, cpu, blue) == 2; });
@@ -352,8 +293,9 @@ int main(int argc, char **argv) {
     run(*graph, screen, [&](const QByteArray &) { return item("pci/nvme/temp1") != nullptr; });
     check(item("pci/nvme/temp1") && item("pci/nvme/temp1")->text(0) == "nvme" && item("pci/nvme/temp1")->text(2) == "38 °C",
           "sensors are listed by hardware, name and current value");
-    check(item("memory/usage") && list->topLevelItem(0) == item("memory/usage") && item("memory/usage")->text(2).endsWith(" %"),
-          "memory use is listed first, in percent");
+    check(item("cpu/usage") && list->topLevelItem(0) == item("cpu/usage") && !item("battery/charge"),
+          "the CPU load is listed first; the battery has its own switch");
+    check(item("memory/usage") && item("memory/usage")->text(2).endsWith(" %"), "memory use is listed in percent");
     item("pci/nvme/temp1")->setCheckState(0, Qt::Checked);
     check(graph->config().sensors.size() == 3, "checking a sensor adds a column");
     const int ssd = graph->config().sensors[2].slot;
@@ -451,60 +393,6 @@ int main(int argc, char **argv) {
     for (auto *combo : panel->findChildren<QComboBox *>(QStringLiteral("place")))
         for (int i = 0; i < combo->count(); ++i)
             check(graph->usable(combo->itemData(i).toInt()), "every offered column respects the battery reservation");
-    graph->setResourceMode(true);
-    panel->findChild<QPushButton *>(QStringLiteral("batteryKeys"))->click();
-    auto *batteryEditor = panel->findChild<QDialog *>();
-    check(batteryEditor, "Resource Reactive offers a battery key picker");
-    for (auto *key : batteryEditor->findChildren<QToolButton *>()) {
-        const int id = key->property("resourceKey").toInt();
-        if (id == 0x2c) check(!key->isEnabled(), "the battery picker respects manual sensor assignments");
-        if (id == 0x2e0) key->click();
-    }
-    batteryEditor->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
-    check(graph->config().batteryKeys == QList<int>{0x2e0} &&
-              graph->resourceBands(int(graph->config().sensors.size())) == QList<QVector<int>>{{61}},
-          "custom battery keys replace the numpad in Resource Reactive");
-    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    panel->findChild<QPushButton *>(QStringLiteral("batteryKeys"))->click();
-    batteryEditor = panel->findChild<QDialog *>();
-    for (auto *key : batteryEditor->findChildren<QToolButton *>())
-        if (key->isChecked()) key->click();
-    batteryEditor->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
-    check(graph->config().batteryKeys.isEmpty() && graph->resourceBands(int(graph->config().sensors.size())).isEmpty(),
-          "saving zero battery keys leaves the numpad free");
-    // A sensor may take the keys a hidden battery indicator still remembers. Showing the battery again must
-    // not make that sensor vanish: the battery gives the contested keys up.
-    {
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        const int sensorCount = int(graph->config().sensors.size());
-        const auto saveKeys = [&](QPushButton *opener, int usage) {
-            opener->click();
-            auto *dialog = panel->findChild<QDialog *>();
-            check(dialog, "a key picker opens");
-            for (auto *key : dialog->findChildren<QToolButton *>())
-                if (key->property("resourceKey").toInt() == usage) {
-                    check(key->isEnabled(), "the key is free to take");
-                    key->click();
-                }
-            dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Save)->click();
-            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        };
-        saveKeys(panel->findChild<QPushButton *>(QStringLiteral("batteryKeys")), 0x2e0);
-        check(graph->config().batteryKeys == QList<int>{0x2e0}, "the battery remembers its key");
-        batteryBox->click();
-        check(!graph->config().battery, "battery hidden");
-        saveKeys(panel->findChild<QPushButton *>(QStringLiteral("keys:pci/amdgpu/temp1")), 0x2e0);
-        check(graph->config().sensors[1].resourceKeys == QList<int>{0x2e0}, "a sensor takes the hidden battery's key");
-        batteryBox->click();
-        check(graph->config().battery, "battery shown again");
-        check(graph->config().sensors[1].resourceKeys == QList<int>{0x2e0} && !graph->resourceBands(1).isEmpty(),
-              "the sensor that took the key is still drawn");
-        check(graph->config().batteryKeys.isEmpty() && graph->resourceBands(sensorCount).isEmpty(),
-              "the battery lost the contested key and says it needs keys");
-        saveKeys(panel->findChild<QPushButton *>(QStringLiteral("keys:pci/amdgpu/temp1")), 0x2e0);  // unchoose it
-        check(graph->config().sensors[1].resourceKeys.isEmpty(), "the sensor's key is released again");
-    }
-    graph->setResourceMode(false);
 
     {
         const QMutexLocker lock(&readingsLock);
@@ -523,7 +411,7 @@ int main(int argc, char **argv) {
     // Persistence: a new instance (next launch) has the same switch, preset, sensors, places and ranges.
     const Config saved = graph->config();
     graph.reset();
-    SensorGraph relaunched(access);
+    SensorGraph relaunched(access, sources);
     check(relaunched.config() == saved && relaunched.columns().size() == slots.size(), "settings and layout survive a relaunch");
     std::cout << "sensorgraph: ok\n";
     return 0;

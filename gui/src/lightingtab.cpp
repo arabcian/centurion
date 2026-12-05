@@ -4,6 +4,7 @@
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QMessageBox>
+#include "lightingpages.h"
 #include "lightingpreview.h"
 #include "diagsources.h"
 #include "unlock.h"
@@ -459,6 +460,12 @@ LightingTab::LightingTab(LightingAccess &access, QWidget *parent) : QWidget(pare
     QTimer::singleShot(0, this, [this] { reload(); });
 }
 
+void LightingTab::addPage(QWidget *page, const QString &key, const QString &title, const QString &subtitle) {
+    pages_->addPage(page, key, title, subtitle);
+}
+
+void LightingTab::restorePage() { pages_->restore(); }
+
 void LightingTab::buildUi() {
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(8, 6, 8, 6);
@@ -507,6 +514,17 @@ void LightingTab::buildUi() {
     dl->addWidget(reloadBtn_);
     dl->addWidget(detectLayout_);
     root->addWidget(dev);
+
+    // ── sections: the profile editor here; live effects and Resource Reactive join it (addPage) ──
+    pages_ = new LightingPages;
+    root->addWidget(pages_, 1);
+    auto *editorPage = new QWidget;
+    editorPage->setObjectName(QStringLiteral("profileEditorPage"));
+    auto *editor = new QVBoxLayout(editorPage);
+    editor->setContentsMargins(0, 0, 0, 0);
+    editor->setSpacing(6);
+    pages_->addPage(editorPage, QStringLiteral("profiles"), tr("Profile editor"),
+                    tr("Effects stored in the keyboard's six profiles"));
 
     // ── keyboard + effects ──
     auto *mid = new QHBoxLayout;
@@ -655,11 +673,11 @@ void LightingTab::buildUi() {
         work->setStretchFactor(1, 3);
         work->setSizes({750, 350});
         experimentalui::rememberSplitter(work, QStringLiteral("ui/studio/lighting_split"));
-        root->addWidget(new LightingWorkspace(work, kbBox, effectsScroll, fxBox->title()), 1);
+        editor->addWidget(new LightingWorkspace(work, kbBox, effectsScroll, fxBox->title()), 1);
         delete mid; // no widgets are owned by the unused layout in Experimental
     } else {
         mid->addWidget(fxBox);
-        root->addLayout(mid, 1);
+        editor->addLayout(mid, 1);
     }
 
     // ── bottom bar ──
@@ -681,7 +699,7 @@ void LightingTab::buildUi() {
     redo_->setToolTip(tr("Redo a draft effect change; nothing is written to the keyboard."));
     connect(undo_, &QPushButton::clicked, this, [this] { stepEditHistory(-1); });
     connect(redo_, &QPushButton::clicked, this, [this] { stepEditHistory(1); });
-    if (theme::experimentalEnabled()) root->addWidget(budget_);
+    if (theme::experimentalEnabled()) editor->addWidget(budget_);
     else bottom->addWidget(budget_);
     bottom->addStretch(1);
     bottom->addWidget(undo_);
@@ -689,7 +707,7 @@ void LightingTab::buildUi() {
     bottom->addWidget(reset_);
     bottom->addWidget(revert_);
     bottom->addWidget(apply_);
-    root->addLayout(bottom);
+    editor->addLayout(bottom);
     status_ = new QLabel;
     status_->setWordWrap(true);
     root->addWidget(status_);

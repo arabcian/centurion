@@ -19,6 +19,7 @@ class QComboBox;
 class QGroupBox;
 class QHBoxLayout;
 class QLabel;
+class LightingPages;
 class QListWidget;
 class QPushButton;
 class QSlider;
@@ -94,6 +95,10 @@ public:
     void setLightsOn(bool on);  // off = brightness 0; on = last non-zero level
     void reload(bool detectLayout = false);
     bool hasUnappliedChanges() const { return dirty(); }
+    /// Another section beside the profile editor (live effects, Resource Reactive).
+    void addPage(QWidget *page, const QString &key, const QString &title, const QString &subtitle);
+    /// Opens the section the user had open last time.
+    void restorePage();
     /// Something else (scene, tray) changed the device: re-read unless edits are pending.
     void refreshIfClean() { if (ready_ && !busy_ && !dirty()) reload(); }
 
@@ -172,4 +177,5 @@ private:
     QCheckBox *animatePreview_=nullptr;
     QElapsedTimer previewClock_;
     QWidget *layoutEditor_=nullptr, *effectsEditor_=nullptr;
+    LightingPages *pages_ = nullptr;
 };

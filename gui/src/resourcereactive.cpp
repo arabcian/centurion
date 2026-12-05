@@ -1,0 +1,782 @@
+#include "resourcereactive.h"
+#include "lightingaccess.h"
+#include "theme.h"
+
+#include <QButtonGroup>
+#include <QColorDialog>
+#include <QFrame>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QSettings>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QStyle>
+#include <QTimer>
+#include <QToolButton>
+#include <QVBoxLayout>
+#include <algorithm>
+#include <cmath>
+#include <memory>
+
+namespace resourcereactive {
+
+namespace {
+QList<int> parseKeys(const QJsonValue &value) {
+    QList<int> keys;
+    for (const auto &item : value.toArray()) {
+        const int key = item.toInt();
+        if (key > 0 && key <= 0x400ff && (key & 0xff) && !keys.contains(key)) keys.append(key);
+    }
+    return keys;
+}
+
+QJsonArray keyArray(const QList<int> &keys) {
+    QJsonArray out;
+    for (int key : keys) out.append(key);
+    return out;
+}
+
+// The range a source can be set to: percentages 0–100, temperatures -20–150 °C.
+bool validRange(const QString &id, int low, int high) {
+    const bool percent = lightingsources::percentSource(id);
+    return high > low && low >= (percent ? 0 : -20) && high <= (percent ? 100 : 150);
+}
+
+// Each key belongs to one indicator: the first that names it keeps it.
+void dropShared(QList<Indicator> &indicators) {
+    QSet<int> taken;
+    for (Indicator &indicator : indicators) {
+        indicator.keys.removeIf([&](int key) { return taken.contains(key); });
+        for (int key : indicator.keys) taken.insert(key);
+    }
+}
+}
+
+QJsonObject toJson(const Config &config) {
+    QJsonArray indicators;
+    for (const Indicator &i : config.indicators)
+        indicators.append(QJsonObject{{"id", i.id}, {"low", i.low}, {"high", i.high}, {"keys", keyArray(i.keys)}});
+    return {{"indicators", indicators}, {"preset", config.smooth ? "smooth" : "instant"},
+            {"background", QColor(config.background).name()}};
+}
+
+Config fromJson(const QJsonObject &o) {
+    Config config;
+    config.smooth = o.value("preset").toString(QStringLiteral("smooth")) != QLatin1String("instant");
+    const QColor background(o.value("background").toString());
+    if (background.isValid()) config.background = background.rgb();
+    for (const auto &value : o.value("indicators").toArray()) {
+        const auto entry = value.toObject();
+        Indicator i = indicator(entry.value("id").toString());
+        if (i.id.isEmpty() || std::any_of(config.indicators.cbegin(), config.indicators.cend(),
+                                          [&](const Indicator &c) { return c.id == i.id; }))
+            continue;
+        const int low = entry.value("low").toInt(i.low), high = entry.value("high").toInt(i.high);
+        if (validRange(i.id, low, high)) i.low = low, i.high = high;
+        i.keys = parseKeys(entry.value("keys"));
+        config.indicators.append(i);
+    }
+    dropShared(config.indicators);
+    return config;
+}
+
+std::optional<Config> migrate(const QJsonObject &sensorGraph) {
+    Config config;
+    config.smooth = sensorGraph.value("preset").toString() == QLatin1String("smooth");
+    for (const auto &value : sensorGraph.value("sensors").toArray()) {
+        const auto sensor = value.toObject();
+        const auto keys = parseKeys(sensor.value("resource_keys"));
+        const QString id = sensor.value("id").toString();
+        if (keys.isEmpty() || id.isEmpty()) continue;
+        Indicator i = indicator(id);
+        const int low = sensor.value("low").toInt(i.low), high = sensor.value("high").toInt(i.high);
+        if (validRange(id, low, high)) i.low = low, i.high = high;
+        i.keys = keys;
+        config.indicators.append(i);
+    }
+    const auto battery = parseKeys(sensorGraph.value("battery_keys"));
+    if (sensorGraph.value("battery").toBool() && !battery.isEmpty()) {
+        Indicator i = indicator(QStringLiteral("battery/charge"));
+        i.keys = battery;
+        config.indicators.append(i);
+    }
+    if (config.indicators.isEmpty()) return std::nullopt;
+    dropShared(config.indicators);
+    return config;
+}
+
+Config defaults() {
+    Config config;
+    Indicator cpu = indicator(QStringLiteral("cpu/usage"));
+    for (int usage = 0x1e; usage <= 0x27; ++usage) cpu.keys.append(usage);  // 1 … 0
+    Indicator memory = indicator(QStringLiteral("memory/usage"));
+    memory.keys = {0x14, 0x1a, 0x08, 0x15, 0x17, 0x1c, 0x18, 0x0c, 0x12, 0x13};  // Q … P
+    config.indicators = {cpu, memory};
+    return config;
+}
+
+Indicator indicator(const QString &id) {
+    if (lightingsources::percentSource(id)) return {id, 0, 100, {}};
+    return {id, 40, 90, {}};
+}
+
+QList<QVector<int>> fillOrder(const QList<lampcanvas::Key> &caps, const QList<int> &keys) {
+    QList<const lampcanvas::Key *> chosen;
+    QVector<double> heights;
+    for (const auto &cap : caps) {
+        heights.append(cap.rect.height());
+        if (keys.contains(cap.id)) chosen.append(&cap);
+    }
+    if (chosen.isEmpty()) return {};
+    std::nth_element(heights.begin(), heights.begin() + heights.size() / 2, heights.end());
+    const double rowStep = heights[heights.size() / 2] / 3;
+    // Bottom row first; a new row starts where the centres step up by more than a third of a key.
+    std::sort(chosen.begin(), chosen.end(), [](const auto *a, const auto *b) {
+        return a->rect.center().y() != b->rect.center().y() ? a->rect.center().y() > b->rect.center().y()
+                                                            : a->rect.center().x() < b->rect.center().x();
+    });
+    QList<QVector<int>> out;
+    for (qsizetype start = 0; start < chosen.size();) {
+        qsizetype end = start + 1;
+        while (end < chosen.size() && chosen[end - 1]->rect.center().y() - chosen[end]->rect.center().y() <= rowStep) ++end;
+        std::sort(chosen.begin() + start, chosen.begin() + end,
+                  [](const auto *a, const auto *b) { return a->rect.center().x() < b->rect.center().x(); });
+        for (qsizetype i = start; i < end; ++i) out.append(chosen[i]->lamps);
+        start = end;
+    }
+    return out;
+}
+
+double level(double value, int low, int high) {
+    if (high <= low || !std::isfinite(value)) return 0;
+    return std::clamp((value - low) / double(high - low), 0.0, 1.0);
+}
+
+QRgb blend(QRgb a, QRgb b, double t) {
+    t = std::clamp(t, 0.0, 1.0);
+    const auto channel = [t](int from, int to) { return int(std::lround(from + (to - from) * t)); };
+    return qRgb(channel(qRed(a), qRed(b)), channel(qGreen(a), qGreen(b)), channel(qBlue(a), qBlue(b)));
+}
+
+QRgb levelColor(double p, bool battery) {
+    static constexpr QRgb stops[] = {0x16c45a, 0xf2cc0c, 0xf47a12, 0xe8262e};  // green, yellow, orange, red
+    double at = std::clamp(battery ? 1.0 - p : p, 0.0, 1.0) * 3;
+    const int i = std::min(2, int(at));
+    return blend(stops[i], stops[i + 1], at - i);
+}
+
+QRgb idleColor(QRgb identity) {
+    return blend(0x000000, identity, 0.3);
+}
+
+QHash<int, QRgb> paint(const lighting::LampLayout &layout, const QList<QList<QVector<int>>> &orders,
+                       const QList<std::optional<double>> &fills, const QList<bool> &battery, QRgb background) {
+    QHash<int, QRgb> colors;
+    for (int lamp = 0; lamp < layout.lamps.size(); ++lamp) colors.insert(lamp, background);
+    for (qsizetype i = 0; i < orders.size(); ++i) {
+        const auto &order = orders[i];
+        const qsizetype n = order.size();
+        const QRgb idle = idleColor(lampcanvas::identity(int(i)).rgb());
+        const std::optional<double> fill = i < fills.size() ? fills[i] : std::nullopt;
+        const bool reversed = i < battery.size() && battery[i];
+        for (qsizetype k = 0; k < n; ++k) {
+            QRgb c = idle;
+            if (fill) {
+                // A meter: each key keeps the colour of its place on the scale. A lone key and the battery show
+                // the level itself, so a well charged battery is green all the way up.
+                const double place = n > 1 && !reversed ? (k + 0.5) / double(n) : *fill / double(n);
+                c = blend(idle, levelColor(place, reversed), *fill - double(k));
+            }
+            for (int lamp : order[k])
+                if (lamp >= 0 && lamp < layout.lamps.size()) colors.insert(lamp, c);
+        }
+    }
+    return colors;
+}
+
+} // namespace resourcereactive
+
+using namespace resourcereactive;
+
+namespace {
+constexpr auto ConfigKey = "lighting/resource_reactive";
+constexpr auto SensorGraphKey = "lighting/sensor_graph";
+constexpr auto LayoutKey = "lighting/lamp_layout";
+
+QSettings guiSettings() {
+    return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+}
+
+QString withUnit(double value, bool percent) {
+    return percent ? ResourceReactive::tr("%1 %").arg(value, 0, 'f', 0) : QStringLiteral("%1 °C").arg(value, 0, 'f', 0);
+}
+
+QColor themed(const char *hex) { return QColor(QString::fromLatin1(hex)); }
+
+// The keys of the quick selection buttons, by HID usage range.
+QList<QPair<QString, std::function<bool(int)>>> keyGroups() {
+    return {{ResourceReactive::tr("Number row"), [](int u) { return u >= 0x1e && u <= 0x27; }},
+            {ResourceReactive::tr("Letters"), [](int u) { return u >= 0x04 && u <= 0x1d; }},
+            {ResourceReactive::tr("Function keys"), [](int u) { return (u >= 0x3a && u <= 0x45) || (u >= 0x68 && u <= 0x73); }},
+            {ResourceReactive::tr("Numpad"), [](int u) { return (u >= 0x53 && u <= 0x63) || u == 0x67; }},
+            {ResourceReactive::tr("Arrow keys"), [](int u) { return u >= 0x4f && u <= 0x52; }}};
+}
+
+// A horizontal bar: the indicator's level over a track, in the colours the keys get.
+class Gauge : public QWidget {
+public:
+    explicit Gauge(QWidget *parent) : QWidget(parent) { setFixedHeight(8); }
+    void set(std::optional<double> p, bool battery) {
+        if (p == p_ && battery == battery_) return;
+        p_ = p;
+        battery_ = battery;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(themed(theme::WELL));
+        painter.drawRoundedRect(r, r.height() / 2, r.height() / 2);
+        if (!p_ || *p_ <= 0) return;
+        // Like the keys: a meter along the scale, the battery in the colour of its charge.
+        QLinearGradient fill(r.topLeft(), r.topRight());
+        for (double at : {0.0, 0.33, 0.66, 1.0}) fill.setColorAt(at, QColor(levelColor(battery_ ? *p_ : at, battery_)));
+        painter.setBrush(fill);
+        painter.setClipRect(QRectF(r.left(), r.top(), r.width() * *p_, r.height()));
+        painter.drawRoundedRect(r, r.height() / 2, r.height() / 2);
+    }
+
+private:
+    std::optional<double> p_;
+    bool battery_ = false;
+};
+
+// One indicator in the list: click it to edit its keys.
+class IndicatorCard : public QFrame {
+public:
+    IndicatorCard(std::function<void()> chosen, QWidget *parent) : QFrame(parent), chosen_(std::move(chosen)) {
+        setObjectName(QStringLiteral("rrIndicator"));
+        setCursor(Qt::PointingHandCursor);
+    }
+
+protected:
+    void mousePressEvent(QMouseEvent *e) override {
+        if (e->button() == Qt::LeftButton && chosen_) chosen_();
+        QFrame::mousePressEvent(e);
+    }
+
+private:
+    std::function<void()> chosen_;
+};
+
+QString cardSheet() {
+    return QStringLiteral(
+               "QFrame#rrIndicator{background:%1;border:1px solid %2;border-radius:10px}"
+               "QFrame#rrIndicator[selected=\"true\"]{background:%3;border:2px solid %4}"
+               "QFrame#rrIndicator QLabel{background:transparent;border:none}")
+        .arg(theme::BG2, theme::BORDER_SOFT, theme::BG3, theme::ACCENT);
+}
+}
+
+ResourceReactive::ResourceReactive(LightingAccess &access, LightingSources &sources, QObject *parent)
+    : QObject(parent), access_(access), sources_(sources) {
+    auto settings = guiSettings();
+    const QByteArray saved = settings.value(QLatin1String(ConfigKey)).toByteArray();
+    if (!saved.isEmpty()) {
+        config_ = fromJson(QJsonDocument::fromJson(saved).object());
+    } else {
+        const auto old = QJsonDocument::fromJson(settings.value(QLatin1String(SensorGraphKey)).toByteArray()).object();
+        config_ = migrate(old).value_or(defaults());
+        settings.setValue(QLatin1String(ConfigKey), QJsonDocument(toJson(config_)).toJson(QJsonDocument::Compact));
+    }
+    layout_ = lighting::streamLayout(QJsonDocument::fromJson(settings.value(QLatin1String(LayoutKey)).toByteArray()).object());
+    rebuild();
+    connect(&sources_, &LightingSources::sampled, this, &ResourceReactive::changed);
+    connect(&access_, &LightingAccess::changed, this, &ResourceReactive::changed);
+}
+
+void ResourceReactive::rebuild() {
+    caps_ = lampcanvas::keys(layout_);
+    orders_.clear();
+    for (const Indicator &i : config_.indicators) orders_.append(fillOrder(caps_, i.keys));
+    selected_ = std::clamp(selected_, 0, std::max(0, int(config_.indicators.size()) - 1));
+}
+
+void ResourceReactive::setLayout(const lighting::LampLayout &layout) {
+    if (layout.lamps.isEmpty() || (layout.lamps == layout_.lamps && layout.keys == layout_.keys && layout.aspect == layout_.aspect))
+        return;
+    layout_ = layout;
+    rebuild();
+    Q_EMIT changed();
+}
+
+QByteArray ResourceReactive::compose() {
+    if (layout_.lamps.isEmpty()) return {};
+    const qint64 now = sources_.now();
+    const double seconds = composedAt_ >= 0 ? (now - composedAt_) / 1000.0 : 0;
+    composedAt_ = now;
+    sources_.demand();
+    QList<std::optional<double>> fills;
+    QList<bool> battery;
+    for (qsizetype i = 0; i < config_.indicators.size(); ++i) {
+        const Indicator &indicator = config_.indicators[i];
+        battery.append(indicator.id.startsWith(QLatin1String("battery/")));
+        const auto reading = sources_.reading(indicator.id);
+        // No reading (yet, or for StaleMs): the indicator's keys only show where it is.
+        if (!reading || now - reading->at > lightingsources::StaleMs) {
+            shown_.remove(indicator.id);
+            fills.append(std::nullopt);
+            continue;
+        }
+        const auto previous = shown_.constFind(indicator.id);
+        // Smooth: exponential approach with a one-second time constant, the same as the sensor graph's.
+        const double value = config_.smooth && previous != shown_.cend()
+            ? *previous + (reading->value - *previous) * (1.0 - std::exp(-std::max(0.0, seconds)))
+            : reading->value;
+        shown_[indicator.id] = value;
+        fills.append(level(value, indicator.low, indicator.high) * double(orders_.value(i).size()));
+    }
+    QByteArray frame(layout_.lamps.size() * 6, '0');
+    frame += '\n';
+    lighting::overlay(frame, paint(layout_, orders_, fills, battery, config_.background));
+    return frame;
+}
+
+void ResourceReactive::shown(const QByteArray &frame) {
+    shownFrame_ = frame;
+}
+
+void ResourceReactive::setRunning(bool running) {
+    if (running_ == running) return;
+    running_ = running;
+    if (!running) shownFrame_.clear();
+    Q_EMIT changed();
+}
+
+QVector<QRgb> ResourceReactive::previewColors() {
+    if (running_ && !shownFrame_.isEmpty()) return lighting::frameColors(shownFrame_);
+    return lighting::frameColors(compose());
+}
+
+void ResourceReactive::update(const std::function<void(Config &)> &edit) {
+    if (!access_.granted()) {
+        Q_EMIT changed();  // puts the refused edit back in the controls
+        return;
+    }
+    Config next = config_;
+    edit(next);
+    if (next == config_) return;
+    config_ = next;
+    rebuild();
+    guiSettings().setValue(QLatin1String(ConfigKey), QJsonDocument(toJson(config_)).toJson(QJsonDocument::Compact));
+    Q_EMIT changed();
+}
+
+void ResourceReactive::addIndicator(const QString &id) {
+    const auto it = std::find_if(config_.indicators.cbegin(), config_.indicators.cend(), [&](const Indicator &i) { return i.id == id; });
+    if (it != config_.indicators.cend()) {
+        select(int(it - config_.indicators.cbegin()));
+        return;
+    }
+    const auto before = config_.indicators.size();
+    update([&](Config &c) { c.indicators.append(indicator(id)); });
+    if (config_.indicators.size() > before) select(int(config_.indicators.size()) - 1);
+}
+
+void ResourceReactive::removeIndicator(const QString &id) {
+    update([&](Config &c) { c.indicators.removeIf([&](const Indicator &i) { return i.id == id; }); });
+}
+
+void ResourceReactive::select(int index) {
+    index = std::clamp(index, 0, std::max(0, int(config_.indicators.size()) - 1));
+    if (index == selected_) return;
+    selected_ = index;
+    Q_EMIT changed();
+}
+
+void ResourceReactive::assign(int key, bool on) {
+    if (selected_ < 0 || selected_ >= config_.indicators.size()) return;
+    const int target = selected_;
+    update([&](Config &c) {
+        for (Indicator &i : c.indicators) i.keys.removeAll(key);
+        if (on) c.indicators[target].keys.append(key);
+    });
+}
+
+void ResourceReactive::toggleKeys(const QList<int> &keys) {
+    if (selected_ < 0 || selected_ >= config_.indicators.size() || keys.isEmpty()) return;
+    const int target = selected_;
+    const auto &own = config_.indicators[target].keys;
+    const bool all = std::all_of(keys.cbegin(), keys.cend(), [&](int key) { return own.contains(key); });
+    update([&](Config &c) {
+        for (Indicator &i : c.indicators) i.keys.removeIf([&](int key) { return keys.contains(key); });
+        if (!all) c.indicators[target].keys.append(keys);
+    });
+}
+
+void ResourceReactive::setRange(const QString &id, int low, int high) {
+    if (!validRange(id, low, high)) return;
+    update([&](Config &c) {
+        for (Indicator &i : c.indicators)
+            if (i.id == id) i.low = low, i.high = high;
+    });
+}
+
+void ResourceReactive::setSmooth(bool smooth) {
+    update([smooth](Config &c) { c.smooth = smooth; });
+}
+
+void ResourceReactive::setBackground(QRgb color) {
+    update([color](Config &c) { c.background = qRgb(qRed(color), qGreen(color), qBlue(color)); });
+}
+
+QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
+    auto *page = new QWidget(parent);
+    page->setObjectName(QStringLiteral("resourceReactivePage"));
+    sources_.watch(page);
+    auto *root = new QVBoxLayout(page);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(theme::GAP_M);
+
+    // ── top: start / stop, response and background ──
+    auto *top = new QGroupBox(tr("Resource Reactive"), page);
+    auto *topRow = new QHBoxLayout(top);
+    topRow->setSpacing(theme::GAP_M);
+    topRow->addWidget(header, 1);
+    auto *responseLabel = new QLabel(tr("Response"), top);
+    responseLabel->setProperty("role", "muted");
+    auto *instant = new QPushButton(tr("Instant"), top), *smooth = new QPushButton(tr("Smooth"), top);
+    instant->setObjectName(QStringLiteral("rrInstant"));
+    smooth->setObjectName(QStringLiteral("rrSmooth"));
+    instant->setToolTip(tr("The gauges jump to each new reading."));
+    smooth->setToolTip(tr("The gauges glide to each new reading (one-second time constant)."));
+    auto *response = new QButtonGroup(top);
+    for (auto *b : {instant, smooth}) {
+        b->setCheckable(true);
+        response->addButton(b);
+    }
+    auto *backgroundLabel = new QLabel(tr("Background"), top);
+    backgroundLabel->setProperty("role", "muted");
+    auto *background = new QToolButton(top);
+    background->setObjectName(QStringLiteral("rrBackground"));
+    background->setFixedSize(52, 24);
+    background->setToolTip(tr("The colour of every key that is not part of a gauge."));
+    background->setPopupMode(QToolButton::MenuButtonPopup);
+    auto *backgroundMenu = new QMenu(background);
+    backgroundMenu->addAction(tr("White"), this, [this] { setBackground(0xffffff); });
+    backgroundMenu->addAction(tr("Warm white"), this, [this] { setBackground(0xffd9a8); });
+    backgroundMenu->addAction(tr("Dim white"), this, [this] { setBackground(0x606060); });
+    backgroundMenu->addAction(tr("Off"), this, [this] { setBackground(0x000000); });
+    background->setMenu(backgroundMenu);
+    connect(background, &QToolButton::clicked, page, [this, page] {
+        const QColor color = QColorDialog::getColor(QColor(config_.background), page, tr("Background colour"));
+        if (color.isValid()) setBackground(color.rgb());
+    });
+    for (QWidget *w : std::initializer_list<QWidget *>{responseLabel, instant, smooth}) topRow->addWidget(w);
+    topRow->addSpacing(theme::GAP_M);
+    topRow->addWidget(backgroundLabel);
+    topRow->addWidget(background);
+    connect(instant, &QPushButton::clicked, this, [this] { setSmooth(false); });
+    connect(smooth, &QPushButton::clicked, this, [this] { setSmooth(true); });
+    root->addWidget(top);
+
+    // ── body: indicators | keyboard ──
+    auto *body = new QHBoxLayout;
+    body->setSpacing(theme::GAP_M);
+    auto *left = new QGroupBox(tr("Indicators"), page);
+    left->setObjectName(QStringLiteral("rrIndicators"));
+    left->setFixedWidth(400);
+    auto *leftLayout = new QVBoxLayout(left);
+    leftLayout->setSpacing(theme::GAP_S);
+    auto *add = new QPushButton(tr("Add source…"), left);
+    add->setObjectName(QStringLiteral("rrAdd"));
+    auto *addMenu = new QMenu(add);
+    add->setMenu(addMenu);
+    leftLayout->addWidget(add);
+    auto *scroll = new QScrollArea(left);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto *cards = new QWidget(scroll);
+    cards->setObjectName(QStringLiteral("rrCards"));
+    auto *cardList = new QVBoxLayout(cards);
+    cardList->setContentsMargins(0, 0, 4, 0);
+    cardList->setSpacing(theme::GAP_S);
+    theme::setLiveSheet(cards, cardSheet);
+    scroll->setWidget(cards);
+    leftLayout->addWidget(scroll, 1);
+    auto *empty = new QLabel(tr("Add a source, then click keys on the keyboard to make its gauge."), left);
+    empty->setWordWrap(true);
+    empty->setProperty("role", "muted");
+    leftLayout->addWidget(empty);
+    body->addWidget(left);
+
+    auto *right = new QGroupBox(tr("Keys"), page);
+    auto *rightLayout = new QVBoxLayout(right);
+    rightLayout->setSpacing(theme::GAP_S);
+    auto *editing = new QLabel(right);
+    editing->setObjectName(QStringLiteral("rrEditing"));
+    editing->setTextFormat(Qt::RichText);
+    editing->setWordWrap(true);
+    rightLayout->addWidget(editing);
+    auto *canvas = new LampCanvas(right);
+    canvas->setObjectName(QStringLiteral("rrCanvas"));
+    canvas->setPlaceholder(tr("The key layout is read when a live effect starts. Start Resource Reactive once to "
+                              "choose keys."));
+    rightLayout->addWidget(canvas, 1);
+    auto *tools = new QHBoxLayout;
+    tools->setSpacing(theme::GAP_XS);
+    QList<QPushButton *> groupButtons;
+    for (const auto &[name, test] : keyGroups()) {
+        auto *button = new QPushButton(name, right);
+        button->setToolTip(tr("Give these keys to the selected indicator, or take them away if it has them all."));
+        tools->addWidget(button, 1);
+        groupButtons.append(button);
+        connect(button, &QPushButton::clicked, this, [this, test = test] {
+            QList<int> keys;
+            for (const auto &cap : caps_)
+                if (cap.usage && test(cap.usage)) keys.append(cap.id);
+            toggleKeys(keys);
+        });
+    }
+    auto *clear = new QPushButton(tr("Clear"), right);
+    clear->setObjectName(QStringLiteral("rrClear"));
+    clear->setToolTip(tr("Take every key away from the selected indicator."));
+    tools->addWidget(clear, 1);
+    connect(clear, &QPushButton::clicked, this, [this] {
+        if (selected_ < 0 || selected_ >= config_.indicators.size()) return;
+        const int target = selected_;
+        update([target](Config &c) { c.indicators[target].keys.clear(); });
+    });
+    tools->addSpacing(theme::GAP_M);
+    auto *zoomOut = new QToolButton(right), *zoomIn = new QToolButton(right), *fit = new QToolButton(right);
+    zoomOut->setText(QStringLiteral("−"));
+    zoomIn->setText(QStringLiteral("+"));
+    fit->setText(tr("Fit"));
+    zoomOut->setToolTip(tr("Zoom out (Ctrl+wheel)"));
+    zoomIn->setToolTip(tr("Zoom in (Ctrl+wheel)"));
+    fit->setToolTip(tr("Show the whole keyboard (double click beside the keys)"));
+    for (auto *b : {zoomOut, zoomIn, fit}) tools->addWidget(b);
+    connect(zoomOut, &QToolButton::clicked, canvas, [canvas] { canvas->zoomBy(1 / 1.2); });
+    connect(zoomIn, &QToolButton::clicked, canvas, [canvas] { canvas->zoomBy(1.2); });
+    connect(fit, &QToolButton::clicked, canvas, &LampCanvas::fit);
+    rightLayout->addLayout(tools);
+    body->addWidget(right, 1);
+    root->addLayout(body, 1);
+
+    // A press on a key decides what the drag does: add the keys it passes over, or take them away.
+    auto adding = std::make_shared<bool>(true);
+    connect(canvas, &LampCanvas::keyPressed, this, [this, adding](int key) {
+        if (selected_ < 0 || selected_ >= config_.indicators.size()) return;
+        *adding = !config_.indicators[selected_].keys.contains(key);
+        assign(key, *adding);
+    });
+    connect(canvas, &LampCanvas::keyDragged, this, [this, adding](int key) { assign(key, *adding); });
+
+    connect(addMenu, &QMenu::aboutToShow, this, [this, addMenu] {
+        addMenu->clear();
+        const auto &sources = sources_.sources();
+        if (sources.isEmpty()) addMenu->addAction(tr("Reading the sensors…"))->setEnabled(false);
+        QString group;
+        for (const auto &s : sources) {
+            if (std::any_of(config_.indicators.cbegin(), config_.indicators.cend(), [&](const Indicator &i) { return i.id == s.id; }))
+                continue;
+            const QString kind = s.id.section('/', 0, 0);
+            const QString section = kind == QLatin1String("cpu") || kind == QLatin1String("gpu") ? tr("Load")
+                                  : kind == QLatin1String("battery") ? tr("Battery")
+                                  : kind == QLatin1String("memory") ? tr("Memory")
+                                  : kind == QLatin1String("disk") ? tr("Disks") : tr("Temperatures");
+            if (section != group) {
+                addMenu->addSection(section);
+                group = section;
+            }
+            const QString value = lightingsources::valid(s.value, s.percent) ? withUnit(*s.value, s.percent) : QStringLiteral("—");
+            addMenu->addAction(QStringLiteral("%1 · %2\t%3").arg(s.hardware, s.name, value), this, [this, id = s.id] { addIndicator(id); });
+        }
+    });
+
+    // Cards are rebuilt when the list of indicators changes and only updated otherwise, so a spin box
+    // being edited keeps its focus.
+    auto structure = std::make_shared<QString>();
+    const auto refresh = [this, instant, smooth, background, add, cards, cardList, empty, editing, canvas, groupButtons,
+                          clear, structure] {
+        const bool granted = access_.granted();
+        for (QWidget *w : std::initializer_list<QWidget *>{instant, smooth, background, add, cards, clear}) w->setEnabled(granted);
+        for (auto *b : groupButtons) b->setEnabled(granted && !config_.indicators.isEmpty() && !caps_.isEmpty());
+        clear->setEnabled(granted && !config_.indicators.isEmpty());
+        {
+            const QSignalBlocker a(instant), b(smooth);
+            instant->setChecked(!config_.smooth);
+            smooth->setChecked(config_.smooth);
+        }
+        QPixmap swatch(36, 14);
+        swatch.fill(QColor(config_.background));
+        background->setIcon(QIcon(swatch));
+        background->setIconSize(swatch.size());
+
+        QString shape;
+        for (const Indicator &i : config_.indicators) shape += i.id + '|';
+        if (shape != *structure) {
+            *structure = shape;
+            while (auto *child = cardList->takeAt(0)) {
+                if (auto *widget = child->widget()) {
+                    widget->hide();
+                    widget->deleteLater();
+                }
+                delete child;
+            }
+            for (int n = 0; n < config_.indicators.size(); ++n) {
+                const QString id = config_.indicators[n].id;
+                auto *card = new IndicatorCard([this, n] { select(n); }, cards);
+                card->setProperty("indicator", id);
+                auto *grid = new QGridLayout(card);
+                grid->setContentsMargins(10, 8, 8, 8);
+                grid->setHorizontalSpacing(theme::GAP_S);
+                grid->setVerticalSpacing(6);
+                auto *chip = new QLabel(card);
+                chip->setFixedSize(12, 12);
+                chip->setStyleSheet(QStringLiteral("background:%1;border-radius:6px;").arg(lampcanvas::identity(n).name()));
+                auto *name = new QLabel(card);
+                name->setObjectName(QStringLiteral("name"));
+                QFont bold = name->font();
+                bold.setBold(true);
+                name->setFont(bold);
+                auto *value = new QLabel(card);
+                value->setObjectName(QStringLiteral("value"));
+                QFont big = value->font();
+                big.setBold(true);
+                big.setPointSizeF(big.pointSizeF() * 1.25);
+                value->setFont(big);
+                value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                auto *remove = new QToolButton(card);
+                remove->setObjectName(QStringLiteral("remove:") + id);
+                remove->setText(QStringLiteral("✕"));
+                remove->setAutoRaise(true);
+                remove->setToolTip(tr("Remove this indicator"));
+                connect(remove, &QToolButton::clicked, this, [this, id] { removeIndicator(id); });
+                auto *gauge = new Gauge(card);
+                gauge->setObjectName(QStringLiteral("gauge"));
+                const bool percent = lightingsources::percentSource(id);
+                auto *low = new QSpinBox(card), *high = new QSpinBox(card);
+                low->setObjectName(QStringLiteral("low:") + id);
+                high->setObjectName(QStringLiteral("high:") + id);
+                for (auto *box : {low, high}) {
+                    box->setRange(percent ? 0 : -20, percent ? 100 : 150);
+                    box->setSuffix(percent ? QStringLiteral(" %") : QStringLiteral(" °C"));
+                    box->setKeyboardTracking(false);
+                    connect(box, &QSpinBox::valueChanged, this, [this, id, low, high] {
+                        // The upper limit always stays above the lower one.
+                        low->setMaximum(high->value() - 1);
+                        high->setMinimum(low->value() + 1);
+                        setRange(id, low->value(), high->value());
+                    });
+                }
+                auto *range = new QLabel(tr("Range"), card);
+                range->setProperty("role", "muted");
+                auto *dash = new QLabel(QStringLiteral("–"), card);
+                auto *count = new QLabel(card);
+                count->setObjectName(QStringLiteral("count"));
+                count->setProperty("role", "muted");
+                count->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                count->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);  // never widens the card
+                grid->addWidget(chip, 0, 0);
+                grid->addWidget(name, 0, 1, 1, 4);
+                grid->addWidget(value, 0, 5);
+                grid->addWidget(remove, 0, 6);
+                grid->addWidget(gauge, 1, 0, 1, 7);
+                grid->addWidget(range, 2, 1);
+                grid->addWidget(low, 2, 2);
+                grid->addWidget(dash, 2, 3);
+                grid->addWidget(high, 2, 4);
+                grid->addWidget(count, 2, 5, 1, 2);
+                grid->setColumnStretch(1, 1);
+                grid->setColumnStretch(5, 1);
+                cardList->addWidget(card);
+            }
+            cardList->addStretch(1);
+        }
+        empty->setVisible(config_.indicators.isEmpty());
+        const qint64 now = sources_.now();
+        for (int n = 0; n < config_.indicators.size(); ++n) {
+            const Indicator &i = config_.indicators[n];
+            auto *card = cardList->itemAt(n) ? qobject_cast<QFrame *>(cardList->itemAt(n)->widget()) : nullptr;
+            if (!card) continue;
+            if (card->property("selected").toBool() != (n == selected_)) {
+                card->setProperty("selected", n == selected_);
+                card->style()->unpolish(card);
+                card->style()->polish(card);
+            }
+            const bool percent = lightingsources::percentSource(i.id);
+            card->findChild<QLabel *>(QStringLiteral("name"))->setText(sources_.title(i.id));
+            const auto reading = sources_.reading(i.id);
+            const bool fresh = reading && now - reading->at <= lightingsources::StaleMs;
+            const bool waiting = !reading && now - sources_.restartedAt() <= lightingsources::StaleMs;
+            card->findChild<QLabel *>(QStringLiteral("value"))
+                ->setText(fresh ? withUnit(reading->value, percent) : waiting ? QStringLiteral("…") : tr("No data"));
+            static_cast<Gauge *>(card->findChild<QWidget *>(QStringLiteral("gauge")))
+                ->set(fresh ? std::optional<double>(level(reading->value, i.low, i.high)) : std::nullopt,
+                      i.id.startsWith(QLatin1String("battery/")));
+            auto *low = card->findChild<QSpinBox *>(QStringLiteral("low:") + i.id);
+            auto *high = card->findChild<QSpinBox *>(QStringLiteral("high:") + i.id);
+            if (low && high) {
+                const QSignalBlocker a(low), b(high);
+                low->setMaximum(i.high - 1);
+                high->setMinimum(i.low + 1);
+                if (low->value() != i.low) low->setValue(i.low);
+                if (high->value() != i.high) high->setValue(i.high);
+            }
+            const auto placed = n < orders_.size() ? orders_[n].size() : 0;
+            card->findChild<QLabel *>(QStringLiteral("count"))
+                ->setText(i.keys.isEmpty() ? tr("No keys yet") : tr("%n key(s)", nullptr, int(caps_.isEmpty() ? i.keys.size() : placed)));
+        }
+
+        // The keyboard: the frame it shows (or would show), every gauge outlined in its colour; the selected
+        // one bold and numbered in the order its keys fill.
+        canvas->setLampLayout(layout_);
+        canvas->setInteractive(granted && !config_.indicators.isEmpty());
+        canvas->setColors(previewColors());
+        QHash<int, LampCanvas::Mark> marks;
+        QHash<int, int> keyOfLamp;
+        for (const auto &cap : caps_)
+            for (int lamp : cap.lamps) keyOfLamp.insert(lamp, cap.id);
+        for (int n = 0; n < orders_.size(); ++n) {
+            const QColor color = lampcanvas::identity(n);
+            for (int k = 0; k < orders_[n].size(); ++k) {
+                if (orders_[n][k].isEmpty()) continue;
+                const int key = keyOfLamp.value(orders_[n][k].first());
+                marks.insert(key, {color, n == selected_ ? QString::number(k + 1) : QString(), n == selected_});
+            }
+        }
+        canvas->setMarks(marks);
+        if (config_.indicators.isEmpty()) {
+            editing->setText(tr("No indicators yet. Use <b>Add source…</b> on the left."));
+        } else {
+            const auto &i = config_.indicators[std::clamp(selected_, 0, int(config_.indicators.size()) - 1)];
+            editing->setText(tr("<span style='color:%1'>●</span> <b>%2</b> — click keys to add or remove them, or drag "
+                                "across several. They fill from the bottom row up, left to right.")
+                                 .arg(lampcanvas::identity(selected_).name(), sources_.title(i.id).toHtmlEscaped()));
+        }
+    };
+    connect(this, &ResourceReactive::changed, page, refresh);
+    refresh();
+    // The keyboard follows the gauges at about 12 frames a second while the page is open.
+    auto *animation = new QTimer(page);
+    animation->setInterval(80);
+    connect(animation, &QTimer::timeout, canvas, [this, page, canvas] {
+        if (page->isVisible()) canvas->setColors(previewColors());
+    });
+    animation->start();
+    return page;
+}

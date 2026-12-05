@@ -1,0 +1,112 @@
+#pragma once
+// Readings for the lighting indicators (the live effects' sensor graph and Resource Reactive): hwmon
+// temperatures, CPU load, AMD GPU load, memory use, disk activity and the battery charge. Read on a
+// worker thread every SampleMs, and only while someone wants them: a consumer calls demand() each time
+// it draws, or watches a widget that shows the readings.
+#include "sysinfo.h"
+#include <QByteArray>
+#include <QElapsedTimer>
+#include <QHash>
+#include <QList>
+#include <QObject>
+#include <QPointer>
+#include <QStringList>
+#include <QTimer>
+#include <optional>
+
+class QWidget;
+
+namespace lightingsources {
+
+/// A source without a valid reading for this long counts as lost.
+inline constexpr int StaleMs = 3000;
+inline constexpr int SampleMs = 500;
+
+/// Memory in use (MemTotal - MemAvailable) in percent of /proc/meminfo's MemTotal.
+std::optional<double> memoryPercent(const QByteArray &meminfo);
+/// Milliseconds each of `disks` has spent doing I/O (io_ticks of /proc/diskstats).
+QHash<QString, qint64> busyTicks(const QByteArray &diskstats, const QStringList &disks);
+/// The aggregate "cpu" line of /proc/stat: busy and total jiffies (idle and iowait are not busy).
+struct CpuTicks {
+    qint64 busy = -1, total = -1;
+};
+CpuTicks cpuTicks(const QByteArray &stat);
+/// Percent of the time between two /proc/stat readings that the CPUs were busy.
+std::optional<double> cpuPercent(const CpuTicks &before, const CpuTicks &after);
+/// Percentage sources (loads, memory, disk activity, battery charge) have ids starting with "cpu/", "gpu/",
+/// "memory/", "disk/" or "battery/"; everything else is a temperature in °C.
+bool percentSource(const QString &id);
+/// A reading this source can really give: 0–100 % or a plausible temperature.
+bool valid(const std::optional<double> &value, bool percent);
+
+struct Source {
+    QString id, hardware, name;
+    bool percent = false;
+    std::optional<double> value;
+};
+struct Reading {
+    double value = 0;
+    qint64 at = -1;  // LightingSources::now() when it was read
+};
+struct Battery {
+    int charge = -1;  // %, -1 = none read yet
+    bool charging = false;
+    qint64 at = -1;
+};
+
+} // namespace lightingsources
+
+class LightingSources : public QObject {
+    Q_OBJECT
+public:
+    explicit LightingSources(QObject *parent = nullptr);
+
+    /// The readings are needed now: sampling runs while this was called within the last second.
+    void demand();
+    /// Sampling also runs while `widget` is visible (a list of the readings, for example).
+    void watch(QWidget *widget);
+
+    /// Milliseconds on this object's clock; every timestamp below uses it.
+    qint64 now() const { return clock_.elapsed(); }
+    /// When sampling last started again after a pause: older readings were dropped then.
+    qint64 restartedAt() const { return restartedAt_; }
+    /// Every source of the last reading: CPU and GPU loads and the battery, memory, disks, then the temperatures.
+    const QList<lightingsources::Source> &sources() const { return sources_; }
+    /// The newest valid reading of `id` since sampling last (re)started.
+    std::optional<lightingsources::Reading> reading(const QString &id) const;
+    /// A valid reading no older than StaleMs.
+    bool fresh(const QString &id) const;
+    const lightingsources::Battery &battery() const { return battery_; }
+    bool batteryFresh() const { return battery_.charge >= 0 && now() - battery_.at <= lightingsources::StaleMs; }
+    /// "Hardware · name" of a listed source, else the tail of its id.
+    QString title(const QString &id) const;
+
+    Q_SIGNAL void sampled();
+
+private:
+    /// What a worker reads; turned into sources on the GUI thread.
+    struct Raw {
+        QList<sysinfo::TemperatureSensor> temps;
+        QByteArray meminfo, diskstats, stat;
+        QStringList disks;
+        QList<lightingsources::Source> gpus;
+        sysinfo::BatteryState battery;
+        qint64 at = 0;  // steady clock, ms
+    };
+    bool wanted() const;
+    void sample();
+    void apply(const Raw &raw, qint64 captured);
+
+    QElapsedTimer clock_;
+    QTimer timer_;
+    qint64 demandedAt_ = -1, sampledAt_ = -1, restartedAt_ = 0;
+    quint64 generation_ = 0;
+    bool sampling_ = false;
+    QList<QPointer<QWidget>> watched_;
+    QList<lightingsources::Source> sources_;
+    QHash<QString, lightingsources::Reading> readings_;
+    QHash<QString, qint64> diskTicks_;
+    qint64 diskAt_ = -1;
+    lightingsources::CpuTicks cpu_;
+    lightingsources::Battery battery_;
+};

@@ -4,10 +4,14 @@
 #include "privileged.h"
 #include "screenportal.h"
 #include "simulationguard.h"
+#include "theme.h"
 
 #include <QActionGroup>
 #include <QApplication>
-#include <QComboBox>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QScrollArea>
+#include <QToolButton>
 #include <QCheckBox>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -20,7 +24,6 @@
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStandardPaths>
-#include <QStandardItemModel>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
@@ -105,10 +108,15 @@ struct ReactiveLighting::ScreenCapture {
 };
 
 ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
-    : QObject(parent), access_(access), graph_(new SensorGraph(access, this)),
+    : QObject(parent), access_(access), sources_(new LightingSources(this)),
+      graph_(new SensorGraph(access, *sources_, this)), resource_(new ResourceReactive(access, *sources_, this)),
       rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()) {
     // New readings, a changed column or the graph switched off: a still screen effect draws again.
     connect(graph_, &SensorGraph::changed, this, [this] { screenDirty_ = true; });
+    // The Resource Reactive page previews the stream's frames while that effect is on the keyboard.
+    connect(this, &ReactiveLighting::changed, resource_, [this] {
+        resource_->setRunning(mode_ == Mode::ResourceReactive && !layout_.lamps.isEmpty());
+    });
     startup_.setSingleShot(true);
     stopTimer_.setSingleShot(true);
     restore_.setSingleShot(true);
@@ -162,7 +170,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
         else if (usesScreen(mode_)) captureScreen();
         else if (mode_ == Mode::ResourceReactive && frameDue()) {
             lastRender_.start();
-            submitFrame(QByteArray(layout_.lamps.size() * 6, 'f') + '\n');
+            submitFrame(resource_->compose(), false);
         }
     });
     connect(&audio_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readAudio);
@@ -172,6 +180,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     connect(&audio_, &QProcess::finished, this, [this] {
         if (usesAudio(mode_)) stop(tr("The audio monitor disconnected."));
         else Q_EMIT changed();
+        startPending();
     });
     connect(helper_, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (mode_ != Mode::Off && error == QProcess::FailedToStart) stop(tr("Could not start the lighting helper."));
@@ -195,6 +204,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
             }
         }
         Q_EMIT changed();
+        startPending();
     });
     connect(qApp, &QCoreApplication::aboutToQuit, this, &ReactiveLighting::finishShutdown);
 }
@@ -241,48 +251,80 @@ QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
             {Mode::DepthOfField, tr("Depth of field")}, {Mode::ResourceReactive, tr("Resource Reactive")}};
 }
 
+// Whether this computer can run the effect at all. Switching between effects that need another input
+// (audio, screen, Resource Reactive) stops the running one first (select, startPending).
 bool ReactiveLighting::modeAvailable(Mode mode) const {
     if (mode == Mode::Off || mode == mode_) return true;
-    if (mode_ != Mode::Off)
-        return (usesAudio(mode_) && usesAudio(mode)) || (usesScreen(mode_) && usesScreen(mode));
     if (usesAudio(mode)) return !audioTool().isEmpty();
     if (usesScreen(mode)) return screenAvailable();
     return true;
 }
 
 bool ReactiveLighting::canSelect(Mode mode) const {
-    if (stopping()) return false;
+    if (stopping()) return mode == Mode::Off && pending_ != Mode::Off;
     if (mode == Mode::Off && (mode_ != Mode::Off || restoreAttempts_ > 0)) return true;
     return access_.granted() && modeAvailable(mode);
 }
 
-QWidget *ReactiveLighting::controls(QWidget *parent) {
-    auto *box = new QWidget(parent);
-    auto *rows = new QVBoxLayout(box);
-    rows->setContentsMargins(0, 0, 0, 0);
-    auto *row = new QWidget(box);
-    rows->addWidget(row);
-    auto *layout = new QHBoxLayout(row);
-    layout->setContentsMargins(0, 0, 0, 0);
-    auto *label = new QLabel(tr("Live lighting"), row);
-    auto *select = new QComboBox(row);
-    label->setBuddy(select);
-    for (const auto &[mode, name] : modes()) select->addItem(name, int(mode));
-    select->setToolTip(tr("Audio uses the default playback monitor and requires parec. Screen capture uses the primary display on X11 and the desktop screen chooser on supported Wayland builds."));
-    auto *status = new QLabel(row);
-    status->setTextFormat(Qt::PlainText);
-    status->setWordWrap(true);
-    layout->addWidget(label);
-    layout->addWidget(select);
-    auto *rotate = new QCheckBox(tr("Rotate colors"), row);
+// "● Running · Bass bloom": a dot in the state's colour and the status line.
+QWidget *ReactiveLighting::statusLine(QWidget *parent) {
+    auto *line = new QLabel(parent);
+    line->setObjectName(QStringLiteral("liveStatus"));
+    line->setTextFormat(Qt::RichText);
+    line->setWordWrap(true);
+    const auto refresh = [this, line] {
+        const auto all = modes();
+        const auto named = std::find_if(all.cbegin(), all.cend(), [this](const auto &m) { return m.first == mode_; });
+        const QString name = named != all.cend() ? named->second : QString();
+        const bool lockedStream = !access_.granted() && userStream_;
+        QString state, color;
+        if (mode_ != Mode::Off && !layout_.lamps.isEmpty()) {
+            state = tr("Running: %1").arg(name);
+            color = QString::fromLatin1(theme::OK);
+        } else if (mode_ != Mode::Off || pending_ != Mode::Off || stopping()) {
+            state = mode_ != Mode::Off ? tr("Starting: %1").arg(name) : tr("Switching…");
+            color = QString::fromLatin1(theme::WARN);
+        } else {
+            state = tr("Off: the keyboard shows its stored effect");
+            color = QString::fromLatin1(theme::MUTED);
+        }
+        QString detail = lockedStream ? tr("Live lighting is running with keyboard-only access.") : status_;
+        if (mode_ == Mode::Off && !status_.isEmpty() && pending_ == Mode::Off && !stopping()) color = QString::fromLatin1(theme::DANGER);
+        line->setText(QStringLiteral("<span style='color:%1;font-size:14px'>●</span>&nbsp; <b>%2</b>%3")
+                          .arg(color, state.toHtmlEscaped(),
+                               detail.isEmpty() ? QString() : QStringLiteral(" &nbsp;·&nbsp; ") + detail.toHtmlEscaped()));
+    };
+    connect(this, &ReactiveLighting::changed, line, refresh);
+    refresh();
+    return line;
+}
+
+QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
+    auto *scroll = new QScrollArea(parent);
+    scroll->setObjectName(QStringLiteral("liveEffectsPage"));
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    auto *page = new QWidget(scroll);
+    scroll->setWidget(page);
+    auto *root = new QVBoxLayout(page);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(theme::GAP_M);
+
+    // ── status, rotation and off ──
+    auto *head = new QGroupBox(tr("Live lighting"), page);
+    auto *headRow = new QHBoxLayout(head);
+    headRow->setSpacing(theme::GAP_M);
+    headRow->addWidget(statusLine(head), 1);
+    auto *rotate = new QCheckBox(tr("Rotate colors"), head);
+    rotate->setObjectName(QStringLiteral("rotateColors"));
     rotate->setToolTip(tr("Cycle through the full color wheel every 16 seconds. Turn off to use the original effect colors."));
-    layout->addWidget(rotate);
-    graph_->addRowControls(row, layout);
-    auto *off = new QPushButton(tr("Live effects off"), row);
-    layout->addWidget(off);
-    connect(off, &QPushButton::clicked, this, [this] { this->select(Mode::Off); });
-    layout->addWidget(status, 1);
-    rows->addWidget(graph_->panel(box));
+    auto *off = new QPushButton(tr("Live effects off"), head);
+    off->setObjectName(QStringLiteral("liveOff"));
+    off->setToolTip(tr("Stop the live effect: the keyboard shows its stored effect again."));
+    headRow->addWidget(rotate);
+    headRow->addWidget(off);
+    root->addWidget(head);
+    connect(off, &QPushButton::clicked, this, [this] { select(Mode::Off); });
     connect(rotate, &QCheckBox::toggled, this, [this](bool enabled) {
         if (!access_.granted() || stopping()) {
             Q_EMIT changed();
@@ -293,23 +335,117 @@ QWidget *ReactiveLighting::controls(QWidget *parent) {
         screenDirty_ = true;
         Q_EMIT changed();
     });
-    connect(select, &QComboBox::activated, this, [this, select](int index) { this->select(static_cast<Mode>(select->itemData(index).toInt())); });
-    const auto refresh = [this, select, rotate, off, status] {
-        const QSignalBlocker blocked(select), blockRotation(rotate);
+
+    // ── the gallery: sound effects beside screen effects, five to a row (Resource Reactive has its own section) ──
+    auto *galleries = new QHBoxLayout;
+    galleries->setSpacing(theme::GAP_M);
+    QList<QPair<QToolButton *, Mode>> tiles;
+    QGroupBox *soundBox = nullptr, *screenBox = nullptr;
+    for (const bool sound : {true, false}) {
+        auto *box = new QGroupBox(sound ? tr("Sound effects") : tr("Screen effects"), page);
+        box->setObjectName(sound ? QStringLiteral("soundEffects") : QStringLiteral("screenEffects"));
+        (sound ? soundBox : screenBox) = box;
+        auto *grid = new QGridLayout(box);
+        grid->setSpacing(theme::GAP_S);
+        theme::setLiveSheet(box, [] {
+            return QStringLiteral(
+                       "QToolButton#effectTile{background:%1;border:1px solid %2;border-radius:8px;padding:4px 6px;color:%3}"
+                       "QToolButton#effectTile:hover{background:%4}"
+                       "QToolButton#effectTile:checked{background:%4;border:2px solid %5;color:%3;font-weight:bold}"
+                       "QToolButton#effectTile:disabled{color:%6;background:%7}")
+                .arg(theme::BG2, theme::BORDER_SOFT, theme::FG, theme::BG3, theme::ACCENT, theme::MUTED, theme::BG1);
+        });
+        int index = 0;
+        for (const auto &[mode, name] : modes()) {
+            if (sound ? !usesAudio(mode) : !usesScreen(mode)) continue;
+            auto *tile = new QToolButton(box);
+            tile->setObjectName(QStringLiteral("effectTile"));
+            const auto *key = std::find_if(std::begin(ModeNames), std::end(ModeNames), [mode](const auto &m) { return m.first == mode; });
+            tile->setProperty("effect", QLatin1String(key->second));
+            tile->setText(name);
+            tile->setAccessibleName(name);
+            tile->setCheckable(true);
+            tile->setToolButtonStyle(Qt::ToolButtonTextOnly);
+            tile->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            tile->setMinimumHeight(38);
+            grid->addWidget(tile, index / 5, index % 5);
+            ++index;
+            tiles.append({tile, mode});
+            connect(tile, &QToolButton::clicked, this, [this, mode] {
+                if (mode != mode_) select(mode);
+                Q_EMIT changed();  // a click on the running effect leaves it checked
+            });
+        }
+        for (int c = 0; c < 5; ++c) grid->setColumnStretch(c, 1);
+        galleries->addWidget(box, 1);
+    }
+    root->addLayout(galleries);
+
+    // ── the sensor graph over the running effect ──
+    auto *overlay = new QGroupBox(tr("Sensor graph over the effect"), page);
+    auto *overlayLayout = new QVBoxLayout(overlay);
+    auto *overlayRow = new QHBoxLayout;
+    graph_->addRowControls(overlay, overlayRow);
+    auto *overlayHint = new QLabel(tr("Columns of keys that rise with temperatures, loads, memory use or disk activity, "
+                                      "drawn over any sound or screen effect."), overlay);
+    overlayHint->setProperty("role", "muted");
+    overlayHint->setWordWrap(true);
+    overlayRow->addWidget(overlayHint, 1);
+    overlayLayout->addLayout(overlayRow);
+    overlayLayout->addWidget(graph_->panel(overlay), 1);
+    root->addWidget(overlay, 1);
+    root->addStretch(0);
+
+    const auto refresh = [this, rotate, off, tiles, soundBox, screenBox] {
+        const QSignalBlocker blockRotation(rotate);
         rotate->setChecked(rotateColors_);
-        select->setCurrentIndex(select->findData(int(mode_)));
-        select->setEnabled(access_.granted() && !stopping());
         rotate->setEnabled(access_.granted() && !stopping() && mode_ != Mode::ResourceReactive);
-        auto *items = qobject_cast<QStandardItemModel *>(select->model());
-        for (int i = 0; i < select->count(); ++i)
-            items->item(i)->setEnabled(canSelect(static_cast<Mode>(select->itemData(i).toInt())));
-        const bool lockedStream = !access_.granted() && userStream_;
-        off->setVisible(lockedStream);
-        status->setText(lockedStream ? tr("Live lighting is running with keyboard-only access.") : status_);
+        off->setEnabled(canSelect(Mode::Off) && (mode_ != Mode::Off || restoreAttempts_ > 0 || pending_ != Mode::Off));
+        for (const auto &[tile, mode] : tiles) {
+            tile->setChecked(mode == mode_ || mode == pending_);
+            tile->setEnabled(canSelect(mode));
+            tile->setToolTip(!modeAvailable(mode) && usesAudio(mode) ? tr("Needs parec and a playback monitor.")
+                             : !modeAvailable(mode) && usesScreen(mode) ? tr("Needs X11 or Wayland screen capture support.")
+                             : !access_.granted() ? tr("Unlock keyboard lighting to choose an effect.")
+                             : QString());
+        }
+        // Why a whole group is unavailable, where it shows.
+        soundBox->setTitle(audioTool().isEmpty() ? tr("Sound effects · needs parec and a playback monitor") : tr("Sound effects"));
+        screenBox->setTitle(screenAvailable() ? tr("Screen effects") : tr("Screen effects · needs X11 or Wayland screen capture"));
     };
-    connect(this, &ReactiveLighting::changed, row, refresh);
+    connect(this, &ReactiveLighting::changed, page, refresh);
     refresh();
-    return box;
+    return scroll;
+}
+
+QWidget *ReactiveLighting::resourcePage(QWidget *parent) {
+    auto *header = new QWidget(parent);
+    auto *row = new QHBoxLayout(header);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(theme::GAP_M);
+    // The accent marks the action open to take: starting. Stopping is an ordinary button.
+    auto *start = new QPushButton(header), *stop = new QPushButton(tr("Stop"), header);
+    start->setObjectName(QStringLiteral("btnAccent"));
+    start->setProperty("rrRun", QStringLiteral("start"));
+    stop->setObjectName(QStringLiteral("rrStop"));
+    for (auto *b : {start, stop}) {
+        b->setMinimumWidth(170);
+        row->addWidget(b);
+    }
+    row->addWidget(statusLine(header), 1);
+    connect(start, &QPushButton::clicked, this, [this] { select(Mode::ResourceReactive); });
+    connect(stop, &QPushButton::clicked, this, [this] { select(Mode::Off); });
+    const auto refresh = [this, start, stop] {
+        const bool on = mode_ == Mode::ResourceReactive || pending_ == Mode::ResourceReactive;
+        start->setVisible(!on);
+        stop->setVisible(on);
+        start->setText(mode_ != Mode::Off ? tr("Switch to Resource Reactive") : tr("Start Resource Reactive"));
+        start->setEnabled(canSelect(Mode::ResourceReactive));
+        stop->setEnabled(canSelect(Mode::Off));
+    };
+    connect(this, &ReactiveLighting::changed, start, refresh);
+    refresh();
+    return resource_->page(parent, header);
 }
 
 void ReactiveLighting::addMenuActions(QMenu *menu) {
@@ -361,12 +497,38 @@ void ReactiveLighting::select(Mode mode) {
     const bool restoring = restoreAttempts_ > 0;
     restore_.stop();
     restoreAttempts_ = 0;
+    pending_ = Mode::Off;
+    // Another input: the running effect stops (the keyboard gets its stored effect back for a moment) and
+    // the new one starts once the helper has exited.
+    const bool sameInput = (usesAudio(mode_) && usesAudio(mode)) || (usesScreen(mode_) && usesScreen(mode));
+    if (mode != Mode::Off && mode_ != Mode::Off && mode != mode_ && !sameInput) {
+        pending_ = mode;
+        const auto all = modes();
+        const auto name = std::find_if(all.cbegin(), all.cend(), [mode](const auto &m) { return m.first == mode; });
+        stop({});
+        status_ = tr("Switching to %1…").arg(name != all.cend() ? name->second : QString());
+        Q_EMIT changed();
+        startPending();  // nothing to wait for when the helper had not started yet
+        return;
+    }
     start(mode);
     if (restoring && mode == Mode::Off) {
         status_.clear();  // the pending restore's message
         Q_EMIT changed();
     }
     if (mode == mode_ && (mode == Mode::Off || !layout_.lamps.isEmpty())) remember(mode);
+}
+
+void ReactiveLighting::startPending() {
+    if (pending_ == Mode::Off || stopping() || mode_ != Mode::Off) return;
+    const Mode mode = pending_;
+    pending_ = Mode::Off;
+    if (!access_.granted()) {
+        status_.clear();
+        Q_EMIT changed();
+        return;
+    }
+    start(mode);
 }
 
 void ReactiveLighting::remember(Mode mode) {
@@ -382,7 +544,8 @@ void ReactiveLighting::start(Mode mode) {
     }
     if (!access_.granted() || simulationguard::active.load() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
     if (mode_ != Mode::Off || stopping()) {
-        if (!stopping() && mode != mode_ && modeAvailable(mode)) {
+        const bool sameInput = (usesAudio(mode_) && usesAudio(mode)) || (usesScreen(mode_) && usesScreen(mode));
+        if (!stopping() && mode != mode_ && sameInput && modeAvailable(mode)) {
             screenDirty_ = true;
             mode_ = mode;
             levels_ = {};
@@ -424,7 +587,6 @@ void ReactiveLighting::start(Mode mode) {
         return;
     }
     if (mode == Mode::ResourceReactive) {
-        graph_->setResourceMode(true);
         startHelper();
         return;
     }
@@ -521,6 +683,7 @@ void ReactiveLighting::readHelper() {
                     continue;
                 }
                 graph_->setLayout(reply);
+                resource_->setLayout(layout_);
                 tick_.setInterval(std::min(layout_.intervalMs, 250));
                 startup_.stop();
                 restoreAttempts_ = 0;
@@ -655,14 +818,16 @@ void ReactiveLighting::renderScreen() {
 // The helper shows the newest frame at the controller's pace and drops older ones, so a frame is
 // written whenever the pipe is drained. The sensor graph is drawn over the effect first: the keyboard
 // and the preview get one combined frame.
-bool ReactiveLighting::submitFrame(const QByteArray &effect) {
+bool ReactiveLighting::submitFrame(const QByteArray &effect, bool sensorGraph) {
     if (!userStream_ && !access_.granted()) return false;
-    const QByteArray frame = graph_->compose(effect);
+    const QByteArray frame = sensorGraph ? graph_->compose(effect) : effect;
+    if (frame.isEmpty()) return false;
     if (frame == previousFrame_) return true;
     if (helper_->state() != QProcess::Running || helper_->bytesToWrite() != 0) return false;
     if (helper_->write(frame) == frame.size()) {
         previousFrame_ = frame;
         graph_->shown(frame);
+        if (mode_ == Mode::ResourceReactive) resource_->shown(frame);
         return true;
     }
     return false;
@@ -672,7 +837,6 @@ void ReactiveLighting::stop(const QString &status) {
     const bool retry = !status.isEmpty() && restoreAttempts_ > 0;
     mode_ = Mode::Off;
     userStream_ = false;
-    graph_->setResourceMode(false);
     status_ = retry ? tr("%1 Trying again…").arg(status) : status;
     startup_.stop();
     tick_.stop();
@@ -681,6 +845,7 @@ void ReactiveLighting::stop(const QString &status) {
     captured_ = {};
     previousFrame_.clear();
     graph_->shown({});
+    resource_->shown({});
     reply_.clear();
     screenRate_.invalidate();
     lastRender_.invalidate();

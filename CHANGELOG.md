@@ -54,6 +54,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - `centurion-gamemode AUTO`: AC / battery scene switching while the GUI is not running. Acts only on a debounced
   power-source change, never while the GUI owns `com.centurion.Centurion` (or its presence is unknown), scenes are paused,
   a boot or login guard is tripped or a game owns the scene. Generation-checked, approved values only, no retry or rollback.
+- Lighting → **Resource Reactive**, a section of its own: the keyboard as gauges for CPU load, AMD GPU load
+  (`gpu_busy_percent`, read only while the GPU is runtime-active), memory use, disk activity, temperatures and the
+  battery charge, over a background colour (white, warm white, dim white, off or any colour). Each indicator owns the keys
+  clicked (or dragged across) on a scalable keycap view of the keyboard, or added by group (number row, letters,
+  function keys, numpad, arrows); a key belongs to one indicator. Keys fill from the bottom row up, left to right, like a
+  level meter (green → yellow → orange → red by place; the battery in the colour of its charge); the key the level ends in
+  fills in part; an indicator without a reading for 3 s idles in a dim tint of its colour. **Instant** / **Smooth**
+  response. A first start shows CPU load on the number row and memory use on Q–P. Settings in `gui.ini`
+  (`lighting/resource_reactive`); the keys of the first version (`resource_keys`, `battery_keys`) are taken over once
+  (`gui/src/resourcereactive.cpp`, test `gui/tests/resourcereactive_test.cpp`).
 
 ### Changed
 - Live lighting effects: keys an effect leaves dark glow in a dim contrasting backdrop instead of black (the complement
@@ -64,9 +74,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   so effects look the same at any LampArray update interval. Audio frames are drawn when new samples arrive and screen
   frames when a new picture arrives instead of at the next timer tick; the GUI no longer drops a frame when its timer
   fires slightly before the controller's interval (the helper already holds a frame until the controller is ready).
+- Lighting tab: three sections, **Profile editor**, **Live effects** and **Resource Reactive**, chosen in a segmented bar
+  under the keyboard controls (the last one used opens again, `lighting/page`); 4-zone and LampArray-only keyboards get
+  the same sections. Live effects are a gallery of sound and screen effects with the status, **Rotate colors**, **Live
+  effects off** and the sensor graph below; a group that cannot run says why. The sensor graph's keyboard preview is
+  the new keycap view (legends, Ctrl+wheel zoom, column numbers) instead of a small row of dots.
+- Live lighting: an effect on another input (audio, screen, Resource Reactive) can be chosen directly; the running one
+  stops and the new one starts once the helper has restored the keyboard, instead of asking for **Off** first.
+- The sensor graph and Resource Reactive share one sampler (`gui/src/lightingsources.cpp`), which runs only while one of
+  them draws or a page listing the readings is open. The sensor graph also lists CPU and AMD GPU load.
 
 ### Fixed
 - AMD GPU power profiles: the single-row header some SMU 13 parts print (RX 7700S) is parsed; it used to yield no profiles.
+- Resource Reactive (first version): it lived inside the sensor graph, where its keys could only be picked in a small
+  dialog that elided the legends and did not show the chosen keys, its controls squeezed the per-key profile editor, a
+  keyboard with no keys chosen stayed plain white, and there was no CPU or GPU load to show. Replaced by the section above.
 
 ### Security
 - Unlock PIN: the helpers that write new values to the hardware or the kernel (tune-helper, intel-uv-helper,

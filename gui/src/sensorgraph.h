@@ -5,19 +5,19 @@
 // columns are drawn over whatever live effect is running, frame by frame (ReactiveLighting::submitFrame),
 // so a key pair a column no longer covers shows the live effect again in the same frame.
 #include "lightingframes.h"
-#include "sysinfo.h"
+#include "lightingsources.h"
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QPointer>
-#include <QSet>
 #include <QTimer>
 #include <array>
 #include <functional>
 #include <optional>
 
+class LampCanvas;
 class LightingAccess;
 class QBoxLayout;
 class QWidget;
@@ -25,11 +25,11 @@ class QWidget;
 namespace sensorgraph {
 
 inline constexpr int DefaultLow = 40, DefaultHigh = 80;
-/// Percentages (memory use, disk activity) start on the full 0–100 % range.
+/// Percentages (loads, memory use, disk activity) start on the full 0–100 % range.
 inline constexpr int PercentLow = 0, PercentHigh = 100;
 /// A sensor without a valid reading for this long loses its column until data comes back.
-inline constexpr int StaleMs = 3000;
-inline constexpr int SampleMs = 500;
+using lightingsources::StaleMs;
+using lightingsources::SampleMs;
 
 /// One column: lamp indices of the key pairs it lights, bottom row first.
 struct Slot {
@@ -48,12 +48,9 @@ bool overlaps(const Slot &a, const Slot &b);
 /// +) sits between two rows and lights when the charge passes its middle.
 QList<QVector<int>> numpadLevels(const lighting::LampLayout &layout);
 
-/// Memory in use (MemTotal - MemAvailable) in percent of /proc/meminfo's MemTotal.
-std::optional<double> memoryPercent(const QByteArray &meminfo);
-/// Milliseconds each of `disks` has spent doing I/O (io_ticks of /proc/diskstats).
-QHash<QString, qint64> busyTicks(const QByteArray &diskstats, const QStringList &disks);
-/// Memory, disk and temperature ids: percent sources start with "memory/" or "disk/".
-bool percentSource(const QString &id);
+using lightingsources::busyTicks;
+using lightingsources::memoryPercent;
+using lightingsources::percentSource;
 
 /// p = clamp((T - low) / (high - low), 0, 1).
 double scaled(double celsius, double low, double high);
@@ -70,14 +67,12 @@ struct Sensor {
     QString id;
     int slot = -1;
     int low = DefaultLow, high = DefaultHigh;
-    QList<int> resourceKeys; // USB HID usages, with a position suffix if the usage is repeated
     bool operator==(const Sensor &) const = default;
 };
 struct Config {
     bool enabled = false, smooth = false;
     QList<Sensor> sensors;
     bool battery = false;
-    QList<int> batteryKeys;
     bool operator==(const Config &) const = default;
 };
 QJsonObject toJson(const Config &config);
@@ -89,7 +84,7 @@ Config fromJson(const QJsonObject &o);
 class SensorGraph : public QObject {
     Q_OBJECT
 public:
-    explicit SensorGraph(LightingAccess &access, QObject *parent = nullptr);
+    SensorGraph(LightingAccess &access, LightingSources &sources, QObject *parent = nullptr);
 
     /// The lamp layout the live stream reported ({"lamps", "layout", "min_update_us"}); kept for next time.
     void setLayout(const QJsonObject &status);
@@ -99,9 +94,8 @@ public:
     void shown(const QByteArray &frame);
     /// Columns are on: frames change with the readings even when the effect itself stands still.
     bool drawing() const;
-    void setResourceMode(bool on);
 
-    /// The switch and the preset, for the live lighting row.
+    /// The switch and the preset.
     void addRowControls(QWidget *row, QBoxLayout *layout);
     /// Sensor choice, keyboard preview and per-sensor settings; shown while the graph is on.
     QWidget *panel(QWidget *parent);
@@ -111,72 +105,37 @@ public:
     double pitch() const { return pitch_; }
     const lighting::LampLayout &layout() const { return layout_; }
     const QList<QVector<int>> &numpad() const { return numpad_; }
-    bool resourceMode() const { return resourceMode_; }
-    const QList<QVector<int>> &resourceBands(int indicator) const { return resourceBands_[indicator]; }
     QVector<QRgb> previewColors() const;
     /// The numpad belongs to the battery while it is shown there.
     bool usable(int slot) const;
-    /// "Veri yok" state of a configured sensor (no valid reading for StaleMs).
+    /// "No data" state of a configured sensor (no valid reading for StaleMs).
     bool stale(const QString &id) const;
 
     Q_SIGNAL void changed();
 
 private:
     struct Live {
-        std::optional<double> sample, shown;
-        qint64 sampledAt = -1, since = 0;
-    };
-    /// One entry of the source list; `percent` for memory use and disk activity, °C otherwise.
-    struct Source {
-        QString id, hardware, name;
-        bool percent = false;
-        std::optional<double> value;
-    };
-    /// What a worker reads; turned into sources on the GUI thread.
-    struct Raw {
-        QList<sysinfo::TemperatureSensor> temps;
-        QByteArray meminfo, diskstats;
-        QStringList disks;
-        sysinfo::BatteryState battery;
-        qint64 at = 0;  // steady clock, ms
+        std::optional<double> shown;
+        qint64 since = 0;  // when the sensor was chosen or the graph switched on
     };
     void update(const std::function<void(sensorgraph::Config &)> &edit);
     void rebuildGeometry();
     void place();
-    void planResource();
-    void chooseResourceKeys(QWidget *parent, const QString &id);
-    QSet<int> reservedResourceKeys(const QString &id) const;
     bool free(int slot, int except) const;
     bool addSensor(const QString &id);
-    void sample();
-    void sampled(const Raw &raw, qint64 captured);
-    quint64 sampleGeneration_ = 0;
-    QString title(const QString &id) const;
+    QList<lightingsources::Source> listed() const;
+    void refreshPreview(LampCanvas *canvas) const;
 
     LightingAccess &access_;
+    LightingSources &sources_;
     sensorgraph::Config config_;
     lighting::LampLayout layout_;
     double pitch_ = 0;
     quint64 layoutRevision_ = 0;
     QList<sensorgraph::Slot> slots_;
-    QList<Source> available_;
     QList<QVector<int>> numpad_;
-    QVector<int> resourceKeyIds_;
-    QList<QList<QVector<int>>> resourceBands_; // one entry per sensor, followed by the battery
-    QVector<QRgb> resourceColors_;
-    QHash<QString, qint64> diskTicks_;
-    qint64 diskAt_ = -1;
-    std::optional<int> charge_;
-    bool charging_ = false;
-    qint64 chargeAt_ = -1;
     QHash<QString, Live> live_;
-    QList<QPointer<QWidget>> panels_;
     QByteArray shownFrame_;
-    QElapsedTimer clock_;
-    qint64 composedAt_ = -1, sampledAt_ = -1;
+    qint64 composedAt_ = -1;
     QString notice_;
-    QTimer timer_;
-    bool enabled() const { return resourceMode_ || config_.enabled; }
-    bool resourceMode_ = false;
-    bool sampling_ = false;
 };
