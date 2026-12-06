@@ -87,7 +87,9 @@ inline constexpr qint64 ArchiveBytes = 32LL << 20;
 
 struct Entry {
     QString id,code,title,boot,reportedBoot,time,locale,note;
-    QJsonObject snapshot;
+    // Compact JSON, parsed only when shown: a QJsonObject costs about nine
+    // times the file size, and the archive may hold 32 MiB of snapshots.
+    QByteArray snapshot;
     QDateTime capturedAt;
     bool imported = false;
 };
@@ -147,7 +149,7 @@ inline Archive load(const QString &dir) {
             const auto time=e.value("time").toString().left(80);
             auto capturedAt=QDateTime::fromString(time,Qt::ISODate);
             if (capturedAt.timeSpec()==Qt::LocalTime) capturedAt=QDateTime();
-            out.entries.append({id,code,diag::redactPrivateText(snap.value("title").toString()),full(boot),diag::redactPrivateText(boot).left(80),time,e.value("locale").toString().left(32),diag::redactPrivateText(e.value("note").toString()).left(4096),snap,capturedAt,e.value("imported").toBool()});
+            out.entries.append({id,code,diag::redactPrivateText(snap.value("title").toString()),full(boot),diag::redactPrivateText(boot).left(80),time,e.value("locale").toString().left(32),diag::redactPrivateText(e.value("note").toString()).left(4096),QJsonDocument(snap).toJson(QJsonDocument::Compact),capturedAt,e.value("imported").toBool()});
         }
     }
     for(qsizetype i=out.entries.size();i>0;--i) if(out.ambiguousIds.contains(out.entries.at(i-1).id)) {out.entries.removeAt(i-1);++out.rejected;}

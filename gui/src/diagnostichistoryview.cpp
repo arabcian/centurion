@@ -85,7 +85,7 @@ QString describe(const Entry &e) {
     QString out=tr("Report: %1\nCapture time: %2\nCapture boot: %3\nLocale: %4\nNote: %5\n\n").arg(e.code,captureTimeLabel(e),e.boot.isEmpty()?tr("Unknown / legacy"):e.boot,e.locale,e.note);
     out += (e.imported ? tr("Source: Imported report archive") : tr("Source: Local report archive")) + QLatin1Char('\n');
     if(e.boot.isEmpty()&&!e.reportedBoot.isEmpty()) out+=tr("Recorded boot label (not an identity): %1\n").arg(e.reportedBoot);
-    for(const auto &v:e.snapshot.value("records").toArray()) {
+    for(const auto &v:QJsonDocument::fromJson(e.snapshot).object().value("records").toArray()) {
         if(out.size()>256*1024) {out+=tr("Display limit reached; archived snapshot is unchanged.");break;}
         out+=diag::redactPrivateText(recordText(v.toArray()))+QStringLiteral("\n\n");
     }
@@ -102,10 +102,11 @@ QString compare(const Entry&a,const Entry&b) {
     case Relation::DifferentCaptureBoot:out+=tr("Different capture boots.\n");break;
     default:out+=tr("Capture boot relationship unknown.\n");break;
     }
-    if(a.snapshot.value("verdict")!=b.snapshot.value("verdict")) out+=tr("Report verdict changed.\n");
+    const auto first=QJsonDocument::fromJson(a.snapshot).object(),second=QJsonDocument::fromJson(b.snapshot).object();
+    if(first.value("verdict")!=second.value("verdict")) out+=tr("Report verdict changed.\n");
     QMap<QByteArray,int> delta;
-    for(const auto &v:a.snapshot.value("records").toArray()) --delta[QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact)];
-    for(const auto &v:b.snapshot.value("records").toArray()) ++delta[QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact)];
+    for(const auto &v:first.value("records").toArray()) --delta[QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact)];
+    for(const auto &v:second.value("records").toArray()) ++delta[QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact)];
     int n=0;
     for(auto it=delta.cbegin();it!=delta.cend();++it) {
         if(!it.value()) continue;
