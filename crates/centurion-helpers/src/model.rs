@@ -37,7 +37,7 @@
 //! * Search: coordinate ascent with joint moves of the pairs that interact, restarts,
 //!   then pruning of changes whose in-context gain misses the margin.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
 
@@ -424,7 +424,7 @@ pub struct Fit {
     tri_ix: FxMap<Vec<(u64, f64)>>,
     /// Posterior mean/variance of functionals already evaluated. A fit's posterior never changes and
     /// does not depend on the objective weights, so the many decisions of one autotune run (main,
-    /// trade-offs, sensitivity, each search step) share them: exact values, computed once.
+    /// trade-offs, sensitivity, each search step) share exact values while cached.
     memo: Arc<Memo>,
     /// L^-1 k(X, p) of every configuration term p already projected (`proj`). A functional is a
     /// short sum of terms and the decisions keep reusing the same few (the context mixture, the
@@ -433,13 +433,49 @@ pub struct Fit {
     tproj: Arc<TermProj>,
 }
 
+/// Bound the retained key/value payload, with an allowance for map and queue overhead.
+/// FIFO eviction keeps hits read-only and shares the key between the map and eviction queue.
+struct CacheShard<V> {
+    values: HashMap<Arc<[u64]>, V>,
+    insertion_order: VecDeque<(Arc<[u64]>, usize)>,
+    bytes: usize,
+}
+
+impl<V> Default for CacheShard<V> {
+    fn default() -> Self {
+        Self { values: HashMap::new(), insertion_order: VecDeque::new(), bytes: 0 }
+    }
+}
+
+impl<V> CacheShard<V> {
+    fn get(&self, key: &[u64]) -> Option<&V> { self.values.get(key) }
+
+    fn get_or_insert(&mut self, key: Vec<u64>, value: V, value_bytes: usize, budget: usize) -> Option<&mut V> {
+        if self.values.contains_key(key.as_slice()) {
+            return self.values.get_mut(key.as_slice());
+        }
+        const ENTRY_OVERHEAD: usize = 96;
+        let size = std::mem::size_of_val(key.as_slice()) + value_bytes + ENTRY_OVERHEAD;
+        if size > budget { return None; }
+        while self.bytes > budget - size {
+            let (old_key, old_size) = self.insertion_order.pop_front().expect("every cached entry is queued");
+            self.values.remove(old_key.as_ref());
+            self.bytes -= old_size;
+        }
+        let key: Arc<[u64]> = key.into();
+        self.bytes += size;
+        self.insertion_order.push_back((key.clone(), size));
+        Some(self.values.entry(key).or_insert(value))
+    }
+}
+
 /// Per-term projections, sharded for parallel readers (`Fit::tproj`).
-type ProjectionShard = std::sync::Mutex<HashMap<Vec<u64>, Arc<Vec<f64>>>>;
+type ProjectionShard = std::sync::Mutex<CacheShard<Arc<Vec<f64>>>>;
 #[derive(Default)]
 pub struct TermProj { shards: [ProjectionShard; 16] }
 impl std::fmt::Debug for TermProj { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("TermProj") } }
-/// Kept terms per shard (n doubles each: at most ~140 MB for 1100 rows, in practice a few MB).
-const TPROJ_CAP: usize = 1000;
+/// Budget per shard (8 MiB across a fit's projection cache).
+const TPROJ_SHARD_BYTES: usize = 512 << 10;
 impl TermProj {
     fn key(p: &PCfg) -> Vec<u64> {
         let mut k = Vec::with_capacity(8);
@@ -452,11 +488,12 @@ impl TermProj {
 }
 
 /// Exact-key memo (the key is the functional's full bit pattern), sharded for parallel readers.
-type MemoShard = std::sync::Mutex<HashMap<Vec<u64>, (f64, f64)>>;
+type MemoShard = std::sync::Mutex<CacheShard<(f64, f64)>>;
 #[derive(Default)]
 pub struct Memo { shards: [MemoShard; 16] }
 impl std::fmt::Debug for Memo { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Memo") } }
-const MEMO_CAP: usize = 40_000;
+/// Budget per shard (4 MiB across a fit's functional cache).
+const MEMO_SHARD_BYTES: usize = 256 << 10;
 impl Memo {
     fn key(f: &Func) -> Vec<u64> {
         let mut k = Vec::with_capacity(16);
@@ -478,9 +515,9 @@ impl Memo {
         if let Some(v) = sh.lock().ok().and_then(|m| m.get(&k).map(|e| if slot == 0 { e.0 } else { e.1 })) { if !v.is_nan() { return v; } }
         let v = calc();
         if let Ok(mut m) = sh.lock() {
-            if m.len() >= MEMO_CAP { m.clear(); }
-            let e = m.entry(k).or_insert((f64::NAN, f64::NAN));
-            if slot == 0 { e.0 = v } else { e.1 = v }
+            if let Some(e) = m.get_or_insert(k, (f64::NAN, f64::NAN), std::mem::size_of::<(f64, f64)>(), MEMO_SHARD_BYTES) {
+                if slot == 0 { e.0 = v } else { e.1 = v }
+            }
         }
         v
     }
@@ -1010,8 +1047,7 @@ impl Fit {
         s
     }
     /// L^-1 k(X, f): what the data already explain of this functional.
-    /// The projection is linear in the functional: the sum of its terms' projections, each solved
-    /// once per fit (`tproj`) - the same vector up to rounding.
+    /// The projection is linear in the functional: sum the projections of its terms, reusing the cache.
     pub fn proj(&self, f: &Func) -> Vec<f64> {
         let mut u = vec![0.0; self.nobs];
         for (p, c) in &f.0 {
@@ -1030,8 +1066,10 @@ impl Fit {
         fwd_packed(&self.l, self.nobs, &mut u);
         let v = Arc::new(u);
         if let Ok(mut m) = sh.lock() {
-            if m.len() >= TPROJ_CAP { m.clear(); }
-            m.insert(k, v.clone());
+            let value_bytes = std::mem::size_of_val(v.as_slice()) + std::mem::size_of::<Vec<f64>>();
+            if let Some(known) = m.get_or_insert(k, v.clone(), value_bytes, TPROJ_SHARD_BYTES) {
+                return known.clone();
+            }
         }
         v
     }
@@ -1924,6 +1962,23 @@ pub fn initial_design(factors: &[Factor], n: usize, rng: &mut Rng) -> Vec<Cfg> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cache_evicts_by_bytes_and_preserves_an_existing_entry() {
+        let mut shard = CacheShard::default();
+        let limit = 256;
+        assert_eq!(shard.get_or_insert(vec![1], 1, 8, limit).copied(), Some(1));
+        assert_eq!(shard.get_or_insert(vec![2], 2, 8, limit).copied(), Some(2));
+        assert_eq!(shard.get_or_insert(vec![2], 20, 8, limit).copied(), Some(2));
+        assert!(shard.get_or_insert(vec![0; limit], 0, 8, limit).is_none());
+        assert_eq!(shard.get(&[1]), Some(&1));
+        // This entry needs enough room to evict both old entries, even though there are only two.
+        assert_eq!(shard.get_or_insert(vec![3; 16], 3, 8, limit).copied(), Some(3));
+        assert!(shard.get(&[1]).is_none());
+        assert!(shard.get(&[2]).is_none());
+        assert!(shard.bytes <= limit);
+        assert_eq!(shard.insertion_order.len(), 1);
+    }
 
     #[test]
     fn kernel_cache_reuses_exact_design_but_not_changed_session_or_temperature() {
