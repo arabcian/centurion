@@ -749,6 +749,31 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     return out;
 }
 
+QVector<int> rearStripLamps(const LampLayout &layout) {
+    if (layout.keys.size() != layout.lamps.size()) return {};
+    double top = 2;  // normalised y of the highest key lamp
+    for (int i = 0; i < layout.lamps.size(); ++i)
+        if (layout.keys[i]) top = std::min(top, layout.lamps[i].y());
+    QVector<int> out;
+    if (top > 1) return out;  // no key lamps at all
+    for (int i = 0; i < layout.lamps.size(); ++i)
+        if (!layout.keys[i] && layout.lamps[i].y() < top) out << i;
+    return out;
+}
+
+QHash<int, QRgb> rearOnlyOverlay(const LampLayout &layout, QRgb letters, QRgb wasd) {
+    const QVector<int> rear = rearStripLamps(layout);
+    if (rear.isEmpty()) return {};
+    QHash<int, QRgb> out;
+    for (int i = 0; i < layout.lamps.size(); ++i) {
+        if (rear.contains(i)) continue;
+        const int usage = layout.keys[i];  // HID keyboard page: 0x04 A … 0x1D Z
+        const bool isWasd = usage == 0x1A || usage == 0x04 || usage == 0x16 || usage == 0x07;
+        out.insert(i, isWasd ? wasd : usage >= 0x04 && usage <= 0x1D ? letters : qRgb(0, 0, 0));
+    }
+    return out;
+}
+
 void overlay(QByteArray &frame, const QHash<int, QRgb> &colors) {
     for (auto it = colors.cbegin(); it != colors.cend(); ++it) {
         if (it.key() < 0 || (it.key() + 1) * 6 > frame.size() - 1) continue;

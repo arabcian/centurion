@@ -81,6 +81,9 @@ private:
     QElapsedTimer screenRate_;
     QElapsedTimer paletteClock_;
     bool rotateColors_;
+    /// Screen effects on the rear strip only; letter keys and W A S D get these fixed colours.
+    bool rearOnly_ = false;
+    QRgb lettersColor_ = qRgb(0xff, 0xff, 0xff), wasdColor_ = qRgb(0xff, 0x30, 0x30);
     bool screenDirty_ = false;
     lighting::AudioLevels levels_;
     lighting::MotionHistory motion_;

@@ -339,6 +339,10 @@ print('{"ok":true,"frames":1}', flush=True)
           "tray groups effects by capture source");
     auto *audioAction = audioMenu->actions().first();
     check(!select->enabled() && !rotation->isEnabled() && !audioAction->isEnabled(), "lighting starts locked");
+    auto *area = livePage->findChild<QComboBox *>(QStringLiteral("liveArea"));
+    auto *lettersButton = livePage->findChild<QToolButton *>(QStringLiteral("liveLetters"));
+    check(area && lettersButton && !area->isEnabled() && !lettersButton->isEnabled() && area->currentData() == "all",
+          "the screen effect area defaults to the whole keyboard and is locked with the effects");
     select->choose("Audio reactive");
     audioAction->trigger();
     rotation->setChecked(false);

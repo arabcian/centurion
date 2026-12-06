@@ -13,6 +13,8 @@
 #include <QScrollArea>
 #include <QToolButton>
 #include <QCheckBox>
+#include <QColorDialog>
+#include <QComboBox>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QJsonDocument>
@@ -54,6 +56,8 @@ bool usesScreen(lighting::LiveMode mode) {
 
 // The last choice, saved by name in gui.ini so a reordered enum cannot pick another effect.
 constexpr auto RotateColorsKey = "lighting/rotate_colors";
+constexpr auto LiveAreaKey = "lighting/live_area", LettersKey = "lighting/live_letters", WasdKey = "lighting/live_wasd";
+
 constexpr auto SavedModeKey = "lighting/live_mode";
 constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::Off, "off"}, {lighting::LiveMode::Audio, "audio"}, {lighting::LiveMode::Screen, "screen"},
@@ -69,6 +73,11 @@ constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
 
 QSettings guiSettings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+}
+
+QRgb savedColor(const char *key, QRgb fallback) {
+    const QColor c(guiSettings().value(QLatin1String(key)).toString());
+    return c.isValid() ? c.rgb() : fallback;
 }
 
 // The sound server or capture portal can still be starting when lighting is unlocked.
@@ -111,6 +120,9 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     : QObject(parent), access_(access), sources_(new LightingSources(this)),
       graph_(new SensorGraph(access, *sources_, this)), resource_(new ResourceReactive(access, *sources_, this)),
       rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()) {
+    rearOnly_ = guiSettings().value(QLatin1String(LiveAreaKey)).toString() == QStringLiteral("rear");
+    lettersColor_ = savedColor(LettersKey, lettersColor_);
+    wasdColor_ = savedColor(WasdKey, wasdColor_);
     // New readings, a changed column or the graph switched off: a still screen effect draws again.
     connect(graph_, &SensorGraph::changed, this, [this] { screenDirty_ = true; });
     // The Resource Reactive page previews the stream's frames while that effect is on the keyboard.
@@ -381,6 +393,58 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     }
     root->addLayout(galleries);
 
+    // ── where screen effects show (LampArray keyboards report each lamp's key, so the rear strip is known) ──
+    auto *area = new QGroupBox(tr("Screen effect area"), page);
+    auto *areaRow = new QHBoxLayout(area);
+    areaRow->setSpacing(theme::GAP_M);
+    auto *areaChoice = new QComboBox(area);
+    areaChoice->setObjectName(QStringLiteral("liveArea"));
+    areaChoice->addItem(tr("Whole keyboard"), QStringLiteral("all"));
+    areaChoice->addItem(tr("Rear strip only"), QStringLiteral("rear"));
+    areaChoice->setToolTip(tr("Rear strip only: the screen colours go to the light strip behind the keys; letter keys and "
+                              "W A S D take the fixed colours beside, every other key and the front strip stay off."));
+    areaChoice->setCurrentIndex(rearOnly_ ? 1 : 0);
+    const auto colorButton = [this, area](const QString &text, QRgb *target, const char *key) {
+        auto *b = new QToolButton(area);
+        b->setText(text);
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        const auto paint = [b, target] {
+            QPixmap swatch(18, 12);
+            swatch.fill(QColor(*target));
+            b->setIcon(QIcon(swatch));
+            b->setToolTip(QColor(*target).name());
+        };
+        paint();
+        connect(b, &QToolButton::clicked, this, [this, b, target, key, paint, text] {
+            const QColor c = QColorDialog::getColor(QColor(*target), b, text);
+            if (!c.isValid() || !access_.granted()) return;
+            *target = c.rgb();
+            guiSettings().setValue(QLatin1String(key), c.name());
+            paint();
+            screenDirty_ = true;
+        });
+        return b;
+    };
+    auto *letters = colorButton(tr("Letters"), &lettersColor_, LettersKey);
+    auto *wasd = colorButton(tr("WASD"), &wasdColor_, WasdKey);
+    letters->setObjectName(QStringLiteral("liveLetters"));
+    wasd->setObjectName(QStringLiteral("liveWasd"));
+    auto *areaNote = new QLabel(area);
+    areaNote->setProperty("role", "muted");
+    areaNote->setWordWrap(true);
+    areaRow->addWidget(areaChoice);
+    areaRow->addWidget(letters);
+    areaRow->addWidget(wasd);
+    areaRow->addWidget(areaNote, 1);
+    root->addWidget(area);
+    connect(areaChoice, &QComboBox::activated, this, [this, areaChoice] {
+        if (!access_.granted()) { Q_EMIT changed(); return; }
+        rearOnly_ = areaChoice->currentData().toString() == QStringLiteral("rear");
+        guiSettings().setValue(QLatin1String(LiveAreaKey), areaChoice->currentData().toString());
+        screenDirty_ = true;
+        Q_EMIT changed();
+    });
+
     // ── the sensor graph over the running effect ──
     auto *overlay = new QGroupBox(tr("Sensor graph over the effect"), page);
     auto *overlayLayout = new QVBoxLayout(overlay);
@@ -396,8 +460,17 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     root->addWidget(overlay, 1);
     root->addStretch(0);
 
-    const auto refresh = [this, rotate, off, tiles, soundBox, screenBox] {
+    const auto refresh = [this, rotate, off, tiles, soundBox, screenBox, areaChoice, letters, wasd, areaNote] {
         const QSignalBlocker blockRotation(rotate);
+        areaChoice->setCurrentIndex(rearOnly_ ? 1 : 0);
+        areaChoice->setEnabled(access_.granted());
+        letters->setEnabled(access_.granted() && rearOnly_);
+        wasd->setEnabled(access_.granted() && rearOnly_);
+        const bool known = !layout_.lamps.isEmpty();
+        areaNote->setText(!rearOnly_ ? QString()
+                          : known && lighting::rearStripLamps(layout_).isEmpty()
+                              ? tr("This keyboard reports no rear strip: the whole keyboard shows the effect.")
+                              : tr("Applies to screen effects."));
         rotate->setChecked(rotateColors_);
         rotate->setEnabled(access_.granted() && !stopping() && mode_ != Mode::ResourceReactive);
         off->setEnabled(canSelect(Mode::Off) && (mode_ != Mode::Off || restoreAttempts_ > 0 || pending_ != Mode::Off));
@@ -811,7 +884,8 @@ void ReactiveLighting::renderScreen() {
         || graph_->drawing();
     if (!screenDirty_ && !animated) return;
     motion_.seconds = frameSeconds();
-    const auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
+    auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
+    if (rearOnly_) lighting::overlay(frame, lighting::rearOnlyOverlay(layout_, lettersColor_, wasdColor_));
     if (submitFrame(frame)) screenDirty_ = false;
 }
 

@@ -86,6 +86,13 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
                       std::optional<double> paletteTurns = {});
 QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode = LiveMode::Screen,
                        MotionHistory *motion = nullptr, std::optional<double> paletteTurns = {});
+/// Rear accent strip: lamps not on a key that sit behind (above, smaller y than) every key lamp.
+/// Empty when the helper reports no key usages, so nothing is guessed from positions alone.
+QVector<int> rearStripLamps(const LampLayout &layout);
+/// "Screen effect on the rear strip only": letters A–Z one colour, W A S D another, every other lamp
+/// (other keys, the front strip) off. The rear strip keeps the effect. Empty without a rear strip.
+QHash<int, QRgb> rearOnlyOverlay(const LampLayout &layout, QRgb letters, QRgb wasd);
+
 /// Replaces the given lamps (index → colour) in an encoded frame, through the same LED drive curve.
 void overlay(QByteArray &frame, const QHash<int, QRgb> &colors);
 /// The colours an encoded frame sends to each lamp.

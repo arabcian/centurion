@@ -69,6 +69,26 @@ int main() {
     check(streamLayout({{"lamps", 3}, {"layout", map}}).lamps.isEmpty(), "count mismatch");
     check(streamLayout({{"lamps", 4}, {"layout", map}, {"min_update_us", -1}}).lamps.isEmpty(), "invalid interval");
 
+    {
+        // Rear strip only: two rear lamps behind the keys (y 5 mm), W, Q, Esc-row key, a front lamp (y 120 mm).
+        const QJsonArray zoned{QJsonArray{0, 100, 5000, 0}, QJsonArray{1, 300, 5000, 0}, QJsonArray{2, 100, 40000, 0x1A},
+                               QJsonArray{3, 200, 40000, 0x14}, QJsonArray{4, 300, 20000, 0x29}, QJsonArray{5, 200, 120000, 0}};
+        const auto areaLayout = streamLayout({{"lamps", 6}, {"layout", zoned}, {"min_update_us", 32000}});
+        check(rearStripLamps(areaLayout) == QVector<int>({0, 1}), "rear lamps are the key-less ones behind every key");
+        const auto rearOnly = rearOnlyOverlay(areaLayout, 0xff0000ff, 0xffff0000);
+        check(rearOnly.size() == 4 && !rearOnly.contains(0) && !rearOnly.contains(1), "the rear strip keeps the effect");
+        check(rearOnly.value(2) == 0xffff0000 && rearOnly.value(3) == 0xff0000ff, "W takes the WASD colour, Q the letters colour");
+        check(qRgb(0, 0, 0) == rearOnly.value(4) && qRgb(0, 0, 0) == rearOnly.value(5), "other keys and the front strip are off");
+        check(rearStripLamps(lamps).isEmpty() && rearOnlyOverlay(lamps, 1, 2).isEmpty(),
+              "without key usages nothing is treated as the rear strip");
+        QByteArray areaFrame = QByteArray("ffffff").repeated(6) + '\n';
+        overlay(areaFrame, rearOnly);
+        const auto shown = frameColors(areaFrame);
+        check(shown[0] == 0xffffffff && shown[1] == 0xffffffff && qBlue(shown[3]) > 0 && qRed(shown[3]) == 0
+                  && qRed(shown[2]) > 0 && qGreen(shown[2]) == 0 && (shown[4] & 0xffffff) == 0,
+              "the overlay leaves the rear lamps untouched in the frame");
+    }
+
     QImage image(64, 36, QImage::Format_RGB32);
     constexpr QRgb colors[4]{0xffff0000, 0xff00ff00, 0xff0000ff, 0xff808080};
     for (int y = 0; y < image.height(); ++y)
