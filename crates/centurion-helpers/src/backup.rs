@@ -40,6 +40,7 @@
 
 use crate::tarscan;
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::hash::{BuildHasher, Hasher};
@@ -2012,10 +2013,11 @@ pub fn config_diff(req: &Value) -> Value {
         let want_profile = req["profile"].as_bool().unwrap_or(true);
         let has_profile = |m: &Value| m["contents"]["system_profile"].as_u64().unwrap_or(0) > 0;
         let stage = Scratch(mkdtemp(&std::env::temp_dir(), "centurion-diff-")?);
-        let (fa, fb, b_info, swapped, profile, unreadable);
+        let mut extracted = Vec::new();
+        let (mut fa, mut fb, b_info, swapped, profile, unreadable);
         if req["b"].as_str() == Some("current") {
             profile = want_profile && has_profile(&ma);
-            fa = read_config_files(&a, &stage.0, profile)?;
+            fa = index_config_files(&a, &stage.0, profile, &mut extracted)?;
             let live = stage.0.join("live");
             fs::create_dir_all(&live).map_err(|e| e.to_string())?;
             let st = stage_config(&live, true, profile, false);
@@ -2043,17 +2045,17 @@ pub fn config_diff(req: &Value) -> Value {
             swapped = (ma["created"].as_str().unwrap_or(""), mtime(&a)) > (mb["created"].as_str().unwrap_or(""), mtime(&b));
             if swapped { std::mem::swap(&mut a, &mut b); std::mem::swap(&mut ma, &mut mb); }
             profile = want_profile && has_profile(&ma) && has_profile(&mb);
-            fa = read_config_files(&a, &stage.0, profile)?;
-            fb = read_config_files(&b, &stage.0, profile)?;
+            fa = index_config_files(&a, &stage.0, profile, &mut extracted)?;
+            fb = index_config_files(&b, &stage.0, profile, &mut extracted)?;
             b_info = json!({"created": mb["created"], "centurion_version": mb["centurion_version"],
                             "name": b.file_name().map(|n| n.to_string_lossy().into_owned())});
             unreadable = Vec::new();
         }
         let skip = |k: &String| DIFF_SKIP.iter().any(|s| k.starts_with(s));
         let ignored = fa.keys().chain(fb.keys()).filter(|k| skip(k)).collect::<BTreeSet<_>>().len();
-        let (fa, fb): (BTreeMap<_, _>, BTreeMap<_, _>) = (fa.into_iter().filter(|(k, _)| !skip(k)).collect(),
-                                                          fb.into_iter().filter(|(k, _)| !skip(k)).collect());
-        let mut d = diff_files(&fa, &fb);
+        fa.retain(|k, _| !skip(k));
+        fb.retain(|k, _| !skip(k));
+        let mut d = diff_files(&fa, &fb)?;
         if !unreadable.is_empty() {
             let under = |k: &str| unreadable.iter().any(|p| k == p || k.starts_with(&format!("{p}/")));
             let removed: Vec<Value> = d["removed"].as_array().cloned().unwrap_or_default();
@@ -2062,8 +2064,9 @@ pub fn config_diff(req: &Value) -> Value {
             d["unreadable"] = json!(unread);
         }
         if profile {
-            let text = |m: &BTreeMap<String, Vec<u8>>| m.get(PACKAGES).map(|b| String::from_utf8_lossy(b).into_owned()).unwrap_or_default();
-            d["packages"] = package_changes(&text(&fa), &text(&fb));
+            let a = fa.get(PACKAGES).map(DiffFile::read).transpose()?.unwrap_or_default();
+            let b = fb.get(PACKAGES).map(DiffFile::read).transpose()?.unwrap_or_default();
+            d["packages"] = package_changes(&String::from_utf8_lossy(&a), &String::from_utf8_lossy(&b));
         }
         d["profile_compared"] = json!(profile);
         d["ignored"] = json!(ignored);
@@ -2077,67 +2080,99 @@ pub fn config_diff(req: &Value) -> Value {
     r.unwrap_or_else(fail)
 }
 
-/// Every regular file of a configuration archive's user and system parts (and with `profile` its system
-/// profile), read into memory and keyed by its path inside the archive. Links are never followed.
-fn read_config_files(archive: &Path, base: &Path, profile: bool) -> Result<BTreeMap<String, Vec<u8>>, String> {
+enum DiffFile {
+    Staged(PathBuf),
+    Inline(Vec<u8>),  // the original text representation of a symlink's target
+}
+
+impl DiffFile {
+    fn read(&self) -> Result<Cow<'_, [u8]>, String> {
+        let path = match self {
+            Self::Staged(path) => path,
+            Self::Inline(text) => return Ok(Cow::Borrowed(text)),
+        };
+        let read = || -> std::io::Result<Vec<u8>> {
+            let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+            let meta = file.metadata()?;
+            if !meta.is_file() || meta.len() > MAX_FILE {
+                return Err(std::io::Error::other("not a regular file within the size limit"));
+            }
+            let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
+            file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > MAX_FILE {
+                return Err(std::io::Error::other("file exceeds the size limit"));
+            }
+            Ok(bytes)
+        };
+        read().map(Cow::Owned).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+/// Index staged paths by their name inside the archive. Keep each scratch directory alive through the diff.
+fn index_config_files(archive: &Path, base: &Path, profile: bool, extracted: &mut Vec<Scratch>) -> Result<BTreeMap<String, DiffFile>, String> {
     let mut out = BTreeMap::new();
     let tops: &[&str] = if profile { &["user", "system", "system-profile"] } else { &["user", "system"] };
     for top in tops {
         let Some(stage) = unpack(archive, top, base, false)? else { continue };
         collect_files(&stage.0.join(top), top, 0, &mut out)?;
+        extracted.push(stage);
     }
     Ok(out)
 }
 
-fn collect_files(dir: &Path, key: &str, depth: usize, out: &mut BTreeMap<String, Vec<u8>>) -> Result<(), String> {
+fn collect_files(dir: &Path, key: &str, depth: usize, out: &mut BTreeMap<String, DiffFile>) -> Result<(), String> {
     if depth > 16 { return Ok(()); }
     for e in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten() {
         let k = format!("{key}/{}", e.file_name().to_string_lossy());
         let p = e.path();
         let md = fs::symlink_metadata(&p).map_err(|e| format!("{}: {e}", p.display()))?;
         if md.is_dir() { collect_files(&p, &k, depth + 1, out)?; }
-        else if md.is_file() && md.len() <= MAX_FILE { out.insert(k, fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?); }
+        else if md.is_file() && md.len() <= MAX_FILE { out.insert(k, DiffFile::Staged(p)); }
         else if md.file_type().is_symlink() {
             // A link is compared by where it points.
-            if let Ok(t) = fs::read_link(&p) { out.insert(k, format!("symbolic link → {}", t.display()).into_bytes()); }
+            if let Ok(t) = fs::read_link(&p) { out.insert(k, DiffFile::Inline(format!("symbolic link → {}", t.display()).into_bytes())); }
         }
     }
     Ok(())
 }
 
-/// Changes between two sets of archive files (path → content). A file that is only reformatted is not a change.
-fn diff_files(a: &BTreeMap<String, Vec<u8>>, b: &BTreeMap<String, Vec<u8>>) -> Value {
-    let added: Vec<String> = b.keys().filter(|k| !a.contains_key(*k)).cloned().collect();
-    let removed: Vec<String> = a.keys().filter(|k| !b.contains_key(*k)).cloned().collect();
+/// Read one pair at a time. A file that is only reformatted is not a change.
+fn diff_files(a: &BTreeMap<String, DiffFile>, b: &BTreeMap<String, DiffFile>) -> Result<Value, String> {
+    let added = b.keys().filter(|k| !a.contains_key(*k));
+    let removed = a.keys().filter(|k| !b.contains_key(*k));
+    let (added_count, removed_count) = (added.clone().count(), removed.clone().count());
     let mut changed: Vec<Value> = Vec::new();
+    let mut changed_count = 0;
     let mut same = 0u64;
     for (k, old) in a {
         let Some(new) = b.get(k) else { continue };
+        let (old, new) = (old.read()?, new.read()?);
         if old == new { same += 1; continue; }
-        if k == PACKAGES { changed.push(json!({"path": k, "kind": "packages", "keys": []})); continue; }
-        match (keys_of(k, old), keys_of(k, new)) {
-            (Some((kind, x)), Some((_, y))) => {
-                let keys = key_changes(&x, &y);
-                if keys.is_empty() { same += 1; } else { changed.push(json!({"path": k, "kind": kind, "keys": keys})); }
-            }
-            _ => match (text_of(old), text_of(new)) {
+        let entry = if k == PACKAGES {
+            json!({"path": k, "kind": "packages", "keys": []})
+        } else if let (Some((kind, x)), Some((_, y))) = (keys_of(k, &old), keys_of(k, &new)) {
+            if x == y { same += 1; continue; }
+            json!({"path": k, "kind": kind, "keys": key_changes(&x, &y)})
+        } else {
+            match (text_of(&old), text_of(&new)) {
                 (Some(x), Some(y)) => {
                     let lines = line_changes(x, y);
                     if lines["removed"].as_array().map_or(0, Vec::len) + lines["added"].as_array().map_or(0, Vec::len) == 0 {
-                        changed.push(json!({"path": k, "kind": "text", "keys": [], "reordered": true}));
+                        json!({"path": k, "kind": "text", "keys": [], "reordered": true})
                     } else {
-                        changed.push(json!({"path": k, "kind": "text", "keys": [], "lines": lines}));
+                        json!({"path": k, "kind": "text", "keys": [], "lines": lines})
                     }
                 }
-                _ => changed.push(json!({"path": k, "kind": "binary", "keys": []})),
-            },
-        }
+                _ => json!({"path": k, "kind": "binary", "keys": []}),
+            }
+        };
+        changed_count += 1;
+        if changed.len() < DIFF_MAX { changed.push(entry); }
     }
-    let counts = json!({"added": added.len(), "removed": removed.len(), "changed": changed.len()});
-    let truncated = added.len() > DIFF_MAX || removed.len() > DIFF_MAX || changed.len() > DIFF_MAX;
-    let cut = |mut v: Vec<String>| { v.truncate(DIFF_MAX); v };
-    changed.truncate(DIFF_MAX);
-    json!({"added": cut(added), "removed": cut(removed), "changed": changed, "same": same, "truncated": truncated, "counts": counts})
+    let counts = json!({"added": added_count, "removed": removed_count, "changed": changed_count});
+    let truncated = added_count > DIFF_MAX || removed_count > DIFF_MAX || changed_count > DIFF_MAX;
+    Ok(json!({"added": added.take(DIFF_MAX).collect::<Vec<_>>(), "removed": removed.take(DIFF_MAX).collect::<Vec<_>>(),
+              "changed": changed, "same": same, "truncated": truncated, "counts": counts}))
 }
 
 fn text_of(b: &[u8]) -> Option<&str> {
@@ -2152,16 +2187,19 @@ fn line_changes(a: &str, b: &str) -> Value {
     let only = |t: &str, mine: &BTreeMap<&str, i64>, other: &BTreeMap<&str, i64>| {
         let mut extra: BTreeMap<&str, i64> = mine.iter().map(|(l, n)| (*l, n - other.get(l).copied().unwrap_or(0))).filter(|(_, n)| *n > 0).collect();
         let mut out = Vec::new();
+        let mut more = 0;
         for l in t.lines() {
-            if let Some(n) = extra.get_mut(l).filter(|n| **n > 0) { *n -= 1; out.push(l.chars().take(200).collect::<String>()); }
+            if let Some(n) = extra.get_mut(l).filter(|n| **n > 0) {
+                *n -= 1;
+                if out.len() < LINES_MAX { out.push(l.chars().take(200).collect::<String>()); }
+                else { more += 1; }
+            }
         }
-        out
+        (out, more)
     };
-    let (mut r, mut ad) = (only(a, &ca, &cb), only(b, &cb, &ca));
-    let more = r.len().saturating_sub(LINES_MAX) + ad.len().saturating_sub(LINES_MAX);
-    r.truncate(LINES_MAX);
-    ad.truncate(LINES_MAX);
-    json!({"removed": r, "added": ad, "more": more})
+    let (removed, more_removed) = only(a, &ca, &cb);
+    let (added, more_added) = only(b, &cb, &ca);
+    json!({"removed": removed, "added": added, "more": more_removed + more_added})
 }
 
 /// The key → value view of a JSON, .ini or KEY=value file, with its kind; None for anything else.
@@ -2301,8 +2339,8 @@ mod tests {
     use super::*;
     use std::process::Command;
 
-    fn files(list: &[(&str, &str)]) -> BTreeMap<String, Vec<u8>> {
-        list.iter().map(|(k, v)| (k.to_string(), v.as_bytes().to_vec())).collect()
+    fn files(list: &[(&str, &str)]) -> BTreeMap<String, DiffFile> {
+        list.iter().map(|(k, v)| (k.to_string(), DiffFile::Inline(v.as_bytes().to_vec()))).collect()
     }
 
     #[test]
@@ -2327,7 +2365,7 @@ mod tests {
     fn diff_reports_changed_keys() {
         let a = files(&[("user/config/centurion/x.json", r#"{"gpu":{"offset":-30,"name":"A"},"keep":1}"#)]);
         let b = files(&[("user/config/centurion/x.json", r#"{"gpu":{"offset":-25,"name":"A"},"keep":1,"new":true}"#)]);
-        let d = diff_files(&a, &b);
+        let d = diff_files(&a, &b).unwrap();
         assert_eq!(d["changed"], json!([{"path": "user/config/centurion/x.json", "kind": "json", "keys": [
             {"key": "gpu.offset", "old": "-30", "new": "-25"},
             {"key": "new", "old": null, "new": "true"}]}]));
@@ -2338,7 +2376,7 @@ mod tests {
     fn diff_ignores_reformatting() {
         let a = files(&[("system/etc/centurion/a.json", "{\"x\":1}")]);
         let b = files(&[("system/etc/centurion/a.json", "{\n  \"x\": 1\n}\n")]);
-        let d = diff_files(&a, &b);
+        let d = diff_files(&a, &b).unwrap();
         assert_eq!(d["changed"], json!([]));
         assert_eq!(d["same"], 1);
     }
@@ -2347,12 +2385,35 @@ mod tests {
     fn diff_added_removed_and_opaque_files() {
         let a = files(&[("user/config/centurion/old.json", "{}"), ("system/etc/centurion/blob", "1")]);
         let b = files(&[("user/config/centurion/new.json", "{}"), ("system/etc/centurion/blob", "2")]);
-        let d = diff_files(&a, &b);
+        let d = diff_files(&a, &b).unwrap();
         assert_eq!(d["added"], json!(["user/config/centurion/new.json"]));
         assert_eq!(d["removed"], json!(["user/config/centurion/old.json"]));
         assert_eq!(d["changed"], json!([{"path": "system/etc/centurion/blob", "kind": "text", "keys": [],
                                          "lines": {"removed": ["1"], "added": ["2"], "more": 0}}]));
         assert_eq!(d["truncated"], false);
+    }
+
+    #[test]
+    fn diff_reads_staged_pairs_and_counts_changes_beyond_the_display_limit() {
+        let stage = Scratch(mkdtemp(&std::env::temp_dir(), "centurion-test-diff-").unwrap());
+        let (a_dir, b_dir) = (stage.0.join("a"), stage.0.join("b"));
+        fs::create_dir(&a_dir).unwrap();
+        fs::create_dir(&b_dir).unwrap();
+        let name = |i| format!("sample-{i:03}");
+        for i in 0..DIFF_MAX + 1 {
+            fs::write(a_dir.join(name(i)), b"old file\n").unwrap();
+            fs::write(b_dir.join(name(i)), b"new file\n").unwrap();
+        }
+        std::os::unix::fs::symlink("missing-before", a_dir.join("unchanged-link")).unwrap();
+        std::os::unix::fs::symlink("missing-before", b_dir.join("unchanged-link")).unwrap();
+        let (mut a, mut b) = (BTreeMap::new(), BTreeMap::new());
+        collect_files(&a_dir, "system", 0, &mut a).unwrap();
+        collect_files(&b_dir, "system", 0, &mut b).unwrap();
+        let diff = diff_files(&a, &b).unwrap();
+        assert_eq!(diff["same"], 1);
+        assert_eq!(diff["counts"]["changed"], DIFF_MAX + 1);
+        assert_eq!(diff["changed"].as_array().unwrap().len(), DIFF_MAX);
+        assert_eq!(diff["truncated"], true);
     }
 
     #[test]
@@ -2370,7 +2431,7 @@ mod tests {
         let a = b"# Linux kernel config\nCONFIG_A=y\n# CONFIG_B is not set\nCONFIG_C=\"x\"\n";
         let b = b"# Linux kernel config\nCONFIG_A=m\nCONFIG_B=y\nCONFIG_C=\"x\"\n";
         let d = diff_files(&files(&[("system-profile/root/usr/src/linux/.config", std::str::from_utf8(a).unwrap())]),
-                           &files(&[("system-profile/root/usr/src/linux/.config", std::str::from_utf8(b).unwrap())]));
+                           &files(&[("system-profile/root/usr/src/linux/.config", std::str::from_utf8(b).unwrap())])).unwrap();
         assert_eq!(d["changed"][0]["kind"], "keys");
         assert_eq!(d["changed"][0]["keys"], json!([{"key": "CONFIG_A", "old": "y", "new": "m"},
                                                     {"key": "CONFIG_B", "old": "is not set", "new": "y"}]));
@@ -2383,8 +2444,10 @@ mod tests {
     fn text_files_by_line() {
         let l = line_changes("a\nb\nc\nb\n", "c\nb\na\nd\n");
         assert_eq!(l, json!({"removed": ["b"], "added": ["d"], "more": 0}));
+        let l = line_changes(&"old\n".repeat(LINES_MAX + 5), &"new\n".repeat(LINES_MAX + 3));
+        assert_eq!(l, json!({"removed": vec!["old"; LINES_MAX], "added": vec!["new"; LINES_MAX], "more": 8}));
         let d = diff_files(&files(&[("system-profile/root/var/lib/portage/world", "x/a\ny/b\n")]),
-                           &files(&[("system-profile/root/var/lib/portage/world", "y/b\nx/a\n")]));
+                           &files(&[("system-profile/root/var/lib/portage/world", "y/b\nx/a\n")])).unwrap();
         assert_eq!(d["changed"][0]["reordered"], true);
     }
 
