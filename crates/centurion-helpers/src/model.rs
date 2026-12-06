@@ -598,10 +598,13 @@ fn fwd_packed(l: &[f64], n: usize, b: &mut [f64]) {
     let mut o = 0;
     for i in 0..n { let s = b[i] - dot(&l[o..o + i], &b[..i]); b[i] = s / l[o + i]; o += i + 1; }
 }
-fn pack_lower(a: &[f64], n: usize) -> Vec<f64> {
-    let mut p = Vec::with_capacity(n * (n + 1) / 2);
-    for i in 0..n { p.extend_from_slice(&a[i * n..i * n + i + 1]); }
-    p
+fn lower_offset(row: usize) -> usize { row * (row + 1) / 2 }
+
+fn pack_lower(mut matrix: Vec<f64>, n: usize) -> Vec<f64> {
+    for i in 1..n { matrix.copy_within(i * n..i * n + i + 1, lower_offset(i)); }
+    matrix.truncate(lower_offset(n));
+    matrix.shrink_to_fit();
+    matrix
 }
 fn bwd(l: &[f64], n: usize, b: &mut [f64]) {
     for i in (0..n).rev() { let mut s = b[i]; for k in i + 1..n { s -= l[k * n + i] * b[k]; } b[i] = s / l[i * n + i]; }
@@ -713,7 +716,7 @@ pub fn refit(space: Arc<Space>, obs: &[Obs], meta: &FitMeta) -> Option<Fit> {
 
 /// Kernel arrays are keyed to the *same Arc<Space>* and an exact ordered
 /// immutable observation design. The global cache holds at most one phase's
-/// arrays (at most 80 MiB); no response, noise, or fit-specific data is cached.
+/// packed lower triangles (at most 37 MiB); no response or fit-specific data is cached.
 struct KernelParts { kc: Vec<Option<Vec<f64>>>, kn: Vec<f64>, ko: Vec<f64>, kt: Vec<f64>, temp: bool }
 type KernelShape = (PCfg, usize, u64, u64, u64);
 struct KernelCache {
@@ -739,19 +742,21 @@ fn kernel_parts(space: &Arc<Space>, obs: &[Obs]) -> Arc<KernelParts> {
         }
     }
     let n = obs.len();
+    let packed_len = lower_offset(n);
     let active = |c: usize| match c { 0 => true, 1 | 2 => space.order >= 2, _ => space.order >= 3 };
     let temp = obs.iter().any(|o| o.tc != 0.0);
-    let mut kc: Vec<Option<Vec<f64>>> = (0..NC).map(|c| active(c).then(|| vec![0.0; n * n])).collect();
-    let (mut kn, mut ko) = (vec![0.0; n * n], vec![0.0; n * n]);
-    let mut kt = if temp { vec![0.0; n * n] } else { Vec::new() };
+    let mut kc: Vec<Option<Vec<f64>>> = (0..NC).map(|c| active(c).then(|| vec![0.0; packed_len])).collect();
+    let (mut kn, mut ko) = (vec![0.0; packed_len], vec![0.0; packed_len]);
+    let mut kt = if temp { vec![0.0; packed_len] } else { Vec::new() };
     {
         let pc: Vec<Option<Shared>> = kc.iter_mut().map(|m| m.as_mut().map(|m| Shared(m.as_mut_ptr()))).collect();
         let (pn, po) = (Shared(kn.as_mut_ptr()), Shared(ko.as_mut_ptr()));
         let pt = temp.then_some(Shared(kt.as_mut_ptr()));
         let space = &**space;
         crate::par::map(n, |i| {
-            // SAFETY: task i writes only row i (lower part) of each matrix.
-            let put = |p: Shared, j: usize, v: f64| unsafe { *p.0.add(i * n + j) = v };
+            let offset = lower_offset(i);
+            // SAFETY: task i writes only its disjoint packed row in each matrix.
+            let put = |p: Shared, j: usize, v: f64| unsafe { *p.0.add(offset + j) = v };
             for j in 0..=i {
                 let p = space.kparts(&obs[i].x, &obs[j].x);
                 for c in 0..NC { if let Some(m) = pc[c] { put(m, j, p[c]); } }
@@ -797,7 +802,7 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
         let mut k = vec![0.0; n * n];
         crate::par::rows(&mut k, n, |i| i as f64 + 1.0, |r0, blk| for (q, row) in blk.chunks_mut(n).enumerate() {
             let i = r0 + q;
-            let (lo, hi) = (i * n, i * n + i + 1);
+            let (lo, hi) = (lower_offset(i), lower_offset(i + 1));
             let row = &mut row[..=i];
             for (a, (x, y)) in row.iter_mut().zip(kn[lo..hi].iter().zip(&ko[lo..hi])) { *a = d2 * x + o2 * y; }
             if temp { for (a, b) in row.iter_mut().zip(&kt[lo..hi]) { *a += t2 * b; } }
@@ -926,7 +931,8 @@ fn finish(space: Arc<Space>, obs: &[Obs], h: Hyper, w: Vec<f64>, res: (f64, Vec<
     let n = obs.len();
     let order = space.order;
     let s = h.scales();
-    let alpha = &res.2;
+    let (loglik, factor, alpha) = res;
+    let l = pack_lower(factor, n);
     // Explicit posterior-mean coefficients: beta_term = prior_var(term) * sum_i phi_term(x_i) alpha_i.
     let mut main: Vec<Vec<f64>> = space.len.iter().map(|l| vec![0.0; l.len()]).collect();
     let (mut pair, mut tri): (FxMap<f64>, FxMap<f64>) = (FxMap::default(), FxMap::default());
@@ -963,8 +969,7 @@ fn finish(space: Arc<Space>, obs: &[Obs], h: Hyper, w: Vec<f64>, res: (f64, Vec<
     tri.retain(|_, b| *b != 0.0);
     let mut tri_ix: FxMap<Vec<(u64, f64)>> = FxMap::default();
     for (k, b) in &tri { tri_ix.entry(k >> 19).or_default().push((k & 0x7FFFF, *b)); }
-    let alpha = res.2.clone();
-    Fit { space, nobs: n, x: obs.iter().map(|o| o.x.clone()).collect(), l: pack_lower(&res.1, n), alpha, scales: s, hyper: h, loglik: res.0,
+    Fit { space, nobs: n, x: obs.iter().map(|o| o.x.clone()).collect(), l, alpha, scales: s, hyper: h, loglik,
           loo_rmse, loo_r2, cover90, var_scale, loso_r2: f64::NAN, loso_cover: f64::NAN, w, main, pair, tri, tri_ix, memo: Arc::new(Memo::default()), tproj: Arc::new(TermProj::default()) }
 }
 
