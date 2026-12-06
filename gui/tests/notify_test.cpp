@@ -21,13 +21,26 @@ class FakeServer : public QObject {
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.Notifications")
 public:
     QList<Call> calls;
+    QList<uint> closed;
     uint next = 41;
+    // Like Plasma when a popup times out just before a replacement arrives: NotificationClosed(expired) goes out
+    // first, and the replacement keeps the id (and the expired state, so it never pops up).
+    bool expireBeforeReplace = false;
+    QDBusConnection *bus = nullptr;
 public Q_SLOTS:
     uint Notify(const QString &app, uint replaces, const QString &icon, const QString &summary, const QString &body,
                 const QStringList &actions, const QVariantMap &hints, int timeout) {
         calls.append({app, replaces, icon, summary, body, actions, hints, timeout});
+        if (replaces && expireBeforeReplace) {
+            expireBeforeReplace = false;
+            QDBusMessage s = QDBusMessage::createSignal(QStringLiteral("/org/freedesktop/Notifications"),
+                                                        QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("NotificationClosed"));
+            s.setArguments({QVariant::fromValue(replaces), QVariant::fromValue(1u)});
+            bus->send(s);
+        }
         return replaces ? replaces : ++next;
     }
+    void CloseNotification(uint id) { closed.append(id); }
 };
 
 static bool waitFor(const std::function<bool()> &cond) {
@@ -64,6 +77,7 @@ int main(int argc, char **argv) {
     // The fake server on its own connection, so calls really travel through the bus.
     QDBusConnection srv = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("fake-notifications"));
     FakeServer fake;
+    fake.bus = &srv;
     CHECK(srv.registerObject(QStringLiteral("/org/freedesktop/Notifications"), &fake, QDBusConnection::ExportAllSlots));
     CHECK(srv.registerService(QStringLiteral("org.freedesktop.Notifications")));
 
@@ -116,6 +130,42 @@ int main(int argc, char **argv) {
     CHECK(waitFor([&] { return fake.calls.size() == 4; }));
     if (fake.calls.size() == 4) CHECK(fake.calls[3].replaces == 0);
     CHECK(undone == 1);
+    CHECK(!fellBack);
+    settle();
+
+    // 6. The live notification expires while its replacement is on the way (a scene change right as the previous
+    //    popup times out): the server closes it, then "replaces" the closed one, which never shows. The client must
+    //    drop that one and post the text as a new notification, and the topic must not stay stuck on the dead id.
+    const uint live = fake.next;
+    fake.expireBeforeReplace = true;
+    n.notify("GPU curve guard", "GPU curve guard", "Raced.", {}, 2500, [&] { fellBack = true; });
+    CHECK(waitFor([&] { return fake.calls.size() == 6; }));
+    if (fake.calls.size() >= 6) {
+        CHECK(fake.calls[4].replaces == live);
+        CHECK(fake.calls[5].replaces == 0);
+        CHECK(fake.calls[5].body == QLatin1String("Raced."));
+    }
+    CHECK(waitFor([&] { return fake.closed.contains(live); }));
+    settle();
+    n.notify("GPU curve guard", "GPU curve guard", "After.", {}, 2500, [&] { fellBack = true; });
+    CHECK(waitFor([&] { return fake.calls.size() == 7; }));
+    if (fake.calls.size() == 7) CHECK(fake.calls[6].replaces == fake.next && fake.calls[6].replaces != live);
+
+    // 7. Two messages on the topic in flight when it expires (a scene's "Applied." and "Scene switched."): one new
+    //    notification, carrying the newer text.
+    settle();
+    const uint live2 = fake.next;
+    fake.expireBeforeReplace = true;
+    n.notify("GPU curve guard", "GPU curve guard", "First.", {}, 2500, [&] { fellBack = true; });
+    n.notify("GPU curve guard", "GPU curve guard", "Second.", {}, 2500, [&] { fellBack = true; });
+    CHECK(waitFor([&] { return fake.calls.size() == 10; }));
+    settle();
+    CHECK(fake.calls.size() == 10);
+    if (fake.calls.size() == 10) {
+        CHECK(fake.calls[7].replaces == live2 && fake.calls[8].replaces == live2);
+        CHECK(fake.calls[9].replaces == 0);
+        CHECK(fake.calls[9].body == QLatin1String("Second."));
+    }
     CHECK(!fellBack);
 
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);

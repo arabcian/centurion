@@ -89,6 +89,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   Reactive keys; the lamp layout cache (`lighting/lamp_layout`) is now kept by the live lighting controller.
 
 ### Fixed
+- Tray notifications (scene changes and every other topic) could stop appearing for good: when a popup timed out while
+  its replacement was on the way, the server replaced an already-closed notification (Plasma keeps it expired, so it
+  goes to history without a popup) and the topic stayed bound to that dead id. The stale notification is now closed and
+  the message posted anew (`gui/src/notify.cpp`, test case in `gui/tests/notify_test.cpp`).
 - AMD GPU power profiles: the single-row header some SMU 13 parts print (RX 7700S) is parsed; it used to yield no profiles.
 - Resource Reactive (first version): it lived inside the sensor graph, where its keys could only be picked in a small
   dialog that elided the legends and did not show the chosen keys, its controls squeezed the per-key profile editor, a

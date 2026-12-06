@@ -8,6 +8,7 @@
 #include <QHash>
 #include <QList>
 #include <QObject>
+#include <QSet>
 #include <QString>
 #include <functional>
 
@@ -30,4 +31,6 @@ private Q_SLOTS:
 private:
     QHash<QString, uint> topicId_;                // topic → id of its live notification
     QHash<uint, QList<NotifyAction>> actions_;    // id → its buttons
+    QHash<uint, int> pending_;                    // id → Notify calls on their way that replace it
+    QSet<uint> closedPending_;                    // of those ids, the ones closed before the calls arrived
 };
