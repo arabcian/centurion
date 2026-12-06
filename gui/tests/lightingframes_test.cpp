@@ -93,7 +93,10 @@ int main() {
     constexpr QRgb colors[4]{0xffff0000, 0xff00ff00, 0xff0000ff, 0xff808080};
     for (int y = 0; y < image.height(); ++y)
         for (int x = 0; x < image.width(); ++x) image.setPixel(x, y, colors[x / 16]);
-    check(screenFrame(lamps, image) == "ff000000ff000000ffbcbcbc\n", "4-zone screen projection");
+    const auto projection = screenFrame(lamps, image);
+    const QColor neutral(lampColor(projection, 3));
+    check(projection.left(18) == "ff000000ff000000ff" && neutral.saturation() == 0 && neutral.value() > 188,
+          "screen sync projects all zones and lifts the midtone highlight");
     image.fill(Qt::black);
     for (int y = 0; y < 9; ++y)
         for (int x = 56; x < 64; ++x) image.setPixel(x, y, qRgb(1, 2, 3));
@@ -267,21 +270,23 @@ int main() {
     MotionHistory motion;
     image.fill(Qt::black);
     const auto dark = screenFrame(lamps, image, LiveMode::MotionEmbers, &motion);
-    check(backdrop(dark), "embers establish a quiet baseline");
+    check(QColor(lampColor(dark, 0)).value() < 35, "embers establish a dim coal bed");
     for (int y = 0; y < 36; ++y)
         for (int x = 0; x < 16; ++x) image.setPixelColor(x, y, Qt::white);
     const auto spark = screenFrame(lamps, image, LiveMode::MotionEmbers, &motion);
-    check(spark.left(6) == "ffffff" && spark.mid(6) == dark.mid(6), "moving highlight lights only its zone");
+    check((qRed(lampColor(spark, 0)) == 255 && qGreen(lampColor(spark, 0)) > 225) && spark.mid(6) == dark.mid(6), "moving highlight lights only its zone");
     const auto cooling = screenFrame(lamps, image, LiveMode::MotionEmbers, &motion);
-    check(cooling.left(2) < "ff" && cooling.left(2) > cooling.mid(4, 2), "stationary highlight leaves a warmer tail");
+    check(qBlue(lampColor(cooling, 0)) < qBlue(lampColor(spark, 0)) / 2 && qRed(lampColor(cooling, 0)) > 220, "stationary highlight leaves a warmer tail");
     for (int i = 0; i < 60; ++i) tail = screenFrame(lamps, image, LiveMode::MotionEmbers, &motion);
-    check(tail == dark, "stationary screen settles to black");
+    check(tail == dark, "stationary screen settles to its original coal bed");
 
     image.fill(qRgb(80, 80, 80));
     for (int y = 0; y < 36; ++y)
         for (int x = 0; x < 4; ++x) image.setPixelColor(x, y, Qt::red);
     const auto glass = screenFrame(lamps, image, LiveMode::StainedGlass);
-    check(glass == "ff00009a9a9a9a9a9a9a9a9a\n", "stained glass preserves a red accent among neutral tiles");
+    check(qRed(lampColor(glass, 0)) > 190 && qGreen(lampColor(glass, 0)) < 15
+          && QColor(lampColor(glass, 1)).value() < 65 && glass.mid(6, 6) == glass.mid(18, 6),
+          "stained glass sets a ruby accent against subdued neutral panes");
     const QColor accent(lampColor(screenFrame(lamps, image), 0));
     check(accent.red() > 4 * accent.green(), "screen sync lets a coloured detail lead a grey tile");
     image.fill(qRgb(150, 100, 100));
@@ -320,18 +325,26 @@ int main() {
     check(screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain) == "ff0000ff0000ff0000ff0000\n", "curtain opens on initial palette");
     image.fill(Qt::blue);
     check(screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain) == "ff0000ff0000ff0000ff0000\n", "cut holds old palette before wipe");
+    for (int i = 0; i < 5; ++i) tail = screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain);
+    check(tail.left(6) == "0000ff" && tail.mid(18, 6) == "ff0000", "the curtain crosses the keyboard in order");
     for (int i = 0; i < 14; ++i) tail = screenFrame(lamps, image, LiveMode::SceneCurtain, &curtain);
     check(tail == "0000ff0000ff0000ff0000ff\n", "curtain finishes on new palette");
 
     image.fill(Qt::white);
-    check(backdrop(screenFrame(lamps, image, LiveMode::InkContour)), "uniform screen has no ink edges");
+    check(QColor(lampColor(screenFrame(lamps, image, LiveMode::InkContour), 0)).value() < 35, "uniform screen has no ink edges");
     for (int y = 0; y < 36; ++y)
         for (int x = 0; x < 32; ++x) image.setPixelColor(x, y, x % 2 ? Qt::white : Qt::black);
     const auto focus = screenFrame(lamps, image, LiveMode::DepthOfField);
     check(focus.mid(0, 6) > focus.mid(18, 6), "focus boosts detailed area");
     const auto shadow = screenFrame(lamps, image, LiveMode::ShadowTheatre);
-    check(backdrop(shadow, 1, 1) && lit(lampColor(shadow, 2)), "shadow suppresses dark area next to highlight");
-    check(screenFrame(lamps, image, LiveMode::InkContour).left(6) == "ffffff", "edge ink follows a strong light boundary");
+    check(QColor(lampColor(shadow, 1)).value() < 60 && qRed(lampColor(shadow, 2)) > 240
+          && qBlue(lampColor(shadow, 2)) < 70, "a plum silhouette borders a bright amber stage");
+    const auto verticalInk = lampColor(screenFrame(lamps, image, LiveMode::InkContour), 0);
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 64; ++x) image.setPixelColor(x, y, y % 2 ? Qt::white : Qt::black);
+    const auto horizontalInk = lampColor(screenFrame(lamps, image, LiveMode::InkContour), 0);
+    check(qGreen(verticalInk) > 210 && qRed(verticalInk) < 25
+          && qRed(horizontalInk) > 240 && qGreen(horizontalInk) < 55, "stroke orientation selects cyan or pink ink");
     for (int y = 0; y < 36; ++y) {
         for (int x = 0; x < 64; ++x) {
             const int gray = (x * x * 17 + y * y * 11 + x * y * 7) % 256;
@@ -339,12 +352,49 @@ int main() {
         }
     }
     MotionHistory pan;
-    screenFrame(lamps, image, LiveMode::PanCompass, &pan);
+    const auto restingPan = screenFrame(lamps, image, LiveMode::PanCompass, &pan);
     QImage shifted = image;
     for (int y = 0; y < 36; ++y)
         for (int x = 1; x < 64; ++x) shifted.setPixel(x, y, image.pixel(x - 1, y));
-    screenFrame(lamps, shifted, LiveMode::PanCompass, &pan);
+    const auto movingPan = screenFrame(lamps, shifted, LiveMode::PanCompass, &pan);
     check(pan.direction.x() > 0 && pan.strength > 0, "compass tracks rightward translation");
+
+    check(qGreen(lampColor(movingPan, 0)) > 200 && qGreen(lampColor(movingPan, 2)) < 75,
+          "a pan produces separated bright and dark bands on four zones");
+    for (int i = 0; i < 60; ++i) tail = screenFrame(lamps, shifted, LiveMode::PanCompass, &pan);
+    check(tail == restingPan, "directional bands settle when the image stops panning");
+
+    const auto spill = screenFrame(keyboard, edgeImage, LiveMode::ScreenEdge);
+    check(qRed(key(spill, 6, 0)) > 245 && qRed(key(spill, 6, 5)) < 130,
+          "bottom-edge colours spill from the hinge and fade with keyboard depth");
+    MotionHistory focusPull;
+    image.fill(Qt::gray);
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 8; ++x) image.setPixelColor(x, y, x % 2 ? Qt::white : Qt::black);
+    const auto near = screenFrame(keyboard, image, LiveMode::DepthOfField, &focusPull);
+    image = image.mirrored(true, false);
+    const auto crossing = screenFrame(keyboard, image, LiveMode::DepthOfField, &focusPull);
+    for (int i = 0; i < 16; ++i) tail = screenFrame(keyboard, image, LiveMode::DepthOfField, &focusPull);
+    check(qGreen(key(near, 1, 1)) > 220 && qGreen(key(crossing, 6, 1)) > 215 && qGreen(key(tail, 14, 1)) > 215
+          && qGreen(key(tail, 1, 1)) < 65, "focus pulls across the keys toward newly sharp texture");
+
+    // Rotate both strokes through the same angle, even when they sit on opposite ends of the keyboard.
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 64; ++x) image.setPixelColor(x, y, (x < 32 ? x : y) % 2 ? Qt::white : Qt::black);
+    for (const auto &layout : {lamps, keyboard}) {
+        const int last = layout.lamps.size() - 1;
+        const auto ink = screenFrame(layout, image, LiveMode::InkContour);
+        const auto turned = screenFrame(layout, image, LiveMode::InkContour, nullptr, 0.25);
+        const int separation = hueDistance(lampColor(ink, 0), lampColor(ink, last));
+        check(separation > 90 && std::abs(separation - hueDistance(lampColor(turned, 0), lampColor(turned, last))) < 3
+              && std::abs(hueDistance(lampColor(ink, 0), lampColor(turned, 0)) - 90) < 3,
+              "palette rotation preserves the contrast between strokes on both layouts");
+    }
+    image.fill(Qt::black);
+    for (int y = 0; y < 36; ++y) image.setPixelColor(1, y, Qt::white);
+    const auto stroke = screenFrame(closeKeys, image, LiveMode::InkContour);
+    check(qGreen(lampColor(stroke, 0)) > 200 && QColor(lampColor(stroke, 1)).value() < 35,
+          "a thin contour lights only the nearby key within the same tile");
 
     // Sustained quiet harmony, well after any onset: enough keys remain visible
     // without making the quiet passage as bright as a percussion accent.

@@ -20,7 +20,7 @@ inline constexpr int AudioBlockBytes = AudioSamples * AudioSampleBytes;
 
 inline constexpr int AudioBands = 16;
 
-/// The faintest a key gets while a live effect runs. A key the effect leaves dark glows at this
+/// The backdrop level for audio effects and screen colour sync. A key the effect leaves dark glows at this
 /// level in a contrasting colour instead of going black (about a fifth of full drive once the LED
 /// curve has lifted it), so the keyboard stays readable and lit keys stand out against it.
 inline constexpr double AmbientLevel = 0.075;
@@ -72,10 +72,11 @@ struct MotionHistory {
     /// Time since the previous frame; the caller sets it before each frame.
     double seconds = EffectTick;
     QImage previous;
-    std::array<QRgb, 32> embers{};
+    std::array<double, 32> heat{};
     QRgb scene = 0, curtainFrom = 0;
     double curtain = 1;
     bool curtainFromRight = false;
+    std::optional<QPointF> focus;
     QPointF direction;
     double drift = 0, strength = 0;
 };
