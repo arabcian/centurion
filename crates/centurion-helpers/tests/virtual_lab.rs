@@ -191,7 +191,7 @@ fn gpu_off_the_bus_scenario() {
                "one corrected MCE (detail lines not counted), the GPU chain in order");
 }
 
-/// Fake SMN bus: `fail_rd` = every read errors, `answer` = what the response register shows.
+/// Fake SMN bus: `fail_rd` = every read errors, `answer` = what the response register shows (idle and after the command).
 struct FakeSmu { fail_rd: bool, answer: u32 }
 impl Smn for FakeSmu {
     fn rd(&mut self, _: u32) -> io::Result<u32> {
@@ -206,8 +206,10 @@ fn smu_fault_scenarios() {
     let t = Duration::from_millis(5);
     let bus_error = mailbox(&mut FakeSmu { fail_rd: true, answer: 1 }, MB, 0x19, 0, t);
     assert!(matches!(&bus_error, Err(e) if e.is_fatal() && e.message().contains("SMN access")), "{bus_error:?}");
-    let silent = mailbox(&mut FakeSmu { fail_rd: false, answer: 0 }, MB, 0x19, 0, t);
-    assert!(matches!(&silent, Err(SmuError::Fatal(m)) if m.contains("did not answer")), "{silent:?}");
+    let busy = mailbox(&mut FakeSmu { fail_rd: false, answer: 0 }, MB, 0x19, 0, t);
+    assert!(matches!(&busy, Err(SmuError::Fatal(m)) if m.contains("busy, nothing sent")), "a mailbox that never idles is not written: {busy:?}");
+    let dead = mailbox(&mut FakeSmu { fail_rd: false, answer: 0xFFFF_FFFF }, MB, 0x19, 0, t);
+    assert!(matches!(&dead, Err(SmuError::Fatal(m)) if m.contains("0xFFFFFFFF")), "all ones is a bus failure: {dead:?}");
     assert_eq!(mailbox(&mut FakeSmu { fail_rd: false, answer: 0xFE }, MB, 0x19, 0, t).unwrap(), 0xFE, "a rejection is an answer");
     assert_eq!(mailbox(&mut FakeSmu { fail_rd: false, answer: 1 }, MB, 0x19, 0, t).unwrap(), 1);
 }
