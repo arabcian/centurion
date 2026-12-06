@@ -200,6 +200,9 @@ CpuStressBox::CpuStressBox(QWidget *parent) : QWidget(parent) {
 // Child processes outlive the widgets their slots use: ~QProcess waits for a running
 // process and emits finished() into them. Cut the slots first, as CoolingPage does.
 CpuStressBox::~CpuStressBox() {
+    // An orderly exit (SIGTERM at shutdown) during a run: the "running" record would read as a crash
+    // of the machine at the next boot. Record what it is, an interrupted run.
+    if (proc_) cpustress::store(record(cpustress::verdictName(cpustress::Verdict::Incomplete)));
     for (auto *p : findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) { p->disconnect(this); p->kill(); p->waitForFinished(2000); }
 }
 
