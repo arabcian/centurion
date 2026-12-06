@@ -4867,14 +4867,6 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
             <source>Go straight from a sound effect to a screen effect or Resource Reactive; there is no need to turn live effects off first.</source>
             <translation>Bir ses efektinden doğrudan bir ekran efektine ya da Kaynağa duyarlıya geçin; önce canlı efektleri kapatmanız gerekmez.</translation>
         </message>
-        <message>
-            <source>Sensor graph</source>
-            <translation>Sensör grafiği</translation>
-        </message>
-        <message>
-            <source>Columns over a live effect can now also show CPU and AMD GPU load, and the preview shows the keyboard with its key labels.</source>
-            <translation>Canlı efektin üzerindeki sütunlar artık CPU ve AMD GPU yükünü de gösterebilir; önizleme klavyeyi tuş etiketleriyle gösterir.</translation>
-        </message>
     </context>
     <context>
         <name>MainWindow</name>
@@ -33457,12 +33449,12 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Ses efektleri</translation>
     </message>
     <message>
-        <source>Sensor graph over the effect</source>
-        <translation>Efektin üzerinde sensör grafiği</translation>
+        <source>Keyboard colors</source>
+        <translation>Klavye renkleri</translation>
     </message>
     <message>
-        <source>Columns of keys that rise with temperatures, loads, memory use or disk activity, drawn over any sound or screen effect.</source>
-        <translation>Sıcaklık, yük, bellek kullanımı ya da disk etkinliğiyle yükselen tuş sütunları; her ses ya da ekran efektinin üzerine çizilir.</translation>
+        <source>The key layout is read when a live effect starts.</source>
+        <translation>Tuş düzeni canlı efekt başladığında okunur.</translation>
     </message>
     <message>
         <source>Needs parec and a playback monitor.</source>
@@ -34570,63 +34562,6 @@ Etkin CPU eğrisi: </translation>
             <translation>Veri eksikse durum bilinmiyor. Olay geçmişi yerel olarak saklanır ve hiçbir bilgi gönderilmez.</translation>
         </message>
     </context>
-<context>
-    <name>SensorGraph</name>
-    <message><source>%1 is assigned to another indicator.</source><translation>%1 tuşu başka bir göstergeye atanmış.</translation></message>
-    <message><source>Indicator keys · %1</source><translation>Gösterge tuşları · %1</translation></message>
-    <message><source>Battery</source><translation>Pil</translation></message>
-    <message><source>Letters</source><translation>Harfler</translation></message>
-    <message><source>Number row</source><translation>Sayı sırası</translation></message>
-    <message><source>Function keys</source><translation>İşlev tuşları</translation></message>
-    <message><source>Arrow keys</source><translation>Yön tuşları</translation></message>
-    <message><source>Numpad</source><translation>Sayısal tuş takımı</translation></message>
-    <message><source>Modifiers</source><translation>Değiştirici tuşlar</translation></message>
-    <message><source>Other keys</source><translation>Diğer tuşlar</translation></message>
-    <message><source>Select the keys for this indicator. They fill from the bottom up and left to right. An empty selection leaves this indicator off.</source><translation>Bu göstergenin tuşlarını seçin. Tuşlar aşağıdan yukarıya ve soldan sağa dolar. Hiç tuş seçmezseniz bu gösterge kapalı kalır.</translation></message>
-    <message><source>Clear selection</source><translation>Seçimi temizle</translation></message>
-    <message><source>Choose keys…</source><translation>Tuş seç…</translation></message>
-    <message numerus="yes"><source>Choose keys (%n)</source><translation><numerusform>Tuş seç (%n)</numerusform></translation></message>
-    <message><source>Show battery charge</source><translation>Pil doluluğunu göster</translation></message>
-    <message><source>Choose keys for the battery indicator.</source><translation>Pil göstergesi için tuş seçin.</translation></message>
-    <message><source>Select a source, then choose its indicator keys.</source><translation>Bir kaynak seçin ve gösterge tuşlarını belirleyin.</translation></message>
-    <message><source>Indicator keys</source><translation>Gösterge tuşları</translation></message>
-    <message><source>Choose indicator keys for %1</source><translation>%1 için gösterge tuşlarını seç</translation></message>
-    <message><source>Draw sensor columns over the running live effect.</source><translation>Çalışan canlı efektin üzerine sensör sütunları çizer.</translation></message>
-    <message><source>Value</source><translation>Değer</translation></message>
-    <message><source>Low</source><translation>Alt</translation></message>
-    <message><source>High</source><translation>Üst</translation></message>
-    <message><source>Memory</source><translation>Bellek</translation></message>
-    <message><source>Usage</source><translation>Doluluk</translation></message>
-    <message><source>Disk</source><translation>Disk</translation></message>
-    <message><source>%1 activity</source><translation>%1 etkinliği</translation></message>
-    <message><source>%1 %</source><translation>%%1</translation></message>
-    <message><source>Show battery charge on the numpad</source><translation>Pil doluluğunu numpad'de göster</translation></message>
-    <message><source>This keyboard has no numpad.</source><translation>Bu klavyede numpad yok.</translation></message>
-    <message><source>No battery found.</source><translation>Pil bulunamadı.</translation></message>
-    <message><source>Battery %1 %, charging</source><translation>Pil %%1, şarj oluyor</translation></message>
-    <message><source>Battery %1 %</source><translation>Pil %%1</translation></message>
-    <message><source>Sensor graph</source><translation>Sensör grafiği</translation></message>
-    <message><source>Instant</source><translation>Anlık</translation></message>
-    <message><source>Smooth</source><translation>Yumuşak</translation></message>
-    <message><source>Instant shows the latest reading. Smooth follows it with a one-second time constant.</source><translation>Anlık son geçerli ölçümü doğrudan gösterir. Yumuşak, ölçümü yaklaşık 1 saniyelik zaman sabitiyle izler.</translation></message>
-    <message><source>Hardware</source><translation>Donanım</translation></message>
-    <message><source>Sensor</source><translation>Sensör</translation></message>
-    <message><source>The key layout is read when a live effect starts.</source><translation>Tuş düzeni canlı efekt başladığında okunur.</translation></message>
-    <message><source>No room for another column on the keyboard. Remove a sensor first.</source><translation>Klavyede başka bir sütun için yer yok. Önce bir sensörü kaldırın.</translation></message>
-    <message><source>Columns are placed once the key layout is known.</source><translation>Sütunlar tuş düzeni okunduğunda yerleştirilir.</translation></message>
-    <message><source>No room for another column on the keyboard.</source><translation>Klavyede başka bir sütun için yer yok.</translation></message>
-    <message><source>Place</source><translation>Konum</translation></message>
-    <message><source>Reading</source><translation>Ölçüm</translation></message>
-    <message><source>Waiting for the key layout</source><translation>Tuş düzeni bekleniyor</translation></message>
-    <message><source>Column %1</source><translation>Sütun %1</translation></message>
-    <message><source>No data</source><translation>Veri yok</translation></message>
-    <message numerus="yes">
-        <source>%n available column position(s).</source>
-        <translation>
-            <numerusform>Sütun için %n kullanılabilir konum var.</numerusform>
-        </translation>
-    </message>
-</context>
 <context>
     <name>LightingSources</name>
     <message>

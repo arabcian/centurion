@@ -3,7 +3,6 @@
 #include "lightingframes.h"
 #include "lightingsources.h"
 #include "resourcereactive.h"
-#include "sensorgraph.h"
 #include <QElapsedTimer>
 #include <QObject>
 #include <QProcess>
@@ -20,7 +19,7 @@ class ReactiveLighting : public QObject {
 public:
     explicit ReactiveLighting(LightingAccess &access, QObject *parent = nullptr);
     ~ReactiveLighting() override;
-    /// The Live effects section: the effect gallery, rotation, status and the sensor graph over the effects.
+    /// The Live effects section: the effect gallery, rotation, status and the keyboard as the effect lights it.
     QWidget *liveEffectsPage(QWidget *parent);
     /// The Resource Reactive section: start / stop, its gauges and the keys they use.
     QWidget *resourcePage(QWidget *parent);
@@ -45,7 +44,7 @@ private:
     double frameSeconds();
     std::optional<double> paletteTurns() const;
     void renderAudio();
-    bool submitFrame(const QByteArray &frame, bool sensorGraph = true);
+    bool submitFrame(const QByteArray &frame);
     void captureScreen();
     void startPortal();
     void screenImage(const QImage &image);
@@ -64,10 +63,11 @@ private:
     }
 
     Q_SIGNAL void changed();
+    /// A frame reached the keyboard, or the stream stopped (previousFrame_ is empty).
+    Q_SIGNAL void frameShown();
 
     LightingAccess &access_;
     LightingSources *const sources_;
-    SensorGraph *const graph_;
     ResourceReactive *const resource_;
     QProcess *const helper_ = new QProcess;
     QProcess audio_;
@@ -90,6 +90,8 @@ private:
     std::unique_ptr<ScreenCapture> screen_;
     ScreenPortal *portal_ = nullptr;
     lighting::LampLayout layout_;
+    /// The layout the preview draws: the running stream's, else the last one seen.
+    lighting::LampLayout previewLayout_;
     QByteArray reply_, pcm_, previousFrame_;
     QImage captured_;
     QString status_;

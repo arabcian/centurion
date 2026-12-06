@@ -2,6 +2,7 @@
 #include "../src/lighting.h"
 #include "../src/lightingfit.h"
 #include "../src/keygroups.h"
+#include "../src/lampcanvas.h"
 #include "../src/lightingaccess.h"
 #include "../src/lightingtab.h"
 #include "../src/privileged.h"
@@ -47,7 +48,7 @@ void runUntilExit(const QString &helper, const QJsonObject &payload, QObject *co
 }
 }
 
-// The sensor graph's readings: none here, so no column is drawn over the effects under test.
+// Resource Reactive's readings: none here.
 namespace sysinfo {
 QList<TemperatureSensor> temperatureSensors() { return {}; }
 BatteryState batteryState() { return {}; }
@@ -501,6 +502,11 @@ print('{"ok":true,"frames":1}', flush=True)
 
     select->choose("Spiral rainbow");
     check(waitFor([&] { return QFile::exists(framePath); }), "audio spiral streams silence through the playback monitor");
+    auto *keyboard = livePage->findChild<LampCanvas *>(QStringLiteral("lampPreview"));
+    check(keyboard && waitFor([&] { return keyboard->hasLayout(); }), "Keyboard colors shows the keyboard the effect lights");
+    settings.sync();
+    check(!settings.value(QStringLiteral("lighting/lamp_layout")).toByteArray().isEmpty(),
+          "the lamp layout is kept for the next launch");
     // Another input: the sound effect stops and Resource Reactive starts on a new stream, in one click.
     check(QFile::remove(framePath) && QFile::remove(streamStart), "reset markers before switching inputs");
     startResource->click();

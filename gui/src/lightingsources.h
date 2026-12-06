@@ -1,5 +1,5 @@
 #pragma once
-// Readings for the lighting indicators (the live effects' sensor graph and Resource Reactive): hwmon
+// Readings for the lighting indicators of Resource Reactive: hwmon
 // temperatures, CPU load, AMD GPU load, memory use, disk activity and the battery charge. Read on a
 // worker thread every SampleMs, and only while someone wants them: a consumer calls demand() each time
 // it draws, or watches a widget that shows the readings.

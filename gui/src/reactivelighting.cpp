@@ -1,5 +1,6 @@
 #include "reactivelighting.h"
 #include "consolelog.h"
+#include "lampcanvas.h"
 #include "lightingaccess.h"
 #include "privileged.h"
 #include "screenportal.h"
@@ -56,6 +57,8 @@ bool usesScreen(lighting::LiveMode mode) {
 
 // The last choice, saved by name in gui.ini so a reordered enum cannot pick another effect.
 constexpr auto RotateColorsKey = "lighting/rotate_colors";
+/// The lamp layout of the last live stream, so the previews show the keyboard before the next one starts.
+constexpr auto LayoutKey = "lighting/lamp_layout";
 constexpr auto LiveAreaKey = "lighting/live_area", LettersKey = "lighting/live_letters", WasdKey = "lighting/live_wasd";
 
 constexpr auto SavedModeKey = "lighting/live_mode";
@@ -118,13 +121,12 @@ struct ReactiveLighting::ScreenCapture {
 
 ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
     : QObject(parent), access_(access), sources_(new LightingSources(this)),
-      graph_(new SensorGraph(access, *sources_, this)), resource_(new ResourceReactive(access, *sources_, this)),
+      resource_(new ResourceReactive(access, *sources_, this)),
       rotateColors_(guiSettings().value(QLatin1String(RotateColorsKey), true).toBool()) {
     rearOnly_ = guiSettings().value(QLatin1String(LiveAreaKey)).toString() == QStringLiteral("rear");
     lettersColor_ = savedColor(LettersKey, lettersColor_);
     wasdColor_ = savedColor(WasdKey, wasdColor_);
-    // New readings, a changed column or the graph switched off: a still screen effect draws again.
-    connect(graph_, &SensorGraph::changed, this, [this] { screenDirty_ = true; });
+    previewLayout_ = lighting::streamLayout(QJsonDocument::fromJson(guiSettings().value(QLatin1String(LayoutKey)).toByteArray()).object());
     // The Resource Reactive page previews the stream's frames while that effect is on the keyboard.
     connect(this, &ReactiveLighting::changed, resource_, [this] {
         resource_->setRunning(mode_ == Mode::ResourceReactive && !layout_.lamps.isEmpty());
@@ -182,7 +184,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
         else if (usesScreen(mode_)) captureScreen();
         else if (mode_ == Mode::ResourceReactive && frameDue()) {
             lastRender_.start();
-            submitFrame(resource_->compose(), false);
+            submitFrame(resource_->compose());
         }
     });
     connect(&audio_, &QProcess::readyReadStandardOutput, this, &ReactiveLighting::readAudio);
@@ -445,20 +447,21 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         Q_EMIT changed();
     });
 
-    // ── the sensor graph over the running effect ──
-    auto *overlay = new QGroupBox(tr("Sensor graph over the effect"), page);
-    auto *overlayLayout = new QVBoxLayout(overlay);
-    auto *overlayRow = new QHBoxLayout;
-    graph_->addRowControls(overlay, overlayRow);
-    auto *overlayHint = new QLabel(tr("Columns of keys that rise with temperatures, loads, memory use or disk activity, "
-                                      "drawn over any sound or screen effect."), overlay);
-    overlayHint->setProperty("role", "muted");
-    overlayHint->setWordWrap(true);
-    overlayRow->addWidget(overlayHint, 1);
-    overlayLayout->addLayout(overlayRow);
-    overlayLayout->addWidget(graph_->panel(overlay), 1);
-    root->addWidget(overlay, 1);
+    // ── the keyboard as the running effect lights it ──
+    auto *keyboard = new QGroupBox(tr("Keyboard colors"), page);
+    auto *keyboardLayout = new QVBoxLayout(keyboard);
+    auto *preview = new LampCanvas(keyboard);
+    preview->setObjectName(QStringLiteral("lampPreview"));
+    preview->setPlaceholder(tr("The key layout is read when a live effect starts."));
+    keyboardLayout->addWidget(preview, 1);
+    root->addWidget(keyboard, 1);
     root->addStretch(0);
+    const auto paint = [this, preview] {
+        preview->setLampLayout(previewLayout_);
+        preview->setColors(lighting::frameColors(previousFrame_));
+    };
+    connect(this, &ReactiveLighting::frameShown, preview, paint);
+    paint();
 
     const auto refresh = [this, rotate, off, tiles, soundBox, screenBox, areaChoice, letters, wasd, areaNote] {
         const QSignalBlocker blockRotation(rotate);
@@ -755,7 +758,10 @@ void ReactiveLighting::readHelper() {
                     stop({});
                     continue;
                 }
-                graph_->setLayout(reply);
+                const QJsonObject keep{{"lamps", reply.value("lamps")}, {"layout", reply.value("layout")},
+                                       {"min_update_us", reply.value("min_update_us")}};
+                guiSettings().setValue(QLatin1String(LayoutKey), QJsonDocument(keep).toJson(QJsonDocument::Compact));
+                previewLayout_ = layout_;
                 resource_->setLayout(layout_);
                 tick_.setInterval(std::min(layout_.intervalMs, 250));
                 startup_.stop();
@@ -880,8 +886,7 @@ void ReactiveLighting::screenImage(const QImage &image) {
 
 void ReactiveLighting::renderScreen() {
     if (captured_.isNull() || !frameDue()) return;
-    const bool animated = rotateColors_ || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass || mode_ == Mode::SceneCurtain
-        || graph_->drawing();
+    const bool animated = rotateColors_ || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass || mode_ == Mode::SceneCurtain;
     if (!screenDirty_ && !animated) return;
     motion_.seconds = frameSeconds();
     auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
@@ -890,17 +895,15 @@ void ReactiveLighting::renderScreen() {
 }
 
 // The helper shows the newest frame at the controller's pace and drops older ones, so a frame is
-// written whenever the pipe is drained. The sensor graph is drawn over the effect first: the keyboard
-// and the preview get one combined frame.
-bool ReactiveLighting::submitFrame(const QByteArray &effect, bool sensorGraph) {
+// written whenever the pipe is drained. The previews draw exactly the frame the keyboard was sent.
+bool ReactiveLighting::submitFrame(const QByteArray &frame) {
     if (!userStream_ && !access_.granted()) return false;
-    const QByteArray frame = sensorGraph ? graph_->compose(effect) : effect;
     if (frame.isEmpty()) return false;
     if (frame == previousFrame_) return true;
     if (helper_->state() != QProcess::Running || helper_->bytesToWrite() != 0) return false;
     if (helper_->write(frame) == frame.size()) {
         previousFrame_ = frame;
-        graph_->shown(frame);
+        Q_EMIT frameShown();
         if (mode_ == Mode::ResourceReactive) resource_->shown(frame);
         return true;
     }
@@ -918,7 +921,7 @@ void ReactiveLighting::stop(const QString &status) {
     pcm_.clear();
     captured_ = {};
     previousFrame_.clear();
-    graph_->shown({});
+    Q_EMIT frameShown();
     resource_->shown({});
     reply_.clear();
     screenRate_.invalidate();

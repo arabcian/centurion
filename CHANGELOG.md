@@ -83,6 +83,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   stops and the new one starts once the helper has restored the keyboard, instead of asking for **Off** first.
 - The sensor graph and Resource Reactive share one sampler (`gui/src/lightingsources.cpp`), which runs only while one of
   them draws or a page listing the readings is open. The sensor graph also lists CPU and AMD GPU load.
+- Live effects: the **Sensor graph over the effect** section is removed, with its **Show battery charge on the numpad**
+  choice; indicators and the battery gauge live in **Resource Reactive**. In its place **Keyboard colors** shows the
+  keyboard as the running effect lights it. `lighting/sensor_graph` is still read once to take over old Resource
+  Reactive keys; the lamp layout cache (`lighting/lamp_layout`) is now kept by the live lighting controller.
 
 ### Fixed
 - AMD GPU power profiles: the single-row header some SMU 13 parts print (RX 7700S) is parsed; it used to yield no profiles.

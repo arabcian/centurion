@@ -341,7 +341,7 @@ QByteArray ResourceReactive::compose() {
             continue;
         }
         const auto previous = shown_.constFind(indicator.id);
-        // Smooth: exponential approach with a one-second time constant, the same as the sensor graph's.
+        // Smooth: exponential approach with a one-second time constant.
         const double value = config_.smooth && previous != shown_.cend()
             ? *previous + (reading->value - *previous) * (1.0 - std::exp(-std::max(0.0, seconds)))
             : reading->value;

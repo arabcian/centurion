@@ -311,8 +311,6 @@ static void showWhatsNew(QWidget *parent) {
              MainText::tr("A running live effect continues after you release administrator rights or close the window to the tray. Unlock keyboard lighting again to change it.")) +
         item(MainText::tr("Switch effects in one click"),
              MainText::tr("Go straight from a sound effect to a screen effect or Resource Reactive; there is no need to turn live effects off first.")) +
-        item(MainText::tr("Sensor graph"),
-             MainText::tr("Columns over a live effect can now also show CPU and AMD GPU load, and the preview shows the keyboard with its key labels.")) +
         QStringLiteral("</ul>");
 
     QDialog dlg(parent);
