@@ -12,7 +12,6 @@
 // View options (level, repeats, only new, muted messages) are shown over the saved lines; the
 // pure parts live in klogview.h. Muted messages (right-click → Mute this message) are kept in
 // gui.ini under klog/muted.
-#include <QHash>
 #include <QSet>
 #include <QWidget>
 
@@ -75,7 +74,5 @@ private:
     int scrollPosition_ = 0;
     bool scrollAtEnd_ = true;
     QSet<QString> muted_;                 // normalized messages hidden by the user (gui.ini klog/muted)
-    struct RowMessage { QString key, message; };
-    QHash<QString, RowMessage> rowMessages_;  // rendered line → context menu data
     int hiddenMuted_ = 0;                 // rows left out by the mute list in the last render
 };

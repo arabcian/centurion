@@ -603,10 +603,11 @@ void BootPage::compareSelectedBoots() {
             if (remaining < 0 || raw.size() > 65536 || !raw.endsWith('\n')) { logLimited=true; break; }
             const auto line = klogview::parse(QString::fromUtf8(raw));
             if (!line || !klogview::fullBootId(line->boot) || !captured.contains(line->boot) || duplicate.contains(line->boot)) continue;
-            const auto ev = eventinfo::classifyLine(line->msg);
+            const QString message = line->message().toString();
+            const auto ev = eventinfo::classifyLine(message);
             QString category;
             if (!ev.isEmpty()) {
-                const auto m = device.match(line->msg);
+                const auto m = device.match(message);
                 const auto code = ev.value(QStringLiteral("code"));
                 category = ev.value(QStringLiteral("kind")).toString() + QStringLiteral(" / ") + ev.value(QStringLiteral("level")).toString() + QStringLiteral(" / ") + ev.value(QStringLiteral("title")).toString();
                 if (code.isDouble()) category += QStringLiteral(" / ") + QString::number(code.toInt());

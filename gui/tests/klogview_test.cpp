@@ -18,8 +18,11 @@ int main(int argc, char **argv) {
     const auto a = parse(QStringLiteral("2026-10-29 01:00:00  boot=aaaaaaaa seq=7  ERR    [12.000001] nvme nvme0: I/O 12 QID 3 timeout"));
     CHECK(a && a->level == levelIndex(QStringLiteral("ERR")) && a->level == 3);
     CHECK(a && a->boot == QLatin1String("aaaaaaaa") && a->seq == 7 && a->time == QLatin1String("2026-10-29 01:00:00"));
-    CHECK(a && a->msg == QLatin1String("nvme nvme0: I/O 12 QID 3 timeout"));
+    CHECK(a && a->message() == QLatin1String("nvme nvme0: I/O 12 QID 3 timeout"));
     CHECK(a && a->key == QLatin1String("nvme nvme#: I/O # QID # timeout"));
+    const auto unicode = parse(QStringLiteral("2026-10-29 01:00:00 boot=aaaaaaaa seq=8 WARN [12.1] Ölçüm 🌡 42"));
+    CHECK(unicode && unicode->message() == QStringLiteral("Ölçüm 🌡 42"));
+    CHECK(unicode && unicode->key == QStringLiteral("Ölçüm 🌡 #"));
 
     CHECK(!parse(QStringLiteral("garbage")).has_value());
     CHECK(!parse(QStringLiteral("2026-10-29 01:00:00  boot=aaaaaaaa seq=1  NOTICE  [1.0] x")).has_value());

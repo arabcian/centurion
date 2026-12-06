@@ -38,7 +38,7 @@ bool Filter::matches(const Line &line,const QString &eventKind,int eventCode,con
     if (!device.isEmpty()) {
         // A literal token in the message, not an inferred hardware identity.
         // Token boundaries prevent nvme1 from matching nvme10.
-        if (!token.match(line.msg).hasMatch()) return false;
+        if (!token.match(line.message().toString()).hasMatch()) return false;
     }
     const auto date = QStringView(line.time).left(10);
     return (fromDate.isEmpty() || date>=fromDate) && (toDate.isEmpty() || date<=toDate);
@@ -67,8 +67,8 @@ std::optional<Line> parse(const QString &saved) {
     l.seq = m.captured(3).toULongLong(&seqOk);
     if (!seqOk) return std::nullopt;
     l.level = level;
-    l.msg = m.captured(5);
-    l.key = normalize(l.msg);
+    l.messageStart = m.capturedStart(5);
+    l.key = normalize(l.message().toString());
     return l;
 }
 
@@ -121,10 +121,10 @@ std::vector<Row> ContextWindow::rows() const {
 
 std::vector<Row> group(const std::deque<Line> &lines, bool groupRepeats) {
     std::vector<Row> rows;
-    QHash<QString, size_t> at;  // key → its row
+    QHash<std::pair<QString, QString>, size_t> at;  // boot and normalized message → row
     for (const Line &l : lines) {
         if (groupRepeats) {
-            const auto identity = l.boot + QLatin1Char('/') + l.key;
+            const auto identity = std::pair{l.boot, l.key};
             if (const auto it = at.constFind(identity); it != at.constEnd()) {
                 Row &r = rows[it.value()];
                 ++r.count;

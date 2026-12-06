@@ -6,6 +6,7 @@
 // Saved line: "<local time>  boot=<UUID or legacy 8 chars> seq=<n>  <LEVEL>  [<s>.<us>] <message>".
 #include <QHash>
 #include <QString>
+#include <QStringView>
 #include <QRegularExpression>
 #include <optional>
 #include <deque>
@@ -19,8 +20,9 @@ struct Line {
     QString boot;       // full boot UUID or legacy eight-character tag (not equivalent)
     quint64 seq = 0;
     int level = 4;      // 0 EMERG … 4 WARN (see levelIndex)
-    QString msg;
+    qsizetype messageStart = 0;
     QString key;        // normalize(msg): the message with every digit run as '#'
+    QStringView message() const { return QStringView(text).mid(messageStart); }
 };
 
 /// Index of a kernel level name (EMERG 0 … WARN 4), -1 when unknown.

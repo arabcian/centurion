@@ -20,6 +20,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -65,6 +66,16 @@ static constexpr int MAX_SHOWN_LINES = 6000;
 static constexpr qint64 TAIL_BYTES = 512 << 10;
 static constexpr int CONTEXT_BEFORE = 50;          // lines before a record opened from Monitor
 static constexpr int CONTEXT_AFTER = 20;           // and after it
+
+namespace {
+// The document owns the displayed record. Keep only the message range so the
+// context menu can recover the raw message before any display annotations.
+class KernelMessageRange final : public QTextBlockUserData {
+public:
+    KernelMessageRange(qsizetype start, qsizetype length) : start(start), length(length) {}
+    qsizetype start, length;
+};
+}
 
 static QString helperPath() { return privileged::helperPath(QStringLiteral("tune-profile-helper")); }
 
@@ -293,7 +304,6 @@ void KlogPage::hideEvent(QHideEvent *e) {
     scrollAtEnd_ = scrollPosition_ >= scroll->maximum() - 4;
     // The persisted log is the source for the next render. Keep capture running.
     text_->clear();
-    rowMessages_.clear();
     QWidget::hideEvent(e);
 }
 
@@ -479,7 +489,7 @@ void KlogPage::renderVisibleLog() {
         if (p->level > levelMax) return true;
         if (!matches(l) || !valid) return true;
         QJsonObject event;
-        if (!typed.kind.isEmpty() || typed.code>=0) event=eventinfo::classifyLine(p->msg);
+        if (!typed.kind.isEmpty() || typed.code>=0) event=eventinfo::classifyLine(p->message().toString());
         if (!typed.matches(*p,event.value(QStringLiteral("kind")).toString(),event.value(QStringLiteral("code")).toInt(-1),devicePattern)) return true;
         if (muted_.contains(p->key) && !showMuted_->isChecked()) { ++hiddenMuted_; return true; }
         if (trackFirstBoot && firstBoot.value(p->key)!=p->boot) return true;
@@ -504,7 +514,8 @@ void KlogPage::renderVisibleLog() {
     }
 
     displayedRows_ = int(rows.size());
-    rowMessages_.clear();
+    shown.clear();
+    firstBoot.clear();
     focusBar_->setVisible(focused);
     const bool advancedActive=!typed.boot.isEmpty() || !typed.kind.isEmpty() || !typed.device.isEmpty() || !typed.fromDate.isEmpty() || !typed.toDate.isEmpty() || typed.code!=-1;
     filterInfo_->setText(focused ? tr("Context ignores all display filters.") : !valid ? tr("Invalid boot identity, event code or date range.") : tr("Matching saved records: %1. Legacy eight-character boot tags are not full boot identities; use All saved boots to inspect them separately.").arg(matching) + (advancedActive ? tr(" Advanced filters active.") : QString()));
@@ -526,7 +537,6 @@ void KlogPage::renderVisibleLog() {
         if (!klogview::fullBootId(l.boot)) plain += tr(" [legacy boot tag]");
         if (r.count > 1) plain += tr("  ×%1, last %2").arg(r.count).arg(r.last.mid(11));
         if (muted_.contains(l.key)) plain += tr("  [muted]");
-        rowMessages_.insert(plain.trimmed(), {l.key, l.msg});
         const char *c = l.level <= 2 ? theme::DANGER : l.level == 3 ? theme::WARN : theme::FG_DIM;
         QTextCharFormat format;
         format.setForeground(QColor(QString::fromLatin1(c)));
@@ -536,7 +546,9 @@ void KlogPage::renderVisibleLog() {
             format.setAnchorNames({QStringLiteral("focus")});
         }
         if (i) writer.insertBlock();
+        auto block = writer.block();
         writer.insertText(plain, format);
+        block.setUserData(new KernelMessageRange(l.messageStart, l.message().size()));
     }
     writer.endEditBlock();
     if (focused && rows.empty()) {
@@ -557,10 +569,11 @@ void KlogPage::renderVisibleLog() {
 void KlogPage::contextMenu(const QPoint &pos) {
     std::unique_ptr<QMenu> menu(text_->createStandardContextMenu(pos));
     QTextCursor c = text_->cursorForPosition(pos);
-    c.select(QTextCursor::LineUnderCursor);
-    if (const auto it = rowMessages_.constFind(c.selectedText().trimmed()); it != rowMessages_.constEnd()) {
-        const QString key = it->key;
-        const QString msg = it->message;
+    const auto block = c.block();
+    if (const auto *range = static_cast<const KernelMessageRange *>(block.userData())) {
+        const QString line = block.text();
+        const QString msg = line.mid(range->start, range->length);
+        const QString key = klogview::normalize(msg);
         menu->addSeparator();
         const QJsonObject ev = eventinfo::classifyLine(msg);
         if (!ev.isEmpty()) {
@@ -579,7 +592,7 @@ void KlogPage::contextMenu(const QPoint &pos) {
                 dlg.exec();
             });
         }
-        menu->addAction(tr("Copy this line"), this, [line = c.selectedText().trimmed()] { QApplication::clipboard()->setText(line); });
+        menu->addAction(tr("Copy this line"), this, [line = line.trimmed()] { QApplication::clipboard()->setText(line); });
         const QString stem = klogview::stem(msg);
         if (!stem.isEmpty())
             menu->addAction(tr("Show only lines like this"), this, [this, stem] { filter_->setText(stem); });
