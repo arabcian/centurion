@@ -1,6 +1,7 @@
 #include "operationevents.h"
 #include "lightingtab.h"
 #include "spectrumzone4.h"
+#include "lightingfit.h"
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QMessageBox>
@@ -694,6 +695,10 @@ void LightingTab::buildUi() {
     apply_->setObjectName("btnAccent");
     apply_->setToolTip("Writes the effect list into the keyboard controller. It is stored there "
                        "(survives reboots and Windows), so apply when done rather than after every click.");
+    fit_ = new QPushButton(tr("Fit to 960 bytes…"));
+    fit_->setToolTip(tr("Merges static effects of the same colour (nothing changes on the keyboard). If that is not "
+                        "enough, proposes merging the closest colours and lists the keys that would change."));
+    connect(fit_, &QPushButton::clicked, this, &LightingTab::fitToReport);
     undo_ = new QPushButton(tr("Undo"));
     redo_ = new QPushButton(tr("Redo"));
     undo_->setToolTip(tr("Undo a draft effect change; nothing is written to the keyboard."));
@@ -703,6 +708,7 @@ void LightingTab::buildUi() {
     if (theme::experimentalEnabled()) editor->addWidget(budget_);
     else bottom->addWidget(budget_);
     bottom->addStretch(1);
+    bottom->addWidget(fit_);
     bottom->addWidget(undo_);
     bottom->addWidget(redo_);
     bottom->addWidget(reset_);
@@ -1372,9 +1378,50 @@ void LightingTab::refreshBudget() {
     budget_->setToolTip(!fits?tr("Draft exceeds controller capacity or contains invalid effect fields."):tr("Draft report size; Apply sends the effect list to the controller."));
     const bool edit = canEditEffects();
     apply_->setEnabled(edit && dirty() && fits);
+    fit_->setEnabled(edit && used > REPORT_LEN);
     revert_->setEnabled(edit && dirty());
     undo_->setEnabled(edit && editHistoryPos_ > 0);
     redo_->setEnabled(edit && editHistoryPos_ + 1 < editHistory_.size());
+}
+
+void LightingTab::fitToReport() {
+    if (!canEditEffects()) return;
+    const auto p = lightingfit::plan(work_);
+    if (p.bytesSaved <= 0) {
+        showStatus(tr("No static effects can be merged safely; remove an effect or some keys instead."), theme::WARN);
+        return;
+    }
+    const auto keyName = [](int code) { const QString l = keyLabel(code); return l.isEmpty() ? QStringLiteral("0x%1").arg(code, 0, 16) : l; };
+    if (p.changedKeys.isEmpty()) {  // same-colour merges only: the keyboard looks the same
+        work_ = p.effects;
+        refreshAll();
+        showStatus(tr("Merged same-colour effects: %1 bytes saved, nothing changes on the keyboard.%2")
+                       .arg(p.bytesSaved).arg(p.fits ? QString() : tr(" Still too large.")), p.fits ? theme::OK : theme::WARN);
+        return;
+    }
+    QStringList rows;
+    for (const auto &s : p.steps) {
+        if (!s.from.isValid()) rows << tr("<li>Same-colour effects merged: %1 bytes, no visible change</li>").arg(s.bytes);
+        else rows << tr("<li><span style='background:%1'>&nbsp;&nbsp;&nbsp;</span> %1 → <span style='background:%2'>&nbsp;&nbsp;&nbsp;</span> %2: "
+                        "%3 key(s), %4 bytes</li>").arg(s.from.name(), s.into.name()).arg(s.keys).arg(s.bytes);
+    }
+    QStringList names;
+    for (int code : p.changedKeys) names << keyName(code).toHtmlEscaped();
+    const QString verdict = p.fits ? tr("The profile then takes %1 of %2 bytes.").arg(encodedLen(p.effects)).arg(REPORT_LEN)
+                                   : tr("Even then it takes %1 of %2 bytes: remove an effect or some keys as well.")
+                                         .arg(encodedLen(p.effects)).arg(REPORT_LEN);
+    QMessageBox box(QMessageBox::Question, tr("Fit to 960 bytes"),
+                    tr("Same-colour merges are not enough. Merging the closest colours saves %1 bytes:<ul>%2</ul>"
+                       "Keys that change colour (%3): %4<br><br>%5<br>Only the draft changes; Undo takes it back.")
+                        .arg(p.bytesSaved).arg(rows.join(QString())).arg(names.size()).arg(names.join(QStringLiteral(", "))).arg(verdict),
+                    QMessageBox::Apply | QMessageBox::Cancel, this);
+    box.setTextFormat(Qt::RichText);
+    if (box.exec() != QMessageBox::Apply || !canEditEffects()) return;
+    work_ = p.effects;
+    refreshAll();
+    kb_->setSelection(QSet<int>(p.changedKeys.cbegin(), p.changedKeys.cend()));  // show what changed
+    showStatus(tr("Merged colours: %1 bytes saved, %2 key(s) changed colour.").arg(p.bytesSaved).arg(p.changedKeys.size()),
+               p.fits ? theme::OK : theme::WARN);
 }
 
 void LightingTab::showZone4Preview() {

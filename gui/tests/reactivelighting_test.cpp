@@ -1,5 +1,6 @@
 #include "../src/reactivelighting.h"
 #include "../src/lighting.h"
+#include "../src/lightingfit.h"
 #include "../src/lightingaccess.h"
 #include "../src/lightingtab.h"
 #include "../src/privileged.h"
@@ -100,8 +101,36 @@ struct Effects {
     bool enabled() const { return tile(QStringLiteral("Audio reactive"))->isEnabled(); }
 };
 
+// Fitting a profile into 960 bytes: pure list edits, no helper involved.
+static void fitTests() {
+    using lighting::Effect;
+    const auto solid = [](QColor c, QList<int> keys) { return Effect{lighting::Static, 0, 0, 0, lighting::ColorList, {c}, keys}; };
+    const Effect wave{lighting::RainbowWave, 2, 4, 0, lighting::NoColors, {}, {5, 6}};
+    // Same colour split in two around an effect on other keys: one group, nothing visible changes.
+    QList<Effect> fx{solid(Qt::red, {1, 2}), wave, solid(Qt::red, {3})};
+    const int before = lighting::encodedLen(fx);
+    check(lightingfit::mergeSameColour(fx) == 19 && fx.size() == 2 && lighting::encodedLen(fx) == before - 19,
+          "same-colour groups merge and save one effect header");
+    check(fx[0].keys == QList<int>({1, 2, 3}) && fx[1] == wave, "the merged group keeps the larger group's place");
+    // The effect between lights keys 1 and 3: moving either group past it would change what a key shows.
+    QList<Effect> covered{solid(Qt::red, {1, 2}), Effect{lighting::RainbowWave, 2, 4, 0, lighting::NoColors, {}, {1, 3}}, solid(Qt::red, {3})};
+    check(lightingfit::mergeSameColour(covered) == 0 && covered.size() == 3, "an effect in between blocks the merge");
+    covered[1].keys = {lighting::ALL_KEYS};
+    check(lightingfit::mergeSameColour(covered) == 0, "an all-lights effect in between blocks the merge");
+    // Over budget: the two closest colours go first, and the keys that change are listed.
+    QList<Effect> draft{solid(QColor(250, 0, 0), {1, 2, 3}), solid(QColor(255, 0, 0), {4}), solid(QColor(0, 0, 255), {5, 6})};
+    const auto p = lightingfit::plan(draft, lighting::encodedLen(draft) - 1);
+    check(p.fits && p.steps.size() == 1 && p.steps[0].from == QColor(255, 0, 0) && p.steps[0].into == QColor(250, 0, 0)
+              && p.steps[0].keys == 1 && p.bytesSaved == 19 && p.changedKeys == QList<int>({4}),
+          "the nearest colours merge, the smaller group taking the larger one's colour");
+    const auto same = lightingfit::plan(QList<Effect>{solid(Qt::red, {1}), solid(Qt::red, {2})}, 20);
+    check(!same.fits && same.changedKeys.isEmpty() && same.bytesSaved == 19, "an unreachable limit is reported, not forced");
+    check(lightingfit::plan(QList<Effect>{wave}, 10).bytesSaved == 0, "animated effects are never merged");
+}
+
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
+    fitTests();
     QTemporaryDir temp;
     check(temp.isValid(), "create fixture directory");
     testDirectory = temp.path();

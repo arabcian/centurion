@@ -116,6 +116,7 @@ private:
     void showBanner(const QString &msg);
     bool applyState(const QJsonObject &j, bool requireKeyMap);
     void showZone4Preview();
+    void fitToReport();
     bool sendSet(const QJsonObject &fields, const QString &what, std::function<void()> done = {});
     /// The user's brightness choice is not on the keyboard yet (dragging, being written or queued):
     /// device replies must not move the slider away from it.
@@ -165,7 +166,7 @@ private:
 
     QLabel *banner_, *status_, *brightLabel_, *selLabel_, *budget_, *keysLabel_;
     QLabel *layoutNote_;
-    QPushButton *apply_, *revert_, *reset_, *reloadBtn_;
+    QPushButton *apply_, *revert_, *reset_, *reloadBtn_, *fit_ = nullptr;
     QPushButton *detectLayout_;
     QComboBox *profile_;
     QSlider *bright_;
