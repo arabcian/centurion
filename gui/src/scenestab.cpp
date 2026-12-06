@@ -102,7 +102,47 @@ static QLabel *muted(const QString &t) {
     return l;
 }
 
-ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
+SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(engine) {
+    connect(engine_, &SceneEngine::transactionState, this, [this](const QString &id, const QString &scene, const QString &step, const QString &state, const QString &detail) {
+        history_.append(StepEvent{QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, state,
+                                  detail.size() > 16384 ? detail.left(16384) + QStringLiteral("\n…") : detail});
+        if (history_.size() > 200) history_.removeFirst();
+        if (step == QStringLiteral("GPU curve") && !engine_->busy()) updateLastApply(scene);
+    });
+    connect(engine_, &SceneEngine::started, this, [this](const QString &name) {
+        applying_ = true;
+        status_ = "Applying '" + name + "'…";
+        statusColor_ = nullptr;
+    });
+    connect(engine_, &SceneEngine::finished, this, [this](const QString &name, bool ok, const QStringList &log) {
+        if (name.isEmpty()) {
+            status_ = log.join(' ');
+            statusColor_ = theme::FG_DIM;
+            return;
+        }
+        applying_ = false;
+        const QString outcome = engine_->lastOutcome();
+        if (ok && scenes::activeScene() == name && (outcome == "partial" || outcome == "returned_unverified" || outcome == "deferred_pending")) {
+            status_ = outcome == "partial" ? ScenesTab::tr("%1 — active; exceptions in Execution Log.").arg(name)
+                : ScenesTab::tr("%1 — active; see Execution Log for verification and pending steps.").arg(name);
+            statusColor_ = theme::OK;
+        } else {
+            status_ = ScenesTab::tr("%1 — %2. See Execution Log.").arg(name, scenes::outcomeLabel(outcome));
+            statusColor_ = theme::WARN;
+        }
+        updateLastApply(name);
+    });
+    connect(engine_, &SceneEngine::activeSceneChanged, this, [this](const QString &name, bool game) {
+        status_ = name.isEmpty() ? ScenesTab::tr("No active scene is recorded.")
+            : game ? ScenesTab::tr("Game scene '%1' is now active.").arg(name)
+                   : ScenesTab::tr("Scene '%1' is now active.").arg(name);
+        statusColor_ = theme::FG_DIM;
+        lastApply_ = name.isEmpty() ? QString() : ScenesTab::tr("<b>Last apply:</b> %1<br>Trigger: %2 (centurion-gamemode; per-component results are in its own log)")
+            .arg(name.toHtmlEscaped(), game ? ScenesTab::tr("game start/exit") : ScenesTab::tr("external"));
+    });
+}
+
+ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(win->scenes()), state_(state) {
     auto *root = new QHBoxLayout(this);
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(10);
@@ -414,9 +454,10 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
         const QString gameHistory = diagsrc::stateDir() + QStringLiteral("/game-scenes.json");
         const auto refresh = [this, tree, all, gameHistory] {
             tree->clear(); QHash<QString,QTreeWidgetItem*> groups;
-            auto events = stepHistory_;
+            using StepEvent = SceneTabState::StepEvent;
+            auto events = state_->history_;
             QSet<QString> liveIds;
-            for (const auto &event : stepHistory_) liveIds.insert(event.id);
+            for (const auto &event : std::as_const(events)) liveIds.insert(event.id);
             QList<QJsonObject> recent;
             diagsrc::scanSavedLog(diagsrc::SavedLog::SceneTransactions, 512LL << 10,
                 [&](const QString &line, bool) {
@@ -659,49 +700,31 @@ ScenesTab::ScenesTab(MainWindow *win) : win_(win), eng_(win->scenes()) {
     for (QComboBox *c : {onAc_, onBattery_})
         connect(c, &QComboBox::currentIndexChanged, this, [this] { if (!filling_) storeAuto(); });
 
-    connect(eng_, &SceneEngine::transactionState, this, [this](const QString &id, const QString &scene, const QString &step, const QString &state, const QString &detail) {
-        stepHistory_.append(StepEvent{QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, state, detail.size() > 16384 ? detail.left(16384) + QStringLiteral("\n…") : detail});
-        while (stepHistory_.size() > 200) stepHistory_.removeFirst();
-    });
-    connect(eng_, &SceneEngine::started, this, [this](const QString &n) {
-        apply_->setEnabled(false);
-        setStatus("Applying '" + n + "'…");
-    });
-    connect(eng_, &SceneEngine::finished, this, [this](const QString &n, bool ok, const QStringList &log) {
-        if (n.isEmpty()) { setStatus(log.join(' '), theme::FG_DIM); return; }  // informational (deferred switch)
-        apply_->setEnabled(list_->count() > 0);
-        const QString outcome = eng_->lastOutcome();
-        if (ok && scenes::activeScene()==n && (outcome == "partial" || outcome == "returned_unverified" || outcome == "deferred_pending")) {
-            setStatus(outcome == "partial" ? tr("%1 — active; exceptions in Execution Log.").arg(n) : tr("%1 — active; see Execution Log for verification and pending steps.").arg(n), theme::OK);
-        } else {
-            setStatus(tr("%1 — %2. See Execution Log.").arg(n, scenes::outcomeLabel(outcome)), theme::WARN);
+    connect(eng_, &SceneEngine::started, this, &ScenesTab::syncActivity);
+    connect(eng_, &SceneEngine::finished, this, [this](const QString &name) {
+        syncActivity();
+        if (!name.isEmpty()) {
+            reloadList(loaded_.name);  // marks the active scene
+            refreshTuningOptions(decode(tuning_->currentData().toString()));
+            updatePowerLabel();
         }
-        reloadList(loaded_.name);  // marks the active scene
-        refreshTuningOptions(decode(tuning_->currentData().toString()));
-        updatePowerLabel();
-        updateLastApply(n);
     });
-    connect(eng_, &SceneEngine::transactionState, this, [this](const QString &, const QString &scene, const QString &step, const QString &) {
-        if (step == QStringLiteral("GPU curve") && !eng_->busy()) updateLastApply(scene);  // deferred GPU step settles later
+    connect(eng_, &SceneEngine::transactionState, this, [this](const QString &, const QString &, const QString &step) {
+        if (step == QStringLiteral("GPU curve") && !eng_->busy()) syncLastApply();
     });
     connect(eng_, &SceneEngine::powerSourceChanged, this, &ScenesTab::updatePowerLabel);
     connect(eng_, &SceneEngine::activeScenePartialChanged, this, [this] { reloadList(loaded_.name); });
-    connect(eng_, &SceneEngine::activeSceneChanged, this, [this](const QString &n, bool game) {
+    connect(eng_, &SceneEngine::activeSceneChanged, this, [this] {
         reloadList(loaded_.name);  // marks the active scene
         updatePowerLabel();
-        setStatus(n.isEmpty() ? tr("No active scene is recorded.")
-                             : game ? tr("Game scene '%1' is now active.").arg(n)
-                                    : tr("Scene '%1' is now active.").arg(n), theme::FG_DIM);
-        if (n.isEmpty()) { lastApply_->hide(); return; }
-        lastApply_->setText(tr("<b>Last apply:</b> %1<br>Trigger: %2 (centurion-gamemode; per-component results are in its own log)")
-                                .arg(n.toHtmlEscaped(), game ? tr("game start/exit") : tr("external")));
-        lastApply_->setVisible(true);
+        syncActivity();
     });
 
     fillOptions();
     reloadAuto();
     reloadList();
     updatePowerLabel();
+    if (!state_->status_.isEmpty() || !state_->lastApply_.isEmpty() || state_->applying_) syncActivity();
 }
 
 void ScenesTab::showEvent(QShowEvent *e) {
@@ -969,6 +992,7 @@ void ScenesTab::reloadList(const QString &selectName) {
     }
     filling_ = false;
     const bool any = !names.isEmpty();
+    apply_->setEnabled(any && !state_->applying_);
     editor_->setVisible(any);
     empty_->setVisible(!any);
     dup_->setEnabled(any);
@@ -1520,9 +1544,20 @@ void ScenesTab::setStatus(const QString &msg, const char *color) {
     theme::setLiveSheet(status_, [color] { return QStringLiteral("color:%1; background:transparent;").arg(color ? color : theme::FG_DIM); });
 }
 
-void ScenesTab::updateLastApply(const QString &scene) {
+void ScenesTab::syncActivity() {
+    apply_->setEnabled(!state_->applying_ && list_->count() > 0);
+    setStatus(state_->status_, state_->statusColor_);
+    syncLastApply();
+}
+
+void ScenesTab::syncLastApply() {
+    lastApply_->setText(state_->lastApply_);
+    lastApply_->setVisible(!state_->lastApply_.isEmpty());
+}
+
+void SceneTabState::updateLastApply(const QString &scene) {
     using namespace sceneapplysummary;
-    const auto &sum = eng_->lastComponents();
+    const auto &sum = engine_->lastComponents();
     QStringList rows;
     for (const auto &c : sum.items()) {
         const auto b = bucket(c.state);
@@ -1536,10 +1571,9 @@ void ScenesTab::updateLastApply(const QString &scene) {
                          scenes::outcomeLabel(QString::fromStdString(c.state)).toHtmlEscaped(),
                          detail.isEmpty() ? QString() : QStringLiteral(": ") + detail.toHtmlEscaped());
     }
-    QString head = tr("<b>Last apply:</b> %1 · Trigger: %2").arg(scene.toHtmlEscaped(), eng_->lastTrigger().toHtmlEscaped());
+    QString head = ScenesTab::tr("<b>Last apply:</b> %1 · Trigger: %2").arg(scene.toHtmlEscaped(), engine_->lastTrigger().toHtmlEscaped());
     if (sum.mixed())
-        head += QStringLiteral("<br>") + tr("%1 component(s) applied, %2 failed — the applied ones stay in effect.")
+        head += QStringLiteral("<br>") + ScenesTab::tr("%1 component(s) applied, %2 failed — the applied ones stay in effect.")
                                              .arg(sum.count(Bucket::Applied)).arg(sum.count(Bucket::Failed));
-    lastApply_->setText(head + (rows.isEmpty() ? QString() : QStringLiteral("<br>") + rows.join(QStringLiteral("<br>"))));
-    lastApply_->setVisible(true);
+    lastApply_ = head + (rows.isEmpty() ? QString() : QStringLiteral("<br>") + rows.join(QStringLiteral("<br>")));
 }

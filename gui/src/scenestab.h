@@ -14,10 +14,26 @@ class QLineEdit;
 class QListWidget;
 class QPushButton;
 
+// Retains the session's scene activity whether the editor has been opened or not.
+class SceneTabState : public QObject {
+public:
+    explicit SceneTabState(SceneEngine *engine);
+
+private:
+    friend class ScenesTab;
+    struct StepEvent { QString time, id, scene, step, state, detail; };
+    void updateLastApply(const QString &scene);
+    SceneEngine *engine_;
+    QList<StepEvent> history_;
+    QString status_, lastApply_;
+    const char *statusColor_ = nullptr;
+    bool applying_ = false;
+};
+
 class ScenesTab : public QWidget {
     Q_OBJECT
 public:
-    explicit ScenesTab(MainWindow *win);
+    ScenesTab(MainWindow *win, SceneTabState *state);
     bool hasUnappliedChanges() const;
     /// What *Capture current* stores: the writable firmware attributes as they read now. `wmiUnread`: the
     /// GPU cTGP / boost values (WMI) were not read back this session, so they are missing.
@@ -50,9 +66,12 @@ private:
     void captureFirmware();
     void captureFanTable(const QString &note);
     void setStatus(const QString &msg, const char *color = nullptr);
+    void syncActivity();
+    void syncLastApply();
 
     MainWindow *win_;
     SceneEngine *eng_;
+    SceneTabState *state_;
     QListWidget *list_;
     QGroupBox *editor_;
     QComboBox *profile_, *cpu_ = nullptr, *gpu_, *tuning_;
@@ -93,11 +112,8 @@ private:
     QLabel *power_, *status_, *empty_;
     QLabel *rulesNote_ = nullptr;
     QLabel *lastApply_ = nullptr;
-    void updateLastApply(const QString &scene);
 
     scenes::Scene loaded_;           // as last saved / loaded
     QMap<QString, int> firmware_;    // editor copy of the firmware snapshot
-    struct StepEvent { QString time, id, scene, step, state, detail; };
-    QList<StepEvent> stepHistory_;
     bool filling_ = false;
 };

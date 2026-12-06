@@ -17,6 +17,7 @@
 #include "fwattrtab.h"
 #include "hometab.h"
 #include "inteltab.h"
+#include "lazywidget.h"
 #include "lighting.h"
 #include "lightingpages.h"
 #include "lightingtab.h"
@@ -156,7 +157,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     tabs_->addTab(home_, tr("Home"));
     connect(home_, &HomeTab::openPageRequested, this, &MainWindow::showTab);
     connect(home_, &HomeTab::navigationPreferencesRequested, this, &MainWindow::showNavigationPreferences);
-    const int scenesAt = tabs_->count();  // Scenes sits right after Home; built last (it reads every tab)
+    const int scenesAt = tabs_->count();  // Scenes sits right after Home
     // Every tab below exists only where its hardware/firmware interface does,
     // so nobody is offered a control their machine can't honour.
     if (FwattrTab::present()) {
@@ -300,7 +301,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     optimize_->setSceneEngine(scenes_);
     shortcuts_ = new GlobalShortcuts(scenes_, this);
     shortcuts_->sync();  // talks to the portal only when a scene has a shortcut
-    tabs_->insertTab(scenesAt, new ScenesTab(this), tr("Scenes"));
+    auto *sceneState = new SceneTabState(scenes_);
+    tabs_->insertTab(scenesAt, new LazyWidget([this, sceneState] { return new ScenesTab(this, sceneState); }), tr("Scenes"));
     connect(scenes_, &SceneEngine::transactionState, this, [this](const QString &id, const QString &scene, const QString &step, const QString &state) {
         operationHistory_ << QStringLiteral("%1 · %2 · %3 · %4 · %5").arg(QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, scenes::outcomeLabel(state));
         while (operationHistory_.size() > 200) operationHistory_.removeFirst();
