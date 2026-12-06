@@ -2,6 +2,7 @@
 #include "lightingtab.h"
 #include "spectrumzone4.h"
 #include "lightingfit.h"
+#include "keygroups.h"
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QMessageBox>
@@ -23,6 +24,7 @@
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMessageBox>
 #include <QMouseEvent>
@@ -558,7 +560,9 @@ void LightingTab::buildUi() {
     selRow->addWidget(muted("Select"));
     auto *selKb = mini("Keys"), *selEdge = mini("Edge", "Rear and front/side accent lights"),
          *selLogo = mini("Logo"), *selAll = mini("All"), *selNone = mini("None");
-    for (QPushButton *b : {selKb, selEdge, selLogo, selAll, selNone}) selRow->addWidget(b);
+    auto *groupsBtn = mini(tr("Groups…"), tr("Named key groups: save the selection under a name, then select, paint or "
+                                              "assign the group to the current effect with one click."));
+    for (QPushButton *b : {selKb, selEdge, selLogo, selAll, selNone, groupsBtn}) selRow->addWidget(b);
     selLabel_ = muted(QString());
     selRow->addSpacing(6);
     selRow->addWidget(selLabel_);
@@ -796,6 +800,73 @@ void LightingTab::buildUi() {
         }
         else if(chosen==clear) { if(QMessageBox::question(this,tr("Saved Colors"),tr("Clear the saved paint colors?"))==QMessageBox::Yes) s.remove(key); }
         else { const QColor color(chosen->data().toString()); if(color.isValid()) { paint_=color; updatePaintIcon(); } }
+    });
+    connect(groupsBtn, &QPushButton::clicked, this, [this, groupsBtn] {
+        QSettings st(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+        const QString key = QStringLiteral("lighting/keyGroups");
+        auto groups = keygroups::parse(st.value(key).toString());
+        const auto store = [&] {
+            st.setValue(key, keygroups::serialize(groups));
+            st.sync();
+            if (st.status() != QSettings::NoError) showStatus(tr("Could not save the key groups."), theme::DANGER);
+        };
+        const QList<int> mapKeys = map_.unique();
+        QMenu menu(this);
+        auto *save = menu.addAction(tr("Save selection as group…"));
+        save->setEnabled(!kb_->selection().isEmpty());
+        if (!groups.isEmpty()) menu.addSeparator();
+        const bool edit = canEditEffects();
+        for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
+            const QString name = it.key();
+            const QList<int> keys = keygroups::present(it.value(), mapKeys);
+            auto *sub = menu.addMenu(tr("%1 (%2 keys)").arg(name).arg(keys.size()));
+            const QSet<int> set(keys.cbegin(), keys.cend());
+            auto *select = sub->addAction(tr("Select"), this, [this, set] { kb_->setSelection(set); });
+            QPixmap swatch(14, 10);
+            swatch.fill(paint_);
+            auto *paint = sub->addAction(QIcon(swatch), tr("Paint with the paint colour"), this, [this, set] {
+                kb_->setSelection(set);
+                paintSelection(paint_);
+            });
+            const int effect = current();
+            auto *assign = sub->addAction(effect >= 0 ? tr("Give to effect %1").arg(effect + 1) : tr("Give to the current effect"),
+                                          this, [this, set, effect] {
+                if (effect < 0 || effect >= work_.size() || !canEditEffects()) return;
+                kb_->setSelection(set);
+                moveKeys(set, effect);
+                refreshAll();
+            });
+            select->setEnabled(!keys.isEmpty());
+            paint->setEnabled(edit && !keys.isEmpty());
+            assign->setEnabled(edit && !keys.isEmpty() && effect >= 0 && !needsHost(work_[effect].type));
+            sub->addSeparator();
+            sub->addAction(tr("Delete group"), this, [&groups, name, store, this] {
+                if (QMessageBox::question(this, tr("Key groups"), tr("Delete the key group \"%1\"?").arg(name)) != QMessageBox::Yes) return;
+                groups.remove(name);
+                store();
+            });
+        }
+        auto *chosen = menu.exec(groupsBtn->mapToGlobal(QPoint(0, groupsBtn->height())));
+        if (chosen != save) return;
+        bool ok = false;
+        const QString name = keygroups::cleanName(QInputDialog::getText(this, tr("Save key group"),
+            tr("Name for the %1 selected key(s), e.g. FPS or My shortcuts:").arg(kb_->selection().size()), QLineEdit::Normal, {}, &ok));
+        if (!ok) return;
+        if (name.isEmpty()) { showStatus(tr("A group name needs 1–%1 characters.").arg(keygroups::MaxName), theme::WARN); return; }
+        if (!groups.contains(name) && groups.size() >= keygroups::MaxGroups) {
+            showStatus(tr("At most %1 key groups can be saved.").arg(keygroups::MaxGroups), theme::WARN);
+            return;
+        }
+        if (groups.contains(name) && QMessageBox::question(this, tr("Save key group"), tr("Replace the key group \"%1\"?").arg(name))
+                                         != QMessageBox::Yes)
+            return;
+        QList<int> keys;
+        for (int k : mapKeys) if (kb_->selection().contains(k)) keys << k;  // physical order
+        keys = keygroups::cleanKeys(keys);
+        if (keys.isEmpty()) { showStatus(tr("The selection cannot be saved as a group."), theme::WARN); return; }
+        groups.insert(name, keys);
+        store();
+        showStatus(tr("Key group \"%1\" saved (%2 keys).").arg(name).arg(keys.size()), theme::OK);
     });
     connect(paintBtn, &QPushButton::clicked, this, [this] { paintSelection(paint_); });
     connect(offBtn, &QPushButton::clicked, this, [this] {

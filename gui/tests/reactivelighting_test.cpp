@@ -1,6 +1,7 @@
 #include "../src/reactivelighting.h"
 #include "../src/lighting.h"
 #include "../src/lightingfit.h"
+#include "../src/keygroups.h"
 #include "../src/lightingaccess.h"
 #include "../src/lightingtab.h"
 #include "../src/privileged.h"
@@ -128,9 +129,22 @@ static void fitTests() {
     check(lightingfit::plan(QList<Effect>{wave}, 10).bytesSaved == 0, "animated effects are never merged");
 }
 
+static void keyGroupTests() {
+    using namespace keygroups;
+    Groups g{{"FPS", {0x1a, 0x04, 0x16, 0x07}}, {"My shortcuts", {0x3b, 0x3c}}};
+    check(parse(serialize(g)) == g, "key groups survive a save and a load");
+    const auto damaged = parse(R"({"ok":[1,2,2],"zero":[0],"text":["1"],"frac":[1.5],"  padded ":[3],"big":[70000],"empty":[]})");
+    check(damaged == Groups{{"ok", {1, 2}}}, "damaged groups are dropped, duplicate keys folded");
+    check(parse("not json").isEmpty() && parse("[1,2]").isEmpty(), "a broken setting loads as no groups");
+    check(cleanName("  F P S  ") == "F P S" && cleanName(QString(MaxName + 1, 'x')).isEmpty(), "names are trimmed and bounded");
+    check(present({0x16, 0x1a, 0x999}, {0x1a, 0x16, 0x04}) == QList<int>({0x1a, 0x16}),
+          "a group applies only the keys this keyboard has, in its order");
+}
+
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     fitTests();
+    keyGroupTests();
     QTemporaryDir temp;
     check(temp.isValid(), "create fixture directory");
     testDirectory = temp.path();

@@ -84,7 +84,7 @@ add_executable(centurion
     src/lightingsources.cpp src/lightingsources.h src/lampcanvas.cpp src/lampcanvas.h
     src/resourcereactive.cpp src/resourcereactive.h src/lightingpages.cpp src/lightingpages.h
     src/screenportal.cpp src/screenportal.h
-    src/canvasviewport.h src/lightingpreview.h src/lightingfit.h src/zone4canvas.h src/lightingtab.cpp  src/lightingtab.h
+    src/canvasviewport.h src/lightingpreview.h src/lightingfit.h src/keygroups.h src/zone4canvas.h src/lightingtab.cpp  src/lightingtab.h
     src/zone4tab.cpp     src/zone4tab.h
     src/kblayout.cpp     src/kblayout.h
     src/amdgpu.cpp       src/amdgpu.h
