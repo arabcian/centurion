@@ -446,8 +446,9 @@ LightingTab::LightingTab(LightingAccess &access, QWidget *parent) : QWidget(pare
     }
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] { setBusy(busy_); });
     connect(&access_, &LightingAccess::changed, this, [this] {
-        if (!access_.granted() && brightDebounce_->isActive()) {
+        if (!access_.granted() && (brightDebounce_->isActive() || queuedBrightness_ >= 0)) {
             brightDebounce_->stop();
+            queuedBrightness_ = -1;
             filling_ = true;
             bright_->setValue(brightness_);
             filling_ = false;
@@ -984,8 +985,10 @@ bool LightingTab::applyState(const QJsonObject &j, bool requireKeyMap) {
     if (profile_->findData(editProfile_) < 0)  // profile 0 exists on some firmware
         profile_->insertItem(0, QStringLiteral("Profile %1").arg(editProfile_), editProfile_);
     profile_->setCurrentIndex(profile_->findData(editProfile_));
-    bright_->setValue(brightness_);
-    brightLabel_->setText(QString::number(brightness_));
+    if (!brightnessPending()) {
+        bright_->setValue(brightness_);
+        brightLabel_->setText(QString::number(brightness_));
+    }
     logoCheck_->setChecked(logo_);
     filling_ = false;
     refreshAll();
@@ -993,26 +996,31 @@ bool LightingTab::applyState(const QJsonObject &j, bool requireKeyMap) {
 }
 
 bool LightingTab::operationActive() const {
-    return busy_ || pendingSets_ > 0 || (brightDebounce_ && brightDebounce_->isActive());
+    return busy_ || pendingSets_ > 0 || brightnessPending();
 }
 
-void LightingTab::sendSet(const QJsonObject &fields, const QString &what) {
-    if (!ready_ || !access_.granted()) return;
+bool LightingTab::brightnessPending() const {
+    return (brightDebounce_ && brightDebounce_->isActive()) || brightnessInFlight_ || queuedBrightness_ >= 0;
+}
+
+bool LightingTab::sendSet(const QJsonObject &fields, const QString &what, std::function<void()> done) {
+    if (!ready_ || !access_.granted()) return false;
     QJsonObject req = fields;
     req["op"] = "set";
     ++pendingSets_;
     operations::notifyChanged();
-    run(req, this, [this, what](const privileged::Result &r) {
+    run(req, this, [this, what, done](const privileged::Result &r) {
         --pendingSets_;
         operations::notifyChanged();
         if (r.ok()) {
             active_ = r.json.value("profile").toInt(active_);
-            brightness_ = r.json.value("brightness").toInt(brightness_);
+            brightness_ = r.json.value("brightness").toInt(brightness_);  // what the keyboard confirmed
             if (brightness_ > 0) lastOn_ = brightness_;
             logo_ = r.json.value("logo").toBool(logo_);
         }
+        if (done) done();  // may send the queued brightness
         filling_ = true;
-        bright_->setValue(brightness_);
+        if (!brightnessPending()) bright_->setValue(brightness_);
         logoCheck_->setChecked(logo_);
         filling_ = false;
         if (!r.ok()) {
@@ -1023,6 +1031,7 @@ void LightingTab::sendSet(const QJsonObject &fields, const QString &what) {
         showStatus(what + ".", theme::OK);
         Q_EMIT stateChanged();
     }, &access_);
+    return true;
 }
 
 void LightingTab::activateProfile(int p) {
@@ -1044,8 +1053,21 @@ void LightingTab::activateProfile(int p) {
     }, &access_);
 }
 
+// One brightness write at a time; a choice made meanwhile replaces any earlier queued one and goes out
+// when the write in flight answers, so a late reply never undoes the newest choice.
 void LightingTab::setBrightness(int b) {
-    sendSet({{"brightness", std::clamp(b, 0, MAX_BRIGHTNESS)}}, b ? QStringLiteral("Brightness %1").arg(b) : QStringLiteral("Lights off"));
+    b = std::clamp(b, 0, MAX_BRIGHTNESS);
+    if (brightnessInFlight_) {
+        if (ready_ && access_.granted()) queuedBrightness_ = b;
+        operations::notifyChanged();
+        return;
+    }
+    brightnessInFlight_ = true;
+    const bool sent = sendSet({{"brightness", b}}, b ? QStringLiteral("Brightness %1").arg(b) : QStringLiteral("Lights off"), [this] {
+        brightnessInFlight_ = false;
+        if (queuedBrightness_ >= 0) setBrightness(std::exchange(queuedBrightness_, -1));
+    });
+    if (!sent) brightnessInFlight_ = false;
 }
 
 void LightingTab::setLightsOn(bool on) { setBrightness(on ? std::max(1, lastOn_) : 0); }
@@ -1059,6 +1081,7 @@ void LightingTab::write() {
     const QList<Effect> sent = work_;
     run({{"op", "write"}, {"profile", p}, {"effects", fx}, {"activate", true}}, this, [this, p, sent](const privileged::Result &r) {
         setBusy(false);
+        if (!r.ok() && r.json.value("written").toBool()) { writePartial(p, sent, r.message()); return; }
         if (!r.ok()) { showStatus("Writing the profile failed: " + r.message(), theme::DANGER); return; }
         loaded_ = sent;
         resetEditHistory();
@@ -1067,6 +1090,17 @@ void LightingTab::write() {
         refreshAll();
         Q_EMIT stateChanged();
     }, &access_);
+}
+
+// The effects are stored but the keyboard did not switch to the profile: keep the draft as applied,
+// try only the switch once more, and read the profile back from the keyboard (activateProfile reloads).
+void LightingTab::writePartial(int p, const QList<Effect> &sent, const QString &error) {
+    loaded_ = sent;
+    work_ = sent;
+    resetEditHistory();
+    refreshAll();
+    showStatus(tr("Profile %1 written; switching to it failed (%2). Trying the switch again…").arg(p).arg(error), theme::WARN);
+    activateProfile(p);
 }
 
 void LightingTab::factoryReset() {
@@ -1349,14 +1383,16 @@ void LightingTab::showZone4Preview() {
     for (const auto &e : work_) if (e.type != lighting::Static || e.colorMode != lighting::ColorList || e.colors.isEmpty()) ++dropped;
     std::vector<Key> keys;
     const int cols = std::max(1, map_.cols);
-    for (const auto &span : map_.spans()) {
-        if (map_.zoneOf(span.code) != lighting::Zone::Keyboard) continue;
+    std::vector<Span> spans;
+    for (const auto &span : map_.spans())
+        if (map_.zoneOf(span.code) == lighting::Zone::Keyboard) spans.push_back({span.code, span.col, span.width});
+    for (const auto &[code, column] : keyCentres(spans, cols)) {  // a key over two rows counts once
         std::optional<Rgb> color;
         for (const auto &e : work_)  // later effects paint over earlier ones, as on the keyboard
             if (e.type == lighting::Static && e.colorMode == lighting::ColorList && !e.colors.isEmpty()
-                && (e.allKeys() || e.keys.contains(span.code)))
+                && (e.allKeys() || e.keys.contains(code)))
                 color = Rgb{e.colors.first().red(), e.colors.first().green(), e.colors.first().blue()};
-        keys.push_back({(span.col + span.width / 2.0) / cols, color});
+        keys.push_back({column, color});
     }
     const auto r = convert(keys, dropped);
     QStringList cells, hex;

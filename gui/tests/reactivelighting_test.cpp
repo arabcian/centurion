@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QCheckBox>
+#include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QLabel>
@@ -176,6 +177,9 @@ if len(sys.argv) == 1 or sys.argv[1:] == ["--request"]:
                      keymap={"rows": 1, "cols": 1, "grid": [66]})
     else:
         (directory / "write").write_text(payload)
+        if "brightness" in request:
+            time.sleep(float(os.environ.get("CENTURION_TEST_SET_DELAY", "0")))
+            state["brightness"] = request["brightness"]
         if "profile" in request:
             state["profile"] = request["profile"]
             profile.write_text(str(request["profile"]))
@@ -211,6 +215,28 @@ for line in sys.stdin:
 print('{"ok":true,"frames":1}', flush=True)
 )");
 
+    {
+        // The editor's presence check follows the helper's rule: any 048D product with the 960-byte report.
+        const QByteArray spectrumDesc = QByteArray::fromHex("0689ff0907a1018507750896bf030901b102c0");
+        const QByteArray zone4Desc = QByteArray::fromHex("0689ff09cca10185cc750895200901b102c0");
+        const auto sysfs = [](const QString &root, const QString &node, const QByteArray &uevent, const QByteArray &desc) {
+            QDir().mkpath(root + '/' + node + "/device");
+            QFile u(root + '/' + node + "/device/uevent"), d(root + '/' + node + "/device/report_descriptor");
+            check(u.open(QIODevice::WriteOnly) && u.write("DRIVER=hid-generic\n" + uevent + '\n') > 0
+                      && d.open(QIODevice::WriteOnly) && d.write(desc) == desc.size(), "write fake hidraw node");
+        };
+        const QString c2 = testDirectory + "/hidraw-c2a1", z4 = testDirectory + "/hidraw-zone4", other = testDirectory + "/hidraw-other";
+        sysfs(c2, "hidraw0", "HID_ID=0003:0000048D:0000C2A1", spectrumDesc);
+        sysfs(z4, "hidraw0", "HID_ID=0003:0000048D:0000C965", zone4Desc);
+        sysfs(other, "hidraw0", "HID_ID=0003:00001234:0000C197", spectrumDesc);
+        sysfs(other, "hidraw1", "HID_ID=garbage", spectrumDesc);
+        check(lighting::spectrumPresentAt(c2) && !lighting::zone4PresentAt(c2), "an unknown 048D family with the 960-byte report shows the editor");
+        check(!lighting::spectrumPresentAt(z4) && lighting::zone4PresentAt(z4), "the 33-byte 4-zone keyboard is never taken for Spectrum");
+        check(!lighting::spectrumPresentAt(other) && !lighting::zone4PresentAt(other), "foreign or malformed ids are ignored");
+        check(lighting::isSpectrumCandidate(0x048D, 960) && !lighting::isSpectrumCandidate(0x048D, 33)
+                  && !lighting::isSpectrumCandidate(0x048D, -1) && !lighting::isZone4(0x048D, 0xC2A1, 33),
+              "candidate rules match centurion-spectrum");
+    }
     const auto framePath = testDirectory + "/frame";
     const auto eofPath = testDirectory + "/eof";
     const auto streamStart = testDirectory + "/stream-start";
@@ -306,6 +332,24 @@ print('{"ok":true,"frames":1}', flush=True)
     grant();
     waitFor([] { return false; }, 350);
     check(!QFile::exists(writePath), "the cancelled brightness change is not replayed after a new grant");
+    {
+        // A slow controller: the reply for 7 arrives after the user has already moved on to 8.
+        qputenv("CENTURION_TEST_SET_DELAY", "0.5");
+        brightness->setValue(7);
+        check(waitFor([&] { return QFile::exists(writePath); }), "the first brightness choice is being written");
+        QList<int> shown;
+        const auto watch = QObject::connect(brightness, &QSlider::valueChanged, [&](int v) { shown << v; });
+        brightness->setValue(8);
+        check(waitFor([&] { return spectrum.brightness() == 8 && !spectrum.operationActive(); }, 5000),
+              "the newest brightness choice reaches the keyboard");
+        QObject::disconnect(watch);
+        QFile last(writePath);
+        check(last.open(QIODevice::ReadOnly) && QJsonDocument::fromJson(last.readAll()).object().value("brightness").toInt() == 8,
+              "the last brightness write carries the newest choice");
+        check(brightness->value() == 8 && shown == QList<int>{8}, "a late reply never moves the slider back");
+        qunsetenv("CENTURION_TEST_SET_DELAY");
+        check(QFile::remove(writePath), "reset the write marker");
+    }
 
     qputenv("CENTURION_TEST_DELAY_REQUEST", "1");
     bool finished = false;

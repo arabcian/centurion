@@ -116,7 +116,11 @@ private:
     void showBanner(const QString &msg);
     bool applyState(const QJsonObject &j, bool requireKeyMap);
     void showZone4Preview();
-    void sendSet(const QJsonObject &fields, const QString &what);
+    bool sendSet(const QJsonObject &fields, const QString &what, std::function<void()> done = {});
+    /// The user's brightness choice is not on the keyboard yet (dragging, being written or queued):
+    /// device replies must not move the slider away from it.
+    bool brightnessPending() const;
+    void writePartial(int profile, const QList<lighting::Effect> &sent, const QString &error);
     void write();
     void factoryReset();
     bool confirmDiscard();
@@ -152,6 +156,8 @@ private:
     QList<QList<lighting::Effect>> editHistory_;
     int editHistoryPos_ = -1;
     int pendingSets_ = 0;
+    bool brightnessInFlight_ = false;
+    int queuedBrightness_ = -1;  // newest choice made while one was being written
     QPushButton *undo_ = nullptr, *redo_ = nullptr;
     int active_ = 0, editProfile_ = 0, brightness_ = 0, lastOn_ = 5;
     bool logo_ = false, ready_ = false, busy_ = false, filling_ = false;

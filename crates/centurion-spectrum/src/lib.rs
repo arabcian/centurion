@@ -479,6 +479,26 @@ pub fn max_feature_report_len(desc: &[u8]) -> Option<usize> {
     bits.iter().map(|(&rid, &b)| (b as usize + 7) / 8 + usize::from(rid != 0)).max()
 }
 
+/// A get-feature reply: `n` bytes returned (at most the buffer), at least `need` of them, report id 7.
+fn check_reply(b: &[u8], n: usize, need: usize) -> Result<()> {
+    if n > b.len() || n < need.max(1) {
+        return Err(Error::BadReport("short reply"));
+    }
+    if b[0] != REPORT_ID {
+        return Err(Error::BadReport("reply report id"));
+    }
+    Ok(())
+}
+
+/// Decodes a CC reply and checks that it belongs to the profile that was asked for.
+fn effects_for(b: &[u8], profile: u8) -> Result<Vec<Effect>> {
+    let (got, fx) = decode_effects(b)?;
+    if got != profile {
+        return Err(Error::BadReport("effect reply is for another profile"));
+    }
+    Ok(fx)
+}
+
 pub struct Device {
     file: File,
     path: PathBuf,
@@ -555,26 +575,35 @@ impl Device {
     }
 
     pub fn get_feature(&self) -> Result<Report> {
+        self.get_feature_len().map(|(buf, _)| buf)
+    }
+
+    /// The reply and the byte count the kernel returned for it.
+    fn get_feature_len(&self) -> Result<(Report, usize)> {
         let mut buf = [0u8; REPORT_LEN];
         buf[0] = REPORT_ID;
         let r = unsafe { libc::ioctl(self.file.as_raw_fd(), HIDIOCGFEATURE as _, buf.as_mut_ptr()) };
         if r < 0 {
             return Err(io::Error::last_os_error().into());
         }
-        Ok(buf)
+        Ok((buf, r as usize))
     }
 
-    fn xfer(&self, opcode: u8, payload: &[u8]) -> Result<Report> {
+    /// Set-feature, get-feature, and a reply that holds at least `need` bytes: the buffer is
+    /// zero-filled, so a short reply would otherwise read as zeros (compatible, brightness 0…).
+    fn xfer(&self, opcode: u8, payload: &[u8], need: usize) -> Result<(Report, usize)> {
         self.set_feature(&request(opcode, payload))?;
-        self.get_feature()
+        let (b, n) = self.get_feature_len()?;
+        check_reply(&b, n, need)?;
+        Ok((b, n))
     }
 
     pub fn is_compatible(&self) -> Result<bool> {
-        Ok(self.xfer(op::COMPAT, &[])?[4] == 0)
+        Ok(self.xfer(op::COMPAT, &[], 5)?.0[4] == 0)
     }
 
     pub fn brightness(&self) -> Result<u8> {
-        Ok(self.xfer(op::BRIGHT_GET, &[])?[4])
+        Ok(self.xfer(op::BRIGHT_GET, &[], 5)?.0[4])
     }
 
     pub fn set_brightness(&self, v: u8) -> Result<()> {
@@ -585,7 +614,7 @@ impl Device {
     }
 
     pub fn profile(&self) -> Result<u8> {
-        Ok(self.xfer(op::PROFILE_GET, &[])?[4])
+        Ok(self.xfer(op::PROFILE_GET, &[], 5)?.0[4])
     }
 
     pub fn set_profile(&self, p: u8) -> Result<()> {
@@ -606,7 +635,7 @@ impl Device {
     }
 
     pub fn logo(&self) -> Result<bool> {
-        Ok(self.xfer(op::LOGO_GET, &[])?[4] == 1)
+        Ok(self.xfer(op::LOGO_GET, &[], 5)?.0[4] == 1)
     }
 
     pub fn set_logo(&self, on: bool) -> Result<()> {
@@ -614,14 +643,14 @@ impl Device {
     }
 
     pub fn keymap(&self) -> Result<KeyMap> {
-        let r = self.xfer(op::KEY_COUNT, &[7])?;
+        let (r, _) = self.xfer(op::KEY_COUNT, &[7], 7)?;
         let (rows, cols) = (r[5] as usize, r[6] as usize);
         if rows == 0 || cols == 0 || 6 + cols * 3 > REPORT_LEN {
             return Err(Error::BadReport("key count"));
         }
         // Items are packed (Pack=1): u8 index, u16le keycode; array starts at byte 6.
         let page = |param: u8, idx: u8| -> Result<Vec<u16>> {
-            let r = self.xfer(op::KEY_PAGE, &[param, idx])?;
+            let (r, _) = self.xfer(op::KEY_PAGE, &[param, idx], 6 + cols * 3)?;
             Ok((0..cols)
                 .map(|x| u16::from_le_bytes([r[6 + x * 3 + 1], r[6 + x * 3 + 2]]))
                 .collect())
@@ -636,11 +665,13 @@ impl Device {
 
     /// Raw CC response for a profile (use for backup).
     pub fn read_effects_raw(&self, profile: u8) -> Result<Report> {
-        self.xfer(op::EFFECT_GET, &[profile])
+        Ok(self.xfer(op::EFFECT_GET, &[profile], 7)?.0)
     }
 
+    /// Only the bytes the controller returned are decoded, and they must describe `profile`.
     pub fn read_effects(&self, profile: u8) -> Result<Vec<Effect>> {
-        Ok(decode_effects(&self.read_effects_raw(profile)?)?.1)
+        let (b, n) = self.xfer(op::EFFECT_GET, &[profile], 7)?;
+        effects_for(&b[..n], profile)
     }
 
     pub fn write_effects(&self, profile: u8, effects: &[Effect]) -> Result<()> {
@@ -717,6 +748,33 @@ mod tests {
         let mut b = encode_effects(6, &fx).unwrap();
         b[1] = op::EFFECT_GET;
         assert_eq!(decode_effects(&b).unwrap(), (6, fx));
+    }
+
+    #[test]
+    fn short_or_foreign_replies_are_refused() {
+        let mut b = [0u8; REPORT_LEN];
+        b[0] = REPORT_ID;
+        assert!(check_reply(&b, REPORT_LEN, 5).is_ok());
+        assert!(check_reply(&b, 5, 5).is_ok());
+        // Four bytes back: byte 4 is still the buffer's zero, which would read as "compatible".
+        assert!(matches!(check_reply(&b, 4, 5), Err(Error::BadReport("short reply"))));
+        assert!(check_reply(&b, 0, 0).is_err());
+        assert!(check_reply(&b, REPORT_LEN + 1, 5).is_err());
+        b[0] = 3;
+        assert!(matches!(check_reply(&b, REPORT_LEN, 5), Err(Error::BadReport("reply report id"))));
+    }
+
+    #[test]
+    fn effect_reply_must_match_profile_and_length() {
+        let fx = vec![Effect::solid(Rgb(1, 2, 3), vec![1, 2, 3])];
+        let mut b = encode_effects(4, &fx).unwrap();
+        b[1] = op::EFFECT_GET;
+        assert_eq!(effects_for(&b, 4).unwrap(), fx);
+        assert!(matches!(effects_for(&b, 5), Err(Error::BadReport(_))));
+        // A reply cut inside the key list is truncated, not padded with keycode 0.
+        let used = encoded_len(&fx);
+        assert!(effects_for(&b[..used - 1], 4).is_err());
+        assert_eq!(effects_for(&b[..used], 4).unwrap(), fx);
     }
 
     #[test]

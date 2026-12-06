@@ -42,6 +42,13 @@ int main() {
     const auto z = convert({{0.1, Rgb{255, 0, 0}}, {0.2, Rgb{0, 0, 255}}, {0.6, Rgb{0, 255, 0}}, {0.9, std::nullopt}}, 2);
     assert(z.zones[0] && *z.zones[0] == (Rgb{128, 0, 128}) && !z.zones[1] && *z.zones[2] == (Rgb{0, 255, 0}) && !z.zones[3]);
     assert(z.keysUsed == 3 && z.keysWithoutColor == 1 && z.effectsDropped == 2);
+    // Enter over two rows (code 0x77 at column 16 of rows 3 and 4) is one key, centred once.
+    const auto centres = keyCentres({{0x40, 1, 1}, {0x77, 16, 1}, {0x55, 1, 2}, {0x77, 16, 1}}, 22);
+    assert(centres.size() == 3 && centres[1].first == 0x77 && centres[1].second == 16.5 / 22);
+    assert(centres[2].first == 0x55 && centres[2].second == 2.0 / 22);
+    const auto two = convert({{centres[1].second, Rgb{0, 0, 200}}, {0.90, Rgb{0, 0, 100}}}, 0);
+    assert(two.keysUsed == 2 && *two.zones[3] == (Rgb{0, 0, 150}));
+    assert(keyCentres({}, 0).empty());
 
     const std::vector<double> curve{300, 600, 900, 1200, 1500};
     assert(vfcoverage::pointFor(curve, 100) == 0 && vfcoverage::pointFor(curve, 600) == 1 && vfcoverage::pointFor(curve, 601) == 2);

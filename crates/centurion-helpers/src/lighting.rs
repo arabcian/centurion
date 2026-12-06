@@ -11,6 +11,8 @@
 //!   {"op": "effects", "profile": n}         -> {"ok", "profile", "effects", "bytes"}
 //!   {"op": "set", "profile"?, "brightness"?, "logo"?}
 //!   {"op": "write", "profile": n, "effects": [..], "activate"?: bool}
+//!       -> {"ok", "profile", "bytes", "written", "activated"}; a failed switch after a good write
+//!          is {"ok": false, "written": true, "activated": false, "error"}
 //!   {"op": "reset", "profile": n}           factory default for one profile
 //!   {"op": "z4_probe"}                      -> {"ok", "present"}   4-zone RGB keyboard (048D:C9xx, 33-byte report)
 //!   {"op": "z4_set", "effect": "off"|"static"|"breath"|"wave"|"smooth", "speed"?: 1..4,
@@ -234,10 +236,9 @@ fn handle_request(req: &Value, administrator: bool) -> Value {
                     .filter(|a| a.len() <= 64).ok_or_else(|| bad("'effects' must be an array (max 64)".into()))?;
                 let fx = list.iter().map(effect_from_json).collect::<Result<Vec<_>, _>>().map_err(bad)?;
                 dev.write_effects(p, &fx).map_err(err)?;
-                if req.get("activate").and_then(Value::as_bool).unwrap_or(false) {
-                    dev.set_profile(p).map_err(err)?;
-                }
-                Ok(json!({"ok": true, "profile": p, "bytes": sp::encoded_len(&fx)}))
+                let activate = req.get("activate").and_then(Value::as_bool).unwrap_or(false);
+                let activated = if activate { dev.set_profile(p).map_err(err) } else { Ok(()) };
+                Ok(write_reply(p, sp::encoded_len(&fx), activate, activated))
             }
             "reset" => {
                 let p = profile_arg(req).map_err(bad)?.ok_or_else(|| bad("'profile' required".into()))?;
@@ -248,6 +249,20 @@ fn handle_request(req: &Value, administrator: bool) -> Value {
         }
     };
     run().unwrap_or_else(|e| e)
+}
+
+/// The profile is stored even when switching to it fails: "written" lets the GUI keep the draft
+/// as applied and retry only the switch.
+fn write_reply(profile: u8, bytes: usize, activate: bool, activated: Result<(), Value>) -> Value {
+    let base = json!({"profile": profile, "bytes": bytes, "written": true});
+    match activated {
+        Ok(()) => merge(json!({"ok": true, "activated": activate}), base),
+        Err(e) => {
+            let reason = e["error"].as_str().unwrap_or("unknown error").to_owned();
+            merge(merge(e, base), json!({"ok": false, "activated": false,
+                                         "error": format!("profile written, but activating it failed: {reason}")}))
+        }
+    }
 }
 
 fn la_err(e: sp::Error) -> Value {
@@ -315,13 +330,28 @@ fn la_fill(req: &Value) -> Value {
         return json!({"ok": false, "error": "a lighting stream is running"});
     }
     let lamps = match a.lamps() { Ok(l) => l, Err(e) => return la_err(e) };
-    let _restore = Restore(Some(&a));
+    let mut restore = Restore(Some(&a));
     if let Err(e) = a.set_autonomous(false) { return la_err(e); }
     // HID Usage Tables §26.10.1: wait the minimum update interval before the first update.
     std::thread::sleep(Duration::from_micros(a.min_update_us().into()));
     if let Err(e) = a.show(&lamps, &vec![c; lamps.len()]) { return la_err(e); }
     std::thread::sleep(Duration::from_secs(secs));
-    json!({"ok": true, "present": true, "lamps": a.count()})
+    // Checked here rather than in the guard: a test that leaves the keyboard on the host's colours
+    // must not report success.
+    let back = a.set_autonomous(true);
+    restore.0 = None;
+    fill_reply(a.count(), back)
+}
+
+fn fill_reply(lamps: u16, restored: sp::Result<()>) -> Value {
+    match restored {
+        Ok(()) => json!({"ok": true, "present": true, "lamps": lamps}),
+        Err(e) => {
+            let reason = e.to_string();
+            merge(la_err(e), json!({"present": true, "lamps": lamps, "restored": false,
+                                    "error": format!("colour test shown, but the stored effect could not be switched back on: {reason}")}))
+        }
+    }
 }
 
 /// One frame line: "rrggbb" per lamp, in lamp-id order, no separators.
@@ -492,6 +522,27 @@ mod tests {
             assert_eq!(handle_request(&json!({"op": op, "profile": 2}), false), administrator_required(), "{op}");
         }
         assert_eq!(handle_request(&json!({"op": "authorize"}), true), json!({"ok": true}));
+    }
+
+    #[test]
+    fn write_and_activation_are_reported_apart() {
+        let ok = write_reply(3, 120, true, Ok(()));
+        assert_eq!(ok, json!({"ok": true, "activated": true, "written": true, "profile": 3, "bytes": 120}));
+        assert_eq!(write_reply(3, 120, false, Ok(()))["activated"], json!(false));
+        let partial = write_reply(3, 120, true, Err(err(sp::Error::Range("profile 0-6"))));
+        assert_eq!(partial["ok"], json!(false));
+        assert_eq!(partial["written"], json!(true));
+        assert_eq!(partial["activated"], json!(false));
+        assert!(partial["error"].as_str().unwrap().starts_with("profile written, but activating it failed: "));
+    }
+
+    #[test]
+    fn colour_test_reports_a_failed_restore() {
+        assert_eq!(fill_reply(319, Ok(())), json!({"ok": true, "present": true, "lamps": 319}));
+        let failed = fill_reply(319, Err(sp::Error::Io(std::io::Error::from_raw_os_error(libc::EIO))));
+        assert_eq!(failed["ok"], json!(false));
+        assert_eq!(failed["restored"], json!(false));
+        assert!(failed["error"].as_str().unwrap().contains("could not be switched back on"));
     }
 
     #[test]

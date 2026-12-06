@@ -25,12 +25,18 @@ namespace lighting {
 inline constexpr int REPORT_LEN = 960, MAX_BRIGHTNESS = 9, MIN_PROFILE = 1, MAX_PROFILE = 6;
 inline constexpr int ALL_KEYS = 0x65;  // "every light" marker used by the audio/Aurora effects
 
-/// Spectrum controller present (sysfs only — no device I/O, no helper).
-/// A Spectrum per-key controller is present: ITE 048D:C1xx / C6xx / C9xx whose HID
-/// descriptor declares the 960-byte feature report (sysfs only, nothing is opened).
+/// A Spectrum per-key controller is present: an ITE 048D interface of any product id whose HID
+/// descriptor declares the 960-byte feature report (sysfs only, nothing is opened). The same rule as
+/// the helper's candidate list (centurion-spectrum is_spectrum_candidate), so a newer product family
+/// (e.g. C2xx) shows the editor whenever the helper would drive it.
 bool present();
 /// The older 4-zone RGB keyboard is present (048D:C9xx with a 33-byte feature report).
 bool zone4Present();
+bool isSpectrumCandidate(unsigned vendor, int featureLen);
+bool isZone4(unsigned vendor, unsigned product, int featureLen);
+/// present() / zone4Present() over another hidraw class directory (tests), uncached.
+bool spectrumPresentAt(const QString &root);
+bool zone4PresentAt(const QString &root);
 /// LampArray live lighting can coexist with the stored-profile interface.
 bool lampArrayPresent();
 

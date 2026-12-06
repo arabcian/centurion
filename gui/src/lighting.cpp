@@ -16,6 +16,8 @@
 #include <algorithm>
 #include <initializer_list>
 #include <memory>
+#include <optional>
+#include <functional>
 #include <utility>
 
 namespace lighting {
@@ -59,43 +61,70 @@ static int maxFeatureReportLen(const QByteArray &d) {
     return best;
 }
 
-/// Any 048D hidraw interface in one of these product families with a matching descriptor.
-static bool iteKeyboard(std::initializer_list<unsigned> families, const std::function<bool(const QByteArray &)> &matches) {
-    const QDir d(QStringLiteral("/sys/class/hidraw"));
+/// (vendor, product) from a hidraw uevent's HID_ID line, as centurion-spectrum's hid_ids reads it.
+static std::optional<std::pair<unsigned, unsigned>> hidIds(const QByteArray &uevent) {
+    for (const QByteArray &line : uevent.split('\n')) {
+        if (!line.startsWith("HID_ID=")) continue;
+        const QList<QByteArray> p = line.mid(7).split(':');
+        bool ok1 = false, ok2 = false;
+        if (p.size() != 3) return std::nullopt;
+        const unsigned vendor = p[1].toUInt(&ok1, 16), product = p[2].toUInt(&ok2, 16);
+        if (!ok1 || !ok2 || vendor > 0xFFFF || product > 0xFFFF) return std::nullopt;
+        return std::pair{vendor, product};
+    }
+    return std::nullopt;
+}
+
+/// Some hidraw interface under `root` whose ids and descriptor satisfy `matches` (sysfs only).
+static bool anyInterface(const QString &root, const std::function<bool(unsigned, unsigned, const QByteArray &)> &matches) {
+    const QDir d(root);
     for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
         QFile f(d.filePath(e) + QStringLiteral("/device/uevent"));
         if (!f.open(QIODevice::ReadOnly)) continue;
-        bool match = false;
-        for (const QByteArray &line : f.readAll().split('\n')) {
-            if (!line.startsWith("HID_ID=")) continue;
-            const QList<QByteArray> p = line.mid(7).split(':');
-            bool ok1 = false, ok2 = false;
-            if (p.size() != 3 || p[1].toUInt(&ok1, 16) != 0x048D || !ok1) continue;
-            const unsigned fam = p[2].toUInt(&ok2, 16) & 0xFF00;
-            match = ok2 && std::find(families.begin(), families.end(), fam) != families.end();
-        }
-        if (!match) continue;
+        const auto ids = hidIds(f.readAll());
+        if (!ids) continue;
         QFile desc(d.filePath(e) + QStringLiteral("/device/report_descriptor"));
-        if (desc.open(QIODevice::ReadOnly) && matches(desc.readAll())) return true;
+        if (desc.open(QIODevice::ReadOnly) && matches(ids->first, ids->second, desc.readAll())) return true;
     }
     return false;
+}
+
+static const QString HidrawRoot = QStringLiteral("/sys/class/hidraw");
+static bool knownFamily(unsigned product) {
+    const unsigned family = product & 0xFF00;
+    return family == 0xC100 || family == 0xC900 || family == 0xC600;
+}
+
+bool isSpectrumCandidate(unsigned vendor, int featureLen) { return vendor == 0x048D && featureLen == REPORT_LEN; }
+bool isZone4(unsigned vendor, unsigned product, int featureLen) {
+    return vendor == 0x048D && (product & 0xFF00) == 0xC900 && featureLen == 33;
+}
+
+bool spectrumPresentAt(const QString &root) {
+    return anyInterface(root, [](unsigned v, unsigned, const QByteArray &d) { return isSpectrumCandidate(v, maxFeatureReportLen(d)); });
+}
+
+bool zone4PresentAt(const QString &root) {
+    return anyInterface(root, [](unsigned v, unsigned p, const QByteArray &d) { return isZone4(v, p, maxFeatureReportLen(d)); });
 }
 
 bool present() {
     // Dev aid (like CENTURION_FWATTR_BASE): show the tab without the hardware; the helper still decides.
     if (qEnvironmentVariableIsSet("CENTURION_LIGHTING_FORCE")) return true;
-    static const bool p = iteKeyboard({0xC100, 0xC900, 0xC600}, [](const auto &d) { return maxFeatureReportLen(d) == REPORT_LEN; });
+    static const bool p = spectrumPresentAt(HidrawRoot);
     return p;
 }
 
 bool zone4Present() {
     if (qEnvironmentVariableIsSet("CENTURION_ZONE4_FORCE")) return true;
-    static const bool p = iteKeyboard({0xC900}, [](const auto &d) { return maxFeatureReportLen(d) == 33; });
+    static const bool p = zone4PresentAt(HidrawRoot);
     return p;
 }
 
 bool lampArrayPresent() {
-    return iteKeyboard({0xC100, 0xC900, 0xC600}, [](const QByteArray &d) {
+    // Same families as centurion-spectrum's lamparray::find (is_spectrum_product).
+    return anyInterface(HidrawRoot, [](unsigned v, unsigned p, const QByteArray &d) {
+        if (v != 0x048D || !knownFamily(p)) return false;
         if (!d.startsWith(QByteArrayLiteral("\x05\x59\x09\x01"))) return false;
         for (const auto &id : {QByteArrayLiteral("\x85\x01\x09\x02"), QByteArrayLiteral("\x85\x02\x09\x20"),
                                QByteArrayLiteral("\x85\x03\x09\x22"), QByteArrayLiteral("\x85\x04\x09\x50"),
