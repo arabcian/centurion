@@ -17,7 +17,7 @@ class DiagnosticsPage : public QWidget {
 public:
     enum Tab { Boots = 0, ThisBoot = 1, Findings = 2 };
     explicit DiagnosticsPage(std::function<QString(const QString &)> targetLabel, QWidget *parent = nullptr);
-    BootPage *boots() const { return boots_; }
+    void loadBootSummary();
     void startTriage(const QString &category);
     void showTab(Tab tab);
     /// The tab an earlier page key ("boot", "evidence", "investigations") stands for; -1 for any other key.
@@ -26,9 +26,13 @@ public:
 
 Q_SIGNALS:
     void openTarget(const QString &target);
+    void previousUnclean(const QString &bootId, qint64 endTime);
+    void openKernelLog(const QString &bootId);
 
 private:
     QTabWidget *tabs_;
-    BootPage *boots_;
+    LazyWidget *boots_;
     LazyWidget *findings_;
+    BootPage *bootHistory_ = nullptr;
+    bool bootHistoryReceived_ = false;
 };

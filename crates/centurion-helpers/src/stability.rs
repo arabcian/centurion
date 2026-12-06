@@ -25,6 +25,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const EXPOSURE: &str = "/var/lib/centurion/exposure.json";
+pub(crate) const EXPOSURE_BYTES: u64 = 2 << 20;
 /// The configuration of the calibration run in progress (removed when the session ends).
 pub const INFLIGHT: &str = "/var/lib/centurion/calibrate-inflight.json";
 const MAX_BOOTS: usize = 150;
@@ -40,7 +41,7 @@ fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EP
 fn boot_id() -> String { crate::bootguard::boot_id() }
 
 pub fn load() -> Value {
-    crate::read_root_file(EXPOSURE, 2 << 20).and_then(|s| serde_json::from_str::<Value>(&s).ok())
+    crate::read_root_file(EXPOSURE, EXPOSURE_BYTES).and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .filter(|v| v["boots"].is_array()).unwrap_or_else(|| json!({"boots": []}))
 }
 

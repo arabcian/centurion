@@ -17,6 +17,7 @@
 //!                               files; their text is clipped and kernel addresses are scrubbed, the
 //!                               same `health::scrub` the Kernel log page applies). Also read-only.
 //!                               See centurion_helpers::boothist::build.
+//!                               With "summary_only": true, return only the previous boot's status.
 //!
 //! stdin:  {"op": "sleep_diag"}  Health → Sleep → "Why doesn't the hardware sleep?": fixed sysfs and
 //!                               debugfs paths (the PMC counters need root), findings as codes. Read-only.
@@ -83,7 +84,12 @@ fn main() {
         std::process::exit(centurion_helpers::finish(centurion_helpers::health_diagnostics::report()));
     }
     if req["op"].as_str() == Some("boots") {
-        std::process::exit(centurion_helpers::finish(centurion_helpers::boothist::load()));
+        let reply = if req["summary_only"].as_bool() == Some(true) {
+            centurion_helpers::boothist::load_summary()
+        } else {
+            centurion_helpers::boothist::load()
+        };
+        std::process::exit(centurion_helpers::finish(reply));
     }
     if req["op"].as_str() == Some("sleep_diag") {
         std::process::exit(centurion_helpers::finish(centurion_helpers::sleepdiag::run(std::path::Path::new("/"))));

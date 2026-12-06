@@ -4,8 +4,10 @@
 #include "bootpage.h"
 #include "healthevidence.h"
 #include "lazywidget.h"
+#include "privileged.h"
 #include "theme.h"
 
+#include <QFileInfo>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -15,7 +17,15 @@ DiagnosticsPage::DiagnosticsPage(std::function<QString(const QString &)> targetL
     layout->setContentsMargins(0, 0, 0, 0);
     tabs_ = new QTabWidget;
     if (theme::experimentalEnabled()) tabs_->setDocumentMode(true);
-    boots_ = new BootPage;
+    boots_ = new LazyWidget([this] {
+        bootHistory_ = new BootPage;
+        connect(bootHistory_, &BootPage::openKernelLog, this, &DiagnosticsPage::openKernelLog);
+        connect(bootHistory_, &BootPage::previousUnclean, this, [this](const QString &id, qint64 endTime) {
+            bootHistoryReceived_ = true;
+            Q_EMIT previousUnclean(id, endTime);
+        });
+        return bootHistory_;
+    });
     findings_ = new LazyWidget([this, targetLabel = std::move(targetLabel)]() mutable {
         auto *page = new AdvancedHealthPage;
         page->setTargetLabel(std::move(targetLabel));
@@ -23,7 +33,7 @@ DiagnosticsPage::DiagnosticsPage(std::function<QString(const QString &)> targetL
         // "Review" on a finding opens Boot History with the matching boots highlighted.
         connect(page, &AdvancedHealthPage::showBoots, this, [this](const QStringList &ids, const QString &why) {
             showTab(Boots);
-            boots_->highlightBoots(ids, why);
+            static_cast<BootPage *>(boots_->content())->highlightBoots(ids, why);
         });
         return page;
     });
@@ -35,6 +45,20 @@ DiagnosticsPage::DiagnosticsPage(std::function<QString(const QString &)> targetL
     tabs_->setTabToolTip(ThisBoot, tr("The running boot's own evidence, per component: machine checks, kernel, memory, PCIe, storage, file systems, GPUs, thermal and power, USB, audio, radios, firmware and drivers."));
     tabs_->setTabToolTip(Findings, tr("Checks that compare boots and versions (did an update make things worse?), plus NVMe, USB, sleep and GPU memory checks."));
     layout->addWidget(tabs_);
+}
+
+void DiagnosticsPage::loadBootSummary() {
+    if (bootHistoryReceived_) return;
+    if (bootHistory_) { bootHistory_->reload(); return; }
+    const QString helper = privileged::helperPath(QStringLiteral("health-reader"));
+    if (!QFileInfo(helper).isExecutable()) return;
+    privileged::run(helper, {{QStringLiteral("op"), QStringLiteral("boots")},
+                             {QStringLiteral("summary_only"), true}}, this, [this](const privileged::Result &r) {
+        // A Boot History page opened while this was in flight may already have newer data.
+        if (bootHistoryReceived_ || !r.ok() || !r.json.contains(QStringLiteral("previous_unclean"))) return;
+        const auto boot = r.json.value(QStringLiteral("previous_unclean")).toObject();
+        Q_EMIT previousUnclean(boot.value(QStringLiteral("boot")).toString(), boot.value(QStringLiteral("end")).toInteger());
+    });
 }
 
 void DiagnosticsPage::startTriage(const QString &category) {

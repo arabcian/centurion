@@ -8,7 +8,8 @@
 //! not run in it, so nothing can be said). Kernel events are recorded only at a clean shutdown, so
 //! an unclean boot has none; its last kernel-log lines come from the GUI's saved kernel.log.
 
-use serde_json::{json, Map, Value};
+use serde::Deserialize;
+use serde_json::{json, value::RawValue, Map, Value};
 use std::collections::BTreeMap;
 
 const JOURNAL_MAX: u64 = 512 * 1024;
@@ -25,6 +26,55 @@ pub fn load() -> Value {
     let mut out = build(&crate::stability::load(), &journal, &crate::bootguard::boot_id(), now(), &crate::pstore::list());
     attach_flight(&mut out, &crate::flight::load_prev(FLIGHT_KEEP));
     out
+}
+
+/// The startup banner needs only the exit state of the immediately preceding boot.
+pub fn load_summary() -> Value {
+    let exposure = crate::read_root_file(crate::stability::EXPOSURE, crate::stability::EXPOSURE_BYTES).unwrap_or_default();
+    json!({"ok": true, "previous_unclean": summarize(&exposure, &crate::bootguard::boot_id())})
+}
+
+fn summarize(exposure: &str, current: &str) -> Option<Value> {
+    #[derive(Deserialize)]
+    struct Exposure<'a> {
+        #[serde(borrow)]
+        boots: Vec<&'a RawValue>,
+    }
+
+    #[derive(Deserialize)]
+    struct Header {
+        boot: String,
+        start: Option<Value>,
+        end: Option<Value>,
+        clean: Option<Value>,
+    }
+
+    // Borrow each entry so an invalid old row can be skipped independently. The
+    // header decoder skips calibration segments and saved diagnostics entirely.
+    let index: Exposure<'_> = serde_json::from_str(exposure).ok()?;
+    let headers: Vec<_> = index.boots.into_iter().filter_map(|row| {
+        let h: Header = serde_json::from_str(row.get()).ok()?;
+        Some(json!({"boot": h.boot, "start": h.start, "end": h.end, "clean": h.clean}))
+    }).collect();
+    let mut headers: Vec<_> = headers.iter().collect();
+    sort_boots(&mut headers);
+    previous_unclean(&headers, current)
+}
+
+fn sorted_boots(exposure: &Value) -> Vec<&Value> {
+    let mut boots: Vec<_> = exposure["boots"].as_array().into_iter().flatten().filter(|b| b["boot"].is_string()).collect();
+    sort_boots(&mut boots);
+    boots
+}
+
+fn sort_boots(boots: &mut [&Value]) { boots.sort_by_key(|b| b["start"].as_u64().unwrap_or(0)); }
+
+fn previous_unclean(boots: &[&Value], current: &str) -> Option<Value> {
+    let prev = boots.iter().position(|b| b["boot"].as_str() == Some(current))
+        .unwrap_or(boots.len()).checked_sub(1)?;
+    let boot = boots[prev];
+    (boot["clean"].as_bool() == Some(false))
+        .then(|| json!({"boot": boot["boot"], "end": boot["end"].as_u64()}))
 }
 
 /// The flight recorder's samples (flight::parse) go to the boot they were recorded in, as "flight".
@@ -89,8 +139,7 @@ pub fn build(exposure: &Value, journal: &str, current: &str, now: u64, pstore: &
         Some(JLine { boot: v["boot"].as_str()?.to_owned(), kind: v["kind"].as_str()?.to_owned(), state: v["state"].as_str()?.to_owned(),
                      fp, values: v["values"].clone() })
     }).collect();
-    let mut src: Vec<&Value> = exposure["boots"].as_array().map(|a| a.iter().filter(|b| b["boot"].is_string()).collect()).unwrap_or_default();
-    src.sort_by_key(|b| b["start"].as_u64().unwrap_or(0));
+    let src = sorted_boots(exposure);
 
     let state_of = |b: &Value| match b["clean"].as_bool() {
         Some(true) => "clean",
@@ -128,13 +177,8 @@ pub fn build(exposure: &Value, journal: &str, current: &str, now: u64, pstore: &
         boots[bi]["pstore"].as_array_mut().unwrap().push(json!(ei));
     }
 
-    // The boot before the current one: the one an "unexpected end" banner is about.
-    let prev = match boots.iter().position(|b| b["boot"] == json!(current)) { Some(i) => i.checked_sub(1), None => boots.len().checked_sub(1) };
-    let previous_unclean = prev.map(|i| &boots[i]).filter(|b| b["state"] == "unclean")
-        .map(|b| json!({"boot": b["boot"], "end": b["end"]}));
-
     boots.reverse();
-    json!({"ok": true, "current": current, "boots": boots, "previous_unclean": previous_unclean,
+    json!({"ok": true, "current": current, "boots": boots, "previous_unclean": previous_unclean(&src, current),
            "pstore": {"available": pstore["available"].as_bool().unwrap_or(false), "entries": entries}})
 }
 
@@ -216,6 +260,22 @@ mod tests {
         assert!(empty["previous_unclean"].is_null());
         let broken = build(&json!({"boots": [{"start": 1}, "x", {"boot": 5}]}), "garbage\n{", "b1", 1, &Value::Null);
         assert_eq!(broken["boots"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn summary_uses_boot_order_and_normalizes_a_missing_end() {
+        let exposure = json!({"boots": [
+            {"boot": "current", "start": 30},
+            {"boot": "crashed", "start": 20, "clean": false, "end": "invalid", "segs": [{"state": "large data"}]},
+            "legacy junk",
+            {"boot": "clean", "start": 10, "clean": true, "end": 19},
+        ]});
+        let fixture = exposure.to_string();
+        let summary = summarize(&fixture, "current");
+        assert_eq!(summary, Some(json!({"boot": "crashed", "end": null})));
+        assert_eq!(build(&exposure, "", "current", 40, &Value::Null)["previous_unclean"], summary.unwrap());
+        assert!(summarize(&fixture, "clean").is_none());
+        assert!(summarize(&fixture, "unrecorded").is_none());
     }
 
     #[test]

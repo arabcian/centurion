@@ -5,7 +5,6 @@
 #include "batterypage.h"
 #include "notifydialog.h"
 #include "notifyprefs.h"
-#include "bootpage.h"
 #include "coolingpage.h"
 #include "consolelog.h"
 #include "consolepage.h"
@@ -308,7 +307,6 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     addPage(problems, monitor, tr("Events & Alerts"), QStringLiteral("monitor"));
     // Boot History, this boot's evidence and the checks that compare boots: one page, three tabs.
     diagnostics_ = new DiagnosticsPage([this](const QString &target) { return targetLabel(target); });
-    boot_ = diagnostics_->boots();
     addPage(problems, diagnostics_, tr("Diagnostics"), QStringLiteral("diagnostics"));
     connect(diagnostics_, &DiagnosticsPage::openTarget, this, [this](const QString &target) { navigateTo(target); });
     connect(overview_, &OverviewPage::triage, this, [this](const QString &category) {
@@ -561,7 +559,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     });
     bandRow->addWidget(bBandHide);
     root->addWidget(band_);
-    connect(boot_, &BootPage::previousUnclean, this, [this](const QString &id, qint64 end) {
+    connect(diagnostics_, &DiagnosticsPage::previousUnclean, this, [this](const QString &id, qint64 end) {
         bandBoot_ = id;
         const bool show = !id.isEmpty() && guiSettings().value(QStringLiteral("health/dismissed_unclean")).toString() != id;
         if (show) bandText_->setText(end > 0 ? tr("The previous session ended unexpectedly (last seen alive %1).")
@@ -569,8 +567,8 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
                                              : tr("The previous session ended unexpectedly."));
         band_->setVisible(show);
     });
-    QTimer::singleShot(4000, boot_, &BootPage::reload);
-    connect(boot_, &BootPage::openKernelLog, this, [this](const QString &bootId) { klog_->showBoot(bootId); showPage(klog_); });
+    QTimer::singleShot(4000, diagnostics_, &DiagnosticsPage::loadBootSummary);
+    connect(diagnostics_, &DiagnosticsPage::openKernelLog, this, [this](const QString &bootId) { klog_->showBoot(bootId); showPage(klog_); });
 
     seenMs_ = guiSettings().value(QStringLiteral("health/seen_ms"), 0).toLongLong();
     auto *top = new QHBoxLayout;

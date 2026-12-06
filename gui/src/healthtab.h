@@ -22,7 +22,6 @@
 
 class BackupPage;
 class DayBars;
-class BootPage;
 class CoolingPage;
 class CurvePage;
 class DiagnosticsPage;
@@ -200,7 +199,6 @@ private:
     qint64 seenMs_ = 0;    // Mark all seen: events up to this wall-clock time (ms since epoch) are not new; 0 = never
     BackupPage *backup_ = nullptr;
     QLabel *coSearchNotice_ = nullptr;
-    BootPage *boot_ = nullptr;
     KlogPage *klog_ = nullptr;
     CurvePage *curves_ = nullptr;
     CoolingPage *cooling_ = nullptr;
