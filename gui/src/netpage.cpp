@@ -80,6 +80,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <deque>
 #include <time.h>
 #include <unistd.h>
 #include <pwd.h>
@@ -1575,14 +1576,25 @@ void NetPage::readConnLog() {
         connPos_ = f.pos();
     }
     f.seek(connPos_);
-    QList<QTreeWidgetItem *> fresh;
+    // Keep the newest records of a backlog before allocating any tree items.
+    // A poll after a busy session can otherwise build thousands of discarded rows.
+    std::deque<std::pair<quint64, QJsonObject>> recent;
+    static quint64 seq = 0;  // keeps lines of the same second in arrival order
     while (!f.atEnd()) {
         const QByteArray line = f.readLine();
         if (!line.endsWith('\n')) break;  // half-written line: next time
         connPos_ += line.size();
-        const QJsonObject o = QJsonDocument::fromJson(line).object();
+        QJsonObject record = QJsonDocument::fromJson(line).object();
+        if (str(record, "remote").isEmpty()) continue;
+        if (recent.size() == MAX_LOG_ROWS) recent.pop_front();
+        recent.emplace_back(seq++ % 1000000, std::move(record));
+    }
+    QList<QTreeWidgetItem *> fresh;
+    fresh.reserve(recent.size());
+    while (!recent.empty()) {
+        const auto [sequence, o] = std::move(recent.back());
+        recent.pop_back();
         const QString remote = str(o, "remote"), exe = str(o, "exe");
-        if (remote.isEmpty()) continue;
         const bool in = str(o, "dir") == QLatin1String("in"), blocked = o.value(QLatin1String("blocked")).toBool();
         const bool closed = in && !o.value(QLatin1String("open")).toBool(true);
         const int pid = o.value(QLatin1String("pid")).toInt();
@@ -1595,7 +1607,6 @@ void NetPage::readConnLog() {
         else if (o.value(QLatin1String("existing")).toBool()) note = QStringLiteral("already open when logging started");
         else if (closed) note = QStringLiteral("no listener on this port");
         else if (!note.isEmpty()) note = QStringLiteral("DNS query: ") + note;
-        static quint64 seq = 0;  // keeps lines of the same second in arrival order
         auto *it = new SortItem({QDateTime::fromSecsSinceEpoch(o.value(QLatin1String("ts")).toInteger()).toString(QStringLiteral("MM-dd HH:mm:ss")),
                                         in ? QStringLiteral("← in") : QStringLiteral("→ out"), name, str(o, "proto").toUpper(), remote,
                                         QString::number(o.value(QLatin1String(in ? "lport" : "rport")).toInt()), note});
@@ -1604,7 +1615,7 @@ void NetPage::readConnLog() {
         it->setData(0, PidRole, pid);
         it->setData(0, ExeRole, exe);
         it->setData(0, UidRole, o.value(QLatin1String("uid")).toInteger(-1));
-        it->setData(0, SortRole, double(o.value(QLatin1String("ts")).toInteger()) * 1e6 + double(seq++ % 1000000));
+        it->setData(0, SortRole, double(o.value(QLatin1String("ts")).toInteger()) * 1e6 + double(sequence));
         it->setToolTip(2, pid ? tr("%1 (pid %2)").arg(exe).arg(pid) : exe);
         it->setToolTip(5, in ? tr("local port; the peer used port %1").arg(o.value(QLatin1String("rport")).toInt())
                              : QStringLiteral("remote port; local port %1").arg(o.value(QLatin1String("lport")).toInt()));
@@ -1612,9 +1623,8 @@ void NetPage::readConnLog() {
             const QColor col(QLatin1String(blocked ? theme::DANGER : closed ? theme::WARN : theme::OK));
             for (int k = 0; k < 7; ++k) it->setForeground(k, col);
         }
-        fresh.prepend(it);
+        fresh.append(it);
     }
-    while (fresh.size() > MAX_LOG_ROWS) delete fresh.takeLast();
     if (!fresh.isEmpty()) {
         QHeaderView *h = connLog_->header();
         const int sc = h->sortIndicatorSection();
