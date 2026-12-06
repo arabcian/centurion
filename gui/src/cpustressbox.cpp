@@ -197,6 +197,12 @@ CpuStressBox::CpuStressBox(QWidget *parent) : QWidget(parent) {
     infoProc->start(program_,{QStringLiteral("info")});
 }
 
+// Child processes outlive the widgets their slots use: ~QProcess waits for a running
+// process and emits finished() into them. Cut the slots first, as CoolingPage does.
+CpuStressBox::~CpuStressBox() {
+    for (auto *p : findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) { p->disconnect(this); p->kill(); p->waitForFinished(2000); }
+}
+
 void CpuStressBox::fillDurations() {
     const bool perCore = mode_->currentData().toInt() == static_cast<int>(cpustress::Mode::PerCore);
     durationLabel_->setText(perCore ? tr("Per core") : tr("Duration"));

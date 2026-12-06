@@ -120,6 +120,12 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
     fill();
 }
 
+// Child processes outlive the widgets their slots use: ~QProcess waits for a running
+// process and emits finished() into them. Cut the slots first, as CoolingPage does.
+MemTestBox::~MemTestBox() {
+    for (auto *p : findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) { p->disconnect(this); p->kill(); p->waitForFinished(2000); }
+}
+
 void MemTestBox::setKernelLog(bool live) {
     kernelLive_ = live;
     if (klogNote_) klogNote_->setVisible(!live);

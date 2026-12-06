@@ -126,6 +126,12 @@ GpuStressBox::GpuStressBox(QWidget *parent) : QWidget(parent) {
     fill();
 }
 
+// Child processes outlive the widgets their slots use: ~QProcess waits for a running
+// process and emits finished() into them. Cut the slots first, as CoolingPage does.
+GpuStressBox::~GpuStressBox() {
+    for (auto *p : findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) { p->disconnect(this); p->kill(); p->waitForFinished(2000); }
+}
+
 void GpuStressBox::note(const QString &text, const char *color) {
     status_->setVisible(true);
     status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(QLatin1String(color), text.toHtmlEscaped()));

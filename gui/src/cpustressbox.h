@@ -25,6 +25,7 @@ class CpuStressBox : public QWidget {
     Q_OBJECT
 public:
     explicit CpuStressBox(QWidget *parent = nullptr);
+    ~CpuStressBox() override;
     bool operationActive() const { return proc_ || starting_ || settling_ || presetHeld_ || releasingPreset_; }
     /// A new kernel event of this session (CurvePage::onFault): machine checks and lockups count against a running test.
     void onFault(const QJsonObject &e);
