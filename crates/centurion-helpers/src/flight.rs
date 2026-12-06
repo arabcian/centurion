@@ -14,6 +14,7 @@
 //! When a new boot starts recording, the previous boot's ring becomes flight-prev.ring.
 
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::os::fd::AsRawFd;
 use std::io::Read;
@@ -128,14 +129,18 @@ impl Sensors {
 }
 
 /// One fixed-width line: the JSON, space padding, '\n'. Fans are dropped if it would not fit.
-fn slot_line(mut v: Map<String, Value>) -> Vec<u8> {
-    let mut s = Value::Object(v.clone()).to_string();
-    if s.len() >= SLOT { v.remove("fan"); s = Value::Object(v).to_string(); }
-    let mut b = s.into_bytes();
-    b.truncate(SLOT - 1);
-    b.resize(SLOT - 1, b' ');
-    b.push(b'\n');
-    b
+fn slot_line(mut v: Map<String, Value>) -> [u8; SLOT] {
+    let mut bytes = [b' '; SLOT];
+    let (body, end) = bytes.split_at_mut(SLOT - 1);
+    // A slice writer keeps the prefix on overflow, including on the retry
+    // without the optional fan readings.
+    if serde_json::to_writer(&mut &mut *body, &v).is_err() {
+        body.fill(b' ');
+        v.remove("fan");
+        let _ = serde_json::to_writer(body, &v);
+    }
+    end[0] = b'\n';
+    bytes
 }
 
 fn full_boot(id: &str) -> Option<String> {
@@ -159,30 +164,46 @@ fn parse_slot(slot: &[u8]) -> Option<Map<String, Value>> {
 }
 
 /// The first complete slot supplies the only boot ID. Ignore holes and incomplete slots.
-pub fn parse(text: &str) -> Value { parse_ring(text.as_bytes()) }
+pub fn parse(text: &str) -> Value { parse_ring(text.as_bytes(), SLOTS as usize) }
 
-fn parse_ring(bytes: &[u8]) -> Value {
-    if bytes.len() as u64 > RING_BYTES { return Value::Null; }
+fn ring_slots(bytes: &[u8]) -> Option<(String, u64, std::slice::ChunksExact<'_, u8>)> {
+    if bytes.len() as u64 > RING_BYTES { return None; }
     let mut slots = bytes.chunks_exact(SLOT);
-    let Some(head) = slots.next().and_then(parse_slot) else { return Value::Null };
-    let Some(boot) = head.get("boot").and_then(Value::as_str).and_then(full_boot) else { return Value::Null };
-    let Some(interval) = head.get("interval").and_then(|v| integer(v, 1, i32::MAX as u64))
-        else { return Value::Null };
-    if head.contains_key("s") { return Value::Null; }
-    let mut samples = Vec::new();
-    for (index, slot) in slots.take(SLOTS as usize).enumerate() {
-        let Some(mut sample) = parse_slot(slot) else { continue };
-        if sample.contains_key("boot") { continue; }
-        let Some(seq) = sample.get("s").and_then(|s| integer(s, 0, (1 << 53) - 1)) else { continue };
-        if seq % SLOTS != index as u64 { continue; }
-        let Some(time) = sample.get("t").and_then(|t| integer(t, 1, 253402300799)) else { continue };
-        sample.insert("s".into(), json!(seq));
-        sample.insert("t".into(), json!(time));
-        samples.push((seq, Value::Object(sample)));
+    let head = slots.next().and_then(parse_slot)?;
+    if head.contains_key("s") { return None; }
+    let boot = head.get("boot").and_then(Value::as_str).and_then(full_boot)?;
+    let interval = head.get("interval").and_then(|v| integer(v, 1, i32::MAX as u64))?;
+    Some((boot, interval, slots))
+}
+
+fn ring_samples(slots: std::slice::ChunksExact<'_, u8>) -> impl Iterator<Item = (u64, u64, Map<String, Value>)> + '_ {
+    slots.enumerate().filter_map(|(index, slot)| {
+        let sample = parse_slot(slot)?;
+        if sample.contains_key("boot") { return None; }
+        let seq = sample.get("s").and_then(|s| integer(s, 0, (1 << 53) - 1))?;
+        if seq % SLOTS != index as u64 { return None; }
+        let time = sample.get("t").and_then(|t| integer(t, 1, 253402300799))?;
+        Some((seq, time, sample))
+    })
+}
+
+fn parse_ring(bytes: &[u8], keep: usize) -> Value {
+    let Some((boot, interval, slots)) = ring_slots(bytes) else { return Value::Null; };
+    let mut samples = BTreeMap::new();
+    if keep > 0 {
+        for (seq, time, mut sample) in ring_samples(slots) {
+            if samples.len() == keep {
+                if samples.first_key_value().is_some_and(|(&first, _)| seq <= first) { continue; }
+                samples.pop_first();
+            }
+            sample.insert("s".into(), json!(seq));
+            sample.insert("t".into(), json!(time));
+            samples.insert(seq, Value::Object(sample));
+        }
     }
-    samples.sort_by_key(|(seq, _)| *seq);
-    json!({"boot": boot, "interval": interval,
-           "samples": samples.into_iter().map(|(_, sample)| sample).collect::<Vec<_>>()})
+    let mut result = json!({"boot": boot, "interval": interval});
+    result["samples"] = Value::Array(samples.into_values().collect());
+    result
 }
 
 /// `ec`: consecutive EC read failures; None = given up for this boot (no Legion WMI / acpi_call).
@@ -214,11 +235,12 @@ impl Recorder {
         {
             let mut bytes = Vec::new();
             old.take(RING_BYTES + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-            let old = parse_ring(&bytes);
-            if old["boot"].as_str() == Some(boot.as_str()) {
-                seq = old["samples"].as_array().and_then(|a| a.last()).and_then(|v| v["s"].as_u64()).map_or(0, |s| s + 1);
-            } else if !old.is_null() {
-                std::fs::rename(ring, prev).map_err(|e| format!("{}: {e}", prev.display()))?;
+            if let Some((old_boot, _, slots)) = ring_slots(&bytes) {
+                if old_boot == boot {
+                    seq = ring_samples(slots).map(|(seq, _, _)| seq).max().map_or(0, |s| s + 1);
+                } else {
+                    std::fs::rename(ring, prev).map_err(|e| format!("{}: {e}", prev.display()))?;
+                }
             }
         }
         let f = std::fs::OpenOptions::new().create(true).write(true).mode(0o644)
@@ -275,7 +297,34 @@ pub fn interval_op(seconds: Option<u64>) -> Value {
 /// The previous boot's recording (Null: none), its last `keep` samples.
 pub fn load_prev(keep: usize) -> Value {
     let Some(bytes) = crate::read_root_bytes(PREV, RING_BYTES) else { return Value::Null };
-    let mut v = parse_ring(&bytes);
-    if let Some(a) = v["samples"].as_array_mut() { let drop = a.len().saturating_sub(keep); a.drain(..drop); }
-    v
+    parse_ring(&bytes, keep)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn limited_ring_read_keeps_the_latest_records_across_wrap_and_holes() {
+        let header = json!({"boot": "12345678-1234-1234-1234-123456789abc", "interval": 5});
+        let mut bytes = vec![0; RING_BYTES as usize];
+        bytes[..SLOT].copy_from_slice(&slot_line(header.as_object().unwrap().clone()));
+        for seq in [SLOTS - 2, SLOTS - 1, SLOTS, SLOTS + 2] {
+            let sample = json!({"s": seq, "t": seq + 1});
+            let off = (1 + seq % SLOTS) as usize * SLOT;
+            bytes[off..off + SLOT].copy_from_slice(&slot_line(sample.as_object().unwrap().clone()));
+        }
+        let result = parse_ring(&bytes, 2);
+        assert_eq!(result["samples"], json!([{"s": SLOTS, "t": SLOTS + 1}, {"s": SLOTS + 2, "t": SLOTS + 3}]));
+        assert_eq!(parse_ring(&bytes, 0)["samples"], json!([]));
+    }
+
+    #[test]
+    fn slot_writer_drops_fans_only_when_the_json_does_not_fit() {
+        let record = json!({"s": 1, "t": 2, "fan": [1200, 1300]});
+        assert_eq!(parse_slot(&slot_line(record.as_object().unwrap().clone())), record.as_object().cloned());
+        let record = json!({"s": 1, "t": 2, "fan": vec![1200; SLOT]});
+        let slot = slot_line(record.as_object().unwrap().clone());
+        assert_eq!(parse_slot(&slot), json!({"s": 1, "t": 2}).as_object().cloned());
+    }
 }
