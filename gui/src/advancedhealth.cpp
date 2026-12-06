@@ -122,15 +122,15 @@ void fetch(QObject *ctx, const QStringList &ops, std::function<void(QHash<QStrin
     struct State { QStringList left; QHash<QString, QJsonObject> got; QStringList failed; std::function<void(QHash<QString, QJsonObject>, QStringList)> done; };
     auto st = std::make_shared<State>(State{ops, {}, {}, std::move(done)});
     auto step = std::make_shared<std::function<void()>>();
-    *step = [ctx, st, step] {
-        if (st->left.isEmpty()) { st->done(st->got, st->failed); *step = nullptr; return; }
+    *step = [ctx, st, weak = std::weak_ptr(step)] {
+        if (st->left.isEmpty()) { st->done(std::move(st->got), std::move(st->failed)); return; }
         const QString op = st->left.takeFirst();
         // nvme-cli runs twice per controller (up to 8): its own, longer limit.
         privileged::run(privileged::helperPath(QStringLiteral("health-reader")), QJsonObject{{"op", op}}, ctx,
-                        [st, step, op](const privileged::Result &r) {
+                        [st, step = weak.lock(), op](const privileged::Result &r) {
             if (r.ok()) st->got.insert(op, r.json);
             else st->failed << QStringLiteral("%1: %2").arg(op, r.message());
-            if (*step) (*step)();
+            (*step)();
         }, op == QStringLiteral("nvme_deep") ? 90000 : 30000);
     };
     (*step)();

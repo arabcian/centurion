@@ -165,6 +165,16 @@ int main(int argc, char **argv) {
     CHECK(consolelog::masked(QStringLiteral(R"({"passphrase":"cut off here)")) == QStringLiteral(R"({"passphrase":"***")"));
     CHECK(consolelog::masked(QStringLiteral("AGE-SECRET-KEY-1QQQXYZ end")) == QStringLiteral("AGE-SECRET-KEY-*** end"));
 
+    const quint64 beforeCompact = lastSeq();
+    const QString latin = QStringLiteral("Résumé ").repeated(20);
+    const QString unicode = QStringLiteral("Fan ölçümü 🌡 ").repeated(20);
+    consolelog::append(Kind::Message, QStringLiteral("latin"), latin);
+    consolelog::append(Kind::Message, QStringLiteral("unicode"), unicode);
+    const auto page = consolelog::since(beforeCompact, 1);
+    CHECK(page.size() == 1 && page.first().text == latin);
+    const auto nextPage = consolelog::since(beforeCompact + 1, 1);
+    CHECK(nextPage.size() == 1 && nextPage.first().text == unicode);
+    CHECK(consolelog::since(beforeCompact, 0).isEmpty());
     // Long lines are cut; detached programs show their command; Qt messages are added.
     const quint64 before = lastSeq();
     consolelog::append(Kind::Note, QStringLiteral("t"), QString(consolelog::MAX_LINE_CHARS + 10, QLatin1Char('z')));

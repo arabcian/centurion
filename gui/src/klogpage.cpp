@@ -281,6 +281,20 @@ void KlogPage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     if (!shownOnce_) { shownOnce_ = true; if (needsRoot_) capture(); }
     renderVisibleLog();
+    if (focusBoot_.isEmpty()) {
+        auto *scroll = text_->verticalScrollBar();
+        scroll->setValue(follow_->isChecked() && scrollAtEnd_ ? scroll->maximum() : scrollPosition_);
+    }
+}
+
+void KlogPage::hideEvent(QHideEvent *e) {
+    const auto *scroll = text_->verticalScrollBar();
+    scrollPosition_ = scroll->value();
+    scrollAtEnd_ = scrollPosition_ >= scroll->maximum() - 4;
+    // The persisted log is the source for the next render. Keep capture running.
+    text_->clear();
+    rowMessages_.clear();
+    QWidget::hideEvent(e);
 }
 
 void KlogPage::drainKmsg() {

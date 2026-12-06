@@ -3,6 +3,7 @@
 #include "memtestbox.h"
 #include "cpustressbox.h"
 #include "gpustressbox.h"
+#include "lazywidget.h"
 #include "privileged.h"
 #include "operationevents.h"
 #include "sysinfo.h"
@@ -151,18 +152,31 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     auto *tests = new QTabWidget;
     tests->setIconSize(QSize(18, 18));
     root->addWidget(tests, 1);
-    cpuTest_ = new CpuStressBox;
-    connect(cpuTest_, &CpuStressBox::alert, this, &CurvePage::alert);
-    tests->addTab(cpuTest_, experimentalui::navigationIcon(sysinfo::isIntel() ? "Intel Undervolt" : "Ryzen Curve"), cpuTest_->tr("CPU Test"));
-    memTest_ = new MemTestBox;
-    connect(memTest_, &MemTestBox::alert, this, &CurvePage::alert);
-    tests->addTab(memTest_, experimentalui::navigationIcon("Memory"), memTest_->tr("Memory Test"));
-    gpuTest_ = new GpuStressBox;
-    connect(gpuTest_, &GpuStressBox::alert, this, &CurvePage::alert);
-    tests->insertTab(1, gpuTest_, experimentalui::navigationIcon(nvidiaOnBus() ? "NVIDIA Curve" : "GPU"), gpuTest_->tr("GPU Test"));
-    auto syncSearch = [this, tests] {
+    auto *cpuPage = new LazyWidget([this] {
+        cpuTest_ = new CpuStressBox;
+        cpuTest_->setKernelLog(kernelLive_);
+        connect(cpuTest_, &CpuStressBox::alert, this, &CurvePage::alert);
+        return cpuTest_;
+    });
+    tests->addTab(cpuPage, experimentalui::navigationIcon(sysinfo::isIntel() ? "Intel Undervolt" : "Ryzen Curve"), CpuStressBox::tr("CPU Test"));
+    auto *gpuPage = new LazyWidget([this] {
+        gpuTest_ = new GpuStressBox;
+        gpuTest_->setKernelLog(kernelLive_);
+        connect(gpuTest_, &GpuStressBox::alert, this, &CurvePage::alert);
+        return gpuTest_;
+    });
+    tests->addTab(gpuPage, experimentalui::navigationIcon(nvidiaOnBus() ? "NVIDIA Curve" : "GPU"), GpuStressBox::tr("GPU Test"));
+    auto *memoryPage = new LazyWidget([this] {
+        memTest_ = new MemTestBox;
+        memTest_->setKernelLog(kernelLive_);
+        connect(memTest_, &MemTestBox::alert, this, &CurvePage::alert);
+        return memTest_;
+    });
+    tests->addTab(memoryPage, experimentalui::navigationIcon("Memory"), MemTestBox::tr("Memory Test"));
+    gpuPage->installEventFilter(this);
+    auto syncSearch = [this, tests, cpuPage] {
         const bool searching = privileged::coSearchActive();
-        const int index = tests->indexOf(cpuTest_);
+        const int index = tests->indexOf(cpuPage);
         tests->setTabEnabled(index, !searching);
         tests->setTabToolTip(index, searching ? privileged::coSearchUnavailable() : QString());
         cpuReset_->setEnabled(!searching);
@@ -175,7 +189,14 @@ CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
 void CurvePage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     recompute();
-    gpuTest_->refresh(nvidiaOnBus() && !nvidiaUsable());
+}
+
+bool CurvePage::eventFilter(QObject *watched, QEvent *event) {
+    if (event->type() == QEvent::Show) {
+        auto *page = static_cast<LazyWidget *>(watched);  // only the GPU placeholder is watched
+        static_cast<GpuStressBox *>(page->content())->refresh(nvidiaOnBus() && !nvidiaUsable());
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 namespace {
@@ -331,15 +352,16 @@ void CurvePage::resetGpuCurve(const QString &title) {
 }
 
 void CurvePage::setKernelLog(bool live) {
-    memTest_->setKernelLog(live);
-    gpuTest_->setKernelLog(live);
-    cpuTest_->setKernelLog(live);
+    kernelLive_ = live;
+    if (memTest_) memTest_->setKernelLog(live);
+    if (gpuTest_) gpuTest_->setKernelLog(live);
+    if (cpuTest_) cpuTest_->setKernelLog(live);
 }
 
 void CurvePage::onFault(const QJsonObject &e) {
-    memTest_->onFault(e);
-    gpuTest_->onFault(e);
-    cpuTest_->onFault(e);
+    if (memTest_) memTest_->onFault(e);
+    if (gpuTest_) gpuTest_->onFault(e);
+    if (cpuTest_) cpuTest_->onFault(e);
     const QString kind = e.value("kind").toString();
     const QString title = e.value("title").toString();
     if (kind == QLatin1String("xid")) {

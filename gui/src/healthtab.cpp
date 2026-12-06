@@ -31,7 +31,6 @@
 #include "sysinfo.h"
 #include "systools.h"
 #include "diagnosticspage.h"
-#include "advancedhealth.h"
 #include "advanceddiagnostics.h"
 #include "theme.h"
 #include "workspacestate.h"
@@ -308,15 +307,13 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     auto *monitor = new QWidget;
     addPage(problems, monitor, tr("Events & Alerts"), QStringLiteral("monitor"));
     // Boot History, this boot's evidence and the checks that compare boots: one page, three tabs.
-    diagnostics_ = new DiagnosticsPage;
-    investigations_ = diagnostics_->findings();
+    diagnostics_ = new DiagnosticsPage([this](const QString &target) { return targetLabel(target); });
     boot_ = diagnostics_->boots();
     addPage(problems, diagnostics_, tr("Diagnostics"), QStringLiteral("diagnostics"));
-    investigations_->setTargetLabel([this](const QString &target) { return targetLabel(target); });
-    connect(investigations_, &AdvancedHealthPage::openTarget, this, [this](const QString &target) { navigateTo(target); });
+    connect(diagnostics_, &DiagnosticsPage::openTarget, this, [this](const QString &target) { navigateTo(target); });
     connect(overview_, &OverviewPage::triage, this, [this](const QString &category) {
         showDiagnostics(DiagnosticsPage::Findings);
-        investigations_->startTriage(category);
+        diagnostics_->startTriage(category);
     });
     addPage(problems, new LazyWidget([] { return insights::capabilityPage(); }), tr("Capability Doctor"), QStringLiteral("capabilities"));
 
@@ -329,7 +326,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     klog_ = new KlogPage;
     addPage(advanced, klog_, tr("Kernel Log"), QStringLiteral("klog"));
     addPage(advanced, new LazyWidget([] { return new KernelParamsPage; }), tr("Kernel Parameters"), QStringLiteral("kernelparams"));
-    addPage(advanced, new ConsolePage, tr("Console"), QStringLiteral("console"));
+    addPage(advanced, new LazyWidget([] { return new ConsolePage; }), tr("Console"), QStringLiteral("console"));
     addPage(hardware, new LazyWidget([] { return new SleepPage; }), tr("Sleep & Wake"), QStringLiteral("sleep"));
     if (BatteryPage::present()) {
         auto *battery = new BatteryPage;

@@ -36,6 +36,7 @@ public:
 
 protected:
     void showEvent(QShowEvent *e) override;
+    void hideEvent(QHideEvent *e) override;
 
 private:
     void capture();
@@ -71,6 +72,8 @@ private:
     QString focusBoot_;          // exact recorded boot identity of the record showAt() was given; empty = off
     quint64 focusSeq_ = 0;
     bool needsRoot_ = false, busy_ = false, shownOnce_ = false;
+    int scrollPosition_ = 0;
+    bool scrollAtEnd_ = true;
     QSet<QString> muted_;                 // normalized messages hidden by the user (gui.ini klog/muted)
     struct RowMessage { QString key, message; };
     QHash<QString, RowMessage> rowMessages_;  // rendered line → context menu data

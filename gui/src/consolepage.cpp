@@ -19,7 +19,11 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
+#include <algorithm>
+#include <utility>
+
 static constexpr int MAX_MARKS = 2000;  // matches painted at once; all are counted
+static constexpr qsizetype PULL_BATCH = 256;
 
 static QTextCharFormat colored(const char *color, bool bold = false) {
     QTextCharFormat f;
@@ -124,10 +128,34 @@ ConsolePage::ConsolePage(QWidget *parent) : QWidget(parent) {
 void ConsolePage::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
     pull();
+    if (lastSeq_ == viewSeq_) {
+        const int lastPosition = view_->document()->characterCount() - 1;
+        QTextCursor cursor(view_->document());
+        cursor.setPosition(std::min(selectionAnchor_, lastPosition));
+        cursor.setPosition(std::min(selectionPosition_, lastPosition), QTextCursor::KeepAnchor);
+        view_->setTextCursor(cursor);
+    }
+    auto *scroll = view_->verticalScrollBar();
+    scroll->setValue(scrollPosition_ < 0 ? scroll->maximum() : scrollPosition_);
+    rehighlight_->start();  // refresh the search count even if the log was cleared while hidden
+}
+
+void ConsolePage::hideEvent(QHideEvent *event) {
+    const auto *scroll = view_->verticalScrollBar();
+    scrollPosition_ = scroll->value() >= scroll->maximum() - 2 ? -1 : scroll->value();
+    const QTextCursor cursor = view_->textCursor();
+    selectionAnchor_ = cursor.anchor();
+    selectionPosition_ = cursor.position();
+    viewSeq_ = lastSeq_;
+    rehighlight_->stop();
+    view_->setExtraSelections({});
+    view_->clear();
+    lastSeq_ = 0;
+    QWidget::hideEvent(event);
 }
 
 void ConsolePage::pull() {
-    const QList<consolelog::Line> lines = consolelog::since(lastSeq_);
+    auto lines = consolelog::since(lastSeq_, PULL_BATCH);
     if (lines.isEmpty()) return;
     QScrollBar *scroll = view_->verticalScrollBar();
     const bool atEnd = scroll->value() >= scroll->maximum() - 2;
@@ -136,15 +164,21 @@ void ConsolePage::pull() {
     c.movePosition(QTextCursor::End);
     c.beginEditBlock();
     bool first = view_->document()->isEmpty();
-    for (const consolelog::Line &line : lines) {
-        if (!first) c.insertBlock();
-        first = false;
-        c.insertText(QDateTime::fromMSecsSinceEpoch(line.msecs).toString(QStringLiteral("HH:mm:ss.zzz  ")), time);
-        c.insertText(line.tag.leftJustified(20) + QStringLiteral("  "), tag);
-        c.insertText(line.text, formatOf(line));
+    qsizetype remaining = consolelog::MAX_LINES;
+    while (!lines.isEmpty()) {
+        for (const consolelog::Line &line : std::as_const(lines)) {
+            if (!first) c.insertBlock();
+            first = false;
+            c.insertText(QDateTime::fromMSecsSinceEpoch(line.msecs).toString(QStringLiteral("HH:mm:ss.zzz  ")), time);
+            c.insertText(line.tag.leftJustified(20) + QStringLiteral("  "), tag);
+            c.insertText(line.text, formatOf(line));
+        }
+        lastSeq_ = lines.constLast().seq;
+        remaining -= lines.size();
+        if (remaining <= 0) break;
+        lines = consolelog::since(lastSeq_, std::min(remaining, PULL_BATCH));
     }
     c.endEditBlock();
-    lastSeq_ = lines.last().seq;
     if (atEnd) scroll->setValue(scroll->maximum());
     if (!search_->text().isEmpty()) rehighlight_->start();
 }

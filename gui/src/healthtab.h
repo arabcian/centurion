@@ -20,7 +20,6 @@
 
 #include <functional>
 
-class AdvancedHealthPage;
 class BackupPage;
 class DayBars;
 class BootPage;
@@ -182,7 +181,6 @@ private:
     QStringList history_;
     int historyPos_ = -1;
     bool replaying_ = false;
-    AdvancedHealthPage *investigations_ = nullptr;   // the Findings tab of diagnostics_
     DiagnosticsPage *diagnostics_ = nullptr;
     QLineEdit *eventSearch_ = nullptr;
     QComboBox *severityFilter_ = nullptr;

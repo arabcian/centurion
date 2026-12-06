@@ -46,14 +46,16 @@ Q_SIGNALS:
 
 protected:
     void showEvent(QShowEvent *e) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void recompute();
     QTreeWidget *table_;
     QLabel *note_;
     QCheckBox *gpuReset_, *cpuReset_;
-    MemTestBox *memTest_;
-    GpuStressBox *gpuTest_;
-    CpuStressBox *cpuTest_;
+    MemTestBox *memTest_ = nullptr;
+    GpuStressBox *gpuTest_ = nullptr;
+    CpuStressBox *cpuTest_ = nullptr;
+    bool kernelLive_ = true;
     qint64 lastGpuReset_ = 0, lastCpuReset_ = 0;  // ms since epoch: one reset per burst of errors
 };

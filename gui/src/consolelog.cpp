@@ -10,18 +10,33 @@
 #include <QRegularExpression>
 #include <QTimer>
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include <deque>
 #include <memory>
+#include <variant>
 
 namespace consolelog {
 
 namespace {
 
+struct StoredLine {
+    quint64 seq;
+    qint64 msecs;
+    Kind kind;
+    QString tag;
+    std::variant<QString, QByteArray> text;
+
+    Line toLine() const {
+        const auto *compact = std::get_if<QByteArray>(&text);
+        return {seq, msecs, kind, tag, compact ? QString::fromLatin1(*compact) : std::get<QString>(text)};
+    }
+};
+
 struct Store {
     QMutex mutex;
-    std::deque<Line> lines;
+    std::deque<StoredLine> lines;
     quint64 seq = 0;
     std::atomic_bool pending{false};
 };
@@ -284,26 +299,37 @@ void append(Kind kind, const QString &tag, const QString &text) {
     QString t = masked(text);
     if (t.size() > MAX_LINE_CHARS) {
         const qsizetype more = t.size() - MAX_LINE_CHARS;
-        t.truncate(MAX_LINE_CHARS);
-        t += tx(QT_TRANSLATE_NOOP("consolelog", " … (%1 more characters)")).arg(more);
+        t = QStringView(t).left(MAX_LINE_CHARS).toString()
+            + tx(QT_TRANSLATE_NOOP("consolelog", " … (%1 more characters)")).arg(more);
+    }
+    // Keep long Latin-1 helper output at one byte per character. Small lines
+    // can share the original QString allocation.
+    StoredLine line{0, QDateTime::currentMSecsSinceEpoch(), kind, tag, {}};
+    if (t.size() >= 32 && std::all_of(t.cbegin(), t.cend(), [](QChar c) { return c.unicode() <= 0xff; })) {
+        line.text = t.toLatin1();
+    } else {
+        if (t.capacity() > 2 * t.size()) t.squeeze();
+        line.text = std::move(t);
     }
     Store &s = store();
     {
         QMutexLocker lock(&s.mutex);
-        s.lines.push_back(Line{++s.seq, QDateTime::currentMSecsSinceEpoch(), kind, tag, t});
+        line.seq = ++s.seq;
+        s.lines.push_back(std::move(line));
         while (s.lines.size() > size_t(MAX_LINES)) s.lines.pop_front();
     }
     notify();
 }
 
-QList<Line> since(quint64 after) {
+QList<Line> since(quint64 after, qsizetype limit) {
     Store &s = store();
     QMutexLocker lock(&s.mutex);
     QList<Line> out;
-    // Lines are in seq order: skip the old ones from the back.
-    auto it = s.lines.end();
-    while (it != s.lines.begin() && std::prev(it)->seq > after) --it;
-    for (; it != s.lines.end(); ++it) out.append(*it);
+    const auto first = std::upper_bound(s.lines.cbegin(), s.lines.cend(), after,
+        [](quint64 seq, const StoredLine &line) { return seq < line.seq; });
+    const auto count = std::clamp<qsizetype>(limit, 0, s.lines.cend() - first);
+    out.reserve(count);
+    for (auto it = first; it != first + count; ++it) out.append(it->toLine());
     return out;
 }
 

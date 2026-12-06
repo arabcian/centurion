@@ -6,25 +6,29 @@
 // A finding about boots (Findings → "Review") opens Boot History with exactly those boots highlighted.
 #include <QString>
 #include <QWidget>
+#include <functional>
 
-class AdvancedHealthPage;
 class BootPage;
+class LazyWidget;
 class QTabWidget;
 
 class DiagnosticsPage : public QWidget {
     Q_OBJECT
 public:
     enum Tab { Boots = 0, ThisBoot = 1, Findings = 2 };
-    explicit DiagnosticsPage(QWidget *parent = nullptr);
+    explicit DiagnosticsPage(std::function<QString(const QString &)> targetLabel, QWidget *parent = nullptr);
     BootPage *boots() const { return boots_; }
-    AdvancedHealthPage *findings() const { return findings_; }
+    void startTriage(const QString &category);
     void showTab(Tab tab);
     /// The tab an earlier page key ("boot", "evidence", "investigations") stands for; -1 for any other key.
     static int tabForKey(const QString &key);
     QString tabTitle(int tab) const;
 
+Q_SIGNALS:
+    void openTarget(const QString &target);
+
 private:
     QTabWidget *tabs_;
     BootPage *boots_;
-    AdvancedHealthPage *findings_;
+    LazyWidget *findings_;
 };

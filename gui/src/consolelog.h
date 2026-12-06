@@ -44,8 +44,8 @@ void detached(const QString &program, const QStringList &arguments);
 /// Adds the GUI's Qt messages; the handler that was installed before still prints them. Call once, in main().
 void installMessageHandler();
 void append(Kind kind, const QString &tag, const QString &text);
-/// The kept lines with a seq above `after`, oldest first.
-QList<Line> since(quint64 after);
+/// Up to `limit` kept lines with a seq above `after`, oldest first.
+QList<Line> since(quint64 after, qsizetype limit = MAX_LINES);
 void clear();
 /// `text` with secret values replaced by "***": a JSON "pin" / "*_pin" / "*passphrase*" / "*password*" /
 /// "*secret*" / "*token*" member (also in a cut-off line) and age secret keys. append() masks every line.
