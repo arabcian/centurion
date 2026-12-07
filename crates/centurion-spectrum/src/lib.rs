@@ -649,8 +649,10 @@ impl Device {
             return Err(Error::BadReport("key count"));
         }
         // Items are packed (Pack=1): u8 index, u16le keycode; array starts at byte 6.
+        // The controller may return only the items a page holds (the extras page is short), so
+        // only the 6-byte header is required: the missing tail is keycode 0, "no key".
         let page = |param: u8, idx: u8| -> Result<Vec<u16>> {
-            let (r, _) = self.xfer(op::KEY_PAGE, &[param, idx], 6 + cols * 3)?;
+            let (r, _) = self.xfer(op::KEY_PAGE, &[param, idx], 6)?;
             Ok((0..cols)
                 .map(|x| u16::from_le_bytes([r[6 + x * 3 + 1], r[6 + x * 3 + 2]]))
                 .collect())
