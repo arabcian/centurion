@@ -9,7 +9,8 @@
 //!    not confirm them: the CSV's extra RSMU CO opcodes for FP6/FT6 (0xB1, 0x52, 0x5D, 0x53), the
 //!    AM5_V1 MP1 CO opcodes (0x35/0x36). The separate readback table follows ZenSMU.
 //!  * family detection: RyzenAdj's CPUID family/model table with ZenSMU's Fire Range model IDs;
-//!  * arg0 encoding: bit-identical to what `ryzenadj --set-coall/--set-coper` sent (see `enc_*`).
+//!  * arg0 encoding: set-coper is bit-identical to `ryzenadj --set-coper`; set-coall matches
+//!    ZenStates-Core/ZenSMU (16-bit value, upper bits zero), see `enc_*`.
 //!
 //! Zen 2 parts (Renoir/Lucienne/Mendocino/VanGogh) are deliberately absent: no per-core CO in
 //! their firmware (the GUI already hides the tab below family 0x19).
@@ -20,7 +21,7 @@
 //!     so a CO message can never interleave with a TransferTableToDram on the RSMU mailbox. It works
 //!     with kernel lockdown (Secure Boot): the PCI config writes happen inside the signed module.
 //!     Used only when the driver's codename for this CPU maps to the same mailbox as our `Spec`.
-//!  2. PCI config space of 00:00.0 (0xB8/0xBC), when ryzen_smu is absent and the kernel is
+//!  2. PCI config space of 00:00.0 (index/data 0xC4/0xC8, the pair ryzen_smu uses for every codename), when ryzen_smu is absent and the kernel is
 //!     not locked down. The driver's raw SMN window remains available for SPD access.
 //!
 //! Every path takes /run/lock/access_pci.lock (zenmaster/ZenTune use the same file).
@@ -28,7 +29,11 @@
 //! Safety rules: opcode and mailbox come only from `Spec` (no caller-supplied opcode), the SMU
 //! answer is polled for at most one second (upstream loops forever), the self-test of RyzenAdj
 //! (`smu_service_test`) must pass before the first CO write, and every bus transaction runs under
-//! an exclusive flock with a bounded wait.
+//! an exclusive flock with a bounded wait. On the raw path the mailbox protocol follows ryzen_smu's
+//! `smu_send_command`: nothing is written until the response register is non-zero (the previous
+//! command has finished), a failed write gives the idle response back so the mailbox is not left
+//! looking busy, and an all-ones read is a bus failure, never an answer. Raw SMN writes are
+//! limited to the SMU mailbox registers (`smu_write_address` treats 0x3B10000..0x3B11000 as such).
 
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -45,8 +50,12 @@ const KMOD_DIR: &str = "/sys/kernel/ryzen_smu_drv";
 const LOCKDOWN: &str = "/sys/kernel/security/lockdown";
 const PCI_CFG: &str = "/sys/bus/pci/devices/0000:00:00.0/config";
 const PCI_LOCKS: [&str; 2] = ["/run/lock/access_pci.lock", "/run/centurion/access_pci.lock"];
-const NB_INDEX: u64 = 0xB8;
-const NB_DATA: u64 = 0xBC;
+const NB_INDEX: u64 = 0xC4; // ryzen_smu SMU_PCI_ADDR_REG
+const NB_DATA: u64 = 0xC8;  // ryzen_smu SMU_PCI_DATA_REG
+/// A dead or unreachable device answers SMN reads with all ones (ryzen_smu SMU_PCI_ALL_ONES).
+const ALL_ONES: u32 = 0xFFFF_FFFF;
+/// ryzen_smu SMU_C2PMSG_START/END: the SMU mailbox registers, the only SMN range written here.
+const C2PMSG: std::ops::Range<u32> = 0x03B1_0000..0x03B1_1000;
 const RSP_OK: u32 = 0x01;
 const TEST_MSG: u32 = 0x01;
 const TEST_ARG: u32 = 0x47;
@@ -101,7 +110,7 @@ pub const CO_EXTREME_THRESHOLD: i64 = -35;
 const CO_MAX: i64 = 20;
 static SPECS: [Spec; 9] = [
     Spec { family: Family::Cezanne,      name: "Cezanne/Barcelo", mailbox: "MP1",  mbox: MP1_CEZANNE,   op_all: 0x55, op_per: 0x54, per_core: true,  max_ccd: 1, co_min: -30, co_max: CO_MAX },
-    Spec { family: Family::Rembrandt,    name: "Rembrandt",       mailbox: "MP1",  mbox: MP1_REMBRANDT, op_all: 0x4C, op_per: 0x4B, per_core: true,  max_ccd: 1, co_min: -50, co_max: CO_MAX },
+    Spec { family: Family::Rembrandt,    name: "Rembrandt",       mailbox: "MP1",  mbox: MP1_REMBRANDT, op_all: 0x4C, op_per: 0x4B, per_core: true,  max_ccd: 1, co_min: -30, co_max: CO_MAX },
     Spec { family: Family::Phoenix,      name: "Phoenix",         mailbox: "MP1",  mbox: MP1_REMBRANDT, op_all: 0x4C, op_per: 0x4B, per_core: true,  max_ccd: 1, co_min: -50, co_max: CO_MAX },
     Spec { family: Family::HawkPoint,    name: "Hawk Point",      mailbox: "MP1",  mbox: MP1_REMBRANDT, op_all: 0x4C, op_per: 0x4B, per_core: true,  max_ccd: 1, co_min: -50, co_max: CO_MAX },
     Spec { family: Family::DragonRange,  name: "Dragon Range",    mailbox: "RSMU", mbox: PSMU_RANGE,    op_all: 0x07, op_per: 0x06, per_core: true,  max_ccd: 2, co_min: -50, co_max: CO_MAX },
@@ -146,9 +155,10 @@ impl Spec {
     }
 }
 
-/// arg0 of set-coall: the i32 reinterpreted as u32, exactly what `ryzenadj --set-coall=-20`
-/// produced (strtoul wraps to 0xFFFFFFEC). Low 20 bits equal AMD's 0x100000-|v| form.
-pub fn enc_coall(v: i64) -> u32 { v as i32 as u32 }
+/// arg0 of set-coall: the offset as a 16-bit two's-complement value, upper 16 bits zero
+/// (-20 -> 0x0000FFEC). Same encoding as ZenStates-Core and ZenSMU; same low 16 bits as
+/// `ryzenadj --set-coall`, which additionally sign-extends into the upper half.
+pub fn enc_coall(v: i64) -> u32 { (v as i16 as u16) as u32 }
 
 /// arg0 of set-coper: ((ccd << 4 | ccx) << 4 | core) << 20 | (offset & 0xFFFF).
 pub fn enc_coper(ccd: i64, ccx: i64, core: i64, v: i64) -> u32 {
@@ -311,6 +321,7 @@ impl Smn for Bus {
     }
 
     fn wr(&mut self, addr: u32, val: u32) -> io::Result<()> {
+        mailbox_register(addr)?;
         match self.kind {
             Kind::Kmod => {
                 let mut buf = [0u8; 8];
@@ -324,6 +335,12 @@ impl Smn for Bus {
             }
         }
     }
+}
+
+/// The raw bus writes only SMU mailbox registers; any other SMN address is a bug, not a request.
+fn mailbox_register(addr: u32) -> io::Result<()> {
+    if addr % 4 == 0 && C2PMSG.contains(&addr) { return Ok(()); }
+    Err(io::Error::new(io::ErrorKind::InvalidInput, format!("SMN write to {addr:#x} refused: not an SMU mailbox register")))
 }
 
 // ── mailbox protocol ─────────────────────────────────────────────────────────
@@ -350,32 +367,55 @@ fn rsp_text(r: u32) -> String {
     }
 }
 
-/// One mailbox transaction (RyzenAdj `smu_service_req` order): clear rsp, 6 args, message,
-/// then poll rsp with a deadline. Caller holds the bus lock.
-pub fn mailbox<S: Smn>(s: &mut S, mb: Mbox, opcode: u32, arg0: u32, timeout: Duration) -> Result<u32, SmuError> {
-    let io = |e: io::Error| SmuError::Fatal(format!("SMN access: {e}"));
-    s.wr(mb.rsp, 0).map_err(io)?;
-    s.wr(mb.arg, arg0).map_err(io)?;
-    for i in 1..6 { s.wr(mb.arg + 4 * i, 0).map_err(io)?; }
-    s.wr(mb.msg, opcode).map_err(io)?;
+/// Polls the response register until it is non-zero, for at most `timeout`. All ones is a failed
+/// read, never a firmware answer (ryzen_smu returns PCIFailed for it).
+fn poll_rsp<S: Smn>(s: &mut S, rsp: u32, timeout: Duration, expired: &str) -> Result<u32, SmuError> {
     let start = Instant::now();
     let mut spins = 0u32;
     loop {
-        let r = s.rd(mb.rsp).map_err(io)?;
+        let r = s.rd(rsp).map_err(|e| SmuError::Fatal(format!("SMN access: {e}")))?;
+        if r == ALL_ONES {
+            return Err(SmuError::Fatal("SMN read back 0xFFFFFFFF from the SMU response register: device unreachable".into()));
+        }
         if r != 0 { return Ok(r); }
         spins += 1;
         if spins > 100 {
-            if start.elapsed() >= timeout { return Err(SmuError::Fatal(format!("SMU did not answer within {} ms", timeout.as_millis()))); }
+            if start.elapsed() >= timeout { return Err(SmuError::Fatal(format!("{expired} {} ms", timeout.as_millis()))); }
             std::thread::sleep(Duration::from_micros(100));
         }
     }
+}
+
+const BUSY: &str = "SMU mailbox busy, nothing sent: response register stayed 0 for";
+
+fn write_request<S: Smn>(s: &mut S, mb: Mbox, opcode: u32, arg0: u32) -> io::Result<()> {
+    s.wr(mb.arg, arg0)?;
+    for i in 1..6 { s.wr(mb.arg + 4 * i, 0)?; }
+    s.wr(mb.msg, opcode)
+}
+
+/// One mailbox transaction in ryzen_smu's `smu_send_command` order: wait until the previous
+/// command is done (rsp non-zero), clear rsp, 6 args, message, then poll rsp with a deadline.
+/// Caller holds the bus lock.
+pub fn mailbox<S: Smn>(s: &mut S, mb: Mbox, opcode: u32, arg0: u32, timeout: Duration) -> Result<u32, SmuError> {
+    let io = |e: io::Error| SmuError::Fatal(format!("SMN access: {e}"));
+    // Arguments written while the SMU still runs the previous command would be handed to it.
+    let idle = poll_rsp(s, mb.rsp, timeout, BUSY)?;
+    s.wr(mb.rsp, 0).map_err(io)?;
+    if let Err(e) = write_request(s, mb, opcode, arg0) {
+        // rsp left at 0 looks busy to every later client, the driver included, until the next reboot.
+        let restored = s.wr(mb.rsp, idle);
+        return Err(SmuError::Fatal(format!("SMN access: {e}{}", if restored.is_err() {
+            " (the idle response register could not be restored either)" } else { "" })));
+    }
+    poll_rsp(s, mb.rsp, timeout, "SMU did not answer within")
 }
 
 /// RyzenAdj `smu_service_test`: the arg window must hold a written value, and TestMessage
 /// (0x01) must answer OK. Proves the mailbox addresses and the write path before any CO write.
 fn selftest<S: Smn>(s: &mut S, mb: Mbox, timeout: Duration) -> Result<(), String> {
     let e = |e: io::Error| format!("SMN access: {e}");
-    s.wr(mb.rsp, 0).map_err(e)?;
+    poll_rsp(s, mb.rsp, timeout, BUSY).map_err(|x| format!("SMU self-test failed: {}", x.message()))?;
     s.wr(mb.arg, TEST_ARG).map_err(e)?;
     if s.rd(mb.arg).map_err(e)? != TEST_ARG {
         return Err("SMN window is not writable (Secure Boot / lockdown?): load ryzen_smu >= 0.1.9".into());
@@ -666,7 +706,10 @@ mod tests {
     /// Fake SMU: answers `rsp` for the configured opcodes, records every message sent.
     struct Fake { regs: HashMap<u32, u32>, mb: Mbox, ok_ops: Vec<u32>, silent: bool, sent: Vec<(u32, u32)> }
     impl Fake {
-        fn new(mb: Mbox, ok_ops: &[u32]) -> Fake { Fake { regs: HashMap::new(), mb, ok_ops: ok_ops.to_vec(), silent: false, sent: vec![] } }
+        fn new(mb: Mbox, ok_ops: &[u32]) -> Fake {
+            // An idle SMU shows its last response (non-zero) until the next command clears it.
+            Fake { regs: HashMap::from([(mb.rsp, RSP_OK)]), mb, ok_ops: ok_ops.to_vec(), silent: false, sent: vec![] }
+        }
     }
     impl Smn for Fake {
         fn rd(&mut self, a: u32) -> io::Result<u32> { Ok(*self.regs.get(&a).unwrap_or(&0)) }
@@ -682,10 +725,10 @@ mod tests {
     }
 
     #[test]
-    fn encodings_match_ryzenadj() {
-        // `ryzenadj --set-coall=-20` -> strtoul wraps -> 0xFFFFFFEC; low 20 bits = 0x100000 - 20.
-        assert_eq!(enc_coall(-20), 0xFFFF_FFEC);
-        assert_eq!(enc_coall(-20) & 0xFFFFF, 0x100000 - 20);
+    fn encodings_match_zenstates_and_zensmu() {
+        // All-core: 16-bit two's complement, upper 16 bits zero.
+        assert_eq!(enc_coall(-20), 0x0000_FFEC);
+        assert_eq!(enc_coall(-50), 0x0000_FFCE);
         assert_eq!(enc_coall(0), 0);
         assert_eq!(enc_coall(7), 7);
         // Same vectors as the old ryzen-co-helper test.
@@ -740,6 +783,10 @@ mod tests {
         assert!(spec_for(Family::Phoenix).check_coper(1, 0, 0, 0).is_err()); // single die
         assert!(spec_for(Family::Cezanne).check_coall(-31).is_err());
         assert!(spec_for(Family::Cezanne).check_coall(-30).is_ok());
+        assert!(spec_for(Family::Rembrandt).check_coall(-31).is_err());   // Zen 3+: ±30, not Zen 4's ±50
+        assert!(spec_for(Family::Rembrandt).check_coper(0, 0, 0, -31).is_err());
+        assert!(spec_for(Family::Rembrandt).check_coall(-30).is_ok());
+        assert!(spec_for(Family::Phoenix).check_coall(-50).is_ok());
         assert!(spec_for(Family::StrixPoint).check_coper(0, 0, 0, -10).is_err()); // layout unverified
         assert!(spec_for(Family::StrixPoint).check_coall(-10).is_ok());
     }
@@ -771,12 +818,82 @@ mod tests {
         assert!(selftest(&mut f, s.mbox, Duration::from_millis(60)).is_err());
     }
 
+    /// Scripted SMN wire: records every write, can fail one address, and answers `answer` once the message is written.
+    struct Wire { regs: HashMap<u32, u32>, mb: Mbox, answer: u32, fail_wr: Option<u32>, writes: Vec<(u32, u32)> }
+    impl Wire {
+        fn new(mb: Mbox, rsp: u32, answer: u32) -> Wire {
+            Wire { regs: HashMap::from([(mb.rsp, rsp)]), mb, answer, fail_wr: None, writes: vec![] }
+        }
+    }
+    impl Smn for Wire {
+        fn rd(&mut self, a: u32) -> io::Result<u32> { Ok(*self.regs.get(&a).unwrap_or(&0)) }
+        fn wr(&mut self, a: u32, v: u32) -> io::Result<()> {
+            if self.fail_wr == Some(a) { return Err(io::Error::from_raw_os_error(libc::EIO)); }
+            self.writes.push((a, v));
+            self.regs.insert(a, v);
+            if a == self.mb.msg { self.regs.insert(self.mb.rsp, self.answer); }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn busy_mailbox_is_never_written() {
+        // ryzen_smu smu_send_command step 1: rsp == 0 means the previous command still runs; its arguments stay untouched.
+        let s = spec_for(Family::Phoenix);
+        let mut w = Wire::new(s.mbox, 0, RSP_OK);
+        let e = mailbox(&mut w, s.mbox, s.op_all, 0, Duration::from_millis(30)).unwrap_err();
+        assert!(e.is_fatal() && e.message().contains("busy"), "{e:?}");
+        assert!(w.writes.is_empty(), "{:?}", w.writes);
+        assert!(selftest(&mut w, s.mbox, Duration::from_millis(30)).unwrap_err().contains("busy"));
+        assert!(w.writes.is_empty(), "the self-test must not touch a busy mailbox either");
+    }
+
+    #[test]
+    fn failed_write_gives_the_idle_response_back() {
+        // ryzen_smu restore_rsp: rsp left at 0 would make every later client time out.
+        let s = spec_for(Family::FireRange);
+        for failing in [s.mbox.arg, s.mbox.arg + 20, s.mbox.msg] {
+            let mut w = Wire::new(s.mbox, 0x1D, RSP_OK);
+            w.fail_wr = Some(failing);
+            let e = mailbox(&mut w, s.mbox, s.op_all, 0, Duration::from_millis(30)).unwrap_err();
+            assert!(e.is_fatal() && e.message().contains("SMN access"), "{e:?}");
+            assert_eq!(w.regs[&s.mbox.rsp], 0x1D, "rsp restored after a failed write to {failing:#x}");
+        }
+    }
+
+    #[test]
+    fn all_ones_is_a_bus_failure_not_an_answer() {
+        let s = spec_for(Family::Cezanne);
+        // Dead device before the command: nothing is written.
+        let mut w = Wire::new(s.mbox, ALL_ONES, RSP_OK);
+        let e = mailbox(&mut w, s.mbox, s.op_all, 0, Duration::from_millis(30)).unwrap_err();
+        assert!(e.is_fatal() && e.message().contains("0xFFFFFFFF"), "{e:?}");
+        assert!(w.writes.is_empty());
+        // Device lost during the command: the "response" is not a firmware answer.
+        let mut w = Wire::new(s.mbox, RSP_OK, ALL_ONES);
+        let e = mailbox(&mut w, s.mbox, s.op_all, 0, Duration::from_millis(30)).unwrap_err();
+        assert!(e.is_fatal() && e.message().contains("0xFFFFFFFF"), "{e:?}");
+    }
+
+    #[test]
+    fn raw_writes_stay_inside_the_mailbox_registers() {
+        for s in SPECS.iter() {
+            for a in [s.mbox.msg, s.mbox.rsp].into_iter().chain((0..6).map(|i| s.mbox.arg + 4 * i)) {
+                assert!(mailbox_register(a).is_ok(), "{:?}: {a:#x}", s.family);
+            }
+        }
+        // UMC (memory_spd's read-only window), just outside the range, unaligned, and zero.
+        for a in [0x50200, 0x03B1_1000, 0x03B0_FFFC, 0x03B1_0529, 0] {
+            assert!(mailbox_register(a).is_err(), "{a:#x}");
+        }
+    }
+
     #[test]
     fn selftest_rejects_unwritable_window() {
         struct Ro(Mbox);
         impl Smn for Ro {
-            fn rd(&mut self, _: u32) -> io::Result<u32> { Ok(0) }
-            fn wr(&mut self, _: u32, _: u32) -> io::Result<()> { let _ = self.0; Ok(()) }
+            fn rd(&mut self, a: u32) -> io::Result<u32> { Ok(if a == self.0.rsp { RSP_OK } else { 0 }) }
+            fn wr(&mut self, _: u32, _: u32) -> io::Result<()> { Ok(()) }
         }
         let s = spec_for(Family::FireRange);
         assert!(selftest(&mut Ro(s.mbox), s.mbox, Duration::from_millis(20)).unwrap_err().contains("not writable"));
