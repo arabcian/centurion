@@ -9,7 +9,8 @@
 //!    not confirm them: the CSV's extra RSMU CO opcodes for FP6/FT6 (0xB1, 0x52, 0x5D, 0x53), the
 //!    AM5_V1 MP1 CO opcodes (0x35/0x36). The separate readback table follows ZenSMU.
 //!  * family detection: RyzenAdj's CPUID family/model table with ZenSMU's Fire Range model IDs;
-//!  * arg0 encoding: bit-identical to what `ryzenadj --set-coall/--set-coper` sent (see `enc_*`).
+//!  * arg0 encoding: set-coper is bit-identical to `ryzenadj --set-coper`; set-coall matches
+//!    ZenStates-Core/ZenSMU (16-bit value, upper bits zero), see `enc_*`.
 //!
 //! Zen 2 parts (Renoir/Lucienne/Mendocino/VanGogh) are deliberately absent: no per-core CO in
 //! their firmware (the GUI already hides the tab below family 0x19).
@@ -109,7 +110,7 @@ pub const CO_EXTREME_THRESHOLD: i64 = -35;
 const CO_MAX: i64 = 20;
 static SPECS: [Spec; 9] = [
     Spec { family: Family::Cezanne,      name: "Cezanne/Barcelo", mailbox: "MP1",  mbox: MP1_CEZANNE,   op_all: 0x55, op_per: 0x54, per_core: true,  max_ccd: 1, co_min: -30, co_max: CO_MAX },
-    Spec { family: Family::Rembrandt,    name: "Rembrandt",       mailbox: "MP1",  mbox: MP1_REMBRANDT, op_all: 0x4C, op_per: 0x4B, per_core: true,  max_ccd: 1, co_min: -50, co_max: CO_MAX },
+    Spec { family: Family::Rembrandt,    name: "Rembrandt",       mailbox: "MP1",  mbox: MP1_REMBRANDT, op_all: 0x4C, op_per: 0x4B, per_core: true,  max_ccd: 1, co_min: -30, co_max: CO_MAX },
     Spec { family: Family::Phoenix,      name: "Phoenix",         mailbox: "MP1",  mbox: MP1_REMBRANDT, op_all: 0x4C, op_per: 0x4B, per_core: true,  max_ccd: 1, co_min: -50, co_max: CO_MAX },
     Spec { family: Family::HawkPoint,    name: "Hawk Point",      mailbox: "MP1",  mbox: MP1_REMBRANDT, op_all: 0x4C, op_per: 0x4B, per_core: true,  max_ccd: 1, co_min: -50, co_max: CO_MAX },
     Spec { family: Family::DragonRange,  name: "Dragon Range",    mailbox: "RSMU", mbox: PSMU_RANGE,    op_all: 0x07, op_per: 0x06, per_core: true,  max_ccd: 2, co_min: -50, co_max: CO_MAX },
@@ -154,9 +155,10 @@ impl Spec {
     }
 }
 
-/// arg0 of set-coall: the i32 reinterpreted as u32, exactly what `ryzenadj --set-coall=-20`
-/// produced (strtoul wraps to 0xFFFFFFEC). Low 20 bits equal AMD's 0x100000-|v| form.
-pub fn enc_coall(v: i64) -> u32 { v as i32 as u32 }
+/// arg0 of set-coall: the offset as a 16-bit two's-complement value, upper 16 bits zero
+/// (-20 -> 0x0000FFEC). Same encoding as ZenStates-Core and ZenSMU; same low 16 bits as
+/// `ryzenadj --set-coall`, which additionally sign-extends into the upper half.
+pub fn enc_coall(v: i64) -> u32 { (v as i16 as u16) as u32 }
 
 /// arg0 of set-coper: ((ccd << 4 | ccx) << 4 | core) << 20 | (offset & 0xFFFF).
 pub fn enc_coper(ccd: i64, ccx: i64, core: i64, v: i64) -> u32 {
@@ -723,10 +725,10 @@ mod tests {
     }
 
     #[test]
-    fn encodings_match_ryzenadj() {
-        // `ryzenadj --set-coall=-20` -> strtoul wraps -> 0xFFFFFFEC; low 20 bits = 0x100000 - 20.
-        assert_eq!(enc_coall(-20), 0xFFFF_FFEC);
-        assert_eq!(enc_coall(-20) & 0xFFFFF, 0x100000 - 20);
+    fn encodings_match_zenstates_and_zensmu() {
+        // All-core: 16-bit two's complement, upper 16 bits zero.
+        assert_eq!(enc_coall(-20), 0x0000_FFEC);
+        assert_eq!(enc_coall(-50), 0x0000_FFCE);
         assert_eq!(enc_coall(0), 0);
         assert_eq!(enc_coall(7), 7);
         // Same vectors as the old ryzen-co-helper test.
@@ -781,6 +783,10 @@ mod tests {
         assert!(spec_for(Family::Phoenix).check_coper(1, 0, 0, 0).is_err()); // single die
         assert!(spec_for(Family::Cezanne).check_coall(-31).is_err());
         assert!(spec_for(Family::Cezanne).check_coall(-30).is_ok());
+        assert!(spec_for(Family::Rembrandt).check_coall(-31).is_err());   // Zen 3+: ±30, not Zen 4's ±50
+        assert!(spec_for(Family::Rembrandt).check_coper(0, 0, 0, -31).is_err());
+        assert!(spec_for(Family::Rembrandt).check_coall(-30).is_ok());
+        assert!(spec_for(Family::Phoenix).check_coall(-50).is_ok());
         assert!(spec_for(Family::StrixPoint).check_coper(0, 0, 0, -10).is_err()); // layout unverified
         assert!(spec_for(Family::StrixPoint).check_coall(-10).is_ok());
     }
