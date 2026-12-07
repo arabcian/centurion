@@ -546,7 +546,8 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
     for t in TUNABLES {
         let Some(raw) = values.get(t.key) else { continue };
         if t.key == "net.wifi_power_save" && tune::wireless_pm_locked() {
-            results.push(json!({"key": t.key, "ok": true, "skipped": "held off by the Wi-Fi/Bluetooth power-management master switch"}));
+            // controlled_by: the user turned the switch on themselves, so a scene must not report this row as partial.
+            results.push(json!({"key": t.key, "ok": true, "controlled_by": "wireless_pm_lock", "skipped": "held off by the Wi-Fi/Bluetooth power-management master switch"}));
             continue;
         }
         if let Some(i) = rejects.iter().find(|i| i.key == t.key) {
