@@ -13,6 +13,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   whole scene, never overrides a Custom profile chosen outside the scene or a profile assigned by TLP, and rewrites only the
   profile. sysfs offers no compare-and-swap: the check narrows the race, it does not remove it.
 - Firmware writer: if descriptor isolation in the forked writer cannot be completed the write is refused (EIO).
+- Curve Optimizer raw PCI mailbox (no ryzen_smu loaded) now follows ryzen_smu's `smu_send_command`: nothing is written
+  until the previous SMU command has finished (response register non-zero; the self-test too), a failed write gives the
+  idle response back instead of leaving the mailbox looking busy for every later client, an all-ones read is a bus
+  failure instead of an "unexpected response" that was re-sent, and raw SMN writes are refused outside the SMU mailbox
+  registers (0x3B10000..0x3B11000). The PCI index/data pair is ryzen_smu's 0xC4/0xC8 (was RyzenAdj's 0xB8/0xBC). Not
+  verified on hardware; opcodes and argument encodings are unchanged (ryzen_smu does not define them).
+- Curve Optimizer: Rembrandt's all-core/per-core floor is −30 (was −50; Zen 3+ parts below Zen 4 are ±30, so −31..−50 was
+  sent to firmware with no defined meaning). The all-core argument is now the 16-bit value with zero upper bits
+  (−20 → `0x0000FFEC`, as ZenStates-Core and ZenSMU send it) instead of the sign-extended 32-bit `0xFFFFFFEC` that
+  `ryzenadj --set-coall` produced. Per-core encoding is unchanged. Not verified on hardware.
 - Diagnostic report: the SMU firmware version is no longer masked as an IPv4 address (`version` is reported as `v4.98.23.71`).
 
 ### Added
