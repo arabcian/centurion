@@ -31,13 +31,13 @@ class Stage2(unittest.TestCase):
         self.assertIn('showAutotuneReport(d, {}, true)',s)
         body=s.split('void OptimizeTab::showAutotuneReport',1)[1]
         self.assertIn('exploreOnly ? proposed',body)
-        self.assertIn('exploreOnly ? nullptr : bb->addButton',body)
+        self.assertIn('exploreOnly || !session ? nullptr : bb->addButton',body)
         # Selection-only path is explicitly scoped to non-Explore reports.
         stage = body.split('if (!exploreOnly) {\n        const auto initialSelection = collectValues();',1)[1].split('v = scrollPage(tr("Predictions & trade-offs"))',1)[0]
         self.assertIn('r.include->setChecked(keys.contains(r.key))',stage)
         for forbidden in ('applyValues(', 'privileged::run(', 'runOp(', 'writeUserPreset('):
             self.assertNotIn(forbidden,stage)
-        save = body.split('if (exploreOnly) return;',1)[1]
+        save = body.split('if (exploreOnly || !unlock::Manager::instance().canWrite(session)) return;',1)[1]
         self.assertIn('collectValues()',save)
         self.assertIn('!r.cached && !readbackStale_',body)
     def test_inspectors_do_not_write(self):

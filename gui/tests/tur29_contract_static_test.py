@@ -14,7 +14,7 @@ assert 'scenes::sceneObject' in gui('scenestab.cpp') and 'Firmware limits' in gu
 assert 'x.isUndefined()' in gui('profilediff.h') and 'y.isUndefined()' in gui('profilediff.h')
 assert 'show all events'.lower() in gui('scenestab.cpp').lower() and 'groups.value(e.id' in gui('scenestab.cpp')
 assert 'mismatch_count' in gui('scenes.cpp') and 'readback_missing' in gui('scenes.cpp')
-assert 'scenes::activeScene()==n' in gui('scenestab.cpp') and '? theme::OK' in gui('scenestab.cpp')
+assert 'scenes::activeScene() == name' in gui('scenestab.cpp') and '? theme::OK' in gui('scenestab.cpp')
 assert 'captured_ = entries;' in gui('kernelparamspage.cpp') and 'QSaveFile f(path)' in gui('kernelparamspage.cpp')
 assert '"entries", captured_' in gui('kernelparamspage.cpp') and 'value_limit_bytes' in gui('kernelparamspage.cpp')
 assert 'op == "ksnap" ? 80 * 1024 * 1024 : 4 * 1024 * 1024' in gui('privileged.cpp')

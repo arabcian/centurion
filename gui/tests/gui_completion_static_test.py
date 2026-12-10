@@ -32,5 +32,5 @@ class Completion(unittest.TestCase):
     def test_sleep_dedup(self):
         s=src('advanceddiagnostics.cpp');self.assertIn('exactSleepRecords.contains(identity)',s);self.assertIn('id = spans[i].id;',s)
     def test_cpu_capabilities_nonblocking(self):
-        s=src('cpustressbox.cpp');self.assertIn('infoProc->start(program_',s);self.assertNotIn('waitForFinished',s.split('void CpuStressBox::fillDurations()',1)[0]);self.assertIn('if (info_.cores.isEmpty() || load_->count()==0) return;',s)
+        s=src('cpustressbox.cpp');self.assertIn('infoProc->start(program_',s);self.assertNotIn('waitForFinished',s.split('CpuStressBox::~CpuStressBox()',1)[0]);self.assertIn('if (info_.cores.isEmpty() || load_->count()==0) return;',s)
 if __name__ == '__main__': unittest.main(verbosity=2)

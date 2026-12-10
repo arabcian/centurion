@@ -900,6 +900,21 @@ mod tests {
     }
 
     #[test]
+    fn gui_co_floor_matches_specs() {
+        // gui/src/ryzentab.h coFloorFor(): -30 for family 0x19 models 80/64/68, -50 otherwise. Keep both in step.
+        let gui = |family: u32, model: u32| if family == 0x19 && matches!(model, 80 | 64 | 68) { -30 } else { -50 };
+        for family in [0x19, 0x1A] {
+            for model in 0..256 {
+                if let Some(f) = detect(family, model) {
+                    assert_eq!(spec_for(f).co_min, gui(family, model), "family {family:#x} model {model}");
+                }
+            }
+        }
+        let header = include_str!("../../../gui/src/ryzentab.h");
+        assert!(header.contains("family == 0x19 && (model == 80 || model == 64 || model == 68) ? -30 : -50"));
+    }
+
+    #[test]
     fn driver_mailboxes_match() {
         // ryzen_smu 0.1.7 smu_init(): codename -> (RSMU or MP1 mailbox our Spec uses). Must equal Spec::mbox,
         // otherwise the driver path would deliver the opcode to a different mailbox.

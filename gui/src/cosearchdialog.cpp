@@ -430,7 +430,7 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
                           "All-core trials use full 60-second cycles; its confirmation is 1 / 2 / 3 cycles per core "
                           "and 1 / 2 / 5 all-core cycles."));
     limit_ = new QSpinBox;
-    limit_->setRange(-50, -5);
+    limit_->setRange(ryzen::coFloor(), -5);
     limit_->setValue(-30);
     limit_->setToolTip(tr("Most negative offset to try. The CPU's own allowed range (ryzen-co-helper) still applies."));
     row1->addWidget(mode_);
@@ -439,7 +439,7 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     row1->addWidget(new QLabel(tr("Limit:")));
     row1->addWidget(limit_);
     allStart_ = new QSpinBox;
-    allStart_->setRange(-50, -1);
+    allStart_->setRange(ryzen::coFloor(), -1);
     allStart_->setValue(-5);
     allStart_->setToolTip(tr("All-core: the first offset tried; then steps of 5, and steps of 1 after a failure. "
                              "Per-core uses each core's own Start in the table instead."));
@@ -841,7 +841,7 @@ void CoSearchDialog::applyPreset(const QString &name) {
         else if (coall.isDouble()) { v = coall.toInt(); fromAll << id; }
         else fromStock << id;
         if (v > 0) { positive << id; v = 0; }
-        starts_[key] = std::max(v, -50);
+        starts_[key] = std::max(v, ryzen::coFloor());
     }
     note(tr("Preset '%1' loaded into the Start column.").arg(name), theme::OK);
     if (!fromAll.isEmpty()) note(tr("No per-core value, all-core value %1 used: %2").arg(coall.toInt()).arg(fromAll.join(", ")));
@@ -872,7 +872,7 @@ void CoSearchDialog::loadSettings() {
         excluded_.insert(coreKey(v.toObject().value("ccd").toInt(), v.toObject().value("slot").toInt()));
     for (const QJsonValue &v : o.value("starts").toArray()) {
         const QJsonObject c = v.toObject();
-        starts_.insert(coreKey(c.value("ccd").toInt(), c.value("slot").toInt()), std::clamp(c.value("value").toInt(), -50, 0));
+        starts_.insert(coreKey(c.value("ccd").toInt(), c.value("slot").toInt()), std::clamp(c.value("value").toInt(), ryzen::coFloor(), 0));
     }
     preset_->setCurrentIndex(std::max(0, preset_->findData(o.value("preset").toString())));
     scene_->setCurrentIndex(std::max(0, scene_->findData(o.value("scene").toString())));
@@ -1221,7 +1221,7 @@ void CoSearchDialog::refreshTable() {
         table_->removeCellWidget(i, 1);
         if (pickable) {
             auto *spin = new QSpinBox;
-            spin->setRange(-50, 0);
+            spin->setRange(ryzen::coFloor(), 0);
             spin->setValue(starts_.value(key, DEFAULT_START));
             connect(spin, &QSpinBox::valueChanged, this, [this, key](int value) {
                 starts_[key] = value;
@@ -2747,7 +2747,7 @@ void CoSearchDialog::loadResultIntoStarts() {
         const Core &c = search_->cores()[i];
         const int key = coreKey(c.ccd, c.slot);
         if (search_->mode() == Mode::PerCore && search_->coreState(i).excluded) continue;  // stays unticked
-        starts_[key] = std::clamp(v[i], -50, 0);
+        starts_[key] = std::clamp(v[i], ryzen::coFloor(), 0);
         set << QStringLiteral("CCD%1/%2 %3").arg(c.ccd).arg(c.slot).arg(starts_[key]);
     }
     preset_->setCurrentIndex(0);

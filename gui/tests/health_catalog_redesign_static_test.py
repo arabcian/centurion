@@ -23,7 +23,7 @@ card = health.split('QWidget *HealthTab::toolButton(', 1)[1].split('\nvoid Healt
 checks = {
     'search and page title still available': has_all('healthDirectoryTitle', 'healthToolSearch', 'Search tools, error codes or symptoms'),
     'status counters, tiles and note removed from System Tools': all(x not in catalog for x in ('healthStatusTile', 'overview_->cards()', 'statusNote', 'Needs attention', 'Not checked')),
-    'symptoms are routed only from System Overview': 'Having a problem? Pick what is going wrong:' in overview and 'healthSymptomTile' not in health and 'investigations_->startTriage(category)' in health,
+    'symptoms are routed only from System Overview': 'Having a problem? Pick what is going wrong:' in overview and 'healthSymptomTile' not in health and 'diagnostics_->startTriage(category)' in health,
     'all six H18 category keys still valid': all(f'QStringLiteral("{x}")' in triage for x in ('gpu', 'storage', 'radio', 'sleep', 'cpu', 'crash')),
     'directory cards remain interactive and readable': has_all('class DiagnosticEntryCard final : public QFrame', 'new DiagnosticEntryCard', 'mouseReleaseEvent(QMouseEvent *event)', 'keyPressEvent(QKeyEvent *event)', 'Qt::Key_Return', 'Qt::Key_Space'),
     'favorites are the exclusive source of the Favorites cards': 'const QList<const Tool *> favorites = byKeys(toolList(QStringLiteral("health/pinned_tools")))' in catalog,

@@ -37,6 +37,13 @@ Layout detect();
 QString slotMappingProblem(const Layout &layout);
 QString profilesDir();
 inline constexpr int ExtremeThreshold = -35;
+/// The most negative CO offset ryzen-co-helper accepts for a CPU (crates/centurion-helpers/src/smu.rs, `detect` and
+/// `SPECS`): -30 on Zen 3/3+ (Cezanne family 0x19 model 80, Rembrandt models 64/68), -50 on every other family.
+constexpr int coFloorFor(int family, int model) {
+    return family == 0x19 && (model == 80 || model == 64 || model == 68) ? -30 : -50;
+}
+/// coFloorFor() for this CPU (/proc/cpuinfo, read once).
+int coFloor();
 bool confirmExtreme(QWidget *parent, int mostNegative);
 }
 

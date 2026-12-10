@@ -68,7 +68,8 @@
 #include <utility>
 
 static constexpr int SLOTS_PER_CCD = 8, CCD_FALLBACK = 2;
-static constexpr int CO_MIN = -50, CO_MAX = 20;
+static const int CO_MIN = ryzen::coFloor();
+static constexpr int CO_MAX = 20;
 static constexpr int PKEXEC_TIMEOUT_MS = 300000;  // covers reading/typing the polkit prompt
 static constexpr int MONITOR_MS = 1000;
 static constexpr double LIMIT_PCT = 95.0;  // a limit counts as holding the CPU at this share of it
@@ -172,6 +173,25 @@ QList<int> ryzen::parkedCpus() {
     if (cpus.isEmpty() || std::any_of(cpus.begin(), cpus.end(), [&](int c) { return online.contains(c); })) return {};
     std::sort(cpus.begin(), cpus.end());
     return cpus;
+}
+
+int ryzen::coFloor() {
+    static const int floor = [] {
+        QFile f(QStringLiteral("/proc/cpuinfo"));
+        if (!f.open(QIODevice::ReadOnly)) return coFloorFor(0, 0);
+        int family = -1, model = -1;
+        // The first processor block is enough: every core of a CPU has the same family and model.
+        for (const QByteArray &line : f.read(64 * 1024).split('\n')) {
+            const int colon = line.indexOf(':');
+            if (colon < 0) continue;
+            const QByteArray key = line.left(colon).trimmed(), value = line.mid(colon + 1).trimmed();
+            if (key == "cpu family" && family < 0) family = value.toInt();
+            else if (key == "model" && model < 0) model = value.toInt();
+            if (family >= 0 && model >= 0) break;
+        }
+        return coFloorFor(family, model);
+    }();
+    return floor;
 }
 
 ryzen::Layout ryzen::detect() {
