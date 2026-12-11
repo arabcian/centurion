@@ -668,6 +668,34 @@ fn inv_diag(l: &[f64], n: usize) -> Vec<f64> {
     parts.into_iter().flatten().collect()
 }
 
+/// (K^-1)_BB for the rows `b` from K's Cholesky factor: X = L^-1 E_B by forward substitution
+/// (column c is zero above row b[c]), then X^T X. It used to solve K e = e_i forwards and backwards
+/// for every row of the block (the backward sweep reads L by columns, n strided loads per row):
+/// several factorisations' worth of time per fit, more than the fit itself when its
+/// hyperparameters are kept. Same matrix up to rounding.
+fn inv_block(l: &[f64], n: usize, b: &[usize]) -> Vec<f64> {
+    let m = b.len();
+    let cols: Vec<Vec<f64>> = crate::par::map(m, |c| {
+        let j = b[c];
+        let mut u = vec![0.0; n - j];
+        for i in j..n {
+            let row = &l[i * n..i * n + i + 1];
+            u[i - j] = if i == j { 1.0 / row[i] } else { -dot(&row[j..i], &u[..i - j]) / row[i] };
+        }
+        u
+    });
+    let mut a = vec![0.0; m * m];
+    for r in 0..m {
+        for c in r..m {
+            let s = b[r].max(b[c]);
+            let v = dot(&cols[r][s - b[r]..], &cols[c][s - b[c]..]);
+            a[r * m + c] = v;
+            a[c * m + r] = v;
+        }
+    }
+    a
+}
+
 /// What a fit is besides its data: the hyperparameters, the final observation weights and the
 /// leave-one-out statistics. The search and the outlier reweighting (five factorisations and three
 /// leave-one-out sweeps) depend only on the rows, never on the objective weights; with this kept,
@@ -936,13 +964,7 @@ fn loso(l: &[f64], n: usize, alpha: &[f64], obs: &[Obs], mean_y: f64) -> (f64, f
     for &(s, _) in sess.iter().take(LOSO_SESSIONS) {
         let b: Vec<usize> = (0..n).filter(|i| obs[*i].sess == s).collect();
         let m = b.len();
-        let mut a = vec![0.0; m * m];
-        for (c, &i) in b.iter().enumerate() {
-            let mut e = vec![0.0; n];
-            e[i] = 1.0;
-            fwd(l, n, &mut e); bwd(l, n, &mut e);
-            for (r, &j) in b.iter().enumerate() { a[r * m + c] = e[j]; }
-        }
+        let mut a = inv_block(l, n, &b);
         if !chol(&mut a, m) { continue; }
         let mut r: Vec<f64> = b.iter().map(|&i| alpha[i]).collect();
         fwd(&a, m, &mut r); bwd(&a, m, &mut r);
@@ -2003,6 +2025,30 @@ mod tests {
         assert_ne!(kernel_shape(&v), key0, "a changed start temperature misses the cache");
         assert!(kernel_parts(&s, &v).temp && !a.temp);
     }
+    /// The block of K^-1 the leave-one-session-out check reads equals solving K e = e_i for every
+    /// row of the block (the former computation), whatever rows the block holds.
+    #[test]
+    fn inverse_block_matches_full_solves() {
+        let n = 70;
+        let mut rng = Rng::new(5);
+        let g: Vec<f64> = (0..n * n).map(|_| rng.unit() - 0.5).collect();
+        let mut k = vec![0.0; n * n];
+        for i in 0..n { for j in 0..n { k[i * n + j] = dot(&g[i * n..(i + 1) * n], &g[j * n..(j + 1) * n]) + if i == j { 0.5 } else { 0.0 }; } }
+        assert!(chol(&mut k, n));
+        for b in [vec![0, 1, 2], vec![3, 17, 40, 69], (50..70).collect::<Vec<_>>(), vec![69], (0..n).step_by(7).collect()] {
+            let m = b.len();
+            let fast = inv_block(&k, n, &b);
+            for (c, &i) in b.iter().enumerate() {
+                let mut e = vec![0.0; n];
+                e[i] = 1.0;
+                fwd(&k, n, &mut e); bwd(&k, n, &mut e);
+                for (r, &j) in b.iter().enumerate() {
+                    assert!((fast[r * m + c] - e[j]).abs() <= 1e-9 * e[j].abs().max(1.0), "{b:?} [{r},{c}]: {} vs {}", fast[r * m + c], e[j]);
+                }
+            }
+        }
+    }
+
     #[test]
     fn only_a_change_in_effect_gets_the_head_start() {
         let base = vec![("0".to_owned(), 0.0), ("1".to_owned(), -0.02), ("2".to_owned(), -0.03)];
