@@ -31,6 +31,15 @@ class TimingComparisonTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mod.summarize([make(100)], [make(50, goal="desktop")])
 
+    def test_requires_matched_report_evidence(self):
+        for field in ("weights", "prefit_context", "calibration_evidence"):
+            with self.subTest(field=field):
+                matched = dict(make(50), **{field: {"value": 1}})
+                mod.summarize([matched], [matched])
+                for changed in (make(50), dict(matched, **{field: {"value": 2}})):
+                    with self.assertRaisesRegex(ValueError, field):
+                        mod.summarize([matched], [matched, changed])
+
     def test_rejects_bad_timing(self):
         with tempfile.TemporaryDirectory() as directory:
             p = Path(directory) / "bad.jsonl"

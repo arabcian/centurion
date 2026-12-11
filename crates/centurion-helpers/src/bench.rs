@@ -34,6 +34,18 @@ pub fn tail(v: &mut [f64]) -> Option<f64> {
     Some(v[..k].iter().sum::<f64>() / k as f64)
 }
 
+/// tail leaves the samples in descending order, so the midpoint needs no second sort.
+fn median_and_tail(samples: &mut [f64]) -> Option<(f64, f64)> {
+    let worst = tail(samples)?;
+    let mid = samples.len() / 2;
+    let median = if samples.len() % 2 == 0 {
+        (samples[mid] + samples[mid - 1]) / 2.0
+    } else {
+        samples[mid]
+    };
+    Some((median, worst))
+}
+
 fn anon(len: usize) -> Option<&'static mut [u8]> {
     let p = unsafe { libc::mmap(std::ptr::null_mut(), len, libc::PROT_READ | libc::PROT_WRITE,
                                 libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0) };
@@ -1126,8 +1138,7 @@ pub fn frame_us(dur: Duration) -> Option<(f64, f64)> {
     for i in 0..3u64 {
         all.extend(std::thread::spawn(move || frame_part(dur / 3, i)).join().unwrap_or_default());
     }
-    let med = crate::calib::median(&mut all.clone())?;
-    Some((tail(&mut all)?, med))
+    median_and_tail(&mut all).map(|(median, tail)| (tail, median))
 }
 
 pub fn frame_tail_us(dur: Duration) -> Option<f64> { frame_us(dur).map(|x| x.0) }
@@ -1259,8 +1270,8 @@ pub fn game_loop(dur: Duration) -> Option<Game> {
     }).collect::<Vec<Vec<f64>>>());
     let jitter_us = pacing_us(&parts)?;
     let mut all = parts.concat();
-    let med_ms = crate::calib::median(&mut all.clone())?;
-    Some(Game { med_ms, tail_ms: tail(&mut all)?, jitter_us, watts })
+    let (med_ms, tail_ms) = median_and_tail(&mut all)?;
+    Some(Game { med_ms, tail_ms, jitter_us, watts })
 }
 
 // ── cache-bound game loop ─────────────────────────────────────────────────────
@@ -1383,8 +1394,7 @@ pub fn cache_loop(dur: Duration) -> Option<(f64, f64)> {
         let c = chain.clone();
         all.extend(std::thread::spawn(move || cache_part(dur / 3, i, unit, c)).join().unwrap_or_default());
     }
-    let med = crate::calib::median(&mut all.clone())?;
-    Some((med, tail(&mut all)?))
+    median_and_tail(&mut all)
 }
 
 /// What `contended` measured: all-thread work per second, work per joule (RAPL) and the
@@ -1493,6 +1503,15 @@ mod tests {
         let mut small = vec![1.0, 2.0, 100.0];
         assert_eq!(p99(&mut small), Some(100.0));
         assert_eq!(p99(&mut []), None);
+    }
+
+    #[test]
+    fn one_sort_preserves_both_frame_statistics() {
+        for n in [0, 1, 2, 5, 6, 511, 512, 1001] {
+            let mut v: Vec<_> = (0..n).map(|i| ((i * 43) % 79) as f64).collect();
+            let expected = crate::calib::median(&mut v.clone()).zip(tail(&mut v.clone()));
+            assert_eq!(median_and_tail(&mut v), expected);
+        }
     }
 
     #[test]

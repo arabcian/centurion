@@ -2608,7 +2608,8 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     }
     let t_decide = std::time::Instant::now();
     let (main, ex) = if want_explore { let (m, e) = explore_with(goal, &p, w, mode == "deep"); (m, Some(e)) } else { (decide_full(goal, &p, w), None) };
-    let decision_ms = t_decide.elapsed().as_millis();
+    let decision_time = t_decide.elapsed();
+    let decision_ms = decision_time.as_millis();
     if report_progress {
         if let Some(event) = progress_event(&opts["progress_run_id"], 4, "validation") { eprintln!("CENTURION_EVENT {event}"); }
         else { eprintln!("CENTURION_STAGE validation"); }
@@ -2643,7 +2644,7 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     if let Some(cal) = p.calibration.as_ref() {
         for l in cal.evidence_lines() { notes.push(Value::String(format!("Signature: {l}."))); }
         if let Some(l) = cal.fit_store_line() {
-            notes.push(Value::String(format!("Signature: {l}; decisions {:.1} s.", t_decide.elapsed().as_secs_f64())));
+            notes.push(Value::String(format!("Signature: {l}; decisions {:.1} s.", decision_time.as_secs_f64())));
         }
     }
     if let Some(n) = crate::bench::forced_idle_cpus().filter(|n| *n > 0) {
@@ -2819,8 +2820,10 @@ fn prefit(goal: Goal, p: &Profile) -> Option<Value> {
 
 /// A copy for one parallel decision: same data, fitted models shared.
 fn share(p: &Profile) -> Profile {
-    let mut q = p.clone();
-    q.calibration = p.calibration.as_ref().map(calib::Calibration::share_fits);
+    let q = p.clone();
+    if let (Some(dst), Some(src)) = (&q.calibration, &p.calibration) {
+        dst.copy_fits_from(src);
+    }
     q
 }
 

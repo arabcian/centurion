@@ -823,12 +823,15 @@ fn metric_weights(refs: &[&Run], ms: &[Metric], prior: &BTreeMap<Metric, f64>) -
     for m in ms { fams.entry(m.family()).or_default().push(*m); }
     let mut out = BTreeMap::new();
     for mo in fams.values() {
-        let vars: Option<Vec<f64>> = mo.iter().map(|m| var(*m)).collect();
-        let Some(var) = vars else { for m in mo { out.insert(*m, 1.0); } continue };
-        let mean = (var.iter().sum::<f64>() / var.len() as f64).max(1e-6);
-        let raw: Vec<f64> = var.iter().map(|v| 1.0 / (v + mean)).collect();
-        let avg = raw.iter().sum::<f64>() / raw.len() as f64;
-        for (m, w) in mo.iter().zip(&raw) { out.insert(*m, (w / avg).clamp(1.0 / 3.0, 3.0)); }
+        let measured: Vec<_> = mo.iter().filter_map(|&m| var(m).map(|v| (m, v))).collect();
+        // An unmeasured metric keeps its equal share. Normalize measured siblings
+        // among themselves so a missing sensor cannot erase their noise estimates.
+        for m in mo { out.insert(*m, 1.0); }
+        if measured.is_empty() { continue; }
+        let mean = (measured.iter().map(|(_, v)| v).sum::<f64>() / measured.len() as f64).max(1e-6);
+        let raw: Vec<_> = measured.iter().map(|&(m, v)| (m, 1.0 / (v + mean))).collect();
+        let avg = raw.iter().map(|(_, w)| w).sum::<f64>() / raw.len() as f64;
+        for (m, w) in raw { out.insert(m, (w / avg).clamp(1.0 / 3.0, 3.0)); }
     }
     out
 }
@@ -3646,6 +3649,10 @@ mod tests {
         let w = metric_weights(&r, &[Metric::WakeP99Us, Metric::FrameP99Us], &BTreeMap::new());
         // Two metrics, one far noisier: the shrinkage settles at 3:1 (1.5 / 0.5 of the equal share).
         assert!(w[&Metric::FrameP99Us] > 1.45 && w[&Metric::WakeP99Us] < 0.55, "{w:?}");
+        let partial = metric_weights(&r, &[Metric::WakeP99Us, Metric::FrameP99Us, Metric::FrameMedUs], &BTreeMap::new());
+        assert_eq!(partial[&Metric::FrameMedUs], 1.0);
+        assert_eq!(partial[&Metric::WakeP99Us], w[&Metric::WakeP99Us]);
+        assert_eq!(partial[&Metric::FrameP99Us], w[&Metric::FrameP99Us]);
         // Too few references: equal weights.
         let w2 = metric_weights(&r[..3], &[Metric::WakeP99Us, Metric::FrameP99Us], &BTreeMap::new());
         assert_eq!(w2[&Metric::WakeP99Us], 1.0);

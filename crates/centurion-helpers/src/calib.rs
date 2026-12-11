@@ -1420,8 +1420,14 @@ impl Calibration {
     /// decisions each get one, so the fits are made once and read by all of them.
     pub fn share_fits(&self) -> Calibration {
         let c = self.clone();
-        for i in 0..4 { *c.cache.0[i].borrow_mut() = self.cache.0[i].borrow().clone(); }
+        c.copy_fits_from(self);
         c
+    }
+    /// Populate the fit cache of a freshly cloned calibration.
+    pub(crate) fn copy_fits_from(&self, source: &Calibration) {
+        for (dst, src) in self.cache.0.iter().zip(&source.cache.0) {
+            *dst.borrow_mut() = src.borrow().clone();
+        }
     }
     /// Per-user cache of fitted prior scales the signature does not hold yet (autotune runs without
     /// write access to the signature: before this, a signature without kept scales - one older than

@@ -24,7 +24,7 @@ def read_timings(path):
             timings = obj.get("timings_ms")
             if not isinstance(timings, dict):
                 raise ValueError(f"{path}:{n}: missing timings_ms")
-            if not all(isinstance(timings.get(k), (int, float)) and
+            if not all(type(timings.get(k)) in (int, float) and
                        math.isfinite(timings[k]) and timings[k] >= 0
                        for k in STAGES):
                 raise ValueError(f"{path}:{n}: missing/invalid timing fields")
@@ -54,6 +54,14 @@ def summarize(baseline, candidate):
     # fast-first versus old full exploration, so include them in the result.
     if bc[0] != cc[0]:
         raise ValueError(f"different goals: {bc[0]!r} vs {cc[0]!r}")
+    # Older reports can omit these fields. Compare like with like, including
+    # field presence, across both builds and every repeat.
+    reference = baseline[0]
+    for field in ("calibration_evidence", "prefit_context", "weights"):
+        for rows in (baseline, candidate):
+            if any((field in r) != (field in reference) or r.get(field) != reference.get(field)
+                   for r in rows):
+                raise ValueError(f"different {field}: collect repeats with matching inputs")
     metrics = {}
     for key in STAGES:
         a = [r["timings_ms"][key] for r in baseline]
