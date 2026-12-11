@@ -1410,6 +1410,9 @@ fn analyse(models: Vec<(Goal, Model)>, phase: Phase, factors: &[Factor], bad: &[
         optima.push((*g, cfg, mu, var.sqrt()));
         targets.push(t);
     }
+    // Keep the optimizer's seeded pool draws above identical across callers. Reports,
+    // dose refinement and confirmation need the optima but never consume acquisition scores.
+    if want == 0 { return Some(Analysis { risk, doubt_pairs, optima, picks: Vec::new(), r2, cover }); }
     pool.retain(|c| !c.is_empty());
     // Heat as a design factor: every candidate is also offered heat-soaked; the value per second
     // decides the state (it used to be a coin flip, 30 % of the picks heated).
@@ -1543,7 +1546,7 @@ fn ladder(factors: &mut [Factor], optima: &[(Goal, Cfg, f64, f64)], bad: &[Cfg],
                 let m = (a * b).sqrt();
                 let Some(mv) = round_dose(k, m) else { continue };
                 let Ok(mx) = mv.parse::<f64>() else { continue };
-                if k == tune::MGLRU_MIN_TTL && !(a < mx && mx < b) { continue; }
+                if !(a < mx && mx < b) { continue; }
                 if lv.iter().any(|l| (l - mx).abs() < 1e-9) || f.values.contains(&mv) || mv == f.reference { continue; }
                 let c: Cfg = cfg.iter().map(|(kk, vv)| (kk.clone(), if kk == k { mv.clone() } else { vv.clone() })).collect();
                 if bad.iter().any(|u| u.iter().all(|kv| c.contains(kv))) || out.contains(&c) { continue; }
@@ -1669,6 +1672,9 @@ impl Design<'_> {
     }
     fn commit(&self, cal: &mut Calibration, rn: &Runner) {
         let rows = compute_rows(&self.runs, self.phase, self.sess, self.kernel, self.n_total, &self.meta);
+        self.commit_rows(cal, rn, rows);
+    }
+    fn commit_rows(&self, cal: &mut Calibration, rn: &Runner, rows: Vec<Row>) {
         let mut q = session_quality(&rows, self, rn);
         // Per attempt, without the heat soaks: `run_cost_hint` adds `heat_secs` to hot runs itself.
         // The soaks as timed: hot runs of a batch follow each other and only the first pays a full
@@ -1774,8 +1780,9 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     save(cal);
 
     // 2. Sequential: each batch where it removes the most decision (and interaction) doubt.
-    let confirm_runs = if confirm { 2 + 4 * dp.reps.min(2) } else { 0 };
-    let reserve = confirm_runs + if dp.ladder > 0 { dp.ladder * 2 + 1 } else { 0 };
+    let confirm_runs = if confirm { confirmation_cost(Goal::ALL.len(), dp.reps.min(2)) } else { 0 };
+    let refinement_cost = |n: usize| if n == 0 { 0 } else { n * (1 + usize::from(dp.reps >= 3)) + n / 3 + 1 };
+    let reserve = confirm_runs + refinement_cost(dp.ladder);
     let (mut batches, mut exploring) = (0, false);
     let mut last_retune_rows = d.runs.len();
     while d.runs.len() + dp.batch + 1 + reserve <= dp.cap && d.left() >= dp.batch + 1 + reserve {
@@ -1793,7 +1800,13 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
             // Doubt-driven runs, heat-soaked where that state is worth its soak (`analyse`).
             an.picks
         };
-        for cfg in thermal_block(picks, batches) { if !cal.avoid_cfg(&cfg) && !rn.refused(&cfg) { d.exec(cal, rn, &cfg)?; } }
+        let mut attempted = false;
+        for cfg in thermal_block(picks, batches) {
+            if cal.avoid_cfg(&cfg) || rn.refused(&cfg) { continue; }
+            attempted = true;
+            d.exec(cal, rn, &cfg)?;
+        }
+        if !attempted { break; }
         d.exec(cal, rn, &none)?;
         d.commit(cal, rn);
         batches += 1;
@@ -1807,9 +1820,11 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     // Never validate a recommendation using a reduced suite.
     d.fast_scan = false;
     // 3. Dose refinement: midpoints of numeric ladders around the chosen doses.
-    if dp.ladder > 0 && d.left() >= dp.ladder + confirm_runs {
+    let room = d.left().min(dp.cap.saturating_sub(d.runs.len())).saturating_sub(confirm_runs);
+    let levels = (1..=dp.ladder).rev().find(|&n| refinement_cost(n) <= room).unwrap_or(0);
+    if levels > 0 {
         if let Some(an) = phase_analysis(cal, phase, &writable(&factors, &rn.unwritable), dp, 0, &mut rng, &rn.c.cx, &rn.bad(cal), &ch) {
-            let tries = ladder(&mut factors, &an.optima, &rn.bad(cal), dp.ladder);
+            let tries = ladder(&mut factors, &an.optima, &rn.bad(cal), levels);
             if !tries.is_empty() {
                 eprintln!("\n{name}: refining {} dose(s) between measured levels", tries.len());
                 for (i, cfg) in tries.iter().enumerate() {
@@ -1831,32 +1846,34 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
             for (g, cfg, mu, sd) in an.optima.iter().filter(|o| !o.1.is_empty()) {
                 match uniq.iter_mut().find(|(c, _)| c == cfg) { Some(u) => u.1.push((*g, *mu, *sd)), None => uniq.push((cfg.clone(), vec![(*g, *mu, *sd)])) }
             }
-            let reps = if d.secs.is_finite() { dp.reps.min((d.left().saturating_sub(2) / uniq.len().max(1)).max(1)) } else { dp.reps };
-            if !uniq.is_empty() {
+            let remaining = d.left().min(dp.cap.saturating_sub(d.runs.len()));
+            let reps = (1..=dp.reps).rev().find(|&n| confirmation_cost(uniq.len(), n) <= remaining).unwrap_or(0);
+            if !uniq.is_empty() && reps > 0 {
                 eprintln!("\n{name}: confirming {} predicted optimum(s), {reps} run(s) each", uniq.len());
+                let first = d.runs.len();
+                let models: Vec<_> = Goal::ALL.into_iter().filter_map(|g|
+                    cal.phase_model(phase, goal_wts(g, phase)).map(|model| (g, model))).collect();
                 d.exec(cal, rn, &none)?;
-                for r in 0..reps { for (cfg, _) in &uniq { d.exec(cal, rn, cfg)?; } if r % 2 == 1 { d.exec(cal, rn, &none)?; } }
+                for r in 0..reps { for (cfg, _) in &uniq { d.exec(cal, rn, cfg)?; } if r % 2 == 1 && r + 1 < reps { d.exec(cal, rn, &none)?; } }
                 d.exec(cal, rn, &none)?;
-                d.commit(cal, rn);
                 let rows = compute_rows(&d.runs, phase, sess, kernel, n_total, &d.meta);
                 let (mut checks, mut surprises) = (0u64, 0u64);
                 for (cfg, gs) in &uniq {
                     for (g, mu, sd) in gs {
-                        let ws = goal_wts(*g, phase);
-                        let obs: Vec<f64> = rows.iter().filter(|r| &r.cfg == cfg).map(|r| (0..4).map(|o| if r.y[o].is_nan() { 0.0 } else { ws[o] * r.y[o] }).sum()).collect();
-                        if obs.is_empty() { continue; }
-                        let m = obs.iter().sum::<f64>() / obs.len() as f64;
-                        // Run-to-run noise of this goal's utility as the model measured it (was a fixed 0.02).
-                        let noise = cal.phase_model(phase, goal_wts(*g, phase)).map_or(0.02, |m| m.noise());
-                        let tol = 2.0 * (sd * sd + noise * noise / obs.len() as f64).sqrt();
+                        let Some((_, model)) = models.iter().find(|(goal, _)| goal == g) else { continue };
+                        let weights = std::array::from_fn(|o| if model.fits[o].is_some() { model.wts[o] } else { 0.0 });
+                        let Some((m, n, refs)) = confirmation_contrast(rows.get(first..).unwrap_or_default(), cfg, weights) else { continue };
+                        let sampling_var = model.noise().powi(2) * (1.0 / n as f64 + 1.0 / refs as f64);
+                        let tol = 2.0 * (sd * sd + sampling_var).sqrt();
                         checks += 1;
                         if (m - mu).abs() > tol { surprises += 1; }
                         cal.note_predcheck_in(sess, "confirm", name, g.key(), *mu, tol / 2.0, m);
-                        eprintln!("  {:<30} {} change(s): predicted {:+.3} ± {:.3}, measured {:+.3} ({} runs) {}", g.label(), cfg.len(), mu, sd, m, obs.len(),
+                        eprintln!("  {:<30} {} change(s): predicted {:+.3} ± {:.3}, measured {:+.3} ({} runs) {}", g.label(), cfg.len(), mu, sd, m, n,
                                   if (m - mu).abs() <= tol { "as predicted" } else { "SURPRISE (now part of the data)" });
                     }
                 }
                 // Into the session's quality record: the next progressive sessions read it (`surprise_rate`).
+                d.commit_rows(cal, rn, rows);
                 note_surprises(cal, sess, phase, checks, surprises);
             }
         }
@@ -1868,7 +1885,28 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     Ok(())
 }
 
-/// Confirmation outcome of a session into its quality record (`quality["checks"]`, `["surprises"]`).
+/// Two bookend references and one interior reference after every second repeat.
+fn confirmation_cost(configs: usize, reps: usize) -> usize {
+    2 + configs * reps + reps.saturating_sub(1) / 2
+}
+
+/// Compare only held-out measurements of the candidate and its contemporary reference.
+fn confirmation_contrast(rows: &[Row], cfg: &Cfg, weights: [f64; 4]) -> Option<(f64, usize, usize)> {
+    let mut sums = [0.0; 2];
+    let mut counts = [0usize; 2];
+    for row in rows {
+        let side = if row.cfg.is_empty() { 0 } else if &row.cfg == cfg { 1 } else { continue };
+        let utility: f64 = weights.iter().zip(row.y).filter(|(w, _)| **w != 0.0).map(|(w, y)| w * y).sum();
+        if utility.is_finite() {
+            sums[side] += utility;
+            counts[side] += 1;
+        }
+    }
+    let [refs, candidates] = counts;
+    (refs >= 2 && candidates > 0).then(|| (sums[1] / candidates as f64 - sums[0] / refs as f64, candidates, refs))
+}
+
+/// Record held-out prediction checks for subsequent progressive sessions.
 fn note_surprises(cal: &mut Calibration, sess: u64, phase: Phase, checks: u64, surprises: u64) {
     if let Some(q) = cal.quality.iter_mut().rev().find(|x| x["sess"] == json!(sess) && x["phase"] == json!(phase.name())) {
         q["checks"] = json!(checks);
@@ -2940,8 +2978,8 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
         // Sequential: after every block from the third, stop once the goal's interval at the per-look
         // level (Bonferroni over the looks the rounds allow) excludes 0.
         if sequential && r + 1 >= SEQ_MIN && r + 1 < rounds {
+            if !verification_coverage(&runs, &phases, weights, r + 1) { continue; }
             let observed = rows_of(&runs, &tags);
-            if observed.len() != phases.len() || !verification_coverage(&runs, &phases, weights, r + 1) { continue; }
             let d = block_diffs(joint_utility(&vruns(&observed, weights)).into_iter());
             if d.len() == r + 1 && seq_decided(&d, looks) { decided_at = Some(r + 1); eprintln!("\ndecided after {} ABBA block(s): stopping", r + 1); break; }
         }
@@ -3349,8 +3387,13 @@ mod tests {
         let ps = PhaseSet::build(all.clone(), rows).unwrap();
         let fits = std::array::from_fn(|o| ps.fit_obj(o, None, 1));
         let an = |ch: &Choice| analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, &fs, &[], 6, 4, 3, &mut Rng::new(1), &Vec::new(), ch).unwrap();
+        let report = analyse(goal_models(&ps.space, &fits, Phase::Load), Phase::Load, &fs, &[], 0, 4, 3, &mut Rng::new(1), &Vec::new(),
+                             &Choice { cost: &|_| panic!("report requested acquisition scoring"), heat: true }).unwrap();
         let hot = |a: &Analysis| a.picks.iter().filter(|c| is_hot(c)).count();
         let cheap = an(&Choice { cost: &|c: &Cfg| if is_hot(c) { 6.0 } else { 5.0 }, heat: true });
+        assert_eq!(report.optima, cheap.optima);
+        assert_eq!(report.risk, cheap.risk);
+        assert!(report.picks.is_empty());
         assert!(hot(&cheap) >= 1, "a cheap soak is worth it here: {:?}", cheap.picks);
         let dear = an(&Choice { cost: &|c: &Cfg| if is_hot(c) { 1e4 } else { 5.0 }, heat: true });
         assert_eq!(hot(&dear), 0, "{:?}", dear.picks);
@@ -3744,6 +3787,32 @@ mod tests {
         assert_eq!(fs[0].values.len(), 5);
         assert!(ladder(&mut fs, &[(Goal::Gaming, vec![("vm.dirty".into(), "0.5".into())], 0.1, 0.01)], &[], 4).len() <= 2, "no level twice");
     }
+    #[test]
+    fn confirmation_uses_fresh_complete_contrasts() {
+        let cfg = vec![("cpu.test".to_string(), "on".to_string())];
+        let mut runs = Vec::new();
+        for candidate in [true, false, true, false, true] {
+            runs.push(run(if candidate { cfg.clone() } else { vec![] }, &[(Metric::FrameMedUs, 100.0)]));
+        }
+        let mut rows = compute_rows(&runs, Phase::Idle, 1, "", runs.len(), &meta());
+        for (r, v) in rows.iter_mut().zip([99.0, 2.0, 5.0, 4.0, f64::NAN]) {
+            r.y = [v, f64::NAN, f64::NAN, f64::NAN];
+        }
+        assert_eq!(confirmation_contrast(&rows[1..], &cfg, [1.0, 0.0, 0.0, 0.0]), Some((2.0, 1, 2)));
+        assert_eq!(confirmation_contrast(&rows[1..], &cfg, [1.0, 1.0, 0.0, 0.0]), None);
+        assert_eq!(confirmation_contrast(&rows[2..], &cfg, [1.0, 0.0, 0.0, 0.0]), None);
+        assert_eq!(confirmation_cost(4, 2), 10);
+        assert_eq!(confirmation_cost(4, 3), 15);
+    }
+
+    #[test]
+    fn rounded_refinement_stays_between_measured_doses() {
+        let key = "vm.dirty";
+        let mut fs = vec![Factor { key: key.into(), reference: "0.501".into(), values: vec!["0.503".into()] }];
+        let cfg = vec![(key.into(), "0.503".into())];
+        assert!(ladder(&mut fs, &[(Goal::Gaming, cfg, 0.1, 0.01)], &[], 1).is_empty());
+    }
+
     /// Confirmations that miss their predictions are kept per session; when more than 30 % of the
     /// recent ones did, a progressive session past the coverage stages chases doubt (polish-doubt)
     /// instead of the next stage or rotation; before coverage is done, nothing changes.

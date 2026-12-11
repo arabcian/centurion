@@ -2876,41 +2876,48 @@ fn explore_with(goal: Goal, p: &Profile, w: Weights, sensitivity: bool) -> (Deci
     // guarded template provides isolated clones on demand. Heavy fitted GP
     // models are shared as Arc values inside each profile clone.
     let template = std::sync::Mutex::new(share(p));
-    let decisions: Vec<Option<(Decided, Value)>> = crate::par::map(unique.len(), |i| {
+    let mut decisions: Vec<Option<(Decided, Value)>> = crate::par::map(unique.len(), |i| {
         let q = template.lock().ok().map(|source| share(&source))?;
         let d = decide_full(goal, &q, unique[i]);
         let with_prediction = job_index.iter().enumerate().any(|(j, &x)| x == i && jobs[j].1.is_none());
         let pred = if with_prediction { predict(goal, &q, unique[i], &d.0) } else { Value::Null };
         Some((d, pred))
     });
-    let mut res: Vec<Option<(Decided, Value)>> = job_index.iter().map(|&i| decisions[i].clone()).collect();
-    let (main, pred) = res[0].take().unwrap_or_else(|| (decide_full(goal, p, w), Value::Null));
-    let base = &main.0;
-    let val = |d: &[Decision], k: &str| d.iter().find(|x| x.key == k).map(|x| vstr(&x.value));
+    let main_index = job_index[0];
+    // A variant sharing the main result has no changed keys. Taking it here
+    // also skips those identical jobs in both report loops below.
+    let (main, pred) = decisions[main_index].take().unwrap_or_else(|| (decide_full(goal, p, w), Value::Null));
+    fn values(d: &[Decision]) -> BTreeMap<&str, String> {
+        let mut by_key = BTreeMap::new();
+        for x in d { by_key.entry(x.key).or_insert_with(|| vstr(&x.value)); }
+        by_key
+    }
+    let base = values(&main.0);
     let diff = |d: &[Decision]| -> Vec<Value> {
-        let keys: BTreeSet<&str> = d.iter().map(|x| x.key).chain(base.iter().map(|x| x.key)).collect();
+        let other = values(d);
+        let keys: BTreeSet<_> = base.keys().chain(other.keys()).copied().collect();
         keys.into_iter().filter_map(|k| {
-            let (a, b) = (val(base, k), val(d, k));
+            let (a, b) = (base.get(k), other.get(k));
             (a != b).then(|| json!({"key": k, "value": b, "from": a}))
         }).collect()
     };
     let mut alts = Vec::new();
     for (i, (label, wv)) in variants.iter().enumerate() {
-        let Some(((d, _, _, _, _), pr)) = res[1 + i].take() else { continue };
-        let ch = diff(&d);
+        let Some(((d, _, _, _, _), pr)) = &decisions[job_index[1 + i]] else { continue };
+        let ch = diff(d);
         if ch.is_empty() { continue; }
         alts.push(json!({"label": label, "weights": wv.to_json(), "changes": ch, "predicted": pr}));
     }
     let mut flips: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (i, job) in jobs.iter().enumerate().skip(1 + variants.len()) {
-        let (Some((name, down)), Some(((d, _, _, _, _), _))) = (job.1, res[i].take()) else { continue };
-        for c in diff(&d) {
+        let (Some((name, down)), Some(((d, _, _, _, _), _))) = (job.1, &decisions[job_index[i]]) else { continue };
+        for c in diff(d) {
             let k = c["key"].as_str().unwrap_or("").to_owned();
             flips.entry(k).or_default().push(format!("{name} {} -> {}", if down { "-30 %" } else { "+30 %" },
                                                       c["value"].as_str().unwrap_or("(leave)")));
         }
     }
-    let sens = flips.into_iter().map(|(k, f)| json!({"key": k, "value": val(base, &k), "flips": f})).collect();
+    let sens = flips.into_iter().map(|(k, f)| json!({"key": k, "value": base.get(k.as_str()), "flips": f})).collect();
     (main, (alts, sens, pred))
 }
 
