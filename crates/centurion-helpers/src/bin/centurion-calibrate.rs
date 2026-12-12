@@ -266,6 +266,14 @@ fn apply(j: &mut Journal, key: &str, value: &str, rate: u64, ram: u64) -> Result
     }
 }
 
+/// Puts what `apply` sets outside the journal back to its reference before a run's writes: the
+/// probes' slice request (`launch.slice_us`) is process state that no restore touches. It used to
+/// stay at the last tried value, so every later run of the process - reference runs included - was
+/// measured with it, and the slice's effect leaked into the reference level and into other knobs.
+fn reset_probe_state() {
+    bench::PROBE_SLICE_US.store(0, Ordering::SeqCst);
+}
+
 /// Live value of a group, as one of its labels. A Storage row whose disks disagree ("mixed",
 /// e.g. a USB stick next to the NVMe drives) takes the value of the disk the suite measures.
 fn live_label(key: &str, disk: Option<&str>) -> Option<String> {
@@ -1117,6 +1125,7 @@ impl Runner<'_> {
         // reference label) is not a change, and an unsafe set holding it would never match a decision.
         // Before, it was written after the writes, so a hang during them blamed the previous run.
         centurion_helpers::stability::inflight_set(phase.name(), &knobs);
+        reset_probe_state();
         for (k, v) in &todo {
             if let Err(e) = apply(&mut self.j, k, v, self.rate, self.ram) {
                 // Remembered for the session: designs and picks leave it out from now on (it used to be
@@ -3501,6 +3510,18 @@ mod tests {
     }
 
     fn run(cfg: Cfg, s: &[(Metric, f64)]) -> Run { Run { cfg, s: s.iter().copied().collect(), order: 0, t: 0, w: 1.0, temp: None, full: true } }
+
+    /// The probes' slice request is not a file the journal restores: every run starts from the reference
+    /// (no request) again, and only a run that tries the knob sets it.
+    #[test]
+    fn a_tried_slice_does_not_outlive_its_run() {
+        let mut j = Journal::default();
+        apply(&mut j, centurion_helpers::autotune::SLICE_KEY, "2000", 0, 0).unwrap();
+        assert_eq!(bench::PROBE_SLICE_US.load(Ordering::SeqCst), 2000);
+        assert!(j.entries.is_empty(), "nothing system-wide is written for it");
+        reset_probe_state();
+        assert_eq!(bench::PROBE_SLICE_US.load(Ordering::SeqCst), 0);
+    }
 
     #[test]
     fn numeric_options_are_parsed_or_refused() {

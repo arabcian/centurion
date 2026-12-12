@@ -319,6 +319,11 @@ fn sim_regression() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sim-baseline.json");
     let scenarios = [(Scenario::classic(), vec![100, 101, 102]), (Scenario::realistic(7), vec![1, 2, 3])];
     let mut out = serde_json::Map::new();
+    // One null knob called seen moves false_seen by a whole step (1/15 on the classic scenario), more
+    // than TOL: within one step it is the 5 % the seen test allows, and the floating-point rounding
+    // of another machine's libm flips such a borderline verdict.
+    let step: std::collections::HashMap<&str, f64> = scenarios.iter()
+        .map(|(sc, seeds)| (sc.name, 1.0 / (sc.null_keys().len() * seeds.len()).max(1) as f64)).collect();
     eprintln!("{:<10} {:<10} {:>8} {:>8} {:>8} {:>8}", "scenario", "goal", "wrong", "regret", "cover90", "false seen");
     for (sc, seeds) in &scenarios {
         let m = evaluate(sc, seeds);
@@ -340,11 +345,12 @@ fn sim_regression() {
             let (a, b) = (v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]), base[sc][k].as_array().cloned().unwrap_or_else(|| vec![base[sc][k].clone()]));
             for (i, (x, y)) in a.iter().zip(&b).enumerate() {
                 let (x, y) = (x.as_f64().unwrap_or(f64::NAN), y.as_f64().unwrap_or(f64::NAN));
-                if !((x - y).abs() <= TOL || x.is_nan() && y.is_nan()) { bad.push(format!("{sc}.{k}[{i}]: {x:.3} vs baseline {y:.3}")); }
+                let tol = if k == "false_seen" { TOL.max(step[sc.as_str()] + 1e-3) /* metrics are rounded to 3 decimals */ } else { TOL };
+                if !((x - y).abs() <= tol || x.is_nan() && y.is_nan()) { bad.push(format!("{sc}.{k}[{i}]: {x:.3} vs baseline {y:.3}")); }
             }
         }
     }
-    assert!(bad.is_empty(), "decision quality moved beyond ±{TOL} (CENTURION_SIM_BASELINE=write to accept):\n{}", bad.join("\n"));
+    assert!(bad.is_empty(), "decision quality moved beyond ±{TOL} (false_seen: one null knob) (CENTURION_SIM_BASELINE=write to accept):\n{}", bad.join("\n"));
 }
 
 #[test]
