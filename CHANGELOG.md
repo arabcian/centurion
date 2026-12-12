@@ -26,6 +26,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Diagnostic report: the SMU firmware version is no longer masked as an IPv4 address (`version` is reported as `v4.98.23.71`).
 
 ### Added
+- Tray Quick Settings: a left click on the tray icon opens a small panel with the power profiles (in their colours), the
+  scene, keyboard brightness, battery conservation and a live CPU / GPU / battery line; double or middle click still
+  toggles the window.
+- Home → Live: readings as equal-width tiles with a two-minute trace each, laid out in mirror-symmetric rows; a new
+  Memory tile shows the DIMM temperatures (spd5118 / jc42).
+- Home → Power Profile: "Limiting now" line comparing the live CPU / GPU temperatures with the firmware temperature
+  targets and the CPU package power with PL1.
+- Home → Device: charge limit (%) and charge behaviour where a driver offers `charge_control_end_threshold` /
+  `charge_behaviour` (`legion-profile-helper` keys `charge_end_threshold`, `charge_behaviour`); otherwise a note on
+  lenovo_wmi_other's `force_load_psy_ext` and what it costs. Module options are never changed.
+- Health → System tools → Kernel: `fs.inotify.max_user_instances` and `fs.inotify.max_user_watches` knobs.
 - Live lighting → **Sensor graph**: temperature columns drawn over any running live effect (audio or screen). Each
   chosen hwmon sensor (listed with hardware, name and current °C, saved by a boot-stable id) owns one column of
   side-by-side key pairs, planned from the LampArray lamp positions; a one-lamp wide key never counts as two cells and

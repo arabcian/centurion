@@ -1,6 +1,9 @@
 #include "presetstorage.h"
 #include "privileged.h"
 #include "tray.h"
+#include "quickpanel.h"
+
+#include <QCursor>
 #include "experimentalui.h"
 #include "coolingpage.h"
 #include "launcherwatch.h"
@@ -105,9 +108,27 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
     connect(&coVerifyPoll_, &QTimer::timeout, this, &Tray::checkCoVerifyAlert);
     coVerifyPoll_.start();
     setContextMenu(menu_);
+    // Left click: Quick Settings. Double or middle click: the window, as before.
+    quick_ = new QuickPanel(win_, [this] { return claimCooldown(); }, [this] { if (!win_->isVisible() || win_->isMinimized()) toggleWindow(); else { win_->raise(); win_->activateWindow(); } });
     connect(this, &QSystemTrayIcon::activated, this, [this](ActivationReason r) {
-        if (r == Trigger || r == DoubleClick) toggleWindow();
+        if (r == Trigger) {
+            if (quick_->isVisible()) quick_->hide();
+            else quick_->popup(QCursor::pos());
+        } else if (r == DoubleClick || r == MiddleClick) {
+            quick_->hide();
+            toggleWindow();
+        }
     });
+    if (auto *access = win_->lightingAccess()) {
+        connect(quick_, &QuickPanel::unlockRequested, this, [this, access] {
+            if (access->granted() || access->pending()) return;
+            adminFromTray_ = true;
+            access->grant();
+        });
+        connect(quick_, &QuickPanel::closed, this, [this, access] {
+            if (adminFromTray_ && access->granted() && !menu_->isVisible()) adminRelease_.start();
+        });
+    }
     rebuild();
 
     // Hardware/driver faults found by the Health tab's background scan.

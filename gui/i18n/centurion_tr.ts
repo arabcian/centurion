@@ -4605,6 +4605,54 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
             <source>CPU Power by CCD</source>
             <translation>CCD başına CPU güç ayarları</translation>
         </message>
+        <message>
+            <source>CPU temperature target %1 °C</source>
+            <translation>CPU sıcaklık hedefi %1 °C</translation>
+        </message>
+        <message>
+            <source>GPU temperature target %1 °C</source>
+            <translation>GPU sıcaklık hedefi %1 °C</translation>
+        </message>
+        <message>
+            <source>CPU sustained power limit PL1 %1 W</source>
+            <translation>CPU sürekli güç sınırı PL1 %1 W</translation>
+        </message>
+        <message>
+            <source>Limiting now: %1</source>
+            <translation>Şu an sınırlayan: %1</translation>
+        </message>
+        <message>
+            <source>Limiting now: nothing — below the firmware temperature and power targets</source>
+            <translation>Şu an sınırlayan yok — firmware sıcaklık ve güç hedeflerinin altında</translation>
+        </message>
+        <message>
+            <source>Charging stops at this level. 80 % or less is kind to a battery that is mostly plugged in.</source>
+            <translation>Şarj bu seviyede durur. Çoğunlukla prize takılı kalan bir pil için yüzde 80 veya altı iyidir.</translation>
+        </message>
+        <message>
+            <source>Charge limit</source>
+            <translation>Şarj sınırı</translation>
+        </message>
+        <message>
+            <source>auto = charge normally. inhibit-charge = run from the adapter and leave the battery where it is. force-discharge = run from the battery although the adapter is plugged in.</source>
+            <translation>auto = normal şarj. inhibit-charge = adaptörden çalış, pili olduğu seviyede bırak. force-discharge = adaptör takılıyken de pilden çalış.</translation>
+        </message>
+        <message>
+            <source>Charge behaviour</source>
+            <translation>Şarj davranışı</translation>
+        </message>
+        <message>
+            <source>Custom charge limit (%) and "hold charge": not offered by the loaded drivers. lenovo_wmi_other adds both when loaded with force_load_psy_ext=Y.</source>
+            <translation>Özel şarj sınırı (yüzde) ve "şarjı tut": yüklü sürücüler sunmuyor. lenovo_wmi_other, force_load_psy_ext=Y ile yüklendiğinde ikisini de ekler.</translation>
+        </message>
+        <message>
+            <source>The module skips its safety checks with this option and recommends blacklisting ideapad_laptop, which removes the camera power, Fn lock and USB charging switches on this page. Long_Life above already stops charging at about 80 %. Centurion does not change module options.</source>
+            <translation>Modül bu seçenekle güvenlik denetimlerini atlar ve ideapad_laptop'un kara listeye alınmasını önerir; bu da bu sayfadaki kamera gücü, Fn kilidi ve USB şarj anahtarlarını kaldırır. Yukarıdaki Long_Life şarjı zaten yaklaşık yüzde 80'de durdurur. Centurion modül seçeneklerini değiştirmez.</translation>
+        </message>
+        <message>
+            <source>Compares the live CPU and GPU temperatures with the firmware's temperature targets and the CPU package power with its sustained limit (PL1). Firmware Attributes tab: the values.</source>
+            <translation>Canlı CPU ve GPU sıcaklıklarını firmware sıcaklık hedefleriyle, CPU paket gücünü sürekli güç sınırıyla (PL1) karşılaştırır. Değerler: Firmware Öznitelikleri sekmesi.</translation>
+        </message>
     </context>
     <context>
         <name>LineChart</name>
@@ -16031,6 +16079,14 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
             <translation>Dizüstü modu disk yazmalarını gruplar: sıfırdan farklıyken çekirdek geri yazmayı geciktirir ve bir okuma diski zaten döndürmüşse her şeyi tek seferde boşaltır (değer kirli verinin saniye cinsinden ne kadar bekleyebileceğidir; 0 = kapalı). Dönen diskler için tasarlandı; SSD'de yalnızca geri yazmayı dalgalı yapar. vm.dirty_writeback_centisecs ve vm.dirty_expire_centisecs ile etkileşir. Bu sistemde 2.</translation>
         </message>
         <message>
+            <source>How many inotify instances (file-change watchers) one user may hold open. Stock 128 is low for a desktop: every IDE, Steam, Syncthing, file manager, browser and Electron app takes several, and once the limit is reached new watchers fail (Too many open files / inotify instance limit reached) - a file manager stops refreshing or an editor stops noticing changes. 1024 is the common distribution value (Fedora, Arch). Each instance costs a little kernel memory only while it is in use.</source>
+            <translation>Bir kullanıcının aynı anda açık tutabileceği inotify örneği (dosya değişikliği izleyicisi) sayısı. Varsayılan 128 bir masaüstü için düşüktür: her IDE, Steam, Syncthing, dosya yöneticisi, tarayıcı ve Electron uygulaması birkaç tane alır; sınır dolunca yeni izleyiciler açılamaz (Too many open files / inotify instance limit reached) ve dosya yöneticisi yenilenmeyi, düzenleyici değişiklikleri fark etmeyi bırakır. 1024 yaygın dağıtım değeridir (Fedora, Arch). Her örnek yalnızca kullanımdayken biraz çekirdek belleği harcar.</translation>
+        </message>
+        <message>
+            <source>How many files and directories one user may watch through inotify in total. The stock value scales with RAM; IDEs and file sync tools watching large trees (source checkouts, game libraries, photo folders) can still run out and then silently miss changes. 524288 is the value IDEs recommend. A watch costs about 1 KB of kernel memory only while it exists, so a high limit costs nothing until it is used.</source>
+            <translation>Bir kullanıcının inotify ile toplam kaç dosya ve dizini izleyebileceği. Varsayılan değer RAM ile ölçeklenir; büyük ağaçları (kaynak depoları, oyun kütüphaneleri, fotoğraf klasörleri) izleyen IDE ve eşitleme araçları yine de tükenip değişiklikleri sessizce kaçırabilir. 524288, IDE'lerin önerdiği değerdir. Bir izleme yalnızca var olduğu sürece yaklaşık 1 KB çekirdek belleği harcar; yüksek sınır kullanılana kadar hiçbir şeye mal olmaz.</translation>
+        </message>
+        <message>
             <source>When memory runs out: 0 = the OOM killer scans every task and kills the one with the worst score, 1 = it kills the task that triggered the allocation without scanning. 1 is quicker on machines with very many tasks but can kill an innocent small process. Behaviour, not performance: never part of a calibration.</source>
             <translation>Bellek tükendiğinde: 0 = OOM katili tüm görevleri tarayıp en kötü puanlıyı öldürür, 1 = taramadan, ayırmayı tetikleyen görevi öldürür. 1 çok sayıda görevi olan makinelerde daha hızlıdır ama masum küçük bir süreci öldürebilir. Performans değil davranış: kalibrasyona hiç girmez.</translation>
         </message>
@@ -17464,6 +17520,14 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
         <message>
             <source>vm.oom_kill_allocating_task</source>
             <translation>vm.oom_kill_allocating_task</translation>
+        </message>
+        <message>
+            <source>fs.inotify.max_user_instances</source>
+            <translation>fs.inotify.max_user_instances</translation>
+        </message>
+        <message>
+            <source>fs.inotify.max_user_watches</source>
+            <translation>fs.inotify.max_user_watches</translation>
         </message>
         <message>
             <source>KSM use_zero_pages</source>
@@ -34793,5 +34857,52 @@ Etkin CPU eğrisi: </translation>
             <numerusform>%n tuş</numerusform>
         </translation>
     </message>
+</context>
+<context>
+    <name>QuickPanel</name>
+        <message>
+            <source>Centurion Quick Settings</source>
+            <translation>Centurion Hızlı Ayarlar</translation>
+        </message>
+        <message>
+            <source>Power Profile</source>
+            <translation>Güç Profili</translation>
+        </message>
+        <message>
+            <source>Scene</source>
+            <translation>Sahne</translation>
+        </message>
+        <message>
+            <source>Keyboard brightness</source>
+            <translation>Klavye parlaklığı</translation>
+        </message>
+        <message>
+            <source>Off</source>
+            <translation>Kapalı</translation>
+        </message>
+        <message>
+            <source>Allow keyboard control…</source>
+            <translation>Klavye denetimine izin ver…</translation>
+        </message>
+        <message>
+            <source>The keyboard takes changes only with administrator rights.</source>
+            <translation>Klavye değişiklikleri yalnızca yönetici yetkisiyle alır.</translation>
+        </message>
+        <message>
+            <source>Battery conservation (Long Life, about 80 %)</source>
+            <translation>Pil koruma (Long Life, yaklaşık yüzde 80)</translation>
+        </message>
+        <message>
+            <source>Off = Standard (full charge).</source>
+            <translation>Kapalı = Standard (tam şarj).</translation>
+        </message>
+        <message>
+            <source>Open Centurion</source>
+            <translation>Centurion'u aç</translation>
+        </message>
+        <message>
+            <source>(none)</source>
+            <translation>(yok)</translation>
+        </message>
 </context>
 </TS>

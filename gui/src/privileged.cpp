@@ -48,6 +48,7 @@ bool coSearchBlocks(const QString &helper, const QJsonObject &request) {
         const QString device = request.value("device").toString();
         const QString key = request.value("key").toString();
         return request.contains("profile") || device == QLatin1String("charge_type")
+            || device == QLatin1String("charge_end_threshold") || device == QLatin1String("charge_behaviour")
             || (request.value("wmae_toggle").toString() == QLatin1String("set")
                 && (key == QLatin1String("rapid_charge") || key == QLatin1String("dgpu")));
     }

@@ -60,6 +60,8 @@ add_executable(centurion
     src/ryzentab.cpp     src/ryzentab.h
     src/smutelemetrytab.cpp src/smutelemetrytab.h src/telemetryreadout.h
     src/smulayout.cpp src/smulayout.h
+    src/livetiles.cpp src/livetiles.h
+    src/quickpanel.cpp src/quickpanel.h
     src/cosearchdialog.cpp src/cosearchdialog.h
     src/costrategy.cpp src/costrategy.h
     src/coevidence.cpp src/coevidence.h

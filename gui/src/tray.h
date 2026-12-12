@@ -7,6 +7,7 @@
 
 class MainWindow;
 class QMenu;
+class QuickPanel;
 
 QIcon appIcon(int size = 64);
 QIcon sessionLockIcon(bool unlocked);
@@ -35,6 +36,7 @@ private:
 
     MainWindow *win_;
     QMenu *menu_;
+    QuickPanel *quick_ = nullptr;  // left click: Quick Settings
     Notifier *notifier_;
     bool cooldown_ = false;
     QTimer adminRelease_;       // drops the keyboard's administrator rights 1 minute after the menu closes

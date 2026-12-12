@@ -3,6 +3,9 @@
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "hometab.h"
+#include "livetiles.h"
+
+#include <limits>
 #include "workspacefields.h"
 #include <memory>
 #include "bootlogodialog.h"
@@ -33,6 +36,7 @@
 #include <QFileInfo>
 #include <QComboBox>
 #include <QDir>
+#include <QStyle>
 #include <QGroupBox>
 #include <QIntValidator>
 #include <QJsonDocument>
@@ -901,6 +905,8 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         const bool searching = privileged::coSearchActive();
         for (auto *button : std::as_const(buttons_)) button->setEnabled(!applying_ && !searching);
         if (charge_) charge_->setEnabled(!searching);
+        if (chargeLimit_) chargeLimit_->setEnabled(!searching);
+        if (chargeBehaviour_) chargeBehaviour_->setEnabled(!searching);
         if (gpuMode_) gpuMode_->setEnabled(!searching && gpuMode_->property("modeAvailable").toBool()
                                            && !gpuMode_->property("writePending").toBool());
     });
@@ -1008,63 +1014,61 @@ QGroupBox *HomeTab::buildHardwareBox() {
 QGroupBox *HomeTab::buildLiveBox() {
     auto *box = new QGroupBox(tr("Live"));
     box->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
-    auto *g = new QGridLayout(box);
-    g->setContentsMargins(6, 2, 6, 4);
-    g->setHorizontalSpacing(10);
-    g->setVerticalSpacing(6);
+    auto *outer = new QVBoxLayout(box);
+    outer->setContentsMargins(6, 2, 6, 4);
+    auto *tiles = new livetiles::TileGrid;
+    outer->addWidget(tiles, 1);
 
     using Metric = sysinfo::PresentationMetric;
-    struct Spec { QString name; std::function<sysinfo::Opt()> getter; std::optional<Metric> metric; };
+    // unit/largest: the number the tile's trace follows (first, or largest, value with that unit);
+    // warn/danger: where the trace changes colour. No unit = no trace.
+    struct Spec { QString name; std::function<sysinfo::Opt()> getter; std::optional<Metric> metric;
+                  QString unit; bool largest; double warn, danger; };
+    const double off = std::numeric_limits<double>::infinity();
+    const QString C = QStringLiteral("°C"), W = QStringLiteral("W");
     const QList<Spec> spec{
-        {tr("CPU Temp"), sysinfo::cpuTemp, Metric::CpuTemp}, {tr("GPU"), nullptr, {}}, {tr("iGPU"), sysinfo::igpu, Metric::Igpu},
-        {tr("Fans"), sysinfo::fans, Metric::Fans}, {tr("Storage"), sysinfo::storage, Metric::Storage}, {tr("Power"), sysinfo::power, Metric::Power},
-        {tr("CPU Power"), sysinfo::cpuPackagePower, {}}, {tr("CPU Power by CCD"), sysinfo::ccdPowerSummary, {}},
-        {tr("USB-C in"), sysinfo::usbcInputs, {}},
-        {tr("Battery"), sysinfo::battery, Metric::Battery}};
-    int row = 0;
-    for (const auto &[name, getter, metric] : spec) {
-        if (!getter) {  // dGPU: sysfs state + EC temperature, see refreshGpuLive()
-            gpuLiveKey_ = muted(name);
+        {tr("CPU Temp"), sysinfo::cpuTemp, Metric::CpuTemp, C, false, 90, 97}, {tr("GPU"), nullptr, {}, C, false, 80, 87},
+        {tr("iGPU"), sysinfo::igpu, Metric::Igpu, C, false, 90, 100},
+        {tr("Fans"), sysinfo::fans, Metric::Fans, QStringLiteral("RPM"), true, off, off},
+        {tr("Storage"), sysinfo::storage, Metric::Storage, C, true, 70, 80},
+        {tr("Memory"), sysinfo::memoryTemps, {}, C, true, 55, 70},
+        {tr("Power"), sysinfo::power, Metric::Power, W, false, off, off},
+        {tr("CPU Power"), sysinfo::cpuPackagePower, {}, W, false, off, off}, {tr("CPU Power by CCD"), sysinfo::ccdPowerSummary, {}, {}, false, off, off},
+        {tr("USB-C in"), sysinfo::usbcInputs, {}, {}, false, off, off},
+        {tr("Battery"), sysinfo::battery, Metric::Battery, W, false, off, off}};
+    for (const auto &s : spec) {
+        if (!s.getter) {  // dGPU: sysfs state + EC temperature, see refreshGpuLive()
+            gpuLiveKey_ = muted(s.name);
             gpuLiveValue_ = new QLabel;
-            gpuLiveValue_->setProperty("role", "value");
-            gpuLiveValue_->setWordWrap(true);
-            gpuLiveKey_->hide();
             gpuLiveValue_->hide();
-            g->addWidget(gpuLiveKey_, row, 0, Qt::AlignTop);
-            g->addWidget(gpuLiveValue_, row++, 1);
+            gpuSpark_ = tiles->add(gpuLiveKey_, gpuLiveValue_);
+            gpuSpark_->setLimits(s.warn, s.danger);
             continue;
         }
         // Do not probe hardware while constructing the Home page.
-        auto *key = muted(name);
-        key->setWordWrap(false);
+        auto *key = muted(s.name);
         auto *val = new QLabel(QStringLiteral("—"));
-        val->setProperty("role", "value");  // a readout: brighter and heavier than its label
-        val->setWordWrap(true);
-        g->addWidget(key, row, 0, Qt::AlignTop);
-        g->addWidget(val, row++, 1);
-        key->hide(); val->hide();
-        liveRows_.append({key, val, getter, metric});
+        val->hide();
+        auto *spark = tiles->add(key, val);
+        spark->setLimits(s.warn, s.danger);
+        liveRows_.append({key, val, s.getter, s.metric, spark, s.unit, s.largest});
     }
-    // EC-side readings from the legion-ec-sensors stream. The fan row is only for
-    // machines / kernels with no fan hwmon; the charger row only ever shows a warning.
+    // EC-side readings from the legion-ec-sensors stream. The fan tile is only for
+    // machines / kernels with no fan hwmon; the charger tile only ever shows a warning.
     ecFansWanted_ = false; // resolved by the first asynchronous fan sample
     ecFansKey_ = muted(tr("Fans (EC)"));
     ecFansValue_ = new QLabel;
-    ecFansValue_->setProperty("role", "value");
     chargerKey_ = muted(tr("Charger"));
     chargerValue_ = new QLabel;
-    chargerValue_->setWordWrap(true);
-    chargerValue_->setTextFormat(Qt::RichText);
     for (QLabel *l : {ecFansKey_, ecFansValue_, chargerKey_, chargerValue_}) l->hide();
-    g->addWidget(ecFansKey_, row, 0, Qt::AlignTop);
-    g->addWidget(ecFansValue_, row++, 1);
-    g->addWidget(chargerKey_, row, 0, Qt::AlignTop);
-    g->addWidget(chargerValue_, row++, 1);
-    if (liveRows_.isEmpty()) g->addWidget(muted(tr("No live sensors found (hwmon, battery).")), row++, 0, 1, 2);
-    g->setColumnStretch(1, 1);
-    g->setRowStretch(row, 1);
+    tiles->add(ecFansKey_, ecFansValue_);
+    tiles->add(chargerKey_, chargerValue_);
+    chargerValue_->setTextFormat(Qt::RichText);
+    chargerValue_->setProperty("role", "value");  // a warning sentence, not a number
     return box;
 }
+
+static QHash<QString, int> firmwareLimits();
 
 void HomeTab::refreshLive() {
     // Not visible (hidden to tray / other tab) → no reads.
@@ -1097,12 +1101,15 @@ void HomeTab::refreshLive() {
     if (device) paths = devicePaths();
     const quint64 gen = deviceGen_;
     const qint64 started = monoMs();
+    // Firmware attribute reads are WMI calls answered by the EC: off the GUI thread and at most every 15 s.
+    const bool readFw = (sensors || chart) && started - fwLimitsAt_ >= 15000;
+    if (readFw) fwLimitsAt_ = started;
     QList<sysinfo::PresentationMetric> requested;
     for (const auto &metric : metrics) if (metric) requested.append(*metric);
-    TelemetryService::instance().request(requested, this, [self, getters, indices, metrics, paths, gen, chart, started](TelemetryService::Results results) {
+    TelemetryService::instance().request(requested, this, [self, getters, indices, metrics, paths, gen, chart, started, readFw](TelemetryService::Results results) {
         if (!self) return;
         if (!self->isVisible()) { self->liveBusy_ = false; return; }
-        QThreadPool::globalInstance()->start([self, getters, indices, metrics, paths, gen, chart, started, results = std::move(results)] {
+        QThreadPool::globalInstance()->start([self, getters, indices, metrics, paths, gen, chart, started, readFw, results = std::move(results)] {
         QList<std::optional<QString>> vals;
         vals.reserve(getters.size());
         QList<std::optional<sysinfo::PresentationReading>> readings;
@@ -1114,13 +1121,17 @@ void HomeTab::refreshLive() {
         }
         std::optional<DeviceSnap> snap;
         if (paths) snap = readDevice(*paths);
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, vals, indices, readings, snap, gen, chart, started] {
+        QHash<QString, int> fw;
+        if (readFw) fw = firmwareLimits();
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, vals, indices, readings, snap, gen, chart, started, readFw, fw] {
             if (!self) return;
             self->liveBusy_ = false;
             // A sweep that read the hardware before a write started or finished would put the OLD value back
             // in the combo (the next poll corrects it, but the change looked as if it had not been applied).
             if (!self->isVisible()) return;
             if (snap && gen == self->deviceGen_) self->applyDevice(*snap);
+            if (readFw) self->fwLimits_ = fw;
+            std::optional<double> limCpuC, limCpuW;
             for (int i = 0; i < vals.size(); ++i) {
                 const int row = indices.at(i);
                 const QString t = readings.at(i) && !readings.at(i)->fresh() ? QStringLiteral("—") : vals[i].value_or(QStringLiteral("—"));
@@ -1133,6 +1144,14 @@ void HomeTab::refreshLive() {
                 }
                 if (live.value->text() != t) live.value->setText(t);
                 if (t != QStringLiteral("—")) { live.key->show(); live.value->show(); }
+                if (!live.unit.isEmpty()) {
+                    std::optional<double> n;
+                    if (live.metric == sysinfo::PresentationMetric::CpuTemp && readings.at(i)) n = readings.at(i)->values.value(QStringLiteral("cpu_temp_c"));
+                    if (!n && t != QStringLiteral("—")) n = livetiles::number(t, live.unit, live.largest);
+                    live.spark->push(n);
+                    if (live.metric == sysinfo::PresentationMetric::CpuTemp) limCpuC = n;
+                    if (live.getter && !live.metric && live.key->text() == tr("CPU Power")) limCpuW = n;
+                }
                 if (live.metric == sysinfo::PresentationMetric::Fans && readings.at(i)) {
                     const auto &r = *readings.at(i);
                     if (r.fresh() || r.quality == telemetry::Quality::Unavailable) {
@@ -1141,6 +1160,7 @@ void HomeTab::refreshLive() {
                     }
                 }
             }
+            if (monoMs() - started < 6000) self->updateLimiter(limCpuC, limCpuW);
             if (chart && self->temperaturePlot_ && self->temperaturePlot_->isVisible()) {
                 std::optional<double> cpu;
                 for (qsizetype i=0; i<indices.size(); ++i) {
@@ -1163,6 +1183,69 @@ void HomeTab::refreshLive() {
     });
 }
 
+// The firmware's temperature targets and CPU sustained power limit (lenovo-wmi-other).
+// World-readable sysfs, but each read is a WMI call: worker thread only.
+static QHash<QString, int> firmwareLimits() {
+    QHash<QString, int> out;
+    const QString base = qEnvironmentVariableIsSet("CENTURION_FWATTR_BASE")
+        ? qEnvironmentVariable("CENTURION_FWATTR_BASE") : QStringLiteral("/sys/class/firmware-attributes");
+    for (const QString &dev : QDir(base).entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        for (const char *name : {"cpu_temp", "gpu_temp", "ppt_pl1_spl"}) {
+            const QString key = QString::fromLatin1(name);
+            if (out.contains(key)) continue;
+            bool ok = false;
+            const int v = pp::readText(base + '/' + dev + QStringLiteral("/attributes/") + key + QStringLiteral("/current_value"))
+                              .value_or(QString()).toInt(&ok);
+            if (ok && v > 0) out.insert(key, v);
+        }
+    }
+    return out;
+}
+
+void HomeTab::updateLimiter(std::optional<double> cpuC, std::optional<double> cpuW) {
+    // Within 2 °C of a temperature target, or 95 % of PL1, counts as held there.
+    QStringList hits;
+    if (cpuC && fwLimits_.contains(QStringLiteral("cpu_temp")) && *cpuC >= fwLimits_.value(QStringLiteral("cpu_temp")) - 2)
+        hits << tr("CPU temperature target %1 °C").arg(fwLimits_.value(QStringLiteral("cpu_temp")));
+    if (gpuRuntimeActive_ && ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000 && fwLimits_.contains(QStringLiteral("gpu_temp")) &&
+        ecGpuTemp_ >= fwLimits_.value(QStringLiteral("gpu_temp")) - 2)
+        hits << tr("GPU temperature target %1 °C").arg(fwLimits_.value(QStringLiteral("gpu_temp")));
+    if (cpuW && fwLimits_.contains(QStringLiteral("ppt_pl1_spl")) && *cpuW >= 0.95 * fwLimits_.value(QStringLiteral("ppt_pl1_spl")))
+        hits << tr("CPU sustained power limit PL1 %1 W").arg(fwLimits_.value(QStringLiteral("ppt_pl1_spl")));
+    QString text, tone;
+    if (!hits.isEmpty()) { text = tr("Limiting now: %1").arg(hits.join(QStringLiteral("  ·  "))); tone = QStringLiteral("warn"); }
+    else if (cpuC && !fwLimits_.isEmpty()) { text = tr("Limiting now: nothing — below the firmware temperature and power targets"); tone = QStringLiteral("muted"); }
+    limiterText_ = text;
+    limiterTone_ = tone;
+    if (!limiter_) return;
+    if (limiter_->text() != text) limiter_->setText(text);
+    if (limiter_->property("tone").toString() != tone) {
+        limiter_->setProperty("tone", tone);
+        limiter_->style()->unpolish(limiter_);
+        limiter_->style()->polish(limiter_);
+    }
+    limiter_->setVisible(!text.isEmpty());
+}
+
+std::optional<int> HomeTab::gpuTempC() const {
+    if (gpuRuntimeActive_ && ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000) return ecGpuTemp_;
+    return std::nullopt;
+}
+
+QStringList HomeTab::chargeTypes() const {
+    QStringList out;
+    if (chargeFile_.isEmpty()) return out;
+    for (const QString &w : pp::readText(chargeFile_).value_or(QString()).split(' ', Qt::SkipEmptyParts)) out << QString(w).remove('[').remove(']');
+    return out;
+}
+
+QString HomeTab::chargeType() const {
+    if (chargeFile_.isEmpty()) return {};
+    const QString raw = pp::readText(chargeFile_).value_or(QString());
+    const int a = raw.indexOf('['), b = raw.indexOf(']');
+    return a >= 0 && b > a ? raw.mid(a + 1, b - a - 1) : QString();
+}
+
 void HomeTab::refreshGpuLive() {
     if (!dgpuProbed_) {
         dgpuProbed_ = true;
@@ -1182,6 +1265,7 @@ void HomeTab::refreshGpuLive() {
     } else if (st == QLatin1String("active")) {
         gpuRuntimeActive_ = true;
         t = ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000 ? tr("%1°C  ·  awake").arg(ecGpuTemp_) : tr("awake");
+        if (ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000) gpuSpark_->push(ecGpuTemp_);
     } else {
         t = st.isEmpty() ? tr("GPU runtime state unavailable") : st;  // suspending / resuming / error
     }
@@ -1410,6 +1494,46 @@ QGroupBox *HomeTab::buildDeviceBox() {
         connect(charge_, &QComboBox::activated, this, [this](int i) { setDevice("charge_type", charge_->itemData(i).toString()); });
         g->addWidget(label(tr("Battery charge")), row, 0);
         g->addWidget(charge_, row++, 1, 1, 4);
+    }
+
+    // A percentage limit and "hold the charge" exist only where a driver adds them. On Legion that is
+    // lenovo_wmi_other's battery extension, which it loads only with force_load_psy_ext=Y; Centurion
+    // never sets that (the module recommends blacklisting ideapad_laptop with it), it only explains it.
+    if (const QString b = bat.isEmpty() ? findDir("/sys/class/power_supply", [](const QString &p) {
+            return rdText(p + "/type") == "Battery"; }) : bat; !b.isEmpty()) {
+        if (QFileInfo(b + "/charge_control_end_threshold").isFile()) {
+            chargeLimit_ = new QSpinBox;
+            chargeLimit_->setRange(50, 100);
+            chargeLimit_->setSuffix(QStringLiteral(" %"));
+            chargeLimit_->setValue(std::clamp(rdText(b + "/charge_control_end_threshold").toInt(), 50, 100));
+            chargeLimit_->setToolTip(tr("Charging stops at this level. 80 % or less is kind to a battery that is mostly plugged in."));
+            connect(chargeLimit_, &QSpinBox::editingFinished, this, [this] { setDevice("charge_end_threshold", QString::number(chargeLimit_->value())); });
+            g->addWidget(label(tr("Charge limit")), row, 0);
+            g->addWidget(chargeLimit_, row++, 1, 1, 4);
+        }
+        if (QFileInfo(b + "/charge_behaviour").isFile()) {
+            chargeBehaviour_ = new QComboBox;
+            const QString raw = rdText(b + "/charge_behaviour");
+            for (const QString &w : raw.split(' ', Qt::SkipEmptyParts)) {
+                const QString o = QString(w).remove('[').remove(']');
+                chargeBehaviour_->addItem(o, o);
+                if (w.startsWith('[')) chargeBehaviour_->setCurrentIndex(chargeBehaviour_->count() - 1);
+            }
+            chargeBehaviour_->setToolTip(tr("auto = charge normally. inhibit-charge = run from the adapter and leave the battery where it is. "
+                                            "force-discharge = run from the battery although the adapter is plugged in."));
+            connect(chargeBehaviour_, &QComboBox::activated, this, [this](int i) { setDevice("charge_behaviour", chargeBehaviour_->itemData(i).toString()); });
+            g->addWidget(label(tr("Charge behaviour")), row, 0);
+            g->addWidget(chargeBehaviour_, row++, 1, 1, 4);
+        }
+        if (!chargeLimit_ && QFileInfo::exists(QStringLiteral("/sys/module/lenovo_wmi_other/parameters/force_load_psy_ext"))) {
+            auto *note = muted(tr("Custom charge limit (%) and \"hold charge\": not offered by the loaded drivers. "
+                                  "lenovo_wmi_other adds both when loaded with force_load_psy_ext=Y."));
+            note->setWordWrap(true);
+            note->setToolTip(tr("The module skips its safety checks with this option and recommends blacklisting ideapad_laptop, "
+                                "which removes the camera power, Fn lock and USB charging switches on this page. "
+                                "Long_Life above already stops charging at about 80 %. Centurion does not change module options."));
+            g->addWidget(note, row++, 0, 1, 5);
+        }
     }
 
     // GPU mode (MUX) — only where the Legion GameZone WMI interface exists.
@@ -2090,7 +2214,7 @@ void HomeTab::clearFullSpeed() {
 }
 
 void HomeTab::setDevice(const QString &key, const QString &value) {
-    if (privileged::coSearchActive() && key == QLatin1String("charge_type")) {
+    if (privileged::coSearchActive() && key.startsWith(QLatin1String("charge_"))) {
         showStatus(privileged::coSearchUnavailable(), 5000);
         return;
     }
@@ -2120,6 +2244,7 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
             // used to look like a success and then silently snap back.
             const int a = eff.indexOf('['), b = eff.indexOf(']');
             const QString got = (key == QLatin1String("charge_type") && a >= 0 && b > a) ? eff.mid(a + 1, b - a - 1) : value;
+            if (key == QLatin1String("charge_end_threshold") && chargeLimit_) { QSignalBlocker blk(chargeLimit_); chargeLimit_->setValue(eff.toInt()); }
             if (got != value) showStatus(tr("%1: asked for %2, the firmware kept %3").arg(key, value, got), 10000);
             else showStatus(QStringLiteral("%1 → %2").arg(key, eff));
         }
@@ -2183,6 +2308,7 @@ void HomeTab::rebuild() {
     for (QPushButton *b : std::as_const(buttons_)) group_->removeButton(b);
     buttons_.clear();
     description_ = nullptr;
+    limiter_ = nullptr;
     while (QLayoutItem *it = grid_->takeAt(0)) {
         if (QWidget *w = it->widget()) w->deleteLater();
         delete it;
@@ -2212,7 +2338,15 @@ void HomeTab::rebuild() {
     grid_->setColumnStretch(0, 1);
     description_ = muted(QString());
     grid_->addWidget(description_, i, 0);
-    grid_->setRowStretch(i + 1, 1);
+    limiter_ = new QLabel(limiterText_);
+    limiter_->setTextFormat(Qt::PlainText);
+    limiter_->setWordWrap(true);
+    limiter_->setProperty("tone", limiterTone_);
+    limiter_->setToolTip(tr("Compares the live CPU and GPU temperatures with the firmware's temperature targets "
+                            "and the CPU package power with its sustained limit (PL1). Firmware Attributes tab: the values."));
+    limiter_->setVisible(!limiterText_.isEmpty());
+    grid_->addWidget(limiter_, i + 1, 0);
+    grid_->setRowStretch(i + 2, 1);
     updateDescription(current);
     if (!current) showStatus(tr("Could not read the current power profile."));
 }

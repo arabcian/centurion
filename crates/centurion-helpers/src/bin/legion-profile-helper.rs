@@ -8,6 +8,8 @@
 //! Home-tab device controls (fixed, whitelisted sysfs targets only):
 //!   stdin:  {"device": "<key>", "value": "<v>"}
 //!   keys:   charge_type            BAT*/charge_types (value must be one it offers)
+//!           charge_end_threshold   BAT*/charge_control_end_threshold, 50 .. 100 (%)
+//!           charge_behaviour       BAT*/charge_behaviour (value must be one it offers)
 //!           fn_lock | camera_power | usb_charging   ideapad_acpi VPC*/<key>, "0"/"1"
 //!           fan<N>_target          lenovo_wmi_other hwmon, 0 (= auto) .. fanN_max
 //!           fan_fullspeed          "1"/"0": the EC's Full Speed flag (separate from
@@ -256,6 +258,23 @@ fn device_target(key: &str, value: &str) -> Result<PathBuf, String> {
             return Ok(f);
         }
         return Err("no battery exposes charge_types".into());
+    }
+    // Present only where a driver adds them (on Legion: lenovo_wmi_other's battery extension).
+    if key == "charge_end_threshold" || key == "charge_behaviour" {
+        let file = if key == "charge_behaviour" { "charge_behaviour" } else { "charge_control_end_threshold" };
+        for d in sorted_dir(PSU_DIR) {
+            let f = d.join(file);
+            if read_trimmed(&d.join("type")).ok().as_deref() != Some("Battery") || !f.is_file() { continue; }
+            if key == "charge_behaviour" {
+                let opts = bracket_options(&read_trimmed(&f).map_err(|e| e.to_string())?);
+                if !opts.iter().any(|o| o == value) { return Err(format!("'{value}' is not one of: {}", opts.join(", "))); }
+            } else {
+                let pct: u32 = value.parse().map_err(|_| "charge_end_threshold takes a percentage".to_string())?;
+                if !(50..=100).contains(&pct) { return Err(format!("{pct}% is outside 50..100")); }
+            }
+            return Ok(f);
+        }
+        return Err(format!("no battery exposes {file}"));
     }
     if IDEAPAD_KEYS.contains(&key) {
         if value != "0" && value != "1" { return Err(format!("{key} takes 0 or 1")); }

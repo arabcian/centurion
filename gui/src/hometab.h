@@ -19,10 +19,12 @@ class QFrame;
 class QLabel;
 class QProcess;
 class QPushButton;
+class QSpinBox;
 class QTimer;
 
 class SceneEngine;
 namespace experimentalui { class TemperaturePlot; }
+namespace livetiles { class Sparkline; }
 
 class HomeTab : public QWidget {
     Q_OBJECT
@@ -57,6 +59,16 @@ public:
     void setAllFansMax();
     void setAllFansAuto() { exitMaxMode(); }
     void setFanTarget(const QString &key, int rpm);  // rpm 0 = Auto (EC all-or-nothing rule applies)
+
+    // Tray Quick Settings.
+    /// "Limiting now: …" as Home shows it; empty until Home has sampled.
+    QString limiterText() const { return limiterText_; }
+    /// The EC's dGPU temperature while the GPU is awake and the sample is recent.
+    std::optional<int> gpuTempC() const;
+    /// charge_types choices and the selected one ("Long_Life"); empty without charge_types.
+    QStringList chargeTypes() const;
+    QString chargeType() const;
+    void setChargeType(const QString &type) { setDevice(QStringLiteral("charge_type"), type); }
 
 Q_SIGNALS:
     void navigationPreferencesRequested();
@@ -136,12 +148,20 @@ private:
     QTimer *statusTimer_ = nullptr;
     bool applying_ = false;
 
-    struct LiveRow { QLabel *key; QLabel *value; std::function<std::optional<QString>()> getter; std::optional<sysinfo::PresentationMetric> metric; };
+    struct LiveRow { QLabel *key; QLabel *value; std::function<std::optional<QString>()> getter; std::optional<sysinfo::PresentationMetric> metric;
+                    livetiles::Sparkline *spark; QString unit; bool largest; };
     QList<LiveRow> liveRows_;
     qint64 batteryShownAt_ = -1;
     QGroupBox *livePanel_ = nullptr;
     bool gpuRuntimeActive_ = false;
     QLabel *gpuLiveKey_ = nullptr, *gpuLiveValue_ = nullptr;
+    livetiles::Sparkline *gpuSpark_ = nullptr;
+    // "What limits the machine now": live temperatures and CPU power against the firmware targets.
+    QLabel *limiter_ = nullptr;
+    QString limiterText_, limiterTone_;
+    QHash<QString, int> fwLimits_;
+    qint64 fwLimitsAt_ = std::numeric_limits<qint64>::min() / 2;
+    void updateLimiter(std::optional<double> cpuC, std::optional<double> cpuW);
     QLabel *gpuHwKey_ = nullptr, *gpuHwValue_ = nullptr;
     bool liveBusy_ = false;            // a sensor sweep is running on the thread pool
     // dGPU row: runtime-PM state from sysfs, temperature from the EC. The
@@ -166,6 +186,8 @@ private:
     // Device box (battery charge mode, ideapad toggles, fan targets)
     QString chargeFile_, ideapadDir_, fanHwmon_;
     QComboBox *charge_ = nullptr;
+    QSpinBox *chargeLimit_ = nullptr;      // charge_control_end_threshold, where a driver offers it
+    QComboBox *chargeBehaviour_ = nullptr;  // charge_behaviour (auto / inhibit-charge / …)
     QLabel *cameraSwitch_ = nullptr;
     QCheckBox *cameraNotify_ = nullptr;
     QProcess *cameraStream_ = nullptr;

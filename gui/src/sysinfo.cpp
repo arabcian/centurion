@@ -657,6 +657,20 @@ Opt cpuPackagePower() {
     return joined(l);
 }
 
+Opt memoryTemps() {
+    // SPD hub (DDR5 spd5118) / thermal sensor (DDR4 jc42) on each module: a few SMBus bytes, no device wakes.
+    QStringList l;
+    int n = 0;
+    for (const Chip &c : chips()) {
+        if (c.name != QLatin1String("spd5118") && c.name != QLatin1String("jc42")) continue;
+        ++n;
+        if (!chipCurrent(c)) continue;
+        if (auto t = chipTemp(c)) l << QStringLiteral("DIMM %1 %2°C").arg(n).arg(*t, 0, 'f', 0);
+    }
+    if (l.isEmpty()) return std::nullopt;
+    return l.join(SEP);
+}
+
 Opt usbcInputs() {
     const QStringList ports = cachedDirs(QStringLiteral("/sys/class/power_supply"), [](const QString &, const QString &e) {
         return e.startsWith(QLatin1String("ucsi-source-psy"));

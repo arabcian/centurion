@@ -8,7 +8,7 @@ Kaynak koddan üretildi (2026-11-01; 2026-11-23: 13 EEVDF feature biti, /sys dö
 - **Autotune**: *ölçüm (joint)* = ortak modelden seçilir; *kural + ölçüm* = kural ön bilgidir, ölçüm güvenle aksini gösterirse ezer; *yalnız kural* = ölçülmeden kuralla; — = hiç ayarlanmaz (yalnız elle).
 - Birleşik knoblar (`thp`, `vm.dirty`, `launch.slice_us`) TUNABLES dışında tanımlıdır; `thp` 5 mod, idle+load; `vm.dirty` IO fazı.
 
-Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen 64 satır (`tune::HOME_NETWORK/STORAGE/KERNEL`) Optimizasyonlar sekmesinde değil, Sağlık > Sistem araçları > Ağ / Depolama / Çekirdek ayarları sayfalarında görünür.
+Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen 66 satır (`tune::HOME_NETWORK/STORAGE/KERNEL`) Optimizasyonlar sekmesinde değil, Sağlık > Sistem araçları > Ağ / Depolama / Çekirdek ayarları sayfalarında görünür.
 
 Özet: 260 knob · kalibre + autotune 123 · yalnız autotune kuralı 52 · hiçbiri 85
 
@@ -55,7 +55,7 @@ Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen 64 sat�
 | `cpu.smt` | hayır | — | yalnız kural | takes CPUs offline |
 | `cpu.ccd_park` | hayır | — | yalnız kural | takes CPUs offline |
 
-## Memory (61)
+## Memory (63)
 
 | Knob | Kalibrasyon | Faz[test] | Autotune | Ölçülmeme nedeni |
 |---|---|---|---|---|
@@ -113,6 +113,8 @@ Not: Autotune sütunu "—" olan ve hiçbir yerleşik presette geçmeyen 64 sat�
 | `mm.tlb_single_page_flush_ceiling` | evet | load[mem] | ölçüm (joint) |  |
 | `vm.laptop_mode` | evet | load[mem] | ölçüm (joint) |  |
 | `vm.oom_kill_allocating_task` | hayır | — | — | behaviour, not performance |
+| `fs.inotify.max_user_instances` | hayır | — | — | a limit, not a cost |
+| `fs.inotify.max_user_watches` | hayır | — | — | a limit, not a cost |
 | `mm.ksm_use_zero_pages` | hayır | — | — | no effect without mergeable memory |
 | `mm.ksm_smart_scan` | hayır | — | — | no effect without mergeable memory |
 | `mm.ksm_pages_to_scan` | hayır | — | — | no effect without mergeable memory |

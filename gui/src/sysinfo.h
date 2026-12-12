@@ -100,6 +100,7 @@ BatteryState batteryState();
 bool batteryPresent();  // a system battery exists (no sysfs value read)
 QString formatMinutes(int m);
 Opt cpuPackagePower();  // powercap RAPL energy delta between calls
+Opt memoryTemps();      // "DIMM 1 44°C  ·  DIMM 2 41°C" (spd5118 / jc42 hwmon)
 Opt usbcInputs();       // UCSI power-delivery sources that are online
 Opt gpuMode();          // "Hybrid" / "dGPU only (MUX)"
 
