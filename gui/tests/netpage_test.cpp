@@ -22,6 +22,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTreeWidget>
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 
@@ -208,6 +209,89 @@ int main(int argc, char **argv) {
     connsTree->topLevelItem(0)->setText(4, QStringLiteral("203.0.113.1:22"));
     connsTree->sortByColumn(4, Qt::AscendingOrder);
     CHECK(column(4).at(2) == QStringLiteral("203.0.113.1:22"));
+
+    // Connection log: of a large backlog the newest MAX_LOG_ROWS records with a remote address are shown,
+    // newest first; a half-written last line and an overlong line are not; a new file is read from its
+    // start even when it is not smaller than the old one.
+    QTreeWidget *logTree = nullptr;
+    for (auto *t : page->findChildren<QTreeWidget *>()) if (t->columnCount() == 7 && t->headerItem()->text(4) == QStringLiteral("Remote Address")) logTree = t;
+    QLabel *logInfo = nullptr;
+    for (auto *l : page->findChildren<QLabel *>()) if (l->text().contains(QStringLiteral(" inbound · logging"))) logInfo = l;
+    CHECK(logTree && logInfo);
+    if (!logTree || !logInfo) return 1;
+    const QString logPath = QStringLiteral(CENTURION_CONN_LOG);
+    const auto record = [](const QString &exe, int i, bool remote = true) {
+        return QJsonDocument(QJsonObject{{"ts", 1765600000 + i / 10}, {"dir", i % 7 ? "out" : "in"}, {"proto", "tcp"},
+                                         {"remote", remote ? QStringLiteral("198.51.%1.%2").arg(i / 250 % 250).arg(i % 250 + 1) : QString()},
+                                         {"rport", 443}, {"lport", 40000 + i % 20000}, {"pid", 1000}, {"uid", 1000},
+                                         {"exe", QStringLiteral("/usr/bin/%1%2").arg(exe).arg(i)}, {"host", "www.example.org"},
+                                         {"blocked", false}, {"open", true}, {"existing", false}}).toJson(QJsonDocument::Compact) + '\n';
+    };
+    const auto writeLog = [&](const QByteArray &bytes, bool append) {
+        QFile f(logPath);
+        CHECK(f.open(append ? QIODevice::Append : QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(bytes);
+    };
+    const auto readLog = [&] {  // the tab switch reads the log at once
+        tabs->setCurrentIndex(0);
+        QCoreApplication::processEvents();
+        tabs->setCurrentIndex(2);
+    };
+    const auto rows = [&](const QString &exe) {  // indexes of the shown records, top row first
+        QList<int> out;
+        for (int i = 0; i < logTree->topLevelItemCount(); ++i) {
+            const QString name = logTree->topLevelItem(i)->text(2);
+            out << (name.startsWith(exe) ? name.mid(exe.size()).toInt() : -1);
+        }
+        return out;
+    };
+    QFile::remove(logPath);
+    QFile::remove(logPath + QStringLiteral(".1"));
+    writeLog(record(QStringLiteral("a"), 0) + record(QStringLiteral("a"), 1, false) + record(QStringLiteral("a"), 2), false);
+    readLog();
+    CHECK(rows(QStringLiteral("a")) == (QList<int>{2, 0}));
+    {
+        QByteArray backlog;
+        QList<int> valid{0, 2};
+        for (int i = 3; i < 25000; ++i) {
+            if (i == 24990) backlog += QByteArray(200 << 10, 'x') + '\n';
+            backlog += record(QStringLiteral("a"), i, i % 13);
+            if (i % 13) valid << i;
+        }
+        const QByteArray half = record(QStringLiteral("a"), 25000);
+        backlog += half.left(40);
+        CHECK(backlog.size() > (4 << 20));
+        writeLog(backlog, true);
+        readLog();
+        const QList<int> want(valid.crbegin(), valid.crbegin() + 3000);
+        CHECK(rows(QStringLiteral("a")) == want);
+        const int inbound = int(std::count_if(want.cbegin(), want.cend(), [](int i) { return i % 7 == 0; }));
+        CHECK(logInfo->text().startsWith(QStringLiteral("3000 shown · %1 inbound").arg(inbound)));
+        writeLog(half.mid(40), true);
+        readLog();
+        const QList<int> got = rows(QStringLiteral("a"));
+        CHECK(got.size() == 3000 && got.first() == 25000 && got.mid(1) == want.mid(0, 2999));
+    }
+    {   // Rotated: the new file is already longer than the read position in the old one.
+        const qint64 oldSize = QFile(logPath).size();
+        CHECK(QFile::rename(logPath, logPath + QStringLiteral(".1")));
+        QByteArray fresh;
+        for (int i = 0; fresh.size() <= oldSize; ++i) fresh += record(QStringLiteral("b"), i);
+        writeLog(fresh, false);
+        readLog();
+        // Of a log larger than LOG_TAIL only the lines after the one the last 512 KiB start in are read.
+        const qsizetype from = fresh.indexOf('\n', fresh.size() - (512 << 10)) + 1;
+        const int lines = int(fresh.mid(from).count('\n')), last = int(fresh.count('\n')) - 1;
+        QList<int> want;
+        for (int i = last; i > last - qMin(lines, 3000); --i) want << i;
+        CHECK(rows(QStringLiteral("b")) == want);
+        writeLog(record(QStringLiteral("c"), 7), false);  // shrunk: also read from its start
+        readLog();
+        CHECK(rows(QStringLiteral("c")) == (QList<int>{7}));
+    }
+    tabs->setCurrentIndex(0);
+    QFile::remove(logPath);
+    QFile::remove(logPath + QStringLiteral(".1"));
 
     delete page;
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);

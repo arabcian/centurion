@@ -582,7 +582,7 @@ if(CENTURION_BUILD_TESTS)
         src/privileged.cpp src/operationevents.h src/traffic.cpp)
     target_link_libraries(centurion-netpage-test PRIVATE Qt6::Widgets Qt6::Network Qt6::DBus)
     target_compile_definitions(centurion-netpage-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CMAKE_CURRENT_BINARY_DIR}/netpage-test-helpers"
-        CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
+        CENTURION_CONN_LOG="${CMAKE_CURRENT_BINARY_DIR}/netpage-test-connections.log" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
     add_test(NAME netpage COMMAND centurion-netpage-test)
     set_tests_properties(netpage PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     add_executable(centurion-klogview-test tests/klogview_test.cpp src/klogview.cpp src/klogview.h)

@@ -24,6 +24,7 @@
 #include <QSet>
 #include <QWidget>
 #include <functional>
+#include <utility>
 
 #include "blocklistsubs.h"
 #include "traffic.h"
@@ -165,6 +166,7 @@ private:
     QHash<QString, QTreeWidgetItem *> rows_;  // block log: program|proto|dst|port → row (shown part of blockLog_)
     QHash<QString, QJsonObject> whois_;       // address → registry answer, for this session
     qint64 connPos_ = 0;
+    std::pair<quint64, quint64> connLogFile_{};  // device and inode connPos_ is a position in
     // Connection log: rows change only in readConnLog; the filter pass reruns when they or the filter text changed.
     quint64 connLogRevision_ = 0, connLogFilteredRevision_ = ~quint64(0);
     QString connLogFilteredNeedle_;

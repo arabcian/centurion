@@ -89,7 +89,10 @@
 #include <pwd.h>
 
 static constexpr int POLL_MS = 3000;
-static const char *const CONN_LOG = "/var/log/centurion/connections.log";
+#ifndef CENTURION_CONN_LOG  // tests read their own file
+#define CENTURION_CONN_LOG "/var/log/centurion/connections.log"
+#endif
+static const char *const CONN_LOG = CENTURION_CONN_LOG;
 static constexpr int LOG_TAB = 2, MAX_LOG_ROWS = 3000, TRAFFIC_DAYS_SHOWN = 30;
 static constexpr qint64 LOG_TAIL = 512 * 1024;  // of an existing log, only the end is loaded
 enum { IdxRole = Qt::UserRole, KeyRole, ExeRole, IpRole, SortRole, PidRole, UidRole, RecordedConnectionRole };
@@ -1592,14 +1595,59 @@ void NetPage::showBlocked(const QStringList &keys) {
     tabs_->setTabText(1, rows_.isEmpty() ? QStringLiteral("Blocked") : QStringLiteral("Blocked (%1)").arg(rows_.size()));
 }
 
+// The newest MAX_LOG_ROWS records with a remote address among the whole lines of f from `from` on,
+// oldest first; `end` becomes the end of the last whole line. Read backwards in blocks, so a large
+// backlog costs about the records kept, not its size. netguard writes lines of a few hundred bytes
+// (a path and a host name, JSON-escaped, are well under 32 KiB): a line over 64 KiB is skipped unparsed.
+static std::deque<QJsonObject> newestConnRecords(QFile &f, qint64 from, qint64 &end) {
+    static constexpr qsizetype BLOCK = 64 << 10, MAX_LINE = 64 << 10;
+    std::deque<QJsonObject> out;
+    const auto take = [&](const QByteArray &line) {
+        if (line.size() > MAX_LINE) return;
+        QJsonObject record = QJsonDocument::fromJson(line).object();
+        if (!str(record, "remote").isEmpty()) out.push_front(std::move(record));
+    };
+    qint64 pos = f.size(), stop = from;
+    QByteArray carry;     // the end of a line that starts in an earlier block
+    bool whole = false;   // a line end was found: what follows the last one is half-written
+    bool skip = false;    // carry outgrew MAX_LINE
+    while (pos > from && out.size() < size_t(MAX_LOG_ROWS)) {
+        const qint64 n = qMin<qint64>(BLOCK, pos - from);
+        pos -= n;
+        const QByteArray block = f.seek(pos) ? f.read(n) : QByteArray();
+        if (block.size() != n) return {};  // changed under us: the next read starts over or retries
+        qsizetype right = block.size();
+        for (qsizetype nl = block.lastIndexOf('\n'); nl >= 0 && out.size() < size_t(MAX_LOG_ROWS);
+             nl = nl > 0 ? block.lastIndexOf('\n', nl - 1) : -1) {
+            if (!whole) stop = pos + nl + 1;
+            else if (!skip) take(block.mid(nl + 1, right - nl - 1) + carry);
+            whole = true;
+            carry.clear();
+            skip = false;
+            right = nl;
+        }
+        if (whole && !skip) {
+            carry.prepend(block.left(right));
+            if (carry.size() > MAX_LINE) { carry.clear(); skip = true; }
+        }
+    }
+    if (pos == from && whole && !skip && out.size() < size_t(MAX_LOG_ROWS)) take(carry);  // the line at `from`
+    end = stop;
+    return out;
+}
+
 /// Appends the lines the daemon wrote since the last look (newest on top).
 void NetPage::readConnLog() {
     QFile f{QLatin1String(CONN_LOG)};
-    if (!f.open(QIODevice::ReadOnly) || f.size() < connPos_) {  // cleared or rotated: start over
+    struct stat st{};
+    const bool opened = f.open(QIODevice::ReadOnly) && fstat(f.handle(), &st) == 0;
+    const std::pair<quint64, quint64> id{st.st_dev, st.st_ino};
+    if (!opened || f.size() < connPos_ || id != connLogFile_) {  // cleared, rotated or replaced: start over
         connLog_->clear();
         ++connLogRevision_;
         connPos_ = 0;
-        if (!f.isOpen()) { filterConnLog(); return; }
+        connLogFile_ = id;
+        if (!opened) { filterConnLog(); return; }
     }
     if (f.size() == connPos_) { filterConnLog(); return; }
     if (connPos_ == 0 && f.size() > LOG_TAIL) {
@@ -1607,20 +1655,11 @@ void NetPage::readConnLog() {
         f.readLine();  // the line the seek landed in
         connPos_ = f.pos();
     }
-    f.seek(connPos_);
     // Keep the newest records of a backlog before allocating any tree items.
     // A poll after a busy session can otherwise build thousands of discarded rows.
     std::deque<std::pair<quint64, QJsonObject>> recent;
     static quint64 seq = 0;  // keeps lines of the same second in arrival order
-    while (!f.atEnd()) {
-        const QByteArray line = f.readLine();
-        if (!line.endsWith('\n')) break;  // half-written line: next time
-        connPos_ += line.size();
-        QJsonObject record = QJsonDocument::fromJson(line).object();
-        if (str(record, "remote").isEmpty()) continue;
-        if (recent.size() == MAX_LOG_ROWS) recent.pop_front();
-        recent.emplace_back(seq++ % 1000000, std::move(record));
-    }
+    for (QJsonObject &record : newestConnRecords(f, connPos_, connPos_)) recent.emplace_back(seq++ % 1000000, std::move(record));
     QList<QTreeWidgetItem *> fresh;
     fresh.reserve(recent.size());
     while (!recent.empty()) {
