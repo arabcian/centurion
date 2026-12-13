@@ -861,12 +861,15 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
     let kt = &parts.kt;
     let y: Vec<f64> = obs.iter().map(|o| o.y).collect();
     let w0: Vec<f64> = obs.iter().map(|o| o.w.max(1e-3)).collect();
-    let eval = |h: &Hyper, w: &[f64]| -> Option<(f64, Vec<f64>, Vec<f64>)> {
+    // `k`: an n x n buffer to factorise in (a fresh one when empty). Only its lower triangle is
+    // written, and every entry of it before the factorisation, so a buffer of an earlier evaluation
+    // gives the same factor; nothing reads the upper triangle. A failed factorisation hands it back.
+    let eval = |h: &Hyper, w: &[f64], mut k: Vec<f64>| -> Result<(f64, Vec<f64>, Vec<f64>), Vec<f64>> {
         let s = h.scales();
         let d2 = DRIFT_SD * DRIFT_SD;
         let o2 = h.ou * h.ou;
         let t2 = TEMP_SD * TEMP_SD;
-        let mut k = vec![0.0; n * n];
+        if k.len() != n * n { k = vec![0.0; n * n]; }
         crate::par::rows(&mut k, n, |i| i as f64 + 1.0, |r0, blk| for (q, row) in blk.chunks_mut(n).enumerate() {
             let i = r0 + q;
             let (lo, hi) = (lower_offset(i), lower_offset(i + 1));
@@ -876,12 +879,12 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
             for c in 0..NC { if let Some(m) = &kc[c] { if s[c] != 0.0 { for (a, b) in row.iter_mut().zip(&m[lo..hi]) { *a += s[c] * b; } } } }
             row[i] += h.sigma * h.sigma / w[i];
         });
-        if !chol(&mut k, n) { return None; }
+        if !chol(&mut k, n) { return Err(k); }
         let mut a = y.clone();
         fwd(&k, n, &mut a); bwd(&k, n, &mut a);
         let quad: f64 = y.iter().zip(&a).map(|(p, q)| p * q).sum();
         let logdet: f64 = (0..n).map(|i| k[i * n + i].ln()).sum();
-        Some((-0.5 * quad - logdet - 0.5 * n as f64 * (2.0 * std::f64::consts::PI).ln(), k, a))
+        Ok((-0.5 * quad - logdet - 0.5 * n as f64 * (2.0 * std::f64::consts::PI).ln(), k, a))
     };
     let mean_y = y.iter().sum::<f64>() / n as f64;
     let sd_y = (y.iter().map(|v| (v - mean_y).powi(2)).sum::<f64>() / n as f64).sqrt();
@@ -891,18 +894,22 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
         (refs.iter().map(|v| (v - m).powi(2)).sum::<f64>() / (refs.len() - 1) as f64).sqrt()
     } else { 0.6 * sd_y };
     if let Some(m) = known {
-        let res = eval(&m.hyper, &m.w)?;
+        let res = eval(&m.hyper, &m.w, Vec::new()).ok()?;
         let mut f = finish(space, obs, m.hyper, m.w.clone(), res, m.loo_rmse, m.loo_r2, m.cover90, m.var_scale);
         (f.loso_r2, f.loso_cover) = (m.loso_r2, m.loso_cover);
         return Some(f);
     }
     let mut h = init.unwrap_or(Hyper { sigma: sigma0.max(0.005), ..Hyper::START }).clamp();
-    let mut res = eval(&h, &w0);
-    if res.is_none() { h = Hyper { sigma: (sigma0.max(0.005)).max(h.sigma * 2.0), ..h }.clamp(); res = eval(&h, &w0); }
+    let mut res = eval(&h, &w0, Vec::new());
+    if let Err(k) = res { h = Hyper { sigma: (sigma0.max(0.005)).max(h.sigma * 2.0), ..h }.clamp(); res = eval(&h, &w0, k); }
     // The evaluation of the best hyperparameters at the starting weights is kept: the reweighting
     // starts from exactly it (before, it was factorised a second time, an n^3 step per fit).
-    let mut best_res = res?;
+    let mut best_res = res.ok()?;
     let mut best = best_res.0;
+    // The buffer of the last losing (or replaced) evaluation: the next one factorises in it, so the
+    // search holds two n x n matrices at a time (the best and the trial), as before, without
+    // allocating one per trial. Released before the reweighting, which reuses the factor it replaces.
+    let mut spare: Vec<f64> = Vec::new();
     for _ in 0..passes {
         for which in 0..6 {
             match which { 2 | 3 if order < 2 => continue, 4 if order < 3 => continue, _ => {} }
@@ -911,17 +918,23 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
                 let mut c = base;
                 match which { 0 => c.sigma *= m, 1 => c.main *= m, 2 => c.pin *= m, 3 => c.px *= m, 4 => c.tri *= m, _ => c.ou *= m }
                 let c = c.clamp();
-                if let Some(r) = eval(&c, &w0) { if r.0 > best { best = r.0; h = c; best_res = r; } }
+                match eval(&c, &w0, std::mem::take(&mut spare)) {
+                    Ok(r) if r.0 > best => { best = r.0; h = c; spare = std::mem::replace(&mut best_res, r).1; }
+                    Ok(r) => spare = r.1,
+                    Err(k) => spare = k,
+                }
             }
         }
     }
+    drop(spare);
     // Outlier runs count less (Student-t style reweighting from leave-one-out residuals).
     let mut w = w0.clone();
     let mut res = best_res;
     for _ in 0..2 {
         let d = inv_diag(&res.1, n);
         for i in 0..n { let z = res.2[i] / d[i].sqrt(); let f = (2.5 / z.abs().max(1e-9)).min(1.0); w[i] = w0[i] * f * f; }
-        res = eval(&h, &w)?;
+        // The weights are all this factor was still needed for: the next one is worked out in it.
+        res = eval(&h, &w, std::mem::take(&mut res.1)).ok()?;
     }
     let d = inv_diag(&res.1, n);
     let (mut sse, mut cover) = (0.0, 0.0);
