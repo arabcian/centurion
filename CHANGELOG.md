@@ -144,6 +144,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   `context_changed`, `application_advice.revalidate` and a note to run autotune again before applying. In the joint
   decision a knob that is not searched but keeps a measured value in the final profile is a fixed part of the search
   (an unmeasured value is not modelled), and the final configuration is checked against the unsafe sets once more.
+- Calibration design (handover 09-13, 18): a run starts only if its estimated cost (measured per run kind in this
+  phase, a hint before that) fits the time left, so a phase no longer overruns its budget by a whole run; skipped late
+  runs and the overrun are in the quality record. Earlier sessions count as coverage only with the same phase, context,
+  benchmark version and power source and a finite score for the objective. The confirmation reserve follows the number
+  of distinct optima found so far instead of a fixed share. Confirmation repeats alternate their order (the last
+  unpaired repeat is rotated by the seed). An explicit `--seed` gives every phase and session its own reproducible
+  design seed (recorded in the quality record). Model hyperparameters are not refitted when the rows did not change and
+  the previous search converged (`CENTURION_RETUNE_ALWAYS=1` refits every time).
+- Wake-up latency probe (handover 14): a window's tail is computed only when the adaptive stop reads it, in place,
+  instead of copying and sorting every window. Same result.
+- Autotune (handover 17): `timings_ms` reports the weight-variant jobs and the time spent waiting for and cloning the
+  shared profile (`variant_jobs`, `variant_lock_wait`, `variant_clone`).
 - Optimizations: restoring some keys while a game runs no longer ends its session when the saved originals run out; a
   failed irqbalance or nvidia-powerd restart keeps its mark and is retried by the next restore (without holding the
   restore open). The pressure guard claims its keys under the tuning lock with the values written at that moment: a
