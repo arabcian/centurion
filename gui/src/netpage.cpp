@@ -1,4 +1,5 @@
 #include "netpage.h"
+#include "blacklistmodel.h"
 #include "consolelog.h"
 
 #include "blocklistsubs.h"
@@ -425,9 +426,15 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
                          "Matched on the program's executable: a full path, a folder ending in /, or a bare file name.\n"
                          "A script run by an interpreter (python, node, bash) shows as that interpreter: block it by its full path only\n"
                          "if every script it runs may go offline. Wine / .exe programs are handled by the Wine guard and its whitelist."));
-    bl_ = makeTree({QString()});
+    bl_ = new QTreeView;
+    blModel_ = new BlacklistModel(bl_);
+    bl_->setModel(blModel_);
     bl_->setHeaderHidden(true);
     bl_->setRootIsDecorated(true);
+    bl_->setAlternatingRowColors(true);
+    bl_->setUniformRowHeights(true);
+    bl_->header()->setStretchLastSection(true);
+    bl_->setContextMenuPolicy(Qt::CustomContextMenu);
     bl_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     auto column = [&](const char *title, const char *hint, QWidget *list, QLineEdit *&edit) {
         auto *col = new QVBoxLayout;
@@ -1034,9 +1041,12 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
         m.addAction(tr("Close"), this, [this, key] { setPortState(QStringLiteral("closed"), key); });
         m.addAction(tr("Use default"), this, [this, key] { setPortState(QStringLiteral("default"), key); });
     });
-    menuFor(bl_, [this](QMenu &m, QTreeWidgetItem *it) {
-        const QString entry = it->data(0, IpRole).toString();
-        m.addAction(it->childCount() ? QStringLiteral("Remove group") : bl_->selectedItems().size() > 1 ? QStringLiteral("Remove selected") : QStringLiteral("Remove"),
+    connect(bl_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        const QModelIndex it = bl_->indexAt(pos);
+        if (!it.isValid()) return;
+        QMenu m(bl_);
+        const QString entry = it.data(BlacklistModel::EntryRole).toString();
+        m.addAction(blModel_->hasChildren(it) ? QStringLiteral("Remove group") : bl_->selectionModel()->selectedRows().size() > 1 ? QStringLiteral("Remove selected") : QStringLiteral("Remove"),
                     this, [this] { removeBlacklisted(false); });
         if (!entry.isEmpty()) {
             if (!entry.contains(QLatin1Char('/'))) m.addAction(QStringLiteral("IP info"), this, [this, entry] { ipInfo(entry); });
@@ -1044,6 +1054,7 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
         }
         m.addSeparator();
         m.addAction(QStringLiteral("Remove all…"), this, [this] { removeBlacklisted(true); });
+        m.exec(bl_->viewport()->mapToGlobal(pos));
     });
     auto blockedData = [this](int role) { auto *it = blocked_->currentItem(); return it ? it->data(0, role).toString() : QString(); };
     connect(bWlB, &QPushButton::clicked, this, [this, blockedData] { changeList("whitelist", "add", blockedData(ExeRole)); });
@@ -1233,6 +1244,8 @@ void NetPage::applyStatus(const QJsonObject &s) {
             m.insert(QLatin1String(k), state_.value(QLatin1String(k)));
             return applyStatus(m);
         }
+    const bool blacklistChanged = s.value(QLatin1String("blacklist")) != state_.value(QLatin1String("blacklist"))
+                                  || s.value(QLatin1String("labels")) != state_.value(QLatin1String("labels"));
     state_ = s;
     firewall_->applyStatus(s);
     const bool running = s.value(QLatin1String("running")).toBool(), guard = s.value(QLatin1String("guard")).toBool();
@@ -1248,34 +1261,24 @@ void NetPage::applyStatus(const QJsonObject &s) {
     apps_->clear();
     for (const QJsonValue &x : s.value(QLatin1String("block_apps")).toArray()) apps_->addItem(x.toString());
     // Blacklist: entries banned together (same label) sit under one group row; the rest are single rows.
-    QSet<QString> open;
-    for (int i = 0; i < bl_->topLevelItemCount(); ++i)
-        if (bl_->topLevelItem(i)->isExpanded()) open.insert(bl_->topLevelItem(i)->data(0, KeyRole).toString());
-    bl_->clear();
-    blacklist_.clear();
-    const QJsonObject labels = s.value(QLatin1String("labels")).toObject();
-    QHash<QString, QTreeWidgetItem *> groups;
-    for (const QJsonValue &x : s.value(QLatin1String("blacklist")).toArray()) {
-        const QString e = x.toString(), label = labels.value(e).toString();
-        blacklist_ << e;
-        auto *leaf = new QTreeWidgetItem({e});
-        leaf->setData(0, IpRole, e);
-        if (label.isEmpty()) { bl_->addTopLevelItem(leaf); continue; }
-        QTreeWidgetItem *&g = groups[label];
-        if (!g) {
-            g = new QTreeWidgetItem(bl_);
-            g->setData(0, KeyRole, label);
-            QFont f = g->font(0);
-            f.setBold(true);
-            g->setFont(0, f);
+    // Rebuilt only when the list or its labels changed; the open groups and the selection carry over.
+    if (blacklistChanged) {
+        QSet<QString> open, pickedGroups, pickedEntries;
+        for (int i = 0; i < blModel_->rowCount(); ++i) {
+            const QModelIndex g = blModel_->index(i, 0);
+            if (blModel_->hasChildren(g) && bl_->isExpanded(g)) open.insert(g.data(BlacklistModel::GroupRole).toString());
         }
-        g->addChild(leaf);
+        for (const QModelIndex &i : bl_->selectionModel()->selectedRows()) {
+            if (blModel_->hasChildren(i)) pickedGroups.insert(i.data(BlacklistModel::GroupRole).toString());
+            else pickedEntries.insert(i.data(BlacklistModel::EntryRole).toString());
+        }
+        blacklist_.clear();
+        for (const QJsonValue &x : s.value(QLatin1String("blacklist")).toArray()) blacklist_ << x.toString();
+        blModel_->reset(blacklist_, s.value(QLatin1String("labels")).toObject());
+        for (const QModelIndex &g : blModel_->groupsNamed(open)) bl_->setExpanded(g, true);
+        bl_->selectionModel()->select(blModel_->rowsMatching(pickedGroups, pickedEntries), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        blacklistIndex_ = QSet<QString>(blacklist_.cbegin(), blacklist_.cend());
     }
-    for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
-        it.value()->setText(0, QStringLiteral("%1  (%2)").arg(it.key()).arg(it.value()->childCount()));
-        it.value()->setExpanded(open.contains(it.key()));
-    }
-    blacklistIndex_ = QSet<QString>(blacklist_.cbegin(), blacklist_.cend());
 
     QStringList lines;
     if (running) {
@@ -2565,10 +2568,9 @@ void NetPage::removeBlacklisted(bool all) {
     }
     QSet<QString> pick;
     QJsonArray groups;   // a group lets go of its entries; one that another group also lists stays
-    const QList<QTreeWidgetItem *> selected = bl_->selectedItems();
-    for (const QTreeWidgetItem *it : selected) {
-        if (it->childCount()) groups.append(it->data(0, KeyRole).toString());
-        else pick.insert(it->data(0, IpRole).toString());
+    for (const QModelIndex &it : bl_->selectionModel()->selectedRows()) {
+        if (blModel_->hasChildren(it)) groups.append(it.data(BlacklistModel::GroupRole).toString());
+        else pick.insert(it.data(BlacklistModel::EntryRole).toString());
     }
     pick.remove(QString());
     if (!pick.isEmpty() || !groups.isEmpty())

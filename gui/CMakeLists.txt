@@ -126,7 +126,7 @@ add_executable(centurion
     src/batteryadvice.cpp src/batteryadvice.h
     src/charts.cpp       src/charts.h src/chartaxis.h
     src/dgpupage.cpp     src/dgpupage.h
-    src/netpage.cpp      src/netpage.h
+    src/netpage.cpp      src/netpage.h src/blacklistmodel.h
     src/netfirewall.cpp  src/netfirewall.h
     src/netlookup.cpp    src/netlookup.h
     src/netrules.cpp     src/netrules.h src/firewallpreview.h
@@ -419,6 +419,11 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-lazywidget-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME lazywidget COMMAND centurion-lazywidget-test)
     set_tests_properties(lazywidget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(centurion-blacklistmodel-test tests/blacklistmodel_test.cpp src/blacklistmodel.h)
+    target_link_libraries(centurion-blacklistmodel-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-blacklistmodel-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME blacklistmodel COMMAND centurion-blacklistmodel-test)
+    set_tests_properties(blacklistmodel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-combopopupdefer-test tests/combopopupdefer_test.cpp src/combopopupdefer.h)
     target_link_libraries(centurion-combopopupdefer-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-combopopupdefer-test PRIVATE QT_NO_KEYWORDS)

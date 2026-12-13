@@ -131,7 +131,9 @@ private:
     QNetworkAccessManager *nam_ = nullptr;
     QLineEdit *filter_, *logFilter_, *wlEdit_, *blEdit_, *appEdit_;
     QLabel *logInfo_;
-    QTreeWidget *conns_, *blocked_, *connLog_, *bl_;  // bl_: groups (entries banned together) with their entries
+    QTreeWidget *conns_, *blocked_, *connLog_;
+    class QTreeView *bl_;                     // groups (entries banned together) with their entries
+    class BlacklistModel *blModel_;
     QTreeWidget *trafficTree_;
     QLabel *trafficInfo_;
     int trafficTab_ = -1;
