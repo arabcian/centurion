@@ -7,6 +7,7 @@
 #include <QLibrary>
 #include <QMutex>
 #include <QThreadPool>
+#include <QVarLengthArray>
 #include <QWidget>
 #include <algorithm>
 #include <chrono>
@@ -14,52 +15,89 @@
 
 namespace lightingsources {
 
+namespace {
+bool space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r'; }
+
+/// Calls `f(line)` for each line of `text` until it returns false.
+template <typename F>
+void eachLine(QByteArrayView text, F f) {
+    while (!text.isEmpty()) {
+        const qsizetype end = text.indexOf('\n');
+        if (!f(end < 0 ? text : text.first(end))) return;
+        text = end < 0 ? QByteArrayView() : text.sliced(end + 1);
+    }
+}
+
+/// The whitespace-separated fields of `line`, as QByteArray::simplified().split(' ') gives them.
+QVarLengthArray<QByteArrayView, 24> fields(QByteArrayView line) {
+    QVarLengthArray<QByteArrayView, 24> out;
+    qsizetype i = 0;
+    while (i < line.size()) {
+        while (i < line.size() && space(line[i])) ++i;
+        const qsizetype start = i;
+        while (i < line.size() && !space(line[i])) ++i;
+        if (i > start) out.append(line.sliced(start, i - start));
+    }
+    return out;
+}
+}
+
 std::optional<double> memoryPercent(const QByteArray &meminfo) {
     qint64 total = -1, available = -1;
-    for (const QByteArray &line : meminfo.split('\n')) {
+    bool haveTotal = false, haveAvailable = false;
+    eachLine(meminfo, [&](QByteArrayView line) {
         const auto value = [&] {
-            bool ok;
-            const auto kb = line.mid(line.indexOf(':') + 1).simplified().split(' ').first().toLongLong(&ok);
+            const auto f = fields(line.sliced(line.indexOf(':') + 1));
+            bool ok = false;
+            const auto kb = f.isEmpty() ? 0 : f.first().toLongLong(&ok);
             return ok ? kb : qint64(-1);
         };
-        if (line.startsWith("MemTotal:")) total = value();
-        else if (line.startsWith("MemAvailable:")) available = value();
-    }
+        if (line.startsWith("MemTotal:")) { total = value(); haveTotal = true; }
+        else if (line.startsWith("MemAvailable:")) { available = value(); haveAvailable = true; }
+        return !(haveTotal && haveAvailable);
+    });
     if (total <= 0 || available < 0) return std::nullopt;
     return std::clamp(100.0 * double(total - available) / double(total), 0.0, 100.0);
 }
 
 QHash<QString, qint64> busyTicks(const QByteArray &diskstats, const QStringList &disks) {
     QHash<QString, qint64> out;
-    for (const QByteArray &line : diskstats.split('\n')) {
-        const auto fields = line.simplified().split(' ');
-        bool ok = false;
+    if (disks.isEmpty()) return out;
+    eachLine(diskstats, [&](QByteArrayView line) {
+        const auto f = fields(line);
         // major minor name, then the stat fields; io_ticks is the tenth.
-        if (fields.size() >= 13 && disks.contains(QString::fromLatin1(fields[2]))) {
-            const qint64 ticks = fields[12].toLongLong(&ok);
-            if (ok && ticks >= 0) out.insert(QString::fromLatin1(fields[2]), ticks);
+        if (f.size() >= 13) {
+            const auto name = QLatin1StringView(f[2].data(), f[2].size());
+            if (disks.contains(name)) {
+                bool ok = false;
+                const qint64 ticks = f[12].toLongLong(&ok);
+                if (ok && ticks >= 0) out.insert(QString(name), ticks);
+            }
         }
-    }
+        return true;
+    });
     return out;
 }
 
 CpuTicks cpuTicks(const QByteArray &stat) {
-    for (const QByteArray &line : stat.split('\n')) {
-        if (!line.startsWith("cpu ")) continue;
+    CpuTicks out;
+    eachLine(stat, [&](QByteArrayView line) {
+        if (!line.startsWith("cpu ")) return true;
         // cpu user nice system idle iowait irq softirq steal (guest time is already in user / nice).
-        const auto fields = line.simplified().split(' ');
-        if (fields.size() < 9) return {};
+        const auto f = fields(line);
+        if (f.size() < 9) return false;
         qint64 values[8];
         for (int i = 0; i < 8; ++i) {
             bool ok = false;
-            values[i] = fields[i + 1].toLongLong(&ok);
-            if (!ok || values[i] < 0) return {};
+            values[i] = f[i + 1].toLongLong(&ok);
+            if (!ok || values[i] < 0) return false;
         }
         qint64 total = 0;
         for (qint64 v : values) total += v;
-        return {total - values[3] - values[4], total};
-    }
-    return {};
+        out = {total - values[3] - values[4], total};
+        return false;
+    });
+    return out;
 }
 
 std::optional<double> cpuPercent(const CpuTicks &before, const CpuTicks &after) {
@@ -313,13 +351,13 @@ void LightingSources::sample() {
     QThreadPool::globalInstance()->start([self, generation = generation_, at, nvml = nvml_] {
         Raw raw;
         raw.temps = sysinfo::temperatureSensors();
-        raw.meminfo = readAll(QStringLiteral("/proc/meminfo"));
-        raw.diskstats = readAll(QStringLiteral("/proc/diskstats"));
-        raw.stat = readAll(QStringLiteral("/proc/stat"));
+        raw.memory = memoryPercent(readAll(QStringLiteral("/proc/meminfo")));
+        raw.cpu = cpuTicks(readAll(QStringLiteral("/proc/stat")));
         // Whole physical disks only: partitions are not in /sys/block, and loop, zram and dm devices have no device link.
         const QDir block(QStringLiteral("/sys/block"));
         for (const QString &disk : block.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name))
             if (QFileInfo::exists(block.filePath(disk) + QStringLiteral("/device"))) raw.disks.append(disk);
+        raw.diskTicks = busyTicks(readAll(QStringLiteral("/proc/diskstats")), raw.disks);
         raw.gpus = amdGpus() + nvidiaGpus(*nvml);
         raw.nvmlNeedsClose = nvml->needsClose();
         raw.nvmlSession = nvml->session();
@@ -338,21 +376,20 @@ void LightingSources::sample() {
 void LightingSources::apply(const Raw &raw, qint64 captured) {
     // Loads first, then memory (with its temperature where spd5118 / jc42 report it), disks and the other temperatures.
     QList<Source> loads, memory, disks, other;
-    const CpuTicks cpu = cpuTicks(raw.stat);
-    loads.append({QStringLiteral("cpu/usage"), tr("CPU"), tr("Load"), true, cpuPercent(cpu_, cpu)});
-    cpu_ = cpu;
+    loads.append({QStringLiteral("cpu/usage"), tr("CPU"), tr("Load"), true, cpuPercent(cpu_, raw.cpu)});
+    cpu_ = raw.cpu;
     loads.append(raw.gpus);
     if (raw.battery.present)
         loads.append({QStringLiteral("battery/charge"), tr("Battery"), tr("Charge"), true,
                       raw.battery.capacity >= 0 ? std::optional<double>(raw.battery.capacity) : std::nullopt});
-    memory.append({QStringLiteral("memory/usage"), tr("Memory"), tr("Usage"), true, memoryPercent(raw.meminfo)});
+    memory.append({QStringLiteral("memory/usage"), tr("Memory"), tr("Usage"), true, raw.memory});
     for (const auto &t : raw.temps) {
         const bool dimm = t.hardware.startsWith(QLatin1String("spd5118")) || t.hardware.startsWith(QLatin1String("jc42"));
         (dimm ? memory : other).append({t.id, dimm ? tr("Memory") + QStringLiteral(" (%1)").arg(t.hardware) : t.hardware,
                                         t.name, false, t.celsius});
     }
     // Activity: the share of the time since the last reading that the disk spent doing I/O.
-    const auto ticks = busyTicks(raw.diskstats, raw.disks);
+    const auto &ticks = raw.diskTicks;
     for (const QString &disk : raw.disks) {
         std::optional<double> busy;
         if (diskAt_ >= 0 && raw.at > diskAt_ && ticks.contains(disk) && diskTicks_.contains(disk) && ticks[disk] >= diskTicks_[disk])

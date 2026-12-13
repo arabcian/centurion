@@ -134,8 +134,11 @@ private:
     /// What a worker reads; turned into sources on the GUI thread.
     struct Raw {
         QList<sysinfo::TemperatureSensor> temps;
-        QByteArray meminfo, diskstats, stat;
+        // Summarized on the worker: the GUI thread never parses /proc text.
+        std::optional<double> memory;
+        lightingsources::CpuTicks cpu;
         QStringList disks;
+        QHash<QString, qint64> diskTicks;
         QList<lightingsources::Source> gpus;
         sysinfo::BatteryState battery;
         bool nvmlNeedsClose = false;

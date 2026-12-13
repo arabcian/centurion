@@ -93,6 +93,31 @@ int main(int argc, char **argv) {
     check(blend(qRgb(0, 0, 0), qRgb(200, 100, 50), 0.5) == qRgb(100, 50, 25) && blend(1, 2, 7) == qRgb(0, 0, 2),
           "blend is linear and clamped");
 
+    // ── /proc parsers ──
+    {
+        using namespace lightingsources;
+        const QByteArray meminfo = "MemTotal:       16000000 kB\nMemFree:  1 kB\nMemAvailable:    4000000 kB\nBuffers: 2 kB\n";
+        check(memoryPercent(meminfo) == 75.0 && memoryPercent("MemAvailable: 4000000 kB\nMemTotal:\t8000000 kB") == 50.0,
+              "memory use from MemTotal and MemAvailable, in any order");
+        check(!memoryPercent("MemTotal: 16000000 kB\n") && !memoryPercent("MemTotal: 0 kB\nMemAvailable: 0 kB\n")
+                  && !memoryPercent("MemTotal: 100 kB\nMemAvailable: -1 kB\n") && !memoryPercent("MemTotal: x kB\nMemAvailable: 1 kB\n")
+                  && !memoryPercent({}) && memoryPercent("MemTotal: 100 kB\nMemAvailable: 200 kB\n") == 0.0,
+              "missing, zero, negative or garbled memory fields are no reading; more available than total is 0 %");
+        const QByteArray stat = "cpu  100 5 50 800 20 3 2 1 9 0\ncpu0 1 1 1 1 1 1 1 1\nintr 1 2 3\nctxt 7\n";
+        const auto cpu = cpuTicks(stat);
+        check(cpu.busy == 161 && cpu.total == 981, "busy is everything but idle and iowait; guest is not counted twice");
+        check(cpuTicks("cpu0 1 1 1 1 1 1 1 1\ncpu  1 1 1 1 1 1 1 1\n").total == 8 && cpuTicks("cpu  1 2 3 4 5 6 7\n").total == -1
+                  && cpuTicks("cpu  1 2 3 -4 5 6 7 8\n").total == -1 && cpuTicks("cpu  1 2 x 4 5 6 7 8\n").total == -1
+                  && cpuTicks("intr 1\n").total == -1 && cpuTicks("cpu\t1 1 1 1 1 1 1 1\n").total == -1 && cpuTicks({}).total == -1,
+              "only the aggregate \"cpu \" line counts; short, negative or garbled lines are no reading");
+        const QByteArray disks = "   8       0 sda 1 2 3 4 5 6 7 8 9 1500 11\n 259 0 nvme0n1 1 2 3 4 5 6 7 8 0 2500 11 12 13 14 15 16 17\n"
+                                 "   8       1 sda1 1 2 3 4 5 6 7 8 0 900 11\n   7 0 loop0 1 2 3 4 5 6 7 8 0 -5 11\n 8 16 sdb 1 2\n";
+        const auto ticks = busyTicks(disks, {"sda", "nvme0n1", "loop0", "sdb", "sdc"});
+        check(ticks.size() == 2 && ticks.value("sda") == 1500 && ticks.value("nvme0n1") == 2500,
+              "io_ticks of the listed whole disks; partitions, negative counters and short lines are left out");
+        check(busyTicks(disks, {}).isEmpty() && busyTicks({}, {"sda"}).isEmpty(), "nothing listed, nothing read");
+    }
+
     // ── GPU sources ──
     check(lightingsources::percentSource("gpu/0000:01:00.0/busy") && lightingsources::percentSource("gpu/0000:01:00.0/vram")
               && !lightingsources::percentSource("gpu/0000:01:00.0/temp"),
