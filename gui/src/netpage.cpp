@@ -1566,6 +1566,7 @@ void NetPage::readConnLog() {
     QFile f{QLatin1String(CONN_LOG)};
     if (!f.open(QIODevice::ReadOnly) || f.size() < connPos_) {  // cleared or rotated: start over
         connLog_->clear();
+        ++connLogRevision_;
         connPos_ = 0;
         if (!f.isOpen()) { filterConnLog(); return; }
     }
@@ -1632,6 +1633,7 @@ void NetPage::readConnLog() {
         connLog_->setUpdatesEnabled(false);
         connLog_->setSortingEnabled(false);
         connLog_->insertTopLevelItems(0, fresh);
+        ++connLogRevision_;
         if (connLog_->topLevelItemCount() > MAX_LOG_ROWS) {  // drop the oldest, whatever the current order is
             connLog_->sortItems(0, Qt::DescendingOrder);
             while (connLog_->topLevelItemCount() > MAX_LOG_ROWS) delete connLog_->takeTopLevelItem(connLog_->topLevelItemCount() - 1);
@@ -1645,15 +1647,22 @@ void NetPage::readConnLog() {
 
 void NetPage::filterConnLog() {
     const QString needle = logFilter_->text().trimmed();
-    int shown = 0, inbound = 0;
-    for (int i = 0; i < connLog_->topLevelItemCount(); ++i) {
-        QTreeWidgetItem *it = connLog_->topLevelItem(i);
-        bool hit = needle.isEmpty();
-        for (int k = 1; k < 7 && !hit; ++k) hit = it->text(k).contains(needle, Qt::CaseInsensitive);
-        it->setHidden(!hit);
-        shown += hit;
-        inbound += hit && it->text(1).startsWith(QChar(0x2190));
+    if (connLogFilteredRevision_ != connLogRevision_ || connLogFilteredNeedle_ != needle) {
+        int shown = 0, inbound = 0;
+        for (int i = 0; i < connLog_->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *it = connLog_->topLevelItem(i);
+            bool hit = needle.isEmpty();
+            for (int k = 1; k < 7 && !hit; ++k) hit = it->text(k).contains(needle, Qt::CaseInsensitive);
+            it->setHidden(!hit);
+            shown += hit;
+            inbound += hit && it->text(1).startsWith(QChar(0x2190));
+        }
+        connLogFilteredRevision_ = connLogRevision_;
+        connLogFilteredNeedle_ = needle;
+        connLogShown_ = shown;
+        connLogInbound_ = inbound;
     }
+    const int shown = connLogShown_, inbound = connLogInbound_;
     const bool on = state_.value(QLatin1String("log_conns")).toBool(), running = state_.value(QLatin1String("running")).toBool();
     const bool active = state_.value(QLatin1String("applied")).toObject().value(QLatin1String("log_conns")).toBool();
     logInfo_->setText(QStringLiteral("%1 shown · %2 inbound · logging %3").arg(shown).arg(inbound)

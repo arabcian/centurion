@@ -161,6 +161,10 @@ private:
     QHash<QString, QTreeWidgetItem *> rows_;  // block log: program|proto|dst|port → row
     QHash<QString, QJsonObject> whois_;       // address → registry answer, for this session
     qint64 logPos_ = 0, connPos_ = 0;
+    // Connection log: rows change only in readConnLog; the filter pass reruns when they or the filter text changed.
+    quint64 connLogRevision_ = 0, connLogFilteredRevision_ = ~quint64(0);
+    QString connLogFilteredNeedle_;
+    int connLogShown_ = 0, connLogInbound_ = 0;
     QElapsedTimer lastAlert_;
     bool busy_ = false, viaRoot_ = false;
 };
