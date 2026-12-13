@@ -21,6 +21,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <cerrno>
+#include <optional>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -258,9 +259,18 @@ exit ${CENTURION_TEST_INSPECT:-0}
 )");
 
     CHECK(ScreenPortal::toolFound());
-    CHECK(ScreenPortal::pluginFound());
+    const auto plugin = [] {
+        std::optional<bool> answer;
+        QObject context;
+        ScreenPortal::checkPlugin(&context, [&answer](bool found) { answer = found; });
+        QElapsedTimer waited;
+        waited.start();
+        while (!answer && waited.elapsed() < 10000) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        return answer;
+    };
+    CHECK(plugin() == std::optional<bool>(true));
     qputenv("CENTURION_TEST_INSPECT", "1");
-    CHECK(!ScreenPortal::pluginFound());
+    CHECK(plugin() == std::optional<bool>(false));
     qunsetenv("CENTURION_TEST_INSPECT");
 
     ScreenPortal portal;

@@ -29,6 +29,7 @@
 #include <QStandardPaths>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <utility>
 #include <algorithm>
 #include <iterator>
 #ifdef CENTURION_SCREEN_CAPTURE
@@ -107,6 +108,11 @@ bool waylandSession() {
 bool portalCapture() {
     return waylandSession() && qEnvironmentVariable("CENTURION_SCREEN_BACKEND") != QStringLiteral("qt")
         && ScreenPortal::toolFound();
+}
+
+// Qt's own capture works only where Qt itself runs on Wayland (not offscreen, not XWayland).
+bool qtCaptureUsable() {
+    return QtScreenCapture && QGuiApplication::platformName().startsWith(QStringLiteral("wayland"));
 }
 }
 
@@ -243,8 +249,40 @@ bool ReactiveLighting::screenAvailable() const {
     const auto platform = QGuiApplication::platformName();
     if (platform == QStringLiteral("xcb") && qEnvironmentVariable("XDG_SESSION_TYPE") != QStringLiteral("wayland"))
         return QGuiApplication::primaryScreen() != nullptr;
-    if (portalCapture()) return true;
-    return QtScreenCapture && platform.startsWith(QStringLiteral("wayland"));
+    if (portalCapture() && pipewire_ != Plugin::Missing) return true;
+    return qtCaptureUsable();
+}
+
+// Before a screen effect replaces anything on Wayland: is the portal client's GStreamer element there?
+// True while that is being checked (the effect starts from the answer, unless another choice came first).
+bool ReactiveLighting::awaitPortalCheck(Mode mode, bool choice) {
+    if (!usesScreen(mode) || !portalCapture() || pipewire_ == Plugin::Found || pipewire_ == Plugin::Missing) return false;
+    probeFor_ = mode;
+    probeChoice_ = choice;
+    status_ = tr("Checking screen capture support…");
+    Q_EMIT changed();
+    if (pipewire_ == Plugin::Checking) return true;
+    pipewire_ = Plugin::Checking;
+    ScreenPortal::checkPlugin(this, [this](bool found) {
+        const Mode wanted = std::exchange(probeFor_, Mode::Off);
+        // Another choice came in meanwhile: the answer is dropped and starts nothing.
+        if (wanted == Mode::Off) {
+            pipewire_ = Plugin::Unknown;
+            return;
+        }
+        pipewire_ = found ? Plugin::Found : Plugin::Missing;
+        if (!screenAvailable()) {
+            // The running effect and the saved choice stay as they are.
+            if (!probeChoice_) restoreAttempts_ = 0;
+            status_ = tr("Screen capture on Wayland needs the GStreamer PipeWire plugin (pipewiresrc).");
+            Q_EMIT changed();
+            return;
+        }
+        status_.clear();
+        if (probeChoice_) select(wanted);
+        else start(wanted);
+    });
+    return true;
 }
 
 QList<QPair<ReactiveLighting::Mode, QString>> ReactiveLighting::modes() const {
@@ -574,6 +612,8 @@ void ReactiveLighting::select(Mode mode) {
     restore_.stop();
     restoreAttempts_ = 0;
     pending_ = Mode::Off;
+    probeFor_ = Mode::Off;  // a later choice wins over one still waiting for the capture check
+    if (mode != mode_ && awaitPortalCheck(mode, true)) return;
     // Another input: the running effect stops (the keyboard gets its stored effect back for a moment) and
     // the new one starts once the helper has exited.
     const bool sameInput = (usesAudio(mode_) && usesAudio(mode)) || (usesScreen(mode_) && usesScreen(mode));
@@ -615,6 +655,7 @@ void ReactiveLighting::remember(Mode mode) {
 
 void ReactiveLighting::start(Mode mode) {
     if (mode == Mode::Off) {
+        probeFor_ = Mode::Off;
         if (mode_ != Mode::Off) stop({});
         return;
     }
@@ -630,6 +671,7 @@ void ReactiveLighting::start(Mode mode) {
         Q_EMIT changed();
         return;
     }
+    if (awaitPortalCheck(mode, false)) return;
     // A missing tool or capture support does not come back by retrying a restore.
     const QString parec = usesAudio(mode) ? audioTool() : QString();
     if (usesAudio(mode) && parec.isEmpty()) {
@@ -643,8 +685,8 @@ void ReactiveLighting::start(Mode mode) {
         return;
     }
     // The portal client needs GStreamer's PipeWire element; without it Qt's capture is the fallback.
-    const bool portal = usesScreen(mode) && portalCapture() && ScreenPortal::pluginFound();
-    if (usesScreen(mode) && portalCapture() && !portal && !QtScreenCapture) {
+    const bool portal = usesScreen(mode) && portalCapture() && pipewire_ == Plugin::Found;
+    if (usesScreen(mode) && portalCapture() && !portal && !qtCaptureUsable()) {
         restoreAttempts_ = 0;
         stop(tr("Screen capture on Wayland needs the GStreamer PipeWire plugin (pipewiresrc)."));
         return;

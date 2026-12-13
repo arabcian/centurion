@@ -106,6 +106,33 @@ int main(int argc, char **argv) {
     check(lightingsources::percentOf(2, 8) == 25.0 && lightingsources::percentOf(9, 8) == 100.0
               && !lightingsources::percentOf(1, 0) && !lightingsources::percentOf(-1, 8),
           "percentOf clamps and refuses a missing total");
+    {
+        // NVML: a failed open is not final. The fake library fails init while the variable is set.
+        const char *slot = "0000:01:00.0";
+        qputenv("CENTURION_FAKE_NVML_FAIL", "1");
+        lightingsources::Nvml nvml;
+        check(!nvml.read(slot) && nvml.needsClose(), "a failed NVML open is reported and still needs a close");
+        qunsetenv("CENTURION_FAKE_NVML_FAIL");
+        check(!nvml.read(slot), "within the retry interval a failed open is not tried again");
+        // Sampling paused: the close clears the failure, and the next demand reaches the device.
+        nvml.closeIf(nvml.session());
+        const auto resumed = nvml.read(slot);
+        check(resumed && resumed->busy == 42.0 && resumed->temp == 61.0, "after the pause NVML is opened again");
+        // A close queued before sampling resumed does not end the session in use.
+        const quint64 queued = nvml.session();
+        check(nvml.read(slot).has_value(), "NVML reads while open");
+        nvml.closeIf(queued);
+        check(nvml.needsClose(), "a stale close leaves the new session open");
+    }
+    {
+        // Uninterrupted demand: the failure is retried after the interval.
+        qputenv("CENTURION_FAKE_NVML_FAIL", "1");
+        const char *slot = "0000:01:00.0";
+        lightingsources::Nvml retrying(0);
+        check(!retrying.read(slot), "the first open fails");
+        qunsetenv("CENTURION_FAKE_NVML_FAIL");
+        check(retrying.read(slot).has_value(), "a continuing demand retries a failed open after the interval");
+    }
     check(lightingsources::dgpuOnly({"nvidia"}) && lightingsources::dgpuOnly({"nvidia", "nvidia"}),
           "only the NVIDIA driver runs a display: dGPU mode");
     check(!lightingsources::dgpuOnly({"amdgpu", "nvidia"}) && !lightingsources::dgpuOnly({"i915", "nvidia"})

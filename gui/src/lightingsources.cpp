@@ -89,66 +89,64 @@ bool dgpuOnly(const QStringList &displayDrivers) {
         && std::all_of(displayDrivers.cbegin(), displayDrivers.cend(), [](const QString &d) { return d == QLatin1String("nvidia"); });
 }
 
-// NVML (libnvidia-ml, loaded at run time). Opened by a sampling worker the first time an NVIDIA GPU is read and
-// closed once sampling pauses: an open NVML keeps /dev/nvidia* open. After a failed open it is not tried again
-// until close().
-class Nvml {
-public:
-    struct Reading {
-        std::optional<double> busy, vram, temp;
-    };
-    ~Nvml() { close(); }
-    /// The GPU at PCI address `slot`; nothing when NVML cannot be opened.
-    std::optional<Reading> read(const QString &slot) {
-        const QMutexLocker lock(&mutex_);
-        if (!open()) return std::nullopt;
-        Reading r;
-        void *device = nullptr;
-        if (byBusId_(slot.toLatin1().constData(), &device) != 0) return r;
-        struct { unsigned gpu, memory; } utilization{};          // nvmlUtilization_t
-        struct { unsigned long long total, free, used; } memory{};  // nvmlMemory_t
-        unsigned celsius = 0;
-        if (utilization_(device, &utilization) == 0) r.busy = utilization.gpu;
-        if (memory_(device, &memory) == 0) r.vram = percentOf(qint64(memory.used), qint64(memory.total));
-        if (temperature_(device, 0 /* NVML_TEMPERATURE_GPU */, &celsius) == 0) r.temp = celsius;
-        return r;
-    }
-    bool isOpen() {
-        const QMutexLocker lock(&mutex_);
-        return open_;
-    }
-    void close() {
-        const QMutexLocker lock(&mutex_);
-        if (open_) shutdown_();
-        open_ = failed_ = false;
-        if (library_.isLoaded()) library_.unload();
-    }
+std::optional<Nvml::Reading> Nvml::read(const QString &slot) {
+    const QMutexLocker lock(&mutex_);
+    ++session_;
+    if (!open()) return std::nullopt;
+    Reading r;
+    void *device = nullptr;
+    if (byBusId_(slot.toLatin1().constData(), &device) != 0) return r;
+    struct { unsigned gpu, memory; } utilization{};          // nvmlUtilization_t
+    struct { unsigned long long total, free, used; } memory{};  // nvmlMemory_t
+    unsigned celsius = 0;
+    if (utilization_(device, &utilization) == 0) r.busy = utilization.gpu;
+    if (memory_(device, &memory) == 0) r.vram = percentOf(qint64(memory.used), qint64(memory.total));
+    if (temperature_(device, 0 /* NVML_TEMPERATURE_GPU */, &celsius) == 0) r.temp = celsius;
+    return r;
+}
 
-private:
-    bool open() {
-        if (open_ || failed_) return open_;
-        library_.setFileNameAndVersion(QStringLiteral("nvidia-ml"), 1);
-        const auto init = reinterpret_cast<int (*)()>(library_.resolve("nvmlInit_v2"));
-        shutdown_ = reinterpret_cast<int (*)()>(library_.resolve("nvmlShutdown"));
-        byBusId_ = reinterpret_cast<int (*)(const char *, void **)>(library_.resolve("nvmlDeviceGetHandleByPciBusId_v2"));
-        utilization_ = reinterpret_cast<int (*)(void *, void *)>(library_.resolve("nvmlDeviceGetUtilizationRates"));
-        memory_ = reinterpret_cast<int (*)(void *, void *)>(library_.resolve("nvmlDeviceGetMemoryInfo"));
-        temperature_ = reinterpret_cast<int (*)(void *, unsigned, unsigned *)>(library_.resolve("nvmlDeviceGetTemperature"));
-        open_ = init && shutdown_ && byBusId_ && utilization_ && memory_ && temperature_ && init() == 0;
-        failed_ = !open_;
-        if (failed_ && library_.isLoaded()) library_.unload();
-        return open_;
-    }
+bool Nvml::needsClose() {
+    const QMutexLocker lock(&mutex_);
+    return open_ || failed_;
+}
 
-    QMutex mutex_;
-    QLibrary library_;
-    bool open_ = false, failed_ = false;
-    int (*shutdown_)() = nullptr;
-    int (*byBusId_)(const char *, void **) = nullptr;
-    int (*utilization_)(void *, void *) = nullptr;
-    int (*memory_)(void *, void *) = nullptr;
-    int (*temperature_)(void *, unsigned, unsigned *) = nullptr;
-};
+quint64 Nvml::session() {
+    const QMutexLocker lock(&mutex_);
+    return session_;
+}
+
+void Nvml::close() {
+    const QMutexLocker lock(&mutex_);
+    closeLocked();
+}
+
+void Nvml::closeIf(quint64 session) {
+    const QMutexLocker lock(&mutex_);
+    if (session == session_) closeLocked();
+}
+
+void Nvml::closeLocked() {
+    if (open_) shutdown_();
+    open_ = failed_ = false;
+    if (library_.isLoaded()) library_.unload();
+}
+
+bool Nvml::open() {
+    const qint64 now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (open_ || (failed_ && now - failedAt_ < retryMs_)) return open_;
+    library_.setFileNameAndVersion(QStringLiteral("nvidia-ml"), 1);
+    const auto init = reinterpret_cast<int (*)()>(library_.resolve("nvmlInit_v2"));
+    shutdown_ = reinterpret_cast<int (*)()>(library_.resolve("nvmlShutdown"));
+    byBusId_ = reinterpret_cast<int (*)(const char *, void **)>(library_.resolve("nvmlDeviceGetHandleByPciBusId_v2"));
+    utilization_ = reinterpret_cast<int (*)(void *, void *)>(library_.resolve("nvmlDeviceGetUtilizationRates"));
+    memory_ = reinterpret_cast<int (*)(void *, void *)>(library_.resolve("nvmlDeviceGetMemoryInfo"));
+    temperature_ = reinterpret_cast<int (*)(void *, unsigned, unsigned *)>(library_.resolve("nvmlDeviceGetTemperature"));
+    open_ = init && shutdown_ && byBusId_ && utilization_ && memory_ && temperature_ && init() == 0;
+    failed_ = !open_;
+    if (failed_) failedAt_ = now;
+    if (failed_ && library_.isLoaded()) library_.unload();
+    return open_;
+}
 
 } // namespace lightingsources
 
@@ -292,9 +290,10 @@ void LightingSources::sample() {
     if (sampling_) return;
     if (!wanted()) {
         // Nobody needs the readings: let NVML go (on a worker, its shutdown takes a moment).
-        if (nvmlOpen_) {
-            nvmlOpen_ = false;
-            QThreadPool::globalInstance()->start([nvml = nvml_] { nvml->close(); });
+        // A failed open is let go as well, so the next demand tries NVML again at once.
+        if (nvmlNeedsClose_) {
+            nvmlNeedsClose_ = false;
+            QThreadPool::globalInstance()->start([nvml = nvml_, session = nvmlSession_] { nvml->closeIf(session); });
         }
         return;
     }
@@ -322,13 +321,15 @@ void LightingSources::sample() {
         for (const QString &disk : block.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name))
             if (QFileInfo::exists(block.filePath(disk) + QStringLiteral("/device"))) raw.disks.append(disk);
         raw.gpus = amdGpus() + nvidiaGpus(*nvml);
-        raw.nvmlOpen = nvml->isOpen();
+        raw.nvmlNeedsClose = nvml->needsClose();
+        raw.nvmlSession = nvml->session();
         raw.battery = sysinfo::batteryState();
         raw.at = steadyMs();
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, raw, generation, at] {
             if (!self) return;
             self->sampling_ = false;
-            self->nvmlOpen_ = raw.nvmlOpen;
+            self->nvmlNeedsClose_ = raw.nvmlNeedsClose;
+            self->nvmlSession_ = raw.nvmlSession;
             if (self->generation_ == generation && self->now() - at <= StaleMs) self->apply(raw, at);
         });
     });

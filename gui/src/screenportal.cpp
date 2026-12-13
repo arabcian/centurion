@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
+#include <QTimer>
 #include <algorithm>
 #include <cstring>
 #include <fcntl.h>
@@ -115,20 +116,27 @@ bool ScreenPortal::toolFound() {
     return !QStandardPaths::findExecutable(QStringLiteral("gst-launch-1.0")).isEmpty();
 }
 
-bool ScreenPortal::pluginFound() {
+void ScreenPortal::checkPlugin(QObject *context, std::function<void(bool)> done) {
     const QString inspect = QStandardPaths::findExecutable(QStringLiteral("gst-inspect-1.0"));
     // Without gst-inspect the element cannot be checked here; gst-launch reports it when it is missing.
-    if (inspect.isEmpty()) return true;
-    QProcess process;
-    consolelog::watch(&process);
-    process.setProcessChannelMode(QProcess::MergedChannels);
-    process.start(inspect, {QStringLiteral("--exists"), QStringLiteral("pipewiresrc")}, QIODevice::ReadOnly);
-    if (!process.waitForFinished(8000)) {
-        process.kill();
-        process.waitForFinished(500);
-        return false;
+    if (inspect.isEmpty()) {
+        QTimer::singleShot(0, context, [done] { done(true); });
+        return;
     }
-    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+    auto *process = new QProcess(context);
+    consolelog::watch(process);
+    process->setProcessChannelMode(QProcess::MergedChannels);
+    QTimer::singleShot(8000, process, [process] { process->kill(); });
+    QObject::connect(process, &QProcess::finished, process, [process, done](int code, QProcess::ExitStatus status) {
+        process->deleteLater();
+        done(status == QProcess::NormalExit && code == 0);
+    });
+    QObject::connect(process, &QProcess::errorOccurred, process, [process, done](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;
+        process->deleteLater();
+        done(false);
+    });
+    process->start(inspect, {QStringLiteral("--exists"), QStringLiteral("pipewiresrc")}, QIODevice::ReadOnly);
 }
 
 QString ScreenPortal::tokenPath() {

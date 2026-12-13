@@ -171,6 +171,10 @@ int main(int argc, char **argv) {
         return settings.value(QStringLiteral("lighting/live_mode")).toString();
     };
     qputenv("PATH", testDirectory.toUtf8() + ':' + qgetenv("PATH"));
+    // Screen capture support must not follow the desktop session the tests happen to run in: an X11 session
+    // under the offscreen platform has none; the Wayland portal case below sets its own environment.
+    qputenv("XDG_SESSION_TYPE", "x11");
+    qunsetenv("CENTURION_SCREEN_BACKEND");
     qputenv("CENTURION_TEST_LIGHTING_DIR", testDirectory.toUtf8());
     script("parec", R"(#!/usr/bin/python3
 import os, pathlib, sys, time
@@ -456,6 +460,34 @@ print('{"ok":true,"frames":1}', flush=True)
     select->choose("Screen color sync");
     check(select->current() == "Audio reactive", "an effect this computer cannot capture does not replace the running one");
     check(saved() == "audio", "a refused choice is not remembered");
+    {
+        // Wayland with the portal client (gst-launch) but without GStreamer's pipewiresrc, and no usable Qt
+        // capture (offscreen): the audio effect keeps running and stays the saved choice.
+        qputenv("XDG_SESSION_TYPE", "wayland");
+        script("gst-launch-1.0", "#!/bin/sh\nexit 0\n");
+        script("gst-inspect-1.0", "#!/bin/sh\nsleep \"${CENTURION_TEST_INSPECT_DELAY:-0}\"\nexit \"${CENTURION_TEST_INSPECT:-1}\"\n");
+        // A slow check, and another choice before its answer: the late answer (here "installed") starts nothing.
+        qputenv("CENTURION_TEST_INSPECT", "0");
+        qputenv("CENTURION_TEST_INSPECT_DELAY", "1");
+        select->choose("Screen color sync");
+        select->choose("Sound loom");
+        waitFor([] { return false; }, 1800);
+        check(select->current() == "Sound loom" && !QFile::exists(eofPath) && saved() == "sound-loom",
+              "a capture check overtaken by another choice starts nothing");
+        select->choose("Audio reactive");
+        // The plugin is missing: nothing is stopped before that is known.
+        qputenv("CENTURION_TEST_INSPECT", "1");
+        qputenv("CENTURION_TEST_INSPECT_DELAY", "0");
+        select->choose("Screen color sync");
+        waitFor([] { return false; }, 800);
+        check(select->current() == "Audio reactive" && !QFile::exists(eofPath) && saved() == "audio",
+              "a screen effect without pipewiresrc does not stop the running audio effect");
+        qputenv("XDG_SESSION_TYPE", "x11");
+        qunsetenv("CENTURION_TEST_INSPECT");
+        qunsetenv("CENTURION_TEST_INSPECT_DELAY");
+        QFile::remove(testDirectory + "/gst-launch-1.0");
+        QFile::remove(testDirectory + "/gst-inspect-1.0");
+    }
     access.release();
     check(!select->enabled() && !rotation->isEnabled() && !audioAction->isEnabled() && live.actions().first()->isEnabled(),
           "releasing rights locks effect changes but still offers Off");

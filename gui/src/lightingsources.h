@@ -7,7 +7,9 @@
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QHash>
+#include <QLibrary>
 #include <QList>
+#include <QMutex>
 #include <QObject>
 #include <QPointer>
 #include <QStringList>
@@ -43,7 +45,44 @@ std::optional<double> percentOf(qint64 used, qint64 total);
 /// switched off or has no driver), so the NVIDIA GPU runs the displays and is awake anyway. `displayDrivers` are
 /// the names of the bound drivers.
 bool dgpuOnly(const QStringList &displayDrivers);
-class Nvml;
+// NVML (libnvidia-ml, loaded at run time). Opened by a sampling worker the first time an NVIDIA GPU is read and
+// closed once sampling pauses: an open NVML keeps /dev/nvidia* open. A failed open is tried again after RetryMs
+// while sampling goes on, and at once after close().
+class Nvml {
+public:
+    struct Reading {
+        std::optional<double> busy, vram, temp;
+    };
+    static constexpr qint64 RetryMs = 30000;
+    explicit Nvml(qint64 retryMs = RetryMs) : retryMs_(retryMs) {}
+    ~Nvml() { close(); }
+    Nvml(const Nvml &) = delete;
+    Nvml &operator=(const Nvml &) = delete;
+    /// The GPU at PCI address `slot`; nothing when NVML cannot be opened.
+    std::optional<Reading> read(const QString &slot);
+    /// Open, or failed (a failure is remembered until close()): either way sampling's end should close it.
+    bool needsClose();
+    /// Counts reads: a close queued when sampling paused carries the count it saw.
+    quint64 session();
+    void close();
+    /// close() unless a read came after `session` was taken: a late close never ends a session in use again.
+    void closeIf(quint64 session);
+
+private:
+    bool open();
+    void closeLocked();
+
+    QMutex mutex_;
+    QLibrary library_;
+    bool open_ = false, failed_ = false;
+    qint64 failedAt_ = 0, retryMs_ = RetryMs;
+    quint64 session_ = 0;
+    int (*shutdown_)() = nullptr;
+    int (*byBusId_)(const char *, void **) = nullptr;
+    int (*utilization_)(void *, void *) = nullptr;
+    int (*memory_)(void *, void *) = nullptr;
+    int (*temperature_)(void *, unsigned, unsigned *) = nullptr;
+};
 /// A reading this source can really give: 0–100 % or a plausible temperature.
 bool valid(const std::optional<double> &value, bool percent);
 
@@ -99,7 +138,8 @@ private:
         QStringList disks;
         QList<lightingsources::Source> gpus;
         sysinfo::BatteryState battery;
-        bool nvmlOpen = false;
+        bool nvmlNeedsClose = false;
+        quint64 nvmlSession = 0;
         qint64 at = 0;  // steady clock, ms
     };
     bool wanted() const;
@@ -120,5 +160,6 @@ private:
     lightingsources::Battery battery_;
     /// Used by one sampling worker at a time; closed once sampling pauses.
     std::shared_ptr<lightingsources::Nvml> nvml_;
-    bool nvmlOpen_ = false;
+    bool nvmlNeedsClose_ = false;
+    quint64 nvmlSession_ = 0;
 };

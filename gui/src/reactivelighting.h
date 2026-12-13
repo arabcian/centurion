@@ -52,6 +52,7 @@ private:
     void finishShutdown();
     QString audioTool() const;
     bool screenAvailable() const;
+    bool awaitPortalCheck(Mode mode, bool choice);
     bool modeAvailable(Mode mode) const;
     bool canSelect(Mode mode) const;
     void startPending();
@@ -100,6 +101,13 @@ private:
     /// An effect that needs another input than the running one: started once the running one has stopped.
     Mode pending_ = Mode::Off;
     int restoreAttempts_ = 0;
+    /// GStreamer's pipewiresrc, which the Wayland portal client needs: checked once, without blocking, before
+    /// the first screen effect replaces anything. `probeFor_` is the effect waiting for it (Off once another
+    /// choice came in: the answer then starts nothing), `probeChoice_` whether it was chosen or restored.
+    enum class Plugin { Unknown, Checking, Found, Missing };
+    Plugin pipewire_ = Plugin::Unknown;
+    Mode probeFor_ = Mode::Off;
+    bool probeChoice_ = false;
     quint64 streamSession_ = 0; // Lighting access session that authorized start.
     bool userStream_ = false;
 };

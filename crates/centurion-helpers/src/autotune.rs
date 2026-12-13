@@ -4147,10 +4147,24 @@ mod tests {
         // Firmware-derived: c = min(1, 25 / (0.3 * 40)) = 1, eps 0.35, k = 0.35 * 40 / 175 = 0.08 -> +0.6 * 0.08.
         assert!((assumed.power - (w.power + 0.6 * 0.35 * 40.0 / 175.0)).abs() < 1e-9, "{assumed:?} {notes:?}");
         assert!(notes.iter().any(|n| n.contains("assumed")));
-        let mut p2 = tradeoff_signature(0.15, -0.25);
-        p2.calibration.as_mut().unwrap().coupling = Some(json!({"c": 0.8, "eps": 0.5, "cpu_w": 50.0, "gpu_w": 170.0, "reliable": true}));
-        let measured = measurement_frame(Goal::Gaming, &p2, w, &mut Vec::new());
-        assert!((measured.power - (w.power + 0.6 * 0.8 * 0.5 * 50.0 / 170.0)).abs() < 1e-9);
+        // A coupling measured in this context replaces the firmware estimate.
+        let coupled = |context: Value| {
+            let mut p = tradeoff_signature(0.15, -0.25);
+            p.calibration.as_mut().unwrap().coupling = Some(json!({"c": 0.8, "eps": 0.5, "cpu_w": 50.0, "gpu_w": 170.0, "reliable": true, "context": context}));
+            let mut notes = Vec::new();
+            (measurement_frame(Goal::Gaming, &p, w, &mut notes).power, notes)
+        };
+        let here = |profile: &str, ppab: i64, adapter: Value| json!({"profile": profile, "power": "ac",
+            "limits": {"gpu_nv_ctgp": 150, "gpu_nv_ppab": ppab}, "adapter": adapter});
+        let (measured, _) = coupled(here("performance", 25, Value::Null));
+        assert!((measured - (w.power + 0.6 * 0.8 * 0.5 * 50.0 / 170.0)).abs() < 1e-9);
+        // Measured in another profile, with another Dynamic Boost, on a USB-C adapter, or before contexts were
+        // recorded: the firmware estimate stands, with a note why.
+        for other in [here("quiet", 25, Value::Null), here("performance", 10, Value::Null), here("performance", 25, json!("usb-c 100 W")), Value::Null] {
+            let (power, notes) = coupled(other.clone());
+            assert!((power - assumed.power).abs() < 1e-9, "{other}");
+            assert!(notes.iter().any(|n| n.contains("another profile")), "{other} {notes:?}");
+        }
         // No credit: desktop (budget 0), on battery, without an NVIDIA dGPU.
         assert_eq!(measurement_frame(Goal::Desktop, &p, Weights::for_goal(Goal::Desktop), &mut Vec::new()).power, Weights::for_goal(Goal::Desktop).power);
         let mut p3 = tradeoff_signature(0.15, -0.25);

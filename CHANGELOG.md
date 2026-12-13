@@ -122,6 +122,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   Reactive keys; the lamp layout cache (`lighting/lamp_layout`) is now kept by the live lighting controller.
 
 ### Fixed
+- Optimizations: restoring some keys while a game runs no longer ends its session when the saved originals run out; a
+  failed irqbalance or nvidia-powerd restart keeps its mark and is retried by the next restore (without holding the
+  restore open). The pressure guard claims its keys under the tuning lock with the values written at that moment: a
+  later apply takes over exactly the keys it wrote, an older guard never restores them, and no process is signalled
+  by PID. Only a restore that read back counts as a guard rollback; pressure events and failed restores are recorded
+  apart (older outcome records are kept as they are).
+- AMD GPU trials: a rollback with failed or unverified fields stays pending: its backup is kept, a new trial is
+  refused, Revert retries only those fields, Reset to stock gives up on them. The rollback worker retries a busy card
+  lock instead of exiting, and the sleep hook also recovers expired trials.
+- Calibration: nvidia-smi is bounded in time during the CPU-GPU coupling, which now stops on Ctrl+C and records the
+  profile, power source, limits, adapter and GPU it ran in (autotune uses it only there); its summary pairs the GPU
+  readings with the right CPU state. A signature that cannot be saved ends the session with an error. The storage
+  suite's daily write budget is reserved on disk before each run, so an interrupted session still counts its writes.
+- Resource Reactive: NVIDIA load, VRAM and temperature come back after a failed NVML start. Live effects: on Wayland a
+  screen effect checks GStreamer's pipewiresrc in the background before it stops the running effect; a missing plugin
+  keeps the running effect and the saved choice.
 - Runtime Diagnostics: its command runs are watched by the console log like every other process (the GUI CI job failed
   on it), the reports are sampled on the thread pool instead of freezing the window (every 5 s with Live), and a trace
   capture that never cleaned up no longer blocks every later capture until a reboot.

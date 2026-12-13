@@ -31,8 +31,9 @@ public:
 
     /// gst-launch-1.0 is installed (cheap: a PATH lookup).
     static bool toolFound();
-    /// GStreamer's pipewiresrc element is installed (runs gst-inspect-1.0, about 0.1 s).
-    static bool pluginFound();
+    /// Checks without blocking whether GStreamer's pipewiresrc element is installed (gst-inspect-1.0, at most 8 s)
+    /// and calls `done` with the answer in `context`'s thread; not at all once `context` is gone.
+    static void checkPlugin(QObject *context, std::function<void(bool)> done);
     /// Where the restore token is kept: <config>/centurion/screen-restore-token, owner-only.
     static QString tokenPath();
 

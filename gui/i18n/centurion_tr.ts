@@ -29524,6 +29524,10 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
             <translation>Yeni ayarlar deneniyor. Süre dolduğunda yardımcı program önceki ayarları geri yükleyecek.</translation>
         </message>
         <message>
+            <source>Some previous GPU settings could not be restored. Revert again, or reset the card to stock.</source>
+            <translation>Önceki GPU ayarlarının bir kısmı geri yüklenemedi. Yeniden geri alın ya da kartı fabrika ayarlarına sıfırlayın.</translation>
+        </message>
+        <message>
             <source>Testing new settings — reverting in %1 s unless you keep them.</source>
             <translation>Yeni ayarlar deneniyor. Ayarları korumazsanız %1 sn sonra önceki ayarlar geri yüklenecek.</translation>
         </message>
@@ -33855,6 +33859,10 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     <message>
         <source>%1 Trying again…</source>
         <translation>%1 Yeniden deneniyor…</translation>
+    </message>
+    <message>
+        <source>Checking screen capture support…</source>
+        <translation>Ekran yakalama desteği denetleniyor…</translation>
     </message>
     <message>
         <source>Screen capture on Wayland needs the GStreamer PipeWire plugin (pipewiresrc).</source>

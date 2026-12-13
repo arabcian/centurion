@@ -7,6 +7,7 @@
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDialog>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QGroupBox>
@@ -80,17 +81,30 @@ int main(int argc, char **argv) {
     CHECK(bar.viewRange().first == 0 && bar.viewRange().second == 2);
 
     QString csvPath = tmp.filePath(QStringLiteral("samples.csv"));
+    // Answers the export's file dialog: once it is visible, and again until accept() has closed it. Past the
+    // deadline the dialog is rejected and the export reported, instead of the test hanging on it.
     QTimer picker;
+    QElapsedTimer pickerClock;
+    QStringList unanswered;
     QObject::connect(&picker, &QTimer::timeout, &app, [&] {
         auto *dialog = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
-        if (!dialog) return;
-        picker.stop();
+        if (pickerClock.elapsed() > 10000) {
+            picker.stop();
+            if (dialog) dialog->reject();
+            unanswered << csvPath;
+            return;
+        }
+        if (!dialog || !dialog->isVisible()) return;
         dialog->selectFile(csvPath);
         static_cast<QDialog *>(dialog)->accept();
+        if (!dialog->isVisible()) picker.stop();
     });
     QList<QStringList> csvRows(5000, {QStringLiteral("=text,\"quoted\""), QStringLiteral("-3.5")});
+    pickerClock.start();
     picker.start(5);
     chartdata::exportRows(&bar, QStringLiteral("label,value"), csvRows, 1);
+    if (!unanswered.isEmpty()) std::fprintf(stderr, "file dialog not answered for %s\n", qPrintable(unanswered.join(", ")));
+    CHECK(unanswered.isEmpty());
     QFile csv(csvPath);
     CHECK(csv.open(QIODevice::ReadOnly));
     CHECK(csv.readLine() == "label,value\n");
@@ -147,11 +161,14 @@ int main(int argc, char **argv) {
             }
             menu->close();
         });
+        pickerClock.start();
         picker.start(5);
         const QPoint anchor(1, 1);
         QContextMenuEvent menuEvent(QContextMenuEvent::Keyboard, anchor, days.mapToGlobal(anchor));
         QCoreApplication::sendEvent(&days, &menuEvent);
         picker.stop();
+        if (!unanswered.isEmpty()) std::fprintf(stderr, "file dialog not answered for %s\n", qPrintable(unanswered.join(", ")));
+        CHECK(unanswered.isEmpty());
         QFile log(csvPath);
         CHECK(log.open(QIODevice::ReadOnly));
         CHECK(log.readLine() == "date,event_kind,count\n");
