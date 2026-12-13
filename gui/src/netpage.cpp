@@ -1,4 +1,6 @@
 #include "netpage.h"
+#include "blacklistmodel.h"
+#include "blocklog.h"
 #include "consolelog.h"
 
 #include "blocklistsubs.h"
@@ -34,7 +36,6 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFileSystemWatcher>
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QGuiApplication>
@@ -85,9 +86,7 @@
 #include <unistd.h>
 #include <pwd.h>
 
-static constexpr int POLL_MS = 3000, MAX_BLOCK_ROWS = 1000, ALERT_GAP_MS = 10000;
-static const char *const LOG_DIR = "/var/log/centurion";
-static const char *const LOG_FILE = "/var/log/centurion/netguard.log";
+static constexpr int POLL_MS = 3000;
 static const char *const CONN_LOG = "/var/log/centurion/connections.log";
 static constexpr int LOG_TAB = 2, MAX_LOG_ROWS = 3000, TRAFFIC_DAYS_SHOWN = 30;
 static constexpr qint64 LOG_TAIL = 512 * 1024;  // of an existing log, only the end is loaded
@@ -260,7 +259,7 @@ static std::optional<wifiage::Ranges> wifiRange(const QJsonObject &network) {
     return wifiage::Ranges{*range, std::nullopt};
 }
 
-NetPage::NetPage(QWidget *parent) : QWidget(parent) {
+NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLog_(blockLog) {
     // Nothing of this page (connections, logs, rules, Wi-Fi, firewall) is shown, read or polled until the window is unlocked.
     stack_ = new QStackedLayout(this);
     stack_->setContentsMargins(0, 0, 0, 0);
@@ -425,9 +424,15 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
                          "Matched on the program's executable: a full path, a folder ending in /, or a bare file name.\n"
                          "A script run by an interpreter (python, node, bash) shows as that interpreter: block it by its full path only\n"
                          "if every script it runs may go offline. Wine / .exe programs are handled by the Wine guard and its whitelist."));
-    bl_ = makeTree({QString()});
+    bl_ = new QTreeView;
+    blModel_ = new BlacklistModel(bl_);
+    bl_->setModel(blModel_);
     bl_->setHeaderHidden(true);
     bl_->setRootIsDecorated(true);
+    bl_->setAlternatingRowColors(true);
+    bl_->setUniformRowHeights(true);
+    bl_->header()->setStretchLastSection(true);
+    bl_->setContextMenuPolicy(Qt::CustomContextMenu);
     bl_->setSelectionMode(QAbstractItemView::ExtendedSelection);
     auto column = [&](const char *title, const char *hint, QWidget *list, QLineEdit *&edit) {
         auto *col = new QVBoxLayout;
@@ -925,8 +930,8 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
     connect(bClearL, &QPushButton::clicked, this, [this] {
         if (QMessageBox::question(this, "Clear log", "Delete the connection log?") == QMessageBox::Yes) runRoot({{"op", "clear_conn_log"}}, false);
     });
-    connect(filter_, &QLineEdit::textChanged, this, &NetPage::showConns);
-    connect(listening_, &QCheckBox::toggled, this, &NetPage::showConns);
+    connect(filter_, &QLineEdit::textChanged, this, [this] { filterConns(); });
+    connect(listening_, &QCheckBox::toggled, this, [this] { filterConns(); });
     connect(tabs_, &QTabWidget::currentChanged, this, &NetPage::poll);
     connect(bAll, &QPushButton::clicked, this, [this] {
         const auto generation = connViewGeneration_, request = ++connRootGeneration_;
@@ -1034,9 +1039,12 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
         m.addAction(tr("Close"), this, [this, key] { setPortState(QStringLiteral("closed"), key); });
         m.addAction(tr("Use default"), this, [this, key] { setPortState(QStringLiteral("default"), key); });
     });
-    menuFor(bl_, [this](QMenu &m, QTreeWidgetItem *it) {
-        const QString entry = it->data(0, IpRole).toString();
-        m.addAction(it->childCount() ? QStringLiteral("Remove group") : bl_->selectedItems().size() > 1 ? QStringLiteral("Remove selected") : QStringLiteral("Remove"),
+    connect(bl_, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        const QModelIndex it = bl_->indexAt(pos);
+        if (!it.isValid()) return;
+        QMenu m(bl_);
+        const QString entry = it.data(BlacklistModel::EntryRole).toString();
+        m.addAction(blModel_->hasChildren(it) ? QStringLiteral("Remove group") : bl_->selectionModel()->selectedRows().size() > 1 ? QStringLiteral("Remove selected") : QStringLiteral("Remove"),
                     this, [this] { removeBlacklisted(false); });
         if (!entry.isEmpty()) {
             if (!entry.contains(QLatin1Char('/'))) m.addAction(QStringLiteral("IP info"), this, [this, entry] { ipInfo(entry); });
@@ -1044,6 +1052,7 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
         }
         m.addSeparator();
         m.addAction(QStringLiteral("Remove all…"), this, [this] { removeBlacklisted(true); });
+        m.exec(bl_->viewport()->mapToGlobal(pos));
     });
     auto blockedData = [this](int role) { auto *it = blocked_->currentItem(); return it ? it->data(0, role).toString() : QString(); };
     connect(bWlB, &QPushButton::clicked, this, [this, blockedData] { changeList("whitelist", "add", blockedData(ExeRole)); });
@@ -1095,16 +1104,10 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
     wifiTimer_->setInterval(POLL_MS);
     connect(wifiTimer_, &QTimer::timeout, this, &NetPage::refreshWifi);
 
-    // Block log: inotify, also while the window sits in the tray (tray alerts).
-    watch_ = new QFileSystemWatcher(this);
-    auto *settle = new QTimer(this);
-    settle->setSingleShot(true);
-    settle->setInterval(400);
-    connect(settle, &QTimer::timeout, this, [this] { watchLog(); readLog(true); });
-    connect(watch_, &QFileSystemWatcher::fileChanged, settle, qOverload<>(&QTimer::start));
-    connect(watch_, &QFileSystemWatcher::directoryChanged, settle, qOverload<>(&QTimer::start));
-    watchLog();
-    readLog(false);
+    // Block log: read and watched by the Health tab's BlockLog (tray alerts work before this page exists).
+    connect(blockLog_, &BlockLog::reset, this, &NetPage::resetBlocked);
+    connect(blockLog_, &BlockLog::updated, this, &NetPage::showBlocked);
+    showBlocked(blockLog_->keysOldestFirst());
 
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this](bool) { applyLock(); });
     stack_->setCurrentIndex(unlock::Manager::instance().unlocked() ? 1 : 0);
@@ -1123,18 +1126,12 @@ void NetPage::applyLock() {
     }
 }
 
-void NetPage::watchLog() {
-    for (const char *p : {LOG_DIR, LOG_FILE})
-        if (QFileInfo::exists(QLatin1String(p)) && !watch_->files().contains(QLatin1String(p)) && !watch_->directories().contains(QLatin1String(p)))
-            watch_->addPath(QLatin1String(p));
-}
-
 void NetPage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     if (!unlock::Manager::instance().unlocked()) return;
     runUser({{"op", "status"}}, [this](const QJsonObject &s) { applyStatus(s); });
-    watchLog();
-    readLog(false);
+    blockLog_->watch();
+    blockLog_->read(false);
     refreshWifi();  // also decides whether the Wi-Fi tab exists on this machine
     poll();
 }
@@ -1161,7 +1158,7 @@ void NetPage::poll() {
     if (isVisible() && (tabs_->currentIndex() == 0 || tabs_->currentIndex() == portsTab_ || tabs_->currentIndex() == firewallTab_)) {
         if (!viaRoot_) refreshConns();
         else if (!connSnapshotFresh() && !connInfo_->property("snapshotExpired").toBool()) {
-            showConns();
+            filterConns();  // the root snapshot is not refreshed: only its status line says it expired
         }
         timer_->start();
     } else if (isVisible() && tabs_->currentIndex() == LOG_TAB) {
@@ -1209,7 +1206,7 @@ void NetPage::runRoot(const QJsonObject &req, bool isStatus) {
             return;
         }
         if (isStatus) applyStatus(r.json);
-        else readLog(false);
+        else blockLog_->read(false);
         viaRoot_ = false;
         if (isVisible() && tabs_->currentIndex() == LOG_TAB) readConnLog();
         else if (isVisible()) refreshConns();
@@ -1233,6 +1230,8 @@ void NetPage::applyStatus(const QJsonObject &s) {
             m.insert(QLatin1String(k), state_.value(QLatin1String(k)));
             return applyStatus(m);
         }
+    const bool blacklistChanged = s.value(QLatin1String("blacklist")) != state_.value(QLatin1String("blacklist"))
+                                  || s.value(QLatin1String("labels")) != state_.value(QLatin1String("labels"));
     state_ = s;
     firewall_->applyStatus(s);
     const bool running = s.value(QLatin1String("running")).toBool(), guard = s.value(QLatin1String("guard")).toBool();
@@ -1248,32 +1247,23 @@ void NetPage::applyStatus(const QJsonObject &s) {
     apps_->clear();
     for (const QJsonValue &x : s.value(QLatin1String("block_apps")).toArray()) apps_->addItem(x.toString());
     // Blacklist: entries banned together (same label) sit under one group row; the rest are single rows.
-    QSet<QString> open;
-    for (int i = 0; i < bl_->topLevelItemCount(); ++i)
-        if (bl_->topLevelItem(i)->isExpanded()) open.insert(bl_->topLevelItem(i)->data(0, KeyRole).toString());
-    bl_->clear();
-    blacklist_.clear();
-    const QJsonObject labels = s.value(QLatin1String("labels")).toObject();
-    QHash<QString, QTreeWidgetItem *> groups;
-    for (const QJsonValue &x : s.value(QLatin1String("blacklist")).toArray()) {
-        const QString e = x.toString(), label = labels.value(e).toString();
-        blacklist_ << e;
-        auto *leaf = new QTreeWidgetItem({e});
-        leaf->setData(0, IpRole, e);
-        if (label.isEmpty()) { bl_->addTopLevelItem(leaf); continue; }
-        QTreeWidgetItem *&g = groups[label];
-        if (!g) {
-            g = new QTreeWidgetItem(bl_);
-            g->setData(0, KeyRole, label);
-            QFont f = g->font(0);
-            f.setBold(true);
-            g->setFont(0, f);
+    // Rebuilt only when the list or its labels changed; the open groups and the selection carry over.
+    if (blacklistChanged) {
+        QSet<QString> open, pickedGroups, pickedEntries;
+        for (int i = 0; i < blModel_->rowCount(); ++i) {
+            const QModelIndex g = blModel_->index(i, 0);
+            if (blModel_->hasChildren(g) && bl_->isExpanded(g)) open.insert(g.data(BlacklistModel::GroupRole).toString());
         }
-        g->addChild(leaf);
-    }
-    for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
-        it.value()->setText(0, QStringLiteral("%1  (%2)").arg(it.key()).arg(it.value()->childCount()));
-        it.value()->setExpanded(open.contains(it.key()));
+        for (const QModelIndex &i : bl_->selectionModel()->selectedRows()) {
+            if (blModel_->hasChildren(i)) pickedGroups.insert(i.data(BlacklistModel::GroupRole).toString());
+            else pickedEntries.insert(i.data(BlacklistModel::EntryRole).toString());
+        }
+        blacklist_.clear();
+        for (const QJsonValue &x : s.value(QLatin1String("blacklist")).toArray()) blacklist_ << x.toString();
+        blModel_->reset(blacklist_, s.value(QLatin1String("labels")).toObject());
+        for (const QModelIndex &g : blModel_->groupsNamed(open)) bl_->setExpanded(g, true);
+        bl_->selectionModel()->select(blModel_->rowsMatching(pickedGroups, pickedEntries), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        blacklistIndex_ = QSet<QString>(blacklist_.cbegin(), blacklist_.cend());
     }
 
     QStringList lines;
@@ -1435,59 +1425,52 @@ QJsonObject NetPage::curConn() const {
     return it->data(0, KeyRole).toString() == connectionKey(c) ? c : QJsonObject();
 }
 
+/// Rebuilds the connection rows from connData_ (every connection, listening sockets too); the filter and
+/// the "listening" switch only hide rows (filterConns).
 void NetPage::showConns() {
     loadTraffic();
-    const QString needle = filter_->text().trimmed();
     const QString keep = conns_->currentItem() && conns_->currentItem()->isSelected() ? conns_->currentItem()->data(0, KeyRole).toString() : QString();
     const int scroll = conns_->verticalScrollBar()->value();
-    const QStringList &black = blacklist_;
     const int sortColumn = conns_->header()->sortIndicatorSection();
     const Qt::SortOrder sortOrder = conns_->header()->sortIndicatorOrder();
     conns_->setUpdatesEnabled(false);
     conns_->setSortingEnabled(false);
     conns_->clear();
-    QTreeWidgetItem *sel = nullptr;
-    int selectionMatches = 0;
-    int shown = 0, wine = 0;
+    const auto day = trafficDays_.constFind(QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")));
+    const bool haveDay = trafficValid_ && day != trafficDays_.cend();
+    QList<QTreeWidgetItem *> rows;
+    rows.reserve(connData_.size());
     for (int i = 0; i < connData_.size(); ++i) {
         const QJsonObject c = connData_.at(i).toObject();
         const QString remote = str(c, "remote"), exe = str(c, "exe"), state = str(c, "state");
-        if (remote.isEmpty() && !listening_->isChecked()) continue;
         const int pid = c.value(QLatin1String("pid")).toInt();
         QString name = str(c, "name");
         if (name.isEmpty()) name = state == QLatin1String("TIME-WAIT") ? QStringLiteral("—")
                                  : QLatin1Char('(') + userName(uint(c.value(QLatin1String("uid")).toInteger())) + QLatin1Char(')');
-        if (!needle.isEmpty() && !name.contains(needle, Qt::CaseInsensitive) && !exe.contains(needle, Qt::CaseInsensitive) && !remote.contains(needle))
-            continue;
         const QString local = endpoint(str(c, "local"), c.value(QLatin1String("lport")).toInt());
         const QString peer = remote.isEmpty() ? QStringLiteral("*") : endpoint(remote, c.value(QLatin1String("rport")).toInt());
-        const auto day = trafficDays_.constFind(QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")));
-        const bool hasToday = trafficValid_ && !exe.isEmpty() && day != trafficDays_.cend() && day->contains(exe);
+        const bool hasToday = haveDay && !exe.isEmpty() && day->contains(exe);
         const qint64 today = hasToday ? trafficBytes(trafficDays_, day.key(), exe) : 0;
         auto *it = new SortItem({name, pid ? QString::number(pid) : QString(), str(c, "proto").toUpper(), local, peer, state,
                                  hasToday ? humanBytes(today) : QStringLiteral("—")});
         if (hasToday) it->setData(6, SortRole, today);
         it->setData(0, IdxRole, i);
         it->setData(0, KeyRole, connectionKey(c));
+        it->setData(0, ExeRole, exe);
+        it->setData(0, IpRole, remote);
         it->setToolTip(0, exe + QStringLiteral("\n") + (str(c,"process_start_ticks").isEmpty() ? tr("Process lifetime unknown") : tr("Recorded process start ticks: %1").arg(str(c,"process_start_ticks"))));
         it->setToolTip(1, str(c,"socket_cookie").isEmpty() ? tr("Socket cookie unavailable") : tr("Recorded socket cookie: %1").arg(str(c,"socket_cookie")));
         const bool isWine = c.value(QLatin1String("wine")).toBool();
-        const bool bl = c.value(QLatin1String("bl")).toBool() || black.contains(remote);
+        const bool bl = c.value(QLatin1String("bl")).toBool() || blacklistIndex_.contains(remote);
         if (bl || isWine) {
             const QColor col(QLatin1String(bl ? theme::DANGER : theme::PURPLE));
             for (int k = 0; k < 7; ++k) it->setForeground(k, col);
         }
-        conns_->addTopLevelItem(it);
-        if (!keep.isEmpty() && it->data(0, KeyRole).toString() == keep) { sel = it; ++selectionMatches; }
-        ++shown;
-        wine += isWine;
+        rows.append(it);
     }
+    conns_->addTopLevelItems(rows);
     conns_->setSortingEnabled(true);
     if (sortColumn >= 0) conns_->sortByColumn(sortColumn, sortOrder);
-    if (sel && selectionMatches == 1) conns_->setCurrentItem(sel);
-    else { conns_->setCurrentItem(nullptr); conns_->clearSelection(); }
-    conns_->verticalScrollBar()->setValue(scroll);
-    conns_->setUpdatesEnabled(true);
     // The programs holding the most remote connections: who is talking right now, at a glance.
     QHash<QString, int> perProgram;
     for (const QJsonValue &v : std::as_const(connData_)) {
@@ -1496,12 +1479,49 @@ void NetPage::showConns() {
     }
     QList<QPair<int, QString>> top;
     for (auto i = perProgram.cbegin(); i != perProgram.cend(); ++i) top << qMakePair(i.value(), i.key());
-    std::sort(top.begin(), top.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    const auto n = std::min<qsizetype>(3, top.size());
+    std::partial_sort(top.begin(), top.begin() + n, top.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
     QStringList busiest;
-    for (int i = 0; i < std::min<int>(3, top.size()); ++i) busiest << QStringLiteral("%1 %2").arg(top.at(i).second).arg(top.at(i).first);
+    for (int i = 0; i < n; ++i) busiest << QStringLiteral("%1 %2").arg(top.at(i).second).arg(top.at(i).first);
+    connBusiest_ = busiest.join(QStringLiteral(", "));
+    filterConns(true, keep);
+    conns_->verticalScrollBar()->setValue(scroll);
+    conns_->setUpdatesEnabled(true);
+    showPorts();
+}
+
+/// Applies the filter text and the "listening" switch to the rows as they are, and the status line.
+/// `rebuilt`: the rows were just made again and `keep` is the key of the row that was selected.
+void NetPage::filterConns(bool rebuilt, const QString &keep) {
+    const QString needle = filter_->text().trimmed();
+    const bool listening = listening_->isChecked();
+    QTreeWidgetItem *current = conns_->currentItem() && conns_->currentItem()->isSelected() ? conns_->currentItem() : nullptr;
+    const QString selected = rebuilt ? keep : current ? current->data(0, KeyRole).toString() : QString();
+    QTreeWidgetItem *sel = nullptr;
+    int selectionMatches = 0;
+    int shown = 0, wine = 0;
+    for (int i = 0; i < conns_->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *it = conns_->topLevelItem(i);
+        const QString remote = it->data(0, IpRole).toString();
+        const bool hit = (!remote.isEmpty() || listening)
+            && (needle.isEmpty() || it->text(0).contains(needle, Qt::CaseInsensitive)
+                || it->data(0, ExeRole).toString().contains(needle, Qt::CaseInsensitive) || remote.contains(needle));
+        it->setHidden(!hit);
+        if (!hit) continue;
+        ++shown;
+        const int idx = it->data(0, IdxRole).toInt();
+        wine += idx >= 0 && idx < connData_.size() && connData_.at(idx).toObject().value(QLatin1String("wine")).toBool();
+        if (!selected.isEmpty() && it->data(0, KeyRole).toString() == selected) { sel = it; ++selectionMatches; }
+    }
+    if (sel && selectionMatches == 1) {
+        if (sel != current) conns_->setCurrentItem(sel);
+    } else if (rebuilt || current) {
+        conns_->setCurrentItem(nullptr);
+        conns_->clearSelection();
+    }
     connInfo_->setText(QStringLiteral("%1 shown · %2 Wine%3").arg(shown).arg(wine)
                            .arg(viaRoot_ ? QStringLiteral(" · root snapshot (not refreshing)") : QString())
-                       + (busiest.isEmpty() ? QString() : tr(" · most connections by program path: %1").arg(busiest.join(QStringLiteral(", ")))));
+                       + (connBusiest_.isEmpty() ? QString() : tr(" · most connections by program path: %1").arg(connBusiest_)));
     const QString snapshot = connSnapshotTime_.isValid()
         ? tr("Snapshot: %1").arg(connSnapshotTime_.toString(Qt::ISODate)) : tr("No connection snapshot yet");
     connInfo_->setText(connInfo_->text() + QStringLiteral(" · ") + snapshot
@@ -1509,56 +1529,41 @@ void NetPage::showConns() {
     const bool expired = !connSnapshotFresh();
     connInfo_->setProperty("snapshotExpired", expired);
     if (expired) connInfo_->setText(connInfo_->text() + tr(" · Snapshot expired or age unknown"));
-    showPorts();
 }
 
-void NetPage::readLog(bool announce) {
-    QFile f{QLatin1String(LOG_FILE)};
-    if (!f.open(QIODevice::ReadOnly) || f.size() < logPos_) {  // cleared or rotated: start over
-        blocked_->clear();
-        rows_.clear();
-        logPos_ = 0;
-        if (!f.isOpen()) { tabs_->setTabText(1, QStringLiteral("Blocked")); return; }
-    }
-    f.seek(logPos_);
-    int fresh = 0;
-    QString first;
-    while (!f.atEnd()) {
-        const QByteArray line = f.readLine();
-        if (!line.endsWith('\n')) break;  // half-written line: next time
-        logPos_ += line.size();
-        const QJsonObject o = QJsonDocument::fromJson(line).object();
-        const QString exe = str(o, "exe"), dst = str(o, "dst");
-        if (exe.isEmpty() || dst.isEmpty()) continue;
-        const QString dest = str(o, "proto").toUpper() + QLatin1Char(' ') + endpoint(dst, o.value(QLatin1String("dport")).toInt());
-        const QString key = exe + QLatin1Char('|') + dest;
-        const QString when = QDateTime::fromSecsSinceEpoch(o.value(QLatin1String("ts")).toInteger()).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+void NetPage::resetBlocked() {
+    blocked_->clear();
+    rows_.clear();
+    tabs_->setTabText(1, QStringLiteral("Blocked"));
+}
+
+/// Moves the block log rows that were seen again to the top and adds the new ones (keys oldest first).
+void NetPage::showBlocked(const QStringList &keys) {
+    const QHash<QString, BlockLog::Row> &log = blockLog_->rows();
+    for (const QString &key : keys) {
+        const auto v = log.constFind(key);
+        if (v == log.cend()) continue;
         QTreeWidgetItem *it = rows_.value(key);
         if (!it) {
-            it = new QTreeWidgetItem({when, baseName(exe), dest, str(o, "host"), QStringLiteral("1")});
-            it->setData(0, ExeRole, exe);
-            it->setData(0, IpRole, dst);
-            it->setToolTip(1, exe);
+            it = new QTreeWidgetItem({v->when, baseName(v->exe), v->dest, v->host, QString::number(v->hits)});
+            it->setData(0, KeyRole, key);
+            it->setData(0, ExeRole, v->exe);
+            it->setData(0, IpRole, v->dst);
+            it->setToolTip(1, v->exe);
             rows_.insert(key, it);
         } else {
             blocked_->takeTopLevelItem(blocked_->indexOfTopLevelItem(it));
-            it->setText(0, when);
-            it->setText(4, QString::number(it->text(4).toInt() + 1));
+            it->setText(0, v->when);
+            it->setText(4, QString::number(v->hits));
         }
         blocked_->insertTopLevelItem(0, it);  // newest first
-        if (!fresh++) first = baseName(exe) + QStringLiteral(" → ") + dest;
     }
-    while (blocked_->topLevelItemCount() > MAX_BLOCK_ROWS) {
+    while (blocked_->topLevelItemCount() > BlockLog::MAX_ROWS) {
         QTreeWidgetItem *old = blocked_->takeTopLevelItem(blocked_->topLevelItemCount() - 1);
-        rows_.remove(rows_.key(old));
+        rows_.remove(old->data(0, KeyRole).toString());
         delete old;
     }
     tabs_->setTabText(1, rows_.isEmpty() ? QStringLiteral("Blocked") : QStringLiteral("Blocked (%1)").arg(rows_.size()));
-    if (announce && fresh && (!lastAlert_.isValid() || lastAlert_.elapsed() > ALERT_GAP_MS)) {
-        lastAlert_.start();
-        Q_EMIT alert(QStringLiteral("Network Guard"),
-                     QStringLiteral("Blocked ") + first + (fresh > 1 ? QStringLiteral(" (+%1 more)").arg(fresh - 1) : QString()));
-    }
 }
 
 /// Appends the lines the daemon wrote since the last look (newest on top).
@@ -1566,6 +1571,7 @@ void NetPage::readConnLog() {
     QFile f{QLatin1String(CONN_LOG)};
     if (!f.open(QIODevice::ReadOnly) || f.size() < connPos_) {  // cleared or rotated: start over
         connLog_->clear();
+        ++connLogRevision_;
         connPos_ = 0;
         if (!f.isOpen()) { filterConnLog(); return; }
     }
@@ -1632,6 +1638,7 @@ void NetPage::readConnLog() {
         connLog_->setUpdatesEnabled(false);
         connLog_->setSortingEnabled(false);
         connLog_->insertTopLevelItems(0, fresh);
+        ++connLogRevision_;
         if (connLog_->topLevelItemCount() > MAX_LOG_ROWS) {  // drop the oldest, whatever the current order is
             connLog_->sortItems(0, Qt::DescendingOrder);
             while (connLog_->topLevelItemCount() > MAX_LOG_ROWS) delete connLog_->takeTopLevelItem(connLog_->topLevelItemCount() - 1);
@@ -1645,15 +1652,22 @@ void NetPage::readConnLog() {
 
 void NetPage::filterConnLog() {
     const QString needle = logFilter_->text().trimmed();
-    int shown = 0, inbound = 0;
-    for (int i = 0; i < connLog_->topLevelItemCount(); ++i) {
-        QTreeWidgetItem *it = connLog_->topLevelItem(i);
-        bool hit = needle.isEmpty();
-        for (int k = 1; k < 7 && !hit; ++k) hit = it->text(k).contains(needle, Qt::CaseInsensitive);
-        it->setHidden(!hit);
-        shown += hit;
-        inbound += hit && it->text(1).startsWith(QChar(0x2190));
+    if (connLogFilteredRevision_ != connLogRevision_ || connLogFilteredNeedle_ != needle) {
+        int shown = 0, inbound = 0;
+        for (int i = 0; i < connLog_->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *it = connLog_->topLevelItem(i);
+            bool hit = needle.isEmpty();
+            for (int k = 1; k < 7 && !hit; ++k) hit = it->text(k).contains(needle, Qt::CaseInsensitive);
+            it->setHidden(!hit);
+            shown += hit;
+            inbound += hit && it->text(1).startsWith(QChar(0x2190));
+        }
+        connLogFilteredRevision_ = connLogRevision_;
+        connLogFilteredNeedle_ = needle;
+        connLogShown_ = shown;
+        connLogInbound_ = inbound;
     }
+    const int shown = connLogShown_, inbound = connLogInbound_;
     const bool on = state_.value(QLatin1String("log_conns")).toBool(), running = state_.value(QLatin1String("running")).toBool();
     const bool active = state_.value(QLatin1String("applied")).toObject().value(QLatin1String("log_conns")).toBool();
     logInfo_->setText(QStringLiteral("%1 shown · %2 inbound · logging %3").arg(shown).arg(inbound)
@@ -2538,10 +2552,9 @@ void NetPage::removeBlacklisted(bool all) {
     }
     QSet<QString> pick;
     QJsonArray groups;   // a group lets go of its entries; one that another group also lists stays
-    const QList<QTreeWidgetItem *> selected = bl_->selectedItems();
-    for (const QTreeWidgetItem *it : selected) {
-        if (it->childCount()) groups.append(it->data(0, KeyRole).toString());
-        else pick.insert(it->data(0, IpRole).toString());
+    for (const QModelIndex &it : bl_->selectionModel()->selectedRows()) {
+        if (blModel_->hasChildren(it)) groups.append(it.data(BlacklistModel::GroupRole).toString());
+        else pick.insert(it.data(BlacklistModel::EntryRole).toString());
     }
     pick.remove(QString());
     if (!pick.isEmpty() || !groups.isEmpty())

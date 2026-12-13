@@ -20,6 +20,7 @@
 #include "testingpage.h"
 #include "lazywidget.h"
 #include "dgpupage.h"
+#include "blocklog.h"
 #include "netpage.h"
 #include "overviewpage.h"
 #include "smartpage.h"
@@ -449,9 +450,10 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     }
     if (smartTool) addPage(hardware, smartTool, tr("Drive Health"), QStringLiteral("smart"));
     connect(toolSearch_, &QLineEdit::textChanged, this, [this] { rebuildToolCatalog(); });
-    auto *net = new NetPage;
-    connect(net, &NetPage::alert, this, [this](const QString &t, const QString &m) { Q_EMIT alert(notifyprefs::NETWORK, QString(), t, m); });
-    addPage(maintenance, net, tr("Network Protection"), QStringLiteral("network"));
+    // The block log is watched from start-up (tray alerts); the page itself is built when first opened.
+    auto *blockLog = new BlockLog(this);
+    connect(blockLog, &BlockLog::alert, this, [this](const QString &t, const QString &m) { Q_EMIT alert(notifyprefs::NETWORK, QString(), t, m); });
+    addPage(maintenance, new LazyWidget([blockLog] { return new NetPage(blockLog); }), tr("Network Protection"), QStringLiteral("network"));
     backup_ = new BackupPage;
     connect(backup_, &BackupPage::alert, this, [this](const QString &t, const QString &m) { Q_EMIT alert(notifyprefs::BACKUP, QString(), t, m); });
     addPage(maintenance, backup_, tr("Backups"), QStringLiteral("backup"));

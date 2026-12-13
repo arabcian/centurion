@@ -120,6 +120,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   choice; indicators and the battery gauge live in **Resource Reactive**. In its place **Keyboard colors** shows the
   keyboard as the running effect lights it. `lighting/sensor_graph` is still read once to take over old Resource
   Reactive keys; the lamp layout cache (`lighting/lamp_layout`) is now kept by the live lighting controller.
+- Performance (no behaviour change): the Network page looks blacklisted peers up in a set, filters the connection log
+  only when it or the filter changed, folds the block log per key before building rows, keeps the blacklist in a tree
+  model rebuilt only when the list or its labels change, and hides filtered connections instead of rebuilding them.
+  The block log is watched by Health itself (`BlockLog`), so block alerts no longer build the Network page. The saved
+  kernel log is scanned on a worker thread and shown in batches; game/launcher detection sweeps `/proc` off the GUI
+  thread, one sweep at a time. The traffic ledger and the calibration file are serialized from borrowed views (same
+  bytes, no JSON value tree; calibration trimming works on row indices); autotune scores candidates on borrowed keys
+  with the context terms worked out once; a model fit reuses its kernel buffer across hyperparameter trials (same fit,
+  ~60 % fewer bytes allocated, same peak).
 
 ### Fixed
 - Calibration measurements (13 December autotune/calibration handover, 01-04): on battery an idle or load row's power

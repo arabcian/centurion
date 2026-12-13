@@ -126,7 +126,8 @@ add_executable(centurion
     src/batteryadvice.cpp src/batteryadvice.h
     src/charts.cpp       src/charts.h src/chartaxis.h
     src/dgpupage.cpp     src/dgpupage.h
-    src/netpage.cpp      src/netpage.h
+    src/netpage.cpp      src/netpage.h src/blacklistmodel.h
+    src/blocklog.cpp     src/blocklog.h
     src/netfirewall.cpp  src/netfirewall.h
     src/netlookup.cpp    src/netlookup.h
     src/netrules.cpp     src/netrules.h src/firewallpreview.h
@@ -419,6 +420,15 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-lazywidget-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME lazywidget COMMAND centurion-lazywidget-test)
     set_tests_properties(lazywidget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(centurion-blocklog-test tests/blocklog_test.cpp src/blocklog.cpp src/blocklog.h)
+    target_link_libraries(centurion-blocklog-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-blocklog-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME blocklog COMMAND centurion-blocklog-test)
+    add_executable(centurion-blacklistmodel-test tests/blacklistmodel_test.cpp src/blacklistmodel.h)
+    target_link_libraries(centurion-blacklistmodel-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-blacklistmodel-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME blacklistmodel COMMAND centurion-blacklistmodel-test)
+    set_tests_properties(blacklistmodel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-combopopupdefer-test tests/combopopupdefer_test.cpp src/combopopupdefer.h)
     target_link_libraries(centurion-combopopupdefer-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-combopopupdefer-test PRIVATE QT_NO_KEYWORDS)
@@ -553,6 +563,17 @@ if(CENTURION_BUILD_TESTS)
     add_executable(centurion-slotmap-test tests/slotmap_test.cpp src/slotmap.h)
     target_compile_features(centurion-slotmap-test PRIVATE cxx_std_17)
     add_test(NAME slotmap COMMAND centurion-slotmap-test)
+    add_executable(centurion-launcherwatch-test tests/launcherwatch_test.cpp src/launcherwatch.cpp src/launcherwatch.h src/consolelog.cpp)
+    target_link_libraries(centurion-launcherwatch-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-launcherwatch-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME launcherwatch COMMAND centurion-launcherwatch-test)
+    set_tests_properties(launcherwatch PROPERTIES TIMEOUT 90)
+    add_executable(centurion-klogpage-test tests/klogpage_test.cpp src/klogpage.cpp src/klogpage.h src/klogview.cpp src/eventinfo.cpp
+        src/privileged.cpp src/operationevents.h src/consolelog.cpp src/theme.cpp src/diagsources.cpp)
+    target_link_libraries(centurion-klogpage-test PRIVATE Qt6::Widgets Qt6::DBus)
+    target_compile_definitions(centurion-klogpage-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
+    add_test(NAME klogpage COMMAND centurion-klogpage-test)
+    set_tests_properties(klogpage PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     add_executable(centurion-klogview-test tests/klogview_test.cpp src/klogview.cpp src/klogview.h)
     target_link_libraries(centurion-klogview-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-klogview-test PRIVATE QT_NO_KEYWORDS)

@@ -283,10 +283,12 @@ impl Space {
     }
     /// Feature form of a configuration. `strict`: every knob must be known here (training
     /// rows); otherwise unknown knobs are skipped (a phase that does not model them).
-    pub fn parse(&self, cfg: &[(String, String)], strict: bool) -> Option<PCfg> {
+    pub fn parse(&self, cfg: &[(String, String)], strict: bool) -> Option<PCfg> { self.parse_kv(cfg, strict) }
+    /// `parse` of owned or borrowed pairs.
+    fn parse_kv<K: AsRef<str>, V: AsRef<str>>(&self, cfg: &[(K, V)], strict: bool) -> Option<PCfg> {
         let mut out: Vec<(u16, Vec<(u8, f64)>)> = Vec::new();
         for (k, v) in cfg {
-            match self.fidx(k).map(|f| (f, self.level(f, v))) {
+            match self.fidx(k.as_ref()).map(|f| (f, self.level(f, v.as_ref()))) {
                 Some((f, Some(t))) => {
                     if t.is_empty() { continue; }
                     if out.iter().any(|e| e.0 == f as u16) { if strict { return None; } continue; }
@@ -861,12 +863,15 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
     let kt = &parts.kt;
     let y: Vec<f64> = obs.iter().map(|o| o.y).collect();
     let w0: Vec<f64> = obs.iter().map(|o| o.w.max(1e-3)).collect();
-    let eval = |h: &Hyper, w: &[f64]| -> Option<(f64, Vec<f64>, Vec<f64>)> {
+    // `k`: an n x n buffer to factorise in (a fresh one when empty). Only its lower triangle is
+    // written, and every entry of it before the factorisation, so a buffer of an earlier evaluation
+    // gives the same factor; nothing reads the upper triangle. A failed factorisation hands it back.
+    let eval = |h: &Hyper, w: &[f64], mut k: Vec<f64>| -> Result<(f64, Vec<f64>, Vec<f64>), Vec<f64>> {
         let s = h.scales();
         let d2 = DRIFT_SD * DRIFT_SD;
         let o2 = h.ou * h.ou;
         let t2 = TEMP_SD * TEMP_SD;
-        let mut k = vec![0.0; n * n];
+        if k.len() != n * n { k = vec![0.0; n * n]; }
         crate::par::rows(&mut k, n, |i| i as f64 + 1.0, |r0, blk| for (q, row) in blk.chunks_mut(n).enumerate() {
             let i = r0 + q;
             let (lo, hi) = (lower_offset(i), lower_offset(i + 1));
@@ -876,12 +881,12 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
             for c in 0..NC { if let Some(m) = &kc[c] { if s[c] != 0.0 { for (a, b) in row.iter_mut().zip(&m[lo..hi]) { *a += s[c] * b; } } } }
             row[i] += h.sigma * h.sigma / w[i];
         });
-        if !chol(&mut k, n) { return None; }
+        if !chol(&mut k, n) { return Err(k); }
         let mut a = y.clone();
         fwd(&k, n, &mut a); bwd(&k, n, &mut a);
         let quad: f64 = y.iter().zip(&a).map(|(p, q)| p * q).sum();
         let logdet: f64 = (0..n).map(|i| k[i * n + i].ln()).sum();
-        Some((-0.5 * quad - logdet - 0.5 * n as f64 * (2.0 * std::f64::consts::PI).ln(), k, a))
+        Ok((-0.5 * quad - logdet - 0.5 * n as f64 * (2.0 * std::f64::consts::PI).ln(), k, a))
     };
     let mean_y = y.iter().sum::<f64>() / n as f64;
     let sd_y = (y.iter().map(|v| (v - mean_y).powi(2)).sum::<f64>() / n as f64).sqrt();
@@ -891,18 +896,22 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
         (refs.iter().map(|v| (v - m).powi(2)).sum::<f64>() / (refs.len() - 1) as f64).sqrt()
     } else { 0.6 * sd_y };
     if let Some(m) = known {
-        let res = eval(&m.hyper, &m.w)?;
+        let res = eval(&m.hyper, &m.w, Vec::new()).ok()?;
         let mut f = finish(space, obs, m.hyper, m.w.clone(), res, m.loo_rmse, m.loo_r2, m.cover90, m.var_scale);
         (f.loso_r2, f.loso_cover) = (m.loso_r2, m.loso_cover);
         return Some(f);
     }
     let mut h = init.unwrap_or(Hyper { sigma: sigma0.max(0.005), ..Hyper::START }).clamp();
-    let mut res = eval(&h, &w0);
-    if res.is_none() { h = Hyper { sigma: (sigma0.max(0.005)).max(h.sigma * 2.0), ..h }.clamp(); res = eval(&h, &w0); }
+    let mut res = eval(&h, &w0, Vec::new());
+    if let Err(k) = res { h = Hyper { sigma: (sigma0.max(0.005)).max(h.sigma * 2.0), ..h }.clamp(); res = eval(&h, &w0, k); }
     // The evaluation of the best hyperparameters at the starting weights is kept: the reweighting
     // starts from exactly it (before, it was factorised a second time, an n^3 step per fit).
-    let mut best_res = res?;
+    let mut best_res = res.ok()?;
     let mut best = best_res.0;
+    // The buffer of the last losing (or replaced) evaluation: the next one factorises in it, so the
+    // search holds two n x n matrices at a time (the best and the trial), as before, without
+    // allocating one per trial. Released before the reweighting, which reuses the factor it replaces.
+    let mut spare: Vec<f64> = Vec::new();
     for _ in 0..passes {
         for which in 0..6 {
             match which { 2 | 3 if order < 2 => continue, 4 if order < 3 => continue, _ => {} }
@@ -911,17 +920,23 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
                 let mut c = base;
                 match which { 0 => c.sigma *= m, 1 => c.main *= m, 2 => c.pin *= m, 3 => c.px *= m, 4 => c.tri *= m, _ => c.ou *= m }
                 let c = c.clamp();
-                if let Some(r) = eval(&c, &w0) { if r.0 > best { best = r.0; h = c; best_res = r; } }
+                match eval(&c, &w0, std::mem::take(&mut spare)) {
+                    Ok(r) if r.0 > best => { best = r.0; h = c; spare = std::mem::replace(&mut best_res, r).1; }
+                    Ok(r) => spare = r.1,
+                    Err(k) => spare = k,
+                }
             }
         }
     }
+    drop(spare);
     // Outlier runs count less (Student-t style reweighting from leave-one-out residuals).
     let mut w = w0.clone();
     let mut res = best_res;
     for _ in 0..2 {
         let d = inv_diag(&res.1, n);
         for i in 0..n { let z = res.2[i] / d[i].sqrt(); let f = (2.5 / z.abs().max(1e-9)).min(1.0); w[i] = w0[i] * f * f; }
-        res = eval(&h, &w)?;
+        // The weights are all this factor was still needed for: the next one is worked out in it.
+        res = eval(&h, &w, std::mem::take(&mut res.1)).ok()?;
     }
     let d = inv_diag(&res.1, n);
     let (mut sse, mut cover) = (0.0, 0.0);
@@ -1524,9 +1539,9 @@ impl Joint {
     pub fn ctx_values(&self, key: &str) -> Vec<String> { self.values(key) }
     /// The configuration as a functional of one phase's model, without context: terms made only of
     /// knobs both idle and load model count with the phase's blend share, all others in full.
-    fn feats_raw(&self, cfg: &[(String, String)], which: usize) -> Func {
+    fn feats_raw<K: AsRef<str>, V: AsRef<str>>(&self, cfg: &[(K, V)], which: usize) -> Func {
         let Some(m) = self.model(which) else { return Func::default() };
-        let Some(p) = m.space.parse(cfg, false) else { return Func::default() };
+        let Some(p) = m.space.parse_kv(cfg, false) else { return Func::default() };
         if which >= 2 { return Func::of(p); }
         let Some(other) = self.model(1 - which) else { return Func::of(p) };
         let f = if which == 1 { self.share } else { 1.0 - self.share };
@@ -1535,23 +1550,37 @@ impl Joint {
         Func(vec![(p, 1.0), (shared, f - 1.0)])
     }
     /// The configuration's effect in this joint's context mixture, as a functional of one phase's model.
-    pub fn feats(&self, cfg: &[(String, String)], which: usize) -> Func {
+    pub fn feats(&self, cfg: &[(String, String)], which: usize) -> Func { self.feats_in(cfg, which, None) }
+    /// `feats` with the contexts' own functionals (`ctx_bases`) already worked out.
+    fn feats_in<K: AsRef<str>, V: AsRef<str>>(&self, cfg: &[(K, V)], which: usize, bases: Option<&[Func]>) -> Func {
         if self.ctxs.is_empty() { return self.feats_raw(cfg, which); }
         let mut out = Func::default();
-        for (w, c) in &self.ctxs {
+        let mut with: Vec<(&str, &str)> = Vec::new();
+        for (i, (w, c)) in self.ctxs.iter().enumerate() {
             if *w == 0.0 { continue; }
-            let with: Cfg = cfg.iter().filter(|(k, _)| !is_ctx(k)).cloned().chain(c.iter().cloned()).collect();
+            with.clear();
+            with.extend(cfg.iter().map(|(k, v)| (k.as_ref(), v.as_ref())).filter(|(k, _)| !is_ctx(k)));
+            with.extend(c.iter().map(|(k, v)| (k.as_str(), v.as_str())));
             for (p, k) in self.feats_raw(&with, which).0 { if !p.is_empty() { out.0.push((p, w * k)); } }
-            for (p, k) in self.feats_raw(c, which).0 { if !p.is_empty() { out.0.push((p, -w * k)); } }
+            match bases {
+                Some(b) => for (p, k) in &b[i].0 { if !p.is_empty() { out.0.push((p.clone(), -w * k)); } },
+                None => for (p, k) in self.feats_raw(c, which).0 { if !p.is_empty() { out.0.push((p, -w * k)); } },
+            }
         }
         out
     }
-    pub fn mean(&self, cfg: &[(String, String)]) -> f64 {
-        (0..4).filter_map(|w| self.model(w).map(|m| m.mean(&self.feats(cfg, w)))).sum()
+    /// Per phase, the functional of each context on its own (the part of `feats` no configuration changes).
+    fn ctx_bases(&self) -> [Vec<Func>; 4] {
+        std::array::from_fn(|w| if self.model(w).is_none() { Vec::new() } else { self.ctxs.iter().map(|(_, c)| self.feats_raw(c, w)).collect() })
     }
-    pub fn eval(&self, cfg: &[(String, String)]) -> (f64, f64) {
+    pub fn mean(&self, cfg: &[(String, String)]) -> f64 { self.mean_in(cfg, None) }
+    fn mean_in<K: AsRef<str>, V: AsRef<str>>(&self, cfg: &[(K, V)], bases: Option<&[Vec<Func>; 4]>) -> f64 {
+        (0..4).filter_map(|w| self.model(w).map(|m| m.mean(&self.feats_in(cfg, w, bases.map(|b| b[w].as_slice()))))).sum()
+    }
+    pub fn eval(&self, cfg: &[(String, String)]) -> (f64, f64) { self.eval_in(cfg, None) }
+    fn eval_in<K: AsRef<str>, V: AsRef<str>>(&self, cfg: &[(K, V)], bases: Option<&[Vec<Func>; 4]>) -> (f64, f64) {
         let (mut mu, mut var) = (0.0, 0.0);
-        for w in 0..4 { if let Some(m) = self.model(w) { let f = self.feats(cfg, w); mu += m.mean(&f); var += m.var(&f); } }
+        for w in 0..4 { if let Some(m) = self.model(w) { let f = self.feats_in(cfg, w, bases.map(|b| b[w].as_slice())); mu += m.mean(&f); var += m.var(&f); } }
         (mu, var)
     }
     /// Effect of `a` minus effect of `b`: (mean, variance) of the difference.
@@ -1584,6 +1613,11 @@ impl Joint {
 
 // ── decisions ────────────────────────────────────────────────────────────────
 
+/// Every pair of `set` is in `cfg`.
+fn contains_all<K: AsRef<str>, V: AsRef<str>>(cfg: &[(K, V)], set: &[(String, String)]) -> bool {
+    set.iter().all(|(k, v)| cfg.iter().any(|(a, b)| a.as_ref() == k && b.as_ref() == v))
+}
+
 /// One decision problem: free knobs with candidate values (index 0 = reference)
 /// and their cost, a fixed context, and configurations known to be unsafe.
 pub struct Problem<'a> {
@@ -1606,6 +1640,8 @@ pub struct Problem<'a> {
     pub soft: Vec<Cfg>,
     pub soft_cost: f64,
     pairs: Vec<(usize, usize)>,
+    /// `joint.ctx_bases()`, fixed for the problem's lifetime.
+    ctx_bases: [Vec<Func>; 4],
 }
 
 /// A contrast whose sign/size is still in doubt: a decision (knob `i`: level `alt` vs the
@@ -1666,24 +1702,33 @@ impl<'a> Problem<'a> {
         scored.sort_by(|x, y| y.0.total_cmp(&x.0));
         scored.truncate(60);
         let pairs = scored.into_iter().map(|(_, a, b)| (a, b)).collect();
-        Problem { joint, keys, cands, fixed, kappa, margin, bad, crowd: 6, obs_ctx: Vec::new(), soft: Vec::new(), soft_cost: 0.0, pairs }
+        Problem { joint, keys, cands, fixed, kappa, margin, bad, crowd: 6, obs_ctx: Vec::new(), soft: Vec::new(), soft_cost: 0.0, pairs, ctx_bases: joint.ctx_bases() }
     }
     pub fn cfg(&self, sel: &[usize]) -> Cfg {
         let mut c = self.fixed.clone();
         for (i, &s) in sel.iter().enumerate() { if s > 0 { c.push((self.keys[i].clone(), self.cands[i][s].0.clone())); } }
         c
     }
+    /// `cfg` borrowing the problem's keys and values (for scoring; the same pairs in the same order).
+    fn cfg_ref(&self, sel: &[usize]) -> Vec<(&str, &str)> {
+        let mut c: Vec<(&str, &str)> = Vec::with_capacity(self.fixed.len() + sel.len());
+        c.extend(self.fixed.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        for (i, &s) in sel.iter().enumerate() { if s > 0 { c.push((&self.keys[i], &self.cands[i][s].0)); } }
+        c
+    }
     fn cost(&self, sel: &[usize]) -> f64 { sel.iter().enumerate().map(|(i, &s)| self.cands[i][s].1 - if s > 0 { self.margin } else { 0.0 }).sum() }
     /// The soft-unsafe charge of a configuration (`soft`, `soft_cost`).
-    pub fn soft_of(&self, cfg: &[(String, String)]) -> f64 {
-        if self.soft.iter().any(|b| b.iter().all(|kv| cfg.contains(kv))) { self.soft_cost } else { 0.0 }
+    pub fn soft_of(&self, cfg: &[(String, String)]) -> f64 { self.soft_kv(cfg) }
+    fn soft_kv<K: AsRef<str>, V: AsRef<str>>(&self, cfg: &[(K, V)]) -> f64 {
+        if self.soft.iter().any(|b| contains_all(cfg, b)) { self.soft_cost } else { 0.0 }
     }
-    pub fn violates(&self, cfg: &[(String, String)]) -> bool { self.bad.iter().any(|b| b.iter().all(|kv| cfg.contains(kv))) }
+    pub fn violates(&self, cfg: &[(String, String)]) -> bool { self.violates_kv(cfg) }
+    fn violates_kv<K: AsRef<str>, V: AsRef<str>>(&self, cfg: &[(K, V)]) -> bool { self.bad.iter().any(|b| contains_all(cfg, b)) }
     pub fn score(&self, sel: &[usize], kappa: f64) -> f64 {
-        let cfg = self.cfg(sel);
-        if self.violates(&cfg) { return f64::NEG_INFINITY; }
-        let (m, v) = if kappa == 0.0 { (self.joint.mean(&cfg), 0.0) } else { self.joint.eval(&cfg) };
-        m - kappa * v.sqrt() + self.cost(sel) + self.soft_of(&cfg)
+        let cfg = self.cfg_ref(sel);
+        if self.violates_kv(&cfg) { return f64::NEG_INFINITY; }
+        let (m, v) = if kappa == 0.0 { (self.joint.mean_in(&cfg, Some(&self.ctx_bases)), 0.0) } else { self.joint.eval_in(&cfg, Some(&self.ctx_bases)) };
+        m - kappa * v.sqrt() + self.cost(sel) + self.soft_kv(&cfg)
     }
     /// Best selection: coordinate ascent + joint moves of interacting pairs on the posterior mean (restarts),
     /// then a risk-aware polish (mean - kappa * sd).
@@ -2528,6 +2573,42 @@ mod tests {
         let t = p.pair_targets(&[0, 0], 0.0, 1);
         let s = p.acquisition(&t, &[vec![c("cpu.a", "1"), c("cpu.b", "1")], vec![c("cpu.a", "1"), c("cpu.b", "1"), c("ctx.heat", "hot")]]);
         assert!(s.iter().all(|x| x.is_finite() && *x >= 0.0) && s[0] != s[1], "{s:?}");
+    }
+    /// The search scores on borrowed keys and precomputed context terms: the same bits as scoring
+    /// the owned configuration through the public functionals, with and without a context mixture,
+    /// a fixed context knob, an unsafe pair and a soft-unsafe value.
+    #[test]
+    fn borrowed_scores_match_the_owned_configuration() {
+        let fs = vec![fac("cpu.a", "0", &["1", "2"]), fac("cpu.b", "0", &["1"]), fac("ctx.heat", "cool", &["hot"])];
+        let mut rng = Rng::new(5);
+        let d = design(&fs, 60, &mut rng, &Mix::lean(), &[]);
+        let rows: Vec<Row> = d.iter().enumerate().map(|(i, c)| {
+            let on = |k: &str| c.iter().any(|(x, _)| x == k);
+            let mut n = || (rng.unit() - 0.5) * 0.02;
+            Row { cfg: c.clone(), y: [if on("cpu.a") { 0.10 } else { 0.0 } + if on("cpu.b") && on("ctx.heat") { -0.04 } else { 0.0 } + n(), n(), f64::NAN, f64::NAN],
+                  w: 1.0, sess: 1, pos: i as f64 / d.len() as f64, t: i as f64 * 7.0, tc: 0.0 }
+        }).collect();
+        let m = PhaseSet::build(fs, rows).unwrap().fit([1.0, 1.0, 0.0, 0.0]).unwrap();
+        let mut j = joint_of(m);
+        for ctxs in [Vec::new(), vec![(0.5, Vec::new()), (0.0, vec![c("ctx.heat", "hot")]), (0.5, vec![c("ctx.heat", "hot")])]] {
+            j.ctxs = ctxs;
+            let keys = vec!["cpu.a".to_string(), "cpu.b".to_string()];
+            let cands = vec![vec![("0".to_string(), 0.0), ("1".to_string(), -0.02), ("2".to_string(), -0.03)], vec![("0".to_string(), 0.0), ("1".to_string(), -0.02)]];
+            let mut p = Problem::new(&j, keys, cands, vec![c("ctx.heat", "hot")], RISK_Z, 0.03, vec![vec![c("cpu.a", "2"), c("cpu.b", "1")]]);
+            p.soft = vec![vec![c("cpu.a", "1")]];
+            p.soft_cost = -0.01;
+            for sel in [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1]] {
+                for kappa in [0.0, RISK_Z] {
+                    let cfg = p.cfg(&sel);
+                    let owned = if p.violates(&cfg) { f64::NEG_INFINITY } else {
+                        let (m, v) = if kappa == 0.0 { (j.mean(&cfg), 0.0) } else { j.eval(&cfg) };
+                        m - kappa * v.sqrt() + p.cost(&sel) + p.soft_of(&cfg)
+                    };
+                    assert_eq!(p.score(&sel, kappa).to_bits(), owned.to_bits(), "{sel:?} {kappa} {}", j.ctxs.len());
+                }
+            }
+            assert_eq!(p.score(&[2, 1], 0.0), f64::NEG_INFINITY);
+        }
     }
     /// A misspecified fit widens its variances by `var_scale`; what one more run would teach must be
     /// widened the same way. Running the target configuration itself is the textbook case: the
