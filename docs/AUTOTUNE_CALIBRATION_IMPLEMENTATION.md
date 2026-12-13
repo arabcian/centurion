@@ -52,6 +52,34 @@ python3 scripts/compare_autotune_timings.py baseline.jsonl candidate.jsonl
 
 The script reports stage p50/p95 and p50 speed-up. It **does not** prove quality preservation or statistical significance: use the Rust simulator, phase-wise LOSO and matched hardware comparisons for that.
 
+### Real-signature variant setup and wake probe measurements
+
+The baseline was `a1f5b52` on a Legion Pro 7 16AFR10H plugged into AC in the `low-power` profile.
+Autotune used a copy of its real 2,800-row format-10 signature, with 2,711 usable rows after migration.
+The local release build loaded that copy with separate cache and state directories and the available offline dependency lock.
+Each mode and goal ran three times, for 24 separate solver requests. Powersave selected battery model evidence while the laptop ran on AC.
+
+The ratio is `100 * (variant_lock_wait + variant_clone) / decision`. The setup fields sum time across
+workers and the denominator is elapsed decision time. This ratio is the threshold metric, not a prediction of wall-time savings.
+
+| Mode | Goal | Variant jobs | Median decision (ms) | Median ratio | Maximum ratio |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Balanced | Gaming | 4 | 19327 | 0.067% | 0.073% |
+| Balanced | Desktop | 4 | 42815 | 0.033% | 0.035% |
+| Balanced | Powersave | 4 | 7796 | 0.184% | 0.193% |
+| Balanced | Throughput | 4 | 9747 | 0.141% | 0.152% |
+| Deep | Gaming | 16 | 25768 | 0.766% | 0.834% |
+| Deep | Desktop | 16 | 51352 | 0.399% | 0.424% |
+| Deep | Powersave | 14 | 9143 | 1.665% | 1.764% |
+| Deep | Throughput | 16 | 12803 | 1.582% | 1.618% |
+
+All requests returned successfully and the largest ratio was 1.764%. The 2% threshold for redesigning the shared template was not reached.
+
+The standalone wake probe also ran two ABBA blocks on the same machine with a 600 ms nominal budget.
+Fixed sampling took 601.520–602.702 ms, with a 602.425 ms median. Adaptive sampling took
+601.650–903.493 ms, with a 902.400 ms median. Adaptive sampling extended three of four probes.
+This compares probe durations under those conditions. Full-session calibration and the separate sorting-cost measurement remain unmeasured.
+
 ## Build verification
 
 The first version of this patch was written without `cargo`/Qt and did not build (`prefit` test calls,
