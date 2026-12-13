@@ -127,6 +127,7 @@ add_executable(centurion
     src/charts.cpp       src/charts.h src/chartaxis.h
     src/dgpupage.cpp     src/dgpupage.h
     src/netpage.cpp      src/netpage.h src/blacklistmodel.h
+    src/blocklog.cpp     src/blocklog.h
     src/netfirewall.cpp  src/netfirewall.h
     src/netlookup.cpp    src/netlookup.h
     src/netrules.cpp     src/netrules.h src/firewallpreview.h
@@ -419,6 +420,10 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-lazywidget-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME lazywidget COMMAND centurion-lazywidget-test)
     set_tests_properties(lazywidget PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(centurion-blocklog-test tests/blocklog_test.cpp src/blocklog.cpp src/blocklog.h)
+    target_link_libraries(centurion-blocklog-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-blocklog-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME blocklog COMMAND centurion-blocklog-test)
     add_executable(centurion-blacklistmodel-test tests/blacklistmodel_test.cpp src/blacklistmodel.h)
     target_link_libraries(centurion-blacklistmodel-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-blacklistmodel-test PRIVATE QT_NO_KEYWORDS)

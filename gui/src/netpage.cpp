@@ -1,5 +1,6 @@
 #include "netpage.h"
 #include "blacklistmodel.h"
+#include "blocklog.h"
 #include "consolelog.h"
 
 #include "blocklistsubs.h"
@@ -35,7 +36,6 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
-#include <QFileSystemWatcher>
 #include <QFontDatabase>
 #include <QFormLayout>
 #include <QGuiApplication>
@@ -86,9 +86,7 @@
 #include <unistd.h>
 #include <pwd.h>
 
-static constexpr int POLL_MS = 3000, MAX_BLOCK_ROWS = 1000, ALERT_GAP_MS = 10000;
-static const char *const LOG_DIR = "/var/log/centurion";
-static const char *const LOG_FILE = "/var/log/centurion/netguard.log";
+static constexpr int POLL_MS = 3000;
 static const char *const CONN_LOG = "/var/log/centurion/connections.log";
 static constexpr int LOG_TAB = 2, MAX_LOG_ROWS = 3000, TRAFFIC_DAYS_SHOWN = 30;
 static constexpr qint64 LOG_TAIL = 512 * 1024;  // of an existing log, only the end is loaded
@@ -261,7 +259,7 @@ static std::optional<wifiage::Ranges> wifiRange(const QJsonObject &network) {
     return wifiage::Ranges{*range, std::nullopt};
 }
 
-NetPage::NetPage(QWidget *parent) : QWidget(parent) {
+NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLog_(blockLog) {
     // Nothing of this page (connections, logs, rules, Wi-Fi, firewall) is shown, read or polled until the window is unlocked.
     stack_ = new QStackedLayout(this);
     stack_->setContentsMargins(0, 0, 0, 0);
@@ -1106,16 +1104,10 @@ NetPage::NetPage(QWidget *parent) : QWidget(parent) {
     wifiTimer_->setInterval(POLL_MS);
     connect(wifiTimer_, &QTimer::timeout, this, &NetPage::refreshWifi);
 
-    // Block log: inotify, also while the window sits in the tray (tray alerts).
-    watch_ = new QFileSystemWatcher(this);
-    auto *settle = new QTimer(this);
-    settle->setSingleShot(true);
-    settle->setInterval(400);
-    connect(settle, &QTimer::timeout, this, [this] { watchLog(); readLog(true); });
-    connect(watch_, &QFileSystemWatcher::fileChanged, settle, qOverload<>(&QTimer::start));
-    connect(watch_, &QFileSystemWatcher::directoryChanged, settle, qOverload<>(&QTimer::start));
-    watchLog();
-    readLog(false);
+    // Block log: read and watched by the Health tab's BlockLog (tray alerts work before this page exists).
+    connect(blockLog_, &BlockLog::reset, this, &NetPage::resetBlocked);
+    connect(blockLog_, &BlockLog::updated, this, &NetPage::showBlocked);
+    showBlocked(blockLog_->keysOldestFirst());
 
     connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this](bool) { applyLock(); });
     stack_->setCurrentIndex(unlock::Manager::instance().unlocked() ? 1 : 0);
@@ -1134,18 +1126,12 @@ void NetPage::applyLock() {
     }
 }
 
-void NetPage::watchLog() {
-    for (const char *p : {LOG_DIR, LOG_FILE})
-        if (QFileInfo::exists(QLatin1String(p)) && !watch_->files().contains(QLatin1String(p)) && !watch_->directories().contains(QLatin1String(p)))
-            watch_->addPath(QLatin1String(p));
-}
-
 void NetPage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     if (!unlock::Manager::instance().unlocked()) return;
     runUser({{"op", "status"}}, [this](const QJsonObject &s) { applyStatus(s); });
-    watchLog();
-    readLog(false);
+    blockLog_->watch();
+    blockLog_->read(false);
     refreshWifi();  // also decides whether the Wi-Fi tab exists on this machine
     poll();
 }
@@ -1220,7 +1206,7 @@ void NetPage::runRoot(const QJsonObject &req, bool isStatus) {
             return;
         }
         if (isStatus) applyStatus(r.json);
-        else readLog(false);
+        else blockLog_->read(false);
         viaRoot_ = false;
         if (isVisible() && tabs_->currentIndex() == LOG_TAB) readConnLog();
         else if (isVisible()) refreshConns();
@@ -1515,71 +1501,39 @@ void NetPage::showConns() {
     showPorts();
 }
 
-void NetPage::readLog(bool announce) {
-    QFile f{QLatin1String(LOG_FILE)};
-    if (!f.open(QIODevice::ReadOnly) || f.size() < logPos_) {  // cleared or rotated: start over
-        blocked_->clear();
-        rows_.clear();
-        logPos_ = 0;
-        if (!f.isOpen()) { tabs_->setTabText(1, QStringLiteral("Blocked")); return; }
-    }
-    f.seek(logPos_);
-    // First fold the new lines into one light record per program|destination (hits, newest sighting),
-    // then build or move rows only for the MAX_BLOCK_ROWS newest of them: a large first read or a backlog
-    // after rotation creates no rows that the cap would delete again.
-    struct Seen { qint64 seq = 0; int hits = 0; QString when, exe, dst, dest, host; };
-    QHash<QString, Seen> seen;
-    qint64 seq = 0;
-    int fresh = 0;
-    QString first;
-    while (!f.atEnd()) {
-        const QByteArray line = f.readLine();
-        if (!line.endsWith('\n')) break;  // half-written line: next time
-        logPos_ += line.size();
-        const QJsonObject o = QJsonDocument::fromJson(line).object();
-        const QString exe = str(o, "exe"), dst = str(o, "dst");
-        if (exe.isEmpty() || dst.isEmpty()) continue;
-        const QString dest = str(o, "proto").toUpper() + QLatin1Char(' ') + endpoint(dst, o.value(QLatin1String("dport")).toInt());
-        Seen &e = seen[exe + QLatin1Char('|') + dest];
-        if (!e.hits++) { e.exe = exe; e.dst = dst; e.dest = dest; e.host = str(o, "host"); }
-        e.seq = ++seq;
-        e.when = QDateTime::fromSecsSinceEpoch(o.value(QLatin1String("ts")).toInteger()).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
-        if (!fresh++) first = baseName(exe) + QStringLiteral(" → ") + dest;
-    }
-    QList<QHash<QString, Seen>::const_iterator> order;
-    order.reserve(seen.size());
-    for (auto e = seen.cbegin(); e != seen.cend(); ++e) order.append(e);
-    std::sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a->seq > b->seq; });  // newest first
-    if (order.size() > MAX_BLOCK_ROWS) order.resize(MAX_BLOCK_ROWS);
-    for (auto e = order.crbegin(); e != order.crend(); ++e) {  // oldest of the kept ones first: the newest ends on top
-        const QString &key = (*e).key();
-        const Seen &v = (*e).value();
+void NetPage::resetBlocked() {
+    blocked_->clear();
+    rows_.clear();
+    tabs_->setTabText(1, QStringLiteral("Blocked"));
+}
+
+/// Moves the block log rows that were seen again to the top and adds the new ones (keys oldest first).
+void NetPage::showBlocked(const QStringList &keys) {
+    const QHash<QString, BlockLog::Row> &log = blockLog_->rows();
+    for (const QString &key : keys) {
+        const auto v = log.constFind(key);
+        if (v == log.cend()) continue;
         QTreeWidgetItem *it = rows_.value(key);
         if (!it) {
-            it = new QTreeWidgetItem({v.when, baseName(v.exe), v.dest, v.host, QString::number(v.hits)});
+            it = new QTreeWidgetItem({v->when, baseName(v->exe), v->dest, v->host, QString::number(v->hits)});
             it->setData(0, KeyRole, key);
-            it->setData(0, ExeRole, v.exe);
-            it->setData(0, IpRole, v.dst);
-            it->setToolTip(1, v.exe);
+            it->setData(0, ExeRole, v->exe);
+            it->setData(0, IpRole, v->dst);
+            it->setToolTip(1, v->exe);
             rows_.insert(key, it);
         } else {
             blocked_->takeTopLevelItem(blocked_->indexOfTopLevelItem(it));
-            it->setText(0, v.when);
-            it->setText(4, QString::number(it->text(4).toInt() + v.hits));
+            it->setText(0, v->when);
+            it->setText(4, QString::number(v->hits));
         }
         blocked_->insertTopLevelItem(0, it);  // newest first
     }
-    while (blocked_->topLevelItemCount() > MAX_BLOCK_ROWS) {
+    while (blocked_->topLevelItemCount() > BlockLog::MAX_ROWS) {
         QTreeWidgetItem *old = blocked_->takeTopLevelItem(blocked_->topLevelItemCount() - 1);
         rows_.remove(old->data(0, KeyRole).toString());
         delete old;
     }
     tabs_->setTabText(1, rows_.isEmpty() ? QStringLiteral("Blocked") : QStringLiteral("Blocked (%1)").arg(rows_.size()));
-    if (announce && fresh && (!lastAlert_.isValid() || lastAlert_.elapsed() > ALERT_GAP_MS)) {
-        lastAlert_.start();
-        Q_EMIT alert(QStringLiteral("Network Guard"),
-                     QStringLiteral("Blocked ") + first + (fresh > 1 ? QStringLiteral(" (+%1 more)").arg(fresh - 1) : QString()));
-    }
 }
 
 /// Appends the lines the daemon wrote since the last look (newest on top).

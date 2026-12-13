@@ -16,7 +16,6 @@
 // shown, the adapter and the nearby networks when their page is opened or refreshed.
 // Traffic (bytes per program per day) is the netguard ledger file, read directly like the connection log.
 // Firewall (default policies, port rules) and Lookup (whois, DNS, port check, ping) are their own widgets.
-#include <QElapsedTimer>
 #include <QHash>
 #include <QJsonArray>
 #include <QDateTime>
@@ -33,7 +32,6 @@
 class FirewallTab;
 class LookupTab;
 class QCheckBox;
-class QFileSystemWatcher;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -49,11 +47,8 @@ class QTreeWidgetItem;
 class NetPage : public QWidget {
     Q_OBJECT
 public:
-    explicit NetPage(QWidget *parent = nullptr);
-
-Q_SIGNALS:
-    /// A program was blocked just now (not the history found at start-up).
-    void alert(const QString &title, const QString &message);
+    /// `blockLog` reads and watches the block log; it outlives the page.
+    explicit NetPage(class BlockLog *blockLog, QWidget *parent = nullptr);
 
 protected:
     void showEvent(QShowEvent *e) override;
@@ -65,7 +60,8 @@ private:
     void applyStatus(const QJsonObject &s);
     void refreshConns();
     void showConns();
-    void readLog(bool announce);
+    void resetBlocked();
+    void showBlocked(const QStringList &keys);
     void readConnLog();
     void filterConnLog();
     void ipInfo(const QString &ip);
@@ -103,7 +99,6 @@ private:
     void blacklistNetwork(const QString &ip);
     void bulkBlacklist();
     void removeBlacklisted(bool all);
-    void watchLog();
     void poll();
     QJsonObject curConn() const;
     void changeList(const char *op, const char *verb, const QString &entry);
@@ -152,7 +147,7 @@ private:
     QStringList blacklist_;
     QSet<QString> blacklistIndex_;  // blacklist_ for exact lookups, rebuilt only when the list changes
     QTimer *timer_;
-    QFileSystemWatcher *watch_;
+    class BlockLog *blockLog_;
     QJsonArray connData_;
     QDateTime connSnapshotTime_;
     std::optional<wifiage::Tick> connSnapshotTick_;
@@ -160,13 +155,12 @@ private:
     bool connSnapshotFresh() const;
     QString connSnapshotError_;
     QJsonObject state_;                       // last full status (kernel checks included)
-    QHash<QString, QTreeWidgetItem *> rows_;  // block log: program|proto|dst|port → row
+    QHash<QString, QTreeWidgetItem *> rows_;  // block log: program|proto|dst|port → row (shown part of blockLog_)
     QHash<QString, QJsonObject> whois_;       // address → registry answer, for this session
-    qint64 logPos_ = 0, connPos_ = 0;
+    qint64 connPos_ = 0;
     // Connection log: rows change only in readConnLog; the filter pass reruns when they or the filter text changed.
     quint64 connLogRevision_ = 0, connLogFilteredRevision_ = ~quint64(0);
     QString connLogFilteredNeedle_;
     int connLogShown_ = 0, connLogInbound_ = 0;
-    QElapsedTimer lastAlert_;
     bool busy_ = false, viaRoot_ = false;
 };
