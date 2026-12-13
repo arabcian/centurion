@@ -486,6 +486,20 @@ fn cold_cache(scoped: bool, drop_all: impl FnOnce() -> Result<(), String>) -> Re
     Ok(())
 }
 
+fn written_bytes(before: Option<u64>, after: Option<u64>, estimate: u64) -> u64 {
+    before.zip(after).and_then(|(a, b)| b.checked_sub(a)).unwrap_or(estimate)
+}
+
+/// Settle the write reservation before a restore can fail. A failed global
+/// cache drop stops the storage phase once settings have been restored.
+fn finish_probe<S>(state: &mut S, phase: Phase, error: Option<&str>,
+                   settle: impl FnOnce(&mut S), restore: impl FnOnce(&mut S) -> Result<(), String>) -> Result<Option<String>, String> {
+    settle(state);
+    restore(state)?;
+    Ok(error.filter(|e| phase == Phase::Io && e.starts_with(CACHE_DROP_FAILED))
+        .map(|e| format!("storage phase stopped: {e}")))
+}
+
 /// One run of the DEV phase (battery): the devices settle into their idle power states, then the
 /// whole machine's idle power over at least ten seconds and four fresh battery readings.
 fn run_dev(c: &Ctx) -> Result<Sample, String> {
@@ -1260,18 +1274,16 @@ impl Runner<'_> {
             (Phase::Io, Some(d)) => bench::disk_temp_c(d).zip(bench::disk_temp_warn(d)).filter(|(t, w)| t >= w),
             _ => None,
         };
-        // Settled before the restore: a restore that fails must not lose what the run wrote.
-        if let Some(id) = &io_id {
-            let w1 = self.c.disk.as_deref().and_then(bench::disk_written_bytes);
-            self.io.settle(id, match (written0, w1) { (Some(a), Some(b)) if b >= a => b - a, _ => io_est });
-            if let Some(path) = self.io_path { if let Err(e) = self.io.save(path) { eprintln!("\nwrite budget: {e} (the run's estimate stays charged)"); } }
-        }
-        self.restore_settled()?;
-        // The storage benchmark's cold start failed: every further run would fail the same way. The
-        // write reservation was settled above with what the run really wrote.
-        if let (Phase::Io, Err(e)) = (phase, &r) {
-            if e.starts_with(CACHE_DROP_FAILED) { self.dropped += 1; return Err(format!("storage phase stopped: {e}")); }
-        }
+        let stop = finish_probe(self, phase, r.as_ref().err().map(String::as_str), |rn| {
+            if let Some(id) = &io_id {
+                let w1 = rn.c.disk.as_deref().and_then(bench::disk_written_bytes);
+                rn.io.settle(id, written_bytes(written0, w1, io_est));
+                if let Some(path) = rn.io_path {
+                    if let Err(e) = rn.io.save(path) { eprintln!("\nwrite budget: {e} (the run's estimate stays charged)"); }
+                }
+            }
+        }, Self::restore_settled)?;
+        if let Some(e) = stop { self.dropped += 1; return Err(e); }
         // The power source changed while the run measured: part of it ran in another power context.
         // Thrown away; the next run waits for the source to come back (power_check).
         if let (Some(want), Some(now)) = (self.ac0, centurion_helpers::power::on_ac()) {
@@ -1697,7 +1709,7 @@ struct Design<'a> { phase: Phase, bs: Benches, fast_scan: bool, sess: u64, n_tot
                     /// The seed of the design's random stream (`design_seed`), kept in its quality record.
                     seed: u64,
                     /// What the runs cost, for the phase's deadline (`Design::may_start`).
-                    clock: Clock }
+                    clock: Clock, retune: Retune }
 
 /// The phase's run costs by kind and what its deadline left out (`Design::may_start`).
 #[derive(Default)]
@@ -1712,6 +1724,14 @@ struct Clock {
 
 impl Clock {
     fn kind(full: bool, hot: bool) -> usize { usize::from(!full) * 2 + usize::from(hot) }
+    fn record(&mut self, full: bool, hot: bool, elapsed: f64) {
+        let (seconds, count) = &mut self.kinds[Self::kind(full, hot)];
+        *seconds += elapsed;
+        *count += 1;
+    }
+    fn fits(&self, left_s: f64, full: bool, hot: bool, is_ref: bool) -> bool {
+        may_start(left_s, self.est(full, hot), self.est(true, false), is_ref)
+    }
     /// A run's expected seconds: its kind's measured mean, else the full kind's, else the hint (with the soak when hot).
     fn est(&self, full: bool, hot: bool) -> f64 {
         let mean = |k: usize| { let (s, n) = self.kinds[k]; (n > 0).then(|| s / n as f64) };
@@ -1759,7 +1779,7 @@ impl Design<'_> {
     fn left_s(&self) -> f64 { if self.secs.is_finite() { self.secs - self.t0.elapsed().as_secs_f64() } else { f64::INFINITY } }
     /// Whether `cfg` (a full or fast run) and, for a design run, the closing reference still fit.
     fn may_start(&self, cfg: &Cfg, full: bool) -> bool {
-        may_start(self.left_s(), self.clock.est(full, is_hot(cfg)), self.clock.est(true, false), cfg.is_empty())
+        self.clock.fits(self.left_s(), full, is_hot(cfg), cfg.is_empty())
     }
     fn exec(&mut self, cal: &mut Calibration, rn: &mut Runner, cfg: &Cfg) -> Result<(), String> {
         let t = Instant::now();
@@ -1777,8 +1797,7 @@ impl Design<'_> {
         let done = rn.run(self.phase, b, cfg, if full { "" } else { "(fast probe)" });
         match self.kept_on_error(cal, rn, done)? {
             Some(Done { s, oom: false, w, t: tt, temp }) => {
-                let k = &mut self.clock.kinds[Clock::kind(full, is_hot(cfg))];
-                k.0 += t.elapsed().as_secs_f64(); k.1 += 1;
+                self.clock.record(full, is_hot(cfg), t.elapsed().as_secs_f64());
                 let order = self.runs.len(); self.runs.push(Run { cfg: cfg.clone(), s, order, t: tt, w, temp, full });
             }
             Some(Done { oom: true, .. }) => {
@@ -1835,6 +1854,12 @@ impl Design<'_> {
         // used to be charged to the kept runs, which overstated the cost and ended phases early.
         let per = if self.runs.len() >= 4 { self.spent / self.tries.max(1) as f64 } else { self.secs / self.n_total as f64 };
         ((self.secs - self.t0.elapsed().as_secs_f64()).max(0.0) / per.max(0.5)) as usize
+    }
+    fn record_completion(&self, quality: &mut Value, rn: &Runner) {
+        quality["late_skips"] = json!(self.clock.late);
+        quality["overrun_s"] = json!(round3((-self.left_s()).max(0.0)));
+        quality["restore_s"] = json!(round3(rn.restore_s - self.q0.restore_s));
+        self.retune.record_quality(quality);
     }
     fn commit(&self, cal: &mut Calibration, rn: &Runner) {
         let rows = compute_rows(&self.runs, self.phase, self.sess, self.kernel, self.n_total, &self.meta);
@@ -1914,7 +1939,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     let mut d = Design { phase, bs, fast_scan: fast_scan_ok(phase, calibrate_flag("CENTURION_FAST_SCAN"), if rn.c.battery { bench::battery_uw().is_some() } else { bench::rapl_available() }), sess, n_total, kernel, refs, runs: Vec::new(), oom_left: 12, t0: Instant::now(), secs: budget, spent: 0.0,
                          meta: Meta::new(cal, if phase == Phase::Dev || rn.c.battery { calib::PowerSrc::Battery } else { calib::PowerSrc::Rapl }, rn.c.cx.clone()),
                          strategy: dp.name, tries: 0, checked: false, soak0: rn.soak_s, q0: QualityBase::of(rn), seed,
-                         clock: Clock { hint: cost, heat_s: heat_secs, ..Default::default() } };
+                         clock: Clock { hint: cost, heat_s: heat_secs, ..Default::default() }, retune: Retune::default() };
     rn.disp0 = None;
     rn.barren = 0;
     // Quality metadata belongs to this phase rather than previous phases.
@@ -1946,8 +1971,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     }
     d.exec(cal, rn, &none)?;
     d.commit(cal, rn);
-    let mut tune = Retune::default();
-    tune.run(cal, phase, 2);
+    d.retune.run(cal, phase, 2);
     save(cal)?;
 
     // 2. Sequential: each batch where it removes the most decision (and interaction) doubt.
@@ -1962,7 +1986,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     while d.runs.len() + dp.batch + 1 + reserve <= dp.cap && d.left() >= dp.batch + 1 + reserve {
         let Some(an) = phase_analysis(cal, phase, &writable(&factors, &rn.unwritable), dp, dp.batch, &mut rng, &rn.c.cx, &rn.bad(cal), &ch) else { break };
         if confirm {
-            confirm_runs = confirmation_cost(unique_optima(&an.optima).len().max(1), dp.reps.min(2));
+            confirm_runs = confirmation_reserve(&an.optima, dp.reps);
             reserve = confirm_runs + refinement_cost(dp.ladder);
             if d.runs.len() + dp.batch + 1 + reserve > dp.cap || d.left() < dp.batch + 1 + reserve { break; }
         }
@@ -1990,7 +2014,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
         d.commit(cal, rn);
         batches += 1;
         if batches % 4 == 0 && (d.runs.len().saturating_sub(last_retune_rows) >= 8 || batches % 12 == 0) {
-            tune.run(cal, phase, 1);
+            d.retune.run(cal, phase, 1);
             last_retune_rows = d.runs.len();
             save(cal)?;
         }
@@ -2019,11 +2043,11 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
 
     // 4. Confirmation: measure what the models believe is best, per goal.
     if confirm && (d.left() >= confirmation_cost(1, 1) || !d.secs.is_finite()) {
-        tune.run(cal, phase, 1);
+        d.retune.run(cal, phase, 1);
         if let Some(an) = phase_analysis(cal, phase, &writable(&factors, &rn.unwritable), dp, 0, &mut rng, &rn.c.cx, &rn.bad(cal), &ch) {
             let uniq = unique_optima(&an.optima);
             let remaining = d.left().min(dp.cap.saturating_sub(d.runs.len()));
-            let reps = (1..=dp.reps).rev().find(|&n| confirmation_cost(uniq.len(), n) <= remaining).unwrap_or(0);
+            let reps = confirmation_reps(uniq.len(), dp.reps, remaining);
             if !uniq.is_empty() && reps > 0 {
                 eprintln!("\n{name}: confirming {} predicted optimum(s), {reps} run(s) each", uniq.len());
                 let first = d.runs.len();
@@ -2068,9 +2092,16 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
             }
         }
     }
-    tune.run(cal, phase, 2);
-    if tune.skipped > 0 { eprintln!("{name}: {} of {} hyperparameter search(es) skipped (same rows as a search that had settled)", tune.skipped, tune.skipped + tune.fits); }
+    d.retune.run(cal, phase, 2);
+    if d.retune.skipped > 0 { eprintln!("{name}: {} of {} hyperparameter search(es) skipped (same rows as a search that had settled)", d.retune.skipped, d.retune.skipped + d.retune.fits); }
     if d.runs.len() >= 10 { cal.note_strategy(phase, dp.name); }
+    if let Some(q) = cal.quality.iter_mut().rev().find(|x| x["sess"] == json!(sess) && x["phase"] == json!(name)) {
+        // The final fit has no row commit. Keep its counters and the final deadline accounting.
+        d.record_completion(q, rn);
+    }
+    if phase == Phase::Idle && rn.c.battery {
+        cal.refresh_battery_power_warning(sess);
+    }
     save(cal)?;
     if let Some(q) = cal.quality.iter().rev().find(|x| x["sess"] == json!(sess) && x["phase"] == json!(name)) { eprintln!("\n{}", quality_line(q)); }
     Ok(())
@@ -2099,6 +2130,11 @@ fn design_seed(seed: u64, explicit: bool, phase: Phase, sess: u64) -> u64 {
 struct Retune { last: Option<(u64, bool)>, fits: usize, skipped: usize }
 
 impl Retune {
+    fn record_quality(&self, quality: &mut Value) {
+        quality["retune_fits"] = json!(self.fits);
+        quality["retune_skipped"] = json!(self.skipped);
+    }
+
     fn run(&mut self, cal: &mut Calibration, phase: Phase, passes: usize) {
         let input = retune_input(cal, phase);
         if self.last == Some((input, true)) && !calibrate_flag("CENTURION_RETUNE_ALWAYS") { self.skipped += 1; return; }
@@ -2152,6 +2188,14 @@ fn confirm_order(n: usize, reps: usize, seed: u64) -> Vec<Vec<usize>> {
 /// Two bookend references and one interior reference after every second repeat.
 fn confirmation_cost(configs: usize, reps: usize) -> usize {
     2 + configs * reps + reps.saturating_sub(1) / 2
+}
+
+fn confirmation_reserve(optima: &[(Goal, Cfg, f64, f64)], reps: usize) -> usize {
+    confirmation_cost(unique_optima(optima).len().max(1), reps.min(2))
+}
+
+fn confirmation_reps(configs: usize, max_reps: usize, room: usize) -> usize {
+    (1..=max_reps).rev().find(|&n| confirmation_cost(configs, n) <= room).unwrap_or(0)
 }
 
 /// Whether a confirmation block is complete for `cfg`: its first and last runs are measured
@@ -2218,13 +2262,14 @@ fn session_quality(rows: &[Row], d: &Design, rn: &Runner) -> Value {
     let parasites: BTreeMap<&str, usize> = rn.parasites.iter()
         .map(|(k, n)| (*k, n.saturating_sub(b.parasites.get(k).copied().unwrap_or(0)))).filter(|(_, n)| *n > 0).collect();
     let noise: Vec<Value> = (0..4).map(|o| robust_sd(&refs.iter().map(|r| r.y[o]).collect::<Vec<_>>()).map_or(Value::Null, |x| json!(round3(x)))).collect();
-    json!({"t": now(), "sess": d.sess, "phase": d.phase.name(), "strategy": d.strategy, "runs": d.runs.len(), "refs": refs.len(), "noise": noise,
+    let mut quality = json!({"t": now(), "sess": d.sess, "phase": d.phase.name(), "strategy": d.strategy, "runs": d.runs.len(), "refs": refs.len(), "noise": noise,
            "weak": d.runs.iter().filter(|r| r.w < 0.999).count(), "refused": rn.unwritable.len().saturating_sub(b.refused), "dropped": rn.dropped.saturating_sub(b.dropped),
            "refused_values": rn.unwritable.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
            "power_waits": rn.power_waits.saturating_sub(b.power_waits), "ended_early": rn.power_lost, "cx": d.meta.cx, "parasites": parasites,
            "preflight_retries": rn.preflight_retries, "preflight_skips": rn.preflight_skips, "preflight_secs": round3(rn.preflight_secs), "seed": d.seed,
-           "late_skips": d.clock.late, "overrun_s": round3((-d.left_s()).max(0.0)), "restore_s": round3(rn.restore_s - d.q0.restore_s),
-           "oom_uncertain": rn.oom_uncertain.get(b.oom_uncertain..).unwrap_or_default()})
+           "oom_uncertain": rn.oom_uncertain.get(b.oom_uncertain..).unwrap_or_default()});
+    d.record_completion(&mut quality, rn);
+    quality
 }
 
 fn quality_line(q: &Value) -> String {
@@ -2473,7 +2518,13 @@ fn main() {
     centurion_helpers::init();
     let flag = |f: &str| args.iter().any(|a| a == f);
     let opt = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
-    if flag("--status") { println!("{}", boot_status()); return; }
+    if flag("--status") {
+        let mut status: Value = serde_json::from_str(&boot_status()).ok().filter(Value::is_object)
+            .unwrap_or_else(|| json!({"state": "none"}));
+        status["masked_battery_power_rows"] = json!(Calibration::load().map_or(0, |c| c.masked_battery_power_rows));
+        println!("{status}");
+        return;
+    }
     // The signature must be loaded AFTER acquiring the lock, not before. Read-only
     // commands and the boot supervisor never hold a lock across a child run.
     let _lock = if flag("--show") || flag("--list") || (!flag("--restore") && ["--boot-run", "--schedule-boot", "--cancel-boot"].iter().any(|f| flag(f))) {
@@ -4080,7 +4131,7 @@ mod tests {
         let refs = BTreeMap::new();
         let mut d = Design { phase: Phase::Idle, bs: Benches::default(), fast_scan: false, sess: 7, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                              t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 0, checked: true, soak0: 0.0, q0: QualityBase::default(),
-                             seed: 0, clock: Clock::default() };
+                             seed: 0, clock: Clock::default(), retune: Retune::default() };
         let mut cal = Calibration::default();
         // Too few runs to make rows: nothing to keep, and no empty session record either.
         d.runs.push(run(Vec::new(), &[(Metric::WakeP99Us, 100.0)]));
@@ -4107,7 +4158,7 @@ mod tests {
         let refs = BTreeMap::new();
         let d = Design { phase: Phase::Load, bs: Benches::default(), fast_scan: false, sess: 8, n_total: 12, kernel: "", refs: &refs, runs: Vec::new(), oom_left: 0,
                          t0: Instant::now(), secs: 60.0, spent: 0.0, meta: meta(), strategy: "lean", tries: 0, checked: true, soak0: 0.0, q0: QualityBase::of(&rn),
-                         seed: 0, clock: Clock::default() };
+                         seed: 0, clock: Clock::default(), retune: Retune::default() };
         // The second phase: 2 thrown away, one more refusal, one IRQ storm, one disk one.
         rn.dropped += 2;
         rn.unwritable.push(("vm.b".into(), "1".into()));
@@ -4385,6 +4436,36 @@ mod tests {
         assert_eq!((c.est(false, false), c.est(true, true), c.est(false, true)), (6.0, 45.0, 45.0));
     }
     #[test]
+    fn deadline_applies_to_a_whole_phase_as_run_costs_become_known() {
+        // The synthetic clock uses the same admission and cost-learning methods as Design::exec.
+        let schedule = |budget: f64, hint: f64, runs: &[(f64, bool, bool)]| {
+            let mut clock = Clock { hint, ..Default::default() };
+            let (mut spent, mut started) = (0.0, Vec::new());
+            for (i, &(cost, reference, full)) in runs.iter().enumerate() {
+                if clock.fits(budget - spent, full, false, reference) {
+                    started.push(i);
+                    spent += cost;
+                    clock.record(full, false, cost);
+                } else {
+                    clock.late += 1;
+                }
+            }
+            (started, clock.late, (spent - budget).max(0.0))
+        };
+        let runs = [(8.0, true, true), (8.0, false, true), (8.0, false, true), (8.0, true, true)];
+        assert_eq!(schedule(24.0, 4.0, &runs), (vec![0, 1, 3], 1, 0.0));
+        assert_eq!(schedule(16.0, 8.0, &runs), (vec![0, 3], 2, 0.0));
+        assert_eq!(schedule(f64::INFINITY, 4.0, &runs), (vec![0, 1, 2, 3], 0, 0.0));
+
+        // One unexpectedly slow kind may exhaust the budget. No further run then starts.
+        let unknown = [(8.0, true, true), (20.0, false, false), (8.0, true, true)];
+        assert_eq!(schedule(24.0, 4.0, &unknown), (vec![0, 1], 1, 4.0));
+        // A fast run that costs less than a full one opens up room for a second one and the reference.
+        let fast = [(8.0, true, true), (3.0, false, false), (3.0, false, false), (8.0, true, true)];
+        assert_eq!(schedule(24.0, 4.0, &fast), (vec![0, 1, 2, 3], 0, 0.0));
+    }
+
+    #[test]
     fn h10_coverage_counts_only_rows_of_this_frame() {
         let row = |phase: Phase, bv: u8, y: [f64; 4]| Row { phase, bv, y, cx: "c".into(), cfg: vec![("vm.a".into(), "1".into())], ..Default::default() };
         let nan = f64::NAN;
@@ -4460,6 +4541,10 @@ mod tests {
         cal.put_session(Phase::Idle, 2, more);
         tune.run(&mut cal, Phase::Idle, 1);
         assert_eq!(tune.fits, fits + 1);
+        let mut quality = json!({"checks": 2, "surprises": 1});
+        tune.record_quality(&mut quality);
+        assert_eq!(quality, json!({"checks": 2, "surprises": 1,
+                                   "retune_fits": fits + 1, "retune_skipped": 4 - fits}));
     }
 
     #[test]
@@ -4469,6 +4554,38 @@ mod tests {
         let mut called = false;
         assert!(cold_cache(true, || { called = true; Ok(()) }).is_ok());
         assert!(!called, "benchmark 8 never drops the global cache");
+    }
+
+    #[test]
+    fn cache_drop_error_settles_writes_before_restore_and_stops_only_storage() {
+        let error = cold_cache(false, || Err("read-only".into())).unwrap_err();
+        for (phase, probe_error, restore_fails, stops) in [
+            (Phase::Io, error.as_str(), false, true),
+            (Phase::Io, error.as_str(), true, false),
+            (Phase::Io, "unrelated error", false, false),
+            (Phase::Idle, error.as_str(), false, false),
+        ] {
+            let mut state = (calib::IoLedger::default(), Vec::new());
+            state.0.reserve("run", 100, 500);
+            let stopped = finish_probe(&mut state, phase, Some(probe_error), |(ledger, events)| {
+                assert!(ledger.settle("run", written_bytes(Some(1000), Some(1128), 500)));
+                events.push("settled");
+            }, |(ledger, events)| {
+                assert_eq!(ledger.written(100), 128);
+                events.push("restored");
+                if restore_fails { Err("restore failed".into()) } else { Ok(()) }
+            });
+            assert_eq!(state.1, ["settled", "restored"]);
+            if restore_fails {
+                assert_eq!(stopped.unwrap_err(), "restore failed");
+            } else if stops {
+                assert!(stopped.unwrap().unwrap().starts_with("storage phase stopped:"));
+            } else {
+                assert_eq!(stopped.unwrap(), None);
+            }
+        }
+        assert_eq!(written_bytes(Some(1000), Some(12), 500), 500);
+        assert_eq!(written_bytes(Some(1000), None, 500), 500);
     }
 
     #[test]
@@ -4682,6 +4799,89 @@ mod sim {
                 nothing += net(&Vec::new(), &fs) / seeds as f64;
             }
             eprintln!("noise {sd:.2} budget {budget:>3}: design {new:+.3} | one at a time {old:+.3} | nothing {nothing:+.3}");
+        }
+    }
+
+    #[test]
+    fn confirmation_order_sweep() {
+        const SEEDS: u64 = 64;
+        for n in [3, 4] {
+            let candidates: Vec<Cfg> = (0..n).map(|i| vec![("vm.test".into(), i.to_string())]).collect();
+            let truth = |i| MARGIN + if i < n / 2 { 0.0015 } else { -0.0015 };
+            for reps in [2, 3] {
+                for drift in [0.0, 0.001, 0.003] {
+                    let mut absolute_bias = [0.0; 2];
+                    let mut false_passes = [0; 2];
+                    for seed in 1..=SEEDS {
+                        let orders = [vec![(0..n).collect::<Vec<_>>(); reps], confirm_order(n, reps, seed)];
+                        for (mode, order) in orders.into_iter().enumerate() {
+                            let mut rng = Rng::new(seed);
+                            let mut rows = Vec::new();
+                            let mut push = |cfg: &Cfg, effect: f64| {
+                                let y = effect + drift * rows.len() as f64 + (rng.unit() - 0.5) * 0.0005;
+                                rows.push(Row { cfg: cfg.clone(), y: [y, f64::NAN, f64::NAN, f64::NAN], w: 1.0, ..Default::default() });
+                            };
+                            let reference = Cfg::new();
+                            push(&reference, 0.0);
+                            for (r, repeat) in order.into_iter().enumerate() {
+                                for i in repeat { push(&candidates[i], truth(i)); }
+                                if r % 2 == 1 && r + 1 < reps { push(&reference, 0.0); }
+                            }
+                            push(&reference, 0.0);
+                            for (i, cfg) in candidates.iter().enumerate() {
+                                let (measured, cand, _) = confirmation_contrast(&rows, cfg, [1.0, 0.0, 0.0, 0.0]).unwrap();
+                                assert!(confirmation_complete(&rows, cfg, reps, cand.n));
+                                absolute_bias[mode] += (measured - truth(i)).abs();
+                                false_passes[mode] += usize::from(truth(i) < MARGIN && measured >= MARGIN);
+                            }
+                        }
+                    }
+                    let comparisons = (SEEDS as usize * n) as f64;
+                    let negatives = (SEEDS as usize * (n - n / 2)) as f64;
+                    eprintln!("{n} candidates, {reps} repeats, drift {drift:.3}: fixed/alternating mean absolute bias {:?}, false pass rates {:?}",
+                              absolute_bias.map(|x| x / comparisons), false_passes.map(|x| x as f64 / negatives));
+                    if reps == 2 && drift > 0.0 {
+                        assert!(absolute_bias[1] < absolute_bias[0]);
+                        assert_eq!(false_passes[1], 0);
+                        if drift == 0.003 { assert!(false_passes[0] > 0); }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn confirmation_reserve_sweep() {
+        const REPS: usize = 2;
+        // Costs are in expected runs. The noisy estimate costs one more run per batch on average.
+        for noisy_cost in [false, true] {
+            let (mut cuts, mut unused) = ([0; 2], [0; 2]);
+            let mut rng = Rng::new(71);
+            for sample in 0..64 {
+                let n = 1 + sample % Goal::ALL.len();
+                let optima: Vec<_> = Goal::ALL.into_iter().enumerate().map(|(i, goal)|
+                    (goal, vec![("vm.test".into(), (i % n).to_string())], 0.05, 0.01)).collect();
+                let mut batch_costs = [4; 8];
+                if noisy_cost {
+                    for cost in &mut batch_costs { *cost += (3.0 * rng.unit()) as usize; }
+                }
+                let reserves = [confirmation_cost(Goal::ALL.len(), REPS), confirmation_reserve(&optima, REPS)];
+                for (mode, reserve) in reserves.into_iter().enumerate() {
+                    let mut room: usize = 14 + sample % 10;
+                    for cost in batch_costs {
+                        if room < 4 + reserve { break; }
+                        room = room.saturating_sub(cost);
+                    }
+                    let reps = confirmation_reps(n, REPS, room);
+                    cuts[mode] += usize::from(reps < REPS);
+                    let used = if reps == 0 { 0 } else { confirmation_cost(n, reps) };
+                    unused[mode] += reserve.min(room).saturating_sub(used);
+                }
+            }
+            eprintln!("noisy costs {noisy_cost}: fixed/adaptive confirmation cuts {:?}, unused reserved runs {unused:?}",
+                      cuts.map(|x| x as f64 / 64.0));
+            assert!(unused[1] < unused[0]);
+            if !noisy_cost { assert_eq!(cuts, [0, 0]); }
         }
     }
 

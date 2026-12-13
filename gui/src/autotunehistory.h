@@ -6,6 +6,13 @@
 #include <QDateTime>
 #include <QStringList>
 namespace autotunehistory {
+inline QString successfulOutcome(const QJsonObject &report, bool exploreOnly, bool draftChanged) {
+    if (report.contains(QStringLiteral("context_changed"))) return QStringLiteral("context_changed");
+    if (exploreOnly) return QStringLiteral("explore_only");
+    if (draftChanged) return QStringLiteral("draft_changed");
+    return QStringLiteral("staged");
+}
+
 inline QJsonObject completed(QJsonObject run, const QString &outcome, const QJsonObject &report,
                              qint64 elapsed, int exitCode, const QStringList &timeline) {
     run["outcome"]=outcome;
@@ -22,7 +29,7 @@ inline QJsonObject completed(QJsonObject run, const QString &outcome, const QJso
         if(tunejournal::encode(QJsonArray{run}).size()>tunejournal::limit/2) {
             run.remove("report"); run["report_omitted"]=true;
             QJsonObject summary;
-            for(const char *k:{"goal","goal_label","weights","profile_summary","timings_ms","prefit_context","calibration_evidence"})
+            for(const char *k:{"goal","goal_label","weights","profile_summary","timings_ms","prefit_context","calibration_evidence","context_changed"})
                 if(report.contains(QLatin1String(k))) summary.insert(QLatin1String(k),report.value(QLatin1String(k)));
             if(QJsonDocument(summary).toJson(QJsonDocument::Compact).size()<=65536) run["report_summary"]=summary;
         }

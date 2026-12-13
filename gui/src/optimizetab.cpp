@@ -3151,8 +3151,8 @@ void OptimizeTab::showAutotuneHistory() {
         byId.insert(id,record);
         const auto outcome=record.value("outcome").toString();
         const auto report=record.value("report").toObject();
-        if((outcome=="staged" || outcome=="explore_only" || outcome=="draft_changed") && report.value("ok").toBool() && report.value("preset").isObject())names<<id;
-        const auto label=outcome=="pending"?tr("Pending / interrupted"):outcome=="staged"?tr("Staged in editor"):outcome=="explore_only"?tr("Explore only"):outcome=="draft_changed"?tr("Draft changed; result read-only"):outcome=="timeout"?tr("Timed out"):outcome=="output_limit"?tr("Output limit exceeded"):outcome=="failed_to_start"?tr("Helper failed to start"):outcome=="failed"?tr("Request failed"):tr("Unknown");
+        if((outcome=="staged" || outcome=="explore_only" || outcome=="draft_changed" || outcome=="context_changed") && report.value("ok").toBool() && report.value("preset").isObject())names<<id;
+        const auto label=outcome=="pending"?tr("Pending / interrupted"):outcome=="staged"?tr("Staged in editor"):outcome=="explore_only"?tr("Explore only"):outcome=="draft_changed"?tr("Draft changed; result read-only"):outcome=="context_changed"?tr("Power profile changed; result read-only"):outcome=="timeout"?tr("Timed out"):outcome=="output_limit"?tr("Output limit exceeded"):outcome=="failed_to_start"?tr("Helper failed to start"):outcome=="failed"?tr("Request failed"):tr("Unknown");
         const QStringList cells{record.value("started").toString(),req.value("goal").toString(),req.value("mode").toString(),label,profilediff::display(record.value("elapsed_ms")),record.value("boot").toString(),id};
         const int r=table->rowCount(); table->insertRow(r); for(int c=0;c<cells.size();++c)table->setItem(r,c,new QTableWidgetItem(cells.at(c)));
     }
@@ -3172,7 +3172,7 @@ void OptimizeTab::showAutotuneHistory() {
         profilediff::show(&dlg,names,[&byId](const QString &id)->std::optional<QJsonObject>{
             const auto record=byId.value(id); const auto report=record.value("report").toObject();
             const auto outcome=record.value("outcome").toString();
-            if((outcome!="staged" && outcome!="explore_only" && outcome!="draft_changed") || report.isEmpty() || !report.value("ok").toBool() || !report.value("preset").isObject()) return std::nullopt;
+            if((outcome!="staged" && outcome!="explore_only" && outcome!="draft_changed" && outcome!="context_changed") || report.isEmpty() || !report.value("ok").toBool() || !report.value("preset").isObject()) return std::nullopt;
             auto request=record.value("request").toObject(); request.remove("progress_run_id");
             QJsonObject comparable{{"request",request},{"boot",record.value("boot")}};
             for(const char *k:{"preset","weights","profile","prefit_context","calibration_evidence","predicted","constraints","decisions","skipped"}) if(report.contains(QLatin1String(k))) comparable.insert(QLatin1String(k),report.value(QLatin1String(k)));
@@ -3293,13 +3293,21 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
             return;
         }
         autoTimeline_ << QStringLiteral("%1 ms · %2").arg(elapsed->elapsed()).arg(tr("Result received"));
-        if (exploreOnly) {
+        const QString outcome = autotunehistory::successfulOutcome(d, exploreOnly, draft() != initialDraft || busy_);
+        if (outcome == QLatin1String("context_changed")) {
+            finishHistory(outcome, d, code);
+            showStatus(tr("Autotune finished, but the power profile changed during the request. "
+                          "The result is read-only; run Autotune again before applying."), theme::WARN, 12000);
+            showAutotuneReport(d, {}, true);
+            return;
+        }
+        if (outcome == QLatin1String("explore_only")) {
             finishHistory(QStringLiteral("explore_only"),d,code);
             showStatus(QCoreApplication::translate("OptimizeTab", "Autotune · trade-offs computed; the table was left as it was."), theme::OK, 8000);
             showAutotuneReport(d, {}, true);
             return;
         }
-        if (draft() != initialDraft || busy_) {
+        if (outcome == QLatin1String("draft_changed")) {
             finishHistory(QStringLiteral("draft_changed"),d,code);
             showStatus(tr("Autotune finished, but the editor changed during the request. The draft was preserved; the result is read-only."), theme::WARN, 12000);
             showAutotuneReport(d, {}, true);
@@ -3318,7 +3326,7 @@ void OptimizeTab::runAutotune(bool exploreOnly) {
             markRow(r);
         }
         loadedPreset_ = d.value("name").toString();
-        finishHistory(QStringLiteral("staged"),d,code,notLoaded);
+        finishHistory(outcome,d,code,notLoaded);
         autoExploreBtn_->setEnabled(mode == QLatin1String("fast") && d.value("explore_available").toBool());
         showStatus(tr("Autotune · %1: every row checked — %2. Review, then Apply checked or Save.")
                        .arg(d.value("goal_label").toString(), fillSummary(f)), theme::OK, 12000);
@@ -3718,7 +3726,10 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     };
     auto *v = scrollPage(tr("Summary & evidence"));
     if (exploreOnly) {
-        auto *notice = new QLabel(tr("Explore is a read-only report. Values below come from this result, not the editable optimization table. Use these weights to run a new Autotune before saving or applying."));
+        auto *notice = new QLabel(d.contains(QStringLiteral("context_changed"))
+            ? tr("Autotune finished, but the power profile changed during the request. "
+                          "The result is read-only; run Autotune again before applying.")
+            : tr("Explore is a read-only report. Values below come from this result, not the editable optimization table. Use these weights to run a new Autotune before saving or applying."));
         notice->setWordWrap(true);
         v->addWidget(notice);
     }
@@ -3727,6 +3738,13 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     head->setTextFormat(Qt::RichText);
     head->setTextInteractionFlags(Qt::TextSelectableByMouse);
     v->addWidget(head);
+    const auto masked = d.value(QStringLiteral("calibration_evidence")).toObject()
+        .value(QStringLiteral("masked_battery_power_rows")).toInteger();
+    if (masked > 0) {
+        auto *note = new QLabel(tr("%1 old battery power measurements were excluded. Run the Idle phase again on battery to refresh the power objective.").arg(masked));
+        note->setWordWrap(true);
+        v->addWidget(note);
+    }
     const QJsonObject timings = d.value(QStringLiteral("timings_ms")).toObject();
     if (!timings.isEmpty()) {
         const QString mode = d.value(QStringLiteral("explore_mode")).toString(QStringLiteral("fast"));

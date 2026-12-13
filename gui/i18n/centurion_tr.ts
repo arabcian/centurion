@@ -12519,6 +12519,18 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
 </context>
     <context>
         <name>OptimizeTab</name>
+    <message>
+        <source>Power profile changed; result read-only</source>
+        <translation>Güç profili değişti; sonuç salt okunur</translation>
+    </message>
+    <message>
+        <source>Autotune finished, but the power profile changed during the request. The result is read-only; run Autotune again before applying.</source>
+        <translation>Autotune bitti, ancak istek sırasında güç profili değişti. Sonuç salt okunur; uygulamadan önce Autotune’u yeniden çalıştırın.</translation>
+    </message>
+    <message>
+        <source>%1 old battery power measurements were excluded. Run the Idle phase again on battery to refresh the power objective.</source>
+        <translation>Eski kalibrasyondaki %1 batarya güç ölçümü artık kullanılmıyor. Güç hedefini güncellemek için Boşta fazını batarya üzerinde yeniden çalıştırın.</translation>
+    </message>
         <message>
             <source>Autotune</source>
             <translation>Otomatik Ayar</translation>

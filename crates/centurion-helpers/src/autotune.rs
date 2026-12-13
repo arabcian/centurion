@@ -2688,6 +2688,7 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     out["prefit_context"] = json!(fit_context);
     out["calibration_evidence"] = match p.calibration.as_ref() {
         Some(c) => json!({"loaded": true, "kernel": c.kernel, "rows": c.rows.len(),
+            "masked_battery_power_rows": c.masked_battery_power_rows,
             "newest": c.rows.iter().map(|r| r.t).max(),
             "product": c.fingerprint.product, "cpu": c.fingerprint.cpu,
             "ram_mib": c.fingerprint.ram_mib, "bios": c.fingerprint.bios}),

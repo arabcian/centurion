@@ -899,6 +899,8 @@ pub struct Calibration {
     fits: FitStore,
     /// The last session ran on battery (display only: every row carries its own power source).
     pub on_battery: bool,
+    /// Legacy battery power objectives discarded during migration, until an idle battery refresh.
+    pub masked_battery_power_rows: u64,
     /// Measurement contexts by id (power profile, AC/battery, firmware limits, fan, CPU curve, scene).
     pub contexts: BTreeMap<String, Value>,
     /// Reference value of every context dimension per phase ("load" -> "ctx.profile" -> "performance"),
@@ -1811,6 +1813,9 @@ impl Calibration {
         let mut signature = json!({"version": SIGNATURE_VERSION, "fingerprint": self.fingerprint.to_json(), "on_battery": self.on_battery,
                "refs": self.refs, "refs_cx": self.refs_cx, "hyp": self.hyp, "strategies": self.strategies, "contexts": self.contexts, "ctx_ref": self.ctx_ref, "coupling": self.coupling,
                "ref_w": self.ref_w, "verify": self.verify, "fs": self.field_sessions, "quality": self.quality, "baselines": self.baselines, "envs": self.envs, "sess_env": self.sess_env, "io_days": self.io_days, "predcheck": self.predcheck});
+        if self.masked_battery_power_rows > 0 {
+            signature["masked_battery_power_rows"] = json!(self.masked_battery_power_rows);
+        }
         signature["field_comparisons"] = Value::Array(crate::field::comparisons(&self.field_sessions));
         signature["unsafe_sets"] = cfgs_json(&self.unsafe_sets);
         signature["brakes"] = cfgs_json(&self.brakes);
@@ -1829,6 +1834,9 @@ impl Calibration {
     pub fn from_json(v: &Value) -> Calibration {
         let mut c = Calibration { fingerprint: Fingerprint::from_json(&v["fingerprint"]), on_battery: v["on_battery"].as_bool().unwrap_or(false), ..Default::default() };
         let version = v["version"].as_u64().unwrap_or(1);
+        if version >= 11 {
+            c.masked_battery_power_rows = v["masked_battery_power_rows"].as_u64().unwrap_or(0);
+        }
         let rec = |x: &Value| Rec { m: Measured::from_json(x), t: x["t"].as_u64().unwrap_or(0), kernel: x["k"].as_str().unwrap_or("").into() };
         for (k, x) in v["keys"].as_object().into_iter().flatten() {
             let groups: Vec<&Value> = if version >= 3 { x.as_array().map(|a| a.iter().collect()).unwrap_or_default() } else { vec![x] };
@@ -1940,6 +1948,9 @@ impl Calibration {
         if version < 11 {
             for r in c.rows.iter_mut().filter(|r| !r.field && matches!(r.phase, Phase::Idle | Phase::Load)) {
                 let fast_load = r.phase == Phase::Load && [0, 1, 3].iter().all(|&o| r.y[o].is_nan());
+                if r.src == PowerSrc::Battery && r.y[2].is_finite() {
+                    c.masked_battery_power_rows += 1;
+                }
                 if r.src == PowerSrc::Battery || fast_load { r.y[2] = f64::NAN; }
             }
             c.rows.retain(|r| r.field || r.y.iter().any(|y| !y.is_nan()));
@@ -1966,6 +1977,19 @@ impl Calibration {
             c.strategies.insert(k.clone(), x.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_owned)).collect());
         }
         c
+    }
+    /// Clear the migration notice once an idle battery session measured both a reference and a change.
+    pub fn refresh_battery_power_warning(&mut self, session: u64) {
+        if self.masked_battery_power_rows == 0 { return; }
+        let (mut reference, mut candidate) = (false, false);
+        for r in self.rows.iter().filter(|r| r.sess == session && r.phase == Phase::Idle
+            && !r.field && r.src == PowerSrc::Battery && r.y[2].is_finite()) {
+            if r.cfg.is_empty() { reference = true; } else { candidate = true; }
+            if reference && candidate {
+                self.masked_battery_power_rows = 0;
+                return;
+            }
+        }
     }
     /// Notes a finished design session's strategy for a phase (the last 64 are kept).
     pub fn note_strategy(&mut self, phase: Phase, name: &str) {
@@ -2337,12 +2361,27 @@ mod tests {
         // Read back as written: nothing masked.
         let now = Calibration::from_json(&v);
         assert_eq!(now.rows.len(), 6);
+        assert_eq!(now.masked_battery_power_rows, 0);
         assert!((now.rows[0].y[2] - 0.3).abs() < 1e-12);
         // The same file as format 10: the battery idle power score goes, the row's others stay; the
         // battery and fast-scan load rows (power only) go; DEV, AC and full rows are untouched.
         v["version"] = json!(10);
         for h in v["hyp"].as_object_mut().unwrap().values_mut() { *h = json!([0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]); }
         let old = Calibration::from_json(&v);
+        assert_eq!(old.masked_battery_power_rows, 2);
+        let mut migrated = Calibration::from_json(&old.to_json());
+        assert_eq!(migrated.masked_battery_power_rows, 2, "an unrelated signature save preserves the warning");
+        migrated.refresh_battery_power_warning(1);
+        assert_eq!(migrated.masked_battery_power_rows, 2, "legacy or AC evidence cannot clear the warning");
+        let mut candidate = row(Phase::Idle, PowerSrc::Battery, [0.0, 0.0, 0.1, f64::NAN]);
+        candidate.sess = 2;
+        migrated.rows.push(candidate.clone());
+        migrated.refresh_battery_power_warning(2);
+        assert_eq!(migrated.masked_battery_power_rows, 2, "a candidate alone cannot clear the warning");
+        candidate.cfg.clear();
+        migrated.rows.push(candidate);
+        migrated.refresh_battery_power_warning(2);
+        assert_eq!(migrated.masked_battery_power_rows, 0);
         assert_eq!(old.rows.len(), 4, "{:?}", old.rows.iter().map(|r| (r.phase, r.src, r.y)).collect::<Vec<_>>());
         assert!(old.rows[0].y[2].is_nan() && (old.rows[0].y[0] - 0.1).abs() < 1e-12);
         assert!((old.rows[1].y[2] - 0.3).abs() < 1e-12, "AC idle power stays");
