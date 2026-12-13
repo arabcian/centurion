@@ -202,6 +202,14 @@ impl Ledger {
         json!({"version": 1, "days": days})
     }
 
+    /// The file body: the same JSON text as `to_json().to_string()`, written from the ledger as it is
+    /// (no intermediate Value tree) and abandoned as soon as it would exceed `limit` bytes.
+    pub fn to_bytes(&self, limit: u64) -> Result<Vec<u8>, String> {
+        let mut out = Capped { buf: Vec::new(), limit };
+        serde_json::to_writer(&mut out, &FileView(self)).map_err(|_| "traffic totals exceed the size limit".to_string())?;
+        Ok(out.buf)
+    }
+
     pub fn from_json(text: &str) -> Ledger {
         let mut l = Ledger::default();
         let Ok(v) = serde_json::from_str::<Value>(text) else { return l };
@@ -235,21 +243,74 @@ impl Ledger {
     /// Writes the file 0640 root:`gid` (0600 when there is no such group), atomically.
     pub fn save(&self, gid: Option<u32>) -> Result<(), String> {
         crate::secure_dir("/var/lib/centurion")?;
-        let body = self.to_json().to_string();
-        if body.len() as u64 > MAX_FILE { return Err("traffic totals exceed the size limit".into()); }
+        let body = self.to_bytes(MAX_FILE)?;
         let tmp = format!("{FILE}.{}.tmp", std::process::id());
         let _ = std::fs::remove_file(&tmp);
         let mode = if gid.is_some() { 0o640 } else { 0o600 };
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode)
             .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&tmp).map_err(|e| format!("{tmp}: {e}"))?;
         if let Some(g) = gid { unsafe { libc::fchown(f.as_raw_fd(), 0, g); } }
-        let res = f.write_all(body.as_bytes()).and_then(|_| f.sync_all());
+        let res = f.write_all(&body).and_then(|_| f.sync_all());
         drop(f);
         res.and_then(|_| std::fs::rename(&tmp, FILE)).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             format!("{FILE}: {e}")
         })
     }
+}
+
+/// Version 1 of the file, borrowed from a ledger: {"days":{day:{program:{"conns","rx","tx"}}},"version":1}.
+/// Keys in the order serde_json's default (sorted) map gives `to_json`, so the bytes are the same.
+struct FileView<'a>(&'a Ledger);
+struct DayView<'a>(&'a BTreeMap<String, Tot>);
+
+impl serde::Serialize for FileView<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        struct Days<'a>(&'a BTreeMap<String, BTreeMap<String, Tot>>);
+        impl serde::Serialize for Days<'_> {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.collect_map(self.0.iter().map(|(day, progs)| (day, DayView(progs))))
+            }
+        }
+        let mut m = s.serialize_map(Some(2))?;
+        m.serialize_entry("days", &Days(&self.0.days))?;
+        m.serialize_entry("version", &1)?;
+        m.end()
+    }
+}
+
+impl serde::Serialize for DayView<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        struct Totals<'a>(&'a Tot);
+        impl serde::Serialize for Totals<'_> {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                let mut m = s.serialize_map(Some(3))?;
+                m.serialize_entry("conns", &self.0.conns)?;
+                m.serialize_entry("rx", &self.0.rx)?;
+                m.serialize_entry("tx", &self.0.tx)?;
+                m.end()
+            }
+        }
+        let mut m = s.serialize_map(Some(self.0.len()))?;
+        for (name, t) in self.0 { m.serialize_entry(name, &Totals(t))?; }
+        m.end()
+    }
+}
+
+/// A Vec<u8> writer that fails once more than `limit` bytes were written.
+struct Capped { buf: Vec<u8>, limit: u64 }
+
+impl Write for Capped {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if (self.buf.len() + b.len()) as u64 > self.limit {
+            return Err(std::io::Error::other("size limit"));
+        }
+        self.buf.extend_from_slice(b);
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
 }
 
 #[cfg(test)]
@@ -336,6 +397,35 @@ mod tests {
         let mut l = Ledger::default();
         for i in 0..PROGRAMS_PER_DAY + 5 { l.add("2026-10-30", &format!("app{i:03}"), 1, 0); }
         assert_eq!(Ledger::from_json(&l.to_json().to_string()), l);
+    }
+
+    #[test]
+    fn file_bytes_match_the_value_tree() {
+        let empty = Ledger::default();
+        assert_eq!(empty.to_bytes(MAX_FILE).unwrap(), empty.to_json().to_string().into_bytes());
+        let mut l = Ledger::default();
+        l.add("2026-10-29", "/usr/bin/firefox", u64::MAX, 3);
+        l.add("2026-10-29", "/usr/bin/firefox", 1, 0);  // saturates
+        l.add("2026-10-29", "C:\\Games\\çğıöşü \"quoted\" \u{1F3AE}.exe", 5, 7);
+        l.add("2026-10-29", "ctrl\u{1}\n\ttab", 0, 0);
+        for i in 0..PROGRAMS_PER_DAY + 5 { l.add("2026-10-30", &format!("app{i:03}"), i as u64, 1); }
+        let bytes = l.to_bytes(MAX_FILE).unwrap();
+        assert_eq!(bytes, l.to_json().to_string().into_bytes());
+        assert_eq!(Ledger::from_json(std::str::from_utf8(&bytes).unwrap()), l);
+        // Over the limit: refused, nothing returned (save() then keeps the previous file).
+        assert!(l.to_bytes(bytes.len() as u64 - 1).is_err());
+        assert_eq!(l.to_bytes(bytes.len() as u64).unwrap(), bytes);
+    }
+
+    #[test]
+    fn full_ledger_over_8_mib_is_refused() {
+        let mut l = Ledger::default();
+        let long = "ş".repeat(MAX_NAME);  // two bytes per character
+        for d in 1..=DAYS_KEPT {
+            for i in 0..PROGRAMS_PER_DAY { l.add(&format!("2026-{:02}-{:02}", d / 28 + 1, d % 28 + 1), &format!("{i:03}{long}"), 1, 1); }
+        }
+        assert!(l.to_json().to_string().len() as u64 > MAX_FILE);
+        assert!(l.to_bytes(MAX_FILE).is_err());
     }
 
     #[test]
