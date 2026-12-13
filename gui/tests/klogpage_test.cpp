@@ -1,7 +1,9 @@
 // KlogPage: the saved kernel log is scanned on a worker thread. 20 filter changes in a row end with the
 // text of the last filter (no stale result wins), hide/show puts the same text back, the focused record
-// keeps its highlight, and deleting the page while a scan runs is safe.
+// keeps its highlight, and deleting the page while a scan runs is safe. A stopped scan of the saved log
+// visits nothing more and leaves the second file unread; an unstopped one keeps rotation order and counts.
 // Plain asserts (no QtTest dependency); runs on the offscreen platform with XDG_STATE_HOME in a temp dir.
+#include "../src/diagsources.h"
 #include "../src/klogpage.h"
 
 #include <QApplication>
@@ -109,6 +111,43 @@ int main(int argc, char **argv) {
     QCoreApplication::processEvents();
     delete page;
     QCoreApplication::processEvents();
+
+    // Stopping a scan: kernel.log.1 (rotated, 300 records, one malformed) then kernel.log (300 records).
+    {
+        QByteArray rotated, current;
+        for (int i = 0; i < 300; ++i) {
+            rotated += QByteArray("old ") + QByteArray::number(i) + '\n';
+            current += QByteArray("new ") + QByteArray::number(i) + '\n';
+        }
+        rotated += "\xff\xfe broken\n";  // invalid UTF-8: counted, never visited
+        QFile r(state.filePath(QStringLiteral("centurion/kernel.log.1"))), c(state.filePath(QStringLiteral("centurion/kernel.log")));
+        CHECK(r.open(QIODevice::WriteOnly | QIODevice::Truncate) && r.write(rotated) == rotated.size());
+        CHECK(c.open(QIODevice::WriteOnly | QIODevice::Truncate) && c.write(current) == current.size());
+        r.close();
+        c.close();
+
+        int visits = 0, fromCurrent = 0;
+        const auto stopped = diagsrc::scanSavedLog(diagsrc::SavedLog::Kernel, 16 << 20, [&](const QString &, bool isRotated) {
+            ++visits;
+            fromCurrent += !isRotated;
+            return true;
+        }, {}, [&] { return visits >= 100; });
+        CHECK(visits == 100 && fromCurrent == 0);
+        CHECK(stopped[1].state != diagsrc::LogFileState::Read);
+
+        QStringList order;
+        const auto full = diagsrc::scanSavedLog(diagsrc::SavedLog::Kernel, 16 << 20, [&](const QString &l, bool isRotated) {
+            CHECK(isRotated == l.startsWith(QStringLiteral("old ")));
+            order << l;
+            return true;
+        }, {}, [] { return false; });
+        CHECK(order.size() == 600 && order.first() == QStringLiteral("old 0") && order.last() == QStringLiteral("new 299"));
+        CHECK(full[0].state == diagsrc::LogFileState::Read && full[1].state == diagsrc::LogFileState::Read);
+        CHECK(full[0].rejectedLines == 1 && full[1].rejectedLines == 0);
+        int noStop = 0;
+        const auto plainScan = diagsrc::scanSavedLog(diagsrc::SavedLog::Kernel, 16 << 20, [&](const QString &, bool) { ++noStop; return true; });
+        CHECK(noStop == 600 && plainScan[0].rejectedLines == 1);
+    }
 
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     return failures ? 1 : 0;

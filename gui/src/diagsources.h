@@ -57,9 +57,11 @@ struct LogTail {
 };
 /// Visit complete, bounded records in rotated/current file order. A visitor
 /// returns false for a malformed record to include it in the coverage count.
+/// Once the optional `stop` returns true (checked before each file is read and
+/// before each record is decoded) the scan returns at once with partial coverage.
 std::array<LogFileCoverage, 2> scanSavedLog(
     SavedLog source, qint64 maxBytesPerFile, const std::function<bool(const QString &, bool)> &visit,
-    const QString &day = {});
+    const QString &day = {}, const std::function<bool()> &stop = {});
 /// Read at most `maxBytesPerFile` from each file. Apply the optional day filter
 /// before retaining the newest `max` records.
 LogTail savedLog(SavedLog source, int max, qint64 maxBytesPerFile = 4LL << 20, const QString &day = {});

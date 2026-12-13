@@ -477,8 +477,8 @@ struct KlogScanResult {
     bool tailLimited = false, scanLimited = false, valid = true, advancedActive = false, cancelled = false;
 };
 
-/// The saved kernel log through the view's filters. Runs on a worker thread; stops delivering work at the
-/// next line once `latest` no longer equals `generation` (a newer request or the page went away).
+/// The saved kernel log through the view's filters. Runs on a worker thread; stops reading at the next
+/// record once `latest` no longer equals `generation` (a newer request or the page went away).
 static KlogScanResult scanKernelLog(const KlogScanRequest &q, const std::atomic<quint64> &latest, quint64 generation) {
     KlogScanResult out;
     const bool all = q.all;
@@ -500,8 +500,8 @@ static KlogScanResult scanKernelLog(const KlogScanRequest &q, const std::atomic<
     const bool onlyNew = q.onlyNew;
     const bool currentBootKnown = klogview::fullBootId(boot);
     std::deque<klogview::Line> shown;  // the newest lines of the scope, level and text filter
+    const auto stale = [&] { return out.cancelled = latest.load(std::memory_order_relaxed) != generation; };
     const auto coverage = diagsrc::scanSavedLog(diagsrc::SavedLog::Kernel, LOG_MAX_BYTES, [&](const QString &l, bool) {
-        if (latest.load(std::memory_order_relaxed) != generation) { out.cancelled = true; return true; }
         auto p = klogview::parse(l);
         if (!p) return false;
         if (focused) { context.append(*p); return true; }
@@ -519,7 +519,7 @@ static KlogScanResult scanKernelLog(const KlogScanRequest &q, const std::atomic<
         shown.push_back(std::move(*p));
         if (shown.size() > MAX_SHOWN_LINES) { shown.pop_front(); out.tailLimited = true; }
         return true;
-    });
+    }, {}, stale);
     if (out.cancelled) return out;
     out.scanLimited = std::any_of(coverage.cbegin(), coverage.cend(), [](const auto &file) {
         return file.omittedBytes > 0 || file.rejectedLines > 0 || file.incompleteTail
@@ -560,7 +560,7 @@ void KlogPage::renderVisibleLog() {
     const std::shared_ptr<std::atomic<quint64>> latest = scanLatest_;
     scanThread_ = QThread::create([this, q = std::move(q), latest, generation] {
         auto result = std::make_shared<KlogScanResult>(scanKernelLog(q, *latest, generation));
-        if (result->cancelled) return;
+        if (result->cancelled || latest->load(std::memory_order_relaxed) != generation) return;
         QMetaObject::invokeMethod(this, [this, result, generation] { showScan(generation, std::move(*result)); }, Qt::QueuedConnection);
     });
     connect(scanThread_, &QThread::finished, this, [this] {

@@ -185,7 +185,7 @@ std::optional<LogLine> parseLine(const QString &line) {
 
 std::array<LogFileCoverage, 2> scanSavedLog(
     SavedLog source, qint64 maxBytesPerFile, const std::function<bool(const QString &, bool)> &visit,
-    const QString &day) {
+    const QString &day, const std::function<bool()> &stop) {
     std::array<LogFileCoverage, 2> files{};
     maxBytesPerFile = std::clamp<qint64>(maxBytesPerFile, 0, 16LL << 20);
     if (!maxBytesPerFile) return files;
@@ -231,6 +231,7 @@ std::array<LogFileCoverage, 2> scanSavedLog(
         if (::fstat(f.handle(), &before) != 0 || before.st_size < 0) continue;
         const auto identity = std::pair{before.st_dev, before.st_ino};
         if (scanned && *scanned == identity) continue;
+        if (stop && stop()) return files;
         const qint64 size = before.st_size, start = std::max<qint64>(0, size - maxBytesPerFile);
         char previous = '\n';
         if (start > 0 && (!f.seek(start - 1) || !f.getChar(&previous))) continue;
@@ -254,6 +255,7 @@ std::array<LogFileCoverage, 2> scanSavedLog(
             pos = end + 1;
             if (!dayPrefix.isEmpty() && !record.startsWith(dayPrefix)) continue;
             if (record.size() > maxRecordBytes) { ++coverage.rejectedLines; continue; }
+            if (stop && stop()) return files;
             decoder.resetState();
             const QString text = decoder(record);
             if (decoder.hasError() || !visit(text.trimmed(), rotated))
