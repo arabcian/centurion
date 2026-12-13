@@ -1232,18 +1232,17 @@ std::optional<int> HomeTab::gpuTempC() const {
     return std::nullopt;
 }
 
+// Both answer from the charge combo, which applyDevice keeps on the firmware's choice, so the quick panel
+// never reads sysfs on the GUI thread.
 QStringList HomeTab::chargeTypes() const {
     QStringList out;
-    if (chargeFile_.isEmpty()) return out;
-    for (const QString &w : pp::readText(chargeFile_).value_or(QString()).split(' ', Qt::SkipEmptyParts)) out << QString(w).remove('[').remove(']');
+    if (!charge_) return out;
+    for (int i = 0; i < charge_->count(); ++i) out << charge_->itemData(i).toString();
     return out;
 }
 
 QString HomeTab::chargeType() const {
-    if (chargeFile_.isEmpty()) return {};
-    const QString raw = pp::readText(chargeFile_).value_or(QString());
-    const int a = raw.indexOf('['), b = raw.indexOf(']');
-    return a >= 0 && b > a ? raw.mid(a + 1, b - a - 1) : QString();
+    return charge_ && charge_->currentIndex() >= 0 ? charge_->currentData().toString() : QString();
 }
 
 void HomeTab::refreshGpuLive() {

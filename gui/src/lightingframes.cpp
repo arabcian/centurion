@@ -677,6 +677,12 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     const int rows = fourZones || mode == LiveMode::ScreenEdge ? 1 : 4;
     MotionHistory transient;
     MotionHistory &state = motion ? *motion : transient;
+    if (state.mode != mode) {
+        const double seconds = state.seconds;
+        state = MotionHistory{};
+        state.seconds = seconds;
+        state.mode = mode;
+    }
     trackScreen(mode, pixels, state);
     ScreenTile tiles[4][8]{};
     double sharpest = 0;

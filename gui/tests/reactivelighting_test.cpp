@@ -128,6 +128,17 @@ static void fitTests() {
     const auto same = lightingfit::plan(QList<Effect>{solid(Qt::red, {1}), solid(Qt::red, {2})}, 20);
     check(!same.fits && same.changedKeys.isEmpty() && same.bytesSaved == 19, "an unreachable limit is reported, not forced");
     check(lightingfit::plan(QList<Effect>{wave}, 10).bytesSaved == 0, "animated effects are never merged");
+    // One byte counts an effect's keys: two groups that would hold more than 255 keys together stay apart.
+    QList<int> many, more;
+    for (int k = 1; k <= 200; ++k) many << k;
+    for (int k = 201; k <= 300; ++k) more << k;
+    QList<Effect> large{solid(Qt::red, many), solid(Qt::red, more)};
+    check(lightingfit::mergeSameColour(large) == 0 && large.size() == 2, "a merge past 255 keys is not made");
+    // Keys under a later all-lights effect do not show their static colour, so they are not listed as changed.
+    QList<Effect> hidden{solid(QColor(250, 0, 0), {1, 2, 3}), solid(QColor(255, 0, 0), {4}),
+                         Effect{lighting::RainbowWave, 2, 4, 0, lighting::NoColors, {}, {lighting::ALL_KEYS}}};
+    const auto h = lightingfit::plan(hidden, lighting::encodedLen(hidden) - 1);
+    check(h.fits && h.changedKeys.isEmpty(), "keys covered by an all-lights effect are not reported as changed");
 }
 
 static void keyGroupTests() {
@@ -137,6 +148,7 @@ static void keyGroupTests() {
     const auto damaged = parse(R"({"ok":[1,2,2],"zero":[0],"text":["1"],"frac":[1.5],"  padded ":[3],"big":[70000],"empty":[]})");
     check(damaged == Groups{{"ok", {1, 2}}}, "damaged groups are dropped, duplicate keys folded");
     check(parse("not json").isEmpty() && parse("[1,2]").isEmpty(), "a broken setting loads as no groups");
+    check(parse(R"({"huge":[1e300],"neg":[-1e300],"ok":[5]})") == Groups{{"ok", {5}}}, "out-of-range numbers are refused before any int conversion");
     check(cleanName("  F P S  ") == "F P S" && cleanName(QString(MaxName + 1, 'x')).isEmpty(), "names are trimmed and bounded");
     check(present({0x16, 0x1a, 0x999}, {0x1a, 0x16, 0x04}) == QList<int>({0x1a, 0x16}),
           "a group applies only the keys this keyboard has, in its order");

@@ -11,6 +11,8 @@
 
 namespace lightingfit {
 
+inline constexpr int MaxKeysPerEffect = 255;
+
 /// One colour group taken into another. `from` keeps its pre-merge colour for the report.
 struct Step { QColor from, into; int keys = 0, bytes = 0; };
 
@@ -57,6 +59,10 @@ inline int mergeInto(QList<lighting::Effect> &fx, int from, int into) {
 /// Index pair (from, into) for merging effects i < j, or {-1, -1} when neither direction is safe.
 /// The smaller group moves, so the larger one keeps its colour and its place.
 inline std::pair<int, int> safeMerge(const QList<lighting::Effect> &fx, int i, int j) {
+    // The report counts an effect's keys in one byte: a merge past 255 keys would make the list unwritable.
+    QSet<int> together(fx[i].keys.cbegin(), fx[i].keys.cend());
+    for (int key : fx[j].keys) together.insert(key);
+    if (together.size() > MaxKeysPerEffect) return {-1, -1};
     const bool jSmaller = fx[j].keys.size() <= fx[i].keys.size();
     const int small = jSmaller ? j : i, large = jSmaller ? i : j;
     if (clearBetween(fx, small, large)) return {small, large};
@@ -84,11 +90,15 @@ inline int mergeSameColour(QList<lighting::Effect> &fx) {
 /// The colour each key of a static effect shows (later effects paint over earlier ones).
 inline QHash<int, QColor> staticColours(const QList<lighting::Effect> &fx) {
     QHash<int, QColor> out;
-    for (const auto &e : fx)
+    for (const auto &e : fx) {
+        // An all-keys effect covers every key: what was under it does not show, so it cannot count as
+        // changed (it used to be listed among the keys that change colour).
+        if (e.allKeys()) { out.clear(); continue; }
         for (int key : e.keys) {
             if (solid(e)) out.insert(key, e.colors.first());
             else out.remove(key);
         }
+    }
     return out;
 }
 

@@ -819,7 +819,7 @@ void LightingTab::buildUi() {
         for (auto it = groups.cbegin(); it != groups.cend(); ++it) {
             const QString name = it.key();
             const QList<int> keys = keygroups::present(it.value(), mapKeys);
-            auto *sub = menu.addMenu(tr("%1 (%2 keys)").arg(name).arg(keys.size()));
+            auto *sub = menu.addMenu(tr("%1 (%2 keys)").arg(QString(name).replace('&', QLatin1String("&&"))).arg(keys.size()));
             const QSet<int> set(keys.cbegin(), keys.cend());
             auto *select = sub->addAction(tr("Select"), this, [this, set] { kb_->setSelection(set); });
             QPixmap swatch(14, 10);

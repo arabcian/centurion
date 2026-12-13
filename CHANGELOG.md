@@ -120,6 +120,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Runtime Diagnostics: its command runs are watched by the console log like every other process (the GUI CI job failed
   on it), the reports are sampled on the thread pool instead of freezing the window (every 5 s with Live), and a trace
   capture that never cleaned up no longer blocks every later capture until a reboot.
+- Key groups: an out-of-range key index in a saved group (1e300, NaN) is refused instead of reaching undefined behaviour,
+  and a group name with "&" shows in its menu instead of turning into a shortcut letter.
+- Lighting plan fitting: an all-keys effect later in the plan now clears the keys counted as static before it, and two
+  effects are no longer merged past the 255 keys one effect can carry.
+- Screen lighting: switching between screen modes starts a fresh motion history, so the first frame no longer reads the
+  previous mode's frame as motion and flashes a burst of embers.
+- Runtime Diagnostics: PipeWire xrun counts follow the node's id and name, so a FORMAT column with spaces (or none, on an
+  idle node) no longer drops the node or restarts its count.
+- Tray Quick Settings: the battery charge mode comes from the Home tab's control instead of a sysfs read on the GUI thread.
 - Tray Quick Settings: choosing "(none)" as the scene no longer posts "scene '' not found"; a click on the tray icon closes
   an open panel instead of opening it again; keyboard rights granted from the panel are not dropped while it stays open.
 - Home → Device: the charge limit is written only when it was changed (leaving the box used to write it, 50 % when the

@@ -839,8 +839,10 @@ private:
         } else if (program == "pw-top") {
             for (const auto &line : data.split('\n')) {
                 const auto f = fields(line);
-                if (f.size() < 11 || f[0].size() != 1 || !f[1][0].isDigit()) continue;
-                const auto change = counterChange("XRUN " + f[1] + ' ' + f.mid(10).join(' '), f[8]);
+                // S ID QUANT RATE WAIT BUSY W/Q B/Q ERR FORMAT NAME: FORMAT is empty for an idle node and
+                // "S16LE 2 48000" for audio, so only the leading columns and the last one (the node name) are fixed.
+                if (f.size() < 10 || f[0].size() != 1 || !f[1][0].isDigit()) continue;
+                const auto change = counterChange("XRUN " + f[1] + ' ' + f.last(), f[8]);
                 if (!change.isEmpty()) changes << change;
             }
         }

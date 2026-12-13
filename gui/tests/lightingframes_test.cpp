@@ -279,6 +279,12 @@ int main() {
     check(qBlue(lampColor(cooling, 0)) < qBlue(lampColor(spark, 0)) / 2 && qRed(lampColor(cooling, 0)) > 220, "stationary highlight leaves a warmer tail");
     for (int i = 0; i < 60; ++i) tail = screenFrame(lamps, image, LiveMode::MotionEmbers, &motion);
     check(tail == dark, "stationary screen settles to its original coal bed");
+    MotionHistory switched;
+    image.fill(Qt::white);
+    screenFrame(lamps, image, LiveMode::PanCompass, &switched);
+    image.fill(Qt::black);
+    check(screenFrame(lamps, image, LiveMode::MotionEmbers, &switched) == dark,
+          "switching modes does not read the last mode's frame as motion");
 
     image.fill(qRgb(80, 80, 80));
     for (int y = 0; y < 36; ++y)

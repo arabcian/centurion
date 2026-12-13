@@ -79,6 +79,9 @@ struct MotionHistory {
     std::optional<QPointF> focus;
     QPointF direction;
     double drift = 0, strength = 0;
+    /// The mode the history belongs to: another mode starts from a clean history (a previous image left by
+    /// a mode switch read as a burst of motion, and the heat cells of an eight-column grid as four zones).
+    std::optional<LiveMode> mode;
 };
 
 LampLayout streamLayout(const QJsonObject &status);

@@ -41,7 +41,8 @@ inline Groups parse(const QString &json) {
         bool ok = true;
         for (const auto &v : it.value().toArray()) {
             const double d = v.toDouble(-1);
-            if (!v.isDouble() || d != int(d)) { ok = false; break; }
+            // Range first: int(d) of a value outside int (1e300, NaN) is undefined behaviour.
+            if (!v.isDouble() || !(d >= 0 && d <= 65535) || d != int(d)) { ok = false; break; }
             keys << int(d);
         }
         keys = ok ? cleanKeys(keys) : QList<int>{};
