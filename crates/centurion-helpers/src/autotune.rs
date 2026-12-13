@@ -681,6 +681,10 @@ pub struct Profile {
     pub field_risk: BTreeMap<String, crate::stability::KeyRisk>,
     /// The power profile the preset will run under (a scene's; None = the live one).
     pub target_profile: Option<String>,
+    /// The live profile as read once at the start of a request (`resolve_live_profile`): every part of
+    /// one decision (prefit, main decision, variants, prediction, history) reads this value instead of
+    /// the platform profile again. None = not resolved: read live (tests, older callers).
+    pub live_profile: Option<Option<String>>,
     /// "Seen" verdicts of the previous autotune run for this goal (hysteresis, see SEEN_HYST).
     pub seen_prev: BTreeMap<String, bool>,
     /// Live values of the rows whose rule depends on the current state.
@@ -831,6 +835,7 @@ impl Profile {
             field_risk: BTreeMap::new(),
             seen_prev: BTreeMap::new(),
             target_profile: None,
+            live_profile: None,
             mglru_ttl_step_ms,
             current,
         }
@@ -1333,9 +1338,26 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
 /// session in that profile and source.
 pub fn target_context(goal: Goal, p: &Profile) -> Value {
     let power = if goal == Goal::PowerSave { "battery" } else { "ac" };
-    let profile = p.target_profile.clone().or_else(crate::calctx::current_profile);
+    let profile = p.target_profile.clone().or_else(|| match &p.live_profile { Some(l) => l.clone(), None => crate::calctx::current_profile() });
     let like = p.calibration.as_ref().and_then(|c| c.context_like(profile.as_deref(), power));
     like.unwrap_or_else(|| json!({"profile": profile, "power": power}))
+}
+
+/// The decision's power profile, resolved once per request: the scene's when one is targeted (the
+/// provider is not asked), else the live one read now. The prefit, the weight variants, the prediction and the
+/// history all read the profile through `target_context`; each used to read the platform profile
+/// again, so a profile switched mid-request put parts of one decision in different contexts.
+fn resolve_live_profile(target: &Option<String>, read: impl FnOnce() -> Option<String>) -> Option<Option<String>> {
+    if target.is_some() { return None; }
+    Some(read())
+}
+
+/// The live profile moved away from the one the decision was made for: (decided for, live now).
+fn profile_drift(p: &Profile, now: impl FnOnce() -> Option<String>) -> Option<(Option<String>, Option<String>)> {
+    if p.target_profile.is_some() { return None; }
+    let decided = p.live_profile.clone()?;
+    let live = now();
+    (live != decided).then_some((decided, live))
 }
 
 /// Sets up how the signature is read for this goal - which power source the power models use,
@@ -1453,6 +1475,22 @@ impl<'a> Rules<'a> {
     }
 }
 
+/// The last check of a joint choice: the whole configuration (the fixed context included) against the
+/// unsafe sets. A change of the search that completes one goes back to its starting value, one at a
+/// time, until none is complete or nothing of the search's own is left in it. Returns how many went back.
+fn revert_unsafe(prob: &model::Problem, sel: &mut [usize], start: &[usize]) -> usize {
+    let mut n = 0;
+    while prob.violates(&prob.cfg(sel)) {
+        let cfg = prob.cfg(sel);
+        let hit: Vec<&model::Cfg> = prob.bad.iter().filter(|b| b.iter().all(|kv| cfg.contains(kv))).collect();
+        let Some(i) = (0..sel.len()).find(|&i| sel[i] != start[i] && sel[i] > 0
+            && hit.iter().any(|b| b.iter().any(|(k, v)| *k == prob.keys[i] && *v == prob.cands[i][sel[i]].0))) else { break };
+        sel[i] = start[i];
+        n += 1;
+    }
+    n
+}
+
 /// The measured joint model decides the calibrated knobs together: it searches the best
 /// combination for this goal's weights (posterior mean minus a risk term, minus modesty and
 /// learned risk), then drops every change whose in-context gain does not clear the margin with
@@ -1472,12 +1510,23 @@ fn joint_pass(r: &mut Rules) {
             if let Some(v) = r.context_value(&key) { if v != reference { fixed.push((key.clone(), v)); } }
             continue;
         }
-        if r.p.boot_default(&key).is_some_and(|d| d != reference) { continue; }
+        // Not searched (the boot default is not the model's reference, or a rule chose a value never
+        // measured): the key still holds a value in the final profile. A value the model measured is
+        // a known constant of the search (its interactions and unsafe combinations count); an
+        // unmeasured one cannot be modelled and no level is made up for it.
+        let known_fixed = |v: Option<String>| v.filter(|v| *v != reference && joint.values(&key).contains(v));
+        if r.p.boot_default(&key).is_some_and(|d| d != reference) {
+            if let Some(v) = known_fixed(r.context_value(&key)) { fixed.push((key.clone(), v)); }
+            continue;
+        }
         let step = if key == tune::MGLRU_MIN_TTL { r.p.mglru_ttl_step_ms } else { 1 };
         let c = r.level_costs(&key, &reference, &model::with_mids(&reference, &joint.values(&key), step));
         // A rule chose a value that was never measured: nothing to weigh it against, it stays.
         let ruled = r.out.iter().find(|d| d.key == key.as_str()).map(|d| vstr(&d.value));
-        if ruled.is_some_and(|v| !c.iter().any(|(x, _)| *x == v)) { continue; }
+        if ruled.as_ref().is_some_and(|v| !c.iter().any(|(x, _)| x == v)) {
+            if let Some(v) = known_fixed(ruled) { fixed.push((key.clone(), v)); }
+            continue;
+        }
         if c.len() > 1 { keys.push(key); cands.push(c); }
     }
     if keys.is_empty() { return; }
@@ -1517,6 +1566,8 @@ fn joint_pass(r: &mut Rules) {
     let mut sel = prob.optimize(&start, &mut rng, 8);
     if prob.score(&sel, 0.0) < prob.score(&start, 0.0) - 1e-9 { sel = start.clone(); }
     let dropped = prob.prune(&mut sel, model::RISK_Z, MARGIN);
+    let reverted = revert_unsafe(&prob, &mut sel, &start);
+    if reverted > 0 { r.notes.push(format!("Joint model: {reverted} change(s) went back to the per-knob choice: with the settings held fixed they formed a combination found unsafe.")); }
     let cfg0 = prob.cfg(&start);
     let marg = prob.marginals(&sel);
     let mut kept = 0usize;
@@ -2587,6 +2638,7 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     let mut p = Profile::gather();
     p.load_field_risk();
     p.target_profile = opts["profile"].as_str().filter(|s| !s.is_empty() && s.len() <= 32).map(str::to_owned);
+    p.live_profile = resolve_live_profile(&p.target_profile, crate::calctx::current_profile);
     let seen_path = crate::overview::state_dir().join("autotune-seen.json");
     let mut seen_all: Value = std::fs::read_to_string(&seen_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}));
     if p.target_profile.is_none() {
@@ -2677,6 +2729,15 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
                 // parse, and every goal's hysteresis was lost with it.
                 write_replace(&seen_path, seen_all.to_string().as_bytes());
             }
+        }
+    }
+    // The live profile changed while this request decided: the result is for the profile it started in.
+    if let Some((decided, live)) = profile_drift(&p, crate::calctx::current_profile) {
+        out["context_changed"] = json!({"decided_for": decided, "live_now": live});
+        out["application_advice"]["revalidate"] = json!(true);
+        if let Some(n) = out["notes"].as_array_mut() {
+            n.insert(0, Value::String(format!("Context: the power profile changed from {} to {} while this decision was made: it holds for {} - run autotune again before applying it.",
+                decided.as_deref().unwrap_or("unknown"), live.as_deref().unwrap_or("unknown"), decided.as_deref().unwrap_or("unknown"))));
         }
     }
     out["timings_ms"]["total"] = json!(total_started.elapsed().as_millis());
@@ -3031,7 +3092,7 @@ mod tests {
             evidence: Evidence::default(),
             io: iorate::IoRate { bps: 1500 * MIB, source: iorate::Source::Probe, device: "nvme0n1".into(), class: iorate::DevClass::Nvme },
             cmdline: "root=/dev/nvme0n1p2 nowatchdog pcie_aspm=force usbcore.autosuspend=-1 processor.max_cstate=9".into(),
-            defaults: None, outcomes: BTreeMap::new(), calibration: None, field_risk: BTreeMap::new(), seen_prev: BTreeMap::new(), target_profile: None,
+            defaults: None, outcomes: BTreeMap::new(), calibration: None, field_risk: BTreeMap::new(), seen_prev: BTreeMap::new(), target_profile: None, live_profile: None,
             current: BTreeMap::from([
                 ("vm.min_free_kbytes".into(), "67584".into()), ("cpu.ccd_park".into(), "none".into()),
                 ("thp.enabled".into(), "always".into()), ("thp.khp_max_ptes_none".into(), "409".into()),
@@ -4063,6 +4124,61 @@ mod tests {
         let bad = audit(json!({"vm.percpu_pagelist_high_fraction": 4}).as_object().unwrap(), &c);
         assert!(bad.len() == 1 && bad[0].reject && bad[0].fix == Some(json!(8)));
         assert!(audit(json!({"vm.percpu_pagelist_high_fraction": 0, "vm.extfrag_threshold": 250}).as_object().unwrap(), &c).is_empty());
+    }
+
+    #[test]
+    fn h15_one_request_reads_the_profile_once() {
+        let calls = std::cell::Cell::new(0);
+        let provider = || { calls.set(calls.get() + 1); Some(if calls.get() == 1 { "quiet" } else { "performance" }.to_string()) };
+        let mut p = legion();
+        p.live_profile = resolve_live_profile(&p.target_profile, provider);
+        assert_eq!(p.live_profile, Some(Some("quiet".into())));
+        let first = target_context(Goal::Gaming, &p);
+        assert_eq!(first["profile"], json!("quiet"));
+        // Main decision, every variant (shared clones) and the history read the same context.
+        for _ in 0..3 { assert_eq!(target_context(Goal::Gaming, &share(&p)), first); }
+        assert_eq!(history_entry(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming), &json!({}))["context"], first);
+        // The live profile has moved on since: the result says so.
+        assert_eq!(profile_drift(&p, provider), Some((Some("quiet".into()), Some("performance".into()))));
+        assert_eq!(profile_drift(&p, || Some("quiet".into())), None);
+        // A scene's target profile is kept and the provider is not asked.
+        let n = calls.get();
+        let mut q = legion();
+        q.target_profile = Some("balanced".into());
+        q.live_profile = resolve_live_profile(&q.target_profile, provider);
+        assert_eq!(calls.get(), n);
+        assert_eq!(target_context(Goal::Gaming, &q)["profile"], json!("balanced"));
+        assert_eq!(profile_drift(&q, provider), None);
+    }
+
+    #[test]
+    fn h16_a_fixed_knob_takes_part_in_the_unsafe_check() {
+        // A (vm.swappiness) stays at 100 (its boot default, not the model's reference 60: not searched);
+        // B (vm.page_cluster 3 -> 1) pays alone; A=100 with B=1 was found unsafe.
+        let kv = [("vm.swappiness", "100"), ("vm.page_cluster", "3")];
+        let mut p = with_defaults(legion(), &kv);
+        for (k, v) in kv { p.current.insert(k.into(), v.into()); }
+        p.swap = SwapKind::None;
+        let facs = vec![model::Factor { key: "vm.swappiness".into(), reference: "60".into(), values: vec!["100".into()] },
+                        model::Factor { key: "vm.page_cluster".into(), reference: "3".into(), values: vec!["1".into()] }];
+        let truth = |c: &model::Cfg| if c.iter().any(|(a, _)| a == "vm.page_cluster") { 0.12 } else { 0.0 };
+        let mut rng = model::Rng::new(5);
+        let mut design = model::initial_design(&facs, 40, &mut rng);
+        for _ in 0..10 { design.push(Vec::new()); }
+        let n = design.len();
+        let rows: Vec<calib::Row> = design.iter().enumerate().map(|(i, c)| calib::Row {
+            phase: calib::Phase::Load, sess: 1, pos: i as f64 / n as f64, t: 0, kernel: String::new(), cfg: c.clone(),
+            y: [truth(c) + ((rng.unit() + rng.unit()) - 1.0) * 0.02, f64::NAN, f64::NAN, f64::NAN], w: 1.0, bv: calib::BENCH_VERSION, ..Default::default() }).collect();
+        let mut cal = calib::Calibration::default();
+        cal.put_session(calib::Phase::Load, 1, rows);
+        for f in &facs { cal.refs.insert(f.key.clone(), f.reference.clone()); }
+        p.calibration = Some(cal);
+        let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
+        assert_eq!(get(&d, "vm.page_cluster").map(vstr).as_deref(), Some("1"), "B alone pays: {d:?}");
+        p.calibration.as_mut().unwrap().add_unsafe_set(vec![("vm.swappiness".into(), "100".into()), ("vm.page_cluster".into(), "1".into())]);
+        let (d, _, _) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
+        let swap = get(&d, "vm.swappiness").map(vstr).unwrap_or_else(|| "100".into());
+        assert!(!(swap == "100" && get(&d, "vm.page_cluster").map(vstr).as_deref() == Some("1")), "the unsafe combination came back: {d:?}");
     }
 
     #[test]

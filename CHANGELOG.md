@@ -139,6 +139,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   a low-quality side is worth no more than its weight. A confirmation is read on the scale (metrics, levels, weights,
   family gains) frozen before it; training still recomputes all rows. A global page-cache drop that fails ends the
   storage phase instead of recording a warm-cache row as benchmark 7.
+- Autotune (handover 15-16): one request reads the live power profile once; the prefit, the main decision, the weight
+  variants, the prediction and the history all use it. When the profile changed meanwhile the result carries
+  `context_changed`, `application_advice.revalidate` and a note to run autotune again before applying. In the joint
+  decision a knob that is not searched but keeps a measured value in the final profile is a fixed part of the search
+  (an unmeasured value is not modelled), and the final configuration is checked against the unsafe sets once more.
 - Optimizations: restoring some keys while a game runs no longer ends its session when the saved originals run out; a
   failed irqbalance or nvidia-powerd restart keeps its mark and is retried by the next restore (without holding the
   restore open). The pressure guard claims its keys under the tuning lock with the values written at that moment: a
