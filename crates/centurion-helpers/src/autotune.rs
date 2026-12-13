@@ -2664,7 +2664,8 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
         else { eprintln!("CENTURION_STAGE decision"); }
     }
     let t_decide = std::time::Instant::now();
-    let (main, ex) = if want_explore { let (m, e) = explore_with(goal, &p, w, mode == "deep"); (m, Some(e)) } else { (decide_full(goal, &p, w), None) };
+    let mut setup = VariantSetup::default();
+    let (main, ex) = if want_explore { let (m, e, st) = explore_with(goal, &p, w, mode == "deep"); setup = st; (m, Some(e)) } else { (decide_full(goal, &p, w), None) };
     let decision_time = t_decide.elapsed();
     let decision_ms = decision_time.as_millis();
     if report_progress {
@@ -2694,7 +2695,8 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     };
     out["explore_mode"] = json!(mode);
     out["explore_available"] = json!(!want_explore && p.calibration.as_ref().is_some_and(|c| !c.rows.is_empty()));
-    out["timings_ms"] = json!({"inputs": inputs_ms, "model": model_ms, "decision": decision_ms, "total": total_started.elapsed().as_millis()});
+    out["timings_ms"] = json!({"inputs": inputs_ms, "model": model_ms, "decision": decision_ms, "total": total_started.elapsed().as_millis(),
+                               "variant_jobs": setup.jobs, "variant_lock_wait": setup.lock_wait_us as f64 / 1000.0, "variant_clone": setup.clone_us as f64 / 1000.0});
     let mut notes: Vec<Value> = notes.into_iter().filter(|(k, _)| weights.get(k).is_none()).map(|(_, n)| Value::String(n)).collect();
     // What the measured part of the decision rests on (rows, sessions, fit quality, widened
     // uncertainty, age): a decision is only as good as its evidence, and the report says so.
@@ -2901,9 +2903,15 @@ type Explored = (Vec<Value>, Vec<Value>, Value);
 /// All of them re-decide from the same fitted models (no refit) and run in parallel, one decision
 /// per CPU: the wall time is about that of the main decision alone.
 #[cfg(test)]
-fn explore(goal: Goal, p: &Profile, w: Weights) -> (Decided, Explored) { explore_with(goal, p, w, true) }
+fn explore(goal: Goal, p: &Profile, w: Weights) -> (Decided, Explored) { let (d, e, _) = explore_with(goal, p, w, true); (d, e) }
 
-fn explore_with(goal: Goal, p: &Profile, w: Weights, sensitivity: bool) -> (Decided, Explored) {
+/// What setting up the parallel decisions cost (`explore_with`): jobs, and summed over them the time
+/// spent waiting for the template's lock and cloning a Profile from it (µs). Measured first, before
+/// any change of how the template is shared (handover item 17): reported in `timings_ms`.
+#[derive(Default, Debug)]
+struct VariantSetup { jobs: usize, lock_wait_us: u64, clone_us: u64 }
+
+fn explore_with(goal: Goal, p: &Profile, w: Weights, sensitivity: bool) -> (Decided, Explored, VariantSetup) {
     let variants: [(&str, Weights); 3] = [
         ("Cooler and quieter (power x2.5)", Weights { power: (w.power * 2.5).min(3.0), ..w }),
         ("More performance (latency, throughput x1.3; power x0.4)", Weights { latency: (w.latency * 1.3).min(3.0), throughput: (w.throughput * 1.3).min(3.0), power: w.power * 0.4, ..w }),
@@ -2942,8 +2950,15 @@ fn explore_with(goal: Goal, p: &Profile, w: Weights, sensitivity: bool) -> (Deci
     // guarded template provides isolated clones on demand. Heavy fitted GP
     // models are shared as Arc values inside each profile clone.
     let template = std::sync::Mutex::new(share(p));
+    let (lock_wait, clone_t) = (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0));
     let mut decisions: Vec<Option<(Decided, Value)>> = crate::par::map(unique.len(), |i| {
-        let q = template.lock().ok().map(|source| share(&source))?;
+        let t0 = std::time::Instant::now();
+        let source = template.lock().ok()?;
+        let t1 = std::time::Instant::now();
+        let q = share(&source);
+        drop(source);
+        lock_wait.fetch_add((t1 - t0).as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+        clone_t.fetch_add(t1.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
         let d = decide_full(goal, &q, unique[i]);
         let with_prediction = job_index.iter().enumerate().any(|(j, &x)| x == i && jobs[j].1.is_none());
         let pred = if with_prediction { predict(goal, &q, unique[i], &d.0) } else { Value::Null };
@@ -2984,7 +2999,8 @@ fn explore_with(goal: Goal, p: &Profile, w: Weights, sensitivity: bool) -> (Deci
         }
     }
     let sens = flips.into_iter().map(|(k, f)| json!({"key": k, "value": base.get(k.as_str()), "flips": f})).collect();
-    (main, (alts, sens, pred))
+    let setup = VariantSetup { jobs: unique.len(), lock_wait_us: lock_wait.into_inner(), clone_us: clone_t.into_inner() };
+    (main, (alts, sens, pred), setup)
 }
 
 pub fn autotune_with(goal: Goal, p: &Profile) -> Value { autotune_weighted(goal, p, Weights::for_goal(goal)) }
