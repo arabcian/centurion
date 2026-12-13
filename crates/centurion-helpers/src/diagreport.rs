@@ -858,19 +858,38 @@ fn pack(entries: &[Entry], root: &str, tar: &Path, stage: &Path, dir: &Path, out
     result
 }
 
+/// A writer that fails instead of passing more than `left` bytes on.
+struct Limited<W> { inner: W, left: u64 }
+
+impl<W: Write> Write for Limited<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if buf.len() as u64 > self.left {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid or oversized report snapshot"));
+        }
+        let n = self.inner.write(buf)?;
+        self.left -= n as u64;
+        Ok(n)
+    }
+    fn flush(&mut self) -> std::io::Result<()> { self.inner.flush() }
+}
+
 // Only included, already sanitized entries are needed by the save request.
 fn freeze_entries(path: &Path, entries: &[Entry]) -> std::io::Result<()> {
-    let included: Vec<_> = entries.iter().filter(|e| e.status == "included")
-        .map(|e| (&e.name, &e.text)).collect();
-    let bytes = serde_json::to_vec(&included)?;
-    if !path.is_absolute() || bytes.len() as u64 > SNAPSHOT_MAX {
+    if !path.is_absolute() {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid or oversized report snapshot"));
     }
+    let included: Vec<_> = entries.iter().filter(|e| e.status == "included")
+        .map(|e| (&e.name, &e.text)).collect();
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let tmp = path.with_file_name(format!(".centurion-snapshot-{}-{nanos}.partial", std::process::id()));
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
-    let result = file.write_all(&bytes).and_then(|_| file.sync_all())
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+    // Streamed through a byte limit: the JSON text, escapes included, is never held whole.
+    let mut out = std::io::BufWriter::with_capacity(64 << 10, Limited { inner: &file, left: SNAPSHOT_MAX });
+    let result = serde_json::to_writer(&mut out, &included).map_err(std::io::Error::from)
+        .and_then(|_| out.flush())
+        .and_then(|_| file.sync_all())
         .and_then(|_| publish_file(&tmp, path, false));
+    drop(out);
     if result.is_err() { let _ = std::fs::remove_file(&tmp); }
     result
 }
@@ -1259,6 +1278,42 @@ mod tests {
         assert!(thaw_entries(&snapshot).is_none());
         std::fs::write(&snapshot, br#"[["source.log","tampered"]]"#).unwrap();
         assert!(reviewed_entries(thaw_entries(&snapshot).unwrap(), &req).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn snapshot_limit_counts_the_written_json() {
+        let root = temp("snapshot-limit");
+        let partials = |root: &Path| std::fs::read_dir(root).unwrap()
+            .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().ends_with(".partial")).count();
+        // [["a.log","<text>"]] is 14 bytes around the text.
+        let max = SNAPSHOT_MAX as usize;
+        for (tag, text, ok) in [("below", "x".repeat(max - 15), true), ("exact", "x".repeat(max - 14), true),
+                                ("above", "x".repeat(max - 13), false),
+                                // Short enough as text, too long once each quote is escaped.
+                                ("escaped", "\"".repeat((max - 14) / 2 + 1), false)] {
+            let snapshot = root.join(format!("{tag}.json"));
+            let entries = [Entry { name: "a.log".into(), status: "included", text, masked: 0 },
+                           Entry { name: "b.log".into(), status: "too large", text: "ignored".repeat(1000), masked: 0 }];
+            assert_eq!(freeze_entries(&snapshot, &entries).is_ok(), ok, "{tag}");
+            assert_eq!(partials(&root), 0, "{tag}");
+            if ok {
+                assert_eq!(std::fs::metadata(&snapshot).unwrap().len(), (max - if tag == "below" { 1 } else { 0 }) as u64);
+                assert_eq!(std::fs::metadata(&snapshot).unwrap().mode() & 0o777, 0o600);
+                let thawed = thaw_entries(&snapshot).unwrap();
+                assert_eq!((thawed.len(), thawed[0].name.as_str(), thawed[0].text == entries[0].text), (1, "a.log", true));
+            } else {
+                assert!(!snapshot.exists(), "{tag}");
+            }
+        }
+        // UTF-8 text crosses preview pages unchanged after a round trip.
+        let snapshot = root.join("utf8.json");
+        let text = "é".repeat(PREVIEW_BYTES / 2) + "x" + &"ğ".repeat(PREVIEW_BYTES);
+        freeze_entries(&snapshot, &[Entry { name: "u.log".into(), status: "included", text: text.clone(), masked: 0 }]).unwrap();
+        let thawed = thaw_entries(&snapshot).unwrap();
+        assert_eq!(thawed[0].text, text);
+        for page in 0..3 { assert_eq!(preview_page(&thawed[0].text, page), preview_page(&text, page)); }
+        assert!(freeze_entries(Path::new("relative.json"), &[]).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 
