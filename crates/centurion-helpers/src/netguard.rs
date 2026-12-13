@@ -1735,7 +1735,14 @@ pub fn list() -> Value {
         }
         c
     }).collect();
-    json!({"ok": true, "root": unsafe { libc::geteuid() } == 0, "conns": conns})
+    list_response(unsafe { libc::geteuid() } == 0, conns)
+}
+
+/// Moves the rows into the reply: json!{"conns": conns} would serialize a second copy of every row.
+fn list_response(root: bool, conns: Vec<Value>) -> Value {
+    let mut out = json!({"ok": true, "root": root});
+    out["conns"] = Value::Array(conns);
+    out
 }
 
 /// Kernel options from KCONFIG the running kernel lacks; None when its config is not readable.
@@ -2684,6 +2691,27 @@ mod tests {
                     a.sort(); b.sort();
                     println!("rules {n:>6} lookups {q:>4} {case:<5} linear {:>10} ns  index {:>10} ns  p95 {:>10} / {:>10}", a[15], b[15], a[29], b[29]);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn list_reply_matches_the_copied_form() {
+        for n in [0usize, 1_000, 10_000] {
+            let conns: Vec<Value> = (0..n).map(|i| {
+                let mut c = json!({"proto": "tcp", "state": "ESTAB", "local": "127.0.0.1", "lport": i, "remote": "192.0.2.1",
+                                   "rport": 443, "uid": 1000, "pid": if i % 3 == 0 { 0 } else { i }, "name": "", "exe": "",
+                                   "wine": false, "bl": i % 7 == 0, "boot_id": "b", "netns": null, "family": 2,
+                                   "socket_cookie": null, "socket_inode": i});
+                if i % 3 != 0 { c["process_start_ticks"] = json!(i.to_string()); c["process_exe"] = json!("/usr/bin/x"); }
+                if i % 5 == 0 { c["fw"] = json!("open"); c["fw_conditional"] = json!(false); c["fw_default"] = json!(true); }
+                c
+            }).collect();
+            for root in [false, true] {
+                let old = json!({"ok": true, "root": root, "conns": conns});
+                let new = list_response(root, conns.clone());
+                assert_eq!(new, old);
+                assert_eq!(new.to_string(), old.to_string());
             }
         }
     }
