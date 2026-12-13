@@ -799,19 +799,35 @@ fn kernel_shape(obs: &[Obs]) -> Vec<KernelShape> {
     obs.iter().map(|o| (o.x.clone(), o.sess, o.pos.to_bits(), o.t.to_bits(), o.tc.to_bits())).collect()
 }
 
+/// `shape == kernel_shape(obs)` without building (cloning) the observations' shape.
+fn same_shape(shape: &[KernelShape], obs: &[Obs]) -> bool {
+    shape.len() == obs.len() && shape.iter().zip(obs).all(|((x, sess, pos, t, tc), o)| {
+        *sess == o.sess && *pos == o.pos.to_bits() && *t == o.t.to_bits() && *tc == o.tc.to_bits() && *x == o.x
+    })
+}
+
 fn kernel_parts(space: &Arc<Space>, obs: &[Obs]) -> Arc<KernelParts> {
-    static LAST: std::sync::OnceLock<std::sync::Mutex<Option<KernelCache>>> = std::sync::OnceLock::new();
+    static LAST: std::sync::Mutex<Option<KernelCache>> = std::sync::Mutex::new(None);
     let use_cache = feature_flag("CENTURION_GP_SHARED_KERNEL") && obs.len() >= 32 && obs.len() <= MAX_FIT_ROWS;
-    let shape = if use_cache { kernel_shape(obs) } else { Vec::new() };
-    if use_cache {
-        let cache = LAST.get_or_init(|| std::sync::Mutex::new(None));
-        if let Ok(g) = cache.lock() {
-            if let Some(c) = g.as_ref() {
-                if c.shape == shape && c.space.upgrade().is_some_and(|sp| Arc::ptr_eq(&sp, space)) {
-                    return c.parts.clone();
+    kernel_parts_in(space, obs, use_cache.then_some(&LAST))
+}
+
+/// The kernels of `obs`, from and into `cache` when one is given. A cached entry is dropped
+/// outside the lock, and an entry whose Space is gone before the new matrices are allocated.
+fn kernel_parts_in(space: &Arc<Space>, obs: &[Obs], cache: Option<&std::sync::Mutex<Option<KernelCache>>>) -> Arc<KernelParts> {
+    if let Some(cache) = cache {
+        let dead = match cache.lock() {
+            Ok(mut g) => match g.as_ref().map(|c| (c.space.upgrade(), c)) {
+                Some((Some(sp), c)) => {
+                    if Arc::ptr_eq(&sp, space) && same_shape(&c.shape, obs) { return c.parts.clone(); }
+                    None
                 }
-            }
-        }
+                Some((None, _)) => g.take(),
+                None => None,
+            },
+            Err(_) => None,
+        };
+        drop(dead);
     }
     let n = obs.len();
     let packed_len = lower_offset(n);
@@ -841,11 +857,10 @@ fn kernel_parts(space: &Arc<Space>, obs: &[Obs]) -> Arc<KernelParts> {
         });
     }
     let parts = Arc::new(KernelParts { kc, kn, ko, kt, temp });
-    if use_cache {
-        let cache = LAST.get_or_init(|| std::sync::Mutex::new(None));
-        if let Ok(mut g) = cache.lock() {
-            *g = Some(KernelCache { space: Arc::downgrade(space), shape, parts: parts.clone() });
-        }
+    if let Some(cache) = cache {
+        let entry = KernelCache { space: Arc::downgrade(space), shape: kernel_shape(obs), parts: parts.clone() };
+        let replaced = cache.lock().ok().and_then(|mut g| g.replace(entry));
+        drop(replaced);
     }
     parts
 }
@@ -2075,6 +2090,56 @@ mod tests {
         assert_ne!(kernel_shape(&v), key0, "a changed start temperature misses the cache");
         assert!(kernel_parts(&s, &v).temp && !a.temp);
     }
+    #[test]
+    fn kernel_cache_hits_only_the_same_space_and_shape() {
+        let space = || Arc::new(Space::new(vec![Factor { key: "test.k".into(), reference: "0".into(), values: vec!["1".into(), "2".into()] }], None, 1));
+        let s = space();
+        let x1 = s.parse(&[("test.k".into(), "1".into())], true).unwrap();
+        let x2 = s.parse(&[("test.k".into(), "2".into())], true).unwrap();
+        let v: Vec<Obs> = (0..8).map(|i| Obs { x: x1.clone(), sess: i / 4, pos: i as f64 / 8.0, t: i as f64, w: 1.0, y: i as f64, tc: 0.0 }).collect();
+        // Flag off: nothing is kept.
+        assert!(!Arc::ptr_eq(&kernel_parts_in(&s, &v, None), &kernel_parts_in(&s, &v, None)));
+        let cache = std::sync::Mutex::new(None);
+        let a = kernel_parts_in(&s, &v, Some(&cache));
+        let mut same = v.clone();
+        same[3].y = -1.0; same[3].w = 9.0;  // response and weight are not part of the kernels
+        assert!(same_shape(&kernel_shape(&v), &same));
+        assert!(Arc::ptr_eq(&a, &kernel_parts_in(&s, &same, Some(&cache))));
+        let changes: [fn(&mut Obs, &PCfg); 5] = [|o, x2| o.x = x2.clone(), |o, _| o.sess += 1, |o, _| o.pos = -0.0,
+                                                 |o, _| o.t += 1e-9, |o, _| o.tc = 1.0];
+        for (k, change) in changes.iter().enumerate() {
+            let mut other = v.clone();
+            change(&mut other[k], &x2);
+            assert_eq!(same_shape(&kernel_shape(&v), &other), kernel_shape(&v) == kernel_shape(&other), "{k}");
+            assert!(!same_shape(&kernel_shape(&v), &other), "{k}");
+            let b = kernel_parts_in(&s, &other, Some(&cache));
+            assert!(!Arc::ptr_eq(&a, &b), "{k}");
+            assert!(Arc::ptr_eq(&b, &kernel_parts_in(&s, &other, Some(&cache))), "{k}");
+            let back = kernel_parts_in(&s, &v, Some(&cache));  // one entry: the first design is computed again
+            assert!(!Arc::ptr_eq(&b, &back) && back.kn == a.kn && back.ko == a.ko, "{k}");
+        }
+        assert!(!same_shape(&kernel_shape(&v), &v[..7]));
+        // Two objectives at once: each gets the same kernels.
+        let (p, q) = std::thread::scope(|t| {
+            let h = t.spawn(|| kernel_parts_in(&s, &v, Some(&cache)));
+            (kernel_parts_in(&s, &v, Some(&cache)), h.join().unwrap())
+        });
+        assert_eq!((&p.kn, &p.ko, &p.kc), (&q.kn, &q.ko, &q.kc));
+        // A new phase: the old Space is gone, its entry with it; kernels still held stay valid.
+        let held = kernel_parts_in(&s, &v, Some(&cache));
+        let kept = held.kn.clone();
+        let old = Arc::downgrade(&held);
+        drop((a, p, q, s));
+        let s2 = space();
+        let x = s2.parse(&[("test.k".into(), "1".into())], true).unwrap();
+        let w: Vec<Obs> = v.iter().map(|o| Obs { x: x.clone(), ..o.clone() }).collect();
+        let fresh = kernel_parts_in(&s2, &w, Some(&cache));
+        assert!(!Arc::ptr_eq(&fresh, &held) && held.kn == kept);
+        drop(held);
+        assert!(old.upgrade().is_none(), "the cache no longer holds the old phase's kernels");
+        assert!(Arc::ptr_eq(&fresh, &kernel_parts_in(&s2, &w, Some(&cache))));
+    }
+
     /// The block of K^-1 the leave-one-session-out check reads equals solving K e = e_i for every
     /// row of the block (the former computation), whatever rows the block holds.
     #[test]
