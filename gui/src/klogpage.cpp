@@ -44,11 +44,13 @@
 #include <QTextBrowser>
 #include <QTextCursor>
 #include <QTextStream>
+#include <QThread>
 #include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdlib>
 #include <ctime>
@@ -270,7 +272,14 @@ KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     render();
 }
 
-KlogPage::~KlogPage() { if (kmsgFd_ >= 0) ::close(kmsgFd_); }
+KlogPage::~KlogPage() {
+    ++*scanLatest_;
+    if (scanThread_) {  // stops at the next line; its queued result goes with this object
+        scanThread_->wait();
+        delete scanThread_;
+    }
+    if (kmsgFd_ >= 0) ::close(kmsgFd_);
+}
 
 void KlogPage::showAt(const QString &bootId, quint64 seq) {
     // Use the exact recorded identity; never silently attach a legacy prefix to a UUID.
@@ -291,17 +300,17 @@ void KlogPage::showBoot(const QString &bootId) {
 void KlogPage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     if (!shownOnce_) { shownOnce_ = true; if (needsRoot_) capture(); }
+    restoreScroll_ = true;  // applied when the scan's rows are written
     renderVisibleLog();
-    if (focusBoot_.isEmpty()) {
-        auto *scroll = text_->verticalScrollBar();
-        scroll->setValue(follow_->isChecked() && scrollAtEnd_ ? scroll->maximum() : scrollPosition_);
-    }
 }
 
 void KlogPage::hideEvent(QHideEvent *e) {
     const auto *scroll = text_->verticalScrollBar();
-    scrollPosition_ = scroll->value();
-    scrollAtEnd_ = scrollPosition_ >= scroll->maximum() - 4;
+    if (!restoreScroll_) {  // a render still in progress has not shown the remembered place yet
+        scrollPosition_ = scroll->value();
+        scrollAtEnd_ = scrollPosition_ >= scroll->maximum() - 4;
+    }
+    ++*scanLatest_;  // stop a scan or a document write that is still running
     // The persisted log is the source for the next render. Keep capture running.
     text_->clear();
     QWidget::hideEvent(e);
@@ -452,34 +461,47 @@ void KlogPage::render() {
     if (isVisible()) renderVisibleLog();
 }
 
-void KlogPage::renderVisibleLog() {
-    const bool all = scope_->currentIndex() == 1;
-    const QString boot = bootId_;
-    bool codeOk=false;
-    const auto code=codeFilter_->text().toInt(&codeOk);
-    const klogview::Filter typed{bootFilter_->text().trimmed(),kind_->currentData().toString(),deviceFilter_->text().trimmed(),fromFilter_->text().trimmed(),toFilter_->text().trimmed(),codeFilter_->text().isEmpty()?-1:(codeOk?code:-2)};
-    const bool valid=typed.valid();
-    const auto devicePattern=typed.devicePattern();
-    // "a|b|c": any of the alternatives.
-    QStringList needles;
-    for (const QString &n : filter_->text().split(QLatin1Char('|'), Qt::SkipEmptyParts))
-        if (!n.trimmed().isEmpty()) needles << n.trimmed();
-    auto matches = [&needles](const QString &l) {
-        if (needles.isEmpty()) return true;
-        for (const QString &n : needles) if (l.contains(n, Qt::CaseInsensitive)) return true;
+// Everything a scan reads, taken by value on the GUI thread: the worker touches no widget.
+struct KlogScanRequest {
+    bool all = false, onlyNew = false, showMuted = true, group = false;
+    QString boot, focusBoot;
+    quint64 focusSeq = 0;
+    klogview::Filter typed;
+    QStringList needles;  // "a|b|c": any of the alternatives
+    int levelMax = 0;
+    QSet<QString> muted;
+};
+struct KlogScanResult {
+    std::vector<klogview::Row> rows;
+    int mark = -1, matching = 0, hiddenMuted = 0;
+    bool tailLimited = false, scanLimited = false, valid = true, advancedActive = false, cancelled = false;
+};
+
+/// The saved kernel log through the view's filters. Runs on a worker thread; stops delivering work at the
+/// next line once `latest` no longer equals `generation` (a newer request or the page went away).
+static KlogScanResult scanKernelLog(const KlogScanRequest &q, const std::atomic<quint64> &latest, quint64 generation) {
+    KlogScanResult out;
+    const bool all = q.all;
+    const QString &boot = q.boot;
+    const klogview::Filter &typed = q.typed;
+    const bool valid = out.valid = typed.valid();
+    out.advancedActive=!typed.boot.isEmpty() || !typed.kind.isEmpty() || !typed.device.isEmpty() || !typed.fromDate.isEmpty() || !typed.toDate.isEmpty() || typed.code!=-1;
+    const auto devicePattern = typed.devicePattern();
+    auto matches = [&q](const QString &l) {
+        if (q.needles.isEmpty()) return true;
+        for (const QString &n : q.needles) if (l.contains(n, Qt::CaseInsensitive)) return true;
         return false;
     };
-    const int levelMax = LEVEL_MAX[std::clamp(level_->currentIndex(), 0, 4)];
+    const int levelMax = q.levelMax;
     // "Only new" needs the earlier boots too, independent of scope and display filters.
-    const bool focused = !focusBoot_.isEmpty();
-    klogview::ContextWindow context(focusBoot_, focusSeq_, CONTEXT_BEFORE, CONTEXT_AFTER);
-    tailLimited_ = false;
+    const bool focused = !q.focusBoot.isEmpty();
+    klogview::ContextWindow context(q.focusBoot, q.focusSeq, CONTEXT_BEFORE, CONTEXT_AFTER);
     QHash<QString, QString> firstBoot;
-    const bool onlyNew = onlyNew_->isChecked();
+    const bool onlyNew = q.onlyNew;
     const bool currentBootKnown = klogview::fullBootId(boot);
-    int matching=0; hiddenMuted_=0;
     std::deque<klogview::Line> shown;  // the newest lines of the scope, level and text filter
     const auto coverage = diagsrc::scanSavedLog(diagsrc::SavedLog::Kernel, LOG_MAX_BYTES, [&](const QString &l, bool) {
+        if (latest.load(std::memory_order_relaxed) != generation) { out.cancelled = true; return true; }
         auto p = klogview::parse(l);
         if (!p) return false;
         if (focused) { context.append(*p); return true; }
@@ -491,33 +513,75 @@ void KlogPage::renderVisibleLog() {
         QJsonObject event;
         if (!typed.kind.isEmpty() || typed.code>=0) event=eventinfo::classifyLine(p->message().toString());
         if (!typed.matches(*p,event.value(QStringLiteral("kind")).toString(),event.value(QStringLiteral("code")).toInt(-1),devicePattern)) return true;
-        if (muted_.contains(p->key) && !showMuted_->isChecked()) { ++hiddenMuted_; return true; }
+        if (q.muted.contains(p->key) && !q.showMuted) { ++out.hiddenMuted; return true; }
         if (trackFirstBoot && firstBoot.value(p->key)!=p->boot) return true;
-        ++matching;
+        ++out.matching;
         shown.push_back(std::move(*p));
-        if (shown.size() > MAX_SHOWN_LINES) { shown.pop_front(); tailLimited_ = true; }
+        if (shown.size() > MAX_SHOWN_LINES) { shown.pop_front(); out.tailLimited = true; }
         return true;
     });
-    const bool scanLimited = std::any_of(coverage.cbegin(), coverage.cend(), [](const auto &file) {
+    if (out.cancelled) return out;
+    out.scanLimited = std::any_of(coverage.cbegin(), coverage.cend(), [](const auto &file) {
         return file.omittedBytes > 0 || file.rejectedLines > 0 || file.incompleteTail
             || file.state == diagsrc::LogFileState::Unreadable;
     });
 
     // Opened from Monitor: same-boot neighbours, without the normal tail cap or severity filter.
-    std::vector<klogview::Row> rows;
-    int mark = -1;
     if (focused) {
-        rows = context.rows();
-        mark = context.mark();
+        out.rows = context.rows();
+        out.mark = context.mark();
     } else {
-        rows = klogview::group(shown, group_->isChecked());
+        out.rows = klogview::group(shown, q.group);
     }
+    return out;
+}
 
-    displayedRows_ = int(rows.size());
-    shown.clear();
-    firstBoot.clear();
+/// Starts a scan with the filters as they are now. One scan runs at a time: a request while one runs
+/// cancels it and is started (with the then current filters) when it has stopped.
+void KlogPage::renderVisibleLog() {
+    const quint64 generation = ++*scanLatest_;  // also abandons a document still being written
+    if (scanThread_) { scanPending_ = true; return; }
+    scanPending_ = false;
+    KlogScanRequest q;
+    q.all = scope_->currentIndex() == 1;
+    q.boot = bootId_;
+    bool codeOk=false;
+    const auto code=codeFilter_->text().toInt(&codeOk);
+    q.typed = klogview::Filter{bootFilter_->text().trimmed(),kind_->currentData().toString(),deviceFilter_->text().trimmed(),fromFilter_->text().trimmed(),toFilter_->text().trimmed(),codeFilter_->text().isEmpty()?-1:(codeOk?code:-2)};
+    for (const QString &n : filter_->text().split(QLatin1Char('|'), Qt::SkipEmptyParts))
+        if (!n.trimmed().isEmpty()) q.needles << n.trimmed();
+    q.levelMax = LEVEL_MAX[std::clamp(level_->currentIndex(), 0, 4)];
+    q.focusBoot = focusBoot_;
+    q.focusSeq = focusSeq_;
+    q.onlyNew = onlyNew_->isChecked();
+    q.muted = muted_;
+    q.showMuted = showMuted_->isChecked();
+    q.group = group_->isChecked();
+    const std::shared_ptr<std::atomic<quint64>> latest = scanLatest_;
+    scanThread_ = QThread::create([this, q = std::move(q), latest, generation] {
+        auto result = std::make_shared<KlogScanResult>(scanKernelLog(q, *latest, generation));
+        if (result->cancelled) return;
+        QMetaObject::invokeMethod(this, [this, result, generation] { showScan(generation, std::move(*result)); }, Qt::QueuedConnection);
+    });
+    connect(scanThread_, &QThread::finished, this, [this] {
+        scanThread_->deleteLater();
+        scanThread_ = nullptr;
+        if (scanPending_ && isVisible()) renderVisibleLog();
+    });
+    scanThread_->start(QThread::LowPriority);
+}
+
+void KlogPage::showScan(quint64 generation, KlogScanResult result) {
+    if (generation != *scanLatest_ || !isVisible()) return;
+    const bool focused = !focusBoot_.isEmpty();
+    const bool valid = result.valid;
+    const int matching = result.matching;
+    const bool scanLimited = result.scanLimited;
+    tailLimited_ = result.tailLimited;
+    hiddenMuted_ = result.hiddenMuted;
+    displayedRows_ = int(result.rows.size());
     focusBar_->setVisible(focused);
-    const bool advancedActive=!typed.boot.isEmpty() || !typed.kind.isEmpty() || !typed.device.isEmpty() || !typed.fromDate.isEmpty() || !typed.toDate.isEmpty() || typed.code!=-1;
+    const bool advancedActive = result.advancedActive;
     filterInfo_->setText(focused ? tr("Context ignores all display filters.") : !valid ? tr("Invalid boot identity, event code or date range.") : tr("Matching saved records: %1. Legacy eight-character boot tags are not full boot identities; use All saved boots to inspect them separately.").arg(matching) + (advancedActive ? tr(" Advanced filters active.") : QString()));
     if (scanLimited)
         filterInfo_->setText(filterInfo_->text() + QLatin1Char(' ') + tr("Some saved records could not be scanned."));
@@ -528,10 +592,34 @@ void KlogPage::renderVisibleLog() {
     const int vs = text_->verticalScrollBar()->value();
     const bool atEnd = vs >= text_->verticalScrollBar()->maximum() - 4;
     text_->clear();
+    if (focused && result.rows.empty()) {
+        text_->setHtml((scanLimited ? tr("<i>Kernel message %1 was not found in the scanned records.</i>")
+                                    : tr("<i>Kernel message %1 is not in the saved log (yet).</i>")).arg(focusSeq_));
+        restoreScroll_ = false;
+        updateInfo();
+        return;
+    }
+    if (result.rows.empty()) {
+        text_->setHtml(QStringLiteral("<i>%1</i>").arg(tr("No saved records match the selected filters.").toHtmlEscaped()));
+        finishScroll(-1, vs, atEnd);
+        updateInfo();
+        return;
+    }
+    updateInfo();
+    const int mark = result.mark;
+    writeRows(generation, std::make_shared<const std::vector<klogview::Row>>(std::move(result.rows)), 0, mark, vs, atEnd);
+}
+
+/// Appends rows [from, from + batch) to the document, then yields to the event loop for the rest.
+void KlogPage::writeRows(quint64 generation, std::shared_ptr<const std::vector<klogview::Row>> rows, int from, int mark, int vs, bool atEnd) {
+    if (generation != *scanLatest_ || !isVisible()) return;
+    static constexpr int BATCH = 500;
+    const int end = std::min<int>(from + BATCH, int(rows->size()));
     QTextCursor writer(text_->document());
+    writer.movePosition(QTextCursor::End);
     writer.beginEditBlock();
-    for (int i = 0; i < int(rows.size()); ++i) {
-        const klogview::Row &r = rows.at(i);
+    for (int i = from; i < end; ++i) {
+        const klogview::Row &r = rows->at(i);
         const klogview::Line &l = r.first;
         QString plain = l.text;
         if (!klogview::fullBootId(l.boot)) plain += tr(" [legacy boot tag]");
@@ -551,19 +639,23 @@ void KlogPage::renderVisibleLog() {
         block.setUserData(new KernelMessageRange(l.messageStart, l.message().size()));
     }
     writer.endEditBlock();
-    if (focused && rows.empty()) {
-        text_->setHtml((scanLimited ? tr("<i>Kernel message %1 was not found in the scanned records.</i>")
-                                    : tr("<i>Kernel message %1 is not in the saved log (yet).</i>")).arg(focusSeq_));
-        updateInfo();
+    if (end < int(rows->size())) {
+        QTimer::singleShot(0, this, [=, this] { writeRows(generation, rows, end, mark, vs, atEnd); });
         return;
     }
-    if (rows.empty()) text_->setHtml(QStringLiteral("<i>%1</i>").arg(tr("No saved records match the selected filters.").toHtmlEscaped()));
-    updateInfo();
+    finishScroll(mark, vs, atEnd);
+}
+
+void KlogPage::finishScroll(int mark, int vs, bool atEnd) {
+    auto *scroll = text_->verticalScrollBar();
     if (mark >= 0) {
         text_->scrollToAnchor(QStringLiteral("focus"));
-        return;
+    } else if (restoreScroll_ && focusBoot_.isEmpty()) {
+        scroll->setValue(follow_->isChecked() && scrollAtEnd_ ? scroll->maximum() : scrollPosition_);
+    } else {
+        scroll->setValue(follow_->isChecked() && atEnd ? scroll->maximum() : vs);
     }
-    text_->verticalScrollBar()->setValue(follow_->isChecked() && atEnd ? text_->verticalScrollBar()->maximum() : vs);
+    restoreScroll_ = false;
 }
 
 void KlogPage::contextMenu(const QPoint &pos) {

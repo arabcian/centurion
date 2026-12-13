@@ -12,8 +12,14 @@
 // View options (level, repeats, only new, muted messages) are shown over the saved lines; the
 // pure parts live in klogview.h. Muted messages (right-click → Mute this message) are kept in
 // gui.ini under klog/muted.
+#include "klogview.h"
+
 #include <QSet>
 #include <QWidget>
+
+#include <atomic>
+#include <memory>
+#include <vector>
 
 class QCheckBox;
 class QComboBox;
@@ -21,6 +27,7 @@ class QLabel;
 class QLineEdit;
 class QTextBrowser;
 class QTimer;
+struct KlogScanResult;
 
 class KlogPage : public QWidget {
     Q_OBJECT
@@ -44,6 +51,9 @@ private:
     bool persist(const QJsonArray &records, const QString &bootId);
     void render();
     void renderVisibleLog();
+    void showScan(quint64 generation, KlogScanResult result);
+    void writeRows(quint64 generation, std::shared_ptr<const std::vector<klogview::Row>> rows, int from, int mark, int vs, bool atEnd);
+    void finishScroll(int mark, int vs, bool atEnd);
     void updateInfo();
     void contextMenu(const QPoint &pos);
     void setMuted(const QString &key, bool on);
@@ -75,4 +85,10 @@ private:
     bool scrollAtEnd_ = true;
     QSet<QString> muted_;                 // normalized messages hidden by the user (gui.ini klog/muted)
     int hiddenMuted_ = 0;                 // rows left out by the mute list in the last render
+    // Rendering: the saved log is scanned on one worker thread; a newer request (or hiding) bumps
+    // scanLatest_, which stops the old scan at its next line and drops its result.
+    std::shared_ptr<std::atomic<quint64>> scanLatest_ = std::make_shared<std::atomic<quint64>>(0);
+    class QThread *scanThread_ = nullptr;
+    bool scanPending_ = false;
+    bool restoreScroll_ = false;          // showEvent: put back the place remembered at hide
 };
