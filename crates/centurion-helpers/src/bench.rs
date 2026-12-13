@@ -694,10 +694,15 @@ impl Rapl {
         let (e0, t0) = (self.read(), Instant::now());
         let r = f();
         let (e1, secs) = (self.read(), t0.elapsed().as_secs_f64());
+        // None = no package counter (or a failed read); Some(0.0) = a counter that did not move. The
+        // two used to be one None, so a machine without RAPL looked like one that drew nothing.
         let w = match (e0, e1) { (Some(a), Some(b)) if !self.zones.is_empty() && secs > 0.0 => self.joules(&a, &b).map(|j| j / secs), _ => None };
-        (r, w.filter(|w| *w > 0.0))
+        (r, w.filter(|w| w.is_finite() && *w >= 0.0))
     }
 }
+
+/// Whether this machine has a RAPL package energy counter at all.
+pub fn rapl_available() -> bool { !Rapl::new().zones.is_empty() }
 
 /// Average idle watts over `dur` (after the caller let things settle). `battery` is the
 /// source chosen when the session started: a charger plugged in or pulled out mid-session
@@ -716,7 +721,7 @@ pub fn idle_w_with(dur: Duration, battery: bool, period: Option<f64>) -> Option<
         }
         return (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64);
     }
-    Rapl::new().watts(|| std::thread::sleep(dur)).1
+    Rapl::new().watts(|| std::thread::sleep(dur)).1.filter(|w| *w > 0.0)
 }
 
 // ── measurement conditions: die temperature, display, battery cadence ──────
@@ -939,9 +944,46 @@ pub fn meminfo_kb(field: &str) -> Option<u64> {
         .find_map(|l| l.strip_prefix(field)?.trim().trim_end_matches("kB").trim().parse().ok())
 }
 
-pub fn vmstat(field: &str) -> u64 {
-    std::fs::read_to_string("/proc/vmstat").unwrap_or_default().lines()
-        .filter(|l| l.starts_with(field)).filter_map(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok()).sum()
+/// Direct-reclaim stall and OOM-kill counters of one `/proc/vmstat` read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VmCounters { pub allocstall: u64, pub oom_kill: u64 }
+
+/// The kernel's allocation-stall counters: one total on old kernels, one per zone since 4.9.
+const ALLOCSTALL_NAMES: [&str; 6] = ["allocstall", "allocstall_dma", "allocstall_dma32", "allocstall_normal", "allocstall_movable", "allocstall_device"];
+
+/// Both counters from one `/proc/vmstat` text. A missing or unreadable field is an error, never 0:
+/// a 0 read before a run turned every earlier OOM kill into one of this run's.
+pub fn parse_vm_counters(text: &str) -> Result<VmCounters, String> {
+    let (mut stall, mut oom) = (None::<u64>, None::<u64>);
+    for l in text.lines() {
+        let mut it = l.split_whitespace();
+        let (Some(name), Some(v)) = (it.next(), it.next()) else { continue };
+        let known_stall = ALLOCSTALL_NAMES.contains(&name);
+        if !known_stall && name != "oom_kill" { continue; }
+        let v: u64 = v.parse().map_err(|_| format!("/proc/vmstat: {name} is not a number"))?;
+        if known_stall { stall = Some(stall.unwrap_or(0).checked_add(v).ok_or("/proc/vmstat: allocstall overflow")?); } else { oom = Some(v); }
+    }
+    Ok(VmCounters { allocstall: stall.ok_or("/proc/vmstat has no allocstall counter")?, oom_kill: oom.ok_or("/proc/vmstat has no oom_kill counter")? })
+}
+
+pub fn vm_counters() -> Result<VmCounters, String> {
+    parse_vm_counters(&std::fs::read_to_string("/proc/vmstat").map_err(|e| format!("/proc/vmstat: {e}"))?)
+}
+
+/// What the OOM counter says about a run: no kill, a kill, or unknown (a read failed, or the counter
+/// went backwards). Unknown is never read as "no kill".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Oom { #[default] None, Killed, Unknown }
+
+/// OOM verdict and stall count between two counter reads (stalls None when unknown).
+pub fn vm_delta(a: &Result<VmCounters, String>, b: &Result<VmCounters, String>) -> (Oom, Option<u64>) {
+    match (a, b) {
+        (Ok(a), Ok(b)) => {
+            let oom = match b.oom_kill.checked_sub(a.oom_kill) { Some(0) => Oom::None, Some(_) => Oom::Killed, None => Oom::Unknown };
+            (oom, b.allocstall.checked_sub(a.allocstall))
+        }
+        _ => (Oom::Unknown, None),
+    }
 }
 
 /// The ballast child (`centurion-calibrate __ballast <MiB> <threads> <floor MiB> [perforate]`):
@@ -1271,7 +1313,7 @@ pub fn game_loop(dur: Duration) -> Option<Game> {
     let jitter_us = pacing_us(&parts)?;
     let mut all = parts.concat();
     let (med_ms, tail_ms) = median_and_tail(&mut all)?;
-    Some(Game { med_ms, tail_ms, jitter_us, watts })
+    Some(Game { med_ms, tail_ms, jitter_us, watts: watts.filter(|w| *w > 0.0) })
 }
 
 // ── cache-bound game loop ─────────────────────────────────────────────────────

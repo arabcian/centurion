@@ -122,6 +122,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   Reactive keys; the lamp layout cache (`lighting/lamp_layout`) is now kept by the live lighting controller.
 
 ### Fixed
+- Calibration measurements (13 December autotune/calibration handover, 01-04): on battery an idle or load row's power
+  objective takes only the battery's whole-machine reading; the CPU package's RAPL readings (package power, game-loop
+  power, work per joule) no longer join it, so a loaded run on battery has no power score. Signatures of format 10 or
+  older keep their rows, but the battery idle/load power scores and fast-scan load power scores are masked when read
+  (signature format 11, model version 6; older fits are refitted). The OOM counter is read after every loaded run, also
+  when a probe failed; a kill in a run that was thrown away or ended in an error, or an unreadable counter, is recorded
+  as an uncertain event (never an unsafe set) and fails a verification. Both vmstat counters come from one read; a
+  missing field or a counter going backwards is unknown, never 0. `CENTURION_FAST_SCAN` shortens only idle runs, with
+  the full runs' settling, and only when a power reading exists. RAPL absent and a counter that did not move are no
+  longer the same reading.
 - Optimizations: restoring some keys while a game runs no longer ends its session when the saved originals run out; a
   failed irqbalance or nvidia-powerd restart keeps its mark and is retried by the next restore (without holding the
   restore open). The pressure guard claims its keys under the tuning lock with the values written at that moment: a

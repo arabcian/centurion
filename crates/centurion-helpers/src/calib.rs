@@ -168,6 +168,15 @@ impl PowerSrc {
     pub fn label(self) -> &'static str { match self { PowerSrc::Rapl => "CPU package (RAPL, on AC)", PowerSrc::Battery => "whole machine (battery)" } }
 }
 
+/// Whether metric `m` may enter the power objective of a row read from `src`. On battery the power
+/// objective is the whole machine's discharge: only `IdleW` is that (it is read from the battery
+/// when the session runs on it). Package power, the game loop's power and work per joule are RAPL
+/// readings of the CPU package whatever the source: on battery they used to join the same power
+/// objective, and a package saving was recorded as the machine's. `IoCpuUs` is no power reading.
+pub fn power_metric_ok(m: Metric, src: PowerSrc) -> bool {
+    m.objective() != Objective::Pwr || src == PowerSrc::Rapl || matches!(m, Metric::IdleW | Metric::IoCpuUs)
+}
+
 /// Power rows of the preferred source needed before the other source's rows are left out of a
 /// phase's power model instead of standing in for it.
 const MIN_PWR_ROWS: usize = 12;
@@ -266,6 +275,9 @@ impl Metric {
 /// same probes, objectives summed over metric families instead of metrics (`objective_gain`);
 /// older idle/load rows are brought to the new scale when read (`rescale_families`) and count 60 %.
 pub const BENCH_VERSION: u8 = 6;
+/// Format of the signature file. 11 = a row's power objective holds only readings of its own power
+/// source (`power_metric_ok`); older battery idle/load power objectives are masked when read.
+pub const SIGNATURE_VERSION: u64 = 11;
 /// Benchmark set of the storage suite (IO rows only; idle/load rows stay at BENCH_VERSION).
 /// 6 = the write is timed in 32 MiB parts, each committed with fdatasync: WriteMbs is the
 /// drive's own speed (not the page cache's up to the dirty limit) and FsyncP99Ms is read
@@ -342,7 +354,11 @@ const IO_GAIN_V3: [f64; 4] = [2.0, 1.5, 1.0, 1.0];
 
 /// Which benchmark groups a knob can influence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub struct Benches { pub cpu_mem: bool, pub io: bool, pub idle: bool, pub cpu: bool }
+pub struct Benches { pub cpu_mem: bool, pub io: bool, pub idle: bool, pub cpu: bool,
+                     /// The idle run settles (page cache, compaction) as a run with the heap or I/O probes
+                     /// does, though it leaves them out: a fast-scan run measures its idle power after the same
+                     /// settling as the full runs it is compared with.
+                     pub settle: bool }
 
 /// Weight of the load phase when autotune blends both, per goal key.
 pub fn load_share(goal: &str) -> f64 {
@@ -567,7 +583,7 @@ pub fn generic_values(kind: &crate::tune::Kind, live: &str, options: &[String]) 
 
 /// Phases and benchmarks for a key, by what it can influence.
 pub fn phases_for(key: &str, group: &str) -> Vec<(Phase, Benches)> {
-    let b = |cpu_mem, io, idle, cpu| Benches { cpu_mem, io, idle, cpu };
+    let b = |cpu_mem, io, idle, cpu| Benches { cpu_mem, io, idle, cpu, settle: false };
     if io_key(key) { return vec![(Phase::Io, b(false, true, false, false))]; }
     if dev_key(key) { return vec![(Phase::Dev, b(false, false, true, false))]; }
     match key {
@@ -1655,7 +1671,7 @@ impl Calibration {
             if r.field { o["fd"] = json!(true); }
             o
         }).collect();
-        let mut signature = json!({"version": 10, "fingerprint": self.fingerprint.to_json(), "on_battery": self.on_battery,
+        let mut signature = json!({"version": SIGNATURE_VERSION, "fingerprint": self.fingerprint.to_json(), "on_battery": self.on_battery,
                "refs": self.refs, "refs_cx": self.refs_cx, "hyp": self.hyp, "strategies": self.strategies, "contexts": self.contexts, "ctx_ref": self.ctx_ref, "coupling": self.coupling,
                "ref_w": self.ref_w, "verify": self.verify, "fs": self.field_sessions, "quality": self.quality, "baselines": self.baselines, "envs": self.envs, "sess_env": self.sess_env, "io_days": self.io_days, "predcheck": self.predcheck});
         // Move the owned collections into the result. Interpolating them with json!
@@ -1774,6 +1790,19 @@ impl Calibration {
                 }
             }
         }
+        // Format <= 10: an idle or load row measured on battery summed the battery's idle power with the
+        // CPU package's RAPL readings (package power, game-loop power, work per joule) in one power
+        // objective, which cannot be taken apart again: that objective goes, the row's others stay. A
+        // loaded row whose only objective is power came from a fast-scan run (a shorter workload in the
+        // power window, `CENTURION_FAST_SCAN`): not comparable with the full runs' power, it goes too.
+        // The battery power models' kept scales go with them.
+        if version < 11 {
+            for r in c.rows.iter_mut().filter(|r| !r.field && matches!(r.phase, Phase::Idle | Phase::Load)) {
+                let fast_load = r.phase == Phase::Load && [0, 1, 3].iter().all(|&o| r.y[o].is_nan());
+                if r.src == PowerSrc::Battery || fast_load { r.y[2] = f64::NAN; }
+            }
+            c.rows.retain(|r| r.field || r.y.iter().any(|y| !y.is_nan()));
+        }
         for (k, x) in v["refs"].as_object().into_iter().flatten() { if let Some(x) = x.as_str() { c.refs.insert(k.clone(), x.to_owned()); } }
         // Format <= 8: one reference per knob (`refs`), which every context then shares.
         for (cx, m) in v["refs_cx"].as_object().into_iter().flatten() {
@@ -1788,7 +1817,7 @@ impl Calibration {
             let u: Cfg = u.as_array().into_iter().flatten().filter_map(pair).collect();
             if c.unsafe_sets.contains(&u) && !c.unsafe_pinned.contains(&u) { c.unsafe_pinned.push(u); }
         }
-        for (k, x) in v["hyp"].as_object().into_iter().flatten().filter(|_| !old && version >= 10) {
+        for (k, x) in v["hyp"].as_object().into_iter().flatten().filter(|(k, _)| !old && version >= 10 && (version >= 11 || !k.ends_with("2b"))) {
             let h: Vec<f64> = x.as_array().into_iter().flatten().filter_map(Value::as_f64).collect();
             if Hyper::from_slice(&h).is_some() { c.hyp.insert(k.clone(), h); }
         }
@@ -2146,6 +2175,33 @@ impl IoLedger {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn format_10_battery_power_scores_are_masked_when_read() {
+        use super::*;
+        let row = |phase: Phase, src: PowerSrc, y: [f64; 4]| Row { phase, sess: 1, pos: 0.5, t: 10, kernel: "7.2".into(), cfg: vec![("vm.a".into(), "1".into())], y, w: 1.0,
+                                                               bv: BENCH_VERSION, src, cx: String::new(), tc: f64::NAN, field: false };
+        let mut c = Calibration { rows: vec![row(Phase::Idle, PowerSrc::Battery, [0.1, 0.2, 0.3, f64::NAN]), row(Phase::Idle, PowerSrc::Rapl, [0.1, 0.2, 0.3, f64::NAN]),
+                      row(Phase::Load, PowerSrc::Battery, [f64::NAN, f64::NAN, 0.22, f64::NAN]), row(Phase::Load, PowerSrc::Rapl, [f64::NAN, f64::NAN, 0.22, f64::NAN]),
+                      row(Phase::Dev, PowerSrc::Battery, [f64::NAN, f64::NAN, 0.05, f64::NAN]), row(Phase::Load, PowerSrc::Rapl, [0.1, 0.1, 0.22, 0.0])], ..Default::default() };
+        c.hyp.insert("idle2b".into(), vec![0.0; 8]);
+        let mut v = c.to_json();
+        assert_eq!(v["version"], json!(SIGNATURE_VERSION));
+        // Read back as written: nothing masked.
+        let now = Calibration::from_json(&v);
+        assert_eq!(now.rows.len(), 6);
+        assert!((now.rows[0].y[2] - 0.3).abs() < 1e-12);
+        // The same file as format 10: the battery idle power score goes, the row's others stay; the
+        // battery and fast-scan load rows (power only) go; DEV, AC and full rows are untouched.
+        v["version"] = json!(10);
+        for h in v["hyp"].as_object_mut().unwrap().values_mut() { *h = json!([0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1]); }
+        let old = Calibration::from_json(&v);
+        assert_eq!(old.rows.len(), 4, "{:?}", old.rows.iter().map(|r| (r.phase, r.src, r.y)).collect::<Vec<_>>());
+        assert!(old.rows[0].y[2].is_nan() && (old.rows[0].y[0] - 0.1).abs() < 1e-12);
+        assert!((old.rows[1].y[2] - 0.3).abs() < 1e-12, "AC idle power stays");
+        assert!(old.rows.iter().any(|r| r.phase == Phase::Dev && (r.y[2] - 0.05).abs() < 1e-12), "DEV stays");
+        assert!(old.rows.iter().any(|r| r.phase == Phase::Load && (r.y[2] - 0.22).abs() < 1e-12 && r.y[0] == 0.1), "full load row stays");
+        assert!(!old.hyp.contains_key("idle2b"), "the battery power model's kept scales go with its rows");
+    }
     #[test]
     fn io_reservations_survive_an_interrupted_session() {
         const MIB: u64 = 1 << 20;

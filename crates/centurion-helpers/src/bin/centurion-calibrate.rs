@@ -390,7 +390,7 @@ fn cpu_suite(c: &Ctx, s: &mut Sample, quiet: bool) {
 
 fn run_idle(b: Benches, c: &Ctx) -> Result<Sample, String> {
     // Page cache and fragmentation only matter to the heap and I/O probes.
-    if b.io || b.cpu_mem { bench::settle(); } else { std::thread::sleep(Duration::from_millis(300)); }
+    if b.io || b.cpu_mem || b.settle { bench::settle(); } else { std::thread::sleep(Duration::from_millis(300)); }
     let mut s = Sample::new();
     if b.idle {
         std::thread::sleep(ms(c, 800));
@@ -414,12 +414,11 @@ fn run_idle(b: Benches, c: &Ctx) -> Result<Sample, String> {
     Ok(s)
 }
 
-/// One loaded run. Returns the sample and whether an OOM kill happened.
-/// One loaded run (memory is compacted once per knob, not per run).
-fn run_load(b: Benches, c: &Ctx) -> Result<(Sample, bool), String> {
+/// One loaded run (memory is compacted once per knob, not per run): the sample or the probe's
+/// error, and what the OOM counter saw (`load_measured`).
+fn run_load(b: Benches, c: &Ctx) -> (Result<Sample, String>, bench::Oom) {
     std::thread::sleep(ms(c, 800));  // kswapd settles on the new values
-    let (stall0, oom0, t0) = (bench::vmstat("allocstall"), bench::vmstat("oom_kill"), Instant::now());
-    let (res, w) = bench::with_pkg_power(|| -> Result<Sample, String> {
+    load_measured(bench::vm_counters, || -> Result<Sample, String> {
         let mut s = Sample::new();
         if let Some(w) = bench::wake_p99_us(ms(c, 600)) { s.insert(Metric::WakeP99Us, w); }
         if b.cpu {
@@ -436,11 +435,27 @@ fn run_load(b: Benches, c: &Ctx) -> Result<(Sample, bool), String> {
         if b.cpu_mem { bench::probe_child(&c.exe, 256, &mut s)?; }
         if b.io { bench::io(&c.dir, c.io_size / 4, &mut s)?; }
         Ok(s)
+    })
+}
+
+/// The loaded run's frame: both vmstat counters before and after `body` (one read each), the
+/// package power over it. The end of the OOM counter is read whatever `body` returned: a probe that
+/// failed used to return before it, and the kill went unseen. Stalls go in only when both reads
+/// worked and the counter did not go backwards (an unknown is neither 0 nor 2^64 stalls).
+/// `PkgW` is the CPU package's draw: kept in the sample whatever the power source, its row's power
+/// objective takes it only on RAPL (`power_metric_ok`).
+fn load_measured(mut counters: impl FnMut() -> Result<bench::VmCounters, String>, body: impl FnOnce() -> Result<Sample, String>) -> (Result<Sample, String>, bench::Oom) {
+    let (c0, t0) = (counters(), Instant::now());
+    let (res, w) = bench::with_pkg_power(body);
+    let c1 = counters();
+    let secs = t0.elapsed().as_secs_f64();
+    let (oom, stalls) = bench::vm_delta(&c0, &c1);
+    let res = res.map(|mut s| {
+        if let (Some(n), true) = (stalls, secs > 0.0) { s.insert(Metric::StallsPerSec, n as f64 / secs); }
+        if let Some(w) = w.filter(|w| *w > 0.0) { s.insert(Metric::PkgW, w); }
+        s
     });
-    let mut s = res?;
-    s.insert(Metric::StallsPerSec, (bench::vmstat("allocstall") - stall0) as f64 / t0.elapsed().as_secs_f64());
-    if let Some(w) = w { s.insert(Metric::PkgW, w); }
-    Ok((s, bench::vmstat("oom_kill") > oom0))
+    (res, oom)
 }
 
 /// One run of the IO phase: page cache dropped (the previous run's file pages must not serve
@@ -856,6 +871,7 @@ fn compute_rows(runs: &[Run], phase: Phase, sess: u64, kernel: &str, n_total: us
     // Start temperature relative to the session's typical start in the same heat state.
     let typical = |hot: bool| { let mut v: Vec<f64> = runs.iter().filter(|r| is_hot(&r.cfg) == hot).filter_map(|r| r.temp).collect(); calib::median(&mut v) };
     let (t_cool, t_hot) = (typical(false), typical(true));
+    let row_src = if phase == Phase::Dev { calib::PowerSrc::Battery } else { meta.src };
     let refs: Vec<&Run> = runs.iter().filter(|r| r.cfg.is_empty()).collect();
     let base_runs: Vec<&Run> = if refs.len() >= 3 { refs.clone() } else { runs.iter().collect() };
     let mut base: BTreeMap<Metric, f64> = BTreeMap::new();
@@ -866,6 +882,9 @@ fn compute_rows(runs: &[Run], phase: Phase, sess: u64, kernel: &str, n_total: us
         // that would silently eliminate entire objectives when many candidates are fast.
         let sample = |r: &Run| r.s.get(&m).copied().filter(|v| v.is_finite() && v + m.eps() > 0.0);
         if full_count == 0 || runs.iter().filter(|r| r.full && sample(r).is_some()).count() * 5 < full_count * 4 { continue; }
+        // The power objective holds only readings of the row's own power source (RAPL readings never
+        // stand in for the battery's whole-machine discharge).
+        if !calib::power_metric_ok(m, row_src) { continue; }
         let mut v: Vec<f64> = base_runs.iter().filter_map(|r| sample(r)).collect();
         if let Some(b) = calib::median(&mut v) { base.insert(m, b); }
     }
@@ -898,7 +917,7 @@ fn compute_rows(runs: &[Run], phase: Phase, sess: u64, kernel: &str, n_total: us
         }
         let tc = match (r.temp, if is_hot(&r.cfg) { t_hot } else { t_cool }) { (Some(t), Some(m)) => t - m, _ => f64::NAN };
         Row { phase, sess, pos: (r.order as f64 / n_total.max(runs.len()) as f64).min(1.0), t: r.t, kernel: kernel.into(), cfg: r.cfg.clone(), y, w: r.w,
-              bv: calib::bench_version(phase), src: if phase == Phase::Dev { calib::PowerSrc::Battery } else { meta.src }, cx: meta.cx.clone(), tc, field: false }
+              bv: calib::bench_version(phase), src: row_src, cx: meta.cx.clone(), tc, field: false }
     }).collect()
 }
 
@@ -969,7 +988,11 @@ struct Runner<'a> { j: Journal, c: &'a Ctx, rate: u64, ram: u64, ballast: Option
                     /// Runs in a row that were attempted and gave no measurement (`BARREN_MAX`).
                     barren: usize,
                     /// Seconds the heat soaks really took (a top-up after a hot run is shorter than a full soak).
-                    soak_s: f64 }
+                    soak_s: f64,
+                    /// What the OOM counter saw in the last run (reset when a run starts), and the OOM
+                    /// observations no measured run carries: a kill in a run that was thrown away or ended in an
+                    /// error, or a counter that could not be read. Kept as events, never pinned on a setting.
+                    last_oom: bench::Oom, oom_uncertain: Vec<Value> }
 
 /// Attempted runs in a row without a measurement after which a phase ends. Every one of them was
 /// thrown away for a reason that lasts (a machine kept busy by other programs, a drive that stays at
@@ -987,7 +1010,8 @@ impl Runner<'_> {
                  cool: [None; 4], last_hot: None, disp0: None, disp_off: 0, gate_s: 0.0, forced: 0, disk_hot: 0, slc: 0, irq_ref: Default::default(), parasites: BTreeMap::new(),
                  io_legacy: BTreeMap::new(), io: if cfg!(test) { calib::IoLedger::default() } else { calib::IoLedger::load(calib::IO_LEDGER) },
                  io_path: (!cfg!(test)).then_some(calib::IO_LEDGER), io_runs: 0,
-                 ac0: centurion_helpers::power::on_ac_settled(), power_lost: false, power_waits: 0, unwritable: Vec::new(), dropped: 0, braked: Vec::new(), preflight_retries: 0, preflight_skips: 0, preflight_secs: 0.0, shifted: false, barren: 0, soak_s: 0.0 }
+                 ac0: centurion_helpers::power::on_ac_settled(), power_lost: false, power_waits: 0, unwritable: Vec::new(), dropped: 0, braked: Vec::new(), preflight_retries: 0, preflight_skips: 0, preflight_secs: 0.0, shifted: false, barren: 0, soak_s: 0.0,
+                 last_oom: bench::Oom::None, oom_uncertain: Vec::new() }
     }
     /// The session's power source must still be there: a charger pulled on AC (or plugged in on
     /// battery) moves the firmware limits, the power reading's source and the context every row is
@@ -1079,7 +1103,15 @@ impl Runner<'_> {
     /// or the run was thrown away. `BARREN_MAX` thrown-away runs in a row end the phase (Err).
     fn run(&mut self, phase: Phase, b: Benches, cfg: &Cfg, note: &str) -> Result<Option<Done>, String> {
         let (dropped, refused) = (self.dropped, self.unwritable.len());
-        let r = self.run_once(phase, b, cfg, note)?;
+        self.last_oom = bench::Oom::None;
+        let r = self.run_once(phase, b, cfg, note);
+        if uncertain_oom(&r, self.last_oom) {
+            eprintln!("\nOOM counter {} during a run that gave no measurement: recorded as an uncertain event (not blamed on {})",
+                      if self.last_oom == bench::Oom::Killed { "rose" } else { "unreadable" }, if cfg.is_empty() { "the reference".into() } else { format!("{} change(s)", cfg.len()) });
+            self.oom_uncertain.push(json!({"t": now(), "phase": phase.name(), "cfg": cfg.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
+                                           "kill": self.last_oom == bench::Oom::Killed, "error": r.as_ref().err()}));
+        }
+        let r = r?;
         // A value the kernel refuses is not a run thrown away: it leaves the session's designs, and
         // a design of many such values must not end the phase for the values that can be written.
         let thrown_away = r.is_none() && self.dropped > dropped && self.unwritable.len() == refused;
@@ -1181,8 +1213,11 @@ impl Runner<'_> {
             self.io.reserve(id, day, io_est);
             if let Some(path) = self.io_path { self.io.save(path).map_err(|e| format!("storage suite stopped: the write budget could not be recorded ({e})"))?; }
         }
-        let r = match phase { Phase::Idle => run_idle(b, self.c).map(|s| (s, false)), Phase::Load => run_load(b, self.c),
-                              Phase::Io => run_io(self.c).map(|s| (s, false)), Phase::Dev => run_dev(self.c).map(|s| (s, false)) };
+        let (r, oom_seen) = match phase { Phase::Idle => (run_idle(b, self.c), bench::Oom::None), Phase::Load => run_load(b, self.c),
+                                          Phase::Io => (run_io(self.c), bench::Oom::None), Phase::Dev => (run_dev(self.c), bench::Oom::None) };
+        // Carried apart from the sample: every way out below (restore, power change, brake, interference,
+        // a probe's error) still leaves it for `run` to see.
+        self.last_oom = oom_seen;
         let busy = fg.busy_cpus(&skip, t1.elapsed().as_secs_f64());
         let act = sys0.activity(&bench::SysCounters::read(), t1.elapsed().as_secs_f64());
         let forced = idle0.max(bench::forced_idle_cpus().unwrap_or(0));
@@ -1206,7 +1241,7 @@ impl Runner<'_> {
         // The brakes stopped the ballast while this loaded run measured: part of it ran without the memory
         // pressure the load phase is about (its knobs would read as having relieved it). Thrown away; the
         // next run builds the ballast again (need_ballast). An OOM kill is kept: that is the knob's doing.
-        let oom = matches!(&r, Ok((_, true)));
+        let oom = oom_seen == bench::Oom::Killed;
         if phase == Phase::Load && !oom && !self.ballast.as_mut().is_some_and(|b| b.alive()) {
             eprintln!("\nthe ballast stopped during the run (memory brake): run thrown away");
             self.dropped += 1;
@@ -1274,7 +1309,9 @@ impl Runner<'_> {
             eprintln!("\ncalibration sample discarded: forced idle or severe external interference (weight {w:.2})");
             return Ok(None);
         }
-        match r { Ok((s, oom)) => Ok(Some(Done { s, oom, w, t: now(), temp })), Err(e) => { eprintln!("\n{e}"); self.dropped += 1; Ok(None) } }
+        // An OOM counter that could not be read: no measurement can say it ran without a kill.
+        if oom_seen == bench::Oom::Unknown { self.dropped += 1; return Ok(None); }
+        match r { Ok(s) => Ok(Some(Done { s, oom, w, t: now(), temp })), Err(e) => { eprintln!("\n{e}"); self.dropped += 1; Ok(None) } }
     }
     /// Thermal conditions before a run. Hot: heat soak (every CPU busy; a top-up when the previous run
     /// was hot as well). Cool: wait until the die is back near the phase's cool start or has stopped
@@ -1325,6 +1362,13 @@ impl Runner<'_> {
             }
         }
     }
+}
+
+/// Whether a run's OOM observation is one no measured run carries: a kill (or an unreadable
+/// counter) in a run that was thrown away or ended in an error. Only a measured run with a kill goes
+/// to the halving search (`oom_cull`), which attributes it by experiment.
+fn uncertain_oom(r: &Result<Option<Done>, String>, seen: bench::Oom) -> bool {
+    seen != bench::Oom::None && !matches!(r, Ok(Some(Done { oom: true, .. })))
 }
 
 /// A run that caused an OOM kill: halve its changes until the smallest set that still does is found.
@@ -1614,11 +1658,11 @@ struct Design<'a> { phase: Phase, bs: Benches, fast_scan: bool, sess: u64, n_tot
 
 /// The session-long `Runner` counters a phase's quality record is counted from (`QualityBase::of` at its start).
 #[derive(Clone, Default)]
-struct QualityBase { dropped: usize, refused: usize, power_waits: usize, parasites: BTreeMap<&'static str, usize> }
+struct QualityBase { dropped: usize, refused: usize, power_waits: usize, parasites: BTreeMap<&'static str, usize>, oom_uncertain: usize }
 
 impl QualityBase {
     fn of(rn: &Runner) -> QualityBase {
-        QualityBase { dropped: rn.dropped, refused: rn.unwritable.len(), power_waits: rn.power_waits, parasites: rn.parasites.clone() }
+        QualityBase { dropped: rn.dropped, refused: rn.unwritable.len(), power_waits: rn.power_waits, parasites: rn.parasites.clone(), oom_uncertain: rn.oom_uncertain.len() }
     }
 }
 
@@ -1626,6 +1670,13 @@ impl QualityBase {
 /// every 6. Shared with the simulator (calsim), so it measures this schedule. A7 measured random
 /// placement and random 5-7 blocks there: no gain over a fixed gap (classic coverage fell).
 fn ref_due(i: usize) -> bool { i % 6 == 5 }
+
+/// Whether a phase may shorten its design runs (`CENTURION_FAST_SCAN`: no heap/THP probes in two
+/// runs of three; such a run keeps only its power objective). Idle only: in the load phase the
+/// shorter workload took the memory work out of the package-power window, so the shortened run's
+/// power was not the full runs' power. Never without a power reading for the session's source: a
+/// shortened run would then carry no objective at all and still count as a run.
+fn fast_scan_ok(phase: Phase, enabled: bool, power_sensor: bool) -> bool { enabled && phase == Phase::Idle && power_sensor }
 
 /// Baseline shift once the session has exactly two reference runs (None before and after: the
 /// check runs once, as early as it can; `Design::commit` repeats it with every later reference).
@@ -1642,7 +1693,7 @@ impl Design<'_> {
         // third design candidate retain the established benchmark. All others may
         // skip expensive heap/THP child probes when explicitly enabled.
         let full = !self.fast_scan || cfg.is_empty() || self.tries % 3 == 0;
-        let b = if full { self.bs } else { Benches { cpu_mem: false, ..self.bs } };
+        let b = if full { self.bs } else { Benches { cpu_mem: false, settle: self.bs.io || self.bs.cpu_mem || self.bs.settle, ..self.bs } };
         let done = rn.run(self.phase, b, cfg, if full { "" } else { "(fast probe)" });
         match self.kept_on_error(cal, rn, done)? {
             Some(Done { s, oom: false, w, t, temp }) => { let order = self.runs.len(); self.runs.push(Run { cfg: cfg.clone(), s, order, t, w, temp, full }); }
@@ -1777,7 +1828,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     let n_init = initial_design_count(n_total, dp.init, &factors, &prior);
     let sess = now() + phase.idx() as u64;
     let mut rng = Rng::new(seed ^ sess);
-    let mut d = Design { phase, bs, fast_scan: calibrate_flag("CENTURION_FAST_SCAN") && matches!(phase, Phase::Idle | Phase::Load), sess, n_total, kernel, refs, runs: Vec::new(), oom_left: 12, t0: Instant::now(), secs: budget, spent: 0.0,
+    let mut d = Design { phase, bs, fast_scan: fast_scan_ok(phase, calibrate_flag("CENTURION_FAST_SCAN"), if rn.c.battery { bench::battery_uw().is_some() } else { bench::rapl_available() }), sess, n_total, kernel, refs, runs: Vec::new(), oom_left: 12, t0: Instant::now(), secs: budget, spent: 0.0,
                          meta: Meta::new(cal, if phase == Phase::Dev || rn.c.battery { calib::PowerSrc::Battery } else { calib::PowerSrc::Rapl }, rn.c.cx.clone()),
                          strategy: dp.name, tries: 0, checked: false, soak0: rn.soak_s, q0: QualityBase::of(rn) };
     rn.disp0 = None;
@@ -1970,7 +2021,8 @@ fn session_quality(rows: &[Row], d: &Design, rn: &Runner) -> Value {
            "weak": d.runs.iter().filter(|r| r.w < 0.999).count(), "refused": rn.unwritable.len().saturating_sub(b.refused), "dropped": rn.dropped.saturating_sub(b.dropped),
            "refused_values": rn.unwritable.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
            "power_waits": rn.power_waits.saturating_sub(b.power_waits), "ended_early": rn.power_lost, "cx": d.meta.cx, "parasites": parasites,
-           "preflight_retries": rn.preflight_retries, "preflight_skips": rn.preflight_skips, "preflight_secs": round3(rn.preflight_secs)})
+           "preflight_retries": rn.preflight_retries, "preflight_skips": rn.preflight_skips, "preflight_secs": round3(rn.preflight_secs),
+           "oom_uncertain": rn.oom_uncertain.get(b.oom_uncertain..).unwrap_or_default()})
 }
 
 fn quality_line(q: &Value) -> String {
@@ -1986,6 +2038,7 @@ fn quality_line(q: &Value) -> String {
         s.push_str(&format!("; outside activity: {}", p.iter().map(|(k, n)| format!("{n} run(s) {k}")).collect::<Vec<_>>().join(", ")));
     }
     if q["preflight_retries"].as_u64().unwrap_or(0) > 0 { s.push_str(&format!("; {} quiet-gate retries", q["preflight_retries"])); }
+    if let Some(n) = q["oom_uncertain"].as_array().map(Vec::len).filter(|n| *n > 0) { s.push_str(&format!("; {n} uncertain OOM observation(s) (recorded, not blamed on a setting)")); }
     if q["preflight_skips"].as_u64().unwrap_or(0) > 0 { s.push_str(&format!("; {} preflight skips", q["preflight_skips"])); }
     if q["power_waits"].as_u64().unwrap_or(0) > 0 { s.push_str(&format!("; waited {} time(s) for the power source", q["power_waits"])); }
     if let Some(b) = q["baseline_shift"].as_array() {
@@ -2531,11 +2584,15 @@ fn main() {
                     if !j.restore().is_empty() { break 'items; }
                     continue;
                 }
-                let r = match it.phase { Phase::Idle => run_idle(it.benches, &ctx).map(|s| (s, false)), Phase::Load => run_load(it.benches, &ctx),
-                                         Phase::Io => run_io(&ctx).map(|s| (s, false)), Phase::Dev => run_dev(&ctx).map(|s| (s, false)) };
-                match r {
-                    Ok((s, oom)) => { if oom && *v != it.reference { unsafe_vals.push(v.clone()); } samples.entry(v.clone()).or_default().push(s); }
-                    Err(e) => eprintln!("\n{}: {v}: {e}", it.key),
+                let (r, oom) = match it.phase { Phase::Idle => (run_idle(it.benches, &ctx), bench::Oom::None), Phase::Load => run_load(it.benches, &ctx),
+                                                Phase::Io => (run_io(&ctx), bench::Oom::None), Phase::Dev => (run_dev(&ctx), bench::Oom::None) };
+                // A run with a kill (or an unreadable OOM counter) leaves no sample. Only a kill in a
+                // run that measured is laid on the value it changed; the others are reported, not pinned.
+                match (r, oom) {
+                    (Ok(_), bench::Oom::Killed) => { if *v != it.reference { unsafe_vals.push(v.clone()); } }
+                    (Ok(s), bench::Oom::None) => samples.entry(v.clone()).or_default().push(s),
+                    (r, o) => eprintln!("\n{}: {v}: {}{}", it.key, r.err().unwrap_or_default(),
+                                        match o { bench::Oom::Killed => " (OOM counter rose: uncertain event, not blamed on the value)", bench::Oom::Unknown => " (OOM counter unreadable: run not kept)", bench::Oom::None => "" }),
                 }
             }
         }
@@ -2957,7 +3014,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
               if sequential { format!("up to {rounds}, stopping once decided") } else { rounds.to_string() });
     let mut rn = Runner::new(ctx, rate, ram);
     rn.io_legacy = cal.io_days.clone();
-    let bs = if load { Benches { cpu_mem: true, cpu: true, ..Default::default() } } else { Benches { cpu_mem: true, cpu: true, idle: true, io: false } };
+    let bs = if load { Benches { cpu_mem: true, cpu: true, ..Default::default() } } else { Benches { cpu_mem: true, cpu: true, idle: true, io: false, settle: false } };
     let none: Cfg = Vec::new();
     let mut runs: BTreeMap<usize, Vec<Run>> = BTreeMap::new();
     // (round, ABBA position) of every run kept, per phase: a run that drops out must not shift the pairing.
@@ -3018,6 +3075,10 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     let restore_errors = rn.j.restore();
     for e in &restore_errors { eprintln!("\nrestore: {e}"); }
     if !restore_errors.is_empty() { ended = Some("verification restoration incomplete".into()); }
+    // OOM observations no kept run carries (a thrown-away run, an error, an unreadable counter):
+    // the machine was safe-restored above; they invalidate the verification whatever the gain.
+    let oom_unknown = rn.oom_uncertain.len();
+    let oom_events = ooms[0] + ooms[1] + oom_unknown;
     if STOP.load(Ordering::SeqCst) { ended = Some("interrupted".into()); }
     if let Some(b) = rn.ballast.take() { b.stop(); }
     if restore_errors.is_empty() { centurion_helpers::stability::inflight_clear(); }
@@ -3052,7 +3113,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
             }
         }
         // The runs join the design log when every change is a knob the model calibrates from the same reference.
-        if coverage_confirmed && context_confirmed && ended.is_none() && ooms == [0, 0] && ph == Phase::Idle && drifted.is_empty() && cfg.iter().all(|(k, _)| cal.refs.contains_key(k) && calib::phases_for(k, tune::find(k).map_or("", |t| t.group)).iter().any(|p| p.0 == Phase::Idle)) {
+        if coverage_confirmed && context_confirmed && ended.is_none() && oom_events == 0 && ph == Phase::Idle && drifted.is_empty() && cfg.iter().all(|(k, _)| cal.refs.contains_key(k) && calib::phases_for(k, tune::find(k).map_or("", |t| t.group)).iter().any(|p| p.0 == Phase::Idle)) {
             cal.put_session(ph, sess, rows.clone());
             stored = true;
         }
@@ -3082,7 +3143,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
         match p { Some(p) => println!("  {:<16} {:+.3} ± {:.3} (95 % CI {:+.3} .. {:+.3})", g.key(), p.mean, p.se, p.lo, p.hi),
                   None => println!("  {:<16} not measurable", g.key()) }
     }
-    if ooms[1] > 0 { println!("  OOM kills        {} under the preset ({} under the boot state): verification FAILED whatever the gain", ooms[1], ooms[0]); }
+    if oom_events > 0 { println!("  OOM events       {} under the preset, {} under the boot state, {} uncertain (thrown-away run, error or unreadable counter): verification FAILED whatever the gain", ooms[1], ooms[0], oom_unknown); }
     // The prediction covers the main phase. Compare it to that phase alone
     // even when the overall verification also measured storage.
     let main_gain = paired_stats(&block_diffs(tagged[0].iter().map(|r| (r.round, r.b, r.u))));
@@ -3096,7 +3157,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     if stored { println!("  the runs joined the design log (every change is a calibrated knob)"); }
     else if !drifted.is_empty() { println!("  the runs stay out of the design log: {} differ(s) from the calibration's reference now", drifted.join(", ")); }
     let full = blocks == decided_at.unwrap_or(rounds) && tagged.len() == phases.len();
-    let complete = full && coverage_confirmed && context_confirmed && skipped.is_empty() && blocks >= 3 && ended.is_none() && ooms == [0, 0];
+    let complete = full && coverage_confirmed && context_confirmed && skipped.is_empty() && blocks >= 3 && ended.is_none() && oom_events == 0;
     cal.verify.push(json!({"t": now(), "preset": name, "goal": goal.key(), "changes": cfg.len(), "rounds": blocks, "paired": true, "objectives": objectives,
                            "gain": [round3(um), round3(use_)], "ci95": gain.as_ref().map(|g| json!([round3(g.lo), round3(g.hi)])),
                            "phase": main.name(), "verification_v": centurion_helpers::abverify::VERSION, "weight_overrides": overrides, "weights": weights.to_json(), "verified_values": preset_values,
@@ -3106,8 +3167,8 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
                            "skipped": skipped, "complete": complete,
                            "ended_early": ended,
                            "decision_ci": if lo.is_finite() && hi.is_finite() { json!([lo, hi]) } else { Value::Null },
-                           "passed": complete && verification_passes(blocks, &skipped, lo, ooms[1]),
-                           "oom_kills": {"boot": ooms[0], "preset": ooms[1]},
+                           "passed": complete && verification_passes(blocks, &skipped, lo, oom_events),
+                           "oom_kills": {"boot": ooms[0], "preset": ooms[1], "uncertain": oom_unknown},
                            "sequential": sequential.then(|| json!({"looks": looks, "decided_at": decided_at})),
                            "gains": (!others.is_empty()).then(|| others.iter().map(|(g, p)| (g.key().to_owned(), p.as_ref().map_or(Value::Null, |p| json!([round3(p.mean), round3(p.se)])))).collect::<serde_json::Map<_, _>>()),
                            "predicted": pred.map(|p| json!([p.0, round3(p.1), round3(p.2)])), "cx": ctx.cx}));
@@ -3116,16 +3177,17 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     if !cfg!(test) { cal.save()?; cal.keep_system_fits(); }
     // Fail closed, as before: a verification that could not run to its end is not a pass.
     if let Some(e) = ended { return Err(format!("{e} ({blocks} complete ABBA block(s) reported above and kept)")); }
-    if require_improvement && !(complete && verification_passes(blocks, &skipped, lo, ooms[1])) {
-        return Err(format!("ABBA did not verify a positive improvement (metric coverage {coverage_confirmed}, context {context_confirmed}): {blocks} blocks, decision CI [{lo:+.4}, {hi:+.4}], {} skipped, {} OOM kill(s) under the preset", skipped.len(), ooms[1]));
+    if require_improvement && !(complete && verification_passes(blocks, &skipped, lo, oom_events)) {
+        return Err(format!("ABBA did not verify a positive improvement (metric coverage {coverage_confirmed}, context {context_confirmed}): {blocks} blocks, decision CI [{lo:+.4}, {hi:+.4}], {} skipped, {oom_events} OOM event(s)", skipped.len()));
     }
     Ok(())
 }
 
 /// Fail closed: an incomplete ABBA, unverified key or a confidence interval
 /// touching zero is not evidence to apply a high-risk preset.
-fn verification_passes(blocks: usize, skipped: &[String], lower_bound: f64, preset_ooms: usize) -> bool {
-    blocks >= 3 && skipped.is_empty() && lower_bound.is_finite() && lower_bound > 0.0 && preset_ooms == 0
+/// `oom_events`: OOM kills on either side and uncertain OOM observations (`Runner::oom_uncertain`).
+fn verification_passes(blocks: usize, skipped: &[String], lower_bound: f64, oom_events: usize) -> bool {
+    blocks >= 3 && skipped.is_empty() && lower_bound.is_finite() && lower_bound > 0.0 && oom_events == 0
 }
 
 /// (round, position) tags of one phase's kept verify runs.
@@ -3414,6 +3476,103 @@ mod tests {
         runs.push(r(Vec::new(), 93.0, 3));
         assert!(early_shift(&cal, &runs, Phase::Idle, 9, &meta()).is_none(), "once only");
     }
+    // ── 13 December autotune/calibration handover, items 01-04 ──
+    fn vmc(stall: u64, oom: u64) -> Result<bench::VmCounters, String> { Ok(bench::VmCounters { allocstall: stall, oom_kill: oom }) }
+    /// Counter reads served from a list (the sequence a fake /proc/vmstat gives).
+    fn reads(v: Vec<Result<bench::VmCounters, String>>) -> impl FnMut() -> Result<bench::VmCounters, String> {
+        let mut it = v.into_iter();
+        move || it.next().unwrap_or_else(|| Err("no more reads".into()))
+    }
+    #[test]
+    fn h01_battery_power_objective_takes_only_battery_readings() {
+        // LOAD, 3 full references at 50 W package power, a candidate at 40 W, only PkgW measured.
+        let pk = |w: f64| -> Sample { [(Metric::PkgW, w)].into_iter().collect() };
+        let mut runs: Vec<Run> = (0..3).map(|i| Run { cfg: Vec::new(), s: pk(50.0), order: i, t: i as u64, w: 1.0, temp: None, full: true }).collect();
+        runs.push(Run { cfg: vec![("vm.a".into(), "1".into())], s: pk(40.0), order: 3, t: 3, w: 1.0, temp: None, full: true });
+        let bat = Meta { src: calib::PowerSrc::Battery, ..meta() };
+        let rows = compute_rows(&runs, Phase::Load, 1, "", 4, &bat);
+        assert!(rows.iter().all(|r| r.src == calib::PowerSrc::Battery && r.y[2].is_nan()), "package power is no battery observation: {:?}", rows[3].y);
+        let mut cal = Calibration::default();
+        cal.put_session(Phase::Load, 1, rows);
+        assert_eq!(cal.rows.iter().filter(|r| r.src == calib::PowerSrc::Battery && !r.y[2].is_nan()).count(), 0);
+        // The same data on RAPL (AC) keep their power score.
+        let rapl = compute_rows(&runs, Phase::Load, 1, "", 4, &meta());
+        assert!((rapl[3].y[2] - (50.0f64 / 40.0).ln()).abs() < 1e-6, "{:?}", rapl[3].y);
+        // IDLE on battery: idle power constant, game-loop power moves - the battery score stays put.
+        let idle = |w: f64, g: f64| -> Sample { [(Metric::IdleW, w), (Metric::GameW, g), (Metric::CpuSingle, 100.0)].into_iter().collect() };
+        let mut runs: Vec<Run> = (0..3).map(|i| Run { cfg: Vec::new(), s: idle(10.0, 30.0), order: i, t: i as u64, w: 1.0, temp: None, full: true }).collect();
+        runs.push(Run { cfg: vec![("vm.a".into(), "1".into())], s: idle(10.0, 20.0), order: 3, t: 3, w: 1.0, temp: None, full: true });
+        let rows = compute_rows(&runs, Phase::Idle, 1, "", 4, &bat);
+        assert!(rows[3].y[2].abs() < 1e-12, "battery score moved with the package's game-loop power: {:?}", rows[3].y);
+        assert!(compute_rows(&runs, Phase::Idle, 1, "", 4, &meta())[3].y[2] > 0.05, "on RAPL the game-loop power counts");
+        // DEV stays battery idle power.
+        let dev: Vec<Run> = (0..4).map(|i| Run { cfg: if i == 3 { vec![("pm.pci_runtime".into(), "auto".into())] } else { Vec::new() }, s: [(Metric::IdleW, if i == 3 { 9.0 } else { 10.0 })].into_iter().collect(),
+                                                 order: i, t: i as u64, w: 1.0, temp: None, full: true }).collect();
+        assert!(compute_rows(&dev, Phase::Dev, 1, "", 4, &meta())[3].y[2] > 0.05);
+    }
+    #[test]
+    fn h02_an_oom_kill_survives_a_failed_probe_and_a_thrown_away_run() {
+        // Counter rises while the probe fails: the error and the kill both come back.
+        let (r, oom) = load_measured(reads(vec![vmc(0, 7), vmc(0, 8)]), || Err("probe child failed".into()));
+        assert!(r.is_err());
+        assert_eq!(oom, bench::Oom::Killed);
+        // A kill in a run that measured goes to the halving search; in a run thrown away (forced idle,
+        // power source change, interference: Ok(None)) or one ending in an error it is an uncertain event.
+        let killed = Ok(Some(Done { s: Sample::new(), oom: true, w: 1.0, t: 0, temp: None }));
+        assert!(!uncertain_oom(&killed, bench::Oom::Killed));
+        assert!(uncertain_oom(&Ok(None), bench::Oom::Killed), "forced idle / AC loss / interference");
+        assert!(uncertain_oom(&Err("the charger was unplugged".into()), bench::Oom::Killed));
+        assert!(uncertain_oom(&Ok(None), bench::Oom::Unknown));
+        assert!(!uncertain_oom(&Ok(None), bench::Oom::None));
+        // Any OOM event fails the verification, on either side or uncertain.
+        assert!(verification_passes(4, &[], 0.05, 0));
+        assert!(!verification_passes(4, &[], 0.05, 1));
+    }
+    #[test]
+    fn h03_vm_counters_fail_closed() {
+        let text = "nr_free_pages 1\nallocstall_dma 0\nallocstall_dma32 2\nallocstall_normal 10\nallocstall_movable 3\nallocstall_device 0\nallocstall_foo 999\noom_kill 4\n";
+        assert_eq!(bench::parse_vm_counters(text), Ok(bench::VmCounters { allocstall: 15, oom_kill: 4 }));
+        assert_eq!(bench::parse_vm_counters("allocstall 6\noom_kill 0\n"), Ok(bench::VmCounters { allocstall: 6, oom_kill: 0 }), "pre-4.9 single counter");
+        assert!(bench::parse_vm_counters("allocstall_normal 1\n").is_err(), "missing oom_kill is an error");
+        assert!(bench::parse_vm_counters("oom_kill 1\n").is_err());
+        assert!(bench::parse_vm_counters("allocstall_normal x\noom_kill 1\n").is_err());
+        // 15 -> 12: no stalls figure (neither 0 nor 2^64); 0 -> 0: zero stalls, no kill; oom 7 -> 8: a kill.
+        assert_eq!(bench::vm_delta(&vmc(15, 0), &vmc(12, 0)), (bench::Oom::None, None));
+        assert_eq!(bench::vm_delta(&vmc(0, 0), &vmc(0, 0)), (bench::Oom::None, Some(0)));
+        assert_eq!(bench::vm_delta(&vmc(0, 7), &vmc(0, 8)).0, bench::Oom::Killed);
+        assert_eq!(bench::vm_delta(&vmc(0, 8), &vmc(0, 7)).0, bench::Oom::Unknown, "a counter going back is no proof of no kill");
+        // A failed first or last read: unknown, never an old kill taken for a new one or for none.
+        assert_eq!(bench::vm_delta(&Err("x".into()), &vmc(0, 8)), (bench::Oom::Unknown, None));
+        assert_eq!(bench::vm_delta(&vmc(0, 8), &Err("x".into())), (bench::Oom::Unknown, None));
+        let ok = || Ok(Sample::new());
+        let (s, oom) = load_measured(reads(vec![Err("unreadable".into()), vmc(5, 1)]), ok);
+        assert_eq!(oom, bench::Oom::Unknown);
+        assert!(!s.unwrap().contains_key(&Metric::StallsPerSec), "unknown stalls are left out");
+        let (s, oom) = load_measured(reads(vec![vmc(15, 1), vmc(12, 1)]), ok);
+        assert_eq!(oom, bench::Oom::None);
+        assert!(!s.unwrap().contains_key(&Metric::StallsPerSec));
+        let (s, _) = load_measured(reads(vec![vmc(0, 0), vmc(0, 0)]), ok);
+        assert_eq!(s.unwrap().get(&Metric::StallsPerSec), Some(&0.0));
+    }
+    #[test]
+    fn h04_fast_scan_only_shortens_idle_runs_with_a_power_reading() {
+        assert!(fast_scan_ok(Phase::Idle, true, true));
+        assert!(!fast_scan_ok(Phase::Load, true, true), "the load phase's package-power window keeps its memory work");
+        assert!(!fast_scan_ok(Phase::Idle, true, false), "without a power reading a shortened run carries no objective");
+        assert!(!fast_scan_ok(Phase::Idle, false, true));
+        // Full and fast runs of the same settings, alternating: the fast ones keep only the power score,
+        // which is the full runs' (same idle power after the same settling).
+        let full = |w: f64| -> Sample { [(Metric::IdleW, w), (Metric::CpuSingle, 100.0), (Metric::AllocMs, 5.0)].into_iter().collect() };
+        let fast = |w: f64| -> Sample { [(Metric::IdleW, w), (Metric::CpuSingle, 100.0)].into_iter().collect() };
+        let runs: Vec<Run> = (0..8).map(|i| { let f = i % 2 == 0 || i < 3; Run { cfg: if i >= 3 { vec![("vm.a".into(), "1".into())] } else { Vec::new() },
+            s: if f { full(10.0) } else { fast(10.0) }, order: i, t: i as u64, w: 1.0, temp: None, full: f } }).collect();
+        let rows = compute_rows(&runs, Phase::Idle, 1, "", 8, &meta());
+        for (r, run) in rows.iter().zip(&runs) {
+            if !run.full { assert!(r.y[0].is_nan() && r.y[1].is_nan() && r.y[3].is_nan(), "a fast run's other objectives are another suite's"); }
+            assert!(r.y[2].abs() < 1e-12);
+        }
+    }
+
     #[test]
     fn rows_carry_source_context_and_start_temperature() {
         let s = |w: f64| -> Sample { [(Metric::IdleW, w), (Metric::CpuSingle, 100.0)].into_iter().collect() };

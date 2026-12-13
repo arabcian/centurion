@@ -68,7 +68,9 @@ const TEMP_SD: f64 = 0.01;
 /// 3 = leave-one-session-out check (`loso`) in `var_scale`.
 /// 4 = optional coarse-search/coreset selection; kept fit keys include rollout flags.
 /// 5 = shared immutable feature/kernel matrices and optional progressive validation.
-pub const MODEL_VERSION: u32 = 5;
+/// 6 = rows of signature format 11 (power objective of one power source only; older battery
+///     idle/load power objectives masked): fits kept from older inputs are not read back.
+pub const MODEL_VERSION: u32 = 6;
 /// Sessions the leave-one-session-out check leaves out in turn (the newest; bounds its cost).
 const LOSO_SESSIONS: usize = 8;
 
