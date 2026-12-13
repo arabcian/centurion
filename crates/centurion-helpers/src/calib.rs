@@ -666,6 +666,134 @@ const PHASE_ROWS: [usize; 4] = [1100, 1100, 600, 300];
 
 fn pidx(phase: Phase) -> usize { phase.idx() }
 
+/// The rows `Calibration::trim_rows(cap)` keeps, as indices into `rows` in the order it leaves them
+/// (oldest first, stable); None when it would change nothing (the rows stay in their order).
+fn trimmed_rows(rows: &[Row], cap: [usize; 4]) -> Option<Vec<usize>> {
+    let mut over = [0usize; 4];
+    for r in rows.iter().filter(|r| !r.field) { over[pidx(r.phase)] += 1; }
+    for (o, c) in over.iter_mut().zip(cap) { *o = o.saturating_sub(c); }
+    if over.iter().all(|o| *o == 0) { return None; }
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by_key(|&i| rows[i].t);
+    order.retain(|&i| {
+        let r = &rows[i];
+        let p = pidx(r.phase);
+        if r.field || over[p] == 0 { return true; }
+        over[p] -= 1;
+        false
+    });
+    Some(order)
+}
+
+/// The signature for the file, borrowed: `meta` (every other field) with `keys` and `rows` written in
+/// their sorted places, so the text equals serde_json's output for `Calibration::to_json`.
+struct SignatureView<'a> { meta: &'a Map<String, Value>, cal: &'a Calibration, rows: Option<&'a [usize]> }
+struct KeysView<'a>(&'a BTreeMap<String, Vec<Group>>);
+struct GroupView<'a>(&'a Group);
+struct SlotView<'a>(&'a Slot);
+struct RecView<'a>(&'a Rec);
+struct RowsView<'a> { rows: &'a [Row], pick: Option<&'a [usize]> }
+struct RowView<'a>(&'a Row);
+struct CfgView<'a>(&'a [(String, String)]);
+
+impl serde::Serialize for SignatureView<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut m = s.serialize_map(Some(self.meta.len() + 2))?;
+        let mut keys = false;
+        let mut rows = false;
+        for (k, v) in self.meta {
+            if !keys && k.as_str() > "keys" { m.serialize_entry("keys", &KeysView(&self.cal.keys))?; keys = true; }
+            if !rows && k.as_str() > "rows" { m.serialize_entry("rows", &RowsView { rows: &self.cal.rows, pick: self.rows })?; rows = true; }
+            m.serialize_entry(k, v)?;
+        }
+        if !keys { m.serialize_entry("keys", &KeysView(&self.cal.keys))?; }
+        if !rows { m.serialize_entry("rows", &RowsView { rows: &self.cal.rows, pick: self.rows })?; }
+        m.end()
+    }
+}
+impl serde::Serialize for KeysView<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_map(self.0.iter().map(|(key, groups)| (key, groups.iter().map(GroupView).collect::<Vec<_>>())))
+    }
+}
+impl serde::Serialize for GroupView<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut m = s.serialize_map(Some(2))?;
+        m.serialize_entry("reference", &self.0.reference)?;
+        m.serialize_entry("values", &map_of(self.0.values.iter().map(|(v, slot)| (v, SlotView(slot)))))?;
+        m.end()
+    }
+}
+impl serde::Serialize for SlotView<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut m = s.serialize_map(Some(3))?;
+        m.serialize_entry("idle", &self.0.idle.iter().map(RecView).collect::<Vec<_>>())?;
+        m.serialize_entry("load", &self.0.load.iter().map(RecView).collect::<Vec<_>>())?;
+        m.serialize_entry("unsafe", &self.0.unsafe_)?;
+        m.end()
+    }
+}
+impl serde::Serialize for RecView<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let r = self.0;
+        let mut m = s.serialize_map(Some(6))?;
+        m.serialize_entry("k", &r.kernel)?;
+        m.serialize_entry("lat", &r.m.lat)?;
+        m.serialize_entry("mem", &r.m.mem)?;
+        m.serialize_entry("pwr", &r.m.pwr)?;
+        m.serialize_entry("t", &r.t)?;
+        m.serialize_entry("thr", &r.m.thr)?;
+        m.end()
+    }
+}
+impl serde::Serialize for RowsView<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self.pick {
+            Some(pick) => s.collect_seq(pick.iter().map(|&i| RowView(&self.rows[i]))),
+            None => s.collect_seq(self.rows.iter().map(RowView)),
+        }
+    }
+}
+impl serde::Serialize for RowView<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let r = self.0;
+        let tc = r.tc.is_finite() && r.tc != 0.0;
+        let mut m = s.serialize_map(None)?;
+        m.serialize_entry("bv", &r.bv)?;
+        m.serialize_entry("c", &CfgView(&r.cfg))?;
+        if !r.cx.is_empty() { m.serialize_entry("cx", &r.cx)?; }
+        if r.field { m.serialize_entry("fd", &true)?; }
+        m.serialize_entry("k", &r.kernel)?;
+        m.serialize_entry("p", &r.pos)?;
+        m.serialize_entry("ph", &r.phase.idx())?;
+        m.serialize_entry("ps", r.src.name())?;
+        m.serialize_entry("s", &r.sess)?;
+        m.serialize_entry("t", &r.t)?;
+        if tc { m.serialize_entry("tc", &((r.tc * 10.0).round() / 10.0))?; }
+        m.serialize_entry("w", &r.w)?;
+        m.serialize_entry("y", &r.y)?;  // serde_json writes a non-finite f64 as null, like `num`
+        m.end()
+    }
+}
+impl serde::Serialize for CfgView<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(self.0.iter().map(|(k, v)| [k, v]))
+    }
+}
+/// A map from an iterator of entries (in its order).
+fn map_of<K: serde::Serialize, V: serde::Serialize, I: Iterator<Item = (K, V)> + Clone>(it: I) -> impl serde::Serialize {
+    struct M<I>(I);
+    impl<K: serde::Serialize, V: serde::Serialize, I: Iterator<Item = (K, V)> + Clone> serde::Serialize for M<I> {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.collect_map(self.0.clone()) }
+    }
+    M(it)
+}
+
 /// Fitted models kept between autotune runs. Every autotune run is its own process and the models
 /// it reads depend on the rows only, never on the objective weights: before, each run - a goal, a
 /// changed weight, a scene - refitted every phase from scratch (hyperparameter search, screening
@@ -1655,19 +1783,32 @@ impl Calibration {
             if r.field { o["fd"] = json!(true); }
             o
         }).collect();
-        let mut signature = json!({"version": 10, "fingerprint": self.fingerprint.to_json(), "on_battery": self.on_battery,
-               "refs": self.refs, "refs_cx": self.refs_cx, "hyp": self.hyp, "strategies": self.strategies, "contexts": self.contexts, "ctx_ref": self.ctx_ref, "coupling": self.coupling,
-               "ref_w": self.ref_w, "verify": self.verify, "fs": self.field_sessions, "quality": self.quality, "baselines": self.baselines, "envs": self.envs, "sess_env": self.sess_env, "io_days": self.io_days, "predcheck": self.predcheck});
+        let mut signature = Value::Object(self.meta_json());
         // Move the owned collections into the result. Interpolating them with json!
         // serializes each collection into a second Value tree.
         signature["keys"] = Value::Object(keys);
         signature["rows"] = Value::Array(rows);
+        signature
+    }
+    /// Every field of the signature but the two large ones, `keys` and `rows`.
+    fn meta_json(&self) -> Map<String, Value> {
+        let mut signature = json!({"version": 10, "fingerprint": self.fingerprint.to_json(), "on_battery": self.on_battery,
+               "refs": self.refs, "refs_cx": self.refs_cx, "hyp": self.hyp, "strategies": self.strategies, "contexts": self.contexts, "ctx_ref": self.ctx_ref, "coupling": self.coupling,
+               "ref_w": self.ref_w, "verify": self.verify, "fs": self.field_sessions, "quality": self.quality, "baselines": self.baselines, "envs": self.envs, "sess_env": self.sess_env, "io_days": self.io_days, "predcheck": self.predcheck});
         signature["field_comparisons"] = Value::Array(crate::field::comparisons(&self.field_sessions));
         signature["unsafe_sets"] = cfgs_json(&self.unsafe_sets);
         signature["brakes"] = cfgs_json(&self.brakes);
         signature["soft_unsafe"] = cfgs_json(&self.soft_unsafe);
         signature["unsafe_pinned"] = cfgs_json(&self.unsafe_pinned);
-        signature
+        let Value::Object(meta) = signature else { unreachable!("json! object literal") };
+        meta
+    }
+    /// The signature file's bytes: the same text as `serde_json::to_vec(&self.to_json())` with only the
+    /// rows `rows` lists (in that order; None: all), as `trim_rows` would leave them. `keys` and `rows`
+    /// are written from the calibration itself, not through a Value tree.
+    fn write_body(&self, meta: &Map<String, Value>, rows: Option<&[usize]>, out: &mut Vec<u8>) -> Result<(), String> {
+        out.clear();
+        serde_json::to_writer(out, &SignatureView { meta, cal: self, rows }).map_err(|e| e.to_string())
     }
     pub fn from_json(v: &Value) -> Calibration {
         let mut c = Calibration { fingerprint: Fingerprint::from_json(&v["fingerprint"]), on_battery: v["on_battery"].as_bool().unwrap_or(false), ..Default::default() };
@@ -1865,19 +2006,26 @@ impl Calibration {
             }
             BACKED_UP.store(true, std::sync::atomic::Ordering::SeqCst);
         }
-        let mut body = serde_json::to_vec(&self.to_json()).map_err(|e| e.to_string())?;
+        let body = self.file_body()?;
+        crate::write_root_file(FILE, &body)
+    }
+    /// The bytes `save` writes. Over 3/4 of `MAX_FILE`, the oldest design rows per phase go first (caps
+    /// down by a fifth per step, not below 50); still over `MAX_FILE`: refused.
+    fn file_body(&self) -> Result<Vec<u8>, String> {
+        let meta = self.meta_json();
+        let mut body = Vec::new();
+        self.write_body(&meta, None, &mut body)?;
         if body.len() as u64 > MAX_FILE * 3 / 4 {
-            let mut c = self.clone();
+            // The rows trim_rows would keep at each smaller cap, without cloning the calibration.
             let mut cap = PHASE_ROWS;
             while body.len() as u64 > MAX_FILE * 3 / 4 && cap.iter().any(|x| *x > 50) {
                 cap = cap.map(|x| (x * 4 / 5).max(50));
-                c.trim_rows(cap);
-                body.clear();
-                serde_json::to_writer(&mut body, &c.to_json()).map_err(|e| e.to_string())?;
+                let kept = trimmed_rows(&self.rows, cap);
+                self.write_body(&meta, kept.as_deref(), &mut body)?;
             }
         }
         if body.len() as u64 > MAX_FILE { return Err("signature exceeds readable size limit; previous file preserved".into()); }
-        crate::write_root_file(FILE, &body)
+        Ok(body)
     }
     /// One prediction checked against a measurement (confirmation or `--verify`); the last 200 are kept.
     pub fn note_predcheck(&mut self, src: &str, phase: &str, goal: &str, mu: f64, sd: f64, obs: f64) {
@@ -2489,6 +2637,86 @@ mod tests {
         let (mu, var) = j.eval(&with_a);
         assert!(mu > 0.07 && var > 0.0 && var.sqrt() < 0.05, "{mu} {var}");
         assert!(!c.unsafe_cfg(&[]));
+    }
+
+    /// `save`'s body as it was made before `file_body`: Value trees of a trimmed clone.
+    fn file_body_by_clone(c: &Calibration) -> Result<Vec<u8>, String> {
+        let mut body = serde_json::to_vec(&c.to_json()).unwrap();
+        if body.len() as u64 > MAX_FILE * 3 / 4 {
+            let mut c = c.clone();
+            let mut cap = PHASE_ROWS;
+            while body.len() as u64 > MAX_FILE * 3 / 4 && cap.iter().any(|x| *x > 50) {
+                cap = cap.map(|x| (x * 4 / 5).max(50));
+                c.trim_rows(cap);
+                body.clear();
+                serde_json::to_writer(&mut body, &c.to_json()).unwrap();
+            }
+        }
+        if body.len() as u64 > MAX_FILE { return Err("too large".into()); }
+        Ok(body)
+    }
+
+    /// A signature with every kind of field the file holds; `pad` makes each row's configuration longer.
+    fn varied_calibration(rows: usize, pad: usize) -> Calibration {
+        let mut c = Calibration::default();
+        c.refs.insert("vm.a".into(), "0".into());
+        let cx = c.add_context(json!({"profile": "performance", "power": "ac", "limits": {"ppt_pl1_spl": 120}}));
+        c.add("vm.a", "0", "1", Phase::Idle, Some(Measured { lat: Some(0.1), thr: None, pwr: Some(f64::NAN), mem: Some(-0.0), n: 1.0 }), (false, 5, "6.18 çekirdek"));
+        c.add("vm.a", "0", "2", Phase::Load, Some(Measured { lat: None, thr: Some(1e-300), pwr: Some(3.0), mem: None, n: 2.0 }), (true, 7, ""));
+        c.add("blk.\"q\"", "mq-deadline", "none", Phase::Io, None, (true, 9, "k"));
+        c.unsafe_sets.push(vec![("vm.a".into(), "9".into())]);
+        let long = "x".repeat(pad);
+        let phases = [Phase::Idle, Phase::Load, Phase::Io, Phase::Dev];
+        for i in 0..rows {
+            c.rows.push(Row { phase: phases[i % 4], sess: (i / 50) as u64, pos: i as f64 / 7.0, t: (i as u64 * 37) % 1000, kernel: if i % 3 == 0 { "6.18".into() } else { String::new() },
+                cfg: vec![("vm.a".into(), format!("{}{long}", i % 5))], y: [0.01 * i as f64, f64::NAN, f64::INFINITY, -0.5],
+                w: 1.0 / (1 + i % 3) as f64, bv: BENCH_VERSION, src: if i % 2 == 0 { PowerSrc::Rapl } else { PowerSrc::Battery },
+                cx: if i % 4 == 1 { cx.clone() } else { String::new() }, tc: [f64::NAN, 0.0, 41.27, 63.0][i % 4], field: i % 11 == 0 });
+        }
+        c
+    }
+
+    #[test]
+    fn signature_bytes_match_the_value_tree() {
+        for c in [Calibration::default(), varied_calibration(0, 0), varied_calibration(97, 3)] {
+            let mut body = Vec::new();
+            c.write_body(&c.meta_json(), None, &mut body).unwrap();
+            assert_eq!(String::from_utf8(body.clone()).unwrap(), String::from_utf8(serde_json::to_vec(&c.to_json()).unwrap()).unwrap());
+            assert_eq!(c.file_body().unwrap(), body);
+        }
+    }
+
+    #[test]
+    fn trimmed_rows_match_trim_rows() {
+        let c = varied_calibration(3000, 0);
+        for cap in [PHASE_ROWS, [700, 700, 700, 700], [700, 800, 600, 900], [100, 50, 50, 60], [50; 4], [0; 4]] {
+            let mut trimmed = c.clone();
+            let changed = trimmed.trim_rows(cap);
+            let kept = trimmed_rows(&c.rows, cap);
+            assert_eq!(kept.is_some(), changed);
+            let mut body = Vec::new();
+            c.write_body(&c.meta_json(), kept.as_deref(), &mut body).unwrap();
+            assert_eq!(body, serde_json::to_vec(&trimmed.to_json()).unwrap(), "cap {cap:?}");
+        }
+    }
+
+    #[test]
+    fn large_signatures_are_cut_like_before() {
+        // Under 6 MiB, just over it, well over it, and so large that cutting rows cannot save it.
+        let mut huge = varied_calibration(400, 100);
+        for i in 0..3000 { huge.add(&format!("key{i}"), "0", &"v".repeat(3000), Phase::Idle, None, (false, 1, "")); }
+        for c in [varied_calibration(2000, 1000), varied_calibration(2400, 2300), varied_calibration(4400, 2400), huge.clone()] {
+            let rows = c.rows.len();
+            let size = serde_json::to_vec(&c.to_json()).unwrap().len() as u64;
+            let new = c.file_body();
+            assert_eq!(new, file_body_by_clone(&c).map_err(|_| "signature exceeds readable size limit; previous file preserved".to_string()), "{rows} rows, {size} bytes");
+            match &new {
+                Ok(body) if size <= MAX_FILE * 3 / 4 => assert_eq!(body.len() as u64, size),
+                Ok(body) => assert!((body.len() as u64) < size && body.len() as u64 <= MAX_FILE, "{rows} rows, {size} bytes"),
+                Err(_) => assert!(size > MAX_FILE),
+            }
+        }
+        assert!(huge.file_body().is_err());
     }
 
     /// Rows of one phase: `f(i, cfg) -> y` with a fresh session per `per` rows.
