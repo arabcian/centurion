@@ -60,6 +60,7 @@ private:
     void applyStatus(const QJsonObject &s);
     void refreshConns();
     void showConns();
+    void filterConns(bool rebuilt = false, const QString &keep = QString());
     void resetBlocked();
     void showBlocked(const QStringList &keys);
     void readConnLog();
@@ -154,6 +155,7 @@ private:
     quint64 connViewGeneration_ = 0, connRootGeneration_ = 0;
     bool connSnapshotFresh() const;
     QString connSnapshotError_;
+    QString connBusiest_;                     // "most connections by program", computed when connData_ changes
     QJsonObject state_;                       // last full status (kernel checks included)
     QHash<QString, QTreeWidgetItem *> rows_;  // block log: program|proto|dst|port → row (shown part of blockLog_)
     QHash<QString, QJsonObject> whois_;       // address → registry answer, for this session

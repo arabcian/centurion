@@ -930,8 +930,8 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     connect(bClearL, &QPushButton::clicked, this, [this] {
         if (QMessageBox::question(this, "Clear log", "Delete the connection log?") == QMessageBox::Yes) runRoot({{"op", "clear_conn_log"}}, false);
     });
-    connect(filter_, &QLineEdit::textChanged, this, &NetPage::showConns);
-    connect(listening_, &QCheckBox::toggled, this, &NetPage::showConns);
+    connect(filter_, &QLineEdit::textChanged, this, [this] { filterConns(); });
+    connect(listening_, &QCheckBox::toggled, this, [this] { filterConns(); });
     connect(tabs_, &QTabWidget::currentChanged, this, &NetPage::poll);
     connect(bAll, &QPushButton::clicked, this, [this] {
         const auto generation = connViewGeneration_, request = ++connRootGeneration_;
@@ -1158,7 +1158,7 @@ void NetPage::poll() {
     if (isVisible() && (tabs_->currentIndex() == 0 || tabs_->currentIndex() == portsTab_ || tabs_->currentIndex() == firewallTab_)) {
         if (!viaRoot_) refreshConns();
         else if (!connSnapshotFresh() && !connInfo_->property("snapshotExpired").toBool()) {
-            showConns();
+            filterConns();  // the root snapshot is not refreshed: only its status line says it expired
         }
         timer_->start();
     } else if (isVisible() && tabs_->currentIndex() == LOG_TAB) {
@@ -1425,9 +1425,10 @@ QJsonObject NetPage::curConn() const {
     return it->data(0, KeyRole).toString() == connectionKey(c) ? c : QJsonObject();
 }
 
+/// Rebuilds the connection rows from connData_ (every connection, listening sockets too); the filter and
+/// the "listening" switch only hide rows (filterConns).
 void NetPage::showConns() {
     loadTraffic();
-    const QString needle = filter_->text().trimmed();
     const QString keep = conns_->currentItem() && conns_->currentItem()->isSelected() ? conns_->currentItem()->data(0, KeyRole).toString() : QString();
     const int scroll = conns_->verticalScrollBar()->value();
     const int sortColumn = conns_->header()->sortIndicatorSection();
@@ -1435,29 +1436,28 @@ void NetPage::showConns() {
     conns_->setUpdatesEnabled(false);
     conns_->setSortingEnabled(false);
     conns_->clear();
-    QTreeWidgetItem *sel = nullptr;
-    int selectionMatches = 0;
-    int shown = 0, wine = 0;
+    const auto day = trafficDays_.constFind(QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")));
+    const bool haveDay = trafficValid_ && day != trafficDays_.cend();
+    QList<QTreeWidgetItem *> rows;
+    rows.reserve(connData_.size());
     for (int i = 0; i < connData_.size(); ++i) {
         const QJsonObject c = connData_.at(i).toObject();
         const QString remote = str(c, "remote"), exe = str(c, "exe"), state = str(c, "state");
-        if (remote.isEmpty() && !listening_->isChecked()) continue;
         const int pid = c.value(QLatin1String("pid")).toInt();
         QString name = str(c, "name");
         if (name.isEmpty()) name = state == QLatin1String("TIME-WAIT") ? QStringLiteral("—")
                                  : QLatin1Char('(') + userName(uint(c.value(QLatin1String("uid")).toInteger())) + QLatin1Char(')');
-        if (!needle.isEmpty() && !name.contains(needle, Qt::CaseInsensitive) && !exe.contains(needle, Qt::CaseInsensitive) && !remote.contains(needle))
-            continue;
         const QString local = endpoint(str(c, "local"), c.value(QLatin1String("lport")).toInt());
         const QString peer = remote.isEmpty() ? QStringLiteral("*") : endpoint(remote, c.value(QLatin1String("rport")).toInt());
-        const auto day = trafficDays_.constFind(QDate::currentDate().toString(QStringLiteral("yyyy-MM-dd")));
-        const bool hasToday = trafficValid_ && !exe.isEmpty() && day != trafficDays_.cend() && day->contains(exe);
+        const bool hasToday = haveDay && !exe.isEmpty() && day->contains(exe);
         const qint64 today = hasToday ? trafficBytes(trafficDays_, day.key(), exe) : 0;
         auto *it = new SortItem({name, pid ? QString::number(pid) : QString(), str(c, "proto").toUpper(), local, peer, state,
                                  hasToday ? humanBytes(today) : QStringLiteral("—")});
         if (hasToday) it->setData(6, SortRole, today);
         it->setData(0, IdxRole, i);
         it->setData(0, KeyRole, connectionKey(c));
+        it->setData(0, ExeRole, exe);
+        it->setData(0, IpRole, remote);
         it->setToolTip(0, exe + QStringLiteral("\n") + (str(c,"process_start_ticks").isEmpty() ? tr("Process lifetime unknown") : tr("Recorded process start ticks: %1").arg(str(c,"process_start_ticks"))));
         it->setToolTip(1, str(c,"socket_cookie").isEmpty() ? tr("Socket cookie unavailable") : tr("Recorded socket cookie: %1").arg(str(c,"socket_cookie")));
         const bool isWine = c.value(QLatin1String("wine")).toBool();
@@ -1466,17 +1466,11 @@ void NetPage::showConns() {
             const QColor col(QLatin1String(bl ? theme::DANGER : theme::PURPLE));
             for (int k = 0; k < 7; ++k) it->setForeground(k, col);
         }
-        conns_->addTopLevelItem(it);
-        if (!keep.isEmpty() && it->data(0, KeyRole).toString() == keep) { sel = it; ++selectionMatches; }
-        ++shown;
-        wine += isWine;
+        rows.append(it);
     }
+    conns_->addTopLevelItems(rows);
     conns_->setSortingEnabled(true);
     if (sortColumn >= 0) conns_->sortByColumn(sortColumn, sortOrder);
-    if (sel && selectionMatches == 1) conns_->setCurrentItem(sel);
-    else { conns_->setCurrentItem(nullptr); conns_->clearSelection(); }
-    conns_->verticalScrollBar()->setValue(scroll);
-    conns_->setUpdatesEnabled(true);
     // The programs holding the most remote connections: who is talking right now, at a glance.
     QHash<QString, int> perProgram;
     for (const QJsonValue &v : std::as_const(connData_)) {
@@ -1485,12 +1479,49 @@ void NetPage::showConns() {
     }
     QList<QPair<int, QString>> top;
     for (auto i = perProgram.cbegin(); i != perProgram.cend(); ++i) top << qMakePair(i.value(), i.key());
-    std::sort(top.begin(), top.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+    const auto n = std::min<qsizetype>(3, top.size());
+    std::partial_sort(top.begin(), top.begin() + n, top.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
     QStringList busiest;
-    for (int i = 0; i < std::min<int>(3, top.size()); ++i) busiest << QStringLiteral("%1 %2").arg(top.at(i).second).arg(top.at(i).first);
+    for (int i = 0; i < n; ++i) busiest << QStringLiteral("%1 %2").arg(top.at(i).second).arg(top.at(i).first);
+    connBusiest_ = busiest.join(QStringLiteral(", "));
+    filterConns(true, keep);
+    conns_->verticalScrollBar()->setValue(scroll);
+    conns_->setUpdatesEnabled(true);
+    showPorts();
+}
+
+/// Applies the filter text and the "listening" switch to the rows as they are, and the status line.
+/// `rebuilt`: the rows were just made again and `keep` is the key of the row that was selected.
+void NetPage::filterConns(bool rebuilt, const QString &keep) {
+    const QString needle = filter_->text().trimmed();
+    const bool listening = listening_->isChecked();
+    QTreeWidgetItem *current = conns_->currentItem() && conns_->currentItem()->isSelected() ? conns_->currentItem() : nullptr;
+    const QString selected = rebuilt ? keep : current ? current->data(0, KeyRole).toString() : QString();
+    QTreeWidgetItem *sel = nullptr;
+    int selectionMatches = 0;
+    int shown = 0, wine = 0;
+    for (int i = 0; i < conns_->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *it = conns_->topLevelItem(i);
+        const QString remote = it->data(0, IpRole).toString();
+        const bool hit = (!remote.isEmpty() || listening)
+            && (needle.isEmpty() || it->text(0).contains(needle, Qt::CaseInsensitive)
+                || it->data(0, ExeRole).toString().contains(needle, Qt::CaseInsensitive) || remote.contains(needle));
+        it->setHidden(!hit);
+        if (!hit) continue;
+        ++shown;
+        const int idx = it->data(0, IdxRole).toInt();
+        wine += idx >= 0 && idx < connData_.size() && connData_.at(idx).toObject().value(QLatin1String("wine")).toBool();
+        if (!selected.isEmpty() && it->data(0, KeyRole).toString() == selected) { sel = it; ++selectionMatches; }
+    }
+    if (sel && selectionMatches == 1) {
+        if (sel != current) conns_->setCurrentItem(sel);
+    } else if (rebuilt || current) {
+        conns_->setCurrentItem(nullptr);
+        conns_->clearSelection();
+    }
     connInfo_->setText(QStringLiteral("%1 shown · %2 Wine%3").arg(shown).arg(wine)
                            .arg(viaRoot_ ? QStringLiteral(" · root snapshot (not refreshing)") : QString())
-                       + (busiest.isEmpty() ? QString() : tr(" · most connections by program path: %1").arg(busiest.join(QStringLiteral(", ")))));
+                       + (connBusiest_.isEmpty() ? QString() : tr(" · most connections by program path: %1").arg(connBusiest_)));
     const QString snapshot = connSnapshotTime_.isValid()
         ? tr("Snapshot: %1").arg(connSnapshotTime_.toString(Qt::ISODate)) : tr("No connection snapshot yet");
     connInfo_->setText(connInfo_->text() + QStringLiteral(" · ") + snapshot
@@ -1498,7 +1529,6 @@ void NetPage::showConns() {
     const bool expired = !connSnapshotFresh();
     connInfo_->setProperty("snapshotExpired", expired);
     if (expired) connInfo_->setText(connInfo_->text() + tr(" · Snapshot expired or age unknown"));
-    showPorts();
 }
 
 void NetPage::resetBlocked() {
