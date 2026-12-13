@@ -132,6 +132,49 @@ impl Net {
     }
 }
 
+/// The blacklist as sorted, merged closed ranges, one list per family: for many lookups against many
+/// entries (list() of a large blacklist). Same answers as `Config::blacklisted`.
+struct NetIndex { v4: Vec<(u32, u32)>, v6: Vec<(u128, u128)> }
+
+impl NetIndex {
+    fn new(nets: &[Net]) -> NetIndex {
+        fn merged<T: Ord + Copy>(mut ranges: Vec<(T, T)>) -> Vec<(T, T)> {
+            ranges.sort_unstable();
+            let mut out: Vec<(T, T)> = Vec::with_capacity(ranges.len());
+            for (start, end) in ranges {
+                match out.last_mut() {
+                    Some(last) if start <= last.1 => last.1 = last.1.max(end),
+                    _ => out.push((start, end)),
+                }
+            }
+            out
+        }
+        let (mut v4, mut v6) = (Vec::new(), Vec::new());
+        for n in nets {
+            match n.addr {
+                IpAddr::V4(a) => { let a = u32::from(a); v4.push((a, a | u32::MAX.checked_shr(n.prefix.into()).unwrap_or(0))); }
+                IpAddr::V6(a) => { let a = u128::from(a); v6.push((a, a | u128::MAX.checked_shr(n.prefix.into()).unwrap_or(0))); }
+            }
+        }
+        NetIndex { v4: merged(v4), v6: merged(v6) }
+    }
+
+    fn contains(&self, ip: IpAddr) -> bool {
+        fn find<T: Ord + Copy>(ranges: &[(T, T)], ip: T) -> bool {
+            let j = ranges.partition_point(|r| r.0 <= ip);
+            j > 0 && ranges[j - 1].1 >= ip
+        }
+        match unmap(ip) {
+            IpAddr::V4(v) => find(&self.v4, u32::from(v)),
+            IpAddr::V6(v) => find(&self.v6, u128::from(v)),
+        }
+    }
+
+    /// Sorting the entries pays off only when many lookups share them; a few lookups scan the list.
+    /// net_index_timing: with no entry matching, the index wins from about 30 lookups on.
+    fn worth_building(entries: usize, lookups: usize) -> bool { entries >= 64 && lookups >= 32 }
+}
+
 /// One blacklist entry as typed: an address, a CIDR block, or a range
 /// "first - last" (split into the CIDR blocks that cover exactly it).
 pub fn parse_nets(s: &str) -> Option<Vec<Net>> {
@@ -1645,6 +1688,9 @@ pub fn list() -> Value {
         Err(e) => return json!({"ok": false, "error": e}),
     };
     let want: HashSet<u32> = socks.iter().map(|s| s.inode).filter(|&i| i != 0).collect();
+    let remote = socks.iter().filter(|s| s.dport != 0).count();
+    let index = NetIndex::worth_building(cfg.blacklist.len(), remote).then(|| NetIndex::new(&cfg.blacklist));
+    let blacklisted = |ip| index.as_ref().map_or_else(|| cfg.blacklisted(ip), |i| i.contains(ip));
     let owners = owners_of(&want);
     let boot = crate::bootguard::boot_id();
     let netns = std::fs::read_link("/proc/self/ns/net").ok().and_then(|p| p.into_os_string().into_string().ok());
@@ -1671,7 +1717,7 @@ pub fn list() -> Value {
                "local": s.src.to_string(), "lport": s.sport,
                "remote": if s.dport == 0 { String::new() } else { s.dst.to_string() }, "rport": s.dport,
                "uid": s.uid, "pid": pid, "name": name, "exe": exe, "wine": wine,
-               "bl": s.dport != 0 && cfg.blacklisted(s.dst),
+               "bl": s.dport != 0 && blacklisted(s.dst),
                "boot_id": boot, "netns": netns, "family": s.family,
                "socket_cookie": socket_cookie(s), "socket_inode": s.inode});
         if let Some(owner) = owner {
@@ -2572,6 +2618,71 @@ mod tests {
         let mut stale = good.clone();
         stale["revision"] = json!("old");
         assert_eq!(reload_state(&revision, &stale), ReloadState::Pending);
+    }
+
+    fn linear_blacklisted(nets: &[Net], ip: IpAddr) -> bool {
+        Config { blacklist: nets.to_vec(), ..Config::default() }.blacklisted(ip)
+    }
+
+    #[test]
+    fn net_index_answers_like_the_linear_scan() {
+        let nets: Vec<Net> = ["10.0.0.0/8", "10.1.0.0/16", "10.1.2.3", "10.1.2.3", "128.0.0.0/1", "192.0.2.255/32",
+                              "198.51.100.0/24", "198.51.101.0/24", "2001:db8::/32", "2001:db8:1::/48", "::1/128",
+                              "8000::/1", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", "255.255.255.255", "::ffff:203.0.113.7"]
+            .iter().map(|s| Net::parse(s).unwrap()).collect();
+        let mut probes: Vec<IpAddr> = ["0.0.0.0", "9.255.255.255", "10.0.0.0", "10.1.2.3", "10.255.255.255", "11.0.0.0",
+                                       "127.255.255.255", "128.0.0.0", "255.255.255.254", "255.255.255.255", "192.0.2.254",
+                                       "192.0.2.255", "198.51.100.255", "198.51.101.0", "198.51.102.0", "203.0.113.7",
+                                       "::ffff:10.1.2.3", "::ffff:9.0.0.1", "::ffff:203.0.113.9", "::", "::1", "::2",
+                                       "2001:db8::", "2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", "2001:db9::", "7fff::",
+                                       "8000::", "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"]
+            .iter().map(|s| s.parse().unwrap()).collect();
+        // Pseudo-random addresses around the entries too.
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        for _ in 0..20_000 {
+            x ^= x << 13; x ^= x >> 7; x ^= x << 17;
+            probes.push(if x & 1 == 0 { IpAddr::V4(Ipv4Addr::from((x >> 32) as u32)) }
+                        else { IpAddr::V6(Ipv6Addr::from(u128::from(x) << 64 | u128::from(x.rotate_left(17)))) });
+        }
+        for set in [&nets[..], &nets[..1], &nets[2..4], &[][..]] {
+            let index = NetIndex::new(set);
+            for &ip in &probes { assert_eq!(index.contains(ip), linear_blacklisted(set, ip), "{ip} in {set:?}"); }
+        }
+        let empty = NetIndex::new(&[]);
+        assert!(empty.v4.is_empty() && empty.v6.is_empty());
+        // Nested and repeated entries collapse into one range per covered block.
+        assert_eq!(NetIndex::new(&nets[..4]).v4, [(0x0a00_0000, 0x0aff_ffff)]);
+        assert!(!NetIndex::worth_building(MAX_BLACKLIST, 31) && !NetIndex::worth_building(10, 1000));
+        assert!(NetIndex::worth_building(100, 100));
+    }
+
+    /// cargo test -p centurion-helpers --release --lib net_index_timing -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn net_index_timing() {
+        use std::time::Instant;
+        for n in [100usize, 10_000, 100_000] {
+            let nets: Vec<Net> = (0..n).map(|i| Net::parse(&Ipv4Addr::from(0x0a00_0000 + 2 * ((i as u32 * 7919) % n as u32)).to_string()).unwrap()).collect();
+            let cfg = Config { blacklist: nets.clone(), ..Config::default() };
+            for q in [1u32, 32, 100, 1000] {
+                for (case, base) in [("first", 0x0a00_0000u32 + 2 * 0), ("last", 0x0a00_0000 + 2 * (n as u32 - 1)), ("none", 0x0b00_0000)] {
+                    let probes: Vec<IpAddr> = (0..q).map(|i| IpAddr::V4(Ipv4Addr::from(if case == "none" { base + i } else { base }))).collect();
+                    let (mut a, mut b) = (Vec::new(), Vec::new());
+                    for _ in 0..31 {
+                        let t = Instant::now();
+                        let r = probes.iter().filter(|&&ip| cfg.blacklisted(std::hint::black_box(ip))).count();
+                        a.push(t.elapsed().as_nanos());
+                        let t = Instant::now();
+                        let index = NetIndex::new(std::hint::black_box(&cfg.blacklist));
+                        let s = probes.iter().filter(|&&ip| index.contains(std::hint::black_box(ip))).count();
+                        b.push(t.elapsed().as_nanos());
+                        assert_eq!(r, s);
+                    }
+                    a.sort(); b.sort();
+                    println!("rules {n:>6} lookups {q:>4} {case:<5} linear {:>10} ns  index {:>10} ns  p95 {:>10} / {:>10}", a[15], b[15], a[29], b[29]);
+                }
+            }
+        }
     }
 
     #[test]
