@@ -26,6 +26,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Diagnostic report: the SMU firmware version is no longer masked as an IPv4 address (`version` is reported as `v4.98.23.71`).
 
 ### Added
+- Health → Runtime Diagnostics: storage and I/O (F2FS, diskstats, per-process writes), scheduler and IRQ placement (L3
+  groups, PCI locality, suggested CPU lists), latency and wakeups, kernel capability baseline, USB reliability, Wi-Fi link
+  and PipeWire XRUN reports with interval changes; privileged 4–10 s tracepoint captures in an isolated tracefs instance
+  (block writes, wakeup/workqueue/timer latency, USB runtime PM), NVMe write-amplification counters (SMART, OCP, endurance
+  group) and an ICMP packet-loss probe on a chosen Wi-Fi interface.
+- Memory: the SPD dialog compares the BIOS's stored manual timings and DDR rate with the running ones; memory tests record
+  DIMM peak temperatures and the temperatures near the first error. SMU Telemetry shows UCLK / MCLK and FCLK / MCLK.
 - Tray Quick Settings: a left click on the tray icon opens a small panel with the power profiles (in their colours), the
   scene, keyboard brightness, battery conservation and a live CPU / GPU / battery line; double or middle click still
   toggles the window.
@@ -110,6 +117,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   Reactive keys; the lamp layout cache (`lighting/lamp_layout`) is now kept by the live lighting controller.
 
 ### Fixed
+- Runtime Diagnostics: its command runs are watched by the console log like every other process (the GUI CI job failed
+  on it), the reports are sampled on the thread pool instead of freezing the window (every 5 s with Live), and a trace
+  capture that never cleaned up no longer blocks every later capture until a reboot.
+- Tray Quick Settings: choosing "(none)" as the scene no longer posts "scene '' not found"; a click on the tray icon closes
+  an open panel instead of opening it again; keyboard rights granted from the panel are not dropped while it stays open.
+- Home → Device: the charge limit is written only when it was changed (leaving the box used to write it, 50 % when the
+  limit was unreadable); the charge limit and behaviour follow the hardware after a refused write or a change made
+  elsewhere, and a charge behaviour the firmware did not keep is reported.
+- Notifications: a replacement that raced a closed notification no longer re-posts its older text after a newer one.
+- Turkish: the strings of this cycle's lighting, Home, memory and Runtime Diagnostics changes are translated; Home's
+  "Limiting now", charge limit and camera strings had landed in the wrong context and showed in English.
 - Tray notifications (scene changes and every other topic) could stop appearing for good: when a popup timed out while
   its replacement was on the way, the server replaced an already-closed notification (Plasma keeps it expired, so it
   goes to history without a popup) and the topic stayed bound to that dead id. The stale notification is now closed and

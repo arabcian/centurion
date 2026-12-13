@@ -33,4 +33,5 @@ private:
     QHash<uint, QList<NotifyAction>> actions_;    // id → its buttons
     QHash<uint, int> pending_;                    // id → Notify calls on their way that replace it
     QSet<uint> closedPending_;                    // of those ids, the ones closed before the calls arrived
+    QHash<QString, quint64> topicSeq_;            // topic → number of its latest notify() call
 };

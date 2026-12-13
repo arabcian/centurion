@@ -49,6 +49,10 @@ fn capture(kind: &str) -> Result<Value, String> {
     let root = ["/sys/kernel/tracing/instances", "/sys/kernel/debug/tracing/instances"].into_iter()
         .map(Path::new).find(|p| p.is_dir()).ok_or("Tracefs instances are unavailable. Check the tracefs mount and kernel tracing support.")?;
     let path = root.join("centurion-runtime");
+    // A capture that never reached its cleanup (the release profile aborts on panic, a kill or power loss)
+    // leaves the instance behind with its events enabled, and every later capture failed on EEXIST until a
+    // reboot. The page starts one capture at a time, so an existing instance is a stale one: switch it off first.
+    if path.is_dir() { drop(Instance(path.clone())); }
     fs::create_dir(&path).map_err(|e| format!("Cannot open the Centurion trace instance: {e}"))?;
     let instance = Instance(path);
     let path = &instance.0;

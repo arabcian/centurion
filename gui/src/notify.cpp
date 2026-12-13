@@ -21,13 +21,14 @@ void Notifier::notify(const QString &topic, const QString &title, const QString 
     QStringList keys;
     for (int i = 0; i < actions.size(); ++i) keys << QString::number(i) << actions[i].label;
     const uint replaces = topicId_.value(topic, 0u);
+    const quint64 seq = ++topicSeq_[topic];
     if (replaces) ++pending_[replaces];
     QDBusMessage m = QDBusMessage::createMethodCall(SERVICE, PATH, SERVICE, QStringLiteral("Notify"));
     m << QStringLiteral("Centurion") << replaces << QStringLiteral("centurion") << title << body << keys
       << QVariantMap{{QStringLiteral("desktop-entry"), QStringLiteral("centurion")}}
       << (actions.isEmpty() ? timeoutMs : -1);  // buttons need time to be clicked: server default
     auto *w = new QDBusPendingCallWatcher(bus.asyncCall(m), this);
-    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, topic, title, body, actions, timeoutMs, fallback, replaces] {
+    connect(w, &QDBusPendingCallWatcher::finished, this, [this, w, topic, title, body, actions, timeoutMs, fallback, replaces, seq] {
         w->deleteLater();
         bool stale = false, last = true;
         if (replaces) {
@@ -45,7 +46,9 @@ void Notifier::notify(const QString &topic, const QString &title, const QString 
             // Drop it and post the text anew — once, from the newest of the calls that raced.
             QDBusConnection::sessionBus().asyncCall(
                 QDBusMessage::createMethodCall(SERVICE, PATH, SERVICE, QStringLiteral("CloseNotification")) << id);
-            if (last) notify(topic, title, body, actions, timeoutMs, fallback);
+            // Only while no later call on the topic exists: one sent after the close (no id to replace) already
+            // carries newer text, and re-posting this one put the older text up after it.
+            if (last && topicSeq_.value(topic) == seq) notify(topic, title, body, actions, timeoutMs, fallback);
             return;
         }
         topicId_.insert(topic, id);

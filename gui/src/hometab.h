@@ -126,15 +126,17 @@ private:
         QList<QPair<int, int>> fans;          // per fans_ row: (fanN_input, target); -1 = unreadable
         std::optional<QString> fullSpeedRaw;  // fullSpeedFile_ content (sysfs flag), unset when not read
         int kbdLevel = -1;                    // white keyboard backlight level, -1 = no LED / unreadable
+        QString chargeLimit, chargeBehaviour; // charge_control_end_threshold / charge_behaviour, when offered
     };
     struct DevicePaths {
         QString chargeFile, ideapadDir, fanHwmon, fullSpeedFile;
         QStringList toggleKeys, fanKeys;
         QString kbdLed;
+        QString chargeLimitFile, chargeBehaviourFile;
     };
     DevicePaths devicePaths() const;
     static DeviceSnap readDevice(const DevicePaths &p);
-    bool hasDeviceRows() const { return charge_ || !toggles_.isEmpty() || !fans_.isEmpty() || fullSpeed_ || kbdBl_; }
+    bool hasDeviceRows() const { return charge_ || chargeLimit_ || chargeBehaviour_ || !toggles_.isEmpty() || !fans_.isEmpty() || fullSpeed_ || kbdBl_; }
     void refreshDevice();                          // synchronous read + apply (after a user action)
     void applyDevice(const DeviceSnap &snap);
     void setDevice(const QString &key, const QString &value);
@@ -188,6 +190,11 @@ private:
     QComboBox *charge_ = nullptr;
     QSpinBox *chargeLimit_ = nullptr;      // charge_control_end_threshold, where a driver offers it
     QComboBox *chargeBehaviour_ = nullptr;  // charge_behaviour (auto / inhibit-charge / …)
+    QString chargeLimitFile_, chargeBehaviourFile_;
+    // The user changed the limit since it was last shown from the hardware. QSpinBox::editingFinished also
+    // fires on every focus loss: without this a click into the box and away wrote the limit (50 % when it
+    // was unreadable or below the box's range).
+    bool chargeLimitEdited_ = false;
     QLabel *cameraSwitch_ = nullptr;
     QCheckBox *cameraNotify_ = nullptr;
     QProcess *cameraStream_ = nullptr;

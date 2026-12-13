@@ -95,7 +95,7 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
             if (!access->granted()) {
                 adminFromTray_ = false;
                 adminRelease_.stop();
-            } else if (!menu_->isVisible()) {
+            } else if (!menu_->isVisible() && !(quick_ && quick_->isVisible())) {
                 adminRelease_.start();
             }
         });
@@ -113,7 +113,10 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
     connect(this, &QSystemTrayIcon::activated, this, [this](ActivationReason r) {
         if (r == Trigger) {
             if (quick_->isVisible()) quick_->hide();
-            else quick_->popup(QCursor::pos());
+            else if (!quick_->justHidden()) {
+                adminRelease_.stop();  // rights granted from the tray stay while the panel is open
+                quick_->popup(QCursor::pos());
+            }
         } else if (r == DoubleClick || r == MiddleClick) {
             quick_->hide();
             toggleWindow();

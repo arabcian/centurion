@@ -4,6 +4,7 @@
 // mode) and a live line, so they do not need the whole window.
 
 #include <QFrame>
+#include <QElapsedTimer>
 #include <QTimer>
 
 #include <functional>
@@ -23,6 +24,9 @@ public:
     QuickPanel(MainWindow *win, std::function<bool()> claim, std::function<void()> openWindow);
     /// Refreshes every control and shows the panel next to `anchor` (global position of the click).
     void popup(const QPoint &anchor);
+    /// Hidden a moment ago: a click on the tray icon first takes the focus from the panel (which hides it),
+    /// then arrives as the click; that click closed the panel and must not open it again.
+    bool justHidden() const { return hiddenAt_.isValid() && hiddenAt_.elapsed() < 400; }
 
 Q_SIGNALS:
     /// "Allow keyboard control…": the tray grants the rights and releases them a minute after the panel closes.
@@ -49,5 +53,6 @@ private:
     QLabel *live_;
     QLabel *limiter_;
     QTimer liveTimer_;
+    QElapsedTimer hiddenAt_;
     bool liveBusy_ = false;
 };

@@ -1,9 +1,11 @@
 #include "runtimehealth.h"
+#include "consolelog.h"
 #include "diagsources.h"
 #include "privileged.h"
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
@@ -18,11 +20,13 @@
 #include <QProcessEnvironment>
 #include <QMap>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
+#include <QThreadPool>
 #include <QTimer>
 #include <QtEndian>
 #include <QVBoxLayout>
@@ -144,10 +148,11 @@ QString eevdfEvidence() {
         for (;;) {
             const auto line = symbols.readLine(512);
             if (line.isEmpty()) break;
-            const auto parts = fields(QString::fromLatin1(line));
+            // Byte split, not a regular expression: the file has a few hundred thousand lines.
+            const auto parts = line.simplified().split(' ');
             if (parts.size() != 3) continue;
-            const auto name = parts[2].section('.', 0, 0);
-            if (name == "pick_eevdf" || name == "entity_eligible") return parts[2];
+            const auto name = parts[2].left(parts[2].indexOf('.') < 0 ? parts[2].size() : parts[2].indexOf('.'));
+            if (name == "pick_eevdf" || name == "entity_eligible") return QString::fromLatin1(parts[2]);
         }
         return QString();
     }();
@@ -695,9 +700,9 @@ private:
                 history.append(QJsonObject{{"at", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}, {"trace", result.json}});
                 while (history.size() > 5) history.removeFirst();
                 const auto error = diagsrc::saveJson(path, {{"captures", history}});
+                // The page fills in asynchronously: an unsaved capture is kept with the page's measurements.
+                if (!error.isEmpty()) measurements_[page] = traceReport(result.json, page) + '\n' + error;
                 refreshIfShown(page);
-                if (!error.isEmpty() && picker_->currentIndex() == page)
-                    report_->appendPlainText(traceReport(result.json, page) + '\n' + error);
                 return;
             }
             savedResult(page, result.ok() ? traceReport(result.json, page)
@@ -852,6 +857,7 @@ private:
         }
         const auto id = generation_;
         auto *process = new QProcess(this);
+        consolelog::watch(process);
         process->setProcessChannelMode(QProcess::MergedChannels);
         auto env = QProcessEnvironment::systemEnvironment();
         env.insert("LC_ALL", "C");
@@ -881,25 +887,54 @@ private:
         process->start(path, args);
     }
 
+    void showSample(int page, Sample current, const QString &config) {
+        if (current.details.isEmpty()) current.details << tr("No readable counters.");
+        current.details << changes(current, prior_, clock_.isValid() ? clock_.elapsed() / 1000.0 : 0, page);
+        prior_ = std::move(current);
+        clock_.start();
+        report_->setPlainText(prior_.details.join('\n'));
+        if (page == 1) {
+            if (!config.isEmpty()) report_->appendPlainText(schedulerConfig(config).join('\n'));
+            else if (QFileInfo::exists("/proc/config.gz")) run("zcat", {"/proc/config.gz"});
+            else report_->appendPlainText(tr("Running kernel configuration unavailable."));
+        }
+        if (measurements_.contains(page)) report_->appendPlainText(measurements_.value(page));
+    }
+
+    void showUsb(const QString &events) {
+        report_->setPlainText(events);
+        const auto history = diagsrc::loadJson(diagsrc::stateDir() + "/runtime-usb-history.json").value("captures").toArray();
+        for (qsizetype i = history.size(); i > 0; --i) {
+            const auto capture = history.at(i - 1).toObject();
+            report_->appendPlainText(tr("USB capture at %1").arg(capture.value("at").toString()) + '\n' +
+                                     traceReport(capture.value("trace").toObject(), 4));
+        }
+        if (measurements_.contains(4)) report_->appendPlainText(measurements_.value(4));
+    }
+
     void refresh() {
         ++generation_;
         const int page = picker_->currentIndex();
-        if (page <= 2) {
-            auto current = page == 0 ? storage() : page == 1 ? interrupts() : latency();
-            if (page == 1) current.details.prepend(scheduler());
-            if (current.details.isEmpty()) current.details << tr("No readable counters.");
-            current.details << changes(current, prior_, clock_.isValid() ? clock_.elapsed() / 1000.0 : 0, page);
-            prior_ = std::move(current);
-            clock_.start();
-            report_->setPlainText(prior_.details.join('\n'));
-            if (page == 1) {
-                const auto path = bootConfigPath();
-                const auto config = read(path, 2097152);
-                if (!config.isEmpty()) report_->appendPlainText(schedulerConfig(config).join('\n'));
-                else if (QFileInfo::exists("/proc/config.gz")) run("zcat", {"/proc/config.gz"});
-                else report_->appendPlainText(tr("Running kernel configuration unavailable."));
-            }
-            if (measurements_.contains(page)) report_->appendPlainText(measurements_.value(page));
+        if (page <= 2 || page == 4) {
+            // Every /proc/<pid>, /proc/interrupts, the kernel configuration, /proc/kallsyms and the saved
+            // kernel log are read on the thread pool: on the GUI thread they froze the window (every 5 s with Live).
+            const int id = generation_;
+            QPointer<RuntimeHealth> self(this);
+            QThreadPool::globalInstance()->start([self, page, id] {
+                Sample current;
+                QString config, usb;
+                if (page == 4) usb = usbEvents();
+                else {
+                    current = page == 0 ? storage() : page == 1 ? interrupts() : latency();
+                    if (page == 1) current.details.prepend(scheduler());
+                    if (page == 1) config = read(bootConfigPath(), 2097152);
+                }
+                QMetaObject::invokeMethod(QCoreApplication::instance(), [self, page, id, current = std::move(current), config, usb]() mutable {
+                    if (!self || self->generation_ != id) return;
+                    if (page == 4) self->showUsb(usb);
+                    else self->showSample(page, std::move(current), config);
+                }, Qt::QueuedConnection);
+            });
             return;
         }
         if (page == 3) {
@@ -918,14 +953,6 @@ private:
                 lines << tr("Module and sensor visibility can also change with power mode, hotplug and driver loading.");
             }
             report_->setPlainText(lines.join('\n'));
-        } else if (page == 4) {
-            report_->setPlainText(usbEvents());
-            const auto history = diagsrc::loadJson(diagsrc::stateDir() + "/runtime-usb-history.json").value("captures").toArray();
-            for (qsizetype i = history.size(); i > 0; --i) {
-                const auto capture = history.at(i - 1).toObject();
-                report_->appendPlainText(tr("USB capture at %1").arg(capture.value("at").toString()) + '\n' +
-                                         traceReport(capture.value("trace").toObject(), page));
-            }
         } else if (page == 5) {
             report_->setPlainText(tr("Wi-Fi station statistics and kernel link quality. TX failed counts are link-layer counters."));
             const auto wireless = read("/proc/net/wireless", 8192);

@@ -83,8 +83,11 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
         scene_ = new QComboBox;
         v->addWidget(scene_);
         connect(scene_, &QComboBox::activated, this, [this](int i) {
+            // "(none)" is a state, not a scene: applying it failed with "scene '' not found".
+            const QString name = scene_->itemData(i).toString();
+            if (name.isEmpty()) return;
             if (!claim_()) { refresh(); return; }
-            win_->scenes()->apply(scene_->itemData(i).toString(), QStringLiteral("tray"));
+            win_->scenes()->apply(name, QStringLiteral("tray"));
         });
     }
 
@@ -163,7 +166,7 @@ void QuickPanel::popup(const QPoint &anchor) {
 bool QuickPanel::event(QEvent *e) {
     // Closes like a menu: when it loses focus.
     if (e->type() == QEvent::WindowDeactivate) hide();
-    if (e->type() == QEvent::Hide) { liveTimer_.stop(); Q_EMIT closed(); }
+    if (e->type() == QEvent::Hide) { liveTimer_.stop(); hiddenAt_.start(); Q_EMIT closed(); }
     return QFrame::event(e);
 }
 

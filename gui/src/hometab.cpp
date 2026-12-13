@@ -1502,16 +1502,23 @@ QGroupBox *HomeTab::buildDeviceBox() {
     if (const QString b = bat.isEmpty() ? findDir("/sys/class/power_supply", [](const QString &p) {
             return rdText(p + "/type") == "Battery"; }) : bat; !b.isEmpty()) {
         if (QFileInfo(b + "/charge_control_end_threshold").isFile()) {
+            chargeLimitFile_ = b + "/charge_control_end_threshold";
             chargeLimit_ = new QSpinBox;
             chargeLimit_->setRange(50, 100);
             chargeLimit_->setSuffix(QStringLiteral(" %"));
-            chargeLimit_->setValue(std::clamp(rdText(b + "/charge_control_end_threshold").toInt(), 50, 100));
+            chargeLimit_->setValue(std::clamp(rdText(chargeLimitFile_).toInt(), 50, 100));
             chargeLimit_->setToolTip(tr("Charging stops at this level. 80 % or less is kind to a battery that is mostly plugged in."));
-            connect(chargeLimit_, &QSpinBox::editingFinished, this, [this] { setDevice("charge_end_threshold", QString::number(chargeLimit_->value())); });
+            connect(chargeLimit_, &QSpinBox::valueChanged, this, [this] { chargeLimitEdited_ = true; });
+            connect(chargeLimit_, &QSpinBox::editingFinished, this, [this] {
+                if (!chargeLimitEdited_) return;  // focus left without a change
+                chargeLimitEdited_ = false;
+                setDevice("charge_end_threshold", QString::number(chargeLimit_->value()));
+            });
             g->addWidget(label(tr("Charge limit")), row, 0);
             g->addWidget(chargeLimit_, row++, 1, 1, 4);
         }
         if (QFileInfo(b + "/charge_behaviour").isFile()) {
+            chargeBehaviourFile_ = b + "/charge_behaviour";
             chargeBehaviour_ = new QComboBox;
             const QString raw = rdText(b + "/charge_behaviour");
             for (const QString &w : raw.split(' ', Qt::SkipEmptyParts)) {
@@ -1945,7 +1952,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
 }
 
 HomeTab::DevicePaths HomeTab::devicePaths() const {
-    DevicePaths p{chargeFile_, ideapadDir_, fanHwmon_, fullSpeedWmae_ ? QString() : fullSpeedFile_, toggles_.keys(), {}, kbdLed_};
+    DevicePaths p{chargeFile_, ideapadDir_, fanHwmon_, fullSpeedWmae_ ? QString() : fullSpeedFile_, toggles_.keys(), {}, kbdLed_,
+                  chargeLimitFile_, chargeBehaviourFile_};
     for (const FanRow &f : fans_) p.fanKeys << f.key;
     return p;
 }
@@ -1954,6 +1962,8 @@ HomeTab::DevicePaths HomeTab::devicePaths() const {
 HomeTab::DeviceSnap HomeTab::readDevice(const DevicePaths &p) {
     DeviceSnap s;
     if (!p.chargeFile.isEmpty()) s.charge = rdText(p.chargeFile);
+    if (!p.chargeLimitFile.isEmpty()) s.chargeLimit = rdText(p.chargeLimitFile);
+    if (!p.chargeBehaviourFile.isEmpty()) s.chargeBehaviour = rdText(p.chargeBehaviourFile);
     for (const QString &k : p.toggleKeys) s.toggles.append({k, rdText(p.ideapadDir + '/' + k) == QLatin1String("1")});
     for (const QString &key : p.fanKeys) {
         // Each attribute exactly once per poll: the old code read every fan's
@@ -1984,6 +1994,21 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
         if (a >= 0 && b > a) {
             QSignalBlocker blk(charge_);
             if (const int i = charge_->findData(raw.mid(a + 1, b - a - 1)); i >= 0) charge_->setCurrentIndex(i);
+        }
+    }
+    // The charge limit and behaviour follow the hardware too: a refused write or a change made elsewhere
+    // used to leave the requested value on screen.
+    if (chargeLimit_ && !chargeLimitEdited_) {
+        bool ok = false;
+        const int v = snap.chargeLimit.toInt(&ok);
+        if (ok) { QSignalBlocker blk(chargeLimit_); chargeLimit_->setValue(std::clamp(v, 50, 100)); }
+    }
+    if (chargeBehaviour_ && !chargeBehaviour_->view()->isVisible()) {
+        const QString &raw = snap.chargeBehaviour;
+        const int a = raw.indexOf('['), b = raw.indexOf(']');
+        if (a >= 0 && b > a) {
+            QSignalBlocker blk(chargeBehaviour_);
+            if (const int i = chargeBehaviour_->findData(raw.mid(a + 1, b - a - 1)); i >= 0) chargeBehaviour_->setCurrentIndex(i);
         }
     }
     if (kbdBl_ && snap.kbdLevel >= 0 && !kbdBl_->view()->isVisible()) {
@@ -2243,8 +2268,10 @@ void HomeTab::setDevice(const QString &key, const QString &value) {
             // really selected. A write that the EC accepted but did not keep (e.g. Fast refused on battery)
             // used to look like a success and then silently snap back.
             const int a = eff.indexOf('['), b = eff.indexOf(']');
-            const QString got = (key == QLatin1String("charge_type") && a >= 0 && b > a) ? eff.mid(a + 1, b - a - 1) : value;
-            if (key == QLatin1String("charge_end_threshold") && chargeLimit_) { QSignalBlocker blk(chargeLimit_); chargeLimit_->setValue(eff.toInt()); }
+            const bool bracketed = key == QLatin1String("charge_type") || key == QLatin1String("charge_behaviour");
+            QString got = (bracketed && a >= 0 && b > a) ? eff.mid(a + 1, b - a - 1) : value;
+            // The limit reads back as a number: a firmware that rounds or refuses it shows here, not as success.
+            if (key == QLatin1String("charge_end_threshold") && !eff.trimmed().isEmpty()) got = eff.trimmed();
             if (got != value) showStatus(tr("%1: asked for %2, the firmware kept %3").arg(key, value, got), 10000);
             else showStatus(QStringLiteral("%1 → %2").arg(key, eff));
         }

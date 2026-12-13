@@ -2852,6 +2852,10 @@ Kernel uptime: %2
             <source>Saved log: empty — new kernel errors are appended to %1</source>
             <translation>Kayıtlı günlük boş. Yeni çekirdek hataları %1 dosyasına eklenecek.</translation>
         </message>
+        <message>
+            <source>Runtime Diagnostics</source>
+            <translation>Çalışma Zamanı Tanılama</translation>
+        </message>
     </context>
     <context>
         <name>HomeTab</name>
@@ -4179,6 +4183,54 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
             <source>Held at maximum by the EC's Full Speed mode%1.</source>
             <translation>EC’nin Tam Hız modu fanı en yüksek hızda tutuyor%1.</translation>
         </message>
+        <message>
+            <source>CPU temperature target %1 °C</source>
+            <translation>CPU sıcaklık hedefi %1 °C</translation>
+        </message>
+        <message>
+            <source>GPU temperature target %1 °C</source>
+            <translation>GPU sıcaklık hedefi %1 °C</translation>
+        </message>
+        <message>
+            <source>CPU sustained power limit PL1 %1 W</source>
+            <translation>CPU sürekli güç sınırı PL1 %1 W</translation>
+        </message>
+        <message>
+            <source>Limiting now: %1</source>
+            <translation>Şu an sınırlayan: %1</translation>
+        </message>
+        <message>
+            <source>Limiting now: nothing — below the firmware temperature and power targets</source>
+            <translation>Şu an sınırlayan yok — firmware sıcaklık ve güç hedeflerinin altında</translation>
+        </message>
+        <message>
+            <source>Charging stops at this level. 80 % or less is kind to a battery that is mostly plugged in.</source>
+            <translation>Şarj bu seviyede durur. Çoğunlukla prize takılı kalan bir pil için yüzde 80 veya altı iyidir.</translation>
+        </message>
+        <message>
+            <source>Charge limit</source>
+            <translation>Şarj sınırı</translation>
+        </message>
+        <message>
+            <source>auto = charge normally. inhibit-charge = run from the adapter and leave the battery where it is. force-discharge = run from the battery although the adapter is plugged in.</source>
+            <translation>auto = normal şarj. inhibit-charge = adaptörden çalış, pili olduğu seviyede bırak. force-discharge = adaptör takılıyken de pilden çalış.</translation>
+        </message>
+        <message>
+            <source>Charge behaviour</source>
+            <translation>Şarj davranışı</translation>
+        </message>
+        <message>
+            <source>Custom charge limit (%) and "hold charge": not offered by the loaded drivers. lenovo_wmi_other adds both when loaded with force_load_psy_ext=Y.</source>
+            <translation>Özel şarj sınırı (yüzde) ve "şarjı tut": yüklü sürücüler sunmuyor. lenovo_wmi_other, force_load_psy_ext=Y ile yüklendiğinde ikisini de ekler.</translation>
+        </message>
+        <message>
+            <source>The module skips its safety checks with this option and recommends blacklisting ideapad_laptop, which removes the camera power, Fn lock and USB charging switches on this page. Long_Life above already stops charging at about 80 %. Centurion does not change module options.</source>
+            <translation>Modül bu seçenekle güvenlik denetimlerini atlar ve ideapad_laptop'un kara listeye alınmasını önerir; bu da bu sayfadaki kamera gücü, Fn kilidi ve USB şarj anahtarlarını kaldırır. Yukarıdaki Long_Life şarjı zaten yaklaşık yüzde 80'de durdurur. Centurion modül seçeneklerini değiştirmez.</translation>
+        </message>
+        <message>
+            <source>Compares the live CPU and GPU temperatures with the firmware's temperature targets and the CPU package power with its sustained limit (PL1). Firmware Attributes tab: the values.</source>
+            <translation>Canlı CPU ve GPU sıcaklıklarını firmware sıcaklık hedefleriyle, CPU paket gücünü sürekli güç sınırıyla (PL1) karşılaştırır. Değerler: Firmware Öznitelikleri sekmesi.</translation>
+        </message>
 </context>
     <context>
         <name>KlogPage</name>
@@ -4576,82 +4628,6 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
             <location filename="work/gui/src/lidwatch.cpp" line="88"/>
             <source>The lid has been closed for %1 min and the machine is still awake%2. Open it, or put it where it can breathe.</source>
             <translation>Kapak %1 dakikadır kapalı ve makine hâlâ uyanık%2. Açın ya da nefes alabileceği bir yere koyun.</translation>
-        </message>
-        <message>
-            <source>Camera blocked</source>
-            <translation>Kamera engellendi</translation>
-        </message>
-        <message>
-            <source>Camera unblocked</source>
-            <translation>Kamera engeli kaldırıldı</translation>
-        </message>
-        <message>
-            <source>Unknown</source>
-            <translation>Bilinmiyor</translation>
-        </message>
-        <message>
-            <source>Camera privacy switch</source>
-            <translation>Kamera gizlilik anahtarı</translation>
-        </message>
-        <message>
-            <source>The status appears after Linux reports a physical switch change.</source>
-            <translation>Linux fiziksel anahtarın değiştiğini bildirdiğinde durum görünür.</translation>
-        </message>
-        <message>
-            <source>Notify on change</source>
-            <translation>Değişiklikte bildir</translation>
-        </message>
-        <message>
-            <source>CPU Power by CCD</source>
-            <translation>CCD başına CPU güç ayarları</translation>
-        </message>
-        <message>
-            <source>CPU temperature target %1 °C</source>
-            <translation>CPU sıcaklık hedefi %1 °C</translation>
-        </message>
-        <message>
-            <source>GPU temperature target %1 °C</source>
-            <translation>GPU sıcaklık hedefi %1 °C</translation>
-        </message>
-        <message>
-            <source>CPU sustained power limit PL1 %1 W</source>
-            <translation>CPU sürekli güç sınırı PL1 %1 W</translation>
-        </message>
-        <message>
-            <source>Limiting now: %1</source>
-            <translation>Şu an sınırlayan: %1</translation>
-        </message>
-        <message>
-            <source>Limiting now: nothing — below the firmware temperature and power targets</source>
-            <translation>Şu an sınırlayan yok — firmware sıcaklık ve güç hedeflerinin altında</translation>
-        </message>
-        <message>
-            <source>Charging stops at this level. 80 % or less is kind to a battery that is mostly plugged in.</source>
-            <translation>Şarj bu seviyede durur. Çoğunlukla prize takılı kalan bir pil için yüzde 80 veya altı iyidir.</translation>
-        </message>
-        <message>
-            <source>Charge limit</source>
-            <translation>Şarj sınırı</translation>
-        </message>
-        <message>
-            <source>auto = charge normally. inhibit-charge = run from the adapter and leave the battery where it is. force-discharge = run from the battery although the adapter is plugged in.</source>
-            <translation>auto = normal şarj. inhibit-charge = adaptörden çalış, pili olduğu seviyede bırak. force-discharge = adaptör takılıyken de pilden çalış.</translation>
-        </message>
-        <message>
-            <source>Charge behaviour</source>
-            <translation>Şarj davranışı</translation>
-        </message>
-        <message>
-            <source>Custom charge limit (%) and "hold charge": not offered by the loaded drivers. lenovo_wmi_other adds both when loaded with force_load_psy_ext=Y.</source>
-            <translation>Özel şarj sınırı (yüzde) ve "şarjı tut": yüklü sürücüler sunmuyor. lenovo_wmi_other, force_load_psy_ext=Y ile yüklendiğinde ikisini de ekler.</translation>
-        </message>
-        <message>
-            <source>The module skips its safety checks with this option and recommends blacklisting ideapad_laptop, which removes the camera power, Fn lock and USB charging switches on this page. Long_Life above already stops charging at about 80 %. Centurion does not change module options.</source>
-            <translation>Modül bu seçenekle güvenlik denetimlerini atlar ve ideapad_laptop'un kara listeye alınmasını önerir; bu da bu sayfadaki kamera gücü, Fn kilidi ve USB şarj anahtarlarını kaldırır. Yukarıdaki Long_Life şarjı zaten yaklaşık yüzde 80'de durdurur. Centurion modül seçeneklerini değiştirmez.</translation>
-        </message>
-        <message>
-            <source>Compares the live CPU and GPU temperatures with the firmware's temperature targets and the CPU package power with its sustained limit (PL1). Firmware Attributes tab: the values.</source>
-            <translation>Canlı CPU ve GPU sıcaklıklarını firmware sıcaklık hedefleriyle, CPU paket gücünü sürekli güç sınırıyla (PL1) karşılaştırır. Değerler: Firmware Öznitelikleri sekmesi.</translation>
         </message>
     </context>
     <context>
@@ -11117,6 +11093,18 @@ Devam etmek için RESTORE yazın:</translation>
         <message>
             <source>The kernel log is not readable without a password here, so machine checks are not counted during the test; only the test&apos;s own results are.</source>
             <translation>Kernel günlüğü burada parolasız okunamıyor, bu yüzden test sırasında makine denetimleri sayılmaz; yalnızca testin kendi sonuçları sayılır.</translation>
+        </message>
+        <message>
+            <source>%1 peak %2 °C</source>
+            <translation>%1 en yüksek %2 °C</translation>
+        </message>
+        <message>
+            <source>First observed error at approximately %1 s</source>
+            <translation>İlk hata yaklaşık %1 s&apos;de görüldü</translation>
+        </message>
+        <message>
+            <source>%1 near error %2 °C</source>
+            <translation>%1 hata anında %2 °C</translation>
         </message>
     </context>
     <context>
@@ -18339,6 +18327,262 @@ Ctrl+tekerlek: yakınlaştır; orta tuşla sürükle veya ok tuşlarıyla kaydı
         <message>
             <source>Favorite limit reached.</source>
             <translation>Favori sınırına ulaşıldı.</translation>
+        </message>
+        <message>
+            <source>Unavailable</source>
+            <translation>Yok</translation>
+        </message>
+        <message>
+            <source>Partly occupied segments %1 of %2 used in the readable sample</source>
+            <translation>Okunabilen örnekte kullanılan %2 segmentin %1 tanesi kısmen dolu</translation>
+        </message>
+        <message>
+            <source>No readable F2FS volume statistics.</source>
+            <translation>Okunabilir F2FS birim istatistiği yok.</translation>
+        </message>
+        <message>
+            <source>I/O PSI</source>
+            <translation>G/Ç PSI</translation>
+        </message>
+        <message>
+            <source>%1   requests in flight %2</source>
+            <translation>%1   işlemdeki istek %2</translation>
+        </message>
+        <message>
+            <source>EEVDF fair scheduler detected from the running kernel symbol %1.</source>
+            <translation>EEVDF adil zamanlayıcı, çalışan çekirdeğin %1 sembolünden algılandı.</translation>
+        </message>
+        <message>
+            <source>EEVDF fair scheduler detected from the running kernel’s PLACE_LAG feature.</source>
+            <translation>EEVDF adil zamanlayıcı, çalışan çekirdeğin PLACE_LAG özelliğinden algılandı.</translation>
+        </message>
+        <message>
+            <source>EEVDF could not be confirmed from the running kernel. Symbols or scheduler debug features may be hidden.</source>
+            <translation>EEVDF çalışan çekirdekte doğrulanamadı. Semboller veya zamanlayıcı hata ayıklama özellikleri gizli olabilir.</translation>
+        </message>
+        <message>
+            <source>PDS selected in the running kernel configuration.</source>
+            <translation>Çalışan çekirdek yapılandırmasında PDS seçili.</translation>
+        </message>
+        <message>
+            <source>BMQ selected in the running kernel configuration.</source>
+            <translation>Çalışan çekirdek yapılandırmasında BMQ seçili.</translation>
+        </message>
+        <message>
+            <source>Running kernel configuration unavailable.</source>
+            <translation>Çalışan çekirdek yapılandırması okunamıyor.</translation>
+        </message>
+        <message>
+            <source>An alternate scheduler is configured. Its variant could not be identified.</source>
+            <translation>Alternatif bir zamanlayıcı yapılandırılmış. Türü belirlenemedi.</translation>
+        </message>
+        <message>
+            <source>Kernel %1</source>
+            <translation>Çekirdek %1</translation>
+        </message>
+        <message>
+            <source>sched_ext state   %1</source>
+            <translation>sched_ext durumu   %1</translation>
+        </message>
+        <message>
+            <source>sched_ext scheduler   %1</source>
+            <translation>sched_ext zamanlayıcısı   %1</translation>
+        </message>
+        <message>
+            <source>sched_schedstats   %1</source>
+            <translation>sched_schedstats   %1</translation>
+        </message>
+        <message>
+            <source>irqbalance   %1</source>
+            <translation>irqbalance   %1</translation>
+        </message>
+        <message>
+            <source>running</source>
+            <translation>çalışıyor</translation>
+        </message>
+        <message>
+            <source>not observed</source>
+            <translation>görülmedi</translation>
+        </message>
+        <message>
+            <source>irqbalance can overwrite manual IRQ placement.</source>
+            <translation>irqbalance elle yapılan IRQ yerleşimini değiştirebilir.</translation>
+        </message>
+        <message>
+            <source>L3 CPU groups (shared cache)   %1</source>
+            <translation>L3 CPU grupları (ortak önbellek)   %1</translation>
+        </message>
+        <message>
+            <source>IRQ %1 %2   requested %3   effective %4</source>
+            <translation>IRQ %1 %2   istenen %3   etkin %4</translation>
+        </message>
+        <message>
+            <source>For a hot device IRQ, start with the effective mask and the device workload’s CPU group. Keep spare CPUs in that group and check latency again after any change. Managed IRQs may reject manual placement.</source>
+            <translation>Yoğun bir aygıt IRQ&apos;su için etkin maskeden ve aygıtın iş yükünün CPU grubundan başla. O grupta boşta CPU bırak ve her değişiklikten sonra gecikmeyi yeniden ölç. Yönetilen IRQ&apos;lar elle yerleşimi reddedebilir.</translation>
+        </message>
+        <message>
+            <source>CPU PSI</source>
+            <translation>CPU PSI</translation>
+        </message>
+        <message>
+            <source>Cumulative runnable wait and softirq activity; this view does not measure worst-case scheduling latency.</source>
+            <translation>Birikimli çalışmaya hazır bekleme ve softirq etkinliği; bu görünüm en kötü durum zamanlama gecikmesini ölçmez.</translation>
+        </message>
+        <message>
+            <source>Scheduler statistics are disabled. Runnable-wait deltas may be unavailable.</source>
+            <translation>Zamanlayıcı istatistikleri kapalı. Çalışmaya hazır bekleme farkları okunamayabilir.</translation>
+        </message>
+        <message>
+            <source>Wake counters identify kernel sources. Timer counts below are optional and do not attribute timers to processes.</source>
+            <translation>Uyandırma sayaçları çekirdek kaynaklarını gösterir. Aşağıdaki zamanlayıcı sayıları isteğe bağlıdır ve zamanlayıcıları süreçlere bağlamaz.</translation>
+        </message>
+        <message>
+            <source>%1 %2:%3   %4   runtime %5   control %6   logged port events %7</source>
+            <translation>%1 %2:%3   %4   çalışma zamanı %5   denetim %6   günlükteki port olayları %7</translation>
+        </message>
+        <message>
+            <source>Port numbers can be reused after reconnecting or rebooting.</source>
+            <translation>Port numaraları yeniden takma veya yeniden başlatmadan sonra yeniden kullanılabilir.</translation>
+        </message>
+        <message>
+            <source>No matching events in the saved kernel log.</source>
+            <translation>Kayıtlı çekirdek günlüğünde eşleşen olay yok.</translation>
+        </message>
+        <message>
+            <source>Take two samples to see interval changes.</source>
+            <translation>Aralık değişikliklerini görmek için iki örnek al.</translation>
+        </message>
+        <message>
+            <source>%1 mean runnable wait per slice   %2 µs</source>
+            <translation>%1 dilim başına ortalama hazır bekleme   %2 µs</translation>
+        </message>
+        <message>
+            <source>%1   mean read %2 ms   mean write %3 ms   mean queue depth %4</source>
+            <translation>%1   ortalama okuma %2 ms   ortalama yazma %3 ms   ortalama kuyruk derinliği %4</translation>
+        </message>
+        <message>
+            <source>Writer deltas are bytes written by visible processes across all devices.</source>
+            <translation>Yazar farkları, görünen süreçlerin tüm aygıtlara yazdığı baytlardır.</translation>
+        </message>
+        <message>
+            <source>%1   %2% handled by L3 CPUs %3. Check whether its workload uses that group.</source>
+            <translation>%1   %%2&apos;si L3 CPU&apos;ları %3 tarafından işlendi. İş yükünün bu grubu kullanıp kullanmadığını kontrol et.</translation>
+        </message>
+        <message>
+            <source>  Suggested CPU list %1, based on PCI locality and sampled CPU load.%2</source>
+            <translation>  Önerilen CPU listesi %1; PCI yakınlığına ve örneklenen CPU yüküne göre.%2</translation>
+        </message>
+        <message>
+            <source> irqbalance is active.</source>
+            <translation> irqbalance etkin.</translation>
+        </message>
+        <message>
+            <source>Changes over %1 s</source>
+            <translation>%1 s içindeki değişiklikler</translation>
+        </message>
+        <message>
+            <source>Trace capture · %1 s</source>
+            <translation>İz yakalama · %1 s</translation>
+        </message>
+        <message>
+            <source>The trace buffer dropped or truncated events. The results cover the available pairs only.</source>
+            <translation>İz arabelleği olay düşürdü veya kırptı. Sonuçlar yalnızca mevcut çiftleri kapsar.</translation>
+        </message>
+        <message>
+            <source>  None observed.</source>
+            <translation>  Görülmedi.</translation>
+        </message>
+        <message>
+            <source>  %1 · worst observed %2 µs · %3 completions</source>
+            <translation>  %1 · görülen en kötü %2 µs · %3 tamamlanma</translation>
+        </message>
+        <message>
+            <source>  No complete event pairs observed.</source>
+            <translation>  Tamamlanmış olay çifti görülmedi.</translation>
+        </message>
+        <message>
+            <source>Block writes by submitting thread and block device</source>
+            <translation>Gönderen iş parçacığına ve blok aygıtına göre blok yazmaları</translation>
+        </message>
+        <message>
+            <source>bytes</source>
+            <translation>bayt</translation>
+        </message>
+        <message>
+            <source>Buffered writes by dirtying thread and backing device</source>
+            <translation>Kirleten iş parçacığına ve arka aygıta göre arabellekli yazmalar</translation>
+        </message>
+        <message>
+            <source>dirty events</source>
+            <translation>kirletme olayı</translation>
+        </message>
+        <message>
+            <source>Writeback threads submit asynchronous I/O. Dirtied folios are reported separately and can be flushed later or to several devices.</source>
+            <translation>Geri yazma iş parçacıkları zaman uyumsuz G/Ç gönderir. Kirletilen folio&apos;lar ayrı raporlanır; daha sonra veya birden çok aygıta boşaltılabilir.</translation>
+        </message>
+        <message>
+            <source>Runnable-to-running delay by thread</source>
+            <translation>İş parçacığına göre hazırdan çalışmaya gecikme</translation>
+        </message>
+        <message>
+            <source>Kernel workqueue callbacks by elapsed execution time</source>
+            <translation>Geçen yürütme süresine göre çekirdek iş kuyruğu geri çağrıları</translation>
+        </message>
+        <message>
+            <source>Observed timer expirations grouped by the thread that armed the timer</source>
+            <translation>Zamanlayıcıyı kuran iş parçacığına göre gruplanmış zamanlayıcı dolmaları</translation>
+        </message>
+        <message>
+            <source>expirations</source>
+            <translation>dolma</translation>
+        </message>
+        <message>
+            <source>IRQs and attributed timers within 1 ms of a CPU leaving idle</source>
+            <translation>CPU boşta durumdan çıkarken 1 ms içindeki IRQ&apos;lar ve atanmış zamanlayıcılar</translation>
+        </message>
+        <message>
+            <source>events</source>
+            <translation>olay</translation>
+        </message>
+        <message>
+            <source>Idle-exit proximity shows a correlation. Only timers armed and expired during this capture can be attributed.</source>
+            <translation>Boşta çıkışına yakınlık bir ilişki gösterir. Yalnızca bu yakalamada kurulup dolan zamanlayıcılar atanabilir.</translation>
+        </message>
+        <message>
+            <source>Runtime status %1</source>
+            <translation>Çalışma zamanı durumu %1</translation>
+        </message>
+        <message>
+            <source>Autosuspend requested</source>
+            <translation>Otomatik askıya alma istendi</translation>
+        </message>
+        <message>
+            <source>Runtime suspend requested</source>
+            <translation>Çalışma zamanı askıya alma istendi</translation>
+        </message>
+        <message>
+            <source>Runtime resume requested</source>
+            <translation>Çalışma zamanı sürdürme istendi</translation>
+        </message>
+        <message>
+            <source>Runtime PM return %1</source>
+            <translation>Çalışma zamanı güç yönetimi dönüşü %1</translation>
+        </message>
+        <message>
+            <source>%1 s · %2 · %3</source>
+            <translation>%1 s · %2 · %3</translation>
+        </message>
+        <message>
+            <source>No USB runtime power events observed during the capture.</source>
+            <translation>Yakalama sırasında USB çalışma zamanı güç olayı görülmedi.</translation>
+        </message>
+        <message>
+            <source>Showing the first %1 USB events.</source>
+            <translation>İlk %1 USB olayı gösteriliyor.</translation>
+        </message>
+        <message>
+            <source>A request can be deferred or rejected. RPM_SUSPENDED confirms a runtime suspension where the kernel exports status events.</source>
+            <translation>Bir istek ertelenebilir veya reddedilebilir. Çekirdeğin durum olaylarını yayımladığı yerde RPM_SUSPENDED, çalışma zamanında askıya almayı doğrular.</translation>
         </message>
   </context>
     <context>
@@ -30112,6 +30356,134 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <source>Effects stored in the keyboard&apos;s six profiles</source>
         <translation>Klavyenin altı profilinde saklanan efektler</translation>
     </message>
+        <message>
+            <source>Groups…</source>
+            <translation>Gruplar…</translation>
+        </message>
+        <message>
+            <source>Named key groups: save the selection under a name, then select, paint or assign the group to the current effect with one click.</source>
+            <translation>Adlı tuş grupları: seçimi bir adla kaydet, sonra grubu tek tıkla seç, boya veya geçerli efekte ata.</translation>
+        </message>
+        <message>
+            <source>Fit to 960 bytes…</source>
+            <translation>960 bayta sığdır…</translation>
+        </message>
+        <message>
+            <source>Merges static effects of the same colour (nothing changes on the keyboard). If that is not enough, proposes merging the closest colours and lists the keys that would change.</source>
+            <translation>Aynı renkteki statik efektleri birleştirir (klavyede hiçbir şey değişmez). Bu yetmezse en yakın renkleri birleştirmeyi önerir ve değişecek tuşları listeler.</translation>
+        </message>
+        <message>
+            <source>Could not save the key groups.</source>
+            <translation>Tuş grupları kaydedilemedi.</translation>
+        </message>
+        <message>
+            <source>Save selection as group…</source>
+            <translation>Seçimi grup olarak kaydet…</translation>
+        </message>
+        <message>
+            <source>%1 (%2 keys)</source>
+            <translation>%1 (%2 tuş)</translation>
+        </message>
+        <message>
+            <source>Select</source>
+            <translation>Seç</translation>
+        </message>
+        <message>
+            <source>Paint with the paint colour</source>
+            <translation>Boya rengiyle boya</translation>
+        </message>
+        <message>
+            <source>Give to effect %1</source>
+            <translation>%1 efektine ver</translation>
+        </message>
+        <message>
+            <source>Give to the current effect</source>
+            <translation>Geçerli efekte ver</translation>
+        </message>
+        <message>
+            <source>Delete group</source>
+            <translation>Grubu sil</translation>
+        </message>
+        <message>
+            <source>Key groups</source>
+            <translation>Tuş grupları</translation>
+        </message>
+        <message>
+            <source>Delete the key group &quot;%1&quot;?</source>
+            <translation>&quot;%1&quot; tuş grubu silinsin mi?</translation>
+        </message>
+        <message>
+            <source>Save key group</source>
+            <translation>Tuş grubunu kaydet</translation>
+        </message>
+        <message>
+            <source>Name for the %1 selected key(s), e.g. FPS or My shortcuts:</source>
+            <translation>Seçili %1 tuş için ad, ör. FPS veya Kısayollarım:</translation>
+        </message>
+        <message>
+            <source>A group name needs 1–%1 characters.</source>
+            <translation>Grup adı 1–%1 karakter olmalı.</translation>
+        </message>
+        <message>
+            <source>At most %1 key groups can be saved.</source>
+            <translation>En fazla %1 tuş grubu kaydedilebilir.</translation>
+        </message>
+        <message>
+            <source>Replace the key group &quot;%1&quot;?</source>
+            <translation>&quot;%1&quot; tuş grubu değiştirilsin mi?</translation>
+        </message>
+        <message>
+            <source>The selection cannot be saved as a group.</source>
+            <translation>Seçim grup olarak kaydedilemiyor.</translation>
+        </message>
+        <message>
+            <source>Key group &quot;%1&quot; saved (%2 keys).</source>
+            <translation>&quot;%1&quot; tuş grubu kaydedildi (%2 tuş).</translation>
+        </message>
+        <message>
+            <source>Profile %1 written; switching to it failed (%2). Trying the switch again…</source>
+            <translation>%1 profili yazıldı; ona geçilemedi (%2). Geçiş yeniden deneniyor…</translation>
+        </message>
+        <message>
+            <source>No static effects can be merged safely; remove an effect or some keys instead.</source>
+            <translation>Hiçbir statik efekt güvenle birleştirilemiyor; bunun yerine bir efekti veya bazı tuşları kaldır.</translation>
+        </message>
+        <message>
+            <source>Merged same-colour effects: %1 bytes saved, nothing changes on the keyboard.%2</source>
+            <translation>Aynı renkteki efektler birleştirildi: %1 bayt kazanıldı, klavyede hiçbir şey değişmez.%2</translation>
+        </message>
+        <message>
+            <source> Still too large.</source>
+            <translation> Hâlâ çok büyük.</translation>
+        </message>
+        <message>
+            <source>&lt;li&gt;Same-colour effects merged: %1 bytes, no visible change&lt;/li&gt;</source>
+            <translation>&lt;li&gt;Aynı renkteki efektler birleştirildi: %1 bayt, görünür değişiklik yok&lt;/li&gt;</translation>
+        </message>
+        <message>
+            <source>&lt;li&gt;&lt;span style=&apos;background:%1&apos;&gt;&amp;nbsp;&amp;nbsp;&amp;nbsp;&lt;/span&gt; %1 → &lt;span style=&apos;background:%2&apos;&gt;&amp;nbsp;&amp;nbsp;&amp;nbsp;&lt;/span&gt; %2: %3 key(s), %4 bytes&lt;/li&gt;</source>
+            <translation>&lt;li&gt;&lt;span style=&apos;background:%1&apos;&gt;&amp;nbsp;&amp;nbsp;&amp;nbsp;&lt;/span&gt; %1 → &lt;span style=&apos;background:%2&apos;&gt;&amp;nbsp;&amp;nbsp;&amp;nbsp;&lt;/span&gt; %2: %3 tuş, %4 bayt&lt;/li&gt;</translation>
+        </message>
+        <message>
+            <source>The profile then takes %1 of %2 bytes.</source>
+            <translation>Profil o zaman %2 baytın %1 baytını kaplar.</translation>
+        </message>
+        <message>
+            <source>Even then it takes %1 of %2 bytes: remove an effect or some keys as well.</source>
+            <translation>O zaman bile %2 baytın %1 baytını kaplar: ayrıca bir efekti veya bazı tuşları kaldır.</translation>
+        </message>
+        <message>
+            <source>Fit to 960 bytes</source>
+            <translation>960 bayta sığdır</translation>
+        </message>
+        <message>
+            <source>Same-colour merges are not enough. Merging the closest colours saves %1 bytes:&lt;ul&gt;%2&lt;/ul&gt;Keys that change colour (%3): %4&lt;br&gt;&lt;br&gt;%5&lt;br&gt;Only the draft changes; Undo takes it back.</source>
+            <translation>Aynı renk birleştirmeleri yetmiyor. En yakın renkleri birleştirmek %1 bayt kazandırır:&lt;ul&gt;%2&lt;/ul&gt;Rengi değişen tuşlar (%3): %4&lt;br&gt;&lt;br&gt;%5&lt;br&gt;Yalnızca taslak değişir; Geri Al bunu geri alır.</translation>
+        </message>
+        <message>
+            <source>Merged colours: %1 bytes saved, %2 key(s) changed colour.</source>
+            <translation>Renkler birleştirildi: %1 bayt kazanıldı, %2 tuşun rengi değişti.</translation>
+        </message>
 </context>
     <context>
         <name>theme</name>
@@ -33556,6 +33928,38 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <source>Switching to %1…</source>
         <translation>%1 efektine geçiliyor…</translation>
     </message>
+        <message>
+            <source>Screen effect area</source>
+            <translation>Ekran efekti alanı</translation>
+        </message>
+        <message>
+            <source>Whole keyboard</source>
+            <translation>Tüm klavye</translation>
+        </message>
+        <message>
+            <source>Rear strip only</source>
+            <translation>Yalnızca arka şerit</translation>
+        </message>
+        <message>
+            <source>Rear strip only: the screen colours go to the light strip behind the keys; letter keys and W A S D take the fixed colours beside, every other key and the front strip stay off.</source>
+            <translation>Yalnızca arka şerit: ekran renkleri tuşların arkasındaki ışık şeridine gider; harf tuşları ve W A S D yandaki sabit renkleri alır, diğer tüm tuşlar ve ön şerit kapalı kalır.</translation>
+        </message>
+        <message>
+            <source>Letters</source>
+            <translation>Harfler</translation>
+        </message>
+        <message>
+            <source>WASD</source>
+            <translation>WASD</translation>
+        </message>
+        <message>
+            <source>This keyboard reports no rear strip: the whole keyboard shows the effect.</source>
+            <translation>Bu klavye arka şerit bildirmiyor: efekti tüm klavye gösterir.</translation>
+        </message>
+        <message>
+            <source>Applies to screen effects.</source>
+            <translation>Ekran efektlerine uygulanır.</translation>
+        </message>
 </context>
 <context>
     <name>ScreenPortal</name>
@@ -34299,6 +34703,34 @@ Etkin CPU eğrisi: </translation>
             <source>Reading SPD and memory controller…</source>
             <translation>SPD ve bellek denetleyicisi okunuyor…</translation>
         </message>
+        <message>
+            <source>MCLK %1 MHz (DDR %2 MT/s)</source>
+            <translation>MCLK %1 MHz (DDR %2 MT/s)</translation>
+        </message>
+        <message>
+            <source>BIOS versus running timings unavailable.</source>
+            <translation>BIOS ve çalışan zamanlamaların karşılaştırması yapılamıyor.</translation>
+        </message>
+        <message>
+            <source>The stored BIOS settings are pending a reboot.</source>
+            <translation>Kayıtlı BIOS ayarları yeniden başlatmayı bekliyor.</translation>
+        </message>
+        <message>
+            <source>DDR rate: BIOS %1 MT/s, running %2 MT/s</source>
+            <translation>DDR hızı: BIOS %1 MT/s, çalışan %2 MT/s</translation>
+        </message>
+        <message>
+            <source>%1 live readback unavailable</source>
+            <translation>%1 canlı geri okuması yok</translation>
+        </message>
+        <message>
+            <source>%1 BIOS %2, running %3</source>
+            <translation>%1 BIOS %2, çalışan %3</translation>
+        </message>
+        <message>
+            <source>Compared %1 manual timing field(s) with the first memory channel.</source>
+            <translation>%1 elle ayarlı zamanlama alanı ilk bellek kanalıyla karşılaştırıldı.</translation>
+        </message>
     </context>
     <context>
         <name>DeviceInfoDialog</name>
@@ -34903,6 +35335,247 @@ Etkin CPU eğrisi: </translation>
         <message>
             <source>(none)</source>
             <translation>(yok)</translation>
+        </message>
+</context>
+<context>
+    <name>RuntimeHealth</name>
+        <message>
+            <source>Storage and I/O</source>
+            <translation>Depolama ve G/Ç</translation>
+        </message>
+        <message>
+            <source>Scheduler and IRQs</source>
+            <translation>Zamanlayıcı ve IRQ&apos;lar</translation>
+        </message>
+        <message>
+            <source>Latency and wakeups</source>
+            <translation>Gecikme ve uyandırmalar</translation>
+        </message>
+        <message>
+            <source>Kernel changes</source>
+            <translation>Çekirdek değişiklikleri</translation>
+        </message>
+        <message>
+            <source>USB reliability</source>
+            <translation>USB güvenilirliği</translation>
+        </message>
+        <message>
+            <source>Wi-Fi link</source>
+            <translation>Wi-Fi bağlantısı</translation>
+        </message>
+        <message>
+            <source>PipeWire XRUNs</source>
+            <translation>PipeWire XRUN&apos;ları</translation>
+        </message>
+        <message>
+            <source>Sample</source>
+            <translation>Örnekle</translation>
+        </message>
+        <message>
+            <source>Live</source>
+            <translation>Canlı</translation>
+        </message>
+        <message>
+            <source>Sample every five seconds while the page is visible.</source>
+            <translation>Sayfa görünürken beş saniyede bir örnekle.</translation>
+        </message>
+        <message>
+            <source>Save kernel baseline</source>
+            <translation>Çekirdek temelini kaydet</translation>
+        </message>
+        <message>
+            <source>Measure SSD writes</source>
+            <translation>SSD yazmalarını ölç</translation>
+        </message>
+        <message>
+            <source>Enter SSD counters…</source>
+            <translation>SSD sayaçlarını gir…</translation>
+        </message>
+        <message>
+            <source>Measure Wi-Fi packet loss…</source>
+            <translation>Wi-Fi paket kaybını ölç…</translation>
+        </message>
+        <message>
+            <source>Select a report and press Sample. Capture repeated samples to see counter changes.</source>
+            <translation>Bir rapor seç ve Örnekle&apos;ye bas. Sayaç değişikliklerini görmek için tekrar örnekle.</translation>
+        </message>
+        <message>
+            <source>Trace writes (4 s)</source>
+            <translation>Yazmaları izle (4 s)</translation>
+        </message>
+        <message>
+            <source>Trace latency and timers (4 s)</source>
+            <translation>Gecikme ve zamanlayıcıları izle (4 s)</translation>
+        </message>
+        <message>
+            <source>Trace USB runtime power (10 s)</source>
+            <translation>USB çalışma zamanı gücünü izle (10 s)</translation>
+        </message>
+        <message>
+            <source>Starting trace capture. Reproduce the workload or USB transition now.</source>
+            <translation>İz yakalama başlıyor. İş yükünü veya USB geçişini şimdi yeniden oluştur.</translation>
+        </message>
+        <message>
+            <source>Trace unavailable: %1</source>
+            <translation>İz alınamadı: %1</translation>
+        </message>
+        <message>
+            <source>Reading NVMe SMART and OCP counters…</source>
+            <translation>NVMe SMART ve OCP sayaçları okunuyor…</translation>
+        </message>
+        <message>
+            <source>SSD counters unavailable: %1</source>
+            <translation>SSD sayaçları okunamadı: %1</translation>
+        </message>
+        <message>
+            <source>OCP controller</source>
+            <translation>OCP denetleyicisi</translation>
+        </message>
+        <message>
+            <source>NVMe endurance group 1</source>
+            <translation>NVMe dayanıklılık grubu 1</translation>
+        </message>
+        <message>
+            <source>%1 · automatic estimate unavailable. A stable controller identity and matching host and physical-media counters are required.</source>
+            <translation>%1 · otomatik tahmin yapılamıyor. Kararlı bir denetleyici kimliği ve eşleşen ana makine ile fiziksel ortam sayaçları gerekir.</translation>
+        </message>
+        <message>
+            <source>%1 · %2 baseline saved. Sample again after sustained host writes.</source>
+            <translation>%1 · %2 temeli kaydedildi. Sürekli ana makine yazmalarından sonra yeniden örnekle.</translation>
+        </message>
+        <message>
+            <source>%1 · waiting for both host and media counters to advance.</source>
+            <translation>%1 · ana makine ve ortam sayaçlarının ikisinin de artması bekleniyor.</translation>
+        </message>
+        <message>
+            <source>%1 · %2 · %3× over %4 host bytes and %5 physical-media bytes</source>
+            <translation>%1 · %2 · %4 ana makine baytı ve %5 fiziksel ortam baytı üzerinden %3×</translation>
+        </message>
+        <message>
+            <source>No NVMe controllers found.</source>
+            <translation>NVMe denetleyicisi bulunamadı.</translation>
+        </message>
+        <message>
+            <source>The time limit was reached before every controller could be read.</source>
+            <translation>Tüm denetleyiciler okunmadan süre sınırına ulaşıldı.</translation>
+        </message>
+        <message>
+            <source>No Wi-Fi interface is available to test.</source>
+            <translation>Sınanacak Wi-Fi arayüzü yok.</translation>
+        </message>
+        <message>
+            <source>Wi-Fi packet loss</source>
+            <translation>Wi-Fi paket kaybı</translation>
+        </message>
+        <message>
+            <source>Wireless interface</source>
+            <translation>Kablosuz arayüz</translation>
+        </message>
+        <message>
+            <source>Send five ICMP echo requests on %1. Enter a unicast IP address, such as your gateway. Use a remote IP to test the path beyond Wi-Fi.</source>
+            <translation>%1 üzerinden beş ICMP yankı isteği gönderilir. Ağ geçidin gibi bir tekil IP adresi gir. Wi-Fi ötesindeki yolu sınamak için uzak bir IP kullan.</translation>
+        </message>
+        <message>
+            <source>Enter a valid unicast IP address for the selected wireless interface.</source>
+            <translation>Seçili kablosuz arayüz için geçerli bir tekil IP adresi gir.</translation>
+        </message>
+        <message>
+            <source>Measuring ICMP loss to %1 via %2…</source>
+            <translation>%2 üzerinden %1 adresine ICMP kaybı ölçülüyor…</translation>
+        </message>
+        <message>
+            <source>SSD write amplification</source>
+            <translation>SSD yazma büyütmesi</translation>
+        </message>
+        <message>
+            <source>Enter four cumulative byte counts from the same SSD and counter scope, separated by spaces.
+Host before, host after, NAND before, NAND after. NAND bytes require a documented vendor counter.</source>
+            <translation>Aynı SSD&apos;den ve aynı sayaç kapsamından dört birikimli bayt sayısını boşlukla ayırarak gir.
+Önce ana makine, sonra ana makine, önce NAND, sonra NAND. NAND baytları belgelenmiş bir üretici sayacı gerektirir.</translation>
+        </message>
+        <message>
+            <source>Cannot calculate the ratio. Check the counters and sample after additional host writes.</source>
+            <translation>Oran hesaplanamıyor. Sayaçları kontrol et ve ek ana makine yazmalarından sonra yeniden örnekle.</translation>
+        </message>
+        <message>
+            <source>SSD write amplification estimate   %1×</source>
+            <translation>SSD yazma büyütmesi tahmini   %1×</translation>
+        </message>
+        <message>
+            <source>Increases since last sample</source>
+            <translation>Son örnekten bu yana artışlar</translation>
+        </message>
+        <message>
+            <source>%1 is unavailable.</source>
+            <translation>%1 kullanılamıyor.</translation>
+        </message>
+        <message>
+            <source>ICMP via %1 · %2
+%3
+ICMP filtering can also cause missing replies.</source>
+            <translation>%1 üzerinden ICMP · %2
+%3
+ICMP süzme de yanıtların eksik görünmesine yol açabilir.</translation>
+        </message>
+        <message>
+            <source>Wi-Fi probe failed: %1</source>
+            <translation>Wi-Fi sınaması başarısız: %1</translation>
+        </message>
+        <message>
+            <source>%1 returned no usable data: %2</source>
+            <translation>%1 kullanılabilir veri döndürmedi: %2</translation>
+        </message>
+        <message>
+            <source>No readable counters.</source>
+            <translation>Okunabilir sayaç yok.</translation>
+        </message>
+        <message>
+            <source>Running kernel configuration unavailable.</source>
+            <translation>Çalışan çekirdek yapılandırması okunamıyor.</translation>
+        </message>
+        <message>
+            <source>USB capture at %1</source>
+            <translation>%1 tarihindeki USB yakalaması</translation>
+        </message>
+        <message>
+            <source>Running kernel %1</source>
+            <translation>Çalışan çekirdek %1</translation>
+        </message>
+        <message>
+            <source>Save a baseline before changing kernels, then sample again after reboot.</source>
+            <translation>Çekirdeği değiştirmeden önce bir temel kaydet, yeniden başlattıktan sonra tekrar örnekle.</translation>
+        </message>
+        <message>
+            <source>Baseline kernel %1</source>
+            <translation>Temel çekirdek %1</translation>
+        </message>
+        <message>
+            <source>Missing   %1</source>
+            <translation>Eksik   %1</translation>
+        </message>
+        <message>
+            <source>Added   %1</source>
+            <translation>Eklendi   %1</translation>
+        </message>
+        <message>
+            <source>No capability changes observed.</source>
+            <translation>Yetenek değişikliği görülmedi.</translation>
+        </message>
+        <message>
+            <source>Module and sensor visibility can also change with power mode, hotplug and driver loading.</source>
+            <translation>Modül ve sensör görünürlüğü güç modu, çalışırken takma ve sürücü yüklenmesiyle de değişebilir.</translation>
+        </message>
+        <message>
+            <source>Wi-Fi station statistics and kernel link quality. TX failed counts are link-layer counters.</source>
+            <translation>Wi-Fi istasyon istatistikleri ve çekirdek bağlantı kalitesi. TX failed sayıları bağlantı katmanı sayaçlarıdır.</translation>
+        </message>
+        <message>
+            <source>No wireless interfaces were visible.</source>
+            <translation>Görünür kablosuz arayüz yok.</translation>
+        </message>
+        <message>
+            <source>PipeWire graph snapshot. ERR is each node’s cumulative error/XRUN counter.</source>
+            <translation>PipeWire grafiği anlık görüntüsü. ERR, her düğümün birikimli hata/XRUN sayacıdır.</translation>
         </message>
 </context>
 </TS>
