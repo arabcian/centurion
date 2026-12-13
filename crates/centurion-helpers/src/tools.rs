@@ -2,6 +2,9 @@
 //! commands with fixed arguments (nothing comes from the request but the
 //! tool's name). Binaries must be root-owned in system directories.
 
+#[path = "runtime_trace.rs"]
+mod runtime_trace;
+
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -277,9 +280,69 @@ fn smart_json() -> Value {
     json!({"ok": true, "disks": rows})
 }
 
+// OCP Extended SMART reports bytes written to the physical media. Standard
+// NVMe SMART reports data units written, each representing 1000 × 512 bytes.
+// Parse exact integers and pass decimal strings across the Qt JSON boundary.
+fn unsigned_counter(value: &Value, key: &str) -> Option<u128> {
+    match value {
+        Value::Object(fields) => fields.iter().find_map(|(name, value)| {
+            let normalized = name.to_ascii_lowercase().replace(' ', "_");
+            if normalized == key {
+                value.as_u64().map(u128::from).or_else(|| value.as_str()?.parse().ok())
+            } else {
+                unsigned_counter(value, key)
+            }
+        }),
+        Value::Array(rows) => rows.iter().find_map(|v| unsigned_counter(v, key)),
+        _ => None,
+    }
+}
+
+fn write_amplification_counters() -> Value {
+    let Some(nvme) = bin("nvme") else { return json!({"ok": false, "error": "nvme-cli is required for automatic NVMe write counters."}); };
+    let mut rows = Vec::new();
+    let started = std::time::Instant::now();
+    let mut partial = false;
+    for dev in disks().into_iter().filter(|name| name.starts_with("/dev/nvme")) {
+        if started.elapsed() > Duration::from_secs(38) {
+            partial = true;
+            break;
+        }
+        let ctrl = dev.trim_start_matches("/dev/");
+        let (model, serial, cap) = nvme_identity(ctrl);
+        let id = disk_id(&model, cap.max(1), &serial);
+        let read_log = |args: &[&str]| serde_json::from_str::<Value>(&capture_split(&nvme, args, 3).0).ok();
+        let smart_host = read_log(&["smart-log", &dev, "-n", "0xffffffff", "-o", "json"])
+            .and_then(|log| unsigned_counter(&log, "data_units_written"))
+            .and_then(|units| units.checked_mul(512_000));
+        let ocp_nand = read_log(&["ocp", "smart-add-log", &dev, "-o", "json"])
+            .and_then(|log| unsigned_counter(&log, "physical_media_units_written"))
+            .filter(|&bytes| bytes > 0);
+        let (host, nand, scope) = if smart_host.is_some() && ocp_nand.is_some() {
+            (smart_host, ocp_nand, "ocp")
+        } else {
+            // Group 1 is a read-only fallback for drives exposing the standard
+            // Endurance Group Information log. Both fields are in billions of
+            // bytes and cover the same group, which may be part of the drive.
+            let group = read_log(&["endurance-log", &dev, "-g", "1", "-o", "json"]);
+            let group_bytes = |key| group.as_ref().and_then(|log| unsigned_counter(log, key))
+                .and_then(|units| units.checked_mul(1_000_000_000));
+            (group_bytes("data_units_written"), group_bytes("media_units_written"), "endurance_group_1")
+        };
+        let (_, after, _) = nvme_identity(ctrl);
+        if after != serial { continue; } // hotplug during the acquisitions
+        let id = if id.is_empty() { id } else { format!("{id}|{scope}") };
+        rows.push(json!({"dev": dev, "model": model, "id": id, "scope": scope,
+                         "host_bytes": host.map(|v| v.to_string()), "nand_bytes": nand.map(|v| v.to_string())}));
+    }
+    json!({"ok": true, "disks": rows, "partial": partial})
+}
+
 pub fn run(tool: &str) -> Value {
     let mut out = String::new();
     match tool {
+        "runtime_io_trace" | "runtime_latency_trace" | "runtime_usb_trace" => return runtime_trace::run(tool),
+        "runtime_ssd_writes" => return write_amplification_counters(),
         "dmidecode" => match bin("dmidecode") {
             Some(b) => section(&mut out, "dmidecode", &capture(&b, &[], 20)),
             None => missing(&mut out, "dmidecode", &[&PKG_DMIDECODE]),
@@ -463,5 +526,20 @@ mod tests {
         assert!(!id.contains("SERIAL"));
         assert!(disk_id("Model X", 512, " ").is_empty());
         assert!(disk_id("Model X", 0, "SERIAL-1").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod runtime_counter_tests {
+    use super::*;
+
+    #[test]
+    fn exact_nvme_counters_only() {
+        let counters = json!({"OCP SMART": {"Physical media units written": "18446744073709551616"},
+                              "data_units_written": 12345});
+        assert_eq!(unsigned_counter(&counters, "physical_media_units_written"), Some(1_u128 << 64));
+        assert_eq!(unsigned_counter(&counters, "data_units_written"), Some(12345));
+        assert_eq!(unsigned_counter(&json!({"physical_media_units_written": 1.5}), "physical_media_units_written"), None);
+        assert_eq!(unsigned_counter(&json!({"physical_media_units_written_slc": 422}), "physical_media_units_written"), None);
     }
 }

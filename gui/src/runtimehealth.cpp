@@ -1,13 +1,17 @@
 #include "runtimehealth.h"
 #include "diagsources.h"
+#include "privileged.h"
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QHostAddress>
+#include <QJsonArray>
 #include <QInputDialog>
 #include <QJsonObject>
 #include <QLineEdit>
@@ -20,6 +24,7 @@
 #include <QSet>
 #include <QStandardPaths>
 #include <QTimer>
+#include <QtEndian>
 #include <QVBoxLayout>
 #include <QWidget>
 #include <algorithm>
@@ -44,9 +49,29 @@ void record(Counts &result, const QString &key, const QString &value) {
     if (ok) result.insert(key, n);
 }
 
+QSet<int> cpuList(const QString &list) {
+    QSet<int> result;
+    for (const auto &range : list.split(',', Qt::SkipEmptyParts)) {
+        bool startOk = false, endOk = false;
+        const int start = range.section('-', 0, 0).toInt(&startOk);
+        const int end = range.section('-', -1).toInt(&endOk);
+        if (!startOk || !endOk || start < 0 || end < start || end >= 8192) continue;
+        for (int cpu = start; cpu <= end; ++cpu) result.insert(cpu);
+    }
+    return result;
+}
+
+struct IrqPlacement {
+    QSet<int> local, effective, allowed;
+    bool shared = false;
+};
+
 struct Sample {
     Counts counters;
     QStringList details;
+    QMap<QString, IrqPlacement> irqPlacement;
+    QMap<int, QString> cores;
+    bool irqBalance = false;
 };
 
 Sample storage() {
@@ -111,6 +136,28 @@ Sample storage() {
     return s;
 }
 
+QString eevdfEvidence() {
+    // Kallsyms addresses may be hidden. The symbol names are sufficient.
+    static const QString detected = [] {
+        QFile symbols("/proc/kallsyms");
+        if (!symbols.open(QIODevice::ReadOnly)) return QString();
+        for (;;) {
+            const auto line = symbols.readLine(512);
+            if (line.isEmpty()) break;
+            const auto parts = fields(QString::fromLatin1(line));
+            if (parts.size() != 3) continue;
+            const auto name = parts[2].section('.', 0, 0);
+            if (name == "pick_eevdf" || name == "entity_eligible") return parts[2];
+        }
+        return QString();
+    }();
+    if (!detected.isEmpty()) return QObject::tr("EEVDF fair scheduler detected from the running kernel symbol %1.").arg(detected);
+    const auto features = fields(read("/sys/kernel/debug/sched/features", 8192));
+    if (features.contains("PLACE_LAG") || features.contains("NO_PLACE_LAG"))
+        return QObject::tr("EEVDF fair scheduler detected from the running kernel’s PLACE_LAG feature.");
+    return QObject::tr("EEVDF could not be confirmed from the running kernel. Symbols or scheduler debug features may be hidden.");
+}
+
 QStringList schedulerConfig(const QString &config) {
     QStringList result;
     if (config.contains("CONFIG_SCHED_PDS=y")) result << QObject::tr("PDS selected in the running kernel configuration.");
@@ -121,8 +168,8 @@ QStringList schedulerConfig(const QString &config) {
             line.contains("SCHED_BMQ") || line.contains("SCHED_CLASS_EXT") || line.contains("SCHED_FAIR") ||
             line.startsWith("CONFIG_PREEMPT") || line.startsWith("CONFIG_SCHEDSTATS"))) result << line;
     }
-    if (!config.contains("CONFIG_SCHED_ALT=y") && config.contains("CONFIG_FAIR_GROUP_SCHED=y"))
-        result << QObject::tr("Fair scheduler configured. EEVDF depends on the kernel source.");
+    if (config.contains("CONFIG_SCHED_ALT=y") && !config.contains("CONFIG_SCHED_PDS=y") && !config.contains("CONFIG_SCHED_BMQ=y"))
+        result << QObject::tr("An alternate scheduler is configured. Its variant could not be identified.");
     return result;
 }
 
@@ -134,7 +181,8 @@ QString scheduler() {
     return QStringList{QObject::tr("Kernel %1").arg(read("/proc/sys/kernel/osrelease", 256)),
                        QObject::tr("sched_ext state   %1").arg(shown(read("/sys/kernel/sched_ext/state", 128))),
                        QObject::tr("sched_ext scheduler   %1").arg(shown(read("/sys/kernel/sched_ext/root/ops", 128))),
-                       QObject::tr("sched_schedstats   %1").arg(shown(read("/proc/sys/kernel/sched_schedstats", 128)))}
+                       QObject::tr("sched_schedstats   %1").arg(shown(read("/proc/sys/kernel/sched_schedstats", 128))),
+                       eevdfEvidence()}
         .join('\n');
 }
 
@@ -163,6 +211,22 @@ Sample interrupts() {
     QSet<QString> groups;
     for (const auto &domain : domains) if (!domain.isEmpty()) groups.insert(domain);
     const auto busy = irqBalanceRunning();
+    s.irqBalance = busy;
+    const auto online = cpuList(read("/sys/devices/system/cpu/online", 8192));
+    const auto reserved = cpuList(read("/sys/devices/system/cpu/isolated", 8192)) |
+                          cpuList(read("/sys/devices/system/cpu/nohz_full", 8192));
+    const auto allowed = online - reserved;
+    for (const auto &line : read("/proc/stat", 262144).split('\n')) {
+        const auto f = fields(line);
+        if (f.size() < 9 || !f[0].startsWith("cpu") || f[0].size() < 4) continue;
+        const auto id = f[0].mid(3);
+        const auto cpu = id.toInt();
+        s.cores[cpu] = read("/sys/devices/system/cpu/cpu" + id + "/topology/core_cpus_list", 256);
+        quint64 ticks = 0;
+        for (int i = 1; i <= 8; ++i) ticks += f[i].toULongLong();
+        s.counters["CPU" + id + " total ticks"] = ticks;
+        s.counters["CPU" + id + " idle ticks"] = f[4].toULongLong() + f[5].toULongLong();
+    }
     s.details << QObject::tr("irqbalance   %1").arg(busy ? QObject::tr("running") : QObject::tr("not observed"));
     if (busy) s.details << QObject::tr("irqbalance can overwrite manual IRQ placement.");
     if (!groups.isEmpty()) {
@@ -171,12 +235,16 @@ Sample interrupts() {
         s.details << QObject::tr("L3 CPU groups (shared cache)   %1").arg(groupList.join(" | "));
     }
     QMap<QString, QString> owners;
+    QMap<QString, QSet<int>> locality;
     const QDir pci("/sys/bus/pci/devices");
     for (const auto &device : pci.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         const auto base = pci.filePath(device) + '/';
         const auto driver = QFileInfo(base + "driver").symLinkTarget().section('/', -1);
-        for (const auto &irq : QDir(base + "msi_irqs").entryList(QDir::Files))
+        const auto local = cpuList(read(base + "local_cpulist", 8192));
+        for (const auto &irq : QDir(base + "msi_irqs").entryList(QDir::Files)) {
             owners.insert(irq, device + ' ' + driver);
+            locality.insert(irq, local);
+        }
     }
     for (const auto &line : lines.mid(1)) {
         const auto colon = line.indexOf(':');
@@ -192,6 +260,9 @@ Sample interrupts() {
         const auto base = "/proc/irq/" + id + '/';
         const auto requested = read(base + "smp_affinity_list", 256);
         const auto effective = read(base + "effective_affinity_list", 256);
+        if (!owner.isEmpty() && !requested.isEmpty())
+            s.irqPlacement.insert("IRQ " + id + ' ' + label,
+                {locality.value(id), cpuList(effective), allowed, read("/sys/kernel/irq/" + id + "/actions", 1024).contains(',')});
         s.details << QObject::tr("IRQ %1 %2   requested %3   effective %4").arg(id, label, shown(requested), shown(effective));
         for (qsizetype i = 0; i < cpus.size(); ++i) {
             record(s.counters, "IRQ " + id + ' ' + label + " / " + cpus[i], f[i]);
@@ -329,7 +400,7 @@ QString changes(const Sample &s, const Sample &previous, double seconds, int pag
     };
     for (auto it = s.counters.begin(); it != s.counters.end(); ++it) {
         const auto n = delta(it.key());
-        if (n && *n && (page != 0 || it.key().startsWith("PID "))) deltas.append({*n, it.key()});
+        if (n && *n && (page != 0 || it.key().startsWith("PID ")) && !it.key().endsWith(" ticks")) deltas.append({*n, it.key()});
     }
     std::sort(deltas.begin(), deltas.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
     QStringList lines;
@@ -376,10 +447,132 @@ QString changes(const Sample &s, const Sample &previous, double seconds, int pag
             const auto [count, group] = busiestGroups.value(irq);
             lines << QObject::tr("%1   %2% handled by L3 CPUs %3. Check whether its workload uses that group.")
                          .arg(irq).arg(100.0 * count / total, 0, 'f', 0).arg(group);
+            const auto placement = s.irqPlacement.value(irq);
+            if (total < 32 || placement.shared || placement.local.isEmpty()) continue;
+            auto candidates = placement.local & placement.allowed & cpuList(group);
+            if (candidates.isEmpty()) candidates = placement.local & placement.allowed;
+            QList<QPair<double, int>> ranked;
+            for (const int cpu : candidates) {
+                const QString id = QStringLiteral("CPU%1").arg(cpu);
+                const auto ticks = delta(id + " total ticks");
+                const auto idle = delta(id + " idle ticks");
+                if (ticks && *ticks && idle && *idle <= *ticks) ranked << qMakePair(1.0 - double(*idle) / *ticks, cpu);
+            }
+            std::sort(ranked.begin(), ranked.end());
+            QSet<QString> selectedCores;
+            QSet<int> selected;
+            for (const auto &[load, cpu] : ranked) {
+                Q_UNUSED(load);
+                const auto core = s.cores.value(cpu).isEmpty() ? QString::number(cpu) : s.cores.value(cpu);
+                if (selectedCores.contains(core)) continue;
+                selectedCores.insert(core);
+                selected.insert(cpu);
+                if (selected.size() >= 2) break;
+            }
+            if (!selected.isEmpty() && selected != placement.effective) {
+                auto ids = selected.values();
+                std::sort(ids.begin(), ids.end());
+                QStringList mask;
+                for (const int cpu : ids) mask << QString::number(cpu);
+                lines << QObject::tr("  Suggested CPU list %1, based on PCI locality and sampled CPU load.%2")
+                             .arg(mask.join(','), s.irqBalance ? QObject::tr(" irqbalance is active.") : QString());
+            }
+
         }
     }
     lines << QObject::tr("Changes over %1 s").arg(seconds, 0, 'f', 1);
     for (const auto &[n, key] : deltas.mid(0, 36)) lines << QStringLiteral("%1   +%2").arg(key).arg(n);
+    return lines.join('\n');
+}
+
+QStringList wirelessInterfaces() {
+    QStringList interfaces;
+    const QDir net("/sys/class/net");
+    for (const auto &name : net.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (QFileInfo::exists(net.filePath(name + "/phy80211")) || QFileInfo::exists(net.filePath(name + "/wireless")))
+            interfaces << name;
+    }
+    return interfaces;
+}
+
+QString ipv4Gateway(const QString &iface) {
+    QString gateway;
+    uint bestMetric = 0;
+    for (const auto &line : read("/proc/net/route", 32768).split('\n')) {
+        const auto f = fields(line);
+        if (f.size() < 8 || f[0] != iface || f[1] != "00000000" || f[7] != "00000000") continue;
+        bool addressOk = false, flagsOk = false, metricOk = false;
+        const auto address = f[2].toUInt(&addressOk, 16);
+        const auto flags = f[3].toUInt(&flagsOk, 16);
+        const auto metric = f[6].toUInt(&metricOk);
+        if (!addressOk || !flagsOk || !metricOk || !address || (flags & 3u) != 3u ||
+            (!gateway.isEmpty() && metric >= bestMetric)) continue;
+        bestMetric = metric;
+        gateway = QHostAddress(qFromBigEndian(address)).toString();
+    }
+    return gateway;
+}
+
+QString traceReport(const QJsonObject &reply, int page) {
+    const auto data = reply.value("report").toObject();
+    QStringList lines{QObject::tr("Trace capture · %1 s").arg(reply.value("seconds").toInt())};
+    QStringList enabled;
+    for (const auto &event : reply.value("events").toArray()) enabled << event.toString().section('/', -1);
+    lines << enabled.join(", ");
+    if (reply.value("truncated").toBool() || reply.value("overrun").toInteger() > 0)
+        lines << QObject::tr("The trace buffer dropped or truncated events. The results cover the available pairs only.");
+    const auto counts = [&](const char *key, const QString &title, const QString &unit, bool device) {
+        lines << title;
+        const auto rows = data.value(key).toArray();
+        for (const auto &v : rows) {
+            const auto row = v.toObject();
+            const auto detail = device ? row.value("device").toString() : row.value("detail").toString();
+            lines << QStringLiteral("  %1 · %2 · %3 %4").arg(row.value("task").toString(), detail)
+                         .arg(row.value("count").toInteger()).arg(unit);
+        }
+        if (rows.isEmpty()) lines << QObject::tr("  None observed.");
+    };
+    const auto timings = [&](const char *key, const QString &title) {
+        lines << title;
+        const auto rows = data.value(key).toArray();
+        for (const auto &v : rows) {
+            const auto row = v.toObject();
+            lines << QObject::tr("  %1 · worst observed %2 µs · %3 completions").arg(row.value("label").toString())
+                         .arg(row.value("max_us").toInteger()).arg(row.value("count").toInteger());
+        }
+        if (rows.isEmpty()) lines << QObject::tr("  No complete event pairs observed.");
+    };
+    if (page == 0) {
+        counts("writes", QObject::tr("Block writes by submitting thread and block device"), QObject::tr("bytes"), true);
+        counts("dirty", QObject::tr("Buffered writes by dirtying thread and backing device"), QObject::tr("dirty events"), true);
+        lines << QObject::tr("Writeback threads submit asynchronous I/O. Dirtied folios are reported separately and can be flushed later or to several devices.");
+    } else if (page == 2) {
+        timings("waits", QObject::tr("Runnable-to-running delay by thread"));
+        timings("work", QObject::tr("Kernel workqueue callbacks by elapsed execution time"));
+        counts("timers", QObject::tr("Observed timer expirations grouped by the thread that armed the timer"),
+               QObject::tr("expirations"), false);
+        counts("idle_sources", QObject::tr("IRQs and attributed timers within 1 ms of a CPU leaving idle"),
+               QObject::tr("events"), false);
+        lines << QObject::tr("Idle-exit proximity shows a correlation. Only timers armed and expired during this capture can be attributed.");
+    } else {
+        const auto events = data.value("usb").toArray();
+        for (const auto &v : events) {
+            const auto row = v.toObject();
+            const auto kind = row.value("event").toString();
+            const auto value = row.value("value").toString();
+            QString description;
+            if (kind == "status") description = QObject::tr("Runtime status %1").arg(value);
+            else if (kind == "suspend_request") description = value == "auto" ? QObject::tr("Autosuspend requested")
+                                                                            : QObject::tr("Runtime suspend requested");
+            else if (kind == "resume_request") description = QObject::tr("Runtime resume requested");
+            else description = QObject::tr("Runtime PM return %1").arg(value);
+            lines << QObject::tr("%1 s · %2 · %3").arg(row.value("seconds").toDouble(), 0, 'f', 3)
+                         .arg(row.value("device").toString(), description);
+        }
+        if (events.isEmpty()) lines << QObject::tr("No USB runtime power events observed during the capture.");
+        if (data.value("usb_events").toInt() > events.size()) lines << QObject::tr("Showing the first %1 USB events.").arg(events.size());
+        lines << QObject::tr("A request can be deferred or rejected. RPM_SUSPENDED confirms a runtime suspension where the kernel exports status events.");
+    }
     return lines.join('\n');
 }
 
@@ -393,11 +586,11 @@ public:
         picker_->addItems({tr("Storage and I/O"), tr("Scheduler and IRQs"), tr("Latency and wakeups"),
                            tr("Kernel changes"), tr("USB reliability"), tr("Wi-Fi link"), tr("PipeWire XRUNs")});
         auto *sample = new QPushButton(tr("Sample"));
-        auto *live = new QCheckBox(tr("Live"));
-        live->setToolTip(tr("Sample every five seconds while the page is visible."));
+        live_ = new QCheckBox(tr("Live"));
+        live_->setToolTip(tr("Sample every five seconds while the page is visible."));
         auto *timer = new QTimer(this);
         timer->setInterval(5000);
-        connect(live, &QCheckBox::toggled, timer, [timer](bool enabled) {
+        connect(live_, &QCheckBox::toggled, timer, [timer](bool enabled) {
             if (enabled) timer->start();
             else timer->stop();
         });
@@ -406,13 +599,19 @@ public:
             if (isVisible() && page != 3 && page != 4) refresh();
         });
         baseline_ = new QPushButton(tr("Save kernel baseline"));
-        ratio_ = new QPushButton(tr("SSD write amplification…"));
+        ratio_ = new QPushButton(tr("Measure SSD writes"));
+        manualRatio_ = new QPushButton(tr("Enter SSD counters…"));
+        trace_ = new QPushButton;
+        probe_ = new QPushButton(tr("Measure Wi-Fi packet loss…"));
         row->addWidget(picker_, 1);
         row->addWidget(sample);
-        row->addWidget(live);
+        row->addWidget(live_);
         row->addWidget(baseline_);
-        row->addWidget(ratio_);
         layout->addLayout(row);
+        auto *actions = new QHBoxLayout;
+        for (auto *button : {ratio_, manualRatio_, trace_, probe_}) actions->addWidget(button);
+        actions->addStretch();
+        layout->addLayout(actions);
         report_ = new QPlainTextEdit;
         report_->setReadOnly(true);
         report_->setMaximumBlockCount(2500);
@@ -420,7 +619,7 @@ public:
         connect(sample, &QPushButton::clicked, this, &RuntimeHealth::refresh);
         connect(picker_, &QComboBox::currentIndexChanged, this, [this](int page) {
             baseline_->setVisible(page == 3);
-            ratio_->setVisible(page == 0);
+            updateActions(page);
             prior_ = {};
             commandCounters_.clear();
             clock_.invalidate();
@@ -432,21 +631,157 @@ public:
             refresh();
             if (!error.isEmpty()) report_->appendPlainText(error);
         });
-        connect(ratio_, &QPushButton::clicked, this, &RuntimeHealth::writeAmplification);
+        connect(ratio_, &QPushButton::clicked, this, &RuntimeHealth::measureSsd);
+        connect(manualRatio_, &QPushButton::clicked, this, &RuntimeHealth::writeAmplification);
+        connect(trace_, &QPushButton::clicked, this, &RuntimeHealth::takeTrace);
+        connect(probe_, &QPushButton::clicked, this, &RuntimeHealth::probeWifi);
+        updateActions(0);
         baseline_->hide();
         report_->setPlainText(tr("Select a report and press Sample. Capture repeated samples to see counter changes."));
     }
 
     ~RuntimeHealth() override {
-        for (auto *process : findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) {
+        const auto processes = findChildren<QProcess *>(Qt::FindDirectChildrenOnly);
+        for (auto *process : processes) {
             process->disconnect(this);
             if (process->state() != QProcess::NotRunning) process->kill();
+        }
+        QElapsedTimer shutdown;
+        shutdown.start();
+        for (auto *process : processes) {
+            if (process->state() != QProcess::NotRunning)
+                process->waitForFinished(qMax(0, 1000 - int(shutdown.elapsed())));
         }
     }
 
 private:
     QString baselinePath() const {
         return diagsrc::stateDir() + "/runtime-kernel-baseline.json";
+    }
+
+    void updateActions(int page) {
+        ratio_->setVisible(page == 0);
+        manualRatio_->setVisible(page == 0);
+        probe_->setVisible(page == 5);
+        trace_->setVisible(page == 0 || page == 2 || page == 4);
+        if (page == 0) trace_->setText(tr("Trace writes (4 s)"));
+        else if (page == 2) trace_->setText(tr("Trace latency and timers (4 s)"));
+        else if (page == 4) trace_->setText(tr("Trace USB runtime power (10 s)"));
+    }
+
+    void savedResult(int page, const QString &result) {
+        measurements_[page] = result;
+        if (picker_->currentIndex() == page) report_->appendPlainText(result);
+    }
+
+    void refreshIfShown(int page) {
+        if (picker_->currentIndex() == page) refresh();
+    }
+
+    void takeTrace() {
+        const int page = picker_->currentIndex();
+        const QString name = page == 0 ? "runtime_io_trace" : page == 2 ? "runtime_latency_trace" :
+                             page == 4 ? "runtime_usb_trace" : QString();
+        if (name.isEmpty()) return;
+        trace_->setEnabled(false);
+        live_->setChecked(false);
+        report_->appendPlainText(tr("Starting trace capture. Reproduce the workload or USB transition now."));
+        privileged::run(privileged::helperPath("tune-helper"), {{"op", "tool"}, {"tool", name}}, this,
+                        [this, page](const privileged::Result &result) {
+            trace_->setEnabled(true);
+            if (result.ok() && page == 4) {
+                const auto path = diagsrc::stateDir() + "/runtime-usb-history.json";
+                auto history = diagsrc::loadJson(path).value("captures").toArray();
+                history.append(QJsonObject{{"at", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}, {"trace", result.json}});
+                while (history.size() > 5) history.removeFirst();
+                const auto error = diagsrc::saveJson(path, {{"captures", history}});
+                refreshIfShown(page);
+                if (!error.isEmpty() && picker_->currentIndex() == page)
+                    report_->appendPlainText(traceReport(result.json, page) + '\n' + error);
+                return;
+            }
+            savedResult(page, result.ok() ? traceReport(result.json, page)
+                                           : tr("Trace unavailable: %1").arg(result.message()));
+        });
+    }
+
+    void measureSsd() {
+        live_->setChecked(false);
+        ratio_->setEnabled(false);
+        report_->appendPlainText(tr("Reading NVMe SMART and OCP counters…"));
+        privileged::run(privileged::helperPath("tune-helper"), {{"op", "tool"}, {"tool", "runtime_ssd_writes"}}, this,
+                        [this](const privileged::Result &result) {
+            ratio_->setEnabled(true);
+            if (!result.ok()) {
+                savedResult(0, tr("SSD counters unavailable: %1").arg(result.message()));
+                return;
+            }
+            const QString path = diagsrc::stateDir() + "/runtime-ssd-writes.json";
+            QJsonObject baseline = diagsrc::loadJson(path);
+            QStringList output;
+            const auto disks = result.json.value("disks").toArray();
+            for (const auto &disk : disks) {
+                const auto row = disk.toObject();
+                const auto id = row.value("id").toString();
+                const auto scope = row.value("scope").toString() == "ocp" ? tr("OCP controller")
+                                                                       : tr("NVMe endurance group 1");
+                const auto label = row.value("dev").toString() + ' ' + row.value("model").toString();
+                bool hostOk = false, nandOk = false;
+                const auto host = row.value("host_bytes").toString().toULongLong(&hostOk);
+                const auto nand = row.value("nand_bytes").toString().toULongLong(&nandOk);
+                if (!hostOk || !nandOk || id.isEmpty() || !nand) {
+                    output << tr("%1 · automatic estimate unavailable. A stable controller identity and matching host and physical-media counters are required.").arg(label);
+                    continue;
+                }
+                const auto old = baseline.value(id).toObject();
+                bool prevHostOk = false, prevNandOk = false;
+                const auto prevHost = old.value("host_bytes").toString().toULongLong(&prevHostOk);
+                const auto prevNand = old.value("nand_bytes").toString().toULongLong(&prevNandOk);
+                if (!prevHostOk || !prevNandOk || host < prevHost || nand < prevNand) {
+                    output << tr("%1 · %2 baseline saved. Sample again after sustained host writes.").arg(label, scope);
+                } else if (host == prevHost || nand == prevNand) {
+                    output << tr("%1 · waiting for both host and media counters to advance.").arg(label);
+                    continue;
+                } else {
+                    output << tr("%1 · %2 · %3× over %4 host bytes and %5 physical-media bytes")
+                                  .arg(label, scope).arg(double(nand - prevNand) / double(host - prevHost), 0, 'f', 2)
+                                  .arg(host - prevHost).arg(nand - prevNand);
+                }
+                baseline.insert(id, QJsonObject{{"host_bytes", row.value("host_bytes")}, {"nand_bytes", row.value("nand_bytes")}});
+            }
+            if (disks.isEmpty()) output << tr("No NVMe controllers found.");
+            if (result.json.value("partial").toBool()) output << tr("The time limit was reached before every controller could be read.");
+            const auto error = diagsrc::saveJson(path, baseline);
+            if (!error.isEmpty()) output << error;
+            savedResult(0, output.join('\n'));
+        });
+    }
+
+    void probeWifi() {
+        const auto interfaces = wirelessInterfaces();
+        if (interfaces.isEmpty()) {
+            report_->appendPlainText(tr("No Wi-Fi interface is available to test."));
+            return;
+        }
+        live_->setChecked(false);
+        bool ok = true;
+        const auto iface = interfaces.size() == 1 ? interfaces.front() :
+            QInputDialog::getItem(this, tr("Wi-Fi packet loss"), tr("Wireless interface"), interfaces, 0, false, &ok);
+        if (!ok || iface.isEmpty()) return;
+        const auto target = QInputDialog::getText(this, tr("Wi-Fi packet loss"),
+            tr("Send five ICMP echo requests on %1. Enter a unicast IP address, such as your gateway. "
+               "Use a remote IP to test the path beyond Wi-Fi.").arg(iface), QLineEdit::Normal, ipv4Gateway(iface), &ok);
+        if (!ok) return;
+        const QHostAddress address(target.trimmed());
+        if (address.isNull() || address.isMulticast() || address.isLoopback() || address == QHostAddress::AnyIPv4 ||
+            address == QHostAddress::AnyIPv6 || address == QHostAddress::Broadcast ||
+            (!address.scopeId().isEmpty() && address.scopeId() != iface)) {
+            report_->appendPlainText(tr("Enter a valid unicast IP address for the selected wireless interface."));
+            return;
+        }
+        probe_->setEnabled(false);
+        report_->appendPlainText(tr("Measuring ICMP loss to %1 via %2…").arg(address.toString(), iface));
+        run("ping", {"-n", "-I", iface, "-c", "5", "-W", "1", "-w", "7", address.toString()});
     }
 
     void writeAmplification() {
@@ -511,6 +846,7 @@ private:
         auto path = QStandardPaths::findExecutable(program);
         if (path.isEmpty()) path = QStandardPaths::findExecutable(program, {"/usr/sbin", "/usr/bin", "/sbin", "/bin"});
         if (path.isEmpty()) {
+            if (program == "ping") probe_->setEnabled(true);
             report_->appendPlainText(tr("%1 is unavailable.").arg(program));
             return;
         }
@@ -521,19 +857,27 @@ private:
         env.insert("LC_ALL", "C");
         process->setProcessEnvironment(env);
         connect(process, &QProcess::finished, this, [this, process, id, program, args](int code, QProcess::ExitStatus status) {
-            if (generation_ == id) {
+            if (program == "ping") {
+                probe_->setEnabled(true);
+                const auto data = QString::fromLocal8Bit(process->readAll().left(8192)).trimmed();
+                if (status == QProcess::NormalExit && (code == 0 || code == 1) && data.contains("packet loss"))
+                    savedResult(5, tr("ICMP via %1 · %2\n%3\nICMP filtering can also cause missing replies.")
+                                      .arg(args.value(2), args.last(), data));
+                else savedResult(5, tr("Wi-Fi probe failed: %1").arg(data.isEmpty() ? process->errorString() : data));
+            } else if (generation_ == id) {
                 const auto data = QString::fromLocal8Bit(process->readAll().left(program == "zcat" ? 2097152 : 65536)).trimmed();
                 if (status == QProcess::NormalExit && code == 0 && !data.isEmpty()) report_->appendPlainText(commandReport(program, args, data));
                 else report_->appendPlainText(tr("%1 returned no usable data: %2").arg(QFileInfo(process->program()).fileName(), data));
             }
             process->deleteLater();
         });
-        connect(process, &QProcess::errorOccurred, this, [this, process, id](QProcess::ProcessError error) {
+        connect(process, &QProcess::errorOccurred, this, [this, process, id, program](QProcess::ProcessError error) {
             if (error != QProcess::FailedToStart) return;
-            if (generation_ == id) report_->appendPlainText(process->errorString());
+            if (program == "ping") { probe_->setEnabled(true); savedResult(5, process->errorString()); }
+            else if (generation_ == id) report_->appendPlainText(process->errorString());
             process->deleteLater();
         });
-        QTimer::singleShot(6000, process, [process] { if (process->state() != QProcess::NotRunning) process->kill(); });
+        QTimer::singleShot(program == "ping" ? 9000 : 6000, process, [process] { if (process->state() != QProcess::NotRunning) process->kill(); });
         process->start(path, args);
     }
 
@@ -555,6 +899,7 @@ private:
                 else if (QFileInfo::exists("/proc/config.gz")) run("zcat", {"/proc/config.gz"});
                 else report_->appendPlainText(tr("Running kernel configuration unavailable."));
             }
+            if (measurements_.contains(page)) report_->appendPlainText(measurements_.value(page));
             return;
         }
         if (page == 3) {
@@ -575,27 +920,33 @@ private:
             report_->setPlainText(lines.join('\n'));
         } else if (page == 4) {
             report_->setPlainText(usbEvents());
+            const auto history = diagsrc::loadJson(diagsrc::stateDir() + "/runtime-usb-history.json").value("captures").toArray();
+            for (qsizetype i = history.size(); i > 0; --i) {
+                const auto capture = history.at(i - 1).toObject();
+                report_->appendPlainText(tr("USB capture at %1").arg(capture.value("at").toString()) + '\n' +
+                                         traceReport(capture.value("trace").toObject(), page));
+            }
         } else if (page == 5) {
             report_->setPlainText(tr("Wi-Fi station statistics and kernel link quality. TX failed counts are link-layer counters."));
             const auto wireless = read("/proc/net/wireless", 8192);
             if (!wireless.isEmpty()) report_->appendPlainText(wireless);
-            const QDir net("/sys/class/net");
-            bool haveWireless = false;
-            for (const auto &name : net.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-                if (!QFileInfo::exists(net.filePath(name + "/phy80211")) && !QFileInfo::exists(net.filePath(name + "/wireless"))) continue;
-                haveWireless = true;
+            const auto interfaces = wirelessInterfaces();
+            for (const auto &name : interfaces) {
                 run("iw", {"dev", name, "link"});
                 run("iw", {"dev", name, "station", "dump"});
             }
-            if (!haveWireless) report_->appendPlainText(tr("No wireless interfaces were visible."));
+            if (interfaces.isEmpty()) report_->appendPlainText(tr("No wireless interfaces were visible."));
         } else {
             report_->setPlainText(tr("PipeWire graph snapshot. ERR is each node’s cumulative error/XRUN counter."));
             run("pw-top", {"-b", "-n", "1"});
         }
+        if (measurements_.contains(page)) report_->appendPlainText(measurements_.value(page));
     }
 
     QComboBox *picker_;
-    QPushButton *baseline_, *ratio_;
+    QCheckBox *live_;
+    QPushButton *baseline_, *ratio_, *manualRatio_, *trace_, *probe_;
+    QMap<int, QString> measurements_;
     QPlainTextEdit *report_;
     QElapsedTimer clock_;
     Sample prior_;
