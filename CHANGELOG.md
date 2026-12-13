@@ -132,6 +132,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   missing field or a counter going backwards is unknown, never 0. `CENTURION_FAST_SCAN` shortens only idle runs, with
   the full runs' settling, and only when a power reading exists. RAPL absent and a counter that did not move are no
   longer the same reading.
+- Calibration decisions (handover 05-08): a prediction check joins the model's quality history only from a complete
+  confirmation (both bookend references and every repeat measured, no OOM observation) of changes the model holds, or
+  from a complete, restored verification against the calibration's own references whose every change the model holds;
+  verify rows with a skipped key never join the design log. The confirmation contrast weighs runs by their quality and
+  a low-quality side is worth no more than its weight. A confirmation is read on the scale (metrics, levels, weights,
+  family gains) frozen before it; training still recomputes all rows. A global page-cache drop that fails ends the
+  storage phase instead of recording a warm-cache row as benchmark 7.
 - Optimizations: restoring some keys while a game runs no longer ends its session when the saved originals run out; a
   failed irqbalance or nvidia-powerd restart keeps its mark and is retried by the next restore (without holding the
   restore open). The pressure guard claims its keys under the tuning lock with the values written at that moment: a

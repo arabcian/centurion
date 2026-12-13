@@ -461,18 +461,29 @@ fn load_measured(mut counters: impl FnMut() -> Result<bench::VmCounters, String>
 /// One run of the IO phase: page cache dropped (the previous run's file pages must not serve
 /// this one's reads), then the storage suite on the measured disk.
 fn run_io(c: &Ctx) -> Result<Sample, String> {
-    if !calib::scoped_io_enabled() {
-        // Legacy benchmark 7: keep its original global cold-cache semantics.
+    cold_cache(calib::scoped_io_enabled(), || {
         unsafe { libc::sync(); }
-        let _ = std::fs::write("/proc/sys/vm/drop_caches", "3");
-        std::thread::sleep(Duration::from_millis(400));
-    }
+        std::fs::write("/proc/sys/vm/drop_caches", "3").map_err(|e| e.to_string())
+    })?;
     // Scoped benchmark 8: bench::io already uses posix_fadvise(DONTNEED)
     // for the benchmark's own file and O_DIRECT for random reads. No global
     // cache eviction; benchmark version 8 prevents merging with old rows.
     let mut s = Sample::new();
     bench::io(&c.dir, c.io_size, &mut s)?;
     Ok(s)
+}
+
+/// What a failed page-cache drop's error starts with: `Runner::run_once` ends the storage phase on it.
+const CACHE_DROP_FAILED: &str = "the page cache could not be dropped";
+
+/// The storage run's cold start. Benchmark 7 (global): the whole page cache is dropped first, and a
+/// drop that fails ends the run with an error - it used to be ignored, and a warm-cache run was
+/// recorded as a benchmark-7 row. Benchmark 8 (scoped, its own version and sessions): no global drop.
+fn cold_cache(scoped: bool, drop_all: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    if scoped { return Ok(()); }
+    drop_all().map_err(|e| format!("{CACHE_DROP_FAILED} ({e}): the global cold-cache storage benchmark cannot run"))?;
+    std::thread::sleep(Duration::from_millis(400));
+    Ok(())
 }
 
 /// One run of the DEV phase (battery): the devices settle into their idle power states, then the
@@ -868,9 +879,17 @@ fn metric_weights(refs: &[&Run], ms: &[Metric], prior: &BTreeMap<Metric, f64>) -
 /// Each row keeps its run's time (drift model) and weight.
 fn compute_rows(runs: &[Run], phase: Phase, sess: u64, kernel: &str, n_total: usize, meta: &Meta) -> Vec<Row> {
     if runs.len() < 4 { return Vec::new(); }
-    // Start temperature relative to the session's typical start in the same heat state.
-    let typical = |hot: bool| { let mut v: Vec<f64> = runs.iter().filter(|r| is_hot(&r.cfg) == hot).filter_map(|r| r.temp).collect(); calib::median(&mut v) };
-    let (t_cool, t_hot) = (typical(false), typical(true));
+    rows_on(&row_scale(runs, phase, meta), runs, phase, sess, kernel, n_total, meta)
+}
+
+/// What turns runs into rows (`compute_rows`): the metric vocabulary with each metric's reference
+/// level, its noise weight inside its family, and each objective's family gain. Frozen before a
+/// confirmation (`design_phase`), so the check reads its runs on the scale the model was trained
+/// on: recomputed over the whole session, the confirmation's own runs moved the weights and could
+/// push a metric under the 80 % gate, and the check compared another objective than the prediction.
+struct Scale { base: BTreeMap<Metric, f64>, wts: BTreeMap<Metric, f64>, gain: [f64; 4] }
+
+fn row_scale(runs: &[Run], phase: Phase, meta: &Meta) -> Scale {
     let row_src = if phase == Phase::Dev { calib::PowerSrc::Battery } else { meta.src };
     let refs: Vec<&Run> = runs.iter().filter(|r| r.cfg.is_empty()).collect();
     let base_runs: Vec<&Run> = if refs.len() >= 3 { refs.clone() } else { runs.iter().collect() };
@@ -891,10 +910,20 @@ fn compute_rows(runs: &[Run], phase: Phase, sess: u64, kernel: &str, n_total: us
     // Weights over the metrics this phase actually measured (the others are not in any row).
     let wts = metric_weights(&refs, &base.keys().copied().collect::<Vec<_>>(), &meta.sd[phase.idx()]);
     let gain = calib::family_counts(base.keys().copied()).map(calib::objective_gain);
+    Scale { base, wts, gain }
+}
+
+/// `runs` as rows on `scale`.
+fn rows_on(scale: &Scale, runs: &[Run], phase: Phase, sess: u64, kernel: &str, n_total: usize, meta: &Meta) -> Vec<Row> {
+    let Scale { base, wts, gain } = scale;
+    // Start temperature relative to the session's typical start in the same heat state.
+    let typical = |hot: bool| { let mut v: Vec<f64> = runs.iter().filter(|r| is_hot(&r.cfg) == hot).filter_map(|r| r.temp).collect(); calib::median(&mut v) };
+    let (t_cool, t_hot) = (typical(false), typical(true));
+    let row_src = if phase == Phase::Dev { calib::PowerSrc::Battery } else { meta.src };
     runs.iter().map(|r| {
         let mut complete = [true; 4];
         let mut fam: BTreeMap<(usize, &str), (f64, f64)> = BTreeMap::new();
-        for (m, b) in &base {
+        for (m, b) in base {
             let e = m.eps();
             let Some(&v) = r.s.get(m).filter(|v| v.is_finite() && **v + e > 0.0 && b + e > 0.0) else {
                 complete[obj_index(*m)] = false;
@@ -1233,6 +1262,11 @@ impl Runner<'_> {
             if let Some(path) = self.io_path { if let Err(e) = self.io.save(path) { eprintln!("\nwrite budget: {e} (the run's estimate stays charged)"); } }
         }
         self.restore_settled()?;
+        // The storage benchmark's cold start failed: every further run would fail the same way. The
+        // write reservation was settled above with what the run really wrote.
+        if let (Phase::Io, Err(e)) = (phase, &r) {
+            if e.starts_with(CACHE_DROP_FAILED) { self.dropped += 1; return Err(format!("storage phase stopped: {e}")); }
+        }
         // The power source changed while the run measured: part of it ran in another power context.
         // Thrown away; the next run waits for the source to come back (power_check).
         if let (Some(want), Some(now)) = (self.ac0, centurion_helpers::power::on_ac()) {
@@ -1935,17 +1969,28 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
                 let first = d.runs.len();
                 let models: Vec<_> = Goal::ALL.into_iter().filter_map(|g|
                     cal.phase_model(phase, goal_wts(g, phase)).map(|model| (g, model))).collect();
+                // The scale the model was trained on, frozen before the confirmation runs (`Scale`).
+                let scale = row_scale(&d.runs, phase, &d.meta);
+                let oom0 = rn.oom_uncertain.len();
                 d.exec(cal, rn, &none)?;
                 for r in 0..reps { for (cfg, _) in &uniq { d.exec(cal, rn, cfg)?; } if r % 2 == 1 && r + 1 < reps { d.exec(cal, rn, &none)?; } }
                 d.exec(cal, rn, &none)?;
+                // Training: every run of the session on its own scale, as before. The check: the
+                // confirmation's runs on the frozen scale, against their own references.
                 let rows = compute_rows(&d.runs, phase, sess, kernel, n_total, &d.meta);
+                let held = rows_on(&scale, d.runs.get(first..).unwrap_or_default(), phase, sess, kernel, n_total, &d.meta);
+                let clean = rn.oom_uncertain.len() == oom0;
                 let (mut checks, mut surprises) = (0u64, 0u64);
                 for (cfg, gs) in &uniq {
                     for (g, mu, sd) in gs {
                         let Some((_, model)) = models.iter().find(|(goal, _)| goal == g) else { continue };
                         let weights = std::array::from_fn(|o| if model.fits[o].is_some() { model.wts[o] } else { 0.0 });
-                        let Some((m, n, refs)) = confirmation_contrast(rows.get(first..).unwrap_or_default(), cfg, weights) else { continue };
-                        let sampling_var = model.noise().powi(2) * (1.0 / n as f64 + 1.0 / refs as f64);
+                        // A check only of a complete confirmation (every repeat of the candidate and both
+                        // bookend references measured, no OOM observation) of changes the model holds.
+                        let modelled = cfg.iter().all(|(k, _)| model.space.has(k));
+                        let Some((m, cand, refs)) = confirmation_contrast(&held, cfg, weights).filter(|(_, c, _)| clean && modelled && confirmation_complete(&held, cfg, reps, c.n)) else { continue };
+                        let n = cand.n;
+                        let sampling_var = model.noise().powi(2) * (1.0 / cand.worth + 1.0 / refs.worth);
                         let tol = 2.0 * (sd * sd + sampling_var).sqrt();
                         checks += 1;
                         if (m - mu).abs() > tol { surprises += 1; }
@@ -1972,20 +2017,39 @@ fn confirmation_cost(configs: usize, reps: usize) -> usize {
     2 + configs * reps + reps.saturating_sub(1) / 2
 }
 
-/// Compare only held-out measurements of the candidate and its contemporary reference.
-fn confirmation_contrast(rows: &[Row], cfg: &Cfg, weights: [f64; 4]) -> Option<(f64, usize, usize)> {
-    let mut sums = [0.0; 2];
-    let mut counts = [0usize; 2];
+/// Whether a confirmation block is complete for `cfg`: its first and last runs are measured
+/// references and `cfg` was measured in every one of its `reps` repeats (`measured`: its runs with a
+/// finite utility). An interruption, a run thrown away or a missing objective leaves it incomplete:
+/// no prediction check is recorded from it.
+fn confirmation_complete(held: &[Row], cfg: &Cfg, reps: usize, measured: usize) -> bool {
+    held.first().is_some_and(|r| r.cfg.is_empty()) && held.last().is_some_and(|r| r.cfg.is_empty())
+        && held.iter().filter(|r| &r.cfg == cfg).count() == reps && measured == reps
+}
+
+/// One side of a confirmation contrast: its quality-weighted mean and how many runs it is worth.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Side { mean: f64, n: usize, worth: f64 }
+
+/// Compare only held-out measurements of the candidate and its contemporary reference. Each side is
+/// the mean weighted by the runs' quality (`Row::w`: a disturbed run counts less); it was the plain
+/// mean, so a run kept at 20 % moved the check as much as a clean one. A side's `worth` is what its
+/// sampling variance is divided by: the effective count (Σw)²/Σw², but never more than Σw - one run
+/// at 0.2 has an effective count of 1 and would otherwise look as certain as a clean run. With every
+/// weight 1 both are the run count, as before.
+fn confirmation_contrast(rows: &[Row], cfg: &Cfg, weights: [f64; 4]) -> Option<(f64, Side, Side)> {
+    let mut acc = [(0.0f64, 0.0f64, 0.0f64, 0usize); 2];
     for row in rows {
         let side = if row.cfg.is_empty() { 0 } else if &row.cfg == cfg { 1 } else { continue };
         let utility: f64 = weights.iter().zip(row.y).filter(|(w, _)| **w != 0.0).map(|(w, y)| w * y).sum();
-        if utility.is_finite() {
-            sums[side] += utility;
-            counts[side] += 1;
+        let w = if row.w.is_finite() { row.w.max(0.0) } else { 0.0 };
+        if utility.is_finite() && w > 0.0 {
+            let a = &mut acc[side];
+            a.0 += w * utility; a.1 += w; a.2 += w * w; a.3 += 1;
         }
     }
-    let [refs, candidates] = counts;
-    (refs >= 2 && candidates > 0).then(|| (sums[1] / candidates as f64 - sums[0] / refs as f64, candidates, refs))
+    let side = |(s, w, w2, n): (f64, f64, f64, usize)| Side { mean: s / w, n, worth: (w * w / w2).min(w) };
+    let (refs, cand) = (side(acc[0]), side(acc[1]));
+    (refs.n >= 2 && cand.n > 0).then_some((cand.mean - refs.mean, cand, refs))
 }
 
 /// Record held-out prediction checks for subsequent progressive sessions.
@@ -3113,7 +3177,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
             }
         }
         // The runs join the design log when every change is a knob the model calibrates from the same reference.
-        if coverage_confirmed && context_confirmed && ended.is_none() && oom_events == 0 && ph == Phase::Idle && drifted.is_empty() && cfg.iter().all(|(k, _)| cal.refs.contains_key(k) && calib::phases_for(k, tune::find(k).map_or("", |t| t.group)).iter().any(|p| p.0 == Phase::Idle)) {
+        if coverage_confirmed && context_confirmed && ended.is_none() && oom_events == 0 && skipped.is_empty() && ph == Phase::Idle && drifted.is_empty() && cfg.iter().all(|(k, _)| cal.refs.contains_key(k) && calib::phases_for(k, tune::find(k).map_or("", |t| t.group)).iter().any(|p| p.0 == Phase::Idle)) {
             cal.put_session(ph, sess, rows.clone());
             stored = true;
         }
@@ -3147,17 +3211,21 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     // The prediction covers the main phase. Compare it to that phase alone
     // even when the overall verification also measured storage.
     let main_gain = paired_stats(&block_diffs(tagged[0].iter().map(|r| (r.round, r.b, r.u))));
+    let full = blocks == decided_at.unwrap_or(rounds) && tagged.len() == phases.len();
+    let complete = full && coverage_confirmed && context_confirmed && skipped.is_empty() && blocks >= 3 && ended.is_none() && oom_events == 0;
     if let (Some((k, mu, sd)), Some(observed)) = (pred, main_gain) {
         let uncertainty = observed.se.hypot(sd);
         let agree = (observed.mean - mu).abs() <= 2.0 * uncertainty;
-        cal.note_predcheck_in(sess, "verify", main.name(), goal.key(), mu, uncertainty, observed.mean);
-        println!("  model predicted  {mu:+.3} ± {sd:.3} for its {k} calibrated change(s) of {} in {} -> {}",
-                 cfg.len(), main.name(), if agree { "as predicted" } else { "outside the predicted interval" });
+        // Into the model's quality history only when it compares like with like (`predcheck_eligible`);
+        // the report line stays either way.
+        let eligible = predcheck_eligible(complete, restore_errors.is_empty(), &drifted, k, cfg.len());
+        if eligible { cal.note_predcheck_in(sess, "verify", main.name(), goal.key(), mu, uncertainty, observed.mean); }
+        println!("  model predicted  {mu:+.3} ± {sd:.3} for its {k} calibrated change(s) of {} in {} -> {}{}",
+                 cfg.len(), main.name(), if agree { "as predicted" } else { "outside the predicted interval" },
+                 if eligible { "" } else { " (not kept as a prediction check: incomplete, another reference or changes the model does not hold)" });
     }
     if stored { println!("  the runs joined the design log (every change is a calibrated knob)"); }
     else if !drifted.is_empty() { println!("  the runs stay out of the design log: {} differ(s) from the calibration's reference now", drifted.join(", ")); }
-    let full = blocks == decided_at.unwrap_or(rounds) && tagged.len() == phases.len();
-    let complete = full && coverage_confirmed && context_confirmed && skipped.is_empty() && blocks >= 3 && ended.is_none() && oom_events == 0;
     cal.verify.push(json!({"t": now(), "preset": name, "goal": goal.key(), "changes": cfg.len(), "rounds": blocks, "paired": true, "objectives": objectives,
                            "gain": [round3(um), round3(use_)], "ci95": gain.as_ref().map(|g| json!([round3(g.lo), round3(g.hi)])),
                            "phase": main.name(), "verification_v": centurion_helpers::abverify::VERSION, "weight_overrides": overrides, "weights": weights.to_json(), "verified_values": preset_values,
@@ -3185,6 +3253,15 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
 
 /// Fail closed: an incomplete ABBA, unverified key or a confidence interval
 /// touching zero is not evidence to apply a high-risk preset.
+/// Whether a verification's model check joins the prediction-check history (`predcheck`): the
+/// verification is complete (every block, same context, nothing skipped, no OOM event, not ended
+/// early), the machine was restored, the live references are the calibration's (`drifted` empty) and
+/// the model holds every change the preset makes (the prediction covered `modelled` of `changes`;
+/// the measurement always covers all of them). A negative result that meets all this is kept.
+fn predcheck_eligible(complete: bool, restored: bool, drifted: &[String], modelled: usize, changes: usize) -> bool {
+    complete && restored && drifted.is_empty() && modelled == changes && changes > 0
+}
+
 /// `oom_events`: OOM kills on either side and uncertain OOM observations (`Runner::oom_uncertain`).
 fn verification_passes(blocks: usize, skipped: &[String], lower_bound: f64, oom_events: usize) -> bool {
     blocks >= 3 && skipped.is_empty() && lower_bound.is_finite() && lower_bound > 0.0 && oom_events == 0
@@ -4061,11 +4138,84 @@ mod tests {
         for (r, v) in rows.iter_mut().zip([99.0, 2.0, 5.0, 4.0, f64::NAN]) {
             r.y = [v, f64::NAN, f64::NAN, f64::NAN];
         }
-        assert_eq!(confirmation_contrast(&rows[1..], &cfg, [1.0, 0.0, 0.0, 0.0]), Some((2.0, 1, 2)));
+        let side = |mean: f64, n: usize| Side { mean, n, worth: n as f64 };
+        assert_eq!(confirmation_contrast(&rows[1..], &cfg, [1.0, 0.0, 0.0, 0.0]), Some((2.0, side(5.0, 1), side(3.0, 2))));
         assert_eq!(confirmation_contrast(&rows[1..], &cfg, [1.0, 1.0, 0.0, 0.0]), None);
         assert_eq!(confirmation_contrast(&rows[2..], &cfg, [1.0, 0.0, 0.0, 0.0]), None);
         assert_eq!(confirmation_cost(4, 2), 10);
         assert_eq!(confirmation_cost(4, 3), 15);
+    }
+    // ── 13 December handover, items 05-08 ──
+    fn urow(cfg: &Cfg, u: f64, w: f64) -> Row { Row { cfg: cfg.clone(), y: [u, f64::NAN, f64::NAN, f64::NAN], w, ..Default::default() } }
+    #[test]
+    fn h05_only_complete_like_for_like_checks_are_kept() {
+        let c = vec![("cpu.test".to_string(), "on".to_string())];
+        let none: Cfg = Vec::new();
+        // Reference, two repeats, interior reference, reference: complete for 2 repeats.
+        let held = vec![urow(&none, 0.0, 1.0), urow(&c, 0.1, 1.0), urow(&c, 0.1, 1.0), urow(&none, 0.0, 1.0)];
+        assert!(confirmation_complete(&held, &c, 2, 2));
+        // Interrupted after the second block / a run thrown away: the closing reference or a repeat is missing.
+        assert!(!confirmation_complete(&held[..3], &c, 2, 2), "no closing reference");
+        assert!(!confirmation_complete(&[held[0].clone(), held[1].clone(), held[3].clone()], &c, 2, 1), "a repeat thrown away");
+        assert!(!confirmation_complete(&held, &c, 2, 1), "a repeat without the objective");
+        // Verify: a skipped key, another reference or a change the model does not hold keep the history as it is.
+        assert!(predcheck_eligible(true, true, &[], 3, 3));
+        assert!(!predcheck_eligible(false, true, &[], 3, 3), "incomplete (interrupted, skipped key, context changed)");
+        assert!(!predcheck_eligible(true, false, &[], 3, 3), "restore failed");
+        assert!(!predcheck_eligible(true, true, &["cpu.epp".into()], 3, 3), "another reference");
+        assert!(!predcheck_eligible(true, true, &[], 2, 3), "one change outside the model");
+        // A complete, like-for-like but negative result is kept.
+        let mut cal = Calibration::default();
+        let before = cal.predcheck.len();
+        if predcheck_eligible(true, true, &[], 1, 1) { cal.note_predcheck_in(1, "verify", "idle", "gaming", 0.05, 0.01, -0.04); }
+        assert_eq!(cal.predcheck.len(), before + 1);
+    }
+    #[test]
+    fn h06_weighted_contrast_and_honest_worth() {
+        let c = vec![("cpu.test".to_string(), "on".to_string())];
+        let none: Cfg = Vec::new();
+        let w1 = [1.0, 0.0, 0.0, 0.0];
+        // Same side utilities 0 and 1 at weights 1 and 0.2: mean 1/6.
+        let rows = vec![urow(&none, 0.0, 1.0), urow(&none, 0.0, 1.0), urow(&c, 0.0, 1.0), urow(&c, 1.0, 0.2)];
+        let (m, cand, refs) = confirmation_contrast(&rows, &c, w1).unwrap();
+        assert!((m - 1.0 / 6.0).abs() < 1e-12 && (cand.mean - 1.0 / 6.0).abs() < 1e-12 && refs.mean == 0.0);
+        // Effective count (Σw)²/Σw² = 1.38, capped at Σw = 1.2.
+        assert!((cand.worth - 1.2).abs() < 1e-12, "{}", cand.worth);
+        // One low-quality candidate: effective count 1, but it is worth only its weight.
+        let one = vec![urow(&none, 0.0, 1.0), urow(&none, 0.0, 1.0), urow(&c, 0.3, 0.2)];
+        let (_, cand, _) = confirmation_contrast(&one, &c, w1).unwrap();
+        assert!((cand.worth - 0.2).abs() < 1e-12, "a 20 % run is no clean run: {}", cand.worth);
+        // All weights 1: the old plain means and counts.
+        let clean = vec![urow(&none, 0.0, 1.0), urow(&c, 0.2, 1.0), urow(&c, 0.4, 1.0), urow(&none, 0.1, 1.0)];
+        let (m, cand, refs) = confirmation_contrast(&clean, &c, w1).unwrap();
+        assert!((m - 0.25).abs() < 1e-12);
+        assert_eq!((cand.n, cand.worth, refs.n, refs.worth), (2, 2.0, 2, 2.0));
+    }
+    #[test]
+    fn h07_the_check_reads_the_trained_scale() {
+        // Training: 10 full runs, the heap metric in 8 of them (80 %: in the vocabulary).
+        let c = vec![("vm.a".to_string(), "1".to_string())];
+        let mk = |cfg: Cfg, i: usize, alloc: bool| Run { cfg, s: { let mut s: Sample = [(Metric::FrameMedUs, 100.0), (Metric::CpuSingle, 100.0)].into_iter().collect(); if alloc { s.insert(Metric::AllocMs, 5.0); } s },
+                                                    order: i, t: i as u64, w: 1.0, temp: None, full: true };
+        let mut runs: Vec<Run> = (0..10).map(|i| mk(if i % 2 == 1 { c.clone() } else { Vec::new() }, i, i < 8)).collect();
+        let scale = row_scale(&runs, Phase::Idle, &meta());
+        assert!(scale.base.contains_key(&Metric::AllocMs));
+        // The confirmation's runs lack it: recomputed over everything it would fall under the 80 % gate.
+        for i in 10..14 { runs.push(mk(if i % 2 == 1 { c.clone() } else { Vec::new() }, i, false)); }
+        assert!(!row_scale(&runs, Phase::Idle, &meta()).base.contains_key(&Metric::AllocMs), "the moving scale changed the objective");
+        // On the frozen scale the confirmation's throughput objective is incomplete: no check, no surprise.
+        let held = rows_on(&scale, &runs[10..], Phase::Idle, 1, "", 14, &meta());
+        assert!(held.iter().all(|r| r.y[1].is_nan()), "{:?}", held.iter().map(|r| r.y).collect::<Vec<_>>());
+        assert!(confirmation_contrast(&held, &c, [0.0, 1.0, 0.0, 0.0]).is_none());
+        assert!(confirmation_contrast(&held, &c, [1.0, 0.0, 0.0, 0.0]).is_some(), "the latency objective is still checked");
+    }
+    #[test]
+    fn h08_a_failed_global_cache_drop_ends_the_storage_run() {
+        let e = cold_cache(false, || Err("Read-only file system (os error 30)".into())).unwrap_err();
+        assert!(e.starts_with(CACHE_DROP_FAILED), "{e}");
+        let mut called = false;
+        assert!(cold_cache(true, || { called = true; Ok(()) }).is_ok());
+        assert!(!called, "benchmark 8 never drops the global cache");
     }
 
     #[test]
