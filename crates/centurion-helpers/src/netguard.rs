@@ -937,6 +937,13 @@ fn nflog_open() -> io::Result<OwnedFd> {
     Ok(fd)
 }
 
+/// Calls `f(hook, payload)` for every logged packet of one datagram, in order, straight from the receive buffer.
+fn nflog_each(buf: &[u8], mut f: impl FnMut(u8, &[u8])) {
+    nl_each(buf, |ty, p| if ty == NFUL_PACKET {
+        if let Some((hook, payload)) = nflog_packet(p) { f(hook, payload); }
+    });
+}
+
 /// (netfilter hook, payload) of an NFULNL_MSG_PACKET message body.
 fn nflog_packet(p: &[u8]) -> Option<(u8, &[u8])> {
     let (mut a, mut hook, mut payload) = (p.get(4..)?, None, None);
@@ -1609,11 +1616,7 @@ pub fn run_daemon() -> i32 {
         if fds[3].revents != 0 {
             for _ in 0..64 {
                 let Some(Ok(n)) = g.nflog.as_ref().map(|f| nl_recv(f, &mut buf, libc::MSG_DONTWAIT)) else { break };
-                let mut pkts: Vec<(u8, Vec<u8>)> = Vec::new();
-                nl_each(&buf[..n], |ty, p| if ty == NFUL_PACKET {
-                    if let Some((hook, payload)) = nflog_packet(p) { pkts.push((hook, payload.to_vec())); }
-                });
-                for (hook, p) in pkts { g.firewall_blocked(&p, hook); }
+                nflog_each(&buf[..n], |hook, payload| g.firewall_blocked(payload, hook));
             }
         }
         if fds[4].revents != 0 {
@@ -2764,6 +2767,27 @@ mod tests {
         nl_attr(&mut body, NFULA_PAYLOAD, &[0x45, 1, 2]);
         assert_eq!(nflog_packet(&body), Some((3, &[0x45u8, 1, 2][..])));
         assert_eq!(nflog_packet(&[0, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn nflog_datagram_visits_packets_in_order() {
+        let packet = |hook: u8, payload: &[u8]| {
+            let mut body = vec![0, 0, 0x4c, 0x50];
+            nl_attr(&mut body, NFULA_PACKET_HDR, &[8, 0, hook, 0]);
+            nl_attr(&mut body, NFULA_PAYLOAD, payload);
+            nl_msg(NFUL_PACKET, 0, &body)
+        };
+        let seen = |buf: &[u8]| { let mut v = Vec::new(); nflog_each(buf, |hook, p| v.push((hook, p.to_vec()))); v };
+        assert!(seen(&[]).is_empty());
+        let mut buf = packet(1, &[0x45, 1]);
+        buf.extend(nl_msg(NFUL_PACKET, 0, &[0, 0, 0, 0]));  // no header or payload: skipped
+        buf.extend(nl_msg(NLMSG_DONE, 0, &[0; 4]));         // another type: skipped
+        buf.extend(packet(3, &[0x60, 2, 3]));
+        buf.extend(packet(1, &[0x45, 4]));
+        assert_eq!(seen(&buf), [(1, vec![0x45, 1]), (3, vec![0x60, 2, 3]), (1, vec![0x45, 4])]);
+        let mut cut = packet(1, &[0x45, 1]);
+        cut.extend(&packet(3, &[0x60])[..20]);  // a truncated last message ends the datagram
+        assert_eq!(seen(&cut), [(1, vec![0x45, 1])]);
     }
 
     #[test]
