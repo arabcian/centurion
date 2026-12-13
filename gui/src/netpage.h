@@ -22,6 +22,7 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <QPointer>
+#include <QSet>
 #include <QWidget>
 #include <functional>
 
@@ -147,6 +148,7 @@ private:
     QListWidget *wl_;
     QListWidget *apps_;  // native Linux programs kept off the internet (netguard block_apps)
     QStringList blacklist_;
+    QSet<QString> blacklistIndex_;  // blacklist_ for exact lookups, rebuilt only when the list changes
     QTimer *timer_;
     QFileSystemWatcher *watch_;
     QJsonArray connData_;

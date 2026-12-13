@@ -1275,6 +1275,7 @@ void NetPage::applyStatus(const QJsonObject &s) {
         it.value()->setText(0, QStringLiteral("%1  (%2)").arg(it.key()).arg(it.value()->childCount()));
         it.value()->setExpanded(open.contains(it.key()));
     }
+    blacklistIndex_ = QSet<QString>(blacklist_.cbegin(), blacklist_.cend());
 
     QStringList lines;
     if (running) {
@@ -1440,7 +1441,6 @@ void NetPage::showConns() {
     const QString needle = filter_->text().trimmed();
     const QString keep = conns_->currentItem() && conns_->currentItem()->isSelected() ? conns_->currentItem()->data(0, KeyRole).toString() : QString();
     const int scroll = conns_->verticalScrollBar()->value();
-    const QStringList &black = blacklist_;
     const int sortColumn = conns_->header()->sortIndicatorSection();
     const Qt::SortOrder sortOrder = conns_->header()->sortIndicatorOrder();
     conns_->setUpdatesEnabled(false);
@@ -1472,7 +1472,7 @@ void NetPage::showConns() {
         it->setToolTip(0, exe + QStringLiteral("\n") + (str(c,"process_start_ticks").isEmpty() ? tr("Process lifetime unknown") : tr("Recorded process start ticks: %1").arg(str(c,"process_start_ticks"))));
         it->setToolTip(1, str(c,"socket_cookie").isEmpty() ? tr("Socket cookie unavailable") : tr("Recorded socket cookie: %1").arg(str(c,"socket_cookie")));
         const bool isWine = c.value(QLatin1String("wine")).toBool();
-        const bool bl = c.value(QLatin1String("bl")).toBool() || black.contains(remote);
+        const bool bl = c.value(QLatin1String("bl")).toBool() || blacklistIndex_.contains(remote);
         if (bl || isWine) {
             const QColor col(QLatin1String(bl ? theme::DANGER : theme::PURPLE));
             for (int k = 0; k < 7; ++k) it->setForeground(k, col);
