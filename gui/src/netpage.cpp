@@ -1521,6 +1521,12 @@ void NetPage::readLog(bool announce) {
         if (!f.isOpen()) { tabs_->setTabText(1, QStringLiteral("Blocked")); return; }
     }
     f.seek(logPos_);
+    // First fold the new lines into one light record per program|destination (hits, newest sighting),
+    // then build or move rows only for the MAX_BLOCK_ROWS newest of them: a large first read or a backlog
+    // after rotation creates no rows that the cap would delete again.
+    struct Seen { qint64 seq = 0; int hits = 0; QString when, exe, dst, dest, host; };
+    QHash<QString, Seen> seen;
+    qint64 seq = 0;
     int fresh = 0;
     QString first;
     while (!f.atEnd()) {
@@ -1531,26 +1537,38 @@ void NetPage::readLog(bool announce) {
         const QString exe = str(o, "exe"), dst = str(o, "dst");
         if (exe.isEmpty() || dst.isEmpty()) continue;
         const QString dest = str(o, "proto").toUpper() + QLatin1Char(' ') + endpoint(dst, o.value(QLatin1String("dport")).toInt());
-        const QString key = exe + QLatin1Char('|') + dest;
-        const QString when = QDateTime::fromSecsSinceEpoch(o.value(QLatin1String("ts")).toInteger()).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        Seen &e = seen[exe + QLatin1Char('|') + dest];
+        if (!e.hits++) { e.exe = exe; e.dst = dst; e.dest = dest; e.host = str(o, "host"); }
+        e.seq = ++seq;
+        e.when = QDateTime::fromSecsSinceEpoch(o.value(QLatin1String("ts")).toInteger()).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        if (!fresh++) first = baseName(exe) + QStringLiteral(" → ") + dest;
+    }
+    QList<QHash<QString, Seen>::const_iterator> order;
+    order.reserve(seen.size());
+    for (auto e = seen.cbegin(); e != seen.cend(); ++e) order.append(e);
+    std::sort(order.begin(), order.end(), [](const auto &a, const auto &b) { return a->seq > b->seq; });  // newest first
+    if (order.size() > MAX_BLOCK_ROWS) order.resize(MAX_BLOCK_ROWS);
+    for (auto e = order.crbegin(); e != order.crend(); ++e) {  // oldest of the kept ones first: the newest ends on top
+        const QString &key = (*e).key();
+        const Seen &v = (*e).value();
         QTreeWidgetItem *it = rows_.value(key);
         if (!it) {
-            it = new QTreeWidgetItem({when, baseName(exe), dest, str(o, "host"), QStringLiteral("1")});
-            it->setData(0, ExeRole, exe);
-            it->setData(0, IpRole, dst);
-            it->setToolTip(1, exe);
+            it = new QTreeWidgetItem({v.when, baseName(v.exe), v.dest, v.host, QString::number(v.hits)});
+            it->setData(0, KeyRole, key);
+            it->setData(0, ExeRole, v.exe);
+            it->setData(0, IpRole, v.dst);
+            it->setToolTip(1, v.exe);
             rows_.insert(key, it);
         } else {
             blocked_->takeTopLevelItem(blocked_->indexOfTopLevelItem(it));
-            it->setText(0, when);
-            it->setText(4, QString::number(it->text(4).toInt() + 1));
+            it->setText(0, v.when);
+            it->setText(4, QString::number(it->text(4).toInt() + v.hits));
         }
         blocked_->insertTopLevelItem(0, it);  // newest first
-        if (!fresh++) first = baseName(exe) + QStringLiteral(" → ") + dest;
     }
     while (blocked_->topLevelItemCount() > MAX_BLOCK_ROWS) {
         QTreeWidgetItem *old = blocked_->takeTopLevelItem(blocked_->topLevelItemCount() - 1);
-        rows_.remove(rows_.key(old));
+        rows_.remove(old->data(0, KeyRole).toString());
         delete old;
     }
     tabs_->setTabText(1, rows_.isEmpty() ? QStringLiteral("Blocked") : QStringLiteral("Blocked (%1)").arg(rows_.size()));
