@@ -293,7 +293,11 @@ impl Config {
         let blacklist: Vec<Net> = list("blacklist", MAX_BLACKLIST)?.into_iter().enumerate()
             .map(|(idx, entry)| Net::parse(entry).ok_or_else(|| format!("{CONF_FILE}: invalid blacklist entry {}", idx + 1)))
             .collect::<Result<_, _>>()?;
-        let have: HashSet<String> = blacklist.iter().map(Net::to_string).collect();
+        // Labels are kept only for listed entries; without any labels there is nothing to look up.
+        let labeled = |key: &str| v[key].as_object().is_some_and(|m| !m.is_empty());
+        let have: HashSet<String> = if labeled("labels") || labeled("shared_labels") {
+            blacklist.iter().map(Net::to_string).collect()
+        } else { HashSet::new() };
         let labels = v["labels"].as_object().map(|m| m.iter().filter(|(k, _)| have.contains(*k))
             .filter_map(|(k, l)| Some((k.clone(), l.as_str()?.to_owned()))).collect()).unwrap_or_default();
         let shared = v["shared_labels"].as_object().map(|m| m.iter().filter(|(k, _)| have.contains(*k))
@@ -2714,6 +2718,26 @@ mod tests {
                 assert_eq!(new.to_string(), old.to_string());
             }
         }
+    }
+
+    #[test]
+    fn labels_are_kept_only_for_listed_entries() {
+        let c = Config::from_json(&json!({"blacklist": ["192.0.2.1", "10.1.2.3/8", "2001:db8::/32"],
+            "labels": {"192.0.2.1": "a", "10.0.0.0/8": "b", "10.1.2.3/8": "c", "198.51.100.1": "d", "2001:db8::/32": 7},
+            "shared_labels": {"192.0.2.1": ["x", ""], "203.0.113.1": ["y"]}})).unwrap();
+        assert_eq!(c.labels, HashMap::from([("192.0.2.1".to_owned(), "a".to_owned()), ("10.0.0.0/8".to_owned(), "b".to_owned())]));
+        assert_eq!(c.shared, HashMap::from([("192.0.2.1".to_owned(), vec!["x".to_owned(), String::new()])]));
+        let shared_only = Config::from_json(&json!({"blacklist": ["192.0.2.1"], "labels": {}, "shared_labels": {"192.0.2.1": ["x"]}})).unwrap();
+        assert!(shared_only.labels.is_empty() && shared_only.shared.len() == 1);
+        for unlabeled in [json!({"blacklist": ["192.0.2.1"]}), json!({"blacklist": ["192.0.2.1"], "labels": {}, "shared_labels": {}}),
+                          json!({"blacklist": ["192.0.2.1"], "labels": null, "shared_labels": []})] {
+            let c = Config::from_json(&unlabeled).unwrap();
+            assert!(c.labels.is_empty() && c.shared.is_empty() && c.blacklisted("192.0.2.1".parse().unwrap()));
+            assert_eq!(c.revision(), Config::from_json(&json!({"blacklist": ["192.0.2.1"]})).unwrap().revision());
+        }
+        let over = vec!["192.0.2.1"; MAX_BLACKLIST + 1];
+        assert!(Config::from_json(&json!({"blacklist": over})).is_err());
+        assert!(Config::from_json(&json!({"blacklist": over, "labels": {"192.0.2.1": "a"}})).is_err());
     }
 
     #[test]
