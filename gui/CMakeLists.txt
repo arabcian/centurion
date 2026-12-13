@@ -574,6 +574,17 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-klogpage-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
     add_test(NAME klogpage COMMAND centurion-klogpage-test)
     set_tests_properties(klogpage PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    # NetPage against a fake netguard-helper the test writes into its helper directory.
+    add_executable(centurion-netpage-test tests/netpage_test.cpp src/netpage.cpp src/netpage.h
+        src/blacklistmodel.h src/blocklog.cpp src/blocklog.h src/consolelog.cpp src/blocklistsubs.cpp src/blocklistsubs.h
+        src/charts.cpp src/charts.h src/diagsources.cpp src/netfirewall.cpp src/netfirewall.h src/netrules.cpp
+        src/netlookup.cpp src/netlookup.h src/theme.cpp src/theme.h src/unlock.h src/klogview.cpp src/eventinfo.cpp
+        src/privileged.cpp src/operationevents.h src/traffic.cpp)
+    target_link_libraries(centurion-netpage-test PRIVATE Qt6::Widgets Qt6::Network Qt6::DBus)
+    target_compile_definitions(centurion-netpage-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="${CMAKE_CURRENT_BINARY_DIR}/netpage-test-helpers"
+        CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)
+    add_test(NAME netpage COMMAND centurion-netpage-test)
+    set_tests_properties(netpage PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     add_executable(centurion-klogview-test tests/klogview_test.cpp src/klogview.cpp src/klogview.h)
     target_link_libraries(centurion-klogview-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-klogview-test PRIVATE QT_NO_KEYWORDS)

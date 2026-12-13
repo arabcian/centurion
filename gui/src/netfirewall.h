@@ -23,6 +23,7 @@ public:
     void previewConnection(const QJsonObject &record = {});
     /// Services other machines can reach now ("SSH: tcp 22"), named when inbound is about to be blocked.
     void setExposed(const QStringList &services) { exposed_ = services; }
+    const QStringList &exposed() const { return exposed_; }
     /// The answer of {"op":"fw_inspect"}: fills the hit counters and opens the report.
     void showInspection(const QJsonObject &report);
 

@@ -932,7 +932,11 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     });
     connect(filter_, &QLineEdit::textChanged, this, [this] { filterConns(); });
     connect(listening_, &QCheckBox::toggled, this, [this] { filterConns(); });
-    connect(tabs_, &QTabWidget::currentChanged, this, &NetPage::poll);
+    connect(tabs_, &QTabWidget::currentChanged, this, [this] {
+        drawConns();  // what was received already, before the next answer
+        showPorts();
+        poll();
+    });
     connect(bAll, &QPushButton::clicked, this, [this] {
         const auto generation = connViewGeneration_, request = ++connRootGeneration_;
         const auto started = wifiBootTick();
@@ -1425,9 +1429,17 @@ QJsonObject NetPage::curConn() const {
     return it->data(0, KeyRole).toString() == connectionKey(c) ? c : QJsonObject();
 }
 
+void NetPage::showConns() {
+    ++connVersion_;
+    drawConns();
+    showPorts();
+}
+
 /// Rebuilds the connection rows from connData_ (every connection, listening sockets too); the filter and
 /// the "listening" switch only hide rows (filterConns).
-void NetPage::showConns() {
+void NetPage::drawConns() {
+    if (!isVisible() || tabs_->currentIndex() != 0 || connsDrawn_ == connVersion_) return;
+    connsDrawn_ = connVersion_;
     loadTraffic();
     const QString keep = conns_->currentItem() && conns_->currentItem()->isSelected() ? conns_->currentItem()->data(0, KeyRole).toString() : QString();
     const int scroll = conns_->verticalScrollBar()->value();
@@ -1487,7 +1499,6 @@ void NetPage::showConns() {
     filterConns(true, keep);
     conns_->verticalScrollBar()->setValue(scroll);
     conns_->setUpdatesEnabled(true);
-    showPorts();
 }
 
 /// Applies the filter text and the "listening" switch to the rows as they are, and the status line.
@@ -2610,14 +2621,18 @@ static QPair<int, int> ephemeralPorts() {
 void NetPage::showPorts() {
     if (!ports_) return;
     static const QPair<int, int> eph = ephemeralPorts();
+    const bool draw = isVisible() && tabs_->currentIndex() == portsTab_ && portsDrawn_ != connVersion_;
+    if (draw) portsDrawn_ = connVersion_;
     // Rebuilt every 3 s: keep the selected row and the scroll position.
-    const QString keep = ports_->currentItem() && ports_->currentItem()->isSelected() ? ports_->currentItem()->data(0, KeyRole).toString() : QString();
+    const QString keep = draw && ports_->currentItem() && ports_->currentItem()->isSelected() ? ports_->currentItem()->data(0, KeyRole).toString() : QString();
     const int scroll = ports_->verticalScrollBar()->value();
     const int sortColumn = ports_->header()->sortIndicatorSection();
     const Qt::SortOrder sortOrder = ports_->header()->sortIndicatorOrder();
-    ports_->setUpdatesEnabled(false);
-    ports_->setSortingEnabled(false);
-    ports_->clear();
+    if (draw) {
+        ports_->setUpdatesEnabled(false);
+        ports_->setSortingEnabled(false);
+        ports_->clear();
+    }
     QTreeWidgetItem *sel = nullptr;
     int exposed = 0, total = 0, clients = 0, unknown = 0, selectionMatches = 0;
     QStringList exposedServices;
@@ -2631,18 +2646,25 @@ void NetPage::showPorts() {
         const auto uid = c.value(QLatin1String("uid")).toInteger(-1);
         QString name = str(c, "name");
         if (name.isEmpty()) name = uid >= 0 && uid <= 0xffffffffLL ? QLatin1Char('(') + userName(uint(uid)) + QLatin1Char(')') : tr("Unknown owner");
-        const QString key = connectionKey(c);
         const auto bind = socketbind::classify(local.toStdString());
-        const QString where = bindScope(bind);
         const bool bound = socketbind::potentiallyNonlocal(bind);
         if (bind.scope == socketbind::Scope::Unknown) ++unknown;
-        // This is the helper's saved-config assessment, not an effective ruleset trace.
-        const QString fw = str(c, "fw");
-        const bool conditional = !fw.isEmpty() && c.value(QLatin1String("fw_conditional")).toBool();
         const bool outside = bound;
         QString usually = portService(proto, port);
         const bool client = proto == QLatin1String("udp") && usually.isEmpty() && port >= eph.first && port <= eph.second;
         if (client) usually = tr("Possible UDP client (ephemeral port)");
+        if (client) ++clients;
+        if (outside) {
+            ++exposed;
+            if (c.value(QLatin1String("fw_default")).toBool()) exposedServices << QStringLiteral("%1: %2 %3 (%4)").arg(usually.isEmpty() ? name : usually, proto).arg(port).arg(name);
+        }
+        ++total;
+        if (!draw) continue;
+        const QString key = connectionKey(c);
+        const QString where = bindScope(bind);
+        // This is the helper's saved-config assessment, not an effective ruleset trace.
+        const QString fw = str(c, "fw");
+        const bool conditional = !fw.isEmpty() && c.value(QLatin1String("fw_conditional")).toBool();
         QString wall = fw == QLatin1String("open") ? tr("open") : fw == QLatin1String("lan") ? tr("LAN only")
                        : fw == QLatin1String("blocked") ? tr("closed") : fw == QLatin1String("off") ? tr("off") : tr("Unknown saved policy");
         if (conditional) wall += QStringLiteral(" *");
@@ -2657,22 +2679,19 @@ void NetPage::showPorts() {
         it->setData(0, KeyRole, key);
         it->setData(7, SortRole, double(pid));
         it->setData(8, SortRole, double(uid));
-        if (client) ++clients;
-        if (outside) {
-            ++exposed;
-            if (c.value(QLatin1String("fw_default")).toBool()) exposedServices << QStringLiteral("%1: %2 %3 (%4)").arg(usually.isEmpty() ? name : usually, proto).arg(port).arg(name);
-            if (bind.scope == socketbind::Scope::Wildcard) for (int k = 0; k < it->columnCount(); ++k) it->setForeground(k, QColor(QLatin1String(theme::WARN)));
-        }
+        if (outside && bind.scope == socketbind::Scope::Wildcard)
+            for (int k = 0; k < it->columnCount(); ++k) it->setForeground(k, QColor(QLatin1String(theme::WARN)));
         ports_->addTopLevelItem(it);
         if (!keep.isEmpty() && key == keep) { sel = it; ++selectionMatches; }
-        ++total;
     }
-    ports_->setSortingEnabled(true);
-    if (sortColumn >= 0) ports_->sortByColumn(sortColumn, sortOrder);
-    if (sel && selectionMatches == 1) ports_->setCurrentItem(sel);
-    else { ports_->setCurrentItem(nullptr); ports_->clearSelection(); }
-    ports_->verticalScrollBar()->setValue(scroll);
-    ports_->setUpdatesEnabled(true);
+    if (draw) {
+        ports_->setSortingEnabled(true);
+        if (sortColumn >= 0) ports_->sortByColumn(sortColumn, sortOrder);
+        if (sel && selectionMatches == 1) ports_->setCurrentItem(sel);
+        else { ports_->setCurrentItem(nullptr); ports_->clearSelection(); }
+        ports_->verticalScrollBar()->setValue(scroll);
+        ports_->setUpdatesEnabled(true);
+    }
     exposedServices.removeDuplicates();
     firewall_->setExposed(exposedServices);
     portsInfo_->setText(tr("%1 unconnected socket(s); %2 non-loopback binds; %3 unknown bind scopes. Orange marks wildcard binds, not confirmed exposure. "

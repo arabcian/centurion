@@ -59,7 +59,10 @@ private:
     void runRoot(const QJsonObject &req, bool isStatus = true);
     void applyStatus(const QJsonObject &s);
     void refreshConns();
+    /// connData_ or how it is shown changed: the exposure summary, then whichever table is on screen.
     void showConns();
+    /// Builds the connection rows when their tab is shown and they are older than connVersion_.
+    void drawConns();
     void filterConns(bool rebuilt = false, const QString &keep = QString());
     void resetBlocked();
     void showBlocked(const QStringList &keys);
@@ -83,7 +86,8 @@ private:
     /// Locked: only the unlock prompt is shown and nothing is read or polled. Unlocked: the page works as usual.
     void applyLock();
     void fillTraffic();
-    /// Open ports: listening sockets from the last connection snapshot, with who can reach them.
+    /// Open ports: listening sockets from the last connection snapshot, with who can reach them. The
+    /// firewall's exposure summary and the status line always; the rows only while the tab is shown.
     void showPorts();
     /// Open ports → open / lan / closed / default: one inbound port in the firewall.
     void setPortState(const QString &state, const QString &snapshotKey = {});
@@ -150,6 +154,7 @@ private:
     QTimer *timer_;
     class BlockLog *blockLog_;
     QJsonArray connData_;
+    quint64 connVersion_ = 0, connsDrawn_ = 0, portsDrawn_ = 0;  // what each table last showed of connData_
     QDateTime connSnapshotTime_;
     std::optional<wifiage::Tick> connSnapshotTick_;
     quint64 connViewGeneration_ = 0, connRootGeneration_ = 0;
