@@ -71,24 +71,35 @@ pub fn wake_p99_us(dur: Duration) -> Option<f64> {
     });
     let adaptive = adaptive_probes_enabled() && dur >= Duration::from_millis(500);
     let window = if adaptive { dur / 4 } else { dur / 3 };
+    let (lat, _) = windowed_samples(adaptive, |_| std::thread::spawn(move || {
+        let mut v = Vec::with_capacity(1024);
+        let t0 = Instant::now();
+        while t0.elapsed() < window {
+            let a = Instant::now();
+            std::thread::sleep(Duration::from_micros(500));
+            v.push((a.elapsed().as_nanos() as f64 / 1000.0 - 500.0).max(0.0));
+        }
+        v
+    }).join().unwrap_or_default());
+    stop.store(true, Ordering::Relaxed);
+    let _ = churn.join();
+    let mut lat = lat;
+    tail(&mut lat)
+}
+
+/// The wake-up probe's windows: 3 fixed ones, or with adaptive probes up to 6 that stop once the
+/// tails agree. Returns the pooled samples and how many windows' own tails were computed. Only the
+/// adaptive stop reads a window's tail: computed in place on the window (`tail` sorts it, the pooled
+/// tail sorts again anyway) and only then; it used to copy and sort every window also when nothing
+/// read the result.
+fn windowed_samples(adaptive: bool, mut window: impl FnMut(usize) -> Vec<f64>) -> (Vec<f64>, usize) {
     let mut lat = Vec::with_capacity(4096);
     let mut windows = Vec::new();
     let max_windows = if adaptive { 6 } else { 3 };
     for i in 0..max_windows {
-        let part = std::thread::spawn(move || {
-            let mut v = Vec::with_capacity(1024);
-            let t0 = Instant::now();
-            while t0.elapsed() < window {
-                let a = Instant::now();
-                std::thread::sleep(Duration::from_micros(500));
-                v.push((a.elapsed().as_nanos() as f64 / 1000.0 - 500.0).max(0.0));
-            }
-            v
-        });
-        let part = part.join().unwrap_or_default();
+        let mut part = window(i);
         let count = part.len();
-        let ts = { let mut sorted = part.clone(); tail(&mut sorted).unwrap_or(f64::NAN) };
-        windows.push(ts);
+        if adaptive { windows.push(tail(&mut part).unwrap_or(f64::NAN)); }
         lat.extend(part);
         // At least four windows (the full established duration: windows are dur/4)
         // and 600 timer events are required before making any decision about a
@@ -97,9 +108,8 @@ pub fn wake_p99_us(dur: Duration) -> Option<f64> {
         if adaptive && i >= 3 && count >= 100 && lat.len() >= 600 &&
             tail_ci_stable(&windows, 0.12) { break; }
     }
-    stop.store(true, Ordering::Relaxed);
-    let _ = churn.join();
-    tail(&mut lat)
+    let sorted = windows.len();
+    (lat, sorted)
 }
 
 /// Independent-window 95% t-interval (conservative df=2 critical value).
@@ -1537,6 +1547,31 @@ pub fn jobs_per_sec(exe: &std::path::Path, dur: Duration) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wake_windows_keep_their_result_without_the_copies() {
+        // Recorded windows: 6 of 200 overshoots each, a pseudo-random spread with a heavier tail.
+        let mut x = 0x2545_F491_4F6C_DD1Du64;
+        let rec: Vec<Vec<f64>> = (0..6).map(|w| (0..200).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; 20.0 + (x % 1000) as f64 / 10.0 + if x % 97 == 0 { 300.0 + w as f64 } else { 0.0 } }).collect()).collect();
+        // The old loop: copy and sort every window, pool the unsorted samples.
+        let old = |adaptive: bool| {
+            let (mut lat, mut windows, mut used) = (Vec::new(), Vec::new(), 0);
+            for (i, part) in rec.iter().enumerate().take(if adaptive { 6 } else { 3 }) {
+                windows.push({ let mut c = part.clone(); tail(&mut c).unwrap_or(f64::NAN) });
+                lat.extend(part.iter().copied());
+                used = i + 1;
+                if adaptive && i >= 3 && part.len() >= 100 && lat.len() >= 600 && tail_ci_stable(&windows, 0.12) { break; }
+            }
+            (tail(&mut lat), used)
+        };
+        for adaptive in [false, true] {
+            let mut used = 0;
+            let (mut lat, sorted) = windowed_samples(adaptive, |i| { used = i + 1; rec[i].clone() });
+            let (t_old, used_old) = old(adaptive);
+            assert_eq!(tail(&mut lat), t_old, "adaptive {adaptive}");
+            assert_eq!(used, used_old, "same stopping window (adaptive {adaptive})");
+            assert_eq!(sorted, if adaptive { used } else { 0 }, "no window tail when nothing reads it");
+        }
+    }
 
     #[test]
     fn p99_uses_nearest_rank_for_exact_hundred_sample_windows() {
