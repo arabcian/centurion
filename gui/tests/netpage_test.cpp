@@ -175,6 +175,40 @@ int main(int argc, char **argv) {
     CHECK(waitFor([&] { return connsTree->topLevelItemCount() == 153; }));
     CHECK(!connsTree->currentItem() || !connsTree->currentItem()->isSelected());
 
+    // Sorting by what a column holds: addresses by family, bytes, then port; text after them; a changed
+    // cell sorts by its new text.
+    {
+        QJsonArray conns;
+        int i = 0;
+        for (const char *remote : {"198.51.100.10", "198.51.100.9", "2001:db8::1", "198.51.100.10", ""}) {
+            auto c = conn(i);
+            c[QStringLiteral("remote")] = QLatin1String(remote);
+            c[QStringLiteral("rport")] = *remote ? (i == 3 ? 80 : 443) : 0;
+            c[QStringLiteral("pid")] = QList<int>{10, 9, 100, 1000, 5}.at(i++);
+            conns.append(c);
+        }
+        QFile f(file(QStringLiteral("list.json")));
+        f.open(QIODevice::WriteOnly | QIODevice::Truncate);
+        f.write(QJsonDocument(QJsonObject{{"ok", true}, {"conns", conns}}).toJson(QJsonDocument::Compact) + '\n');
+    }
+    CHECK(waitFor([&] { return connsTree->topLevelItemCount() == 5; }));
+    const auto column = [&](int c) {
+        QStringList out;
+        for (int i = 0; i < connsTree->topLevelItemCount(); ++i) out << connsTree->topLevelItem(i)->text(c);
+        return out;
+    };
+    const QStringList remotes{"198.51.100.9:443", "198.51.100.10:80", "198.51.100.10:443", "[2001:db8::1]:443", "*"};
+    connsTree->sortByColumn(4, Qt::AscendingOrder);
+    CHECK(column(4) == remotes);
+    connsTree->sortByColumn(4, Qt::DescendingOrder);
+    CHECK(column(4) == QStringList(remotes.crbegin(), remotes.crend()));
+    connsTree->sortByColumn(1, Qt::AscendingOrder);
+    CHECK(column(1) == (QStringList{"5", "9", "10", "100", "1000"}));
+    connsTree->sortByColumn(4, Qt::AscendingOrder);
+    connsTree->topLevelItem(0)->setText(4, QStringLiteral("203.0.113.1:22"));
+    connsTree->sortByColumn(4, Qt::AscendingOrder);
+    CHECK(column(4).at(2) == QStringLiteral("203.0.113.1:22"));
+
     delete page;
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     return failures ? 1 : 0;

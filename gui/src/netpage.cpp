@@ -80,6 +80,8 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include <memory>
 #include <deque>
 #include <time.h>
@@ -107,6 +109,7 @@ static QString baseName(const QString &path) {
 
 // Row that sorts by what the column holds, not by its text: numbers (PID, port) numerically,
 // "ip", "ip:port" and "[v6]:port" by address then port, a SortRole value (the log's time) by that value.
+// The parsed text of the column last sorted on is kept with the row, so a sort parses each row once.
 class SortItem : public QTreeWidgetItem {
 public:
     using QTreeWidgetItem::QTreeWidgetItem;
@@ -117,20 +120,32 @@ public:
             if (a.metaType().id() == QMetaType::LongLong && b.metaType().id() == QMetaType::LongLong) return a.toLongLong() < b.toLongLong();
             return a.toDouble() < b.toDouble();
         }
-        const Key x = key(text(c)), y = key(o.text(c));
+        const auto *other = dynamic_cast<const SortItem *>(&o);
+        Key parsed;
+        const Key &x = keyOf(c), &y = other ? other->keyOf(c) : (parsed = key(o.text(c)));
         if (x.rank != y.rank) return x.rank < y.rank;
         if (x.rank == 0) return x.num < y.num;
         if (x.rank == 1) {
             if (x.v6 != y.v6) return !x.v6;
-            const int r = x.bytes.compare(y.bytes);
+            const int r = std::memcmp(x.bytes.data(), y.bytes.data(), x.v6 ? 16 : 4);
             return r ? r < 0 : x.port < y.port;
         }
         static QCollator col = [] { QCollator k; k.setNumericMode(true); k.setCaseSensitivity(Qt::CaseInsensitive); return k; }();
         return col.compare(text(c), o.text(c)) < 0;
     }
+    void setData(int column, int role, const QVariant &value) override {
+        if (column == keyColumn_ && (role == Qt::DisplayRole || role == Qt::EditRole)) keyColumn_ = -1;
+        QTreeWidgetItem::setData(column, role, value);
+    }
 
 private:
-    struct Key { int rank = 2; double num = 0; bool v6 = false; QByteArray bytes; int port = 0; };
+    struct Key { int rank = 2; double num = 0; bool v6 = false; std::array<uchar, 16> bytes{}; int port = 0; };
+    mutable Key key_;
+    mutable int keyColumn_ = -1;
+    const Key &keyOf(int c) const {
+        if (keyColumn_ != c) { key_ = key(text(c)); keyColumn_ = c; }
+        return key_;
+    }
     static Key key(const QString &t) {
         Key k;
         bool ok = false;
@@ -151,10 +166,10 @@ private:
         k.v6 = h.protocol() == QAbstractSocket::IPv6Protocol;
         if (k.v6) {
             const Q_IPV6ADDR a = h.toIPv6Address();
-            k.bytes = QByteArray(reinterpret_cast<const char *>(a.c), 16);
+            std::memcpy(k.bytes.data(), a.c, 16);
         } else {
             const quint32 a = h.toIPv4Address();
-            for (int i = 3; i >= 0; --i) k.bytes.append(char((a >> (8 * i)) & 0xff));
+            for (int i = 0; i < 4; ++i) k.bytes[i] = uchar((a >> (8 * (3 - i))) & 0xff);
         }
         return k;
     }
