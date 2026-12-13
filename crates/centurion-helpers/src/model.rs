@@ -579,6 +579,7 @@ fn chol(a: &mut [f64], n: usize) -> bool {
         // update borrows exactly the columns it writes (k1..=i), disjoint from every range read then.
         let put = |i: usize, j: usize, v: f64| unsafe { *ptr.0.add(i * n + j) = v };
         let cols_mut = |i: usize, c0: usize, c1: usize| -> &mut [f64] { unsafe { sl_mut(ptr, i * n + c0, c1 - c0) } };
+        let mut panel = [0.0_f64; CHOL_BS];  // this worker's copy of one panel row (step 3)
         let mut k0 = 0;
         while k0 < n {
             let k1 = (k0 + CHOL_BS).min(n);
@@ -613,7 +614,9 @@ fn chol(a: &mut [f64], n: usize) -> bool {
             // 3. Trailing update: own rows, columns k1..=i, from the finished panel.
             let mut i = k1 + (t + w - k1 % w) % w;
             while i < n {
-                let pi: Vec<f64> = row(i, k0, k1).to_vec();
+                let pi = &mut panel[..k1 - k0];
+                pi.copy_from_slice(row(i, k0, k1));
+                let pi = &*pi;
                 let r = cols_mut(i, k1, i + 1);
                 for j in k1..=i { r[j - k1] -= dot(&pi, row(j, k0, k1)); }
                 i += w;
@@ -2208,6 +2211,33 @@ mod tests {
         assert_eq!(prints, CHOL_PRINTS.to_vec());
     }
     const CHOL_PRINTS: [u64; 3] = [0xb13974b8e3875a99, 0x520644747ab6c0a2, 0xb52db45ef60e3fa2];
+
+    /// Sizes around the column block and the parallel threshold: one worker and many give the same
+    /// bits, and the same bits as before the panel row moved to a per-worker buffer (fingerprints
+    /// taken from the code with the per-row Vec).
+    #[test]
+    fn chol_block_edges_keep_every_bit_on_one_worker_and_many() {
+        let mut rng = Rng::new(31);
+        let mut prints = Vec::new();
+        for n in [47usize, 48, 49, 159, 160, 161, 1100] {
+            let g: Vec<f64> = (0..n * n).map(|_| rng.unit() - 0.5).collect();
+            let mut a = vec![0.0; n * n];
+            for i in 0..n { for j in 0..=i {
+                let v = dot(&g[i * n..i * n + n], &g[j * n..j * n + n]) + if i == j { 0.5 } else { 0.0 };
+                a[i * n + j] = v; a[j * n + i] = v;
+            } }
+            let mut one = a.clone();
+            assert!(crate::par::as_worker(|| chol(&mut one, n)));
+            assert!(chol(&mut a, n));
+            let bits = |m: &[f64]| -> Vec<u8> { (0..n).flat_map(|i| (0..=i).map(move |j| (i, j))).flat_map(|(i, j)| m[i * n + j].to_bits().to_le_bytes()).collect() };
+            assert_eq!(bits(&one), bits(&a), "{n}");
+            prints.push(fnv(&bits(&a)));
+        }
+        eprintln!("chol edge fingerprints {prints:x?}");
+        assert_eq!(prints, CHOL_EDGE_PRINTS.to_vec());
+    }
+    const CHOL_EDGE_PRINTS: [u64; 7] = [0x808f012818949eb3, 0x30a7b65d4b364c21, 0x4a72c8f0835e40c5, 0xeecf8c908882e1cd,
+                                        0xb73c590e67612273, 0x8045e80bda60c852, 0xe74c1030c874419a];
 
     fn fac(key: &str, r: &str, v: &[&str]) -> Factor { Factor { key: key.into(), reference: r.into(), values: v.iter().map(|s| s.to_string()).collect() } }
     fn c(k: &str, v: &str) -> (String, String) { (k.into(), v.into()) }
