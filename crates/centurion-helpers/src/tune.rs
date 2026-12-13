@@ -1712,16 +1712,23 @@ pub fn irqbalance_pause() -> Result<bool, String> {
     Err("irqbalance is running and could not be stopped: it will undo the IRQ affinity within seconds".into())
 }
 
-/// Restart decision: only a daemon we stopped (mark present) that is not running again.
-pub fn irqbalance_should_start(marked: bool, running: bool) -> bool { marked && !running }
-
 /// After irq.affinity is restored (or set back to "all"). Ok(true) = restarted.
 pub fn irqbalance_resume() -> Result<bool, String> {
     let marked = crate::read_root_file(IRQBALANCE_MARK, 4096).is_some();
     if !marked || system_stopping() { return Ok(false); }
-    let _ = std::fs::remove_file(IRQBALANCE_MARK);
-    if !irqbalance_should_start(marked, irqbalance_running()) { return Ok(false); }
-    if service_ctl("irqbalance", "start") && irqbalance_wait(true, 3000) { Ok(true) } else { Err("irqbalance service did not start again".into()) }
+    resume_marked(irqbalance_running,
+        || if service_ctl("irqbalance", "start") && irqbalance_wait(true, 3000) { Ok(()) } else { Err("irqbalance service did not start again".into()) },
+        || { let _ = std::fs::remove_file(IRQBALANCE_MARK); })
+}
+
+/// Restart of a daemon we stopped (its mark present). The mark goes only once the daemon is seen running,
+/// either already (started by someone else, or a late start of ours: never a second copy) or after `start`
+/// succeeded. A failed start keeps the mark, so the next restore retries.
+fn resume_marked(running: impl Fn() -> bool, start: impl FnOnce() -> Result<(), String>, clear: impl FnOnce()) -> Result<bool, String> {
+    if running() { clear(); return Ok(false); }
+    start()?;
+    clear();
+    Ok(true)
 }
 
 /// `systemctl <action> <name>.service` / `rc-service <name> <action>` (name must be a plain daemon name).
@@ -1876,21 +1883,28 @@ pub fn powerd_resume() -> Result<bool, String> {
     let Some(v) = crate::read_root_file(POWERD_MARK, 4096).and_then(|s| serde_json::from_str::<Value>(&s).ok()) else { return Ok(false) };
     let before: Vec<usize> = v["offline"].as_array().map(|a| a.iter().filter_map(|x| x.as_u64().map(|n| n as usize)).collect()).unwrap_or_default();
     if !offline_cpus().iter().all(|c| before.contains(c)) || system_stopping() { return Ok(false); }
-    let _ = std::fs::remove_file(POWERD_MARK);
-    if !powerd_pids().is_empty() { return Ok(false); }
+    let clear = || { let _ = std::fs::remove_file(POWERD_MARK); };
     if v["via"] == "service" {
-        return if powerd_service("start") && powerd_wait(true, 3000) { Ok(true) } else { Err("nvidia-powerd service did not start again".into()) };
+        return resume_marked(|| !powerd_pids().is_empty(),
+            || if powerd_service("start") && powerd_wait(true, 3000) { Ok(()) } else { Err("nvidia-powerd service did not start again".into()) },
+            clear);
     }
     // Not started by a service manager we know: relaunch the same binary, detached.
     let exe = PathBuf::from(v["exe"].as_str().unwrap_or(""));
-    if !exe.is_absolute() || !crate::trusted_path(&exe) { return Err("nvidia-powerd could not be restarted (untrusted or unknown binary)".into()); }
-    use std::os::unix::process::CommandExt;
-    let mut cmd = std::process::Command::new(&exe);
-    cmd.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").current_dir("/")
-        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    unsafe { cmd.pre_exec(|| { libc::setsid(); Ok(()) }); }
-    cmd.spawn().map_err(|e| format!("nvidia-powerd: {e}"))?;
-    Ok(true)
+    if powerd_pids().is_empty() && (!exe.is_absolute() || !crate::trusted_path(&exe)) {
+        // No retry can succeed: drop the mark with the error.
+        clear();
+        return Err("nvidia-powerd could not be restarted (untrusted or unknown binary)".into());
+    }
+    resume_marked(|| !powerd_pids().is_empty(), || {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").current_dir("/")
+            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        unsafe { cmd.pre_exec(|| { libc::setsid(); Ok(()) }); }
+        cmd.spawn().map_err(|e| format!("nvidia-powerd: {e}"))?;
+        if powerd_wait(true, 3000) { Ok(()) } else { Err("nvidia-powerd was started but is not running yet".into()) }
+    }, clear)
 }
 
 /// Legacy role names ("cache"/"frequency", older presets and park records)
@@ -4204,9 +4218,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(root.join("812"));
         assert!(irqbalance_pids_in(&root).is_empty());
         let _ = std::fs::remove_dir_all(&root);
-        assert!(irqbalance_should_start(true, false));
-        assert!(!irqbalance_should_start(false, false), "a service that was already stopped is not started");
-        assert!(!irqbalance_should_start(true, true));
+    }
+    #[test]
+    fn a_failed_daemon_restart_keeps_its_mark_for_the_next_restore() {
+        use std::cell::Cell;
+        let (running, starts, marked) = (Cell::new(false), Cell::new(0), Cell::new(true));
+        let attempt = |works: bool| resume_marked(|| running.get(),
+            || { starts.set(starts.get() + 1); if works { running.set(true); Ok(()) } else { Err("did not start".into()) } },
+            || marked.set(false));
+        // The first start fails: the mark stays, so the restart is not lost.
+        assert!(attempt(false).is_err());
+        assert!(marked.get());
+        // The next restore retries and only then drops the mark.
+        assert_eq!(attempt(true), Ok(true));
+        assert!(!marked.get());
+        assert_eq!(starts.get(), 2);
+        // A late start (already running at the retry) drops the mark without a second copy.
+        let (starts, marked) = (Cell::new(0), Cell::new(true));
+        assert_eq!(resume_marked(|| true, || { starts.set(1); Ok(()) }, || marked.set(false)), Ok(false));
+        assert_eq!((starts.get(), marked.get()), (0, false));
     }
     #[test]
     fn slice_request_reads_back_and_is_inherited() {

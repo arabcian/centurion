@@ -1176,7 +1176,7 @@ void AmdGpuTab::setBusy(bool b) {
     uvBtn_->setEnabled(editing);
     presetCombo_->setEnabled(editing && !trial);
     if (form_) form_->setEnabled(editing && !trial);
-    resetBtn_->setEnabled(!b && !trial && !ppdChange);
+    resetBtn_->setEnabled(!b && (!trial || trialRecovery_) && !ppdChange);
     cardCombo_->setEnabled(!b && !trial);
     updatePpdButton();
 }
@@ -1269,11 +1269,23 @@ void AmdGpuTab::endTrial(bool keep, bool nextStep, bool resume) {
             status(tr("%1. The helper will revert the trial if it expires.").arg(r.message()), theme::WARN);
             return;
         }
+        if (r.json.value(QStringLiteral("recovery_pending")).toBool()) {
+            // The helper keeps the trial and its backup: Revert retries the failed fields, Reset to stock gives up.
+            trialTimer_->stop();
+            trialRecovery_ = true;
+            trialLabel_->setText(tr("Some previous GPU settings could not be restored. Revert again, or reset the card to stock."));
+            setBusy(false);
+            const auto details = rollbackDetails(fields.toArray());
+            status(details.isEmpty() ? r.message() : r.message() + QStringLiteral(" · ") + details.join(QStringLiteral(" · ")),
+                   theme::DANGER);
+            return;
+        }
 
         trialTimer_->stop();
         trialBar_->hide();
         trialId_.clear();
         trialDeadlineMs_ = -1;
+        trialRecovery_ = false;
         setBusy(false);
         if (sameDevice(selected)) {
             snap_ = read(selected);
@@ -1307,11 +1319,18 @@ void AmdGpuTab::endTrial(bool keep, bool nextStep, bool resume) {
 }
 
 void AmdGpuTab::resetCard() {
-    if (busy_ || ppdChanging_ || ppdExpected_ || !card() || !trialId_.isEmpty()) return;
+    if (busy_ || ppdChanging_ || ppdExpected_ || !card() || (!trialId_.isEmpty() && !trialRecovery_)) return;
     const Card selected = *card();
     setBusy(true);
     privileged::run(privileged::helperPath(HELPER), gpuRequest(selected, QStringLiteral("reset")), this,
                     [this, selected](const privileged::Result &r) {
+        if (r.ok() && trialRecovery_) {
+            // Back to stock ended the incomplete rollback.
+            trialBar_->hide();
+            trialId_.clear();
+            trialDeadlineMs_ = -1;
+            trialRecovery_ = false;
+        }
         setBusy(false);
         if (!r.ok()) { status(r.message(), theme::DANGER); return; }
         if (!sameDevice(selected)) { status(tr("AMD GPU identity changed."), theme::WARN); return; }

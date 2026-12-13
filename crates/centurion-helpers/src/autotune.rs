@@ -3358,10 +3358,10 @@ mod tests {
         let mut p = with_defaults(legion(), &[("pm.pci_runtime", "on")]);
         p.current.insert("pm.pci_runtime".into(), "on".into());
         assert_eq!(get(&decide(Goal::Desktop, &p), "pm.pci_runtime"), Some(&json!("auto")));
-        p.outcomes.insert("pm.pci_runtime".into(), defaults::Outcome { applies: 3, rollbacks: 1 });
+        p.outcomes.insert("pm.pci_runtime".into(), defaults::Outcome { applies: 3, rollbacks: 1, ..Default::default() });
         let one = decide(Goal::Desktop, &p);
         assert!(get(&one, "pm.pci_runtime").is_none(), "one rollback in four applies already costs more than the gain");
-        p.outcomes.insert("pm.pci_runtime".into(), defaults::Outcome { applies: 50, rollbacks: 2 });
+        p.outcomes.insert("pm.pci_runtime".into(), defaults::Outcome { applies: 50, rollbacks: 2, ..Default::default() });
         assert!(get(&decide(Goal::PowerSave, &p), "pm.pci_runtime").is_none(), "two rollbacks retire it");
         let mut q = p.clone();
         q.current.insert("pm.pci_runtime".into(), "auto".into());
@@ -3370,7 +3370,7 @@ mod tests {
         let d = defaults::parse_defaults(&json!({"clean": true, "kernel": "7.2", "values": {"vm.swappiness": "60"}})).unwrap();
         assert_eq!(d.values["vm.swappiness"], "60");
         let o = defaults::parse_outcomes(&json!({"vm.dirty_bytes": {"applies": 4, "rollbacks": 1}}));
-        assert_eq!(o["vm.dirty_bytes"], defaults::Outcome { applies: 4, rollbacks: 1 });
+        assert_eq!(o["vm.dirty_bytes"], defaults::Outcome { applies: 4, rollbacks: 1, ..Default::default() });
     }
 
 
@@ -4162,7 +4162,7 @@ mod tests {
         assert_eq!(p.learned_risk("vm.swappiness"), Some(0.0));
         p.field_risk.insert("vm.swappiness".into(), crate::stability::KeyRisk { key: "vm.swappiness".into(), h_on: 10.0, e_on: 6.0, h_off: 20.0, e_off: 0.0, p: 0.99, risk: -0.45 });
         assert_eq!(p.learned_risk("vm.swappiness"), Some(-0.45));
-        p.outcomes.insert("vm.swappiness".into(), defaults::Outcome { applies: 1, rollbacks: 2 });
+        p.outcomes.insert("vm.swappiness".into(), defaults::Outcome { applies: 1, rollbacks: 2, ..Default::default() });
         assert_eq!(p.learned_risk("vm.swappiness"), None, "two guard rollbacks still retire the key");
     }
 

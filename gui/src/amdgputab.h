@@ -82,6 +82,8 @@ private:
     qint64 lastLiveBootMs_ = -1;
     QString trialId_;
     qint64 trialDeadlineMs_ = -1;
+    // The helper could not restore every field of the trial: Revert retries, Reset to stock abandons it.
+    bool trialRecovery_ = false;
 
     QComboBox *cardCombo_, *presetCombo_, *profileCombo_;
     QLabel *kindLabel_, *banner_, *live_, *status_, *stableLabel_;

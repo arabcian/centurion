@@ -230,6 +230,26 @@ impl Rollback {
     }
 }
 
+/// Every field is back at its previous value, at the driver default, or under Optimizations' control.
+/// Anything else ("failed", "unverified") is a rollback still awaiting recovery.
+fn restore_settled(results: &[Restored]) -> bool {
+    results.iter().all(|r| matches!(r.state.as_str(), "previous" | "driver_default" | "managed"))
+}
+
+impl Rollback {
+    /// Keeps only the fields an earlier rollback did not settle, so a retry never rewrites one that is already back.
+    /// A missing device or a failed switch to manual mode settled nothing: every remaining field stays.
+    fn retain_pending(&mut self, results: &[Restored]) {
+        let pending = |field: &str| results.iter().any(|r| (r.field == field || r.field == "device" || r.field == "manual performance mode")
+            && !matches!(r.state.as_str(), "previous" | "driver_default" | "managed"));
+        if !pending("overdrive") { self.od = None; }
+        if !pending("power limit") { self.cap_uw = None; }
+        self.fan.retain(|fan| pending(&fan.file));
+        if !pending("power profile") { self.profile = None; }
+        if !pending("performance level") { self.level = None; }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Trial {
     id: String,
@@ -547,6 +567,13 @@ pub fn sleep(pre: bool) -> Result<(), String> {
     for entry in std::fs::read_dir("/run/centurion").map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name();
+        // A trial whose worker gave up (or was killed) is recovered by this root hook as well.
+        if let Some(slot_name) = name.to_str().and_then(|n| n.strip_prefix("amdgpu-trial-")).and_then(|n| n.strip_suffix(".json")) {
+            if slot(Path::new(slot_name)) == Some(slot_name) {
+                if let Err(e) = recover_expired(slot_name) { crate::wlog::log("amdgpu trial", &format!("{slot_name}: {e}")); }
+            }
+            continue;
+        }
         let Some(slot_name) = name.to_str().and_then(|n| n.strip_prefix("amdgpu-approved-")).and_then(|n| n.strip_suffix(".json")) else { continue };
         if slot(Path::new(slot_name)) != Some(slot_name) { continue; }
         if let Err(e) = sleep_card(slot_name, pre, &token) {
@@ -554,6 +581,20 @@ pub fn sleep(pre: bool) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// An expired trial, or one whose rollback was incomplete, is rolled back (again) under its card lock.
+fn recover_expired(slot_name: &str) -> Result<(), String> {
+    use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
+    let lock = std::fs::OpenOptions::new().create(true).read(true).write(true).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(format!("/run/centurion/amdgpu-{slot_name}.lock"))
+        .map_err(|e| e.to_string())?;
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 { return Err("GPU operation busy".into()); }
+    let path = state_path(slot_name);
+    match read_state(&path)? {
+        Some(mut trial) if !settled(&trial) && (trial.restored.is_some() || boot_ms()? >= trial.deadline_ms) => rollback(&path, &mut trial),
+        _ => Ok(()),
+    }
 }
 
 // Claim the exact named cycle in one operation. Reading followed by removal can
@@ -631,21 +672,33 @@ fn spawn_worker(slot: &str, trial: &Trial) -> Result<(), String> {
     command.spawn().map(|_| ()).map_err(|e| format!("could not start AMD GPU rollback worker: {e}"))
 }
 
+/// The trial is over and every field it changed is back (see restore_settled).
+fn settled(trial: &Trial) -> bool { trial.restored.as_deref().is_some_and(restore_settled) }
+
 fn rollback(path: &str, trial: &mut Trial) -> Result<(), String> {
-    if trial.restored.is_some() { return Ok(()); }
+    rollback_with(path, trial, |trial| {
+        // A different device (or incarnation) at the slot is never written.
+        let card = canonical_in_sysfs(&trial.path).filter(|p| *p == trial.path)
+            .and_then(|p| resolve_device(p).ok())
+            .filter(|card| card.incarnation == trial.incarnation && card.pci_id == trial.pci_id);
+        match card {
+            Some(card) => trial.backup.restore(&card),
+            None => vec![Restored {
+                field: "device".into(), state: "failed".into(),
+                detail: Some("the original AMD GPU is no longer available".into()),
+            }],
+        }
+    })
+}
+
+/// Ends the trial (once) and retries only the fields an earlier rollback left failed or unverified.
+fn rollback_with(path: &str, trial: &mut Trial, restore: impl FnOnce(&Trial) -> Vec<Restored>) -> Result<(), String> {
+    if settled(trial) { return Ok(()); }
+    if let Some(previous) = &trial.restored { trial.backup.retain_pending(previous); }
     if let Some(name) = slot(&trial.path) {
         if let Err(e) = remove_state(&approval_path(name)) { crate::wlog::log("amdgpu resume", &e); }
     }
-    let card = canonical_in_sysfs(&trial.path).filter(|p| *p == trial.path)
-        .and_then(|p| resolve_device(p).ok())
-        .filter(|card| card.incarnation == trial.incarnation && card.pci_id == trial.pci_id);
-    let results = match card {
-        Some(card) => trial.backup.restore(&card),
-        None => vec![Restored {
-            field: "device".into(), state: "failed".into(),
-            detail: Some("the original AMD GPU is no longer available".into()),
-        }],
-    };
+    let results = restore(trial);
     for result in &results {
         crate::wlog::log("amdgpu trial", &format!("{} {}: {} {}",
             trial.path.display(), result.field, result.state, result.detail.as_deref().unwrap_or("")));
@@ -675,14 +728,47 @@ pub fn run_worker(slot_name: &str, id: &str, deadline: &str) -> Result<(), Strin
             errno => return Err(format!("AMD GPU trial timer: {}", io::Error::from_raw_os_error(errno))),
         }
     }
-    crate::watchdog(120);
-    let _lock = crate::helper_lock(&format!("amdgpu-{slot_name}"))?;
     let path = state_path(slot_name);
-    if let Some(mut trial) = read_state(&path)?.filter(|t| t.id == id && t.deadline_ms == deadline) {
-        rollback(&path, &mut trial)?;
+    // A long operation on the card can hold its lock past helper_lock's 30 s: back off and try again
+    // (each attempt with its own watchdog) instead of leaving the expired trial applied until the next
+    // helper call. Every attempt rereads the record: a newer trial or a finished rollback ends the job.
+    retry_locked(WORKER_LOCK_ATTEMPTS,
+        || {
+            crate::watchdog(120);
+            Ok(read_state(&path)?.is_some_and(|t| t.id == id && t.deadline_ms == deadline && !settled(&t)))
+        },
+        || crate::helper_lock(&format!("amdgpu-{slot_name}")),
+        |attempt, e| {
+            crate::wlog::log("amdgpu trial", &format!("{slot_name}: {e}; retrying the rollback"));
+            std::thread::sleep(std::time::Duration::from_secs(5 << attempt.min(3)));
+        },
+        |_lock| match read_state(&path)?.filter(|t| t.id == id && t.deadline_ms == deadline) {
+            Some(mut trial) => rollback(&path, &mut trial),
+            None => Ok(()),
+        })
+}
+
+/// Runs `job` under the lock, retrying a busy lock up to `attempts` times while `still_needed` holds.
+fn retry_locked<L>(
+    attempts: u32,
+    mut still_needed: impl FnMut() -> Result<bool, String>,
+    mut lock: impl FnMut() -> Result<L, String>,
+    mut pause: impl FnMut(u32, &str),
+    job: impl FnOnce(L) -> Result<(), String>,
+) -> Result<(), String> {
+    for attempt in 0..attempts {
+        if !still_needed()? { return Ok(()); }
+        match lock() {
+            Ok(held) => return job(held),
+            Err(e) if attempt + 1 == attempts => return Err(e),
+            Err(e) => pause(attempt, &e),
+        }
     }
     Ok(())
 }
+
+/// Lock attempts of the rollback worker: about 30 s each plus a 5..40 s back-off, roughly ten minutes in all.
+const WORKER_LOCK_ATTEMPTS: u32 = 8;
 
 pub(super) fn handle(req: &Value) -> Result<Value, String> {
     let card = resolve(req["card"].as_str().ok_or("missing card")?)?;
@@ -698,15 +784,19 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
     let path = state_path(slot_name);
     let mut existing = read_state(&path)?;
     if let Some(trial) = &mut existing {
-        if trial.restored.is_none() && boot_ms()? >= trial.deadline_ms {
-            // Recover an expired trial even if its detached worker was stopped.
+        if !settled(trial) && (trial.restored.is_some() || boot_ms()? >= trial.deadline_ms) {
+            // Recover an expired trial even if its detached worker was stopped, and retry an incomplete rollback.
             rollback(&path, trial)?;
         }
     }
     match req["op"].as_str() {
         Some("apply") => {
-            if existing.is_some_and(|trial| trial.restored.is_none()) {
+            if existing.as_ref().is_some_and(|trial| trial.restored.is_none()) {
                 return Err("another AMD GPU trial is awaiting confirmation".into());
+            }
+            // Its backup is the only record of the values before that trial: never overwrite it.
+            if existing.as_ref().is_some_and(|trial| !settled(trial)) {
+                return Err("the previous AMD GPU trial could not be fully reverted; revert it again or reset the card to stock".into());
             }
             let settings = req["settings"].as_object().ok_or("missing GPU settings")?;
             let owner = caller()?;
@@ -756,7 +846,8 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
             if req["op"] == "keep" {
                 if trial.restored.is_some() || boot_ms()? >= trial.deadline_ms {
                     rollback(&path, &mut trial)?;
-                    return Ok(json!({"ok": false, "error": "the AMD GPU trial expired", "restored": trial.restored}));
+                    return Ok(json!({"ok": false, "error": "the AMD GPU trial expired", "restored": trial.restored,
+                                     "recovery_pending": !settled(&trial)}));
                 }
                 let mut resume_approved = false;
                 if req["resume"] == true {
@@ -772,14 +863,19 @@ pub(super) fn handle(req: &Value) -> Result<Value, String> {
                 return Ok(json!({"ok": true, "resume_approved": resume_approved}));
             }
             rollback(&path, &mut trial)?;
-            Ok(json!({"ok": true, "restored": trial.restored}))
+            let ok = settled(&trial);
+            Ok(json!({"ok": ok, "restored": trial.restored, "recovery_pending": !ok,
+                      "error": (!ok).then_some("some previous GPU settings could not be restored")}))
         }
         Some("reset") => {
-            if existing.is_some_and(|trial| trial.restored.is_none()) {
+            if existing.as_ref().is_some_and(|trial| trial.restored.is_none()) {
                 return Err("revert or keep the pending AMD GPU trial before resetting".into());
             }
             remove_state(&approval_path(slot_name))?;
-            Ok(json!({"ok": true, "applied": reset(&card)?}))
+            let applied = reset(&card)?;
+            // Back to stock is the explicit way out of an incomplete rollback: its record is no longer needed.
+            if existing.as_ref().is_some_and(|trial| !settled(trial)) { remove_state(&path)?; }
+            Ok(json!({"ok": true, "applied": applied}))
         }
         _ => Err("unknown AMD GPU operation".into()),
     }
@@ -849,6 +945,63 @@ mod tests {
         assert!(plausible_resume_reset(&card(Some(hw.clone())), &s, &json!({"cap": 45_000_000})).is_ok());
         assert!(plausible_resume_reset(&card(Some(hw.clone())), &s, &json!({"cap": 50_000_000})).is_err());
         std::fs::remove_dir_all(hw).unwrap();
+    }
+
+    fn trial_with(restored: Option<Vec<Restored>>) -> Trial {
+        let fan = |file: &str| Fan { file: file.into(), before: json!(1), restore: Vec::new() };
+        Trial {
+            id: "t1".into(), owner: 0, path: PathBuf::from("/nonexistent"), incarnation: "1:2".into(), pci_id: "0x1002:0x1".into(),
+            deadline_ms: 0, restored, resume: None,
+            backup: Rollback { od: None, cap_uw: Some(60_000_000), fan: vec![fan("a/fan_curve"), fan("a/fan_target")],
+                               profile: Some(1), level: Some("auto".into()) },
+        }
+    }
+    fn row(field: &str, state: &str) -> Restored { Restored { field: field.into(), state: state.into(), detail: None } }
+
+    #[test]
+    fn incomplete_rollback_stays_pending_and_retries_only_its_failed_fields() {
+        let dir = std::env::temp_dir().join(format!("centurion-amdgpu-trial-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("trial.json").display().to_string();
+        let mut trial = trial_with(None);
+        rollback_with(&path, &mut trial, |_| vec![row("power limit", "failed"), row("a/fan_curve", "previous"),
+            row("a/fan_target", "unverified"), row("power profile", "previous"), row("performance level", "driver_default")]).unwrap();
+        assert!(!settled(&trial));
+        // The record survives on disk, so a new apply cannot replace the backup.
+        assert!(!settled(&read_state(&path).unwrap().unwrap()));
+        // Second rollback: only the failed and unverified fields are written again.
+        let mut seen = None;
+        rollback_with(&path, &mut trial, |t| {
+            seen = Some((t.backup.cap_uw, t.backup.fan.iter().map(|f| f.file.clone()).collect::<Vec<_>>(), t.backup.profile, t.backup.level.clone()));
+            vec![row("power limit", "previous"), row("a/fan_target", "previous")]
+        }).unwrap();
+        assert_eq!(seen, Some((Some(60_000_000), vec!["a/fan_target".to_owned()], None, None)));
+        assert!(settled(&trial));
+        // A settled rollback never writes again.
+        rollback_with(&path, &mut trial, |_| panic!("settled rollback rewrote the card")).unwrap();
+        // A missing device settled nothing: everything stays pending.
+        let mut gone = trial_with(Some(vec![row("device", "failed")]));
+        let mut kept = 0;
+        rollback_with(&path, &mut gone, |t| { kept = t.backup.fan.len(); vec![row("device", "failed")] }).unwrap();
+        assert_eq!((kept, gone.backup.cap_uw.is_some(), gone.backup.level.is_some()), (2, true, true));
+        assert!(trial_with(Some(vec![row("performance level", "managed")])).restored.as_deref().is_some_and(restore_settled));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rollback_worker_retries_a_busy_lock_and_stops_for_a_newer_trial() {
+        // The lock stays busy for two attempts (the card held past helper_lock's 30 s), then frees.
+        let (mut tries, mut pauses, mut ran) = (0, Vec::new(), 0);
+        retry_locked(8, || Ok(true), || { tries += 1; if tries < 3 { Err("busy".to_owned()) } else { Ok(()) } },
+                     |a, _| pauses.push(a), |()| { ran += 1; Ok(()) }).unwrap();
+        assert_eq!((tries, pauses, ran), (3, vec![0, 1], 1));
+        // A newer trial replaced the record while the lock was busy: the old worker writes nothing.
+        let (mut checks, mut ran) = (0, 0);
+        retry_locked(8, || { checks += 1; Ok(checks == 1) }, || Err::<(), _>("busy".to_owned()), |_, _| {}, |()| { ran += 1; Ok(()) }).unwrap();
+        assert_eq!((checks, ran), (2, 0));
+        // Bounded: the last busy error is returned.
+        assert_eq!(retry_locked(3, || Ok(true), || Err::<(), _>("busy".to_owned()), |_, _| {}, |()| Ok(())), Err("busy".to_owned()));
     }
 
     #[test]

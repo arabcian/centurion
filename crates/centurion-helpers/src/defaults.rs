@@ -8,8 +8,12 @@
 //!   Radio switches (rf.*, tune::user_switch) are never part of it: their early-boot state is
 //!   whatever rfkill had before systemd-rfkill / NetworkManager restored it, not a default.
 //! * outcomes.json - per key: how often a changed value was applied and how
-//!   often the pressure guard rolled it back. Autotune turns rollbacks into a
-//!   stability cost; two rollbacks retire every non-default candidate of that key.
+//!   often the pressure guard rolled it back (restore read back as the original).
+//!   Autotune turns rollbacks into a stability cost; two rollbacks retire every
+//!   non-default candidate of that key. Kept apart: how often the key was changed
+//!   when a pressure verdict tripped (pressure_events: shared by every key of that
+//!   apply, not proof of the cause) and how often its restore did not verify
+//!   (failed_restores). Older files have neither; they are not reclassified.
 //!
 //! Both files are root-owned 0644 under /var/lib/centurion.
 
@@ -27,7 +31,7 @@ const TUNE_STATE: &str = "/run/centurion/tune/state.json";
 pub struct Defaults { pub values: BTreeMap<String, String>, pub clean: bool, pub kernel: String }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Outcome { pub applies: u32, pub rollbacks: u32 }
+pub struct Outcome { pub applies: u32, pub rollbacks: u32, pub pressure_events: u32, pub failed_restores: u32 }
 
 fn boot_id() -> String { crate::read_trimmed(Path::new("/proc/sys/kernel/random/boot_id")).unwrap_or_default() }
 fn kernel() -> String { crate::read_trimmed(Path::new("/proc/sys/kernel/osrelease")).unwrap_or_default() }
@@ -83,27 +87,51 @@ pub fn load_outcomes() -> BTreeMap<String, Outcome> {
 }
 
 pub fn parse_outcomes(v: &Value) -> BTreeMap<String, Outcome> {
+    let n = |x: &Value, f: &str| x[f].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32;
     v.as_object().into_iter().flatten().map(|(k, x)| (k.clone(), Outcome {
-        applies: x["applies"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32,
-        rollbacks: x["rollbacks"].as_u64().unwrap_or(0).min(u32::MAX as u64) as u32,
+        applies: n(x, "applies"), rollbacks: n(x, "rollbacks"),
+        pressure_events: n(x, "pressure_events"), failed_restores: n(x, "failed_restores"),
     })).collect()
+}
+
+/// Applies `change` to the outcomes as one locked read-modify-write.
+fn update_outcomes(change: impl FnOnce(&mut BTreeMap<String, Outcome>)) {
+    // An apply and the detached guard's rollback both record outside the tune lock: without this lock the
+    // second read-modify-write could drop the first one's count. Best effort, as the record itself.
+    let Ok(_lock) = crate::helper_lock("outcomes") else { return };
+    let mut all = load_outcomes();
+    change(&mut all);
+    let body: Map<String, Value> = all.iter().map(|(k, o)| (k.clone(), json!({"applies": o.applies, "rollbacks": o.rollbacks,
+        "pressure_events": o.pressure_events, "failed_restores": o.failed_restores}))).collect();
+    if crate::secure_dir(DIR).is_ok() {
+        let _ = crate::write_root_file(OUTCOMES_FILE, &serde_json::to_vec_pretty(&Value::Object(body)).unwrap());
+    }
+}
+
+/// One pressure verdict of the guard: every suspect (a key of that apply the guard still owned) gets a
+/// pressure event; only a suspect whose restore read back as its original counts as a rollback; the
+/// others keep a failed restore on record.
+pub fn count_guard_event(all: &mut BTreeMap<String, Outcome>, suspects: &[String], verified: &[String]) {
+    for k in suspects {
+        let o = all.entry(k.clone()).or_default();
+        o.pressure_events = o.pressure_events.saturating_add(1);
+        if verified.contains(k) { o.rollbacks = o.rollbacks.saturating_add(1); } else { o.failed_restores = o.failed_restores.saturating_add(1); }
+    }
+}
+
+/// Root: records one pressure verdict (see count_guard_event).
+pub fn record_guard_event(suspects: &[String], verified: &[String]) {
+    if suspects.is_empty() { return; }
+    update_outcomes(|all| count_guard_event(all, suspects, verified));
 }
 
 /// Root: count applies (values that differ from the boot default) or rollbacks.
 pub fn record(keys: &[String], rollback: bool) {
     if keys.is_empty() { return; }
-    // An apply and the detached guard's rollback both record outside the tune lock: without this lock the
-    // second read-modify-write could drop the first one's count. Best effort, as the record itself.
-    let Ok(_lock) = crate::helper_lock("outcomes") else { return };
-    let mut all = load_outcomes();
-    for k in keys {
+    update_outcomes(|all| for k in keys {
         let o = all.entry(k.clone()).or_default();
         if rollback { o.rollbacks = o.rollbacks.saturating_add(1); } else { o.applies = o.applies.saturating_add(1); }
-    }
-    let body: Map<String, Value> = all.iter().map(|(k, o)| (k.clone(), json!({"applies": o.applies, "rollbacks": o.rollbacks}))).collect();
-    if crate::secure_dir(DIR).is_ok() {
-        let _ = crate::write_root_file(OUTCOMES_FILE, &serde_json::to_vec_pretty(&Value::Object(body)).unwrap());
-    }
+    });
 }
 
 #[cfg(test)]
@@ -115,5 +143,17 @@ mod tests {
             "values": {"vm.swappiness": "60", "rf.wlan": "0", "rf.bluetooth": "0", "rf.wwan": "1"}})).unwrap();
         assert_eq!(d.values.len(), 1);
         assert_eq!(d.values["vm.swappiness"], "60");
+    }
+
+    #[test]
+    fn only_verified_restores_count_as_rollbacks() {
+        // Two pressure events: A restored both times (1/1), B never (0/1), C only partly (1/2 files).
+        let mut all = parse_outcomes(&json!({"A": {"applies": 2, "rollbacks": 0}}));
+        let suspects = ["A".to_owned(), "B".to_owned(), "C".to_owned()];
+        for _ in 0..2 { count_guard_event(&mut all, &suspects, &["A".to_owned()]); }
+        assert_eq!(all["A"], Outcome { applies: 2, rollbacks: 2, pressure_events: 2, failed_restores: 0 });
+        for k in ["B", "C"] { assert_eq!(all[k], Outcome { applies: 0, rollbacks: 0, pressure_events: 2, failed_restores: 2 }, "{k}"); }
+        // An older file keeps its counts as they were.
+        assert_eq!(parse_outcomes(&json!({"D": {"applies": 4, "rollbacks": 1}}))["D"], Outcome { applies: 4, rollbacks: 1, ..Default::default() });
     }
 }

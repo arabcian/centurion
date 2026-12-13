@@ -93,7 +93,8 @@ const LOCK_FILE: &str = "/run/centurion/tune/lock";
 const BOOT_RECEIPT: &str = "/run/centurion/tune/boot-receipt.json";
 const BOOT_RECEIPT_LOCK: &str = "/run/centurion/tune/boot-receipt.lock";
 const BOOT_RECEIPT_LIMIT: usize = 1024 * 1024;
-const GUARD_PID: &str = "/run/centurion/tune/guard.pid";
+/// Which pressure guard owns each guarded key: {key: generation}. Written under the tune lock.
+const GUARD_OWNERS: &str = "/run/centurion/tune/guard-owners.json";
 const GUARD_FILE: &str = "/run/centurion/tune/guard.json";
 const ETC_DIR: &str = "/etc/centurion";
 const BOOT_FILE: &str = "/etc/centurion/tune-boot.json";
@@ -938,7 +939,9 @@ fn restore_entries(st: &mut State, only: Option<&[String]>) -> Value {
     // A full restore ends game mode even if some originals could not be
     // written back (those stay recorded for the next restore attempt).
     if only.is_none() { st.sessions.clear(); st.game = None; }
-    if st.baseline.is_empty() { st.sessions.clear(); st.game = None; st.preset = None; st.source = None; }
+    // An empty baseline is not the end of a game: its requests may all have matched the live values, or a
+    // keyed restore took the last row. Only the last POST, stale-game recovery or a full restore end it.
+    if st.baseline.is_empty() && st.sessions.is_empty() && st.game.is_none() { st.preset = None; st.source = None; }
     let mut r = json!({"restored": n, "errors": errs, "per_key": per_key});
     if deferred > 0 { r["deferred"] = json!(deferred); }
     r
@@ -966,7 +969,7 @@ fn end_game(st: &mut State) -> Value {
     st.source = g.source.clone();
     if st.baseline.is_empty() { st.preset = None; st.source = None; }
     else if st.source.is_none() { st.source = Some("manual".into()); }
-    if !failed.is_empty() || !errs.is_empty() {
+    if !failed.is_empty() || errs.iter().any(|e| !service_restart_error(e)) {
         // Do not lose the pre-game values when restoring only that layer fails.
         let fresh_n = fresh_idx.len();
         g.fresh = items.iter().take(fresh_n).enumerate().filter(|(i, _)| failed.contains(i)).map(|(_, (_, p, _))| p.clone()).collect();
@@ -1040,8 +1043,14 @@ fn op_apply(req: &Value) -> Value {
     note_stripped(apply_with(&values, req, false), stripped)
 }
 
+/// A daemon we stopped (irqbalance, nvidia-powerd) that did not start again keeps its mark, and every later
+/// restore retries it. It is reported, but the restored values do not depend on it: it must not hold a
+/// stale game or a scene switch in the "incomplete restore" state for as long as the daemon cannot start.
+fn service_restart_error(e: &Value) -> bool { matches!(e["key"].as_str(), Some("irqbalance" | "nvidia-powerd")) }
+fn value_errors(r: &Value) -> bool { r["errors"].as_array().is_some_and(|a| a.iter().any(|e| !service_restart_error(e))) }
+
 fn obsolete_restore_ok(restored: &Value) -> bool {
-    !restored["errors"].as_array().is_some_and(|a| !a.is_empty())
+    !value_errors(restored)
         && restored["deferred"].as_u64().unwrap_or(0) == 0
 }
 
@@ -1083,7 +1092,7 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool) -> Va
     if replace && mode != "manual" { return json!({"ok": false, "error": "replace is only valid in manual mode"}); }
     let owner = if mode == "game" { session_owner(req) } else { (None, None) };
     let base = autotune::Pressure::sample();
-    let out = locked(|st| {
+    let out = locked(|st| claim_guard((|| {
         if req["require_verified"].as_bool() == Some(true) {
             if mode != "manual" || replace || st.refcount() != 0 || st.game.is_some() || st.baseline.iter().any(|(k, _, _)| k != "pci.latency_timer") {
                 return json!({"ok":false,"applied":false,"error":"verified Apply requires the same clean baseline and no game session"});
@@ -1154,21 +1163,66 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool) -> Va
             Some(before) if !ok => rollback_replace(st, before, &saved, result),
             _ => result,
         }
-    });
+    })()));
     guard_after(out, base)
 }
 
-/// Starts the pressure guard when the apply wrote guarded knobs.
+/// Guarded knobs this apply wrote and read back.
+fn guarded_writes(out: &Value) -> Vec<String> {
+    out["results"].as_array().map(|a| a.iter()
+        .filter(|r| r["ok"].as_bool() == Some(true) && r["written"].as_u64().unwrap_or(0) > 0)
+        .filter_map(|r| r["key"].as_str()).filter(|k| autotune::guarded(k)).map(str::to_owned).collect()).unwrap_or_default()
+}
+
+/// Still under the tune lock: the keys this apply wrote become owned by a new guard generation, with the
+/// values they hold right now. A guard of an earlier apply loses exactly these keys, nothing else, so it
+/// can never take a later apply's value (even the same one) for its own. Stored in `out["guard_claim"]`
+/// for guard_after, which starts the guard once the lock is released.
+fn claim_guard(mut out: Value) -> Value {
+    // A failed replacement may have briefly written values that were undone: nothing to guard.
+    if out.get("rolled_back").is_some() || std::env::var_os("CENTURION_NO_GUARD").is_some() { return out; }
+    let keys = guarded_writes(&out);
+    if keys.is_empty() { return out; }
+    let Ok(generation) = read_trimmed(Path::new("/proc/sys/kernel/random/uuid")) else { return out };
+    let mut owners = load_guard_owners();
+    claim_keys(&mut owners, &keys, &generation);
+    if write_root_file(GUARD_OWNERS, Value::Object(owners).to_string().as_bytes()).is_err() { return out; }
+    let applied: Vec<(String, Option<String>)> = keys.iter().map(|k| (k.clone(), tune::find(k).and_then(tune::current))).collect();
+    if out.is_object() { out["guard_claim"] = json!({"generation": generation, "applied": applied}); }
+    out
+}
+
+fn load_guard_owners() -> Map<String, Value> {
+    read_root_file(GUARD_OWNERS, 64 * 1024).and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_object().cloned()).unwrap_or_default()
+}
+fn claim_keys(owners: &mut Map<String, Value>, keys: &[String], generation: &str) {
+    for k in keys { owners.insert(k.clone(), json!(generation)); }
+}
+/// Keys `generation` still owns and that still hold the value it applied.
+fn owned_keys(owners: &Map<String, Value>, generation: &str, applied: &[(String, Option<String>)],
+              live: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    applied.iter().filter(|(k, v)| owners.get(k).and_then(Value::as_str) == Some(generation) && live(k) == *v)
+        .map(|(k, _)| k.clone()).collect()
+}
+/// A guard removes only its own entries: a newer guard's claim stays.
+fn release_keys(owners: &mut Map<String, Value>, generation: &str) {
+    owners.retain(|_, g| g.as_str() != Some(generation));
+}
+
+/// Starts the pressure guard when the apply wrote guarded knobs (claimed under the lock by claim_guard).
 fn guard_after(mut out: Value, base: autotune::Pressure) -> Value {
+    let claim = out.as_object_mut().and_then(|o| o.remove("guard_claim"));
     // A failed replacement may have briefly written values that were undone.
     // Neither the defaults ledger nor the detached guard may act on them.
     if out.get("rolled_back").is_some() { return out; }
-    let keys: Vec<String> = out["results"].as_array().map(|a| a.iter()
-        .filter(|r| r["ok"].as_bool() == Some(true) && r["written"].as_u64().unwrap_or(0) > 0)
-        .filter_map(|r| r["key"].as_str()).filter(|k| autotune::guarded(k)).map(str::to_owned).collect()).unwrap_or_default();
+    let keys = guarded_writes(&out);
     centurion_helpers::defaults::record(&keys, false);
-    if !keys.is_empty() && std::env::var_os("CENTURION_NO_GUARD").is_none() && spawn_guard(&keys, base) {
-        out["guard"] = json!({"keys": keys, "seconds": autotune::GUARD_SECS});
+    let claim = claim.and_then(|c| Some((c["generation"].as_str()?.to_owned(), serde_json::from_value::<Vec<(String, Option<String>)>>(c["applied"].clone()).ok()?)));
+    if let Some((generation, applied)) = claim {
+        if spawn_guard(&keys, base, &applied, &generation) {
+            out["guard"] = json!({"keys": keys, "seconds": autotune::GUARD_SECS});
+        }
     }
     out
 }
@@ -1176,13 +1230,16 @@ fn guard_after(mut out: Value, base: autotune::Pressure) -> Value {
 /// Internal op of the detached guard (see spawn_guard). Never served through pkexec.
 const GUARD_OP: &str = "guard_run";
 
-/// The guard's job as a request: the keys, the pressure sampled before the apply, and each key's value right after it.
-fn guard_request(keys: &[String], base: &autotune::Pressure, applied: &[(String, Option<String>)]) -> Value {
+/// The guard's job as a request: the keys, the pressure sampled before the apply, each key's value right after it
+/// (read under the apply's lock) and the generation that owns them.
+fn guard_request(keys: &[String], base: &autotune::Pressure, applied: &[(String, Option<String>)], generation: &str) -> Value {
     json!({"op": GUARD_OP, "keys": keys, "base": [base.io_full10, base.mem_full10, base.allocstall],
-           "applied": applied.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>()})
+           "applied": applied.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(), "generation": generation})
 }
 
-fn guard_payload(req: &Value) -> Option<(Vec<String>, autotune::Pressure, Vec<(String, Option<String>)>)> {
+type GuardJob = (Vec<String>, autotune::Pressure, Vec<(String, Option<String>)>, String);
+fn guard_payload(req: &Value) -> Option<GuardJob> {
+    let generation = req["generation"].as_str().filter(|g| !g.is_empty() && g.len() <= 64)?.to_owned();
     let keys: Vec<String> = req["keys"].as_array()?.iter().map(|k| k.as_str().map(str::to_owned)).collect::<Option<_>>()?;
     if keys.is_empty() || keys.len() > TUNABLES.len() || !keys.iter().all(|k| tune::find(k).is_some() && autotune::guarded(k)) { return None; }
     let b = req["base"].as_array().filter(|b| b.len() == 3)?;
@@ -1192,22 +1249,17 @@ fn guard_payload(req: &Value) -> Option<(Vec<String>, autotune::Pressure, Vec<(S
         let v = match &e[1] { Value::Null => None, Value::String(v) => Some(v.clone()), _ => return None };
         Some((k, v))
     }).collect::<Option<Vec<_>>>()?;
-    (applied.len() == keys.len()).then_some((keys, base, applied))
+    (applied.len() == keys.len()).then_some((keys, base, applied, generation))
 }
 
 /// Starts the detached guard: this binary again, with the job on stdin. A bare fork() of this process (as before)
 /// may copy it while another thread (a run_tool reader) holds the allocator lock; the child's first allocation then
-/// deadlocks and no rollback ever happens. Returns true when the guard started.
-fn spawn_guard(keys: &[String], base: autotune::Pressure) -> bool {
+/// deadlocks and no rollback ever happens. Returns true when the guard started. No earlier guard is signalled:
+/// claim_guard already moved the keys it shares with this apply to the new generation, and it keeps the others.
+fn spawn_guard(keys: &[String], base: autotune::Pressure, applied: &[(String, Option<String>)], generation: &str) -> bool {
     use std::io::Write;
     use std::os::unix::process::CommandExt;
-    if let Some(pid) = fs::read_to_string(GUARD_PID).ok().and_then(|s| s.trim().parse::<i32>().ok()).filter(|p| *p > 1) {
-        // Only a guard of ours: /proc/<pid>/comm is the helper's own name.
-        let comm = fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
-        if comm.trim().starts_with("tune-") { unsafe { libc::kill(pid, libc::SIGTERM); } }
-    }
-    let applied: Vec<(String, Option<String>)> = keys.iter().map(|k| (k.clone(), tune::find(k).and_then(tune::current))).collect();
-    let req = guard_request(keys, &base, &applied).to_string();
+    let req = guard_request(keys, &base, applied, generation).to_string();
     let Ok(exe) = std::env::current_exe() else { return false };
     let mut cmd = std::process::Command::new(exe);
     // Own session; no inherited descriptors but the request pipe (everything else is close-on-exec).
@@ -1220,30 +1272,31 @@ fn spawn_guard(keys: &[String], base: autotune::Pressure) -> bool {
     sent
 }
 
-/// The guard itself (GUARD_OP): samples PSI at 1 Hz for GUARD_SECS; if the verdict trips, restores exactly `keys`
-/// (unless someone changed them meanwhile).
-fn guard_run(keys: &[String], base: autotune::Pressure, applied: &[(String, Option<String>)]) {
-    let _ = write_root_file(GUARD_PID, std::process::id().to_string().as_bytes());
+/// The guard itself (GUARD_OP): samples PSI at 1 Hz for GUARD_SECS; if the verdict trips, restores the keys its
+/// generation still owns and that still hold the value it applied. A later apply of a key (same value or not)
+/// takes that key over; a restore changes its value. With no key left the job is over.
+fn guard_run(base: autotune::Pressure, applied: &[(String, Option<String>)], generation: &str) {
+    let live = |k: &str| tune::find(k).and_then(tune::current);
     let mut window = Vec::with_capacity(autotune::GUARD_SECS);
     let mut verdict = None;
     for _ in 0..autotune::GUARD_SECS {
         std::thread::sleep(Duration::from_secs(1));
-        // Another apply/restore changed our knobs: this guard's job is over.
-        if applied.iter().any(|(k, v)| tune::find(k).and_then(tune::current) != *v) { break; }
+        if owned_keys(&load_guard_owners(), generation, applied, live).is_empty() { break; }
         window.push(autotune::Pressure::sample());
         if let Some(v) = autotune::guard_verdict(&base, &window) { verdict = Some(v); break; }
     }
+    let mut suspects = Vec::new();
     if let Some(v) = verdict {
         let restored = match lock() {
             Ok(_l) => {
                 // Recheck under the same lock used by mutations; the last sample
                 // may precede a different Apply or Restore.
+                suspects = owned_keys(&load_guard_owners(), generation, applied, live);
                 match State::load() {
                     Err(e) => json!({"error": e}),
-                    Ok(_) if applied.iter().any(|(k, v)| tune::find(k).and_then(tune::current) != *v) =>
-                        json!({"skipped": "settings changed before guard acquired the lock"}),
+                    Ok(_) if suspects.is_empty() => json!({"skipped": "settings changed before guard acquired the lock"}),
                     Ok(mut st) => {
-                        let mut r = restore_entries(&mut st, Some(keys));
+                        let mut r = restore_entries(&mut st, Some(&suspects));
                         if let Err(e) = st.save() { r["state_error"] = json!(e); }
                         r
                     }
@@ -1251,21 +1304,31 @@ fn guard_run(keys: &[String], base: autotune::Pressure, applied: &[(String, Opti
             }
             Err(e) => json!({"error": e}),
         };
-        if restored["restored"].as_u64().unwrap_or(0) > 0 {
-            centurion_helpers::defaults::record(keys, true);
+        // Only a key whose every file read back as its original was rolled back; the others keep their
+        // failed restore on record (and stay in the state for a later restore).
+        let verified: Vec<String> = restored["per_key"].as_array().into_iter().flatten()
+            .filter(|r| r["ok"].as_bool() == Some(true) && r["restored"].as_u64().unwrap_or(0) > 0)
+            .filter_map(|r| r["key"].as_str().map(str::to_owned)).collect();
+        if restored.get("skipped").is_none() && restored.get("error").is_none() {
+            centurion_helpers::defaults::record_guard_event(&suspects, &verified);
         }
         let body = json!({"time": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
-                          "verdict": v, "keys": keys, "restored": restored});
+                          "verdict": v, "keys": suspects, "verified_keys": verified, "restored": restored});
         let _ = write_root_file(GUARD_FILE, &serde_json::to_vec_pretty(&body).unwrap());
         // Warning level: the Health tab keeps it in its kernel-log history.
         let _ = fs::write("/dev/kmsg", format!("<4>centurion: autotune guard verdict {v}; verified restored files: {}\n", restored["restored"].as_u64().unwrap_or(0)));
         tune::write_debugfs_snapshot();
     }
-    let _ = fs::remove_file(GUARD_PID);
+    if let Ok(_l) = lock() {
+        let mut owners = load_guard_owners();
+        let before = owners.len();
+        release_keys(&mut owners, generation);
+        if owners.len() != before { let _ = write_root_file(GUARD_OWNERS, Value::Object(owners).to_string().as_bytes()); }
+    }
 }
 
 fn restore_confirmed(r: &Value) -> bool {
-    r["errors"].as_array().is_some_and(|a| a.is_empty()) && r["deferred"].as_u64().unwrap_or(0) == 0
+    r["errors"].is_array() && !value_errors(r) && r["deferred"].as_u64().unwrap_or(0) == 0
 }
 
 fn apply_readback_confirmed(r: &Value) -> bool {
@@ -1828,8 +1891,8 @@ fn run() -> Value {
     if op == GUARD_OP {
         // Started by spawn_guard only: root, never through pkexec (pkexec always sets PKEXEC_UID).
         if std::env::var_os("PKEXEC_UID").is_some() || !is_root() { return json!({"ok": false, "error": "internal op"}); }
-        let Some((keys, base, applied)) = guard_payload(&req) else { return json!({"ok": false, "error": "invalid guard request"}) };
-        guard_run(&keys, base, &applied);
+        let Some((_, base, applied, generation)) = guard_payload(&req) else { return json!({"ok": false, "error": "invalid guard request"}) };
+        guard_run(base, &applied, &generation);
         return json!({"ok": true});
     }
     if profile_role() && !PROFILE_OPS.contains(&op) {
@@ -2059,11 +2122,12 @@ mod tests {
         let base = autotune::Pressure { io_full10: 1.5, mem_full10: 0.25, allocstall: 42 };
         let keys = vec!["vm.swappiness".to_owned(), "vm.dirty_ratio".to_owned()];
         let applied = vec![(keys[0].clone(), Some("10".to_owned())), (keys[1].clone(), None)];
-        let (k, b, a) = guard_payload(&guard_request(&keys, &base, &applied)).unwrap();
-        assert_eq!((k, b, a), (keys.clone(), base, applied.clone()));
-        // Only guarded, known keys; every key with its applied value.
-        assert!(guard_payload(&guard_request(&["cpu.epp".to_owned()], &base, &[("cpu.epp".to_owned(), None)])).is_none());
-        assert!(guard_payload(&guard_request(&keys, &base, &applied[..1])).is_none());
+        let (k, b, a, g) = guard_payload(&guard_request(&keys, &base, &applied, "gen-1")).unwrap();
+        assert_eq!((k, b, a, g.as_str()), (keys.clone(), base, applied.clone(), "gen-1"));
+        // Only guarded, known keys; every key with its applied value; a generation.
+        assert!(guard_payload(&guard_request(&["cpu.epp".to_owned()], &base, &[("cpu.epp".to_owned(), None)], "gen-1")).is_none());
+        assert!(guard_payload(&guard_request(&keys, &base, &applied[..1], "gen-1")).is_none());
+        assert!(guard_payload(&guard_request(&keys, &base, &applied, "")).is_none());
         assert!(guard_payload(&json!({"op": GUARD_OP, "keys": keys, "base": [1.0], "applied": []})).is_none());
     }
     #[test]
@@ -2085,6 +2149,55 @@ mod tests {
         // Only while the global row is in the snapshot, and (dynamic EPP) at the value that makes the kernel own EPP.
         let alone = snapshot(&[("blk.nvme1.scheduler", "none"), ("cpu.dynamic_epp", "disabled"), ("cpu.epp_ccd0", "balance_performance")]);
         assert_eq!(without_shadowed(alone.clone()), alone);
+    }
+
+    #[test]
+    fn keyed_restore_keeps_a_running_game_with_an_empty_baseline() {
+        let game = || State { sessions: vec![(Some(123), Some(45))], game: Some(GameLayer::default()),
+                              source: Some("game".into()), ..Default::default() };
+        let mut st = game();
+        let r = restore_entries(&mut st, Some(&["vm.swappiness".to_owned()]));
+        assert_eq!(r["errors"], json!([]));
+        assert_eq!(r["restored"], 0);
+        assert_eq!((st.refcount(), st.game.is_some(), st.source.as_deref()), (1, true, Some("game")));
+        // Two games: the keyed restore leaves both sessions.
+        let mut st = game();
+        st.sessions.push((Some(124), Some(46)));
+        restore_entries(&mut st, Some(&["vm.swappiness".to_owned()]));
+        assert_eq!(st.refcount(), 2);
+        // No game: an empty baseline still clears the preset and source.
+        let mut st = State { preset: Some("p".into()), source: Some("manual".into()), ..Default::default() };
+        restore_entries(&mut st, Some(&["vm.swappiness".to_owned()]));
+        assert!(st.preset.is_none() && st.source.is_none());
+    }
+
+    #[test]
+    fn a_daemon_that_did_not_restart_does_not_hold_the_restore_open() {
+        let r = |errors: Value| json!({"restored": 1, "errors": errors});
+        assert!(restore_confirmed(&r(json!([{"key": "irqbalance", "error": "did not start"}, {"key": "nvidia-powerd", "error": "x"}]))));
+        assert!(obsolete_restore_ok(&r(json!([{"key": "irqbalance", "error": "did not start"}]))));
+        assert!(!restore_confirmed(&r(json!([{"key": "vm.swappiness", "error": "x"}]))));
+        assert!(!restore_confirmed(&json!({"restored": 0})));
+    }
+
+    #[test]
+    fn a_later_apply_takes_over_only_the_keys_it_wrote() {
+        let applied = |pairs: &[(&str, &str)]| -> Vec<(String, Option<String>)> { pairs.iter().map(|(k, v)| ((*k).into(), Some((*v).into()))).collect() };
+        let a = applied(&[("vm.swappiness", "10"), ("vm.dirty_ratio", "5")]);
+        let mut owners = Map::new();
+        claim_keys(&mut owners, &["vm.swappiness".into(), "vm.dirty_ratio".into()], "A");
+        // A is held at the lock exit while B finishes: B wrote the same swappiness value A did.
+        claim_keys(&mut owners, &["vm.swappiness".into()], "B");
+        let live = |k: &str| Some(if k == "vm.swappiness" { "10" } else { "5" }.to_owned());
+        // A's late decision covers only the key it still owns: B's swappiness is never restored by A.
+        assert_eq!(owned_keys(&owners, "A", &a, live), ["vm.dirty_ratio"]);
+        assert_eq!(owned_keys(&owners, "B", &applied(&[("vm.swappiness", "10")]), live), ["vm.swappiness"]);
+        // B wrote a different value: A still keeps only dirty_ratio, and a changed value ends its claim too.
+        let changed = |k: &str| Some(if k == "vm.swappiness" { "30" } else { "7" }.to_owned());
+        assert!(owned_keys(&owners, "A", &a, changed).is_empty());
+        // A late-exiting A removes only its own record; B's claim stays.
+        release_keys(&mut owners, "A");
+        assert_eq!(owners, Map::from_iter([("vm.swappiness".to_owned(), json!("B"))]));
     }
 
     #[test]
