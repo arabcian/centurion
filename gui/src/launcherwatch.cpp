@@ -10,7 +10,9 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
+#include <QThread>
 #include <QTimer>
+#include <memory>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -35,6 +37,10 @@ LauncherWatch::LauncherWatch(QObject *parent) : QObject(parent) {
 // Quitting the GUI ends what it started: otherwise the session would only go away at tune-helper's next
 // prune (owner gone), with the game scene still set.
 LauncherWatch::~LauncherWatch() {
+    if (job_) {  // a /proc sweep is short; its queued result goes with this object
+        job_->wait();
+        delete job_;
+    }
     for (const Game &g : std::as_const(games_)) if (g.active) gamemode(QStringLiteral("POST"), g.name);
 }
 
@@ -47,6 +53,7 @@ bool LauncherWatch::configured() {
 void LauncherWatch::setEnabled(bool on) {
     if (on == enabled_) return;
     enabled_ = on;
+    ++generation_;  // a sweep still running belongs to the previous state
     if (!on) {
         slow_->stop();
         fast_->stop();
@@ -90,8 +97,8 @@ static QByteArray readProc(int pid, const char *what, qint64 max = 4096) {
     return out;
 }
 
-bool LauncherWatch::launcherRunning() const {
-    for (int pid : ownPids()) {
+static bool launcherRunning(const QList<int> &pids) {
+    for (int pid : pids) {
         const QByteArray comm = readProc(pid, "comm", 64).trimmed();
         if (comm == "heroic" || comm == "bottles" || comm.startsWith("bottles-")) return true;
     }
@@ -100,11 +107,8 @@ bool LauncherWatch::launcherRunning() const {
 
 void LauncherWatch::slowTick() {
     if (!enabled_) return;
-    launcher_ = launcherRunning();
-    const int interval = launcher_ ? SLOW_MS : IDLE_MS;
-    if (slow_->interval() != interval) slow_->setInterval(interval);
-    retune();
-    if (launcher_ && !fast_->isActive()) fastTick();
+    // The environment sweep that follows a launcher's appearance reuses this sweep's process list.
+    sweep(true, !fast_->isActive());
 }
 
 void LauncherWatch::retune() {
@@ -130,22 +134,44 @@ static bool bottlesPrefix(const QString &prefix) {
     return prefix.contains(QLatin1String("/bottles/bottles/")) || prefix.contains(QLatin1String("com.usebottles.bottles"));
 }
 
-void LauncherWatch::fastTick() {
-    if (!enabled_) return;
-    QHash<QString, QPair<QString, QString>> now;  // key → (name, source)
-    for (int pid : ownPids()) {
-        const QByteArray env = readProc(pid, "environ", MAX_ENVIRON);
-        if (env.isEmpty() || env.contains("CENTURION_WRAPPED=1")) continue;
-        QString heroicApp, prefix;
-        QByteArrayView remaining(env);
-        while (!remaining.isEmpty()) {
-            const auto end = remaining.indexOf('\0');
-            const auto kv = remaining.first(end < 0 ? remaining.size() : end);
-            if (kv.startsWith("HEROIC_APP_NAME=")) heroicApp = QString::fromUtf8(kv.sliced(16));
-            else if (kv.startsWith("WINEPREFIX=")) prefix = QString::fromUtf8(kv.sliced(11));
-            if (end < 0) break;
-            remaining = remaining.sliced(end + 1);
+/// The keys the detection needs from /proc/<pid>/environ (at most MAX_ENVIRON bytes), read in 4 KiB
+/// pieces: the environment itself is not kept. `wrapped`: some entry contains CENTURION_WRAPPED=1.
+struct EnvKeys { bool read = false, wrapped = false; QString heroicApp, prefix; };
+static EnvKeys envKeys(int pid) {
+    EnvKeys k;
+    QFile f(QStringLiteral("/proc/%1/environ").arg(pid));
+    if (!f.open(QIODevice::ReadOnly)) return k;
+    auto take = [&k](QByteArrayView kv) {
+        if (kv.contains("CENTURION_WRAPPED=1")) k.wrapped = true;
+        if (kv.startsWith("HEROIC_APP_NAME=")) k.heroicApp = QString::fromUtf8(kv.sliced(16));
+        else if (kv.startsWith("WINEPREFIX=")) k.prefix = QString::fromUtf8(kv.sliced(11));
+    };
+    QByteArray entry;  // an entry cut by a read
+    char buf[4096];
+    qint64 total = 0;
+    while (total < MAX_ENVIRON) {
+        const qint64 n = f.read(buf, qMin<qint64>(sizeof buf, MAX_ENVIRON - total));
+        if (n <= 0) break;
+        total += n;
+        k.read = true;
+        QByteArrayView rest(buf, n);
+        for (qsizetype end; (end = rest.indexOf('\0')) >= 0; rest = rest.sliced(end + 1)) {
+            if (entry.isEmpty()) take(rest.first(end));
+            else { entry.append(rest.first(end)); take(entry); entry.clear(); }
         }
+        entry.append(rest);
+    }
+    if (!entry.isEmpty()) take(entry);
+    return k;
+}
+
+/// key → (name, source) of the games running now, from the processes in `pids`.
+static QHash<QString, QPair<QString, QString>> runningGames(const QList<int> &pids) {
+    QHash<QString, QPair<QString, QString>> now;  // key → (name, source)
+    for (int pid : pids) {
+        const EnvKeys env = envKeys(pid);
+        if (!env.read || env.wrapped) continue;
+        const QString &heroicApp = env.heroicApp, &prefix = env.prefix;
         if (!heroicApp.isEmpty()) {
             if (readProc(pid, "comm", 64).trimmed() == "heroic") continue;  // Heroic itself (never set there, but be sure)
             now.insert("heroic:" + heroicApp, {heroicApp.left(128), QStringLiteral("Heroic")});
@@ -161,7 +187,46 @@ void LauncherWatch::fastTick() {
         QString name = exe.left(exe.size() - 4);
         now.insert("bottles:" + prefix + '|' + exe, {name.left(128), QStringLiteral("Bottles")});
     }
-    for (auto it = now.cbegin(); it != now.cend(); ++it) {
+    return now;
+}
+
+void LauncherWatch::fastTick() {
+    if (!enabled_) return;
+    sweep(false, false);
+}
+
+/// One /proc sweep on a worker thread: whether a launcher runs (`launcher`), and the running games, always
+/// when `launcher` is false, otherwise only when `gamesIfLauncher` and one was found. One sweep at a time:
+/// a tick that comes while one runs is dropped, not queued.
+void LauncherWatch::sweep(bool launcher, bool gamesIfLauncher) {
+    if (job_) return;
+    const quint64 generation = generation_;
+    job_ = QThread::create([this, launcher, gamesIfLauncher, generation] {
+        auto out = std::make_shared<SweepResult>();
+        const QList<int> pids = ownPids();
+        out->checkedLauncher = launcher;
+        out->launcher = launcher && launcherRunning(pids);
+        out->checkedGames = !launcher || (gamesIfLauncher && out->launcher);
+        if (out->checkedGames) out->games = runningGames(pids);
+        QMetaObject::invokeMethod(this, [this, out, generation] { if (generation == generation_) apply(*out); }, Qt::QueuedConnection);
+    });
+    connect(job_, &QThread::finished, this, [this, generation] {
+        job_->deleteLater();
+        job_ = nullptr;
+        if (generation != generation_ && enabled_) slowTick();  // switched off and on during the sweep: start over
+    });
+    job_->start(QThread::LowPriority);
+}
+
+void LauncherWatch::apply(const SweepResult &r) {
+    if (!enabled_) return;
+    if (r.checkedLauncher) {
+        launcher_ = r.launcher;
+        const int interval = launcher_ ? SLOW_MS : IDLE_MS;
+        if (slow_->interval() != interval) slow_->setInterval(interval);
+    }
+    if (!r.checkedGames) { retune(); return; }
+    for (auto it = r.games.cbegin(); it != r.games.cend(); ++it) {
         Game &g = games_[it.key()];
         g.name = it.value().first;
         g.source = it.value().second;
@@ -173,7 +238,7 @@ void LauncherWatch::fastTick() {
         }
     }
     for (auto it = games_.begin(); it != games_.end();) {
-        if (now.contains(it.key())) { ++it; continue; }
+        if (r.games.contains(it.key())) { ++it; continue; }
         if (!it->active) { it = games_.erase(it); continue; }
         if (++it->missing < END_SWEEPS) { ++it; continue; }
         gamemode(QStringLiteral("POST"), it->name);

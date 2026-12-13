@@ -12,6 +12,7 @@
 // Cost: a /proc sweep of process names every 15 s to see whether Heroic or Bottles runs at all; only
 // while one does (or a detected game is still running) the environment of the user's processes is read
 // every 5 s. A game counts as started after two sweeps in a row and as ended after two sweeps without it.
+// The sweeps run on a worker thread, one at a time; the environment is parsed as it is read, not kept.
 //
 // Start / end run `centurion-gamemode PRE` / `POST` (game scene, ★ game preset, session log), exactly
 // like a Lutris hook. The GUI is the session owner, so a session it leaves behind (crash) is pruned by
@@ -39,14 +40,21 @@ Q_SIGNALS:
 
 private:
     struct Game { QString name, source; int seen = 0, missing = 0; bool active = false; };
+    struct SweepResult {
+        bool checkedLauncher = false, launcher = false, checkedGames = false;
+        QHash<QString, QPair<QString, QString>> games;  // key → (name, source)
+    };
     void slowTick();
     void fastTick();
+    void sweep(bool launcher, bool gamesIfLauncher);
+    void apply(const SweepResult &r);
     void retune();
     void gamemode(const QString &verb, const QString &game);
-    bool launcherRunning() const;
 
     bool enabled_ = false;
     bool launcher_ = false;
     QTimer *slow_ = nullptr, *fast_ = nullptr;
     QHash<QString, Game> games_;  // key: "heroic:<app>" / "bottles:<prefix>|<exe>"
+    class QThread *job_ = nullptr;  // the /proc sweep in progress (one at a time)
+    quint64 generation_ = 0;        // bumped by setEnabled: drops the result of a sweep started before
 };
