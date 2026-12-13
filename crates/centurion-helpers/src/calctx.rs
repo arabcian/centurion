@@ -89,6 +89,13 @@ pub fn capture(scene: Option<&str>) -> Value {
     d
 }
 
+/// The part of a context the CPU-GPU power coupling depends on: platform profile, power source, the
+/// firmware's power limits (CPU PPT, GPU cTGP / Dynamic Boost) and a USB-C adapter. A coupling measured
+/// in one of these is not evidence for another.
+pub fn coupling_context(d: &Value) -> Value {
+    json!({"profile": d["profile"], "power": d["power"], "limits": d["limits"], "adapter": d["adapter"]})
+}
+
 /// One line for logs and `--show`.
 pub fn describe(d: &Value) -> String {
     let mut p = vec![format!("profile {}", d["profile"].as_str().unwrap_or("?")), format!("on {}", d["power"].as_str().unwrap_or("?"))];

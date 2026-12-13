@@ -950,8 +950,9 @@ struct Runner<'a> { j: Journal, c: &'a Ctx, rate: u64, ram: u64, ballast: Option
                     /// Interrupt rates of each phase's reference runs (the yardstick of `bench::disturbances`),
                     /// and runs disturbed by outside activity, per kind ("irq", "disk", "net", "gpu").
                     irq_ref: [Vec<f64>; 4], parasites: BTreeMap<&'static str, usize>,
-                    /// Bytes the storage suite wrote today before this session, and in this session.
-                    io_before: u64, io_session: u64,
+                    /// Bytes the storage suite wrote per day as older versions recorded them in the signature,
+                    /// and the write ledger every storage run reserves in before it starts (None in tests: not saved).
+                    io_legacy: BTreeMap<u64, u64>, io: calib::IoLedger, io_path: Option<&'static str>, io_runs: u64,
                     /// Power source the session runs on (true = AC; None = unknown, not watched), and whether it
                     /// went away for good (the session ends; the boot calibration waits for it and resumes).
                     ac0: Option<bool>, power_lost: bool, power_waits: usize,
@@ -983,7 +984,9 @@ const POWER_WAIT: Duration = Duration::from_secs(120);
 impl Runner<'_> {
     fn new<'a>(c: &'a Ctx, rate: u64, ram: u64) -> Runner<'a> {
         Runner { j: Journal::default(), c, rate, ram, ballast: None, restarts: 0, runs: 0, t0: Instant::now(), busy: 0, base: Vec::new(),
-                 cool: [None; 4], last_hot: None, disp0: None, disp_off: 0, gate_s: 0.0, forced: 0, disk_hot: 0, slc: 0, irq_ref: Default::default(), parasites: BTreeMap::new(), io_before: 0, io_session: 0,
+                 cool: [None; 4], last_hot: None, disp0: None, disp_off: 0, gate_s: 0.0, forced: 0, disk_hot: 0, slc: 0, irq_ref: Default::default(), parasites: BTreeMap::new(),
+                 io_legacy: BTreeMap::new(), io: if cfg!(test) { calib::IoLedger::default() } else { calib::IoLedger::load(calib::IO_LEDGER) },
+                 io_path: (!cfg!(test)).then_some(calib::IO_LEDGER), io_runs: 0,
                  ac0: centurion_helpers::power::on_ac_settled(), power_lost: false, power_waits: 0, unwritable: Vec::new(), dropped: 0, braked: Vec::new(), preflight_retries: 0, preflight_skips: 0, preflight_secs: 0.0, shifted: false, barren: 0, soak_s: 0.0 }
     }
     /// The session's power source must still be there: a charger pulled on AC (or plugged in on
@@ -1095,12 +1098,16 @@ impl Runner<'_> {
     fn run_once(&mut self, phase: Phase, b: Benches, cfg: &Cfg, note: &str) -> Result<Option<Done>, String> {
         // The daily write budget: an IO run that would exceed it ends the storage phase cleanly.
         let io_est = (self.c.io_size as f64 * 1.5) as u64;
-        if phase == Phase::Io && self.io_before + self.io_session + io_est > self.c.io_budget {
+        let day = today();
+        let io_today = self.io_legacy.get(&day).copied().unwrap_or(0) + self.io.written(day);
+        if phase == Phase::Io && io_today + io_est > self.c.io_budget {
             return Err(format!("storage suite stopped: {:.1} GiB written today, the daily budget is {:.1} GiB (--io-budget GiB raises it; it protects the drive's endurance)",
-                               (self.io_before + self.io_session) as f64 / (1u64 << 30) as f64, self.c.io_budget as f64 / (1u64 << 30) as f64));
+                               io_today as f64 / (1u64 << 30) as f64, self.c.io_budget as f64 / (1u64 << 30) as f64));
         }
         let written0 = if phase == Phase::Io { self.c.disk.as_deref().and_then(bench::disk_written_bytes) } else { None };
         if STOP.load(Ordering::SeqCst) { let _ = self.j.restore(); return Err("interrupted".into()); }
+        // Reserved on disk before the run writes anything: a session that dies mid-run still counts it.
+        let io_id = (phase == Phase::Io).then(|| format!("{}-{}-{}", std::process::id(), now(), self.io_runs));
         self.power_check()?;
         // A value the kernel refused earlier in this session is refused again: no point in another try.
         if self.refused(cfg) { return Ok(None); }
@@ -1169,6 +1176,11 @@ impl Runner<'_> {
         let (fg, t1) = (bench::Foreign::snapshot(&skip), Instant::now());
         let sys0 = bench::SysCounters::read();
         let idle0 = bench::forced_idle_cpus().unwrap_or(0);
+        if let Some(id) = &io_id {
+            self.io_runs += 1;
+            self.io.reserve(id, day, io_est);
+            if let Some(path) = self.io_path { self.io.save(path).map_err(|e| format!("storage suite stopped: the write budget could not be recorded ({e})"))?; }
+        }
         let r = match phase { Phase::Idle => run_idle(b, self.c).map(|s| (s, false)), Phase::Load => run_load(b, self.c),
                               Phase::Io => run_io(self.c).map(|s| (s, false)), Phase::Dev => run_dev(self.c).map(|s| (s, false)) };
         let busy = fg.busy_cpus(&skip, t1.elapsed().as_secs_f64());
@@ -1179,11 +1191,13 @@ impl Runner<'_> {
             (Phase::Io, Some(d)) => bench::disk_temp_c(d).zip(bench::disk_temp_warn(d)).filter(|(t, w)| t >= w),
             _ => None,
         };
-        self.restore_settled()?;
-        if phase == Phase::Io {
+        // Settled before the restore: a restore that fails must not lose what the run wrote.
+        if let Some(id) = &io_id {
             let w1 = self.c.disk.as_deref().and_then(bench::disk_written_bytes);
-            self.io_session += match (written0, w1) { (Some(a), Some(b)) if b >= a => b - a, _ => io_est };
+            self.io.settle(id, match (written0, w1) { (Some(a), Some(b)) if b >= a => b - a, _ => io_est });
+            if let Some(path) = self.io_path { if let Err(e) = self.io.save(path) { eprintln!("\nwrite budget: {e} (the run's estimate stays charged)"); } }
         }
+        self.restore_settled()?;
         // The power source changed while the run measured: part of it ran in another power context.
         // Thrown away; the next run waits for the source to come back (power_check).
         if let (Some(want), Some(now)) = (self.ac0, centurion_helpers::power::on_ac()) {
@@ -1502,12 +1516,20 @@ fn initial_design_count(total: usize, fraction: f64, factors: &[Factor], prior: 
     base.min(((total as f64 * target) as usize).max(floor).min(total))
 }
 
-fn save(cal: &Calibration) {
+/// Saves the signature. A failure stops the session (STOP: the runs end and everything is put back)
+/// and is returned, so no session reports results it could not store.
+fn save(cal: &Calibration) -> Result<(), String> {
     // A test never writes this machine's signature.
-    if cfg!(test) { return; }
-    if let Err(e) = cal.save() { eprintln!("\nsignature not saved: {e}"); return; }
+    let r = save_with(cal, |cal| if cfg!(test) { Ok(()) } else { cal.save() });
+    if r.is_err() { STOP.store(true, Ordering::SeqCst); }
+    r
+}
+
+fn save_with(cal: &Calibration, write: impl FnOnce(&Calibration) -> Result<(), String>) -> Result<(), String> {
+    if let Err(e) = write(cal) { eprintln!("\nsignature not saved: {e}"); return Err(format!("signature not saved: {e}")); }
     // The fits the retunes just made, for the next autotune (it then skips fitting).
-    cal.keep_system_fits();
+    if !cfg!(test) { cal.keep_system_fits(); }
+    Ok(())
 }
 
 /// Benchmarks of a phase's runs: idle/load measure CPU, memory and (idle) power on every run,
@@ -1711,7 +1733,7 @@ impl Design<'_> {
         // One record per session and phase, rewritten at every commit: an interrupted session keeps its last one.
         cal.quality.retain(|x| !mine(x));
         cal.note_quality(q);
-        save(cal);
+        let _ = save(cal);
     }
 }
 
@@ -1786,7 +1808,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     d.exec(cal, rn, &none)?;
     d.commit(cal, rn);
     cal.retune(phase, 2);
-    save(cal);
+    save(cal)?;
 
     // 2. Sequential: each batch where it removes the most decision (and interaction) doubt.
     let confirm_runs = if confirm { confirmation_cost(Goal::ALL.len(), dp.reps.min(2)) } else { 0 };
@@ -1822,7 +1844,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
         if batches % 4 == 0 && (d.runs.len().saturating_sub(last_retune_rows) >= 8 || batches % 12 == 0) {
             cal.retune(phase, 1);
             last_retune_rows = d.runs.len();
-            save(cal);
+            save(cal)?;
         }
     }
 
@@ -1889,7 +1911,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     }
     cal.retune(phase, 2);
     if d.runs.len() >= 10 { cal.note_strategy(phase, dp.name); }
-    save(cal);
+    save(cal)?;
     if let Some(q) = cal.quality.iter().rev().find(|x| x["sess"] == json!(sess) && x["phase"] == json!(name)) { eprintln!("\n{}", quality_line(q)); }
     Ok(())
 }
@@ -2045,7 +2067,7 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
     let phases = without_io(split_adaptive(items, ctx, budget, cal), io_ok);
     if phases.is_empty() { eprintln!("nothing to design: fewer than two testable knobs"); return Ok(true); }
     let mut rn = Runner::new(ctx, rate, ram);
-    rn.io_before = cal.io_written(today());
+    rn.io_legacy = cal.io_days.clone();
     for (ph, its, secs) in &phases {
         let pdp = if progressive {
             let p = progress(cal, *ph, &phase_factors(its));
@@ -2059,12 +2081,12 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
     }
     // Keeps the in-flight record when a value could not be put back (it is still in effect).
     let restore_error = rn.restore_settled().err();
-    if rn.io_session > 0 { cal.note_io(today(), rn.io_session); save(cal); }
     if let Some(b) = rn.ballast.take() { b.stop(); }
     if let Some(e) = restore_error { return Err(e); }
     cal.prune_contexts(&ctx.cx);
     if rn.gate_s >= 10.0 { eprintln!("\nwaited {:.0} s in all for the die (and the drive in the IO phase) to cool back to its starting temperature between runs", rn.gate_s); }
-    save(cal);
+    // Everything is restored here: a signature that cannot be stored is a failed session, not a success.
+    save(cal).map_err(|e| format!("{e}: the {} design run(s) of this session were measured but are not stored", cal.rows.len()))?;
     eprintln!();
     if STOP.load(Ordering::SeqCst) { println!("interrupted: measured runs are saved, everything is restored"); }
     for ph in Phase::ALL {
@@ -2934,7 +2956,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
               cfg.len(), if skipped.is_empty() { String::new() } else { format!("; not written: {}", skipped.join(", ")) }, goal.label(), main.name(),
               if sequential { format!("up to {rounds}, stopping once decided") } else { rounds.to_string() });
     let mut rn = Runner::new(ctx, rate, ram);
-    rn.io_before = cal.io_written(today());
+    rn.io_legacy = cal.io_days.clone();
     let bs = if load { Benches { cpu_mem: true, cpu: true, ..Default::default() } } else { Benches { cpu_mem: true, cpu: true, idle: true, io: false } };
     let none: Cfg = Vec::new();
     let mut runs: BTreeMap<usize, Vec<Run>> = BTreeMap::new();
@@ -2999,7 +3021,6 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     if STOP.load(Ordering::SeqCst) { ended = Some("interrupted".into()); }
     if let Some(b) = rn.ballast.take() { b.stop(); }
     if restore_errors.is_empty() { centurion_helpers::stability::inflight_clear(); }
-    if rn.io_session > 0 { cal.note_io(today(), rn.io_session); }
     let coverage_confirmed = verification_coverage(&runs, &phases, weights, decided_at.unwrap_or(rounds));
     let context_confirmed = measured_context["power"] != "?" && rn.power_waits == 0 && !rn.power_lost
         && measured_context == centurion_helpers::calctx::capture(None)
@@ -3226,13 +3247,34 @@ fn t975(df: usize) -> f64 {
 
 // ── CPU-GPU power coupling ───────────────────────────────────────────────────
 
-fn nvidia_sample() -> Option<(f64, f64, f64)> {
-    let exe = ["/usr/bin/nvidia-smi", "/bin/nvidia-smi", "/opt/bin/nvidia-smi"].iter().find(|p| centurion_helpers::trusted_path(std::path::Path::new(p)))?;
-    let out = std::process::Command::new(exe).args(["--query-gpu=power.draw,clocks.gr,utilization.gpu", "--format=csv,noheader,nounits"])
-        .env_clear().env("PATH", "/usr/bin:/bin").output().ok()?;
-    let t = String::from_utf8_lossy(&out.stdout);
+fn nvidia_smi() -> Option<&'static std::path::Path> {
+    ["/usr/bin/nvidia-smi", "/bin/nvidia-smi", "/opt/bin/nvidia-smi"].into_iter().map(std::path::Path::new).find(|p| centurion_helpers::trusted_path(p))
+}
+
+/// One nvidia-smi query, bounded in time and output: a driver that stops answering must not hold the
+/// restore of the CPU setting the coupling measurement changed.
+fn nvidia_query(exe: &std::path::Path, query: &str) -> Option<String> {
+    let out = centurion_helpers::child_output::run(exe, &[format!("--query-gpu={query}"), "--format=csv,noheader,nounits".to_owned()],
+                                                   Duration::from_secs(2), 4096).ok()?;
+    (out.code == Some(0)).then_some(out.stdout)
+}
+
+fn nvidia_sample_from(exe: &std::path::Path) -> Option<(f64, f64, f64)> {
+    let t = nvidia_query(exe, "power.draw,clocks.gr,utilization.gpu")?;
     let v: Vec<f64> = t.lines().next()?.split(',').filter_map(|x| x.trim().parse().ok()).collect();
     (v.len() == 3).then(|| (v[0], v[1], v[2]))
+}
+
+fn nvidia_sample() -> Option<(f64, f64, f64)> { nvidia_sample_from(nvidia_smi()?) }
+
+/// The GPU the coupling measures (bus id and name): the same one must answer at the start and the end.
+fn nvidia_identity() -> Option<String> {
+    nvidia_query(nvidia_smi()?, "pci.bus_id,name").and_then(|t| t.lines().next().map(str::to_owned))
+}
+
+/// CPU, GPU and GPU-clock readings of each CPU state, each pair low -> high CPU power.
+fn coupling_line(c: [f64; 2], g: [f64; 2], k: [f64; 2], util_min: f64) -> String {
+    format!("CPU {:.1} -> {:.1} W, GPU {:.1} -> {:.1} W, GPU clock {:.0} -> {:.0} MHz, GPU busy >= {util_min:.0} %", c[0], c[1], g[0], g[1], k[0], k[1])
 }
 
 /// `--gpu-coupling`: while a GPU-bound game or benchmark runs, the CPU's power is switched between
@@ -3249,6 +3291,10 @@ fn coupling_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
     let epp_ok = tune::find("cpu.epp").is_some_and(|t| !tune::files(t).is_empty())
         && tune::find("cpu.dynamic_epp").and_then(tune::current).as_deref() != Some("enabled");
     let (key, hi, lo) = if epp_ok { ("cpu.epp", "performance", "power") } else { ("cpu.boost", "1", "0") };
+    // The coupling holds for one profile, power source, set of limits, adapter and GPU: recorded with the
+    // result, and the same at the end (CPU EPP / boost, which this run switches itself, are not part of it).
+    let context0 = centurion_helpers::calctx::coupling_context(&centurion_helpers::calctx::capture(None));
+    let gpu0 = nvidia_identity();
     let mut j = Journal::default();
     let blocks = ((secs / 15).max(4) / 2 * 2) as usize;
     eprintln!("coupling: {blocks} blocks of 15 s, {key} {hi} / {lo} alternating; keep the game running");
@@ -3256,9 +3302,13 @@ fn coupling_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
     for b in 0..blocks {
         if STOP.load(Ordering::SeqCst) { break; }
         let high = b % 2 == 0;
-        if let Err(e) = j.set(key, if high { hi } else { lo }) { let _ = j.restore(); return Err(format!("{key}: {e}")); }
+        if let Err(e) = j.set(key, if high { hi } else { lo }) {
+            let errs = j.restore();
+            return Err(if errs.is_empty() { format!("{key}: {e}") } else { format!("{key}: {e}; restoration incomplete: {}", errs.join("; ")) });
+        }
         std::thread::sleep(Duration::from_secs(3));
         for _ in 0..12 {
+            if STOP.load(Ordering::SeqCst) { break; }
             let ((), cpu) = bench::with_pkg_power(|| std::thread::sleep(Duration::from_millis(800)));
             if let (Some(c), Some((g, clk, u))) = (cpu, nvidia_sample()) { acc[high as usize].push((c, g, clk, u)); }
         }
@@ -3268,6 +3318,10 @@ fn coupling_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
     if !errs.is_empty() { return Err(format!("restoration incomplete: {}", errs.join("; "))); }
     if STOP.load(Ordering::SeqCst) { return Err("coupling interrupted".into()); }
     eprintln!();
+    let context1 = centurion_helpers::calctx::coupling_context(&centurion_helpers::calctx::capture(None));
+    if context1 != context0 || nvidia_identity() != gpu0 {
+        return Err("the power context (profile, power source, limits, adapter) or the GPU changed during the measurement: nothing stored".into());
+    }
     let mean = |v: &[(f64, f64, f64, f64)], f: fn(&(f64, f64, f64, f64)) -> f64| v.iter().map(f).sum::<f64>() / v.len().max(1) as f64;
     let (lo_s, hi_s) = (&acc[0], &acc[1]);
     if lo_s.len() < 10 || hi_s.len() < 10 { return Err("too few readings".into()); }
@@ -3280,19 +3334,48 @@ fn coupling_main(cal: &mut Calibration, secs: u64) -> Result<(), String> {
     let c = (-(g_hi - g_lo) / dc).clamp(0.0, 1.5);
     let eps = ((g_lo / g_hi).ln().abs() > 0.02).then(|| ((k_lo / k_hi).ln() / (g_lo / g_hi).ln()).clamp(0.0, 1.0));
     let reliable = util_min >= 85.0;
-    println!("CPU {c_lo:.1} -> {c_hi:.1} W, GPU {g_hi:.1} -> {g_lo:.1} W, GPU clock {k_hi:.0} -> {k_lo:.0} MHz, GPU busy >= {util_min:.0} %");
+    println!("{}", coupling_line([c_lo, c_hi], [g_lo, g_hi], [k_lo, k_hi], util_min));
     println!("coupling: the GPU gets {:.0} % of a watt the CPU saves; clock per GPU power (elasticity) {}{}", c * 100.0,
              eps.map_or("not measurable (GPU power hardly moved)".into(), |e| format!("{e:.2}")),
              if reliable { "" } else { " - the GPU was not fully busy in both states (CPU-bound moments): treat as a rough figure" });
     cal.coupling = Some(json!({"c": round3(c), "eps": eps.map(round3), "cpu_w": round3(c_hi), "gpu_w": round3(g_hi), "util_min": util_min.round(),
-                               "lever": key, "reliable": reliable, "t": now()}));
-    save(cal);
-    Ok(())
+                               "lever": key, "reliable": reliable, "t": now(), "context": context0, "gpu": gpu0}));
+    save(cal)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn coupling_pairs_belong_to_the_same_cpu_state() {
+        // Low CPU state 30 W / GPU 150 W, high 50 W / 130 W: printed low -> high for all three.
+        let line = coupling_line([30.0, 50.0], [150.0, 130.0], [2100.0, 1950.0], 90.0);
+        assert!(line.starts_with("CPU 30.0 -> 50.0 W, GPU 150.0 -> 130.0 W, GPU clock 2100 -> 1950 MHz"), "{line}");
+        let (c_lo, c_hi, g_lo, g_hi) = (30.0_f64, 50.0, 150.0, 130.0);
+        assert_eq!((-(g_hi - g_lo) / (c_hi - c_lo)).clamp(0.0, 1.5), 1.0);
+    }
+    #[test]
+    fn a_hanging_nvidia_smi_does_not_hold_the_coupling() {
+        let dir = std::env::temp_dir().join(format!("centurion-fake-smi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let smi = dir.join("nvidia-smi");
+        std::fs::write(&smi, "#!/bin/sh\nexec sleep 30\n").unwrap();
+        std::fs::set_permissions(&smi, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let t = Instant::now();
+        assert_eq!(nvidia_sample_from(&smi), None);
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        std::fs::write(&smi, "#!/bin/sh\necho '95.5, 2100, 98'\n").unwrap();
+        assert_eq!(nvidia_sample_from(&smi), Some((95.5, 2100.0, 98.0)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn a_signature_that_cannot_be_written_is_an_error() {
+        let cal = Calibration::default();
+        assert_eq!(save_with(&cal, |_| Err("No space left on device (os error 28)".into())),
+                   Err("signature not saved: No space left on device (os error 28)".to_owned()));
+        assert_eq!(save_with(&cal, |_| Ok(())), Ok(()));
+    }
     #[test]
     fn recovery_journal_rejects_duplicates_and_invalid_identity() {
         let row = json!(["cpu.boost", "/sys/example", "1"]);

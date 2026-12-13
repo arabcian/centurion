@@ -67,6 +67,9 @@ const HALF_LIFE_DAYS: f64 = 90.0;
 const AGE_STEP: u64 = 24 * 3600;
 /// Fits the calibration made, kept for autotune (root-written, world-readable; see `FitStore`).
 pub const SYS_FIT_STORE: &str = "/var/lib/centurion/fit-store.json";
+/// The storage suite's daily write ledger (IoLedger), kept apart from the signature so every run can
+/// reserve its writes on disk before it starts.
+pub const IO_LEDGER: &str = "/var/lib/centurion/io-ledger.json";
 const MAX_FIT_STORE: u64 = 16 * 1024 * 1024;
 /// Fitted models kept between autotune runs (`FitStore`), newest first.
 const KEEP_FITS: usize = 8;
@@ -1937,7 +1940,7 @@ impl Calibration {
         let drop = self.quality.len().saturating_sub(KEEP_QUALITY);
         self.quality.drain(..drop);
     }
-    /// Bytes the storage suite wrote on `day` (UTC day number).
+    /// Bytes the storage suite wrote on `day` (UTC day number), as recorded in the signature by older versions.
     pub fn io_written(&self, day: u64) -> u64 { self.io_days.get(&day).copied().unwrap_or(0) }
     /// Adds `bytes` written by the storage suite on `day`; days older than `KEEP_IO_DAYS` are dropped.
     pub fn note_io(&mut self, day: u64, bytes: u64) {
@@ -2094,8 +2097,76 @@ pub fn curve(points: &[(i64, Measured)]) -> Vec<(i64, Measured)> {
     out
 }
 
+/// Bytes the storage suite wrote per UTC day, with the runs still open. A run reserves its estimate
+/// (day it started, unique id) and saves the ledger before it writes; once it ends its reservation is
+/// settled once with the measured bytes. A run that never ended (crash, power loss, a failed restore)
+/// keeps its estimate charged to its day. A new day starts from that day's own total.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct IoLedger { pub days: BTreeMap<u64, u64>, pub open: BTreeMap<String, (u64, u64)> }
+
+impl IoLedger {
+    pub fn from_json(v: &Value) -> IoLedger {
+        let mut l = IoLedger::default();
+        for (d, b) in v["days"].as_object().into_iter().flatten() {
+            if let (Ok(d), Some(b)) = (d.parse::<u64>(), b.as_u64()) { l.days.insert(d, b); }
+        }
+        for (id, r) in v["open"].as_object().into_iter().flatten() {
+            if let (Some(d), Some(b)) = (r[0].as_u64(), r[1].as_u64()) { l.open.insert(id.clone(), (d, b)); }
+        }
+        l
+    }
+    pub fn to_json(&self) -> Value {
+        json!({"days": self.days.iter().map(|(d, b)| (d.to_string(), json!(b))).collect::<Map<_, _>>(),
+               "open": self.open.iter().map(|(id, (d, b))| (id.clone(), json!([d, b]))).collect::<Map<_, _>>()})
+    }
+    pub fn load(path: &str) -> IoLedger {
+        crate::read_root_file(path, 1 << 20).and_then(|t| serde_json::from_str::<Value>(&t).ok()).map(|v| Self::from_json(&v)).unwrap_or_default()
+    }
+    pub fn save(&self, path: &str) -> Result<(), String> {
+        crate::secure_dir("/var/lib/centurion")?;
+        crate::write_root_file(path, self.to_json().to_string().as_bytes())
+    }
+    /// Settled bytes of `day` plus the reservations of runs started that day and not settled.
+    pub fn written(&self, day: u64) -> u64 {
+        self.days.get(&day).copied().unwrap_or(0) + self.open.values().filter(|(d, _)| *d == day).map(|(_, b)| b).sum::<u64>()
+    }
+    pub fn reserve(&mut self, id: &str, day: u64, bytes: u64) {
+        self.open.insert(id.to_owned(), (day, bytes));
+        self.days.retain(|d, _| *d + KEEP_IO_DAYS > day);
+        self.open.retain(|_, (d, _)| *d + KEEP_IO_DAYS > day);
+    }
+    /// Replaces run `id`'s reservation by the bytes it measured, charged to the day it started.
+    /// False (and nothing counted) when it was settled already.
+    pub fn settle(&mut self, id: &str, bytes: u64) -> bool {
+        let Some((day, _)) = self.open.remove(id) else { return false };
+        *self.days.entry(day).or_default() += bytes;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn io_reservations_survive_an_interrupted_session() {
+        const MIB: u64 = 1 << 20;
+        let (budget, est, day) = (1024 * MIB, 384 * MIB, 20_000);
+        let mut l = IoLedger::default();
+        // Two runs reserved and saved; the process dies before either settles.
+        l.reserve("a", day, est);
+        l.reserve("b", day, est);
+        let l = IoLedger::from_json(&l.to_json());
+        // The restart sees both: a third 384 MiB run would pass the 1 GiB budget.
+        assert!(l.written(day) + est > budget);
+        // Settled once only, with the measured bytes, on the day the run started.
+        let mut l = l;
+        assert!(l.settle("a", 300 * MIB));
+        assert!(!l.settle("a", 300 * MIB));
+        assert_eq!(l.written(day), 300 * MIB + est);
+        // After midnight the new day starts from its own total; the open run stays on its day.
+        assert_eq!(l.written(day + 1), 0);
+        assert!(l.settle("b", 10 * MIB));
+        assert_eq!((l.written(day), l.written(day + 1)), (310 * MIB, 0));
+    }
     use super::*;
     fn s(pairs: &[(Metric, f64)]) -> Sample { pairs.iter().copied().collect() }
     fn m(lat: f64, thr: f64) -> Measured { Measured { lat: Some(lat), thr: Some(thr), pwr: None, mem: None, n: 1.0 } }

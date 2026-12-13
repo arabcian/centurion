@@ -1372,7 +1372,12 @@ fn measurement_frame(goal: Goal, p: &Profile, mut w: Weights, notes: &mut Vec<St
         let lim = &desc["limits"];
         let ppab = lim["gpu_nv_ppab"].as_f64().unwrap_or(0.0);
         let ctgp = lim["gpu_nv_ctgp"].as_f64();
-        let measured = cal.coupling.as_ref().filter(|c| c["reliable"] == true && c["c"].is_number());
+        // Only a coupling measured in this decision's context (profile, power source, limits, adapter) counts.
+        let here = crate::calctx::coupling_context(&desc);
+        let measured = cal.coupling.as_ref().filter(|c| c["reliable"] == true && c["c"].is_number() && c["context"] == here);
+        if measured.is_none() && cal.coupling.as_ref().is_some_and(|c| c["reliable"] == true && c["c"].is_number()) {
+            notes.push("CPU-GPU budget: the measured coupling belongs to another profile, power source, power limit or adapter (or predates context recording): the firmware estimate stands in.".into());
+        }
         let cpu_w = measured.and_then(|c| c["cpu_w"].as_f64()).or_else(|| cal.ref_w.get("game_w").copied()).or_else(|| cal.ref_w.get("pkg_w").copied());
         let gpu_w = measured.and_then(|c| c["gpu_w"].as_f64()).or_else(|| ctgp.map(|c| c + ppab));
         match (cpu_w, gpu_w) {
