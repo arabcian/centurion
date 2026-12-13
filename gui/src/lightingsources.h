@@ -1,8 +1,8 @@
 #pragma once
 // Readings for the lighting indicators of Resource Reactive: hwmon
-// temperatures, CPU load, AMD GPU load, memory use, disk activity and the battery charge. Read on a
-// worker thread every SampleMs, and only while someone wants them: a consumer calls demand() each time
-// it draws, or watches a widget that shows the readings.
+// temperatures, CPU load, GPU load and VRAM use (amdgpu; NVIDIA with its temperature in dGPU mode only), memory
+// use, disk activity and the battery charge. Read on a worker thread every SampleMs, and only while someone wants
+// them: a consumer calls demand() each time it draws, or watches a widget that shows the readings.
 #include "sysinfo.h"
 #include <QByteArray>
 #include <QElapsedTimer>
@@ -12,6 +12,7 @@
 #include <QPointer>
 #include <QStringList>
 #include <QTimer>
+#include <memory>
 #include <optional>
 
 class QWidget;
@@ -33,9 +34,16 @@ struct CpuTicks {
 CpuTicks cpuTicks(const QByteArray &stat);
 /// Percent of the time between two /proc/stat readings that the CPUs were busy.
 std::optional<double> cpuPercent(const CpuTicks &before, const CpuTicks &after);
-/// Percentage sources (loads, memory, disk activity, battery charge) have ids starting with "cpu/", "gpu/",
-/// "memory/", "disk/" or "battery/"; everything else is a temperature in °C.
+/// Percentage sources (loads, memory and VRAM use, disk activity, battery charge) have ids starting with "cpu/",
+/// "gpu/", "memory/", "disk/" or "battery/"; a GPU's "gpu/<slot>/temp" and everything else is a temperature in °C.
 bool percentSource(const QString &id);
+/// `used` in percent of `total`, or nothing when they are not a reading.
+std::optional<double> percentOf(qint64 used, qint64 total);
+/// dGPU mode: every display-class PCI function that has a driver is driven by "nvidia" (the integrated GPU is
+/// switched off or has no driver), so the NVIDIA GPU runs the displays and is awake anyway. `displayDrivers` are
+/// the names of the bound drivers.
+bool dgpuOnly(const QStringList &displayDrivers);
+class Nvml;
 /// A reading this source can really give: 0–100 % or a plausible temperature.
 bool valid(const std::optional<double> &value, bool percent);
 
@@ -91,6 +99,7 @@ private:
         QStringList disks;
         QList<lightingsources::Source> gpus;
         sysinfo::BatteryState battery;
+        bool nvmlOpen = false;
         qint64 at = 0;  // steady clock, ms
     };
     bool wanted() const;
@@ -109,4 +118,7 @@ private:
     qint64 diskAt_ = -1;
     lightingsources::CpuTicks cpu_;
     lightingsources::Battery battery_;
+    /// Used by one sampling worker at a time; closed once sampling pauses.
+    std::shared_ptr<lightingsources::Nvml> nvml_;
+    bool nvmlOpen_ = false;
 };

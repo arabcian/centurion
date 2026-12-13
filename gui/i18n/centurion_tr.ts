@@ -35065,6 +35065,14 @@ Etkin CPU eğrisi: </translation>
         <translation>GPU yükü</translation>
     </message>
     <message>
+        <source>VRAM use</source>
+        <translation>VRAM kullanımı</translation>
+    </message>
+    <message>
+        <source>GPU temperature</source>
+        <translation>GPU sıcaklığı</translation>
+    </message>
+    <message>
         <source>CPU · Load</source>
         <translation>CPU · Yük</translation>
     </message>
@@ -35242,6 +35250,10 @@ Etkin CPU eğrisi: </translation>
     <message>
         <source>Load</source>
         <translation>Yük</translation>
+    </message>
+    <message>
+        <source>GPU</source>
+        <translation>GPU</translation>
     </message>
     <message>
         <source>Battery</source>

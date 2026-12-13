@@ -594,7 +594,8 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
             if (std::any_of(config_.indicators.cbegin(), config_.indicators.cend(), [&](const Indicator &i) { return i.id == s.id; }))
                 continue;
             const QString kind = s.id.section('/', 0, 0);
-            const QString section = kind == QLatin1String("cpu") || kind == QLatin1String("gpu") ? tr("Load")
+            const QString section = kind == QLatin1String("cpu") ? tr("Load")
+                                  : kind == QLatin1String("gpu") ? tr("GPU")
                                   : kind == QLatin1String("battery") ? tr("Battery")
                                   : kind == QLatin1String("memory") ? tr("Memory")
                                   : kind == QLatin1String("disk") ? tr("Disks") : tr("Temperatures");

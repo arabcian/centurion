@@ -93,6 +93,25 @@ int main(int argc, char **argv) {
     check(blend(qRgb(0, 0, 0), qRgb(200, 100, 50), 0.5) == qRgb(100, 50, 25) && blend(1, 2, 7) == qRgb(0, 0, 2),
           "blend is linear and clamped");
 
+    // ── GPU sources ──
+    check(lightingsources::percentSource("gpu/0000:01:00.0/busy") && lightingsources::percentSource("gpu/0000:01:00.0/vram")
+              && !lightingsources::percentSource("gpu/0000:01:00.0/temp"),
+          "GPU load and VRAM use are percentages, the GPU temperature is in °C");
+    check(indicator("gpu/0000:01:00.0/temp") == Indicator{"gpu/0000:01:00.0/temp", 40, 90, {}}
+              && indicator("gpu/0000:01:00.0/vram") == Indicator{"gpu/0000:01:00.0/vram", 0, 100, {}},
+          "a GPU temperature starts at 40–90 °C, VRAM use at 0–100 %");
+    check(fromJson(QJsonDocument::fromJson(R"({"indicators":[{"id":"gpu/0000:01:00.0/temp","low":30,"high":105}]})").object())
+                  .indicators.value(0) == Indicator{"gpu/0000:01:00.0/temp", 30, 105, {}},
+          "a GPU temperature keeps a range above 100");
+    check(lightingsources::percentOf(2, 8) == 25.0 && lightingsources::percentOf(9, 8) == 100.0
+              && !lightingsources::percentOf(1, 0) && !lightingsources::percentOf(-1, 8),
+          "percentOf clamps and refuses a missing total");
+    check(lightingsources::dgpuOnly({"nvidia"}) && lightingsources::dgpuOnly({"nvidia", "nvidia"}),
+          "only the NVIDIA driver runs a display: dGPU mode");
+    check(!lightingsources::dgpuOnly({"amdgpu", "nvidia"}) && !lightingsources::dgpuOnly({"i915", "nvidia"})
+              && !lightingsources::dgpuOnly({"amdgpu"}) && !lightingsources::dgpuOnly({"nouveau"}) && !lightingsources::dgpuOnly({}),
+          "an integrated GPU with a driver, nouveau or no GPU: not dGPU mode");
+
     const auto parsed = fromJson(QJsonDocument::fromJson(R"({"preset":"instant","background":"#102030","indicators":[
         {"id":"cpu/usage","low":10,"high":90,"keys":[30,31,31,0,-4]},
         {"id":"memory/usage","low":50,"high":20,"keys":[31,20]},

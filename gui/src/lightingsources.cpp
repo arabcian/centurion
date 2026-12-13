@@ -4,6 +4,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QLibrary>
+#include <QMutex>
 #include <QThreadPool>
 #include <QWidget>
 #include <algorithm>
@@ -66,6 +68,7 @@ std::optional<double> cpuPercent(const CpuTicks &before, const CpuTicks &after) 
 }
 
 bool percentSource(const QString &id) {
+    if (id.startsWith(QLatin1String("gpu/")) && id.endsWith(QLatin1String("/temp"))) return false;
     return id.startsWith(QLatin1String("memory/")) || id.startsWith(QLatin1String("disk/"))
         || id.startsWith(QLatin1String("cpu/")) || id.startsWith(QLatin1String("gpu/"))
         || id.startsWith(QLatin1String("battery/"));
@@ -75,6 +78,77 @@ bool valid(const std::optional<double> &value, bool percent) {
     if (!value || !std::isfinite(*value)) return false;
     return percent ? *value >= 0 && *value <= 100 : *value > -40 && *value < 150;
 }
+
+std::optional<double> percentOf(qint64 used, qint64 total) {
+    if (total <= 0 || used < 0) return std::nullopt;
+    return std::clamp(100.0 * double(used) / double(total), 0.0, 100.0);
+}
+
+bool dgpuOnly(const QStringList &displayDrivers) {
+    return !displayDrivers.isEmpty()
+        && std::all_of(displayDrivers.cbegin(), displayDrivers.cend(), [](const QString &d) { return d == QLatin1String("nvidia"); });
+}
+
+// NVML (libnvidia-ml, loaded at run time). Opened by a sampling worker the first time an NVIDIA GPU is read and
+// closed once sampling pauses: an open NVML keeps /dev/nvidia* open. After a failed open it is not tried again
+// until close().
+class Nvml {
+public:
+    struct Reading {
+        std::optional<double> busy, vram, temp;
+    };
+    ~Nvml() { close(); }
+    /// The GPU at PCI address `slot`; nothing when NVML cannot be opened.
+    std::optional<Reading> read(const QString &slot) {
+        const QMutexLocker lock(&mutex_);
+        if (!open()) return std::nullopt;
+        Reading r;
+        void *device = nullptr;
+        if (byBusId_(slot.toLatin1().constData(), &device) != 0) return r;
+        struct { unsigned gpu, memory; } utilization{};          // nvmlUtilization_t
+        struct { unsigned long long total, free, used; } memory{};  // nvmlMemory_t
+        unsigned celsius = 0;
+        if (utilization_(device, &utilization) == 0) r.busy = utilization.gpu;
+        if (memory_(device, &memory) == 0) r.vram = percentOf(qint64(memory.used), qint64(memory.total));
+        if (temperature_(device, 0 /* NVML_TEMPERATURE_GPU */, &celsius) == 0) r.temp = celsius;
+        return r;
+    }
+    bool isOpen() {
+        const QMutexLocker lock(&mutex_);
+        return open_;
+    }
+    void close() {
+        const QMutexLocker lock(&mutex_);
+        if (open_) shutdown_();
+        open_ = failed_ = false;
+        if (library_.isLoaded()) library_.unload();
+    }
+
+private:
+    bool open() {
+        if (open_ || failed_) return open_;
+        library_.setFileNameAndVersion(QStringLiteral("nvidia-ml"), 1);
+        const auto init = reinterpret_cast<int (*)()>(library_.resolve("nvmlInit_v2"));
+        shutdown_ = reinterpret_cast<int (*)()>(library_.resolve("nvmlShutdown"));
+        byBusId_ = reinterpret_cast<int (*)(const char *, void **)>(library_.resolve("nvmlDeviceGetHandleByPciBusId_v2"));
+        utilization_ = reinterpret_cast<int (*)(void *, void *)>(library_.resolve("nvmlDeviceGetUtilizationRates"));
+        memory_ = reinterpret_cast<int (*)(void *, void *)>(library_.resolve("nvmlDeviceGetMemoryInfo"));
+        temperature_ = reinterpret_cast<int (*)(void *, unsigned, unsigned *)>(library_.resolve("nvmlDeviceGetTemperature"));
+        open_ = init && shutdown_ && byBusId_ && utilization_ && memory_ && temperature_ && init() == 0;
+        failed_ = !open_;
+        if (failed_ && library_.isLoaded()) library_.unload();
+        return open_;
+    }
+
+    QMutex mutex_;
+    QLibrary library_;
+    bool open_ = false, failed_ = false;
+    int (*shutdown_)() = nullptr;
+    int (*byBusId_)(const char *, void **) = nullptr;
+    int (*utilization_)(void *, void *) = nullptr;
+    int (*memory_)(void *, void *) = nullptr;
+    int (*temperature_)(void *, unsigned, unsigned *) = nullptr;
+};
 
 } // namespace lightingsources
 
@@ -90,9 +164,15 @@ QByteArray readAll(const QString &path) {
     return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
 }
 
-// amdgpu reports its load in gpu_busy_percent. A runtime-suspended GPU is listed without a value:
-// reading it would wake it.
-QList<Source> amdGpuLoads() {
+// Whether a GPU may be read: runtime PM reports it active (or the device has no runtime PM).
+bool awake(const QString &device) {
+    const QByteArray power = readAll(device + QStringLiteral("/power/runtime_status")).trimmed();
+    return power.isEmpty() || power == "active";
+}
+
+// amdgpu reports its load in gpu_busy_percent and its VRAM in mem_info_vram_used / _total (bytes). A
+// runtime-suspended GPU is listed without values: reading it would wake it.
+QList<Source> amdGpus() {
     QList<Source> out;
     const QDir drm(QStringLiteral("/sys/class/drm"));
     for (const QString &card : drm.entryList({QStringLiteral("card*")}, QDir::Dirs | QDir::System | QDir::NoDotAndDotDot, QDir::Name)) {
@@ -104,20 +184,68 @@ QList<Source> amdGpuLoads() {
         const QString slot = QFileInfo(device).canonicalFilePath().section('/', -1);
         const QString id = QStringLiteral("gpu/%1/busy").arg(slot);
         if (std::any_of(out.cbegin(), out.cend(), [&](const Source &s) { return s.id == id; })) continue;
-        Source source{id, QStringLiteral("amdgpu (%1)").arg(slot), LightingSources::tr("GPU load"), true, std::nullopt};
-        const QByteArray power = readAll(device + QStringLiteral("/power/runtime_status")).trimmed();
-        if (power.isEmpty() || power == "active") {
+        const QString hardware = QStringLiteral("amdgpu (%1)").arg(slot);
+        Source source{id, hardware, LightingSources::tr("GPU load"), true, std::nullopt};
+        const bool hasVram = QFileInfo::exists(device + QStringLiteral("/mem_info_vram_total"));
+        Source vram{QStringLiteral("gpu/%1/vram").arg(slot), hardware, LightingSources::tr("VRAM use"), true, std::nullopt};
+        if (awake(device)) {
             bool ok = false;
             const int busy = readAll(device + QStringLiteral("/gpu_busy_percent")).trimmed().toInt(&ok);
             if (ok) source.value = busy;
+            const auto bytes = [&](const QString &name) {
+                bool read = false;
+                const qint64 value = readAll(device + name).trimmed().toLongLong(&read);
+                return read ? value : qint64(-1);
+            };
+            if (hasVram) vram.value = percentOf(bytes(QStringLiteral("/mem_info_vram_used")), bytes(QStringLiteral("/mem_info_vram_total")));
         }
         out.append(source);
+        if (hasVram) out.append(vram);
+    }
+    return out;
+}
+
+// NVIDIA GPUs, in dGPU mode only (dgpuOnly): there the GPU runs the displays and is awake anyway. In hybrid mode
+// they are not listed and NVML stays closed, since every query wakes the GPU or restarts its idle timer. Nothing
+// is listed when NVML cannot be opened.
+QList<Source> nvidiaGpus(Nvml &nvml) {
+    // Display-class (PCI base class 03) functions with a driver bound: the iGPU in hybrid mode, the dGPU, or both.
+    const QDir pci(QStringLiteral("/sys/bus/pci/devices"));
+    QStringList devices, drivers;
+    for (const QString &slot : pci.entryList(QDir::Dirs | QDir::System | QDir::NoDotAndDotDot, QDir::Name)) {
+        const QString device = pci.filePath(slot);
+        if (!readAll(device + QStringLiteral("/class")).startsWith("0x03")) continue;
+        const QString driver = QFileInfo(device + QStringLiteral("/driver")).symLinkTarget().section('/', -1);
+        if (driver.isEmpty()) continue;
+        devices.append(device);
+        drivers.append(driver);
+    }
+    if (!dgpuOnly(drivers)) {
+        nvml.close();
+        return {};
+    }
+    QList<Source> out;
+    for (const QString &device : devices) {
+        const QString slot = device.section('/', -1);
+        const QString hardware = QStringLiteral("nvidia (%1)").arg(slot);
+        Source busy{QStringLiteral("gpu/%1/busy").arg(slot), hardware, LightingSources::tr("GPU load"), true, std::nullopt};
+        Source vram{QStringLiteral("gpu/%1/vram").arg(slot), hardware, LightingSources::tr("VRAM use"), true, std::nullopt};
+        Source temp{QStringLiteral("gpu/%1/temp").arg(slot), hardware, LightingSources::tr("GPU temperature"), false, std::nullopt};
+        // dGPU mode keeps the GPU active; should it be suspended all the same, it is not woken.
+        if (awake(device)) {
+            const auto reading = nvml.read(slot);
+            if (!reading) return {};
+            busy.value = reading->busy;
+            vram.value = reading->vram;
+            temp.value = reading->temp;
+        }
+        out << busy << vram << temp;
     }
     return out;
 }
 }
 
-LightingSources::LightingSources(QObject *parent) : QObject(parent) {
+LightingSources::LightingSources(QObject *parent) : QObject(parent), nvml_(std::make_shared<Nvml>()) {
     clock_.start();
     timer_.setInterval(SampleMs);
     connect(&timer_, &QTimer::timeout, this, &LightingSources::sample);
@@ -161,7 +289,15 @@ QString LightingSources::title(const QString &id) const {
 }
 
 void LightingSources::sample() {
-    if (sampling_ || !wanted()) return;
+    if (sampling_) return;
+    if (!wanted()) {
+        // Nobody needs the readings: let NVML go (on a worker, its shutdown takes a moment).
+        if (nvmlOpen_) {
+            nvmlOpen_ = false;
+            QThreadPool::globalInstance()->start([nvml = nvml_] { nvml->close(); });
+        }
+        return;
+    }
     const qint64 at = now();
     // After a pause the old readings say nothing about now: drop them and anything still being read.
     if (sampledAt_ < 0 || at - sampledAt_ > 3 * SampleMs) {
@@ -175,7 +311,7 @@ void LightingSources::sample() {
     sampledAt_ = at;
     sampling_ = true;
     QPointer<LightingSources> self(this);
-    QThreadPool::globalInstance()->start([self, generation = generation_, at] {
+    QThreadPool::globalInstance()->start([self, generation = generation_, at, nvml = nvml_] {
         Raw raw;
         raw.temps = sysinfo::temperatureSensors();
         raw.meminfo = readAll(QStringLiteral("/proc/meminfo"));
@@ -185,12 +321,14 @@ void LightingSources::sample() {
         const QDir block(QStringLiteral("/sys/block"));
         for (const QString &disk : block.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name))
             if (QFileInfo::exists(block.filePath(disk) + QStringLiteral("/device"))) raw.disks.append(disk);
-        raw.gpus = amdGpuLoads();
+        raw.gpus = amdGpus() + nvidiaGpus(*nvml);
+        raw.nvmlOpen = nvml->isOpen();
         raw.battery = sysinfo::batteryState();
         raw.at = steadyMs();
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, raw, generation, at] {
             if (!self) return;
             self->sampling_ = false;
+            self->nvmlOpen_ = raw.nvmlOpen;
             if (self->generation_ == generation && self->now() - at <= StaleMs) self->apply(raw, at);
         });
     });

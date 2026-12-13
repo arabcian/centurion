@@ -44,6 +44,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   `charge_behaviour` (`legion-profile-helper` keys `charge_end_threshold`, `charge_behaviour`); otherwise a note on
   lenovo_wmi_other's `force_load_psy_ext` and what it costs. Module options are never changed.
 - Health → System tools → Kernel: `fs.inotify.max_user_instances` and `fs.inotify.max_user_watches` knobs.
+- Resource Reactive: GPU sources in a **GPU** section of **Add source…**. amdgpu adds VRAM use
+  (`mem_info_vram_used` / `mem_info_vram_total`) next to its load. NVIDIA GPUs offer load, VRAM use and temperature
+  through NVML (`libnvidia-ml.so.1`, loaded at run time), only in dGPU mode: every display-class PCI function with a
+  driver is bound to `nvidia`. In hybrid mode they are not listed and NVML is never opened; a GPU whose runtime PM is
+  not `active` is not read. NVML is closed again when sampling pauses.
 - Live lighting → **Sensor graph**: temperature columns drawn over any running live effect (audio or screen). Each
   chosen hwmon sensor (listed with hardware, name and current °C, saved by a boot-stable id) owns one column of
   side-by-side key pairs, planned from the LampArray lamp positions; a one-lamp wide key never counts as two cells and
