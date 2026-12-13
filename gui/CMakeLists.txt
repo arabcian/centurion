@@ -91,6 +91,7 @@ add_executable(centurion
     src/amdgpu.cpp       src/amdgpu.h
     src/amdgputab.cpp    src/amdgputab.h
     src/healthtab.cpp    src/healthtab.h
+    src/runtimehealth.cpp src/runtimehealth.h src/dimmtemperatures.h
     src/overviewpage.cpp src/overviewpage.h
     src/reportpreview.cpp src/reportpreview.h
     src/userhelper.cpp   src/userhelper.h

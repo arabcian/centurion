@@ -52,7 +52,8 @@ private:
     QByteArray partial_;
     memtest::Run run_state_;
     memtest::Plan plan_;
-    QJsonObject bios_;
+    QJsonObject bios_, dimmPeaks_, dimmAtError_, dimmLatest_;
+    qint64 firstErrorSecond_ = -1;
     int seconds_ = 0, mce_ = 0;
     bool stopped_ = false, cancelled_ = false, settling_ = false, kernelLive_ = true;
 };

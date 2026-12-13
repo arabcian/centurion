@@ -1,5 +1,6 @@
 #include "insights.h"
 #include "healthtab.h"
+#include "runtimehealth.h"
 #include "kernelwalltime.h"
 #include "backuppage.h"
 #include "batterypage.h"
@@ -321,6 +322,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     connect(curves, &CurvePage::curveReset, this, &HealthTab::curveReset);
     connect(this, &HealthTab::fault, curves, &CurvePage::onFault);
     addPage(advanced, curves, tr("Curve Stability"), QStringLiteral("curves"));
+    addPage(advanced, new LazyWidget([] { return runtimeHealthPage(); }), tr("Runtime Diagnostics"), QStringLiteral("runtimehealth"));
     klog_ = new KlogPage;
     addPage(advanced, klog_, tr("Kernel Log"), QStringLiteral("klog"));
     addPage(advanced, new LazyWidget([] { return new KernelParamsPage; }), tr("Kernel Parameters"), QStringLiteral("kernelparams"));

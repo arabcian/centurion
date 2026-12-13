@@ -507,6 +507,8 @@ SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
         {QStringLiteral("UCLK (MHz)"), clock("uclk"), 0},
         {QStringLiteral("MCLK (MHz)"), clock("mclk"), 0},
         {tr("Memory (MT/s)"), clock("mclk"), 0, {}, 2},
+        {QStringLiteral("UCLK / MCLK"), {"ratios.uclk_mclk", "ratios.uclk_mclk_avg"}, 3},
+        {QStringLiteral("FCLK / MCLK"), {"ratios.fclk_mclk", "ratios.fclk_mclk_avg"}, 3},
         {QStringLiteral("iGPU (MHz)"), {QStringLiteral("igpu.clock"), {}}, 0, gnrSingle},
     });
     clocks->horizontalHeaderItem(2)->setToolTip(candidateTip(zenMaster));
@@ -934,7 +936,18 @@ void SmuTelemetryTab::showSample(const QJsonObject &sample) {
 }
 
 void SmuTelemetryTab::render() {
-    const auto &sample = lastSample_;
+    auto sample = lastSample_;
+    QJsonObject ratios;
+    for (const auto *suffix : {"", "_avg"}) {
+        const auto mclk = lookup(sample, QStringLiteral("clocks.mclk") + suffix);
+        if (!mclk.isDouble() || mclk.toDouble() <= 0) continue;
+        for (const auto *clockName : {"uclk", "fclk"}) {
+            const auto value = lookup(sample, QStringLiteral("clocks.") + clockName + suffix);
+            if (value.isDouble() && value.toDouble() > 0)
+                ratios.insert(QString::fromLatin1(clockName) + "_mclk" + suffix, value.toDouble() / mclk.toDouble());
+        }
+    }
+    sample.insert(QStringLiteral("ratios"), ratios);
     const auto shown = [this](GroupId id) { return groups_[id].check->isChecked(); };
     if (shown(Overview)) {
         for (const auto &tile : tiles_)

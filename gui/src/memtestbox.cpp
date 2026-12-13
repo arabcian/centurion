@@ -1,5 +1,6 @@
 #include "operationevents.h"
 #include "memtestbox.h"
+#include "dimmtemperatures.h"
 #include "consolelog.h"
 
 #include "systools.h"
@@ -174,6 +175,10 @@ void MemTestBox::launch(const memtest::Plan &p, const QJsonObject &bios) {
     run_state_ = {};
     partial_.clear();
     mce_ = 0;
+    dimmLatest_ = dimmTemperatures();
+    dimmPeaks_ = dimmLatest_;
+    dimmAtError_ = {};
+    firstErrorSecond_ = -1;
     stopped_ = cancelled_ = false;
     proc_ = new QProcess(this);
     consolelog::watch(proc_);
@@ -205,6 +210,15 @@ void MemTestBox::launch(const memtest::Plan &p, const QJsonObject &bios) {
 void MemTestBox::tick() {
     if (!proc_) return;
     const qint64 s = elapsed_.elapsed() / 1000;
+    dimmLatest_ = dimmTemperatures();
+    for (auto it = dimmLatest_.begin(); it != dimmLatest_.end(); ++it) {
+        if (!dimmPeaks_.contains(it.key()) || it.value().toDouble() > dimmPeaks_.value(it.key()).toDouble())
+            dimmPeaks_.insert(it.key(), it.value());
+    }
+    if (firstErrorSecond_ < 0 && (run_state_.errors || mce_)) {
+        firstErrorSecond_ = s;
+        dimmAtError_ = dimmLatest_;
+    }
     if (tool_ == memtest::Tool::Memtester && s >= seconds_ && !stopped_) {
         stopped_ = true;  // memtester has no time limit: the deadline is the normal end
         proc_->terminate();
@@ -215,6 +229,8 @@ void MemTestBox::tick() {
                        .arg(plan_.mib).arg(memtest::toolName(tool_)).arg(s / 60).arg(seconds_ / 60);
     if (mce_ > 0) text += QStringLiteral(" · ") + tr("%n machine check(s)", nullptr, mce_);
     if (plan_.clamped) text += QStringLiteral(" · ") + tr("held to the memlock limit");
+    for (auto it = dimmLatest_.begin(); it != dimmLatest_.end(); ++it)
+        text += QStringLiteral(" · %1 %2 °C").arg(it.key()).arg(it.value().toDouble(), 0, 'f', 1);
     status_->setText(text);
 }
 
@@ -240,6 +256,15 @@ void MemTestBox::conclude(int exitCode, bool crashed, qint64 seconds) {
         {QStringLiteral("mce"), mce_}, {QStringLiteral("clamped"), plan_.clamped},
         {QStringLiteral("unlocked"), run_state_.unlocked}, {QStringLiteral("bios"), bios_}};
     if (!kernelLive_) result[QStringLiteral("kernel_log")] = false;  // a pass without kernel events is weaker evidence
+    result.insert("dimm_peak_c", dimmPeaks_);
+    if (firstErrorSecond_ < 0 && (run_state_.errors || mce_)) {
+        firstErrorSecond_ = seconds;
+        dimmAtError_ = dimmLatest_;
+    }
+    if (firstErrorSecond_ >= 0) {
+        result.insert("first_error_second", firstErrorSecond_);
+        result.insert("dimm_near_error_c", dimmAtError_);
+    }
     const bool saved = memtest::append(result);
     proc_->deleteLater();
     proc_ = nullptr;
@@ -297,6 +322,19 @@ void MemTestBox::fill() {
             biosText(o.value(QStringLiteral("bios")).toObject())});
         const char *color = v == QLatin1String("pass") ? theme::OK : v == QLatin1String("fail") ? theme::DANGER : theme::MUTED;
         it->setForeground(4, QColor(QLatin1String(color)));
+        QStringList thermal;
+        const auto peaks = o.value("dimm_peak_c").toObject();
+        const auto near = o.value("dimm_near_error_c").toObject();
+        for (auto p = peaks.begin(); p != peaks.end(); ++p)
+            thermal << tr("%1 peak %2 °C").arg(p.key()).arg(p.value().toDouble(), 0, 'f', 1);
+        if (o.contains("first_error_second"))
+            thermal << tr("First observed error at approximately %1 s").arg(o.value("first_error_second").toInteger());
+        for (auto p = near.begin(); p != near.end(); ++p)
+            thermal << tr("%1 near error %2 °C").arg(p.key()).arg(p.value().toDouble(), 0, 'f', 1);
+        if (!thermal.isEmpty()) {
+            it->setText(5, it->text(5) + QStringLiteral(" · ") + thermal.front());
+            it->setToolTip(5, thermal.join(QLatin1Char(10)));
+        }
         results_->addTopLevelItem(it);
     }
     results_->setVisible(!all.isEmpty());

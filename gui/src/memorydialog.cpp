@@ -2,6 +2,7 @@
 #include "prewrite.h"
 #include "privileged.h"
 #include "theme.h"
+#include "userhelper.h"
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
@@ -67,8 +68,11 @@ MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(par
 }
 
 void MemoryDialog::load() {
+    const auto revision = property("memoryReadRevision").toULongLong() + 1;
+    setProperty("memoryReadRevision", revision);
     status_->setText(tr("Reading SPD and memory controller…"));
-    privileged::run(helper_, QJsonObject{{"memory", "all"}}, this, [this](const privileged::Result &r) {
+    privileged::run(helper_, QJsonObject{{"memory", "all"}}, this, [this, revision](const privileged::Result &r) {
+        if (property("memoryReadRevision").toULongLong() != revision) return;
         if (!r.ok()) {
             status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::DANGER, r.message().toHtmlEscaped()));
             return;
@@ -175,6 +179,36 @@ void MemoryDialog::load() {
             ? QStringLiteral("<span style='color:%1'>%2 module(s) read%3. Orange = tighter than the module's JEDEC profile.</span>")
                   .arg(theme::OK).arg(mods.size()).arg(haveRun ? QStringLiteral(", live timings from the memory controller") : QString())
             : QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::WARN, notes.join("<br>").toHtmlEscaped().replace("&lt;br&gt;", "<br>")));
+        userhelper::run({{"op", "mem_snapshot"}}, this, [this, revision, run, umc](const QJsonObject &reply) {
+            if (property("memoryReadRevision").toULongLong() != revision) return;
+            const auto bios = reply.value("available").isBool() ? reply : reply.value("result").toObject();
+            QStringList report;
+            if (umc.value("mclk_mhz").toInt() > 0)
+                report << tr("MCLK %1 MHz (DDR %2 MT/s)").arg(umc.value("mclk_mhz").toInt()).arg(umc.value("speed_mts").toInt());
+            if (!bios.value("available").toBool() || run.isEmpty()) {
+                report << tr("BIOS versus running timings unavailable.");
+            } else {
+                if (bios.value("pending").toBool())
+                    report << tr("The stored BIOS settings are pending a reboot.");
+                const int storedSpeed = bios.value("speed_mts").toInt();
+                const int liveSpeed = umc.value("speed_mts").toInt();
+                if (storedSpeed > 0 && liveSpeed > 0)
+                    report << tr("DDR rate: BIOS %1 MT/s, running %2 MT/s").arg(storedSpeed).arg(liveSpeed);
+                const auto manual = bios.value("manual").toObject();
+                int compared = 0;
+                for (auto it = manual.begin(); it != manual.end(); ++it) {
+                    if (!run.value(it.key()).isDouble()) {
+                        report << tr("%1 live readback unavailable").arg(it.key());
+                        continue;
+                    }
+                    ++compared;
+                    if (it.value() != run.value(it.key()))
+                        report << tr("%1 BIOS %2, running %3").arg(it.key()).arg(it.value().toInt()).arg(run.value(it.key()).toInt());
+                }
+                report << tr("Compared %1 manual timing field(s) with the first memory channel.").arg(compared);
+            }
+            status_->setText(status_->text() + QStringLiteral("<br>") + report.join(QStringLiteral("\n")).toHtmlEscaped().replace(QLatin1Char(10), QStringLiteral("<br>")));
+        });
     });
 }
 
