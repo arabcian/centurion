@@ -141,5 +141,36 @@ int main(int argc,char **argv) {
     CHECK(until([&] { return sharedDelivered && resumed == 2; }));
     CHECK(pool->waitForDone(3000));
     CHECK(reads == 2 && cancelled == 0);
+    // Advance boottime while the GUI cannot dispatch timeout events.
+    // A cancelled long subscriber must not extend another owner's deadline.
+    QSemaphore stalled, resumeWorker;
+    pool->start([&] { stalled.release(); resumeWorker.tryAcquire(1, 4000); });
+    CHECK(stalled.tryAcquire(1, 3000));
+    std::atomic<int> staleReads{}, sharedReads{};
+    TelemetryService delayed(nullptr, [&](M metric) {
+        if (metric == M::Fans) ++sharedReads;
+        else ++staleReads;
+        return read(metric);
+    });
+    int expired = 0, delivered = 0;
+    delayed.request({M::CpuTemp, M::Fans, M::Battery}, &a, [&](auto r) {
+        for (auto metric : {M::CpuTemp, M::Fans, M::Battery})
+            if (r.value(int(metric)).quality == telemetry::Quality::TimedOut) ++expired;
+    }, 5000);
+    {
+        QObject gone;
+        delayed.request({M::Battery}, &gone, [&](auto) { ++cancelled; }, 30000);
+    }
+    for (int i = 0; i < 32; ++i)
+        delayed.request({M::Fans, M::Fans}, &b, [&](auto r) {
+            if (r.value(int(M::Fans)).fresh()) ++delivered;
+        }, 20000);
+    clockOffset += 6000;
+    resumeWorker.release();
+    CHECK(pool->waitForDone(3000));
+    CHECK(until([&] { return expired == 3 && delivered == 32; }));
+    CHECK(sharedReads == 1 && cancelled == 0);
+    std::fprintf(stderr, "expired reads=%d shared reads=%d deliveries=%d\n", staleReads.load(), sharedReads.load(), delivered);
+    CHECK(staleReads == 0);
     return 0;
 }

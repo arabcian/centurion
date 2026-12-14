@@ -106,6 +106,63 @@ struct DgpuPageTest {
     }
 };
 
+struct SensorBatchTest {
+    static void run() {
+        using M = sysinfo::PresentationMetric;
+        using Values = QMap<QString, double>;
+        using Text = QMap<QString, QString>;
+        auto *pool = QThreadPool::globalInstance();
+        pool->setMaxThreadCount(1);
+        DbusApi api(nullptr);
+        std::array<std::atomic<int>, 6> calls{};
+        sysinfo::testReader = [&](M m) {
+            ++calls.at(int(m));
+            sysinfo::PresentationReading r;
+            r.captured = sysinfo::testClock;
+            r.quality = telemetry::Quality::Fresh;
+            r.ttl = telemetry::Tick(1500);
+            if (m == M::CpuTemp) {
+                r.text = "0 °C";
+                r.values["cpu_temp_c"] = 0;
+            }
+            return r;
+        };
+        int delivered = 0, rejected = 0, timedOut = 0;
+        auto submit = [&](bool numeric) {
+            api.requestSensors(numeric, [&, numeric](auto error, const QVariant &result) {
+                if (error == QDBusError::LimitsExceeded) { ++rejected; return; }
+                if (error == QDBusError::Timeout) { ++timedOut; return; }
+                CHECK(error == QDBusError::NoError);
+                if (numeric) CHECK(result.value<Values>().value("cpu_temp_c", -1) == 0);
+                else CHECK(result.value<Text>().value("cpu") == "0 °C");
+                ++delivered;
+            });
+        };
+        for (int i = 0; i < 33; ++i) submit(i % 2);
+        CHECK(rejected == 1);
+        until([&] { return delivered == 32; });
+        for (auto &n : calls) CHECK(n == 1);
+
+        // The GUI has not dispatched timers when the worker resumes.
+        QSemaphore started, release;
+        pool->start([&] { started.release(); CHECK(release.tryAcquire(1, 4000)); });
+        CHECK(started.tryAcquire(1, 3000));
+        submit(false);
+        submit(true);
+        sysinfo::testClock += telemetry::Tick(5000);
+        release.release();
+        CHECK(pool->waitForDone(3000));
+        until([&] { return timedOut == 2; });
+        for (auto &n : calls) CHECK(n == 1);
+        submit(true);
+        until([&] { return delivered == 33; });
+        CHECK(pool->waitForDone(3000));
+        for (auto &n : calls) CHECK(n == 2);
+        CHECK(api.sensorRequests_.isEmpty());
+        sysinfo::testReader = {};
+    }
+};
+
 struct HomeTabTest {
     using M = sysinfo::PresentationMetric;
     using Phase = HomeTab::LivePhase;
@@ -929,7 +986,8 @@ static void testDiscoveryLocks() {
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    if (app.arguments().contains("--dgpu")) DgpuPageTest::run();
+    if (app.arguments().contains("--sensor-batch")) SensorBatchTest::run();
+    else if (app.arguments().contains("--dgpu")) DgpuPageTest::run();
     else if (app.arguments().contains("--minute")) BatteryHistoryTest::minute();
     else if (app.arguments().contains("--battery-live")) BatteryHistoryTest::live();
     else if (app.arguments().contains("--history")) BatteryHistoryTest::run(false);

@@ -27,13 +27,14 @@ void TelemetryService::request(const QList<Metric> &metrics, QObject *owner, Cal
     auto *timer = new QTimer(this);
     timer->setSingleShot(true); timer->setTimerType(Qt::PreciseTimer);
     const int limit = std::clamp(timeoutMs,1,30000);
-    waiters_.insert(id, Waiter{owner,wanted,{},std::move(callback),{},timer,sysinfo::presentationClock()+telemetry::Tick(limit)});
+    const auto deadline = sysinfo::presentationClock() + telemetry::Tick(limit);
+    waiters_.insert(id, Waiter{owner,wanted,{},std::move(callback),{},timer,deadline});
     // QPointer is cleared before QObject::destroyed, so finish skips delivery.
     waiters_[id].ownerConnection = connect(owner, &QObject::destroyed, this, [this,id] {
         finish(id, false);
     });
     connect(timer,&QTimer::timeout,this,[this,id]{ finish(id,true); }); timer->start(limit);
-    for (int i : wanted) launch(i);
+    for (int i : wanted) launch(i, deadline);
 }
 void TelemetryService::finish(quint64 id, bool timedOut) {
     auto it = waiters_.find(id);
@@ -41,9 +42,13 @@ void TelemetryService::finish(quint64 id, bool timedOut) {
     Waiter w = std::move(it.value()); waiters_.erase(it);
     disconnect(w.ownerConnection); w.timer->stop(); w.timer->deleteLater();
     for (int i : w.pending) {
-        if (demand_[i] && std::none_of(waiters_.cbegin(), waiters_.cend(),
-                [i](const Waiter &other) { return other.pending.contains(i); }))
-            demand_[i].reset();
+        auto &demand = demand_[i];
+        if (!demand || demand->deadline.load() != w.deadline.count()) continue;
+        auto latest = telemetry::Tick::min();
+        for (const auto &other : std::as_const(waiters_))
+            if (other.pending.contains(i)) latest = std::max(latest, other.deadline);
+        if (latest == telemetry::Tick::min()) demand.reset();
+        else demand->deadline.store(latest.count());
     }
     if (!w.owner) return;
     // Previously collected readings retain their own quality. Only pending
@@ -58,15 +63,20 @@ void TelemetryService::finish(quint64 id, bool timedOut) {
     }
     w.callback(std::move(w.results));
 }
-void TelemetryService::launch(int index) {
+void TelemetryService::launch(int index, telemetry::Tick deadline) {
     const auto token = flights_.begin(std::size_t(index));
-    if (!token) return;
-    demand_[index] = std::make_shared<Demand>();
+    if (!token) {
+        // A skipped flight is retried by complete() for any new waiters.
+        if (auto &d = demand_[index]; d && deadline.count() > d->deadline.load())
+            d->deadline.store(deadline.count());
+        return;
+    }
+    demand_[index] = std::make_shared<Demand>(deadline);
     std::weak_ptr<Demand> demand = demand_[index];
     QPointer<TelemetryService> self(this);
     QThreadPool::globalInstance()->start([self,index,token=*token,reader=reader_,demand] {
         std::optional<sysinfo::PresentationReading> reading;
-        if (!demand.expired()) {
+        if (auto d = demand.lock(); d && sysinfo::presentationClock().count() < d->deadline.load()) {
             try {
                 reading = reader(static_cast<Metric>(index));
             } catch (...) {
@@ -85,7 +95,7 @@ void TelemetryService::complete(int index, Flights::Token token,
     demand_[index].reset();
     QList<quint64> ready, expired;
     const auto delivered = sysinfo::presentationClock();
-    bool retry = false;
+    std::optional<telemetry::Tick> retry;
     for (auto it = waiters_.begin(); it != waiters_.end(); ++it) {
         if (!it->pending.contains(index)) continue;
         // A stalled GUI may deliver the completion before an overdue timer.
@@ -93,14 +103,14 @@ void TelemetryService::complete(int index, Flights::Token token,
             expired.append(it.key());
         } else if (!reading) {
             // A new subscriber joined after the original demand disappeared.
-            retry = true;
+            if (!retry || it->deadline > *retry) retry = it->deadline;
         } else {
             it->pending.remove(index);
             it->results.insert(index, *reading);
             if (it->pending.isEmpty()) ready.append(it.key());
         }
     }
-    if (retry) launch(index);
+    if (retry) launch(index, *retry);
     // Callbacks may submit requests or destroy the service.
     QPointer<TelemetryService> self(this);
     for (auto id : expired) { if (!self) return; self->finish(id,true); }

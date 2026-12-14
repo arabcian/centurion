@@ -12,11 +12,7 @@
 #include <QDBusConnection>
 #include <QDBusError>
 #include <QDBusMetaType>
-#include <QCoreApplication>
 #include <QJsonDocument>
-#include <QPointer>
-#include <QThreadPool>
-#include <QTimer>
 #include <utility>
 #include <cstdio>
 
@@ -107,27 +103,24 @@ void DbusApi::enqueueSensors(bool numeric) {
     const auto msg = message();
     const auto bus = connection();
     setDelayedReply(true);
-    if (sensorExpired_ || sensorRequests_.size() >= 32) {
-        bus.send(msg.createErrorReply(QDBusError::LimitsExceeded, QStringLiteral("sensor acquisition busy")));
+    requestSensors(numeric, [bus, msg](QDBusError::ErrorType error, const QVariant &value) {
+        if (error == QDBusError::NoError) bus.send(msg.createReply(QVariantList{value}));
+        else bus.send(msg.createErrorReply(error, value.toString()));
+    });
+}
+
+void DbusApi::requestSensors(bool numeric, SensorReply reply) {
+    if (sensorRequests_.size() >= 32) {
+        reply(QDBusError::LimitsExceeded, QStringLiteral("sensor acquisition busy"));
         return;
     }
-    sensorRequests_.append(SensorRequest{bus, msg, numeric});
-    if (sensorPending_) return;
-    sensorPending_ = true;
-    const auto generation = ++sensorGeneration_;
-    QTimer::singleShot(5000, this, [this, generation] {
-        if (!sensorPending_ || generation != sensorGeneration_) return;
-        sensorExpired_ = true;
-        const auto requests = std::exchange(sensorRequests_, QList<SensorRequest>{});
-        for (const auto &req : requests)
-            req.connection.send(req.message.createErrorReply(QDBusError::Timeout, QStringLiteral("sensor acquisition timed out")));
-        // Do not start another worker while the slow sysfs read still runs.
-    });
+    sensorRequests_.append({numeric, std::move(reply)});
+    if (sensorRequests_.size() > 1) return;
+    // One five-second deadline, owned by the service. It keeps the physical
+    // flight occupied after timeout until the device read actually returns.
     using M = sysinfo::PresentationMetric;
     TelemetryService::instance().request({M::CpuTemp,M::Fans,M::Storage,M::Power,M::Igpu,M::Battery}, this,
-        [this,generation](TelemetryService::Results results) {
-            if (generation != sensorGeneration_) return;
-            sensorPending_ = false; sensorExpired_ = false;
+        [this](TelemetryService::Results results) {
             const auto requests = std::exchange(sensorRequests_, QList<SensorRequest>{});
             sysinfo::PresentationSnapshot snapshot;
             const QStringList names{QStringLiteral("cpu"),QStringLiteral("fans"),QStringLiteral("storage"),QStringLiteral("power"),QStringLiteral("igpu"),QStringLiteral("battery")};
@@ -137,12 +130,20 @@ void DbusApi::enqueueSensors(bool numeric) {
                 timedOut |= reading.quality == telemetry::Quality::TimedOut || reading.quality == telemetry::Quality::Pending;
                 snapshot.readings.append({names.at(i),reading});
             }
+            // Each conversion revalidates the sensor paths. Do this once per
+            // requested representation, regardless of the number of callers.
+            QVariant text, values;
             for (const auto &req : requests) {
-                if (timedOut) { req.connection.send(req.message.createErrorReply(QDBusError::Timeout,QStringLiteral("sensor acquisition incomplete"))); continue; }
-                const QVariant result = req.numeric ? QVariant::fromValue(snapshot.values()) : QVariant::fromValue(snapshot.text());
-                req.connection.send(req.message.createReply(QVariantList{result}));
+                if (timedOut) {
+                    req.reply(QDBusError::Timeout, QStringLiteral("sensor acquisition incomplete"));
+                    continue;
+                }
+                auto &result = req.numeric ? values : text;
+                if (!result.isValid())
+                    result = req.numeric ? QVariant::fromValue(snapshot.values()) : QVariant::fromValue(snapshot.text());
+                req.reply(QDBusError::NoError, result);
             }
-        });
+        }, 5000);
 }
 QMap<QString, QString> DbusApi::Sensors() {
     if (calledFromDBus()) { enqueueSensors(false); return {}; }

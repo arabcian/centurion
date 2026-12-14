@@ -29,6 +29,8 @@
 // Same trust as `centurion-gamemode SCENE`: any process of this user may call
 // it; root work still goes through the helpers and their polkit rules.
 #include <QDBusContext>
+#include <QDBusError>
+#include <functional>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QObject>
@@ -68,10 +70,13 @@ Q_SIGNALS:
     void SafeModeFinished(bool ok, const QString &log);
 
 private:
-    struct SensorRequest { QDBusConnection connection; QDBusMessage message; bool numeric; };
+#ifdef CENTURION_HOME_TEST
+    friend struct SensorBatchTest;
+#endif
+    using SensorReply = std::function<void(QDBusError::ErrorType, const QVariant &)>;
+    struct SensorRequest { bool numeric; SensorReply reply; };
     QList<SensorRequest> sensorRequests_;
-    bool sensorPending_ = false, sensorExpired_ = false;
-    quint64 sensorGeneration_ = 0;
+    void requestSensors(bool numeric, SensorReply reply);
     void enqueueSensors(bool numeric);
     MainWindow *win_;
 };

@@ -8,6 +8,7 @@
 #include <QList>
 #include <QTimer>
 #include <array>
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -37,12 +38,16 @@ private:
         telemetry::Tick deadline{};
     };
     void finish(quint64 id, bool timedOut);
-    void launch(int index);
+    void launch(int index, telemetry::Tick deadline);
     void complete(int index, Flights::Token token, const std::optional<sysinfo::PresentationReading> &reading);
     Reader reader_;
     Flights flights_;
-    // Only the GUI owns demand. Workers can check it without accessing the service.
-    struct Demand {};
+    // The GUI updates the last interested waiter's deadline. A queued worker
+    // can check it even when timer delivery is delayed by a stall or suspend.
+    struct Demand {
+        explicit Demand(telemetry::Tick end) : deadline(end.count()) {}
+        std::atomic<telemetry::Tick::rep> deadline;
+    };
     std::array<std::shared_ptr<Demand>, metricCount> demand_;
     QHash<quint64, Waiter> waiters_;
     quint64 next_ = 0;
