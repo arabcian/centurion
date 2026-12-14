@@ -66,6 +66,10 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef CENTURION_HOME_TEST
+namespace sysinfo { extern QString testPower; }
+#endif
+
 namespace scenes {
 
 QString outcomeLabel(const QString &state) {
@@ -290,7 +294,11 @@ bool saveAuto(const Auto &a, QString *err) {
 }
 
 std::optional<bool> onAc(bool lenient) {
+#ifdef CENTURION_HOME_TEST
+    const QDir dir(sysinfo::testPower);
+#else
     const QDir dir(QStringLiteral("/sys/class/power_supply"));
+#endif
     const auto entries = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name);
     return scenerules::onAc(entries, [&dir](const QString &name) {
         return pp::readText(dir.filePath(name));

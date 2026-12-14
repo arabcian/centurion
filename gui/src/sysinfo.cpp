@@ -564,7 +564,8 @@ static BatteryState batteryStateAt(const QString &p) {
 BatteryState batteryState() {
     const auto battery = batteryDir();
     if (!battery) return {};
-    const auto state = batteryStateAt(battery->path);
+    auto state = batteryStateAt(battery->path);
+    state.source = battery->identity;
     return battery->current() ? state : BatteryState{};
 }
 
@@ -639,7 +640,7 @@ qint64 suspendOffsetNs() {
     return std::max(0LL, ns(boot) - ns(before) - samplingNs / 2);
 }
 
-static bool sameAwakePeriod(qint64 before, qint64 after) {
+bool sameAwakePeriod(qint64 before, qint64 after) {
     // Each offset sample has at most 5 ms uncertainty.
     return before >= 0 && after >= 0 && std::abs(after - before) <= 10000000;
 }

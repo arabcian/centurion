@@ -44,12 +44,28 @@ DgpuUsage::DgpuUsage(const QString &dev, std::function<QString(const QString &)>
 DgpuUsage::~DgpuUsage() { if (dirty_) save(); }
 
 void DgpuUsage::sample(bool onBattery, double energyWh, qint64 wall, qint64 mono) {
-    if (dev_.isEmpty()) return;
+    account(readCounters(dev_), onBattery, energyWh, wall, mono);
+}
+
+DgpuUsage::Counters DgpuUsage::readCounters(const QString &dev) {
+    if (dev.isEmpty()) return {};
     bool okA = false, okS = false;
-    const qint64 active = rd(dev_ + QStringLiteral("/power/runtime_active_time")).toLongLong(&okA);
-    const qint64 suspended = rd(dev_ + QStringLiteral("/power/runtime_suspended_time")).toLongLong(&okS);
-    const QString status = rd(dev_ + QStringLiteral("/power/runtime_status"));
-    if (!okA || !okS) return;
+    const qint64 active = rd(dev + QStringLiteral("/power/runtime_active_time")).toLongLong(&okA);
+    const qint64 suspended = rd(dev + QStringLiteral("/power/runtime_suspended_time")).toLongLong(&okS);
+    const QString status = rd(dev + QStringLiteral("/power/runtime_status"));
+    if (!okA || !okS) return {};
+    return {active, suspended, status};
+}
+
+void DgpuUsage::breakInterval() {
+    havePrev_ = false;
+    streakStart_ = 0;
+    warned_ = false;
+}
+
+void DgpuUsage::account(const Counters &c, bool onBattery, double energyWh, qint64 wall, qint64 mono) {
+    const auto &[active, suspended, status] = c;
+    if (active < 0 || suspended < 0) return;
 
     // The counters only grow. An interval that spans a system suspend is not counted (wall clock ran ahead).
     const qint64 dMono = mono - prevMono_, dWall = wall - prevWall_;

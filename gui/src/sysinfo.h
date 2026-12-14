@@ -81,6 +81,7 @@ struct PresentationReading {
 };
 telemetry::Tick presentationClock();
 qint64 suspendOffsetNs();  // CLOCK_BOOTTIME - CLOCK_MONOTONIC, or -1 when unavailable
+bool sameAwakePeriod(qint64 before, qint64 after);
 enum class PresentationMetric { CpuTemp, Fans, Storage, Power, Igpu, Battery, PackagePower };
 PresentationReading presentationReading(PresentationMetric metric);
 struct PresentationSnapshot {
@@ -114,6 +115,7 @@ struct BatteryState {
     double powerW = -1;             // instantaneous draw / charge rate, -1 = unknown
     double energyWh = -1, fullWh = -1, designWh = -1;
     int cycles = -1;
+    std::optional<sensorincarnation::Identity> source{}; // direct reads, for interval accounting
     /// Minutes until empty (discharging) or full (charging) at the current rate; -1 = unknown.
     int minutesLeft() const;
 };

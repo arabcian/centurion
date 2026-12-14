@@ -1,3 +1,4 @@
+#include "../src/scenes.h"
 #include "../src/batterypage.h"
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -487,6 +488,143 @@ static void testSensorLifetime() {
 }
 
 struct BatteryHistoryTest {
+    static void minute() {
+        QTemporaryDir root;
+        CHECK(root.isValid());
+        CHECK(qputenv("XDG_STATE_HOME", root.path().toUtf8()));
+        CHECK(qputenv("XDG_RUNTIME_DIR", root.path().toUtf8()));
+        CHECK(qputenv("CENTURION_PGO_TRAIN", "1"));
+        sysinfo::testPower = root.filePath("power");
+        QDir dir(sysinfo::testPower);
+        CHECK(dir.mkpath("AC") && dir.mkpath("BAT0") && dir.mkpath("../centurion"));
+        auto put = [&](QString name, QByteArray bytes) {
+            QFile f(dir.filePath(name));
+            CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+        };
+        auto battery = [&](QByteArray energy) {
+            put("BAT0/type", "Battery");
+            put("BAT0/status", "Discharging");
+            put("BAT0/energy_full", "70000000");
+            put("BAT0/energy_now", energy);
+        };
+        put("AC/type", "Mains");
+        put("AC/online", "1");
+        put("../centurion/scene.json", R"({"active":"First"})");
+        battery("60000000");
+        const auto pipe = QFile::encodeName(dir.filePath("BAT0/capacity"));
+        CHECK(::mkfifo(pipe.constData(), 0600) == 0);
+        BatteryPage page;
+        QSemaphore heartbeat;
+        auto sensor = std::async(std::launch::async, [&] {
+            int writer = -1;
+            for (int i = 0; i < 2000 && writer < 0; ++i) {
+                writer = ::open(pipe.constData(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+                if (writer < 0) QThread::msleep(1);
+            }
+            CHECK(writer >= 0);
+            QTimer::singleShot(0, &page, [&] { heartbeat.release(); });
+            const bool responsive = heartbeat.tryAcquire(1, 1500);
+            CHECK(::write(writer, "99", 2) == 2);
+            ::close(writer);
+            return responsive;
+        });
+        page.tick(true);
+        page.tick(); // no second capacity reader while the first is blocked
+        until([&] { return !page.historyPending_; });
+        CHECK(sensor.get());
+        CHECK(QFile::remove(pipe));
+        CHECK(page.isHidden() && page.prevValid_ && page.acValid_);
+        CHECK(page.data_["capacity"].toArray().size() == 1);
+        CHECK(page.data_["capacity"].toArray().first().toObject()["full"] == 70);
+        CHECK(page.prevScene_ == "First");
+        put("BAT0/capacity", "99");
+
+        auto *pool = QThreadPool::globalInstance();
+        pool->setMaxThreadCount(1);
+        auto queued = [&](auto change) {
+            QSemaphore busy, release;
+            pool->start([&] { busy.release(); CHECK(release.tryAcquire(1, 4000)); });
+            CHECK(busy.tryAcquire(1, 3000));
+            page.tick();
+            CHECK(page.historyPending_);
+            change();
+            release.release();
+            until([&] { return !page.historyPending_; });
+        };
+        auto advance = [&](qint64 ms) {
+            page.prevMono_ -= ms;
+            page.prevWall_ -= ms;
+            page.acMono_ -= ms;
+            page.acWall_ -= ms;
+        };
+        auto sample = [&] {
+            page.tick();
+            until([&] { return !page.historyPending_; });
+        };
+        advance(60000);
+        queued([&] {
+            put("../centurion/scene.json", R"({"active":"Second"})");
+            put("BAT0/energy_now", "59000000");
+        });
+        CHECK(page.data_["scenes"].toObject()["First"].toObject()["wh"] == 1);
+        CHECK(page.prevScene_ == "Second" && page.drain_.wh == 1);
+        const auto days = page.data_["ac_days"].toObject();
+        CHECK(days.size() == 1 && days.begin().value().toObject()["full"].toDouble() >= 60);
+
+        // Unknown AC closes the confirmed prefix. It adds no time on
+        // either side of the gap, even if Discharging is still readable.
+        CHECK(dir.rename("AC", "../adapter"));
+        put("BAT0/present", "0");
+        CHECK(!scenes::onAc(true).has_value());
+        advance(60000);
+        sample();
+        CHECK(!page.acValid_ && !page.drain_.open);
+        const auto drains = page.data_["ac_drain"].toArray();
+        CHECK(drains.size() == 1 && drains.first().toObject()["wh"] == 1);
+        CHECK(drains.first().toObject()["scene"] == "First");
+        CHECK(dir.rename("../adapter", "AC"));
+        put("BAT0/present", "1");
+        advance(60000);
+        sample();
+        CHECK(page.data_["ac_days"].toObject() == days && page.drain_.open);
+
+        // A different device under the same path must start a new interval.
+        const auto scenesBefore = page.data_["scenes"];
+        advance(60000);
+        queued([&] {
+            CHECK(dir.rename("BAT0", "../old") && dir.mkdir("BAT0"));
+            battery("40000000");
+        });
+        CHECK(page.prevWh_ == 40 && page.data_["scenes"] == scenesBefore);
+        CHECK(page.drain_.open && page.drain_.wh == 0 && page.drain_.sec == 0);
+        advance(60000);
+        queued([&] { sysinfo::testSuspend += 2000000000LL; });
+        CHECK(!page.prevValid_ && !page.acValid_ && !page.drain_.open);
+        sample();
+        CHECK(page.prevValid_ && page.data_["scenes"] == scenesBefore);
+        advance(601000);
+        put("BAT0/energy_now", "39000000");
+        sample();
+        CHECK(page.data_["scenes"] == scenesBefore && page.drain_.wh == 0);
+        advance(60000);
+        page.prevWall_ -= 6000;
+        page.acWall_ -= 6000;
+        sample();
+        CHECK(page.data_["scenes"] == scenesBefore && page.drain_.sec == 0);
+
+        // A finished worker may still have a callback in the GUI queue.
+        auto *gone = new BatteryPage;
+        put("BAT0/energy_full", "80000000");
+        gone->tick(true);
+        CHECK(pool->waitForDone(3000));
+        delete gone;
+        QApplication::processEvents();
+        QFile saved(BatteryPage::file());
+        CHECK(saved.open(QIODevice::ReadOnly));
+        const auto cap = QJsonDocument::fromJson(saved.readAll()).object()["capacity"].toArray();
+        CHECK(cap.size() == 1 && cap.first().toObject()["full"] == 70);
+    }
+
     static void live() {
         QTemporaryDir root;
         CHECK(root.isValid());
@@ -635,7 +773,9 @@ struct BatteryHistoryTest {
             page.save();
             CHECK(page.dirty_ > 0 && !page.historyWarning_->isHidden());
             CHECK(blocker.remove());
-            page.save();
+            sysinfo::testPower = root.path();
+            page.tick();
+            until([&] { return !page.historyPending_; });
             CHECK(page.dirty_ == 0 && page.historyWarning_->isHidden());
             QFile saved(path);
             CHECK(saved.open(QIODevice::ReadOnly));
@@ -710,7 +850,8 @@ static void testDiscoveryLocks() {
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    if (app.arguments().contains("--battery-live")) BatteryHistoryTest::live();
+    if (app.arguments().contains("--minute")) BatteryHistoryTest::minute();
+    else if (app.arguments().contains("--battery-live")) BatteryHistoryTest::live();
     else if (app.arguments().contains("--history")) BatteryHistoryTest::run(false);
     else if (app.arguments().contains("--retry")) BatteryHistoryTest::run(true);
     else if (app.arguments().contains("--locks")) testDiscoveryLocks();

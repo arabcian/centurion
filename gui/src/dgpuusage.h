@@ -23,6 +23,15 @@ public:
     DgpuUsage(const QString &dev, std::function<QString(const QString &dev)> holders, QObject *parent = nullptr);
     ~DgpuUsage() override;
 
+    struct Counters {
+        qint64 active = -1, suspended = -1;
+        QString status;
+    };
+    QString device() const { return dev_; }
+    static Counters readCounters(const QString &dev);
+    void breakInterval();
+    void account(const Counters &c, bool onBattery, double energyWh, qint64 wall, qint64 mono);
+
     /// One sample. `energyWh` < 0 means unknown. The clocks are passed in so tests can drive time.
     void sample(bool onBattery, double energyWh, qint64 wallMs, qint64 monoMs);
 

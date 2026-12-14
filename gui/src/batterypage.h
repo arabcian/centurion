@@ -13,6 +13,7 @@
 //                                                    the adapter could not carry the load (newest 100)
 // One sysfs read per minute (status); on battery a few more. Intervals that span a suspend are not
 // counted here (sleep drain is on the Sleep page). The advice rules are in batteryadvice.h.
+#include "sensorincarnation.h"
 #include <QElapsedTimer>
 #include <QJsonObject>
 #include <QWidget>
@@ -54,7 +55,13 @@ private:
         QString scene;
     };
 
+    struct HistorySample;
     void tick(bool startup = false);
+    void applyHistory(const HistorySample &sample, bool startup);
+    void breakInterval();
+    bool historyPending_ = false;
+    std::optional<sensorincarnation::Identity> batterySource_;
+    qint64 lastSuspend_ = -1;
     void sampleUsbPower();
     void recordUsbEvent(const QString &summary, const QString &stamp, const QString &detail);
     bool usbPending_ = false;

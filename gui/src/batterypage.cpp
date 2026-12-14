@@ -352,18 +352,72 @@ void BatteryPage::hideEvent(QHideEvent *e) {
     chargeFile_.clear();
 }
 
+struct BatteryPage::HistorySample {
+    sysinfo::BatteryState battery;
+    std::optional<bool> ac;
+    QString scene;
+    DgpuUsage::Counters gpu;
+    qint64 wall, mono, suspend;
+};
+
 void BatteryPage::tick(bool startup) {
-    const sysinfo::BatteryState b = sysinfo::batteryState();
-    if (usage_) usage_->sample(b.present && b.status == QLatin1String("Discharging"), b.energyWh,
-                               QDateTime::currentMSecsSinceEpoch(), mono_.elapsed());
+    // Independent of visibility. Drop overlapping ticks, including while
+    // waiting for a pool thread or for the GUI to consume the last result.
+    if (historyPending_) return;
+    historyPending_ = true;
+    const auto offset = sysinfo::suspendOffsetNs();
+    const QString dev = usage_ ? usage_->device() : QString();
+    QPointer<BatteryPage> self(this);
+    QThreadPool::globalInstance()->start([self, startup, offset, dev, clock = mono_] {
+        if (!self) return;
+        std::optional<HistorySample> result;
+        if (sysinfo::sameAwakePeriod(offset, sysinfo::suspendOffsetNs())) {
+            // Read the scene at acquisition, not when the job was queued.
+            auto b = sysinfo::batteryState();
+            const auto ac = scenes::onAc(true);
+            QString scene;
+            if (b.present && b.status == QLatin1String("Discharging") && b.energyWh >= 0) {
+                scene = scenes::activeScene();
+                if (scene.isEmpty()) scene = QStringLiteral("(no scene)");
+            }
+            result = HistorySample{b, ac, scene, DgpuUsage::readCounters(dev),
+                                   QDateTime::currentMSecsSinceEpoch(), clock.elapsed(), offset};
+        }
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, startup, result] {
+            if (!self) return;
+            self->historyPending_ = false;
+            if (!result || !sysinfo::sameAwakePeriod(result->suspend, sysinfo::suspendOffsetNs())) {
+                self->breakInterval();
+                return;
+            }
+            self->applyHistory(*result, startup);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BatteryPage::breakInterval() {
+    prevValid_ = acValid_ = false;
+    closeDrain();
+    if (usage_) usage_->breakInterval();
+}
+
+void BatteryPage::applyHistory(const HistorySample &sample, bool startup) {
+    const auto &[b, ac, scene, gpu, wall, mono, suspend] = sample;
+    if (batterySource_ != b.source || !sysinfo::sameAwakePeriod(lastSuspend_, suspend))
+        breakInterval();
+    batterySource_ = b.source;
+    lastSuspend_ = suspend;
+    if (usage_) usage_->account(gpu, b.present && b.status == QLatin1String("Discharging"),
+                                b.energyWh, wall, mono);
     // Once a day: capacity sample (also catches a GUI that runs for weeks).
     const QJsonArray cap = data_.value(QStringLiteral("capacity")).toArray();
     if (startup || cap.isEmpty() || cap.last().toObject().value(QStringLiteral("d")).toString() != QDate::currentDate().toString(Qt::ISODate)) sampleCapacity(b);
 
     // Charger history: time on the charger and at full charge, and the stretches where the charger was plugged in
     // but the battery still drained. Same gap rule as the scene statistics: a suspend or a long pause ends a stretch.
-    const bool onAc = scenes::onAc(true).value_or(false);
-    const qint64 wall = QDateTime::currentMSecsSinceEpoch(), mono = mono_.elapsed();
+    // Only confirmed AC endpoints contribute. An unknown endpoint closes
+    // the confirmed prefix and cannot bridge two charging intervals.
+    const bool onAc = ac == true;
     const qint64 acDMono = mono - acMono_, acDWall = wall - acWall_;
     const bool steady = acValid_ && acDMono > 0 && acDMono <= MAX_GAP_MS && std::abs(acDWall - acDMono) < SUSPEND_SLACK_MS;
     if (onAc && steady) accountCharger(acDMono / 1000.0, b.capacity >= FULL_PERCENT);
@@ -371,8 +425,7 @@ void BatteryPage::tick(bool startup) {
     if (!draining || !steady) closeDrain();
     if (draining) {
         if (!drain_.open) {
-            drain_ = Drain{true, wall, 0, 0, b.energyWh, scenes::activeScene()};
-            if (drain_.scene.isEmpty()) drain_.scene = QStringLiteral("(no scene)");
+            drain_ = Drain{true, wall, 0, 0, b.energyWh, scene};
         } else {
             const double dWh = drain_.prevWh - b.energyWh;
             if (dWh >= 0 && dWh < 50) drain_.wh += dWh;
@@ -390,8 +443,6 @@ void BatteryPage::tick(bool startup) {
         if (dirty_ >= SAVE_EVERY) save();
         return;
     }
-    QString scene = scenes::activeScene();
-    if (scene.isEmpty()) scene = QStringLiteral("(no scene)");
     if (prevValid_) {
         const qint64 dMono = mono - prevMono_, dWall = wall - prevWall_;
         const double dWh = prevWh_ - b.energyWh;
