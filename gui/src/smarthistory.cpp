@@ -1,5 +1,8 @@
 #include "smartwatch.h"
 #include "smarttrend.h"
+#include "diagsources.h"
+#include <cerrno>
+#include <sys/stat.h>
 #include <QDate>
 #include <QDir>
 #include <QFile>
@@ -75,11 +78,17 @@ bool usableIdentity(const QString &id) {
     return true;
 }
 static std::optional<QJsonObject> readHistory() {
-    QFile f(historyFile());
-    if(!f.exists()) return QJsonObject{};
-    if(!f.open(QIODevice::ReadOnly) || f.size()>16*1024*1024) return std::nullopt;
-    const auto bytes=f.read(16*1024*1024+1); if(bytes.size()>16*1024*1024 || !f.atEnd()) return std::nullopt;
-    QJsonParseError error; const auto doc=QJsonDocument::fromJson(bytes,&error);
+    const auto path = historyFile();
+    struct stat st{};
+    if (::lstat(QFile::encodeName(path).constData(), &st) != 0) {
+        if (errno == ENOENT) return QJsonObject{};
+        return std::nullopt;
+    }
+    if (!S_ISREG(st.st_mode)) return std::nullopt;
+    const auto bytes = diagsrc::readRecord(path, 16 * 1024 * 1024);
+    if (!bytes) return std::nullopt;
+    QJsonParseError error;
+    const auto doc = QJsonDocument::fromJson(*bytes, &error);
     if(error.error!=QJsonParseError::NoError || !doc.isObject() || !doc.object().value("disks").isObject()) return std::nullopt;
     const auto disks=doc.object().value("disks").toObject();
     if(disks.size()>512) return std::nullopt;

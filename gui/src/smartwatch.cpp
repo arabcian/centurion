@@ -107,7 +107,8 @@ void SmartWatch::schedule() {
 
 void SmartWatch::check() {
     if (busy_ || !smart::automaticSamplingEnabled() || !adminAtMachine()) return;
-    if (smart::loadHistory().value(QStringLiteral("sampled")).toString() == todayIso()) return;
+    const auto history = smart::historySnapshot();
+    if (!history || history->value(QStringLiteral("sampled")).toString() == todayIso()) return;
     busy_ = true;
     smart::requestSample(this, [this](const privileged::Result &r, const smart::RecordResult &result) {
         busy_ = false;

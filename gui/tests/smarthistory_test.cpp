@@ -8,6 +8,7 @@
 #include <QTemporaryDir>
 #include <cstdlib>
 #include <limits>
+#include <sys/stat.h>
 
 // Always active, including Release/NDEBUG. No helper or device access.
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (false)
@@ -51,5 +52,26 @@ int main(int argc, char **argv) {
     QFile corrupt(file); CHECK(corrupt.open(QIODevice::WriteOnly|QIODevice::Truncate)); CHECK(corrupt.write("{bad")==4); corrupt.close();
     CHECK(smart::record(QJsonArray{good}).status==S::Unavailable);
     CHECK(corrupt.open(QIODevice::ReadOnly)); CHECK(corrupt.readAll()=="{bad");
+    corrupt.close();
+    CHECK(corrupt.remove());
+    if (app.arguments().contains("--fifo")) {
+        CHECK(::mkfifo(QFile::encodeName(file).constData(), 0600) == 0);
+        CHECK(!smart::historySnapshot());
+        CHECK(smart::record({good}).status == S::Unavailable);
+        return 0;
+    }
+    const auto target = dir.filePath("other.json");
+    QFile other(target);
+    CHECK(other.open(QIODevice::WriteOnly));
+    const QByteArray original = R"({"disks":{}})";
+    CHECK(other.write(original) == original.size());
+    other.close();
+    CHECK(QFile::link(target, file));
+    const auto status = smart::record({good}).status;
+    CHECK(other.open(QIODevice::ReadOnly) && other.readAll() == original);
+    CHECK(status == S::Unavailable && !smart::historySnapshot());
+    CHECK(other.remove());
+    CHECK(!smart::historySnapshot() && smart::record({good}).status == S::Unavailable);
+    CHECK(!QFile::exists(target) && QFileInfo(file).isSymLink());
     return 0;
 }
