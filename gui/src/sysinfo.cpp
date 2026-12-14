@@ -198,27 +198,50 @@ Opt systemInfo() {
 }
 
 /// Directory entries that only change on hot-plug (power supplies, powercap
-/// zones, DRM cards), filtered once by `keep` and re-listed at most every 30 s.
+/// zones, DRM cards). Reapply `keep` on replacement even inside the 30 s
+/// discovery window: a new occupant can have a different scope or vendor.
 /// Thread-safe: the Live getters run on a worker thread.
-static QStringList cachedDirs(const QString &dir, bool (*keep)(const QString &path, const QString &entry)) {
+struct CachedDir {
+    QString path;
+    sensorincarnation::Identity identity;
+
+    bool current() const {
+        return sensorincarnation::same(QFile::encodeName(path).constData(), identity);
+    }
+};
+
+static QList<CachedDir> cachedDirs(const QString &dir, bool (*keep)(const QString &path, const QString &entry)) {
 #ifdef CENTURION_HOME_TEST
-    return {}; // no host DRM or power supply discovery in the isolated fixture
+    extern QString testPower, testPowercap, testDrm;
+    QString root;
+    if (dir == QStringLiteral("/sys/class/power_supply")) root = testPower;
+    if (dir == QStringLiteral("/sys/class/powercap")) root = testPowercap;
+    if (dir == QStringLiteral("/sys/class/drm")) root = testDrm;
+    if (root.isEmpty()) return {};
+#else
+    const QString &root = dir;
 #endif
-    struct Entry { QStringList paths; std::optional<telemetry::Tick> scanned; };
+    struct Entry { QList<CachedDir> dirs; std::optional<telemetry::Tick> scanned; };
     static QMutex mu;
     static QHash<QString, Entry> cache;
     const QMutexLocker lock(&mu);
-    const QString key = dir + QChar(0) + QString::number(quintptr(keep));
+    const QString key = root + QChar(0) + QString::number(quintptr(keep));
     Entry &e = cache[key];
     const auto now = presentationClock();
-    if (!e.scanned || now < *e.scanned || now - *e.scanned >= telemetry::Tick(30000)) {
-        e.paths.clear();
-        const QDir d(dir);
-        for (const QString &n : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name))
-            if (const QString p = d.filePath(n); keep(p, n)) e.paths << p;
+    if (!e.scanned || now < *e.scanned || now - *e.scanned >= telemetry::Tick(30000) ||
+        std::any_of(e.dirs.cbegin(), e.dirs.cend(), [](const CachedDir &d) { return !d.current(); })) {
+        e.dirs.clear();
+        const QDir d(root);
+        for (const QString &n : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name)) {
+            const QString p = d.filePath(n);
+            const auto id = sensorincarnation::identify(QFile::encodeName(p).constData());
+            if (!id || !keep(p, n)) continue;
+            CachedDir candidate{p, *id};
+            if (candidate.current()) e.dirs.append(candidate);
+        }
         e.scanned = now;
     }
-    return e.paths;
+    return e.dirs;
 }
 
 // ── hwmon ───────────────────────────────────────────────────────────────────
@@ -482,12 +505,14 @@ static std::optional<PresentationReading> read_igpu() {
         return r;
     }
     // Intel iGPU (i915 / xe): no hwmon temp on most parts, the actual GT clock is enough.
-    const QStringList cards = cachedDirs(QStringLiteral("/sys/class/drm"), [](const QString &p, const QString &e) {
+    const auto cards = cachedDirs(QStringLiteral("/sys/class/drm"), [](const QString &p, const QString &e) {
         return e.startsWith(QLatin1String("card")) && !e.contains('-') && rd(p + QStringLiteral("/device/vendor")) == QStringLiteral("0x8086");
     });
-    for (const QString &card : cards) {
+    for (const auto &entry : cards) {
+        const QString &card = entry.path;
         if (rd(card + QStringLiteral("/device/power/runtime_status")) != QStringLiteral("active")) continue;
         Sources sources;
+        sources.append({QFile::encodeName(card), entry.identity, true});
         auto mhz = displayInput(card + "/gt/gt0/rps_act_freq_mhz", sources);                    // i915
         if (!mhz) mhz = displayInput(card + "/device/tile0/gt0/freq0/act_freq", sources);        // xe
         if (!mhz) continue;
@@ -501,19 +526,18 @@ static std::optional<PresentationReading> read_igpu() {
 }
 
 /// The system battery (type Battery, not a peripheral's scope=Device one); empty when there is none.
-static QString batteryDir() {
-    const QStringList bats = cachedDirs(QStringLiteral("/sys/class/power_supply"), [](const QString &p, const QString &) {
+static std::optional<CachedDir> batteryDir() {
+    const auto bats = cachedDirs(QStringLiteral("/sys/class/power_supply"), [](const QString &p, const QString &) {
         return rd(p + QStringLiteral("/type")) == QStringLiteral("Battery") && rd(p + QStringLiteral("/scope")).value_or(QString()) != QStringLiteral("Device");
     });
-    return bats.isEmpty() ? QString() : bats.first();
+    if (bats.isEmpty()) return {};
+    return bats.first();
 }
 
-bool batteryPresent() { return !batteryDir().isEmpty(); }
+bool batteryPresent() { return batteryDir().has_value(); }
 
-BatteryState batteryState() {
+static BatteryState batteryStateAt(const QString &p) {
     BatteryState b;
-    const QString p = batteryDir();
-    if (p.isEmpty()) return b;
     b.present = true;
     b.status = rd(p + "/status").value_or(QString());
     if (auto c = rdInt(p + "/capacity")) b.capacity = int(*c);
@@ -534,6 +558,13 @@ BatteryState batteryState() {
     return b;
 }
 
+BatteryState batteryState() {
+    const auto battery = batteryDir();
+    if (!battery) return {};
+    const auto state = batteryStateAt(battery->path);
+    return battery->current() ? state : BatteryState{};
+}
+
 int BatteryState::minutesLeft() const {
     if (powerW < 0.5 || energyWh < 0) return -1;
     if (status == QLatin1String("Discharging")) return int(energyWh / powerW * 60);
@@ -547,12 +578,10 @@ QString formatMinutes(int m) {
 }
 
 static std::optional<PresentationReading> read_battery() {
-    const QString p = batteryDir();
-    if (p.isEmpty()) return std::nullopt;
-    const auto dir = QFile::encodeName(p);
-    const auto id = sensorincarnation::identify(dir.constData());
-    if (!id) return std::nullopt;
-    const BatteryState st = batteryState();
+    const auto battery = batteryDir();
+    if (!battery) return std::nullopt;
+    const QString &p = battery->path;
+    const BatteryState st = batteryStateAt(p);
     QStringList b;
     if (st.capacity >= 0) b << QString::number(st.capacity) + '%';
     if (!st.status.isEmpty()) b << st.status;
@@ -570,7 +599,7 @@ static std::optional<PresentationReading> read_battery() {
     if (st.fullWh > 0 && st.designWh > 0) values.insert(QStringLiteral("battery_health_percent"), 100.0 * st.fullWh / st.designWh);
     if (b.isEmpty() && values.isEmpty()) return std::nullopt;
     PresentationReading r{joined(b), values};
-    r.sources.append({dir, *id, true});
+    r.sources.append({QFile::encodeName(p), battery->identity, true});
     for (auto i=values.cbegin(); i!=values.cend(); ++i) r.metrics.append({i.key(),p,QFileInfo(p).canonicalFilePath(),i.key()==QStringLiteral("battery_power_w") ? MetricUnit::Watts : MetricUnit::Percent,i.value()});
     return r;
 }
@@ -606,13 +635,14 @@ qint64 suspendOffsetNs() {
     return std::max(0LL, ns(boot) - ns(before) - samplingNs / 2);
 }
 
+static bool sameAwakePeriod(qint64 before, qint64 after) {
+    // Each offset sample has at most 5 ms uncertainty.
+    return before >= 0 && after >= 0 && std::abs(after - before) <= 10000000;
+}
+
 bool PresentationReading::fresh() const {
     if (!telemetry::freshAt(quality, captured, ttl, presentationClock())) return false;
-    if (suspendNs) {
-        const auto current = suspendOffsetNs();
-        // Each offset sample has at most 5 ms uncertainty.
-        if (*suspendNs < 0 || current < 0 || current - *suspendNs > 10000000) return false;
-    }
+    if (suspendNs && !sameAwakePeriod(*suspendNs, suspendOffsetNs())) return false;
     for (const auto &source : sources)
         if (sensorincarnation::identify(source.path.constData(), source.directory) != source.identity) return false;
     return true;
@@ -705,32 +735,50 @@ QList<TemperatureSensor> temperatureSensors() {
 
 Opt cpuPackagePower() {
     // energy_uj is a free-running counter: power = Δenergy / Δt between two polls.
-    struct Sample { long long uj = -1; qint64 ms = 0; };
+    struct Sample {
+        sensorincarnation::Identity zone, counter;
+        long long uj;
+        telemetry::Tick time;
+        qint64 suspendNs;
+    };
     static QMutex mu;
     const QMutexLocker lock(&mu);
     static QHash<QString, Sample> last;
-    static QElapsedTimer clock;
-    if (!clock.isValid()) clock.start();
-    const QStringList zones = cachedDirs(QStringLiteral("/sys/class/powercap"), [](const QString &, const QString &e) {
+    QHash<QString, Sample> next;
+    const auto zones = cachedDirs(QStringLiteral("/sys/class/powercap"), [](const QString &, const QString &e) {
         if (e.count(':') < 1 || e.count(':') > 2) return false;  // intel-rapl:0 (package), intel-rapl:0:0 (core)
         // intel-rapl-mmio mirrors the MSR package counter; showing both reads as two packages.
         return !(e.startsWith(QLatin1String("intel-rapl-mmio")) && QDir(QStringLiteral("/sys/class/powercap")).exists(QStringLiteral("intel-rapl:0")));
     });
     QStringList l;
-    for (const QString &p : zones) {
-        const auto uj = rdInt(p + "/energy_uj");
-        const auto name = rd(p + "/name");  // zone names are short; kept per poll so a renamed zone shows up
-        if (!uj || !name) continue;
-        Sample &s = last[p];
-        const qint64 now = clock.elapsed();
-        if (s.uj >= 0 && now > s.ms && *uj >= s.uj) {
-            const double w = double(*uj - s.uj) / double(now - s.ms) / 1000.0;
-            l << QStringLiteral("%1 %2 W").arg(name->section('-', 0, 0), QString::number(w, 'f', 1));
-        } else if (s.uj < 0) {
-            l << QStringLiteral("%1 …").arg(name->section('-', 0, 0));
+    for (const auto &entry : zones) {
+        const QString &p = entry.path;
+        const QString input = p + "/energy_uj";
+        const auto bytes = QFile::encodeName(input);
+        const auto counter = sensorincarnation::identify(bytes.constData(), false);
+        if (!counter) continue;
+        const auto offset = suspendOffsetNs();
+        const auto uj = rdInt(input);
+        const auto now = presentationClock();
+        const auto name = rd(p + "/name");
+        if (!uj || *uj < 0 || !name || !entry.current() ||
+            sensorincarnation::identify(bytes.constData(), false) != counter ||
+            !sameAwakePeriod(offset, suspendOffsetNs())) continue;
+
+        const auto prev = last.constFind(p);
+        const auto label = name->section('-', 0, 0);
+        if (prev == last.cend() || prev->zone != entry.identity || prev->counter != *counter ||
+            !sameAwakePeriod(prev->suspendNs, offset) || *uj < prev->uj || now < prev->time) {
+            l << QStringLiteral("%1 …").arg(label);
+        } else if (now > prev->time) {
+            const double w = double(*uj - prev->uj) / double((now - prev->time).count()) / 1000.0;
+            l << QStringLiteral("%1 %2 W").arg(label, QString::number(w, 'f', 1));
         }
-        s = {*uj, now};
+        next.insert(p, Sample{entry.identity, *counter, *uj, now, offset});
     }
+    // A missing or unreadable counter breaks continuity even if it comes
+    // back with the same identity on the next poll.
+    last = std::move(next);
     return joined(l);
 }
 
@@ -749,12 +797,13 @@ Opt memoryTemps() {
 }
 
 Opt usbcInputs() {
-    const QStringList ports = cachedDirs(QStringLiteral("/sys/class/power_supply"), [](const QString &, const QString &e) {
+    const auto ports = cachedDirs(QStringLiteral("/sys/class/power_supply"), [](const QString &, const QString &e) {
         return e.startsWith(QLatin1String("ucsi-source-psy"));
     });
     QStringList l;
     bool any = false;
-    for (const QString &p : ports) {
+    for (const auto &entry : ports) {
+        const QString &p = entry.path;
         const QString e = p.section('/', -1);
         any = true;
         if (rdInt(p + "/online").value_or(0) != 1) continue;

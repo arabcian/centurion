@@ -1154,20 +1154,31 @@ void HomeTab::refreshLive() {
                 }
                 std::optional<double> limCpuC, limCpuW;
                 for (const auto &row : rows) {
-                    const QString t = row.reading && !row.reading->fresh() ? QStringLiteral("—") : row.text.value_or(QStringLiteral("—"));
                     auto &live = self->liveRows_[row.index];
+                    // A valid CPU number already passed the source and age
+                    // checks. Text-only readings still need their own check.
+                    const auto cpu = row.metric == sysinfo::PresentationMetric::CpuTemp && row.reading
+                        ? row.reading->freshCpuTempC() : std::nullopt;
+                    const bool fresh = !row.reading || cpu.has_value() || row.reading->fresh();
+                    const QString t = fresh && row.text ? *row.text : QStringLiteral("—");
                     if (live.metric == sysinfo::PresentationMetric::Battery) {
-                        const qint64 now = monoMs();
-                        // A transient ACPI read failure or expired batch can miss several polls.
-                        if (t != QStringLiteral("—")) self->batteryShownAt_ = now;
-                        else if (self->batteryShownAt_ >= 0 && now - self->batteryShownAt_ < BATTERY_DISPLAY_GRACE_MS) continue;
+                        // Only this label gets a grace period. Keep the original
+                        // acquisition time, suspend offset and battery identity.
+                        if (row.reading && t != QStringLiteral("—")) {
+                            self->batteryDisplay_ = row.reading;
+                            self->batteryDisplay_->ttl = telemetry::Tick(BATTERY_DISPLAY_GRACE_MS);
+                        } else if (self->batteryDisplay_ && self->batteryDisplay_->fresh()) {
+                            continue;
+                        } else {
+                            self->batteryDisplay_.reset();
+                        }
                     }
                     if (live.value->text() != t) live.value->setText(t);
                     if (t != QStringLiteral("—")) { live.key->show(); live.value->show(); }
                     if (!live.unit.isEmpty()) {
                         std::optional<double> n;
                         if (live.metric == sysinfo::PresentationMetric::CpuTemp) {
-                            if (row.reading) n = row.reading->freshCpuTempC();
+                            n = cpu;
                             limCpuC = n;
                         } else if (t != QStringLiteral("—")) {
                             n = livetiles::number(t, live.unit, live.largest);
@@ -1177,7 +1188,7 @@ void HomeTab::refreshLive() {
                     }
                     if (live.metric == sysinfo::PresentationMetric::Fans && row.reading) {
                         const auto &r = *row.reading;
-                        if (r.fresh() || r.quality == telemetry::Quality::Unavailable) {
+                        if (fresh || r.quality == telemetry::Quality::Unavailable) {
                             self->ecFansWanted_ = !r.text.has_value();
                             if (!self->ecFansWanted_) { self->ecFansKey_->hide(); self->ecFansValue_->hide(); }
                         }

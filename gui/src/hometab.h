@@ -159,7 +159,7 @@ private:
     struct LiveRow { QLabel *key; QLabel *value; std::function<std::optional<QString>()> getter; std::optional<sysinfo::PresentationMetric> metric;
                     livetiles::Sparkline *spark; QString unit; bool largest; };
     QList<LiveRow> liveRows_;
-    qint64 batteryShownAt_ = -1;
+    std::optional<sysinfo::PresentationReading> batteryDisplay_;
     QGroupBox *livePanel_ = nullptr;
     bool gpuRuntimeActive_ = false;
     QLabel *gpuLiveKey_ = nullptr, *gpuLiveValue_ = nullptr;

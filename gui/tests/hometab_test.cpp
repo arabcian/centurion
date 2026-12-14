@@ -16,7 +16,7 @@
 #include <cstdio>
 
 namespace sysinfo {
-QString testHwmon;
+QString testHwmon, testPower, testPowercap, testDrm;
 qint64 testSuspend = 0;
 telemetry::Tick testClock{10000};
 std::function<PresentationReading(PresentationMetric)> testReader;
@@ -38,6 +38,64 @@ static void until(auto ready) {
 struct HomeTabTest {
     using M = sysinfo::PresentationMetric;
     using Phase = HomeTab::LivePhase;
+    static void battery(bool dashboard) {
+        QTemporaryDir root;
+        CHECK(root.isValid());
+        sysinfo::testPower = root.filePath("power_supply");
+        CHECK(QDir().mkdir(sysinfo::testPower));
+        const QString path = root.filePath("power_supply/BAT0");
+        auto write = [&](const QString &key, const QByteArray &bytes) {
+            QFile f(path + '/' + key);
+            CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+        };
+        auto install = [&](const QByteArray &scope) {
+            CHECK(QDir().mkdir(path));
+            write("type", "Battery");
+            write("scope", scope);
+            write("capacity", "76");
+        };
+        install("System");
+        if (!dashboard) {
+            CHECK(sysinfo::battery() == "76%");
+            CHECK(QDir().rename(path, root.filePath("old")));
+            install("Device");
+            sysinfo::testClock += telemetry::Tick(2000);
+            CHECK(!sysinfo::battery());
+            CHECK(!sysinfo::batteryPresent());
+            return;
+        }
+
+        HomeTab home(HomeTab::Isolated{});
+        home.live_ = new QTimer(&home);
+        home.live_->setInterval(60000);
+        home.livePanel_ = new QGroupBox(&home);
+        home.fwLimitsAt_ = sysinfo::testClock.count();
+        auto *value = new QLabel(&home);
+        home.liveRows_.append({new QLabel(&home), value, {}, M::Battery, nullptr, {}, false});
+        auto poll = [&](int ms) {
+            sysinfo::testClock += telemetry::Tick(ms);
+            home.refreshLive();
+            until([&] { return home.livePhase_ == Phase::Idle; });
+        };
+        home.show();
+        poll(0);
+        CHECK(value->text() == "76%");
+        write("capacity", "");
+        poll(2000);
+        CHECK(value->text() == "76%"); // transient failure on the same battery
+        CHECK(QDir().rename(path, root.filePath("old")));
+        install("System");
+        write("capacity", "43");
+        poll(500);
+        CHECK(value->text() == "—"); // unavailable slot, different battery
+        poll(1500);
+        CHECK(value->text() == "43%");
+        sysinfo::testSuspend += 500000000;
+        poll(500);
+        CHECK(value->text() == "—");
+        home.hide();
+    }
+
     static void run() {
         auto *pool = QThreadPool::globalInstance();
         pool->setMaxThreadCount(4);
@@ -208,6 +266,43 @@ struct HomeTabTest {
     }
 };
 
+static void testPackagePower() {
+    QTemporaryDir root;
+    CHECK(root.isValid());
+    sysinfo::testPowercap = root.filePath("powercap");
+    const QString zone = root.filePath("powercap/intel-rapl:0");
+    auto write = [&](const QString &file, const QByteArray &bytes) {
+        QFile f(zone + '/' + file);
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+    };
+    auto install = [&] {
+        CHECK(QDir().mkpath(zone));
+        write("name", "package-0");
+    };
+    auto sample = [&](qint64 energy) {
+        write("energy_uj", QByteArray::number(energy));
+        sysinfo::testClock += telemetry::Tick(1000);
+        return sysinfo::cpuPackagePower().value_or(QString());
+    };
+    install();
+    CHECK(sample(0) == "package …");
+    CHECK(sample(10000000) == "package 10.0 W");
+    CHECK(QDir().rename(zone, root.filePath("old")));
+    install();
+    CHECK(sample(900000000) == "package …");
+    CHECK(sample(910000000) == "package 10.0 W");
+    sysinfo::testSuspend += 500000000;
+    CHECK(sample(950000000) == "package …");
+    CHECK(QFile::rename(zone + "/energy_uj", zone + "/old"));
+    CHECK(sample(990000000) == "package …");
+    CHECK(sample(990000000) == "package 0.0 W");
+    write("energy_uj", "");
+    CHECK(!sysinfo::cpuPackagePower());
+    CHECK(sample(1000000000) == "package …");
+    CHECK(sample(1000) == "package …"); // counter reset
+    CHECK(sample(10001000) == "package 10.0 W");
+}
+
 static void testSensorLifetime() {
     DbusApi api(nullptr);
     QTemporaryDir root;
@@ -255,11 +350,37 @@ static void testSensorLifetime() {
     CHECK(resumed.text().isEmpty() && snapshot().values().isEmpty());
     sysinfo::testClock += telemetry::Tick(1500);
     CHECK(snapshot().values().value("cpu_temp_c", -1) == 0);
+    sysinfo::testDrm = root.filePath("drm");
+    const QString card = root.filePath("drm/card0");
+    auto installCard = [&](const QByteArray &vendor) {
+        CHECK(QDir().mkpath(card + "/device/power"));
+        CHECK(QDir().mkpath(card + "/gt/gt0"));
+        write(card + "/device/vendor", vendor);
+        write(card + "/device/power/runtime_status", "active");
+        write(card + "/gt/gt0/rps_act_freq_mhz", "720");
+    };
+    installCard("0x8086");
+    sysinfo::testClock += telemetry::Tick(1500);
+    CHECK(sysinfo::igpu() == "720MHz");
+    write(card + "/device/power/runtime_status", "suspended");
+    sysinfo::testClock += telemetry::Tick(1500);
+    CHECK(!sysinfo::igpu());
+    CHECK(QDir().rename(card, root.filePath("previous-card")));
+    installCard("0x1002");
+    sysinfo::testClock += telemetry::Tick(1500);
+    CHECK(!sysinfo::igpu());
     CHECK(api.SensorValues().value("cpu_temp_c", -1) == 0 && api.Sensors().value("cpu") == "0 °C");
 }
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    if (app.arguments().contains("--sensor-lifetime")) testSensorLifetime();
-    else HomeTabTest::run();
+    if (app.arguments().contains("--sensor-lifetime")) {
+        testSensorLifetime();
+        sysinfo::testClock += telemetry::Tick(2000); // expire the previous D-Bus snapshot’s empty battery slot
+        HomeTabTest::battery(false);
+        testPackagePower();
+    } else {
+        HomeTabTest::run();
+        HomeTabTest::battery(true);
+    }
 }
