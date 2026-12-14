@@ -408,6 +408,10 @@ protected:
             tabs_->removeTab(0);
             splitter_->addWidget(keyboard_);
             splitter_->addWidget(effects_);
+            // removeTab hides both pages. Adding them to a hidden splitter
+            // does not clear the explicit hide when the splitter returns.
+            keyboard_->show();
+            effects_->show();
             splitter_->setStretchFactor(0, 7);
             splitter_->setStretchFactor(1, 3);
             splitter_->setSizes(wideSizes_);

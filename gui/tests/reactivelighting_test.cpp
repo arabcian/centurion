@@ -19,6 +19,8 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSlider>
+#include <QSplitter>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QToolButton>
@@ -331,6 +333,24 @@ print('{"ok":true,"frames":1}', flush=True)
     LightingTab spectrum(access);
     Zone4Tab zone4(access);
     check(waitFor([&] { return spectrum.ready() && !spectrum.busy(); }), "read-only Spectrum preview loads while locked");
+    auto *split = spectrum.findChild<QSplitter *>(QStringLiteral("lightingWorkspace"));
+    check(split && split->count() == 2, "profile editor has both panes");
+    auto *workspace = split->parentWidget();
+    auto *compact = workspace->findChild<QTabWidget *>();
+    spectrum.resize(1800, 900);
+    spectrum.show();
+    QApplication::processEvents();
+    for (int tab : {0, 1}) {
+        workspace->setFixedWidth(350);
+        check(compact && compact->isVisible() && compact->count() == 2, "narrow editor shows tabs");
+        compact->setCurrentIndex(tab);
+        workspace->setFixedWidth(1700);
+        QApplication::processEvents();
+        check(split->isVisible() && split->count() == 2 && split->widget(0)->isVisible()
+              && split->widget(1)->isVisible() && split->sizes().at(0) > 0 && split->sizes().at(1) > 0,
+              "widening restores both layout and effects panes");
+    }
+    spectrum.hide();
     auto *profile = spectrum.findChild<QComboBox *>();
     auto *brightness = spectrum.findChild<QSlider *>();
     QPushButton *zoneApply = nullptr;
