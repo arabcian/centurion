@@ -1,5 +1,6 @@
 #pragma once
 // Local evidence archive, deliberately separate from the recovery journal.
+#include "diagsources.h"
 #include <QFile>
 #include <QMap>
 #include <QCoreApplication>
@@ -15,13 +16,10 @@
 namespace coarchive {
 inline constexpr qint64 limit = 1LL << 20;
 inline std::optional<QJsonArray> read(const QString &path) {
-    QFile f(path);
-    if (!f.exists()) return QJsonArray{};
-    if (!f.open(QIODevice::ReadOnly) || f.size() > limit) return std::nullopt;
-    const auto bytes = f.read(limit + 1);
-    const auto doc = QJsonDocument::fromJson(bytes);
-    const auto o = doc.object();
-    if (bytes.size() > limit || !doc.isObject() || o.value("version").toInt() != 2 || !o.value("history").isArray()) return std::nullopt;
+    bool missing = false;
+    const auto o = diagsrc::loadJson(path, limit, &missing);
+    if (missing) return QJsonArray{};
+    if (o.value("version").toInt() != 2 || !o.value("history").isArray()) return std::nullopt;
     const auto rows = o.value("history").toArray();
     if (rows.size() > 40) return std::nullopt;
     for (const auto &v : rows) if (!v.isObject()) return std::nullopt;

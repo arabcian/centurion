@@ -25,10 +25,11 @@ inline std::optional<QJsonArray> decodeArchive(const QJsonObject &archive, const
 }
 
 inline std::optional<QJsonArray> readArchive(const QString &dir, const QString &code) {
-    const QFileInfo file(QDir(dir).filePath(archiveFileName(code)));
-    if (file.isSymLink()) return std::nullopt;
-    if (!file.exists()) return QJsonArray{};
-    return decodeArchive(diagsrc::loadJson(file.filePath(), ArchiveFileBytes), code);
+    const auto path = QDir(dir).filePath(archiveFileName(code));
+    bool missing = false;
+    const auto archive = diagsrc::loadJson(path, ArchiveFileBytes, &missing);
+    if (missing) return QJsonArray{};
+    return decodeArchive(archive, code);
 }
 
 inline QJsonObject archiveObject(const QJsonArray &entries) {

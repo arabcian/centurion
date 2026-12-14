@@ -137,9 +137,10 @@ static bool sameVersion(const struct stat &before, const struct stat &after) {
         && before.st_ctim.tv_sec == after.st_ctim.tv_sec && before.st_ctim.tv_nsec == after.st_ctim.tv_nsec;
 }
 
-std::optional<QByteArray> readRecord(const QString &path, qint64 limit) {
+static std::optional<QByteArray> readRecordImpl(const QString &path, qint64 limit, bool *missing) {
+    if (missing) *missing = false;
     QFile f;
-    if (limit < 0 || limit > (32LL << 20) || !openRegular(f, path)) return std::nullopt;
+    if (limit < 0 || limit > (32LL << 20) || !openRegular(f, path, missing)) return std::nullopt;
     struct stat before{}, after{};
     if (::fstat(f.handle(), &before) != 0 || before.st_size < 0 || before.st_size > limit) return std::nullopt;
     const auto data = f.read(limit + 1);
@@ -150,8 +151,12 @@ std::optional<QByteArray> readRecord(const QString &path, qint64 limit) {
     return data;
 }
 
-QJsonObject loadJson(const QString &path, qint64 limit) {
-    const auto data = readRecord(path, limit);
+std::optional<QByteArray> readRecord(const QString &path, qint64 limit) {
+    return readRecordImpl(path, limit, nullptr);
+}
+
+QJsonObject loadJson(const QString &path, qint64 limit, bool *missing) {
+    const auto data = readRecordImpl(path, limit, missing);
     return data ? QJsonDocument::fromJson(*data).object() : QJsonObject{};
 }
 

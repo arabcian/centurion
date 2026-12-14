@@ -87,10 +87,9 @@ inline std::optional<Session> decode(const QJsonObject &row) {
 }
 
 inline std::optional<QList<Session>> loadHistory(const QString &path) {
-    const QFileInfo file(path);
-    if (file.isSymLink()) return std::nullopt;
-    if (!file.exists()) return QList<Session>{};
-    const auto archive = diagsrc::loadJson(path, 256 * 1024);
+    bool missing = false;
+    const auto archive = diagsrc::loadJson(path, 256 * 1024, &missing);
+    if (missing) return QList<Session>{};
     if (archive.value("version").toInt() != 1 || !archive.value("sessions").isArray()) return std::nullopt;
     const auto rows = archive.value("sessions").toArray();
     if (rows.size() > HistoryLimit) return std::nullopt;

@@ -1,6 +1,7 @@
 #pragma once
 // Owner-local evidence only. Never used to authorize writes or restore.
 #include "tunereceipt.h"
+#include "diagsources.h"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -13,13 +14,10 @@ namespace tunejournal {
 inline constexpr qint64 limit = 4LL << 20;
 inline constexpr int maxRows = 100;
 inline std::optional<QJsonArray> read(const QString &path) {
-    QFile f(path);
-    if (!f.exists()) return QJsonArray{};
-    if (!f.open(QIODevice::ReadOnly) || f.size() > limit) return std::nullopt;
-    const auto bytes = f.read(limit + 1);
-    const auto doc = QJsonDocument::fromJson(bytes);
-    const auto o = doc.object();
-    if (bytes.size() > limit || !doc.isObject() || o.value("version").toInt() != 1 || !o.value("transactions").isArray()) return std::nullopt;
+    bool missing = false;
+    const auto o = diagsrc::loadJson(path, limit, &missing);
+    if (missing) return QJsonArray{};
+    if (o.value("version").toInt() != 1 || !o.value("transactions").isArray()) return std::nullopt;
     const auto a = o.value("transactions").toArray();
     if (a.size() > maxRows) return std::nullopt;
     QSet<QString> ids;

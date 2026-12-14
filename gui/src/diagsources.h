@@ -24,7 +24,9 @@ QString stateDir();
 QString dataDir();
 QString bootId();
 std::optional<QByteArray> readRecord(const QString &path, qint64 limit);
-QJsonObject loadJson(const QString &path, qint64 limit = 1 << 20);
+/// Only ENOENT sets missing. A failed read or invalid JSON returns an empty
+/// object, so history callers must still validate their schema before writing.
+QJsonObject loadJson(const QString &path, qint64 limit = 1 << 20, bool *missing = nullptr);
 /// Atomic, owner-only. Empty = saved, else the reason.
 QString saveJson(const QString &path, const QJsonObject &o);
 

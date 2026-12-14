@@ -22,10 +22,9 @@ inline QJsonObject encodeLogEvent(const RecordedEvent &event) {
 }
 
 inline std::optional<QList<RecordedEvent>> readImportedLogs(const QString &dir) {
-    const QFileInfo file(logArchivePath(dir));
-    if (file.isSymLink()) return std::nullopt;
-    if (!file.exists()) return QList<RecordedEvent>{};
-    const auto archive = diagsrc::loadJson(file.filePath(), ArchiveFileBytes);
+    bool missing = false;
+    const auto archive = diagsrc::loadJson(logArchivePath(dir), ArchiveFileBytes, &missing);
+    if (missing) return QList<RecordedEvent>{};
     const auto records = archive.value("events").toArray();
     if (archive.value("version").toInt() != 1 || !archive.value("events").isArray()
         || records.size() > 2 * ImportedLogsPerSource) return std::nullopt;
