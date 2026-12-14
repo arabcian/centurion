@@ -63,6 +63,9 @@
 #include <sys/stat.h>
 
 static constexpr int TRAY_RETRY_MS = 400, TRAY_MAX_RETRIES = 15;
+// After the window was shown for want of a tray: the panel can come up later at login (the alerts and their
+// notifications are wired to the tray), so it is still looked for this often, this many times (2 minutes).
+static constexpr int TRAY_LATE_RETRY_MS = 5000, TRAY_LATE_RETRIES = 24;
 static constexpr int PING_WINDOW_MS = 3000;  // the running copy may still be starting up
 
 /// Per-user directory for the lock and the socket: $XDG_RUNTIME_DIR (0700, per user), else a
@@ -115,9 +118,13 @@ static void installTray(MainWindow *win, bool showWindow, int attempt = 0) {
         QTimer::singleShot(TRAY_RETRY_MS, win, [=] { installTray(win, showWindow, attempt + 1); });
         return;
     }
-    // No tray after ~6 s: never leave the app running unreachable.
-    std::fputs("centurion: no system tray available; showing the window instead.\n", stderr);
-    win->show();
+    if (attempt == TRAY_MAX_RETRIES) {
+        // No tray after ~6 s: never leave the app running unreachable.
+        std::fputs("centurion: no system tray available; showing the window instead.\n", stderr);
+        win->show();
+    }
+    if (attempt < TRAY_MAX_RETRIES + TRAY_LATE_RETRIES)
+        QTimer::singleShot(TRAY_LATE_RETRY_MS, win, [=] { installTray(win, showWindow, attempt + 1); });
 }
 
 // ── NO MOUSE WHEEL ON COMBO BOXES — DELIBERATE, DO NOT REMOVE ──────────────

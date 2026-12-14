@@ -1,14 +1,19 @@
 #pragma once
 // Desktop notifications through org.freedesktop.Notifications (KDE, GNOME, most panels), with
-// action buttons. One notification per topic: a new message on the same topic replaces the
-// previous one (replaces_id) instead of stacking. When the service is missing or the call fails,
-// `fallback` runs (the tray's plain showMessage), so nothing is lost on a bare WM.
+// action buttons. One notification per topic: a new message on the same topic is posted as a new
+// notification and the topic's previous one is closed, so they do not stack. When the service is
+// missing or the call fails, `fallback` runs (the tray's plain showMessage), so nothing is lost on a
+// bare WM.
+//
+// The previous notification is not updated in place (replaces_id): Plasma keeps one that timed out
+// with action buttons in its history as "expired" without telling the sender (no
+// NotificationClosed), and a replacement takes over that state. It went to the history without a
+// popup, and so did every later message on the topic. A new notification always pops up.
 //
 // Actions only do their work; they never raise the window (the "Details" action does that itself).
 #include <QHash>
 #include <QList>
 #include <QObject>
-#include <QSet>
 #include <QString>
 #include <functional>
 
@@ -29,9 +34,6 @@ private Q_SLOTS:
     void onClosed(uint id, uint reason);
 
 private:
-    QHash<QString, uint> topicId_;                // topic → id of its live notification
+    QHash<QString, uint> topicId_;                // topic → id of its newest notification
     QHash<uint, QList<NotifyAction>> actions_;    // id → its buttons
-    QHash<uint, int> pending_;                    // id → Notify calls on their way that replace it
-    QSet<uint> closedPending_;                    // of those ids, the ones closed before the calls arrived
-    QHash<QString, quint64> topicSeq_;            // topic → number of its latest notify() call
 };

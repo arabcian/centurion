@@ -8,6 +8,7 @@
 #include <QDBusConnectionInterface>
 #include <QDBusMessage>
 #include <QElapsedTimer>
+#include <QSet>
 #include <QVariantMap>
 #include <cstdio>
 
@@ -23,24 +24,23 @@ public:
     QList<Call> calls;
     QList<uint> closed;
     uint next = 41;
-    // Like Plasma when a popup times out just before a replacement arrives: NotificationClosed(expired) goes out
-    // first, and the replacement keeps the id (and the expired state, so it never pops up).
-    bool expireBeforeReplace = false;
-    QDBusConnection *bus = nullptr;
+    /// Like Plasma: a notification keeps its id when replaced, and one that is "expired" (its popup timed out
+    /// while it had buttons: kept in the history, no NotificationClosed sent) stays expired when replaced, so the
+    /// replacement never pops up. `shown` lists the ids that got a popup.
+    QSet<uint> expired;
+    QList<uint> shown;
 public Q_SLOTS:
     uint Notify(const QString &app, uint replaces, const QString &icon, const QString &summary, const QString &body,
                 const QStringList &actions, const QVariantMap &hints, int timeout) {
         calls.append({app, replaces, icon, summary, body, actions, hints, timeout});
-        if (replaces && expireBeforeReplace) {
-            expireBeforeReplace = false;
-            QDBusMessage s = QDBusMessage::createSignal(QStringLiteral("/org/freedesktop/Notifications"),
-                                                        QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("NotificationClosed"));
-            s.setArguments({QVariant::fromValue(replaces), QVariant::fromValue(1u)});
-            bus->send(s);
-        }
-        return replaces ? replaces : ++next;
+        const uint id = replaces ? replaces : ++next;
+        if (!expired.contains(id)) shown.append(id);
+        return id;
     }
-    void CloseNotification(uint id) { closed.append(id); }
+    void CloseNotification(uint id) {
+        closed.append(id);
+        expired.remove(id);
+    }
 };
 
 static bool waitFor(const std::function<bool()> &cond) {
@@ -77,7 +77,6 @@ int main(int argc, char **argv) {
     // The fake server on its own connection, so calls really travel through the bus.
     QDBusConnection srv = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("fake-notifications"));
     FakeServer fake;
-    fake.bus = &srv;
     CHECK(srv.registerObject(QStringLiteral("/org/freedesktop/Notifications"), &fake, QDBusConnection::ExportAllSlots));
     CHECK(srv.registerService(QStringLiteral("org.freedesktop.Notifications")));
 
@@ -99,10 +98,12 @@ int main(int argc, char **argv) {
 
     settle();  // the reply (id) must be back before the same topic is used again
 
-    // 3. Same topic again → replaces the live one.
+    // 3. Same topic again → a new notification, and the previous one of the topic is closed (no stack).
     n.notify("Fans", "Fans", "All fans back to Auto…", {}, 2500, [&] { fellBack = true; });
     CHECK(waitFor([&] { return fake.calls.size() == 2; }));
-    if (fake.calls.size() == 2) CHECK(fake.calls[1].replaces == 42);
+    if (fake.calls.size() == 2) CHECK(fake.calls[1].replaces == 0);
+    CHECK(waitFor([&] { return fake.closed == QList<uint>{42}; }));
+    CHECK(fake.shown.contains(43));
 
     // 4. Actions: key/label pairs, server-default timeout; ActionInvoked runs the right one, only for our id.
     int undone = 0, other = 0;
@@ -130,42 +131,49 @@ int main(int argc, char **argv) {
     CHECK(waitFor([&] { return fake.calls.size() == 4; }));
     if (fake.calls.size() == 4) CHECK(fake.calls[3].replaces == 0);
     CHECK(undone == 1);
+    settle();
+    CHECK(!fake.closed.contains(id));  // closed already: not closed again
     CHECK(!fellBack);
     settle();
 
-    // 6. The live notification expires while its replacement is on the way (a scene change right as the previous
-    //    popup times out): the server closes it, then "replaces" the closed one, which never shows. The client must
-    //    drop that one and post the text as a new notification, and the topic must not stay stuck on the dead id.
-    const uint live = fake.next;
-    fake.expireBeforeReplace = true;
-    n.notify("GPU curve guard", "GPU curve guard", "Raced.", {}, 2500, [&] { fellBack = true; });
+    // 6. Plasma: the popup of a notification with buttons times out. It stays in the history as expired and no
+    //    NotificationClosed comes. A later message on the topic must still pop up: a new notification, not an
+    //    update of the expired one; the expired one is closed.
+    settle();
+    int undoneAgain = 0;
+    n.notify("Scene: Gaming", "Scene: Gaming", "Failed.", {{"Details", [&] { ++undoneAgain; }}}, 2500, [&] { fellBack = true; });
+    CHECK(waitFor([&] { return fake.calls.size() == 5; }));
+    settle();
+    const uint silent = fake.next;
+    fake.expired.insert(silent);  // timed out: no signal to the client
+    n.notify("Scene: Gaming", "Scene: Gaming", "Applied.", {}, 2500, [&] { fellBack = true; });
     CHECK(waitFor([&] { return fake.calls.size() == 6; }));
-    if (fake.calls.size() >= 6) {
-        CHECK(fake.calls[4].replaces == live);
+    if (fake.calls.size() == 6) {
         CHECK(fake.calls[5].replaces == 0);
-        CHECK(fake.calls[5].body == QLatin1String("Raced."));
+        CHECK(fake.calls[5].body == QLatin1String("Applied."));
     }
-    CHECK(waitFor([&] { return fake.closed.contains(live); }));
+    CHECK(waitFor([&] { return fake.shown.contains(fake.next) && fake.next != silent; }));
+    CHECK(waitFor([&] { return fake.closed.contains(silent); }));
+    emitSignal(srv, "ActionInvoked", {QVariant::fromValue(silent), QStringLiteral("0")});  // its buttons are gone
     settle();
-    n.notify("GPU curve guard", "GPU curve guard", "After.", {}, 2500, [&] { fellBack = true; });
-    CHECK(waitFor([&] { return fake.calls.size() == 7; }));
-    if (fake.calls.size() == 7) CHECK(fake.calls[6].replaces == fake.next && fake.calls[6].replaces != live);
+    CHECK(undoneAgain == 0);
 
-    // 7. Two messages on the topic in flight when it expires (a scene's "Applied." and "Scene switched."): one new
-    //    notification, carrying the newer text.
+    // 7. Two messages on a topic in flight at once (a scene's "Applying…" and "Applied."): both are posted, and
+    //    once both are there only the newer one is left open.
     settle();
-    const uint live2 = fake.next;
-    fake.expireBeforeReplace = true;
-    n.notify("GPU curve guard", "GPU curve guard", "First.", {}, 2500, [&] { fellBack = true; });
-    n.notify("GPU curve guard", "GPU curve guard", "Second.", {}, 2500, [&] { fellBack = true; });
-    CHECK(waitFor([&] { return fake.calls.size() == 10; }));
+    fake.closed.clear();
+    const uint before = fake.next;
+    n.notify("Scene", "Scene", "First.", {}, 2500, [&] { fellBack = true; });
+    n.notify("Scene", "Scene", "Second.", {}, 2500, [&] { fellBack = true; });
+    CHECK(waitFor([&] { return fake.calls.size() == 8; }));
     settle();
-    CHECK(fake.calls.size() == 10);
-    if (fake.calls.size() == 10) {
-        CHECK(fake.calls[7].replaces == live2 && fake.calls[8].replaces == live2);
-        CHECK(fake.calls[9].replaces == 0);
-        CHECK(fake.calls[9].body == QLatin1String("Second."));
+    if (fake.calls.size() == 8) {
+        CHECK(fake.calls[6].replaces == 0 && fake.calls[7].replaces == 0);
+        CHECK(fake.calls[7].body == QLatin1String("Second."));
     }
+    CHECK(fake.closed == QList<uint>{before + 1});
+    n.notify("Scene", "Scene", "Third.", {}, 2500, [&] { fellBack = true; });
+    CHECK(waitFor([&] { return fake.closed == (QList<uint>{before + 1, before + 2}); }));
     CHECK(!fellBack);
 
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
