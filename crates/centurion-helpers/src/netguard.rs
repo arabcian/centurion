@@ -2676,10 +2676,12 @@ mod tests {
     fn net_index_timing() {
         use std::time::Instant;
         for n in [100usize, 10_000, 100_000] {
-            let nets: Vec<Net> = (0..n).map(|i| Net::parse(&Ipv4Addr::from(0x0a00_0000 + 2 * ((i as u32 * 7919) % n as u32)).to_string()).unwrap()).collect();
-            let cfg = Config { blacklist: nets.clone(), ..Config::default() };
+            // Probe positions in the permuted list, not numeric address order.
+            let address = |i: usize| 0x0a00_0000u32 + 2 * ((i as u32 * 7919) % n as u32);
+            let blacklist = (0..n).map(|i| Net::parse(&Ipv4Addr::from(address(i)).to_string()).unwrap()).collect();
+            let cfg = Config { blacklist, ..Config::default() };
             for q in [1u32, 32, 100, 1000] {
-                for (case, base) in [("first", 0x0a00_0000u32 + 2 * 0), ("last", 0x0a00_0000 + 2 * (n as u32 - 1)), ("none", 0x0b00_0000)] {
+                for (case, base) in [("first", address(0)), ("last", address(n - 1)), ("none", 0x0b00_0000)] {
                     let probes: Vec<IpAddr> = (0..q).map(|i| IpAddr::V4(Ipv4Addr::from(if case == "none" { base + i } else { base }))).collect();
                     let (mut a, mut b) = (Vec::new(), Vec::new());
                     for _ in 0..31 {

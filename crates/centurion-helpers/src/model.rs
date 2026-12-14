@@ -618,7 +618,7 @@ fn chol(a: &mut [f64], n: usize) -> bool {
                 pi.copy_from_slice(row(i, k0, k1));
                 let pi = &*pi;
                 let r = cols_mut(i, k1, i + 1);
-                for j in k1..=i { r[j - k1] -= dot(&pi, row(j, k0, k1)); }
+                for j in k1..=i { r[j - k1] -= dot(pi, row(j, k0, k1)); }
                 i += w;
             }
             if w > 1 { barrier.wait(); }

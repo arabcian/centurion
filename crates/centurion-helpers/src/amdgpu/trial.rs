@@ -969,7 +969,15 @@ mod tests {
             row("a/fan_target", "unverified"), row("power profile", "previous"), row("performance level", "driver_default")]).unwrap();
         assert!(!settled(&trial));
         // The record survives on disk, so a new apply cannot replace the backup.
-        assert!(!settled(&read_state(&path).unwrap().unwrap()));
+        // CI runs without root. Verify the ownership boundary independently of
+        // serialization, then retry from the persisted record, not the in-memory copy.
+        let mut trial: Trial = if unsafe { libc::geteuid() } == 0 {
+            read_state(&path).unwrap().unwrap()
+        } else {
+            assert!(read_state(&path).is_err());
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+        };
+        assert!(!settled(&trial));
         // Second rollback: only the failed and unverified fields are written again.
         let mut seen = None;
         rollback_with(&path, &mut trial, |t| {
