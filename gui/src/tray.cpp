@@ -200,7 +200,7 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
     // (tray pick, charger plugged/pulled); the tab shows its own status line.
     SceneEngine *eng = win_->scenes();
     connect(eng, &SceneEngine::finished, this, [this](const QString &n, bool ok, const QStringList &log) {
-        if (win_->isVisible() && win_->isActiveWindow()) return;
+        if (win_->viewingScenes()) return;
         // Informational messages stay silent, except the ones that say automatic switching is NOT doing its job
         // (power source flapping, login apply skipped): nobody is looking at the tab when those happen.
         const QList<NotifyAction> details{{tr("Details"), [this] { win_->showTab(QStringLiteral("Scenes")); }}};
@@ -212,7 +212,7 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
     connect(eng, &SceneEngine::activeSceneChanged, this, [this](const QString &n, bool game) {
         setToolTip(tr("Centurion — scene: %1").arg(n));
         if (!game) flushDeferred();
-        if (win_->isVisible() && win_->isActiveWindow()) return;
+        if (win_->viewingScenes()) return;
         notify(game ? tr("Game scene: %1").arg(n) : tr("Scene: %1").arg(n),
                game ? tr("Game started — scene switched.") : tr("Scene switched."));
     });

@@ -63,8 +63,7 @@
 #include <sys/stat.h>
 
 static constexpr int TRAY_RETRY_MS = 400, TRAY_MAX_RETRIES = 15;
-// After the window was shown for want of a tray: the panel can come up later at login (the alerts and their
-// notifications are wired to the tray), so it is still looked for this often, this many times (2 minutes).
+// The panel can appear after login. Alert delivery is independent of icon availability.
 static constexpr int TRAY_LATE_RETRY_MS = 5000, TRAY_LATE_RETRIES = 24;
 static constexpr int PING_WINDOW_MS = 3000;  // the running copy may still be starting up
 
@@ -107,15 +106,14 @@ static bool pingRunning(bool raise) {
     return false;
 }
 
-static void installTray(MainWindow *win, bool showWindow, int attempt = 0) {
+static void installTray(MainWindow *win, Tray *tray, int attempt = 0) {
     if (QSystemTrayIcon::isSystemTrayAvailable()) {
-        auto *tray = new Tray(win);
         tray->show();
         win->setHideOnClose(true);
         return;
     }
     if (attempt < TRAY_MAX_RETRIES) {
-        QTimer::singleShot(TRAY_RETRY_MS, win, [=] { installTray(win, showWindow, attempt + 1); });
+        QTimer::singleShot(TRAY_RETRY_MS, win, [=] { installTray(win, tray, attempt + 1); });
         return;
     }
     if (attempt == TRAY_MAX_RETRIES) {
@@ -124,7 +122,7 @@ static void installTray(MainWindow *win, bool showWindow, int attempt = 0) {
         win->show();
     }
     if (attempt < TRAY_MAX_RETRIES + TRAY_LATE_RETRIES)
-        QTimer::singleShot(TRAY_LATE_RETRY_MS, win, [=] { installTray(win, showWindow, attempt + 1); });
+        QTimer::singleShot(TRAY_LATE_RETRY_MS, win, [=] { installTray(win, tray, attempt + 1); });
 }
 
 // ── NO MOUSE WHEEL ON COMBO BOXES — DELIBERATE, DO NOT REMOVE ──────────────
@@ -477,7 +475,9 @@ int main(int argc, char **argv) {
     if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && qEnvironmentVariableIsEmpty("CENTURION_SCREENSHOT") &&
         QSettings(whatsNewSettingsPath(), QSettings::IniFormat).value(QStringLiteral("whats_new/hidden")).toString() != QLatin1String(WHATS_NEW_ID))
         win.installEventFilter(new WhatsNewOnShow(&win));
-    installTray(&win, withWindow);
+    // Wire alerts once, even on desktops without a system tray. Only
+    // showing the icon and enabling hide-on-close depend on the panel.
+    installTray(&win, new Tray(&win));
     instanceWindow = &win;
     if (withWindow || raisePending) win.show();
 

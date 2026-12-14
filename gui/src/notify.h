@@ -8,7 +8,7 @@
 // The previous notification is not updated in place (replaces_id): Plasma keeps one that timed out
 // with action buttons in its history as "expired" without telling the sender (no
 // NotificationClosed), and a replacement takes over that state. It went to the history without a
-// popup, and so did every later message on the topic. A new notification always pops up.
+// popup, and so did every later message on the topic. Post a fresh notification and respect the desktop popup policy.
 //
 // Actions only do their work; they never raise the window (the "Details" action does that itself).
 #include <QHash>
@@ -16,6 +16,8 @@
 #include <QObject>
 #include <QString>
 #include <functional>
+
+class QDBusMessage;
 
 struct NotifyAction {
     QString label;
@@ -30,10 +32,18 @@ public:
                 int timeoutMs, std::function<void()> fallback);
 
 private Q_SLOTS:
+    void ownerChanged(const QString &service, const QString &oldOwner, const QString &newOwner);
     void onActionInvoked(uint id, const QString &key);
     void onClosed(uint id, uint reason);
 
 private:
+    using Reply = std::function<void(const QString &owner, uint id)>;
+    virtual void post(const QDBusMessage &message, Reply reply);
+    virtual void close(const QString &owner, uint id);
+    QString owner_;
+    quint64 serial_ = 0;
+    quint64 ownerBoundary_ = 0;
+    QHash<QString, quint64> pending_;             // latest outstanding request per topic
     QHash<QString, uint> topicId_;                // topic → id of its newest notification
     QHash<uint, QList<NotifyAction>> actions_;    // id → its buttons
 };

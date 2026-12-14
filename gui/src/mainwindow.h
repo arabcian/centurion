@@ -60,6 +60,7 @@ public:
     void setHideOnClose(bool v) { hideOnClose_ = v; }
     /// Shows (and raises) the window on the tab with this label.
     void showTab(const QString &label);
+    bool viewingScenes() const;
     /// Rewrites the MangoHud overlay file (active scene · power profile), or removes it when the overlay is off.
     void updateOverlay();
     /// Emergency safe mode: runs centurion-safe-mode (CPU/GPU curves, optimizations, fan boost, profile → safe

@@ -1226,6 +1226,11 @@ void MainWindow::updateOverlay() {
                                                       HomeTab::profileLabel(pp::Watcher::instance().current().value_or(QString()), false)));
 }
 
+bool MainWindow::viewingScenes() const {
+    return isVisible() && !isMinimized() && isActiveWindow()
+        && tabs_->tabBar()->tabData(tabs_->currentIndex()).toString() == QLatin1String("Scenes");
+}
+
 void MainWindow::showTab(const QString &label) {
     for (int i = 0; i < tabs_->count(); ++i) {
         // HealthPage sends canonical English names, not the new short caption.
