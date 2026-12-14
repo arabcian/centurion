@@ -1283,9 +1283,9 @@ pub fn decide(goal: Goal, p: &Profile) -> Vec<Decision> { decide_weighted(goal, 
 
 /// Decisions plus the score trace and the notes, the hard-constraint messages last.
 pub fn decide_weighted(goal: Goal, p: &Profile, w: Weights) -> (Vec<Decision>, Map<String, Value>, Vec<String>) {
-    let (d, s, mut notes, constraints, _) = decide_full(goal, p, w);
+    let Decided { decisions, scores, mut notes, constraints, .. } = decide_full(goal, p, w);
     notes.extend(constraints);
-    (d, s, notes)
+    (decisions, scores, notes)
 }
 
 /// [`decide_weighted`] with the notes (context, joint model, warnings) apart from the hard constraints.
@@ -1330,7 +1330,7 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
             if rf != v { d.n = cal.get(d.key, rf, &v, share).map(|m| m.n); }
         }
     }
-    (r.out, r.scores, notes, constraints, seen)
+    Decided { decisions: r.out, scores: r.scores, notes, constraints, seen }
 }
 
 /// The power context the preset will run in: a power profile (the scene's, else the live one) on AC,
@@ -2711,7 +2711,7 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
         notes.push(Value::String(format!("Firmware is forcing {n} CPU(s) idle right now (ACPI processor aggregator, a platform power-capping request): while it lasts it overrules the CPU settings here - check the power adapter and the firmware power limits.")));
     }
     if let (false, Some(c)) = (notes.is_empty(), out["notes"].as_array_mut()) { c.splice(0..0, notes); }
-    if let Some((alts, sens, pred)) = ex {
+    if let Some(Explored { alternatives: alts, sensitivity: sens, predicted: pred }) = ex {
         out["alternatives"] = Value::Array(alts);
         out["sensitivity"] = Value::Array(sens);
         if !pred.is_null() { out["predicted"] = pred; }
@@ -2896,8 +2896,52 @@ fn share(p: &Profile) -> Profile {
     q
 }
 
-type Decided = (Vec<Decision>, Map<String, Value>, Vec<String>, Vec<String>, BTreeMap<String, bool>);
-type Explored = (Vec<Value>, Vec<Value>, Value);
+struct Decided {
+    decisions: Vec<Decision>,
+    scores: Map<String, Value>,
+    notes: Vec<String>,
+    constraints: Vec<String>,
+    seen: BTreeMap<String, bool>,
+}
+
+struct Explored {
+    alternatives: Vec<Value>,
+    sensitivity: Vec<Value>,
+    predicted: Value,
+}
+
+type VariantValues = BTreeMap<&'static str, String>;
+
+fn variant_values(decisions: &[Decision]) -> VariantValues {
+    let mut values = VariantValues::new();
+    for d in decisions { values.entry(d.key).or_insert_with(|| vstr(&d.value)); }
+    values
+}
+
+// Merge the two ordered maps. Removed settings are meaningful ("leave"),
+// and the GUI expects the same key order for additions and removals.
+fn changes<'a>(base: &'a VariantValues, other: &'a VariantValues)
+    -> impl Iterator<Item = (&'static str, Option<&'a str>, Option<&'a str>)> + 'a
+{
+    let mut left = base.iter().peekable();
+    let mut right = other.iter().peekable();
+    std::iter::from_fn(move || loop {
+        let key = match (left.peek(), right.peek()) {
+            (Some((a, _)), Some((b, _))) => **a.min(b),
+            (Some((k, _)), None) | (None, Some((k, _))) => **k,
+            (None, None) => return None,
+        };
+        let from = left.next_if(|(k, _)| **k == key).map(|(_, v)| v.as_str());
+        let to = right.next_if(|(k, _)| **k == key).map(|(_, v)| v.as_str());
+        if from != to { return Some((key, from, to)); }
+    })
+}
+
+// Only the main job needs the full score trace, explanations and audit notes.
+enum VariantResult {
+    Main(Box<Decided>, Value),
+    Other(VariantValues, Value),
+}
 
 /// The main decision, plus the alternatives (the same machine data under other trade-offs) and the
 /// decisions that depend on a weight: every weight 30 % down and up, and three labelled trade-offs.
@@ -2952,7 +2996,8 @@ fn explore_with(goal: Goal, p: &Profile, w: Weights, sensitivity: bool) -> (Deci
     // models are shared as Arc values inside each profile clone.
     let template = std::sync::Mutex::new(share(p));
     let (lock_wait, clone_t) = (std::sync::atomic::AtomicU64::new(0), std::sync::atomic::AtomicU64::new(0));
-    let mut decisions: Vec<Option<(Decided, Value)>> = crate::par::map(unique.len(), |i| {
+    let main_index = job_index[0];
+    let mut decisions = crate::par::map(unique.len(), |i| {
         let t0 = std::time::Instant::now();
         let source = template.lock().ok()?;
         let t1 = std::time::Instant::now();
@@ -2962,46 +3007,38 @@ fn explore_with(goal: Goal, p: &Profile, w: Weights, sensitivity: bool) -> (Deci
         clone_t.fetch_add(t1.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
         let d = decide_full(goal, &q, unique[i]);
         let with_prediction = job_index.iter().enumerate().any(|(j, &x)| x == i && jobs[j].1.is_none());
-        let pred = if with_prediction { predict(goal, &q, unique[i], &d.0) } else { Value::Null };
-        Some((d, pred))
+        let pred = if with_prediction { predict(goal, &q, unique[i], &d.decisions) } else { Value::Null };
+        Some(if i == main_index {
+            VariantResult::Main(Box::new(d), pred)
+        } else {
+            VariantResult::Other(variant_values(&d.decisions), pred)
+        })
     });
-    let main_index = job_index[0];
-    // A variant sharing the main result has no changed keys. Taking it here
-    // also skips those identical jobs in both report loops below.
-    let (main, pred) = decisions[main_index].take().unwrap_or_else(|| (decide_full(goal, p, w), Value::Null));
-    fn values(d: &[Decision]) -> BTreeMap<&str, String> {
-        let mut by_key = BTreeMap::new();
-        for x in d { by_key.entry(x.key).or_insert_with(|| vstr(&x.value)); }
-        by_key
-    }
-    let base = values(&main.0);
-    let diff = |d: &[Decision]| -> Vec<Value> {
-        let other = values(d);
-        let keys: BTreeSet<_> = base.keys().chain(other.keys()).copied().collect();
-        keys.into_iter().filter_map(|k| {
-            let (a, b) = (base.get(k), other.get(k));
-            (a != b).then(|| json!({"key": k, "value": b, "from": a}))
-        }).collect()
+    // Jobs sharing the main weights map to the now-empty slot and cannot flip any keys.
+    let (main, predicted) = match decisions[main_index].take() {
+        Some(VariantResult::Main(main, pred)) => (*main, pred),
+        _ => (decide_full(goal, p, w), Value::Null),
     };
+    let base = variant_values(&main.decisions);
     let mut alts = Vec::new();
     for (i, (label, wv)) in variants.iter().enumerate() {
-        let Some(((d, _, _, _, _), pr)) = &decisions[job_index[1 + i]] else { continue };
-        let ch = diff(d);
+        let Some(VariantResult::Other(values, pr)) = &decisions[job_index[1 + i]] else { continue };
+        let ch: Vec<_> = changes(&base, values)
+            .map(|(key, from, value)| json!({"key": key, "value": value, "from": from})).collect();
         if ch.is_empty() { continue; }
         alts.push(json!({"label": label, "weights": wv.to_json(), "changes": ch, "predicted": pr}));
     }
-    let mut flips: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut flips: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (i, job) in jobs.iter().enumerate().skip(1 + variants.len()) {
-        let (Some((name, down)), Some(((d, _, _, _, _), _))) = (job.1, &decisions[job_index[i]]) else { continue };
-        for c in diff(d) {
-            let k = c["key"].as_str().unwrap_or("").to_owned();
-            flips.entry(k).or_default().push(format!("{name} {} -> {}", if down { "-30 %" } else { "+30 %" },
-                                                      c["value"].as_str().unwrap_or("(leave)")));
+        let (Some((name, down)), Some(VariantResult::Other(values, _))) = (job.1, &decisions[job_index[i]]) else { continue };
+        for (key, _, value) in changes(&base, values) {
+            flips.entry(key).or_default().push(format!("{name} {} -> {}", if down { "-30 %" } else { "+30 %" },
+                                                      value.unwrap_or("(leave)")));
         }
     }
-    let sens = flips.into_iter().map(|(k, f)| json!({"key": k, "value": base.get(k.as_str()), "flips": f})).collect();
+    let sens = flips.into_iter().map(|(k, f)| json!({"key": k, "value": base.get(k), "flips": f})).collect();
     let setup = VariantSetup { jobs: unique.len(), lock_wait_us: lock_wait.into_inner(), clone_us: clone_t.into_inner() };
-    (main, (alts, sens, pred), setup)
+    (main, Explored { alternatives: alts, sensitivity: sens, predicted }, setup)
 }
 
 pub fn autotune_with(goal: Goal, p: &Profile) -> Value { autotune_weighted(goal, p, Weights::for_goal(goal)) }
@@ -3009,7 +3046,7 @@ pub fn autotune_with(goal: Goal, p: &Profile) -> Value { autotune_weighted(goal,
 pub fn autotune_weighted(goal: Goal, p: &Profile, w: Weights) -> Value { assemble(goal, p, w, decide_full(goal, p, w)) }
 
 /// The reply for a decision set: availability filter, audit, rationale.
-fn assemble(goal: Goal, p: &Profile, w: Weights, (decisions, scores, notes, constraints, seen): Decided) -> Value {
+fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, notes, constraints, seen }: Decided) -> Value {
     let mut values = Map::new();
     let mut why = Map::new();
     let mut skipped = Vec::new();
@@ -3983,7 +4020,7 @@ mod tests {
     fn joint_model_keeps_observability_for_previously_unhandled_keys() {
         let key = "vm.page_lock_unfairness";
         let p = gaining_signature(&[(key, "5", "3"), ("vm.swappiness", "60", "150")], 0.0);
-        let (_, _, _, _, seen) = decide_full(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
+        let Decided { seen, .. } = decide_full(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
         assert_eq!(seen.get(key), Some(&false));
     }
 
@@ -4319,12 +4356,24 @@ mod tests {
     }
 
     #[test]
+    fn variant_changes_keep_sorted_additions_removals_and_edits() {
+        let base = VariantValues::from([("b", "1".into()), ("c", "2".into()), ("d", "3".into()), ("f", "4".into())]);
+        let other = VariantValues::from([("a", "0".into()), ("c", "2".into()), ("d", "5".into()), ("e", "6".into())]);
+        assert_eq!(changes(&base, &other).collect::<Vec<_>>(), vec![
+            ("a", None, Some("0")), ("b", Some("1"), None), ("d", Some("3"), Some("5")),
+            ("e", None, Some("6")), ("f", Some("4"), None),
+        ]);
+        assert_eq!(changes(&base, &base).count(), 0);
+        assert_eq!(changes(&base, &VariantValues::new()).count(), base.len());
+    }
+
+    #[test]
     fn alternatives_and_sensitivity_show_the_trade_off() {
         let p = tradeoff_signature(0.30, -0.40);
         let w = Weights::for_goal(Goal::Gaming);
         let (d, _, _) = decide_weighted(Goal::Gaming, &p, w);
         assert_eq!(get(&d, "vm.page_lock_unfairness"), Some(&json!(3)), "gaming takes the throughput");
-        let (_, (alts, sens, pred)) = explore(Goal::Gaming, &p, w);
+        let (_, Explored { alternatives: alts, sensitivity: sens, predicted: pred }) = explore(Goal::Gaming, &p, w);
         let cool = alts.iter().find(|a| a["label"].as_str().unwrap().starts_with("Cooler")).expect("a cooler alternative");
         assert!(cool["changes"].as_array().unwrap().iter().any(|c| c["key"] == "vm.page_lock_unfairness" && c["from"] == "3"), "{cool}");
         assert!(pred["throughput"][0].as_f64().unwrap() > 0.2 && pred["power"][0].as_f64().unwrap() < -0.3, "{pred}");

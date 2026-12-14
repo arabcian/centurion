@@ -117,11 +117,30 @@ fn io_budget_bytes(gib: f64) -> Result<u64, String> {
 fn num<T: std::str::FromStr + PartialOrd + Default>(args: &[String], name: &str) -> Option<T> { num_opt(args, name).unwrap_or_else(|e| die(&e)) }
 fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
 
+struct JournalEntry {
+    key: String,
+    path: PathBuf,
+    original: String,
+    stamp: Option<Value>,
+}
+
+impl JournalEntry {
+    fn restore(&self) -> Result<(), String> {
+        let t = tune::find(&self.key).ok_or("unknown restore key")?;
+        Journal::write(t, &self.path, &self.original, self.stamp.as_ref())
+    }
+
+    fn confirmed(&self) -> bool {
+        tune::find(&self.key).is_some_and(|t|
+            Journal::confirmed(t, &self.path, &self.original, self.stamp.as_ref()))
+    }
+}
+
 /// Originals of every file written, persisted before each write. A legacy
 /// three-column entry remains recoverable for static targets, never for storage
 /// whose name can be reused by a different device.
 #[derive(Default)]
-struct Journal { entries: Vec<(String, PathBuf, String, Option<Value>)> }
+struct Journal { entries: Vec<JournalEntry> }
 
 impl Journal {
     fn load() -> Result<Journal, String> {
@@ -149,20 +168,31 @@ impl Journal {
                 Some(v) if v.is_object() => Some(v.clone()),
                 _ => return Err("invalid journal target identity".into()),
             };
-            if !paths.insert(PathBuf::from(path)) { return Err("duplicate journal path; preserved".into()); }
-            entries.push((key.to_owned(), PathBuf::from(path), orig.to_owned(), stamp));
+            if !paths.insert(std::path::Path::new(path)) { return Err("duplicate journal path; preserved".into()); }
+            entries.push(JournalEntry { key: key.to_owned(), path: path.into(), original: orig.to_owned(), stamp });
         }
         Ok(Journal { entries })
     }
-    fn save(&self) -> Result<(), String> {
-        let v: Vec<Value> = self.entries.iter().map(|(k, p, o, stamp)| json!([k, p, o, stamp])).collect();
-        let body = serde_json::to_vec(&v).map_err(|e| e.to_string())?;
+    fn encode(&self) -> Result<Vec<u8>, String> {
+        // Keep the array format used by older recovery binaries. Serialize
+        // borrowed rows directly instead of cloning all strings into JSON.
+        let rows: Vec<_> = self.entries.iter().map(|e| (&e.key, &e.path, &e.original, &e.stamp)).collect();
+        let body = serde_json::to_vec(&rows).map_err(|e| e.to_string())?;
         if body.len() > (8 << 20) { return Err("calibration journal exceeds recovery limit".into()); }
+        Ok(body)
+    }
+    fn save(&self) -> Result<(), String> {
+        let body = self.encode()?;
         centurion_helpers::secure_dir("/run/centurion")?;
         centurion_helpers::write_root_file(JOURNAL, &body)
     }
     fn identity(t: &tune::Tunable, path: &std::path::Path, stamp: Option<&Value>) -> bool {
         !tune::scoped_storage(t) || (stamp.is_some() && tune::storage_stamp(t, path).as_ref() == stamp)
+    }
+    fn confirmed(t: &tune::Tunable, path: &std::path::Path, expected: &str, stamp: Option<&Value>) -> bool {
+        Self::identity(t, path, stamp)
+            && tune::baseline_value(t, path).is_some_and(|v| tune::same_value(t, &v, expected))
+            && Self::identity(t, path, stamp)
     }
     fn write(t: &tune::Tunable, path: &std::path::Path, data: &str, stamp: Option<&Value>) -> Result<(), String> {
         if !tune::files(t).iter().any(|p| p == path) { return Err("journal target no longer belongs to key".into()); }
@@ -179,17 +209,19 @@ impl Journal {
         })?;
         let plan = tune::plan(t, &v)?;
         if plan.is_empty() { return Err(format!("{key}: no target")); }
+        let recorded: BTreeMap<_, _> = self.entries.iter().map(|e| (&e.path, e)).collect();
+        let mut planned = std::collections::BTreeSet::new();
         let mut pending = Vec::new();
-        let mut writes = Vec::new();
+        let mut writes = Vec::with_capacity(plan.len());
         for (f, data) in plan {
+            if !planned.insert(f.clone()) { return Err("duplicate planned target".into()); }
             let stamp = if tune::scoped_storage(t) { Some(tune::storage_stamp(t, &f).ok_or("storage target identity unavailable")?) } else { None };
             let orig = tune::baseline_value(t, &f).ok_or_else(|| format!("{key}: original unavailable for {}", f.display()))?;
             if !Self::identity(t, &f, stamp.as_ref()) { return Err("target changed while reading original".into()); }
-            if let Some((old_key, _, _, old_stamp)) = self.entries.iter().find(|(_, p, _, _)| *p == f) {
-                if old_key.as_str() != key || old_stamp != &stamp { return Err("journal alias or target identity changed".into()); }
+            if let Some(entry) = recorded.get(&f) {
+                if entry.key != key || entry.stamp != stamp { return Err("journal alias or target identity changed".into()); }
             } else {
-                if pending.iter().any(|(_, p, _, _)| *p == f) { return Err("duplicate planned target".into()); }
-                pending.push((key.to_owned(), f.clone(), orig, stamp.clone()));
+                pending.push(JournalEntry { key: key.to_owned(), path: f.clone(), original: orig, stamp: stamp.clone() });
             }
             writes.push((f, data, stamp));
         }
@@ -198,42 +230,57 @@ impl Journal {
         if let Err(e) = self.save() { self.entries.truncate(old_len); return Err(e); }
         for (f, data, stamp) in &writes { Self::write(t, f, data, stamp.as_ref())?; }
         for (f, data, stamp) in &writes {
-            if !Self::identity(t, f, stamp.as_ref()) || !tune::baseline_value(t, f).is_some_and(|v| tune::same_value(t, &v, data))
-                || !Self::identity(t, f, stamp.as_ref()) { return Err(format!("{key} {}: candidate readback not confirmed", f.display())); }
+            if !Self::confirmed(t, f, data, stamp.as_ref()) {
+                return Err(format!("{key} {}: candidate readback not confirmed", f.display()));
+            }
         }
         Ok(())
     }
-    /// Scheduler first: switching the elevator can reset other queue values.
     fn restore(&mut self) -> Vec<String> {
-        let mut errs = Vec::new();
-        let sched = |k: &str| k == "blk.scheduler";
-        let mut failed = std::collections::BTreeSet::new();
-        let order = self.entries.iter().enumerate().filter(|(_, e)| sched(&e.0))
-            .chain(self.entries.iter().enumerate().rev().filter(|(_, e)| !sched(&e.0)));
-        for (i, (k, f, o, stamp)) in order {
-            let result = tune::find(k).ok_or_else(|| "unknown restore key".to_owned())
-                .and_then(|t| Self::write(t, f, o, stamp.as_ref()));
-            if let Err(e) = result { errs.push(format!("{k} {}: {e}", f.display())); failed.insert(i); }
-        }
-        for (i, (k, f, o, stamp)) in self.entries.iter().enumerate() {
-            if failed.contains(&i) { continue; }
-            if !tune::find(k).is_some_and(|t| Self::identity(t, f, stamp.as_ref()) &&
-                tune::baseline_value(t, f).is_some_and(|v| tune::same_value(t, &v, o)) && Self::identity(t, f, stamp.as_ref())) {
-                failed.insert(i); errs.push(format!("{k} {}: restore readback not confirmed", f.display()));
-            }
-        }
-        // A later scheduler restore can reset queue values that succeeded this
-        // time. Preserve the whole transaction on partial failure for retry.
-        let original = std::mem::take(&mut self.entries);
-        self.entries = if failed.is_empty() { Vec::new() } else { original.clone() };
-        let result = if self.entries.is_empty() {
+        self.restore_with(JournalEntry::restore, JournalEntry::confirmed, |journal| journal.save(), || {
             match std::fs::remove_file(JOURNAL) {
                 Ok(()) => Ok(()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(e) => Err(e.to_string()),
             }
-        } else { self.save() };
-        if let Err(e) = result { self.entries = original; errs.push(format!("journal: {e}")); }
+        })
+    }
+
+    // A later scheduler restore can reset queue values that succeeded this
+    // time. Retry the whole transaction until every readback and unlink succeeds.
+    fn restore_with(
+        &mut self,
+        mut write: impl FnMut(&JournalEntry) -> Result<(), String>,
+        mut confirm: impl FnMut(&JournalEntry) -> bool,
+        persist: impl FnOnce(&Self) -> Result<(), String>,
+        unlink: impl FnOnce() -> Result<(), String>,
+    ) -> Vec<String> {
+        let mut errs = Vec::new();
+        let mut written = vec![false; self.entries.len()];
+        // Schedulers first, then unwind the remaining writes in reverse order.
+        let rows = self.entries.iter().enumerate();
+        let order = rows.clone().filter(|(_, e)| e.key == "blk.scheduler")
+            .chain(rows.rev().filter(|(_, e)| e.key != "blk.scheduler"));
+        for (i, entry) in order {
+            match write(entry) {
+                Ok(()) => written[i] = true,
+                Err(e) => errs.push(format!("{} {}: {e}", entry.key, entry.path.display())),
+            }
+        }
+        // A later write may have reset an earlier one. Verify only after the batch.
+        for (entry, wrote) in self.entries.iter().zip(written) {
+            if wrote && !confirm(entry) {
+                errs.push(format!("{} {}: restore readback not confirmed", entry.key, entry.path.display()));
+            }
+        }
+        if errs.is_empty() {
+            match unlink() {
+                Ok(()) => self.entries.clear(),
+                Err(e) => errs.push(format!("journal: {e}")),
+            }
+        } else if let Err(e) = persist(self) {
+            errs.push(format!("journal: {e}"));
+        }
         errs
     }
 }
@@ -3724,6 +3771,41 @@ mod tests {
                    Err("signature not saved: No space left on device (os error 28)".to_owned()));
         assert_eq!(save_with(&cal, |_| Ok(())), Ok(()));
     }
+    #[test]
+    fn recovery_preserves_the_whole_batch_until_verified_and_unlinked() {
+        let fixture = json!([
+            ["cpu.boost", "/a", "1", null],
+            ["blk.scheduler", "/b", "none", {"device": 7}],
+            ["cpu.boost", "/c", "0", null],
+            ["blk.scheduler", "/d", "none", null]
+        ]);
+        let mut journal = Journal::decode(&fixture.to_string()).unwrap();
+        let bytes = journal.encode().unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), fixture);
+        let calls = std::cell::RefCell::new(Vec::new());
+        let errors = journal.restore_with(|e| {
+            calls.borrow_mut().push(format!("write {}", e.path.display()));
+            if e.path.ends_with("c") { Err("busy".into()) } else { Ok(()) }
+        }, |e| {
+            calls.borrow_mut().push(format!("read {}", e.path.display()));
+            !e.path.ends_with("a")
+        }, |j| {
+            assert_eq!(j.encode().unwrap(), bytes);
+            Err("disk full".into())
+        }, || panic!("partial restore must not unlink"));
+        assert_eq!(calls.into_inner(), ["write /b", "write /d", "write /c", "write /a", "read /a", "read /b", "read /d"]);
+        assert_eq!(errors, ["cpu.boost /c: busy", "cpu.boost /a: restore readback not confirmed", "journal: disk full"]);
+        assert_eq!(journal.encode().unwrap(), bytes);
+        let errors = journal.restore_with(|_| Ok(()), |_| true, |_| panic!(), || Err("unlink failed".into()));
+        assert_eq!(errors, ["journal: unlink failed"]);
+        assert_eq!(journal.encode().unwrap(), bytes);
+        let mut retried = 0;
+        let errors = journal.restore_with(|_| { retried += 1; Ok(()) }, |_| true, |_| panic!(), || Ok(()));
+        assert!(errors.is_empty());
+        assert_eq!(retried, 4);
+        assert!(journal.entries.is_empty());
+    }
+
     #[test]
     fn recovery_journal_rejects_duplicates_and_invalid_identity() {
         let row = json!(["cpu.boost", "/sys/example", "1"]);

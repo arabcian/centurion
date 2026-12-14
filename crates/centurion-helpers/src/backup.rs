@@ -2954,18 +2954,32 @@ mod tests {
         assert_eq!(b["ok"], true, "{b}");
         let d = config_diff(&json!({"a": a["archive"], "b": b["archive"]}));
         assert_eq!(d["ok"], true, "{d}");
-        assert_eq!(d["added"], json!(["user/config/centurion/added.json"]));
-        assert_eq!(d["changed"][0]["keys"], json!([{"key": "gpu.offset", "old": "-30", "new": "-25"}]));
+        // Running services may update system/var/lib/centurion between
+        // snapshots. Match the fixture by path, independent of system rows.
+        let check_gpu = |diff: &Value, old: &str, new: &str| {
+            let gpu = diff["changed"].as_array().unwrap().iter()
+                .find(|row| row["path"] == "user/config/centurion/gpu.json")
+                .expect("missing gpu.json change");
+            assert_eq!(gpu["keys"], json!([{"key": "gpu.offset", "old": old, "new": new}]));
+        };
+        let check_added = |diff: &Value| {
+            let added: Vec<_> = diff["added"].as_array().unwrap().iter().filter_map(Value::as_str)
+                .filter(|p| p.starts_with("user/config/")).collect();
+            assert_eq!(added, ["user/config/centurion/added.json"]);
+        };
+        check_added(&d);
+        check_gpu(&d, "-30", "-25");
         // Picked newest first: still compared oldest to newest.
         let r = config_diff(&json!({"a": b["archive"], "b": a["archive"]}));
         assert_eq!(r["swapped"], true);
-        assert_eq!(r["added"], json!(["user/config/centurion/added.json"]));
+        check_added(&r);
+        check_gpu(&r, "-30", "-25");
         // Against what is here now.
         fs::write(cfg.join("gpu.json"), r#"{"gpu":{"offset":-20},"keep":1}"#).unwrap();
         let c = config_diff(&json!({"a": b["archive"], "b": "current"}));
         assert_eq!(c["ok"], true, "{c}");
         assert_eq!(c["b"]["current"], true);
-        assert_eq!(c["changed"][0]["keys"], json!([{"key": "gpu.offset", "old": "-25", "new": "-20"}]));
+        check_gpu(&c, "-25", "-20");
         let _ = fs::remove_dir_all(&base);
     }
 

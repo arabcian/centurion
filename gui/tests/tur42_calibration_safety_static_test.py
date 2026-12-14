@@ -11,7 +11,9 @@ g = read('gui/src/costrategy.cpp')
 n = read('crates/nvcurve/src/bin/nvcurve-root-helper.rs')
 o = read('crates/nvcurve/src/ops.rs')
 assert c.index('self.entries.extend(pending)') < c.index('self.save() { self.entries.truncate') < c.index('for (f, data, stamp) in &writes { Self::write')
-assert 'if failed.is_empty() { Vec::new() } else { original.clone() }' in c
+restore = c[c.index("fn restore_with("):c.index("/// Knob group")]
+assert restore.index("match write(entry)") < restore.index("!confirm(entry)") < restore.index("if errs.is_empty()") < restore.index("match unlink()")
+assert "Ok(()) => self.entries.clear()" in restore and "else if let Err(e) = persist(self)" in restore
 assert 'duplicate journal path' in c and 'write_scoped_storage(t, path, data' in c
 assert c.index('Some(calibration_lock()') < c.index('Calibration::load_checked()')
 assert 'calibration_recovery_pending()' in t and 'abverify::authorize(name, values)' in t
