@@ -31,6 +31,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   start handshake: a launch restore has no lighting session), so a `wheel` / `sudo` administrator at the machine sees no
   prompt. The page stays locked; choosing or editing an effect still needs the unlock. If pkexec refuses (dialog
   dismissed, not allowed), nothing is retried and the effect resumes when lighting is unlocked, as before.
+- Live lighting, screen effects: **Panoramic compass** measures the picture's shift to a fraction of a thumbnail pixel
+  (coarse search, then Lucas-Kanade steps), so slow pans register, and only when most of the picture changed, so a small
+  moving object is no pan; a scrolled page moves the bands steadily instead of flickering them. The bands travel with the
+  picture at its speed, over a dim glow of the screen's colour. **Scene curtain** keeps one drape per screen column (12,
+  or the 4 zones) in that column's colour and wipes the new drapes over the old ones on a cut. **Shadow theatre** compares
+  each key's spot with its surroundings, so a small highlight in a dark scene lights its key (the coarse tiles averaged it
+  away). **Depth of field** shows the colours in focus instead of a fixed mint spot, and holds its focus until another
+  patch is clearly sharper. **Screen edge glow** reads the stretch of the bottom edge above each key; **Motion embers**
+  (16×6) and **Stained glass** (12×6) use finer grids on per-key keyboards. Four-zone keyboards keep their zones.
 - Health: the navigation group headings (Start, Problems, Hardware, …) use the accent colour in the experimental UI.
 
 ### Added
@@ -139,6 +148,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   ~60 % fewer bytes allocated, same peak).
 
 ### Fixed
+- Desktop notifications: a new message on a topic is posted as a new notification and the topic's previous one is
+  closed, instead of replacing it in place (`replaces_id`). Plasma marks a notification with action buttons that timed
+  out as expired in its history without telling the sender, and a replacement inherited that state: it went to the
+  history without a popup, and so did every later message on the topic.
+- Tray: when the panel comes up more than ~6 s after Centurion at login, the window is shown as before and the tray is
+  still looked for every 5 s for 2 minutes; the alerts and their notifications are wired to the tray and stayed silent.
+- Wayland screen effects asked for the screen again: the portal keeps the permission under the app id of the D-Bus
+  connection that asked, and that id is settled by the connection's first portal call. Qt and other parts of the GUI
+  reach the portal first on the shared connection, so `Register("centurion")` was refused there and the id came from
+  how Centurion was started (menu, login autostart, terminal). `ScreenPortal` now uses a connection of its own, on
+  which Register comes first; on xdg-desktop-portal older than 1.19 the id is still the detected one.
+- Live lighting, screen effects: **Panoramic compass** missed pans slower than a thumbnail pixel per frame (most film
+  pans) and flickered between directions while a page scrolled; **Shadow theatre** stayed dark for small highlights.
 - Calibration measurements (13 December autotune/calibration handover, 01-04): on battery an idle or load row's power
   objective takes only the battery's whole-machine reading; the CPU package's RAPL readings (package power, game-loop
   power, work per joule) no longer join it, so a loaded run on battery has no power score. Signatures of format 10 or
