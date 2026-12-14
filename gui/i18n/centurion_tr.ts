@@ -15361,6 +15361,7 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
         <message><source>Life used (%)</source><translation>Kullanılan ömür (%)</translation></message>
         <message><source>Media errors</source><translation>Ortam hataları</translation></message>
         <message><source>Power-on hours</source><translation>Çalışma süresi (saat)</translation></message>
+        <message><source>Loading drive history…</source><translation>Disk geçmişi yükleniyor…</translation></message>
         <message><source>Recorded Drive History</source><translation>Kayıtlı Disk Geçmişi</translation></message>
         <message><source>Recorded History…</source><translation>Kayıtlı Geçmiş…</translation></message>
         <message><source>Saved daily SMART samples only. Opening this view does not query drives or start a self-test. Missing values are not zero; older ambiguous identities are excluded.</source><translation>Yalnızca kayıtlı günlük SMART örnekleri. Bu görünümü açmak diskleri sorgulamaz veya self-test başlatmaz. Eksik değerler sıfır değildir; eski belirsiz kimlikler kapsam dışıdır.</translation></message>

@@ -31,10 +31,31 @@
 #include <QTemporaryDir>
 #include <QTime>
 #include <QTimer>
+#include <QPointer>
+#include <QThreadPool>
 #include <QVBoxLayout>
 
 #include <memory>
 #include <optional>
+
+static bool overviewGpuPresent() {
+#ifdef CENTURION_HOME_TEST
+    extern std::function<bool()> testOverviewGpu;
+    return testOverviewGpu();
+#else
+    return DgpuPage::present();
+#endif
+}
+
+static void runOverview(const QJsonObject &req, OverviewPage *page, userhelper::Callback reply) {
+#ifdef CENTURION_HOME_TEST
+    Q_UNUSED(page);
+    extern std::function<void(QJsonObject, userhelper::Callback)> testOverviewHelper;
+    testOverviewHelper(req, std::move(reply));
+#else
+    userhelper::run(req, page, std::move(reply));
+#endif
+}
 
 namespace {
 
@@ -276,7 +297,7 @@ void OverviewPage::layoutCards() {
 }
 
 
-QJsonArray OverviewPage::cards() const { return QJsonDocument::fromJson(shown_).array(); }
+QJsonArray OverviewPage::cards() const { return shown_; }
 
 void OverviewPage::refresh() {
     if (busy_) {
@@ -284,25 +305,39 @@ void OverviewPage::refresh() {
         return;
     }
     busy_ = true;
-    QSettings st = guiSettings();
-    QJsonArray dirs;
-    // The same folders the Backup page uses; the system image is not read from "/".
-    const QStringList configured{st.value(QStringLiteral("config_dir"), QDir::homePath() + QStringLiteral("/Backups/centurion")).toString(),
-                                 st.value(QStringLiteral("system_dir"), QStringLiteral("/")).toString()};
-    for (const QString &d : configured) {
-        if (!d.isEmpty() && d != QLatin1String("/")) dirs.append(d);
-    }
-    // Kernel errors marked seen (Health → Mark all seen) are left out of the kernel card, unclean
-    // boots marked reviewed (the card's own button) out of the unclean card.
-    const QJsonObject req{{QStringLiteral("op"), QStringLiteral("overview")},
-                          {QStringLiteral("battery"), BatteryPage::present()},
-                          {QStringLiteral("dgpu"), DgpuPage::present()},
-                          {QStringLiteral("backup_dirs"), dirs},
-                          {QStringLiteral("kernel_seen"), st.value(QStringLiteral("health/seen_ms"), 0).toLongLong() / 1000},
-                          {QStringLiteral("unclean_seen"), st.value(QStringLiteral("health/unclean_seen"), 0).toLongLong()}};
-    userhelper::run(req, this, [this](const QJsonObject &r) {
+    // This also serves the tray and Home badge while hidden. Keep the
+    // entire discovery + helper sequence under the same busy flag.
+    QPointer<OverviewPage> self(this);
+    QThreadPool::globalInstance()->start([self] {
+        if (self.isNull()) return;
+        QSettings st = guiSettings();
+        QJsonArray dirs;
+        // The same folders the Backup page uses; the system image is not read from "/".
+        const QStringList configured{st.value(QStringLiteral("config_dir"), QDir::homePath() + QStringLiteral("/Backups/centurion")).toString(),
+                                     st.value(QStringLiteral("system_dir"), QStringLiteral("/")).toString()};
+        for (const QString &d : configured) {
+            if (!d.isEmpty() && d != QLatin1String("/")) dirs.append(d);
+        }
+        // Kernel errors marked seen (Health → Mark all seen) are left out of the kernel card, unclean
+        // boots marked reviewed (the card's own button) out of the unclean card.
+        const QJsonObject req{{QStringLiteral("op"), QStringLiteral("overview")},
+                              {QStringLiteral("battery"), BatteryPage::present()},
+                              {QStringLiteral("dgpu"), overviewGpuPresent()},
+                              {QStringLiteral("backup_dirs"), dirs},
+                              {QStringLiteral("kernel_seen"), st.value(QStringLiteral("health/seen_ms"), 0).toLongLong() / 1000},
+                              {QStringLiteral("unclean_seen"), st.value(QStringLiteral("health/unclean_seen"), 0).toLongLong()}};
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, req] {
+            if (self) self->requestCards(req);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void OverviewPage::requestCards(const QJsonObject &req) {
+    runOverview(req, this, [this](const QJsonObject &r) {
+        QPointer<OverviewPage> self(this);
+        onReply(r); // worstChanged may re-enter refresh() or destroy this page
+        if (!self) return;
         busy_ = false;
-        onReply(r);
         if (refreshPending_) {
             refreshPending_ = false;
             refresh();
@@ -358,9 +393,8 @@ void OverviewPage::updateCards() {
         worst_ = std::max(worst_, level);
         cards.append(card);
     }
-    const QByteArray key = QJsonDocument(cards).toJson(QJsonDocument::Compact);
-    if (key != shown_) {
-        shown_ = key;
+    if (cards != shown_) {
+        shown_ = cards;
         rebuildCards(cards);
     }
     QString text;

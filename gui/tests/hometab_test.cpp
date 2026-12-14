@@ -1,4 +1,10 @@
 #include "../src/scenes.h"
+#include "../src/smartpage.h"
+#include "../src/overviewpage.h"
+#include "../src/userhelper.h"
+#include <QDialog>
+#include <QPushButton>
+#include <QTreeWidget>
 #include "../src/dgpupage.h"
 #include "../src/dgpuusage.h"
 #include "../src/batterypage.h"
@@ -49,6 +55,140 @@ static void until(auto ready) {
 QString testDgpuPath;
 std::function<DgpuPage::Report()> testDgpuSweep;
 std::function<void(const QJsonObject &)> testDgpuUsage;
+
+std::function<std::optional<QJsonObject>()> testHistoryReader;
+std::function<bool()> testOverviewGpu;
+std::function<void(QJsonObject, userhelper::Callback)> testOverviewHelper;
+
+static void historyDialogTest() {
+    SmartPage page; // never show the drive page or start its helper
+    auto *open = page.findChild<QPushButton *>("openDriveHistory");
+    CHECK(open);
+    QSemaphore heartbeat;
+    std::atomic<bool> responsive{};
+    std::atomic<int> reads{};
+    testHistoryReader = [&]() -> std::optional<QJsonObject> {
+        ++reads;
+        QTimer::singleShot(0, &page, [&] { heartbeat.release(); });
+        responsive = heartbeat.tryAcquire(1, 1500);
+        QJsonArray samples;
+        for (int i = 90; i >= 0; --i)
+            samples.append(QJsonObject{{"d", QDate::currentDate().addDays(-i).toString(Qt::ISODate)},
+                                      {"media_errors", 9007199254740993LL}, {"temp_c", 0}, {"written_tb", 2.25}});
+        QJsonObject disk{{"model", "Fixture"}, {"samples", samples}};
+        return QJsonObject{{"disks", QJsonObject{{"disk|1000|0123456789ab", disk}}}};
+    };
+    int days30 = -1, days90 = -1;
+    QTimer inspect;
+    QObject::connect(&inspect, &QTimer::timeout, &page, [&] {
+        auto *dlg = page.findChild<QDialog *>("recordedDriveHistory");
+        if (!dlg) return;
+        auto *table = dlg->findChild<QTreeWidget *>();
+        if (!table || !table->topLevelItemCount()) return;
+        inspect.stop();
+        CHECK(table->topLevelItemCount() == 91);
+        auto *item = table->topLevelItem(0);
+        CHECK(item->text(1) == "0" && item->text(2) == "—");
+        CHECK(item->text(5) == "9007199254740993" && item->text(7) == "2.25");
+        for (auto *box : dlg->findChildren<QComboBox *>()) {
+            if (box->findData(30) < 0) continue;
+            box->setCurrentIndex(box->findData(30));
+            days30 = table->topLevelItemCount();
+            box->setCurrentIndex(box->findData(90));
+            days90 = table->topLevelItemCount();
+        }
+        dlg->reject();
+    });
+    inspect.start(5);
+    open->click();
+    until([&] { return !inspect.isActive(); });
+    CHECK(responsive && reads == 1 && days30 == 30 && days90 == 90);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+    // Closing a queued dialog cancels the read; closing an active one drops its result.
+    auto *pool = QThreadPool::globalInstance();
+    pool->setMaxThreadCount(1);
+    for (bool queued : {true, false}) {
+        QSemaphore started, release;
+        auto block = [&] { started.release(); CHECK(release.tryAcquire(1, 4000)); };
+        testHistoryReader = [&]() -> std::optional<QJsonObject> {
+            ++reads;
+            if (!queued) block();
+            return QJsonObject{};
+        };
+        if (queued) {
+            pool->start(block);
+            CHECK(started.tryAcquire(1, 3000));
+        }
+        open->click();
+        if (!queued) CHECK(started.tryAcquire(1, 3000));
+        auto *dlg = page.findChild<QDialog *>("recordedDriveHistory");
+        CHECK(dlg && !open->isEnabled());
+        dlg->reject();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        release.release();
+        CHECK(pool->waitForDone(3000));
+        until([&] { return open->isEnabled(); });
+        CHECK(!page.findChild<QDialog *>("recordedDriveHistory"));
+        CHECK(reads == (queued ? 1 : 2));
+    }
+    testHistoryReader = {};
+}
+
+static void overviewTest() {
+    QTemporaryDir root;
+    CHECK(root.isValid() && qputenv("XDG_CONFIG_HOME", root.path().toUtf8()));
+    sysinfo::testPower = root.filePath("power");
+    CHECK(QDir().mkpath(sysinfo::testPower + "/BAT0"));
+    QFile type(sysinfo::testPower + "/BAT0/type");
+    CHECK(type.open(QIODevice::WriteOnly) && type.write("Battery") == 7);
+    type.close();
+    OverviewPage page;
+    QSemaphore heartbeat;
+    std::atomic<int> scans{};
+    std::atomic<bool> responsive{};
+    testOverviewGpu = [&] {
+        if (++scans == 1) {
+            QTimer::singleShot(0, &page, [&] { heartbeat.release(); });
+            responsive = heartbeat.tryAcquire(1, 1500);
+        }
+        return false;
+    };
+    int helpers = 0;
+    userhelper::Callback reply;
+    testOverviewHelper = [&](QJsonObject req, userhelper::Callback cb) {
+        CHECK(QThread::currentThread() == page.thread());
+        CHECK(req["battery"] == true && req["dgpu"] == false && req["op"] == "overview");
+        CHECK(!reply);
+        ++helpers;
+        reply = std::move(cb);
+    };
+    page.refresh();
+    for (int i = 0; i < 20; ++i) page.refresh();
+    until([&] { return bool(reply); });
+    CHECK(responsive && scans == 1 && helpers == 1);
+    QJsonArray cards{QJsonObject{{"id", "disk"}, {"level", 0}, {"disks", 1}}};
+    std::exchange(reply, {})({{"ok", true}, {"cards", cards}});
+    until([&] { return bool(reply); });
+    CHECK(scans == 2 && helpers == 2 && page.cards() == cards);
+    std::exchange(reply, {})({{"ok", false}, {"error", "fixture"}});
+    CHECK(page.cards() == cards);
+    auto *pool = QThreadPool::globalInstance();
+    pool->setMaxThreadCount(1);
+    QSemaphore started, release;
+    pool->start([&] { started.release(); CHECK(release.tryAcquire(1, 4000)); });
+    CHECK(started.tryAcquire(1, 3000));
+    {
+        OverviewPage gone;
+        gone.refresh();
+    }
+    release.release();
+    CHECK(pool->waitForDone(3000));
+    QApplication::processEvents();
+    CHECK(scans == 2 && helpers == 2);
+    testOverviewHelper = {};
+    testOverviewGpu = {};
+}
 
 struct DgpuPageTest {
     static void run() {
@@ -986,7 +1126,9 @@ static void testDiscoveryLocks() {
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    if (app.arguments().contains("--sensor-batch")) SensorBatchTest::run();
+    if (app.arguments().contains("--drive-dialog")) historyDialogTest();
+    else if (app.arguments().contains("--overview")) overviewTest();
+    else if (app.arguments().contains("--sensor-batch")) SensorBatchTest::run();
     else if (app.arguments().contains("--dgpu")) DgpuPageTest::run();
     else if (app.arguments().contains("--minute")) BatteryHistoryTest::minute();
     else if (app.arguments().contains("--battery-live")) BatteryHistoryTest::live();

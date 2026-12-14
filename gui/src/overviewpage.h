@@ -42,6 +42,7 @@ protected:
     void resizeEvent(QResizeEvent *e) override;
 
 private:
+    void requestCards(const QJsonObject &req);
     void onReply(const QJsonObject &r);
     void updateCards();
     void markReviewed(QJsonObject card);
@@ -69,7 +70,7 @@ private:
     QJsonObject recommendedCard_;
     QJsonArray latestCards_;
     QTimer *debounce_;
-    QByteArray shown_;  // JSON of the cards on screen (an identical reply does not rebuild them)
+    QJsonArray shown_;  // reviewed cards shared with the tray and D-Bus
     int worst_ = -1;
     bool busy_ = false, refreshPending_ = false, reporting_ = false;
 };

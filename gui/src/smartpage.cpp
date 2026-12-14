@@ -20,7 +20,8 @@
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonObject>
-#include <QJsonDocument>
+#include <QPointer>
+#include <QThreadPool>
 #include <QLabel>
 #include <QFrame>
 #include <QScrollArea>
@@ -29,6 +30,15 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <optional>
+
+static std::optional<QJsonObject> readDriveHistory() {
+#ifdef CENTURION_HOME_TEST
+    extern std::function<std::optional<QJsonObject>()> testHistoryReader;
+    return testHistoryReader();
+#else
+    return smart::historySnapshot();
+#endif
+}
 
 namespace {
 
@@ -42,38 +52,97 @@ QString countText(smarttrend::Count value) {
     return value ? QString::number(qlonglong(*value)) : QStringLiteral("—");
 }
 
-void historyWorkspace(QWidget *owner) {
-    const auto snapshot=smart::historySnapshot();
-    const auto all=snapshot.value_or(QJsonObject{}).value(QStringLiteral("disks")).toObject();
-    QDialog dlg(owner); dlg.setObjectName(QStringLiteral("recordedDriveHistory"));dlg.setWindowTitle(SmartPage::tr("Recorded Drive History"));dlg.resize(1100,650);
-    auto *layout=new QVBoxLayout(&dlg);
-    auto *note=new QLabel(SmartPage::tr("Saved daily SMART samples only. Opening this view does not query drives or start a self-test. Missing values are not zero; older ambiguous identities are excluded."));note->setWordWrap(true);layout->addWidget(note);
-    if(!snapshot) layout->addWidget(new QLabel(SmartPage::tr("History could not be read or is damaged. The file is preserved.")));
-    auto *row=new QHBoxLayout;auto *device=new QComboBox;auto *period=new QComboBox;
-    period->addItem(SmartPage::tr("All recorded days"),0);period->addItem(SmartPage::tr("Last 30 days"),30);period->addItem(SmartPage::tr("Last 90 days"),90);
-    for(auto it=all.constBegin();it!=all.constEnd();++it) if(smart::usableIdentity(it.key())) device->addItem(it.value().toObject().value("model").toString()+QStringLiteral(" · ")+it.key().section(QLatin1Char('|'),-1),it.key());
-    row->addWidget(device,1);row->addWidget(period);layout->addLayout(row);
-    auto *table=new QTreeWidget;table->setHeaderLabels({SmartPage::tr("Date"),SmartPage::tr("Temperature (°C)"),SmartPage::tr("Life used (%)"),SmartPage::tr("Spare (%)"),SmartPage::tr("Spare threshold (%)"),SmartPage::tr("Media errors"),SmartPage::tr("Unsafe shutdowns"),SmartPage::tr("Written (TB)"),SmartPage::tr("Power-on hours"),SmartPage::tr("Critical warning")});
-    table->setRootIsDecorated(false);table->setAlternatingRowColors(true);table->setUniformRowHeights(true);table->header()->setSectionResizeMode(QHeaderView::ResizeToContents);layout->addWidget(table,1);
-    auto *summary=new QLabel;layout->addWidget(summary);
-    const auto refresh=[&]{
-        table->clear();const auto samples=all.value(device->currentData().toString()).toObject().value("samples").toArray();
-        const int days=period->currentData().toInt();const auto cutoff=QDate::currentDate().addDays(-days);
-        for(qsizetype i=samples.size();i>0;--i) {
-            const auto sample=samples.at(i-1).toObject();const auto date=QDate::fromString(sample.value("d").toString(),Qt::ISODate);
-            if(!date.isValid()||(days>0&&date<cutoff)) continue;
+void populateHistory(QWidget *content, const QJsonObject &all) {
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto *row = new QHBoxLayout;
+    auto *device = new QComboBox;
+    auto *period = new QComboBox;
+    period->addItem(SmartPage::tr("All recorded days"), 0);
+    period->addItem(SmartPage::tr("Last 30 days"), 30);
+    period->addItem(SmartPage::tr("Last 90 days"), 90);
+    for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
+        if (!smart::usableIdentity(it.key())) continue;
+        const auto model = it.value().toObject().value("model").toString();
+        device->addItem(model + QStringLiteral(" · ") + it.key().section('|', -1), it.key());
+    }
+    row->addWidget(device, 1);
+    row->addWidget(period);
+    layout->addLayout(row);
+    auto *table = new QTreeWidget;
+    table->setHeaderLabels({SmartPage::tr("Date"), SmartPage::tr("Temperature (°C)"), SmartPage::tr("Life used (%)"),
+                            SmartPage::tr("Spare (%)"), SmartPage::tr("Spare threshold (%)"), SmartPage::tr("Media errors"),
+                            SmartPage::tr("Unsafe shutdowns"), SmartPage::tr("Written (TB)"), SmartPage::tr("Power-on hours"),
+                            SmartPage::tr("Critical warning")});
+    table->setRootIsDecorated(false);
+    table->setAlternatingRowColors(true);
+    table->setUniformRowHeights(true);
+    table->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    layout->addWidget(table, 1);
+    auto *summary = new QLabel;
+    layout->addWidget(summary);
+    const auto refresh = [all, device, period, table, summary] {
+        table->clear();
+        const auto samples = all.value(device->currentData().toString()).toObject().value("samples").toArray();
+        const int days = period->currentData().toInt();
+        const auto today = QDate::currentDate();
+        const auto cutoff = today.addDays(1 - days);
+        for (qsizetype i = samples.size(); i > 0; --i) {
+            const auto sample = samples.at(i - 1).toObject();
+            const auto date = QDate::fromString(sample.value("d").toString(), Qt::ISODate);
+            if (!date.isValid()) continue;
+            if (days && date > today) continue;
+            if (days && date < cutoff) break; // historySnapshot validates increasing dates
             QStringList cells{date.toString(Qt::ISODate)};
-            for(const char *key:{"temp_c","life_used_pct","spare_pct","spare_threshold_pct","media_errors","unsafe_shutdowns","written_tb","power_on_hours","critical_warning"}) {
-                const auto value=sample.value(QLatin1String(key));
-                // Qt6 preserves signed 64-bit integers in parsed JSON. Do not round counters through double display.
-                cells<< (value.isDouble()?QString::fromUtf8(QJsonDocument(QJsonArray{value}).toJson(QJsonDocument::Compact)).mid(1).chopped(1):QStringLiteral("—"));
+            for (const char *key : {"temp_c", "life_used_pct", "spare_pct", "spare_threshold_pct", "media_errors",
+                                    "unsafe_shutdowns", "written_tb", "power_on_hours", "critical_warning"}) {
+                const auto value = sample.value(QLatin1String(key));
+                // Qt 6 keeps integer JSON counters as qint64 through QVariant.
+                cells << (value.isDouble() ? value.toVariant().toString() : QStringLiteral("—"));
             }
-            auto *item=new QTreeWidgetItem(table,cells);item->setToolTip(0,sample.value("captured_utc").toString());
+            auto *item = new QTreeWidgetItem(table, cells);
+            item->setToolTip(0, sample.value("captured_utc").toString());
         }
         summary->setText(SmartPage::tr("%1 recorded days. No entry means no retained measurement.").arg(table->topLevelItemCount()));
     };
-    QObject::connect(device,&QComboBox::currentIndexChanged,&dlg,[&](int){refresh();});QObject::connect(period,&QComboBox::currentIndexChanged,&dlg,[&](int){refresh();});refresh();
-    auto *buttons=new QDialogButtonBox(QDialogButtonBox::Close);QObject::connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);layout->addWidget(buttons);dlg.exec();
+    QObject::connect(device, &QComboBox::currentIndexChanged, content, refresh);
+    QObject::connect(period, &QComboBox::currentIndexChanged, content, refresh);
+    refresh();
+}
+
+void historyWorkspace(QWidget *owner, QPushButton *open) {
+    auto *dlg = new QDialog(owner);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->setObjectName(QStringLiteral("recordedDriveHistory"));
+    dlg->setWindowTitle(SmartPage::tr("Recorded Drive History"));
+    dlg->resize(1100, 650);
+    auto *layout = new QVBoxLayout(dlg);
+    auto *note = new QLabel(SmartPage::tr("Saved daily SMART samples only. Opening this view does not query drives or start a self-test. Missing values are not zero; older ambiguous identities are excluded."));
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    auto *status = new QLabel(SmartPage::tr("Loading drive history…"));
+    layout->addWidget(status);
+    auto *content = new QWidget;
+    layout->addWidget(content, 1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
+    layout->addWidget(buttons);
+    open->setEnabled(false);
+    dlg->open();
+
+    QThreadPool::globalInstance()->start([dialog = QPointer(dlg), button = QPointer(open), content, status] {
+        const auto snapshot = dialog.isNull() ? std::nullopt : readDriveHistory();
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [dialog, button, content, status, snapshot] {
+            if (button) button->setEnabled(true);
+            if (!dialog || !dialog->isVisible()) return;
+            if (!snapshot) {
+                status->setText(SmartPage::tr("History could not be read or is damaged. The file is preserved."));
+                return;
+            }
+            status->hide();
+            populateHistory(content, snapshot->value("disks").toObject());
+        }, Qt::QueuedConnection);
+    });
 }
 
 } // namespace
@@ -88,8 +157,10 @@ SmartPage::SmartPage(QWidget *parent) : QWidget(parent) {
     top->addWidget(about, 1);
     auto *run = new QPushButton(tr("Check drives"));
     top->addWidget(run);
-    auto *history=new QPushButton(tr("Recorded History…"));top->addWidget(history);
-    connect(history,&QPushButton::clicked,this,[this]{historyWorkspace(this);});
+    auto *history = new QPushButton(tr("Recorded History…"));
+    history->setObjectName(QStringLiteral("openDriveHistory"));
+    top->addWidget(history);
+    connect(history, &QPushButton::clicked, this, [this, history] { historyWorkspace(this, history); });
     v->addLayout(top);
     auto *automatic = new QCheckBox(tr("Automatic daily SMART sampling"));
     automatic->setChecked(smart::automaticSamplingEnabled());
