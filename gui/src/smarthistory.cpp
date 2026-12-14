@@ -111,7 +111,11 @@ RecordResult record(const QJsonArray &disks) {
     if (disks.isEmpty()) return {RecordStatus::NoUsableSamples, {}};
     const QString today = todayIso();
     if(!QDir().mkpath(QFileInfo(historyFile()).absolutePath())) return {};
-    QLockFile lock(historyFile()+QStringLiteral(".lock")); if(!lock.tryLock(0)) return {};
+    QLockFile lock(historyFile() + QStringLiteral(".lock"));
+    if (!lock.tryLock(0)) {
+        // Preserve the previous read-only trend while another writer owns the lock.
+        return {RecordStatus::Unavailable, {}, loadHistory().value("disks").toObject()};
+    }
     const auto stored=readHistory(); if(!stored) return {}; // never overwrite unreadable history
     QJsonObject hist=*stored;
     QSet<QString> seen,duplicate;
@@ -120,7 +124,8 @@ RecordResult record(const QJsonArray &disks) {
         if(seen.contains(id)) duplicate.insert(id);
         seen.insert(id);
     }
-    QJsonObject all = hist.value(QStringLiteral("disks")).toObject();
+    const auto previous = hist.value(QStringLiteral("disks")).toObject();
+    QJsonObject all = previous;
     QStringList alerts;
     qsizetype accepted = 0;
     for (const QJsonValue &v : disks) {
@@ -157,7 +162,7 @@ RecordResult record(const QJsonArray &disks) {
         disk[QStringLiteral("samples")] = samples;
         all[id] = disk;
     }
-    if (accepted == 0) return {RecordStatus::NoUsableSamples, {}};
+    if (accepted == 0) return {RecordStatus::NoUsableSamples, {}, previous};
     // A disk not seen for MAX_DAYS (a USB stick, a replaced drive) is dropped whole, so the file stays bounded.
     const QString oldest = QDate::currentDate().addDays(-MAX_DAYS).toString(Qt::ISODate);
     for (auto it = all.begin(); it != all.end();) {
@@ -169,11 +174,11 @@ RecordResult record(const QJsonArray &disks) {
     const bool complete = accepted == disks.size();
     if (complete) hist[QStringLiteral("sampled")] = today;
     const auto bytes=QJsonDocument(hist).toJson(QJsonDocument::Compact);
-    if(all.size()>512 || bytes.size()>16*1024*1024) return {RecordStatus::Unavailable, alerts};
+    if(all.size()>512 || bytes.size()>16*1024*1024) return {RecordStatus::Unavailable, alerts, previous};
     QSaveFile f(historyFile()); f.setDirectWriteFallback(false);
     if(!f.open(QIODevice::WriteOnly) || !f.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner) || f.write(bytes)!=bytes.size() || !f.commit())
-        return {RecordStatus::Unavailable, alerts};
-    return {complete ? RecordStatus::Saved : RecordStatus::Partial, alerts};
+        return {RecordStatus::Unavailable, alerts, previous};
+    return {complete ? RecordStatus::Saved : RecordStatus::Partial, alerts, all};
 }
 
 } // namespace smart

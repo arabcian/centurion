@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QSettings>
+#include <QLockFile>
 #include <QTemporaryDir>
 #include <cstdlib>
 #include <limits>
@@ -35,7 +36,9 @@ int main(int argc, char **argv) {
     CHECK(!QFile::exists(file));
     CHECK(smart::record(QJsonArray{QJsonObject{{"id",id}}}).status==S::NoUsableSamples);
     CHECK(smart::record(QJsonArray{good,good}).status==S::NoUsableSamples);
-    CHECK(smart::record(QJsonArray{good,failed}).status==S::Partial);
+    const auto partial = smart::record(QJsonArray{good,failed});
+    CHECK(partial.status == S::Partial);
+    CHECK(partial.historyDisks == smart::loadHistory()["disks"].toObject());
     CHECK(!smart::loadHistory().contains("sampled"));
     const auto sample=[](const QString &key) {return smart::loadHistory().value("disks").toObject().value(key).toObject().value("samples").toArray().last().toObject();};
     CHECK(smart::counter(sample(id),"media_errors")==top-1);
@@ -44,6 +47,14 @@ int main(int argc, char **argv) {
     const auto saved=smart::record(QJsonArray{good});
     CHECK(saved.status==S::Saved && saved.alerts.size()==1 && saved.alerts.first().endsWith("1"));
     CHECK(smart::counter(sample(id),"media_errors")==top);
+    CHECK(saved.historyDisks == smart::loadHistory()["disks"].toObject());
+    CHECK(saved.historyDisks != partial.historyDisks);
+    {
+        QLockFile lock(file + ".lock");
+        CHECK(lock.tryLock(0));
+        const auto blocked = smart::record({good});
+        CHECK(blocked.status == S::Unavailable && blocked.historyDisks == saved.historyDisks);
+    }
     CHECK(smart::loadHistory().value("sampled").toString()==QDate::currentDate().toString(Qt::ISODate));
     CHECK(smart::record(QJsonArray{good}).alerts.isEmpty());
     CHECK(!smart::counter(QJsonObject{{"n",-1}},"n"));

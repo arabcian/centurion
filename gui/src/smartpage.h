@@ -24,7 +24,7 @@ protected:
 
 private:
     void start();
-    void render(const QJsonArray &disks, const QStringList &alerts);
+    void render(const QJsonArray &disks, const QStringList &alerts, const QJsonObject &all);
 
     QLabel *status_, *alert_;
     QTreeWidget *table_;

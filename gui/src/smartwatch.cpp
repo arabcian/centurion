@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <utility>
 #include <QTimer>
+#include <QThreadPool>
 #include <grp.h>
 #include <unistd.h>
 #include <algorithm>
@@ -41,18 +42,50 @@ bool adminAtMachine() {
     return false;
 }
 
+struct Waiter {
+    QPointer<QObject> owner;
+    smart::SampleCallback callback;
+    std::function<void()> onTimeout;
+};
+
+struct Flight {
+    bool active = false, timedOut = false;
+    std::vector<Waiter> waiters;
+};
+
+// GUI only. Release the slot before invoking callbacks that may re-enter.
+void finish(Flight &flight, const privileged::Result &r, const smart::RecordResult &result) {
+    auto waiters = std::exchange(flight.waiters, {});
+    flight.active = false;
+    flight.timedOut = false;
+    for (const auto &w : waiters) if (w.owner) w.callback(r, result);
+}
+
+void saveSample(Flight &flight, const privileged::Result &r) {
+    QList<QPointer<QObject>> owners;
+    for (const auto &w : flight.waiters) if (w.owner) owners.append(w.owner);
+    if (owners.isEmpty()) {
+        finish(flight, r, {});
+        return;
+    }
+    // Never access the mutable waiter list or widgets from the worker.
+    QThreadPool::globalInstance()->start([&flight, owners, r] {
+        std::optional<smart::RecordResult> result;
+        if (std::any_of(owners.begin(), owners.end(), [](const auto &owner) { return !owner.isNull(); }))
+            result = smart::record(r.json.value("disks").toArray());
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [&flight, r, result] {
+            if (result) finish(flight, r, *result);
+            else saveSample(flight, r); // recheck for subscribers that joined after cancellation
+        }, Qt::QueuedConnection);
+    });
+}
+
 } // namespace
 
 // The page and unattended watch share one acquisition, including its real
 // terminal lifetime. Destroyed pages cannot receive a callback. No hardware
 // write or retry is initiated by this broker.
 void smart::requestSample(QObject *owner, SampleCallback callback, std::function<void()> onTimeout) {
-    struct Waiter {
-        QPointer<QObject> owner;
-        SampleCallback callback;
-        std::function<void()> onTimeout;
-    };
-    struct Flight { bool active = false, timedOut = false; std::vector<Waiter> waiters; };
     static Flight flight;
     if (!owner || !callback) return;
     std::erase_if(flight.waiters, [](const Waiter &w) { return w.owner.isNull(); });
@@ -70,14 +103,10 @@ void smart::requestSample(QObject *owner, SampleCallback callback, std::function
     privileged::runUntilExit(privileged::helperPath(QStringLiteral("tune-helper")),
         QJsonObject{{"op", "tool"}, {"tool", "smart_json"}}, QCoreApplication::instance(),
         [](const privileged::Result &r) {
-            auto waiters = std::exchange(flight.waiters, {});
-            flight.active = false;
-            flight.timedOut = false;
-            RecordResult result;
-            const bool hasOwner = std::any_of(waiters.begin(), waiters.end(), [](const Waiter &w) { return !w.owner.isNull(); });
-            if (hasOwner && r.ok() && r.json.value("disks").isArray() && r.json.value("missing").toString().isEmpty())
-                result = record(r.json.value("disks").toArray());
-            for (const auto &w : waiters) if (w.owner) w.callback(r, result);
+            if (r.ok() && r.json.value("disks").isArray() && r.json.value("missing").toString().isEmpty())
+                saveSample(flight, r);
+            else
+                finish(flight, r, {});
         }, 120000, [] {
             flight.timedOut = true;
             // Copy callbacks to allow owner destruction/reentry during notification.

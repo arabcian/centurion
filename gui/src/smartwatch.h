@@ -36,7 +36,11 @@ std::optional<QJsonObject> historySnapshot();
 bool usableIdentity(const QString &id);
 // A partial or failed read must not advance the last-complete-day marker.
 enum class RecordStatus { Saved, Partial, NoUsableSamples, Unavailable };
-struct RecordResult { RecordStatus status = RecordStatus::Unavailable; QStringList alerts; };
+struct RecordResult {
+    RecordStatus status = RecordStatus::Unavailable;
+    QStringList alerts;
+    QJsonObject historyDisks{}; // committed snapshot shared with the trend view
+};
 RecordResult record(const QJsonArray &disks);
 bool automaticSamplingEnabled();
 void setAutomaticSamplingEnabled(bool enabled);

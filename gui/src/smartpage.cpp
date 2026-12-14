@@ -165,7 +165,7 @@ void SmartPage::start() {
         if (!r.json.value("disks").isArray()) { failure(tr("Invalid SMART reply.")); return; }
         const QJsonArray disks = r.json.value(QStringLiteral("disks")).toArray();
         if (disks.isEmpty()) { failure(tr("No disks found.")); return; }
-        render(disks, record.alerts);
+        render(disks, record.alerts, record.historyDisks);
         lastChecked_ = QDateTime::currentDateTime();
         QString status = tr("Last checked: %1 · More fields are available under technical details.").arg(lastChecked_.toString(Qt::ISODate));
         if (record.status == smart::RecordStatus::Partial) status += tr(" · History saved partially; some drives had no usable sample.");
@@ -178,8 +178,7 @@ void SmartPage::start() {
     });
 }
 
-void SmartPage::render(const QJsonArray &disks, const QStringList &alerts) {
-    const QJsonObject all = smart::loadHistory().value(QStringLiteral("disks")).toObject();
+void SmartPage::render(const QJsonArray &disks, const QStringList &alerts, const QJsonObject &all) {
     const QString cutoff = QDate::currentDate().addDays(-TREND_DAYS).toString(Qt::ISODate);
     alert_->setText(alerts.join(QLatin1Char('\n')));
     theme::setSheet(alert_, QStringLiteral("color: %1").arg(QString::fromLatin1(theme::DANGER)));
