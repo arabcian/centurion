@@ -9,6 +9,7 @@
 #include "privileged.h"
 #include "scenes.h"
 #include "sysinfo.h"
+#include "telemetryservice.h"
 #include "theme.h"
 
 #include <QButtonGroup>
@@ -23,7 +24,6 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QSlider>
-#include <QThreadPool>
 #include <QVBoxLayout>
 
 static constexpr int LIVE_MS = 2000;
@@ -47,7 +47,7 @@ static QIcon dot(const QString &color) {
 
 QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::function<void()> openWindow)
     : QFrame(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint),
-      win_(win), claim_(std::move(claim)), profiles_(new QButtonGroup(this)) {
+      win_(win), home_(win->home()), claim_(std::move(claim)), profiles_(new QButtonGroup(this)) {
     setObjectName(QStringLiteral("homeDetailCard"));  // the Home card face: same background and border
     setAttribute(Qt::WA_DeleteOnClose, false);
     setWindowTitle(tr("Centurion Quick Settings"));
@@ -75,7 +75,7 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     profiles_->setExclusive(true);
     connect(profiles_, &QButtonGroup::buttonClicked, this, [this](QAbstractButton *b) {
         if (!claim_()) { refresh(); return; }
-        win_->home()->applyProfile(b->property("profile").toString());
+        home_->applyProfile(b->property("profile").toString());
     });
 
     if (!scenes::names().isEmpty()) {
@@ -124,13 +124,13 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
         connect(lt, &LightingTab::stateChanged, this, [this] { if (isVisible()) refresh(); });
     }
 
-    if (!win_->home()->chargeTypes().isEmpty()) {
+    if (!home_->chargeTypes().isEmpty()) {
         longLife_ = new QCheckBox(tr("Battery conservation (Long Life, about 80 %)"));
         longLife_->setToolTip(tr("Off = Standard (full charge)."));
         v->addWidget(longLife_);
         connect(longLife_, &QCheckBox::clicked, this, [this](bool on) {
             if (!claim_()) { refresh(); return; }
-            win_->home()->setChargeType(on ? QStringLiteral("Long_Life") : QStringLiteral("Standard"));
+            home_->setChargeType(on ? QStringLiteral("Long_Life") : QStringLiteral("Standard"));
         });
     }
 
@@ -138,14 +138,15 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     connect(open, &QPushButton::clicked, this, [this, openWindow] { hide(); openWindow(); });
     v->addWidget(open);
 
-    connect(win_->home(), &HomeTab::profileChanged, this, [this] { if (isVisible()) refresh(); });
+    connect(home_, &HomeTab::profileChanged, this, [this] { if (isVisible()) refresh(); });
     liveTimer_.setInterval(LIVE_MS);
     connect(&liveTimer_, &QTimer::timeout, this, &QuickPanel::refreshLive);
 }
 
 void QuickPanel::popup(const QPoint &anchor) {
-    refresh();
-    refreshLive();
+    if (win_) refresh();
+    live_->setText(QStringLiteral("—"));
+    refreshLimiter();
     adjustSize();
     // Beside the click, inside the screen: above it when the panel sits at the bottom, as most panels do.
     // (A Wayland compositor places the window itself and may ignore this.)
@@ -158,15 +159,24 @@ void QuickPanel::popup(const QPoint &anchor) {
         move(p);
     }
     show();
+    if (!isVisible()) return;
+    if (!liveSession_) liveSession_ = std::make_unique<QObject>();
+    liveTimer_.start();
+    refreshLive();
     raise();
     activateWindow();
-    liveTimer_.start();
 }
 
 bool QuickPanel::event(QEvent *e) {
     // Closes like a menu: when it loses focus.
     if (e->type() == QEvent::WindowDeactivate) hide();
-    if (e->type() == QEvent::Hide) { liveTimer_.stop(); hiddenAt_.start(); Q_EMIT closed(); }
+    if (e->type() == QEvent::Hide) {
+        liveTimer_.stop();
+        liveSession_.reset();
+        liveBusy_ = false;
+        hiddenAt_.start();
+        Q_EMIT closed();
+    }
     return QFrame::event(e);
 }
 
@@ -176,7 +186,7 @@ void QuickPanel::keyPressEvent(QKeyEvent *e) {
 }
 
 void QuickPanel::refresh() {
-    HomeTab *home = win_->home();
+    HomeTab *home = home_;
     const bool searching = privileged::coSearchActive();
 
     // Profiles can change behind our back (driver reload): one button each, rebuilt on every open.
@@ -229,31 +239,44 @@ void QuickPanel::refresh() {
     }
 }
 
-void QuickPanel::refreshLive() {
-    if (liveBusy_) return;
-    liveBusy_ = true;
-    const std::optional<int> gpu = win_->home()->gpuTempC();
-    const QString limiter = win_->home()->limiterText();
+void QuickPanel::refreshLimiter() {
+    const QString limiter = home_->limiterText();
     limiter_->setText(limiter);
     limiter_->setVisible(!limiter.isEmpty());
-    // hwmon / RAPL / battery: the battery is an ACPI call the EC answers, never on the GUI thread.
-    QPointer<QuickPanel> self(this);
-    QThreadPool::globalInstance()->start([self, gpu] {
-        QStringList parts;
-        if (auto c = sysinfo::cpuTempC()) parts << QStringLiteral("CPU %1 °C").arg(*c, 0, 'f', 0);
-        if (gpu) parts << QStringLiteral("GPU %1 °C").arg(*gpu);
-        if (auto w = sysinfo::cpuPackagePower()) parts << QStringLiteral("CPU %1").arg(*w);
-        const sysinfo::BatteryState b = sysinfo::batteryState();
-        if (b.present && b.capacity >= 0) {
-            QString t = QStringLiteral("%1 %").arg(b.capacity);
-            if (b.powerW > 0.05) t += QStringLiteral(" %1 W").arg(b.powerW, 0, 'f', 1);
-            parts << t;
-        }
-        const QString text = parts.isEmpty() ? QStringLiteral("—") : parts.join(QStringLiteral("  ·  "));
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, text] {
-            if (!self) return;
-            self->liveBusy_ = false;
-            self->live_->setText(text);
-        }, Qt::QueuedConnection);
-    });
+}
+
+void QuickPanel::refreshLive() {
+    if (!isVisible() || !liveSession_) return;
+    refreshLimiter();
+    if (liveBusy_) return;
+    liveBusy_ = true;
+
+    using M = sysinfo::PresentationMetric;
+    // The session owns delivery only. Other views can still need the same
+    // physical acquisition after this popup has closed.
+    TelemetryService::instance().request({M::CpuTemp, M::PackagePower, M::Battery}, liveSession_.get(),
+        [this, home = QPointer<HomeTab>(home_)](TelemetryService::Results results) {
+            liveBusy_ = false;
+            if (!isVisible() || !home) return;
+            // TelemetryService expires old samples at delivery. Reuse the EC
+            // value only if the GPU is still awake at this point.
+            QStringList parts;
+            if (auto c = results.value(int(M::CpuTemp)).freshCpuTempC())
+                parts << QStringLiteral("CPU %1 °C").arg(*c, 0, 'f', 0);
+            if (auto gpu = home->gpuTempC()) parts << QStringLiteral("GPU %1 °C").arg(*gpu);
+            const auto power = results.value(int(M::PackagePower));
+            if (power.quality == telemetry::Quality::Fresh && power.text)
+                parts << QStringLiteral("CPU %1").arg(*power.text);
+            const auto battery = results.value(int(M::Battery));
+            if (battery.quality == telemetry::Quality::Fresh) {
+                const double capacity = battery.values.value(QStringLiteral("battery_percent"), -1);
+                const double watts = battery.values.value(QStringLiteral("battery_power_w"), -1);
+                if (capacity >= 0 && capacity <= 100) {
+                    QString text = QStringLiteral("%1 %").arg(capacity, 0, 'f', 0);
+                    if (std::isfinite(watts) && watts > 0.05) text += QStringLiteral(" %1 W").arg(watts, 0, 'f', 1);
+                    parts << text;
+                }
+            }
+            live_->setText(parts.isEmpty() ? QStringLiteral("—") : parts.join(QStringLiteral("  ·  ")));
+        });
 }

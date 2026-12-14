@@ -654,6 +654,8 @@ static auto acquireDisplay(std::optional<PresentationReading> (*reader)()) {
     return reading;
 }
 
+static std::optional<PresentationReading> read_cpuPackagePower();
+
 #define DISPLAY_SENSOR(name, lifetime) \
     static PresentationReading name##Presentation() { \
         static telemetry::Slot<PresentationReading> slot; \
@@ -671,6 +673,7 @@ DISPLAY_SENSOR(storage, 1500)
 DISPLAY_SENSOR(power, 1500)
 DISPLAY_SENSOR(igpu, 1500)
 DISPLAY_SENSOR(battery, 2000)
+DISPLAY_SENSOR(cpuPackagePower, 1000)
 #undef DISPLAY_SENSOR
 
 PresentationReading presentationReading(PresentationMetric metric) {
@@ -684,6 +687,7 @@ PresentationReading presentationReading(PresentationMetric metric) {
     case PresentationMetric::Power: return powerPresentation();
     case PresentationMetric::Igpu: return igpuPresentation();
     case PresentationMetric::Battery: return batteryPresentation();
+    case PresentationMetric::PackagePower: return cpuPackagePowerPresentation();
     }
     return {};
 }
@@ -733,7 +737,7 @@ QList<TemperatureSensor> temperatureSensors() {
     return out;
 }
 
-Opt cpuPackagePower() {
+static std::optional<PresentationReading> read_cpuPackagePower() {
     // energy_uj is a free-running counter: power = Δenergy / Δt between two polls.
     struct Sample {
         sensorincarnation::Identity zone, counter;
@@ -751,6 +755,7 @@ Opt cpuPackagePower() {
         return !(e.startsWith(QLatin1String("intel-rapl-mmio")) && QDir(QStringLiteral("/sys/class/powercap")).exists(QStringLiteral("intel-rapl:0")));
     });
     QStringList l;
+    PresentationReading reading;
     for (const auto &entry : zones) {
         const QString &p = entry.path;
         const QString input = p + "/energy_uj";
@@ -774,12 +779,16 @@ Opt cpuPackagePower() {
             const double w = double(*uj - prev->uj) / double((now - prev->time).count()) / 1000.0;
             l << QStringLiteral("%1 %2 W").arg(label, QString::number(w, 'f', 1));
         }
+        reading.sources.append({QFile::encodeName(p), entry.identity, true});
+        reading.sources.append({bytes, *counter, false});
         next.insert(p, Sample{entry.identity, *counter, *uj, now, offset});
     }
     // A missing or unreadable counter breaks continuity even if it comes
     // back with the same identity on the next poll.
     last = std::move(next);
-    return joined(l);
+    if (l.isEmpty()) return std::nullopt;
+    reading.text = joined(l);
+    return reading;
 }
 
 Opt memoryTemps() {

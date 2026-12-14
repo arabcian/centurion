@@ -25,7 +25,7 @@ public:
     // Owner destruction cancels delivery. Reads already running remain shared.
     void request(const QList<Metric> &metrics, QObject *owner, Callback callback, int timeoutMs = 5000);
 private:
-    static constexpr std::size_t metricCount = std::size_t(Metric::Battery) + 1;
+    static constexpr std::size_t metricCount = std::size_t(Metric::PackagePower) + 1;
     using Flights = telemetry::Flights<metricCount>;
     struct Waiter {
         QPointer<QObject> owner;

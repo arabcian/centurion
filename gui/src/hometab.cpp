@@ -1036,7 +1036,7 @@ QGroupBox *HomeTab::buildLiveBox() {
         {tr("Storage"), sysinfo::storage, Metric::Storage, C, true, 70, 80},
         {tr("Memory"), sysinfo::memoryTemps, {}, C, true, 55, 70},
         {tr("Power"), sysinfo::power, Metric::Power, W, false, off, off},
-        {tr("CPU Power"), sysinfo::cpuPackagePower, {}, W, false, off, off}, {tr("CPU Power by CCD"), sysinfo::ccdPowerSummary, {}, {}, false, off, off},
+        {tr("CPU Power"), sysinfo::cpuPackagePower, Metric::PackagePower, W, false, off, off}, {tr("CPU Power by CCD"), sysinfo::ccdPowerSummary, {}, {}, false, off, off},
         {tr("USB-C in"), sysinfo::usbcInputs, {}, {}, false, off, off},
         {tr("Battery"), sysinfo::battery, Metric::Battery, W, false, off, off}};
     for (const auto &s : spec) {
@@ -1184,7 +1184,7 @@ void HomeTab::refreshLive() {
                             n = livetiles::number(t, live.unit, live.largest);
                         }
                         live.spark->push(n);
-                        if (live.getter && !live.metric && live.key->text() == tr("CPU Power")) limCpuW = n;
+                        if (live.metric == sysinfo::PresentationMetric::PackagePower) limCpuW = n;
                     }
                     if (live.metric == sysinfo::PresentationMetric::Fans && row.reading) {
                         const auto &r = *row.reading;
@@ -1239,6 +1239,12 @@ static QHash<QString, int> firmwareLimits() {
     return out;
 }
 
+QString HomeTab::limiterText() const {
+    const auto age = sysinfo::presentationClock() - limiterAt_;
+    return isVisible() && age >= telemetry::Tick::zero() && age < telemetry::Tick(2 * LIVE_POLL_MS)
+        ? limiterText_ : QString();
+}
+
 void HomeTab::updateLimiter(std::optional<double> cpuC, std::optional<double> cpuW) {
     // Within 2 °C of a temperature target, or 95 % of PL1, counts as held there.
     QStringList hits;
@@ -1252,6 +1258,7 @@ void HomeTab::updateLimiter(std::optional<double> cpuC, std::optional<double> cp
     QString text, tone;
     if (!hits.isEmpty()) { text = tr("Limiting now: %1").arg(hits.join(QStringLiteral("  ·  "))); tone = QStringLiteral("warn"); }
     else if (cpuC && !fwLimits_.isEmpty()) { text = tr("Limiting now: nothing — below the firmware temperature and power targets"); tone = QStringLiteral("muted"); }
+    limiterAt_ = sysinfo::presentationClock();
     limiterText_ = text;
     limiterTone_ = tone;
     if (!limiter_) return;
@@ -2515,6 +2522,8 @@ void HomeTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     live_->stop();
     liveContext_.reset();
+    limiterText_.clear();
+    if (limiter_) limiter_->hide();
     // Queued telemetry is cancelled immediately. Keep the device worker slot
     // occupied until completion so rapid tab changes cannot stack EC reads.
     if (livePhase_ == LivePhase::WaitingForTelemetry) livePhase_ = LivePhase::Idle;

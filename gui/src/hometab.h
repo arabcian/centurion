@@ -62,8 +62,8 @@ public:
     void setFanTarget(const QString &key, int rpm);  // rpm 0 = Auto (EC all-or-nothing rule applies)
 
     // Tray Quick Settings.
-    /// "Limiting now: …" as Home shows it; empty until Home has sampled.
-    QString limiterText() const { return limiterText_; }
+    /// Only forward a recent verdict from a visible Home session.
+    QString limiterText() const;
     /// The EC's dGPU temperature while the GPU is awake and the sample is recent.
     std::optional<int> gpuTempC() const;
     /// charge_types choices and the selected one ("Long_Life"); empty without charge_types.
@@ -167,6 +167,7 @@ private:
     // "What limits the machine now": live temperatures and CPU power against the firmware targets.
     QLabel *limiter_ = nullptr;
     QString limiterText_, limiterTone_;
+    telemetry::Tick limiterAt_{};
     QHash<QString, int> fwLimits_;
     qint64 fwLimitsAt_ = std::numeric_limits<qint64>::min() / 2;
     void updateLimiter(std::optional<double> cpuC, std::optional<double> cpuW);

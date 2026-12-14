@@ -8,7 +8,9 @@
 #include <QTimer>
 
 #include <functional>
+#include <memory>
 
+class HomeTab;
 class MainWindow;
 class QButtonGroup;
 class QCheckBox;
@@ -39,9 +41,15 @@ protected:
 
 private:
     void refresh();
+    void refreshLimiter();
     void refreshLive();
 
+#ifdef CENTURION_HOME_TEST
+    friend struct HomeTabTest;
+    explicit QuickPanel(HomeTab *home) : win_(nullptr), home_(home) {}
+#endif
     MainWindow *win_;
+    HomeTab *home_;
     std::function<bool()> claim_;
     QButtonGroup *profiles_;
     QWidget *profileRow_;
@@ -54,5 +62,6 @@ private:
     QLabel *limiter_;
     QTimer liveTimer_;
     QElapsedTimer hiddenAt_;
+    std::unique_ptr<QObject> liveSession_;
     bool liveBusy_ = false;
 };

@@ -77,7 +77,7 @@ struct PresentationReading {
 };
 telemetry::Tick presentationClock();
 qint64 suspendOffsetNs();  // CLOCK_BOOTTIME - CLOCK_MONOTONIC, or -1 when unavailable
-enum class PresentationMetric { CpuTemp, Fans, Storage, Power, Igpu, Battery };
+enum class PresentationMetric { CpuTemp, Fans, Storage, Power, Igpu, Battery, PackagePower };
 PresentationReading presentationReading(PresentationMetric metric);
 struct PresentationSnapshot {
     QList<QPair<QString, PresentationReading>> readings;
@@ -116,7 +116,7 @@ struct BatteryState {
 BatteryState batteryState();
 bool batteryPresent();  // a system battery exists (no sysfs value read)
 QString formatMinutes(int m);
-Opt cpuPackagePower();  // powercap RAPL energy delta between calls
+Opt cpuPackagePower();  // shared display sample from successive RAPL counters
 Opt memoryTemps();      // "DIMM 1 44°C  ·  DIMM 2 41°C" (spd5118 / jc42 hwmon)
 Opt usbcInputs();       // UCSI power-delivery sources that are online
 Opt gpuMode();          // "Hybrid" / "dGPU only (MUX)"

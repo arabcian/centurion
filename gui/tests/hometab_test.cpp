@@ -1,3 +1,4 @@
+#include "../src/quickpanel.h"
 #include "../src/hometab.h"
 #include "../src/dbusapi.h"
 #include "../src/experimentalui.h"
@@ -38,6 +39,107 @@ static void until(auto ready) {
 struct HomeTabTest {
     using M = sysinfo::PresentationMetric;
     using Phase = HomeTab::LivePhase;
+    static void quickPanel() {
+        QTemporaryDir root;
+        CHECK(root.isValid());
+        sysinfo::testHwmon = root.path();
+        sysinfo::testPower = root.path();
+        CHECK(QDir().mkdir(root.filePath("BAT0")));
+        for (const auto &name : {"type", "capacity"}) {
+            QFile f(root.filePath(QStringLiteral("BAT0/") + name));
+            CHECK(f.open(QIODevice::WriteOnly));
+            f.write(QString(name) == "type" ? "Battery" : "76");
+        }
+        HomeTab home(HomeTab::Isolated{});
+        QuickPanel panel(&home);
+        panel.live_ = new QLabel("—", &panel);
+        panel.limiter_ = new QLabel(&panel);
+        panel.liveTimer_.setInterval(60000);
+        auto *pool = QThreadPool::globalInstance();
+        pool->setMaxThreadCount(1);
+        QSemaphore busy, release;
+        pool->start([&] { busy.release(); CHECK(release.tryAcquire(1, 5000)); });
+        CHECK(busy.tryAcquire(1, 3000));
+        std::atomic<int> calls{};
+        sysinfo::testReader = [&](M) { ++calls; return sysinfo::PresentationReading{}; };
+        panel.popup({});
+        panel.hide();
+        release.release();
+        CHECK(pool->waitForDone(3000));
+        QApplication::processEvents();
+        CHECK(!panel.liveTimer_.isActive() && calls == 0);
+        CHECK(panel.live_->text() == "—");
+
+        // Hold all three acquisitions while the tray joins Home's poll.
+        pool->setMaxThreadCount(4);
+        QSemaphore gate;
+        std::atomic<int> cpu{}, battery{}, package{};
+        sysinfo::testReader = [&](M metric) {
+            sysinfo::PresentationReading r;
+            r.quality = telemetry::Quality::Fresh;
+            r.captured = sysinfo::testClock;
+            r.ttl = telemetry::Tick(1000);
+            if (metric == M::CpuTemp) {
+                ++cpu;
+                r.values["cpu_temp_c"] = 0;
+                r.text = "0 °C";
+            } else if (metric == M::Battery) {
+                ++battery;
+                r.values["battery_percent"] = 76;
+                r.values["battery_power_w"] = 4.5;
+                r.text = "76%";
+            } else {
+                CHECK(metric == M::PackagePower);
+                ++package;
+                r.text = "package 10.0 W";
+            }
+            CHECK(gate.tryAcquire(1, 5000));
+            return r;
+        };
+        home.live_ = new QTimer(&home);
+        home.live_->setInterval(60000);
+        home.livePanel_ = new QGroupBox(&home);
+        home.fwLimitsAt_ = sysinfo::testClock.count();
+        home.fwLimits_["ppt_pl1_spl"] = 10;
+        for (auto metric : {M::CpuTemp, M::Battery, M::PackagePower}) {
+            const QString unit = metric == M::PackagePower ? "W" : "";
+            home.liveRows_.append({new QLabel(&home), new QLabel(&home), {}, metric,
+                                   new livetiles::Sparkline(&home), unit, false});
+        }
+        auto idle = [&] { return home.livePhase_ == Phase::Idle && !panel.liveBusy_; };
+        home.show();
+        until([&] { return cpu == 1 && battery == 1 && package == 1; });
+        panel.popup({});
+        panel.hide();
+        panel.popup({});
+        gate.release(3);
+        until(idle);
+        CHECK(cpu == 1 && battery == 1 && package == 1);
+        CHECK(panel.live_->text() == "CPU 0 °C  ·  CPU package 10.0 W  ·  76 % 4.5 W");
+        CHECK(home.liveRows_.last().value->text() == "package 10.0 W");
+        CHECK(home.limiterText().contains("PL1"));
+
+        home.refreshLive();
+        panel.refreshLive();
+        until([&] { return cpu == 2 && battery == 2 && package == 2; });
+        panel.hide();
+        gate.release(3);
+        until(idle);
+        CHECK(cpu == 2 && battery == 2 && package == 2);
+        CHECK(home.liveRows_.last().spark->values_.size() == 2);
+        home.hide();
+        panel.popup({});
+        CHECK(panel.live_->text() == "—" && !panel.limiter_->isVisible());
+        until([&] { return cpu == 3 && battery == 3 && package == 3; });
+        sysinfo::testClock += telemetry::Tick(1000);
+        gate.release(3);
+        until(idle);
+        CHECK(panel.live_->text() == "—");
+        panel.hide();
+        CHECK(pool->waitForDone(3000));
+        sysinfo::testReader = {};
+    }
+
     static void battery(bool dashboard) {
         QTemporaryDir root;
         CHECK(root.isValid());
@@ -296,6 +398,11 @@ static void testPackagePower() {
     CHECK(QFile::rename(zone + "/energy_uj", zone + "/old"));
     CHECK(sample(990000000) == "package …");
     CHECK(sample(990000000) == "package 0.0 W");
+    // An immediate second display consumer gets the same sample and
+    // cannot advance the shared delta baseline.
+    write("energy_uj", "999000000");
+    CHECK(sysinfo::cpuPackagePower() == "package 0.0 W");
+    sysinfo::testClock += telemetry::Tick(1000);
     write("energy_uj", "");
     CHECK(!sysinfo::cpuPackagePower());
     CHECK(sample(1000000000) == "package …");
@@ -374,7 +481,8 @@ static void testSensorLifetime() {
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    if (app.arguments().contains("--sensor-lifetime")) {
+    if (app.arguments().contains("--quick-panel")) HomeTabTest::quickPanel();
+    else if (app.arguments().contains("--sensor-lifetime")) {
         testSensorLifetime();
         sysinfo::testClock += telemetry::Tick(2000); // expire the previous D-Bus snapshot’s empty battery slot
         HomeTabTest::battery(false);
