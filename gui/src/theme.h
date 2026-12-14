@@ -14,19 +14,19 @@
 class QApplication;
 
 namespace theme {
-// Graphite with an amber signal. Surfaces step up in small, even increments
+// Graphite with a mist-blue accent. Surfaces step up in small, even increments
 // (window → card → inner panel → control → hover); text you type into sits in
 // a recessed WELL, below the card, so "type here" and "press here" read apart
-// at a glance. Borders are hairlines that separate, they never frame. Amber is
+// at a glance. Borders are hairlines that separate, they never frame. The accent is
 // reserved for what is active: the selected tab, primary actions, slider fill,
 // checked state, focus.
 // Values of the active palette (see PALETTES in theme.cpp), set by load()
 // before any widget exists. Stable addresses after load(); GUI-thread only.
-inline const char *BG0 = "#101623", *BG1 = "#1b2435", *BG2 = "#222c3f", *BG3 = "#29364b",
-    *BG4 = "#324058", *WELL = "#0a0e17", *BORDER = "#49576f", *BORDER_SOFT = "#29364b", *FG = "#e8e6e3",
-    *FG_DIM = "#bbb9b5", *MUTED = "#ababaf", *ACCENT = "#eba55b", *ACCENT_SOFT = "#a9773f",
-    *OK = "#8fc486", *WARN = "#e6c065", *DANGER = "#ed938b", *DANGER_SOFT = "#8e4841",
-    *INFO = "#7fb1d5", *PURPLE = "#ba9fe3";
+inline const char *BG0 = "#151c26", *BG1 = "#1f2834", *BG2 = "#252f3c", *BG3 = "#2c3644",
+    *BG4 = "#333e4e", *WELL = "#10161e", *BORDER = "#485567", *BORDER_SOFT = "#2e3948", *FG = "#dfe2e6",
+    *FG_DIM = "#b6bcc1", *MUTED = "#a7aeb9", *ACCENT = "#9fbfd4", *ACCENT_SOFT = "#688da6",
+    *OK = "#90c491", *WARN = "#e3c072", *DANGER = "#eb9793", *DANGER_SOFT = "#8c4a48",
+    *INFO = "#84b4d8", *PURPLE = "#bba3e0";
 inline constexpr int FONT_PT = 9, RADIUS = 14;
 /// Experimental layout scale, on a 4 px grid: margins and gaps in the Experimental
 /// shell and pages use these names, not literals. Classic keeps its own values.

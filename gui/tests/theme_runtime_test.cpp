@@ -224,6 +224,6 @@ int main(int argc, char **argv) {
     const quint64 fixedRevision = theme::revision();
     CHECK(write(globals, "[General]\nColorScheme=TestDark\n"));
     CHECK(!waitFor([&] { return theme::revision() != fixedRevision; }, 400));
-    CHECK(QByteArray(theme::BG0) == "#101623");
+    CHECK(QByteArray(theme::BG0) == original.at(0).toLatin1());
     return 0;
 }
