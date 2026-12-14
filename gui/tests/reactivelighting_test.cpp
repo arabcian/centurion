@@ -205,7 +205,10 @@ if len(sys.argv) == 3:
     time.sleep(0.1)
     print('{"ok":true}', flush=True)
     sys.exit(0)
-assert sys.argv[3:] in [["--request"], ["stream", "--layout", "--wait-start"]]
+assert sys.argv[3:] in [["--request"], ["stream", "--layout", "--wait-start"], ["stream", "--layout"]]
+if sys.argv[3] == "stream":
+    with (directory / "stream-launches").open("a") as launches:
+        launches.write("1")
 if os.environ.get("CENTURION_TEST_CANCEL_AUTH"):
     sys.exit(126)
 os.environ["CENTURION_TEST_AUTHORIZED"] = "1"
@@ -245,18 +248,23 @@ if len(sys.argv) == 1 or sys.argv[1:] == ["--request"]:
             profile.write_text(str(request["profile"]))
     print(json.dumps(state), flush=True)
     sys.exit(0)
-assert sys.argv[1:] == ["stream", "--layout", "--wait-start"]
+# A launch restore has no lighting session: pkexec authorizes the stream and it starts without a start signal.
+restore = sys.argv[1:] == ["stream", "--layout"]
+assert restore or sys.argv[1:] == ["stream", "--layout", "--wait-start"]
 assert os.environ.get("CENTURION_TEST_AUTHORIZED")
-if os.environ.get("CENTURION_TEST_DELAY_STREAM"):
-    (directory / "stream-pending").touch()
-    for _ in range(200):
-        if (directory / "stream-ready").exists():
-            break
-        time.sleep(0.01)
-print('{"ready":true}', flush=True)
-if sys.stdin.readline() != "start\n":
-    print('{"ok":true,"started":false}', flush=True)
-    sys.exit(0)
+if restore:
+    (directory / "restore-stream").touch()
+else:
+    if os.environ.get("CENTURION_TEST_DELAY_STREAM"):
+        (directory / "stream-pending").touch()
+        for _ in range(200):
+            if (directory / "stream-ready").exists():
+                break
+            time.sleep(0.01)
+    print('{"ready":true}', flush=True)
+    if sys.stdin.readline() != "start\n":
+        print('{"ok":true,"started":false}', flush=True)
+        sys.exit(0)
 (directory / "stream-start").touch()
 if os.environ.get("CENTURION_TEST_DELAY_STATUS"):
     for _ in range(200):
@@ -574,10 +582,18 @@ print('{"ok":true,"frames":1}', flush=True)
     qunsetenv("CENTURION_TEST_OLD_LIGHTING_HELPER");
     grant();
 
-    // The next launch resumes the saved effect after administrator authorization.
+    // The next launch resumes the saved effect with keyboard lighting still locked: pkexec authorizes only the
+    // stream, and the page stays locked.
     settings.setValue(QStringLiteral("lighting/live_mode"), QStringLiteral("spiral-rainbow"));
     settings.sync();
-    check(QFile::remove(framePath) && QFile::remove(eofPath), "reset markers before restore");
+    const auto restorePath = testDirectory + "/restore-stream";
+    const auto launchesPath = testDirectory + "/stream-launches";
+    const auto launches = [&] {
+        QFile f(launchesPath);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    check(QFile::remove(framePath) && QFile::remove(eofPath) && QFile::remove(grantPath), "reset markers before restore");
+    QFile::remove(launchesPath);
     {
         LightingAccess launchAccess;
         ReactiveLighting relaunched(launchAccess);
@@ -585,15 +601,46 @@ print('{"ok":true,"frames":1}', flush=True)
         const Effects effects{relaunched.liveEffectsPage(&page)};
         const Effects *choice = &effects;
         relaunched.restoreSaved();
-        waitFor([] { return false; }, 1200);
-        check(!QFile::exists(framePath) && !choice->enabled(), "a saved effect never starts while locked");
-        launchAccess.grant();
-        check(waitFor([&] { return QFile::exists(framePath); }), "the saved effect resumes after unlocking");
-        check(choice->current() == "Spiral rainbow", "the restored effect is shown as selected");
+        check(waitFor([&] { return QFile::exists(framePath); }), "the saved effect resumes at launch without unlocking");
+        check(QFile::exists(restorePath) && !QFile::exists(grantPath) && !launchAccess.granted(),
+              "the restore authorizes the stream only, not keyboard lighting");
+        check(choice->current() == "Spiral rainbow" && !choice->enabled(),
+              "the restored effect is shown as selected while the page stays locked");
         choice->choose("Off");
-        check(waitFor([&] { return QFile::exists(eofPath) && choice->enabled(); }), "a restored effect stops on Off");
+        check(waitFor([&] { return QFile::exists(eofPath); }), "a restored effect stops on Off");
         check(saved() == "off", "Off after a restore is remembered");
     }
+
+    // pkexec refuses the stream (dialog dismissed): nothing is retried, and the unlock resumes the effect.
+    settings.setValue(QStringLiteral("lighting/live_mode"), QStringLiteral("spiral-rainbow"));
+    settings.sync();
+    check(QFile::remove(framePath) && QFile::remove(eofPath) && QFile::remove(restorePath), "reset markers before a refused restore");
+    QFile::remove(launchesPath);
+    qputenv("CENTURION_TEST_CANCEL_AUTH", "1");
+    {
+        LightingAccess launchAccess;
+        ReactiveLighting relaunched(launchAccess);
+        QWidget page;
+        const Effects effects{relaunched.liveEffectsPage(&page)};
+        const Effects *choice = &effects;
+        QString notice;
+        QObject::connect(&relaunched, &ReactiveLighting::failed, &page, [&](const QString &message) { notice = message; });
+        relaunched.restoreSaved();
+        check(waitFor([&] { return launches() == "1"; }), "the restore asks pkexec once");
+        waitFor([] { return false; }, 1500);
+        check(launches() == "1", "a refused restore is not retried");
+        check(!QFile::exists(framePath) && !choice->enabled() && choice->current() == "Off" && notice.isEmpty(),
+              "a refused restore waits quietly for the unlock");
+        qunsetenv("CENTURION_TEST_CANCEL_AUTH");
+        launchAccess.grant();
+        check(waitFor([&] { return QFile::exists(framePath); }), "the saved effect resumes after unlocking");
+        check(launches() == "11" && !QFile::exists(restorePath), "the unlocked resume uses the bound start handshake");
+        check(choice->current() == "Spiral rainbow", "the effect resumed by the unlock is shown as selected");
+        choice->choose("Off");
+        check(waitFor([&] { return QFile::exists(eofPath) && choice->enabled(); }), "that effect stops on Off");
+        check(saved() == "off", "Off after an unlocked restore is remembered");
+    }
+    qunsetenv("CENTURION_TEST_CANCEL_AUTH");
 
     // Off before the pending restore starts cancels it.
     settings.setValue(QStringLiteral("lighting/live_mode"), QStringLiteral("audio"));
