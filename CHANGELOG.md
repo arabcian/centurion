@@ -25,6 +25,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   `ryzenadj --set-coall` produced. Per-core encoding is unchanged. Not verified on hardware.
 - Diagnostic report: the SMU firmware version is no longer masked as an IPv4 address (`version` is reported as `v4.98.23.71`).
 
+### Changed
+- Live lighting: the saved effect (Resource Reactive or any live effect) resumes at launch without unlocking keyboard
+  lighting first. Only the stream is authorized, through the same pkexec action (`lighting-helper stream --layout`, no
+  start handshake: a launch restore has no lighting session), so a `wheel` / `sudo` administrator at the machine sees no
+  prompt. The page stays locked; choosing or editing an effect still needs the unlock. If pkexec refuses (dialog
+  dismissed, not allowed), nothing is retried and the effect resumes when lighting is unlocked, as before.
+- Health: the navigation group headings (Start, Problems, Hardware, …) use the accent colour in the experimental UI.
+
 ### Added
 - Health → Runtime Diagnostics: storage and I/O (F2FS, diskstats, per-process writes), scheduler and IRQ placement (L3
   groups, PCI locality, suggested CPU lists), latency and wakeups, kernel capability baseline, USB reliability, Wi-Fi link

@@ -37,6 +37,7 @@ checks = {
     "drive health card on the overview": 'id == QLatin1String("disk")) return QStringLiteral("smart")' in overview,
     "sleep card has no rate without a measured sleep": '!perHour.isDouble()' in overview,
     "install hint is not Gentoo-only": 'emerge' not in smart,
+    "navigation group headings use the accent in Studio": 'theme::experimentalEnabled() ? theme::ACCENT : theme::MUTED' in health,
 }
 
 # This represents the actual persisted line shape from HealthTab::persist.

@@ -386,7 +386,9 @@ backlight is a level selector on Home (the kernel's `platform::kbd_backlight`).
   the detected lamp positions and restores the hardware effect on Off.
 - **Access.** The Lighting tab and tray share a session lock. Unlocking runs the lighting helper's
   `authorize` request through pkexec before either set of controls can change the lighting. A saved
-  live effect waits for this authorization before resuming.
+  live effect is the exception: at launch its stream alone is authorized through pkexec
+  (`stream --layout`, no `--wait-start` handshake, since there is no session to bind it to) and
+  lighting stays locked; if pkexec refuses it, the effect waits for the unlock.
   Read-only requests can run as the user. Writes and live streams require pkexec (polkit action
   `com.centurion.lighting.write`). The GUI waits for the helper to start under pkexec, then
   sends the request or starts the stream only if the original lighting session is still open.

@@ -277,7 +277,6 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     auto addGroup = [this](const QString &label) {
         auto *group = new QTreeWidgetItem(navigation_, {label.toUpper()});
         group->setFlags(group->flags() & ~Qt::ItemIsSelectable);
-        group->setForeground(0, QColor(theme::MUTED));
         QFont font = group->font(0);
         font.setBold(true);
         font.setPointSize(std::max(8, font.pointSize() - 1));
@@ -461,6 +460,11 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     // Search results only: matching System tools, shown in the rail while a search is typed.
     toolResults_ = addGroup(tr("Tool Results"));
     toolResults_->setHidden(true);
+    // Studio: the group headings (Start, Problems, Hardware…) carry the accent colour, apart from the page names under them.
+    theme::bindPresentation(navigation_, [this] {
+        const QColor color(theme::experimentalEnabled() ? theme::ACCENT : theme::MUTED);
+        for (int i = 0; i < navigation_->topLevelItemCount(); ++i) navigation_->topLevelItem(i)->setForeground(0, color);
+    });
     for (const Tool &t : std::as_const(tools_)) {
         auto *item = new QTreeWidgetItem(toolResults_, {t.label});
         item->setData(0, Qt::UserRole, QStringLiteral("tool:") + t.key);

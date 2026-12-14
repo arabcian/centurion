@@ -91,6 +91,8 @@ constexpr int RestoreDelayMs = 1000, RestoreRetryMs = 3000;
 // A frame may go out this much before the controller's interval has passed: the helper holds it
 // until the controller is ready, while waiting for the next timer tick would cost a whole interval.
 constexpr int FrameSlackMs = 4;
+// `streamSession_` of a launch restore's helper: no lighting access session authorized it, and it needs no start signal.
+constexpr quint64 RestoreSession = ~quint64(0);
 
 #ifdef CENTURION_SCREEN_CAPTURE
 constexpr bool QtScreenCapture = true;
@@ -162,7 +164,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
         }
     });
     connect(&restore_, &QTimer::timeout, this, [this] {
-        if (!access_.granted() || restoreAttempts_ <= 0 || mode_ != Mode::Off) return;
+        if (restoreAttempts_ <= 0 || mode_ != Mode::Off) return;
         if (stopping()) {
             restore_.start(500);  // the previous attempt's helper is still putting the keyboard back
             return;
@@ -175,7 +177,7 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
             restore_.stop();
             // Once start has been sent, the helper may already have dropped its
             // privileges. Let its bounded startup handshake finish before deciding.
-            if (mode_ != Mode::Off && !userStream_ && (!streamSession_ || !layout_.lamps.isEmpty())) stop({});
+            if (mode_ != Mode::Off && !userStream_ && !restoreStream_ && (!streamSession_ || !layout_.lamps.isEmpty())) stop({});
             if (restoreAttempts_ > 0) status_ = tr("Unlock keyboard lighting to resume the saved effect.");
         } else if (restoreAttempts_ > 0 && mode_ == Mode::Off && !restore_.isActive()) {
             status_ = tr("Starting the saved live lighting effect…");
@@ -210,7 +212,11 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
         readHelper();
         stopTimer_.stop();
         if (mode_ != Mode::Off) {
-            if (!streamSession_ && (code == 126 || code == 127)) {
+            if (restoreStream_ && (code == 126 || code == 127)) {
+                // Not authorized (dialog dismissed, not allowed): the saved effect waits for the unlock instead.
+                stop({});
+                status_ = tr("Unlock keyboard lighting to resume the saved effect.");
+            } else if (!streamSession_ && (code == 126 || code == 127)) {
                 restoreAttempts_ = 0;
                 stop(tr("Live lighting authorization was cancelled or denied."));
             } else {
@@ -596,12 +602,10 @@ void ReactiveLighting::restoreSaved() {
     if (saved == std::end(ModeNames) || saved->first == Mode::Off || mode_ != Mode::Off) return;
     saved_ = saved->first;
     restoreAttempts_ = RestoreRetries + 1;
-    if (access_.granted()) {
-        status_ = tr("Starting the saved live lighting effect…");
-        restore_.start(RestoreDelayMs);
-    } else {
-        status_ = tr("Unlock keyboard lighting to resume the saved effect.");
-    }
+    // No unlock needed: only the stream is authorized (startHelper). Where pkexec refuses it, the effect
+    // waits for the unlock (the helper's finished handler).
+    status_ = tr("Starting the saved live lighting effect…");
+    restore_.start(RestoreDelayMs);
     Q_EMIT changed();
 }
 
@@ -659,7 +663,9 @@ void ReactiveLighting::start(Mode mode) {
         if (mode_ != Mode::Off) stop({});
         return;
     }
-    if (!access_.granted() || simulationguard::active.load() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
+    // Only a restore (restoreAttempts_) starts an effect while keyboard lighting is locked.
+    if ((!access_.granted() && restoreAttempts_ <= 0) || simulationguard::active.load()
+        || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
     if (mode_ != Mode::Off || stopping()) {
         const bool sameInput = (usesAudio(mode_) && usesAudio(mode)) || (usesScreen(mode_) && usesScreen(mode));
         if (!stopping() && mode != mode_ && sameInput && modeAvailable(mode)) {
@@ -693,6 +699,7 @@ void ReactiveLighting::start(Mode mode) {
     }
     paletteClock_.start();
     mode_ = mode;
+    restoreStream_ = !access_.granted();
     streamSession_ = 0;
     status_ = tr("Starting live lighting…");
     startup_.start(usesScreen(mode) ? 90000 : 10000);
@@ -741,7 +748,7 @@ void ReactiveLighting::start(Mode mode) {
 }
 
 void ReactiveLighting::startHelper() {
-    if (!access_.granted() || helper_->state() != QProcess::NotRunning || mode_ == Mode::Off) return;
+    if ((!access_.granted() && !restoreStream_) || helper_->state() != QProcess::NotRunning || mode_ == Mode::Off) return;
     const auto pkexec = privileged::pkexecPath();
     if (pkexec.isEmpty()) {
         restoreAttempts_ = 0;
@@ -750,9 +757,13 @@ void ReactiveLighting::startHelper() {
     }
     startup_.start(90000);
     status_ = tr("Waiting for authorization to use live lighting…");
-    helper_->start(pkexec, {QStringLiteral("--disable-internal-agent"),
-                            privileged::helperPath(QStringLiteral("lighting-helper")),
-                            QStringLiteral("stream"), QStringLiteral("--layout"), QStringLiteral("--wait-start")});
+    QStringList arguments{QStringLiteral("--disable-internal-agent"), privileged::helperPath(QStringLiteral("lighting-helper")),
+                          QStringLiteral("stream"), QStringLiteral("--layout")};
+    // With keyboard lighting unlocked the helper waits for a start signal, sent only while that session is still
+    // open. A launch restore has no session: the stream starts as soon as pkexec has authorized it.
+    if (restoreStream_) streamSession_ = RestoreSession;
+    else arguments << QStringLiteral("--wait-start");
+    helper_->start(pkexec, arguments);
     Q_EMIT changed();
 }
 
@@ -957,6 +968,7 @@ void ReactiveLighting::stop(const QString &status) {
     const bool retry = !status.isEmpty() && restoreAttempts_ > 0;
     mode_ = Mode::Off;
     userStream_ = false;
+    restoreStream_ = false;
     status_ = retry ? tr("%1 Trying again…").arg(status) : status;
     startup_.stop();
     tick_.stop();

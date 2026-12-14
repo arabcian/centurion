@@ -24,7 +24,9 @@ public:
     /// The Resource Reactive section: start / stop, its gauges and the keys they use.
     QWidget *resourcePage(QWidget *parent);
     void addMenuActions(QMenu *menu);
-    /// Resumes the last effect after the user unlocks keyboard lighting.
+    /// Resumes the last effect at launch. Keyboard lighting is not unlocked for it: the stream alone is
+    /// authorized through pkexec (without a password for an administrator at the machine). Where that is
+    /// refused, the effect resumes when the user unlocks keyboard lighting.
     void restoreSaved();
 
     Q_SIGNAL void failed(const QString &error);
@@ -110,4 +112,7 @@ private:
     bool probeChoice_ = false;
     quint64 streamSession_ = 0; // Lighting access session that authorized start.
     bool userStream_ = false;
+    /// The running or starting effect is a restore at launch with keyboard lighting still locked: its helper is
+    /// authorized by pkexec alone, with no lighting access session to bind it to.
+    bool restoreStream_ = false;
 };
