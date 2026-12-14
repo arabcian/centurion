@@ -18,6 +18,7 @@
 #include <QSet>
 #include <algorithm>
 #include <fstream>
+#include <mutex>
 #include <sys/utsname.h>
 
 namespace sysinfo {
@@ -249,10 +250,33 @@ static QList<CachedDir> cachedDirs(const QString &dir, Filter keep) {
 
 // ── hwmon ───────────────────────────────────────────────────────────────────
 
-/// One `<kind>N_input` file with its N and lower-cased label (both fixed for the
-/// chip's lifetime, so they are read once per scan, not once per poll).
-struct Input { QString path; int index; QString label, text; };  // text: the label as the driver writes it
-struct Chip { QString name, path; QList<Input> temp, fan, power; std::optional<sensorincarnation::Identity> identity; QString canonical; };
+struct Input { QString path; int index; };
+
+// Label reads can block in the driver. Share them across copies of the
+// same temperature input, never under the global discovery lock. A rescan
+// creates new labels even when a different device reuses the same path.
+struct TempInput : Input {
+    struct Label {
+        std::once_flag once;
+        QString text, lower;
+    };
+    std::shared_ptr<Label> cached = std::make_shared<Label>();
+
+    const Label &label() const {
+        std::call_once(cached->once, [this] {
+            cached->text = rd(path.chopped(6) + QStringLiteral("_label")).value_or(QString()).trimmed();
+            cached->lower = cached->text.toLower();
+        });
+        return *cached;
+    }
+};
+struct Chip {
+    QString name, path;
+    QList<TempInput> temp;
+    QList<Input> fan, power;
+    std::optional<sensorincarnation::Identity> identity;
+    QString canonical;
+};
 static bool chipCurrent(const Chip &c) {
     return !c.canonical.isEmpty() && QFileInfo(c.path).canonicalFilePath() == c.canonical &&
         sensorincarnation::same(QFile::encodeName(c.path).constData(),c.identity);
@@ -283,12 +307,8 @@ static std::optional<long long> chipRead(const Chip &c, const QString &path, Sou
 }
 
 static QList<Chip> scanChips();
-// hwmon chips only appear/disappear on module load or hot-plug, and a chip's
-// sensor files and labels never change while it exists: the directory walk,
-// the three globs per chip and every *_label read used to run for each 2 s
-// Live poll; now they run once per 30 s rescan and a poll only reads values.
-// The Live getters run on a worker thread (HomeTab::refreshLive), so the
-// shared cache is guarded.
+// Cache names and input paths for up to 30 s, checking the identity of
+// each chip before reuse. Never open an input or label during discovery.
 static QList<Chip> chips() {
     static QMutex mu;
     static QList<Chip> cache;
@@ -319,13 +339,14 @@ static void scanInputs(Chip &c) {
     const QStringList all = QDir(c.path).entryList({QStringLiteral("temp*_input"), QStringLiteral("fan*_input"),
                                                     QStringLiteral("power*_input")}, QDir::Files | QDir::System);
     for (const QString &f : all) {
-        Input in{c.path + '/' + f, trailingIndex(f), QString(), QString()};
-        in.text = rd(in.path.chopped(6) + QStringLiteral("_label")).value_or(QString()).trimmed();
-        in.label = in.text.toLower();
-        (f.startsWith(QLatin1String("temp")) ? c.temp : f.startsWith(QLatin1String("fan")) ? c.fan : c.power).append(in);
+        Input in{c.path + '/' + f, trailingIndex(f)};
+        if (f.startsWith(QLatin1String("temp"))) c.temp.append(TempInput{in});
+        else (f.startsWith(QLatin1String("fan")) ? c.fan : c.power).append(in);
     }
-    for (QList<Input> *l : {&c.temp, &c.fan, &c.power})
-        std::sort(l->begin(), l->end(), [](const Input &a, const Input &b) { return a.index < b.index; });
+    const auto byIndex = [](const Input &a, const Input &b) { return a.index < b.index; };
+    std::sort(c.temp.begin(), c.temp.end(), byIndex);
+    std::sort(c.fan.begin(), c.fan.end(), byIndex);
+    std::sort(c.power.begin(), c.power.end(), byIndex);
 }
 
 static QList<Chip> scanChips() {
@@ -352,13 +373,15 @@ static QList<Chip> scanChips() {
 
 static const Input *temperatureInput(const Chip &chip) {
     if (chip.temp.isEmpty()) return nullptr;
-    const Input *chosen = &chip.temp.first();
-    for (const Input &f : chip.temp)
-        if (f.label.contains(QLatin1String("tctl")) || f.label.contains(QLatin1String("tdie"))
-            || f.label.contains(QLatin1String("package"))) { chosen = &f; break; }
-    return chosen;
+    for (const auto &f : chip.temp) {
+        const auto &label = f.label().lower;
+        if (label.contains(QLatin1String("tctl")) || label.contains(QLatin1String("tdie"))
+            || label.contains(QLatin1String("package"))) return &f;
+    }
+    return &chip.temp.first();
 }
 static std::optional<double> chipTemp(const Chip &chip, Sources *sources = nullptr) {
+    if (!chipCurrent(chip)) return std::nullopt;
     const auto *chosen = temperatureInput(chip);
     if (!chosen) return std::nullopt;
     auto v = chipRead(chip, chosen->path, sources);
@@ -375,12 +398,13 @@ static std::optional<PresentationReading> read_cpuTemp() {
             if (!main) continue;
             QString t = QStringLiteral("%1 °C").arg(*main, 0, 'f', 0);
             long long hottest = -1;
-            for (const Input &f : c.temp) {
+            for (const auto &f : c.temp) {
+                const auto &label = f.label().lower;
                 // coretemp: "Core N" per physical core; show the hottest next to the package.
-                if (f.label.startsWith(QLatin1String("core "))) { if (auto v = chipRead(c, f.path, &sources)) hottest = std::max(hottest, *v); continue; }
-                if (!f.label.startsWith(QLatin1String("tccd"))) continue;
+                if (label.startsWith(QLatin1String("core "))) { if (auto v = chipRead(c, f.path, &sources)) hottest = std::max(hottest, *v); continue; }
+                if (!label.startsWith(QLatin1String("tccd"))) continue;
                 if (auto v = chipRead(c, f.path, &sources))
-                    t += SEP + QString(f.label).replace(QLatin1String("tccd"), QLatin1String("CCD")) + QStringLiteral(" %1°C").arg(*v / 1000.0, 0, 'f', 0);
+                    t += SEP + QString(label).replace(QLatin1String("tccd"), QLatin1String("CCD")) + QStringLiteral(" %1°C").arg(*v / 1000.0, 0, 'f', 0);
             }
             if (hottest >= 0) t += SEP + QStringLiteral("hottest core %1°C").arg(hottest / 1000.0, 0, 'f', 0);
             if (!chipCurrent(c)) continue;
@@ -414,7 +438,7 @@ static std::optional<PresentationReading> read_fans() {
     QMap<int, long long> rpmByIndex;
     QMap<int, NumericMetric> provenance;
     for (const Chip &c : std::as_const(cs)) {
-        if (!presentationHwmonAllowed(c)) continue;
+        if (c.fan.isEmpty() || !presentationHwmonAllowed(c)) continue;
         for (const Input &f : c.fan)
             if (!rpmByIndex.contains(f.index) || rpmByIndex.value(f.index) == 0)
                 if (auto rpm = chipRead(c, f.path, &sources); rpm && *rpm >= 0) {
@@ -473,7 +497,7 @@ static std::optional<PresentationReading> read_power() {
     Sources sources;
     QStringList l; QMap<QString, double> values; QList<NumericMetric> metrics;
     for (const Chip &c : chips()) {
-        if (!presentationHwmonAllowed(c)) continue;
+        if (c.power.isEmpty() || !presentationHwmonAllowed(c)) continue;
         for (const Input &f : c.power) {
             const auto key = QStringLiteral("power_%1_w").arg(c.name);
             // Text shows the first four reported rails; numeric API keeps the
@@ -725,15 +749,17 @@ QList<TemperatureSensor> temperatureSensors() {
     QHash<QString, int> sameName;
     for (const Chip &c : cs) ++sameName[c.name];
     for (const Chip &c : cs) {
+        if (c.temp.isEmpty()) continue;
         // hwmonN is renumbered at boot; the device it hangs off is not.
         QString device = c.canonical.section('/', 0, -2);
         if (device.endsWith(QLatin1String("/hwmon"))) device.chop(6);
         QString hardware = c.name;
         if (sameName.value(c.name) > 1) hardware += QStringLiteral(" (%1)").arg(device.section('/', -1));
         const bool readable = presentationHwmonAllowed(c);
-        for (const Input &f : c.temp) {
+        for (const auto &f : c.temp) {
+            const auto text = readable ? f.label().text : QString{};
             TemperatureSensor t{device + '/' + c.name + QStringLiteral("/temp") + QString::number(f.index), hardware,
-                                f.text.isEmpty() ? QStringLiteral("temp%1").arg(f.index) : f.text, std::nullopt};
+                                text.isEmpty() ? QStringLiteral("temp%1").arg(f.index) : text, std::nullopt};
             if (readable)
                 if (auto v = chipRead(c, f.path)) t.celsius = *v / 1000.0;
             out.append(t);

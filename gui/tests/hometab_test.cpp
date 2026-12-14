@@ -1099,6 +1099,68 @@ struct BatteryHistoryTest {
     }
 };
 
+static void testHwmonLocks() {
+    QTemporaryDir root;
+    CHECK(root.isValid());
+    sysinfo::testHwmon = root.path();
+    auto put = [&](const QString &name, QByteArray bytes) {
+        QFile f(root.filePath(name));
+        CHECK(QDir().mkpath(QFileInfo(f).absolutePath()));
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+    };
+    put("hwmon0/name", "nvme");
+    put("hwmon0/temp1_input", "41000");
+    put("hwmon1/name", "k10temp");
+    put("hwmon1/temp1_input", "77000");
+    put("hwmon1/temp1_label", "Tccd1");
+    put("hwmon1/temp2_input", "0");
+    put("hwmon1/temp2_label", "Tctl");
+    put("hwmon2/name", "fixture");
+    put("hwmon2/fan1_input", "1200");
+    put("hwmon3/name", "amdgpu");
+    put("hwmon3/device/class", "0x030000");
+    put("hwmon3/device/power/runtime_status", "suspended");
+    put("hwmon3/temp1_input", "55000");
+    // No writers: opening any of these would stall until the test timeout.
+    const auto gpuLabel = QFile::encodeName(root.filePath("hwmon3/temp1_label"));
+    CHECK(::mkfifo(gpuLabel.constData(), 0600) == 0);
+    CHECK(::mkfifo(QFile::encodeName(root.filePath("hwmon2/fan1_label")).constData(), 0600) == 0);
+
+    const auto pipe = QFile::encodeName(root.filePath("hwmon0/temp1_label"));
+    CHECK(::mkfifo(pipe.constData(), 0600) == 0);
+    auto nvme = std::async(std::launch::async, sysinfo::storage);
+    int writer = -1;
+    until([&] {
+        writer = ::open(pipe.constData(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        return writer >= 0;
+    });
+    auto cpu = std::async(std::launch::async, sysinfo::cpuTempC);
+    auto fans = std::async(std::launch::async, sysinfo::fans);
+    auto display = std::async(std::launch::async, sysinfo::cpuTemp);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    const bool directReady = cpu.wait_until(deadline) == std::future_status::ready;
+    const bool fansReady = fans.wait_until(deadline) == std::future_status::ready;
+    const bool displayReady = display.wait_until(deadline) == std::future_status::ready;
+    CHECK(::write(writer, "Composite", 9) == 9);
+    ::close(writer);
+    CHECK(nvme.get().value_or("").contains("41"));
+    CHECK(cpu.get() == 0.);
+    CHECK(fans.get().value_or("").contains("1200"));
+    CHECK(display.get().value_or("").contains("CCD1 77"));
+    CHECK(directReady && fansReady && displayReady);
+
+    // No second writer: inventory must reuse the NVMe label. GPU label
+    // access must be deferred until runtime PM allows it.
+    const auto sensors = sysinfo::temperatureSensors();
+    CHECK(sensors.size() == 4 && sensors.first().name == "Composite");
+    CHECK(!sensors.last().celsius && sensors.last().name == "temp1");
+    CHECK(QFile::remove(gpuLabel));
+    put("hwmon3/temp1_label", "edge");
+    put("hwmon3/device/power/runtime_status", "active");
+    const auto awake = sysinfo::temperatureSensors();
+    CHECK(awake.last().name == "edge" && awake.last().celsius == 55.);
+}
+
 static void testDiscoveryLocks() {
     QTemporaryDir root;
     CHECK(root.isValid());
@@ -1134,6 +1196,7 @@ int main(int argc, char **argv) {
     else if (app.arguments().contains("--battery-live")) BatteryHistoryTest::live();
     else if (app.arguments().contains("--history")) BatteryHistoryTest::run(false);
     else if (app.arguments().contains("--retry")) BatteryHistoryTest::run(true);
+    else if (app.arguments().contains("--hwmon-locks")) testHwmonLocks();
     else if (app.arguments().contains("--locks")) testDiscoveryLocks();
     else if (app.arguments().contains("--quick-panel")) HomeTabTest::quickPanel();
     else if (app.arguments().contains("--sensor-lifetime")) {
