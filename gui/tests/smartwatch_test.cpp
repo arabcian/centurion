@@ -11,6 +11,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
+#include <grp.h>
+#include <cerrno>
 
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, #x); std::abort(); } } while (false)
 
@@ -20,6 +22,36 @@ static int probes;
 static std::atomic<int> writes{};
 static QSemaphore entered, release;
 static std::atomic<bool> responsive{};
+
+namespace smartgroups {
+enum class Mode { Primary, Supplementary, Ordinary, CountError, FillError, LookupError, Retry, Slow };
+static Mode mode = Mode::Primary;
+static QSemaphore started, resume;
+static std::atomic<int> calls{};
+gid_t getgid() { return mode == Mode::Supplementary || mode == Mode::Ordinary ? 1000 : 10; }
+int getgroups(int size, gid_t *ids) {
+    CHECK(QThread::currentThread() != QCoreApplication::instance()->thread());
+    if (mode == Mode::CountError) return -1;
+    if (!size) return mode == Mode::Primary ? 0 : 1;
+    if (mode == Mode::FillError) return -1;
+    ids[0] = mode == Mode::Supplementary ? 20 : 1001;
+    return 1;
+}
+int getgrnam_r(const char *name, group *entry, char *, size_t bytes, group **result) {
+    ++calls;
+    *result = nullptr;
+    if (mode == Mode::Slow && calls == 1) {
+        started.release();
+        CHECK(resume.tryAcquire(1, 3000));
+    }
+    if (mode == Mode::Retry && bytes < 2048) return ERANGE;
+    const bool wheel = QByteArray(name) == "wheel";
+    if (wheel && mode == Mode::Supplementary) return 0;
+    entry->gr_gid = wheel ? 10 : 20;
+    *result = entry;
+    return mode == Mode::LookupError ? EIO : 0;
+}
+}
 
 namespace privileged {
 QString helperPath(const QString &name) { return name; }
@@ -42,7 +74,7 @@ RecordResult record(const QJsonArray &) {
     ++writes;
     entered.release();
     responsive = release.tryAcquire(1, 1500);
-    return {RecordStatus::Saved, {}};
+    return {RecordStatus::Saved, {"test alert"}};
 }
 }
 
@@ -61,6 +93,64 @@ int main(int argc, char **argv) {
     auto *pool = QThreadPool::globalInstance();
     pool->setMaxThreadCount(1);
     const privileged::Result ok{true, {{"ok", true}, {"disks", QJsonArray{QJsonObject{}}}}, {}};
+    if (argc == 2 && !app.arguments().contains("--daily")) {
+        using namespace smartgroups;
+        SmartWatch::setAutomaticSampling(true);
+        SmartWatch watcher(nullptr);
+        auto tick = [&] { CHECK(QMetaObject::invokeMethod(watcher.findChild<QTimer *>(), "timeout")); };
+        auto drain = [&] {
+            CHECK(pool->waitForDone(3000));
+            QCoreApplication::processEvents();
+        };
+        std::atomic<int> reads{};
+        smart::readHistory = [&] { ++reads; return QJsonObject{}; };
+        if (app.arguments().contains("--groups")) {
+            for (auto test : {Mode::Ordinary, Mode::Primary, Mode::Supplementary, Mode::Retry,
+                              Mode::CountError, Mode::FillError, Mode::LookupError}) {
+                const bool allowed = test == Mode::Primary || test == Mode::Supplementary || test == Mode::Retry;
+                mode = test;
+                reads = calls = 0;
+                tick();
+                drain();
+                CHECK(bool(reply) == allowed && reads == int(allowed));
+                if (test == Mode::Retry) CHECK(calls == 2);
+                if (reply) std::exchange(reply, {})({});
+            }
+        } else if (app.arguments().contains("--session")) {
+            mode = Mode::Slow;
+            pool->setMaxThreadCount(2);
+            tick();
+            CHECK(started.tryAcquire(1, 3000));
+            SmartWatch::setAutomaticSampling(false);
+            SmartWatch::setAutomaticSampling(true);
+            tick();
+            resume.release();
+            drain();
+            CHECK(reply && probes == 1 && reads == 1);
+            tick();
+            drain();
+            CHECK(calls == 2);
+            std::exchange(reply, {})({});
+        } else {
+            CHECK(app.arguments().contains("--cancel"));
+            int alerts = 0, manual = 0;
+            QObject::connect(&watcher, &SmartWatch::alert, [&] { ++alerts; });
+            for (bool share : {false, true}) {
+                SmartWatch::setAutomaticSampling(true);
+                tick();
+                drain();
+                CHECK(reply);
+                if (share) smart::requestSample(&app, [&](const auto &, const auto &) { ++manual; });
+                SmartWatch::setAutomaticSampling(false);
+                release.release();
+                std::exchange(reply, {})(ok);
+                drain();
+                CHECK(alerts == 0 && writes == int(share) && manual == int(share));
+            }
+            CHECK(probes == 2);
+        }
+        return 0;
+    }
     if (app.arguments().contains("--daily")) {
         SmartWatch::setAutomaticSampling(true);
         SmartWatch watcher(nullptr);

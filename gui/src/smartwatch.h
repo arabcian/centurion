@@ -66,8 +66,7 @@ private:
     void check();
     void schedule();
     void startSample();
-    struct Session {};
+    struct Session : QObject { bool busy = false; };
     std::shared_ptr<Session> session_;
     QTimer *timer_;
-    bool busy_ = false;
 };

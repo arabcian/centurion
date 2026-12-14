@@ -6,7 +6,7 @@ p=(src/'smartpage.cpp').read_text(); h=(src/'smarthistory.cpp').read_text(); w=(
 assert 'all.constBegin()' in p and 'all.constEnd()' in p
 assert 'disks.constBegin()' in h and 'disks.constEnd()' in h
 assert all('.cbegin()' not in s and '.cend()' not in s for s in (p,h,w))
-assert 'smart::requestSample(this' in p and 'smart::requestSample(this' in w
+assert 'smart::requestSample(this' in p and 'smart::requestSample(session_.get()' in w
 assert w.count('"smart_json"')==1 and 'privileged::runUntilExit' in w
 assert 'flight.active = false;' in w and 'if (flight.active)' in w and 'if (w.owner) w.callback' in w
 assert '!smart::automaticSamplingEnabled()' in w and '"health/smartAutomaticSampling"), false' in h

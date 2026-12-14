@@ -12,6 +12,19 @@
 #include <algorithm>
 #include <vector>
 
+// Exercise the same membership logic with deterministic NSS results in tests.
+namespace smartgroups {
+#ifdef CENTURION_SMART_TEST
+int getgroups(int, gid_t *);
+gid_t getgid();
+int getgrnam_r(const char *, group *, char *, size_t, group **);
+#else
+using ::getgid;
+using ::getgroups;
+using ::getgrnam_r;
+#endif
+}
+
 namespace {
 constexpr int CHECK_EVERY_MS = 60 * 60 * 1000;
 constexpr int FIRST_CHECK_MS = 60 * 1000;
@@ -31,27 +44,24 @@ SamplingPreference &samplingPreference() {
 QString todayIso() { return QDate::currentDate().toString(Qt::ISODate); }
 // Only a wheel/sudo admin gets the helper without a password, so only they get the unattended sample.
 bool adminAtMachine() {
-#ifdef CENTURION_SMART_TEST
-    return true;
-#else
-    const int count = getgroups(0, nullptr);
-    std::vector<gid_t> gids(static_cast<size_t>(std::max(count, 0)));
-    // A size-zero getgroups call returns a count rather than filling storage.
-    // Never turn that count or a failed read into zero-initialized group IDs.
-    const int filled = count > 0 ? getgroups(count, gids.data()) : 0;
-    gids.resize(filled >= 0 && filled <= count ? static_cast<size_t>(filled) : 0);
-    gids.push_back(getgid());
+    const int count = smartgroups::getgroups(0, nullptr);
+    if (count < 0) return false;
+    std::vector<gid_t> gids(static_cast<size_t>(count));
+    // Do not authorize unattended work from a partial or changed group list.
+    if (count && smartgroups::getgroups(count, gids.data()) != count) return false;
+    gids.push_back(smartgroups::getgid());
     for (const char *name : {"wheel", "sudo"}) {
         group entry{}, *g = nullptr;
         std::vector<char> buf(1024);
-        while (getgrnam_r(name, &entry, buf.data(), buf.size(), &g) == ERANGE) {
-            if (buf.size() >= 1024 * 1024) return false;
+        for (;;) {
+            const int error = smartgroups::getgrnam_r(name, &entry, buf.data(), buf.size(), &g);
+            if (!error) break;
+            if (error != ERANGE || buf.size() >= 1024 * 1024) return false;
             buf.resize(buf.size() * 2);
         }
         if (g && std::find(gids.begin(), gids.end(), g->gr_gid) != gids.end()) return true;
     }
     return false;
-#endif
 }
 
 struct Waiter {
@@ -151,8 +161,8 @@ void SmartWatch::schedule() {
 }
 
 void SmartWatch::check() {
-    if (busy_ || !session_ || !smart::automaticSamplingEnabled()) return;
-    busy_ = true;
+    if (!session_ || session_->busy || !smart::automaticSamplingEnabled()) return;
+    session_->busy = true;
     const std::weak_ptr<Session> session = session_;
     const auto generation = samplingPreference().savedGeneration;
     QThreadPool::globalInstance()->start([self = QPointer<SmartWatch>(this), session, generation] {
@@ -162,11 +172,11 @@ void SmartWatch::check() {
             due = history && history->value(QStringLiteral("sampled")).toString() != todayIso();
         }
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, session, generation, due] {
-            if (!self) return;
+            if (!self || session.expired()) return;
             // A manual sample may have completed while we read the old file.
-            if (!due || session.expired() || generation != samplingPreference().savedGeneration ||
+            if (!due || generation != samplingPreference().savedGeneration ||
                 !smart::automaticSamplingEnabled()) {
-                self->busy_ = false;
+                self->session_->busy = false;
                 return;
             }
             self->startSample();
@@ -175,8 +185,10 @@ void SmartWatch::check() {
 }
 
 void SmartWatch::startSample() {
-    smart::requestSample(this, [this](const privileged::Result &r, const smart::RecordResult &result) {
-        busy_ = false;
+    // Retiring this session drops only the automatic subscriber. A manual
+    // page sharing the same helper still gets its result and history.
+    smart::requestSample(session_.get(), [this](const privileged::Result &r, const smart::RecordResult &result) {
+        session_->busy = false;
         if (r.ok() && !result.alerts.isEmpty()) Q_EMIT alert(result.alerts);
     });
 }
