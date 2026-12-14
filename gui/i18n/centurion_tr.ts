@@ -33996,6 +33996,10 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <translation>Masaüstü ekran yakalamayı reddetti.</translation>
     </message>
     <message>
+        <source>app id not registered (%1): the desktop keeps the screen choice under the id it detects for this launch</source>
+        <translation>uygulama kimliği kaydedilemedi (%1): masaüstü ekran seçimini bu başlatmada algıladığı kimlikle saklıyor</translation>
+    </message>
+    <message>
         <source>Could not start gst-launch-1.0.</source>
         <translation>gst-launch-1.0 başlatılamadı.</translation>
     </message>

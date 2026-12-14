@@ -3,6 +3,7 @@
 
 #include <QDBusArgument>
 #include <QDBusConnection>
+#include <QDBusError>
 #include <QDBusMessage>
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <cstring>
 #include <fcntl.h>
+#include <utility>
 
 namespace {
 const QString Service = QStringLiteral("org.freedesktop.portal.Desktop");
@@ -88,7 +90,9 @@ QString refusal(uint code, const QVariantMap &results) {
 
 Q_DECLARE_METATYPE(PortalStream)
 
-ScreenPortal::ScreenPortal(QObject *parent) : QObject(parent) {
+ScreenPortal::ScreenPortal(QObject *parent)
+    : QObject(parent), busName_(QStringLiteral("centurion-screen-portal-%1").arg(quintptr(this), 0, 16)),
+      bus_(QDBusConnection::connectToBus(QDBusConnection::SessionBus, busName_)) {
     qDBusRegisterMetaType<PortalStream>();
     qDBusRegisterMetaType<PortalStreams>();
     consolelog::watch(&process_);
@@ -110,6 +114,17 @@ ScreenPortal::ScreenPortal(QObject *parent) : QObject(parent) {
 
 ScreenPortal::~ScreenPortal() {
     stop();
+    QDBusConnection::disconnectFromBus(busName_);
+}
+
+QDBusConnection &ScreenPortal::bus() {
+    if (!bus_.isConnected()) {
+        // Not up at login yet, or the connection was lost: a new one, whose first portal call is Register again.
+        QDBusConnection::disconnectFromBus(busName_);
+        bus_ = QDBusConnection::connectToBus(QDBusConnection::SessionBus, busName_);
+        registerAnswered_ = false;
+    }
+    return bus_;
 }
 
 bool ScreenPortal::toolFound() {
@@ -146,7 +161,7 @@ QString ScreenPortal::tokenPath() {
 
 void ScreenPortal::start() {
     if (state_ != State::Idle) return;
-    QDBusConnection bus = QDBusConnection::sessionBus();
+    QDBusConnection &bus = this->bus();
     if (!bus.isConnected()) {
         Q_EMIT failed(tr("There is no D-Bus session bus for the screen capture portal."), true);
         return;
@@ -155,14 +170,24 @@ void ScreenPortal::start() {
     partialFrame_.clear();
     errors_.clear();
     const quint64 epoch = ++epoch_;
-    // A host (non-Flatpak) app tells the portal its id first (xdg-desktop-portal 1.19+); the id is what the
-    // saved permission is kept under. Older portals take it from the desktop's app scope: the error is ignored.
+    // A host (non-Flatpak) app tells the portal its id first (xdg-desktop-portal 1.19+, which needs centurion.desktop
+    // installed); the id is what the saved permission is kept under. It is the first portal call on this object's
+    // connection; on a later start the portal refuses it (the id is already set), which changes nothing. Older
+    // portals take the id from the desktop's app scope. Either way the capture goes on.
     QDBusMessage reg = QDBusMessage::createMethodCall(Service, Object, QStringLiteral("org.freedesktop.host.portal.Registry"),
                                                       QStringLiteral("Register"));
     reg << QStringLiteral("centurion") << QVariantMap();
     auto *w = new QDBusPendingCallWatcher(bus.asyncCall(reg), this);
     connect(w, &QDBusPendingCallWatcher::finished, this, [this, epoch](QDBusPendingCallWatcher *w) {
         w->deleteLater();
+        // No portal at all is reported by CreateSession. Any other refusal of the first Register on this connection
+        // (a portal older than 1.19, no centurion.desktop) is noted once: the choice may then not be remembered.
+        const bool noPortal = w->isError() && w->error().type() == QDBusError::ServiceUnknown;
+        if (!noPortal && !std::exchange(registerAnswered_, true) && w->isError())
+            consolelog::append(consolelog::Kind::Note, QStringLiteral("screen portal"),
+                               tr("app id not registered (%1): the desktop keeps the screen choice under the id it "
+                                  "detects for this launch")
+                                   .arg(w->error().message()));
         if (epoch != epoch_) return;
         request(QStringLiteral("CreateSession"), {},
                 {{QStringLiteral("session_handle_token"), QStringLiteral("centurionscreen%1").arg(++serial)}},
@@ -182,7 +207,7 @@ void ScreenPortal::start() {
 void ScreenPortal::stop() {
     state_ = State::Idle;
     ++epoch_;
-    QDBusConnection bus = QDBusConnection::sessionBus();
+    QDBusConnection &bus = bus_;
     for (auto it = pending_.cbegin(); it != pending_.cend(); ++it)
         bus.disconnect(Service, it.key(), RequestIface, QStringLiteral("Response"), this, ResponseSlot);
     pending_.clear();
@@ -208,7 +233,7 @@ void ScreenPortal::fail(const QString &error, bool retryable) {
 /// Portal request: the answer comes as a Response signal on a request object whose path is known in
 /// advance, so the signal is connected before the call (no race with a fast portal).
 void ScreenPortal::request(const QString &method, QVariantList args, QVariantMap options, Reply then) {
-    QDBusConnection bus = QDBusConnection::sessionBus();
+    QDBusConnection &bus = bus_;
     const QString token = QStringLiteral("centurionscreen%1").arg(++serial);
     options.insert(QStringLiteral("handle_token"), token);
     args << options;
@@ -223,14 +248,14 @@ void ScreenPortal::request(const QString &method, QVariantList args, QVariantMap
     connect(w, &QDBusPendingCallWatcher::finished, this, [this, path](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         if (!w->isError()) return;
-        QDBusConnection::sessionBus().disconnect(Service, path, RequestIface, QStringLiteral("Response"), this, ResponseSlot);
+        bus_.disconnect(Service, path, RequestIface, QStringLiteral("Response"), this, ResponseSlot);
         if (const Reply r = pending_.take(path)) r(~0u, {{QStringLiteral("error"), w->error().message()}});
     });
 }
 
 void ScreenPortal::onResponse(uint code, const QVariantMap &results) {
     const QString path = message().path();
-    QDBusConnection::sessionBus().disconnect(Service, path, RequestIface, QStringLiteral("Response"), this, ResponseSlot);
+    bus_.disconnect(Service, path, RequestIface, QStringLiteral("Response"), this, ResponseSlot);
     if (const Reply r = pending_.take(path)) r(code, results);
 }
 
@@ -275,7 +300,7 @@ void ScreenPortal::openRemote(uint node) {
     QDBusMessage m = QDBusMessage::createMethodCall(Service, Object, Iface, QStringLiteral("OpenPipeWireRemote"));
     m << QVariant::fromValue(QDBusObjectPath(session_)) << QVariantMap();
     const quint64 epoch = epoch_;
-    auto *w = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(m), this);
+    auto *w = new QDBusPendingCallWatcher(bus_.asyncCall(m), this);
     connect(w, &QDBusPendingCallWatcher::finished, this, [this, epoch, node](QDBusPendingCallWatcher *w) {
         w->deleteLater();
         if (epoch != epoch_) return;

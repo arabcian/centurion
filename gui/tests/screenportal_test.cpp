@@ -7,9 +7,11 @@
 #include <QDBusAbstractAdaptor>
 #include <QDBusArgument>
 #include <QDBusConnection>
+#include <QDBusContext>
 #include <QDBusMessage>
 #include <QDBusMetaType>
 #include <QDBusObjectPath>
+#include <QDBusPendingCall>
 #include <QDBusUnixFileDescriptor>
 #include <QDir>
 #include <QElapsedTimer>
@@ -85,8 +87,10 @@ const QDBusArgument &operator>>(const QDBusArgument &a, FakeStream &s) {
     return a;
 }
 
-/// What a portal does for the calls of ScreenPortal. The client under test is this process's own
-/// session-bus connection; the fake answers on its own, so every call really travels through the bus.
+/// What a portal does for the calls of ScreenPortal. The fake answers on a connection of its own, so every
+/// call really travels through the bus. Like xdg-desktop-portal it settles a connection's app id at the
+/// connection's first portal call: Register's id when Register comes first, otherwise the detected one
+/// (none here, as for a program started from a terminal); a later Register is refused.
 class FakePortal;
 
 class FakeSession : public QObject {
@@ -100,7 +104,7 @@ private:
     FakePortal *portal_;
 };
 
-class FakePortal : public QObject {
+class FakePortal : public QObject, protected QDBusContext {
     Q_OBJECT
 public:
     explicit FakePortal(QDBusConnection bus) : bus_(bus), session_(this) {}
@@ -108,18 +112,38 @@ public:
     // What the next Start does.
     uint startCode = 0;
     QString grantToken;
-    // What was asked.
+    // What was asked. `appId` is the app id the last screen-cast session was created under.
     QString appId;
+    QHash<QString, QString> idOf;  // caller's unique name → its app id
     QStringList calls;
     QHash<QString, QVariantMap> options;
     QString startParent;
     int closed = 0;
 
-    static QString sender() { return QDBusConnection::sessionBus().baseService().mid(1).replace('.', '_'); }
+    /// The caller, as the portal puts it into request and session paths.
+    QString sender() const { return message().service().mid(1).replace('.', '_'); }
 
-    void registerApp(const QString &id) { appId = id; }
+    /// The app id of the calling connection, settled at its first portal call.
+    QString callerId() {
+        const QString caller = message().service();
+        if (!idOf.contains(caller)) idOf.insert(caller, QString());
+        return idOf.value(caller);
+    }
+
+    void registerApp(const QString &id) {
+        if (idOf.contains(message().service())) {
+            sendErrorReply(QStringLiteral("org.freedesktop.portal.Error.Failed"),
+                           QStringLiteral("Connection already associated with an application ID"));
+            return;
+        }
+        idOf.insert(message().service(), id);
+    }
+
+    /// Any other portal call of the caller (Qt reading the colour scheme, for one).
+    void touch() { callerId(); }
 
     QDBusObjectPath createSession(const QVariantMap &o) {
+        appId = callerId();
         const QString path = QStringLiteral("/org/freedesktop/portal/desktop/session/") + sender() + '/'
             + o.value(QStringLiteral("session_handle_token")).toString();
         if (!sessionPath_.isEmpty()) bus_.unregisterObject(sessionPath_);
@@ -127,7 +151,10 @@ public:
         bus_.registerObject(path, &session_, QDBusConnection::ExportAllSlots);
         return respond(QStringLiteral("CreateSession"), o, 0, {{QStringLiteral("session_handle"), path}});
     }
-    QDBusObjectPath selectSources(const QVariantMap &o) { return respond(QStringLiteral("SelectSources"), o, 0, {}); }
+    QDBusObjectPath selectSources(const QVariantMap &o) {
+        callerId();
+        return respond(QStringLiteral("SelectSources"), o, 0, {});
+    }
     QDBusObjectPath start(const QString &parent, const QVariantMap &o) {
         startParent = parent;
         QVariantMap results;
@@ -174,6 +201,20 @@ public:
     explicit RegistryAdaptor(FakePortal *portal) : QDBusAbstractAdaptor(portal), portal_(portal) {}
 public Q_SLOTS:
     void Register(const QString &appId, const QVariantMap &) { portal_->registerApp(appId); }
+private:
+    FakePortal *portal_;
+};
+
+class SettingsAdaptor : public QDBusAbstractAdaptor {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.Settings")
+public:
+    explicit SettingsAdaptor(FakePortal *portal) : QDBusAbstractAdaptor(portal), portal_(portal) {}
+public Q_SLOTS:
+    QDBusVariant Read(const QString &, const QString &) {
+        portal_->touch();
+        return QDBusVariant(0u);
+    }
 private:
     FakePortal *portal_;
 };
@@ -293,6 +334,7 @@ exit ${CENTURION_TEST_INSPECT:-0}
     QDBusConnection srv = QDBusConnection::connectToBus(QDBusConnection::SessionBus, QStringLiteral("fake-portal"));
     FakePortal fake(srv);
     new RegistryAdaptor(&fake);
+    new SettingsAdaptor(&fake);
     new ScreenCastAdaptor(&fake);
     CHECK(srv.registerObject(QStringLiteral("/org/freedesktop/portal/desktop"), &fake, QDBusConnection::ExportAdaptors));
     CHECK(srv.registerService(QStringLiteral("org.freedesktop.portal.Desktop")));
@@ -309,8 +351,23 @@ exit ${CENTURION_TEST_INSPECT:-0}
         QFile::remove(dir + "/gst.json");
     };
 
-    // 2. First run: no token to give. Persistence is asked for, the token that comes back is kept (owner only),
-    // and the stream of the remote's descriptor reaches the child intact.
+    // The application's shared connection has used the portal before any screen effect (Qt reads the colour
+    // scheme): its app id is settled, and a Register sent there would be refused.
+    {
+        QDBusMessage read = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.portal.Desktop"),
+                                                           QStringLiteral("/org/freedesktop/portal/desktop"),
+                                                           QStringLiteral("org.freedesktop.portal.Settings"), QStringLiteral("Read"));
+        read << QStringLiteral("org.freedesktop.appearance") << QStringLiteral("color-scheme");
+        // Asynchronous: the fake answers from this thread's event loop.
+        QDBusPendingCall pending = QDBusConnection::sessionBus().asyncCall(read);
+        CHECK(waitFor([&] { return pending.isFinished(); }));
+        CHECK(!pending.isError());
+        CHECK(fake.idOf.value(QDBusConnection::sessionBus().baseService(), QStringLiteral("?")).isEmpty());
+    }
+
+    // 2. First run: no token to give. The session is created under the registered app id all the same (the portal
+    // calls use a connection whose first portal call is Register). Persistence is asked for, the token that comes
+    // back is kept (owner only), and the stream of the remote's descriptor reaches the child intact.
     reset();
     fake.grantToken = QStringLiteral("T1");
     portal.start();
@@ -353,8 +410,26 @@ exit ${CENTURION_TEST_INSPECT:-0}
     portal.start();
     CHECK(waitFor([&] { return frameCount >= 1; }));
     CHECK(fake.options.value("SelectSources").value("restore_token").toString() == QLatin1String("T1"));
+    CHECK(fake.appId == QLatin1String("centurion"));  // the second Register was refused; the id stays
     CHECK(readToken() == QLatin1String("T2"));
     portal.stop();
+
+    // 3b. A new ScreenPortal (the next launch) registers again on a connection of its own: the same app id, so the
+    // token saved by the previous one is honoured.
+    {
+        reset();
+        ScreenPortal next;
+        int nextFrames = 0;
+        QObject::connect(&next, &ScreenPortal::frame, &next, [&](const QImage &) { ++nextFrames; });
+        fake.grantToken = QStringLiteral("T2b");
+        next.start();
+        CHECK(waitFor([&] { return nextFrames >= 1; }));
+        CHECK(fake.appId == QLatin1String("centurion"));
+        CHECK(fake.options.value("SelectSources").value("restore_token").toString() == QLatin1String("T2"));
+        CHECK(readToken() == QLatin1String("T2b"));
+        next.stop();
+        writeToken(QStringLiteral("T2"));
+    }
 
     // 4. A portal that grants no persistence returns no token: the spent one is removed, not kept.
     reset();
