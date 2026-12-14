@@ -1,3 +1,4 @@
+#include "historybarrier.h"
 // Unit test for the long-awake warning of DgpuUsage (dgpuusage.cpp). Plain asserts, like the other tests.
 // A fake sysfs device and a temporary XDG_STATE_HOME; time is driven by the caller.
 #include "../src/dgpuusage.h"
@@ -14,6 +15,19 @@
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
 
+struct DgpuWriteTest {
+    static void wait(DgpuUsage &u, bool dirty) {
+        QElapsedTimer timer;
+        timer.start();
+        while (u.writer_.busy() && timer.elapsed() < 4000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        CHECK(!u.writer_.busy());
+        CHECK((u.dirty_ > 0) == dirty);
+    }
+};
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QTemporaryDir state, dev;
@@ -29,14 +43,36 @@ int main(int argc, char **argv) {
     auto record = [](DgpuUsage &u, int i) {
         u.account({0, 1000LL * i, "suspended"}, true, 50, 1700000000000LL + i * 1000, i * 1000);
     };
+    if (app.arguments().contains("--writer")) {
+        for (bool block : {false, true}) {
+            DgpuUsage u(dev.path(), {});
+            for (int i = 0; i < 10; ++i) record(u, i);
+            CHECK(historytest::probe(block, [&] { record(u, 10); }));
+        }
+        for (bool closeImmediately : {false, true}) {
+            CHECK(QFile::remove(DgpuUsage::file()));
+            {
+                DgpuUsage u(dev.path(), {});
+                for (int i = 0; i < 10; ++i) record(u, i);
+                historytest::duringWrite([&] { record(u, 10); }, [&] { record(u, 11); });
+                if (!closeImmediately) DgpuWriteTest::wait(u, true);
+            }
+            QFile saved(DgpuUsage::file());
+            CHECK(saved.open(QIODevice::ReadOnly));
+            CHECK(saved.readAll().contains("\"asleep_ms\":11000"));
+        }
+        return failures ? 1 : 0;
+    }
     {
         DgpuUsage u(dev.path(), {});
         QFile blocker(parent);
         CHECK(blocker.open(QIODevice::WriteOnly));
         blocker.close();
         for (int i = 0; i <= 10; ++i) record(u, i);
+        DgpuWriteTest::wait(u, true);
         CHECK(blocker.remove());
         record(u, 11);
+        DgpuWriteTest::wait(u, false);
         QFile saved(DgpuUsage::file());
         CHECK(saved.open(QIODevice::ReadOnly));
         if (saved.isOpen()) CHECK(saved.readAll().contains("\"asleep_ms\":11000"));

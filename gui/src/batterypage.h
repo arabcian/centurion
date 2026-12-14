@@ -14,6 +14,7 @@
 // One sysfs read per minute (status); on battery a few more. Intervals that span a suspend are not
 // counted here (sleep drain is on the Sleep page). The advice rules are in batteryadvice.h.
 #include "sensorincarnation.h"
+#include "historywriter.h"
 #include <QElapsedTimer>
 #include <QJsonObject>
 #include <QWidget>
@@ -71,6 +72,7 @@ private:
     void accountCharger(double sec, bool full);
     void closeDrain();
     void setLongLife();
+    void resetScenes();
     void save();
     void refreshNow(const sysinfo::BatteryState &battery);
     void requestDisplay();
@@ -108,6 +110,7 @@ private:
     qint64 acWall_ = 0, acMono_ = 0;
     Drain drain_;
     QElapsedTimer mono_;
+    HistoryWriter writer_;
     int dirty_ = 0;
     DgpuUsage *usage_ = nullptr;  // dGPU awake time, sampled from the same tick (Health → dGPU power)
 };

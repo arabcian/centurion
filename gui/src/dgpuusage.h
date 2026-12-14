@@ -12,6 +12,7 @@
 // Overview's Rust side (centurion-helpers overview::dgpu_usage) turns these sums into the page's numbers.
 // A stretch that stays awake on battery for LONG_AWAKE_MS (10 minutes) emits longAwake once; nothing is stored for it.
 #include "sensorincarnation.h"
+#include "historywriter.h"
 #include <QJsonObject>
 #include <QObject>
 #include <functional>
@@ -49,6 +50,9 @@ Q_SIGNALS:
     void longAwake(qint64 minutes, const QString &holders);
 
 private:
+#ifdef CENTURION_DGPU_TEST
+    friend struct DgpuWriteTest;
+#endif
     void onWake(qint64 unixSec);
     void setHolders(qint64 unixSec, const QString &who);
     QString holdersOfWake(qint64 unixSec) const;
@@ -62,6 +66,7 @@ private:
     double prevWh_ = -1;
     QString prevStatus_;
     bool historyLoaded_ = false;
+    HistoryWriter writer_;
     int dirty_ = 0;
     qint64 streakStart_ = 0;  // wall-clock ms the current awake stretch on battery began; 0 = none
     bool warned_ = false;     // longAwake was emitted for this stretch

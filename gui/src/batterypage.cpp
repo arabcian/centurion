@@ -25,7 +25,6 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QSaveFile>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -43,7 +42,6 @@ namespace sysinfo { extern QString testPower; }
 static constexpr int TICK_MS = 60000, NOW_MS = 5000;
 static constexpr qint64 MAX_GAP_MS = 10 * 60 * 1000;  // a longer gap between samples is not counted
 static constexpr qint64 SUSPEND_SLACK_MS = 5000;      // wall clock ahead of the monotonic one = the machine slept
-static constexpr qint64 HISTORY_LIMIT = 1 << 20;
 static constexpr int MAX_DAYS = 730;
 static constexpr int SAVE_EVERY = 10;                 // ticks
 static constexpr int FULL_PERCENT = 98;               // "at full charge" for the charger history
@@ -86,9 +84,9 @@ static std::optional<QJsonObject> readHistory(const QString &path) {
     }
     if (!QFileInfo(path).isFile()) return std::nullopt;
     QFile f(path);
-    if (!f.open(QIODevice::ReadOnly) || f.size() >= HISTORY_LIMIT) return std::nullopt;
-    const auto bytes = f.read(HISTORY_LIMIT);
-    if (f.error() != QFile::NoError || bytes.size() >= HISTORY_LIMIT || !f.atEnd()) return std::nullopt;
+    if (!f.open(QIODevice::ReadOnly) || f.size() >= HistoryWriter::limit) return std::nullopt;
+    const auto bytes = f.read(HistoryWriter::limit);
+    if (f.error() != QFile::NoError || bytes.size() >= HistoryWriter::limit || !f.atEnd()) return std::nullopt;
     const auto doc = QJsonDocument::fromJson(bytes);
     if (!doc.isObject()) return std::nullopt;
     const auto data = doc.object();
@@ -173,10 +171,7 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     auto *reset = new QPushButton(tr("Reset scene statistics"));
     connect(reset, &QPushButton::clicked, this, [this] {
         if (QMessageBox::question(this, tr("Battery"), tr("Forget the per-scene battery statistics? The capacity history is kept.")) != QMessageBox::Yes) return;
-        data_.remove(QStringLiteral("scenes"));
-        prevValid_ = false;
-        save();
-        refreshTables();
+        resetScenes();
     });
     row->addWidget(reset);
     root->addLayout(row);
@@ -266,7 +261,10 @@ void BatteryPage::recordUsbEvent(const QString &summary, const QString &stamp, c
     usbEvents_->show();
 }
 
-BatteryPage::~BatteryPage() { if (dirty_) save(); }
+BatteryPage::~BatteryPage() {
+    if (!historyLoaded_) return;
+    writer_.close(file(), data_, dirty_ != 0);
+}
 
 void BatteryPage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
@@ -543,19 +541,25 @@ void BatteryPage::setLongLife() {
                     });
 }
 
+void BatteryPage::resetScenes() {
+    data_.remove(QStringLiteral("scenes"));
+    prevValid_ = false;
+    save();
+    refreshTables();
+}
+
 void BatteryPage::save() {
     if (!historyLoaded_) return;
-    const QByteArray bytes = QJsonDocument(data_).toJson(QJsonDocument::Compact);
-    QSaveFile f(file());
-    if (bytes.size() >= HISTORY_LIMIT || !QDir().mkpath(QFileInfo(file()).absolutePath()) ||
-        !f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit()) {
-        dirty_ = SAVE_EVERY; // retry on the next tick, including while charging
-        historyWarning_->setText(tr("Battery history could not be saved. Changes are in memory and will be retried."));
-        historyWarning_->show();
-        return;
-    }
+    // Count changes after submission. Completion must never clear them.
     dirty_ = 0;
-    historyWarning_->hide();
+    writer_.save(file(), data_, [this](bool ok, bool again) {
+        if (again) return save();
+        if (!ok) {
+            dirty_ = SAVE_EVERY;
+            historyWarning_->setText(tr("Battery history could not be saved. Changes are in memory and will be retried."));
+        }
+        historyWarning_->setVisible(!ok);
+    });
 }
 
 void BatteryPage::refreshNow(const sysinfo::BatteryState &b) {

@@ -1,3 +1,4 @@
+#include "historybarrier.h"
 #include "../src/scenes.h"
 #include "../src/smartpage.h"
 #include "../src/overviewpage.h"
@@ -895,6 +896,7 @@ struct BatteryHistoryTest {
         CHECK(pool->waitForDone(3000));
         delete gone;
         QApplication::processEvents();
+        until([&] { return !page.writer_.busy(); });
         QFile saved(BatteryPage::file());
         CHECK(saved.open(QIODevice::ReadOnly));
         const auto cap = QJsonDocument::fromJson(saved.readAll()).object()["capacity"].toArray();
@@ -1033,6 +1035,35 @@ struct BatteryHistoryTest {
         sysinfo::testReader = {};
     }
 
+    static void writer() {
+        QTemporaryDir root;
+        CHECK(root.isValid() && qputenv("XDG_STATE_HOME", root.path().toUtf8()));
+        CHECK(qputenv("CENTURION_PGO_TRAIN", "1"));
+        for (bool block : {false, true}) {
+            BatteryPage page;
+            CHECK(historytest::probe(block, [&] { page.save(); }));
+        }
+        for (bool closeImmediately : {false, true}) {
+            {
+                BatteryPage page;
+                page.data_["scenes"] = QJsonObject{{"old", QJsonObject{}}};
+                page.data_["capacity"] = QJsonArray{QJsonObject{{"full", 71}}};
+                historytest::duringWrite([&] { page.save(); }, [&] {
+                    page.resetScenes();
+                    page.accountCharger(60, false);
+                });
+                if (!closeImmediately) until([&] { return !page.writer_.busy(); });
+            }
+            QFile file(BatteryPage::file());
+            CHECK(file.open(QIODevice::ReadOnly));
+            const auto data = QJsonDocument::fromJson(file.readAll()).object();
+            CHECK(!data.contains("scenes"));
+            CHECK(data["capacity"].toArray().size() == 1);
+            const auto today = QDate::currentDate().toString(Qt::ISODate);
+            CHECK(data["ac_days"].toObject()[today].toObject()["ac"].toInt() == (closeImmediately ? 120 : 60));
+        }
+    }
+
     static void run(bool retry) {
         QTemporaryDir root;
         CHECK(root.isValid());
@@ -1047,11 +1078,13 @@ struct BatteryHistoryTest {
             blocker.close();
             page.data_["marker"] = 42;
             page.save();
+            until([&] { return !page.writer_.busy(); });
             CHECK(page.dirty_ > 0 && !page.historyWarning_->isHidden());
             CHECK(blocker.remove());
             sysinfo::testPower = root.path();
             page.tick();
             until([&] { return !page.historyPending_; });
+            until([&] { return !page.writer_.busy(); });
             CHECK(page.dirty_ == 0 && page.historyWarning_->isHidden());
             QFile saved(path);
             CHECK(saved.open(QIODevice::ReadOnly));
@@ -1086,6 +1119,7 @@ struct BatteryHistoryTest {
             CHECK(page.historyWarning_->isHidden());
             page.data_["oversize"] = QString(1 << 20, 'x');
             page.save();
+            until([&] { return !page.writer_.busy(); });
             CHECK(page.dirty_ > 0);
             CHECK(history.open(QIODevice::ReadOnly));
             CHECK(history.readAll() == original);
@@ -1244,6 +1278,7 @@ int main(int argc, char **argv) {
     else if (app.arguments().contains("--minute")) BatteryHistoryTest::minute();
     else if (app.arguments().contains("--battery-live")) BatteryHistoryTest::live();
     else if (app.arguments().contains("--history")) BatteryHistoryTest::run(false);
+    else if (app.arguments().contains("--writer")) BatteryHistoryTest::writer();
     else if (app.arguments().contains("--retry")) BatteryHistoryTest::run(true);
     else if (app.arguments().contains("--hwmon-names")) testHwmonNames();
     else if (app.arguments().contains("--hwmon-locks")) testHwmonLocks();

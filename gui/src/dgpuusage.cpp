@@ -9,7 +9,6 @@
 #include <QJsonDocument>
 #include <QMetaObject>
 #include <QPointer>
-#include <QSaveFile>
 #include <QThreadPool>
 
 #include <algorithm>
@@ -17,7 +16,6 @@
 #include <cerrno>
 #include <sys/stat.h>
 
-static constexpr qint64 HISTORY_LIMIT = 1 << 20;
 static constexpr int SAVE_EVERY = 10;            // samples (about ten minutes)
 static constexpr int MAX_DAYS = 400;
 static constexpr int MAX_WAKES = 200;
@@ -49,9 +47,9 @@ DgpuUsage::DgpuUsage(const QString &dev, std::function<QString(const QString &)>
     }
     if (!S_ISREG(st.st_mode)) return;
     QFile f(file());
-    if (!f.open(QIODevice::ReadOnly) || f.size() >= HISTORY_LIMIT) return;
-    const auto bytes = f.read(HISTORY_LIMIT);
-    if (f.error() != QFile::NoError || bytes.size() >= HISTORY_LIMIT || !f.atEnd()) return;
+    if (!f.open(QIODevice::ReadOnly) || f.size() >= HistoryWriter::limit) return;
+    const auto bytes = f.read(HistoryWriter::limit);
+    if (f.error() != QFile::NoError || bytes.size() >= HistoryWriter::limit || !f.atEnd()) return;
     const auto doc = QJsonDocument::fromJson(bytes);
     if (!doc.isObject()) return;
     const auto data = doc.object();
@@ -62,7 +60,11 @@ DgpuUsage::DgpuUsage(const QString &dev, std::function<QString(const QString &)>
     historyLoaded_ = true;
 }
 
-DgpuUsage::~DgpuUsage() { if (dirty_) save(); }
+DgpuUsage::~DgpuUsage() {
+    if (!historyLoaded_) return;
+    if (dirty_) data_[QStringLiteral("version")] = 1;
+    writer_.close(file(), data_, dirty_ != 0);
+}
 
 void DgpuUsage::sample(bool onBattery, double energyWh, qint64 wall, qint64 mono) {
     account(readCounters(dev_.path), onBattery, energyWh, wall, mono);
@@ -195,12 +197,10 @@ void DgpuUsage::setHolders(qint64 unixSec, const QString &who) {
 void DgpuUsage::save() {
     if (!historyLoaded_) return;
     data_[QStringLiteral("version")] = 1;
-    const auto bytes = QJsonDocument(data_).toJson(QJsonDocument::Compact);
-    QSaveFile f(file());
-    if (bytes.size() >= HISTORY_LIMIT || !QDir().mkpath(QFileInfo(file()).absolutePath()) ||
-        !f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit()) {
-        dirty_ = SAVE_EVERY; // retry even if this was an immediate wake/holder save
-        return;
-    }
+    // Count changes after submission. Completion must never clear them.
     dirty_ = 0;
+    writer_.save(file(), data_, [this](bool ok, bool again) {
+        if (again) return save();
+        if (!ok) dirty_ = SAVE_EVERY;
+    });
 }
