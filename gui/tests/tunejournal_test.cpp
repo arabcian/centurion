@@ -1,11 +1,100 @@
+#include "../src/tuneoutcome.h"
 #include "../src/tunejournal.h"
 #include <QCoreApplication>
 #include <QTemporaryDir>
 #include <QFile>
 #include <cstdlib>
 static void check(bool b) { if (!b) std::abort(); }
+static QJsonObject match(const QString &key) {
+    return {{"key",key},{"ok",true},{"written",1},{"readback_expected",1},
+            {"readback_matched",1},{"readback_missing",0},{"mismatch_count",0}};
+}
+
+static void applyEvidence() {
+    const QJsonObject values{{"cpu.epp","performance"},{"vm.swappiness",60}};
+    const auto a = match("cpu.epp"), b = match("vm.swappiness");
+    QJsonObject reply{{"ok",true},{"results",QJsonArray{a,b}}};
+    const auto good = tuneoutcome::applied(reply,values);
+    check(good.verified && good.confirmed.size()==2 && good.written==2);
+    auto mismatch = a;
+    mismatch["readback_matched"]=0;
+    mismatch["mismatch_count"]=1;
+    mismatch["mismatch"]=QJsonArray{"clamped"};
+    for (const auto &rows : {QJsonArray{a,mismatch,b}, QJsonArray{mismatch,a,b}, QJsonArray{a,a,b}, QJsonArray{b}}) {
+        reply["results"]=rows;
+        const auto result = tuneoutcome::applied(reply,values);
+        check(!result.verified && result.confirmed==QSet<QString>{"vm.swappiness"});
+    }
+    reply["results"]=QJsonArray{a,b};
+    reply["approval_omitted_keys"]=QJsonArray{"cpu.epp"};
+    check(tuneoutcome::applied(reply,values).confirmed==QSet<QString>{"vm.swappiness"});
+    reply["ok"]=false;
+    check(tuneoutcome::applied(reply,values).confirmed.isEmpty());
+}
+
+static void restoreEvidence() {
+    auto a = match("cpu.epp");
+    a["restored"]=1;
+    QJsonObject summary{{"restored",1},{"errors",QJsonArray{}},{"per_key",QJsonArray{a}}};
+    QJsonObject reply{{"ok",true},{"results",QJsonArray{summary}},{"snapshot",QJsonObject{{"keys",1}}},
+                      {"applied",QJsonArray{a}},{"failed",QJsonArray{}}};
+    check(tuneoutcome::restored(reply).confirmed.contains("cpu.epp"));
+    check(tuneoutcome::confirmedDefaults(reply)==QSet<QString>{"cpu.epp"});
+    reply["snapshot"]=QJsonObject{{"keys",2}};
+    check(tuneoutcome::confirmedDefaults(reply).isEmpty());
+    reply["applied"]=QJsonArray{a,a};
+    check(tuneoutcome::confirmedDefaults(reply).isEmpty());
+    for (const auto &field : {"per_key","errors","restored"}) {
+        auto bad = summary;
+        bad.remove(field);
+        reply["results"]=QJsonArray{bad};
+        check(!tuneoutcome::restored(reply).verified);
+    }
+    summary["restored"]=2;
+    reply["results"]=QJsonArray{summary};
+    check(!tuneoutcome::restored(reply).verified);
+    summary["per_key"]=QJsonArray{a,a};
+    reply["results"]=QJsonArray{summary};
+    check(!tuneoutcome::restored(reply).verified);
+    summary["per_key"]=QJsonArray{};
+    summary["restored"]=0;
+    reply["results"]=QJsonArray{summary};
+    check(tuneoutcome::restored(reply).verified);
+    summary["deferred"]=1;
+    reply["results"]=QJsonArray{summary};
+    check(!tuneoutcome::restored(reply).verified);
+}
+
+static void sceneEvidence() {
+    const QJsonObject irq{{"key","irq.nvme"},{"refused",1}};
+    const QJsonObject shadow{{"key","cpu.epp"},{"controlled_by","global"},{"skipped","controlled"}};
+    QJsonObject reply{{"ok",true},{"results",QJsonArray{irq,shadow}}};
+    const auto irqOnly = tuneoutcome::scene(reply,"omitted");
+    check(irqOnly.accepted && irqOnly.exceptions.isEmpty() && irqOnly.irqNotes.size()==1);
+    reply["ok"]=false;
+    reply["applied"]=false;
+    check(tuneoutcome::scene(reply,"omitted").accepted);
+    reply["state_error"]="disk full";
+    check(!tuneoutcome::scene(reply,"omitted").accepted);
+    reply.remove("state_error");
+    reply["applied"]=true;
+    check(!tuneoutcome::scene(reply,"omitted").accepted);
+    reply["applied"]=false;
+    reply["restored"]=QJsonObject{{"deferred",1}};
+    reply["approval_omitted_keys"]=QJsonArray{"cpu.boost"};
+    reply["results"]=QJsonArray{irq,QJsonObject{{"key","vm.swappiness"},{"mismatch_count",2},
+        {"mismatch",QJsonArray{"clamped"}},{"readback_missing",1}}};
+    const auto partial = tuneoutcome::scene(reply,"omitted");
+    check(partial.accepted && partial.exceptions.size()==3 && partial.irqNotes.size()==1);
+    check(partial.exceptions.first().contains("1 additional mismatch") && partial.exceptions.first().contains("1 readbacks missing"));
+    check(!tuneoutcome::scene(QJsonObject{{"ok",false},{"error","unapproved"}},"omitted").accepted);
+}
+
 int main(int argc, char **argv) {
     QCoreApplication app(argc,argv);
+    applyEvidence();
+    restoreEvidence();
+    sceneEvidence();
     QTemporaryDir dir; check(dir.isValid()); const auto path=dir.filePath("journal.json");
     QJsonObject record{{"id","one"},{"reply","pending"},{"requested",QJsonObject{{"cpu.epp","performance"}}}};
     check(tunejournal::store(path,record,false));

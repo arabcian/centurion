@@ -22,6 +22,7 @@
 #include "tuningviewstate.h"
 #include "workspacestate.h"
 #include "tunejournal.h"
+#include "tuneoutcome.h"
 #include "privileged.h"
 #include "inteltab.h"
 #include "ryzentab.h"
@@ -4281,47 +4282,26 @@ void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, 
     if (validPresetName(preset)) req["preset"] = preset;
     if (requireVerified) req["require_verified"] = true;
     runOp(req, tr("Apply"), [this, values](const QJsonObject &res) {
-        int written = 0, skipped = 0, refused = 0;
-        int notStuck = 0;
-        QStringList errors, mismatched;
-        for (const auto &v : res.value("results").toArray()) {
-            const QJsonObject o = v.toObject();
-            written += o.value("written").toInt();
-            refused += o.value("refused").toInt();
-            if (o.contains("skipped")) ++skipped;
-            if (!o.value("ok").toBool()) errors << o.value("key").toString() + ": " + o.value("error").toString();
-            notStuck += o.value("mismatch_count").toInt();
-            for (const QJsonValue &m : o.value("mismatch").toArray()) mismatched << o.value("key").toString() + ": " + m.toString();
-        }
-        QString msg = tr("Applied: %1 file(s) written").arg(written);
-        if (skipped) msg += tr(", %1 not available").arg(skipped);
+        const auto result = tuneoutcome::applied(res, values);
+        QString msg = tr("Applied: %1 file(s) written").arg(result.written);
+        if (result.skipped) msg += tr(", %1 not available").arg(result.skipped);
         const auto omitted = res.value("approval_omitted_keys").toArray();
         if (!omitted.isEmpty()) msg += tr(" · %1 setting(s) omitted from the approved copy").arg(omitted.size());
-        if (refused) msg += tr(", %1 refused by the kernel (IRQ/PCI, expected)").arg(refused);
+        if (result.refused) msg += tr(", %1 refused by the kernel (IRQ/PCI, expected)").arg(result.refused);
         if (res.contains(QStringLiteral("guard")))
             msg += tr(" · pressure guard watching %1 memory/writeback setting(s) for %2 s")
                        .arg(res.value("guard").toObject().value("keys").toArray().size()).arg(res.value("guard").toObject().value("seconds").toInt());
-        if (!mismatched.isEmpty()) msg += tr(" · %1 value(s) did not stick").arg(notStuck);
-        bool verified = !res.value("results").toArray().isEmpty() && res.value("ok").toBool();
-        QSet<QString> covered;
-        for (const auto &v : res.value("results").toArray()) {
-            const auto receipt = v.toObject(); const auto key = receipt.value("key").toString();
-            verified &= !key.isEmpty() && values.contains(key) && !covered.contains(key) && tunejournal::status(receipt) == tunereceipt::Status::Match;
-            covered.insert(key);
-        }
-        verified &= covered.size() == values.size() && omitted.isEmpty();
+        if (result.notStuck > 0) msg += tr(" · %1 value(s) did not stick").arg(result.notStuck);
+        const bool verified = result.verified;
+        // Clear only unambiguous matches, before opening any modal dialogs.
+        for (const auto &key : result.confirmed)
+            if (Row *r = row(key)) r->touched = false;
         if (!verified) msg += tr(" · not fully verified");
         showStatus(msg, verified ? theme::OK : theme::WARN, 10000);
-        if (!errors.isEmpty()) QMessageBox::warning(this, tr("Apply"), tr("Some settings failed:\n\n%1").arg(errors.join('\n')));
-        if (!mismatched.isEmpty())
+        if (!result.errors.isEmpty()) QMessageBox::warning(this, tr("Apply"), tr("Some settings failed:\n\n%1").arg(result.errors.join('\n')));
+        if (!result.mismatches.isEmpty())
             QMessageBox::warning(this, tr("Apply"), tr("Written, but read back differently half a second later (the kernel clamped them, "
-                                 "or firmware / another tool changed them):\n\n%1").arg(mismatched.join('\n')));
-        // Preserve drafts whose result is skipped, missing, partial or mismatched.
-        for (const auto &v : res.value("results").toArray()) {
-            const auto receipt = v.toObject();
-            if (res.value("ok").toBool() && values.contains(receipt.value("key").toString()) && tunejournal::status(receipt) == tunereceipt::Status::Match)
-                if (Row *r = row(receipt.value("key").toString())) r->touched = false;
-        }
+                                 "or firmware / another tool changed them):\n\n%1").arg(result.mismatches.join('\n')));
     });
 }
 
@@ -4344,13 +4324,8 @@ void OptimizeTab::revertRow(const QString &key) {
     runOp({{"op", "restore_keys"}, {"keys", QJsonArray{key}}}, tr("Restore"),
           [this, key](const QJsonObject &res) {
               if (Row *r = row(key)) {
-                  const auto rows = res.value("results").toArray();
-                  bool matched = false;
-                  if (!rows.isEmpty()) for (const auto &v : rows.at(0).toObject().value("per_key").toArray()) {
-                      const auto o = v.toObject();
-                      if (o.value("key").toString() == key && tunejournal::status(o) == tunereceipt::Status::Match) matched = true;
-                  }
-                  if (res.value("ok").toBool() && matched) {
+                  const auto result = tuneoutcome::restored(res);
+                  if (result.confirmed.size() == 1 && result.confirmed.contains(key)) {
                       r->touched = false; showStatus(tr("Restore reported: %1 (not independently verified)").arg(r->label), theme::MUTED);
                   } else showStatus(tr("Restore not fully confirmed."),theme::WARN);
               }
@@ -4367,12 +4342,12 @@ void OptimizeTab::restoreAll(bool confirm) {
         if (QMessageBox::question(this, tr("Restore originals"), msg) != QMessageBox::Yes) return;
     }
     runOp({{"op", "restore"}}, tr("Restore"), [this](const QJsonObject &res) {
-        const auto rows = res.value("results").toArray();
-        const QJsonObject r = rows.isEmpty() ? QJsonObject{} : rows.at(0).toObject();
-        if (res.value("ok").toBool() && r.value("deferred").toInt() == 0 && r.value("restored").isDouble())
-            for (Row &x : rows_) x.touched = false;
-        showStatus(tr("Restore reported %1 file(s); deferred: %2.").arg(r.value("restored").toInt()).arg(r.value("deferred").toInt()),
-            res.value("ok").toBool() && r.value("deferred").toInt() == 0 && r.value("restored").isDouble() ? theme::MUTED : theme::WARN);
+        const auto result = tuneoutcome::restored(res);
+        if (result.verified)
+            for (Row &x : rows_) if (result.confirmed.contains(x.key)) x.touched = false;
+        QString message = tr("Restore reported %1 file(s); deferred: %2.").arg(result.restored).arg(result.deferred);
+        if (!result.verified) message += tr(" · not fully verified");
+        showStatus(message, result.verified ? theme::MUTED : theme::WARN);
     });
 }
 
@@ -4409,13 +4384,9 @@ void OptimizeTab::returnToBootDefaults() {
     runOp({{"op", "restore_defaults"}}, title, [this](const QJsonObject &res) {
         if (!res.contains("snapshot")) { showStatus(tr("Restore not fully confirmed."),theme::WARN); return; }
         const QJsonArray failed = res.value("failed").toArray();
-        const auto applied = res.value("applied").toArray();
-        bool verified = res.value("ok").toBool() && !applied.isEmpty() && failed.isEmpty();
-        for (const auto &v : applied) verified &= tunejournal::status(v.toObject()) == tunereceipt::Status::Match;
-        const auto results = res.value("results").toArray();
-        const auto restore = results.isEmpty() ? QJsonObject{} : results.at(0).toObject();
-        verified &= restore.value("errors").isArray() && restore.value("errors").toArray().isEmpty() && restore.value("deferred").toInt() == 0;
-        if (verified) for (Row &x : rows_) x.touched = false;
+        const auto confirmed = tuneoutcome::confirmedDefaults(res);
+        const bool verified = !confirmed.isEmpty();
+        for (Row &x : rows_) if (confirmed.contains(x.key)) x.touched = false;
         if (failed.isEmpty()) {
             showStatus(tr("Boot defaults: %1 file(s) written. Scenes are paused. %2").arg(res.value("written").toInt()).arg(verified ? tr("Checked values matched at helper readback") : tr("Not fully verified")), verified ? theme::MUTED : theme::WARN, 10000);
             return;
@@ -4555,7 +4526,7 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
             if (r.json.contains("state")) state_ = r.json.value("state").toObject();
             if (r.json.contains("boot")) boot_ = r.json.value("boot").toObject();
             if (then) then(r.json);
-            if (!r.ok() && r.json.value("results").toArray().isEmpty())
+            if (!r.ok() && (r.json.value("state_error").isString() || r.json.value("results").toArray().isEmpty()))
                 QMessageBox::critical(this, what, r.message().isEmpty() ? tr("unknown error") : r.message());
         }
         updateStateBanner();

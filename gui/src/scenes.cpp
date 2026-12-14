@@ -6,6 +6,7 @@
 #include "profileverify.h"
 #include "scenerules.h"
 #include "sceneoutcome.h"
+#include "tuneoutcome.h"
 #include "sceneplanfields.h"
 #include "fwattrtab.h"
 #include "hometab.h"
@@ -1807,7 +1808,11 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             QJsonObject req{{"op", "apply_scene_preset"}, {"preset", QJsonValue::Null}};
             auto run = [this, done, c](const QJsonObject &rq) {
                 privileged::runUntilExit(privileged::helperPath("tune-profile-helper"), rq, this, [this, done, c](const privileged::Result &r) {
-                    if (r.reached && r.json.value("game_active").toBool()) {
+                    if (!r.reached || r.json.value("state_error").isString()) {
+                        done(false, r.message());
+                        return;
+                    }
+                    if (r.json.value("game_active").toBool()) {
                         if (!deferSceneTuning(transactionId_, c.kind == Choice::Profile ? c.name : QString())) {
                             done(false, QStringLiteral("could not save deferred optimizations for this scene"));
                             return;
@@ -1816,46 +1821,19 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                                                   "this scene's preset is applied when the last game closes"));
                         return;
                     }
-                    QString msg = c.kind == Choice::Reset ? QStringLiteral("originals restored") : "'" + c.name + "'";
-                    // IRQ steering (irq.affinity, irq.nvme, ...) often cannot be applied (managed IRQs, a driver that
-                    // refuses a mask): it is listed, but never makes the scene partial or failed.
-                    QStringList exceptions, irqNotes;
-                    auto note = [&exceptions, &irqNotes](const QString &key, const QString &why) {
-                        (key.startsWith(QLatin1String("irq.")) ? irqNotes : exceptions) << key + QStringLiteral(": ") + why;
-                    };
-                    for (const QJsonValue &v : r.json.value("results").toArray()) {
-                        const auto row=v.toObject(); const QString key=row.value("key").toString(); QStringList reasons;
-                        if (row.value("controlled_by").toString().isEmpty() && !row.value("skipped").toString().isEmpty()) reasons << row.value("skipped").toString();
-                        if (!row.value("error").toString().isEmpty()) reasons << row.value("error").toString();
-                        if (row.value("refused").toInt()>0) reasons << QStringLiteral("%1 refused writes").arg(row.value("refused").toInt());
-                        if (row.value("mismatch_count").toInt()>0) reasons << QStringLiteral("%1 value(s) did not stick").arg(row.value("mismatch_count").toInt());
-                        if (row.value("readback_missing").toInt()>0) reasons << QStringLiteral("%1 readbacks missing").arg(row.value("readback_missing").toInt());
-                        const auto mismatches=row.value("mismatch").toArray();
-                        for(const auto &m:mismatches) reasons << m.toString();
-                        if(row.value("mismatch_count").toInt()>mismatches.size()) reasons << QStringLiteral("%1 additional mismatch details not included by helper").arg(row.value("mismatch_count").toInt()-mismatches.size());
-                        if(!reasons.isEmpty()) note(key, reasons.join(QStringLiteral("; ")));
-                    }
-                    const auto restore = r.json.value("restored").toObject();
-                    for (const QJsonValue &v : restore.value("errors").toArray()) {
-                        const auto row = v.toObject();
-                        note(row.value("key").toString(), row.value("error").toString());
-                    }
-                    if (const int n = restore.value("deferred").toInt(); n > 0)
-                        exceptions << QStringLiteral("%1 obsolete settings could not be restored yet").arg(n);
-                    for (const auto &key : r.json.value("approval_omitted_keys").toArray())
-                        note(key.toString(), tr("omitted from the approved preset"));
-                    if (!exceptions.isEmpty()) {
-                        incomplete_ = true;
-                        stepDisposition_ = QStringLiteral("partial");
-                        msg += QStringLiteral("\n") + exceptions.join(QLatin1Char('\n'));
-                    }
-                    if (!irqNotes.isEmpty()) msg += QStringLiteral("\nIRQ steering not applied (not counted as a failure):\n") + irqNotes.join(QLatin1Char('\n'));
-                    // The helper attempted the preset (per-key results) but some knobs did not stick: that is a partial
-                    // scene, already listed above — not a failed one (not every optimization knob matters). IRQ steering
-                    // alone never fails it either.
-                    if (!r.ok() && !(r.reached && r.json.value("results").isArray() && !(exceptions.isEmpty() && irqNotes.isEmpty()))) {
+                    const auto result = tuneoutcome::scene(r.json, tr("omitted from the approved preset"));
+                    QString msg = c.kind == Choice::Reset ? QStringLiteral("restore originals") : "'" + c.name + "'";
+                    if (!result.exceptions.isEmpty())
+                        msg += QStringLiteral("\n") + result.exceptions.join(QLatin1Char('\n'));
+                    if (!result.irqNotes.isEmpty())
+                        msg += QStringLiteral("\nIRQ steering not applied (not counted as a failure):\n") + result.irqNotes.join(QLatin1Char('\n'));
+                    if (!result.accepted) {
                         done(false, r.message() + QStringLiteral("\n") + msg);
                         return;
+                    }
+                    if (!result.exceptions.isEmpty()) {
+                        incomplete_ = true;
+                        stepDisposition_ = QStringLiteral("partial");
                     }
                     done(true, msg);
                 }, 120000, {}, trackedCpuLease_);

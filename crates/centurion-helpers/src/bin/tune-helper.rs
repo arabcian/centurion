@@ -1093,6 +1093,9 @@ fn record_lock_outcome(out: &mut Value, stale: Value, save_error: Option<String>
     }
     if !stale.is_null() && out.is_object() { out["stale_game_released"] = stale; }
     if let Some(e) = save_error {
+        // Per-key warnings (notably managed IRQs) must never mask a failed
+        // state commit in clients that accept partially applied scenes.
+        out["state_error"] = json!(e);
         out["ok"] = json!(false);
         out["error"] = json!(e);
     }
@@ -2190,6 +2193,12 @@ mod tests {
         record_lock_outcome(&mut save_failed, Value::Null, Some("state save failed".into()));
         assert!(save_failed.get("no_write_reason").is_none());
         assert_eq!(save_failed["error"], "state save failed");
+        assert_eq!(save_failed["state_error"], save_failed["error"]);
+        let mut partial = json!({"ok":true, "applied":true, "results":[{"key":"irq.nvme","refused":1}]});
+        record_lock_outcome(&mut partial, Value::Null, Some("disk full".into()));
+        assert_eq!(partial["ok"], false);
+        assert_eq!(partial["state_error"], "disk full");
+        assert_eq!(partial["results"][0]["refused"], 1);
     }
 
     #[test]
