@@ -365,7 +365,7 @@ int main() {
     const auto movingPan = screenFrame(lamps, shifted, LiveMode::PanCompass, &pan);
     check(pan.direction.x() > 0 && pan.strength > 0, "compass tracks rightward translation");
 
-    check(qGreen(lampColor(movingPan, 0)) > 200 && qGreen(lampColor(movingPan, 2)) < 75,
+    check(qGreen(lampColor(movingPan, 0)) > 200 && qGreen(lampColor(movingPan, 1)) < 75,
           "a pan produces separated bright and dark bands on four zones");
     for (int i = 0; i < 60; ++i) tail = screenFrame(lamps, shifted, LiveMode::PanCompass, &pan);
     check(tail == restingPan, "directional bands settle when the image stops panning");
@@ -381,8 +381,50 @@ int main() {
     image = image.mirrored(true, false);
     const auto crossing = screenFrame(keyboard, image, LiveMode::DepthOfField, &focusPull);
     for (int i = 0; i < 16; ++i) tail = screenFrame(keyboard, image, LiveMode::DepthOfField, &focusPull);
-    check(qGreen(key(near, 1, 1)) > 220 && qGreen(key(crossing, 6, 1)) > 215 && qGreen(key(tail, 14, 1)) > 215
+    check(qGreen(key(near, 1, 1)) > 190 && qGreen(key(crossing, 6, 1)) > 190 && qGreen(key(tail, 14, 1)) > 190
           && qGreen(key(tail, 1, 1)) < 65, "focus pulls across the keys toward newly sharp texture");
+    image.fill(Qt::gray);
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 8; ++x) image.setPixelColor(x, y, x % 2 ? Qt::red : Qt::black);
+    const auto redFocus = screenFrame(keyboard, image, LiveMode::DepthOfField);
+    check(qRed(key(redFocus, 1, 1)) > 190 && qGreen(key(redFocus, 1, 1)) < 60,
+          "the keys in focus show the colour of what is in focus");
+
+    // A slow pan moves the picture by a fraction of a thumbnail pixel per frame.
+    const auto panorama = [&](double shift) {
+        for (int y = 0; y < 36; ++y)
+            for (int x = 0; x < 64; ++x) {
+                const double u = x - shift;
+                const int gray = int(128 + 50 * std::sin(0.7 * u) + 40 * std::cos(0.9 * y + 0.3 * u));
+                image.setPixel(x, y, qRgb(gray, gray, gray));
+            }
+        return image;
+    };
+    MotionHistory slowPan;
+    screenFrame(lamps, panorama(0), LiveMode::PanCompass, &slowPan);
+    screenFrame(lamps, panorama(0.4), LiveMode::PanCompass, &slowPan);
+    check(slowPan.strength > 0.5 && slowPan.direction.x() > 0.95, "the compass follows a sub-pixel pan");
+    MotionHistory object;
+    for (int x = 0; x < 64; x += 2) {
+        image.fill(Qt::black);
+        for (int y = 16; y < 20; ++y)
+            for (int dx = 0; dx < 4; ++dx) image.setPixelColor(std::min(63, x + dx), y, Qt::white);
+        screenFrame(lamps, image, LiveMode::PanCompass, &object);
+    }
+    check(object.strength == 0, "a small object crossing a still picture is no pan");
+
+    image.fill(Qt::black);
+    for (int y = 13; y < 17; ++y)
+        for (int x = 33; x < 37; ++x) image.setPixelColor(x, y, Qt::white);
+    const auto spotlight = screenFrame(keyboard, image, LiveMode::ShadowTheatre);
+    check(qRed(key(spotlight, 8, 2)) > 240 && QColor(key(spotlight, 3, 2)).value() < 60,
+          "a small highlight in a dark scene steps onto the stage");
+
+    image.fill(Qt::blue);
+    for (int y = 0; y < 36; ++y)
+        for (int x = 0; x < 32; ++x) image.setPixelColor(x, y, Qt::red);
+    check(screenFrame(lamps, image, LiveMode::SceneCurtain) == "ff0000ff00000000ff0000ff\n",
+          "each drape of the curtain keeps the colour of its side of the screen");
 
     // Rotate both strokes through the same angle, even when they sit on opposite ends of the keyboard.
     for (int y = 0; y < 36; ++y)

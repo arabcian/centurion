@@ -509,72 +509,6 @@ static QRgb keySample(const QImage &pixels, const QPointF &point) {
     return vivid(qRgb(red / 16, green / 16, blue / 16));
 }
 
-static void trackScreen(LiveMode mode, const QImage &pixels, MotionHistory &state) {
-    if (mode != LiveMode::PanCompass && mode != LiveMode::SceneCurtain) return;
-    const double ticks = std::clamp(state.seconds, 0.0, 0.5) / EffectTick;
-    const QImage previous = std::exchange(state.previous, pixels);
-    if (mode == LiveMode::PanCompass) {
-        state.strength *= decay(0.83, ticks);
-        if (state.strength < 1.0 / 255) state.strength = 0;
-        state.drift = std::fmod(state.drift + 0.08 * state.strength * ticks, 1.0);
-        if (previous.isNull() || pixels == previous) return;
-        // Measure translation in a common interior window so every candidate sees the same area.
-        const auto error = [&](int dx, int dy) {
-            int sum = 0;
-            for (int y = 5; y < 31; y += 2)
-                for (int x = 5; x < 59; x += 2)
-                    sum += colorDistance(pixels.pixel(x, y), previous.pixel(x - dx, y - dy));
-            return sum;
-        };
-        const int still = error(0, 0);
-        int best = still;
-        QPointF offset;
-        for (int dy = -4; dy <= 4; ++dy) {
-            for (int dx = -4; dx <= 4; ++dx) {
-                const int score = error(dx, dy) + 12 * (std::abs(dx) + std::abs(dy));
-                if (score < best) {
-                    best = score;
-                    offset = QPointF(dx, dy);
-                }
-            }
-        }
-        if (still - best > std::max(240, still / 4)) {
-            const QPointF unit = offset / std::hypot(offset.x(), offset.y());
-            state.direction = state.strength > 0.1 ? state.direction * 0.45 + unit * 0.55 : unit;
-            state.strength = std::max(state.strength, std::min(1.0, (still - best) / 2400.0));
-        }
-        return;
-    }
-
-    std::array<int, 3> sum{};
-    int change = 0, left = 0, right = 0;
-    for (int y = 0; y < 36; y += 2) {
-        for (int x = 0; x < 64; x += 2) {
-            const QRgb pixel = pixels.pixel(x, y);
-            sum[0] += qRed(pixel);
-            sum[1] += qGreen(pixel);
-            sum[2] += qBlue(pixel);
-            (x < 32 ? left : right) += qGray(pixel);
-            if (previous.isNull()) continue;
-            const QRgb old = previous.pixel(x, y);
-            change += colorDistance(pixel, old) > 38;
-        }
-    }
-    constexpr int samples = 32 * 18;
-    const QRgb color = vivid(qRgb(sum[0] / samples, sum[1] / samples, sum[2] / samples));
-    if (previous.isNull()) {
-        state.scene = color;
-    } else if (change > samples * 0.45 && state.curtain >= 0.55) {
-        state.curtainFrom = state.scene;
-        state.scene = color;
-        state.curtainFromRight = right > left;
-        state.curtain = 0;
-    } else {
-        state.scene = mix(state.scene, color, approach(0.15, ticks));
-        state.curtain = std::min(1.0, state.curtain + 0.10 * ticks);
-    }
-}
-
 // The picture's leading colour at AmbientLevel, like light spilling from the screen: keys a screen
 // effect leaves dark glow in it. Coloured pixels lead; a grey picture gives a neutral glow.
 static QRgb sceneAmbient(const QImage &pixels) {
@@ -669,12 +603,174 @@ static QRgb emberColor(double heat) {
     return mix(amber, qRgb(255, 242, 187), (heat - 0.78) / 0.22);
 }
 
+// The mean luminance (0..1) of a box of thumbnail pixels, clipped to the picture.
+static double boxLevel(const QImage &pixels, int left, int top, int right, int bottom) {
+    left = std::max(left, 0);
+    top = std::max(top, 0);
+    right = std::min(right, pixels.width());
+    bottom = std::min(bottom, pixels.height());
+    int sum = 0;
+    for (int y = top; y < bottom; ++y) {
+        const auto *line = reinterpret_cast<const QRgb *>(pixels.constScanLine(y));
+        for (int x = left; x < right; ++x) sum += qGray(line[x]);
+    }
+    return sum / (255.0 * std::max(1, (right - left) * (bottom - top)));
+}
+
+using Luma = std::array<float, 64 * 36>;
+
+// Luminance softened by a 3x3 box, so a sub-pixel shift changes it smoothly.
+static Luma softLuma(const QImage &pixels) {
+    Luma raw, soft;
+    for (int y = 0; y < 36; ++y) {
+        const auto *line = reinterpret_cast<const QRgb *>(pixels.constScanLine(y));
+        for (int x = 0; x < 64; ++x) raw[y * 64 + x] = qGray(line[x]) / 255.0f;
+    }
+    for (int y = 0; y < 36; ++y) {
+        for (int x = 0; x < 64; ++x) {
+            float sum = 0;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx)
+                    sum += raw[std::clamp(y + dy, 0, 35) * 64 + std::clamp(x + dx, 0, 63)];
+            soft[y * 64 + x] = sum / 9;
+        }
+    }
+    return soft;
+}
+
+// Bilinear sample between thumbnail pixels.
+static double lumaAt(const Luma &luma, double x, double y) {
+    x = std::clamp(x, 0.0, 63.0);
+    y = std::clamp(y, 0.0, 35.0);
+    const int left = std::min(int(x), 62), top = std::min(int(y), 34);
+    const double fx = x - left, fy = y - top;
+    const float *p = &luma[top * 64 + left];
+    return std::lerp(std::lerp(p[0], p[1], fx), std::lerp(p[64], p[65], fx), fy);
+}
+
+// How far the whole picture moved since the previous one, in thumbnail pixels, when it moved as one
+// piece: a camera pan or a scrolled page. A moving object on a still background is no pan. A search
+// over whole pixels finds the coarse shift and Lucas-Kanade steps add the fraction, so the slow pans a
+// thumbnail sees as a fraction of a pixel per frame count too.
+static std::optional<QPointF> pictureShift(const QImage &pixels, const QImage &previous) {
+    const Luma now = softLuma(pixels), before = softLuma(previous);
+    // A common interior window, so every candidate compares the same area.
+    constexpr int left = 6, right = 58, top = 6, bottom = 30;
+    const auto error = [&](const QPointF &shift) {
+        double sum = 0;
+        for (int y = top; y < bottom; ++y)
+            for (int x = left; x < right; ++x)
+                sum += std::abs(now[y * 64 + x] - lumaAt(before, x - shift.x(), y - shift.y()));
+        return sum;
+    };
+    // A pan changes most of the picture; a small object leaves the rest as it was.
+    int changed = 0;
+    for (int y = top; y < bottom; ++y)
+        for (int x = left; x < right; ++x) changed += std::abs(now[y * 64 + x] - before[y * 64 + x]) > 0.01f;
+    if (changed < 0.2 * (right - left) * (bottom - top)) return {};
+    const double still = error({});
+    QPointF shift;
+    double best = still;
+    for (int dy = -5; dy <= 5; ++dy) {
+        for (int dx = -5; dx <= 5; ++dx) {
+            const double score = error(QPointF(dx, dy));
+            if (score < best) {
+                best = score;
+                shift = QPointF(dx, dy);
+            }
+        }
+    }
+    for (int step = 0; step < 3; ++step) {
+        // now(x) = before(x - shift - d) ≈ before(x - shift) - gradient·d: solve for d by least squares.
+        double xx = 0, xy = 0, yy = 0, xt = 0, yt = 0;
+        for (int y = top; y < bottom; ++y) {
+            for (int x = left; x < right; ++x) {
+                const double sx = x - shift.x(), sy = y - shift.y();
+                const double gx = (lumaAt(before, sx + 1, sy) - lumaAt(before, sx - 1, sy)) / 2;
+                const double gy = (lumaAt(before, sx, sy + 1) - lumaAt(before, sx, sy - 1)) / 2;
+                const double dt = now[y * 64 + x] - lumaAt(before, sx, sy);
+                xx += gx * gx;
+                xy += gx * gy;
+                yy += gy * gy;
+                xt += gx * dt;
+                yt += gy * dt;
+            }
+        }
+        const double det = xx * yy - xy * xy;
+        if (det <= 1e-6 * (xx + yy) * (xx + yy)) break;  // texture in one direction only
+        const QPointF d(-(yy * xt - xy * yt) / det, -(xx * yt - xy * xt) / det);
+        if (std::hypot(d.x(), d.y()) > 1) break;  // beyond the linear range: keep the search's answer
+        shift += d;
+    }
+    if (error(shift) > 0.5 * still) return {};
+    return shift;
+}
+
+// Bands across the keyboard on the pan compass.
+constexpr double PanBands = 1.5;
+
+static void trackScreen(LiveMode mode, const QImage &pixels, int columns, MotionHistory &state) {
+    if (mode != LiveMode::PanCompass && mode != LiveMode::SceneCurtain) return;
+    const double seconds = std::clamp(state.seconds, 0.0, 0.5);
+    const double ticks = seconds / EffectTick;
+    const bool fresh = state.previous.isNull() || pixels != state.previous;
+    const QImage previous = std::exchange(state.previous, pixels);
+    if (mode == LiveMode::PanCompass) {
+        state.unchanged += seconds;
+        state.strength *= decay(0.83, ticks);
+        if (state.strength < 1.0 / 255) state.strength = 0;
+        if (fresh && !previous.isNull()) {
+            const double elapsed = std::max(state.unchanged, EffectTick / 4);
+            state.unchanged = 0;
+            const auto shift = pictureShift(pixels, previous);
+            const double length = shift ? std::hypot(shift->x(), shift->y()) : 0;
+            if (length > 0.12) {
+                const QPointF unit = *shift / length;
+                const QPointF blend = state.strength > 0.1 ? state.direction * 0.45 + unit * 0.55 : unit;
+                state.direction = blend / std::max(1e-6, std::hypot(blend.x(), blend.y()));
+                state.speed = length / elapsed;
+                state.strength = std::max(state.strength, std::sqrt(std::min(1.0, state.speed / 16)));
+            }
+        }
+        // The bands travel with the picture, at most a band per third of a second.
+        state.drift = std::fmod(state.drift + std::min(PanBands * state.speed / 64, 3.0) * state.strength * seconds, 1.0);
+        return;
+    }
+
+    std::array<QRgb, 12> drapes{};
+    for (int x = 0; x < columns; ++x)
+        drapes[x] = sampleTile(pixels, {}, mode, x * 64 / columns, (x + 1) * 64 / columns, 0, 36).color;
+    int change = 0, left = 0, right = 0;
+    for (int y = 0; y < 36; y += 2) {
+        for (int x = 0; x < 64; x += 2) {
+            (x < 32 ? left : right) += qGray(pixels.pixel(x, y));
+            if (!previous.isNull()) change += colorDistance(pixels.pixel(x, y), previous.pixel(x, y)) > 38;
+        }
+    }
+    constexpr int samples = 32 * 18;
+    if (previous.isNull()) {
+        state.drapes = drapes;
+    } else if (change > samples * 0.45 && state.curtain >= 0.55) {
+        // A cut: the new shot's drapes are drawn across the old ones from the side it brightens.
+        state.drapesFrom = state.drapes;
+        state.drapes = drapes;
+        state.curtainFromRight = right > left;
+        state.curtain = 0;
+    } else {
+        for (int x = 0; x < columns; ++x) state.drapes[x] = mix(state.drapes[x], drapes[x], approach(0.15, ticks));
+        state.curtain = std::min(1.0, state.curtain + 0.10 * ticks);
+    }
+}
+
 QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode mode, MotionHistory *motion, std::optional<double> paletteTurns) {
     if (image.isNull()) return {};
     const auto pixels = image.scaled(64, 36, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
     const bool fourZones = layout.lamps.size() == 4;
-    const int columns = fourZones ? 4 : 8;
-    const int rows = fourZones || mode == LiveMode::ScreenEdge ? 1 : 4;
+    // Embers and focus follow details a key wide; glass panes span a few keys.
+    const bool fine = !fourZones && (mode == LiveMode::MotionEmbers || mode == LiveMode::DepthOfField);
+    const int columns = fourZones ? 4 : fine ? 16 : mode == LiveMode::StainedGlass || mode == LiveMode::SceneCurtain ? 12 : 8;
+    const int rows = fourZones || mode == LiveMode::ScreenEdge || mode == LiveMode::SceneCurtain ? 1
+        : fine || mode == LiveMode::StainedGlass ? 6 : 4;
     MotionHistory transient;
     MotionHistory &state = motion ? *motion : transient;
     if (state.mode != mode) {
@@ -683,19 +779,21 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
         state.seconds = seconds;
         state.mode = mode;
     }
-    trackScreen(mode, pixels, state);
-    ScreenTile tiles[4][8]{};
-    double sharpest = 0;
+    trackScreen(mode, pixels, columns, state);
+    std::array<ScreenTile, 96> tiles{};
+    double sharpest = 0, level = 0;
     QPointF focusTarget;
     const double ticks = std::clamp(state.seconds, 0.0, 0.5) / EffectTick;
     const double cooling = decay(0.85, ticks);
-    for (int y = 0; y < rows; ++y) {
+    // Keys that read the picture around themselves need no tiles.
+    const bool perKey = mode == LiveMode::PanCompass || mode == LiveMode::SceneCurtain
+        || (!fourZones && (mode == LiveMode::InkContour || mode == LiveMode::ScreenEdge || mode == LiveMode::ShadowTheatre));
+    for (int y = 0; y < rows && !perKey; ++y) {
         for (int x = 0; x < columns; ++x) {
-            if (mode == LiveMode::PanCompass || mode == LiveMode::SceneCurtain
-                || (mode == LiveMode::InkContour && !fourZones)) continue;
-            auto &tile = tiles[y][x];
+            auto &tile = tiles[y * columns + x];
             tile = sampleTile(pixels, state.previous, mode, x * 64 / columns, (x + 1) * 64 / columns,
                               mode == LiveMode::ScreenEdge ? 30 : y * 36 / rows, (y + 1) * 36 / rows);
+            level += tile.level / (rows * columns);
             const double detail = tile.gradient.manhattanLength();
             if (mode == LiveMode::DepthOfField && detail > sharpest) {
                 sharpest = detail;
@@ -711,16 +809,24 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
     }
     if (mode == LiveMode::MotionEmbers) state.previous = pixels;
     if (mode == LiveMode::DepthOfField && sharpest > 0) {
+        // Hold the focus unless another patch is clearly sharper, so even texture does not make it wander.
+        if (state.focus) {
+            const int x = std::min(int(state.focus->x() * columns), columns - 1);
+            const int y = std::min(int(state.focus->y() * rows), rows - 1);
+            if (sharpest < 1.2 * tiles[y * columns + x].gradient.manhattanLength()) focusTarget = *state.focus;
+        }
         const QPointF last = state.focus.value_or(focusTarget);
         state.focus = last + (focusTarget - last) * approach(0.38, ticks);
     }
-    const QRgb ambient = mode == LiveMode::Screen ? sceneAmbient(pixels) : qRgb(2, 1, 4);
+    const QRgb ambient = mode == LiveMode::Screen || mode == LiveMode::PanCompass ? sceneAmbient(pixels) : qRgb(2, 1, 4);
     QByteArray out;
     out.reserve(layout.lamps.size() * 6 + 1);
     for (const QPointF &p : layout.lamps) {
         const int x = std::min(int(p.x() * columns), columns - 1);
         const int y = std::min(int(p.y() * rows), rows - 1);
-        const auto &tile = tiles[y][x];
+        const auto &tile = tiles[y * columns + x];
+        // The key's own spot on the thumbnail.
+        const int cx = qRound(p.x() * 63), cy = qRound(p.y() * 35);
         QRgb color = tile.color;
         switch (mode) {
         case LiveMode::Screen: {
@@ -735,62 +841,67 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             break;
         }
         case LiveMode::ScreenEdge: {
-            // Light spills from the hinge, reaching further down the rows on a brighter edge.
-            const double level = QColor(color).valueF();
-            const double reach = fourZones ? 1.0 : std::clamp(1.3 + 2.3 * level - 3.4 * p.y(), 0.0, 1.0);
-            color = mix(ambient, color, reach * level);
+            // Each key takes the stretch of the bottom edge above it. Light spills from the hinge,
+            // reaching further down the rows on a brighter edge.
+            if (!fourZones)
+                color = sampleTile(pixels, {}, mode, std::max(0, cx - 3), std::min(64, cx + 4), 30, 36).color;
+            const double lit = QColor(color).valueF();
+            const double reach = fourZones ? 1.0 : std::clamp(1.3 + 2.3 * lit - 3.4 * p.y(), 0.0, 1.0);
+            color = mix(ambient, color, reach * lit);
             break;
         }
         case LiveMode::SceneCurtain: {
             const double position = state.curtainFromRight ? 1 - p.x() : p.x();
             const double front = 1.56 * state.curtain - 0.28 - position;
-            // A bright hem and a deep fold separate even cuts with identical average colour.
-            color = front < 0 ? state.curtainFrom : state.scene;
+            // Each drape keeps its column's colour. A bright hem and a deep fold separate even cuts
+            // with identical colours.
+            color = front < 0 ? state.drapesFrom[x] : state.drapes[x];
             const double fold = std::clamp(1.0 - std::abs(front + 0.11) / 0.15, 0.0, 1.0);
             const double hem = std::clamp(1.0 - std::abs(front) / 0.13, 0.0, 1.0);
             color = overAmbient(mix(mix(color, ambient, fold), qRgb(255, 234, 172), hem), ambient);
             break;
         }
         case LiveMode::PanCompass: {
-            // On a single row, project vertical pans along the strip as well.
+            // Bands cross the keyboard with the picture. On a single row, vertical pans run along the strip.
+            const QPointF heading = state.direction;
             const double across = p.x() - 0.5;
-            const double along = fourZones && std::abs(state.direction.y()) > std::abs(state.direction.x())
-                ? across * state.direction.y() : across * state.direction.x() + (p.y() - 0.5) * state.direction.y();
-            const double phase = 0.80 * (along + 0.5) - state.drift;
+            const double along = fourZones && std::abs(heading.y()) > std::abs(heading.x())
+                ? across * heading.y() : across * heading.x() + (p.y() - 0.5) * heading.y();
+            const double phase = PanBands * (along + 0.5) - state.drift;
             const double ridge = std::max(0.0, 1.0 - 3.4 * std::abs(phase - std::round(phase)));
-            const double heading = std::atan2(state.direction.y(), state.direction.x()) / (2 * std::numbers::pi);
-            color = mix(qRgb(1, 4, 12), hsv(0.49 + heading, 0.94, 1.0), state.strength * ridge);
+            const double hue = 0.49 + std::atan2(heading.y(), heading.x()) / (2 * std::numbers::pi);
+            color = mix(ambient, hsv(hue, 0.94, 1.0), state.strength * ridge);
             break;
         }
         case LiveMode::InkContour: {
             // Cool vertical strokes and pink horizontal strokes on near-black ink.
             auto gradient = tile.gradient;
-            if (!fourZones) {
-                const int cx = qRound(p.x() * 63), cy = qRound(p.y() * 35);
+            if (!fourZones)
                 gradient = screenGradient(pixels, std::max(0, cx - 2), std::min(64, cx + 3),
                                           std::max(0, cy - 2), std::min(36, cy + 3));
-            }
             const double total = gradient.manhattanLength();
             const QRgb stroke = mix(qRgb(14, 234, 255), qRgb(255, 37, 139), gradient.y() / std::max(1.0, total));
             color = mix(ambient, stroke, std::min(1.0, total / 16.0));
             break;
         }
         case LiveMode::ShadowTheatre: {
-            double surround = tile.level;
-            for (int dy = -1; dy <= 1; ++dy)
-                for (int dx = -1; dx <= 1; ++dx)
-                    surround = std::max(surround, tiles[std::clamp(y + dy, 0, rows - 1)][std::clamp(x + dx, 0, columns - 1)].level);
-            const double exposure = std::clamp((tile.level - 0.18) * 1.65 - (surround - tile.level) * 1.6, 0.0, 1.0);
+            // A key is on stage when it is bright and brighter than its surroundings: a lamp or a small
+            // highlight in a dark scene shines, and its dark surroundings stay in silhouette.
+            const double local = fourZones ? tile.level : boxLevel(pixels, cx - 1, cy - 1, cx + 2, cy + 2);
+            const double wide = fourZones ? level : boxLevel(pixels, cx - 8, cy - 5, cx + 9, cy + 6);
+            const double exposure = std::clamp((local - 0.10) * 1.25 + (local - wide) * 2.0, 0.0, 1.0);
             color = mix(qRgb(7, 1, 16), qRgb(255, 175, 50), exposure * exposure);
             break;
         }
         case LiveMode::DepthOfField: {
-            // Rack focus towards the sharpest patch. Leave a little of the scene visible outside it.
+            // Rack focus towards the sharpest patch: the keys in focus show what is there in full colour,
+            // the rest a dim blur of the scene.
             const QPointF offset = p - state.focus.value_or(p);
             const double distance = 20.0 * offset.x() * offset.x() + 4.0 * offset.y() * offset.y();
             const double focus = std::exp(-distance) * std::min(1.0, sharpest / 28.0);
-            const QRgb haze = mix(qRgb(3, 3, 12), color, 0.07);
-            color = mix(haze, qRgb(150, 255, 198), focus);
+            const QColor subject(fourZones ? tile.color : keySample(pixels, p));
+            const QRgb sharp = hsv(std::max(0.0f, subject.hsvHueF()), subject.hsvSaturationF(), std::sqrt(subject.valueF()));
+            color = mix(mix(qRgb(3, 3, 12), tile.color, 0.10), sharp, focus);
             break;
         }
         default: break;  // Embers and glass paint whole tiles.

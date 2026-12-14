@@ -72,13 +72,17 @@ struct MotionHistory {
     /// Time since the previous frame; the caller sets it before each frame.
     double seconds = EffectTick;
     QImage previous;
-    std::array<double, 32> heat{};
-    QRgb scene = 0, curtainFrom = 0;
+    /// Seconds since the picture last changed: a shift over that time gives the pan's speed.
+    double unchanged = 0;
+    std::array<double, 96> heat{};
+    /// The curtain's drapes, one colour per screen column, and the drapes a wipe uncovers them from.
+    std::array<QRgb, 12> drapes{}, drapesFrom{};
     double curtain = 1;
     bool curtainFromRight = false;
     std::optional<QPointF> focus;
     QPointF direction;
-    double drift = 0, strength = 0;
+    /// The pan's band phase, its strength (0..1) and the picture's speed in thumbnail pixels per second.
+    double drift = 0, strength = 0, speed = 0;
     /// The mode the history belongs to: another mode starts from a clean history (a previous image left by
     /// a mode switch read as a burst of motion, and the heat cells of an eight-column grid as four zones).
     std::optional<LiveMode> mode;
