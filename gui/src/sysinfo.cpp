@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <fstream>
 #include <mutex>
+#include <utility>
 #include <sys/utsname.h>
 
 namespace sysinfo {
@@ -281,16 +282,26 @@ struct Chip {
         QString value;
     };
     std::shared_ptr<Name> cachedName = std::make_shared<Name>();
-    QString name() const;
+    QString name(bool *busy = nullptr) const;
 };
 static bool chipCurrent(const Chip &c) {
+#ifdef CENTURION_HOME_TEST
+    extern std::function<void()> testChipCheck;
+    if (testChipCheck) testChipCheck();
+#endif
     return !c.canonical.isEmpty() && QFileInfo(c.path).canonicalFilePath() == c.canonical &&
         sensorincarnation::same(QFile::encodeName(c.path).constData(),c.identity);
 }
 // Copies of the same incarnation share a name lookup. A failed read is
 // retryable and can never authorize a sensor with an unknown driver.
-QString Chip::name() const {
-    const QMutexLocker lock(&cachedName->mutex);
+QString Chip::name(bool *busy) const {
+    std::unique_lock lock(cachedName->mutex, std::defer_lock);
+    if (busy) {
+        *busy = !lock.try_lock();
+        if (*busy) return {};
+    } else {
+        lock.lock();
+    }
     if (cachedName->value.isEmpty() && chipCurrent(*this)) {
         const auto value = rd(path + QStringLiteral("/name"));
         if (value && chipCurrent(*this)) cachedName->value = *value;
@@ -329,13 +340,30 @@ static QList<Chip> chips() {
     static QMutex mu;
     static QList<Chip> cache;
     static std::optional<telemetry::Tick> scanned;
-    const QMutexLocker lock(&mu);
+    static quint64 revision = 0;
+    std::unique_lock lock(mu);
+    const auto snapshot = cache;
+    const auto last = scanned;
+    const auto observed = revision;
+    lock.unlock();
+
+    // canonicalFilePath, stat and directory enumeration can all stall.
+    // Only copy or publish the shared list under the mutex.
     const auto now = presentationClock();
-    if (!scanned || now < *scanned || now - *scanned >= telemetry::Tick(30000) || cache.isEmpty() ||
-        std::any_of(cache.cbegin(),cache.cend(),[](const Chip &c){return !chipCurrent(c);})) {
-        cache = scanChips(); scanned = now;
+    if (last && now >= *last && now - *last < telemetry::Tick(30000) && !snapshot.isEmpty() &&
+        std::all_of(snapshot.cbegin(), snapshot.cend(), chipCurrent))
+        return snapshot;
+
+    auto fresh = scanChips();
+    lock.lock();
+    // A concurrent discovery may already have published new identities.
+    // Keep its shared name and label caches instead of overwriting them.
+    if (revision == observed) {
+        cache = std::move(fresh);
+        scanned = now;
+        ++revision;
     }
-    return cache;  // implicitly shared: a copy is a refcount bump
+    return cache;
 }
 
 /// N of ".../<kind>N_input" (0 if absent). Plain scan instead of a shared
@@ -402,42 +430,62 @@ static std::optional<double> chipTemp(const Chip &chip, Sources *sources = nullp
     return v ? std::optional(*v / 1000.0) : std::nullopt;
 }
 
-static std::optional<PresentationReading> read_cpuTemp() {
+// A name lookup in flight may belong to an unrelated driver. Try the
+// available CPU sensors first, then wait for unresolved chips if needed.
+// In particular, contention alone must not turn a safety read into "missing".
+template<class Read>
+static auto readCpuSensor(Read read) -> decltype(read(std::declval<const Chip &>())) {
     const auto cs = chips();
-    for (const char *want : {"k10temp", "zenpower", "coretemp"}) {
-        for (const Chip &c : cs) {
-            if (c.temp.isEmpty() || c.name() != QLatin1String(want)) continue;
-            Sources sources;
-            auto main = chipTemp(c, &sources);
-            if (!main) continue;
-            QString t = QStringLiteral("%1 °C").arg(*main, 0, 'f', 0);
-            long long hottest = -1;
-            for (const auto &f : c.temp) {
-                const auto &label = f.label().lower;
-                // coretemp: "Core N" per physical core; show the hottest next to the package.
-                if (label.startsWith(QLatin1String("core "))) { if (auto v = chipRead(c, f.path, &sources)) hottest = std::max(hottest, *v); continue; }
-                if (!label.startsWith(QLatin1String("tccd"))) continue;
-                if (auto v = chipRead(c, f.path, &sources))
-                    t += SEP + QString(label).replace(QLatin1String("tccd"), QLatin1String("CCD")) + QStringLiteral(" %1°C").arg(*v / 1000.0, 0, 'f', 0);
-            }
-            if (hottest >= 0) t += SEP + QStringLiteral("hottest core %1°C").arg(hottest / 1000.0, 0, 'f', 0);
-            if (!chipCurrent(c)) continue;
-            PresentationReading r{t, {{QStringLiteral("cpu_temp_c"), *main}}};
-            r.metrics.append({QStringLiteral("cpu_temp_c"), temperatureInput(c)->path, QFileInfo(c.path + "/device").canonicalFilePath(), MetricUnit::Celsius, *main});
-            r.sources = std::move(sources);
-            return r;
-        }
+    QList<const Chip *> pending;
+    QList<const Chip *> zenpower, coretemp;
+    for (const Chip &c : cs) {
+        if (c.temp.isEmpty()) continue;
+        bool busy = false;
+        const auto name = c.name(&busy);
+        if (busy) pending.append(&c);
+        else if (name == QLatin1String("k10temp")) {
+            if (auto result = read(c)) return result;
+        } else if (name == QLatin1String("zenpower")) zenpower.append(&c);
+        else if (name == QLatin1String("coretemp")) coretemp.append(&c);
     }
+    for (const auto *group : {&zenpower, &coretemp})
+        for (const auto *c : std::as_const(*group))
+            if (auto result = read(*c)) return result;
+    for (const char *want : {"k10temp", "zenpower", "coretemp"})
+        for (const auto *c : std::as_const(pending))
+            if (c->name() == QLatin1String(want))
+                if (auto result = read(*c)) return result;
     return std::nullopt;
 }
 
+static std::optional<PresentationReading> cpuDisplay(const Chip &c) {
+    Sources sources;
+    auto main = chipTemp(c, &sources);
+    if (!main) return std::nullopt;
+    QString t = QStringLiteral("%1 °C").arg(*main, 0, 'f', 0);
+    long long hottest = -1;
+    for (const auto &f : c.temp) {
+        const auto &label = f.label().lower;
+        // coretemp: "Core N" per physical core; show the hottest next to the package.
+        if (label.startsWith(QLatin1String("core "))) { if (auto v = chipRead(c, f.path, &sources)) hottest = std::max(hottest, *v); continue; }
+        if (!label.startsWith(QLatin1String("tccd"))) continue;
+        if (auto v = chipRead(c, f.path, &sources))
+            t += SEP + QString(label).replace(QLatin1String("tccd"), QLatin1String("CCD")) + QStringLiteral(" %1°C").arg(*v / 1000.0, 0, 'f', 0);
+    }
+    if (hottest >= 0) t += SEP + QStringLiteral("hottest core %1°C").arg(hottest / 1000.0, 0, 'f', 0);
+    if (!chipCurrent(c)) return std::nullopt;
+    PresentationReading r{t, {{QStringLiteral("cpu_temp_c"), *main}}};
+    r.metrics.append({QStringLiteral("cpu_temp_c"), temperatureInput(c)->path, QFileInfo(c.path + "/device").canonicalFilePath(), MetricUnit::Celsius, *main});
+    r.sources = std::move(sources);
+    return r;
+}
+
+static std::optional<PresentationReading> read_cpuTemp() {
+    return readCpuSensor(cpuDisplay);
+}
+
 std::optional<double> cpuTempC() {
-    const auto cs = chips();
-    for (const char *want : {"k10temp", "zenpower", "coretemp"})
-        for (const Chip &c : cs)
-            if (!c.temp.isEmpty() && c.name() == QLatin1String(want))
-                if (auto t = chipTemp(c)) return t;
-    return std::nullopt;
+    return readCpuSensor([](const Chip &c) { return chipTemp(c); });
 }
 
 static bool presentationHwmonAllowed(const Chip &c);

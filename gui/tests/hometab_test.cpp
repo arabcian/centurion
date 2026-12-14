@@ -35,6 +35,7 @@
 
 namespace sysinfo {
 QString testHwmon, testPower, testPowercap, testDrm;
+std::function<void()> testChipCheck;
 qint64 testSuspend = 0;
 telemetry::Tick testClock{10000};
 std::function<PresentationReading(PresentationMetric)> testReader;
@@ -1133,6 +1134,93 @@ struct BatteryHistoryTest {
     }
 };
 
+static void testHwmonParallel(bool metadata) {
+    QTemporaryDir root, retired;
+    CHECK(root.isValid() && retired.isValid());
+    sysinfo::testHwmon = root.path();
+    auto put = [&](const QString &name, const QByteArray &bytes) {
+        QFile f(root.filePath(name));
+        CHECK(QDir().mkpath(QFileInfo(f).absolutePath()));
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+    };
+    put("hwmon0/power1_input", "2000000");
+    put("hwmon0/temp1_input", "18000");
+    put("hwmon1/name", "k10temp");
+    put("hwmon1/temp1_input", "43000");
+    put("hwmon2/name", "fixture");
+    put("hwmon2/fan1_input", "800");
+    if (metadata) {
+        put("hwmon0/name", "rail");
+        CHECK(sysinfo::cpuTempC() == 43);
+        QSemaphore entered, resume;
+        std::atomic<bool> first{true};
+        sysinfo::testChipCheck = [&] {
+            if (!first.exchange(false)) return;
+            entered.release();
+            CHECK(resume.tryAcquire(1, 4000));
+        };
+        auto delayed = std::async(std::launch::async, sysinfo::cpuTempC);
+        CHECK(entered.tryAcquire(1, 2000));
+        CHECK(QDir().rename(root.filePath("hwmon1"), retired.filePath("old")));
+        put("hwmon1/name", "k10temp");
+        put("hwmon1/temp1_input", "56000");
+        auto fans = std::async(std::launch::async, sysinfo::fans);
+        const auto ready = fans.wait_for(std::chrono::seconds(1));
+        resume.release();
+        CHECK(fans.get().value_or("").contains("800"));
+        CHECK(delayed.get() == 56);
+        sysinfo::testChipCheck = {};
+        CHECK(ready == std::future_status::ready);
+        return;
+    }
+    // A rail with a temperature input is a possible CPU chip until its
+    // name arrives. A separate CPU should still be usable meanwhile.
+    const auto pipe = QFile::encodeName(root.filePath("hwmon0/name"));
+    CHECK(::mkfifo(pipe.constData(), 0600) == 0);
+    auto rail = std::async(std::launch::async, sysinfo::power);
+    int writer = -1;
+    until([&] {
+        writer = ::open(pipe.constData(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        return writer >= 0;
+    });
+    auto direct = std::async(std::launch::async, sysinfo::cpuTempC);
+    auto live = std::async(std::launch::async, sysinfo::cpuTemp);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    const auto d = direct.wait_until(deadline), l = live.wait_until(deadline);
+    CHECK(QDir().rename(root.filePath("hwmon0"), retired.filePath("old")));
+    put("hwmon0/name", "amdgpu");
+    put("hwmon0/device/class", "0x030000");
+    // Unknown GPU runtime state. No writer, so any sensor access hangs.
+    CHECK(::mkfifo(QFile::encodeName(root.filePath("hwmon0/power1_input")).constData(), 0600) == 0);
+    CHECK(::write(writer, "rail", 4) == 4);
+    ::close(writer);
+    CHECK(!rail.get());
+    CHECK(direct.get() == 43 && live.get().value_or("").contains("43"));
+    sysinfo::testClock += telemetry::Tick(1500);
+    CHECK(!sysinfo::power());
+    CHECK(d == std::future_status::ready && l == std::future_status::ready);
+
+    // When the busy chip is the only CPU, join its lookup instead of
+    // reporting a missing temperature or opening the pipe a second time.
+    CHECK(QDir().rename(root.filePath("hwmon0"), retired.filePath("gpu")));
+    CHECK(QDir().rename(root.filePath("hwmon1"), retired.filePath("cpu")));
+    put("hwmon0/power1_input", "2000000");
+    put("hwmon0/temp1_input", "0");
+    CHECK(::mkfifo(pipe.constData(), 0600) == 0);
+    sysinfo::testClock += telemetry::Tick(1500);
+    rail = std::async(std::launch::async, sysinfo::power);
+    until([&] {
+        writer = ::open(pipe.constData(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        return writer >= 0;
+    });
+    direct = std::async(std::launch::async, sysinfo::cpuTempC);
+    const auto waiting = direct.wait_for(std::chrono::milliseconds(50));
+    CHECK(::write(writer, "k10temp", 7) == 7);
+    ::close(writer);
+    CHECK(rail.get().value_or("").contains("k10temp"));
+    CHECK(waiting == std::future_status::timeout && direct.get() == 0.);
+}
+
 static void testHwmonNames() {
     QTemporaryDir root;
     CHECK(root.isValid());
@@ -1280,6 +1368,8 @@ int main(int argc, char **argv) {
     else if (app.arguments().contains("--history")) BatteryHistoryTest::run(false);
     else if (app.arguments().contains("--writer")) BatteryHistoryTest::writer();
     else if (app.arguments().contains("--retry")) BatteryHistoryTest::run(true);
+    else if (app.arguments().contains("--hwmon-parallel")) testHwmonParallel(false);
+    else if (app.arguments().contains("--hwmon-metadata")) testHwmonParallel(true);
     else if (app.arguments().contains("--hwmon-names")) testHwmonNames();
     else if (app.arguments().contains("--hwmon-locks")) testHwmonLocks();
     else if (app.arguments().contains("--locks")) testDiscoveryLocks();
