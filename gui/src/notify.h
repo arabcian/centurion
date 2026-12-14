@@ -45,5 +45,6 @@ private:
     quint64 ownerBoundary_ = 0;
     QHash<QString, quint64> pending_;             // latest outstanding request per topic
     QHash<QString, uint> topicId_;                // topic → id of its newest notification
+    QHash<QString, quint64> topicSerial_;         // topic → call that produced topicId_
     QHash<uint, QList<NotifyAction>> actions_;    // id → its buttons
 };

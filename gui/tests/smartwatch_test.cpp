@@ -24,17 +24,17 @@ static QSemaphore entered, release;
 static std::atomic<bool> responsive{};
 
 namespace smartgroups {
-enum class Mode { Primary, Supplementary, Ordinary, CountError, FillError, LookupError, Retry, Slow };
+enum class Mode { Primary, Supplementary, Ordinary, CountError, FillError, LookupError, WheelError, Retry, Slow };
 static Mode mode = Mode::Primary;
 static QSemaphore started, resume;
 static std::atomic<int> calls{};
-gid_t getgid() { return mode == Mode::Supplementary || mode == Mode::Ordinary ? 1000 : 10; }
+gid_t getgid() { return mode == Mode::Supplementary || mode == Mode::Ordinary || mode == Mode::WheelError ? 1000 : 10; }
 int getgroups(int size, gid_t *ids) {
     CHECK(QThread::currentThread() != QCoreApplication::instance()->thread());
     if (mode == Mode::CountError) return -1;
     if (!size) return mode == Mode::Primary ? 0 : 1;
     if (mode == Mode::FillError) return -1;
-    ids[0] = mode == Mode::Supplementary ? 20 : 1001;
+    ids[0] = mode == Mode::Supplementary || mode == Mode::WheelError ? 20 : 1001;
     return 1;
 }
 int getgrnam_r(const char *name, group *entry, char *, size_t bytes, group **result) {
@@ -47,6 +47,8 @@ int getgrnam_r(const char *name, group *entry, char *, size_t bytes, group **res
     if (mode == Mode::Retry && bytes < 2048) return ERANGE;
     const bool wheel = QByteArray(name) == "wheel";
     if (wheel && mode == Mode::Supplementary) return 0;
+    // An unavailable NSS backend can fail one lookup; the sudo membership is still provable.
+    if (wheel && mode == Mode::WheelError) return ENOENT;
     entry->gr_gid = wheel ? 10 : 20;
     *result = entry;
     return mode == Mode::LookupError ? EIO : 0;
@@ -106,8 +108,9 @@ int main(int argc, char **argv) {
         smart::readHistory = [&] { ++reads; return QJsonObject{}; };
         if (app.arguments().contains("--groups")) {
             for (auto test : {Mode::Ordinary, Mode::Primary, Mode::Supplementary, Mode::Retry,
-                              Mode::CountError, Mode::FillError, Mode::LookupError}) {
-                const bool allowed = test == Mode::Primary || test == Mode::Supplementary || test == Mode::Retry;
+                              Mode::CountError, Mode::FillError, Mode::LookupError, Mode::WheelError}) {
+                const bool allowed = test == Mode::Primary || test == Mode::Supplementary || test == Mode::Retry
+                    || test == Mode::WheelError;
                 mode = test;
                 reads = calls = 0;
                 tick();

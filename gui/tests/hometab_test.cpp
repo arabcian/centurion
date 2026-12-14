@@ -18,6 +18,8 @@
 #include "../src/quickpanel.h"
 #include "../src/hometab.h"
 #include "../src/dbusapi.h"
+#include <QDBusConnectionInterface>
+#include <QDBusPendingReply>
 #include "../src/experimentalui.h"
 #include "../src/livetiles.h"
 #include "../src/telemetryservice.h"
@@ -335,6 +337,131 @@ struct SensorBatchTest {
         until([&] { return kept == 3; });
         CHECK(stale == 0 && api.sensorClients_.watchedServices().isEmpty());
         for (auto &n : calls) CHECK(n == 4);
+        sysinfo::testReader = {};
+    }
+
+    // Independent client connections on a real (private) session bus against the exported API.
+    static void clients() {
+        using M = sysinfo::PresentationMetric;
+        auto *pool = QThreadPool::globalInstance();
+        pool->setMaxThreadCount(1);
+        QSemaphore gate;
+        std::atomic<int> reads{};
+        std::atomic<bool> hold{true};
+        sysinfo::testReader = [&](M m) {
+            sysinfo::PresentationReading r;
+            if (m == M::CpuTemp) {
+                ++reads;
+                if (hold) CHECK(gate.tryAcquire(1, 15000));
+                r.text = "0 °C";
+                r.values["cpu_temp_c"] = 0;
+            }
+            r.captured = sysinfo::testClock;
+            r.quality = telemetry::Quality::Fresh;
+            r.ttl = telemetry::Tick(1500);
+            return r;
+        };
+        DbusApi api(nullptr);
+        CHECK(api.registerOnBus());
+        // Hold connections only by name: disconnectFromBus() closes a connection
+        // only once no QDBusConnection object refers to it any more.
+        auto open = [](const char *name) { return QDBusConnection::connectToBus(QDBusConnection::SessionBus, QLatin1String(name)).baseService(); };
+        auto call = [](const char *name, bool numeric) {
+            return QDBusConnection(QLatin1String(name)).asyncCall(QDBusMessage::createMethodCall(QStringLiteral("com.centurion.Centurion"),
+                QStringLiteral("/com/centurion/Centurion"), QStringLiteral("com.centurion.Centurion"),
+                numeric ? QStringLiteral("SensorValues") : QStringLiteral("Sensors")), 30000);
+        };
+        auto wait = [](auto ready, int ms) {
+            QElapsedTimer t;
+            t.start();
+            while (!ready() && t.elapsed() < ms) { QApplication::processEvents(); QThread::msleep(1); }
+            return ready();
+        };
+        // Blocking bus query: the GUI thread does not dispatch queued calls meanwhile.
+        auto registered = [](const QString &name) {
+            const QDBusMessage r = QDBusConnection::sessionBus().call(QDBusMessage::createMethodCall(
+                QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
+                QStringLiteral("org.freedesktop.DBus"), QStringLiteral("NameHasOwner")) << name, QDBus::Block);
+            return r.type() == QDBusMessage::ReplyMessage && r.arguments().value(0).toBool();
+        };
+
+        // 1. 31 calls from one client and 1 from another fill the 32 slots; a third client is refused.
+        open("c1"); open("c2"); open("c3");
+        QList<QDBusPendingCall> first;
+        for (int i = 0; i < 31; ++i) first << call("c1", i % 2);
+        auto second = call("c2", true);
+        CHECK(wait([&] { return api.sensorRequests_.size() == 32; }, 4000));
+        auto refused = call("c3", false);
+        CHECK(wait([&] { return refused.isFinished(); }, 4000));
+        CHECK(refused.isError() && refused.error().type() == QDBusError::LimitsExceeded);
+        // 2. The first client disconnects: its slots are freed, the batch keeps running for the other.
+        QDBusConnection::disconnectFromBus(QStringLiteral("c1"));
+        CHECK(wait([&] { return api.sensorRequests_.size() == 1; }, 4000));
+        auto third = call("c3", false);
+        CHECK(wait([&] { return api.sensorRequests_.size() == 2; }, 4000));
+        CHECK(!second.isFinished() && !third.isFinished());
+        gate.release();
+        CHECK(wait([&] { return second.isFinished() && third.isFinished(); }, 4000));
+        CHECK(!second.isError() && !third.isError());
+        CHECK((QDBusPendingReply<QMap<QString, double>>(second).value().value("cpu_temp_c", -1) == 0));
+        CHECK((QDBusPendingReply<QMap<QString, QString>>(third).value().value("cpu") == "0 °C"));
+        CHECK(reads == 1);
+        std::puts("sensorclients: 31+1 slots, disconnect frees them, other client answered");
+
+        // 3. The last client leaves while the read is in flight: demand dropped, the read is not cut.
+        sysinfo::testClock += telemetry::Tick(2000);
+        open("c4");
+        auto fourth = call("c4", true);
+        CHECK(wait([&] { return api.sensorRequests_.size() == 1 && reads == 2; }, 4000));
+        QDBusConnection::disconnectFromBus(QStringLiteral("c4"));
+        CHECK(wait([&] { return api.sensorRequests_.isEmpty() && !api.sensorBatch_; }, 4000));
+        gate.release();
+        hold = false;
+        auto fifth = call("c2", false);
+        CHECK(wait([&] { return fifth.isFinished(); }, 4000));
+        CHECK(!fifth.isError());
+        std::puts("sensorclients: last client gone, started read completed, next call answered");
+
+        // 4. Five-second deadline: Timeout to the caller, the late result goes nowhere, the next call works.
+        CHECK(pool->waitForDone(4000));
+        sysinfo::testClock += telemetry::Tick(2000);
+        hold = true;
+        QElapsedTimer slow;
+        slow.start();
+        auto sixth = call("c2", true);
+        CHECK(wait([&] { return sixth.isFinished(); }, 9000));
+        const auto waited = slow.elapsed();
+        CHECK(sixth.isError() && sixth.error().type() == QDBusError::Timeout);
+        CHECK(waited >= 4900 && waited < 7000);
+        CHECK(api.sensorRequests_.isEmpty());
+        gate.release();
+        hold = false;
+        CHECK(pool->waitForDone(4000));
+        auto seventh = call("c2", false);
+        CHECK(wait([&] { return seventh.isFinished(); }, 4000));
+        CHECK(!seventh.isError());
+        std::printf("sensorclients: timeout after %lld ms, late read dropped, next call answered\n", static_cast<long long>(waited));
+
+        // 5. A caller that leaves before the GUI thread handles its call (fire-and-forget scripts).
+        sysinfo::testClock += telemetry::Tick(2000);
+        hold = true;
+        const QString u7 = open("c7");
+        call("c7", true);
+        // The bus delivers c7's messages in order: once this returns, the Sensors call is queued here.
+        QDBusConnection(QLatin1String("c7")).call(QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
+            QStringLiteral("org.freedesktop.DBus"), QStringLiteral("GetId")), QDBus::Block);
+        QDBusConnection::disconnectFromBus(QStringLiteral("c7"));
+        for (int i = 0; i < 400 && registered(u7); ++i) QThread::msleep(5);
+        CHECK(!registered(u7));
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 1000) { QApplication::processEvents(); QThread::msleep(1); }
+        const bool released = api.sensorRequests_.isEmpty();
+        gate.release();
+        hold = false;
+        CHECK(pool->waitForDone(4000));
+        std::printf("sensorclients: caller gone before dispatch, request released within 1 s: %s\n", released ? "yes" : "NO");
+        CHECK(released);
         sysinfo::testReader = {};
     }
 };
@@ -1070,6 +1197,37 @@ struct BatteryHistoryTest {
         sysinfo::testReader = {};
     }
 
+    // Audit: a slow disk (each history write takes 500 ms). GUI cost of save() and shutdown wait.
+    static void slowDisk() {
+        QTemporaryDir root;
+        CHECK(root.isValid() && qputenv("XDG_STATE_HOME", root.path().toUtf8()));
+        CHECK(qputenv("CENTURION_PGO_TRAIN", "1"));
+        historytest::beforeWrite = [] { QThread::msleep(500); };
+        for (int dirty : {0, 1}) {
+            for (int round = 0; round < 3; ++round) {
+                auto page = std::make_unique<BatteryPage>();
+                page->data_["capacity"] = QJsonArray{QJsonObject{{"full", 71}}};
+                QElapsedTimer t;
+                t.start();
+                page->save();
+                const double submit = t.nsecsElapsed() / 1e6;
+                if (dirty) page->accountCharger(60, false);
+                t.restart();
+                page.reset();
+                std::printf("slowdisk: dirty-after-submit=%d save() on GUI %.3f ms, shutdown wait %lld ms\n",
+                            dirty, submit, static_cast<long long>(t.elapsed()));
+            }
+        }
+        {
+            auto page = std::make_unique<BatteryPage>();
+            QElapsedTimer t;
+            t.start();
+            page.reset();
+            std::printf("slowdisk: idle page shutdown %lld ms\n", static_cast<long long>(t.elapsed()));
+        }
+        historytest::beforeWrite = {};
+    }
+
     static void writer() {
         QTemporaryDir root;
         CHECK(root.isValid() && qputenv("XDG_STATE_HOME", root.path().toUtf8()));
@@ -1167,6 +1325,46 @@ struct BatteryHistoryTest {
         CHECK(saved["retry"].toBool() && saved["other"].toInt() == 42);
     }
 };
+
+// Two CPU readers contend on the k10temp name lock while another chip's
+// name read is stalled. The loser must use k10temp once that lock frees,
+// not wait behind the stalled chip.
+static void testHwmonContended() {
+    QTemporaryDir root;
+    CHECK(root.isValid());
+    sysinfo::testHwmon = root.path();
+    auto put = [&](const QString &name, const QByteArray &bytes) {
+        QFile f(root.filePath(name));
+        CHECK(QDir().mkpath(QFileInfo(f).absolutePath()));
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+    };
+    put("hwmon0/power1_input", "2000000");
+    put("hwmon0/temp1_input", "18000");
+    put("hwmon1/temp1_input", "43000");
+    const auto stalled = QFile::encodeName(root.filePath("hwmon0/name"));
+    const auto cpu = QFile::encodeName(root.filePath("hwmon1/name"));
+    CHECK(::mkfifo(stalled.constData(), 0600) == 0 && ::mkfifo(cpu.constData(), 0600) == 0);
+    auto openWriter = [](const QByteArray &pipe) {
+        int fd = -1;
+        until([&] { fd = ::open(pipe.constData(), O_WRONLY | O_NONBLOCK | O_CLOEXEC); return fd >= 0; });
+        return fd;
+    };
+    auto rail = std::async(std::launch::async, sysinfo::power);
+    const int railWriter = openWriter(stalled);  // rail now holds hwmon0's name lock
+    auto direct = std::async(std::launch::async, sysinfo::cpuTempC);
+    const int cpuWriter = openWriter(cpu);  // direct now holds hwmon1's name lock
+    auto live = std::async(std::launch::async, sysinfo::cpuTemp);
+    CHECK(live.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout);
+    CHECK(::write(cpuWriter, "k10temp", 7) == 7);
+    ::close(cpuWriter);
+    const auto d = direct.wait_for(std::chrono::seconds(1));
+    const auto l = live.wait_for(std::chrono::seconds(1));
+    CHECK(::write(railWriter, "rail", 4) == 4);
+    ::close(railWriter);
+    rail.get();
+    CHECK(direct.get() == 43 && live.get().value_or("").contains("43"));
+    CHECK(d == std::future_status::ready && l == std::future_status::ready);
+}
 
 static void testHwmonParallel(bool metadata) {
     QTemporaryDir root, retired;
@@ -1396,14 +1594,17 @@ int main(int argc, char **argv) {
     if (app.arguments().contains("--drive-dialog")) historyDialogTest();
     else if (app.arguments().contains("--overview")) overviewTest();
     else if (app.arguments().contains("--sensor-batch")) SensorBatchTest::run();
+    else if (app.arguments().contains("--sensor-clients")) SensorBatchTest::clients();
     else if (app.arguments().contains("--dgpu")) DgpuPageTest::run();
     else if (app.arguments().contains("--minute")) BatteryHistoryTest::minute();
     else if (app.arguments().contains("--battery-live")) BatteryHistoryTest::live();
     else if (app.arguments().contains("--history")) BatteryHistoryTest::run(false);
     else if (app.arguments().contains("--writer")) BatteryHistoryTest::writer();
+    else if (app.arguments().contains("--slow-disk")) BatteryHistoryTest::slowDisk();
     else if (app.arguments().contains("--retry")) BatteryHistoryTest::run(true);
     else if (app.arguments().contains("--hwmon-parallel")) testHwmonParallel(false);
     else if (app.arguments().contains("--hwmon-metadata")) testHwmonParallel(true);
+    else if (app.arguments().contains("--hwmon-contended")) testHwmonContended();
     else if (app.arguments().contains("--hwmon-names")) testHwmonNames();
     else if (app.arguments().contains("--hwmon-locks")) testHwmonLocks();
     else if (app.arguments().contains("--locks")) testDiscoveryLocks();

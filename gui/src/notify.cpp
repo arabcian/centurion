@@ -24,6 +24,7 @@ void Notifier::ownerChanged(const QString &, const QString &, const QString &new
     owner_ = newOwner;
     ownerBoundary_ = serial_;
     topicId_.clear();
+    topicSerial_.clear();
     actions_.clear();
 }
 
@@ -37,13 +38,16 @@ void Notifier::notify(const QString &topic, const QString &title, const QString 
       << (actions.isEmpty() ? timeoutMs : -1);  // buttons need time to be clicked: server default
     const auto serial = ++serial_;
     pending_.insert(topic, serial);
-    post(m, [this, topic, actions, fallback, serial](const QString &owner, uint id) {
+    post(m, [this, topic, actions, fallback, serial](const QString &sender, uint id) {
         const bool latest = pending_.value(topic) == serial;
         if (latest) pending_.remove(topic);
-        if (!id || owner.isEmpty()) {
+        // Only a missing id means the server did not show it. A reply without a
+        // sender name was still shown: falling back would show it a second time.
+        if (!id) {
             if (latest) fallback();
             return;
         }
+        const QString owner = !sender.isEmpty() ? sender : !owner_.isEmpty() ? owner_ : SERVICE;
         // The owner signal and pending-call completions may be delivered in
         // different turns. Never switch back on a reply from the old server.
         if (owner != owner_) {
@@ -51,7 +55,9 @@ void Notifier::notify(const QString &topic, const QString &title, const QString 
             ownerChanged(SERVICE, owner_, owner);
             ownerBoundary_ = serial;
         }
-        if (!latest) {
+        // Only an answer to an older call than the one shown is superseded. The newest
+        // answer may carry the same id when the server merged both calls into one popup.
+        if (serial < topicSerial_.value(topic)) {
             if (std::find(topicId_.cbegin(), topicId_.cend(), id) == topicId_.cend()) close(owner, id);
             return;
         }
@@ -59,6 +65,7 @@ void Notifier::notify(const QString &topic, const QString &title, const QString 
         // A server may recycle an ID without sending NotificationClosed.
         onClosed(id, 0);
         topicId_.insert(topic, id);
+        topicSerial_.insert(topic, serial);
         if (!actions.isEmpty()) actions_.insert(id, actions);
         if (previous && previous != id) {
             actions_.remove(previous);

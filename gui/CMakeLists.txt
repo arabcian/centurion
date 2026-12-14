@@ -366,6 +366,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME drivedialog COMMAND centurion-hometab-test --drive-dialog)
     add_test(NAME overviewrefresh COMMAND centurion-hometab-test --overview)
     add_test(NAME sensorbatch COMMAND centurion-hometab-test --sensor-batch)
+    add_test(NAME slowdisk COMMAND centurion-hometab-test --slow-disk)
     add_test(NAME sensorlifetime COMMAND centurion-hometab-test --sensor-lifetime)
     add_test(NAME quickpanel COMMAND centurion-hometab-test --quick-panel)
     add_test(NAME batterylive COMMAND centurion-hometab-test --battery-live)
@@ -375,10 +376,11 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME batteryretry COMMAND centurion-hometab-test --retry)
     add_test(NAME hwmonparallel COMMAND centurion-hometab-test --hwmon-parallel)
     add_test(NAME hwmonmetadata COMMAND centurion-hometab-test --hwmon-metadata)
+    add_test(NAME hwmoncontended COMMAND centurion-hometab-test --hwmon-contended)
     add_test(NAME hwmonnames COMMAND centurion-hometab-test --hwmon-names)
     add_test(NAME hwmonlocks COMMAND centurion-hometab-test --hwmon-locks)
     add_test(NAME discoverylocks COMMAND centurion-hometab-test --locks)
-    set_tests_properties(hometab drivedialog overviewrefresh sensorbatch sensorlifetime quickpanel dgpulifetime batterylive batteryminute batteryhistory batteryretry hwmonparallel hwmonmetadata hwmonnames hwmonlocks discoverylocks PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(hometab drivedialog overviewrefresh sensorbatch sensorlifetime quickpanel dgpulifetime batterylive batteryminute batteryhistory batteryretry hwmonparallel hwmonmetadata hwmoncontended hwmonnames hwmonlocks discoverylocks PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-telemetryservice-test tests/telemetryservice_test.cpp src/telemetryservice.cpp src/telemetryservice.h)
     target_link_libraries(centurion-telemetryservice-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-telemetryservice-test PRIVATE QT_NO_KEYWORDS)
@@ -703,6 +705,22 @@ if(CENTURION_BUILD_TESTS)
         target_compile_definitions(centurion-gamemodereply-test PRIVATE QT_NO_KEYWORDS)
         add_test(NAME gamemodereply COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
                  -- $<TARGET_FILE:centurion-gamemodereply-test>)
+        # Audit additions: real-bus ownership changes, first activation and sensor clients.
+        add_executable(centurion-notifyowner-test tests/notifyowner_test.cpp src/notify.cpp src/notify.h)
+        target_link_libraries(centurion-notifyowner-test PRIVATE Qt6::DBus)
+        target_compile_definitions(centurion-notifyowner-test PRIVATE QT_NO_KEYWORDS)
+        add_test(NAME notifyowner COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
+                 -- $<TARGET_FILE:centurion-notifyowner-test>)
+        set(_act ${CMAKE_CURRENT_BINARY_DIR}/notify-activation)
+        file(GENERATE OUTPUT ${_act}/services/org.freedesktop.Notifications.service CONTENT
+             "[D-BUS Service]\nName=org.freedesktop.Notifications\nExec=$<TARGET_FILE:centurion-notifyowner-test> --server\n")
+        file(GENERATE OUTPUT ${_act}/bus.conf CONTENT
+             "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\" \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth><servicedir>${_act}/services</servicedir><policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/><allow own=\"*\"/></policy></busconfig>\n")
+        add_test(NAME notifyactivation COMMAND ${DBUS_RUN_SESSION} --config-file=${_act}/bus.conf
+                 -- $<TARGET_FILE:centurion-notifyowner-test> --activation)
+        add_test(NAME sensorclients COMMAND ${DBUS_RUN_SESSION} --config-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/dbus-session.conf
+                 -- $<TARGET_FILE:centurion-hometab-test> --sensor-clients)
+        set_tests_properties(notifyowner notifyactivation sensorclients PROPERTIES TIMEOUT 60)
         # Screen capture portal client against a fake ScreenCast portal and fake gst-launch-1.0 / gst-inspect-1.0.
         add_executable(centurion-screenportal-test tests/screenportal_test.cpp src/screenportal.cpp src/screenportal.h src/consolelog.cpp src/consolelog.h)
         target_link_libraries(centurion-screenportal-test PRIVATE Qt6::Gui Qt6::DBus)

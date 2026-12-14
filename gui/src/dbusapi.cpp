@@ -10,6 +10,8 @@
 #include "sysinfo.h"
 #include "telemetryservice.h"
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusReply>
 #include <QDBusError>
 #include <QDBusMetaType>
 #include <QJsonDocument>
@@ -123,8 +125,17 @@ void DbusApi::requestSensors(bool numeric, SensorReply reply, const QString &cli
         reply(QDBusError::LimitsExceeded, QStringLiteral("sensor acquisition busy"));
         return;
     }
-    if (!client.isEmpty() && !sensorClients_.watchedServices().contains(client))
+    if (!client.isEmpty() && !sensorClients_.watchedServices().contains(client)) {
         sensorClients_.addWatchedService(client);
+        // The watch reports only later changes: a caller that left before it was added is gone already.
+        if (auto *bus = sensorClients_.connection().interface()) {
+            const QDBusReply<bool> present = bus->isServiceRegistered(client);
+            if (present.isValid() && !present.value()) {
+                sensorClients_.removeWatchedService(client);
+                return;
+            }
+        }
+    }
     sensorRequests_.append({numeric, std::move(reply), client});
     if (sensorRequests_.size() > 1) return;
     // One five-second deadline, owned by the service. It keeps the physical

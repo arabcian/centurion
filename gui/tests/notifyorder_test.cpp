@@ -90,6 +90,31 @@ int main(int argc, char **argv) {
         CHECK(n.fallbacks == 1);
     }
     {
+        // A server that merges identical messages (dunst's stack_duplicates) answers both
+        // in-flight calls with one id, in call order. That id is the visible notification.
+        FakeNotifier n;
+        n.send("Fans");
+        n.send("Fans");
+        n.replies[0](first, 5);
+        n.replies[1](first, 5);
+        CHECK(n.closed.isEmpty());
+        n.click(5);
+        CHECK(n.clicks == 1);
+    }
+    {
+        // A reply that carries an id but no sender name: the server showed the popup,
+        // so the tray balloon must not show it a second time.
+        FakeNotifier n;
+        n.send("Scene");
+        n.replies[0]({}, 7);
+        CHECK(n.fallbacks == 0);
+        n.send("Scene");
+        n.replies[1]({}, 8);
+        CHECK(n.fallbacks == 0 && n.closed == QList<uint>{7});
+        n.click(8);
+        CHECK(n.clicks == 1);
+    }
+    {
         // The disconnected transport still reports failure to the caller.
         Notifier n;
         int fallbacks = 0;

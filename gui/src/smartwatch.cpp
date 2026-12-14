@@ -56,7 +56,8 @@ bool adminAtMachine() {
         for (;;) {
             const int error = smartgroups::getgrnam_r(name, &entry, buf.data(), buf.size(), &g);
             if (!error) break;
-            if (error != ERANGE || buf.size() >= 1024 * 1024) return false;
+            // A failed lookup proves nothing for this group; only a match grants.
+            if (error != ERANGE || buf.size() >= 1024 * 1024) { g = nullptr; break; }
             buf.resize(buf.size() * 2);
         }
         if (g && std::find(gids.begin(), gids.end(), g->gr_gid) != gids.end()) return true;

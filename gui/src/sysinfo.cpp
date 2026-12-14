@@ -18,8 +18,10 @@
 #include <QSet>
 #include <algorithm>
 #include <fstream>
+#include <chrono>
 #include <mutex>
 #include <utility>
+#include <thread>
 #include <sys/utsname.h>
 
 namespace sysinfo {
@@ -451,10 +453,27 @@ static auto readCpuSensor(Read read) -> decltype(read(std::declval<const Chip &>
     for (const auto *group : {&zenpower, &coretemp})
         for (const auto *c : std::as_const(*group))
             if (auto result = read(*c)) return result;
-    for (const char *want : {"k10temp", "zenpower", "coretemp"})
-        for (const auto *c : std::as_const(pending))
-            if (c->name() == QLatin1String(want))
+    // Take unresolved chips as their locks free up. Waiting on them in list
+    // order parks this reader behind a stalled chip even after a k10temp that
+    // another reader held only briefly has become available.
+    zenpower.clear();
+    coretemp.clear();
+    while (!pending.isEmpty()) {
+        for (qsizetype i = 0; i < pending.size();) {
+            bool busy = false;
+            const auto name = pending[i]->name(&busy);
+            if (busy) { ++i; continue; }
+            const Chip *c = pending.takeAt(i);
+            if (name == QLatin1String("k10temp")) {
                 if (auto result = read(*c)) return result;
+            } else if (name == QLatin1String("zenpower")) zenpower.append(c);
+            else if (name == QLatin1String("coretemp")) coretemp.append(c);
+        }
+        if (!pending.isEmpty()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    for (const auto *group : {&zenpower, &coretemp})
+        for (const auto *c : std::as_const(*group))
+            if (auto result = read(*c)) return result;
     return std::nullopt;
 }
 
