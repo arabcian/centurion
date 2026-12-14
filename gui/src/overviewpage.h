@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QWidget>
+#include <memory>
 #include "sysinfo.h"
 
 class QGridLayout;
@@ -56,6 +57,7 @@ private:
     QGridLayout *grid_;
     QLabel *sensorStatus_ = nullptr;
     QTimer *sensorTimer_ = nullptr;
+    std::unique_ptr<QObject> sensorContext_;
     bool sensorPending_ = false;
     std::optional<sysinfo::PresentationReading> lastCpuReading_;
     QLabel *summary_, *status_, *counts_ = nullptr, *recommendation_ = nullptr;

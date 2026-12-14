@@ -16,7 +16,7 @@ void TelemetryService::request(const QList<Metric> &metrics, QObject *owner, Cal
     Q_ASSERT(thread() == QThread::currentThread());
     if (!owner || !callback) return;
     QSet<int> wanted;
-    for (auto metric : metrics) { const int i = int(metric); if (i >= 0 && i < 6) wanted.insert(i); }
+    for (auto metric : metrics) { const int i = int(metric); if (i >= 0 && i < int(metricCount)) wanted.insert(i); }
     if (waiters_.size() >= 64 || wanted.isEmpty()) {
         Results results;
         for (int i : wanted) { sysinfo::PresentationReading r; r.quality = telemetry::Quality::Pending; results.insert(i,r); }
@@ -28,10 +28,9 @@ void TelemetryService::request(const QList<Metric> &metrics, QObject *owner, Cal
     timer->setSingleShot(true); timer->setTimerType(Qt::PreciseTimer);
     const int limit = std::clamp(timeoutMs,1,30000);
     waiters_.insert(id, Waiter{owner,wanted,{},std::move(callback),{},timer,sysinfo::presentationClock()+telemetry::Tick(limit)});
-    // Context lifetime is pruned immediately; the shared flight remains active.
-    waiters_[id].ownerConnection = connect(owner,&QObject::destroyed,this,[this,id]{
-        auto it = waiters_.find(id); if (it == waiters_.end()) return;
-        it->timer->stop(); it->timer->deleteLater(); waiters_.erase(it);
+    // QPointer is cleared before QObject::destroyed, so finish skips delivery.
+    waiters_[id].ownerConnection = connect(owner, &QObject::destroyed, this, [this,id] {
+        finish(id, false);
     });
     connect(timer,&QTimer::timeout,this,[this,id]{ finish(id,true); }); timer->start(limit);
     for (int i : wanted) launch(i);
@@ -41,6 +40,11 @@ void TelemetryService::finish(quint64 id, bool timedOut) {
     if (it == waiters_.end()) return;
     Waiter w = std::move(it.value()); waiters_.erase(it);
     disconnect(w.ownerConnection); w.timer->stop(); w.timer->deleteLater();
+    for (int i : w.pending) {
+        if (demand_[i] && std::none_of(waiters_.cbegin(), waiters_.cend(),
+                [i](const Waiter &other) { return other.pending.contains(i); }))
+            demand_[i].reset();
+    }
     if (!w.owner) return;
     // Previously collected readings retain their own quality. Only pending
     // acquisitions time out; actual freshness is still checked below.
@@ -57,28 +61,48 @@ void TelemetryService::finish(quint64 id, bool timedOut) {
 void TelemetryService::launch(int index) {
     const auto token = flights_.begin(std::size_t(index));
     if (!token) return;
-    auto reader = reader_;
+    demand_[index] = std::make_shared<Demand>();
+    std::weak_ptr<Demand> demand = demand_[index];
     QPointer<TelemetryService> self(this);
-    QThreadPool::globalInstance()->start([self,index,token=*token,reader=std::move(reader)] {
-        sysinfo::PresentationReading reading;
-        try { reading = reader(static_cast<Metric>(index)); } catch (...) { reading.quality = telemetry::Quality::Failed; }
-        QMetaObject::invokeMethod(QCoreApplication::instance(),[self,index,token,reading=std::move(reading)] {
-            if (!self || !self->flights_.finish(std::size_t(index),token)) return;
-            QList<quint64> ready, expired;
-            const auto delivered = sysinfo::presentationClock();
-            for (auto it=self->waiters_.begin(); it!=self->waiters_.end(); ++it) {
-                if (!it->pending.contains(index)) continue;
-                // The timer event may be queued behind this completion after a
-                // stall/suspend. Decide per waiter, before accepting the value.
-                if (delivered >= it->deadline) { expired.append(it.key()); continue; }
-                it->pending.remove(index);
-                it->results.insert(index,reading);
-                if (it->pending.isEmpty()) ready.append(it.key());
+    QThreadPool::globalInstance()->start([self,index,token=*token,reader=reader_,demand] {
+        std::optional<sysinfo::PresentationReading> reading;
+        if (!demand.expired()) {
+            try {
+                reading = reader(static_cast<Metric>(index));
+            } catch (...) {
+                reading.emplace().quality = telemetry::Quality::Failed;
             }
-            // Callbacks may issue a new request or destroy the service. Never
-            // hold iterators across them; a late flight cannot satisfy a new ID.
-            for (auto id : expired) { if (!self) return; self->finish(id,true); }
-            for (auto id : ready) { if (!self) return; self->finish(id,false); }
-        },Qt::QueuedConnection);
+        }
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self,index,token,reading=std::move(reading)] {
+            if (self) self->complete(index, token, reading);
+        }, Qt::QueuedConnection);
     });
+}
+
+void TelemetryService::complete(int index, Flights::Token token,
+                                const std::optional<sysinfo::PresentationReading> &reading) {
+    if (!flights_.finish(std::size_t(index), token)) return;
+    demand_[index].reset();
+    QList<quint64> ready, expired;
+    const auto delivered = sysinfo::presentationClock();
+    bool retry = false;
+    for (auto it = waiters_.begin(); it != waiters_.end(); ++it) {
+        if (!it->pending.contains(index)) continue;
+        // A stalled GUI may deliver the completion before an overdue timer.
+        if (delivered >= it->deadline) {
+            expired.append(it.key());
+        } else if (!reading) {
+            // A new subscriber joined after the original demand disappeared.
+            retry = true;
+        } else {
+            it->pending.remove(index);
+            it->results.insert(index, *reading);
+            if (it->pending.isEmpty()) ready.append(it.key());
+        }
+    }
+    if (retry) launch(index);
+    // Callbacks may submit requests or destroy the service.
+    QPointer<TelemetryService> self(this);
+    for (auto id : expired) { if (!self) return; self->finish(id,true); }
+    for (auto id : ready) { if (!self) return; self->finish(id,false); }
 }

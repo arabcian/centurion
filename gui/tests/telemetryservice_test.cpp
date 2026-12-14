@@ -70,5 +70,55 @@ int main(int argc,char **argv) {
     CHECK(combined.value(int(M::CpuTemp)).fresh());
     CHECK(combined.value(int(M::Fans)).quality==telemetry::Quality::TimedOut);
     CHECK(late.value(int(M::Fans)).fresh() && partialCalls==2);
-    QThreadPool::globalInstance()->waitForDone(); return 0;
+    auto *pool = QThreadPool::globalInstance();
+    CHECK(pool->waitForDone(3000));
+
+    // Hold the only worker until all cancellations have run on the GUI thread.
+    pool->setMaxThreadCount(1);
+    QSemaphore started, release;
+    pool->start([&] { started.release(); release.tryAcquire(1, 5000); });
+    CHECK(started.tryAcquire(1, 3000));
+    std::atomic<int> reads{0};
+    auto read = [&](M metric) {
+        ++reads;
+        sysinfo::PresentationReading r;
+        r.quality = telemetry::Quality::Fresh;
+        r.captured = sysinfo::presentationClock();
+        r.ttl = telemetry::Tick(30000);
+        r.values.insert(QStringLiteral("metric"), int(metric));
+        return r;
+    };
+    TelemetryService queued(nullptr, read);
+    bool timeoutDelivered = false, sharedDelivered = false;
+    queued.request({M::Fans}, &a, [&](auto r) {
+        timeoutDelivered = r.value(int(M::Fans)).quality == telemetry::Quality::TimedOut;
+    }, 10);
+    {
+        QObject page;
+        queued.request({M::CpuTemp, M::Battery}, &page, [&](auto) { ++cancelled; });
+        queued.request({M::Battery}, &b, [&](auto r) {
+            sharedDelivered = r.value(int(M::Battery)).fresh();
+        });
+        TelemetryService temporary(nullptr, read);
+        temporary.request({M::Storage}, &a, [&](auto) { ++cancelled; });
+    }
+    CHECK(until([&] { return timeoutDelivered; }));
+    release.release();
+    CHECK(pool->waitForDone(3000));
+    CHECK(reads == 1 && cancelled == 0); // Only the shared battery read survived.
+
+    // Workers have posted completions, but the GUI has not processed them yet.
+    // Two new subscribers must share a single replacement acquisition.
+    int resumed = 0;
+    auto resume = [&](TelemetryService::Results results) {
+        auto cpu = results.value(int(M::CpuTemp));
+        if (cpu.fresh() && cpu.values.value(QStringLiteral("metric"), -1) == int(M::CpuTemp))
+            ++resumed;
+    };
+    queued.request({M::CpuTemp}, &a, resume);
+    queued.request({M::CpuTemp}, &b, resume);
+    CHECK(until([&] { return sharedDelivered && resumed == 2; }));
+    CHECK(pool->waitForDone(3000));
+    CHECK(reads == 2 && cancelled == 0);
+    return 0;
 }

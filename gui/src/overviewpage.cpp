@@ -125,7 +125,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         if (sensorPending_) return;
         sensorPending_ = true;
         using M = sysinfo::PresentationMetric;
-        TelemetryService::instance().request({M::CpuTemp},this,[this](TelemetryService::Results results) {
+        TelemetryService::instance().request({M::CpuTemp},sensorContext_.get(),[this](TelemetryService::Results results) {
             sensorPending_ = false;
             if (!isVisible()) return;
             const auto r = results.value(int(M::CpuTemp));
@@ -135,7 +135,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
                 sensorStatus_->setText(tr("Current CPU temperature: %1 °C").arg(value.value(),0,'f',1));
                 const auto left = r.captured + r.ttl - sysinfo::presentationClock();
                 // Expire the display independently of the next acquisition.
-                QTimer::singleShot(int(std::clamp<qint64>(left.count() + 1, 1, 30000)), this, [this] {
+                QTimer::singleShot(int(std::clamp<qint64>(left.count() + 1, 1, 30000)), sensorContext_.get(), [this] {
                     if (isVisible() && lastCpuReading_ && !lastCpuReading_->fresh()) {
                         lastCpuReading_.reset();
                         sensorStatus_->setText(tr("Current CPU temperature: unavailable"));
@@ -244,13 +244,18 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
 
 void OverviewPage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
+    if (!sensorContext_) sensorContext_ = std::make_unique<QObject>();
     sensorTimer_->start();
     refresh();
 }
 
 void OverviewPage::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
-    sensorTimer_->stop(); lastCpuReading_.reset(); sensorStatus_->clear();
+    sensorTimer_->stop();
+    sensorContext_.reset();
+    sensorPending_ = false;
+    lastCpuReading_.reset();
+    sensorStatus_->clear();
 }
 
 void OverviewPage::scheduleRefresh() { debounce_->start(); }

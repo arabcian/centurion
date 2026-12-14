@@ -7,7 +7,10 @@
 #include <QSet>
 #include <QList>
 #include <QTimer>
+#include <array>
 #include <functional>
+#include <memory>
+#include <optional>
 
 // Presentation only. Never use this service for safety gates or write readback.
 // One physical acquisition per metric, shared by all requesting views.
@@ -19,14 +22,28 @@ public:
     using Reader = std::function<sysinfo::PresentationReading(Metric)>;
     static TelemetryService &instance();
     explicit TelemetryService(QObject *parent, Reader reader = sysinfo::presentationReading);
-    // Owner destruction cancels delivery, not physical I/O. Callback is queued.
+    // Owner destruction cancels delivery. Reads already running remain shared.
     void request(const QList<Metric> &metrics, QObject *owner, Callback callback, int timeoutMs = 5000);
 private:
-    struct Waiter { QPointer<QObject> owner; QSet<int> pending; Results results; Callback callback; QMetaObject::Connection ownerConnection; QTimer *timer = nullptr; telemetry::Tick deadline{}; };
+    static constexpr std::size_t metricCount = std::size_t(Metric::Battery) + 1;
+    using Flights = telemetry::Flights<metricCount>;
+    struct Waiter {
+        QPointer<QObject> owner;
+        QSet<int> pending;
+        Results results;
+        Callback callback;
+        QMetaObject::Connection ownerConnection;
+        QTimer *timer = nullptr;
+        telemetry::Tick deadline{};
+    };
     void finish(quint64 id, bool timedOut);
     void launch(int index);
+    void complete(int index, Flights::Token token, const std::optional<sysinfo::PresentationReading> &reading);
     Reader reader_;
-    telemetry::Flights<6> flights_;
+    Flights flights_;
+    // Only the GUI owns demand. Workers can check it without accessing the service.
+    struct Demand {};
+    std::array<std::shared_ptr<Demand>, metricCount> demand_;
     QHash<quint64, Waiter> waiters_;
     quint64 next_ = 0;
 };
