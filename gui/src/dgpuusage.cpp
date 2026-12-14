@@ -14,7 +14,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cerrno>
+#include <sys/stat.h>
 
+static constexpr qint64 HISTORY_LIMIT = 1 << 20;
 static constexpr int SAVE_EVERY = 10;            // samples (about ten minutes)
 static constexpr int MAX_DAYS = 400;
 static constexpr int MAX_WAKES = 200;
@@ -37,8 +40,26 @@ QString DgpuUsage::file() {
 DgpuUsage::DgpuUsage(const QString &dev, std::function<QString(const QString &)> holders, QObject *parent)
     : QObject(parent), dev_(dev), holders_(std::move(holders)) {
     if (dev_.isEmpty()) return;
+    // Only a missing history may start empty. Keep monitoring in memory
+    // if an existing file cannot safely be loaded and rewritten.
+    struct stat st{};
+    if (::lstat(QFile::encodeName(file()).constData(), &st) != 0) {
+        historyLoaded_ = errno == ENOENT;
+        return;
+    }
+    if (!S_ISREG(st.st_mode)) return;
     QFile f(file());
-    if (f.open(QIODevice::ReadOnly) && f.size() < (1 << 20)) data_ = QJsonDocument::fromJson(f.readAll()).object();
+    if (!f.open(QIODevice::ReadOnly) || f.size() >= HISTORY_LIMIT) return;
+    const auto bytes = f.read(HISTORY_LIMIT);
+    if (f.error() != QFile::NoError || bytes.size() >= HISTORY_LIMIT || !f.atEnd()) return;
+    const auto doc = QJsonDocument::fromJson(bytes);
+    if (!doc.isObject()) return;
+    const auto data = doc.object();
+    for (const auto key : {"days", "power"})
+        if (data.contains(key) && !data.value(key).isObject()) return;
+    if (data.contains("wakes") && !data.value("wakes").isArray()) return;
+    data_ = data;
+    historyLoaded_ = true;
 }
 
 DgpuUsage::~DgpuUsage() { if (dirty_) save(); }
@@ -130,6 +151,7 @@ void DgpuUsage::onWake(qint64 unixSec) {
     const auto scan = holders_;
     const QString dev = dev_;
     QThreadPool::globalInstance()->start([self, scan, dev, unixSec] {
+        if (self.isNull()) return;
         const QString who = scan ? scan(dev) : QString();
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, unixSec, who] {
             if (self) self->setHolders(unixSec, who);
@@ -158,9 +180,14 @@ void DgpuUsage::setHolders(qint64 unixSec, const QString &who) {
 }
 
 void DgpuUsage::save() {
-    dirty_ = 0;
+    if (!historyLoaded_) return;
     data_[QStringLiteral("version")] = 1;
-    QDir().mkpath(QFileInfo(file()).absolutePath());
+    const auto bytes = QJsonDocument(data_).toJson(QJsonDocument::Compact);
     QSaveFile f(file());
-    if (f.open(QIODevice::WriteOnly)) { f.write(QJsonDocument(data_).toJson(QJsonDocument::Compact)); f.commit(); }
+    if (bytes.size() >= HISTORY_LIMIT || !QDir().mkpath(QFileInfo(file()).absolutePath()) ||
+        !f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit()) {
+        dirty_ = SAVE_EVERY; // retry even if this was an immediate wake/holder save
+        return;
+    }
+    dirty_ = 0;
 }

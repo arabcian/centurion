@@ -54,6 +54,7 @@ private:
     qint64 prevActive_ = 0, prevSuspended_ = 0, prevWall_ = 0, prevMono_ = 0;
     double prevWh_ = -1;
     QString prevStatus_;
+    bool historyLoaded_ = false;
     int dirty_ = 0;
     qint64 streakStart_ = 0;  // wall-clock ms the current awake stretch on battery began; 0 = none
     bool warned_ = false;     // longAwake was emitted for this stretch

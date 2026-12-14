@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QThreadPool>
+#include <QSemaphore>
 #include <QTemporaryDir>
 #include <cstdio>
 #include <vector>
@@ -16,12 +17,62 @@ static int failures = 0;
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     QTemporaryDir state, dev;
-    qputenv("XDG_STATE_HOME", state.path().toUtf8());
+    if (!state.isValid() || !qputenv("XDG_STATE_HOME", state.path().toUtf8())) return 1;
     if (!dev.isValid() || !QDir().mkpath(dev.path() + QStringLiteral("/power"))) return 1;
     auto setFile = [&](const char *name, const QByteArray &v) {
         QFile f(dev.path() + QLatin1String("/power/") + QLatin1String(name));
         if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) f.write(v);
     };
+
+    // A blocked save must retry on the next sample, not ten samples later.
+    const QString parent = state.filePath("centurion");
+    auto record = [](DgpuUsage &u, int i) {
+        u.account({0, 1000LL * i, "suspended"}, true, 50, 1700000000000LL + i * 1000, i * 1000);
+    };
+    {
+        DgpuUsage u(dev.path(), {});
+        QFile blocker(parent);
+        CHECK(blocker.open(QIODevice::WriteOnly));
+        blocker.close();
+        for (int i = 0; i <= 10; ++i) record(u, i);
+        CHECK(blocker.remove());
+        record(u, 11);
+        QFile saved(DgpuUsage::file());
+        CHECK(saved.open(QIODevice::ReadOnly));
+        if (saved.isOpen()) CHECK(saved.readAll().contains("\"asleep_ms\":11000"));
+    }
+    CHECK(QDir().mkpath(parent));
+    for (const QByteArray &bytes : {QByteArray("{"), QByteArray("[]"), QByteArray("{\"days\":[]}"),
+                                   QByteArray("{\"wakes\":{}}"), QByteArray("{\"power\":[]}"),
+                                   QByteArray(1 << 20, ' ') + "{}"}) {
+        QFile f(DgpuUsage::file());
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+        f.close();
+        {
+            DgpuUsage u(dev.path(), {});
+            record(u, 0);
+            record(u, 1);
+        }
+        CHECK(f.open(QIODevice::ReadOnly) && f.readAll() == bytes);
+    }
+    CHECK(QFile::remove(DgpuUsage::file()));
+
+    // Destroy the monitor before the queued /proc scan can start.
+    auto *pool = QThreadPool::globalInstance();
+    pool->setMaxThreadCount(1);
+    QSemaphore busy, release, scans;
+    pool->start([&] { busy.release(); release.tryAcquire(1, 4000); });
+    CHECK(busy.tryAcquire(1, 2000));
+    {
+        DgpuUsage u(dev.path(), [&](const QString &) { scans.release(); return QString(); });
+        record(u, 0);
+        u.account({1000, 0, "active"}, true, 49, 1700000001000LL, 1000);
+    }
+    release.release();
+    CHECK(pool->waitForDone(3000));
+    app.processEvents();
+    CHECK(scans.available() == 0);
+    CHECK(QFile::remove(DgpuUsage::file()));
 
     std::vector<qint64> minutes;  // one entry per longAwake
     QString holders;
@@ -42,7 +93,7 @@ int main(int argc, char **argv) {
     at(0, true, "suspended");
     for (qint64 s = 60; s <= 600; s += 60) at(s, true, "active");
     CHECK(minutes.empty());
-    QThreadPool::globalInstance()->waitForDone();  // the holder scan of the wake finishes on a worker thread
+    CHECK(pool->waitForDone(3000));  // the holder scan of the wake finishes on a worker thread
     app.processEvents();
     at(660, true, "active");
     CHECK(minutes.size() == 1 && minutes[0] == 10);
