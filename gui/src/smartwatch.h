@@ -19,6 +19,7 @@
 #include <QObject>
 #include <QStringList>
 #include <optional>
+#include <memory>
 #include <cstdint>
 #include <functional>
 
@@ -64,6 +65,9 @@ Q_SIGNALS:
 private:
     void check();
     void schedule();
+    void startSample();
+    struct Session {};
+    std::shared_ptr<Session> session_;
     QTimer *timer_;
     bool busy_ = false;
 };

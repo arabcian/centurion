@@ -271,15 +271,31 @@ struct TempInput : Input {
     }
 };
 struct Chip {
-    QString name, path;
+    QString path;
     QList<TempInput> temp;
     QList<Input> fan, power;
     std::optional<sensorincarnation::Identity> identity;
     QString canonical;
+    struct Name {
+        QMutex mutex;
+        QString value;
+    };
+    std::shared_ptr<Name> cachedName = std::make_shared<Name>();
+    QString name() const;
 };
 static bool chipCurrent(const Chip &c) {
     return !c.canonical.isEmpty() && QFileInfo(c.path).canonicalFilePath() == c.canonical &&
         sensorincarnation::same(QFile::encodeName(c.path).constData(),c.identity);
+}
+// Copies of the same incarnation share a name lookup. A failed read is
+// retryable and can never authorize a sensor with an unknown driver.
+QString Chip::name() const {
+    const QMutexLocker lock(&cachedName->mutex);
+    if (cachedName->value.isEmpty() && chipCurrent(*this)) {
+        const auto value = rd(path + QStringLiteral("/name"));
+        if (value && chipCurrent(*this)) cachedName->value = *value;
+    }
+    return cachedName->value;
 }
 using Sources = QList<PresentationReading::Source>;
 
@@ -308,7 +324,7 @@ static std::optional<long long> chipRead(const Chip &c, const QString &path, Sou
 
 static QList<Chip> scanChips();
 // Cache names and input paths for up to 30 s, checking the identity of
-// each chip before reuse. Never open an input or label during discovery.
+// each chip before reuse. Never open a sysfs attribute during discovery.
 static QList<Chip> chips() {
     static QMutex mu;
     static QList<Chip> cache;
@@ -362,11 +378,9 @@ static QList<Chip> scanChips() {
         const auto identity = sensorincarnation::identify(QFile::encodeName(p).constData());
         const auto canonical = QFileInfo(p).canonicalFilePath();
         if (!identity || canonical.isEmpty()) continue;
-        if (auto n = rd(p + "/name"); n && !n->isEmpty()) {
-            Chip c{*n, p, {}, {}, {}, identity, canonical};
-            scanInputs(c);
-            if (chipCurrent(c)) out.append(std::move(c));
-        }
+        Chip c{p, {}, {}, {}, identity, canonical};
+        scanInputs(c);
+        if (chipCurrent(c)) out.append(std::move(c));
     }
     return out;
 }
@@ -392,7 +406,7 @@ static std::optional<PresentationReading> read_cpuTemp() {
     const auto cs = chips();
     for (const char *want : {"k10temp", "zenpower", "coretemp"}) {
         for (const Chip &c : cs) {
-            if (c.name != QLatin1String(want)) continue;
+            if (c.temp.isEmpty() || c.name() != QLatin1String(want)) continue;
             Sources sources;
             auto main = chipTemp(c, &sources);
             if (!main) continue;
@@ -421,7 +435,7 @@ std::optional<double> cpuTempC() {
     const auto cs = chips();
     for (const char *want : {"k10temp", "zenpower", "coretemp"})
         for (const Chip &c : cs)
-            if (c.name == QLatin1String(want))
+            if (!c.temp.isEmpty() && c.name() == QLatin1String(want))
                 if (auto t = chipTemp(c)) return t;
     return std::nullopt;
 }
@@ -463,7 +477,7 @@ static std::optional<PresentationReading> read_storage() {
     QStringList l; QMap<QString, double> values;
     int n = 0; QList<NumericMetric> metrics;
     for (const Chip &c : chips()) {
-        if (c.name != QLatin1String("nvme")) continue;
+        if (c.name() != QLatin1String("nvme")) continue;
         ++n;
         if (auto t = chipTemp(c, &sources)) {
             l << QStringLiteral("NVMe %1 %2°C").arg(n).arg(*t, 0, 'f', 0);
@@ -483,12 +497,13 @@ static std::optional<PresentationReading> read_storage() {
 // when runtime PM reports active; unknown/suspended devices are not queried.
 // This is a best-effort gate, not an atomic PM reservation.
 static bool presentationHwmonAllowed(const Chip &c) {
-    if (!chipCurrent(c)) return false;
+    const auto name = c.name();
+    if (name.isEmpty() || !chipCurrent(c)) return false;
     const QString device = c.path + QStringLiteral("/device");
     const auto klass = rd(device + QStringLiteral("/class"));
     if (!klass || !klass->startsWith(QLatin1String("0x03"))) {
         // Known GPU hwmon without PCI evidence: don't assume it is integrated.
-        return c.name != QLatin1String("amdgpu") && c.name != QLatin1String("nouveau") && c.name != QLatin1String("nvidia");
+        return name != QLatin1String("amdgpu") && name != QLatin1String("nouveau") && name != QLatin1String("nvidia");
     }
     return rd(device + QStringLiteral("/power/runtime_status")) == QStringLiteral("active") && chipCurrent(c);
 }
@@ -498,13 +513,14 @@ static std::optional<PresentationReading> read_power() {
     QStringList l; QMap<QString, double> values; QList<NumericMetric> metrics;
     for (const Chip &c : chips()) {
         if (c.power.isEmpty() || !presentationHwmonAllowed(c)) continue;
+        const auto name = c.name();
         for (const Input &f : c.power) {
-            const auto key = QStringLiteral("power_%1_w").arg(c.name);
+            const auto key = QStringLiteral("power_%1_w").arg(name);
             // Text shows the first four reported rails; numeric API keeps the
             // first rail for each hwmon name, as before. Never read a rail twice.
             if (l.size() >= 4 && values.contains(key)) continue;
             if (auto uw = chipRead(c, f.path, &sources); uw && *uw > 0) {
-                if (l.size() < 4) l << QStringLiteral("%1 %2 W").arg(c.name).arg(*uw / 1e6, 0, 'f', 1);
+                if (l.size() < 4) l << QStringLiteral("%1 %2 W").arg(name).arg(*uw / 1e6, 0, 'f', 1);
                 if (!values.contains(key)) { values.insert(key, *uw / 1e6); metrics.append({key,f.path,QFileInfo(c.path + "/device").canonicalFilePath(),MetricUnit::Watts,*uw / 1e6}); }
             }
         }
@@ -518,7 +534,7 @@ static std::optional<PresentationReading> read_power() {
 
 static std::optional<PresentationReading> read_igpu() {
     for (const Chip &c : chips()) {
-        if (c.name != "amdgpu" || !presentationHwmonAllowed(c)) continue;
+        if (c.name() != "amdgpu" || !presentationHwmonAllowed(c)) continue;
         Sources sources;
         QStringList b; QMap<QString, double> values;
         if (auto t = chipTemp(c, &sources)) { b << QStringLiteral("%1°C").arg(*t, 0, 'f', 0); values.insert(QStringLiteral("igpu_temp_c"), *t); }
@@ -747,18 +763,20 @@ QList<TemperatureSensor> temperatureSensors() {
     QList<TemperatureSensor> out;
     const auto cs = chips();
     QHash<QString, int> sameName;
-    for (const Chip &c : cs) ++sameName[c.name];
+    for (const Chip &c : cs) if (!c.temp.isEmpty()) ++sameName[c.name()];
     for (const Chip &c : cs) {
         if (c.temp.isEmpty()) continue;
+        const auto name = c.name();
+        if (name.isEmpty()) continue;
         // hwmonN is renumbered at boot; the device it hangs off is not.
         QString device = c.canonical.section('/', 0, -2);
         if (device.endsWith(QLatin1String("/hwmon"))) device.chop(6);
-        QString hardware = c.name;
-        if (sameName.value(c.name) > 1) hardware += QStringLiteral(" (%1)").arg(device.section('/', -1));
+        QString hardware = name;
+        if (sameName.value(name) > 1) hardware += QStringLiteral(" (%1)").arg(device.section('/', -1));
         const bool readable = presentationHwmonAllowed(c);
         for (const auto &f : c.temp) {
             const auto text = readable ? f.label().text : QString{};
-            TemperatureSensor t{device + '/' + c.name + QStringLiteral("/temp") + QString::number(f.index), hardware,
+            TemperatureSensor t{device + '/' + name + QStringLiteral("/temp") + QString::number(f.index), hardware,
                                 text.isEmpty() ? QStringLiteral("temp%1").arg(f.index) : text, std::nullopt};
             if (readable)
                 if (auto v = chipRead(c, f.path)) t.celsius = *v / 1000.0;
@@ -827,7 +845,7 @@ Opt memoryTemps() {
     QStringList l;
     int n = 0;
     for (const Chip &c : chips()) {
-        if (c.name != QLatin1String("spd5118") && c.name != QLatin1String("jc42")) continue;
+        if (c.name() != QLatin1String("spd5118") && c.name() != QLatin1String("jc42")) continue;
         ++n;
         if (!chipCurrent(c)) continue;
         if (auto t = chipTemp(c)) l << QStringLiteral("DIMM %1 %2°C").arg(n).arg(*t, 0, 'f', 0);

@@ -7,6 +7,7 @@
 #include <QTimer>
 #include <QThreadPool>
 #include <grp.h>
+#include <cerrno>
 #include <unistd.h>
 #include <algorithm>
 #include <vector>
@@ -17,6 +18,8 @@ constexpr int FIRST_CHECK_MS = 60 * 1000;
 
 class SamplingPreference : public QObject {
     Q_OBJECT
+public:
+    quint64 savedGeneration = 0;
 Q_SIGNALS:
     void changed();
 };
@@ -28,6 +31,9 @@ SamplingPreference &samplingPreference() {
 QString todayIso() { return QDate::currentDate().toString(Qt::ISODate); }
 // Only a wheel/sudo admin gets the helper without a password, so only they get the unattended sample.
 bool adminAtMachine() {
+#ifdef CENTURION_SMART_TEST
+    return true;
+#else
     const int count = getgroups(0, nullptr);
     std::vector<gid_t> gids(static_cast<size_t>(std::max(count, 0)));
     // A size-zero getgroups call returns a count rather than filling storage.
@@ -36,10 +42,16 @@ bool adminAtMachine() {
     gids.resize(filled >= 0 && filled <= count ? static_cast<size_t>(filled) : 0);
     gids.push_back(getgid());
     for (const char *name : {"wheel", "sudo"}) {
-        const group *g = getgrnam(name);
+        group entry{}, *g = nullptr;
+        std::vector<char> buf(1024);
+        while (getgrnam_r(name, &entry, buf.data(), buf.size(), &g) == ERANGE) {
+            if (buf.size() >= 1024 * 1024) return false;
+            buf.resize(buf.size() * 2);
+        }
         if (g && std::find(gids.begin(), gids.end(), g->gr_gid) != gids.end()) return true;
     }
     return false;
+#endif
 }
 
 struct Waiter {
@@ -55,6 +67,7 @@ struct Flight {
 
 // GUI only. Release the slot before invoking callbacks that may re-enter.
 void finish(Flight &flight, const privileged::Result &r, const smart::RecordResult &result) {
+    if (result.status == smart::RecordStatus::Saved) ++samplingPreference().savedGeneration;
     auto waiters = std::exchange(flight.waiters, {});
     flight.active = false;
     flight.timedOut = false;
@@ -130,15 +143,38 @@ void SmartWatch::setAutomaticSampling(bool enabled) {
 }
 
 void SmartWatch::schedule() {
-    if (smart::automaticSamplingEnabled()) timer_->start(FIRST_CHECK_MS);
-    else timer_->stop();
+    session_.reset();
+    if (smart::automaticSamplingEnabled()) {
+        session_ = std::make_shared<Session>();
+        timer_->start(FIRST_CHECK_MS);
+    } else timer_->stop();
 }
 
 void SmartWatch::check() {
-    if (busy_ || !smart::automaticSamplingEnabled() || !adminAtMachine()) return;
-    const auto history = smart::historySnapshot();
-    if (!history || history->value(QStringLiteral("sampled")).toString() == todayIso()) return;
+    if (busy_ || !session_ || !smart::automaticSamplingEnabled()) return;
     busy_ = true;
+    const std::weak_ptr<Session> session = session_;
+    const auto generation = samplingPreference().savedGeneration;
+    QThreadPool::globalInstance()->start([self = QPointer<SmartWatch>(this), session, generation] {
+        bool due = false;
+        if (!session.expired() && adminAtMachine() && !session.expired()) {
+            const auto history = smart::historySnapshot();
+            due = history && history->value(QStringLiteral("sampled")).toString() != todayIso();
+        }
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, session, generation, due] {
+            if (!self) return;
+            // A manual sample may have completed while we read the old file.
+            if (!due || session.expired() || generation != samplingPreference().savedGeneration ||
+                !smart::automaticSamplingEnabled()) {
+                self->busy_ = false;
+                return;
+            }
+            self->startSample();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void SmartWatch::startSample() {
     smart::requestSample(this, [this](const privileged::Result &r, const smart::RecordResult &result) {
         busy_ = false;
         if (r.ok() && !result.alerts.isEmpty()) Q_EMIT alert(result.alerts);

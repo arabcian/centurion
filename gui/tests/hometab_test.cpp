@@ -1099,6 +1099,55 @@ struct BatteryHistoryTest {
     }
 };
 
+static void testHwmonNames() {
+    QTemporaryDir root;
+    CHECK(root.isValid());
+    sysinfo::testHwmon = root.path();
+    auto put = [&](QString path, QByteArray bytes) {
+        QFile f(root.filePath(path));
+        CHECK(QDir().mkpath(QFileInfo(f).absolutePath()));
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+    };
+    put("hwmon0/power1_input", "2000000");
+    put("hwmon1/name", "k10temp");
+    put("hwmon1/temp1_input", "43000");
+    put("hwmon2/name", "fixture");
+    put("hwmon2/fan1_input", "800");
+    const auto pipe = QFile::encodeName(root.filePath("hwmon0/name"));
+    CHECK(::mkfifo(pipe.constData(), 0600) == 0);
+    auto rail = std::async(std::launch::async, sysinfo::power);
+    int writer = -1;
+    until([&] {
+        writer = ::open(pipe.constData(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        return writer >= 0;
+    });
+    auto cpu = std::async(std::launch::async, sysinfo::cpuTempC);
+    auto display = std::async(std::launch::async, sysinfo::cpuTemp);
+    auto fans = std::async(std::launch::async, sysinfo::fans);
+    const auto untilTime = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+    const bool directReady = cpu.wait_until(untilTime) == std::future_status::ready;
+    const bool liveReady = display.wait_until(untilTime) == std::future_status::ready;
+    const bool fansReady = fans.wait_until(untilTime) == std::future_status::ready;
+    CHECK(::write(writer, "rail", 4) == 4);
+    ::close(writer);
+    CHECK(rail.get().value_or("").contains("rail 2"));
+    CHECK(cpu.get() == 43 && display.get().value_or("").contains("43"));
+    CHECK(fans.get().value_or("").contains("800"));
+    CHECK(directReady && liveReady && fansReady);
+
+    // Expire only the reading. A second name open would block.
+    sysinfo::testClock += telemetry::Tick(1500);
+    CHECK(sysinfo::power().value_or("").contains("rail 2"));
+    QTemporaryDir retired;
+    CHECK(retired.isValid() && QDir().rename(root.filePath("hwmon0"), retired.filePath("old")));
+    put("hwmon0/power1_input", "3000000");
+    sysinfo::testClock += telemetry::Tick(1500);
+    CHECK(!sysinfo::power());
+    put("hwmon0/name", "other");
+    sysinfo::testClock += telemetry::Tick(1500);
+    CHECK(sysinfo::power().value_or("").contains("other 3"));
+}
+
 static void testHwmonLocks() {
     QTemporaryDir root;
     CHECK(root.isValid());
@@ -1196,6 +1245,7 @@ int main(int argc, char **argv) {
     else if (app.arguments().contains("--battery-live")) BatteryHistoryTest::live();
     else if (app.arguments().contains("--history")) BatteryHistoryTest::run(false);
     else if (app.arguments().contains("--retry")) BatteryHistoryTest::run(true);
+    else if (app.arguments().contains("--hwmon-names")) testHwmonNames();
     else if (app.arguments().contains("--hwmon-locks")) testHwmonLocks();
     else if (app.arguments().contains("--locks")) testDiscoveryLocks();
     else if (app.arguments().contains("--quick-panel")) HomeTabTest::quickPanel();

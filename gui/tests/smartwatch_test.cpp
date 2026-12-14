@@ -1,6 +1,7 @@
 #include "../src/smartwatch.h"
 #include "../src/privileged.h"
 #include <QCoreApplication>
+#include <QDate>
 #include <QElapsedTimer>
 #include <QSemaphore>
 #include <QThread>
@@ -32,9 +33,11 @@ void runUntilExit(const QString &, const QJsonObject &payload, QObject *, Callba
 }
 
 namespace smart {
-bool automaticSamplingEnabled() { return false; }
-void setAutomaticSamplingEnabled(bool) {}
-std::optional<QJsonObject> historySnapshot() { return QJsonObject{}; }
+static bool enabled;
+static std::function<std::optional<QJsonObject>()> readHistory;
+bool automaticSamplingEnabled() { return enabled; }
+void setAutomaticSamplingEnabled(bool on) { enabled = on; }
+std::optional<QJsonObject> historySnapshot() { return readHistory(); }
 RecordResult record(const QJsonArray &) {
     ++writes;
     entered.release();
@@ -58,6 +61,83 @@ int main(int argc, char **argv) {
     auto *pool = QThreadPool::globalInstance();
     pool->setMaxThreadCount(1);
     const privileged::Result ok{true, {{"ok", true}, {"disks", QJsonArray{QJsonObject{}}}}, {}};
+    if (app.arguments().contains("--daily")) {
+        SmartWatch::setAutomaticSampling(true);
+        SmartWatch watcher(nullptr);
+        auto tick = [&] { CHECK(QMetaObject::invokeMethod(watcher.findChild<QTimer *>(), "timeout")); };
+        QSemaphore beat;
+        std::atomic<int> reads{};
+        smart::readHistory = [&] {
+            ++reads;
+            QTimer::singleShot(0, &watcher, [&] { beat.release(); });
+            responsive = beat.tryAcquire(1, 1500);
+            return QJsonObject{};
+        };
+        tick();
+        tick();
+        until([&] { return probes == 1; });
+        CHECK(responsive && reads == 1);
+        std::exchange(reply, {})({});
+        auto drain = [&] {
+            CHECK(pool->waitForDone(3000));
+            QCoreApplication::processEvents();
+            CHECK(!reply);
+        };
+        drain();
+        smart::readHistory = [] { return std::nullopt; };
+        tick();
+        drain();
+        smart::readHistory = [] { return QJsonObject{{"sampled", QDate::currentDate().toString(Qt::ISODate)}}; };
+        tick();
+        drain();
+
+        QSemaphore started, resume;
+        smart::readHistory = [&] {
+            ++reads;
+            started.release();
+            CHECK(resume.tryAcquire(1, 3000));
+            return QJsonObject{};
+        };
+        tick();
+        CHECK(started.tryAcquire(1, 3000));
+        SmartWatch::setAutomaticSampling(false);
+        SmartWatch::setAutomaticSampling(true);
+        resume.release();
+        drain();
+
+        // Disable before the check can enter the worker.
+        pool->start([&] { started.release(); CHECK(resume.tryAcquire(1, 3000)); });
+        CHECK(started.tryAcquire(1, 3000));
+        tick();
+        SmartWatch::setAutomaticSampling(false);
+        resume.release();
+        drain();
+        CHECK(reads == 2);
+        SmartWatch::setAutomaticSampling(true);
+        {
+            SmartWatch gone(nullptr);
+            CHECK(QMetaObject::invokeMethod(gone.findChild<QTimer *>(), "timeout"));
+            CHECK(started.tryAcquire(1, 3000));
+        }
+        resume.release();
+        drain();
+
+        // Manual sampling finishes while the old snapshot is still pending.
+        pool->setMaxThreadCount(2);
+        tick();
+        CHECK(started.tryAcquire(1, 3000));
+        bool saved = false;
+        smart::requestSample(&app, [&](const auto &, const auto &result) {
+            saved = result.status == smart::RecordStatus::Saved;
+        });
+        release.release();
+        std::exchange(reply, {})(ok);
+        until([&] { return saved; });
+        resume.release();
+        drain();
+        CHECK(probes == 2 && writes == 1);
+        return 0;
+    }
     QObject page, watch;
     int done = 0, cancelled = 0;
     auto receive = [&](const auto &, const smart::RecordResult &result) {
