@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x); return 1; } } while(false)
 // The test supplies these symbols instead of linking the real sysfs backend.
 static std::atomic<long long> clockOffset{0};
@@ -24,6 +25,26 @@ int main(int argc,char **argv) {
     QCoreApplication app(argc,argv);
     QThreadPool::globalInstance()->setMaxThreadCount(4);
     using M=sysinfo::PresentationMetric;
+    // Display text is not evidence of a numeric CPU sample.
+    sysinfo::PresentationReading sample;
+    sample.text = QStringLiteral("94 °C");
+    sample.captured = sysinfo::presentationClock();
+    sample.ttl = telemetry::Tick(30000);
+    sample.quality = telemetry::Quality::Fresh;
+    CHECK(!sample.freshCpuTempC());
+    auto &temperature = sample.values[QStringLiteral("cpu_temp_c")];
+    temperature = 0.;
+    CHECK(sample.freshCpuTempC() == 0.);
+    temperature = std::numeric_limits<double>::quiet_NaN();
+    CHECK(!sample.freshCpuTempC());
+    temperature = 94.;
+    CHECK(sample.freshCpuTempC() == 94.);
+    sample.quality = telemetry::Quality::TimedOut;
+    CHECK(!sample.freshCpuTempC());
+    sample.quality = telemetry::Quality::Fresh;
+    sample.captured -= sample.ttl;
+    CHECK(!sample.freshCpuTempC());
+
     std::atomic<int> calls{0}; QSemaphore gate;
     TelemetryService svc(nullptr,[&](M){
         ++calls; sysinfo::PresentationReading r;

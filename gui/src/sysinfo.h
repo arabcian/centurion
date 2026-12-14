@@ -8,6 +8,7 @@
 #include <QPair>
 #include <QMap>
 #include <QString>
+#include <cmath>
 #include <optional>
 
 namespace sysinfo {
@@ -57,6 +58,13 @@ struct PresentationReading {
     QString bootId{};
     std::uint64_t generation = 0; // acquisition provenance; empty device means unverified
     bool fresh() const;
+    // Never substitute a zero or parse a formatted label for a missing sample.
+    std::optional<double> freshCpuTempC() const {
+        if (!fresh()) return {};
+        const auto it = values.constFind(QStringLiteral("cpu_temp_c"));
+        if (it == values.cend() || !std::isfinite(it.value())) return {};
+        return it.value();
+    }
 };
 telemetry::Tick presentationClock();
 qint64 suspendOffsetNs();  // CLOCK_BOOTTIME - CLOCK_MONOTONIC, or -1 when unavailable

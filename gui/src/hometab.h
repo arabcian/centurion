@@ -7,6 +7,7 @@
 #include <QSet>
 #include <QWidget>
 #include <functional>
+#include <memory>
 #include <optional>
 
 class QButtonGroup;
@@ -165,7 +166,9 @@ private:
     qint64 fwLimitsAt_ = std::numeric_limits<qint64>::min() / 2;
     void updateLimiter(std::optional<double> cpuC, std::optional<double> cpuW);
     QLabel *gpuHwKey_ = nullptr, *gpuHwValue_ = nullptr;
-    bool liveBusy_ = false;            // a sensor sweep is running on the thread pool
+    enum class LivePhase { Idle, WaitingForTelemetry, ReadingDevices };
+    LivePhase livePhase_ = LivePhase::Idle;
+    std::unique_ptr<QObject> liveContext_; // one lifetime per visible session
     // dGPU row: runtime-PM state from sysfs, temperature from the EC. The
     // NVIDIA driver is never queried here (see hometab.cpp).
     QString dgpuRuntimeStatus_;        // <pci>/power/runtime_status of the NVIDIA dGPU

@@ -129,8 +129,8 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
             sensorPending_ = false;
             if (!isVisible()) return;
             const auto r = results.value(int(M::CpuTemp));
-            const auto value = r.values.constFind(QStringLiteral("cpu_temp_c"));
-            if (r.fresh() && value != r.values.cend()) {
+            const auto value = r.freshCpuTempC();
+            if (value) {
                 lastCpuReading_ = r;
                 sensorStatus_->setText(tr("Current CPU temperature: %1 °C").arg(value.value(),0,'f',1));
                 const auto left = r.captured + r.ttl - sysinfo::presentationClock();
