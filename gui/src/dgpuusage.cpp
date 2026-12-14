@@ -38,8 +38,8 @@ QString DgpuUsage::file() {
 }
 
 DgpuUsage::DgpuUsage(const QString &dev, std::function<QString(const QString &)> holders, QObject *parent)
-    : QObject(parent), dev_(dev), holders_(std::move(holders)) {
-    if (dev_.isEmpty()) return;
+    : QObject(parent), dev_{dev, {}}, holders_(std::move(holders)) {
+    if (dev.isEmpty()) return;
     // Only a missing history may start empty. Keep monitoring in memory
     // if an existing file cannot safely be loaded and rewritten.
     struct stat st{};
@@ -65,17 +65,20 @@ DgpuUsage::DgpuUsage(const QString &dev, std::function<QString(const QString &)>
 DgpuUsage::~DgpuUsage() { if (dirty_) save(); }
 
 void DgpuUsage::sample(bool onBattery, double energyWh, qint64 wall, qint64 mono) {
-    account(readCounters(dev_), onBattery, energyWh, wall, mono);
+    account(readCounters(dev_.path), onBattery, energyWh, wall, mono);
 }
 
 DgpuUsage::Counters DgpuUsage::readCounters(const QString &dev) {
     if (dev.isEmpty()) return {};
+    const auto path = QFile::encodeName(dev);
+    const auto id = sensorincarnation::identify(path.constData());
+    if (!id) return {};
     bool okA = false, okS = false;
     const qint64 active = rd(dev + QStringLiteral("/power/runtime_active_time")).toLongLong(&okA);
     const qint64 suspended = rd(dev + QStringLiteral("/power/runtime_suspended_time")).toLongLong(&okS);
     const QString status = rd(dev + QStringLiteral("/power/runtime_status"));
-    if (!okA || !okS) return {};
-    return {active, suspended, status};
+    if (!okA || !okS || !sensorincarnation::same(path.constData(), id)) return {};
+    return {active, suspended, status, {dev, id}};
 }
 
 void DgpuUsage::breakInterval() {
@@ -85,8 +88,15 @@ void DgpuUsage::breakInterval() {
 }
 
 void DgpuUsage::account(const Counters &c, bool onBattery, double energyWh, qint64 wall, qint64 mono) {
-    const auto &[active, suspended, status] = c;
-    if (active < 0 || suspended < 0) return;
+    const auto &[active, suspended, status, source] = c;
+    if (active < 0 || suspended < 0) {
+        breakInterval();
+        return;
+    }
+    if (source.identity && source != dev_) {
+        breakInterval();
+        dev_ = source;
+    }
 
     // The counters only grow. An interval that spans a system suspend is not counted (wall clock ran ahead).
     const qint64 dMono = mono - prevMono_, dWall = wall - prevWall_;
@@ -149,10 +159,13 @@ void DgpuUsage::onWake(qint64 unixSec) {
     // The scan reads /proc on a worker thread (the GUI never waits for it); the answer is stored when it is in.
     QPointer<DgpuUsage> self(this);
     const auto scan = holders_;
-    const QString dev = dev_;
+    const auto dev = dev_;
     QThreadPool::globalInstance()->start([self, scan, dev, unixSec] {
         if (self.isNull()) return;
-        const QString who = scan ? scan(dev) : QString();
+        const auto path = QFile::encodeName(dev.path);
+        if (dev.identity && !sensorincarnation::same(path.constData(), dev.identity)) return;
+        const QString who = scan ? scan(dev.path) : QString();
+        if (dev.identity && !sensorincarnation::same(path.constData(), dev.identity)) return;
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, unixSec, who] {
             if (self) self->setHolders(unixSec, who);
         }, Qt::QueuedConnection);

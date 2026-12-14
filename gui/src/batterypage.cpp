@@ -101,12 +101,6 @@ static std::optional<QJsonObject> readHistory(const QString &path) {
 
 BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     mono_.start();
-#ifndef CENTURION_HOME_TEST
-    if (const QString dev = DgpuPage::devicePath(); !dev.isEmpty()) {
-        usage_ = new DgpuUsage(dev, &DgpuPage::holdersAt, this);
-        connect(usage_, &DgpuUsage::longAwake, this, &BatteryPage::dgpuAwake);
-    }
-#endif
     if (const auto history = readHistory(file())) {
         data_ = *history;
         historyLoaded_ = true;
@@ -366,7 +360,7 @@ void BatteryPage::tick(bool startup) {
     if (historyPending_) return;
     historyPending_ = true;
     const auto offset = sysinfo::suspendOffsetNs();
-    const QString dev = usage_ ? usage_->device() : QString();
+    const auto dev = usage_ ? usage_->device() : DgpuUsage::Device{};
     QPointer<BatteryPage> self(this);
     QThreadPool::globalInstance()->start([self, startup, offset, dev, clock = mono_] {
         if (!self) return;
@@ -380,7 +374,11 @@ void BatteryPage::tick(bool startup) {
                 scene = scenes::activeScene();
                 if (scene.isEmpty()) scene = QStringLiteral("(no scene)");
             }
-            result = HistorySample{b, ac, scene, DgpuUsage::readCounters(dev),
+            QString path = dev.path;
+            // Reuse the PCI path only while it still refers to the same device.
+            if (!sensorincarnation::same(QFile::encodeName(path).constData(), dev.identity))
+                path = DgpuPage::devicePath();
+            result = HistorySample{b, ac, scene, DgpuUsage::readCounters(path),
                                    QDateTime::currentMSecsSinceEpoch(), clock.elapsed(), offset};
         }
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, startup, result] {
@@ -407,6 +405,10 @@ void BatteryPage::applyHistory(const HistorySample &sample, bool startup) {
         breakInterval();
     batterySource_ = b.source;
     lastSuspend_ = suspend;
+    if (!usage_ && gpu.source.identity) {
+        usage_ = new DgpuUsage(gpu.source.path, &DgpuPage::holdersAt, this);
+        connect(usage_, &DgpuUsage::longAwake, this, &BatteryPage::dgpuAwake);
+    }
     if (usage_) usage_->account(gpu, b.present && b.status == QLatin1String("Discharging"),
                                 b.energyWh, wall, mono);
     // Once a day: capacity sample (also catches a GUI that runs for weeks).

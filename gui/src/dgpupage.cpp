@@ -75,6 +75,10 @@ static QString gpuAddr() {
 bool DgpuPage::present() { return !gpuAddr().isEmpty(); }
 
 QString DgpuPage::devicePath() {
+#ifdef CENTURION_HOME_TEST
+    extern QString testDgpuPath;
+    return testDgpuPath;
+#endif
     const QString a = gpuAddr();
     return a.isEmpty() ? QString() : QFileInfo(PCI + '/' + a).canonicalFilePath();
 }
@@ -228,6 +232,10 @@ QString DgpuPage::holdersAt(const QString &dev) {
 }
 
 static Report gather(bool withHolders, const QString &previousDevice, const QList<Row> &holders) {
+#ifdef CENTURION_HOME_TEST
+    extern std::function<Report()> testDgpuSweep;
+    return testDgpuSweep();
+#endif
     Report r;
     const QString addr = gpuAddr();
     if (addr.isEmpty()) {
@@ -239,6 +247,7 @@ static Report gather(bool withHolders, const QString &previousDevice, const QLis
     const QString gpuSec = QStringLiteral("GPU  ") + addr;
     pmRows(gpuSec, dev, r.rows);
     const QString status = rd(dev + "/power/runtime_status"), pstate = rd(dev + "/power_state"), ctl = rd(dev + "/power/control");
+    r.pmOff = ctl == QLatin1String("on");
     QStringList blockers;
     if (ctl != QLatin1String("auto")) blockers << QStringLiteral("GPU power/control = %1 (runtime PM off — udev rule missing?)").arg(ctl);
     if (rd(dev + "/d3cold_allowed") == QLatin1String("0")) blockers << QStringLiteral("d3cold_allowed = 0 on the GPU");
@@ -250,6 +259,7 @@ static Report gather(bool withHolders, const QString &previousDevice, const QLis
         if (!e.startsWith(slot) || e == addr) continue;
         const QString p = PCI + '/' + e, drv = driverOf(p), c = rd(p + "/power/control"), st = rd(p + "/power/runtime_status");
         const bool blocks = c != QLatin1String("auto") && QFileInfo::exists(p + "/driver");
+        if (blocks && c == QLatin1String("on")) r.pmOff = true;
         r.rows.append({sibSec, e + QStringLiteral("  ") + className(rd(p + "/class")),
                        QStringLiteral("%1  ·  control %2  ·  %3").arg(drv, c, st), blocks ? 2 : 0});
         if (blocks) blockers << QStringLiteral("%1 (%2) power/control = %3").arg(e, drv, c);
@@ -259,7 +269,9 @@ static Report gather(bool withHolders, const QString &previousDevice, const QLis
     const QString port = QFileInfo(dev + "/..").canonicalFilePath();
     if (QFileInfo::exists(port + "/vendor")) {
         pmRows(QStringLiteral("Upstream port  ") + port.section('/', -1), port, r.rows);
-        if (rd(port + "/power/control") != QLatin1String("auto")) blockers << QStringLiteral("upstream port power/control is not auto");
+        const auto control = rd(port + "/power/control");
+        if (control == QLatin1String("on")) r.pmOff = true;
+        if (control != QLatin1String("auto")) blockers << QStringLiteral("upstream port power/control is not auto");
         if (rd(port + "/d3cold_allowed") == QLatin1String("0")) blockers << QStringLiteral("d3cold_allowed = 0 on the upstream port");
     }
 
@@ -509,6 +521,7 @@ void DgpuPage::setAwake(bool on) {
 void DgpuPage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     { const QSignalBlocker b(awake_); awake_->setChecked(QFile::exists(QStringLiteral("/etc/centurion/dgpu-awake"))); }
+    session_ = std::make_shared<Session>();
     tick_ = 0;
     refresh(true);
     refreshUsage();
@@ -518,30 +531,56 @@ void DgpuPage::showEvent(QShowEvent *e) {
 void DgpuPage::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     timer_->stop();
+    session_.reset();
+    last_ = {};
+    holders_.clear();
+    usageRows_.clear();
+    shown_.clear();
+    tree_->clear();
+    verdict_->setText(QStringLiteral("…"));
+    enablePm_->hide();
 }
 
 void DgpuPage::refresh(bool scanHolders) {
-    if (busy_) return;  // never stack sweeps
+    if (!session_ || busy_) return;  // never stack sweeps
+    std::weak_ptr<Session> session = session_;
     busy_ = true;
     QPointer<DgpuPage> self(this);
     const QList<Row> prev = holders_;
     const QString previousDevice = last_.device;
-    QThreadPool::globalInstance()->start([self, scanHolders, previousDevice, prev] {
-        const Report r = gather(scanHolders || prev.isEmpty(), previousDevice, prev);
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, r] {
+    QThreadPool::globalInstance()->start([self, session, scanHolders, previousDevice, prev] {
+        Report r;
+        if (!session.expired()) r = gather(scanHolders || prev.isEmpty(), previousDevice, prev);
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, session, r] {
             if (!self) return;
             self->busy_ = false;
+            if (session.expired()) {
+                // A new showEvent may have arrived while this sweep was busy.
+                if (self->session_) self->refresh(true);
+                return;
+            }
             self->apply(r);
         }, Qt::QueuedConnection);
     });
 }
 
 void DgpuPage::refreshUsage() {
-    const auto request = ++usageRequest_;
+    if (!session_ || usageBusy_) return;
+    usageBusy_ = true;
+    std::weak_ptr<Session> session = session_;
     QPointer<DgpuPage> self(this);
-    userhelper::run(QJsonObject{{QStringLiteral("op"), QStringLiteral("dgpu_usage")}}, this, [self, request](const QJsonObject &r) {
-        if (self && self->usageRequest_ == request) self->onUsage(r);
-    });
+    auto done = [self, session](const QJsonObject &r) {
+        if (!self) return;
+        self->usageBusy_ = false;
+        if (!session.expired()) self->onUsage(r);
+        else if (self->session_) self->refreshUsage();
+    };
+#ifdef CENTURION_HOME_TEST
+    extern userhelper::Callback testDgpuUsage;
+    testDgpuUsage = done;
+#else
+    userhelper::run(QJsonObject{{QStringLiteral("op"), QStringLiteral("dgpu_usage")}}, this, done);
+#endif
 }
 
 void DgpuPage::onUsage(const QJsonObject &r) {
@@ -589,7 +628,7 @@ void DgpuPage::apply(const Report &sysfs) {
         && std::equal(last_.holders.begin(), last_.holders.end(), sysfs.holders.begin(),
                       [](const Row &a, const Row &b) { return a.pid == b.pid && a.started == b.started; });
     last_ = sysfs;
-    enablePm_->setVisible(!awake_->isChecked() && !runtimePmOff().isEmpty());
+    enablePm_->setVisible(!awake_->isChecked() && sysfs.pmOff);
     holders_ = sysfs.holders;
     Report r = sysfs;
     r.rows = usageRows_ + sysfs.rows;

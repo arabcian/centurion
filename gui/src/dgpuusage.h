@@ -11,6 +11,7 @@
 //                                 on a worker thread once the wake is seen
 // Overview's Rust side (centurion-helpers overview::dgpu_usage) turns these sums into the page's numbers.
 // A stretch that stays awake on battery for LONG_AWAKE_MS (10 minutes) emits longAwake once; nothing is stored for it.
+#include "sensorincarnation.h"
 #include <QJsonObject>
 #include <QObject>
 #include <functional>
@@ -23,11 +24,17 @@ public:
     DgpuUsage(const QString &dev, std::function<QString(const QString &dev)> holders, QObject *parent = nullptr);
     ~DgpuUsage() override;
 
+    struct Device {
+        QString path;
+        std::optional<sensorincarnation::Identity> identity;
+        bool operator==(const Device &) const = default;
+    };
     struct Counters {
         qint64 active = -1, suspended = -1;
         QString status;
+        Device source{};
     };
-    QString device() const { return dev_; }
+    Device device() const { return dev_; }
     static Counters readCounters(const QString &dev);
     void breakInterval();
     void account(const Counters &c, bool onBattery, double energyWh, qint64 wall, qint64 mono);
@@ -47,7 +54,7 @@ private:
     QString holdersOfWake(qint64 unixSec) const;
     void save();
 
-    QString dev_;
+    Device dev_;
     std::function<QString(const QString &)> holders_;
     QJsonObject data_;
     bool havePrev_ = false, prevBattery_ = false;

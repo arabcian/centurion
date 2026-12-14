@@ -1,4 +1,6 @@
 #include "../src/scenes.h"
+#include "../src/dgpupage.h"
+#include "../src/dgpuusage.h"
 #include "../src/batterypage.h"
 #include <QJsonDocument>
 #include <QJsonArray>
@@ -43,6 +45,66 @@ static void until(auto ready) {
         QThread::msleep(1);
     }
 }
+
+QString testDgpuPath;
+std::function<DgpuPage::Report()> testDgpuSweep;
+std::function<void(const QJsonObject &)> testDgpuUsage;
+
+struct DgpuPageTest {
+    static void run() {
+        auto *pool = QThreadPool::globalInstance();
+        pool->setMaxThreadCount(1);
+        QSemaphore started, release;
+        std::atomic<int> calls{};
+        testDgpuSweep = [&] {
+            const int n = ++calls;
+            started.release();
+            CHECK(release.tryAcquire(1, 4000));
+            DgpuPage::Report r;
+            r.verdict = QString::number(n);
+            r.rows.append({"fake", "state", r.verdict, 0});
+            return r;
+        };
+        DgpuPage page;
+        page.show();
+        CHECK(started.tryAcquire(1, 3000));
+        page.refresh(true);
+        page.hide();
+        testDgpuUsage({{"error", "hidden"}});
+        const bool ignoredUsage = page.usageRows_.isEmpty();
+        page.show();
+        auto oldUsage = std::move(testDgpuUsage);
+        testDgpuUsage = {};
+        page.hide();
+        page.show();
+        CHECK(!testDgpuUsage);
+        oldUsage({{"error", "previous session"}});
+        CHECK(page.usageRows_.isEmpty() && testDgpuUsage);
+        release.release();
+        CHECK(pool->waitForDone(3000));
+        QApplication::processEvents();
+        const bool ignoredReport = page.last_.verdict.isEmpty();
+        const bool reran = started.tryAcquire(1, 1000);
+        CHECK(ignoredUsage && ignoredReport && reran);
+        release.release();
+        until([&] { return !page.busy_; });
+        CHECK(calls == 2 && page.last_.verdict == "2");
+        testDgpuUsage({{"error", "visible"}});
+        CHECK(!page.usageRows_.isEmpty());
+
+        QSemaphore busy, unblock;
+        pool->start([&] { busy.release(); CHECK(unblock.tryAcquire(1, 4000)); });
+        CHECK(busy.tryAcquire(1, 3000));
+        page.refresh(false);
+        page.hide();
+        unblock.release();
+        CHECK(pool->waitForDone(3000));
+        QApplication::processEvents();
+        CHECK(calls == 2 && !page.busy_);
+        testDgpuSweep = {};
+        testDgpuUsage = {};
+    }
+};
 
 struct HomeTabTest {
     using M = sysinfo::PresentationMetric;
@@ -612,6 +674,23 @@ struct BatteryHistoryTest {
         sample();
         CHECK(page.data_["scenes"] == scenesBefore && page.drain_.sec == 0);
 
+        // Late discovery, disappearance and a different canonical PCI path.
+        CHECK(!page.usage_);
+        for (const auto *name : {"gpu0", "gpu1"}) {
+            testDgpuPath = root.filePath(name);
+            CHECK(QDir().mkpath(testDgpuPath + "/power"));
+            for (const auto *attr : {"runtime_active_time", "runtime_suspended_time", "runtime_status"}) {
+                QFile f(testDgpuPath + "/power/" + attr);
+                CHECK(f.open(QIODevice::WriteOnly));
+                CHECK(f.write(QString(attr) == "runtime_status" ? "suspended" : "0") > 0);
+            }
+            sample();
+            CHECK(page.usage_ && page.usage_->device().path == testDgpuPath);
+            CHECK(QDir().rename(testDgpuPath, testDgpuPath + "-removed"));
+            testDgpuPath.clear();
+            sample();
+        }
+
         // A finished worker may still have a callback in the GUI queue.
         auto *gone = new BatteryPage;
         put("BAT0/energy_full", "80000000");
@@ -850,7 +929,8 @@ static void testDiscoveryLocks() {
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    if (app.arguments().contains("--minute")) BatteryHistoryTest::minute();
+    if (app.arguments().contains("--dgpu")) DgpuPageTest::run();
+    else if (app.arguments().contains("--minute")) BatteryHistoryTest::minute();
     else if (app.arguments().contains("--battery-live")) BatteryHistoryTest::live();
     else if (app.arguments().contains("--history")) BatteryHistoryTest::run(false);
     else if (app.arguments().contains("--retry")) BatteryHistoryTest::run(true);

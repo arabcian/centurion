@@ -74,6 +74,27 @@ int main(int argc, char **argv) {
     CHECK(scans.available() == 0);
     CHECK(QFile::remove(DgpuUsage::file()));
 
+    // Both occupants have increasing counters and the same pathname.
+    // They must not form an interval or a continuous awake warning.
+    {
+        int warnings = 0;
+        DgpuUsage u(dev.path(), {});
+        QObject::connect(&u, &DgpuUsage::longAwake, [&](qint64, const QString &) { ++warnings; });
+        auto active = [&](int sec) {
+            setFile("runtime_status", "active");
+            setFile("runtime_active_time", QByteArray::number(sec * 1000));
+            setFile("runtime_suspended_time", "0");
+            u.sample(true, 50 - sec / 60, 1700000000000LL + sec * 1000, sec * 1000);
+        };
+        active(0);
+        QTemporaryDir retired;
+        if (!retired.isValid() || !QDir().rename(dev.path(), retired.filePath("old"))) return 1;
+        CHECK(QDir().mkpath(dev.filePath("power")));
+        active(600);
+        CHECK(warnings == 0);
+    }
+    CHECK(!QFile::exists(DgpuUsage::file()));
+
     std::vector<qint64> minutes;  // one entry per longAwake
     QString holders;
     DgpuUsage usage(dev.path(), [](const QString &) { return QStringLiteral("ffmpeg"); });
