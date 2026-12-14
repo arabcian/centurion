@@ -210,7 +210,10 @@ struct CachedDir {
     }
 };
 
-static QList<CachedDir> cachedDirs(const QString &dir, bool (*keep)(const QString &path, const QString &entry)) {
+// Each call site's lambda has a distinct type. Keep one scan and lock per
+// filter, so a blocked battery attribute cannot stall USB-C, DRM or RAPL.
+template<class Filter>
+static QList<CachedDir> cachedDirs(const QString &dir, Filter keep) {
 #ifdef CENTURION_HOME_TEST
     extern QString testPower, testPowercap, testDrm;
     QString root;
@@ -221,27 +224,27 @@ static QList<CachedDir> cachedDirs(const QString &dir, bool (*keep)(const QStrin
 #else
     const QString &root = dir;
 #endif
-    struct Entry { QList<CachedDir> dirs; std::optional<telemetry::Tick> scanned; };
     static QMutex mu;
-    static QHash<QString, Entry> cache;
+    static QString scannedRoot;
+    static QList<CachedDir> dirs;
+    static std::optional<telemetry::Tick> scanned;
     const QMutexLocker lock(&mu);
-    const QString key = root + QChar(0) + QString::number(quintptr(keep));
-    Entry &e = cache[key];
     const auto now = presentationClock();
-    if (!e.scanned || now < *e.scanned || now - *e.scanned >= telemetry::Tick(30000) ||
-        std::any_of(e.dirs.cbegin(), e.dirs.cend(), [](const CachedDir &d) { return !d.current(); })) {
-        e.dirs.clear();
+    if (root != scannedRoot || !scanned || now < *scanned || now - *scanned >= telemetry::Tick(30000) ||
+        std::any_of(dirs.cbegin(), dirs.cend(), [](const CachedDir &d) { return !d.current(); })) {
+        dirs.clear();
         const QDir d(root);
         for (const QString &n : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name)) {
             const QString p = d.filePath(n);
             const auto id = sensorincarnation::identify(QFile::encodeName(p).constData());
             if (!id || !keep(p, n)) continue;
             CachedDir candidate{p, *id};
-            if (candidate.current()) e.dirs.append(candidate);
+            if (candidate.current()) dirs.append(candidate);
         }
-        e.scanned = now;
+        scannedRoot = root;
+        scanned = now;
     }
-    return e.dirs;
+    return dirs;
 }
 
 // ── hwmon ───────────────────────────────────────────────────────────────────

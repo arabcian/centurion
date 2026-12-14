@@ -1,3 +1,9 @@
+#include "../src/batterypage.h"
+#include <QJsonDocument>
+#include <future>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include "../src/quickpanel.h"
 #include "../src/hometab.h"
 #include "../src/dbusapi.h"
@@ -479,9 +485,102 @@ static void testSensorLifetime() {
     CHECK(api.SensorValues().value("cpu_temp_c", -1) == 0 && api.Sensors().value("cpu") == "0 °C");
 }
 
+struct BatteryHistoryTest {
+    static void run(bool retry) {
+        QTemporaryDir root;
+        CHECK(root.isValid());
+        CHECK(qputenv("XDG_STATE_HOME", root.path().toUtf8()));
+        CHECK(qputenv("CENTURION_PGO_TRAIN", "1"));
+        const QString dir = root.filePath("centurion");
+        const QString path = BatteryPage::file();
+        if (retry) {
+            BatteryPage page;
+            QFile blocker(dir);
+            CHECK(blocker.open(QIODevice::WriteOnly));
+            blocker.close();
+            page.data_["marker"] = 42;
+            page.save();
+            CHECK(page.dirty_ > 0 && !page.historyWarning_->isHidden());
+            CHECK(blocker.remove());
+            page.save();
+            CHECK(page.dirty_ == 0 && page.historyWarning_->isHidden());
+            QFile saved(path);
+            CHECK(saved.open(QIODevice::ReadOnly));
+            CHECK(QJsonDocument::fromJson(saved.readAll()).object()["marker"].toInt() == 42);
+            return;
+        }
+        CHECK(QDir().mkdir(dir));
+        for (const QByteArray &bytes : {QByteArray("{\"capacity\":["), QByteArray("[]"),
+                                       QByteArray("{\"capacity\":{}}"), QByteArray("{\"scenes\":[]}"),
+                                       QByteArray(1 << 20, ' ') + "{}"}) {
+            QFile history(path);
+            CHECK(history.open(QIODevice::WriteOnly));
+            CHECK(history.write(bytes) == bytes.size());
+            history.close();
+            {
+                BatteryPage page;
+                CHECK(!page.historyWarning_->isHidden());
+                page.data_["marker"] = 42;
+                page.save();
+            }
+            CHECK(history.open(QIODevice::ReadOnly));
+            CHECK(history.readAll() == bytes);
+        }
+
+        QFile history(path);
+        CHECK(history.open(QIODevice::WriteOnly));
+        const QByteArray original = R"({"capacity":[],"other":42})";
+        CHECK(history.write(original) == original.size());
+        history.close();
+        {
+            BatteryPage page;
+            CHECK(page.historyWarning_->isHidden());
+            page.data_["oversize"] = QString(1 << 20, 'x');
+            page.save();
+            CHECK(page.dirty_ > 0);
+            CHECK(history.open(QIODevice::ReadOnly));
+            CHECK(history.readAll() == original);
+            history.close();
+            page.data_.remove("oversize");
+            page.data_["retry"] = true;
+        }
+        CHECK(history.open(QIODevice::ReadOnly));
+        const auto saved = QJsonDocument::fromJson(history.readAll()).object();
+        CHECK(saved["retry"].toBool() && saved["other"].toInt() == 42);
+    }
+};
+
+static void testDiscoveryLocks() {
+    QTemporaryDir root;
+    CHECK(root.isValid());
+    sysinfo::testPower = root.path();
+    CHECK(QDir().mkdir(root.filePath("BAT0")));
+    CHECK(QDir().mkdir(root.filePath("ucsi-source-psy-0")));
+    const auto pipe = QFile::encodeName(root.filePath("BAT0/type"));
+    CHECK(::mkfifo(pipe.constData(), 0600) == 0);
+    // A reader blocked in the battery filter must not hold up USB-C
+    // discovery, even though both look in the same power_supply directory.
+    auto battery = std::async(std::launch::async, sysinfo::batteryPresent);
+    int writer = -1;
+    until([&] {
+        writer = ::open(pipe.constData(), O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        return writer >= 0;
+    });
+    auto ports = std::async(std::launch::async, sysinfo::usbcInputs);
+    const auto status = ports.wait_for(std::chrono::seconds(1));
+    CHECK(::write(writer, "Battery", 7) == 7);
+    ::close(writer);
+    CHECK(battery.get());
+    CHECK(ports.get() == "none");
+    CHECK(status == std::future_status::ready);
+}
+
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    if (app.arguments().contains("--quick-panel")) HomeTabTest::quickPanel();
+    if (app.arguments().contains("--history")) BatteryHistoryTest::run(false);
+    else if (app.arguments().contains("--retry")) BatteryHistoryTest::run(true);
+    else if (app.arguments().contains("--locks")) testDiscoveryLocks();
+    else if (app.arguments().contains("--quick-panel")) HomeTabTest::quickPanel();
     else if (app.arguments().contains("--sensor-lifetime")) {
         testSensorLifetime();
         sysinfo::testClock += telemetry::Tick(2000); // expire the previous D-Bus snapshot’s empty battery slot

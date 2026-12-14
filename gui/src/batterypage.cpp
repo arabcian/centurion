@@ -28,10 +28,14 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <optional>
+#include <cerrno>
+#include <sys/stat.h>
 
 static constexpr int TICK_MS = 60000, NOW_MS = 5000;
 static constexpr qint64 MAX_GAP_MS = 10 * 60 * 1000;  // a longer gap between samples is not counted
 static constexpr qint64 SUSPEND_SLACK_MS = 5000;      // wall clock ahead of the monotonic one = the machine slept
+static constexpr qint64 HISTORY_LIMIT = 1 << 20;
 static constexpr int MAX_DAYS = 730;
 static constexpr int SAVE_EVERY = 10;                 // ticks
 static constexpr int FULL_PERCENT = 98;               // "at full charge" for the charger history
@@ -64,20 +68,48 @@ static QTreeWidget *table(const QStringList &head) {
     return t;
 }
 
+// Only an absent file means a new history. Preserve unrecognized fields,
+// but reject containers that toArray()/toObject() would silently discard.
+static std::optional<QJsonObject> readHistory(const QString &path) {
+    struct stat st{};
+    if (::lstat(QFile::encodeName(path).constData(), &st) != 0) {
+        if (errno == ENOENT) return QJsonObject{};
+        return std::nullopt;
+    }
+    if (!QFileInfo(path).isFile()) return std::nullopt;
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly) || f.size() >= HISTORY_LIMIT) return std::nullopt;
+    const auto bytes = f.read(HISTORY_LIMIT);
+    if (f.error() != QFile::NoError || bytes.size() >= HISTORY_LIMIT || !f.atEnd()) return std::nullopt;
+    const auto doc = QJsonDocument::fromJson(bytes);
+    if (!doc.isObject()) return std::nullopt;
+    const auto data = doc.object();
+    for (const auto &key : {"capacity", "usb_power_events", "ac_drain"})
+        if (data.contains(key) && !data.value(key).isArray()) return std::nullopt;
+    for (const auto &key : {"scenes", "ac_days"})
+        if (data.contains(key) && !data.value(key).isObject()) return std::nullopt;
+    return data;
+}
+
 BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     mono_.start();
+#ifndef CENTURION_HOME_TEST
     chargeFile_ = chargeFile();
     if (const QString dev = DgpuPage::devicePath(); !dev.isEmpty()) {
         usage_ = new DgpuUsage(dev, &DgpuPage::holdersAt, this);
         connect(usage_, &DgpuUsage::longAwake, this, &BatteryPage::dgpuAwake);
     }
-    {
-        QFile f(file());
-        if (f.open(QIODevice::ReadOnly) && f.size() < (1 << 20)) data_ = QJsonDocument::fromJson(f.readAll()).object();
+#endif
+    if (const auto history = readHistory(file())) {
+        data_ = *history;
+        historyLoaded_ = true;
     }
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(6);
+    historyWarning_ = muted(tr("Could not load battery.json. The original file is preserved. History changes will not be saved this session."));
+    historyWarning_->setVisible(!historyLoaded_);
+    root->addWidget(historyWarning_);
     now_ = new QLabel;
     now_->setTextFormat(Qt::RichText);
     root->addWidget(now_);
@@ -128,10 +160,12 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     }
     usbEvents_->setVisible(usbEvents_->topLevelItemCount() > 0);
     root->addWidget(usbEvents_);
+#ifndef CENTURION_HOME_TEST
     auto *usbTimer = new QTimer(this);
     connect(usbTimer, &QTimer::timeout, this, &BatteryPage::sampleUsbPower);
     usbTimer->start(5000);
     sampleUsbPower();
+#endif
 
     auto *row = new QHBoxLayout;
     row->addStretch(1);
@@ -141,20 +175,20 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
         data_.remove(QStringLiteral("scenes"));
         prevValid_ = false;
         save();
-        refreshTables();
+        refreshTables(sysinfo::batteryState());
     });
     row->addWidget(reset);
     root->addLayout(row);
 
     timer_ = new QTimer(this);
     timer_->setTimerType(Qt::VeryCoarseTimer);
-    connect(timer_, &QTimer::timeout, this, &BatteryPage::tick);
+    connect(timer_, &QTimer::timeout, this, [this] { tick(); });
     nowTimer_ = new QTimer(this);
     nowTimer_->setInterval(NOW_MS);
-    connect(nowTimer_, &QTimer::timeout, this, &BatteryPage::refreshNow);
+    connect(nowTimer_, &QTimer::timeout, this, [this] { refreshNow(sysinfo::batteryState()); });
     if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) {
         timer_->start(TICK_MS);
-        QTimer::singleShot(20000, this, [this] { sampleCapacity(); tick(); });
+        QTimer::singleShot(20000, this, [this] { tick(true); });
     }
 }
 
@@ -204,8 +238,9 @@ BatteryPage::~BatteryPage() { if (dirty_) save(); }
 
 void BatteryPage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
-    refreshNow();
-    refreshTables();
+    const auto battery = sysinfo::batteryState();
+    refreshNow(battery);
+    refreshTables(battery);
     refreshForecast();
     if (!infoAsked_) refreshInfo();
     nowTimer_->start();
@@ -245,13 +280,13 @@ void BatteryPage::hideEvent(QHideEvent *e) {
     nowTimer_->stop();
 }
 
-void BatteryPage::tick() {
+void BatteryPage::tick(bool startup) {
     const sysinfo::BatteryState b = sysinfo::batteryState();
     if (usage_) usage_->sample(b.present && b.status == QLatin1String("Discharging"), b.energyWh,
                                QDateTime::currentMSecsSinceEpoch(), mono_.elapsed());
     // Once a day: capacity sample (also catches a GUI that runs for weeks).
     const QJsonArray cap = data_.value(QStringLiteral("capacity")).toArray();
-    if (cap.isEmpty() || cap.last().toObject().value(QStringLiteral("d")).toString() != QDate::currentDate().toString(Qt::ISODate)) sampleCapacity();
+    if (startup || cap.isEmpty() || cap.last().toObject().value(QStringLiteral("d")).toString() != QDate::currentDate().toString(Qt::ISODate)) sampleCapacity(b);
 
     // Charger history: time on the charger and at full charge, and the stretches where the charger was plugged in
     // but the battery still drained. Same gap rule as the scene statistics: a suspend or a long pause ends a stretch.
@@ -278,7 +313,11 @@ void BatteryPage::tick() {
     acMono_ = mono;
 
     const bool dis = b.present && b.status == QLatin1String("Discharging") && b.energyWh >= 0;
-    if (!dis) { prevValid_ = false; return; }
+    if (!dis) {
+        prevValid_ = false;
+        if (dirty_ >= SAVE_EVERY) save();
+        return;
+    }
     QString scene = scenes::activeScene();
     if (scene.isEmpty()) scene = QStringLiteral("(no scene)");
     if (prevValid_) {
@@ -292,7 +331,7 @@ void BatteryPage::tick() {
             e[QStringLiteral("wh")] = e.value(QStringLiteral("wh")).toDouble() + dWh;
             sc[prevScene_] = e;
             data_[QStringLiteral("scenes")] = sc;
-            if (++dirty_ >= SAVE_EVERY) save();
+            ++dirty_;
         }
     }
     prevValid_ = true;
@@ -300,10 +339,10 @@ void BatteryPage::tick() {
     prevWall_ = wall;
     prevMono_ = mono;
     prevScene_ = scene;
+    if (dirty_ >= SAVE_EVERY) save();
 }
 
-void BatteryPage::sampleCapacity() {
-    const sysinfo::BatteryState b = sysinfo::batteryState();
+void BatteryPage::sampleCapacity(const sysinfo::BatteryState &b) {
     if (!b.present || b.fullWh <= 0) return;
     QJsonArray cap = data_.value(QStringLiteral("capacity")).toArray();
     const QString today = QDate::currentDate().toString(Qt::ISODate);
@@ -369,19 +408,26 @@ void BatteryPage::setLongLife() {
     privileged::run(privileged::helperPath(QStringLiteral("legion-profile-helper")),
                     QJsonObject{{"device", "charge_type"}, {"value", "Long_Life"}}, this, [this](const privileged::Result &r) {
                         if (!r.ok()) { advice_->setText(tr("Could not change the charge mode: %1").arg(r.message())); return; }
-                        refreshTables();
+                        refreshTables(sysinfo::batteryState());
                     });
 }
 
 void BatteryPage::save() {
-    dirty_ = 0;
-    QDir().mkpath(QFileInfo(file()).absolutePath());
+    if (!historyLoaded_) return;
+    const QByteArray bytes = QJsonDocument(data_).toJson(QJsonDocument::Compact);
     QSaveFile f(file());
-    if (f.open(QIODevice::WriteOnly)) { f.write(QJsonDocument(data_).toJson(QJsonDocument::Compact)); f.commit(); }
+    if (bytes.size() >= HISTORY_LIMIT || !QDir().mkpath(QFileInfo(file()).absolutePath()) ||
+        !f.open(QIODevice::WriteOnly) || f.write(bytes) != bytes.size() || !f.commit()) {
+        dirty_ = SAVE_EVERY; // retry on the next tick, including while charging
+        historyWarning_->setText(tr("Battery history could not be saved. Changes are in memory and will be retried."));
+        historyWarning_->show();
+        return;
+    }
+    dirty_ = 0;
+    historyWarning_->hide();
 }
 
-void BatteryPage::refreshNow() {
-    const sysinfo::BatteryState b = sysinfo::batteryState();
+void BatteryPage::refreshNow(const sysinfo::BatteryState &b) {
     if (!b.present) { now_->setText(tr("No battery reported.")); return; }
     QStringList p;
     if (b.capacity >= 0) p << QStringLiteral("<b>%1%</b>").arg(b.capacity);
@@ -406,8 +452,7 @@ void BatteryPage::refreshForecast() {
     });
 }
 
-void BatteryPage::refreshTables() {
-    const sysinfo::BatteryState b = sysinfo::batteryState();
+void BatteryPage::refreshTables(const sysinfo::BatteryState &b) {
     scenes_->clear();
     const QJsonObject sc = data_.value(QStringLiteral("scenes")).toObject();
     QStringList order = sc.keys();

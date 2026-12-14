@@ -17,6 +17,7 @@
 #include <QJsonObject>
 #include <QWidget>
 
+namespace sysinfo { struct BatteryState; }
 class BarChart;
 class DgpuUsage;
 class LineChart;
@@ -41,6 +42,9 @@ protected:
     void hideEvent(QHideEvent *e) override;
 
 private:
+#ifdef CENTURION_HOME_TEST
+    friend struct BatteryHistoryTest;
+#endif
     // One stretch on the charger while the battery drained (ac_drain).
     struct Drain {
         bool open = false;
@@ -49,23 +53,25 @@ private:
         QString scene;
     };
 
-    void tick();
+    void tick(bool startup = false);
     void sampleUsbPower();
     QString lastUsbState_;
     QTreeWidget *usbEvents_;
-    void sampleCapacity();
+    void sampleCapacity(const sysinfo::BatteryState &battery);
     void accountCharger(double sec, bool full);
     void closeDrain();
     void setLongLife();
     void save();
-    void refreshNow();
-    void refreshTables();
+    void refreshNow(const sysinfo::BatteryState &battery);
+    void refreshTables(const sysinfo::BatteryState &battery);
     void refreshForecast();
     void refreshInfo();
     static QString file();
     static QString chargeFile();
 
     QJsonObject data_;
+    QLabel *historyWarning_;
+    bool historyLoaded_ = false;
     QTimer *timer_, *nowTimer_;
     QLabel *now_, *wear_, *forecast_, *advice_, *batInfo_;
     bool infoAsked_ = false;
