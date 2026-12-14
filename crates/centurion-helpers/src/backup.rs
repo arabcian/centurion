@@ -40,8 +40,7 @@
 
 use crate::tarscan;
 use serde_json::{json, Value};
-use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fs::{self, File};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -410,6 +409,15 @@ fn answer_prompts(master: OwnedFd, pass: Secret, stop: Arc<AtomicBool>) {
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> { hay.windows(needle.len()).position(|w| w == needle) }
 
+// Called only in the child after fork. dup2(fd, fd) would be a no-op and
+// leave CLOEXEC set, closing the identity pipe as soon as age starts.
+fn inherit_identity_pipe(fd: RawFd) -> std::io::Result<()> {
+    let result = unsafe {
+        if fd == 3 { libc::fcntl(fd, libc::F_SETFD, 0) } else { libc::dup2(fd, 3) }
+    };
+    if result < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }
+}
+
 /// `age` as a stage of the pipe: encrypting (`recipient`, or the `Key::Passphrase`) or decrypting (`key`).
 /// The returned AgeAux must outlive the child.
 fn age_command(age: &Path, low: bool, decrypt: bool, recipient: Option<&str>, key: Option<&Key>) -> Result<(Command, AgeAux), String> {
@@ -424,7 +432,7 @@ fn age_command(age: &Path, low: bool, decrypt: bool, recipient: Option<&str>, ke
             let rfd = r.as_raw_fd();
             let mut c = command(age, low);
             c.args(["-d", "-i", "/dev/fd/3"]);
-            unsafe { c.pre_exec(move || if libc::dup2(rfd, 3) < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }); }
+            unsafe { c.pre_exec(move || inherit_identity_pipe(rfd)); }
             aux.key_pipe = Some(r);
             c
         }
@@ -1427,7 +1435,7 @@ fn config_home() -> Option<PathBuf> { xdg("XDG_CONFIG_HOME", ".config") }
 fn user_state() -> Option<PathBuf> { xdg("XDG_STATE_HOME", ".local/state").map(|p| p.join("centurion")) }
 
 #[derive(Default)]
-struct Copier { files: u64, bytes: u64, skipped: Vec<String>, unread: Vec<PathBuf>, links: bool }
+struct Copier { files: u64, bytes: u64, skipped: Vec<String>, unread: Vec<PathBuf>, unread_overflow: bool, links: bool }
 
 impl Copier {
     /// Copies a file or tree. The path named by the caller is followed if it
@@ -1447,7 +1455,13 @@ impl Copier {
             if depth > 16 { return self.skip(src, "too deep"); }
             let rd = match fs::read_dir(src) { Ok(r) => r, Err(e) => return self.skip(src, &e.to_string()) };
             if fs::create_dir_all(dst).is_err() { return self.skip(src, "cannot stage"); }
-            let mut names: Vec<_> = rd.flatten().map(|e| e.file_name()).collect();
+            let mut names = Vec::new();
+            for entry in rd {
+                match entry {
+                    Ok(e) => names.push(e.file_name()),
+                    Err(e) => self.skip(src, &e.to_string()),
+                }
+            }
             names.sort();
             for n in names { self.copy(&src.join(&n), &dst.join(&n), depth + 1); }
         } else if ft.is_file() {
@@ -1461,7 +1475,7 @@ impl Copier {
     }
     fn skip(&mut self, p: &Path, why: &str) {
         if self.skipped.len() < 200 { self.skipped.push(format!("{} ({why})", p.display())); }
-        if self.unread.len() < 1000 { self.unread.push(p.to_path_buf()); }
+        if self.unread.len() < 1000 { self.unread.push(p.to_path_buf()); } else { self.unread_overflow = true; }
     }
 }
 
@@ -1743,19 +1757,23 @@ pub fn config_preview(req: &Value) -> Value {
     })();result.unwrap_or_else(fail)
 }
 
-/// Extracts one top-level directory of a configuration backup into a 0700
-/// scratch directory; ownership and modes from the archive are not applied.
-/// `strict` (every restore): links and special files are refused. A comparison only reads regular files and
-/// never follows a link, so it accepts them (the system profile keeps symbolic links as links).
-fn unpack(archive: &Path, top: &str, base: &Path, strict: bool) -> Result<Option<Scratch>, String> {
+fn has_section(manifest: &Value, section: &str) -> bool {
+    let present = |key: &str| manifest["contents"][key].as_u64().unwrap_or(0) > 0;
+    match section {
+        "user" => present("user_config") || present("user_state"),
+        "system" => present("system"),
+        "system-profile" => present("system_profile"),
+        _ => false,
+    }
+}
+
+/// Restore always requires a plain tree. Comparison uses its own read-only index.
+fn unpack_for_restore(archive: &Path, top: &str, base: &Path) -> Result<Option<Scratch>, String> {
     let tar = tool("tar").ok_or("tar is not installed")?;
-    let m = read_manifest(&tar, archive)?;
-    let key = match top { "user" => "user_config", "system-profile" => "system_profile", _ => "system" };
-    let has = m["contents"][key].as_u64().unwrap_or(0) > 0 || (top == "user" && m["contents"]["user_state"].as_u64().unwrap_or(0) > 0);
-    if !has { return Ok(None); }
+    if !has_section(&read_manifest(&tar, archive)?, top) { return Ok(None); }
     let stage = Scratch(mkdtemp(base, ".centurion-restore-")?);
-    extract_limited(&tar, archive, &stage.0, top, MAX_UNPACK_BYTES, MAX_UNPACK_MEMBERS)?;
-    if strict { plain_tree(&stage.0, 0)?; }
+    extract_limited(&tar, archive, &stage.0, &[top], MAX_UNPACK_BYTES, MAX_UNPACK_MEMBERS)?;
+    plain_tree(&stage.0, 0)?;
     Ok(Some(stage))
 }
 
@@ -1764,9 +1782,10 @@ fn unpack(archive: &Path, top: &str, base: &Path, strict: bool) -> Result<Option
 const MAX_UNPACK_BYTES: u64 = 4 * MAX_STAGE + (256 << 20);
 const MAX_UNPACK_MEMBERS: usize = 100_000;
 
-/// `tar -x` of `top` into `dir`, fed through a pipe that counts the decompressed bytes and the members on
+/// `tar -x` of selected sections into `dir`, fed through a pipe that counts the decompressed bytes and the members on
 /// the way: an archive past either budget is stopped before it fills the disk (/var/lib as root).
-fn extract_limited(tar: &Path, archive: &Path, dir: &Path, top: &str, max_bytes: u64, max_members: usize) -> Result<(), String> {
+fn extract_limited(tar: &Path, archive: &Path, dir: &Path, sections: &[&str], max_bytes: u64, max_members: usize) -> Result<(), String> {
+    if sections.is_empty() { return Err("no archive sections selected".into()); }
     let file = File::open(archive).map_err(|e| format!("{}: {e}", archive.display()))?;
     let mut kids: Vec<Child> = Vec::new();
     let mut src: Box<dyn Read> = match Comp::from_magic(&file) {
@@ -1783,7 +1802,7 @@ fn extract_limited(tar: &Path, archive: &Path, dir: &Path, top: &str, max_bytes:
         }
     };
     let mut tc = command(tar, false);
-    tc.arg("-xf").arg("-").arg("-C").arg(dir).args(["--no-same-owner", "--no-same-permissions", top])
+    tc.arg("-xf").arg("-").arg("-C").arg(dir).args(["--no-same-owner", "--no-same-permissions", "--"]).args(sections)
         .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
     let kill = |kids: &[Child]| for k in kids { unsafe { libc::kill(-(k.id() as i32), libc::SIGKILL); } };
     let mut t = match spawn(tc, "tar") {
@@ -1853,7 +1872,7 @@ pub fn config_restore_user(req: &Value) -> Value {
     let r: Result<Value, String> = (|| {
         if is_root() { return Err("config_restore_user runs as the user".to_string()); }
         let archive = abs_file(&req["archive"])?;
-        let Some(stage) = unpack(&archive, "user", &std::env::temp_dir(), true)? else { return Ok(json!({"ok": true, "files": 0})) };
+        let Some(stage) = unpack_for_restore(&archive, "user", &std::env::temp_dir())? else { return Ok(json!({"ok": true, "files": 0})) };
         let dst = config_home().ok_or("no home directory")?;
         // A scene's "command" step runs a program at the next scene switch: one that arrives from
         // an archive is dropped (the user re-enters it in the scene editor if it is theirs).
@@ -1957,7 +1976,7 @@ pub fn config_restore_root(req: &Value) -> Value {
     let r: Result<Value, String> = (|| {
         let archive = abs_file(&req["archive"])?;
         crate::secure_dir("/var/lib/centurion")?;
-        let Some(stage) = unpack(&archive, "system", Path::new("/var/lib/centurion"), true)? else {
+        let Some(stage) = unpack_for_restore(&archive, "system", Path::new("/var/lib/centurion"))? else {
             return Ok(json!({"ok": true, "files": 0, "restored": []}));
         };
         let s = stage.0.join("system");
@@ -1987,361 +2006,13 @@ pub fn config_restore_root(req: &Value) -> Value {
     r.unwrap_or_else(fail)
 }
 
-// ── configuration backups: what changed ─────────────────────────────────────────
-
-/// Longest list of files / keys / packages a diff reports; the rest is counted.
-const DIFF_MAX: usize = 200;
-/// Lines shown per changed text file, each way.
-const LINES_MAX: usize = 40;
-const TEXT_MAX: usize = 256 << 10;
-/// Not compared: logs (they change all the time) and generated profile facts that differ on every boot.
-const DIFF_SKIP: &[&str] = &["user/state/", "system/var/log/", "system-profile/mounts.txt", "system-profile/swaps.txt",
-                             "system-profile/modules.txt", "system-profile/running-kernel-config.gz"];
-const PACKAGES: &str = "system-profile/packages.txt";
-
-/// {"op":"config_diff","a":"/…","b":"/…"|"current","profile":true} — what changed between two configuration
-/// archives, or between one and the configuration as it is now ("current"): files added, removed and changed;
-/// for JSON, .ini and KEY=value files (kernel .config, conf.d, make.conf) the keys; for other text the lines; and
-/// with `profile` the system profile too, installed packages as added / removed / upgraded. Two archives are
-/// put in time order (older first, `swapped` says so). Reads only, as the user; restores nothing.
-pub fn config_diff(req: &Value) -> Value {
-    let r: Result<Value, String> = (|| {
-        if is_root() { return Err("config_diff runs as the user, not through pkexec".to_string()); }
-        let tar = tool("tar").ok_or("tar is not installed")?;
-        let mut a = abs_file(&req["a"])?;
-        let mut ma = read_manifest(&tar, &a)?;
-        let want_profile = req["profile"].as_bool().unwrap_or(true);
-        let has_profile = |m: &Value| m["contents"]["system_profile"].as_u64().unwrap_or(0) > 0;
-        let stage = Scratch(mkdtemp(&std::env::temp_dir(), "centurion-diff-")?);
-        let mut extracted = Vec::new();
-        let (mut fa, mut fb, b_info, swapped, profile, unreadable);
-        if req["b"].as_str() == Some("current") {
-            profile = want_profile && has_profile(&ma);
-            fa = index_config_files(&a, &stage.0, profile, &mut extracted)?;
-            let live = stage.0.join("live");
-            fs::create_dir_all(&live).map_err(|e| e.to_string())?;
-            let st = stage_config(&live, true, profile, false);
-            let mut m = BTreeMap::new();
-            for top in ["user", "system", "system-profile"] {
-                if live.join(top).is_dir() { collect_files(&live.join(top), top, 0, &mut m)?; }
-            }
-            fb = m;
-            // What could not be read now is not "removed": it is listed apart.
-            let mut prefixes: Vec<String> = Vec::new();
-            let home = config_home();
-            for p in st.user.unread.iter() {
-                if let Some(rel) = home.as_ref().and_then(|h| p.strip_prefix(h).ok()) { prefixes.push(format!("user/config/{}", rel.display())); }
-            }
-            for p in st.sys.unread.iter() { prefixes.push(format!("system{}", p.display())); }
-            for p in st.prof.unread.iter() { prefixes.push(format!("system-profile/root{}", p.display())); }
-            unreadable = prefixes;
-            b_info = json!({"current": true, "created": stamp().iso, "name": "current"});
-            swapped = false;
-        } else {
-            let mut b = abs_file(&req["b"])?;
-            let mut mb = read_manifest(&tar, &b)?;
-            // Made in the same second: the file times decide.
-            let mtime = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).unwrap_or(SystemTime::UNIX_EPOCH);
-            swapped = (ma["created"].as_str().unwrap_or(""), mtime(&a)) > (mb["created"].as_str().unwrap_or(""), mtime(&b));
-            if swapped { std::mem::swap(&mut a, &mut b); std::mem::swap(&mut ma, &mut mb); }
-            profile = want_profile && has_profile(&ma) && has_profile(&mb);
-            fa = index_config_files(&a, &stage.0, profile, &mut extracted)?;
-            fb = index_config_files(&b, &stage.0, profile, &mut extracted)?;
-            b_info = json!({"created": mb["created"], "centurion_version": mb["centurion_version"],
-                            "name": b.file_name().map(|n| n.to_string_lossy().into_owned())});
-            unreadable = Vec::new();
-        }
-        let skip = |k: &String| DIFF_SKIP.iter().any(|s| k.starts_with(s));
-        let ignored = fa.keys().chain(fb.keys()).filter(|k| skip(k)).collect::<BTreeSet<_>>().len();
-        fa.retain(|k, _| !skip(k));
-        fb.retain(|k, _| !skip(k));
-        let mut d = diff_files(&fa, &fb)?;
-        if !unreadable.is_empty() {
-            let under = |k: &str| unreadable.iter().any(|p| k == p || k.starts_with(&format!("{p}/")));
-            let removed: Vec<Value> = d["removed"].as_array().cloned().unwrap_or_default();
-            let (gone, unread): (Vec<Value>, Vec<Value>) = removed.into_iter().partition(|v| !under(v.as_str().unwrap_or("")));
-            d["removed"] = json!(gone);
-            d["unreadable"] = json!(unread);
-        }
-        if profile {
-            let a = fa.get(PACKAGES).map(DiffFile::read).transpose()?.unwrap_or_default();
-            let b = fb.get(PACKAGES).map(DiffFile::read).transpose()?.unwrap_or_default();
-            d["packages"] = package_changes(&String::from_utf8_lossy(&a), &String::from_utf8_lossy(&b));
-        }
-        d["profile_compared"] = json!(profile);
-        d["ignored"] = json!(ignored);
-        d["swapped"] = json!(swapped);
-        d["a"] = json!({"created": ma["created"], "centurion_version": ma["centurion_version"],
-                        "name": a.file_name().map(|n| n.to_string_lossy().into_owned())});
-        d["b"] = b_info;
-        d["ok"] = json!(true);
-        Ok(d)
-    })();
-    r.unwrap_or_else(fail)
-}
-
-enum DiffFile {
-    Staged(PathBuf),
-    Inline(Vec<u8>),  // the original text representation of a symlink's target
-}
-
-impl DiffFile {
-    fn read(&self) -> Result<Cow<'_, [u8]>, String> {
-        let path = match self {
-            Self::Staged(path) => path,
-            Self::Inline(text) => return Ok(Cow::Borrowed(text)),
-        };
-        let read = || -> std::io::Result<Vec<u8>> {
-            let file = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
-            let meta = file.metadata()?;
-            if !meta.is_file() || meta.len() > MAX_FILE {
-                return Err(std::io::Error::other("not a regular file within the size limit"));
-            }
-            let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
-            file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
-            if bytes.len() as u64 > MAX_FILE {
-                return Err(std::io::Error::other("file exceeds the size limit"));
-            }
-            Ok(bytes)
-        };
-        read().map(Cow::Owned).map_err(|e| format!("{}: {e}", path.display()))
-    }
-}
-
-/// Index staged paths by their name inside the archive. Keep each scratch directory alive through the diff.
-fn index_config_files(archive: &Path, base: &Path, profile: bool, extracted: &mut Vec<Scratch>) -> Result<BTreeMap<String, DiffFile>, String> {
-    let mut out = BTreeMap::new();
-    let tops: &[&str] = if profile { &["user", "system", "system-profile"] } else { &["user", "system"] };
-    for top in tops {
-        let Some(stage) = unpack(archive, top, base, false)? else { continue };
-        collect_files(&stage.0.join(top), top, 0, &mut out)?;
-        extracted.push(stage);
-    }
-    Ok(out)
-}
-
-fn collect_files(dir: &Path, key: &str, depth: usize, out: &mut BTreeMap<String, DiffFile>) -> Result<(), String> {
-    if depth > 16 { return Ok(()); }
-    for e in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?.flatten() {
-        let k = format!("{key}/{}", e.file_name().to_string_lossy());
-        let p = e.path();
-        let md = fs::symlink_metadata(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-        if md.is_dir() { collect_files(&p, &k, depth + 1, out)?; }
-        else if md.is_file() && md.len() <= MAX_FILE { out.insert(k, DiffFile::Staged(p)); }
-        else if md.file_type().is_symlink() {
-            // A link is compared by where it points.
-            if let Ok(t) = fs::read_link(&p) { out.insert(k, DiffFile::Inline(format!("symbolic link → {}", t.display()).into_bytes())); }
-        }
-    }
-    Ok(())
-}
-
-/// Read one pair at a time. A file that is only reformatted is not a change.
-fn diff_files(a: &BTreeMap<String, DiffFile>, b: &BTreeMap<String, DiffFile>) -> Result<Value, String> {
-    let added = b.keys().filter(|k| !a.contains_key(*k));
-    let removed = a.keys().filter(|k| !b.contains_key(*k));
-    let (added_count, removed_count) = (added.clone().count(), removed.clone().count());
-    let mut changed: Vec<Value> = Vec::new();
-    let mut changed_count = 0;
-    let mut same = 0u64;
-    for (k, old) in a {
-        let Some(new) = b.get(k) else { continue };
-        let (old, new) = (old.read()?, new.read()?);
-        if old == new { same += 1; continue; }
-        let entry = if k == PACKAGES {
-            json!({"path": k, "kind": "packages", "keys": []})
-        } else if let (Some((kind, x)), Some((_, y))) = (keys_of(k, &old), keys_of(k, &new)) {
-            if x == y { same += 1; continue; }
-            json!({"path": k, "kind": kind, "keys": key_changes(&x, &y)})
-        } else {
-            match (text_of(&old), text_of(&new)) {
-                (Some(x), Some(y)) => {
-                    let lines = line_changes(x, y);
-                    if lines["removed"].as_array().map_or(0, Vec::len) + lines["added"].as_array().map_or(0, Vec::len) == 0 {
-                        json!({"path": k, "kind": "text", "keys": [], "reordered": true})
-                    } else {
-                        json!({"path": k, "kind": "text", "keys": [], "lines": lines})
-                    }
-                }
-                _ => json!({"path": k, "kind": "binary", "keys": []}),
-            }
-        };
-        changed_count += 1;
-        if changed.len() < DIFF_MAX { changed.push(entry); }
-    }
-    let counts = json!({"added": added_count, "removed": removed_count, "changed": changed_count});
-    let truncated = added_count > DIFF_MAX || removed_count > DIFF_MAX || changed_count > DIFF_MAX;
-    Ok(json!({"added": added.take(DIFF_MAX).collect::<Vec<_>>(), "removed": removed.take(DIFF_MAX).collect::<Vec<_>>(),
-              "changed": changed, "same": same, "truncated": truncated, "counts": counts}))
-}
-
-fn text_of(b: &[u8]) -> Option<&str> {
-    if b.len() > TEXT_MAX || b.contains(&0) { return None; }
-    std::str::from_utf8(b).ok()
-}
-
-/// The lines only in `a` and only in `b`, each in file order (a line that only moved is not a change).
-fn line_changes(a: &str, b: &str) -> Value {
-    fn count(t: &str) -> BTreeMap<&str, i64> { let mut m = BTreeMap::new(); for l in t.lines() { *m.entry(l).or_default() += 1; } m }
-    let (ca, cb) = (count(a), count(b));
-    let only = |t: &str, mine: &BTreeMap<&str, i64>, other: &BTreeMap<&str, i64>| {
-        let mut extra: BTreeMap<&str, i64> = mine.iter().map(|(l, n)| (*l, n - other.get(l).copied().unwrap_or(0))).filter(|(_, n)| *n > 0).collect();
-        let mut out = Vec::new();
-        let mut more = 0;
-        for l in t.lines() {
-            if let Some(n) = extra.get_mut(l).filter(|n| **n > 0) {
-                *n -= 1;
-                if out.len() < LINES_MAX { out.push(l.chars().take(200).collect::<String>()); }
-                else { more += 1; }
-            }
-        }
-        (out, more)
-    };
-    let (removed, more_removed) = only(a, &ca, &cb);
-    let (added, more_added) = only(b, &cb, &ca);
-    json!({"removed": removed, "added": added, "more": more_removed + more_added})
-}
-
-/// The key → value view of a JSON, .ini or KEY=value file, with its kind; None for anything else.
-fn keys_of(path: &str, bytes: &[u8]) -> Option<(&'static str, BTreeMap<String, String>)> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    if path.ends_with(".json") {
-        let v: Value = serde_json::from_str(text).ok()?;
-        let mut out = BTreeMap::new();
-        flatten_json("", &v, &mut out);
-        Some(("json", out))
-    } else if path.ends_with(".ini") {
-        Some(("ini", flatten_ini(text)))
-    } else {
-        flatten_kv(text).map(|m| ("keys", m))
-    }
-}
-
-fn flatten_json(prefix: &str, v: &Value, out: &mut BTreeMap<String, String>) {
-    match v {
-        Value::Object(m) if !m.is_empty() => {
-            for (k, x) in m { flatten_json(&join_key(prefix, k), x, out); }
-        }
-        Value::Array(a) if !a.is_empty() => {
-            for (i, x) in a.iter().enumerate() { flatten_json(&format!("{prefix}[{i}]"), x, out); }
-        }
-        leaf => { out.insert(prefix.to_owned(), leaf.to_string()); }
-    }
-}
-
-fn flatten_ini(text: &str) -> BTreeMap<String, String> {
-    let mut out = BTreeMap::new();
-    let mut section = String::new();
-    for line in text.lines().map(str::trim) {
-        if line.is_empty() || line.starts_with(['#', ';']) { continue; }
-        if let Some(s) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = s.trim().to_owned();
-        } else if let Some((k, v)) = line.split_once('=') {
-            out.insert(join_key(&section, k.trim()), v.trim().to_owned());
-        }
-    }
-    out
-}
-
-fn is_kv_key(k: &str) -> bool {
-    k.len() <= 128 && k.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && k.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
-}
-
-/// KEY=value text — a kernel .config ("# CONFIG_X is not set" counts as a value), conf.d, make.conf, sysctl,
-/// /etc/environment — when at least 80 % of its non-comment lines are assignments. Anything else is None.
-fn flatten_kv(text: &str) -> Option<BTreeMap<String, String>> {
-    let mut out = BTreeMap::new();
-    let (mut lines, mut kv) = (0usize, 0usize);
-    for l in text.lines().map(str::trim) {
-        if l.is_empty() { continue; }
-        if let Some(k) = l.strip_prefix("# ").and_then(|r| r.strip_suffix(" is not set")).filter(|k| is_kv_key(k)) {
-            out.insert(k.to_owned(), "is not set".to_owned());
-            lines += 1;
-            kv += 1;
-            continue;
-        }
-        if l.starts_with(['#', ';']) { continue; }
-        lines += 1;
-        let l = l.strip_prefix("export ").unwrap_or(l);
-        if let Some((k, v)) = l.split_once('=') {
-            let k = k.trim().trim_end_matches('+').trim();
-            if is_kv_key(k) {
-                out.insert(k.to_owned(), v.trim().trim_matches('"').to_owned());
-                kv += 1;
-            }
-        }
-    }
-    (lines > 0 && kv * 10 >= lines * 8).then_some(out)
-}
-
-fn join_key(prefix: &str, k: &str) -> String {
-    if prefix.is_empty() { k.to_owned() } else { format!("{prefix}.{k}") }
-}
-
-/// The keys whose value differs (a missing key counts as null), values cut to keep the report readable.
-fn key_changes(a: &BTreeMap<String, String>, b: &BTreeMap<String, String>) -> Vec<Value> {
-    let keys: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
-    keys.into_iter().filter(|k| a.get(*k) != b.get(*k)).take(DIFF_MAX)
-        .map(|k| json!({"key": k, "old": a.get(k).map(|v| v.chars().take(160).collect::<String>()),
-                        "new": b.get(k).map(|v| v.chars().take(160).collect::<String>())}))
-        .collect()
-}
-
-/// "category/name-1.2.3-r1" → ("category/name", "1.2.3-r1"): the version starts at the first "-digit" after the
-/// category. A line without one is a name alone. "name version" (the other distributions' lists, whose names
-/// may hold "-digit") splits at the space.
-fn split_atom(atom: &str) -> (&str, &str) {
-    if let Some((n, v)) = atom.split_once(' ') { return (n, v.trim()); }
-    let b = atom.as_bytes();
-    let from = atom.find('/').map_or(0, |i| i + 1);
-    (from..b.len()).find(|&i| b[i] == b'-' && b.get(i + 1).is_some_and(u8::is_ascii_digit))
-        .map_or((atom, ""), |i| (&atom[..i], &atom[i + 1..]))
-}
-
-/// Installed packages (the profile's packages.txt) between two backups: added, removed and upgraded or
-/// downgraded (same name, another version; slots are paired in version order).
-fn package_changes(a: &str, b: &str) -> Value {
-    let group = |t: &str| {
-        let mut m: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for l in t.lines().map(str::trim).filter(|l| !l.is_empty()) {
-            let (n, v) = split_atom(l);
-            m.entry(n.to_owned()).or_default().push(v.to_owned());
-        }
-        m
-    };
-    let (ga, gb) = (group(a), group(b));
-    let names: BTreeSet<&String> = ga.keys().chain(gb.keys()).collect();
-    let (mut added, mut removed, mut changed) = (Vec::new(), Vec::new(), Vec::new());
-    let atom = |n: &str, v: &str| if v.is_empty() { n.to_owned() } else { format!("{n}-{v}") };
-    for n in names {
-        let mut va = ga.get(n).cloned().unwrap_or_default();
-        let mut vb = gb.get(n).cloned().unwrap_or_default();
-        let common: Vec<String> = va.iter().filter(|v| vb.contains(v)).cloned().collect();
-        va.retain(|v| !common.contains(v));
-        vb.retain(|v| !common.contains(v));
-        va.sort();
-        vb.sort();
-        let pairs = va.len().min(vb.len());
-        for i in 0..pairs { changed.push(json!({"name": n, "old": va[i], "new": vb[i]})); }
-        removed.extend(va[pairs..].iter().map(|v| atom(n, v)));
-        added.extend(vb[pairs..].iter().map(|v| atom(n, v)));
-    }
-    let counts = json!({"added": added.len(), "removed": removed.len(), "changed": changed.len()});
-    added.truncate(DIFF_MAX);
-    removed.truncate(DIFF_MAX);
-    changed.truncate(DIFF_MAX);
-    json!({"added": added, "removed": removed, "changed": changed, "counts": counts})
-}
+mod config_diff;
+pub use config_diff::config_diff;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::process::Command;
-
-    fn files(list: &[(&str, &str)]) -> BTreeMap<String, DiffFile> {
-        list.iter().map(|(k, v)| (k.to_string(), DiffFile::Inline(v.as_bytes().to_vec()))).collect()
-    }
 
     #[test]
     fn restored_boot_files_pass_the_save_checks() {
@@ -2359,110 +2030,6 @@ mod tests {
         assert!(restored_boot_file("tune-boot.json", &b(json!({"values": 5}))).is_err());
         // Every other file passes through as it is.
         assert_eq!(restored_boot_file("netguard.json", b"{}").unwrap(), b"{}");
-    }
-
-    #[test]
-    fn diff_reports_changed_keys() {
-        let a = files(&[("user/config/centurion/x.json", r#"{"gpu":{"offset":-30,"name":"A"},"keep":1}"#)]);
-        let b = files(&[("user/config/centurion/x.json", r#"{"gpu":{"offset":-25,"name":"A"},"keep":1,"new":true}"#)]);
-        let d = diff_files(&a, &b).unwrap();
-        assert_eq!(d["changed"], json!([{"path": "user/config/centurion/x.json", "kind": "json", "keys": [
-            {"key": "gpu.offset", "old": "-30", "new": "-25"},
-            {"key": "new", "old": null, "new": "true"}]}]));
-        assert_eq!(d["same"], 0);
-    }
-
-    #[test]
-    fn diff_ignores_reformatting() {
-        let a = files(&[("system/etc/centurion/a.json", "{\"x\":1}")]);
-        let b = files(&[("system/etc/centurion/a.json", "{\n  \"x\": 1\n}\n")]);
-        let d = diff_files(&a, &b).unwrap();
-        assert_eq!(d["changed"], json!([]));
-        assert_eq!(d["same"], 1);
-    }
-
-    #[test]
-    fn diff_added_removed_and_opaque_files() {
-        let a = files(&[("user/config/centurion/old.json", "{}"), ("system/etc/centurion/blob", "1")]);
-        let b = files(&[("user/config/centurion/new.json", "{}"), ("system/etc/centurion/blob", "2")]);
-        let d = diff_files(&a, &b).unwrap();
-        assert_eq!(d["added"], json!(["user/config/centurion/new.json"]));
-        assert_eq!(d["removed"], json!(["user/config/centurion/old.json"]));
-        assert_eq!(d["changed"], json!([{"path": "system/etc/centurion/blob", "kind": "text", "keys": [],
-                                         "lines": {"removed": ["1"], "added": ["2"], "more": 0}}]));
-        assert_eq!(d["truncated"], false);
-    }
-
-    #[test]
-    fn diff_reads_staged_pairs_and_counts_changes_beyond_the_display_limit() {
-        let stage = Scratch(mkdtemp(&std::env::temp_dir(), "centurion-test-diff-").unwrap());
-        let (a_dir, b_dir) = (stage.0.join("a"), stage.0.join("b"));
-        fs::create_dir(&a_dir).unwrap();
-        fs::create_dir(&b_dir).unwrap();
-        let name = |i| format!("sample-{i:03}");
-        for i in 0..DIFF_MAX + 1 {
-            fs::write(a_dir.join(name(i)), b"old file\n").unwrap();
-            fs::write(b_dir.join(name(i)), b"new file\n").unwrap();
-        }
-        std::os::unix::fs::symlink("missing-before", a_dir.join("unchanged-link")).unwrap();
-        std::os::unix::fs::symlink("missing-before", b_dir.join("unchanged-link")).unwrap();
-        let (mut a, mut b) = (BTreeMap::new(), BTreeMap::new());
-        collect_files(&a_dir, "system", 0, &mut a).unwrap();
-        collect_files(&b_dir, "system", 0, &mut b).unwrap();
-        let diff = diff_files(&a, &b).unwrap();
-        assert_eq!(diff["same"], 1);
-        assert_eq!(diff["counts"]["changed"], DIFF_MAX + 1);
-        assert_eq!(diff["changed"].as_array().unwrap().len(), DIFF_MAX);
-        assert_eq!(diff["truncated"], true);
-    }
-
-    #[test]
-    fn ini_keys_by_section() {
-        let a = keys_of("x.ini", b"[gpu]\n# note\nclock = 1\n").unwrap().1;
-        let b = keys_of("x.ini", b"[gpu]\nclock=2\n[cpu]\nvolt=3\n").unwrap().1;
-        let keys: Vec<Value> = key_changes(&a, &b);
-        assert_eq!(keys.len(), 2);
-        assert_eq!(keys[0]["key"], "cpu.volt");
-        assert_eq!(keys[1]["key"], "gpu.clock");
-    }
-
-    #[test]
-    fn kernel_config_and_conf_files_by_key() {
-        let a = b"# Linux kernel config\nCONFIG_A=y\n# CONFIG_B is not set\nCONFIG_C=\"x\"\n";
-        let b = b"# Linux kernel config\nCONFIG_A=m\nCONFIG_B=y\nCONFIG_C=\"x\"\n";
-        let d = diff_files(&files(&[("system-profile/root/usr/src/linux/.config", std::str::from_utf8(a).unwrap())]),
-                           &files(&[("system-profile/root/usr/src/linux/.config", std::str::from_utf8(b).unwrap())])).unwrap();
-        assert_eq!(d["changed"][0]["kind"], "keys");
-        assert_eq!(d["changed"][0]["keys"], json!([{"key": "CONFIG_A", "old": "y", "new": "m"},
-                                                    {"key": "CONFIG_B", "old": "is not set", "new": "y"}]));
-        // prose is not mistaken for assignments
-        assert!(flatten_kv("This is a note.\nIt has a=b once.\nAnd more words.\n").is_none());
-        assert!(flatten_kv("export PATH=/bin\nLANG=C\n").is_some());
-    }
-
-    #[test]
-    fn text_files_by_line() {
-        let l = line_changes("a\nb\nc\nb\n", "c\nb\na\nd\n");
-        assert_eq!(l, json!({"removed": ["b"], "added": ["d"], "more": 0}));
-        let l = line_changes(&"old\n".repeat(LINES_MAX + 5), &"new\n".repeat(LINES_MAX + 3));
-        assert_eq!(l, json!({"removed": vec!["old"; LINES_MAX], "added": vec!["new"; LINES_MAX], "more": 8}));
-        let d = diff_files(&files(&[("system-profile/root/var/lib/portage/world", "x/a\ny/b\n")]),
-                           &files(&[("system-profile/root/var/lib/portage/world", "y/b\nx/a\n")])).unwrap();
-        assert_eq!(d["changed"][0]["reordered"], true);
-    }
-
-    #[test]
-    fn package_lists() {
-        assert_eq!(split_atom("sys-kernel/gentoo-sources-6.6.30"), ("sys-kernel/gentoo-sources", "6.6.30"));
-        assert_eq!(split_atom("media-libs/libsdl2-2.30.1-r1"), ("media-libs/libsdl2", "2.30.1-r1"));
-        assert_eq!(split_atom("dev-qt/qt6-base-6.7.2"), ("dev-qt/qt6-base", "6.7.2"));
-        assert_eq!(split_atom("app-misc/foo"), ("app-misc/foo", ""));
-        assert_eq!(split_atom("gcc-14-base 14.2.0-4"), ("gcc-14-base", "14.2.0-4"));
-        let p = package_changes("a/x-1.0\nb/y-2.0\nc/slot-1.0\nc/slot-2.0\nd/gone-1\n",
-                                "a/x-1.1\nb/y-2.0\nc/slot-2.0\nc/slot-3.0\ne/new-5\n");
-        assert_eq!(p["changed"], json!([{"name": "a/x", "old": "1.0", "new": "1.1"}, {"name": "c/slot", "old": "1.0", "new": "3.0"}]));
-        assert_eq!(p["added"], json!(["e/new-5"]));
-        assert_eq!(p["removed"], json!(["d/gone-1"]));
     }
 
     #[test]
@@ -2632,13 +2199,35 @@ mod tests {
         sh(&format!("tar -C {}/src -czf {}/a.tar.gz user", base.display(), base.display()));
         let a = base.join("a.tar.gz");
         let out = |n: &str| { let d = base.join(n); fs::create_dir_all(&d).unwrap(); d };
-        extract_limited(&tar, &a, &out("all"), "user", 8 << 20, 100).unwrap();
+        extract_limited(&tar, &a, &out("all"), &["user"], 8 << 20, 100).unwrap();
         assert_eq!(fs::metadata(base.join("all/user/big")).unwrap().len(), 3 << 20);
-        let e = extract_limited(&tar, &a, &out("bytes"), "user", 1 << 20, 100).unwrap_err();
+        let e = extract_limited(&tar, &a, &out("bytes"), &["user"], 1 << 20, 100).unwrap_err();
         assert!(e.contains("refusing"), "{e}");
-        let e = extract_limited(&tar, &a, &out("members"), "user", 8 << 20, 10).unwrap_err();
+        let e = extract_limited(&tar, &a, &out("members"), &["user"], 8 << 20, 10).unwrap_err();
         assert!(e.contains("refusing"), "{e}");
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn identity_pipe_already_at_three_survives_exec_only_in_child() {
+        let (reader, writer) = cloexec_pipe().unwrap();
+        File::from(writer).write_all(b"fixture").unwrap();
+        let fd = reader.as_raw_fd();
+        let mut child = Command::new("/bin/cat");
+        child.arg("/dev/fd/3");
+        // Force the same layout even when other tests have fd 3 open.
+        unsafe {
+            child.pre_exec(move || {
+                if fd != 3 && libc::dup3(fd, 3, libc::O_CLOEXEC) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                inherit_identity_pipe(3)
+            });
+        }
+        let output = child.output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"fixture");
+        assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, libc::FD_CLOEXEC);
     }
 
     #[test]

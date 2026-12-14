@@ -1417,7 +1417,7 @@ void BackupPage::showDiff(const QJsonObject &r) {
         for (const QJsonValue &x : removed) leaf(br, {x.toString()}, bad);
     }
     if (!unread.isEmpty()) {
-        QTreeWidgetItem *br = branch(tr("Not readable now (not compared)"), int(unread.size()));
+        QTreeWidgetItem *br = branch(tr("Not readable now (not compared)"), c.value("unreadable").toInt(int(unread.size())));
         for (const QJsonValue &x : unread) leaf(br, {x.toString()}, muted);
     }
     const QJsonObject pk = r.value("packages").toObject();
