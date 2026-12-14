@@ -53,7 +53,7 @@ void TelemetryService::finish(quint64 id, bool timedOut) {
     // Check freshness again at actual delivery, including time in the GUI queue.
     for (auto i = w.results.begin(); i != w.results.end(); ++i) {
         if (i->quality == telemetry::Quality::Fresh && !i->fresh()) {
-            i->quality = telemetry::Quality::Expired; i->text.reset(); i->values.clear(); i->metrics.clear();
+            i->quality = telemetry::Quality::Expired; i->text.reset(); i->values.clear(); i->metrics.clear(); i->batteryDetails.reset();
         }
     }
     w.callback(std::move(w.results));

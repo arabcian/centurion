@@ -12,6 +12,7 @@
 #include <QString>
 #include <cmath>
 #include <optional>
+#include <memory>
 
 namespace sysinfo {
 
@@ -51,6 +52,7 @@ Opt systemInfo();
 // Numeric cpuTempC() and batteryState() remain direct safety/transaction reads.
 enum class MetricUnit { Celsius, Rpm, Watts, Percent };
 struct NumericMetric { QString key, source, device; MetricUnit unit; double value; };
+struct BatteryState;
 struct PresentationReading {
     Opt text;
     QMap<QString, double> values; // unit-bearing D-Bus compatibility keys
@@ -66,6 +68,8 @@ struct PresentationReading {
     };
     QList<Source> sources{};
     std::optional<qint64> suspendNs{};
+    // Rich battery details for display only, outside the D-Bus key map.
+    std::shared_ptr<const BatteryState> batteryDetails{};
     bool fresh() const;
     // Never substitute a zero or parse a formatted label for a missing sample.
     std::optional<double> freshCpuTempC() const {

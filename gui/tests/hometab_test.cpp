@@ -1,5 +1,6 @@
 #include "../src/batterypage.h"
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <future>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -486,6 +487,138 @@ static void testSensorLifetime() {
 }
 
 struct BatteryHistoryTest {
+    static void live() {
+        QTemporaryDir root;
+        CHECK(root.isValid());
+        CHECK(qputenv("XDG_STATE_HOME", root.path().toUtf8()));
+        CHECK(qputenv("CENTURION_PGO_TRAIN", "1"));
+        sysinfo::testPower = root.path();
+        CHECK(QDir().mkdir(root.filePath("BAT0")));
+        QFile type(root.filePath("BAT0/type"));
+        CHECK(type.open(QIODevice::WriteOnly) && type.write("Battery") == 7);
+        type.close();
+        QFile modes(root.filePath("BAT0/charge_types"));
+        CHECK(modes.open(QIODevice::WriteOnly));
+        modes.write("[Standard] Long_Life");
+        modes.close();
+        const auto pipe = QFile::encodeName(root.filePath("BAT0/capacity"));
+        CHECK(::mkfifo(pipe.constData(), 0600) == 0);
+        BatteryPage page;
+        QSemaphore opened, heartbeat;
+        auto sensor = std::async(std::launch::async, [&] {
+            const int writer = ::open(pipe.constData(), O_WRONLY | O_CLOEXEC);
+            CHECK(writer >= 0);
+            opened.release();
+            const bool responsive = heartbeat.tryAcquire(1, 1500);
+            CHECK(::write(writer, "76", 2) == 2);
+            ::close(writer);
+            return responsive;
+        });
+        page.show();
+        until([&] { return opened.available() == 1; });
+        QTimer::singleShot(0, &page, [&] { heartbeat.release(); });
+        until([&] { return sensor.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+        CHECK(sensor.get());
+        until([&] { return page.now_->text().contains("76%") && !page.advicePending_; });
+        CHECK(page.chargeFile_ == modes.fileName());
+        page.hide();
+        CHECK(!page.nowTimer_->isActive());
+        CHECK(!page.display_);
+        // USB event logging continues while hidden, but must not block the GUI.
+        CHECK(QDir().mkdir(root.filePath("ucsi-source-psy:0")));
+        QFile online(root.filePath("ucsi-source-psy:0/online"));
+        CHECK(online.open(QIODevice::WriteOnly) && online.write("0") == 1);
+        online.close();
+        QSemaphore eventLoop;
+        auto usb = std::async(std::launch::async, [&] {
+            const int writer = ::open(pipe.constData(), O_WRONLY | O_CLOEXEC);
+            CHECK(writer >= 0);
+            const bool responsive = eventLoop.tryAcquire(1, 1500);
+            CHECK(::write(writer, "74", 2) == 2);
+            ::close(writer);
+            return responsive;
+        });
+        page.sampleUsbPower();
+        page.sampleUsbPower(); // already in flight
+        QTimer::singleShot(0, &page, [&] { eventLoop.release(); });
+        until([&] { return usb.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+        CHECK(usb.get());
+        until([&] { return !page.lastUsbState_.isEmpty(); });
+        const auto events = page.data_["usb_power_events"].toArray();
+        CHECK(events.size() == 1 && events.first().toObject()["battery"].toString().contains("74%"));
+        // No writer on the capacity pipe: another read would block.
+        page.sampleUsbPower();
+        until([&] { return !page.usbPending_; });
+        CHECK(page.data_["usb_power_events"].toArray().size() == 1);
+        CHECK(QFile::remove(root.filePath("BAT0/capacity")));
+
+        // A hidden page drops its subscription without cancelling another
+        // view's active read. The old callback cannot publish into the label.
+        using M = sysinfo::PresentationMetric;
+        std::atomic<int> calls{};
+        QSemaphore gate;
+        sysinfo::testReader = [&](M metric) {
+            CHECK(metric == M::Battery);
+            auto state = std::make_shared<sysinfo::BatteryState>();
+            state->present = true;
+            state->capacity = 0;
+            state->energyWh = 0;
+            state->fullWh = 52;
+            sysinfo::PresentationReading reading;
+            reading.quality = telemetry::Quality::Fresh;
+            reading.captured = sysinfo::testClock;
+            reading.ttl = telemetry::Tick(2000);
+            reading.batteryDetails = state;
+            ++calls;
+            CHECK(gate.tryAcquire(1, 4000));
+            return reading;
+        };
+        page.show();
+        until([&] { return calls == 1; });
+        page.requestDisplay();
+        QObject other;
+        bool delivered = false;
+        TelemetryService::instance().request({M::Battery}, &other, [&](auto results) {
+            const auto r = results.value(int(M::Battery));
+            CHECK(r.fresh() && r.batteryDetails && r.batteryDetails->capacity == 0);
+            delivered = true;
+        });
+        page.hide();
+        const auto hiddenText = page.now_->text();
+        gate.release();
+        until([&] { return delivered; });
+        CHECK(!page.display_ && page.now_->text() == hiddenText && calls == 1);
+
+        page.show();
+        until([&] { return calls == 2; });
+        gate.release();
+        until([&] { return !page.displayPending_; });
+        CHECK(page.display_ && page.now_->text().contains("0%"));
+        CHECK(page.now_->text().contains("0.0 / 52.0 Wh"));
+        page.requestDisplay();
+        until([&] { return calls == 3; });
+        sysinfo::testClock += telemetry::Tick(2000);
+        gate.release();
+        until([&] { return !page.displayPending_; });
+        CHECK(!page.display_ && !page.now_->text().contains('%'));
+        page.hide();
+
+        auto *pool = QThreadPool::globalInstance();
+        CHECK(pool->waitForDone(3000));
+        QApplication::processEvents();
+        pool->setMaxThreadCount(1);
+        QSemaphore busy, unblock;
+        pool->start([&] { busy.release(); CHECK(unblock.tryAcquire(1, 4000)); });
+        CHECK(busy.tryAcquire(1, 3000));
+        page.show();
+        page.hide();
+        unblock.release();
+        CHECK(pool->waitForDone(3000));
+        QApplication::processEvents();
+        CHECK(calls == 3 && !page.advicePending_);
+        sysinfo::testReader = {};
+    }
+
     static void run(bool retry) {
         QTemporaryDir root;
         CHECK(root.isValid());
@@ -577,7 +710,8 @@ static void testDiscoveryLocks() {
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    if (app.arguments().contains("--history")) BatteryHistoryTest::run(false);
+    if (app.arguments().contains("--battery-live")) BatteryHistoryTest::live();
+    else if (app.arguments().contains("--history")) BatteryHistoryTest::run(false);
     else if (app.arguments().contains("--retry")) BatteryHistoryTest::run(true);
     else if (app.arguments().contains("--locks")) testDiscoveryLocks();
     else if (app.arguments().contains("--quick-panel")) HomeTabTest::quickPanel();

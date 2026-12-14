@@ -7,6 +7,10 @@
 #include "privileged.h"
 #include "scenes.h"
 #include "sysinfo.h"
+#include "telemetryservice.h"
+#include <QCoreApplication>
+#include <QThreadPool>
+#include <QPointer>
 #include "theme.h"
 #include "userhelper.h"
 #include <QDate>
@@ -31,6 +35,10 @@
 #include <optional>
 #include <cerrno>
 #include <sys/stat.h>
+
+#ifdef CENTURION_HOME_TEST
+namespace sysinfo { extern QString testPower; }
+#endif
 
 static constexpr int TICK_MS = 60000, NOW_MS = 5000;
 static constexpr qint64 MAX_GAP_MS = 10 * 60 * 1000;  // a longer gap between samples is not counted
@@ -94,7 +102,6 @@ static std::optional<QJsonObject> readHistory(const QString &path) {
 BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     mono_.start();
 #ifndef CENTURION_HOME_TEST
-    chargeFile_ = chargeFile();
     if (const QString dev = DgpuPage::devicePath(); !dev.isEmpty()) {
         usage_ = new DgpuUsage(dev, &DgpuPage::holdersAt, this);
         connect(usage_, &DgpuUsage::longAwake, this, &BatteryPage::dgpuAwake);
@@ -175,7 +182,7 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
         data_.remove(QStringLiteral("scenes"));
         prevValid_ = false;
         save();
-        refreshTables(sysinfo::batteryState());
+        refreshTables();
     });
     row->addWidget(reset);
     root->addLayout(row);
@@ -185,19 +192,27 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     connect(timer_, &QTimer::timeout, this, [this] { tick(); });
     nowTimer_ = new QTimer(this);
     nowTimer_->setInterval(NOW_MS);
-    connect(nowTimer_, &QTimer::timeout, this, [this] { refreshNow(sysinfo::batteryState()); });
+    connect(nowTimer_, &QTimer::timeout, this, &BatteryPage::requestDisplay);
     if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) {
         timer_->start(TICK_MS);
         QTimer::singleShot(20000, this, [this] { tick(true); });
     }
 }
 
-void BatteryPage::sampleUsbPower() {
+struct UsbPowerEvent {
+    QString signature, summary, stamp, detail;
+};
+
+static std::optional<UsbPowerEvent> readUsbEvent(const QString &previous) {
     auto read = [](const QString &path) {
         QFile f(path);
         return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readLine()).trimmed() : QString{};
     };
+#ifdef CENTURION_HOME_TEST
+    const QDir supplies(sysinfo::testPower);
+#else
     const QDir supplies("/sys/class/power_supply");
+#endif
     QStringList ports;
     bool online = false;
     for (const auto &name : supplies.entryList({"ucsi-source-psy*"}, QDir::Dirs)) {
@@ -206,24 +221,47 @@ void BatteryPage::sampleUsbPower() {
         QString description = name.section(':', -1) + " ";
         if (state == "1") {
             online = true;
-            description += tr("online") + " " + read(port.filePath("usb_type")).section('[', -1).section(']', 0, 0);
+            description += BatteryPage::tr("online") + " " + read(port.filePath("usb_type")).section('[', -1).section(']', 0, 0);
             for (const auto &key : {QStringLiteral("voltage_max"), QStringLiteral("current_max")}) {
                 bool ok = false;
                 double value = read(port.filePath(key)).toDouble(&ok);
-                if (ok && value > 0) description += tr(" · max %1 %2").arg(value / 1e6).arg(key == "voltage_max" ? "V" : "A");
+                if (ok && value > 0) description += BatteryPage::tr(" · max %1 %2").arg(value / 1e6).arg(key == "voltage_max" ? "V" : "A");
             }
-        } else description += state == "0" ? tr("offline") : tr("unknown");
+        } else description += state == "0" ? BatteryPage::tr("offline") : BatteryPage::tr("unknown");
         ports << description;
     }
-    if (ports.isEmpty() && lastUsbState_.isEmpty()) return;
+    if (ports.isEmpty() && previous.isEmpty()) return {};
+    const QString summary = ports.isEmpty() ? BatteryPage::tr("No UCSI supplies") : ports.join(" / ");
+    // Only online ports include battery status in the change signature.
+    if (!online && summary == previous) return {};
     const auto battery = sysinfo::batteryState();
-    const QString summary = ports.isEmpty() ? tr("No UCSI supplies") : ports.join(" / ");
     const QString signature = summary + (online ? battery.status : QString{});
-    if (signature == lastUsbState_) return;
-    lastUsbState_ = signature;
+    if (signature == previous) return {};
     const QString stamp = QDateTime::currentDateTime().toString(Qt::ISODate);
     QString detail = battery.status;
-    if (battery.capacity >= 0) detail += tr(" (%1%)").arg(battery.capacity);
+    if (battery.capacity >= 0) detail += BatteryPage::tr(" (%1%)").arg(battery.capacity);
+    return UsbPowerEvent{signature, summary, stamp, detail};
+}
+
+void BatteryPage::sampleUsbPower() {
+    // History runs independently of the visible page. Do not stack polls
+    // when a firmware read takes longer than the five-second interval.
+    if (usbPending_) return;
+    usbPending_ = true;
+    QPointer<BatteryPage> self(this);
+    QThreadPool::globalInstance()->start([self, previous = lastUsbState_] {
+        const auto event = readUsbEvent(previous);
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, event] {
+            if (!self) return;
+            self->usbPending_ = false;
+            if (!event) return;
+            self->lastUsbState_ = event->signature;
+            self->recordUsbEvent(event->summary, event->stamp, event->detail);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void BatteryPage::recordUsbEvent(const QString &summary, const QString &stamp, const QString &detail) {
     auto events = data_.value("usb_power_events").toArray();
     events.prepend(QJsonObject{{"time", stamp}, {"ports", summary}, {"battery", detail}});
     while (events.size() > 100) events.removeLast();
@@ -238,12 +276,33 @@ BatteryPage::~BatteryPage() { if (dirty_) save(); }
 
 void BatteryPage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
-    const auto battery = sysinfo::batteryState();
-    refreshNow(battery);
-    refreshTables(battery);
+    if (!session_) session_ = std::make_shared<QObject>();
+    now_->setText(tr("Reading battery…"));
+    refreshTables();
+    requestDisplay();
+    refreshAdvice();
+#ifndef CENTURION_HOME_TEST
     refreshForecast();
     if (!infoAsked_) refreshInfo();
+#endif
     nowTimer_->start();
+}
+
+void BatteryPage::requestDisplay() {
+    if (!session_ || displayPending_ || !isVisible()) return;
+    displayPending_ = true;
+    using M = sysinfo::PresentationMetric;
+    TelemetryService::instance().request({M::Battery}, session_.get(), [this](TelemetryService::Results results) {
+        displayPending_ = false;
+        if (!isVisible()) return;
+        const auto reading = results.value(int(M::Battery));
+        const auto previousFull = display_ ? display_->fullWh : -1;
+        display_ = reading.fresh() ? reading.batteryDetails : nullptr;
+        if (display_) refreshNow(*display_);
+        else now_->setText(tr("Battery reading unavailable."));
+        if (previousFull != (display_ ? display_->fullWh : -1)) refreshTables();
+        renderInfo();
+    });
 }
 
 // Maker and manufacture date from the firmware (health-reader "battery_info"); static, asked once.
@@ -254,30 +313,43 @@ void BatteryPage::refreshInfo() {
     if (!QFileInfo(helper).isExecutable()) return;
     privileged::run(helper, QJsonObject{{QStringLiteral("op"), QStringLiteral("battery_info")}}, this, [this](const privileged::Result &r) {
         if (!r.reached || !r.json.value(QStringLiteral("ok")).toBool()) return;  // unsupported or too old a helper: no line
-        QStringList p;
-        if (const QString maker = r.json.value(QStringLiteral("maker")).toString(); !maker.isEmpty())
-            p << tr("Battery by <b>%1</b>").arg(maker.toHtmlEscaped());
-        const QDate made = QDate::fromString(r.json.value(QStringLiteral("mfg_date")).toString(), Qt::ISODate);
-        const QDate today = QDate::currentDate();
-        if (made.isValid() && made <= today) {
-            const qint64 days = made.daysTo(today);
-            p << tr("made %1 (%2 months ago)").arg(made.toString(Qt::ISODate)).arg(days / 30);
-            const sysinfo::BatteryState b = sysinfo::batteryState();
-            // Under three months the yearly figure is mostly the counter's noise.
-            if (days >= 90 && b.fullWh > 0 && b.designWh > 0) {
-                const double lost = std::max(0.0, 100.0 - b.fullWh / b.designWh * 100.0);
-                p << tr("~%1 % of design capacity lost per year").arg(lost / (days / 365.25), 0, 'f', 1);
-            }
-        }
-        if (p.isEmpty()) return;
-        batInfo_->setText(p.join(QStringLiteral(" &nbsp;·&nbsp; ")));
-        batInfo_->setVisible(true);
+        batteryInfo_ = r.json;
+        renderInfo();
     });
+}
+
+void BatteryPage::renderInfo() {
+    if (!isVisible() || batteryInfo_.isEmpty()) return;
+    QStringList p;
+    if (const QString maker = batteryInfo_.value(QStringLiteral("maker")).toString(); !maker.isEmpty())
+        p << tr("Battery by <b>%1</b>").arg(maker.toHtmlEscaped());
+    const QDate made = QDate::fromString(batteryInfo_.value(QStringLiteral("mfg_date")).toString(), Qt::ISODate);
+    const QDate today = QDate::currentDate();
+    if (made.isValid() && made <= today) {
+        const qint64 days = made.daysTo(today);
+        p << tr("made %1 (%2 months ago)").arg(made.toString(Qt::ISODate)).arg(days / 30);
+        // Under three months the yearly figure is mostly the counter's noise.
+        if (days >= 90 && display_ && display_->fullWh > 0 && display_->designWh > 0) {
+            const double lost = std::max(0.0, 100.0 - display_->fullWh / display_->designWh * 100.0);
+            p << tr("~%1 % of design capacity lost per year").arg(lost / (days / 365.25), 0, 'f', 1);
+        }
+    }
+    if (p.isEmpty()) return;
+    batInfo_->setText(p.join(QStringLiteral(" &nbsp;·&nbsp; ")));
+    batInfo_->setVisible(true);
 }
 
 void BatteryPage::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     nowTimer_->stop();
+    session_.reset();
+    displayPending_ = false;
+    display_.reset();
+    batInfo_->hide();
+    longLife_->hide();
+    advice_->clear();
+    forecast_->clear();
+    chargeFile_.clear();
 }
 
 void BatteryPage::tick(bool startup) {
@@ -385,12 +457,18 @@ void BatteryPage::closeDrain() {
 }
 
 static batteryadvice::ChargeModes readChargeModes(const QString &file) {
+    if (file.isEmpty()) return {};
     QFile f(file);
     return f.open(QIODevice::ReadOnly) ? batteryadvice::parseChargeTypes(QString::fromLatin1(f.readAll())) : batteryadvice::ChargeModes{};
 }
 
 QString BatteryPage::chargeFile() {
+#ifdef CENTURION_HOME_TEST
+    if (sysinfo::testPower.isEmpty()) return {};
+    const QDir root(sysinfo::testPower);
+#else
     const QDir root(QStringLiteral("/sys/class/power_supply"));
+#endif
     for (const QString &name : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         const QString dir = root.filePath(name);
         QFile type(dir + QStringLiteral("/type"));
@@ -408,7 +486,7 @@ void BatteryPage::setLongLife() {
     privileged::run(privileged::helperPath(QStringLiteral("legion-profile-helper")),
                     QJsonObject{{"device", "charge_type"}, {"value", "Long_Life"}}, this, [this](const privileged::Result &r) {
                         if (!r.ok()) { advice_->setText(tr("Could not change the charge mode: %1").arg(r.message())); return; }
-                        refreshTables(sysinfo::batteryState());
+                        refreshAdvice();
                     });
 }
 
@@ -441,7 +519,7 @@ void BatteryPage::refreshNow(const sysinfo::BatteryState &b) {
 }
 
 void BatteryPage::refreshForecast() {
-    userhelper::run(QJsonObject{{QStringLiteral("op"), QStringLiteral("battery_trend")}}, this, [this](const QJsonObject &r) {
+    userhelper::run(QJsonObject{{QStringLiteral("op"), QStringLiteral("battery_trend")}}, session_.get(), [this](const QJsonObject &r) {
         const QString status = r.value(QStringLiteral("status")).toString();
         const double health = r.value(QStringLiteral("health")).toDouble(), months = r.value(QStringLiteral("months_to_80")).toDouble();
         if (!r.value(QStringLiteral("ok")).toBool()) forecast_->clear();
@@ -452,7 +530,8 @@ void BatteryPage::refreshForecast() {
     });
 }
 
-void BatteryPage::refreshTables(const sysinfo::BatteryState &b) {
+void BatteryPage::refreshTables() {
+    const double fullWh = display_ ? display_->fullWh : -1;
     scenes_->clear();
     const QJsonObject sc = data_.value(QStringLiteral("scenes")).toObject();
     QStringList order = sc.keys();
@@ -465,7 +544,7 @@ void BatteryPage::refreshTables(const sysinfo::BatteryState &b) {
         const double sec = o.value(QStringLiteral("sec")).toDouble(), wh = o.value(QStringLiteral("wh")).toDouble();
         if (sec < 60) continue;
         const double w = wh / (sec / 3600.0);
-        const QString lasts = (w > 0.5 && b.fullWh > 0) ? sysinfo::formatMinutes(int(b.fullWh / w * 60)) : QStringLiteral("—");
+        const QString lasts = (w > 0.5 && fullWh > 0) ? sysinfo::formatMinutes(int(fullWh / w * 60)) : QStringLiteral("—");
         // Under ten minutes the energy counter's steps dominate: shown, but marked as rough.
         const QString avg = QStringLiteral("%1 W").arg(w, 0, 'f', 1) + (sec < 600 ? QStringLiteral("  (rough)") : QString());
         scenes_->addTopLevelItem(new QTreeWidgetItem({name, sysinfo::formatMinutes(int(sec / 60)), avg, lasts}));
@@ -507,19 +586,6 @@ void BatteryPage::refreshTables(const sysinfo::BatteryState &b) {
     }
     healthChart_->setPoints(health, QStringLiteral(" %"));
 
-    // Charger use: the advice (only where the battery has a Long_Life mode to switch to) and the drain stretches.
-    const batteryadvice::ChargeModes cm = readChargeModes(chargeFile_);
-    const QJsonObject days = data_.value(QStringLiteral("ac_days")).toObject();
-    const batteryadvice::Advice adv = batteryadvice::evaluate(days, QDate::currentDate(), cm.modes, cm.current);
-    longLife_->setVisible(adv.show);
-    if (adv.show) {
-        advice_->setText(tr("On the charger %1 h in the last %2 days, %3 % of it at full charge. Long_Life stops charging around 80 %, "
-                            "which spares the battery while it is mostly plugged in.")
-                             .arg(adv.acHours, 0, 'f', 0).arg(batteryadvice::WINDOW_DAYS).arg(adv.fullShare * 100, 0, 'f', 0));
-    } else {
-        advice_->setText(tr("On the charger %1 h in the last %2 days.").arg(adv.acHours, 0, 'f', 0).arg(batteryadvice::WINDOW_DAYS));
-    }
-
     drains_->clear();
     const QJsonArray dr = data_.value(QStringLiteral("ac_drain")).toArray();
     for (int i = dr.size() - 1; i >= 0; --i) {
@@ -531,4 +597,42 @@ void BatteryPage::refreshTables(const sysinfo::BatteryState &b) {
     }
     if (!drains_->topLevelItemCount())
         drains_->addTopLevelItem(new QTreeWidgetItem({tr("None: the battery never drained on the charger."), QString(), QString(), QString()}));
+}
+
+// Charge mode is a direct firmware read, including after a successful write.
+// Keep one worker across rapid close/reopen cycles and discard its old result.
+void BatteryPage::refreshAdvice() {
+    if (!session_) return;
+    if (advicePending_) {
+        adviceAgain_ = true;
+        return;
+    }
+    adviceAgain_ = false;
+    advicePending_ = true;
+    longLife_->hide();
+    QPointer<BatteryPage> self(this);
+    std::weak_ptr<QObject> session = session_;
+    QThreadPool::globalInstance()->start([self, session] {
+        const QString path = session.expired() ? QString() : chargeFile();
+        const auto cm = session.expired() ? batteryadvice::ChargeModes{} : readChargeModes(path);
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, session, path, cm] {
+            if (!self) return;
+            self->advicePending_ = false;
+            if (session.expired() || self->adviceAgain_) {
+                self->refreshAdvice();
+                return;
+            }
+            self->chargeFile_ = path;
+            const QJsonObject days = self->data_.value(QStringLiteral("ac_days")).toObject();
+            const batteryadvice::Advice adv = batteryadvice::evaluate(days, QDate::currentDate(), cm.modes, cm.current);
+            self->longLife_->setVisible(adv.show);
+            if (adv.show) {
+                self->advice_->setText(tr("On the charger %1 h in the last %2 days, %3 % of it at full charge. Long_Life stops charging around 80 %, "
+                                    "which spares the battery while it is mostly plugged in.")
+                                     .arg(adv.acHours, 0, 'f', 0).arg(batteryadvice::WINDOW_DAYS).arg(adv.fullShare * 100, 0, 'f', 0));
+            } else {
+                self->advice_->setText(tr("On the charger %1 h in the last %2 days.").arg(adv.acHours, 0, 'f', 0).arg(batteryadvice::WINDOW_DAYS));
+            }
+        }, Qt::QueuedConnection);
+    });
 }

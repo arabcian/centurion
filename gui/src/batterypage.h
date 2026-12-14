@@ -16,6 +16,7 @@
 #include <QElapsedTimer>
 #include <QJsonObject>
 #include <QWidget>
+#include <memory>
 
 namespace sysinfo { struct BatteryState; }
 class BarChart;
@@ -55,6 +56,8 @@ private:
 
     void tick(bool startup = false);
     void sampleUsbPower();
+    void recordUsbEvent(const QString &summary, const QString &stamp, const QString &detail);
+    bool usbPending_ = false;
     QString lastUsbState_;
     QTreeWidget *usbEvents_;
     void sampleCapacity(const sysinfo::BatteryState &battery);
@@ -63,7 +66,15 @@ private:
     void setLongLife();
     void save();
     void refreshNow(const sysinfo::BatteryState &battery);
-    void refreshTables(const sysinfo::BatteryState &battery);
+    void requestDisplay();
+    void refreshTables();
+    void refreshAdvice();
+    void renderInfo();
+    std::shared_ptr<QObject> session_;
+    std::shared_ptr<const sysinfo::BatteryState> display_;
+    bool displayPending_ = false;
+    bool advicePending_ = false, adviceAgain_ = false;
+    QJsonObject batteryInfo_;
     void refreshForecast();
     void refreshInfo();
     static QString file();

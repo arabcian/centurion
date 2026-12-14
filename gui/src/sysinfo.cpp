@@ -600,8 +600,9 @@ static std::optional<PresentationReading> read_battery() {
     if (st.capacity >= 0) values.insert(QStringLiteral("battery_percent"), st.capacity);
     if (st.powerW >= 0) values.insert(QStringLiteral("battery_power_w"), st.powerW);
     if (st.fullWh > 0 && st.designWh > 0) values.insert(QStringLiteral("battery_health_percent"), 100.0 * st.fullWh / st.designWh);
-    if (b.isEmpty() && values.isEmpty()) return std::nullopt;
+    if (b.isEmpty() && values.isEmpty() && (st.energyWh < 0 || st.fullWh <= 0)) return std::nullopt;
     PresentationReading r{joined(b), values};
+    r.batteryDetails = std::make_shared<const BatteryState>(st);
     r.sources.append({QFile::encodeName(p), battery->identity, true});
     for (auto i=values.cbegin(); i!=values.cend(); ++i) r.metrics.append({i.key(),p,QFileInfo(p).canonicalFilePath(),i.key()==QStringLiteral("battery_power_w") ? MetricUnit::Watts : MetricUnit::Percent,i.value()});
     return r;
