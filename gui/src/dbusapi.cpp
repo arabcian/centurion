@@ -23,6 +23,14 @@ DbusApi::DbusApi(MainWindow *win) : QObject(win), win_(win) {
     qDBusRegisterMetaType<QMap<QString, QString>>();
     qDBusRegisterMetaType<QMap<QString, double>>();
     qDBusRegisterMetaType<QList<QVariantMap>>();
+    sensorClients_.setWatchMode(QDBusServiceWatcher::WatchForUnregistration);
+    connect(&sensorClients_, &QDBusServiceWatcher::serviceUnregistered, this, [this](const QString &client) {
+        sensorClients_.removeWatchedService(client);
+        sensorRequests_.removeIf([&](const SensorRequest &request) { return request.client == client; });
+        // Detach our demand only when the last caller has gone. The telemetry
+        // service still owns any in-flight reads shared with other consumers.
+        if (sensorRequests_.isEmpty()) sensorBatch_.reset();
+    });
 #ifdef CENTURION_HOME_TEST
     if (!win_) return;  // isolated sensor API without the full window
 #endif
@@ -38,6 +46,7 @@ DbusApi::DbusApi(MainWindow *win) : QObject(win), win_(win) {
 
 bool DbusApi::registerOnBus() {
     QDBusConnection bus = QDBusConnection::sessionBus();
+    sensorClients_.setConnection(bus);
     if (!bus.isConnected() || !bus.registerService(QLatin1String(SERVICE))
         || !bus.registerObject(QLatin1String(PATH), this, QDBusConnection::ExportAllSlots | QDBusConnection::ExportAllSignals)) {
         std::fprintf(stderr, "centurion: D-Bus API not available (%s)\n", qPrintable(bus.lastError().message()));
@@ -106,21 +115,27 @@ void DbusApi::enqueueSensors(bool numeric) {
     requestSensors(numeric, [bus, msg](QDBusError::ErrorType error, const QVariant &value) {
         if (error == QDBusError::NoError) bus.send(msg.createReply(QVariantList{value}));
         else bus.send(msg.createErrorReply(error, value.toString()));
-    });
+    }, msg.service());
 }
 
-void DbusApi::requestSensors(bool numeric, SensorReply reply) {
+void DbusApi::requestSensors(bool numeric, SensorReply reply, const QString &client) {
     if (sensorRequests_.size() >= 32) {
         reply(QDBusError::LimitsExceeded, QStringLiteral("sensor acquisition busy"));
         return;
     }
-    sensorRequests_.append({numeric, std::move(reply)});
+    if (!client.isEmpty() && !sensorClients_.watchedServices().contains(client))
+        sensorClients_.addWatchedService(client);
+    sensorRequests_.append({numeric, std::move(reply), client});
     if (sensorRequests_.size() > 1) return;
     // One five-second deadline, owned by the service. It keeps the physical
     // flight occupied after timeout until the device read actually returns.
     using M = sysinfo::PresentationMetric;
-    TelemetryService::instance().request({M::CpuTemp,M::Fans,M::Storage,M::Power,M::Igpu,M::Battery}, this,
+    sensorBatch_ = std::make_unique<QObject>();
+    TelemetryService::instance().request({M::CpuTemp,M::Fans,M::Storage,M::Power,M::Igpu,M::Battery}, sensorBatch_.get(),
         [this](TelemetryService::Results results) {
+            // Release subscriptions before replies can re-enter requestSensors.
+            auto completed = std::move(sensorBatch_);
+            sensorClients_.setWatchedServices({});
             const auto requests = std::exchange(sensorRequests_, QList<SensorRequest>{});
             sysinfo::PresentationSnapshot snapshot;
             const QStringList names{QStringLiteral("cpu"),QStringLiteral("fans"),QStringLiteral("storage"),QStringLiteral("power"),QStringLiteral("igpu"),QStringLiteral("battery")};

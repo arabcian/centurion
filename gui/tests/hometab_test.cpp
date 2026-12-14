@@ -301,6 +301,40 @@ struct SensorBatchTest {
         CHECK(pool->waitForDone(3000));
         for (auto &n : calls) CHECK(n == 2);
         CHECK(api.sensorRequests_.isEmpty());
+
+        // A disconnected client must free all its slots without cancelling
+        // the remaining client's batch. Inject the same signal as Qt D-Bus.
+        auto leave = [&](const QString &client) {
+            CHECK(QMetaObject::invokeMethod(&api.sensorClients_, "serviceUnregistered", Q_ARG(QString, client)));
+        };
+        int stale = 0, kept = 0;
+        auto discarded = [&](auto, const auto &) { ++stale; };
+        auto remaining = [&](auto error, const QVariant &) {
+            CHECK(error == QDBusError::NoError);
+            ++kept;
+        };
+        for (int i = 0; i < 31; ++i) api.requestSensors(i % 2, discarded, ":1.51");
+        api.requestSensors(true, remaining, ":1.52");
+        leave(":1.51");
+        CHECK(api.sensorRequests_.size() == 1);
+        api.requestSensors(false, remaining, ":1.53");
+        until([&] { return kept == 2; });
+        CHECK(stale == 0 && api.sensorClients_.watchedServices().isEmpty());
+        for (auto &n : calls) CHECK(n == 3);
+
+        // No listeners left before the queued physical work starts.
+        pool->start([&] { started.release(); CHECK(release.tryAcquire(1, 4000)); });
+        CHECK(started.tryAcquire(1, 3000));
+        api.requestSensors(false, discarded, ":1.54");
+        leave(":1.54");
+        CHECK(api.sensorRequests_.isEmpty());
+        release.release();
+        CHECK(pool->waitForDone(3000));
+        for (auto &n : calls) CHECK(n == 3);
+        api.requestSensors(true, remaining, ":1.55");
+        until([&] { return kept == 3; });
+        CHECK(stale == 0 && api.sensorClients_.watchedServices().isEmpty());
+        for (auto &n : calls) CHECK(n == 4);
         sysinfo::testReader = {};
     }
 };

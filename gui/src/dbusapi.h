@@ -30,6 +30,8 @@
 // it; root work still goes through the helpers and their polkit rules.
 #include <QDBusContext>
 #include <QDBusError>
+#include <QDBusServiceWatcher>
+#include <memory>
 #include <functional>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -74,9 +76,11 @@ private:
     friend struct SensorBatchTest;
 #endif
     using SensorReply = std::function<void(QDBusError::ErrorType, const QVariant &)>;
-    struct SensorRequest { bool numeric; SensorReply reply; };
+    struct SensorRequest { bool numeric; SensorReply reply; QString client; };
     QList<SensorRequest> sensorRequests_;
-    void requestSensors(bool numeric, SensorReply reply);
+    QDBusServiceWatcher sensorClients_;
+    std::unique_ptr<QObject> sensorBatch_;
+    void requestSensors(bool numeric, SensorReply reply, const QString &client = {});
     void enqueueSensors(bool numeric);
     MainWindow *win_;
 };
