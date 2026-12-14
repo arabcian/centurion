@@ -2,15 +2,12 @@
 //! Never accepts user-supplied device paths or executes a shell. Does not
 //! perform self-tests, format, sanitize, firmware updates or feature writes.
 use serde_json::{json, Map, Value};
-use std::io::Read;
-use std::sync::mpsc;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(4);
-const MAX_OUTPUT: u64 = 48 * 1024;
+const MAX_OUTPUT: usize = 48 * 1024;
 const MAX_CONTROLLERS: usize = 8;
 
 fn rd(path: &Path) -> String {
@@ -26,41 +23,19 @@ pub(crate) fn controller(name: &str) -> bool {
 }
 
 fn query(bin: &str, operation: &str, device: &str) -> Result<Value, &'static str> {
-    let mut child = Command::new(bin)
-        .args(match operation {
-            "smart-log" => vec!["smart-log", device, "-o", "json"],
-            "error-log" => vec!["error-log", device, "-e", "16", "-o", "json"],
-            "id-ctrl" => vec!["id-ctrl", device, "-o", "json"],
-            "hctm" => vec!["get-feature", device, "-f", "0x10", "-s", "0", "-o", "json"],
-            _ => return Err("unsupported operation"),
-        })
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
-        .spawn().map_err(|_| "nvme-cli could not start")?;
-    // Drain stdout concurrently with wait: nvme-cli JSON can exceed the OS
-    // pipe capacity, so waiting first can deadlock a successful command.
-    let stdout = child.stdout.take().ok_or("NVMe stdout unavailable")?;
-    let (sender, receiver) = mpsc::sync_channel(1);
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let result = stdout.take(MAX_OUTPUT + 1).read_to_end(&mut bytes)
-            .map(|_| bytes).map_err(|_| "NVMe output read error");
-        let _ = sender.send(result);
-    });
-    let start = Instant::now();
-    let outcome = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break Ok(s),
-            Ok(None) if start.elapsed() < TIMEOUT => std::thread::sleep(Duration::from_millis(40)),
-            Ok(None) => break Err("nvme-cli timed out (killed)"),
-            Err(_) => break Err("nvme-cli wait failed"),
-        }
+    let args = match operation {
+        "smart-log" => vec!["smart-log", device, "-o", "json"],
+        "error-log" => vec!["error-log", device, "-e", "16", "-o", "json"],
+        "id-ctrl" => vec!["id-ctrl", device, "-o", "json"],
+        "hctm" => vec!["get-feature", device, "-f", "0x10", "-s", "0", "-o", "json"],
+        _ => return Err("unsupported operation"),
     };
-    if let Err(e) = outcome { let _ = child.kill(); let _ = child.wait(); return Err(e); }
-    if !outcome.unwrap().success() { return Err("NVMe log not accessible or command failed"); }
-    let raw = receiver.recv_timeout(Duration::from_millis(300))
-        .map_err(|_| "NVMe stdout collection timed out")??;
-    if raw.len() as u64 > MAX_OUTPUT { return Err("NVMe log exceeds bounded output size"); }
+    let output = crate::child_output::capture(Path::new(bin), &args, TIMEOUT, MAX_OUTPUT, 0)
+        .map_err(|_| "nvme-cli execution failed")?;
+    let status = output.status.ok_or("nvme-cli timed out (killed)")?;
+    if !status.success() { return Err("NVMe log not accessible or command failed"); }
+    if output.stdout.incomplete { return Err("NVMe log is incomplete or exceeds bounded output size"); }
+    let raw = output.stdout.bytes;
     if operation == "hctm" { return hctm_json(&raw); }
     serde_json::from_slice(&raw).map_err(|_| "NVMe CLI returned invalid JSON")
 }

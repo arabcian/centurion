@@ -12,6 +12,7 @@ t=read('gui/src/healthtab.cpp')
 dp=read('gui/src/diagnosticspage.cpp')
 c=read('gui/CMakeLists.txt')
 r=read('crates/centurion-helpers/src/health_nvme.rs')
+runner=read('crates/centurion-helpers/src/child_output.rs')
 reader=read('crates/centurion-helpers/src/bin/health-reader.rs')
 ids=['H01','H06','H10','H12','H13','H15','H16','H17','H18','S04','S07','S08','S10','S11','S13','S15','S18']
 checks={f'{id} wired': (id in (h+a) if id[0]=='H' else id in (s+a)) for id in ids}
@@ -21,8 +22,8 @@ checks.update({
     'fixture test configured': 'centurion-advanceddiagnostics-test' in c,
     'NVMe helper registered': 'pub mod health_nvme;' in read('crates/centurion-helpers/src/lib.rs') and 'Some("nvme_deep")' in reader,
     'NVMe only whitelisted operations': '"smart-log"' in r and '"error-log"' in r and '"format"' not in r,
-    'NVMe output drained asynchronously': 'mpsc::sync_channel' in r and 'stdout.take(MAX_OUTPUT + 1)' in r,
-    'NVMe timeout': 'child.kill()' in r and 'TIMEOUT' in r,
+    'NVMe output drained with a cap': 'child_output::capture(' in r and 'output.stdout.incomplete' in r and 'drain(&mut stdout, &mut out, stdout_limit)' in runner,
+    'NVMe timeout': 'TIMEOUT, MAX_OUTPUT, 0' in r and 'start.elapsed() >= timeout' in runner and 'crate::kill_reap(&mut child)' in runner,
     'NVMe unknown format remains unknown': 'error log format unrecognized' in r,
     'GPU active query opt-in': 'activeGpuQuery()' in h and 'nvidia-smi' in h,
     'GPU active query bounded': 'QTimer::singleShot(5000' in h,

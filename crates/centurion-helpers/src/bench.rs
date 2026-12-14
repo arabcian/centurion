@@ -614,8 +614,7 @@ const MAX_BATTERY_W: f64 = 300.0;
 fn discharging(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut v: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| {
-        let rd = |n: &str| std::fs::read_to_string(p.join(n)).ok().map(|s| s.trim().to_owned());
-        rd("type").as_deref() == Some("Battery") && rd("status").as_deref() == Some("Discharging")
+        crate::power::system_battery(p) && std::fs::read_to_string(p.join("status")).is_ok_and(|s| s.trim() == "Discharging")
     }).collect();
     v.sort();
     v
@@ -1682,6 +1681,8 @@ mod tests {
         dev("BAT0", &[("type", "Battery"), ("status", "Discharging"), ("power_now", "-8000000"), ("energy_now", "50000000")]);
         dev("BAT1", &[("type", "Battery"), ("status", "Discharging"), ("current_now", "500000"), ("voltage_now", "12000000"),
                       ("charge_now", "4000000")]);
+        dev("mouse", &[("type", "Battery"), ("status", "Discharging"), ("scope", "Device")]);
+        dev("absent", &[("type", "Battery"), ("status", "Discharging"), ("present", "0")]);
         assert_eq!(battery_uw_in(&root), Some(14_000_000.0));
         assert_eq!(battery_energy_uwh_in(&root), Some(50_000_000.0 + 48_000_000.0));
         // A charging battery is not counted.

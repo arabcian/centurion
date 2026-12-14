@@ -2,6 +2,7 @@
 #include "../src/scenerules.h"
 
 #include <QList>
+#include <QMap>
 #include <cstdio>
 
 static int failures = 0;
@@ -11,7 +12,39 @@ struct R { QString process, scene; bool gameMode = false; };
 using S = std::optional<QSet<QString>>;
 static QString L(const char *s) { return QString::fromLatin1(s); }
 
+static void powerSource() {
+    QMap<QString, QString> data{{"mouse/type", "Battery"}, {"mouse/scope", "Device"},
+                                {"empty/type", "Battery"}, {"empty/present", "0"}};
+    QStringList entries{"mouse", "empty"};
+    const auto read = [&data](const QString &key) -> std::optional<QString> {
+        const auto it = data.constFind(key);
+        if (it == data.cend()) return std::nullopt;
+        return it.value();
+    };
+    CHECK(!scenerules::onAc(entries, read).has_value());
+    entries << "BAT0";
+    data["BAT0/type"] = "Battery";
+    data["BAT0/status"] = "Unknown";
+    CHECK(!scenerules::onAc(entries, read).has_value());
+    data["BAT0/status"] = "Discharging";
+    CHECK(scenerules::onAc(entries, read) == false);
+    entries << "AC";
+    data["AC/type"] = "Mains";
+    CHECK(!scenerules::onAc(entries, read).has_value());
+    data["AC/online"] = "";
+    CHECK(!scenerules::onAc(entries, read).has_value());
+    CHECK(scenerules::onAc(entries, read, true) == false);
+    entries << "PD";
+    data["PD/type"] = "USB";
+    data["PD/online"] = "1";
+    CHECK(scenerules::onAc(entries, read) == true);
+    data["AC/online"] = "0";
+    data["PD/online"] = "0";
+    CHECK(scenerules::onAc(entries, read) == false);
+}
+
 int main() {
+    powerSource();
     const QList<R> rules{{L("blender"), L("Render")}, {QString(), L("Game"), true}, {L("steam"), L("Store")}};
     const S none = QSet<QString>{}, steam = QSet<QString>{L("steam")}, both = QSet<QString>{L("steam"), L("blender")};
     auto d = scenerules::decide(rules, both, none);

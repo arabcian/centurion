@@ -4,6 +4,7 @@
 // match in its place, and "no match" (back to the baseline) must not be concluded either.
 #include <QSet>
 #include <QString>
+#include <QStringList>
 #include <optional>
 
 namespace scenerules {
@@ -22,6 +23,42 @@ Decision decide(const Rules &rules, const std::optional<QSet<QString>> &processe
         if ((r.gameMode && r.process.isEmpty()) ? !sample->isEmpty() : sample->contains(r.process)) return {true, false, r.scene};
     }
     return {true, false, {}};
+}
+
+// Match the helpers' power policy. Under load a laptop can discharge
+// while plugged in. A known online charger therefore wins over any battery.
+// Optional attributes may be absent. An empty read indicates a busy EC.
+template <typename Read>
+std::optional<bool> onAc(const QStringList &entries, Read read, bool lenient = false) {
+    bool charger = false, battery = false, discharging = false;
+    bool supplyError = false, batteryError = false;
+    for (const auto &name : entries) {
+        const auto scope = read(name + QStringLiteral("/scope"));
+        if (scope && scope->isEmpty()) { supplyError = true; continue; }
+        if (scope && *scope == QLatin1String("Device")) continue;
+        const auto type = read(name + QStringLiteral("/type"));
+        if (!type) continue;
+        if (type->isEmpty()) { supplyError = true; continue; }
+        if (*type == QLatin1String("Mains") || *type == QLatin1String("USB")) {
+            charger = true;
+            const auto online = read(name + QStringLiteral("/online"));
+            if (online && *online == QLatin1String("1")) return true;
+            if (!online || *online != QLatin1String("0")) supplyError = true;
+        } else if (*type == QLatin1String("Battery")) {
+            const auto present = read(name + QStringLiteral("/present"));
+            if (present && present->isEmpty()) { supplyError = true; continue; }
+            if (present && *present == QLatin1String("0")) continue;
+            battery = true;
+            if (charger) continue;
+            const auto status = read(name + QStringLiteral("/status"));
+            if (!status || status->isEmpty() || *status == QLatin1String("Unknown")) batteryError = true;
+            else if (*status == QLatin1String("Discharging")) discharging = true;
+        }
+    }
+    if (supplyError && !lenient) return std::nullopt;
+    if (charger) return false;
+    if (!battery || (batteryError && !lenient)) return std::nullopt;
+    return !discharging;
 }
 
 } // namespace scenerules

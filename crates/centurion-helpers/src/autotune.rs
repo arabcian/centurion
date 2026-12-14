@@ -755,16 +755,7 @@ impl Profile {
         let zswap_on = matches!(rd("/sys/module/zswap/parameters/enabled").as_deref(), Some("Y") | Some("1"));
         let disks = tune::block_devs();
         let rot = |d: &Path| rd(d.join("queue/rotational")).as_deref() == Some("1");
-        let mut battery = false;
-        // One rule for every tool (USB-PD counts, a failed read is "unknown").
-        let on_ac = crate::power::on_ac();
-        for e in std::fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten() {
-            let d = e.path();
-            match rd(d.join("type")).as_deref() {
-                Some("Battery") if rd(d.join("scope")).as_deref() != Some("Device") => battery = true,
-                _ => {}
-            }
-        }
+        let (on_ac, battery) = crate::power::inventory();
         let (mut nvidia, mut amd_i, mut intel_i) = (false, false, false);
         for e in std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten() {
             let d = e.path();

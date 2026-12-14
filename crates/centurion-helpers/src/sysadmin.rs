@@ -12,10 +12,8 @@
 
 use serde_json::{json, Value};
 use std::borrow::Cow;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const MAX_CONFIG: usize = 256 * 1024;
 
@@ -225,23 +223,13 @@ fn find_bin(name: &str) -> Option<PathBuf> {
 /// Runs a trusted system binary with a clean environment; (success, stdout+stderr), killed after `secs`.
 fn run(name: &str, args: &[&str], secs: u64) -> (bool, String) {
     let Some(bin) = find_bin(name) else { return (false, format!("{name} is not installed")) };
-    let child = Command::new(&bin).args(args).env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").env("LC_ALL", "C")
-        .current_dir("/").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-    let mut child = match child { Ok(c) => c, Err(e) => return (false, format!("{}: {e}", bin.display())) };
-    let (mut so, mut se) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
-    let out = std::thread::spawn(move || { let mut v = Vec::new(); let _ = (&mut so).take(1 << 20).read_to_end(&mut v); v });
-    let err = std::thread::spawn(move || { let mut v = Vec::new(); let _ = (&mut se).take(64 << 10).read_to_end(&mut v); v });
-    let deadline = Instant::now() + Duration::from_secs(secs);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break Some(s),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
-            _ => { crate::kill_reap(&mut child); break None; }
-        }
+    let output = match crate::child_output::capture(&bin, args, Duration::from_secs(secs), 1 << 20, 64 << 10) {
+        Ok(output) => output,
+        Err(e) => return (false, format!("{}: {e}", bin.display())),
     };
-    let mut text = String::from_utf8_lossy(&out.join().unwrap_or_default()).into_owned();
-    text.push_str(&String::from_utf8_lossy(&err.join().unwrap_or_default()));
-    match status {
+    let mut text = String::from_utf8_lossy(&output.stdout.bytes).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr.bytes));
+    match output.status {
         Some(s) => (s.success(), text),
         None => (false, format!("{text}\n{name}: timed out after {secs} s")),
     }

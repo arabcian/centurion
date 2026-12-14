@@ -45,7 +45,11 @@ class SessionAuditGuards(unittest.TestCase):
     def test_nvme_helper_drained_and_timeout_coherent(self):
         rust=source('crates/centurion-helpers/src/health_nvme.rs')
         cpp=source('gui/src/advancedhealth.cpp')
-        self.assertIn('std::thread::spawn(move ||',rust)
+        runner=source('crates/centurion-helpers/src/child_output.rs')
+        self.assertIn('child_output::capture(Path::new(bin), &args, TIMEOUT, MAX_OUTPUT, 0)',rust)
+        self.assertIn('if output.stdout.incomplete',rust)
+        self.assertIn('make_nonblocking(stdout',runner)
+        self.assertIn('crate::kill_reap(&mut child)',runner)
         self.assertIn('const TIMEOUT: Duration = Duration::from_secs(4)',rust)
         self.assertIn('const MAX_CONTROLLERS: usize = 8',rust)
         self.assertIn('90000 : 30000',cpp)

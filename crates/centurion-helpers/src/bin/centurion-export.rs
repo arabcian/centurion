@@ -52,25 +52,15 @@ fn prometheus_text(values: &[(String, f64)]) -> String {
 }
 
 fn headless_values() -> Result<Vec<(String, f64)>, String> {
-    use centurion_helpers::{bench, power, read_trimmed};
+    use centurion_helpers::{bench, power};
     let mut values = Vec::new();
     if let Some(temp) = bench::cpu_temp_c().filter(|v| v.is_finite()) {
         values.push(("cpu_temp_c".into(), temp));
     }
-    if let Some(ac) = power::on_ac() {
+    let (ac, batteries) = power::source_and_capacities();
+    if let Some(ac) = ac {
         values.push(("on_ac".into(), if ac { 1.0 } else { 0.0 }));
     }
-    let mut batteries = Vec::new();
-    for entry in std::fs::read_dir("/sys/class/power_supply").into_iter().flatten().flatten() {
-        let path = entry.path();
-        let read = |file| read_trimmed(&path.join(file)).ok();
-        if read("type").as_deref() != Some("Battery") || read("scope").as_deref() == Some("Device")
-            || read("present").as_deref() == Some("0") { continue; }
-        if let Some(capacity) = read("capacity").and_then(|s| s.parse::<u8>().ok()).filter(|&v| v <= 100) {
-            batteries.push((entry.file_name(), capacity));
-        }
-    }
-    batteries.sort();
     if let [(_, capacity)] = batteries.as_slice() {
         values.push(("battery_percent".into(), f64::from(*capacity)));
     } else {

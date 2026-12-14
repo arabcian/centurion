@@ -76,16 +76,17 @@ pub fn capture(scene: Option<&str>) -> Value {
     // No record since boot on AMD = the SMU's own zero offsets (a reboot resets both).
     let co = crate::read_root_file(CO_STATE, 64 * 1024).and_then(|s| serde_json::from_str::<Value>(&s).ok()).map(|v| v["state"].clone())
         .or_else(|| (crate::tune::cpu_vendor() == crate::tune::Vendor::Amd).then(|| json!("reset")));
+    let (on_ac, adapter) = crate::power::adapter_context();
     let mut d = json!({
         "profile": current_profile(),
-        "power": match crate::power::on_ac() { Some(true) => "ac", Some(false) => "battery", None => "?" },
+        "power": match on_ac { Some(true) => "ac", Some(false) => "battery", None => "?" },
         "limits": if limits.is_empty() { Value::Null } else { Value::Object(limits) },
         "fan": fan, "co": co,
     });
     if let Some(s) = scene { d["scene"] = json!(s); }
     // On a USB-C charger the firmware caps the power whatever the limits read (kept out of the
     // description on the barrel adapter, so the contexts of earlier sessions stay the same).
-    if d["power"] == "ac" { if let Some(a) = crate::power::usb_pd_source() { d["adapter"] = json!(a); } }
+    if let Some(a) = adapter { d["adapter"] = json!(a); }
     d
 }
 

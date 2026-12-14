@@ -290,42 +290,11 @@ bool saveAuto(const Auto &a, QString *err) {
 }
 
 std::optional<bool> onAc(bool lenient) {
-    // Charger first: a Legion under full load can draw more than its brick
-    // delivers, so the battery reads "Discharging" while plugged in — that
-    // must not flip the machine into the battery scene mid-game.
-    //
-    // Reading is strict about errors: pp::readText() returns "" when open() worked but
-    // read() failed (EIO/EBUSY while the EC is busy), and nullopt when the attribute does
-    // not exist. An empty `online` used to compare unequal to "1" and meant "on battery":
-    // one failed read during a scene's own EC writes was enough to flip the source.
-    const QDir d(QStringLiteral("/sys/class/power_supply"));
-    bool anySupply = false, anyBattery = false, discharging = false;
-    bool supplyUnreadable = false, batteryUnreadable = false;
-    for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name)) {
-        const QString p = d.filePath(e);
-        // Wireless mice, headsets and game pads register as power supplies too ("Device" scope):
-        // their battery says nothing about how this machine is powered.
-        if (pp::readText(p + "/scope").value_or(QString()) == QLatin1String("Device")) continue;
-        const auto type = pp::readText(p + "/type");
-        if (!type) continue;                                  // not a power-supply node
-        if (type->isEmpty()) { supplyUnreadable = true; continue; }
-        if (*type == QLatin1String("Mains") || *type == QLatin1String("USB")) {  // USB = UCSI / PD source
-            anySupply = true;
-            const auto online = pp::readText(p + "/online");
-            if (online && *online == QLatin1String("1")) return true;
-            if (online && online->isEmpty()) supplyUnreadable = true;
-        } else if (*type == QLatin1String("Battery")) {
-            anyBattery = true;
-            const auto st = pp::readText(p + "/status");
-            if (st && st->isEmpty()) batteryUnreadable = true;
-            discharging |= st && *st == QLatin1String("Discharging");
-        }
-    }
-    if (supplyUnreadable && !lenient) return std::nullopt;    // cannot tell: keep the last known source
-    if (anySupply) return false;              // chargers present, none online
-    if (batteryUnreadable && !lenient) return std::nullopt;
-    if (anyBattery) return !discharging;      // no charger nodes: go by the battery
-    return std::nullopt;
+    const QDir dir(QStringLiteral("/sys/class/power_supply"));
+    const auto entries = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name);
+    return scenerules::onAc(entries, [&dir](const QString &name) {
+        return pp::readText(dir.filePath(name));
+    }, lenient);
 }
 
 static QString stateFile() {

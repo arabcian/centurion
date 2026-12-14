@@ -504,31 +504,38 @@ fn dgpu_runtime_status() -> Option<String> {
 /// timeout because nvidia-smi can hang on a wedged GPU, and this runs as root
 /// inside a pkexec call the GUI is waiting on.
 fn nvidia_power_limits() -> Option<(i64, i64, Option<f64>)> {
-    use std::io::Read;
-    use std::process::{Command, Stdio};
     const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
     if dgpu_runtime_status().as_deref() == Some("suspended") { return None; }
     let exe = ["/usr/bin/nvidia-smi", "/bin/nvidia-smi", "/opt/bin/nvidia-smi"].iter().find(|p| crate::trusted_path(Path::new(p)))?;
-    let mut child = Command::new(exe).args(["-q", "-d", "POWER"]).env_clear().env("PATH", "/usr/bin:/bin")
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
-    let mut out = child.stdout.take()?;
-    let reader = std::thread::spawn(move || { let mut s = Vec::new(); let _ = (&mut out).take(256 * 1024).read_to_end(&mut s); s });
-    let start = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < TIMEOUT => std::thread::sleep(std::time::Duration::from_millis(20)),
-            _ => { crate::kill_reap(&mut child); return None; }
+    let output = crate::child_output::capture(Path::new(exe), &["-q", "-d", "POWER"], TIMEOUT, 256 * 1024, 0).ok()?;
+    if !output.status?.success() || output.stdout.incomplete { return None; }
+    parse_power_limits(std::str::from_utf8(&output.stdout.bytes).ok()?)
+}
+
+fn parse_power_limits(text: &str) -> Option<(i64, i64, Option<f64>)> {
+    // Use the first GPU only. Never fill a missing limit from a second card.
+    let mut gpu_seen = false;
+    let (mut min, mut max, mut current) = (None, None, None);
+    for line in text.lines().map(str::trim) {
+        if line.starts_with("GPU ") && line.split_whitespace().nth(1).is_some_and(|id| id.contains(':')) {
+            if gpu_seen { break; }
+            gpu_seen = true;
+        }
+        let Some((key, value)) = line.split_once(':') else { continue };
+        let field = match key.trim() {
+            "Min Power Limit" => &mut min,
+            "Max Power Limit" => &mut max,
+            "Current Power Limit" => &mut current,
+            _ => continue,
+        };
+        if field.is_none() {
+            *field = value.trim().strip_suffix(" W").and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite() && *v >= 0.0);
         }
     }
-    let text = String::from_utf8_lossy(&reader.join().ok()?).into_owned();
-    let grab = |label: &str| text.lines().find(|l| l.contains(label))
-        .and_then(|l| l.split(':').nth(1)).and_then(|v| v.split_whitespace().next())
-        .and_then(|n| n.parse::<f64>().ok()).map(|f| f as i64);
-    let current = text.lines().filter_map(|line| line.split_once(':'))
-        .filter(|(key, _)| key.trim() == "Current Power Limit")
-        .find_map(|(_, value)| value.trim().strip_suffix(" W")?.trim().parse::<f64>().ok());
-    Some((grab("Min Power Limit")?, grab("Max Power Limit")?, current))
+    let (min, max) = (min?, max?);
+    if max < min || max <= 0.0 { return None; }
+    Some((min as i64, max as i64, current))
 }
 
 // ── read one knob (through its owning channel) ──────────────────────────────
@@ -777,6 +784,18 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn power_limits_are_finite_and_from_one_gpu() {
+        let limits = "GPU 00000000:01:00.0\n Min Power Limit : 50.00 W\n Max Power Limit : 175.00 W\n Current Power Limit : 125.50 W";
+        assert_eq!(parse_power_limits(limits), Some((50, 175, Some(125.5))));
+        assert_eq!(parse_power_limits(&limits.replace("125.50 W", "N/A")), Some((50, 175, None)));
+        for bad in ["NaN W", "inf W", "N/A", "40.00 W", "175 mW"] {
+            assert!(parse_power_limits(&limits.replace("175.00 W", bad)).is_none());
+        }
+        let mixed = "GPU 0000:01:00.0\nMin Power Limit : 50 W\nGPU 0000:02:00.0\nMax Power Limit : 175 W";
+        assert!(parse_power_limits(mixed).is_none());
+    }
+
     #[test]
     fn feature_map() {
         assert_eq!(feat("ctgp").unwrap().id, 0x0202_0000);

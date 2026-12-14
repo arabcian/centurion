@@ -2,72 +2,132 @@
 
 use std::time::{Duration, Instant};
 
-/// Mains or USB-PD online → AC; chargers present but offline → battery;
-/// no chargers reported → go by the battery status. Same rule as the GUI (scenes::onAc).
-/// The one implementation for every Rust tool (centurion-gamemode, the Intel undervolt daemon, autotune): they
-/// used to carry three different rules (Mains only, read error = battery, ...).
-///
-/// A sysfs attribute that exists but cannot be read (the EC is busy answering _PSR/_BST) is NOT "0":
-/// it used to be treated as "offline", i.e. a failed read meant "on battery". Now it means "cannot tell"
-/// (None). Batteries with Device scope (wireless mice, headsets) are not the machine's own power.
-pub fn on_ac() -> Option<bool> {
-    let (mut any_supply, mut any_bat, mut discharging) = (false, false, false);
-    let (mut supply_unreadable, mut bat_unreadable) = (false, false);
-    for e in std::fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
-        // Ok(None) = no such attribute; Err(()) = it exists but the read failed (or came back empty).
-        let rd = |f: &str| -> Result<Option<String>, ()> {
-            match std::fs::read_to_string(e.path().join(f)) {
-                Ok(s) if s.trim().is_empty() => Err(()),
-                Ok(s) => Ok(Some(s.trim().to_owned())),
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(_) => Err(()),
-            }
-        };
-        if rd("scope").ok().flatten().as_deref() == Some("Device") { continue; }
-        let ty = match rd("type") {
-            Ok(Some(t)) => t,
-            Ok(None) => continue,
-            Err(()) => { supply_unreadable = true; continue; }
-        };
-        match ty.as_str() {
-            "Mains" | "USB" => {
-                any_supply = true;
-                match rd("online") {
-                    Ok(Some(v)) if v == "1" => return Some(true),
-                    Err(()) => supply_unreadable = true,
-                    _ => {}
-                }
-            }
-            "Battery" => {
-                any_bat = true;
-                match rd("status") {
-                    Ok(Some(v)) => discharging |= v == "Discharging",
-                    Err(()) => bat_unreadable = true,
-                    Ok(None) => {}
-                }
-            }
-            _ => {}
-        }
+use std::ffi::OsString;
+use std::path::Path;
+
+const SUPPLIES: &str = "/sys/class/power_supply";
+
+// A missing optional attribute is distinct from an EC read failure.
+fn read(dir: &Path, attr: &str) -> Result<Option<String>, ()> {
+    match std::fs::read_to_string(dir.join(attr)) {
+        Ok(s) if s.trim().is_empty() => Err(()),
+        Ok(s) => Ok(Some(s.trim().to_owned())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(()),
     }
-    if supply_unreadable { return None; }
-    if any_supply { return Some(false); }
-    if bat_unreadable { return None; }
-    if any_bat { Some(!discharging) } else { None }
 }
 
-/// A USB-C (USB-PD) charger supplying the machine, as "usb-c N W" (N from the negotiated voltage and
-/// current limits, rounded to 5 W). None = the barrel adapter, on battery, or unknown. Laptop
-/// firmware caps CPU and GPU power on a USB-C charger whatever the power profile says, so a
-/// calibration measured on one is another power context than one on the barrel adapter.
-pub fn usb_pd_source() -> Option<String> {
-    for e in std::fs::read_dir("/sys/class/power_supply").ok()?.flatten() {
-        let rd = |f: &str| std::fs::read_to_string(e.path().join(f)).ok().map(|s| s.trim().to_owned());
-        if rd("type").as_deref() != Some("USB") || rd("online").as_deref() != Some("1") || rd("scope").as_deref() == Some("Device") { continue; }
-        let num = |f: &str| rd(f).and_then(|s| s.parse::<f64>().ok()).filter(|v| *v > 0.0);
-        let w = num("voltage_max").or_else(|| num("voltage_now")).zip(num("current_max")).map(|(v, i)| v * i / 1e12);
-        return Some(match w.filter(|w| (5.0..=500.0).contains(w)) { Some(w) => format!("usb-c {} W", ((w / 5.0).round() * 5.0) as u32), None => "usb-c".to_owned() });
+#[derive(PartialEq)]
+enum Supply { Mains, Usb, Battery }
+
+fn supply(dir: &Path) -> Result<Option<Supply>, ()> {
+    if read(dir, "scope")?.as_deref() == Some("Device") { return Ok(None); }
+    Ok(match read(dir, "type")?.as_deref() {
+        Some("Mains") => Some(Supply::Mains),
+        Some("USB") => Some(Supply::Usb),
+        Some("Battery") if read(dir, "present")?.as_deref() != Some("0") => Some(Supply::Battery),
+        _ => None,
+    })
+}
+
+pub(crate) fn system_battery(dir: &Path) -> bool {
+    supply(dir) == Ok(Some(Supply::Battery))
+}
+
+fn usb_label(dir: &Path) -> String {
+    let num = |f: &str| read(dir, f).ok().flatten()?.parse::<f64>().ok().filter(|v| *v > 0.0);
+    let watts = num("voltage_max").or_else(|| num("voltage_now")).zip(num("current_max")).map(|(v, i)| v * i / 1e12);
+    match watts.filter(|w| (5.0..=500.0).contains(w)) {
+        Some(w) => format!("usb-c {} W", ((w / 5.0).round() * 5.0) as u32),
+        None => "usb-c".to_owned(),
     }
-    None
+}
+
+#[derive(PartialEq)]
+enum Detail { Source, Inventory, Adapter, Capacities }
+
+#[derive(Default)]
+struct Snapshot {
+    ac: Option<bool>,
+    battery: bool,
+    adapter: Option<String>,
+    capacities: Vec<(OsString, u8)>,
+}
+
+// One directory pass per caller. Polling can stop at the first online
+// charger, while inventory and export must visit the remaining batteries.
+fn scan(root: &Path, detail: Detail) -> Snapshot {
+    let mut result = Snapshot::default();
+    let Ok(entries) = std::fs::read_dir(root) else { return result };
+    let (mut charger, mut discharging) = (false, false);
+    let (mut supply_error, mut battery_error) = (false, false);
+    for entry in entries {
+        let Ok(entry) = entry else { supply_error = true; continue };
+        let dir = entry.path();
+        match supply(&dir) {
+            Err(()) => supply_error = true,
+            Ok(None) => {}
+            Ok(Some(Supply::Battery)) => {
+                result.battery = true;
+                if detail == Detail::Capacities {
+                    if let Some(percent) = read(&dir, "capacity").ok().flatten()
+                        .and_then(|v| v.parse::<u8>().ok()).filter(|v| *v <= 100) {
+                        result.capacities.push((entry.file_name(), percent));
+                    }
+                }
+                if !charger {
+                    match read(&dir, "status") {
+                        Ok(Some(v)) if v != "Unknown" => discharging |= v == "Discharging",
+                        _ => battery_error = true,
+                    }
+                }
+            }
+            Ok(Some(kind)) => {
+                charger = true;
+                match read(&dir, "online") {
+                    Ok(Some(v)) if v == "1" => {
+                        result.ac = Some(true);
+                        if detail == Detail::Source { return result; }
+                        if detail == Detail::Adapter && kind == Supply::Usb {
+                            result.adapter = Some(usb_label(&dir));
+                            return result;
+                        }
+                    }
+                    Ok(Some(v)) if v == "0" => {}
+                    _ => supply_error = true,
+                }
+            }
+        }
+    }
+    if result.ac.is_none() && !supply_error {
+        if charger { result.ac = Some(false); }
+        else if result.battery && !battery_error { result.ac = Some(!discharging); }
+    }
+    result
+}
+
+/// Online mains or USB-PD takes precedence over battery discharge under load.
+/// Without usable evidence the caller keeps its last known power source.
+pub fn on_ac() -> Option<bool> { scan(Path::new(SUPPLIES), Detail::Source).ac }
+
+pub(crate) fn inventory() -> (Option<bool>, bool) {
+    let s = scan(Path::new(SUPPLIES), Detail::Inventory);
+    (s.ac, s.battery)
+}
+
+/// Firmware power limits can depend on the negotiated USB-PD wattage.
+pub(crate) fn adapter_context() -> (Option<bool>, Option<String>) {
+    let s = scan(Path::new(SUPPLIES), Detail::Adapter);
+    (s.ac, s.adapter)
+}
+
+pub fn usb_pd_source() -> Option<String> { adapter_context().1 }
+
+/// Battery percentages in stable device order for the headless exporter.
+pub fn source_and_capacities() -> (Option<bool>, Vec<(OsString, u8)>) {
+    let mut s = scan(Path::new(SUPPLIES), Detail::Capacities);
+    s.capacities.sort();
+    (s.ac, s.capacities)
 }
 
 /// on_ac() that rides out a busy EC: a few tries, 200 ms apart, before giving up.
@@ -119,6 +179,39 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn supply_snapshot_respects_scope_presence_and_charger_priority() {
+        let root = std::env::temp_dir().join(format!("centurion-supply-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let set = |name: &str, attrs: &[(&str, &str)]| {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            for (attr, value) in attrs { std::fs::write(dir.join(attr), value).unwrap(); }
+        };
+        set("mouse", &[("type", "Battery"), ("scope", "Device"), ("capacity", "98")]);
+        set("empty", &[("type", "Battery"), ("present", "0"), ("capacity", "0")]);
+        assert!(!scan(&root, Detail::Inventory).battery);
+        assert_eq!(scan(&root, Detail::Source).ac, None);
+        set("BAT0", &[("type", "Battery"), ("status", "Unknown"), ("capacity", "57")]);
+        assert_eq!(scan(&root, Detail::Source).ac, None);
+        set("BAT0", &[("status", "Discharging")]);
+        assert_eq!(scan(&root, Detail::Source).ac, Some(false));
+        set("AC", &[("type", "Mains"), ("online", "")]);
+        assert_eq!(scan(&root, Detail::Source).ac, None);
+        set("PD", &[("type", "USB"), ("online", "1"), ("voltage_now", "20000000"), ("current_max", "3250000")]);
+        let s = scan(&root, Detail::Adapter);
+        assert_eq!(s.ac, Some(true));
+        assert_eq!(s.adapter.as_deref(), Some("usb-c 65 W"));
+        assert!(s.capacities.is_empty());
+        let s = scan(&root, Detail::Capacities);
+        assert_eq!(s.ac, Some(true));
+        assert_eq!(s.capacities, vec![(OsString::from("BAT0"), 57)]);
+        set("AC", &[("online", "0")]);
+        set("PD", &[("online", "0")]);
+        assert_eq!(scan(&root, Detail::Source).ac, Some(false));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn debounce() {
         let t0 = Instant::now();
