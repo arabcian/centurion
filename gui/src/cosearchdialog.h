@@ -91,7 +91,8 @@ private:
     cosearch::Tuning tuning() const;
     void loadSettings();
     void saveSettings() const;
-    bool writeJournal() const;
+    bool writeJournal();
+    std::optional<QByteArray> journalSnapshot_;
     void refreshTable();
     void showAttemptHistory();
     void showSessionArchive();

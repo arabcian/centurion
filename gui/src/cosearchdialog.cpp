@@ -4,6 +4,7 @@
 #include "cosearchdialog.h"
 #include "cofirstfailure.h"
 #include "coarchive.h"
+#include "corecovery.h"
 #include "profilediff.h"
 #include "cohistory.h"
 #include <QTabWidget>
@@ -240,37 +241,11 @@ static void showEvidence(QWidget *parent, const QJsonObject &record) {
 }
 
 static std::optional<QJsonArray> readCrashGuards() {
-    QFile f(crashGuardPath());
-    if (!f.exists()) return QJsonArray{};
-    // A damaged/unreadable guard MUST NOT silently become an empty guard list.
-    if (!f.open(QIODevice::ReadOnly) || f.size() > (1LL << 20)) return std::nullopt;
-    QJsonParseError err;
-    const QJsonDocument d = QJsonDocument::fromJson(f.readAll(), &err);
-    if (err.error != QJsonParseError::NoError || !d.isObject()) return std::nullopt;
-    const QJsonObject j = d.object();
-    if (j.value("version").toInt() != 1 || !j.value("guards").isArray()) return std::nullopt;
-    const QJsonArray guards = j.value("guards").toArray();
-    if (guards.size() > 512) return std::nullopt;
-    for (const QJsonValue &v : guards) {
-        if (!v.isObject()) return std::nullopt;
-        const QJsonObject g = v.toObject();
-        if (g.value("ccd").toInt(-1) < 0 || g.value("slot").toInt(-1) < 0 ||
-            g.value("failed").toInt(1) >= 0 || g.value("failed").toInt(-99) < -50 ||
-            !g.value("cpus").isArray() || g.value("cpus").toArray().isEmpty()) return std::nullopt;
-    }
-    return guards;
+    return corecovery::readCrashGuards(crashGuardPath());
 }
 
-/// The all-core offset that crashed this machine: {"version", "failed", "bios"}, an empty object when none is
-/// recorded; nullopt when the file cannot be read (like the per-core guards: never read as "no crash").
 static std::optional<QJsonObject> readAllCoreGuard() {
-    QFile f(allCoreGuardPath());
-    if (!f.exists()) return QJsonObject{};
-    if (!f.open(QIODevice::ReadOnly) || f.size() > (64LL << 10)) return std::nullopt;
-    const QJsonObject j = QJsonDocument::fromJson(f.readAll()).object();
-    const int failed = j.value("failed").toInt(1);
-    if (j.value("version").toInt() != 1 || !j.value("failed").isDouble() || failed >= 0 || failed < -50) return std::nullopt;
-    return j;
+    return corecovery::readAllCoreGuard(allCoreGuardPath());
 }
 
 // Retain failed candidates across NEW searches too, so "start again" cannot silently
@@ -311,21 +286,18 @@ static bool saveCrashGuard(const Search &s, const Trial &t) {
     }
     fresh << QJsonObject{{"ccd", c.ccd}, {"slot", c.slot}, {"cpus", logical},
                          {"failed", mostConservative}, {"bios", biosVersion()}};
-    QDir().mkpath(stateDir());
-    QSaveFile f(crashGuardPath());
-    if (!f.open(QIODevice::WriteOnly)) return false;
-    const QByteArray data = QJsonDocument(QJsonObject{{"version", 1}, {"guards", fresh}}).toJson();
-    return f.write(data) == data.size() && f.commit();
+    return corecovery::saveGuards(crashGuardPath(), fresh);
 }
 
 /// Recorded crash guards by coreKey(); empty when there are none or the file is unreadable.
 static int coreKey(int ccd, int slot) { return ccd * 1000 + slot; }
 static constexpr int DEFAULT_START = -15;  // per-core Start of a core with no typed / preset value
-static QHash<int, int> crashGuardMap() {
+static QHash<int, int> crashGuardMap(const QJsonArray &guards) {
     QHash<int, int> out;
-    for (const QJsonValue &v : readCrashGuards().value_or(QJsonArray{})) {
+    for (const QJsonValue &v : guards) {
         const QJsonObject o = v.toObject();
-        out.insert(coreKey(o.value("ccd").toInt(), o.value("slot").toInt()), o.value("failed").toInt());
+        const int key = coreKey(o.value("ccd").toInt(), o.value("slot").toInt());
+        out.insert(key, std::max(out.value(key, -50), o.value("failed").toInt()));
     }
     return out;
 }
@@ -894,11 +866,9 @@ void CoSearchDialog::saveSettings() const {
     f.commit();
 }
 
-bool CoSearchDialog::writeJournal() const {
+bool CoSearchDialog::writeJournal() {
     if (!search_ || bootId_.isEmpty()) return false;
     QDir().mkpath(stateDir());
-    QSaveFile f(journalPath());
-    if (!f.open(QIODevice::WriteOnly)) return false;
     // v3 stores the ALREADY selected candidate and whether it is still pending. On reboot,
     // report(false) updates exactly that candidate. A resolved journal must NOT replay it.
     QJsonObject peaks;
@@ -910,9 +880,7 @@ bool CoSearchDialog::writeJournal() const {
         {"scene", scene_->currentData().toString()}, {"prior_scene", priorScene_},
         {"reboots", hardReboots_}, {"attempts", attempts_}, {"evidence", evidence_}, {"active_cpu", activeCpu_},
         {"peaks", peaks}, {"verify_profile", verifiedProfile_}, {"clean_exit", cleanExit_}}).toJson(QJsonDocument::Compact);
-    // Never commit a new journal that the existing recovery reader would reject as oversized.
-    if (data.size() > (1LL << 20) || f.write(data) != data.size()) return false;
-    return f.commit();  // QSaveFile: durable commit before a new privileged SMU write
+    return corecovery::commit(journalPath(), journalSnapshot_, data);
 }
 
 bool CoSearchDialog::acAvailable() {
@@ -1149,7 +1117,7 @@ void CoSearchDialog::refreshTable() {
     const bool perCore = search_ ? search_->mode() == Mode::PerCore : Mode(mode_->currentData().toInt()) == Mode::PerCore;
     // The ticks are the selection for the NEXT search, editable whenever no search is running.
     const bool pickable = !running_ && Mode(mode_->currentData().toInt()) == Mode::PerCore;
-    const QHash<int, int> guards = search_ ? QHash<int, int>{} : crashGuardMap();
+    const QHash<int, int> guards = search_ ? QHash<int, int>{} : crashGuardMap(readCrashGuards().value_or(QJsonArray{}));
     QList<int> ranks;
     for (const Core &c : cores) ranks << c.rank;
     const QList<int> anomalies = search_ && perCore && search_->finished() ? coinsights::rankAnomalies(ranks, v) : QList<int>{};
@@ -1275,7 +1243,7 @@ void CoSearchDialog::refreshTable() {
 
 std::optional<ryzen::Layout> CoSearchDialog::preflight(Mode mode) {
     if (!unlock::Manager::instance().unlocked() || running_ || perfTest_ || preparing_ || recoveryBusy_) return std::nullopt;
-    if (QFileInfo::exists(journalPath())) {
+    if (!corecovery::journalAbsent(journalPath())) {
         // Never overwrite an unresolved crash history with a fresh, unguarded search.
         offerResume();
         return std::nullopt;
@@ -1310,7 +1278,7 @@ std::optional<ryzen::Layout> CoSearchDialog::preflight(Mode mode) {
 
 void CoSearchDialog::start() {
     if (!unlock::Manager::instance().unlocked() || operationActive()) return;
-    if (QFileInfo::exists(journalPath())) { offerResume(); return; }
+    if (!corecovery::journalAbsent(journalPath())) { offerResume(); return; }
     probeTools([this](bool ok) { if (ok) startPrepared(); });
 }
 void CoSearchDialog::startPrepared() {
@@ -1381,12 +1349,13 @@ void CoSearchDialog::startPrepared() {
     attempts_ = {};
     trialEvidence_ = {};
     trialNo_ = 0;
+    journalSnapshot_.reset();
     launch();
 }
 
 void CoSearchDialog::verifyProfile() {
     if (!unlock::Manager::instance().unlocked() || operationActive()) return;
-    if (QFileInfo::exists(journalPath())) { offerResume(); return; }
+    if (!corecovery::journalAbsent(journalPath())) { offerResume(); return; }
     probeTools([this](bool ok) { if (ok) verifyPrepared(); });
 }
 void CoSearchDialog::verifyPrepared() {
@@ -1435,7 +1404,8 @@ void CoSearchDialog::verifyPrepared() {
     const auto level = levelFrom(level_->currentData().toString()).value_or(Level::Fast);
     // Fail closed like start(): an unreadable guard file must not read as "no crash recorded".
     const auto allGuard = readAllCoreGuard();
-    if (!readCrashGuards() || !allGuard) {
+    const auto perGuards = readCrashGuards();
+    if (!perGuards || !allGuard) {
         QMessageBox::critical(this, tr("CO crash guard corrupted"),
             tr("The recorded unsafe CO offsets cannot be read. Verification is blocked rather than retrying a known crash value."));
         return;
@@ -1444,7 +1414,7 @@ void CoSearchDialog::verifyPrepared() {
     QList<int> v;
     int deepest = 0;
     QStringList clash, shown;
-    const QHash<int, int> guards = crashGuardMap();
+    const QHash<int, int> guards = crashGuardMap(*perGuards);
     const Search order(mode, level, limit_->value(), cores, tuning());
     for (const Core &c : order.cores()) {
         const int key = coreKey(c.ccd, c.slot);
@@ -1473,6 +1443,11 @@ void CoSearchDialog::verifyPrepared() {
                "Undervolting may freeze or reboot the system; the curve is reset to stock afterwards. Continue?")
                 .arg(pick).arg((t->seconds() + 59) / 60),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) { search_.reset(); return; }
+    if (readCrashGuards() != perGuards || readAllCoreGuard() != allGuard) {
+        search_.reset();
+        QMessageBox::warning(this, tr("Verify a profile"), tr("Recovery journal or crash guards changed during review. Reopen the preview."));
+        return;
+    }
     saveSettings();
     verifiedProfile_ = pick;
     peakMhz_.clear();
@@ -1481,6 +1456,7 @@ void CoSearchDialog::verifyPrepared() {
     attempts_ = {};
     trialEvidence_ = {};
     trialNo_ = 0;
+    journalSnapshot_.reset();
     launch();
 }
 
@@ -1545,6 +1521,10 @@ void CoSearchDialog::manageCrashGuards() {
         if (QMessageBox::warning(&dlg, tr("Remove crash guards"),
                 tr("Remove %1 guard(s)? A later search may then try values that crashed this machine before.").arg(rows.size()),
                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+        if (readCrashGuards() != guards || readAllCoreGuard() != all) {
+            QMessageBox::warning(&dlg, tr("Crash Guards"), tr("Recovery journal or crash guards changed during review. Reopen the preview."));
+            return;
+        }
         QJsonArray kept;
         QStringList gone;
         for (int i = 0; i < guards->size(); ++i) {
@@ -1553,9 +1533,7 @@ void CoSearchDialog::manageCrashGuards() {
             gone << QStringLiteral("CCD%1/%2 %3").arg(g.value("ccd").toInt()).arg(g.value("slot").toInt()).arg(g.value("failed").toInt());
         }
         if (kept.size() != guards->size()) {
-            QSaveFile f(crashGuardPath());
-            const QByteArray data = QJsonDocument(QJsonObject{{"version", 1}, {"guards", kept}}).toJson();
-            if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size() || !f.commit()) {
+            if (!corecovery::saveGuards(crashGuardPath(), kept)) {
                 QMessageBox::critical(&dlg, tr("Crash Guards"), tr("Could not write the crash guard file; nothing was removed."));
                 return;
             }
@@ -1767,41 +1745,34 @@ void CoSearchDialog::endRecovery() {
 
 void CoSearchDialog::offerResume() {
     if (quitting_) return;
-    if (operationActive() || !QFileInfo::exists(journalPath())) return;
+    if (operationActive() || corecovery::journalAbsent(journalPath())) return;
     recoveryCancelled_ = false;
     if (privileged::resourceActive(QStringLiteral("ryzen-co-helper"))) {
         QMessageBox::warning(this,tr("Search locked"),tr("A CPU curve helper is still running. Wait for it to exit before starting or resuming.")); return;
     }
-    QFile f(journalPath());
-    // An unreadable or oversized journal still goes to the "invalid journal" question below, or Start would
-    // return here forever without saying why.
-    const bool readable = f.open(QIODevice::ReadOnly) && f.size() <= (1LL << 20);
-    const QJsonObject j = readable ? QJsonDocument::fromJson(f.readAll()).object() : QJsonObject{};
-    f.close();
-    // The journal's boot is this one: the machine never restarted, so the trial in flight may still be applied
-    // (the application died or was quit while the reset failed). An unreadable boot ID, or a journal whose
-    // boot cannot be read, counts as this boot.
+    const auto reviewed = corecovery::stamp(journalPath());
+    const auto snapshot = corecovery::readJournal(journalPath());
+    if (!reviewed || corecovery::stamp(journalPath()) != reviewed) {
+        QMessageBox::critical(this, tr("Invalid CO search journal"),
+            tr("The interrupted CO Search journal cannot be read (or is larger than 1 MiB).") + "\n" + journalPath());
+        return;
+    }
+    const auto j = snapshot ? QJsonDocument::fromJson(*snapshot).object() : QJsonObject{};
     const QString currentBoot = readBootId();
-    const bool sameBoot = currentBoot.isEmpty() || !readable || j.value("boot").toString() == currentBoot;
-    // A failed removal must be said out loud: otherwise the same question comes back on every open and Start.
-    auto removeJournal = [this]() {
-        QFile rm(journalPath());
-        if (rm.remove() || !rm.exists()) return true;
-        const QFileInfo fi(journalPath()), di(fi.path());
+    const bool sameBoot = corecovery::sameBoot(currentBoot, j);
+    auto removeJournal = [this, snapshot, reviewed]() {
+        if (corecovery::remove(journalPath(), snapshot, reviewed)) return true;
         QMessageBox::critical(this, tr("Cannot remove the CO search journal"),
-            tr("%1 could not be removed: %2.\nFile owner: %3, folder owner: %4.\n\nA file or folder owned by root (for example "
-               "after starting Centurion with sudo) cannot be removed from here. Remove it in a terminal:\n\nsudo rm '%1'")
-                .arg(fi.filePath(), rm.errorString(), fi.owner(), di.owner()));
+            tr("Recovery journal or crash guards changed during review. Reopen the preview.") + "\n" + journalPath());
         return false;
     };
     // Discarding removes the journal; in this boot only after a confirmed stock reset, so no candidate is left behind.
-    // `unreadable`: the journal holds nothing usable, so after a failed reset it may still be removed on request.
-    auto discard = [this, sameBoot, removeJournal](std::function<void()> after, bool unreadable = false) {
+    auto discard = [this, sameBoot, removeJournal](std::function<void()> after) {
         if (!sameBoot) { if (removeJournal()) after(); return; }
         beginRecovery();
         note(tr("Resetting the CPU curve to stock before discarding the interrupted search…"));
         privileged::runUntilExit(privileged::helperPath("ryzen-co-helper"), QJsonObject{{"op", "reset"}}, this,
-            [this, after, unreadable, removeJournal](const privileged::Result &r) {
+            [this, after, removeJournal](const privileged::Result &r) {
                 const auto release = qScopeGuard([this]{ endRecovery(); });
                 if (recoveryCancelled_) {
                     note(r.ok() ? tr("Recovery cancelled after stock reset; the journal is kept.") :
@@ -1810,19 +1781,13 @@ void CoSearchDialog::offerResume() {
                 }
                 if (!r.ok()) {
                     note(tr("Reset failed: %1. The journal is kept; use Ryzen Curve → Reset, or reboot.").arg(r.message()), theme::DANGER);
-                    if (!unreadable || QMessageBox::warning(this, tr("Reset failed"),
-                            tr("The CPU curve could not be reset to stock: %1\n\nThe journal cannot be read, so keeping it protects "
-                               "nothing and only brings this question back. Remove it anyway? The curve state stays unknown until "
-                               "Ryzen Curve → Reset succeeds or the machine restarts (a restart clears Curve Optimizer offsets).")
-                                .arg(r.message()),
-                            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
-                        return;
+                    return;
                 }
                 if (removeJournal()) after();
             }, 120000, [this] { note(tr("CPU helper timed out; waiting for its actual exit before continuing."), theme::WARN); });
     };
     // A journal that cannot be resumed must still be removable, or every later Start lands here again.
-    auto unusable = [this, sameBoot, discard, readable](const QString &why, bool guarded = false) {
+    auto unusable = [this, sameBoot, discard](const QString &why, bool guarded = false) {
         const auto answer = QMessageBox::warning(this, tr("Invalid CO search journal"),
             why + "\n\n" + (guarded ? tr("It cannot be safely resumed. Discard the old journal?")
                                     : tr("It cannot be safely resumed, and its interrupted value cannot be identified for a crash guard. "
@@ -1830,22 +1795,18 @@ void CoSearchDialog::offerResume() {
                 + (sameBoot ? tr("The CPU curve is reset to stock first: the interrupted value may still be applied in this boot.")
                             : tr("The CPU curve is not changed: the machine has restarted since.")),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-        if (answer == QMessageBox::Yes) discard([this] { note(tr("Invalid CO search journal discarded.")); }, !readable);
+        if (answer == QMessageBox::Yes) discard([this] { note(tr("Invalid CO search journal discarded.")); });
     };
-    if (!readable) {
-        // Say why: the file, its owner and the open error (a root-owned journal is the usual case).
-        const QFileInfo fi(journalPath());
-        const QString cause = fi.size() > (1LL << 20) ? tr("it is %1 bytes").arg(fi.size())
-                                                       : tr("%1; owner %2").arg(f.errorString(), fi.owner());
-        unusable(tr("The interrupted CO Search journal cannot be read (or is larger than 1 MiB).") + "\n" + fi.filePath() + " (" + cause + ")");
+    if (!snapshot) {
+        unusable(tr("The interrupted CO Search journal cannot be read (or is larger than 1 MiB).") + "\n" + journalPath());
         return;
     }
     auto s = Search::load(j.value("search").toObject());
-    if (!s || j.value("version").toInt() != 3) {
+    if (!s || j.value("version").toInt() != 3 || QUuid(j.value("boot").toString()).isNull()) {
         unusable(tr("The interrupted CO Search journal is incompatible or damaged."));
         return;
     }
-    if (currentBoot.isEmpty()) {
+    if (QUuid(currentBoot).isNull()) {
         QMessageBox::warning(this, tr("Boot identity"), tr("Cannot verify boot ID; recovery is blocked."));
         return;
     }
@@ -1892,7 +1853,7 @@ void CoSearchDialog::offerResume() {
     }
     // Crash watcher: what the system logs say about the interrupted trial (coevidence.h). It is collected
     // before the question and used only inside this search, never for the persistent crash guard.
-    auto ask = [this, j, s, interrupted, pending, cleanExit, crashed, currentBoot, discard, topology](const coevidence::Verdict &verdict) mutable {
+    auto ask = [this, j, snapshot, s, interrupted, pending, cleanExit, crashed, currentBoot, discard, topology](const coevidence::Verdict &verdict) mutable {
         endRecovery();
         if (recoveryCancelled_) { note(tr("Recovery cancelled; the journal is kept."), theme::WARN); return; }
         // No reboot lockout: every crashed candidate is guarded for good, so a resume can never
@@ -1960,9 +1921,7 @@ void CoSearchDialog::offerResume() {
                       "stay in the table and can be saved)."),
             QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::No);
         if (answer != QMessageBox::Cancel) {
-            QFile current(journalPath());
-            if (!current.open(QIODevice::ReadOnly) || current.size() > (1LL << 20)
-                || QJsonDocument::fromJson(current.readAll()).object() != j
+            if (corecovery::readJournal(journalPath()) != snapshot
                 || (answer == QMessageBox::Yes && (!previewValid || readCrashGuards()!=previewGuards || readAllCoreGuard()!=previewAllGuard))) {
                 QMessageBox::warning(this,tr("Resume CO search"),tr("Recovery journal or crash guards changed during review. Reopen the preview.")); return;
             }
@@ -1982,12 +1941,11 @@ void CoSearchDialog::offerResume() {
             return;
         }
         if (answer != QMessageBox::Yes || !ryzen::confirmExtreme(this, s->limit())) return;
-        probeTools([this,j,s,interrupted,pending,cleanExit,crashed,currentBoot,topology,previewGuards,previewAllGuard,failed,rebootCount,what,finalStage,verdict](bool ok) mutable {
+        probeTools([this,j,snapshot,s,interrupted,pending,cleanExit,crashed,currentBoot,topology,previewGuards,previewAllGuard,failed,rebootCount,what,finalStage,verdict](bool ok) mutable {
         if (!ok) return;
         // Capability probing was asynchronous: the reviewed journal, guards,
         // boot and topology must still be the same before any recovery write.
-        QFile current(journalPath());
-        if (!current.open(QIODevice::ReadOnly) || current.size() > (1LL << 20) || QJsonDocument::fromJson(current.readAll()).object() != j
+        if (corecovery::readJournal(journalPath()) != snapshot
             || readCrashGuards()!=previewGuards || readAllCoreGuard()!=previewAllGuard || readBootId()!=currentBoot
             || topology(s->cores()) != topology(coresOf(ryzen::detect()))) {
             QMessageBox::warning(this,tr("Resume CO search"),tr("Recovery journal or crash guards changed during review. Reopen the preview.")); return;
@@ -2045,6 +2003,7 @@ void CoSearchDialog::offerResume() {
         search_ = std::move(s);
         trial_.reset();
         bootId_ = currentBoot;
+        journalSnapshot_ = snapshot;
         priorScene_ = j.value("prior_scene").toString();
         // Commit the RECOVERED state before any further SMU write; another abrupt reboot may now
         // safely resume from a state where the failed candidate is already excluded. A trial to run again
@@ -2151,7 +2110,7 @@ void CoSearchDialog::launch() {
         QMessageBox::warning(this, tr("Search locked"), tr("Wait for active tuning, CPU tests, cooling tests, firmware updates and backups to finish before starting CO Search.")); return;
     }
     bootId_ = readBootId();
-    if (bootId_.isEmpty()) { replay_.reset(); QMessageBox::warning(this, tr("Boot identity"), tr("Cannot verify boot ID.")); return; }
+    if (QUuid(bootId_).isNull()) { replay_.reset(); QMessageBox::warning(this, tr("Boot identity"), tr("Cannot verify boot ID.")); return; }
     auto inhibit = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.login1"), QStringLiteral("/org/freedesktop/login1"),
         QStringLiteral("org.freedesktop.login1.Manager"), QStringLiteral("Inhibit"));
     inhibit << QStringLiteral("sleep:handle-lid-switch") << QStringLiteral("Centurion")
@@ -2853,8 +2812,10 @@ void CoSearchDialog::done(bool resetOk, const QString &reason) {
     if (resetOk && (quitting_ || suspendInterrupted_) && search_) {
         cleanExit_ = trial_.has_value();
         writeJournal();
-    } else if (resetOk) {
-        QFile::remove(journalPath());
+    } else if (resetOk && journalSnapshot_) {
+        if (!corecovery::remove(journalPath(), journalSnapshot_))
+            note(tr("Cannot remove the CO search journal"), theme::WARN);
+        journalSnapshot_.reset();
     }
     finalizing_ = resetOk && !quitting_;
     running_ = false;
