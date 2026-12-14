@@ -22,12 +22,12 @@ namespace theme {
 // checked state, focus.
 // Values of the active palette (see PALETTES in theme.cpp), set by load()
 // before any widget exists. Stable addresses after load(); GUI-thread only.
-inline const char *BG0 = "#121316", *BG1 = "#191a1e", *BG2 = "#202126", *BG3 = "#292a30",
-    *BG4 = "#34363d", *WELL = "#0e0f11", *BORDER = "#2f3137", *BORDER_SOFT = "#24252a", *FG = "#e8e6e3",
-    *FG_DIM = "#b4b2ae", *MUTED = "#9e9ea3", *ACCENT = "#eba55b", *ACCENT_SOFT = "#a9773f",
-    *OK = "#8fc486", *WARN = "#e6c065", *DANGER = "#ea8076", *DANGER_SOFT = "#8e4841",
-    *INFO = "#7fb1d5", *PURPLE = "#b79be2";
-inline constexpr int FONT_PT = 9, RADIUS = 10;
+inline const char *BG0 = "#101623", *BG1 = "#1b2435", *BG2 = "#222c3f", *BG3 = "#29364b",
+    *BG4 = "#324058", *WELL = "#0a0e17", *BORDER = "#49576f", *BORDER_SOFT = "#29364b", *FG = "#e8e6e3",
+    *FG_DIM = "#bbb9b5", *MUTED = "#ababaf", *ACCENT = "#eba55b", *ACCENT_SOFT = "#a9773f",
+    *OK = "#8fc486", *WARN = "#e6c065", *DANGER = "#ed938b", *DANGER_SOFT = "#8e4841",
+    *INFO = "#7fb1d5", *PURPLE = "#ba9fe3";
+inline constexpr int FONT_PT = 9, RADIUS = 14;
 /// Experimental layout scale, on a 4 px grid: margins and gaps in the Experimental
 /// shell and pages use these names, not literals. Classic keeps its own values.
 inline constexpr int GAP_XS = 4, GAP_S = 8, GAP_M = 12, GAP_L = 16, GAP_XL = 24;

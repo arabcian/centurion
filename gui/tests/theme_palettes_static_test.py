@@ -63,12 +63,14 @@ for ident, display_name, values in rows:
     assert len(colors) == 19, (ident, len(colors))
     for idx, color in enumerate(colors):
         assert color.lower() == color, (ident, idx, color)
-    if ident in required:
-        # All text should clear standard 4.5:1 on the main card; mute text is
-        # intentionally secondary but must remain legible at 3:1.
-        assert ratio(colors[8], colors[1]) >= 4.5, (ident, 'text')
-        assert ratio(colors[10], colors[1]) >= 3.0, (ident, 'muted')
-        assert ratio(colors[11], colors[1]) >= 3.0, (ident, 'accent')
+    if ident in ids[:36]:
+        # Check every surface, including the deepest control and the input well.
+        for bg in colors[:6]:
+            for index in (8, 9, 10, 11, 13, 14, 15, 17, 18):
+                assert ratio(colors[index], bg) >= 4.5, (ident, index, bg)
+        assert ratio(colors[12], colors[2]) >= 3.0, (ident, "chart mark")
+        levels = [luminance(bg) for bg in colors[:5]]
+        assert levels == sorted(levels, reverse=levels[0] > 0.5), ident
     if ident in pastel_ids:
         # Both the text and the accent must remain readable on the deepest
         # control surface, not only on a card background.
@@ -136,4 +138,4 @@ assert 'if (!knownPalette(id)) return false;' in src
 assert 'textOnAccent()' in src and 'static bool lightTheme()' in src
 assert 'p.setColor(QPalette::HighlightedText, textOnAccent())' in src
 assert '@HILITE' in src and 'isLight ?' in src
-print(f'PASS {len(rows)} themes (36 preserved + 20 pastel + OLED), 12 light / 8 dark; contrast, hue coverage, persistence, previews')
+print(f'PASS {len(rows)} themes (36 refreshed + 20 pastel + OLED), 12 light / 8 dark; contrast, hue coverage, persistence, previews')

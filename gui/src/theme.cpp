@@ -35,82 +35,82 @@ struct Palette {
     const char *c[19];
 };
 const Palette PALETTES[] = {
-    {"graphite", "Graphite", {"#121316", "#191a1e", "#202126", "#292a30", "#34363d", "#0e0f11", "#2f3137", "#24252a",
-        "#e8e6e3", "#b4b2ae", "#9e9ea3", "#eba55b", "#a9773f", "#8fc486", "#e6c065", "#ea8076", "#8e4841", "#7fb1d5", "#b79be2"}},
-    {"gruvbox", "Gruvbox", {"#1d2021", "#282828", "#302e2d", "#3c3836", "#504945", "#161819", "#45403d", "#34302e",
-        "#ebdbb2", "#d5c4a1", "#c0b8af", "#fea55c", "#b4611f", "#bdc034", "#fabd2f", "#fda196", "#8f2a22", "#a6bfb5", "#e1abba"}},
-    {"tokyo-night", "Tokyo Night", {"#16161e", "#1a1b26", "#1f2335", "#292e42", "#343a55", "#121218", "#2f344d", "#232639",
-        "#c0caf5", "#a9b1d6", "#9fa4bf", "#7da4f7", "#4b6cb7", "#9ece6a", "#e0af68", "#f88096", "#8c4050", "#7dcfff", "#bb9af7"}},
-    {"horizon", "Horizon", {"#16171d", "#1c1e26", "#232530", "#2e303e", "#393b4d", "#121318", "#3d3f52", "#272936",
-        "#fdf0ed", "#d5d8da", "#a3a5bb", "#ef869f", "#a45767", "#29d398", "#fab795", "#f88296", "#8a2536", "#26bbd9", "#f181bb"}},
-    {"oxocarbon", "Oxocarbon", {"#0f0f0f", "#161616", "#1e1e1e", "#262626", "#393939", "#0b0b0b", "#353535", "#222222",
-        "#f2f4f8", "#dde1e6", "#a2a2a2", "#42be65", "#2a7a41", "#08bdba", "#f1c21b", "#f27bae", "#8a2f56", "#78a9ff", "#be95ff"}},
-    {"monokai-pro", "Monokai Pro", {"#19181a", "#221f22", "#2d2a2e", "#363337", "#403e41", "#151416", "#444145", "#2f2c30",
+    {"graphite", "Graphite", {"#101623", "#1b2435", "#222c3f", "#29364b", "#324058", "#0a0e17", "#49576f", "#29364b",
+        "#e8e6e3", "#bbb9b5", "#ababaf", "#eba55b", "#a9773f", "#8fc486", "#e6c065", "#ed938b", "#8e4841", "#7fb1d5", "#ba9fe3"}},
+    {"gruvbox", "Gruvbox", {"#24190f", "#32261b", "#3a2d21", "#423428", "#4c3c2f", "#17100a", "#625140", "#423428",
+        "#ebdbb2", "#d5c4a1", "#c0b8af", "#fea55c", "#b86523", "#bdc034", "#fabd2f", "#fda196", "#8f2a22", "#a6bfb5", "#e1abba"}},
+    {"tokyo-night", "Tokyo Night", {"#0d1230", "#191f44", "#202950", "#28345d", "#31406c", "#080c1f", "#445684", "#28345d",
+        "#c0caf5", "#b4bce1", "#a9adc5", "#8baef8", "#5375bf", "#9ece6a", "#e0af68", "#f98fa3", "#8c4050", "#7dcfff", "#be9ff7"}},
+    {"horizon", "Horizon", {"#21112a", "#301c38", "#39223e", "#432945", "#4e314d", "#150b1b", "#664862", "#432945",
+        "#fdf0ed", "#d5d8da", "#a3a5bb", "#ef869f", "#ad5d6e", "#29d398", "#fab795", "#f88296", "#8a2536", "#26bbd9", "#f181bb"}},
+    {"oxocarbon", "Oxocarbon", {"#08191e", "#10282f", "#162f36", "#1c373d", "#234046", "#051014", "#3b575c", "#1c373d",
+        "#f2f4f8", "#dde1e6", "#a6a6a6", "#42be65", "#2f8748", "#08bdba", "#f1c21b", "#f382b2", "#8a2f56", "#78a9ff", "#be95ff"}},
+    {"monokai-pro", "Monokai Pro", {"#21151e", "#30212b", "#372833", "#40303d", "#493947", "#150e14", "#60525f", "#40303d",
         "#fcfcfa", "#c1c0c0", "#a9a9a9", "#ffd866", "#a88f45", "#a9dc76", "#fc9867", "#ff82a1", "#9a3b55", "#78dce8", "#ac9ef2"}},
-    {"rose-pine", "Rosé Pine", {"#13111c", "#191724", "#1f1d2e", "#26233a", "#312e48", "#100e17", "#403d52", "#21202e",
-        "#e0def4", "#9995b1", "#9996aa", "#ebbcba", "#9a7a79", "#9ccfd8", "#f6c177", "#eb7093", "#8f4259", "#5ba2bc", "#c4a7e7"}},
-    {"kanagawa-dragon", "Kanagawa Dragon", {"#0d0c0c", "#181616", "#201d1d", "#282727", "#393836", "#0a0909", "#403e3b", "#242222",
-        "#c5c9c5", "#a6a69c", "#9ca39c", "#bb9a84", "#7c6454", "#88aa88", "#c4b28a", "#d0918c", "#7a4541", "#8ca5b1", "#ab9cac"}},
-    {"everforest", "Everforest", {"#232a2e", "#2d353b", "#343f44", "#3d484d", "#475258", "#1e2326", "#4f585e", "#384147",
-        "#d3c6aa", "#bcc4be", "#bfc4be", "#b4ca93", "#7e8d66", "#9eceaa", "#dcbf84", "#f0b3b4", "#8a4b4c", "#9dcbc5", "#e2b6cb"}},
-    {"synthwave", "Synthwave '84", {"#1b1628", "#241b2f", "#262335", "#2f2a42", "#3b3452", "#17121f", "#463d5e", "#2c2640",
-        "#ffffff", "#d6cfe4", "#999fc8", "#ff7edb", "#a4518d", "#72f1b8", "#fede5d", "#fe767f", "#8f2830", "#36f9f6", "#b893ce"}},
+    {"rose-pine", "Rosé Pine", {"#190f2b", "#271a39", "#2f2143", "#37284e", "#41315a", "#100a1c", "#574771", "#37284e",
+        "#e0def4", "#aeaac6", "#a4a2b3", "#ebbcba", "#9a7a79", "#9ccfd8", "#f6c177", "#ed81a0", "#8f4259", "#6dacc3", "#c4a7e7"}},
+    {"kanagawa-dragon", "Kanagawa Dragon", {"#17130e", "#251e16", "#2c241b", "#332b20", "#3b3326", "#0f0c09", "#4e4739", "#332b20",
+        "#c5c9c5", "#a7a79d", "#9ca39c", "#bb9a84", "#856c5b", "#88aa88", "#c4b28a", "#d0918c", "#7a4541", "#8ca5b1", "#ab9cac"}},
+    {"everforest", "Everforest", {"#0d251f", "#19362b", "#203e32", "#284639", "#314f41", "#081814", "#476151", "#284639",
+        "#d3c6aa", "#bfc7c1", "#bfc4be", "#b4ca93", "#7e8d66", "#9eceaa", "#dcbf84", "#f0b3b4", "#8a4b4c", "#9dcbc5", "#e2b6cb"}},
+    {"synthwave", "Synthwave '84", {"#200b3e", "#351751", "#3d1e5c", "#472769", "#513077", "#150728", "#694a8e", "#472769",
+        "#ffffff", "#d6cfe4", "#a5abcf", "#ff7fdb", "#b35899", "#72f1b8", "#fede5d", "#fe8b92", "#8f2830", "#36f9f6", "#c1a1d4"}},
     // Originals: Legion black with its red, and a cold blue-green night.
-    {"crimson", "Crimson", {"#111112", "#18181a", "#1f1f22", "#28282c", "#333338", "#0c0c0d", "#2e2e33", "#222226",
-        "#eeeeee", "#b8b8bc", "#9b9ba1", "#ec787c", "#a94d50", "#7fc98f", "#f0c05a", "#ff7a59", "#8f4632", "#7aa7d9", "#b39ddb"}},
-    {"glacier", "Glacier", {"#0f1519", "#141c21", "#1a242a", "#213038", "#2b3d46", "#0b1013", "#26363e", "#1c282e",
-        "#e2eef2", "#a9c0c8", "#93a7ae", "#5ed3c4", "#3a8a80", "#8ed49a", "#e8c86a", "#f08585", "#8a4646", "#7ab8e8", "#b4a2e6"}},
+    {"crimson", "Crimson", {"#230914", "#361221", "#401627", "#4a1b2e", "#562136", "#17060d", "#6d384c", "#4a1b2e",
+        "#eeeeee", "#b8b8bc", "#9b9ba1", "#ec797d", "#b25356", "#7fc98f", "#f0c05a", "#ff7a59", "#8f4632", "#7aa7d9", "#b39ddb"}},
+    {"glacier", "Glacier", {"#071b2c", "#0f2a40", "#14334a", "#193c54", "#1f4760", "#05121d", "#355e76", "#193c54",
+        "#e2eef2", "#abc2ca", "#a2b3b9", "#5ed3c4", "#3a8a80", "#8ed49a", "#e8c86a", "#f29999", "#8a4646", "#7ab8e8", "#b8a7e7"}},
     // Non-blue surfaces: each tints its whole surface ladder with its own hue.
-    {"ember", "Ember", {"#161110", "#1d1715", "#251d1b", "#2f2522", "#3b2e2a", "#100d0c", "#352a26", "#29211e",
-        "#eee5e2", "#bfb4b0", "#a19692", "#f2784b", "#a65031", "#9cc77a", "#f0b85a", "#f17070", "#8c3434", "#7fb3c9", "#c79bd6"}},
-    {"mocha", "Mocha", {"#161310", "#1c1915", "#24201b", "#2e2823", "#3a322b", "#100e0c", "#342d27", "#29231f",
-        "#eee8e2", "#bfb7b0", "#a19a93", "#d9a066", "#94683d", "#a7c07e", "#e8c15f", "#e18070", "#88463c", "#8fb1c2", "#c39ac4"}},
-    {"bordeaux", "Bordeaux", {"#171011", "#1d1416", "#261a1c", "#302124", "#3c292d", "#110c0d", "#362528", "#2a1d20",
-        "#eee2e5", "#bfb0b3", "#a09194", "#e86c8e", "#a34c63", "#93c98a", "#ecc068", "#ff6b5b", "#8f3a33", "#82aed6", "#c49be0"}},
-    {"plum", "Plum", {"#161016", "#1c151c", "#241b24", "#2e232e", "#3a2b3a", "#100c10", "#342734", "#291f29",
-        "#eee2ee", "#bfb0bf", "#a192a1", "#d68be8", "#8e5a9c", "#8fd1a0", "#ebc46a", "#f07a8a", "#8c4250", "#86b4e0", "#f29ac8"}},
-    {"moss", "Moss", {"#111611", "#171c16", "#1d241c", "#252e23", "#2e392c", "#0d100c", "#293327", "#21281f",
-        "#e4eee2", "#b3bfb0", "#96a293", "#9ccc65", "#62803d", "#6fd3a3", "#e3c55e", "#ea8076", "#8a4740", "#82b8c8", "#c0a0d8"}},
-    {"jade", "Jade", {"#101715", "#141d1b", "#1a2622", "#21302b", "#293c36", "#0c110f", "#253631", "#1d2a26",
-        "#e2eeea", "#b0bfba", "#95a49f", "#3fd1a0", "#24876a", "#a6d47a", "#e8c766", "#f08080", "#8a4646", "#78bfd6", "#c0a2e2"}},
-    {"olive", "Olive", {"#151511", "#1c1c16", "#24231c", "#2d2d23", "#39382c", "#10100c", "#333228", "#28281f",
-        "#eeede2", "#bfbeb0", "#a1a193", "#d8c25a", "#8d7e38", "#9fcf7c", "#f0a85a", "#ea8379", "#8a4740", "#8fb5c4", "#c2a0cf"}},
-    {"sakura", "Sakura", {"#151113", "#1b1619", "#231d20", "#2c2428", "#382d32", "#0f0d0e", "#32292d", "#272024",
-        "#eee2e8", "#bfb0b8", "#a1939b", "#f4a6c0", "#a36a7e", "#9bd19a", "#efc77a", "#f27373", "#8f4444", "#8cb8e0", "#c6a6f0"}},
-    {"phosphor", "Phosphor", {"#0f1711", "#141e16", "#1a261d", "#203024", "#283d2d", "#0b110d", "#243629", "#1d2b20",
-        "#e2eee5", "#b0bfb4", "#97a59b", "#4af08a", "#2a9455", "#b5f07a", "#e8e05a", "#ff7768", "#94382f", "#5ed8d0", "#b6a0f0"}},
+    {"ember", "Ember", {"#240e06", "#381b0c", "#412110", "#4b2714", "#562e19", "#170904", "#6d442f", "#4b2714",
+        "#eee5e2", "#bfb4b0", "#aaa09d", "#f38359", "#b65b39", "#9cc77a", "#f0b85a", "#f38080", "#8c3434", "#7fb3c9", "#c79bd6"}},
+    {"mocha", "Mocha", {"#1e130b", "#302013", "#372518", "#402b1c", "#493222", "#140c07", "#5f4838", "#402b1c",
+        "#eee8e2", "#bfb7b0", "#a69f98", "#d9a066", "#976b3f", "#a7c07e", "#e8c15f", "#e38879", "#88463c", "#8fb1c2", "#c39ac4"}},
+    {"bordeaux", "Bordeaux", {"#23091b", "#36102b", "#3f1431", "#491938", "#541f40", "#170612", "#6a3555", "#491938",
+        "#eee2e5", "#bfb0b3", "#a6989a", "#ea7696", "#ae526b", "#93c98a", "#ecc068", "#ff6b5b", "#8f3a33", "#82aed6", "#c49be0"}},
+    {"plum", "Plum", {"#1c0b30", "#301648", "#381b51", "#41215b", "#4b2766", "#12071f", "#613d7b", "#41215b",
+        "#eee2ee", "#bfb0bf", "#aa9daa", "#d68be8", "#9760a5", "#8fd1a0", "#ebc46a", "#f17f8f", "#8c4250", "#86b4e0", "#f29ac8"}},
+    {"moss", "Moss", {"#101e0b", "#1c3015", "#23371a", "#2b4020", "#344927", "#0a1407", "#4a5f3d", "#2b4020",
+        "#e4eee2", "#b4c0b1", "#a9b3a6", "#9ccc65", "#678741", "#6fd3a3", "#e3c55e", "#ee9b93", "#8a4740", "#83b9c9", "#c3a5da"}},
+    {"jade", "Jade", {"#031f1b", "#073329", "#0a3b30", "#0e4437", "#124e40", "#021412", "#276556", "#0e4437",
+        "#e2eeea", "#b4c3be", "#aab6b2", "#3fd1a0", "#278f70", "#a6d47a", "#e8c766", "#f39b9b", "#8a4646", "#78bfd6", "#c4a8e4"}},
+    {"olive", "Olive", {"#1b1c08", "#292d10", "#303415", "#383c1a", "#414520", "#121205", "#585b36", "#383c1a",
+        "#eeede2", "#bfbeb0", "#b0b0a4", "#d8c25a", "#8d7e38", "#9fcf7c", "#f0a85a", "#ee9991", "#8a4740", "#8fb5c4", "#c4a4d1"}},
+    {"sakura", "Sakura", {"#240e20", "#371931", "#401f3a", "#4b2643", "#562e4e", "#170915", "#6d4464", "#4b2643",
+        "#eee2e8", "#bfb0b8", "#afa3aa", "#f4a6c0", "#a36a7e", "#9bd19a", "#efc77a", "#f48787", "#8f4444", "#8cb8e0", "#c6a6f0"}},
+    {"phosphor", "Phosphor", {"#031c0e", "#082e16", "#0b361b", "#0e3f20", "#124926", "#021209", "#27603c", "#0e3f20",
+        "#e2eee5", "#b0bfb4", "#a2afa6", "#4af08a", "#2a9455", "#b5f07a", "#e8e05a", "#ff8a7d", "#94382f", "#5ed8d0", "#b6a0f0"}},
     // Community colourways. Existing IDs stay unchanged for saved gui.ini preferences.
     // Catppuccin: four flavour variants, including the light Latte palette.
-    {"catppuccin-mocha", "Catppuccin Mocha", {"#181825", "#1e1e2e", "#252538", "#313244", "#45475a", "#11111b", "#45465e", "#313248",
+    {"catppuccin-mocha", "Catppuccin Mocha", {"#151131", "#231e40", "#2a2549", "#332d53", "#3c365e", "#0e0b20", "#504c75", "#332d53",
         "#cdd6f4", "#bac2de", "#b1b6c8", "#cba7f7", "#9370c4", "#a6e3a1", "#f9e2af", "#f59db5", "#974b65", "#8fb8fa", "#b4befe"}},
-    {"catppuccin-macchiato", "Catppuccin Macchiato", {"#1e2030", "#24273a", "#2c3043", "#363a4f", "#494d64", "#181926", "#4b5067", "#34384d",
-        "#cad3f5", "#b8c0e0", "#babfd1", "#b7bdf8", "#797fc1", "#a6da95", "#eed49f", "#f3acb6", "#974b57", "#a5c0f7", "#d1b2f8"}},
-    {"catppuccin-frappe", "Catppuccin Frappé", {"#292c3c", "#303446", "#393e50", "#414559", "#51576d", "#232634", "#555b70", "#3d4256",
+    {"catppuccin-macchiato", "Catppuccin Macchiato", {"#111931", "#1e2948", "#263152", "#2f3b5d", "#39456a", "#0b1020", "#4d5a81", "#2f3b5d",
+        "#cad3f5", "#bac2e2", "#babfd1", "#b7bdf8", "#797fc1", "#a6da95", "#eed49f", "#f3acb6", "#974b57", "#a5c0f7", "#d1b2f8"}},
+    {"catppuccin-frappe", "Catppuccin Frappé", {"#202142", "#2d3253", "#343a5b", "#3b4264", "#444b6e", "#15152b", "#565e82", "#3b4264",
         "#c6d0f5", "#c5cde8", "#c8cddc", "#dfc4f0", "#977dbb", "#b3d89a", "#e6ca93", "#f3c1c2", "#9a4c4e", "#bccef5", "#c9caf4"}},
-    {"catppuccin-latte", "Catppuccin Latte · Light", {"#eff1f5", "#e6e9ef", "#dce0e8", "#ccd0da", "#bcc0cc", "#ffffff", "#bcc0cc", "#d1d5df",
-        "#4b4d67", "#4b4e62", "#4c4e5e", "#662bb3", "#6926bd", "#1e5a1c", "#6f4600", "#9f0b2b", "#9b2639", "#1548ad", "#742c97"}},
-    {"nord", "Nord", {"#242933", "#2e3440", "#343c49", "#3b4252", "#434c5e", "#20252e", "#4c566a", "#343d4b",
-        "#eceff4", "#d8dee9", "#afbdcc", "#8fc4d3", "#5c929f", "#abc395", "#ebcb8b", "#dfb0b4", "#7c4149", "#a8bed4", "#cdb4c8"}},
-    {"dracula", "Dracula", {"#21222c", "#282a36", "#303241", "#383a4c", "#44475a", "#1c1d27", "#44475a", "#353748",
+    {"catppuccin-latte", "Catppuccin Latte · Light", {"#eeeaff", "#e3ddfa", "#d8d2f2", "#ccc6e9", "#bfb9df", "#faf8ff", "#aba5cd", "#ccc6e9",
+        "#40425c", "#404357", "#494b5a", "#6229ac", "#6926bd", "#1d581b", "#6c4400", "#9a0b2a", "#9b2639", "#1445a6", "#712b92"}},
+    {"nord", "Nord", {"#14253c", "#223653", "#293e5c", "#304666", "#395071", "#0d1827", "#4f6685", "#304666",
+        "#eceff4", "#d8dee9", "#b6c3d1", "#98c9d7", "#5c929f", "#b3c89f", "#ebcb8b", "#e2b7bb", "#7c4149", "#b0c4d8", "#d2bbcd"}},
+    {"dracula", "Dracula", {"#1d1233", "#2c2046", "#34264e", "#3d2d57", "#473461", "#130c21", "#5f4b75", "#3d2d57",
         "#f8f8f2", "#d9d9db", "#b3b6c6", "#c9a7fa", "#8d6db8", "#50fa7b", "#f1fa8c", "#ff9a9a", "#9c3434", "#8be9fd", "#ff93d1"}},
-    {"one-dark", "One Dark", {"#21252b", "#282c34", "#30353e", "#353b45", "#424953", "#1b1e23", "#414854", "#303640",
-        "#b0b7c3", "#b7bdc7", "#b1b7c1", "#7cbdf2", "#4382ba", "#98c379", "#e5c07b", "#eca4a9", "#8e4249", "#73c3cd", "#d9a4e8"}},
-    {"solarized-dark", "Solarized Dark", {"#00252d", "#002b36", "#073642", "#154651", "#205662", "#001d24", "#25535e", "#12404a",
-        "#eee8d5", "#bac3c3", "#b9c3c4", "#95c7e9", "#4280aa", "#bdc875", "#d7bf74", "#f2b0af", "#8e2728", "#8cccc7", "#bcbee4"}},
-    {"solarized-light", "Solarized Light", {"#fdf6e3", "#eee8d5", "#e2dcc8", "#d5cfbd", "#c5c0b0", "#fffdf4", "#c4beac", "#ded7c4",
-        "#354e55", "#405257", "#435155", "#135280", "#135080", "#475400", "#664a00", "#962220", "#8c2926", "#105852", "#474a81"}},
-    {"gruvbox-light", "Gruvbox Light", {"#fbf1c7", "#f2e5bc", "#ebdbb2", "#d5c4a1", "#bdae93", "#fff9e1", "#c5b38d", "#e2d2a9",
-        "#3c3836", "#49423f", "#4a423d", "#703100", "#854000", "#3f4800", "#5d3d00", "#7d231d", "#85271f", "#054a58", "#692e53"}},
-    {"rose-pine-dawn", "Rosé Pine Dawn · Light", {"#faf4ed", "#f2e9e1", "#ede2d9", "#dfdad9", "#cecacd", "#fffaf5", "#c7bdc0", "#e4dcdb",
-        "#565178", "#57526f", "#575469", "#834252", "#8b4054", "#1f5e64", "#725013", "#963251", "#842944", "#235c73", "#5f506f"}},
-    {"kanagawa-wave", "Kanagawa Wave", {"#1b1c25", "#1f1f28", "#252535", "#2a2a37", "#363646", "#16161d", "#3b3b4d", "#292938",
-        "#dcd7ba", "#c8c093", "#9da0a9", "#83a0da", "#4d71a6", "#98bb6c", "#e6c384", "#e9818d", "#8d404a", "#7fb4ca", "#a998c6"}},
-    {"ayu-mirage", "Ayu Mirage", {"#191e26", "#1f2430", "#272d39", "#303846", "#3c4554", "#141922", "#3a4352", "#2c3340",
-        "#cbccc6", "#b7babe", "#adb2ba", "#ffcc66", "#ad8736", "#bae67e", "#ffd580", "#f4998d", "#9a534a", "#5ccfe6", "#d4bfff"}},
-    {"github-dark", "GitHub Dark", {"#0d1117", "#161b22", "#1e2530", "#272e38", "#303946", "#090c10", "#30363d", "#252c35",
-        "#e6edf3", "#b1bac4", "#9aa2ab", "#58a6ff", "#3a70ae", "#3fb950", "#d29922", "#fa7a74", "#a52e32", "#79c0ff", "#bc8cff"}},
-    {"nightfox", "Nightfox", {"#171c28", "#192330", "#212e3d", "#29394a", "#374a5b", "#131923", "#3d4a5c", "#263544",
-        "#cdcecf", "#b5b6b7", "#b2b7bc", "#9ab8e2", "#5277ad", "#96bfab", "#dbc074", "#e4a6b5", "#8b334a", "#63cdcf", "#c2ace6"}},
+    {"one-dark", "One Dark", {"#121e2d", "#202f42", "#26364b", "#2d3f55", "#354860", "#0c141d", "#465971", "#2d3f55",
+        "#bbc2ce", "#bcc2cc", "#b1b7c1", "#7cbdf2", "#4685bd", "#98c379", "#e5c07b", "#eca4a9", "#8e4249", "#73c3cd", "#d9a4e8"}},
+    {"solarized-dark", "Solarized Dark", {"#002635", "#003747", "#053e4d", "#0a4554", "#104e5c", "#001922", "#29626d", "#0a4554",
+        "#eee8d5", "#bac3c3", "#b9c3c4", "#95c7e9", "#4e8ab3", "#bdc875", "#d7bf74", "#f2b0af", "#8e2728", "#8cccc7", "#bcbee4"}},
+    {"solarized-light", "Solarized Light", {"#fff2ce", "#f7e6bb", "#efdcb0", "#e5d2a3", "#dbc695", "#fffbef", "#c4b284", "#e5d2a3",
+        "#354e55", "#3d4f54", "#435155", "#135280", "#135080", "#475400", "#664a00", "#962220", "#8c2926", "#105852", "#474a81"}},
+    {"gruvbox-light", "Gruvbox Light", {"#ffedb0", "#f7df9e", "#ecd293", "#e1c487", "#d4b47a", "#fff9e6", "#bc9d6a", "#e1c487",
+        "#3c3836", "#453e3b", "#4a423d", "#703100", "#854000", "#3f4800", "#5d3d00", "#7d231d", "#85271f", "#054a58", "#692e53"}},
+    {"rose-pine-dawn", "Rosé Pine Dawn · Light", {"#ffede8", "#f9dedc", "#f2d4d5", "#e9cacd", "#e0bec4", "#fff9f8", "#ccabb7", "#e9cacd",
+        "#4b466d", "#4d4865", "#535064", "#7c3f4e", "#8b4054", "#1e5a60", "#6c4c12", "#8e304d", "#842944", "#22586e", "#5a4c69"}},
+    {"kanagawa-wave", "Kanagawa Wave", {"#101932", "#1a2741", "#202e4a", "#273755", "#2e4060", "#0a1020", "#435571", "#273755",
+        "#dcd7ba", "#c8c093", "#aaacb4", "#93acdf", "#587aaf", "#98bb6c", "#e6c384", "#ec939d", "#8d404a", "#7fb4ca", "#b4a5cd"}},
+    {"ayu-mirage", "Ayu Mirage", {"#0d1d29", "#172e3c", "#1d3644", "#233f4e", "#2a4958", "#08131b", "#3e5d6a", "#233f4e",
+        "#cbccc6", "#bec1c5", "#afb4bb", "#ffcc66", "#ad8736", "#bae67e", "#ffd580", "#f49c90", "#9a534a", "#5ccfe6", "#d4bfff"}},
+    {"github-dark", "GitHub Dark", {"#07121f", "#112239", "#162940", "#1c3048", "#233851", "#050c14", "#3a4f66", "#1c3048",
+        "#e6edf3", "#b1bac4", "#9aa2ab", "#58a6ff", "#3d76b7", "#3fb950", "#d29922", "#fa7a74", "#a52e32", "#79c0ff", "#bc8cff"}},
+    {"nightfox", "Nightfox", {"#0a1730", "#112b49", "#163554", "#1c405f", "#234c6c", "#060f1f", "#38617f", "#1c405f",
+        "#cdcecf", "#c6c7c8", "#b4b9be", "#9dbae3", "#5c80b4", "#99c1ae", "#dbc074", "#e5a8b6", "#8b334a", "#63cdcf", "#c4afe7"}},
     // Original pastel colourways: twelve light and eight dark, with non-blue surface hues.
     // Pastel surfaces are soft; active accents are deliberately deeper for readable text.
     {"pastel-mint-cream", "Mint Cream · Pastel Light", {"#e5f4ed", "#d7e9df", "#c8ded2", "#b7d2c2", "#a5c5b3", "#f6fcf8", "#abc9b8", "#c6dcd0",
@@ -592,7 +592,7 @@ int brandInset() {
 // and a recessed selector rail whose current key is lit; cards are machined
 // plates (hairline edge, lighter top edge); controls sit one step above the
 // card, text you type into sits in a well below it. Radii follow the hierarchy:
-// panel 10, rail key / control 7, tick 4.
+// panel 14, rail key / control 9, tick 4.
 static QString stylesheet() {
     const bool studio = experimentalEnabled();
     QString s = QStringLiteral(R"QSS(
@@ -609,10 +609,10 @@ QTabWidget#mainTabs::pane { border: none; border-top: 1px solid @BORDER;
 QTabWidget#mainTabs::tab-bar { left: @BRANDWpx; }
 /* The rail: a recessed track (dark, shadowed top edge, lit bottom edge). */
 QTabWidget#mainTabs > QTabBar { background: @RAIL; border: 1px solid @BORDER_SOFT; border-top-color: @RAIL_SHADE;
-  border-bottom-color: @EDGE; border-radius: 10px; margin: 8px 0; }
+  border-bottom-color: @EDGE; border-radius: 13px; margin: 8px 0; }
 /* One weight for every state keeps the main rail width stable when the page changes. */
 QTabWidget#mainTabs > QTabBar::tab { background: @BG2; color: @FG; border: 1px solid @BORDER;
-  border-bottom: 3px solid @BORDER; border-radius: 7px; padding: 5px 15px; margin: 11px 1px 11px 0; font-weight: 600; }
+  border-bottom: 3px solid @BORDER; border-radius: 9px; padding: 5px 15px; margin: 11px 1px 11px 0; font-weight: 600; }
 QTabWidget#mainTabs > QTabBar::tab:first { margin-left: 3px; }
 QTabWidget#mainTabs > QTabBar::tab:last { margin-right: 3px; }
 QTabWidget#mainTabs > QTabBar::tab:hover:!selected { background: @HILITE; border-color: @ACCENT_LINE; }
@@ -631,7 +631,7 @@ QLabel#appWordmark { background: transparent; color: @FG; font-size: @BRANDPTpt;
 QTabWidget::pane { border: none; border-top: 1px solid @BORDER_SOFT; background: transparent; top: -1px; }
 QTabBar { qproperty-drawBase: 0; background: transparent; }
 QTabBar::tab { background: @BG2; color: @FG; padding: 5px 11px; margin: 2px 2px @GAP_XSpx 0;
-  border: 1px solid @BORDER; border-bottom: 3px solid @BORDER; border-radius: 6px; font-weight: 600; }
+  border: 1px solid @BORDER; border-bottom: 3px solid @BORDER; border-radius: 9px; font-weight: 600; }
 QTabBar::tab:hover:!selected { background: @HILITE; border-color: @ACCENT_LINE; }
 QTabBar::tab:selected { color: @FG; background: @ACCENT_TINT; border-color: @ACCENT_LINE; border-bottom-color: @ACCENT; }
 QTabBar::tab:disabled { color: @MUTED; background: @BG1; border-color: @BORDER_SOFT; }
@@ -671,7 +671,7 @@ QFrame[frameShape="4"], QFrame[frameShape="5"] { color: @BORDER_SOFT; }
 
 /* ── buttons: raised one step above the card (lit top edge); amber = primary ── */
 QPushButton { background: @BUTTON_FACE; color: @FG;
-  border: 1px solid @BORDER; border-top-color: @LIT_EDGE; border-bottom-color: @PANEL_SHADOW; border-radius: 7px;
+  border: 1px solid @BORDER; border-top-color: @LIT_EDGE; border-bottom-color: @PANEL_SHADOW; border-radius: 9px;
   padding: 3px 10px; font-weight: 500; min-height: 16px; }
 QPushButton:hover { background: @BUTTON_HOVER; border-color: @EDGE; border-top-color: @LIT_EDGE; }
 QPushButton:pressed { background: @WELL_FACE; border-color: @BORDER; border-top-color: @PANEL_SHADOW; }
@@ -689,7 +689,7 @@ QPushButton:disabled, QPushButton#btnAccent:disabled, QPushButton#btnDanger:disa
   background: @BUTTON_DISABLED; color: @MUTED; border-color: @BORDER_SOFT;
   border-top-color: @BORDER; border-bottom-color: @PANEL_SHADOW; }
 QPushButton#btnMini { padding: 0 7px; min-height: 14px; font-size: 8pt; border-radius: 6px; }
-QToolButton { background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 2px; }
+QToolButton { background: transparent; border: 1px solid transparent; border-radius: 9px; padding: 2px; }
 QToolButton:hover { background: @BG3; border-color: @BORDER; }
 QToolButton#lockButton { background: @BUTTON_FACE; border-color: @BORDER;
   border-top-color: @LIT_EDGE; border-bottom-color: @PANEL_SHADOW; padding: 0 22px 0 8px; }
@@ -701,7 +701,7 @@ QToolButton#lockButton[collapsed="true"]::menu-button { width: 11px; border-left
 /* ── inputs: recessed wells (shadowed top edge); the frame lights up only on focus ── */
 QLineEdit, QSpinBox, QDoubleSpinBox, Int64SpinBox, QComboBox { background: @WELL_FACE; color: @FG; border: 1px solid @BORDER_SOFT;
   border-top-color: @RAIL_SHADE; border-bottom-color: @BORDER;
-  border-radius: 7px; padding: 3px 7px; min-height: 16px; selection-background-color: @ACCENT_SOFT; selection-color: @FG; }
+  border-radius: 9px; padding: 3px 7px; min-height: 16px; selection-background-color: @ACCENT_SOFT; selection-color: @FG; }
 QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, Int64SpinBox:hover, QComboBox:hover { border-color: @BORDER; border-bottom-color: @EDGE; }
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, Int64SpinBox:focus, QComboBox:focus, QComboBox:on { border-color: @ACCENT_SOFT; border-bottom-color: @ACCENT; }
 QLineEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, Int64SpinBox:disabled, QComboBox:disabled {
@@ -823,7 +823,7 @@ QTabWidget#intelWorkflows::pane { border-top: 1px solid @BORDER_SOFT; }
 QTabWidget#intelWorkflows QTabBar::tab { padding: 4px 12px; }
 
 QWidget#expShell, QWidget#expContent { background: @BG0; }
-/* The rail sits a step below the page, flat: content is the lit surface, navigation recedes. */
+/* The rail sits a step below the page: content is the lit surface, navigation recedes. */
 QFrame#expRail { background: @SIDEBAR; border: 0; border-right: 1px solid @BORDER_SOFT; }
 QWidget#expNavHost, QScrollArea#expNavScroll,
 QScrollArea#expNavScroll > QWidget > QWidget { background: transparent; }
@@ -833,19 +833,18 @@ QLabel#expBrandIcon { background: transparent; }
 QFrame#expRailDivider { background: @BORDER_SOFT; border: 0; }
 QLabel#expNavHeading { color: @MUTED; background: transparent;
     padding: @GAP_Mpx 6px @GAP_XSpx @GAP_Mpx; font-size: 8pt; font-weight: 600; letter-spacing: 1px; }
-/* Navigation keys: the current page is a neutral key with a thin accent marker, no wash. */
+/* Navigation keys: the current page is a softly tinted key with an accent marker. */
 QPushButton#expNavButton { text-align: left; color: @FG_DIM; background: transparent;
-    border: 1px solid transparent; border-left: 2px solid transparent; border-radius: 6px;
-    border-top-left-radius: 0; border-bottom-left-radius: 0;
+    border: 1px solid transparent; border-left: 2px solid transparent; border-radius: 10px;
     font-weight: 500; padding: 3px @GAP_Spx; }
 QPushButton#expNavButton:hover { background: @HILITE; color: @FG; }
 QPushButton#expNavButton:pressed { background: @HILITE2; }
-QPushButton#expNavButton:checked { color: @FG; background: @HILITE2; border-left-color: @ACCENT; font-weight: 600; }
+QPushButton#expNavButton:checked { color: @FG; background: @NAV_FACE; border-left-color: @ACCENT; font-weight: 600; }
 QPushButton#expNavButton:disabled { color: @MUTED; }
 QPushButton#expNavButton[collapsed="true"] { text-align: center; padding: 3px 1px; }
 /* The boxes at the foot of the rail (the lock button is styled with them): one height, one look. */
 QPushButton#expRailAction, QPushButton#expRailToggle { text-align: left; color: @FG_DIM;
-    border-radius: 6px; padding: 0 @GAP_Spx; min-height: 0; }
+    border-radius: 9px; padding: 0 @GAP_Spx; min-height: 0; }
 QPushButton#expRailAction:hover, QPushButton#expRailToggle:hover { color: @FG; }
 QPushButton#expRailAction:disabled, QPushButton#expRailToggle:disabled { color: @MUTED; }
 QPushButton#expRailAction[collapsed="true"], QPushButton#expRailToggle[collapsed="true"] { text-align: center; padding: 0; }
@@ -862,7 +861,7 @@ QLabel#expTopTitle { color: @FG; font-size: 13pt; font-weight: 700; }
 QLabel#expTopHint { color: @MUTED; font-size: 8pt; padding-bottom: 2px; }
 /* Search field look-alike: opens the navigator (Ctrl+K). Same height as the chips beside it. */
 QPushButton#expSearch { background: @WELL_FACE; border: 1px solid @BORDER;
-    border-top-color: @RAIL_SHADE; border-radius: 6px;
+    border-top-color: @RAIL_SHADE; border-radius: 9px;
     padding: 0; min-height: @CTRL_FLATpx; }
 QPushButton#expSearch:hover { border-color: @EDGE; }
 QPushButton#expSearch:pressed, QPushButton#expSearch:focus { border-color: @ACCENT_SOFT; }
@@ -870,7 +869,7 @@ QLabel#expSearchText { color: @MUTED; font-size: 8pt; }
 QLabel#expKeycap { color: @MUTED; background: transparent; border: 1px solid @BORDER;
     border-radius: 4px; padding: 0 4px; font-size: 8pt; font-weight: 600; }
 /* Status chips (power profile, active scene): quiet outlines; the profile keeps its coloured dot. */
-QPushButton#expChip { background: transparent; color: @FG_DIM; border: 1px solid @BORDER_SOFT; border-radius: 6px;
+QPushButton#expChip { background: transparent; color: @FG_DIM; border: 1px solid @BORDER_SOFT; border-radius: 11px;
     padding: 0 @GAP_Spx 0 6px; min-height: @CTRL_FLATpx; font-size: 8pt; font-weight: 500; }
 QPushButton#expChip:hover { color: @FG; background: @HILITE; border-color: @BORDER; }
 QPushButton#expChip:pressed { background: @HILITE2; }
@@ -891,7 +890,7 @@ QTabWidget#expPageStack::pane { border: 0; background: @BG0; }
 QTabWidget#expPageStack > QTabBar { max-height: 0px; }
 
 /* Cards use a thin title marker for caution and danger. */
-QGroupBox { border-radius: 8px;
+QGroupBox {
     margin-top: 0; padding: @HEAD_PADpx @GAP_Spx @GAP_Spx @GAP_Spx; color: @FG; font-weight: 600; }
 QGroupBox[title=""] { padding-top: @GAP_Spx; }
 QGroupBox::title { subcontrol-origin: border; subcontrol-position: top left;
@@ -909,7 +908,7 @@ QLabel[role="title"] { color: @FG; font-size: 13pt; font-weight: 700; }
 QLabel[role="muted"] { color: @MUTED; font-size: 8pt; }
 
 /* ── Controls: one height on every row (buttons, line edits, combos, spin boxes). ── */
-QPushButton { border-radius: 6px; padding: 3px @GAP_Spx; min-height: @CTRL_MINpx; }
+QPushButton { border-radius: 9px; padding: 3px @GAP_Spx; min-height: @CTRL_MINpx; }
 QPushButton:checked:enabled { background: @ACCENT_TINT; border-color: @ACCENT_SOFT; color: @FG; }
 QPushButton::menu-indicator { image: url(:/theme/chev-down.png); subcontrol-origin: content;
     subcontrol-position: center right; width: 8px; height: 8px; }
@@ -927,7 +926,7 @@ QPushButton#btnAccent:disabled, QPushButton#btnDanger:disabled {
 QPushButton#btnMini { font-size: 8pt; padding: 1px 8px; min-height: 16px; }
 QToolButton:hover { background: @HILITE; border-color: @BORDER_SOFT; }
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, Int64SpinBox {
-    border-radius: 6px; padding: 3px @GAP_Spx; min-height: @CTRL_MINpx; }
+    border-radius: 9px; padding: 3px @GAP_Spx; min-height: @CTRL_MINpx; }
 QComboBox { padding-right: 22px; }
 QSpinBox, QDoubleSpinBox, Int64SpinBox { padding-right: 18px; }
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, Int64SpinBox:hover {
@@ -951,7 +950,7 @@ QSlider::handle:horizontal:hover { background: @ACCENT_HI; border-color: @EDGE; 
 QProgressBar { background: @WELL; border: 1px solid @BORDER; }
 QProgressBar::chunk { background: @ACCENT; }
 QPlainTextEdit, QTextEdit, QListView, QTreeView, QTableView {
-    background: @WELL; border: 1px solid @BORDER; border-radius: 6px; }
+    background: @WELL; border: 1px solid @BORDER; border-radius: 10px; }
 QFrame#expInlineDivider { background: @BORDER_SOFT; border: 0; max-height: 1px; }
 
 QHeaderView::section { background: @BG1; border: 0; border-bottom: 1px solid @BORDER;
@@ -961,23 +960,22 @@ QTreeView::item:selected, QListView::item:selected { border-radius: 4px; }
 
 /* Home: the detail card is a card like its neighbours; its tab bar stands where a title would. */
 QFrame#homeDetailCard { background: @PANEL_FACE; border: 1px solid @BORDER;
-    border-top-color: @LIT_EDGE; border-bottom-color: @PANEL_SHADOW; border-radius: 8px; }
+    border-top-color: @LIT_EDGE; border-bottom-color: @PANEL_SHADOW; border-radius: @RADpx; }
 QTabWidget#homeDetailTabs::pane { border: 0; border-top: 1px solid @BORDER_SOFT; background: transparent; }
 QTabWidget#homeDetailTabs > QTabBar::tab { padding: 4px 10px; }
 QTabWidget#homeDetailTabs > QStackedWidget { background: transparent; }
 QTabWidget#homeDetailTabs > QStackedWidget > QGroupBox { border: 0; background: transparent; padding: @GAP_Spx @GAP_XSpx @GAP_XSpx @GAP_XSpx; }
 
 /* Health's page list speaks the main rail's language. */
-QTreeWidget#healthNav::item { border-left: 2px solid transparent; border-radius: 6px; border-top-left-radius: 0;
-    border-bottom-left-radius: 0; margin: 1px 0; }
+QTreeWidget#healthNav::item { border-left: 2px solid transparent; border-radius: 10px; margin: 1px 0; }
 QTreeWidget#healthNav::item:hover:!selected { background: @HILITE; color: @FG; }
-QTreeWidget#healthNav::item:selected { color: @FG; border-left: 2px solid @ACCENT; background: @HILITE2; }
+QTreeWidget#healthNav::item:selected { color: @FG; border-left: 2px solid @ACCENT; background: @NAV_FACE; }
 
 /* Menus and the tooltip: one surface and a hairline. */
-QMenu { background: @BG1; border: 1px solid @BORDER; border-radius: 8px; padding: @GAP_XSpx; }
+QMenu { background: @BG1; border: 1px solid @BORDER; border-radius: 12px; padding: @GAP_XSpx; }
 QMenu::item { padding: 5px 24px 5px 10px; margin: 0 3px; border-radius: 5px; border-left: 2px solid transparent; }
 QMenu::item:selected { background: @ACCENT_TINT; color: @FG; border-left-color: @ACCENT; }
-QToolTip { background: @BG2; color: @FG; border: 1px solid @BORDER; border-radius: 6px; padding: 5px @GAP_Spx; }
+QToolTip { background: @BG2; color: @FG; border: 1px solid @BORDER; border-radius: 9px; padding: 5px @GAP_Spx; }
 /* Scrollbars: slim, out of the way until hovered. */
 QScrollBar:vertical { width: 9px; margin: @GAP_XSpx 2px @GAP_XSpx 0; }
 QScrollBar:horizontal { height: 9px; margin: 0 @GAP_XSpx 2px @GAP_XSpx; }
@@ -1012,11 +1010,11 @@ QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { backgro
         {"@SUB_HEAD", QString::number(titleTop + lineHeight(SMALL_PT, true) + GAP_S - 2)},
         {"@TITLE_TOP", QString::number(titleTop)},
         // Surface gradients and edges follow the active palette in both interface modes.
-        {"@PANEL_FACE", gradient(mix(panel, highlight, isLight ? 0.55 : 0.065),
-                                 mix(panel, QColor(QString::fromLatin1(isLight ? BG2 : WELL)), 0.32))},
+        {"@PANEL_FACE", gradient(mix(panel, highlight, isLight ? 0.65 : 0.085),
+                                 mix(panel, QColor(QString::fromLatin1(isLight ? BG2 : WELL)), 0.44))},
         {"@PANEL_SHADOW", isLight ? mix(BORDER, FG, 0.21) : mix(BORDER, WELL, 0.54)},
         {"@LIT_EDGE", isLight ? mix(BORDER, WELL, 0.52) : mix(BORDER, FG, 0.21)},
-        {"@BUTTON_FACE", gradient(mix(button, highlight, isLight ? 0.64 : 0.088), button.name())},
+        {"@BUTTON_FACE", gradient(mix(button, highlight, isLight ? 0.72 : 0.11), button.name())},
         {"@BUTTON_HOVER", gradient(mix(button, highlight, isLight ? 0.85 : 0.14),
                                    mix(button, highlight, isLight ? 0.30 : 0.052))},
         {"@BUTTON_DISABLED", gradient(mix(panel, highlight, isLight ? 0.25 : 0.046),
@@ -1036,7 +1034,8 @@ QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { backgro
         // the rail and well shadows below that; edges are the border lifted towards the text colour.
         {"@BEZEL_TOP", mix(BG1, BG0, 0.35)}, {"@BEZEL_BOT", mix(BG0, WELL, 0.55)}, {"@PAGE_BOT", mix(BG0, WELL, 0.65)},
         {"@RAIL_SHADE", isLight ? mix(WELL, BORDER, 0.6) : mix(WELL, "#000000", 0.35)}, {"@RAIL", mix(WELL, BG0, 0.25)},
-        {"@SIDEBAR", mix(BG0, WELL, 0.6)}, {"@ROW_ALT", mix(WELL, BG1, 0.6)},
+        {"@NAV_FACE", gradient(mix(BG0, ACCENT, 0.20), mix(BG0, ACCENT, 0.11))},
+        {"@SIDEBAR", gradient(mix(BG0, WELL, 0.25), mix(BG0, WELL, 0.85))}, {"@ROW_ALT", mix(WELL, BG1, 0.6)},
         {"@KEY_TOP", mix(BG3, BG4, 0.45)}, {"@EDGE", mix(BORDER, FG, 0.13)},
         {"@BRANDW", QString::number(brandInset())}, {"@BRANDPT", QString::number(FONT_PT + 2)},
         {"@FG_DIM", FG_DIM}, {"@BORDER", BORDER}, {"@ACCENT", ACCENT}, {"@DANGER", DANGER},

@@ -4,7 +4,9 @@ The Home screen **Theme** selector controls the look of the entire Qt applicatio
 
 In a KDE Plasma session, choose **Follow KDE Plasma** to use the desktop’s active color scheme and accent in Centurion. Centurion reads KDE’s settings, adapts the colors for its controls and charts, and updates them in place after a desktop theme change. If the KDE color settings are unavailable, Centurion uses Graphite until it can read them again. Choosing a built-in or custom Centurion palette turns off following.
 
-Centurion keeps all 36 previous themes (the original 21 plus 15 community presets) and their saved IDs. Those 15 community presets are:
+Centurion keeps all 36 previous themes (the original 21 plus 15 community presets) and their saved IDs. The 36 palettes use richer background hues and graduated surfaces. Both interfaces share rounded cards, raised buttons and recessed inputs. The 20 pastel palettes and OLED Black keep their original colours.
+
+The 15 community presets are listed below.
 
 | New theme | Appearance |
 | --- | --- |
@@ -58,7 +60,7 @@ light themes for contrast. Every new pastel palette passes static checks for tex
 secondary/muted labels, accent readability on the darkest/lightest control surface,
 surface ordering, correct light/dark classification, and hue diversity.
 
-**Total: 57 themes** (36 unchanged + 12 light pastels + 8 dark pastels + OLED Black). OLED Black uses a true black background and subdued, contrasting text; it is an appearance option, not a burn-in prevention feature.
+**Total: 57 themes** (36 refreshed + 12 light pastels + 8 dark pastels + OLED Black). OLED Black uses a true black background and subdued, contrasting text; it is an appearance option, not a burn-in prevention feature.
 
 The theme selector displays an inline three-colour swatch (background, text and accent) for each preset. A colour change does not change system power profiles, tuning data, or hardware settings.
 
