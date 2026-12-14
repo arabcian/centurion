@@ -4,6 +4,8 @@
 // procfs; the only external process is nvidia-smi, which callers run
 // asynchronously (see HomeTab) so the GUI thread never blocks on it.
 #include "telemetrycache.h"
+#include "sensorincarnation.h"
+#include <QByteArray>
 #include <QList>
 #include <QPair>
 #include <QMap>
@@ -57,6 +59,13 @@ struct PresentationReading {
     QList<NumericMetric> metrics{};
     QString bootId{};
     std::uint64_t generation = 0; // acquisition provenance; empty device means unverified
+    struct Source {
+        QByteArray path;
+        sensorincarnation::Identity identity;
+        bool directory;
+    };
+    QList<Source> sources{};
+    std::optional<qint64> suspendNs{};
     bool fresh() const;
     // Never substitute a zero or parse a formatted label for a missing sample.
     std::optional<double> freshCpuTempC() const {

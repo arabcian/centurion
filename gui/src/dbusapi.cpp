@@ -27,6 +27,9 @@ DbusApi::DbusApi(MainWindow *win) : QObject(win), win_(win) {
     qDBusRegisterMetaType<QMap<QString, QString>>();
     qDBusRegisterMetaType<QMap<QString, double>>();
     qDBusRegisterMetaType<QList<QVariantMap>>();
+#ifdef CENTURION_HOME_TEST
+    if (!win_) return;  // isolated sensor API without the full window
+#endif
     connect(win_->scenes(), &SceneEngine::finished, this, [this](const QString &n, bool ok, const QStringList &) {
         if (!n.isEmpty()) Q_EMIT SceneApplied(n, ok);  // empty name: an informational note, not an apply
     });

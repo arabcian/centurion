@@ -162,6 +162,9 @@ static constexpr int FAN_GUARD_POLL_MS = 3000;
 
 /// Monotonic milliseconds (QDeadlineTimer-free, works on Qt 6.4).
 static qint64 monoMs() {
+#ifdef CENTURION_HOME_TEST
+    return sysinfo::presentationClock().count();
+#endif
     static QElapsedTimer t;
     if (!t.isValid()) t.start();
     return t.elapsed();
@@ -1075,7 +1078,9 @@ void HomeTab::refreshLive() {
     if (!isVisible() || !liveContext_) return;
     const bool sensors = livePanel_ && livePanel_->isVisible();
     const bool chart = temperaturePlot_ && temperaturePlot_->isVisible();
+#ifndef CENTURION_HOME_TEST
     if (sensors || chart || !dgpuProbed_) refreshGpuLive();
+#endif
     const bool device = hasDeviceRows() && devicePending_ == 0;
     if (livePhase_ != LivePhase::Idle || ((!sensors && !chart) && !device)) return;  // never stack sweeps
 
@@ -1086,13 +1091,20 @@ void HomeTab::refreshLive() {
     // (fan or profile change in flight) can hold a read for tens to hundreds
     // of ms — which used to stall repaint and input every 2 s.
     livePhase_ = LivePhase::WaitingForTelemetry;
-    QList<std::function<std::optional<QString>()>> getters;
-    getters.reserve(liveRows_.size());
-    QList<int> indices;
-    QList<std::optional<sysinfo::PresentationMetric>> metrics;
-    for (int i=0; i<liveRows_.size(); ++i) {
+    struct PollRow {
+        int index;
+        std::function<std::optional<QString>()> getter;
+        std::optional<sysinfo::PresentationMetric> metric;
+        std::optional<QString> text;
+        std::optional<sysinfo::PresentationReading> reading;
+    };
+    QList<PollRow> rows;
+    QList<sysinfo::PresentationMetric> requested;
+    for (int i = 0; i < liveRows_.size(); ++i) {
         const auto &r = liveRows_.at(i);
-        if (sensors || (chart && r.metric == sysinfo::PresentationMetric::CpuTemp)) { getters.append(r.getter); indices.append(i); metrics.append(r.metric); }
+        if (!sensors && !(chart && r.metric == sysinfo::PresentationMetric::CpuTemp)) continue;
+        rows.append({i, r.getter, r.metric, {}, {}});
+        if (r.metric) requested.append(*r.metric);
     }
     QPointer<HomeTab> self(this);
     // The device rows ride along: their EC-backed reads block the same way.
@@ -1102,89 +1114,93 @@ void HomeTab::refreshLive() {
     const qint64 started = monoMs();
     // Firmware attribute reads are WMI calls answered by the EC: off the GUI thread and at most every 15 s.
     const bool readFw = (sensors || chart) && started - fwLimitsAt_ >= 15000;
-    QList<sysinfo::PresentationMetric> requested;
-    for (const auto &metric : metrics) if (metric) requested.append(*metric);
-    TelemetryService::instance().request(requested, liveContext_.get(), [self, getters, indices, metrics, paths, gen, chart, started, readFw](TelemetryService::Results results) {
+    TelemetryService::instance().request(requested, liveContext_.get(), [self, rows, paths, gen, chart, started, readFw](TelemetryService::Results results) {
         if (!self) return;
         self->livePhase_ = LivePhase::Idle;
         if (!self->isVisible()) return;
         self->livePhase_ = LivePhase::ReadingDevices;
-        QPointer<QObject> session(self->liveContext_.get());
-        QThreadPool::globalInstance()->start([self, session, getters, indices, metrics, paths, gen, chart, started, readFw, results = std::move(results)] {
-        QList<std::optional<QString>> vals;
-        vals.reserve(getters.size());
-        QList<std::optional<sysinfo::PresentationReading>> readings;
-        for (qsizetype i = 0; i < getters.size(); ++i) {
-            if (metrics.at(i)) {
-                auto reading = results.value(int(*metrics.at(i)));
-                vals.append(reading.text); readings.append(std::optional<sysinfo::PresentationReading>(std::move(reading)));
-            } else { vals.append(getters.at(i)()); readings.append(std::nullopt); }
-        }
-        std::optional<DeviceSnap> snap;
-        if (paths) snap = readDevice(*paths);
-        QHash<QString, int> fw;
-        if (readFw) fw = firmwareLimits();
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, session, vals, indices, readings, snap, gen, chart, started, readFw, fw] {
-            if (!self) return;
-            self->livePhase_ = LivePhase::Idle;
-            if (!session) {
-                // A different visibility session may have missed its first poll.
-                if (self->isVisible()) self->refreshLive();
-                return;
-            }
-            // A sweep that read the hardware before a write started or finished would put the OLD value back
-            // in the combo (the next poll corrects it, but the change looked as if it had not been applied).
-            if (!self->isVisible()) return;
-            if (snap && gen == self->deviceGen_) self->applyDevice(*snap);
-            if (readFw) {
-                self->fwLimits_ = fw;
-                self->fwLimitsAt_ = started;
-            }
-            std::optional<double> limCpuC, limCpuW;
-            for (int i = 0; i < vals.size(); ++i) {
-                const int row = indices.at(i);
-                const QString t = readings.at(i) && !readings.at(i)->fresh() ? QStringLiteral("—") : vals[i].value_or(QStringLiteral("—"));
-                auto &live = self->liveRows_[row];
-                if (live.metric == sysinfo::PresentationMetric::Battery) {
-                    const qint64 now = monoMs();
-                    // A transient ACPI read failure or expired batch can miss several polls.
-                    if (t != QStringLiteral("—")) self->batteryShownAt_ = now;
-                    else if (self->batteryShownAt_ >= 0 && now - self->batteryShownAt_ < BATTERY_DISPLAY_GRACE_MS) continue;
+        std::weak_ptr<QObject> session = self->liveContext_;
+        QThreadPool::globalInstance()->start([self, session, rows, paths, gen, chart, started, readFw, results = std::move(results)]() mutable {
+            // Only inspect the weak token here. Holding a strong reference
+            // would delay cancellation and risk destroying QObject off-thread.
+            std::optional<DeviceSnap> snap;
+            QHash<QString, int> fw;
+            for (auto &row : rows) {
+                if (session.expired()) break;
+                if (row.metric) {
+                    row.reading = results.value(int(*row.metric));
+                    row.text = row.reading->text;
+                } else {
+                    row.text = row.getter();
                 }
-                if (live.value->text() != t) live.value->setText(t);
-                if (t != QStringLiteral("—")) { live.key->show(); live.value->show(); }
-                if (!live.unit.isEmpty()) {
-                    std::optional<double> n;
-                    if (live.metric == sysinfo::PresentationMetric::CpuTemp) {
-                        if (readings.at(i)) n = readings.at(i)->freshCpuTempC();
-                        limCpuC = n;
-                    } else if (t != QStringLiteral("—")) {
-                        n = livetiles::number(t, live.unit, live.largest);
+            }
+            if (paths && !session.expired()) snap = readDevice(*paths);
+            if (readFw && !session.expired()) fw = firmwareLimits();
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, session, rows = std::move(rows), snap, gen, chart, started, readFw, fw] {
+                if (!self) return;
+                self->livePhase_ = LivePhase::Idle;
+                if (session.expired()) {
+                    // A different visibility session may have missed its first poll.
+                    if (self->isVisible()) self->refreshLive();
+                    return;
+                }
+                // A sweep that read the hardware before a write started or finished would put the OLD value back
+                // in the combo (the next poll corrects it, but the change looked as if it had not been applied).
+                if (!self->isVisible()) return;
+                if (snap && gen == self->deviceGen_) self->applyDevice(*snap);
+                if (readFw) {
+                    self->fwLimits_ = fw;
+                    self->fwLimitsAt_ = started;
+                }
+                std::optional<double> limCpuC, limCpuW;
+                for (const auto &row : rows) {
+                    const QString t = row.reading && !row.reading->fresh() ? QStringLiteral("—") : row.text.value_or(QStringLiteral("—"));
+                    auto &live = self->liveRows_[row.index];
+                    if (live.metric == sysinfo::PresentationMetric::Battery) {
+                        const qint64 now = monoMs();
+                        // A transient ACPI read failure or expired batch can miss several polls.
+                        if (t != QStringLiteral("—")) self->batteryShownAt_ = now;
+                        else if (self->batteryShownAt_ >= 0 && now - self->batteryShownAt_ < BATTERY_DISPLAY_GRACE_MS) continue;
                     }
-                    live.spark->push(n);
-                    if (live.getter && !live.metric && live.key->text() == tr("CPU Power")) limCpuW = n;
-                }
-                if (live.metric == sysinfo::PresentationMetric::Fans && readings.at(i)) {
-                    const auto &r = *readings.at(i);
-                    if (r.fresh() || r.quality == telemetry::Quality::Unavailable) {
-                        self->ecFansWanted_ = !r.text.has_value();
-                        if (!self->ecFansWanted_) { self->ecFansKey_->hide(); self->ecFansValue_->hide(); }
+                    if (live.value->text() != t) live.value->setText(t);
+                    if (t != QStringLiteral("—")) { live.key->show(); live.value->show(); }
+                    if (!live.unit.isEmpty()) {
+                        std::optional<double> n;
+                        if (live.metric == sysinfo::PresentationMetric::CpuTemp) {
+                            if (row.reading) n = row.reading->freshCpuTempC();
+                            limCpuC = n;
+                        } else if (t != QStringLiteral("—")) {
+                            n = livetiles::number(t, live.unit, live.largest);
+                        }
+                        live.spark->push(n);
+                        if (live.getter && !live.metric && live.key->text() == tr("CPU Power")) limCpuW = n;
+                    }
+                    if (live.metric == sysinfo::PresentationMetric::Fans && row.reading) {
+                        const auto &r = *row.reading;
+                        if (r.fresh() || r.quality == telemetry::Quality::Unavailable) {
+                            self->ecFansWanted_ = !r.text.has_value();
+                            if (!self->ecFansWanted_) { self->ecFansKey_->hide(); self->ecFansValue_->hide(); }
+                        }
                     }
                 }
-            }
-            if (monoMs() - started < 6000) self->updateLimiter(limCpuC, limCpuW);
-            if (chart && self->temperaturePlot_ && self->temperaturePlot_->isVisible()) {
-                auto cpu = limCpuC;
-                // An EC temperature is real only while the dGPU is awake and
-                // the last EC sample is recent. No NVML request is introduced.
-                std::optional<double> gpu;
-                if (self->ecGpuTemp_ > 0 && monoMs() - self->ecAt_ < 5000 &&
-                    self->gpuRuntimeActive_)
-                    gpu = self->ecGpuTemp_;
-                if (monoMs() - started >= 6000) { cpu.reset(); gpu.reset(); }
-                self->temperaturePlot_->append(cpu, gpu);
-            }
-        }, Qt::QueuedConnection);
+                const bool slow = monoMs() - started >= 6000;
+                if (slow) {
+                    limCpuC.reset();
+                    limCpuW.reset();
+                }
+                self->updateLimiter(limCpuC, limCpuW);
+                if (chart && self->temperaturePlot_ && self->temperaturePlot_->isVisible()) {
+                    auto cpu = limCpuC;
+                    // An EC temperature is real only while the dGPU is awake and
+                    // the last EC sample is recent. No NVML request is introduced.
+                    std::optional<double> gpu;
+                    if (self->ecGpuTemp_ > 0 && monoMs() - self->ecAt_ < 5000 &&
+                        self->gpuRuntimeActive_)
+                        gpu = self->ecGpuTemp_;
+                    if (slow) gpu.reset();
+                    self->temperaturePlot_->append(cpu, gpu);
+                }
+            }, Qt::QueuedConnection);
         });
     });
 }
@@ -1192,6 +1208,10 @@ void HomeTab::refreshLive() {
 // The firmware's temperature targets and CPU sustained power limit (lenovo-wmi-other).
 // World-readable sysfs, but each read is a WMI call: worker thread only.
 static QHash<QString, int> firmwareLimits() {
+#ifdef CENTURION_HOME_TEST
+    extern std::function<QHash<QString, int>()> testFirmware;
+    return testFirmware();
+#endif
     QHash<QString, int> out;
     const QString base = qEnvironmentVariableIsSet("CENTURION_FWATTR_BASE")
         ? qEnvironmentVariable("CENTURION_FWATTR_BASE") : QStringLiteral("/sys/class/firmware-attributes");
@@ -1966,6 +1986,11 @@ HomeTab::DevicePaths HomeTab::devicePaths() const {
 // Pure reads of plain strings: safe on a worker thread.
 HomeTab::DeviceSnap HomeTab::readDevice(const DevicePaths &p) {
     DeviceSnap s;
+#ifdef CENTURION_HOME_TEST
+    extern std::function<QString()> testCharge;
+    s.charge = testCharge();
+    return s;
+#endif
     if (!p.chargeFile.isEmpty()) s.charge = rdText(p.chargeFile);
     if (!p.chargeLimitFile.isEmpty()) s.chargeLimit = rdText(p.chargeLimitFile);
     if (!p.chargeBehaviourFile.isEmpty()) s.chargeBehaviour = rdText(p.chargeBehaviourFile);
@@ -2457,18 +2482,22 @@ void HomeTab::applyProfile(const QString &profile) {
 
 void HomeTab::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
+#ifndef CENTURION_HOME_TEST
     // Start-up helper reads wait for the first show: with the app starting hidden in the
     // tray they raised a password prompt out of nowhere at security levels 2/3.
     for (const auto &f : std::exchange(onFirstShow_, {})) f();
     refreshSelection();
-    if (!liveContext_) liveContext_ = std::make_unique<QObject>();
+#endif
+    if (!liveContext_) liveContext_ = std::make_shared<QObject>();
     refreshLive();
     live_->start();
+#ifndef CENTURION_HOME_TEST
     // refreshLive() probed the dGPU; the EC stream only makes sense next to one.
     // …or next to the Lenovo capability interface (EC fan speeds, charger check).
     if ((!dgpuRuntimeStatus_.isEmpty() || wmiHas("DC2A8805-3A8C-41BA-A6F7-092E0089CD3B")) && !ecStream_ && !ecFailed_) startEcStream();
     refreshGuard();
     if (gpuMode_ && !gpuModeRead_) { gpuModeRead_ = true; readGpuMode(); }
+#endif
 }
 
 void HomeTab::hideEvent(QHideEvent *e) {

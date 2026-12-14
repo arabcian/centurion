@@ -92,6 +92,11 @@ private Q_SLOTS:
     void onCameraPrepareForSleep(bool sleeping);
 
 private:
+#ifdef CENTURION_HOME_TEST
+    friend struct HomeTabTest;
+    struct Isolated {};
+    explicit HomeTab(Isolated) {}
+#endif
     QVector<std::function<void()>> onFirstShow_;  // helper reads deferred until the tab is first shown
     QLabel *healthBadge_ = nullptr;
     experimentalui::TemperaturePlot *temperaturePlot_ = nullptr;
@@ -168,7 +173,7 @@ private:
     QLabel *gpuHwKey_ = nullptr, *gpuHwValue_ = nullptr;
     enum class LivePhase { Idle, WaitingForTelemetry, ReadingDevices };
     LivePhase livePhase_ = LivePhase::Idle;
-    std::unique_ptr<QObject> liveContext_; // one lifetime per visible session
+    std::shared_ptr<QObject> liveContext_; // one lifetime per visible session
     // dGPU row: runtime-PM state from sysfs, temperature from the EC. The
     // NVIDIA driver is never queried here (see hometab.cpp).
     QString dgpuRuntimeStatus_;        // <pci>/power/runtime_status of the NVIDIA dGPU

@@ -1,6 +1,6 @@
 #include "sysinfo.h"
 #include "telemetrycache.h"
-#include "sensorincarnation.h"
+#include <functional>
 #include <time.h>
 #include <cmath>
 #include <QElapsedTimer>
@@ -201,6 +201,9 @@ Opt systemInfo() {
 /// zones, DRM cards), filtered once by `keep` and re-listed at most every 30 s.
 /// Thread-safe: the Live getters run on a worker thread.
 static QStringList cachedDirs(const QString &dir, bool (*keep)(const QString &path, const QString &entry)) {
+#ifdef CENTURION_HOME_TEST
+    return {}; // no host DRM or power supply discovery in the isolated fixture
+#endif
     struct Entry { QStringList paths; std::optional<telemetry::Tick> scanned; };
     static QMutex mu;
     static QHash<QString, Entry> cache;
@@ -228,11 +231,29 @@ static bool chipCurrent(const Chip &c) {
     return !c.canonical.isEmpty() && QFileInfo(c.path).canonicalFilePath() == c.canonical &&
         sensorincarnation::same(QFile::encodeName(c.path).constData(),c.identity);
 }
-// A replaced hwmon number must not inherit the old driver's labels/units.
-static std::optional<long long> chipRead(const Chip &c, const QString &path) {
-    if (!chipCurrent(c)) return {};
+using Sources = QList<PresentationReading::Source>;
+
+// Record metadata before reading. Checking it again at
+// delivery catches both a reused hwmon number and a replaced input file.
+static std::optional<long long> displayInput(const QString &path, Sources &sources) {
+    const auto bytes = QFile::encodeName(path);
+    const auto id = sensorincarnation::identify(bytes.constData(), false);
+    if (!id) return {};
     const auto value = rdInt(path);
-    return chipCurrent(c) ? value : std::nullopt;
+    if (value) sources.append({bytes, *id, false});
+    return value;
+}
+
+static std::optional<long long> chipRead(const Chip &c, const QString &path, Sources *sources = nullptr) {
+    if (!chipCurrent(c)) return {};
+    const auto value = sources ? displayInput(path, *sources) : rdInt(path);
+    if (!chipCurrent(c)) return {};
+    if (sources && value) {
+        const auto dir = QFile::encodeName(c.path);
+        if (std::none_of(sources->cbegin(), sources->cend(), [&](const auto &s) { return s.path == dir; }))
+            sources->append({dir, *c.identity, true});
+    }
+    return value;
 }
 
 static QList<Chip> scanChips();
@@ -283,7 +304,12 @@ static void scanInputs(Chip &c) {
 
 static QList<Chip> scanChips() {
     QList<Chip> out;
+#ifdef CENTURION_HOME_TEST
+    extern QString testHwmon;
+    const QDir d(testHwmon);
+#else
     const QDir d(QStringLiteral("/sys/class/hwmon"));
+#endif
     for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name)) {
         const QString p = d.filePath(e);
         const auto identity = sensorincarnation::identify(QFile::encodeName(p).constData());
@@ -306,10 +332,10 @@ static const Input *temperatureInput(const Chip &chip) {
             || f.label.contains(QLatin1String("package"))) { chosen = &f; break; }
     return chosen;
 }
-static std::optional<double> chipTemp(const Chip &chip) {
+static std::optional<double> chipTemp(const Chip &chip, Sources *sources = nullptr) {
     const auto *chosen = temperatureInput(chip);
     if (!chosen) return std::nullopt;
-    auto v = chipRead(chip, chosen->path);
+    auto v = chipRead(chip, chosen->path, sources);
     return v ? std::optional(*v / 1000.0) : std::nullopt;
 }
 
@@ -318,21 +344,23 @@ static std::optional<PresentationReading> read_cpuTemp() {
     for (const char *want : {"k10temp", "zenpower", "coretemp"}) {
         for (const Chip &c : cs) {
             if (c.name != QLatin1String(want)) continue;
-            auto main = chipTemp(c);
+            Sources sources;
+            auto main = chipTemp(c, &sources);
             if (!main) continue;
             QString t = QStringLiteral("%1 °C").arg(*main, 0, 'f', 0);
             long long hottest = -1;
             for (const Input &f : c.temp) {
                 // coretemp: "Core N" per physical core; show the hottest next to the package.
-                if (f.label.startsWith(QLatin1String("core "))) { if (auto v = chipRead(c, f.path)) hottest = std::max(hottest, *v); continue; }
+                if (f.label.startsWith(QLatin1String("core "))) { if (auto v = chipRead(c, f.path, &sources)) hottest = std::max(hottest, *v); continue; }
                 if (!f.label.startsWith(QLatin1String("tccd"))) continue;
-                if (auto v = chipRead(c, f.path))
+                if (auto v = chipRead(c, f.path, &sources))
                     t += SEP + QString(f.label).replace(QLatin1String("tccd"), QLatin1String("CCD")) + QStringLiteral(" %1°C").arg(*v / 1000.0, 0, 'f', 0);
             }
             if (hottest >= 0) t += SEP + QStringLiteral("hottest core %1°C").arg(hottest / 1000.0, 0, 'f', 0);
             if (!chipCurrent(c)) continue;
             PresentationReading r{t, {{QStringLiteral("cpu_temp_c"), *main}}};
             r.metrics.append({QStringLiteral("cpu_temp_c"), temperatureInput(c)->path, QFileInfo(c.path + "/device").canonicalFilePath(), MetricUnit::Celsius, *main});
+            r.sources = std::move(sources);
             return r;
         }
     }
@@ -351,6 +379,7 @@ std::optional<double> cpuTempC() {
 static bool presentationHwmonAllowed(const Chip &c);
 
 static std::optional<PresentationReading> read_fans() {
+    Sources sources;
     // Several drivers (lenovo_wmi_other, legion hwmon, …) report the same physical
     // fans under the same index. One reading per index, from the chip with the
     // most fans first, so a fan only one driver knows (fan4) still shows up.
@@ -362,7 +391,7 @@ static std::optional<PresentationReading> read_fans() {
         if (!presentationHwmonAllowed(c)) continue;
         for (const Input &f : c.fan)
             if (!rpmByIndex.contains(f.index) || rpmByIndex.value(f.index) == 0)
-                if (auto rpm = chipRead(c, f.path); rpm && *rpm >= 0) {
+                if (auto rpm = chipRead(c, f.path, &sources); rpm && *rpm >= 0) {
                     rpmByIndex.insert(f.index, *rpm);
                     provenance.insert(f.index, {QStringLiteral("fan%1_rpm").arg(f.index), f.path, QFileInfo(c.path + "/device").canonicalFilePath(), MetricUnit::Rpm, double(*rpm)});
                 }
@@ -373,16 +402,20 @@ static std::optional<PresentationReading> read_fans() {
         values.insert(QStringLiteral("fan%1_rpm").arg(it.key()), double(it.value()));
     }
     if (values.isEmpty()) return std::nullopt;
-    PresentationReading r{joined(l), values}; r.metrics = provenance.values(); return r;
+    PresentationReading r{joined(l), values};
+    r.metrics = provenance.values();
+    r.sources = std::move(sources);
+    return r;
 }
 
 static std::optional<PresentationReading> read_storage() {
+    Sources sources;
     QStringList l; QMap<QString, double> values;
     int n = 0; QList<NumericMetric> metrics;
     for (const Chip &c : chips()) {
         if (c.name != QLatin1String("nvme")) continue;
         ++n;
-        if (auto t = chipTemp(c)) {
+        if (auto t = chipTemp(c, &sources)) {
             l << QStringLiteral("NVMe %1 %2°C").arg(n).arg(*t, 0, 'f', 0);
             const auto key = QStringLiteral("nvme%1_temp_c").arg(n);
             values.insert(key, *t);
@@ -390,7 +423,10 @@ static std::optional<PresentationReading> read_storage() {
         }
     }
     if (values.isEmpty()) return std::nullopt;
-    PresentationReading r{joined(l), values}; r.metrics = metrics; return r;
+    PresentationReading r{joined(l), values};
+    r.metrics = std::move(metrics);
+    r.sources = std::move(sources);
+    return r;
 }
 
 // A display-class PCI sensor read may runtime-resume the GPU. Only sample
@@ -408,6 +444,7 @@ static bool presentationHwmonAllowed(const Chip &c) {
 }
 
 static std::optional<PresentationReading> read_power() {
+    Sources sources;
     QStringList l; QMap<QString, double> values; QList<NumericMetric> metrics;
     for (const Chip &c : chips()) {
         if (!presentationHwmonAllowed(c)) continue;
@@ -416,27 +453,32 @@ static std::optional<PresentationReading> read_power() {
             // Text shows the first four reported rails; numeric API keeps the
             // first rail for each hwmon name, as before. Never read a rail twice.
             if (l.size() >= 4 && values.contains(key)) continue;
-            if (auto uw = chipRead(c, f.path); uw && *uw > 0) {
+            if (auto uw = chipRead(c, f.path, &sources); uw && *uw > 0) {
                 if (l.size() < 4) l << QStringLiteral("%1 %2 W").arg(c.name).arg(*uw / 1e6, 0, 'f', 1);
                 if (!values.contains(key)) { values.insert(key, *uw / 1e6); metrics.append({key,f.path,QFileInfo(c.path + "/device").canonicalFilePath(),MetricUnit::Watts,*uw / 1e6}); }
             }
         }
     }
     if (values.isEmpty()) return std::nullopt;
-    PresentationReading r{joined(l), values}; r.metrics = metrics; return r;
+    PresentationReading r{joined(l), values};
+    r.metrics = std::move(metrics);
+    r.sources = std::move(sources);
+    return r;
 }
 
 static std::optional<PresentationReading> read_igpu() {
     for (const Chip &c : chips()) {
         if (c.name != "amdgpu" || !presentationHwmonAllowed(c)) continue;
+        Sources sources;
         QStringList b; QMap<QString, double> values;
-        if (auto t = chipTemp(c)) { b << QStringLiteral("%1°C").arg(*t, 0, 'f', 0); values.insert(QStringLiteral("igpu_temp_c"), *t); }
+        if (auto t = chipTemp(c, &sources)) { b << QStringLiteral("%1°C").arg(*t, 0, 'f', 0); values.insert(QStringLiteral("igpu_temp_c"), *t); }
         if (!c.power.isEmpty())
-            if (auto uw = chipRead(c, c.power.first().path)) b << QStringLiteral("%1W").arg(*uw / 1e6, 0, 'f', 1);
-        if (auto hz = chipRead(c, c.path + "/freq1_input")) b << QStringLiteral("%1MHz").arg(*hz / 1000000);
+            if (auto uw = chipRead(c, c.power.first().path, &sources)) b << QStringLiteral("%1W").arg(*uw / 1e6, 0, 'f', 1);
+        if (auto hz = chipRead(c, c.path + "/freq1_input", &sources)) b << QStringLiteral("%1MHz").arg(*hz / 1000000);
         if (b.isEmpty() || !chipCurrent(c)) continue;
         PresentationReading r{joined(b), values};
         if (values.contains(QStringLiteral("igpu_temp_c"))) r.metrics.append({QStringLiteral("igpu_temp_c"),temperatureInput(c)->path,QFileInfo(c.path + "/device").canonicalFilePath(),MetricUnit::Celsius,values.value(QStringLiteral("igpu_temp_c"))});
+        r.sources = std::move(sources);
         return r;
     }
     // Intel iGPU (i915 / xe): no hwmon temp on most parts, the actual GT clock is enough.
@@ -445,12 +487,15 @@ static std::optional<PresentationReading> read_igpu() {
     });
     for (const QString &card : cards) {
         if (rd(card + QStringLiteral("/device/power/runtime_status")) != QStringLiteral("active")) continue;
-        auto mhz = rdInt(card + "/gt/gt0/rps_act_freq_mhz");                    // i915
-        if (!mhz) mhz = rdInt(card + "/device/tile0/gt0/freq0/act_freq");        // xe
+        Sources sources;
+        auto mhz = displayInput(card + "/gt/gt0/rps_act_freq_mhz", sources);                    // i915
+        if (!mhz) mhz = displayInput(card + "/device/tile0/gt0/freq0/act_freq", sources);        // xe
         if (!mhz) continue;
         QStringList b{QStringLiteral("%1MHz").arg(*mhz)};
-        if (auto max = rdInt(card + "/gt/gt0/rps_max_freq_mhz")) b << QStringLiteral("max %1MHz").arg(*max);
-        return PresentationReading{joined(b), {}};
+        if (auto max = displayInput(card + "/gt/gt0/rps_max_freq_mhz", sources)) b << QStringLiteral("max %1MHz").arg(*max);
+        PresentationReading r{joined(b), {}};
+        r.sources = std::move(sources);
+        return r;
     }
     return std::nullopt;
 }
@@ -504,6 +549,9 @@ QString formatMinutes(int m) {
 static std::optional<PresentationReading> read_battery() {
     const QString p = batteryDir();
     if (p.isEmpty()) return std::nullopt;
+    const auto dir = QFile::encodeName(p);
+    const auto id = sensorincarnation::identify(dir.constData());
+    if (!id) return std::nullopt;
     const BatteryState st = batteryState();
     QStringList b;
     if (st.capacity >= 0) b << QString::number(st.capacity) + '%';
@@ -522,19 +570,31 @@ static std::optional<PresentationReading> read_battery() {
     if (st.fullWh > 0 && st.designWh > 0) values.insert(QStringLiteral("battery_health_percent"), 100.0 * st.fullWh / st.designWh);
     if (b.isEmpty() && values.isEmpty()) return std::nullopt;
     PresentationReading r{joined(b), values};
+    r.sources.append({dir, *id, true});
     for (auto i=values.cbegin(); i!=values.cend(); ++i) r.metrics.append({i.key(),p,QFileInfo(p).canonicalFilePath(),i.key()==QStringLiteral("battery_power_w") ? MetricUnit::Watts : MetricUnit::Percent,i.value()});
     return r;
 }
 
 // Shared display slots for Home and both D-Bus APIs. CLOCK_BOOTTIME includes
 // suspend. CPU fan guard and direct battery/transaction reads remain independent.
+#ifdef CENTURION_HOME_TEST
+extern telemetry::Tick testClock;
+extern std::function<PresentationReading(PresentationMetric)> testReader;
+#endif
 telemetry::Tick presentationClock() {
+#ifdef CENTURION_HOME_TEST
+    return testClock;
+#endif
     timespec ts{};
     if (::clock_gettime(CLOCK_BOOTTIME, &ts) == 0)
         return std::chrono::duration_cast<telemetry::Tick>(std::chrono::seconds(ts.tv_sec) + std::chrono::nanoseconds(ts.tv_nsec));
     return std::chrono::duration_cast<telemetry::Tick>(std::chrono::steady_clock::now().time_since_epoch());
 }
 qint64 suspendOffsetNs() {
+#ifdef CENTURION_HOME_TEST
+    extern qint64 testSuspend;
+    return testSuspend;
+#endif
     timespec before{}, boot{}, after{};
     if (::clock_gettime(CLOCK_MONOTONIC, &before) != 0 ||
         ::clock_gettime(CLOCK_BOOTTIME, &boot) != 0 ||
@@ -547,13 +607,27 @@ qint64 suspendOffsetNs() {
 }
 
 bool PresentationReading::fresh() const {
-    const auto now = presentationClock();
-    return telemetry::freshAt(quality, captured, ttl, now);
+    if (!telemetry::freshAt(quality, captured, ttl, presentationClock())) return false;
+    if (suspendNs) {
+        const auto current = suspendOffsetNs();
+        // Each offset sample has at most 5 ms uncertainty.
+        if (*suspendNs < 0 || current < 0 || current - *suspendNs > 10000000) return false;
+    }
+    for (const auto &source : sources)
+        if (sensorincarnation::identify(source.path.constData(), source.directory) != source.identity) return false;
+    return true;
 }
+static auto acquireDisplay(std::optional<PresentationReading> (*reader)()) {
+    const auto offset = suspendOffsetNs();
+    auto reading = reader();
+    if (reading) reading->suspendNs = offset;
+    return reading;
+}
+
 #define DISPLAY_SENSOR(name, lifetime) \
     static PresentationReading name##Presentation() { \
         static telemetry::Slot<PresentationReading> slot; \
-        const auto sample = slot.read(telemetry::Tick(lifetime), presentationClock, read_##name); \
+        const auto sample = slot.read(telemetry::Tick(lifetime), presentationClock, [] { return acquireDisplay(read_##name); }); \
         auto value = sample.value.value_or(PresentationReading{}); \
         static const auto boot = rd(QStringLiteral("/proc/sys/kernel/random/boot_id")).value_or(QString()); \
         value.bootId = boot; value.generation = sample.generation; \
@@ -570,6 +644,9 @@ DISPLAY_SENSOR(battery, 2000)
 #undef DISPLAY_SENSOR
 
 PresentationReading presentationReading(PresentationMetric metric) {
+#ifdef CENTURION_HOME_TEST
+    if (testReader) return testReader(metric);
+#endif
     switch (metric) {
     case PresentationMetric::CpuTemp: return cpuTempPresentation();
     case PresentationMetric::Fans: return fansPresentation();

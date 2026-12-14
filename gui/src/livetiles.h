@@ -1,4 +1,5 @@
 #pragma once
+struct HomeTabTest;
 
 #include <QList>
 #include <QWidget>
@@ -32,6 +33,7 @@ public:
 protected:
     void paintEvent(QPaintEvent *event) override;
 private:
+    friend struct ::HomeTabTest;
     QList<double> values_;
     double warn_, danger_;
 };

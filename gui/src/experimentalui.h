@@ -1,4 +1,5 @@
 #pragma once
+struct HomeTabTest;
 // Experimental UI primitives. Presentation only: no hardware access and no polling.
 // Classic mode never instantiates these widgets.
 #include "theme.h"
@@ -336,6 +337,7 @@ protected:
         draw(true, QColor(theme::INFO), QStringLiteral("CPU"));
     }
 private:
+    friend struct ::HomeTabTest;
     struct Sample { qint64 ms; std::optional<double> cpu, gpu; };
     QVector<Sample> samples_;
     QElapsedTimer clock_;

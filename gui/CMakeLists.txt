@@ -36,8 +36,8 @@ endif()
 # Where the root helpers live. Must match the polkit exec.path annotations.
 set(CENTURION_HELPER_DIR "/usr/libexec/centurion" CACHE PATH "Installed root helper directory")
 
-add_executable(centurion
-    src/main.cpp         src/combopopupdefer.h src/dialogsizes.h src/presetstorage.h
+set(CENTURION_GUI_SOURCES
+    src/combopopupdefer.h src/dialogsizes.h src/presetstorage.h
     src/simulation.cpp   src/simulation.h
     src/simulation_shell.cpp src/simulation_shell.h src/simulationguard.h
     src/telemetrycache.h src/sensorincarnation.h src/telemetrybroker.h src/telemetryservice.cpp src/telemetryservice.h
@@ -163,6 +163,7 @@ add_executable(centurion
     src/notify.cpp       src/notify.h
     src/firstrunwizard.cpp src/firstrunwizard.h
 )
+add_executable(centurion src/main.cpp ${CENTURION_GUI_SOURCES})
 if(CENTURION_RUN_CLANG_TIDY)
     add_custom_target(clang-tidy
         COMMAND ${CENTURION_RUN_CLANG_TIDY} -quiet -p ${CMAKE_BINARY_DIR} "${CMAKE_CURRENT_SOURCE_DIR}/src/.*\\.cpp$"
@@ -339,6 +340,13 @@ if(CENTURION_BUILD_TESTS)
     add_executable(centurion-telemetrycache-test tests/telemetrycache_test.cpp src/telemetrycache.h)
     target_link_libraries(centurion-telemetrycache-test PRIVATE Threads::Threads)
     add_test(NAME telemetrycache COMMAND centurion-telemetrycache-test)
+    add_executable(centurion-hometab-test tests/hometab_test.cpp ${CENTURION_GUI_SOURCES})
+    target_link_libraries(centurion-hometab-test PRIVATE $<TARGET_PROPERTY:centurion,LINK_LIBRARIES>)
+    target_compile_definitions(centurion-hometab-test PRIVATE
+        $<TARGET_PROPERTY:centurion,COMPILE_DEFINITIONS> CENTURION_HOME_TEST)
+    add_test(NAME hometab COMMAND centurion-hometab-test)
+    add_test(NAME sensorlifetime COMMAND centurion-hometab-test --sensor-lifetime)
+    set_tests_properties(hometab sensorlifetime PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-telemetryservice-test tests/telemetryservice_test.cpp src/telemetryservice.cpp src/telemetryservice.h)
     target_link_libraries(centurion-telemetryservice-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-telemetryservice-test PRIVATE QT_NO_KEYWORDS)
