@@ -78,6 +78,10 @@ struct MotionHistory {
     /// The curtain's drapes, one colour per screen column, and the drapes a wipe uncovers them from.
     std::array<QRgb, 12> drapes{}, drapesFrom{};
     double curtain = 1;
+    // Bottom-edge colour changes launch a wave from the hinge towards the space bar.
+    std::array<QRgb, 16> edgeColors{};
+    std::array<double, 16> waveAge{}, wavePower{};
+    bool edgeReady = false, edgeMoving = false;
     bool curtainFromRight = false;
     std::optional<QPointF> focus;
     QPointF direction;

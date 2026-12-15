@@ -373,6 +373,33 @@ int main() {
     const auto spill = screenFrame(keyboard, edgeImage, LiveMode::ScreenEdge);
     check(qRed(key(spill, 6, 0)) > 245 && qRed(key(spill, 6, 5)) < 130,
           "bottom-edge colours spill from the hinge and fade with keyboard depth");
+    QImage bars(64, 36, QImage::Format_RGB32);
+    bars.fill(qRgb(60, 8, 8));
+    for (int y = 30; y < 36; ++y)
+        for (int x = 0; x < 64; ++x) bars.setPixelColor(x, y, Qt::black);
+    MotionHistory glow;
+    const auto dimEdge = screenFrame(keyboard, bars, LiveMode::ScreenEdge, &glow);
+    check(qRed(key(dimEdge, 6, 0)) > 140, "the active edge above a black bar lifts dim colours");
+    bars.fill(Qt::blue);
+    const auto crest = screenFrame(keyboard, bars, LiveMode::ScreenEdge, &glow);
+    for (int i = 0; i < 8; ++i) tail = screenFrame(keyboard, bars, LiveMode::ScreenEdge, &glow);
+    check(qRed(key(crest, 6, 0)) > 200 && qRed(key(crest, 6, 5)) < 100 && qRed(key(tail, 6, 5)) > 200,
+          "a complementary pulse travels from hinge to space bar");
+    for (int i = 0; i < 6; ++i) tail = screenFrame(keyboard, bars, LiveMode::ScreenEdge, &glow);
+    check(!glow.edgeMoving && tail == screenFrame(keyboard, bars, LiveMode::ScreenEdge),
+          "the edge pulse settles and stops requesting frames");
+    bars.fill(qRgb(48, 8, 8));
+    const auto cloth = screenFrame(keyboard, bars, LiveMode::SceneCurtain);
+    check(qRed(key(cloth, 0, 0)) > 145 && qRed(key(cloth, 1, 0)) < 120,
+          "dim fabric keeps bright ridges and dark folds");
+    bars.fill(Qt::black);
+    for (int y = 0; y < 36; ++y)
+        for (int x = 32; x < 64; ++x) bars.setPixelColor(x, y, Qt::white);
+    const auto silhouette = screenFrame(keyboard, bars, LiveMode::ShadowTheatre);
+    check(qGreen(key(silhouette, 7, 2)) > 160 && qBlue(key(silhouette, 7, 2)) > 180
+          && qRed(key(silhouette, 8, 2)) > 240 && qBlue(key(silhouette, 2, 2)) < 40,
+          "a cool rim separates a dark silhouette from the warm light");
+
     MotionHistory focusPull;
     image.fill(Qt::gray);
     for (int y = 0; y < 36; ++y)

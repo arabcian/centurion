@@ -533,6 +533,9 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
             tile->setToolTip(!modeAvailable(mode) && usesAudio(mode) ? tr("Needs parec and a playback monitor.")
                              : !modeAvailable(mode) && usesScreen(mode) ? tr("Needs X11 or Wayland screen capture support.")
                              : !access_.granted() ? tr("Unlock keyboard lighting to choose an effect.")
+                             : mode == Mode::ScreenEdge ? tr("The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.")
+                             : mode == Mode::SceneCurtain ? tr("Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.")
+                             : mode == Mode::ShadowTheatre ? tr("Bright objects glow amber. Turquoise outlines trace the dark side of silhouettes on per-key keyboards.")
                              : QString());
         }
         // Why a whole group is unavailable, where it shows.
@@ -946,7 +949,7 @@ void ReactiveLighting::screenImage(const QImage &image) {
 void ReactiveLighting::renderScreen() {
     if (captured_.isNull() || !frameDue()) return;
     const bool animated = rotateColors_ || mode_ == Mode::MotionEmbers || mode_ == Mode::PanCompass || mode_ == Mode::SceneCurtain
-        || mode_ == Mode::DepthOfField;
+        || (mode_ == Mode::ScreenEdge && motion_.edgeMoving) || mode_ == Mode::DepthOfField;
     if (!screenDirty_ && !animated) return;
     motion_.seconds = frameSeconds();
     auto frame = lighting::screenFrame(layout_, captured_, mode_, &motion_, paletteTurns());
