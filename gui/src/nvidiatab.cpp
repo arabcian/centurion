@@ -6,6 +6,7 @@
 #include "nvidiatab.h"
 #include "vfcoveragehistory.h"
 #include "vflive.h"
+#include "vfshape.h"
 #include "profilediff.h"
 #include "trialbar.h"
 #include "privileged.h"
@@ -14,7 +15,6 @@
 #include "experimentalui.h"
 #include "vfcurvewidget.h"
 #include <QPointer>
-#include <QRegularExpression>
 #include <QElapsedTimer>
 #include <QMenu>
 #include <QFormLayout>
@@ -1853,20 +1853,17 @@ void NvidiaTab::readVoltage() {
         if (job != voltageJob_) return;
         voltageJob_ = nullptr;
         if (!liveButton_->isChecked() || !nvml_) return;
-        static const QRegularExpression graphics(QStringLiteral(
-            R"((?:^|\n)\s*Graphics\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*mV\b)"));
-        const auto text = QString::fromLatin1(job->readAllStandardOutput());
-        const double mv = graphics.match(text).captured(1).toDouble();
+        const auto mv = vfshape::graphicsMillivolts(QString::fromLatin1(job->readAllStandardOutput()));
         const auto mhz = nvml_->clock(0).value_or(0);
-        if (!ok || started.elapsed() > 1500 || mv < 100 || mv > 2000 || !mhz) {
+        if (!ok || started.elapsed() > 1500 || !mv || !mhz) {
             ++voltageFailures_;
             updateClock(false);
             return;
         }
         voltageFailures_ = 0;
         clock_->setText(QStringLiteral("Clock: %1 MHz").arg(mhz));
-        vf_->setLivePoints({QPointF(mv, mhz)});
-        liveLabel_->setText(tr("%1 MHz · measured %2 mV").arg(mhz).arg(mv,0,'f',1));
+        vf_->setLivePoints({QPointF(*mv, mhz)});
+        liveLabel_->setText(tr("%1 MHz · measured %2 mV").arg(mhz).arg(*mv,0,'f',1));
     };
     connect(job, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus status) {
         finish(status == QProcess::NormalExit && !code);
@@ -1891,23 +1888,11 @@ void NvidiaTab::probeClock() {
         probeBtn_->setEnabled(true);
         probeResult_->setText(code == 3 ? tr("Clocks unstable · retry") : tr("CUDA measurement unavailable"));
         if (code) return;
-        QVector<double> gaps;
-        int large = 0;
         const auto output = job->readAllStandardOutput();
-        for (const auto &line : output.split('\n')) {
-            const auto pair = line.simplified().split(' ');
-            if (pair.size() != 2) continue;
-            const double reported = pair[0].toDouble(), effective = pair[1].toDouble();
-            if (!(reported > 0 && effective > 0 && effective <= 10000)) continue;
-            const double gap = 100 * (reported - effective) / reported;
-            gaps.append(gap);
-            if (gap >= 5) ++large;
-        }
-        if (gaps.size() < 4) return;
-        std::sort(gaps.begin(), gaps.end());
-        const double median = (gaps[gaps.size()/2] + gaps[(gaps.size()-1)/2])/2;
-        probeResult_->setText((large*4 >= gaps.size()*3 ? tr("Possible stretching · gap %1%") : tr("SM gap %1%"))
-                              .arg(median,0,'f',1));
+        const auto probe = vfshape::summarizeProbe(output);
+        if (!probe.valid()) return;
+        probeResult_->setText((probe.stretching() ? tr("Possible stretching · gap %1%") : tr("SM gap %1%"))
+                              .arg(probe.median,0,'f',1));
         log(tr("Reported / effective SM clock (MHz), accepted samples") + "\n" +
             QString::fromLatin1(output.trimmed()));
     };
@@ -1980,44 +1965,13 @@ void NvidiaTab::shapeCurve(int mode) {
     QVector<QPointF> result;
     int anchor = 0;
     const auto preview = [&] {
-        result = original;
         const int goal = target->value();
-        const qint64 uv = qRound64(mv->value()*1000);
-        anchor = int(std::min_element(volts.cbegin(),volts.cend(),[uv](qint64 a,qint64 b) {
-            return std::abs(a-uv) < std::abs(b-uv);
-        }) - volts.cbegin());
-        bool valid = true, deep = false;
-        if (smooth) {
-            // One symmetric pass from immutable inputs. Preserve endpoints of each run.
-            for (int i=1; i+1<n; ++i) {
-                if (!selected.contains(i-1) || !selected.contains(i) || !selected.contains(i+1)) continue;
-                const double span = double(volts[i+1]-volts[i-1]);
-                if (span <= 0) continue;
-                const double t = (volts[i]-volts[i-1])/span;
-                const double line = std::lerp(original[i-1].y(),original[i+1].y(),t);
-                result[i].setY(std::round(std::lerp(original[i].y(),line,width->value()/100.)));
-            }
-        } else {
-            const int start = std::max(0,anchor-width->value()-1);
-            for (int i=0; i<anchor; ++i) {
-                if (i <= start) {
-                    if (original[i].y() > goal) valid = false;
-                    continue;
-                }
-                const double t = double(volts[i]-volts[start])/std::max<qint64>(1,volts[anchor]-volts[start]);
-                const double eased = t*t*(3-2*t);
-                result[i].setY(std::round(std::lerp(original[start].y(),double(goal),eased)));
-            }
-            for (int i=anchor; i<n; ++i) result[i].setY(goal);
-            if (goal+compensation > 4000) valid = false;
-        }
-        int changed = 0;
-        for (int i=0; i<n; ++i) {
-            if (original[i] != result[i]) ++changed;
-            const double delta = result[i].y()-base[i].y();
-            if (delta < MIN_OFFSET || delta > MAX_OFFSET || result[i].y() < 0) valid = false;
-            if (delta < -1000) deep = true;
-        }
+        const auto shaped = vfshape::shape(mode, original, base, volts, selected, qRound64(mv->value()*1000),
+                                           goal, width->value(), compensation, MIN_OFFSET, MAX_OFFSET);
+        result = shaped.points;
+        anchor = shaped.anchor;
+        const int changed = shaped.changed;
+        const bool valid = shaped.valid, deep = shaped.deep;
         plot->setPoints(result);
         plot->fitAxes();
         QString text = tr("Dashed: current draft · solid: preview · %1 changed points").arg(changed);
@@ -2089,32 +2043,9 @@ void NvidiaTab::compareCurves() {
     const auto project = [&](const QString &name) -> QVector<QPointF> {
         QFile f(PROFILES_DIR + '/' + name + ".json");
         if (!f.open(QIODevice::ReadOnly) || f.size() > 256*1024) return {};
-        const auto data = QJsonDocument::fromJson(f.read(256*1024+1)).object();
-        if (!data.value("curve_deltas").isObject()) return {};
-        for (const auto &key : {QStringLiteral("flatten_mhz"), QStringLiteral("flatten_from")}) {
-            const auto field = data.value(key);
-            if (!field.isUndefined() && !field.isNull() && field.toInt(-1) < 0) return {};
-        }
-        const auto deltas = data.value("curve_deltas").toObject();
-        const int flat = data.value("flatten_mhz").toInt();
-        const int from = data.value("flatten_from").toInt(-1);
-        if (flat < 0 || flat > 4000 || (flat && (from < 0 || from > ids.last()))) return {};
-        QVector<QPointF> result = base;
-        for (auto it=deltas.begin(); it!=deltas.end(); ++it) {
-            bool ok;
-            const int point = it.key().toInt(&ok);
-            if (!ok || !ids.contains(point) || QString::number(point) != it.key()) return {};
-        }
-        for (int i=0; i<ids.size(); ++i) {
-            auto v = deltas.value(QString::number(ids[i]));
-            bool ok = true;
-            const qint64 delta = v.isUndefined() ? 0 : v.isString() ? v.toString().toLongLong(&ok) : v.toInteger(LLONG_MAX);
-            if (!ok || delta < -2000000 || delta > 1000000) return {};
-            const int y = flat && ids[i]>=from ? flat : int(base[i].y())+floorDiv(delta,1000);
-            if (y < 0 || y-base[i].y() < MIN_OFFSET || y-base[i].y() > MAX_OFFSET) return {};
-            result[i].setY(y);
-        }
-        return result;
+        const auto document = QJsonDocument::fromJson(f.read(256*1024+1));
+        if (!document.isObject()) return {};
+        return vfshape::projectProfile(document.object(), base, ids, MIN_OFFSET, MAX_OFFSET);
     };
     const auto refresh = [&] {
         const auto first = project(a->currentData().toString()), second = project(b->currentData().toString());
