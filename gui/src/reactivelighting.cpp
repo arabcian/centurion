@@ -439,7 +439,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     }
     root->addLayout(galleries);
     if (waylandSession()) {
-        auto *captureNote = new QLabel(tr("Screen effects start only when selected. Your desktop may mute notifications while the screen is shared."), page);
+        auto *captureNote = new QLabel(tr("The last active effect resumes at launch. Screen effects use screen sharing. Your desktop may mute notifications while the screen is shared."), page);
         captureNote->setWordWrap(true);
         captureNote->setProperty("role", QStringLiteral("muted"));
         root->addWidget(captureNote);
@@ -606,9 +606,6 @@ void ReactiveLighting::restoreSaved() {
     const auto *saved = std::find_if(std::begin(ModeNames), std::end(ModeNames),
                                      [&](const auto &entry) { return name == QLatin1String(entry.second); });
     if (saved == std::end(ModeNames) || saved->first == Mode::Off || mode_ != Mode::Off) return;
-    // The Wayland capture session counts as screen sharing, even with a saved permission.
-    // Start it only on an explicit choice so opening Centurion cannot activate desktop DND.
-    if (usesScreen(saved->first) && waylandSession()) return;
     saved_ = saved->first;
     restoreAttempts_ = RestoreRetries + 1;
     // No unlock needed: only the stream is authorized (startHelper). Where pkexec refuses it, the effect

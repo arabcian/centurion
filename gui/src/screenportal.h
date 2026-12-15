@@ -8,9 +8,7 @@
 // so the desktop's chooser appears only the first time, or when the desktop no longer accepts the
 // token (a monitor that is gone, permissions withdrawn: the portal then asks as usual).
 //
-// The pictures come from the session's PipeWire remote through `gst-launch-1.0 pipewiresrc`, in
-// the way audio comes from `parec`: the child inherits the remote's file descriptor, scales to
-// Width x Height and writes raw frames to its standard output.
+// Read the portal remote directly with libpipewire or through the GStreamer child process.
 //
 // The portal calls go over a D-Bus connection of this object's own, not the application's shared one.
 // The portal keeps a granted screen under the app id of the connection that asked, and a connection's
@@ -28,6 +26,7 @@
 #include <QProcess>
 #include <QVariantMap>
 #include <functional>
+#include <memory>
 
 class ScreenPortal : public QObject, protected QDBusContext {
     Q_OBJECT
@@ -38,7 +37,7 @@ public:
     explicit ScreenPortal(QObject *parent = nullptr);
     ~ScreenPortal() override;
 
-    /// gst-launch-1.0 is installed (cheap: a PATH lookup).
+    /// A native reader or gst-launch-1.0 is available.
     static bool toolFound();
     /// Checks without blocking whether GStreamer's pipewiresrc element is installed (gst-inspect-1.0, at most 8 s)
     /// and calls `done` with the answer in `context`'s thread; not at all once `context` is gone.
@@ -86,5 +85,6 @@ private:
     QHash<QString, Reply> pending_;
     QDBusUnixFileDescriptor remote_;
     QProcess process_;
+    std::unique_ptr<QObject> nativeCapture_;
     QByteArray partialFrame_, errors_;
 };

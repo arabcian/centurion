@@ -187,8 +187,10 @@ int main(int argc, char **argv) {
         const Effects effects{relaunched.liveEffectsPage(&page)};
         relaunched.restoreSaved();
         auto *off = effects.page->findChild<QPushButton *>(QStringLiteral("liveOff"));
-        check(off && !off->isEnabled() && effects.current() == "Off" && saved() == "screen",
-              "Wayland launch leaves the saved screen effect inactive without scheduling a restore");
+        check(off && off->isEnabled() && effects.current() == "Off" && saved() == "screen",
+              "Wayland schedules the saved screen effect for restore");
+        effects.choose("Off");
+        check(saved() == "off", "Off cancels the Wayland restore");
         settings.remove(QStringLiteral("lighting/live_mode"));
         settings.sync();
         qputenv("XDG_SESSION_TYPE", "x11");

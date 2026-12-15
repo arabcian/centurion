@@ -1,5 +1,9 @@
 #include "screenportal.h"
 #include "consolelog.h"
+#include <QSaveFile>
+#ifdef CENTURION_NATIVE_PIPEWIRE
+#include "pipewirecapture.h"
+#endif
 
 #include <QDBusArgument>
 #include <QDBusConnection>
@@ -66,10 +70,13 @@ QString loadToken() {
 void saveToken(const QString &token) {
     const QString path = ScreenPortal::tokenPath();
     QDir().mkpath(QFileInfo(path).absolutePath());
-    QFile file(path);
-    if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
-    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);  // before the token is written
-    file.write(token.toUtf8());
+    QSaveFile file(path);
+    const QByteArray bytes = token.toUtf8();
+    if (!file.open(QIODevice::WriteOnly)
+        || !file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)
+        || file.write(bytes) != bytes.size() || !file.commit())
+        consolelog::append(consolelog::Kind::Warning, QStringLiteral("screen portal"),
+                           QStringLiteral("Could not save the screen permission for next launch."));
 }
 
 // A request that failed as a call (no portal, a D-Bus error) carries the error text; one the desktop
@@ -127,14 +134,23 @@ QDBusConnection &ScreenPortal::bus() {
     return bus_;
 }
 
+static bool nativeReader() {
+#ifdef CENTURION_NATIVE_PIPEWIRE
+    return qEnvironmentVariable("CENTURION_SCREEN_BACKEND") != QStringLiteral("gst");
+#else
+    return false;
+#endif
+}
+
 bool ScreenPortal::toolFound() {
+    if (nativeReader()) return true;
     return !QStandardPaths::findExecutable(QStringLiteral("gst-launch-1.0")).isEmpty();
 }
 
 void ScreenPortal::checkPlugin(QObject *context, std::function<void(bool)> done) {
     const QString inspect = QStandardPaths::findExecutable(QStringLiteral("gst-inspect-1.0"));
     // Without gst-inspect the element cannot be checked here; gst-launch reports it when it is missing.
-    if (inspect.isEmpty()) {
+    if (nativeReader() || inspect.isEmpty()) {
         QTimer::singleShot(0, context, [done] { done(true); });
         return;
     }
@@ -211,6 +227,7 @@ void ScreenPortal::stop() {
     for (auto it = pending_.cbegin(); it != pending_.cend(); ++it)
         bus.disconnect(Service, it.key(), RequestIface, QStringLiteral("Response"), this, ResponseSlot);
     pending_.clear();
+    nativeCapture_.reset();
     if (process_.state() != QProcess::NotRunning) {
         process_.kill();
         process_.waitForFinished(500);
@@ -316,6 +333,20 @@ void ScreenPortal::openRemote(uint node) {
 
 void ScreenPortal::launch(uint node) {
     const int fd = remote_.fileDescriptor();
+#ifdef CENTURION_NATIVE_PIPEWIRE
+    if (nativeReader()) {
+        auto capture = std::make_unique<PipeWireCapture>();
+        capture->frame = [this](const QImage &image) { Q_EMIT frame(image); };
+        capture->ended = [this] { fail(tr("Screen capture ended.")); };
+        if (!capture->start(fd, node)) {
+            fail(tr("Could not start PipeWire screen capture."));
+            return;
+        }
+        nativeCapture_ = std::move(capture);
+        state_ = State::Streaming;
+        return;
+    }
+#endif
     process_.setProgram(QStandardPaths::findExecutable(QStringLiteral("gst-launch-1.0")));
     // Scale first (the picture is large), then convert: BGRx is QImage::Format_RGB32 byte for byte.
     process_.setArguments({QStringLiteral("-q"), QStringLiteral("pipewiresrc"), QStringLiteral("fd=%1").arg(fd),
