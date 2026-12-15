@@ -177,6 +177,22 @@ int main(int argc, char **argv) {
     // under the offscreen platform has none; the Wayland portal case below sets its own environment.
     qputenv("XDG_SESSION_TYPE", "x11");
     qunsetenv("CENTURION_SCREEN_BACKEND");
+    {
+        qputenv("XDG_SESSION_TYPE", "wayland");
+        settings.setValue(QStringLiteral("lighting/live_mode"), QStringLiteral("screen"));
+        settings.sync();
+        LightingAccess launchAccess;
+        ReactiveLighting relaunched(launchAccess);
+        QWidget page;
+        const Effects effects{relaunched.liveEffectsPage(&page)};
+        relaunched.restoreSaved();
+        auto *off = effects.page->findChild<QPushButton *>(QStringLiteral("liveOff"));
+        check(off && !off->isEnabled() && effects.current() == "Off" && saved() == "screen",
+              "Wayland launch leaves the saved screen effect inactive without scheduling a restore");
+        settings.remove(QStringLiteral("lighting/live_mode"));
+        settings.sync();
+        qputenv("XDG_SESSION_TYPE", "x11");
+    }
     qputenv("CENTURION_TEST_LIGHTING_DIR", testDirectory.toUtf8());
     script("parec", R"(#!/usr/bin/python3
 import os, pathlib, sys, time
