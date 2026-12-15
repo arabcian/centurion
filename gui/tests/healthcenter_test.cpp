@@ -1,0 +1,328 @@
+// Health Center checks (HC01 … HC55) over fixtures: a fake sysfs / procfs tree and hand-made records.
+// No hardware, root or GPU is touched; no command runs (Sources.commands is filled by hand).
+#include "../src/healthcenter.h"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDebug>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTemporaryDir>
+
+#define CHECK(expr) do { if (!(expr)) { qCritical() << "FAILED" << #expr << "line" << __LINE__; return 1; } } while (false)
+
+using diag::Level;
+namespace hc = healthcenter;
+
+static bool has(const diag::Report &r, Level l, const QString &needle) {
+    for (const diag::Finding &f : r.findings) if (f.level == l && (f.title + f.detail).contains(needle)) return true;
+    return false;
+}
+
+static void put(const QString &root, const QString &path, const QByteArray &data) {
+    QDir().mkpath(QFileInfo(root + path).absolutePath());
+    QFile f(root + path);
+    f.open(QIODevice::WriteOnly);
+    f.write(data);
+}
+
+static diagsrc::LogLine line(qint64 t, const QString &boot, quint64 seq, const QString &level, const QString &kind, const QString &title,
+                             const QString &text = {}, const QJsonObject &fields = {}) {
+    diagsrc::LogLine l;
+    l.time = QDateTime::fromSecsSinceEpoch(t).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    l.boot = boot;
+    l.seq = seq;
+    l.level = level;
+    l.kind = kind;
+    l.title = title;
+    l.text = text.isEmpty() ? title : text;
+    l.fields = fields;
+    return l;
+}
+
+int main(int argc, char **argv) {
+    QTemporaryDir tmp;
+    CHECK(tmp.isValid());
+    qputenv("XDG_DATA_HOME", tmp.path().toUtf8());
+    qputenv("XDG_STATE_HOME", tmp.path().toUtf8());
+    QCoreApplication app(argc, argv);
+    const QString root = tmp.path() + QStringLiteral("/root");
+    const qint64 now = QDateTime(QDate(2026, 12, 1), QTime(12, 0)).toSecsSinceEpoch();
+    const QString bootA = QStringLiteral("aaaaaaaa-1111-2222-3333-444444444444"), bootB = QStringLiteral("bbbbbbbb-1111-2222-3333-444444444444");
+
+    // Every registered check builds a report with its own code from empty sources, and never says "no problem"
+    // where nothing could be read: a smoke test over the whole registry.
+    hc::Sources empty;
+    empty.now = now;
+    empty.root = root;
+    empty.currentBoot = bootA;
+    QStringList seen;
+    for (const hc::Feature &f : hc::features()) {
+        const QString code = QLatin1String(f.code);
+        CHECK(!seen.contains(code));
+        seen << code;
+        const diag::Report r = hc::report(code, empty);
+        if (r.code != code || r.findings.isEmpty()) { qCritical() << "FAILED report" << code; return 1; }
+    }
+    CHECK(seen.size() == 50);  // 55 proposals: 8, 48, 49, 50 and 54 are behaviours, not reports
+    CHECK(hc::report(QStringLiteral("HC99"), empty).code.isEmpty());
+    CHECK(hc::opsFor(QStringLiteral("HC03")) == QStringList{QStringLiteral("boots")});
+    CHECK(hc::opsFor(QStringLiteral("HC07")).isEmpty());
+
+    // Feature 9: grades.
+    CHECK(hc::evidenceStrength(1.0, 10, 3, true, true).grade == QStringLiteral("Strong"));
+    CHECK(hc::evidenceStrength(0.2, 1, 3600, false, false).grade == QStringLiteral("Weak"));
+
+    // Configuration differences: scalars and lists as sets; "t" and "boot" are not settings.
+    {
+        const QJsonObject a{{"kernel", "6.17.1"}, {"pci", QJsonArray{"10de:28e0", "8086:7a70"}}, {"t", 1}};
+        const QJsonObject b{{"kernel", "6.18.0"}, {"pci", QJsonArray{"8086:7a70", "10ec:8168"}}, {"t", 2}, {"boot", "x"}};
+        const QStringList d = hc::configDiff(a, b);
+        CHECK(d.size() == 2);
+        CHECK(d.join(QLatin1Char('\n')).contains(QStringLiteral("6.17.1 → 6.18.0")));
+        CHECK(d.join(QLatin1Char('\n')).contains(QStringLiteral("added 10ec:8168")));
+        CHECK(d.join(QLatin1Char('\n')).contains(QStringLiteral("removed 10de:28e0")));
+        CHECK(hc::configDiff(a, a).isEmpty());
+    }
+
+    // Least squares.
+    {
+        double s = 0, i = 0;
+        CHECK(hc::linearFit({{0, 1}, {1, 3}, {2, 5}}, &s, &i) && std::abs(s - 2) < 1e-9 && std::abs(i - 1) < 1e-9);
+        CHECK(!hc::linearFit({{1, 1}, {1, 2}, {1, 3}}, &s, &i));
+        CHECK(!hc::linearFit({{0, 1}, {1, 2}}, &s, &i));
+    }
+
+    // Feature 49: related alerts are summed up inside the window; a higher severity is shown at once.
+    {
+        hc::AlertState st;
+        CHECK(hc::alertDue(st, QStringLiteral("k"), 1, 1000));
+        CHECK(!hc::alertDue(st, QStringLiteral("k"), 1, 1100));
+        CHECK(!hc::alertDue(st, QStringLiteral("k"), 0, 1150));
+        CHECK(st.suppressed == 2);
+        CHECK(hc::alertDue(st, QStringLiteral("k"), 2, 1200));
+        CHECK(!hc::alertDue(st, QStringLiteral("k"), 2, 1300));
+        CHECK(hc::alertDue(st, QStringLiteral("k"), 1, 1200 + 301));
+    }
+
+    // Feature 1: a D3cold failure followed by a lost GPU in one boot, two minutes apart: one group, explained.
+    hc::Sources src = empty;
+    src.events << line(now - 3600, bootA, 1, QStringLiteral("error"), QStringLiteral("d3cold"), QStringLiteral("dGPU failed to leave D3cold"))
+               << line(now - 3590, bootA, 2, QStringLiteral("critical"), QStringLiteral("xid"), QStringLiteral("Xid 79: GPU has fallen off the bus"),
+                       QStringLiteral("NVRM: Xid (PCI:0000:01:00): 79, pid=1234, name=Xorg, GPU has fallen off the bus."), QJsonObject{{"code", 79}, {"pci", "0000:01:00"}})
+               << line(now - 1800, bootB, 3, QStringLiteral("critical"), QStringLiteral("xid"), QStringLiteral("Xid 79: GPU has fallen off the bus"),
+                       QStringLiteral("NVRM: Xid (PCI:0000:01:00): 79, pid=999, name=kwin_wayland, GPU has fallen off the bus."), QJsonObject{{"code", 79}, {"pci", "0000:01:00"}});
+    {
+        const auto cl = hc::clusters(src.events, 120);
+        CHECK(cl.size() == 2);
+        CHECK(cl.first().lines.size() == 2);
+        const diag::Report r = hc::report(QStringLiteral("HC01"), src);
+        CHECK(has(r, Level::Attention, QStringLiteral("D3cold")));
+    }
+
+    // Feature 7: the two Xid 79 lines differ only in pid and process name: one family. Feature 3: in two boots.
+    {
+        const diag::Report fam = hc::report(QStringLiteral("HC07"), src);
+        CHECK(!fam.tables.isEmpty() && fam.tables.first().rows.size() == 2);
+        src.bootsFetched = true;
+        src.boots = QJsonArray{QJsonObject{{"boot", bootA}, {"start", double(now - 7200)}, {"duration", 3600.0}, {"state", "unclean"}},
+                               QJsonObject{{"boot", bootB}, {"start", double(now - 3000)}, {"duration", 1500.0}, {"state", "running"}}};
+        const diag::Report rec = hc::report(QStringLiteral("HC03"), src);
+        CHECK(has(rec, Level::Attention, QStringLiteral("2 boots")));
+        // Feature 12: both losses are recovery episodes that ended with the GPU lost.
+        CHECK(has(hc::report(QStringLiteral("HC12"), src), Level::Attention, QStringLiteral("2 episode")));
+    }
+
+    // Feature 46/50: the unified view and its report carry the raw record and the note.
+    {
+        src.notes.insert(src.events.at(1).key(), QJsonObject{{"status", "Investigating"}, {"note", "reseated the GPU"}});
+        const QString text = hc::unifiedIncident(src.events.at(1), src);
+        CHECK(text.contains(QStringLiteral("fallen off the bus")) && text.contains(QStringLiteral("reseated the GPU")));
+        const diag::Report r = hc::incidentExport(src.events.at(1), src);
+        CHECK(r.code == QStringLiteral("HC50") && r.raw == text);
+    }
+
+    // Feature 6: a fix recorded before the second loss did not stop it.
+    {
+        hc::Sources f = src;
+        f.current = QJsonObject{{"kernel", "6.18.0"}};
+        f.notes = QJsonObject{{f.events.at(1).key(), QJsonObject{{"status", "Resolved"}, {"verify", QJsonObject{{"t", double(now - 2400)}, {"kernel", "6.18.0"}}}}}};
+        CHECK(has(hc::report(QStringLiteral("HC06"), f), Level::Attention, QStringLiteral("seen again 1 time")));
+        f.notes = QJsonObject{{f.events.at(1).key(), QJsonObject{{"status", "Monitoring"}, {"verify", QJsonObject{{"t", double(now - 1000)}, {"kernel", "6.17.0"}}}}}};
+        CHECK(has(hc::report(QStringLiteral("HC06"), f), Level::Review, QStringLiteral("no longer in effect")));
+    }
+
+    // Feature 4: a reference that differs from now, with faults since.
+    {
+        hc::Sources f = src;
+        f.stores.insert(QStringLiteral("stable-reference"), QJsonObject{{"t", double(now - 86400)}, {"kernel", "6.17.0"}, {"governor", "powersave"}});
+        f.current = QJsonObject{{"kernel", "6.18.0"}, {"governor", "powersave"}, {"epp", "performance"}};
+        const diag::Report r = hc::report(QStringLiteral("HC04"), f);
+        CHECK(has(r, Level::Review, QStringLiteral("1 setting(s) differ")) || has(r, Level::Review, QStringLiteral("differ")));
+        CHECK(r.tables.first().rows.size() == 1);  // "epp" is not in the reference: not compared
+    }
+
+    // Feature 5: a fake tree with a CPU sensor but no fan, no RAPL, no PSI.
+    {
+        put(root, QStringLiteral("/sys/class/hwmon/hwmon0/name"), "k10temp\n");
+        put(root, QStringLiteral("/sys/class/hwmon/hwmon0/temp1_input"), "45000\n");
+        put(root, QStringLiteral("/proc/sys/kernel/dmesg_restrict"), "0\n");
+        hc::Sources c = empty;
+        c.stores.insert(QStringLiteral("monitor"), QJsonObject{{"kernel_ok", true}});
+        const hc::Coverage cov = hc::coverage(c);
+        CHECK(cov.total >= 10 && cov.running >= 2 && cov.blocked.contains(QStringLiteral("Fan speed")) && !cov.blocked.contains(QStringLiteral("CPU temperature")));
+        CHECK(!cov.blocked.contains(QStringLiteral("Boot history")));  // not requested here
+        CHECK(has(hc::report(QStringLiteral("HC05"), c), Level::Unknown, QStringLiteral("checks can run")));
+        CHECK(hc::overviewLine(c).contains(QStringLiteral("Diagnostic coverage")));
+    }
+
+    // Feature 44: an impossible reading is flagged; a frozen CPU sensor under changing power too.
+    {
+        put(root, QStringLiteral("/sys/class/hwmon/hwmon1/name"), "acpitz\n");
+        put(root, QStringLiteral("/sys/class/hwmon/hwmon1/temp1_input"), "200000\n");
+        hc::Sources s = empty;
+        QJsonArray samples;
+        for (int i = 0; i < 80; ++i) samples.append(QJsonObject{{"t", double(now - 800 + i * 10)}, {"cpu_c", 55.0}, {"pkg_w", 5.0 + (i % 2) * 30}});
+        s.flight = QJsonObject{{"boot", bootA}, {"interval", 10}, {"samples", samples}};
+        const diag::Report r = hc::report(QStringLiteral("HC44"), s);
+        CHECK(has(r, Level::Review, QStringLiteral("impossible")));
+        CHECK(has(r, Level::Review, QStringLiteral("cpu_c stayed at one value")));
+    }
+
+    // Feature 26: 2 GiB a day on a 100 GiB disk with 10 GiB left: about 5 days.
+    {
+        hc::Sources s = empty;
+        QJsonArray samples;
+        const double gib = 1073741824.0;
+        for (int i = 0; i < 8; ++i)
+            samples.append(QJsonObject{{"t", double(now - (7 - i) * 86400)}, {"fs", QJsonArray{QJsonObject{{"mount", "/"}, {"size", 100 * gib}, {"used", (76 + 2 * i) * gib}}}}});
+        s.stores.insert(QStringLiteral("fs-usage"), QJsonObject{{"samples", samples}});
+        CHECK(has(hc::report(QStringLiteral("HC26"), s), Level::Attention, QStringLiteral("about 5 days")));
+    }
+
+    // Feature 23: a process growing 100 MiB an hour for 12 hours; a restarted one (new start time) is another series.
+    {
+        hc::Sources s = empty;
+        QJsonArray samples;
+        for (int i = 0; i < 72; ++i)
+            samples.append(QJsonObject{{"t", double(now - (71 - i) * 600)}, {"boot", "aaaaaaaa"},
+                                       {"procs", QJsonArray{QJsonObject{{"pid", 42}, {"start", 100}, {"comm", "leaky"}, {"rss_kb", double(200 + i * 1000 / 6) * 1024}},
+                                                            QJsonObject{{"pid", 43}, {"start", i < 36 ? 100 : 5000}, {"comm", "steady"}, {"rss_kb", 300.0 * 1024}}}}});
+        s.stores.insert(QStringLiteral("rss-history"), QJsonObject{{"samples", samples}});
+        const diag::Report r = hc::report(QStringLiteral("HC23"), s);
+        CHECK(has(r, Level::Review, QStringLiteral("leaky grew")));
+        CHECK(!has(r, Level::Review, QStringLiteral("steady")));
+    }
+
+    // Feature 21: a system-wide kill and a cgroup kill told apart.
+    {
+        hc::Sources s = empty;
+        s.kernel << line(now - 100, bootA, 0, QStringLiteral("error"), QStringLiteral("kernel"), QString(),
+                         QStringLiteral("oom-kill:constraint=CONSTRAINT_NONE,nodemask=(null),cpuset=/,mems_allowed=0,global_oom,task_memcg=/user.slice,task=firefox,pid=4242,uid=1000"))
+                 << line(now - 100, bootA, 0, QStringLiteral("error"), QStringLiteral("kernel"), QString(),
+                         QStringLiteral("Out of memory: Killed process 4242 (firefox) total-vm:9000kB, anon-rss:2048000kB, file-rss:0kB"))
+                 << line(now - 50, bootA, 0, QStringLiteral("error"), QStringLiteral("kernel"), QString(),
+                         QStringLiteral("Memory cgroup out of memory: Killed process 777 (node) total-vm:100kB, anon-rss:512000kB, file-rss:0kB"));
+        const diag::Report r = hc::report(QStringLiteral("HC21"), s);
+        CHECK(has(r, Level::Review, QStringLiteral("whole system ran out of memory 1 time")));
+        CHECK(has(r, Level::Info, QStringLiteral("1 kill(s) were a cgroup")));
+    }
+
+    // Feature 13: a driver lost and a link that trained down after sleep.
+    {
+        const QJsonObject before{{"pci", QJsonObject{{"0000:01:00.0", QJsonObject{{"driver", "nvidia"}, {"link", "16.0 GT/s PCIe x8"}, {"id", "10de:28e0"}}},
+                                                     {"0000:02:00.0", QJsonObject{{"driver", "nvme"}, {"id", "144d:a80a"}}}}}};
+        const QJsonObject after{{"pci", QJsonObject{{"0000:01:00.0", QJsonObject{{"driver", "nvidia"}, {"link", "2.5 GT/s PCIe x8"}, {"id", "10de:28e0"}}},
+                                                    {"0000:02:00.0", QJsonObject{{"driver", ""}, {"id", "144d:a80a"}}}}}};
+        const QStringList d = hc::sleepDiff(before, after);
+        CHECK(d.size() == 2);
+        CHECK(hc::limitsDiff(QJsonObject{{"profile", "balanced"}}, QJsonObject{{"profile", "performance"}}).size() == 1);
+    }
+
+    // Feature 15: a holder that wakes the dGPU every 10 minutes is a regular repeat.
+    {
+        hc::Sources s = empty;
+        QJsonArray wakes;
+        for (int i = 0; i < 6; ++i) wakes.append(QJsonObject{{"t", double(now - i * 600)}, {"holders", "conky"}});
+        wakes.append(QJsonObject{{"t", double(now - 50000)}, {"holders", ""}});
+        s.stores.insert(QStringLiteral("dgpu"), QJsonObject{{"wakes", wakes}});
+        CHECK(has(hc::report(QStringLiteral("HC15"), s), Level::Review, QStringLiteral("conky wakes the dGPU regularly")));
+    }
+
+    // Feature 42: a gauge jump is left out of the trend.
+    {
+        hc::Sources s = empty;
+        QJsonArray cap;
+        for (int i = 0; i < 30; ++i)
+            cap.append(QJsonObject{{"d", QDate(2026, 10, 1).addDays(i).toString(Qt::ISODate)}, {"full", i == 15 ? 50.0 : 60.0 - i * 0.01}, {"design", 70.0}});
+        s.stores.insert(QStringLiteral("battery"), QJsonObject{{"capacity", cap}});
+        const diag::Report r = hc::report(QStringLiteral("HC42"), s);
+        CHECK(has(r, Level::Info, QStringLiteral("sudden jump")));
+    }
+
+    // Feature 43: deep sleep drains less than s2idle with the dGPU awake.
+    {
+        hc::Sources s = empty;
+        for (int i = 0; i < 3; ++i) {
+            s.sleeps << QJsonObject{{"start", double(now - 100000 + i * 20000)}, {"end", double(now - 100000 + i * 20000 + 8 * 3600)}, {"mode", "deep"},
+                                    {"energy_before", 60.0}, {"energy_after", 59.0}, {"full", 60.0}, {"dgpu_before", "suspended"}};
+            s.sleeps << QJsonObject{{"start", double(now - 40000 + i * 9000)}, {"end", double(now - 40000 + i * 9000 + 8 * 3600)}, {"mode", "s2idle"},
+                                    {"energy_before", 60.0}, {"energy_after", 48.0}, {"full", 60.0}, {"dgpu_before", "active"}};
+        }
+        CHECK(has(hc::report(QStringLiteral("HC43"), s), Level::Review, QStringLiteral("Mode: s2idle")));
+    }
+
+    // Feature 34: pw-top batch output, two iterations; the last one counts.
+    {
+        hc::Sources s = empty;
+        s.commands.insert(QStringLiteral("pw-top"),
+                          QStringLiteral("S   ID  QUANT   RATE    WAIT    BUSY   W/Q   B/Q  ERR FORMAT           NAME\n"
+                                         "R   30   1024  48000   0.1ms   0.1ms  0.01  0.01    0                  Dummy-Driver\n"
+                                         "S   ID  QUANT   RATE    WAIT    BUSY   W/Q   B/Q  ERR FORMAT           NAME\n"
+                                         "R   30   1024  48000   0.1ms   0.1ms  0.01  0.01    7 S32LE 2 48000   alsa_output.pci\n"));
+        CHECK(has(hc::report(QStringLiteral("HC34"), s), Level::Review, QStringLiteral("7 XRUN")));
+    }
+
+    // Feature 51: another device at the same PCI address starts its own history.
+    {
+        hc::Sources s = empty;
+        const auto dev = [](const char *id) { return QJsonArray{QJsonObject{{"bus", "pci"}, {"addr", "0000:02:00.0"}, {"id", id}, {"sub", "0:0"}, {"driver", "nvme"}}}; };
+        s.stores.insert(QStringLiteral("driver-bindings"), QJsonObject{{"boots", QJsonArray{QJsonObject{{"boot", "x"}, {"t", double(now - 9000)}, {"devices", dev("144d:a80a")}},
+                                                                                            QJsonObject{{"boot", "y"}, {"t", double(now - 100)}, {"devices", dev("15b7:5030")}}}}});
+        const diag::Report r = hc::report(QStringLiteral("HC51"), s);
+        CHECK(!r.tables.isEmpty() && r.tables.first().rows.size() == 1);
+    }
+
+    // Feature 39/41 folding: each sample once; per 5-W bin.
+    {
+        QJsonObject trend;
+        const QJsonArray s{QJsonObject{{"t", double(now)}, {"pkg_w", 22.0}, {"cpu_c", 70.0}, {"fan", QJsonArray{3000}}},
+                           QJsonObject{{"t", double(now + 10)}, {"pkg_w", 24.0}, {"cpu_c", 72.0}}};
+        hc::foldThermal(trend, s);
+        hc::foldThermal(trend, s);  // again: nothing new
+        const QJsonObject bin = trend.value(QStringLiteral("days")).toObject().begin().value().toObject().value(QStringLiteral("20")).toObject();
+        CHECK(bin.value(QStringLiteral("n")).toInt() == 2 && bin.value(QStringLiteral("c")).toDouble() == 142 && bin.value(QStringLiteral("fan")).toInt() == 3000);
+    }
+
+    // Stores: saved owner-only and read back; an unreadable store is not overwritten.
+    {
+        CHECK(hc::saveStore(QStringLiteral("presets"), QJsonObject{{"items", QJsonArray{}}}).isEmpty());
+        CHECK(hc::savePreset({QStringLiteral("Morning"), {QStringLiteral("HC05"), QStringLiteral("H01"), QStringLiteral("rm -rf")}}).isEmpty());
+        const auto p = hc::presets();
+        CHECK(p.size() == 1 && p.first().codes == (QStringList{QStringLiteral("HC05"), QStringLiteral("H01")}));
+        CHECK(!hc::savePreset({QStringLiteral("x"), {QStringLiteral("nope")}}).isEmpty());
+        CHECK(hc::deletePreset(QStringLiteral("Morning")).isEmpty() && hc::presets().isEmpty());
+        put(QString(), hc::storePath(QStringLiteral("maintenance")), "{not json");
+        CHECK(!hc::addMaintenance(QStringLiteral("fans"), QStringLiteral("2026-11-01"), QString()).isEmpty());
+        QFile::remove(hc::storePath(QStringLiteral("maintenance")));
+        CHECK(hc::addMaintenance(QStringLiteral("fans"), QStringLiteral("2026-11-01"), QStringLiteral("cleaned")).isEmpty());
+        CHECK(!hc::addMaintenance(QStringLiteral("rocket"), QStringLiteral("2026-11-01"), QString()).isEmpty());
+        CHECK(!hc::addMaintenance(QStringLiteral("fans"), QStringLiteral("yesterday"), QString()).isEmpty());
+    }
+
+    qInfo() << "healthcenter: all checks passed";
+    return 0;
+}

@@ -32,13 +32,19 @@ QString saveJson(const QString &path, const QJsonObject &o);
 
 /// One saved log line. health.log: "<time>  boot=<UUID or legacy 8> seq=<n>  LEVEL KIND  title  |  text";
 /// kernel.log: "<time>  boot=<UUID or legacy 8> seq=<n>  LEVEL  [s.us] message" (kind and title empty).
+/// health.log format 2 appends "\t{"v":2, …}" to the text: the event's structured fields (pci, code,
+/// ts_us, cpu, bank …). Lines without it (format 1) still parse, with `fields` empty.
 struct LogLine {
     QString time, boot, level, kind, title, text;
     quint64 seq = 0;
     bool rotated = false;
+    QJsonObject fields;   // format 2 only: the structured fields, without "v"
     QString key() const { return boot + QLatin1Char('/') + QString::number(seq); }
 };
 std::optional<LogLine> parseLine(const QString &line);
+/// The format-2 suffix of a health.log line for `event` ("\t{"v":2,…}"), or empty when it has no
+/// structured field worth keeping. Only scalar fields with token names are kept; strings are capped.
+QString eventFieldsSuffix(const QJsonObject &event);
 enum class SavedLog { Health, Kernel, SceneTransactions };
 constexpr qsizetype SceneTransactionRecordLimit = 64 * 1024;
 QString savedLogPath(SavedLog source);

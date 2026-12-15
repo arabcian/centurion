@@ -63,17 +63,50 @@ diag::Report gpuMemory(const QJsonObject &evidence, const QStringList &gpus, con
 QStringList nvidiaGpus();
 
 // H17: classified events from health.log with their private status and note.
-struct Incident { diagsrc::LogLine line; QString status, note, edited; };
+inline constexpr int IncidentNoteLimit = 400;     // notes in incident-notes.json
+inline constexpr int IncidentListLimit = 400;     // newest incidents listed
+inline constexpr int IncidentArchiveLimit = 5000; // notes in incident-notes-archive.json
+struct Incident {
+    diagsrc::LogLine line;
+    QString status, note, edited;
+    bool reviewed = false;     // "reviewed" is kept apart from the status and from the event's severity
+    QString family;            // errorSignature()
+    QString device;            // incidentDevice(); empty when the record names none
+    QString reopenedFrom;      // the resolved incident of the same family and device this one reopens
+    QString previousNote;      // that incident's note
+};
+/// Newest first, at most IncidentListLimit.
 QList<Incident> incidents(const QList<diagsrc::LogLine> &events, const QJsonObject &notes);
 QJsonObject incidentNotes();
 QJsonObject incidentNote(const QString &key);
-QString saveIncident(const QString &key, const QString &status, const QString &note);
+int incidentNoteCount();
+/// Keeps the "reviewed" mark. Empty = saved, else the reason.
+/// `verify` (feature 6): the configuration when the incident was set to Monitoring or Resolved; kept while it stays
+/// in one of those, so the fix can be checked later (healthcenter HC06). Dropped when it goes back to New / Investigating.
+QString saveIncident(const QString &key, const QString &status, const QString &note, const QJsonObject &verify = {});
+QString deleteIncidentNote(const QString &key);
+/// Moves every Resolved note to incident-notes-archive.json (bounded, oldest dropped first).
+QString archiveResolvedIncidents(int *moved);
+/// Marks incidents reviewed (or not) without touching their status or note.
+QString setIncidentsReviewed(const QStringList &keys, bool reviewed);
+// Feature 7: error families. The text without what changes between occurrences (PIDs, process names,
+// addresses, timestamps, queue tags); the raw record is never changed.
+QString normalizedMessage(QString text);
+/// "<kind>:<10 hex>": the same fault on any boot, device or process.
+QString errorSignature(const diagsrc::LogLine &line);
+/// The device a record names (PCI address, nvme0, sda, usb 1-2), or empty.
+QString incidentDevice(const diagsrc::LogLine &line);
 QStringList incidentStatuses();
+/// "<boot>/<seq>" with the full boot_id UUID or, for lines of earlier releases, its first 8 hex digits.
+bool validIncidentKey(const QString &key);
 
 // H18: the category's checks merged into one report.
 /// `shortLabel`: a few words for a button ("GPU / display").
 struct TriageCategory { QString key; const char *label; QStringList checks; const char *shortLabel; };
 QList<TriageCategory> triageCategories();
+/// B10: how one check of a triage ended. Only Completed and Problem checks examined their part.
+enum class TriageOutcome { Completed, Problem, Unreachable, Failed };
+TriageOutcome triageOutcome(const diag::Report &check);
 diag::Report triage(const QString &label, const QList<diag::Report> &checks);
 
 // S04 helper, kept for the PCIe pages: the "TOTAL_ERR_COR: 14" line of an aer_dev_* file.

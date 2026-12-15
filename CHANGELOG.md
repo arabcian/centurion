@@ -43,6 +43,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Health: the navigation group headings (Start, Problems, Hardware, …) use the accent colour in the experimental UI.
 
 ### Added
+- Health Center (docs/HEALTH_CENTER_FEATURES.md): 50 read-only checks under Health → Investigations grouped into
+  Incidents, Diagnostics, Hardware Health, Power & Sleep, History and Maintenance (event correlation, pre-crash records,
+  recurring faults, coverage, fix verification, power limits, throttling reasons, sleep differences, memory / storage /
+  PCIe trends, kernel regressions, cooling trends and more), a background sampler with bounded local records, incident
+  reports, per-incident and per-family review, grouped alerts, check presets and a coverage line on the Overview. The
+  dGPU is never woken by these checks. Tested on fixtures, not on hardware.
 - Health → Runtime Diagnostics: storage and I/O (F2FS, diskstats, per-process writes), scheduler and IRQ placement (L3
   groups, PCI locality, suggested CPU lists), latency and wakeups, kernel capability baseline, USB reliability, Wi-Fi link
   and PipeWire XRUN reports with interval changes; privileged 4–10 s tracepoint captures in an isolated tracefs instance
@@ -148,6 +154,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   ~60 % fewer bytes allocated, same peak).
 
 ### Fixed
+- Health monitor: the kernel scan pages through more than 300 new records instead of dropping them, `/dev/kmsg`
+  overruns are reported as lost records, and health.log keeps the structured fields of each event (format 2; older lines
+  still read). Incident notes accept full boot UUIDs, show how full the note store is and can be deleted or archived.
+  Backup age counts only recognised archives. Investigation reports and the event timeline are built off the GUI thread.
+  The Overview keeps a finding's level when it is marked reviewed. Guided Triage no longer sums up unknown or failed
+  checks as clean.
 - Desktop notifications: a new message on a topic is posted as a new notification and the topic's previous one is
   closed, instead of replacing it in place (`replaces_id`). Plasma marks a notification with action buttons that timed
   out as expired in its history without telling the sender, and a replacement inherited that state: it went to the

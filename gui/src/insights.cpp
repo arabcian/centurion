@@ -20,12 +20,15 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
+#include <QThreadPool>
 #include <QScrollArea>
 #include <QSet>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 
@@ -212,6 +215,20 @@ QStringList capabilities() {
     }
     o << QString() << Insights::tr("A missing interface is not proof the hardware lacks that capability. Some files are only visible after driver load, and installed helpers may use a custom prefix.");
     return o;
+}
+
+void showIncident(QWidget *parent, const QString &title, const QJsonObject &event) {
+    // B6: the journal, flight ring and saved-log reads run on a worker. Only the newest request is shown:
+    // a slow earlier one that finishes later is dropped instead of covering the event asked for last.
+    static std::atomic<quint64> generation{0};
+    const quint64 mine = ++generation;
+    QPointer<QWidget> owner(parent);
+    QThreadPool::globalInstance()->start([owner, title, event, mine] {
+        const QStringList lines = incident(event, event.value(QStringLiteral("boot_id")).toString());
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [owner, title, lines, mine] {
+            if (owner && generation.load() == mine) show(owner, title, lines);
+        }, Qt::QueuedConnection);
+    });
 }
 
 QWidget *capabilityPage(QWidget *parent) {

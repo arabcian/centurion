@@ -238,57 +238,29 @@ fn mce_status_corrected(msg: &str) -> bool {
     u64::from_str_radix(hex.trim_start_matches("0x"), 16).is_ok_and(|s| s >> 63 & 1 == 1 && s >> 61 & 1 == 0)
 }
 
-/// Reads every /dev/kmsg record with seq > since. Err("EPERM") when the caller
-/// may not read the kernel log (kernel.dmesg_restrict).
-fn kmsg_events(since: u64) -> Result<(Vec<Value>, u64), String> {
-    let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open("/dev/kmsg").map_err(|e| if e.raw_os_error() == Some(libc::EPERM) || e.raw_os_error() == Some(libc::EACCES) { "EPERM".to_string() } else { format!("/dev/kmsg: {e}") })?;
-    let (mut out, mut last) = (Vec::new(), since);
-    let mut buf = vec![0u8; 8192];
-    loop {
-        match f.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                let rec = String::from_utf8_lossy(&buf[..n]);
-                let Some((head, body)) = rec.split_once(';') else { continue };
-                let mut h = head.split(',');
-                let _pri = h.next();
-                let Some(seq) = h.next().and_then(|s| s.parse::<u64>().ok()) else { continue };
-                let ts: u64 = h.next().and_then(|s| s.parse().ok()).unwrap_or(0);
-                last = last.max(seq);
-                if seq <= since { continue; }
-                let msg = body.lines().next().unwrap_or("");
-                if let Some(mut e) = classify(msg) {
-                    e["seq"] = json!(seq);
-                    e["ts_us"] = json!(ts);
-                    out.push(e);
-                }
-            }
-            Err(e) if e.raw_os_error() == Some(libc::EPIPE) => continue,  // record overwritten meanwhile
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(format!("/dev/kmsg: {e}")),
-        }
-    }
-    if out.len() > MAX_EVENTS { out.drain(..out.len() - MAX_EVENTS); }
-    Ok((out, last))
+/// What one pass over /dev/kmsg covered. `more`: the page filled up before the end of the buffer, so
+/// the cursor stops at the last record handed back and the caller asks again at once. `lost`: records
+/// the kernel overwrote before they were read (gaps in the sequence numbers after the cursor).
+/// `overrun`: the kernel reported EPIPE (a record was overwritten while it was being read).
+#[derive(Debug, Default, PartialEq)]
+struct Coverage { more: bool, lost: u64, overrun: bool }
+
+/// One parsed /dev/kmsg record: priority, sequence number, timestamp and body.
+struct KRecord<'a> { pri: u32, seq: u64, ts: u64, body: &'a str }
+
+fn open_kmsg() -> Result<std::fs::File, String> {
+    std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open("/dev/kmsg").map_err(|e| if e.raw_os_error() == Some(libc::EPERM) || e.raw_os_error() == Some(libc::EACCES) { "EPERM".to_string() } else { format!("/dev/kmsg: {e}") })
 }
 
-/// Whether the Kernel log keeps a record: every record of level warning or worse (level <= 4), and
-/// below that only what `classify` recognises as a hardware/driver fault. The NVIDIA driver prints
-/// "NVRM: Xid" below warning level, so a level filter alone dropped Xids that the Events list showed.
-fn klog_keeps(level: u32, first_line: &str) -> bool {
-    level <= 4 || classify(first_line).is_some()
-}
-
-/// Every kernel log record of level warning or worse (pri & 7 <= 4) with seq > since, plus the
-/// lower-level records `klog_keeps` lets through (reported as level 4: the saved format ends at
-/// WARN), continuation lines (leading space) folded into their record. Returns the newest
-/// MAX_KLOG records. Err("EPERM") when the kernel log is restricted.
-fn klog_records(since: u64) -> Result<(Vec<Value>, u64), String> {
-    let mut f = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open("/dev/kmsg").map_err(|e| if e.raw_os_error() == Some(libc::EPERM) || e.raw_os_error() == Some(libc::EACCES) { "EPERM".to_string() } else { format!("/dev/kmsg: {e}") })?;
-    let (mut out, mut last) = (Vec::new(), since);
+/// Reads records with seq > since and keeps what `keep` maps to a value, at most `cap` of them. The
+/// returned cursor covers exactly the records that were examined: when the page fills, it stops before
+/// the record that did not fit, so a later call with that cursor continues there and nothing is dropped.
+fn read_kmsg<R: Read>(f: &mut R, since: u64, cap: usize, mut keep: impl FnMut(&KRecord) -> Option<Value>)
+    -> Result<(Vec<Value>, u64, Coverage), String> {
+    let (mut out, mut last, mut cov) = (Vec::new(), since, Coverage::default());
+    // The first record not yet seen: seq 0 on a first pass, else the one after the cursor.
+    let mut expected = if since == 0 { 0 } else { since.saturating_add(1) };
     let mut buf = vec![0u8; 8192];
     loop {
         match f.read(&mut buf) {
@@ -300,30 +272,72 @@ fn klog_records(since: u64) -> Result<(Vec<Value>, u64), String> {
                 let Some(pri) = h.next().and_then(|s| s.parse::<u32>().ok()) else { continue };
                 let Some(seq) = h.next().and_then(|s| s.parse::<u64>().ok()) else { continue };
                 let ts: u64 = h.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                if seq < expected { last = last.max(seq); continue; }
+                if seq > expected { cov.lost = cov.lost.saturating_add(seq - expected); }
+                expected = seq.saturating_add(1);
+                if seq <= since { last = last.max(seq); continue; }
+                if let Some(v) = keep(&KRecord { pri, seq, ts, body }) {
+                    if out.len() >= cap {
+                        // Not consumed: the next page starts with this record.
+                        cov.more = true;
+                        last = seq - 1;
+                        break;
+                    }
+                    out.push(v);
+                }
                 last = last.max(seq);
-                if seq <= since || !klog_keeps(pri & 7, body.lines().next().unwrap_or("")) { continue; }
-                // Body: the message (may span several lines), then " KEY=value" dictionary
-                // lines (leading space) that dmesg does not print either.
-                let msg: String = body.lines().take_while(|l| !l.starts_with(' ')).collect::<Vec<_>>().join(" ⏎ ")
-                    .chars().take(1000).collect();
-                let msg = scrub(&msg);
-                out.push(json!({"seq": seq, "ts_us": ts, "level": (pri & 7).min(4), "msg": msg}));
             }
-            Err(e) if e.raw_os_error() == Some(libc::EPIPE) => continue,
+            Err(e) if e.raw_os_error() == Some(libc::EPIPE) => { cov.overrun = true; continue }  // record overwritten meanwhile
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(format!("/dev/kmsg: {e}")),
         }
     }
-    if out.len() > MAX_KLOG { out.drain(..out.len() - MAX_KLOG); }
-    Ok((out, last))
+    Ok((out, last, cov))
 }
 
-/// {"ok", "records", "last_seq", "boot_id"} or {"ok": false, "needs_root": true}.
+/// Reads /dev/kmsg records with seq > since, classified events only, one page of at most MAX_EVENTS.
+/// Err("EPERM") when the caller may not read the kernel log (kernel.dmesg_restrict).
+fn kmsg_events(since: u64) -> Result<(Vec<Value>, u64, Coverage), String> {
+    let mut f = open_kmsg()?;
+    read_kmsg(&mut f, since, MAX_EVENTS, |r| {
+        let msg = r.body.lines().next().unwrap_or("");
+        let mut e = classify(msg)?;
+        e["seq"] = json!(r.seq);
+        e["ts_us"] = json!(r.ts);
+        Some(e)
+    })
+}
+
+/// Whether the Kernel log keeps a record: every record of level warning or worse (level <= 4), and
+/// below that only what `classify` recognises as a hardware/driver fault. The NVIDIA driver prints
+/// "NVRM: Xid" below warning level, so a level filter alone dropped Xids that the Events list showed.
+fn klog_keeps(level: u32, first_line: &str) -> bool {
+    level <= 4 || classify(first_line).is_some()
+}
+
+/// Every kernel log record of level warning or worse (pri & 7 <= 4) with seq > since, plus the
+/// lower-level records `klog_keeps` lets through (reported as level 4: the saved format ends at
+/// WARN), continuation lines (leading space) folded into their record. One page of at most MAX_KLOG
+/// records. Err("EPERM") when the kernel log is restricted.
+fn klog_records(since: u64) -> Result<(Vec<Value>, u64, Coverage), String> {
+    let mut f = open_kmsg()?;
+    read_kmsg(&mut f, since, MAX_KLOG, |r| {
+        if !klog_keeps(r.pri & 7, r.body.lines().next().unwrap_or("")) { return None; }
+        // Body: the message (may span several lines), then " KEY=value" dictionary
+        // lines (leading space) that dmesg does not print either.
+        let msg: String = r.body.lines().take_while(|l| !l.starts_with(' ')).collect::<Vec<_>>().join(" ⏎ ")
+            .chars().take(1000).collect();
+        Some(json!({"seq": r.seq, "ts_us": r.ts, "level": (r.pri & 7).min(4), "msg": scrub(&msg)}))
+    })
+}
+
+/// {"ok", "records", "last_seq", "boot_id", "more", "lost", "overrun"} or {"ok": false, "needs_root": true}.
 pub fn klog(since: u64) -> Value {
     let boot_id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default().trim().to_owned();
     match klog_records(since) {
-        Ok((records, last)) => json!({"ok": true, "records": records, "last_seq": last, "boot_id": boot_id}),
+        Ok((records, last, cov)) => json!({"ok": true, "records": records, "last_seq": last, "boot_id": boot_id,
+            "more": cov.more, "lost": cov.lost, "overrun": cov.overrun}),
         Err(e) if e == "EPERM" => json!({"ok": false, "needs_root": true, "error": "the kernel log is restricted (kernel.dmesg_restrict=1)"}),
         Err(e) => json!({"ok": false, "error": e}),
     }
@@ -372,11 +386,12 @@ fn aer_counters() -> Vec<Value> {
     v
 }
 
-/// {"ok", "events", "last_seq", "boot_id", "aer"} or {"ok": false, "needs_root": true}.
+/// {"ok", "events", "last_seq", "boot_id", "aer", "more", "lost", "overrun"} or {"ok": false, "needs_root": true}.
 pub fn scan(since: u64) -> Value {
     let boot_id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default().trim().to_owned();
     match kmsg_events(since) {
-        Ok((events, last)) => json!({"ok": true, "events": events, "last_seq": last, "boot_id": boot_id, "aer": aer_counters()}),
+        Ok((events, last, cov)) => json!({"ok": true, "events": events, "last_seq": last, "boot_id": boot_id, "aer": aer_counters(),
+            "more": cov.more, "lost": cov.lost, "overrun": cov.overrun}),
         Err(e) if e == "EPERM" => json!({"ok": false, "needs_root": true, "error": "the kernel log is restricted (kernel.dmesg_restrict=1)"}),
         Err(e) => json!({"ok": false, "error": e}),
     }
@@ -397,6 +412,50 @@ mod tests {
         assert_eq!(aer_total(cor, "TOTAL_ERR_FATAL"), None);
         assert_eq!(aer_total("TOTAL_ERR_COR: unreadable\n", "TOTAL_ERR_COR"), None);
         assert_eq!(aer_total("TOTAL_ERR_COR: 18446744073709551616", "TOTAL_ERR_COR"), None);
+    }
+    /// /dev/kmsg as a sequence of reads: one record per read, or an error.
+    struct FakeKmsg(std::collections::VecDeque<Result<String, i32>>);
+    impl Read for FakeKmsg {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.0.pop_front() {
+                None => Err(std::io::Error::from(std::io::ErrorKind::WouldBlock)),
+                Some(Err(code)) => Err(std::io::Error::from_raw_os_error(code)),
+                Some(Ok(s)) => { buf[..s.len()].copy_from_slice(s.as_bytes()); Ok(s.len()) }
+            }
+        }
+    }
+    fn fake(seqs: &[u64]) -> FakeKmsg {
+        FakeKmsg(seqs.iter().map(|s| Ok(format!("3,{s},{},-;NVRM: Xid (PCI:0000:01:00): 79, pid=1, GPU has fallen off the bus.\n", s * 10))).collect())
+    }
+    fn all(r: &KRecord) -> Option<Value> { Some(json!(r.seq)) }
+    #[test]
+    fn kmsg_pages_without_dropping_records() {
+        // Five records, pages of two: every record arrives exactly once across the pages.
+        let mut got = Vec::new();
+        let mut since = 0;
+        loop {
+            let (page, last, cov) = read_kmsg(&mut fake(&[1, 2, 3, 4, 5]), since, 2, all).unwrap();
+            got.extend(page.iter().map(|v| v.as_u64().unwrap()));
+            assert_eq!(cov.lost, if since == 0 { 1 } else { 0 }, "seq 0 was never seen on the first pass");
+            since = last;
+            if !cov.more { break; }
+        }
+        assert_eq!(got, vec![1, 2, 3, 4, 5]);
+        assert_eq!(since, 5);
+    }
+    #[test]
+    fn kmsg_reports_overwritten_records() {
+        let mut k = fake(&[11, 12]);
+        k.0.push_front(Err(libc::EPIPE));
+        k.0.extend(fake(&[15]).0);
+        let (page, last, cov) = read_kmsg(&mut k, 10, 300, all).unwrap();
+        assert_eq!(page.len(), 3);
+        assert_eq!(last, 15);
+        assert_eq!(cov, Coverage { more: false, lost: 2, overrun: true });
+        // Records at or below the cursor are skipped and are not counted as lost.
+        let (page, _, cov) = read_kmsg(&mut fake(&[9, 10, 11]), 10, 300, all).unwrap();
+        assert_eq!(page.len(), 1);
+        assert_eq!(cov.lost, 0);
     }
     #[test]
     fn scrub_kernel_addresses() {

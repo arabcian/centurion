@@ -1,0 +1,46 @@
+#pragma once
+// Internals shared by the healthcenter*.cpp files.
+#include "healthcenter.h"
+
+#include <cmath>
+
+namespace healthcenter {
+
+QString tr(const char *s, const char *disambiguation = nullptr, int n = -1);
+/// Same boot: equal ids, or one is the 8-character short form of the other.
+inline bool sameBoot(const QString &a, const QString &b) {
+    if (a.isEmpty() || b.isEmpty()) return false;
+    return a == b || (a.size() == 8 && b.startsWith(a)) || (b.size() == 8 && a.startsWith(b));
+}
+/// diagsrc::read(root + path).
+QString rd(const QString &root, const QString &path, qint64 limit = 64 * 1024);
+/// A number read from root + path; NaN when missing or not a number.
+double num(const QString &root, const QString &path, bool *ok = nullptr);
+QStringList dirs(const QString &root, const QString &path, const QString &pattern = QStringLiteral("*"));
+QString when(qint64 secs);
+QString fmt(double v, int decimals = 1);
+/// The entries of a JSON array, newest (last) first.
+inline QList<QJsonValue> newestFirst(const QJsonArray &a) {
+    QList<QJsonValue> out;
+    out.reserve(a.size());
+    for (qsizetype i = a.size(); i-- > 0;) out << a.at(i);
+    return out;
+}
+/// Runs the optional commands a report reads (bounded, with timeouts); a report without one runs none.
+void readCommands(const QString &code, Sources &s);
+/// The run of one command: its stdout, empty when it is missing, failed or timed out.
+QString command(const QString &program, const QStringList &args, int timeoutMs = 3000);
+
+// Report groups (healthcenter_incidents.cpp, healthcenter_power.cpp, healthcenter_system.cpp).
+diag::Report incidentReport(const QString &code, const Sources &src);
+diag::Report powerReport(const QString &code, const Sources &src);
+diag::Report systemReport(const QString &code, const Sources &src);
+
+/// A report with code, title and about filled in.
+diag::Report make(const QString &code, const QString &about);
+/// Hours each boot of `boots` ran (unclean boots: at least a quarter hour), keyed by boot id.
+QHash<QString, double> bootHours(const QJsonArray &boots);
+/// The kernel.log lines of one boot between two times.
+QList<diagsrc::LogLine> kernelBetween(const QList<diagsrc::LogLine> &kernel, const QString &boot, qint64 from, qint64 to);
+
+}  // namespace healthcenter

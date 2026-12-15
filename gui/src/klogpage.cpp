@@ -1,4 +1,5 @@
 #include "klogpage.h"
+#include "monitorstatus.h"
 #include "consolelog.h"
 
 #include "diagsources.h"
@@ -394,11 +395,20 @@ void KlogPage::onReply(const QJsonObject &r, bool viaRoot) {
         if(n<=previous || n>seq) { info_->setText(tr("Malformed kernel log record; capture cursor not advanced.")); return; }
         previous=n;
     }
-    if (!persist(records,replyBoot)) return;
+    if (!persist(records,replyBoot)) { monitorstatus::noteKernelLog(false, 0, false); return; }
     lastSeq_ = std::max(lastSeq_,quint64(seq));
     Q_UNUSED(viaRoot);
+    // B2/B3: a full page is followed at once by the next one; overwritten records are a coverage gap.
+    const qint64 lost = std::max<qint64>(0, r.value(QStringLiteral("lost")).toInteger(0));
+    const bool overrun = r.value(QStringLiteral("overrun")).toBool();
+    monitorstatus::noteKernelLog(true, lost, overrun);
     updateInfo();
+    if (lost || overrun)
+        info_->setText(info_->text() + QStringLiteral(" · ") +
+            (lost ? tr("%n record(s) were overwritten by the kernel before they were read.", nullptr, int(std::min<qint64>(lost, 1 << 30)))
+                  : tr("The kernel log buffer overflowed while it was read; some records may be missing.")));
     render();
+    if (r.value(QStringLiteral("more")).toBool()) QTimer::singleShot(0, this, &KlogPage::capture);
 }
 
 QString KlogPage::logPath() {

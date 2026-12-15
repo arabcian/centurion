@@ -834,13 +834,19 @@ fn read_info(archive: &Path) -> Option<Value> {
 const IMAGE_EXT: &[&str] = &[".tar.gz.age", ".tar.zst.age", ".tar.xz.age", ".tar.gz", ".tar.zst", ".tar.xz"];
 
 /// `backup-YYYY-MM-DD[_HHMMSS][-iN].tar.<ext>[.age]` — the only names retention ever deletes.
-fn is_image_name(n: &str) -> bool {
+pub(crate) fn is_image_name(n: &str) -> bool {
     let Some(rest) = n.strip_prefix("backup-") else { return false };
     let Some(rest) = IMAGE_EXT.iter().find_map(|e| rest.strip_suffix(e)) else { return false };
     match rest.rfind("-i") {
         Some(p) => is_stamp(&rest[..p]) && !rest[p + 2..].is_empty() && rest[p + 2..].bytes().all(|c| c.is_ascii_digit()),
         None => is_stamp(rest),
     }
+}
+
+/// `centurion-config-YYYY-MM-DD_HHMMSS[-tag].tar.gz`, as `config_backup` names them.
+pub(crate) fn is_config_name(n: &str) -> bool {
+    let Some(rest) = n.strip_prefix("centurion-config-").and_then(|r| r.strip_suffix(".tar.gz")) else { return false };
+    rest.len() >= 17 && is_stamp(&rest[..17]) && (rest.len() == 17 || rest.as_bytes()[17] == b'-')
 }
 
 /// `YYYY-MM-DD` or `YYYY-MM-DD_HHMMSS`.
@@ -2034,6 +2040,10 @@ mod tests {
 
     #[test]
     fn increment_names() {
+        assert!(is_config_name("centurion-config-2026-10-29_142501.tar.gz"));
+        assert!(is_config_name("centurion-config-2026-10-29_142501-system-gentoo.tar.gz"));
+        assert!(!is_config_name("centurion-config-2026-10-29.tar.gz") && !is_config_name("notes.tar.gz"));
+        assert!(!is_config_name("centurion-config-2026-10-29_142501x.tar.gz"));
         assert!(is_image_name("backup-2026-10-29.tar.gz"));
         assert!(is_image_name("backup-2026-10-29_142501.tar.zst"));
         assert!(is_image_name("backup-2026-10-29_142501-i3.tar.zst"));

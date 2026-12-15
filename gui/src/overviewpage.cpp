@@ -2,6 +2,8 @@
 
 #include "advanceddiagnostics.h"
 #include "batterypage.h"
+#include "healthcenter.h"
+#include "monitorstatus.h"
 #include "dgpupage.h"
 #include "reportpreview.h"
 #include "sysinfo.h"
@@ -138,6 +140,11 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     sensorStatus_ = new QLabel;
     sensorStatus_->setTextFormat(Qt::PlainText); sensorStatus_->setWordWrap(true); sensorStatus_->setProperty("tone", "muted");
     heroLayout->addWidget(sensorStatus_);
+    coverage_ = new QLabel;
+    coverage_->setTextFormat(Qt::PlainText);
+    coverage_->setWordWrap(true);
+    coverage_->setProperty("tone", "muted");
+    heroLayout->addWidget(coverage_);
     sensorTimer_ = new QTimer(this);
     sensorTimer_->setInterval(1000);
     connect(sensorTimer_, &QTimer::timeout, this, [this] {
@@ -306,8 +313,14 @@ void OverviewPage::refresh() {
     // This also serves the tray and Home badge while hidden. Keep the
     // entire discovery + helper sequence under the same busy flag.
     QPointer<OverviewPage> self(this);
-    QThreadPool::globalInstance()->start([self] {
+    const QJsonObject monitor = monitorstatus::toJson();
+    QThreadPool::globalInstance()->start([self, monitor] {
         if (self.isNull()) return;
+        // Features 5 and 47: what the checks can cover, and what changed since the last check.
+        const QString coverage = healthcenter::overviewLine(healthcenter::overviewSources(monitor));
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, coverage] {
+            if (self) self->coverage_->setText(coverage);
+        }, Qt::QueuedConnection);
         QSettings st = guiSettings();
         QJsonArray dirs;
         // The same folders the Backup page uses; the system image is not read from "/".
@@ -408,16 +421,16 @@ void OverviewPage::updateCards() {
         if (id == QLatin1String("unclean") && level == kOk)
             seen = card.value(QStringLiteral("unclean")).toInt() == 0
                 && card.value(QStringLiteral("reviewed")).toInt() > 0;
+        // B8: the finding keeps its severity ("level"); being reviewed is a separate field. Only the
+        // summary, the badge and the suggested next step leave reviewed findings out.
         if (seen) {
             ++reviewed;
-            level = kOk;
-            card.insert(QStringLiteral("level"), level);
             card.insert(QStringLiteral("acknowledged"), true);
         } else if (level == kOk) ++normal;
         else if (level == kWatch) ++watch;
         else if (level == kAttention) ++attention;
         else ++unknown;
-        worst_ = std::max(worst_, level);
+        worst_ = std::max(worst_, seen ? int(kOk) : level);
         cards.append(card);
     }
     if (cards != shown_) {
@@ -451,6 +464,7 @@ void OverviewPage::showRecommendation(const QJsonArray &cards) {
     for (const QJsonValue &v : cards) {
         const QJsonObject c = v.toObject();
         const int level = c.value(QStringLiteral("level")).toInt(kNoData);
+        if (c.value(QStringLiteral("acknowledged")).toBool()) continue;
         if (level > highest) { selected = c; highest = level; }
     }
 
@@ -496,13 +510,15 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         const auto card = v.toObject();
         const int level = card.value(QStringLiteral("level")).toInt(kNoData);
         const int filter = areaFilter_->currentIndex();
-        if ((filter == 1 && level <= kOk) || (filter == 2 && level != kNoData)
+        const bool acknowledged = card.value(QStringLiteral("acknowledged")).toBool();
+        if ((filter == 1 && (level <= kOk || acknowledged)) || (filter == 2 && level != kNoData)
             || (filter == 3 && !card.value(QStringLiteral("acknowledged")).toBool())) continue;
         sorted.append(card);
     }
     empty_->setVisible(sorted.isEmpty() && !cards.isEmpty());
     const auto priority = [](const QJsonObject &card) {
         const int level = card.value(QStringLiteral("level")).toInt(kNoData);
+        if (card.value(QStringLiteral("acknowledged")).toBool()) return 0;
         return level > kOk ? level + 1 : (level == kNoData ? 1 : 0);
     };
     std::stable_sort(sorted.begin(), sorted.end(), [priority](const auto &a, const auto &b) {
@@ -527,8 +543,9 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         title->setWordWrap(true);
         title->setTextFormat(Qt::PlainText);
         head->addWidget(title, 1);
-        auto *tag = new QLabel(c.value(QStringLiteral("acknowledged")).toBool()
-                              ? tr("Reviewed") : levelWord(level));
+        const bool acknowledged = c.value(QStringLiteral("acknowledged")).toBool();
+        auto *tag = new QLabel(acknowledged && level > kOk ? tr("Reviewed · %1").arg(levelWord(level))
+                              : acknowledged ? tr("Reviewed") : levelWord(level));
         tag->setStyleSheet(QStringLiteral("color:%1;font-weight:600").arg(QString::fromLatin1(levelColor(level))));
         head->addWidget(tag);
         col->addLayout(head);
@@ -539,7 +556,7 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         col->addWidget(body);
         auto *buttons = new QHBoxLayout;
         buttons->addStretch(1);
-        if (level > kOk) {
+        if (level > kOk && !acknowledged) {
             auto *reviewed = new QPushButton(tr("Mark reviewed"));
             connect(reviewed, &QPushButton::clicked, this, [this, c] { markReviewed(c); });
             buttons->addWidget(reviewed);
@@ -721,7 +738,21 @@ QString OverviewPage::cardBody(const QJsonObject &c) {
             return tr("%1 of %2 drive(s) show wear or new media errors (%3; checked %4).").arg(caution).arg(disks).arg(name, date);
         return tr("%1 drive(s), no SMART warnings (checked %2).").arg(disks).arg(date);
     }
-    if (id == QLatin1String("backup")) return tr("Last backup %1 day(s) ago.").arg(c.value(QStringLiteral("age_days")).toInt());
+    if (id == QLatin1String("backup")) {
+        // Feature 53: the newest archive, and the newest one whose verification still matches the file.
+        QString text = tr("Last backup %1 day(s) ago.").arg(c.value(QStringLiteral("age_days")).toInt());
+        const QJsonObject v = c.value(QStringLiteral("verified")).toObject();
+        const QString when = QDateTime::fromString(v.value(QStringLiteral("when")).toString(), Qt::ISODate).toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+        if (c.value(QStringLiteral("newest_verified")).toBool())
+            text += QLatin1Char(' ') + tr("It was verified on %1.").arg(when);
+        else if (!v.isEmpty())
+            text += QLatin1Char(' ') + (v.value(QStringLiteral("ok")).toBool()
+                ? tr("Not verified yet; the last verified archive is %1 (%2).").arg(v.value(QStringLiteral("name")).toString(), when)
+                : tr("Not verified yet; verification of %1 FAILED (%2).").arg(v.value(QStringLiteral("name")).toString(), when));
+        else if (c.contains(QStringLiteral("newest")))
+            text += QLatin1Char(' ') + tr("No archive has a matching verification record.");
+        return text;
+    }
     if (id == QLatin1String("dgpu")) {
         return tr("Awake %1 % of the time today (%2 h).")
             .arg(QString::number(c.value(QStringLiteral("awake_pct")).toDouble(), 'f', 0))

@@ -1,5 +1,8 @@
 #include "insights.h"
 #include "healthtab.h"
+#include "monitorstatus.h"
+#include "healthsampler.h"
+#include <climits>
 #include "runtimehealth.h"
 #include "kernelwalltime.h"
 #include "backuppage.h"
@@ -38,6 +41,7 @@
 #include "toolcatalog.h"
 
 #include <QDateTime>
+#include <utility>
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -194,6 +198,7 @@ static QString pageAbout(const QString &key) {
 }
 
 HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
+    sampler_ = new HealthSampler(this);
     // A single, searchable navigation tree replaces nested tab bars. All original
     // functional pages remain; tool commands stay lazy until their page is opened.
     auto *outer = new QVBoxLayout(this);
@@ -660,8 +665,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
             ? QJsonDocument::fromJson(selected->data(0, Qt::UserRole).toByteArray()).object()
             : QJsonObject{};
         if (event.isEmpty()) return;
-        insights::show(this, tr("Hardware Incident Timeline"),
-                       insights::incident(event, event.value("boot_id").toString()));
+        insights::showIncident(this, tr("Hardware Incident Timeline"), event);
     });
     root->addLayout(filterRow);
 
@@ -925,6 +929,7 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
             QTimer::singleShot(0, this, &HealthTab::scan);
             return;
         }
+        monitorstatus::noteHelperFailure(QStringLiteral("health scan"), r.value(QStringLiteral("error")).toString());
         source_->setText(QStringLiteral("Scan failed: ") + r.value(QStringLiteral("error")).toString());
         scanWarning_->setText(tr("Kernel monitoring failed: %1").arg(r.value(QStringLiteral("error")).toString()));
         scanWarning_->setVisible(true);
@@ -933,6 +938,7 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
     }
     const auto reject = [this] {
         const auto error = tr("Kernel monitor returned invalid event data.");
+        monitorstatus::noteHelperFailure(QStringLiteral("health scan"), QStringLiteral("invalid event data"));
         source_->setText(error);
         scanWarning_->setText(error);
         scanWarning_->setVisible(true);
@@ -977,6 +983,12 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
         timer_->start(POLL_ROOT_MS);
     }
 
+    // B3: records the kernel overwrote before they were read are a gap in what was checked.
+    const qint64 lost = std::max<qint64>(0, r.value(QStringLiteral("lost")).toInteger(0));
+    const bool overrun = r.value(QStringLiteral("overrun")).toBool();
+    const bool more = r.value(QStringLiteral("more")).toBool() && saved;
+    monitorstatus::noteHelperOk();
+    monitorstatus::noteKernelScan(saved, lost, overrun);
     scanWarning_->setVisible(false);
     source_->setText(viaRoot
         ? tr("Kernel log is restricted (kernel.dmesg_restrict=1): read through pkexec every %1 min. "
@@ -984,6 +996,7 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
         : tr("Watching the kernel log directly (scans only when a relevant line appears)."));
 
     const bool changed = !ev.isEmpty() && ev.last().toObject().value(QStringLiteral("seq")).toInteger() > qint64(lastSeq_);
+    snapshotsThisScan_ = 0;
     int newBad = 0;
     bool newCritical = false;
     QString firstBad;
@@ -994,16 +1007,46 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
         if (!first_) Q_EMIT fault(e);
         const QString lvl = e.value(QStringLiteral("level")).toString();
         if (lvl == QLatin1String("critical") || lvl == QLatin1String("error")) {
-            if (lvl == QLatin1String("critical")) newCritical = true;
+            if (lvl == QLatin1String("critical")) {
+                newCritical = true;
+                captureSnapshot(e, bootId);
+            }
             if (!newBad++) firstBad = e.value(QStringLiteral("title")).toString();
         }
     }
     lastSeq_ = quint64(cursor);
 
+    // B2: the start-up history can span several pages; it is summed up once, after the last page.
+    if (first_) {
+        startupBad_ += newBad;
+        startupCritical_ = startupCritical_ || newCritical;
+        if (startupFirstBad_.isEmpty()) startupFirstBad_ = firstBad;
+        if (more) {
+            lastSeq_ = quint64(cursor);
+            QTimer::singleShot(0, this, &HealthTab::scan);
+            updateSummary();
+            return;
+        }
+        newBad = std::exchange(startupBad_, 0);
+        newCritical = std::exchange(startupCritical_, false);
+        firstBad = std::exchange(startupFirstBad_, QString());
+    }
     if (newBad) {
         const QString severity = newCritical ? notifyprefs::CRITICAL_LEVEL : notifyprefs::ERROR_LEVEL;
         if (first_) Q_EMIT alert(notifyprefs::KERNEL, severity, QStringLiteral("Health"), QStringLiteral("%1 hardware/driver error(s) since boot — see the Health tab.").arg(newBad));
-        else Q_EMIT alert(notifyprefs::KERNEL, severity, QStringLiteral("Health"), newBad == 1 ? firstBad : QStringLiteral("%1 new errors — %2").arg(newBad).arg(firstBad));
+        else if (healthcenter::alertDue(alertState_, QStringLiteral("kernel"), newCritical ? 2 : 1, QDateTime::currentSecsSinceEpoch())) {
+            const int earlier = std::exchange(pendingAlerts_, 0);
+            QString text = newBad == 1 ? firstBad : QStringLiteral("%1 new errors — %2").arg(newBad).arg(firstBad);
+            if (earlier) text += QStringLiteral(" (+%1 related in the last minutes)").arg(earlier);
+            Q_EMIT alert(notifyprefs::KERNEL, severity, QStringLiteral("Health"), text);
+        } else {
+            // Summed up: one notification when the quiet window ends.
+            pendingAlerts_ += newBad;
+            if (!pendingTimer_) {
+                pendingTimer_ = true;
+                QTimer::singleShot(300 * 1000, this, &HealthTab::flushPendingAlerts);
+            }
+        }
     }
     first_ = false;
 
@@ -1029,6 +1072,10 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
     if (!saved) {
         scanWarning_->setText(logInfo_->text());
         scanWarning_->setVisible(true);
+    } else if (lost || overrun) {
+        scanWarning_->setText(lost ? tr("The kernel overwrote %n log record(s) before Centurion could read them; events in that range may be missing.", nullptr, int(std::min<qint64>(lost, INT_MAX)))
+                                   : tr("The kernel log buffer overflowed while it was being read; some events may be missing."));
+        scanWarning_->setVisible(true);
     }
     updateSummary();
     if (changed) applyDayFilter();
@@ -1036,6 +1083,28 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
         refreshDays();
         overview_->scheduleRefresh();
     }
+    if (more) QTimer::singleShot(0, this, &HealthTab::scan);
+}
+
+void HealthTab::flushPendingAlerts() {
+    pendingTimer_ = false;
+    if (!pendingAlerts_) return;
+    const int n = std::exchange(pendingAlerts_, 0);
+    alertState_.lastShown = QDateTime::currentSecsSinceEpoch();
+    Q_EMIT alert(notifyprefs::KERNEL, notifyprefs::ERROR_LEVEL, QStringLiteral("Health"),
+                 QStringLiteral("%1 more related hardware/driver error(s) in the last minutes — see the Health tab.").arg(n));
+}
+
+void HealthTab::captureSnapshot(const QJsonObject &event, const QString &bootId) {
+    // Now (the samples before it) and once more two minutes later (the samples after it); the second
+    // capture replaces the first. The ring is read on a worker. At most a few per scan.
+    if (++snapshotsThisScan_ > 3) return;
+    if (sampler_) sampler_->persistNow();  // the pressure minutes before it, too
+    const auto capture = [event, bootId] {
+        QThreadPool::globalInstance()->start([event, bootId] { healthcenter::captureIncidentSnapshot(event, bootId); });
+    };
+    capture();
+    QTimer::singleShot(130 * 1000, this, capture);
 }
 
 void HealthTab::addEvent(const QJsonObject &e, const QString &bootId) {
@@ -1777,6 +1846,8 @@ void HealthTab::populateHistory(const diagsrc::LogTail &tail) {
                             {QStringLiteral("level"), level}, {QStringLiteral("text"), raw},
                             {QStringLiteral("boot_id"), it->boot},
                             {QStringLiteral("wall_ms"), double(recordedAt.toMSecsSinceEpoch())}};
+        for (auto f = it->fields.constBegin(); f != it->fields.constEnd(); ++f)
+            if (!e.contains(f.key())) e.insert(f.key(), f.value());  // format 2: pci, code, ts_us …
         if (!diagnostichistory::fullBoot(it->boot.toStdString()).empty())
             e.insert(QStringLiteral("seq"), qint64(it->seq));
         auto *item = new QTreeWidgetItem({it->time.left(16),
@@ -1987,8 +2058,7 @@ void HealthTab::eventMenu(const QPoint &pos) {
         if (!saved.isEmpty()) {
             menu.addAction(tr("Explain this event"), this, [this, saved] { explainEvent(saved); });
             menu.addAction(tr("Hardware Incident Timeline…"), this, [this, saved] {
-                insights::show(this, tr("Hardware Incident Timeline"),
-                               insights::incident(saved, saved.value("boot_id").toString()));
+                insights::showIncident(this, tr("Hardware Incident Timeline"), saved);
             });
         }
         menu.addAction(tr("Copy saved record"), this, [record = it->toolTip(3)] {
@@ -2003,7 +2073,7 @@ void HealthTab::eventMenu(const QPoint &pos) {
     menu.addAction(tr("Explain this event"), this, [this, e] { explainEvent(e); });
     menu.addAction(tr("Show in kernel log"), this, [this, e] { showInKlog(e); });
     menu.addAction(tr("Hardware Incident Timeline…"), this, [this, e] {
-        insights::show(this, tr("Hardware Incident Timeline"), insights::incident(e, e.value("boot_id").toString()));
+        insights::showIncident(this, tr("Hardware Incident Timeline"), e);
     });
     menu.addAction(tr("Copy event and explanation"), this, [e] {
         QTextBrowser tmp;
@@ -2050,13 +2120,14 @@ bool HealthTab::persist(const QJsonArray &ev, const QString &bootId) {
         for (QString *field : {&title, &message}) {
             field->replace(QLatin1Char('\n'), QStringLiteral(" ⏎ "));
             field->replace(QLatin1Char('\r'), QStringLiteral(" ⏎ "));
+            field->replace(QLatin1Char('\t'), QLatin1Char(' '));  // a tab starts the format-2 fields
         }
-        lines << QStringLiteral("%1  boot=%2 seq=%3  %4 %5  %6  |  %7")
+        lines << QStringLiteral("%1  boot=%2 seq=%3  %4 %5  %6  |  %7%8")
                      .arg(QDateTime::fromMSecsSinceEpoch(eventMs).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")))
                      .arg(savedBoot_).arg(seq)
                      .arg(e.value(QStringLiteral("level")).toString().toUpper(), -8)
                      .arg(e.value(QStringLiteral("kind")).toString().toUpper(), -6)
-                     .arg(title, message);
+                     .arg(title, message, diagsrc::eventFieldsSuffix(e));
     }
     if (lines.isEmpty()) return true;
     const QByteArray bytes = (lines.join(QLatin1Char('\n')) + QLatin1Char('\n')).toUtf8();

@@ -10,6 +10,7 @@
 // the kernel log is restricted (dmesg_restrict=1) it falls back to a slow
 // pkexec poll. New critical events reach the tray as a notification.
 // Above the list, a 30-day chart of the saved events per day and kind; a click shows that day only.
+#include "healthcenter.h"
 #include "healthrefresh.h"
 #include <QDateTime>
 namespace diagsrc { struct LogTail; }
@@ -197,6 +198,18 @@ private:
     quint64 savedCaptureSeq_ = 0;  // kernel cursor whose batch reached the saved log
     bool first_ = true, needsRoot_ = false, busy_ = false;
     int unreviewed_ = 0;
+    int startupBad_ = 0;          // error/critical events of the start-up pages not yet announced
+    bool startupCritical_ = false;
+    QString startupFirstBad_;
+    // Feature 49: related alerts within five minutes are summed up; a higher severity is shown at once.
+    healthcenter::AlertState alertState_;
+    int pendingAlerts_ = 0;
+    bool pendingTimer_ = false;
+    int snapshotsThisScan_ = 0;
+    class HealthSampler *sampler_ = nullptr;
+    void flushPendingAlerts();
+    // Feature 2: flight samples around a critical event are copied into a lasting record.
+    void captureSnapshot(const QJsonObject &event, const QString &bootId);
     QString lastRootXid_;  // latest earlier Xid, evidence only (never a proven cause)
     QString lastRootXidPci_, lastRootXidBoot_;
     double lastRootXidUs_ = 0;

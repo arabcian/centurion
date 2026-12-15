@@ -5,6 +5,7 @@
 #include "../src/componentreports.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -202,6 +203,74 @@ int main(int argc, char **argv) {
 
         const auto list = ad::incidents({*health, *kernel}, ad::incidentNotes());
         CHECK(list.size() == 1 && list.first().status == QStringLiteral("Monitoring"));
+
+        // B1: the full boot_id UUID that health.log writes today is a valid key; the legacy form still is.
+        const QString full = QStringLiteral("12345678-1234-4567-89ab-123456789abc/42");
+        CHECK(ad::validIncidentKey(full) && ad::validIncidentKey(QStringLiteral("12345678/42")));
+        CHECK(!ad::validIncidentKey(QStringLiteral("12345678-1234/42")) && !ad::validIncidentKey(QStringLiteral("12345678-1234-4567-89ab-123456789abc/")));
+        CHECK(ad::saveIncident(full, QStringLiteral("Investigating"), QStringLiteral("full id")).isEmpty());
+        CHECK(ad::incidentNote(full).value(QStringLiteral("note")).toString() == QStringLiteral("full id"));
+        // A note saved under the legacy key is found for the same event written with the full id.
+        CHECK(ad::saveIncident(QStringLiteral("aaaabbbb/7"), QStringLiteral("Monitoring"), QStringLiteral("legacy")).isEmpty());
+        CHECK(ad::incidentNote(QStringLiteral("aaaabbbb-1234-4567-89ab-123456789abc/7")).value(QStringLiteral("note")).toString() == QStringLiteral("legacy"));
+
+        // B9: format-2 lines keep the structured fields; format-1 lines still parse.
+        const QJsonObject xid{{"kind", "xid"}, {"level", "critical"}, {"title", "Xid 79"}, {"text", "NVRM: Xid"}, {"code", 79},
+                              {"pci", "0000:01:00"}, {"ts_us", 12345678}, {"seq", 9}, {"Bad Key", 1}, {"nested", QJsonObject{}}};
+        const QString suffix = diagsrc::eventFieldsSuffix(xid);
+        CHECK(suffix.startsWith(QLatin1Char('\t')) && !suffix.contains(QStringLiteral("Bad Key")) && !suffix.contains(QStringLiteral("nested")));
+        const auto v2 = diagsrc::parseLine(QStringLiteral("2026-11-20 10:00:00  boot=123abcde seq=44  CRITICAL XID     Xid 79: off the bus  |  NVRM: Xid (PCI:0000:01:00): 79") + suffix);
+        CHECK(v2 && v2->text == QStringLiteral("NVRM: Xid (PCI:0000:01:00): 79"));
+        CHECK(v2->fields.value(QStringLiteral("code")).toInt() == 79 && v2->fields.value(QStringLiteral("pci")).toString() == QStringLiteral("0000:01:00"));
+        CHECK(v2->fields.value(QStringLiteral("ts_us")).toInteger() == 12345678 && !v2->fields.contains(QStringLiteral("v")));
+        CHECK(health->fields.isEmpty());
+        CHECK(diagsrc::eventFieldsSuffix(QJsonObject{{"kind", "oops"}, {"title", "t"}}).isEmpty());
+
+        // Feature 7: occurrences that differ only in PID, process, address or timestamp are one family.
+        diagsrc::LogLine a{QStringLiteral("2026-11-20 10:00:00"), QStringLiteral("b1"), QStringLiteral("error"), QStringLiteral("xid"), QStringLiteral("Xid 13"),
+                           QStringLiteral("NVRM: Xid (PCI:0000:01:00): 13, pid=4242, name=game.exe, Graphics Exception at 0xffff88812345"), 1};
+        diagsrc::LogLine b = a;
+        b.seq = 2; b.boot = QStringLiteral("b2");
+        b.text = QStringLiteral("NVRM: Xid (PCI:0000:01:00): 13, pid=77, name=other, Graphics Exception at 0xffff88899999");
+        diagsrc::LogLine c = a;
+        c.title = QStringLiteral("Xid 31");
+        c.text = QStringLiteral("NVRM: Xid (PCI:0000:01:00): 31, pid=1, name=x, MMU Fault");
+        CHECK(ad::errorSignature(a) == ad::errorSignature(b) && ad::errorSignature(a) != ad::errorSignature(c));
+        CHECK(ad::errorSignature(a).startsWith(QStringLiteral("xid:")) && ad::incidentDevice(a) == QStringLiteral("0000:01:00"));
+        CHECK(!ad::normalizedMessage(a.text).contains(QStringLiteral("4242")) && !ad::normalizedMessage(a.text).contains(QStringLiteral("game.exe")));
+
+        // Feature 8: a resolved family on the same device reopens on a later occurrence without a note.
+        b.time = QDateTime::currentDateTime().addSecs(3600).toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+        a.boot = QStringLiteral("aaaaaaaa"); b.boot = QStringLiteral("bbbbbbbb");
+        CHECK(ad::saveIncident(a.key(), QStringLiteral("Resolved"), QStringLiteral("reseated the GPU")).isEmpty());
+        auto reopened = ad::incidents({a, b}, ad::incidentNotes());
+        CHECK(reopened.size() == 2 && reopened.first().line.key() == b.key());
+        CHECK(reopened.first().status == QStringLiteral("Reopened") && reopened.first().reopenedFrom == a.key());
+        CHECK(reopened.first().previousNote == QStringLiteral("reseated the GPU"));
+        // Another device: not the same incident.
+        diagsrc::LogLine d = b;
+        d.text.replace(QStringLiteral("0000:01:00"), QStringLiteral("0000:02:00"));
+        d.fields.insert(QStringLiteral("pci"), QStringLiteral("0000:02:00"));
+        CHECK(ad::incidents({a, d}, ad::incidentNotes()).first().status == QStringLiteral("New"));
+
+        // Feature 48 + B7: reviewed is its own mark; the store reports its size, deletes, and archives.
+        CHECK(ad::setIncidentsReviewed({b.key()}, true).isEmpty());
+        const QJsonObject marked = ad::incidentNote(b.key());
+        CHECK(marked.value(QStringLiteral("reviewed")).toBool() && marked.value(QStringLiteral("status")).toString() == QStringLiteral("New"));
+        CHECK(ad::saveIncident(b.key(), QStringLiteral("Monitoring"), QStringLiteral("x")).isEmpty());
+        CHECK(ad::incidentNote(b.key()).value(QStringLiteral("reviewed")).toBool());  // a saved note keeps the mark
+        const int before = ad::incidentNoteCount();
+        int moved = 0;
+        CHECK(ad::archiveResolvedIncidents(&moved).isEmpty() && moved == 1);
+        CHECK(ad::incidentNoteCount() == before - 1 && ad::incidentNote(a.key()).isEmpty());
+        CHECK(ad::deleteIncidentNote(b.key()).isEmpty() && ad::incidentNote(b.key()).isEmpty());
+        // A full store refuses a new note with a way out, and accepts it again after a deletion.
+        for (int i = ad::incidentNoteCount(); i < ad::IncidentNoteLimit; ++i)
+            CHECK(ad::saveIncident(QStringLiteral("ffffffff/%1").arg(1000 + i), QStringLiteral("New"), {}).isEmpty());
+        const QString full2 = ad::saveIncident(QStringLiteral("eeeeeeee/1"), QStringLiteral("New"), {});
+        CHECK(full2.contains(QStringLiteral("archive")));
+        CHECK(ad::deleteIncidentNote(QStringLiteral("ffffffff/%1").arg(1000 + ad::IncidentNoteLimit - 1)).isEmpty());
+        CHECK(ad::saveIncident(QStringLiteral("eeeeeeee/1"), QStringLiteral("New"), {}).isEmpty());
     }
 
     // H18: findings of the checks are collected under their code.
@@ -224,7 +293,17 @@ int main(int argc, char **argv) {
         empty.code = QStringLiteral("S06");
         CHECK(ad::triage(QStringLiteral("GPU"), {u}).verdict() == Level::Unknown);
         CHECK(ad::triage(QStringLiteral("GPU"), {u, empty}).verdict() == Level::Unknown);
-        CHECK(ad::triage(QStringLiteral("GPU"), {u, b}).verdict() == Level::Ok);
+        // B10: one check could not read its sources: no "no problem" verdict for the whole category.
+        const diag::Report partial = ad::triage(QStringLiteral("GPU"), {u, b});
+        CHECK(partial.verdict() == Level::Unknown);
+        CHECK(has(partial, Level::Unknown, QStringLiteral("H16")) && has(partial, Level::Info, QStringLiteral("S04")));
+        CHECK(!has(partial, Level::Ok, QStringLiteral("None of the checks")));
+        CHECK(partial.tables.first().note.contains(QStringLiteral("Not accessible: 1")));
+        diag::Report didNotRun;
+        didNotRun.code = QStringLiteral("H99");
+        CHECK(ad::triageOutcome(didNotRun) == ad::TriageOutcome::Failed);
+        CHECK(has(ad::triage(QStringLiteral("GPU"), {b, didNotRun}), Level::Unknown, QStringLiteral("did not run: H99")));
+        CHECK(ad::triageOutcome(a) == ad::TriageOutcome::Problem && ad::triageOutcome(b) == ad::TriageOutcome::Completed);
     }
 
     // H02: errors on one core's own units blame that core; shared units blame nobody.

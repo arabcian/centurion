@@ -4,6 +4,7 @@
 #include "sleepadvice.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QFile>
 #include <QHash>
@@ -980,38 +981,224 @@ QStringList incidentStatuses() {
 }
 
 static QString notesPath() { return diagsrc::dataDir() + QStringLiteral("/incident-notes.json"); }
-static bool validKey(const QString &k) { return QRegularExpression(QStringLiteral(R"(^[0-9a-f]{8}/[0-9]{1,20}$)")).match(k).hasMatch(); }
+// health.log names a boot by its full boot_id UUID; lines of earlier releases by its first 8 hex digits.
+bool validIncidentKey(const QString &k) {
+    static const QRegularExpression re(QStringLiteral(R"(^(?:[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/[0-9]{1,20}$)"));
+    return re.match(k).hasMatch();
+}
+static bool validKey(const QString &k) { return validIncidentKey(k); }
+/// The key the same event had in the legacy 8-digit form ("1234abcd/42"); empty when `key` already is one.
+static QString legacyKey(const QString &key) {
+    const qsizetype slash = key.indexOf(QLatin1Char('/'));
+    return slash == 36 ? key.left(8) + key.mid(slash) : QString();
+}
+static QJsonObject noteFor(const QJsonObject &notes, const QString &key) {
+    if (notes.contains(key)) return notes.value(key).toObject();
+    const QString legacy = legacyKey(key);
+    return legacy.isEmpty() ? QJsonObject{} : notes.value(legacy).toObject();
+}
 
 QJsonObject incidentNotes() { return diagsrc::loadJson(notesPath()).value(QStringLiteral("items")).toObject(); }
 
-QJsonObject incidentNote(const QString &key) { return validKey(key) ? incidentNotes().value(key).toObject() : QJsonObject{}; }
+QJsonObject incidentNote(const QString &key) { return validKey(key) ? noteFor(incidentNotes(), key) : QJsonObject{}; }
+
+QString normalizedMessage(QString text) {
+    // The parts that change from one occurrence of the same fault to the next.
+    static const QList<std::pair<QRegularExpression, QString>> rules = {
+        {QRegularExpression(QStringLiteral(R"(\bpid[=:]\s*'?[^,\s']*'?)"), QRegularExpression::CaseInsensitiveOption), QStringLiteral("pid=<pid>")},
+        {QRegularExpression(QStringLiteral(R"(\bname[=:]\s*[^,]*)"), QRegularExpression::CaseInsensitiveOption), QStringLiteral("name=<proc>")},
+        {QRegularExpression(QStringLiteral(R"(\bcomm:?\s+\S+)")), QStringLiteral("comm <proc>")},
+        {QRegularExpression(QStringLiteral(R"(\[\s*\d+\.\d+\])")), QStringLiteral("[<ts>]")},
+        {QRegularExpression(QStringLiteral(R"(\b\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}\b)")), QStringLiteral("<time>")},
+        {QRegularExpression(QStringLiteral(R"(\b0x[0-9a-fA-F]{5,}\b)")), QStringLiteral("<addr>")},
+        {QRegularExpression(QStringLiteral(R"(\b[0-9a-fA-F]{12,}\b)")), QStringLiteral("<hex>")},
+        {QRegularExpression(QStringLiteral(R"(\b(I/O|tag|QID|ChId|seq|sector|block|inode|ino|lblock|pblock)\s*[:=]?\s*\d+)"), QRegularExpression::CaseInsensitiveOption), QStringLiteral("\\1 <n>")},
+        {QRegularExpression(QStringLiteral(R"(\s+)")), QStringLiteral(" ")}};
+    for (const auto &[re, with] : rules) text.replace(re, with);
+    return text.trimmed().left(400);
+}
+
+QString errorSignature(const diagsrc::LogLine &line) {
+    // Kind, the event's code and its title stay; the message only after normalisation. The device stays
+    // out: the same fault on two devices is one family (the incident keeps the device separately).
+    const QJsonValue code = line.fields.value(QStringLiteral("code"));
+    QString basis = line.kind + QLatin1Char('|') + (code.isDouble() ? QString::number(code.toInteger()) : QString()) + QLatin1Char('|')
+                    + normalizedMessage(line.title) + QLatin1Char('|') + normalizedMessage(line.text);
+    basis.replace(QRegularExpression(QStringLiteral(R"(\(PCI:[^)]*\))")), QStringLiteral("(PCI:<dev>)"));
+    basis.replace(QRegularExpression(QStringLiteral(R"(\b[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]\b)")), QStringLiteral("<bdf>"));
+    return line.kind + QLatin1Char(':') + QString::fromLatin1(QCryptographicHash::hash(basis.toUtf8(), QCryptographicHash::Sha1).toHex().left(10));
+}
+
+QString incidentDevice(const diagsrc::LogLine &line) {
+    const QString pci = line.fields.value(QStringLiteral("pci")).toString();
+    if (!pci.isEmpty()) return pci.toLower();
+    // "(PCI:0000:01:00)" as NVRM prints it, else a full bus/device/function address.
+    const QRegularExpressionMatch m = QRegularExpression(QStringLiteral(R"((?:PCI:)?\b([0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}(?:\.[0-7])?)\b)")).match(line.text);
+    if (m.hasMatch()) return m.captured(1).toLower();
+    const QRegularExpressionMatch n = QRegularExpression(QStringLiteral(R"(\b(nvme\d+|sd[a-z]+|usb \d+-[\d.]+)\b)")).match(line.text);
+    return n.hasMatch() ? n.captured(1) : QString();
+}
+
+static qint64 lineMs(const diagsrc::LogLine &l) {
+    const QDateTime t = QDateTime::fromString(l.time, QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    return t.isValid() ? t.toMSecsSinceEpoch() : 0;
+}
 
 QList<Incident> incidents(const QList<diagsrc::LogLine> &events, const QJsonObject &notes) {
-    QList<Incident> out;
+    // Oldest first: a family + device marked Resolved reopens on the first later occurrence that has no
+    // note of its own (feature 8). Both the signature and the device must match, and the new event must
+    // be later than the moment it was marked resolved.
+    struct Resolved { QString key, note; qint64 at = 0; };
+    QHash<QString, Resolved> resolved;
+    QList<Incident> all;
     QSet<QString> seen;
-    for (auto it = events.crbegin(); it != events.crend() && out.size() < 400; ++it) {
-        if (it->kind.isEmpty() || seen.contains(it->key())) continue;  // health.log lines only
-        seen.insert(it->key());
-        const QJsonObject n = notes.value(it->key()).toObject();
-        out << Incident{*it, n.value(QStringLiteral("status")).toString(QStringLiteral("New")), n.value(QStringLiteral("note")).toString(),
-                        n.value(QStringLiteral("edited")).toString()};
+    for (const diagsrc::LogLine &l : events) {
+        if (l.kind.isEmpty() || seen.contains(l.key())) continue;  // health.log lines only
+        seen.insert(l.key());
+        const QJsonObject n = noteFor(notes, l.key());
+        Incident i;
+        i.line = l;
+        i.status = n.value(QStringLiteral("status")).toString(QStringLiteral("New"));
+        i.note = n.value(QStringLiteral("note")).toString();
+        i.edited = n.value(QStringLiteral("edited")).toString();
+        i.reviewed = n.value(QStringLiteral("reviewed")).toBool();
+        i.family = errorSignature(l);
+        i.device = incidentDevice(l);
+        const QString match = i.family + QLatin1Char('@') + i.device;
+        if (n.isEmpty()) {
+            const auto r = resolved.constFind(match);
+            if (r != resolved.cend() && lineMs(l) > r->at) {
+                i.status = QStringLiteral("Reopened");
+                i.reopenedFrom = r->key;
+                i.previousNote = r->note;
+                resolved.erase(r);
+            }
+        } else if (i.status == QStringLiteral("Resolved")) {
+            const QDateTime edited = QDateTime::fromString(i.edited, Qt::ISODate);
+            resolved.insert(match, {l.key(), i.note, edited.isValid() ? edited.toMSecsSinceEpoch() : lineMs(l)});
+        } else {
+            resolved.remove(match);  // reopened or being worked on by hand
+        }
+        all << i;
     }
+    QList<Incident> out;
+    for (auto it = all.crbegin(); it != all.crend() && out.size() < IncidentListLimit; ++it) out << *it;
     return out;
 }
 
-QString saveIncident(const QString &key, const QString &status, const QString &note) {
-    if (!validKey(key)) return tr("Invalid event identity");
-    if (!incidentStatuses().contains(status) || note.size() > 2000) return tr("Invalid status or note too long");
+int incidentNoteCount() { return int(incidentNotes().size()); }
+
+static QString notesArchivePath() { return diagsrc::dataDir() + QStringLiteral("/incident-notes-archive.json"); }
+
+// Loads the store for a change; an unreadable store is never overwritten (every other note would be lost).
+static bool loadStore(QJsonObject *all, QString *error) {
     const QString path = notesPath();
-    QJsonObject all = diagsrc::loadJson(path);
-    // An unreadable store is not overwritten: the notes of every other incident would be lost.
-    if (QFile::exists(path) && all.isEmpty()) return tr("The note store is unreadable; not overwriting it");
-    QJsonObject items = all.value(QStringLiteral("items")).toObject();
-    if (items.size() >= 400 && !items.contains(key)) return tr("Note store full (400 incidents)");
-    items.insert(key, QJsonObject{{"status", status}, {"note", note}, {"edited", QDateTime::currentDateTimeUtc().toString(Qt::ISODate)}});
+    *all = diagsrc::loadJson(path);
+    if (QFile::exists(path) && all->isEmpty()) { *error = tr("The note store is unreadable; not overwriting it"); return false; }
+    return true;
+}
+
+static QString saveStore(QJsonObject all, const QJsonObject &items) {
     all.insert(QStringLiteral("schema"), 1);
     all.insert(QStringLiteral("items"), items);
-    return diagsrc::saveJson(path, all);
+    return diagsrc::saveJson(notesPath(), all);
+}
+
+QString saveIncident(const QString &key, const QString &status, const QString &note, const QJsonObject &verify) {
+    if (!validKey(key)) return tr("Invalid event identity");
+    if (!incidentStatuses().contains(status) || note.size() > 2000) return tr("Invalid status or note too long");
+    QJsonObject all;
+    QString error;
+    if (!loadStore(&all, &error)) return error;
+    QJsonObject items = all.value(QStringLiteral("items")).toObject();
+    if (items.size() >= IncidentNoteLimit && !items.contains(key))
+        return tr("Note store full (%1 incidents): delete notes or archive resolved ones").arg(IncidentNoteLimit);
+    QJsonObject item = items.value(key).toObject();  // keeps "reviewed"
+    const bool watching = status == QStringLiteral("Monitoring") || status == QStringLiteral("Resolved");
+    if (!watching) item.remove(QStringLiteral("verify"));
+    else if (!verify.isEmpty() && (!item.contains(QStringLiteral("verify")) || item.value(QStringLiteral("status")).toString() != status))
+        item.insert(QStringLiteral("verify"), verify);
+    item.insert(QStringLiteral("status"), status);
+    item.insert(QStringLiteral("note"), note);
+    item.insert(QStringLiteral("edited"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+    items.insert(key, item);
+    return saveStore(all, items);
+}
+
+QString deleteIncidentNote(const QString &key) {
+    if (!validKey(key)) return tr("Invalid event identity");
+    QJsonObject all;
+    QString error;
+    if (!loadStore(&all, &error)) return error;
+    QJsonObject items = all.value(QStringLiteral("items")).toObject();
+    const QString legacy = legacyKey(key);
+    if (!items.contains(key) && (legacy.isEmpty() || !items.contains(legacy))) return {};
+    items.remove(key);
+    if (!legacy.isEmpty()) items.remove(legacy);
+    return saveStore(all, items);
+}
+
+QString archiveResolvedIncidents(int *moved) {
+    if (moved) *moved = 0;
+    QJsonObject all;
+    QString error;
+    if (!loadStore(&all, &error)) return error;
+    bool missing = false;
+    QJsonObject archive = diagsrc::loadJson(notesArchivePath(), 4 << 20, &missing);
+    if (!missing && archive.isEmpty()) return tr("The note archive is unreadable; not overwriting it");
+    QJsonObject archived = archive.value(QStringLiteral("items")).toObject();
+    QJsonObject items = all.value(QStringLiteral("items")).toObject();
+    int n = 0;
+    for (const QString &key : items.keys()) {
+        const QJsonObject item = items.value(key).toObject();
+        if (item.value(QStringLiteral("status")).toString() != QStringLiteral("Resolved")) continue;
+        QJsonObject copy = item;
+        copy.insert(QStringLiteral("archived"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate));
+        archived.insert(key, copy);
+        items.remove(key);
+        ++n;
+    }
+    if (!n) return {};
+    // The archive is bounded too: the oldest archived notes go first.
+    while (archived.size() > IncidentArchiveLimit) {
+        QString oldest;
+        QString oldestAt;
+        for (auto it = archived.constBegin(); it != archived.constEnd(); ++it) {
+            const QString at = it.value().toObject().value(QStringLiteral("edited")).toString();
+            if (oldest.isEmpty() || at < oldestAt) { oldest = it.key(); oldestAt = at; }
+        }
+        archived.remove(oldest);
+    }
+    archive.insert(QStringLiteral("schema"), 1);
+    archive.insert(QStringLiteral("items"), archived);
+    // Archive first: a failure after it leaves a note in both files, never in neither.
+    if (const QString e = diagsrc::saveJson(notesArchivePath(), archive); !e.isEmpty()) return e;
+    if (const QString e = saveStore(all, items); !e.isEmpty()) return e;
+    if (moved) *moved = n;
+    return {};
+}
+
+QString setIncidentsReviewed(const QStringList &keys, bool reviewed) {
+    QJsonObject all;
+    QString error;
+    if (!loadStore(&all, &error)) return error;
+    QJsonObject items = all.value(QStringLiteral("items")).toObject();
+    const QString now = QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+    for (const QString &key : keys) {
+        if (!validKey(key)) return tr("Invalid event identity");
+        QJsonObject item = items.value(key).toObject();
+        if (item.isEmpty()) {
+            if (!reviewed) continue;  // nothing to clear
+            if (items.size() >= IncidentNoteLimit)
+                return tr("Note store full (%1 incidents): delete notes or archive resolved ones").arg(IncidentNoteLimit);
+            item.insert(QStringLiteral("status"), QStringLiteral("New"));
+            item.insert(QStringLiteral("note"), QString());
+        }
+        item.insert(QStringLiteral("reviewed"), reviewed);
+        item.insert(QStringLiteral("edited"), now);
+        items.insert(key, item);
+    }
+    return saveStore(all, items);
 }
 
 // ── H18 Guided triage ─────────────────────────────────────────────────────────
@@ -1026,6 +1213,19 @@ QList<TriageCategory> triageCategories() {
             {QStringLiteral("usb"), QT_TRANSLATE_NOOP("advanceddiagnostics", "USB devices and ports"), {"H10", "H24", "S13", "H03"}, QT_TRANSLATE_NOOP("advanceddiagnostics", "USB / charging")}};
 }
 
+TriageOutcome triageOutcome(const Report &check) {
+    // A check that produced nothing at all did not run; one whose sources could not be read is Unknown.
+    if (check.title.isEmpty() && check.findings.isEmpty() && check.tables.isEmpty()) return TriageOutcome::Failed;
+    switch (check.verdict()) {
+    case Level::Attention: case Level::Review: return TriageOutcome::Problem;
+    case Level::Unknown: return TriageOutcome::Unreachable;
+    case Level::Ok: return TriageOutcome::Completed;
+    case Level::Info: break;
+    }
+    // Info only: it ran, but said nothing a verdict could rest on unless a table was read.
+    return check.tables.isEmpty() ? TriageOutcome::Unreachable : TriageOutcome::Completed;
+}
+
 Report triage(const QString &label, const QList<Report> &checks) {
     Report r;
     r.code = QStringLiteral("H18");
@@ -1035,19 +1235,42 @@ Report triage(const QString &label, const QList<Report> &checks) {
     r.about = tr("Ran %1 and collected what needs a look. Each check's full report and its limits are on its own page.").arg(codes.join(QStringLiteral(", ")));
     Table t;
     t.title = tr("Checks Run");
-    t.headers = {tr("Check"), tr("Verdict"), tr("Summary")};
+    t.headers = {tr("Check"), tr("Outcome"), tr("Verdict"), tr("Summary")};
+    QStringList completed, problems, unreachable, failed;
     for (const Report &c : checks) {
-        t.add({c.code + QStringLiteral(" · ") + c.title, diag::levelName(c.verdict()), c.headline()}, c.verdict());
+        const TriageOutcome o = triageOutcome(c);
+        const QString name = c.code + QStringLiteral(" · ") + (c.title.isEmpty() ? tr("(did not run)") : c.title);
+        QString outcome;
+        switch (o) {
+        case TriageOutcome::Completed: outcome = tr("Completed"); completed << c.code; break;
+        case TriageOutcome::Problem: outcome = tr("Completed, found problems"); problems << c.code; break;
+        case TriageOutcome::Unreachable: outcome = tr("Sources not accessible"); unreachable << c.code; break;
+        case TriageOutcome::Failed: outcome = tr("Failed"); failed << c.code; break;
+        }
+        t.add({name, outcome, o == TriageOutcome::Failed ? QStringLiteral("—") : diag::levelName(c.verdict()), c.headline()},
+              o == TriageOutcome::Failed ? Level::Unknown : c.verdict());
         for (const diag::Finding &f : c.findings)
             if (f.level == Level::Attention || f.level == Level::Review || f.level == Level::Unknown)
                 r.findings << diag::Finding{f.level, c.code + QStringLiteral(" · ") + f.title, f.detail, f.action, f.fixLabel, f.fix, f.bootIds};
     }
+    t.note = tr("Completed: %1 · Found problems: %2 · Not accessible: %3 · Failed: %4")
+                 .arg(completed.size()).arg(problems.size()).arg(unreachable.size()).arg(failed.size());
     r.tables << t;
-    // "No problem" only when some check could actually read its sources; all-Unknown stays Unknown.
-    const bool anyChecked = std::any_of(checks.cbegin(), checks.cend(), [](const Report &c) { return c.verdict() == Level::Ok; });
-    if (anyChecked && !r.count(Level::Attention) && !r.count(Level::Review))
+    // B10: a summary rests only on checks that completed. Any check that could not read its sources or did
+    // not run is named, and then no "no problem" verdict is given for the category.
+    if (!failed.isEmpty())
+        r.add(Level::Unknown, tr("%1 check(s) did not run: %2").arg(failed.size()).arg(failed.join(QStringLiteral(", "))),
+              tr("Their part of the category was not examined."), tr("Run them again from their own page."));
+    if (!unreachable.isEmpty())
+        r.add(Level::Unknown, tr("%1 check(s) could not read their sources: %2").arg(unreachable.size()).arg(unreachable.join(QStringLiteral(", "))),
+              tr("Missing permissions, sensors or kernel support leave that part unexamined."));
+    if (!problems.isEmpty() || completed.isEmpty()) return r;
+    if (unreachable.isEmpty() && failed.isEmpty())
         r.add(Level::Ok, tr("None of the checks found a problem"),
               tr("If the symptom continues, note when it happens and save an incident note (H17); a pattern across boots is easier to pin down."));
+    else
+        r.add(Level::Info, tr("The completed checks (%1) found no problem").arg(completed.join(QStringLiteral(", "))),
+              tr("This is not a clean result for the whole category: the checks listed as not accessible or failed were not examined."));
     return r;
 }
 

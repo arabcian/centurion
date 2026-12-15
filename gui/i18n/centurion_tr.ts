@@ -2872,6 +2872,16 @@ Kernel uptime: %2
             <source>Loading records for %1…</source>
             <translation>%1 tarihli kayıtlar yükleniyor…</translation>
         </message>
+        <message numerus="yes">
+            <source>The kernel overwrote %n log record(s) before Centurion could read them; events in that range may be missing.</source>
+            <translation>
+                <numerusform>Kernel, %n günlük kaydını Centurion okuyamadan üzerine yazdı; o aralıktaki olaylar eksik olabilir.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>The kernel log buffer overflowed while it was being read; some events may be missing.</source>
+            <translation>Kernel günlük arabelleği okunurken taştı; bazı olaylar eksik olabilir.</translation>
+        </message>
     </context>
     <context>
         <name>HomeTab</name>
@@ -4626,6 +4636,16 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
         <message>
             <source>Capture failed: </source>
             <translation>Kayıt alınamadı: </translation>
+        </message>
+        <message numerus="yes">
+            <source>%n record(s) were overwritten by the kernel before they were read.</source>
+            <translation>
+                <numerusform>%n kayıt okunmadan önce kernel tarafından üzerine yazıldı.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>The kernel log buffer overflowed while it was read; some records may be missing.</source>
+            <translation>Kernel günlük arabelleği okunurken taştı; bazı kayıtlar eksik olabilir.</translation>
         </message>
   </context>
     <context>
@@ -7337,6 +7357,82 @@ Selected files matched the preview. Automatic redaction is best effort; review b
 
 Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç garantilemez; paylaşmadan önce inceleyin.</translation>
     </message>
+        <message>
+            <source>Diagnose a symptom…</source>
+            <translation>Bir belirtiyi teşhis et…</translation>
+        </message>
+        <message>
+            <source>All areas</source>
+            <translation>Tüm alanlar</translation>
+        </message>
+        <message>
+            <source>Needs review</source>
+            <translation>İnceleme gerekenler</translation>
+        </message>
+        <message>
+            <source>No areas match this filter.</source>
+            <translation>Bu filtreyle eşleşen alan yok.</translation>
+        </message>
+        <message>
+            <source>Invalid health data.</source>
+            <translation>Geçersiz sağlık verisi.</translation>
+        </message>
+        <message>
+            <source>Health check unavailable</source>
+            <translation>Sağlık kontrolü kullanılamıyor</translation>
+        </message>
+        <message>
+            <source>Showing previous results from %1</source>
+            <translation>%1 tarihli önceki sonuçlar gösteriliyor</translation>
+        </message>
+        <message>
+            <source>Reviewed · %1</source>
+            <translation>İncelendi · %1</translation>
+        </message>
+        <message>
+            <source>Live monitoring is unconfirmed. Check Events &amp; Alerts.</source>
+            <translation>Canlı izleme doğrulanmadı. Olaylar ve Uyarılar'ı kontrol edin.</translation>
+        </message>
+        <message>
+            <source>No conclusive result. Open Cooling to run a test.</source>
+            <translation>Kesin sonuç yok. Test çalıştırmak için Soğutma'yı açın.</translation>
+        </message>
+        <message>
+            <source>No recent sleep sessions. Check Sleep &amp; Wake after resuming.</source>
+            <translation>Yakın zamanda uyku oturumu yok. Uyandıktan sonra Uyku ve Uyanma'yı kontrol edin.</translation>
+        </message>
+        <message>
+            <source>Capacity data unavailable. Check the battery history.</source>
+            <translation>Kapasite verisi yok. Pil geçmişini kontrol edin.</translation>
+        </message>
+        <message>
+            <source>No backup found in the configured folders. Check the backup paths.</source>
+            <translation>Ayarlanan klasörlerde yedek bulunamadı. Yedek yollarını kontrol edin.</translation>
+        </message>
+        <message>
+            <source>No usable GPU activity sample today. Check dGPU Power.</source>
+            <translation>Bugün kullanılabilir GPU etkinlik örneği yok. dGPU Gücü'nü kontrol edin.</translation>
+        </message>
+        <message>
+            <source>No usable boot history. Inspect the recorded sessions.</source>
+            <translation>Kullanılabilir açılış geçmişi yok. Kaydedilen oturumları inceleyin.</translation>
+        </message>
+        <message>
+            <source>It was verified on %1.</source>
+            <translation>%1 tarihinde doğrulandı.</translation>
+        </message>
+        <message>
+            <source>Not verified yet; the last verified archive is %1 (%2).</source>
+            <translation>Henüz doğrulanmadı; son doğrulanan arşiv %1 (%2).</translation>
+        </message>
+        <message>
+            <source>Not verified yet; verification of %1 FAILED (%2).</source>
+            <translation>Henüz doğrulanmadı; %1 doğrulaması BAŞARISIZ oldu (%2).</translation>
+        </message>
+        <message>
+            <source>No archive has a matching verification record.</source>
+            <translation>Hiçbir arşivin eşleşen doğrulama kaydı yok.</translation>
+        </message>
 </context>
     <context>
         <name>ReportPreview</name>
@@ -24423,6 +24519,70 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
             <source>Storage: NVMe, disks, file systems</source>
             <translation>Depolama: NVMe, diskler, dosya sistemleri</translation>
         </message>
+        <message>
+            <source>Note store full (%1 incidents): delete notes or archive resolved ones</source>
+            <translation>Not deposu dolu (%1 olay): not silin veya çözülenleri arşivleyin</translation>
+        </message>
+        <message>
+            <source>The note archive is unreadable; not overwriting it</source>
+            <translation>Not arşivi okunamıyor; üzerine yazılmıyor</translation>
+        </message>
+        <message>
+            <source>Outcome</source>
+            <translation>Sonuç</translation>
+        </message>
+        <message>
+            <source>(did not run)</source>
+            <translation>(çalışmadı)</translation>
+        </message>
+        <message>
+            <source>Completed</source>
+            <translation>Tamamlandı</translation>
+        </message>
+        <message>
+            <source>Completed, found problems</source>
+            <translation>Tamamlandı, sorun bulundu</translation>
+        </message>
+        <message>
+            <source>Sources not accessible</source>
+            <translation>Kaynaklara erişilemedi</translation>
+        </message>
+        <message>
+            <source>Failed</source>
+            <translation>Başarısız</translation>
+        </message>
+        <message>
+            <source>Completed: %1 · Found problems: %2 · Not accessible: %3 · Failed: %4</source>
+            <translation>Tamamlanan: %1 · Sorun bulunan: %2 · Erişilemeyen: %3 · Başarısız: %4</translation>
+        </message>
+        <message>
+            <source>%1 check(s) did not run: %2</source>
+            <translation>%1 kontrol çalışmadı: %2</translation>
+        </message>
+        <message>
+            <source>Their part of the category was not examined.</source>
+            <translation>Kategorinin bu kısmı incelenmedi.</translation>
+        </message>
+        <message>
+            <source>Run them again from their own page.</source>
+            <translation>Onları kendi sayfalarından yeniden çalıştırın.</translation>
+        </message>
+        <message>
+            <source>%1 check(s) could not read their sources: %2</source>
+            <translation>%1 kontrol kaynaklarını okuyamadı: %2</translation>
+        </message>
+        <message>
+            <source>Missing permissions, sensors or kernel support leave that part unexamined.</source>
+            <translation>Eksik izinler, sensörler veya kernel desteği o kısmı incelenmemiş bırakır.</translation>
+        </message>
+        <message>
+            <source>The completed checks (%1) found no problem</source>
+            <translation>Tamamlanan kontroller (%1) sorun bulmadı</translation>
+        </message>
+        <message>
+            <source>This is not a clean result for the whole category: the checks listed as not accessible or failed were not examined.</source>
+            <translation>Bu, kategorinin tamamı için temiz bir sonuç değil: erişilemeyen veya başarısız olarak listelenen kontroller incelenmedi.</translation>
+        </message>
     </context>
     <context>
         <name>evidencereports</name>
@@ -28706,6 +28866,230 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
         </message>
             <message><source>Investigation category (use System Overview to start guided triage).</source><translation>İnceleme kategorisi (yönlendirmeli tanı için Sistem Özeti'ni kullanın).</translation></message>
         <message><source>Use System Overview to start guided triage, or rerun the selected category.</source><translation>Yönlendirmeli tanı için Sistem Özeti'ni kullanın veya seçili kategoriyi tekrar çalıştırın.</translation></message>
+        <message>
+            <source>Save preset…</source>
+            <translation>Ön ayarı kaydet…</translation>
+        </message>
+        <message>
+            <source>Saves a set of read-only checks that run together with one click.</source>
+            <translation>Birlikte tek tıklamayla çalışan salt okunur kontrol kümesini kaydeder.</translation>
+        </message>
+        <message>
+            <source>Delete preset</source>
+            <translation>Ön ayarı sil</translation>
+        </message>
+        <message>
+            <source>Reviewed</source>
+            <translation>İncelendi</translation>
+        </message>
+        <message>
+            <source>Family</source>
+            <translation>Aile</translation>
+        </message>
+        <message>
+            <source>Open full report</source>
+            <translation>Tam raporu aç</translation>
+        </message>
+        <message>
+            <source>The incident with its explanation, kernel lines, sensor history, configuration, note and related findings, as a report you can copy or save (with a preview that masks private details).</source>
+            <translation>Olay; açıklaması, kernel satırları, sensör geçmişi, yapılandırma, not ve ilgili bulgularla birlikte, kopyalayıp kaydedebileceğiniz bir rapor olarak (özel ayrıntıları maskeleyen bir önizlemeyle).</translation>
+        </message>
+        <message>
+            <source>Mark selected reviewed</source>
+            <translation>Seçilenleri incelendi işaretle</translation>
+        </message>
+        <message>
+            <source>Marks the selected incidents reviewed. Their status, note and severity stay as they are.</source>
+            <translation>Seçili olayları incelendi olarak işaretler. Durumları, notları ve önem düzeyleri olduğu gibi kalır.</translation>
+        </message>
+        <message>
+            <source>Mark family reviewed</source>
+            <translation>Aileyi incelendi işaretle</translation>
+        </message>
+        <message>
+            <source>Marks every listed incident of the selected incident's error family reviewed.</source>
+            <translation>Seçili olayın hata ailesindeki listelenen tüm olayları incelendi olarak işaretler.</translation>
+        </message>
+        <message>
+            <source>Delete note</source>
+            <translation>Notu sil</translation>
+        </message>
+        <message>
+            <source>Archive resolved</source>
+            <translation>Çözülenleri arşivle</translation>
+        </message>
+        <message>
+            <source>Moves the notes of resolved incidents to a separate archive file, freeing room in the note store.</source>
+            <translation>Çözülen olayların notlarını ayrı bir arşiv dosyasına taşır ve not deposunda yer açar.</translation>
+        </message>
+        <message>
+            <source>Note deleted.</source>
+            <translation>Not silindi.</translation>
+        </message>
+        <message>
+            <source>Not deleted: %1</source>
+            <translation>Silinmedi: %1</translation>
+        </message>
+        <message>
+            <source>Not archived: %1</source>
+            <translation>Arşivlenmedi: %1</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n resolved note(s) moved to the archive.</source>
+            <translation>
+                <numerusform>%n çözülmüş not arşive taşındı.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>No resolved note to archive.</source>
+            <translation>Arşivlenecek çözülmüş not yok.</translation>
+        </message>
+        <message>
+            <source>Preset deleted.</source>
+            <translation>Ön ayar silindi.</translation>
+        </message>
+        <message>
+            <source>Add maintenance…</source>
+            <translation>Bakım ekle…</translation>
+        </message>
+        <message>
+            <source>Mark as checked</source>
+            <translation>Kontrol edildi olarak işaretle</translation>
+        </message>
+        <message>
+            <source>Records a fan cleaning, new thermal paste or a replaced part with its date.</source>
+            <translation>Fan temizliğini, yeni termal macunu veya değiştirilen bir parçayı tarihiyle kaydeder.</translation>
+        </message>
+        <message>
+            <source>Keeps the current BIOS, kernel, drivers and settings; later changes are listed here.</source>
+            <translation>Geçerli BIOS, kernel, sürücü ve ayarları saklar; sonraki değişiklikler burada listelenir.</translation>
+        </message>
+        <message>
+            <source>This preset no longer exists.</source>
+            <translation>Bu ön ayar artık yok.</translation>
+        </message>
+        <message>
+            <source>Yes</source>
+            <translation>Evet</translation>
+        </message>
+        <message>
+            <source>This error family on the same device was marked resolved before and happened again.</source>
+            <translation>Aynı cihazdaki bu hata ailesi daha önce çözüldü olarak işaretlenmişti ve yeniden oluştu.</translation>
+        </message>
+        <message>
+            <source>Reopened: the same error family on the same device was resolved before (%1).</source>
+            <translation>Yeniden açıldı: aynı cihazdaki aynı hata ailesi daha önce çözülmüştü (%1).</translation>
+        </message>
+        <message>
+            <source>The earlier incident has no note.</source>
+            <translation>Önceki olayın notu yok.</translation>
+        </message>
+        <message>
+            <source>Earlier note: %1</source>
+            <translation>Önceki not: %1</translation>
+        </message>
+        <message>
+            <source>Notes: %1 / %2</source>
+            <translation>Notlar: %1 / %2</translation>
+        </message>
+        <message>
+            <source>The note store is full: delete notes or archive resolved ones to add new notes.</source>
+            <translation>Not deposu dolu: yeni not eklemek için not silin veya çözülenleri arşivleyin.</translation>
+        </message>
+        <message>
+            <source>Incident notes are kept privately; resolved ones can be archived.</source>
+            <translation>Olay notları gizli tutulur; çözülenler arşivlenebilir.</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n incident(s) marked reviewed.</source>
+            <translation>
+                <numerusform>%n olay incelendi olarak işaretlendi.</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Not marked: %1</source>
+            <translation>İşaretlenmedi: %1</translation>
+        </message>
+        <message>
+            <source>Marked as checked. Later changes are listed here.</source>
+            <translation>Kontrol edildi olarak işaretlendi. Sonraki değişiklikler burada listelenir.</translation>
+        </message>
+        <message>
+            <source>Add maintenance</source>
+            <translation>Bakım ekle</translation>
+        </message>
+        <message>
+            <source>Fan cleaning</source>
+            <translation>Fan temizliği</translation>
+        </message>
+        <message>
+            <source>Thermal paste</source>
+            <translation>Termal macun</translation>
+        </message>
+        <message>
+            <source>Battery replacement</source>
+            <translation>Pil değişimi</translation>
+        </message>
+        <message>
+            <source>SSD replacement</source>
+            <translation>SSD değişimi</translation>
+        </message>
+        <message>
+            <source>Other</source>
+            <translation>Diğer</translation>
+        </message>
+        <message>
+            <source>Optional: what was done</source>
+            <translation>İsteğe bağlı: ne yapıldı</translation>
+        </message>
+        <message>
+            <source>Work:</source>
+            <translation>İş:</translation>
+        </message>
+        <message>
+            <source>Date:</source>
+            <translation>Tarih:</translation>
+        </message>
+        <message>
+            <source>Note:</source>
+            <translation>Not:</translation>
+        </message>
+        <message>
+            <source>Maintenance recorded.</source>
+            <translation>Bakım kaydedildi.</translation>
+        </message>
+        <message>
+            <source>Presets</source>
+            <translation>Ön ayarlar</translation>
+        </message>
+        <message>
+            <source>Save preset</source>
+            <translation>Ön ayarı kaydet</translation>
+        </message>
+        <message>
+            <source>Preset name</source>
+            <translation>Ön ayar adı</translation>
+        </message>
+        <message>
+            <source>Read-only checks to run together (at most 12):</source>
+            <translation>Birlikte çalışacak salt okunur kontroller (en fazla 12):</translation>
+        </message>
+        <message>
+            <source>Preset saved.</source>
+            <translation>Ön ayar kaydedildi.</translation>
+        </message>
+        <message>
+            <source>Collecting the incident's records…</source>
+            <translation>Olayın kayıtları toplanıyor…</translation>
+        </message>
+        <message>
+            <source>The incident is no longer in the saved log.</source>
+            <translation>Olay artık kayıtlı günlükte değil.</translation>
+        </message>
+        <message>
+            <source>Back to incidents</source>
+            <translation>Olaylara dön</translation>
+        </message>
     </context>
     <context>
         <name>KernelParamsPage</name>
@@ -35687,4 +36071,3923 @@ ICMP süzme de yanıtların eksik görünmesine yol açabilir.</translation>
             <translation>PipeWire grafiği anlık görüntüsü. ERR, her düğümün birikimli hata/XRUN sayacıdır.</translation>
         </message>
 </context>
+    <context>
+        <name>healthcenter</name>
+        <message>
+            <source>Event correlation</source>
+            <translation>Olay ilişkilendirme</translation>
+        </message>
+        <message>
+            <source>Pre-crash records</source>
+            <translation>Çökme öncesi kayıtlar</translation>
+        </message>
+        <message>
+            <source>Recurring faults</source>
+            <translation>Tekrarlayan arızalar</translation>
+        </message>
+        <message>
+            <source>Error families</source>
+            <translation>Hata aileleri</translation>
+        </message>
+        <message>
+            <source>GPU recovery timeline</source>
+            <translation>GPU kurtarma zaman çizelgesi</translation>
+        </message>
+        <message>
+            <source>Unified incident view</source>
+            <translation>Birleşik olay görünümü</translation>
+        </message>
+        <message>
+            <source>Diagnostic coverage</source>
+            <translation>Tanı kapsamı</translation>
+        </message>
+        <message>
+            <source>Monitoring status</source>
+            <translation>İzleme durumu</translation>
+        </message>
+        <message>
+            <source>Fix verification</source>
+            <translation>Düzeltme doğrulaması</translation>
+        </message>
+        <message>
+            <source>Evidence strength</source>
+            <translation>Kanıt gücü</translation>
+        </message>
+        <message>
+            <source>Power management conflicts</source>
+            <translation>Güç yönetimi çakışmaları</translation>
+        </message>
+        <message>
+            <source>GPU driver component consistency</source>
+            <translation>GPU sürücü bileşenlerinin tutarlılığı</translation>
+        </message>
+        <message>
+            <source>Wayland and display diagnosis</source>
+            <translation>Wayland ve görüntü tanısı</translation>
+        </message>
+        <message>
+            <source>Vulkan environment audit</source>
+            <translation>Vulkan ortam denetimi</translation>
+        </message>
+        <message>
+            <source>Service health</source>
+            <translation>Servis sağlığı</translation>
+        </message>
+        <message>
+            <source>System clock diagnosis</source>
+            <translation>Sistem saati tanısı</translation>
+        </message>
+        <message>
+            <source>Memory pressure timeline</source>
+            <translation>Bellek baskısı zaman çizelgesi</translation>
+        </message>
+        <message>
+            <source>OOM scope</source>
+            <translation>OOM kapsamı</translation>
+        </message>
+        <message>
+            <source>Zram efficiency</source>
+            <translation>Zram verimliliği</translation>
+        </message>
+        <message>
+            <source>Memory leak suspects</source>
+            <translation>Bellek sızıntısı şüphelileri</translation>
+        </message>
+        <message>
+            <source>NVMe wear and error trends</source>
+            <translation>NVMe aşınma ve hata eğilimleri</translation>
+        </message>
+        <message>
+            <source>Storage stalls</source>
+            <translation>Depolama beklemeleri</translation>
+        </message>
+        <message>
+            <source>File system fill forecast</source>
+            <translation>Dosya sistemi doluluk tahmini</translation>
+        </message>
+        <message>
+            <source>PCIe reliability history</source>
+            <translation>PCIe güvenilirlik geçmişi</translation>
+        </message>
+        <message>
+            <source>Memory stability context</source>
+            <translation>Bellek kararlılığı bağlamı</translation>
+        </message>
+        <message>
+            <source>CPU effective frequency</source>
+            <translation>CPU etkin frekansı</translation>
+        </message>
+        <message>
+            <source>USB disconnect analysis</source>
+            <translation>USB kopma analizi</translation>
+        </message>
+        <message>
+            <source>IRQ and latency</source>
+            <translation>IRQ ve gecikme</translation>
+        </message>
+        <message>
+            <source>Audio dropout analysis</source>
+            <translation>Ses kesintisi analizi</translation>
+        </message>
+        <message>
+            <source>Driver binding changes</source>
+            <translation>Sürücü bağlantısı değişiklikleri</translation>
+        </message>
+        <message>
+            <source>Device identity history</source>
+            <translation>Cihaz kimliği geçmişi</translation>
+        </message>
+        <message>
+            <source>Fan response</source>
+            <translation>Fan tepkisi</translation>
+        </message>
+        <message>
+            <source>Sensor reliability</source>
+            <translation>Sensör güvenilirliği</translation>
+        </message>
+        <message>
+            <source>Battery capacity confidence</source>
+            <translation>Pil kapasitesi ölçüm güveni</translation>
+        </message>
+        <message>
+            <source>Effective power limits</source>
+            <translation>Etkin güç limitleri</translation>
+        </message>
+        <message>
+            <source>Throttling reasons</source>
+            <translation>Kısılma nedenleri</translation>
+        </message>
+        <message>
+            <source>Before / after sleep differences</source>
+            <translation>Uyku öncesi / sonrası farklar</translation>
+        </message>
+        <message>
+            <source>GPU power state residency</source>
+            <translation>GPU güç durumlarında geçen süre</translation>
+        </message>
+        <message>
+            <source>Unexpected dGPU wake-ups</source>
+            <translation>Beklenmedik dGPU uyanışları</translation>
+        </message>
+        <message>
+            <source>Adapter stability</source>
+            <translation>Adaptör kararlılığı</translation>
+        </message>
+        <message>
+            <source>Sleep drain comparison</source>
+            <translation>Uyku tüketimi karşılaştırması</translation>
+        </message>
+        <message>
+            <source>Last stable reference</source>
+            <translation>Son kararlı referans</translation>
+        </message>
+        <message>
+            <source>What changed since the last check?</source>
+            <translation>Son kontrolden beri ne değişti?</translation>
+        </message>
+        <message>
+            <source>Kernel regression analysis</source>
+            <translation>Kernel regresyon analizi</translation>
+        </message>
+        <message>
+            <source>Firmware changes</source>
+            <translation>Firmware değişiklikleri</translation>
+        </message>
+        <message>
+            <source>Health history comparison</source>
+            <translation>Sağlık geçmişi karşılaştırması</translation>
+        </message>
+        <message>
+            <source>Passive cooling trend</source>
+            <translation>Pasif soğutma eğilimi</translation>
+        </message>
+        <message>
+            <source>Thermal resistance trend</source>
+            <translation>Termal direnç eğilimi</translation>
+        </message>
+        <message>
+            <source>Maintenance history</source>
+            <translation>Bakım geçmişi</translation>
+        </message>
+        <message>
+            <source>Verified backup status</source>
+            <translation>Doğrulanmış yedek durumu</translation>
+        </message>
+        <message>
+            <source>Incidents</source>
+            <translation>Olaylar</translation>
+        </message>
+        <message>
+            <source>Diagnostics</source>
+            <translation>Tanılama</translation>
+        </message>
+        <message>
+            <source>Hardware Health</source>
+            <translation>Donanım Sağlığı</translation>
+        </message>
+        <message>
+            <source>Power &amp; Sleep</source>
+            <translation>Güç ve Uyku</translation>
+        </message>
+        <message>
+            <source>History</source>
+            <translation>Geçmiş</translation>
+        </message>
+        <message>
+            <source>Maintenance</source>
+            <translation>Bakım</translation>
+        </message>
+        <message>
+            <source>The record %1 is unreadable; not overwriting it</source>
+            <translation>%1 kaydı okunamıyor; üzerine yazılmıyor</translation>
+        </message>
+        <message>
+            <source>records cover %1 % of the period</source>
+            <translation>kayıtlar dönemin %%1 kadarını kapsıyor</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n occurrence(s)</source>
+            <translation>
+                <numerusform>%n kez</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>%1 apart</source>
+            <translation>%1 arayla</translation>
+        </message>
+        <message>
+            <source>same device</source>
+            <translation>aynı cihaz</translation>
+        </message>
+        <message>
+            <source>same boot</source>
+            <translation>aynı açılış</translation>
+        </message>
+        <message>
+            <source>Strong</source>
+            <translation>Güçlü</translation>
+        </message>
+        <message>
+            <source>Moderate</source>
+            <translation>Orta</translation>
+        </message>
+        <message>
+            <source>Weak</source>
+            <translation>Zayıf</translation>
+        </message>
+        <message>
+            <source>Kernel</source>
+            <translation>Kernel</translation>
+        </message>
+        <message>
+            <source>BIOS</source>
+            <translation>BIOS</translation>
+        </message>
+        <message>
+            <source>NVIDIA driver</source>
+            <translation>NVIDIA sürücüsü</translation>
+        </message>
+        <message>
+            <source>CPU microcode</source>
+            <translation>CPU mikro kodu</translation>
+        </message>
+        <message>
+            <source>Boot parameters</source>
+            <translation>Açılış parametreleri</translation>
+        </message>
+        <message>
+            <source>Platform profile</source>
+            <translation>Platform profili</translation>
+        </message>
+        <message>
+            <source>CPU governor</source>
+            <translation>CPU yöneticisi</translation>
+        </message>
+        <message>
+            <source>Energy preference</source>
+            <translation>Enerji tercihi</translation>
+        </message>
+        <message>
+            <source>CPU P-state driver</source>
+            <translation>CPU P-state sürücüsü</translation>
+        </message>
+        <message>
+            <source>NVIDIA modeset</source>
+            <translation>NVIDIA modeset</translation>
+        </message>
+        <message>
+            <source>CPU boost</source>
+            <translation>CPU boost</translation>
+        </message>
+        <message>
+            <source>Sleep mode</source>
+            <translation>Uyku modu</translation>
+        </message>
+        <message>
+            <source>PCI devices</source>
+            <translation>PCI cihazları</translation>
+        </message>
+        <message>
+            <source>added %1</source>
+            <translation>eklendi: %1</translation>
+        </message>
+        <message>
+            <source>removed %1</source>
+            <translation>kaldırıldı: %1</translation>
+        </message>
+        <message>
+            <source>(none)</source>
+            <translation>(yok)</translation>
+        </message>
+        <message>
+            <source>No boot identity</source>
+            <translation>Açılış kimliği yok</translation>
+        </message>
+        <message>
+            <source>The flight recorder has no samples of this boot</source>
+            <translation>Flight Recorder'da bu açılışa ait örnek yok</translation>
+        </message>
+        <message>
+            <source>The event has no wall-clock time</source>
+            <translation>Olayın duvar saati zamanı yok</translation>
+        </message>
+        <message>
+            <source>No flight samples around the event</source>
+            <translation>Olayın çevresinde Flight Recorder örneği yok</translation>
+        </message>
+        <message>
+            <source>Unknown maintenance kind</source>
+            <translation>Bilinmeyen bakım türü</translation>
+        </message>
+        <message>
+            <source>Invalid date</source>
+            <translation>Geçersiz tarih</translation>
+        </message>
+        <message>
+            <source>Note too long</source>
+            <translation>Not çok uzun</translation>
+        </message>
+        <message>
+            <source>Give the preset a name (at most 60 characters)</source>
+            <translation>Ön ayara bir ad verin (en fazla 60 karakter)</translation>
+        </message>
+        <message>
+            <source>Choose at least one check</source>
+            <translation>En az bir kontrol seçin</translation>
+        </message>
+        <message>
+            <source>A preset holds at most 12 checks</source>
+            <translation>Bir ön ayar en fazla 12 kontrol içerir</translation>
+        </message>
+        <message>
+            <source>At most 20 presets</source>
+            <translation>En fazla 20 ön ayar</translation>
+        </message>
+        <message>
+            <source>Diagnostic coverage: all %1 checks can run.</source>
+            <translation>Tanı kapsamı: %1 kontrolün tamamı çalışabiliyor.</translation>
+        </message>
+        <message>
+            <source>Diagnostic coverage: %1 of %2 checks can run (not covered: %3).</source>
+            <translation>Tanı kapsamı: %2 kontrolden %1 tanesi çalışabiliyor (kapsanmayan: %3).</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n change(s) since you last marked the system checked (Investigations → What changed).</source>
+            <translation>
+                <numerusform>Sistemi en son kontrol edildi olarak işaretlediğinizden beri %n değişiklik var (Araştırmalar → Ne değişti).</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Nothing changed since you last marked the system checked.</source>
+            <translation>Sistemi en son kontrol edildi olarak işaretlediğinizden beri hiçbir şey değişmedi.</translation>
+        </message>
+        <message>
+            <source>The dGPU did not come back from D3cold and the driver then lost it. A runtime power-management or firmware problem fits better than the application.</source>
+            <translation>dGPU D3cold durumundan geri dönmedi ve sürücü ardından onu kaybetti. Uygulamadan çok çalışma zamanı güç yönetimi veya firmware sorunu uyuyor.</translation>
+        </message>
+        <message>
+            <source>PCIe errors came first and the GPU was lost after them: a link, power delivery or slot problem fits better than the application.</source>
+            <translation>Önce PCIe hataları geldi, GPU ondan sonra kayboldu: uygulamadan çok bağlantı, güç beslemesi veya yuva sorunu uyuyor.</translation>
+        </message>
+        <message>
+            <source>A GSP firmware timeout and the GPU errors that followed belong together; the Xid after it is the recovery, not a second cause.</source>
+            <translation>Bir GSP firmware zaman aşımı ve ardından gelen GPU hataları birbirine bağlı; ardından gelen Xid kurtarma adımıdır, ikinci bir neden değil.</translation>
+        </message>
+        <message>
+            <source>A power limit or profile change came shortly before the fault. Check whether the fault follows that setting.</source>
+            <translation>Arızadan kısa süre önce bir güç limiti veya profil değişikliği oldu. Arızanın bu ayarı izleyip izlemediğini kontrol edin.</translation>
+        </message>
+        <message>
+            <source>High temperature came with the fault. Cooling, a fan or a power limit may be involved.</source>
+            <translation>Arızayla birlikte yüksek sıcaklık görüldü. Soğutma, bir fan veya bir güç limiti etkili olabilir.</translation>
+        </message>
+        <message>
+            <source>Storage timeouts came with file system errors: the drive or its power management fits better than the file system.</source>
+            <translation>Depolama zaman aşımları dosya sistemi hatalarıyla birlikte geldi: dosya sisteminden çok sürücü veya onun güç yönetimi uyuyor.</translation>
+        </message>
+        <message>
+            <source>Memory ran out around the stall: memory pressure may explain the freeze.</source>
+            <translation>Takılma sırasında bellek tükendi: donmayı bellek baskısı açıklayabilir.</translation>
+        </message>
+        <message>
+            <source>A machine check came with a CPU stall: an unstable CPU setting (Curve Optimizer, undervolt) fits.</source>
+            <translation>Bir makine denetimi hatası bir CPU takılmasıyla birlikte geldi: kararsız bir CPU ayarı (Curve Optimizer, undervolt) uyuyor.</translation>
+        </message>
+        <message>
+            <source>Events of %1 came within %2 of each other; no known pattern links them.</source>
+            <translation>%1 olayları birbirine %2 içinde geldi; bilinen bir örüntü onları bağlamıyor.</translation>
+        </message>
+        <message>
+            <source>Power setting changed</source>
+            <translation>Güç ayarı değişti</translation>
+        </message>
+        <message>
+            <source>Kernel log</source>
+            <translation>Kernel günlüğü</translation>
+        </message>
+        <message>
+            <source>restricted: read through pkexec on a timer (slower)</source>
+            <translation>kısıtlı: zamanlayıcıyla pkexec üzerinden okunuyor (daha yavaş)</translation>
+        </message>
+        <message>
+            <source>read directly</source>
+            <translation>doğrudan okunuyor</translation>
+        </message>
+        <message>
+            <source>Kernel event scan</source>
+            <translation>Kernel olay taraması</translation>
+        </message>
+        <message>
+            <source>not running or failing: %1</source>
+            <translation>çalışmıyor veya başarısız: %1</translation>
+        </message>
+        <message>
+            <source>Flight recorder</source>
+            <translation>Flight Recorder</translation>
+        </message>
+        <message>
+            <source>stopped: last sample %1</source>
+            <translation>durdu: son örnek %1</translation>
+        </message>
+        <message>
+            <source>not running (centurion-boot-guard watch is not active)</source>
+            <translation>çalışmıyor (centurion-boot-guard watch etkin değil)</translation>
+        </message>
+        <message>
+            <source>Boot history</source>
+            <translation>Açılış geçmişi</translation>
+        </message>
+        <message>
+            <source>not read (health-reader needs authorization)</source>
+            <translation>okunmadı (health-reader yetki gerektiriyor)</translation>
+        </message>
+        <message>
+            <source>CPU temperature</source>
+            <translation>CPU sıcaklığı</translation>
+        </message>
+        <message>
+            <source>no k10temp / coretemp sensor (kernel driver)</source>
+            <translation>k10temp / coretemp sensörü yok (kernel sürücüsü)</translation>
+        </message>
+        <message>
+            <source>Fan speed</source>
+            <translation>Fan hızı</translation>
+        </message>
+        <message>
+            <source>no fan sensor exported (the EC driver is missing)</source>
+            <translation>dışa aktarılan fan sensörü yok (EC sürücüsü eksik)</translation>
+        </message>
+        <message>
+            <source>CPU package power</source>
+            <translation>CPU paket gücü</translation>
+        </message>
+        <message>
+            <source>RAPL is root-only (permission)</source>
+            <translation>RAPL yalnızca root için (izin)</translation>
+        </message>
+        <message>
+            <source>no RAPL (kernel support)</source>
+            <translation>RAPL yok (kernel desteği)</translation>
+        </message>
+        <message>
+            <source>PCIe AER counters</source>
+            <translation>PCIe AER sayaçları</translation>
+        </message>
+        <message>
+            <source>not exported (firmware-first AER or kernel support)</source>
+            <translation>dışa aktarılmıyor (firmware-first AER veya kernel desteği)</translation>
+        </message>
+        <message>
+            <source>Memory error reporting (EDAC)</source>
+            <translation>Bellek hata raporlama (EDAC)</translation>
+        </message>
+        <message>
+            <source>no EDAC memory controller (kernel driver or non-ECC memory)</source>
+            <translation>EDAC bellek denetleyicisi yok (kernel sürücüsü veya ECC olmayan bellek)</translation>
+        </message>
+        <message>
+            <source>Pressure stall information</source>
+            <translation>Basınç beklemesi bilgisi (PSI)</translation>
+        </message>
+        <message>
+            <source>PSI is off (kernel: CONFIG_PSI or psi=0)</source>
+            <translation>PSI kapalı (kernel: CONFIG_PSI veya psi=0)</translation>
+        </message>
+        <message>
+            <source>Drive health (SMART)</source>
+            <translation>Sürücü sağlığı (SMART)</translation>
+        </message>
+        <message>
+            <source>no sample yet (open Drive health once)</source>
+            <translation>henüz örnek yok (Sürücü sağlığını bir kez açın)</translation>
+        </message>
+        <message>
+            <source>last sample %1</source>
+            <translation>son örnek %1</translation>
+        </message>
+        <message>
+            <source>Sleep log</source>
+            <translation>Uyku günlüğü</translation>
+        </message>
+        <message>
+            <source>not installed or not readable (the sleep hook is missing)</source>
+            <translation>kurulu değil veya okunamıyor (uyku kancası eksik)</translation>
+        </message>
+        <message>
+            <source>Health samplers</source>
+            <translation>Sağlık örnekleyicileri</translation>
+        </message>
+        <message>
+            <source>last saved sample %1</source>
+            <translation>son kaydedilen örnek %1</translation>
+        </message>
+        <message>
+            <source>no sample saved yet</source>
+            <translation>henüz kaydedilmiş örnek yok</translation>
+        </message>
+        <message>
+            <source>INCIDENT: %1</source>
+            <translation>OLAY: %1</translation>
+        </message>
+        <message>
+            <source>When: %1 · boot %2 · kind %3 · level %4</source>
+            <translation>Zaman: %1 · açılış %2 · tür %3 · düzey %4</translation>
+        </message>
+        <message>
+            <source>── What it means ──</source>
+            <translation>── Ne anlama geliyor ──</translation>
+        </message>
+        <message>
+            <source>── Raw record ──</source>
+            <translation>── Ham kayıt ──</translation>
+        </message>
+        <message>
+            <source>── Kernel log ±2 min ──</source>
+            <translation>── Kernel günlüğü ±2 dk ──</translation>
+        </message>
+        <message>
+            <source>(no saved kernel line of this boot in that range)</source>
+            <translation>(bu açılışın o aralıkta kayıtlı kernel satırı yok)</translation>
+        </message>
+        <message>
+            <source>── Sensor history (flight recorder) ──</source>
+            <translation>── Sensör geçmişi (Flight Recorder) ──</translation>
+        </message>
+        <message>
+            <source>(no flight samples of this boot around the event)</source>
+            <translation>(olayın çevresinde bu açılışa ait Flight Recorder örneği yok)</translation>
+        </message>
+        <message>
+            <source>── Notes ──</source>
+            <translation>── Notlar ──</translation>
+        </message>
+        <message>
+            <source>(no note)</source>
+            <translation>(not yok)</translation>
+        </message>
+        <message>
+            <source>Status: %1 · edited %2
+%3</source>
+            <translation>Durum: %1 · düzenlendi %2
+%3</translation>
+        </message>
+        <message>
+            <source>── Related findings ──</source>
+            <translation>── İlgili bulgular ──</translation>
+        </message>
+        <message>
+            <source>Error family %1: %2 occurrence(s) in %3 boot(s).</source>
+            <translation>Hata ailesi %1: %3 açılışta %2 kez.</translation>
+        </message>
+        <message>
+            <source>Correlation: %1</source>
+            <translation>İlişki: %1</translation>
+        </message>
+        <message>
+            <source>%1 (%2) is gone after sleep</source>
+            <translation>%1 (%2) uykudan sonra kayboldu</translation>
+        </message>
+        <message>
+            <source>%1: driver %2 → %3</source>
+            <translation>%1: sürücü %2 → %3</translation>
+        </message>
+        <message>
+            <source>%1: PCIe link %2 → %3</source>
+            <translation>%1: PCIe bağlantısı %2 → %3</translation>
+        </message>
+        <message>
+            <source>%1 (%2) appeared after sleep</source>
+            <translation>%1 (%2) uykudan sonra belirdi</translation>
+        </message>
+        <message>
+            <source>Power limit %1: %2 → %3</source>
+            <translation>Güç limiti %1: %2 → %3</translation>
+        </message>
+        <message>
+            <source>Sensor %1 no longer reads after sleep</source>
+            <translation>%1 sensörü uykudan sonra okunmuyor</translation>
+        </message>
+        <message>
+            <source>Sensor %1: %2 → %3 °C</source>
+            <translation>%1 sensörü: %2 → %3 °C</translation>
+        </message>
+        <message>
+            <source>Fan cleaning</source>
+            <translation>Fan temizliği</translation>
+        </message>
+        <message>
+            <source>Thermal paste</source>
+            <translation>Termal macun</translation>
+        </message>
+        <message>
+            <source>Battery replacement</source>
+            <translation>Pil değişimi</translation>
+        </message>
+        <message>
+            <source>SSD replacement</source>
+            <translation>SSD değişimi</translation>
+        </message>
+        <message>
+            <source>Other</source>
+            <translation>Diğer</translation>
+        </message>
+        <message>
+            <source>Matches Xid, GSP, AER, MCE, D3cold, thermal and power setting changes by time, boot and device. Each group lists the explanations that fit and what they rest on; time proximity alone never proves a cause.</source>
+            <translation>Xid, GSP, AER, MCE, D3cold, termal ve güç ayarı değişikliklerini zaman, açılış ve cihaza göre eşleştirir. Her grup uyan açıklamaları ve dayanaklarını listeler; zaman yakınlığı tek başına bir nedeni kanıtlamaz.</translation>
+        </message>
+        <message>
+            <source>No classified event is saved yet</source>
+            <translation>Henüz sınıflandırılmış olay kaydedilmedi</translation>
+        </message>
+        <message>
+            <source>Events &amp; alerts records them while Centurion runs.</source>
+            <translation>Olaylar ve uyarılar bunları Centurion çalışırken kaydeder.</translation>
+        </message>
+        <message>
+            <source>Event groups</source>
+            <translation>Olay grupları</translation>
+        </message>
+        <message>
+            <source>When</source>
+            <translation>Zaman</translation>
+        </message>
+        <message>
+            <source>Events</source>
+            <translation>Olaylar</translation>
+        </message>
+        <message>
+            <source>Explanation</source>
+            <translation>Açıklama</translation>
+        </message>
+        <message>
+            <source>Evidence</source>
+            <translation>Kanıt</translation>
+        </message>
+        <message>
+            <source>Basis</source>
+            <translation>Dayanak</translation>
+        </message>
+        <message>
+            <source>%1 at %2</source>
+            <translation>%2 sırasında %1</translation>
+        </message>
+        <message>
+            <source>Evidence: %1 (%2).</source>
+            <translation>Kanıt: %1 (%2).</translation>
+        </message>
+        <message>
+            <source>No two different kinds of event happened close together</source>
+            <translation>Farklı türden iki olay birbirine yakın zamanda olmadı</translation>
+        </message>
+        <message>
+            <source>Each saved event stands alone in time.</source>
+            <translation>Kayıtlı her olay zaman içinde tek başına duruyor.</translation>
+        </message>
+        <message>
+            <source>Groups are events of one boot less than two minutes apart. A power change is visible only while the Health samplers run.</source>
+            <translation>Gruplar, aynı açılışta iki dakikadan kısa arayla olan olaylardır. Bir güç değişikliği yalnızca Sağlık örnekleyicileri çalışırken görünür.</translation>
+        </message>
+        <message>
+            <source>When a critical event arrives, the flight recorder's samples from five minutes before to two minutes after it are copied into a lasting record, so they survive the ring being overwritten.</source>
+            <translation>Kritik bir olay geldiğinde Flight Recorder'ın olaydan beş dakika öncesinden iki dakika sonrasına kadarki örnekleri kalıcı bir kayda kopyalanır; böylece halka üzerine yazılsa da korunur.</translation>
+        </message>
+        <message>
+            <source>Kept records</source>
+            <translation>Saklanan kayıtlar</translation>
+        </message>
+        <message>
+            <source>Event</source>
+            <translation>Olay</translation>
+        </message>
+        <message>
+            <source>Samples</source>
+            <translation>Örnekler</translation>
+        </message>
+        <message>
+            <source>Peak CPU °C</source>
+            <translation>En yüksek CPU °C</translation>
+        </message>
+        <message>
+            <source>Peak CPU W</source>
+            <translation>En yüksek CPU W</translation>
+        </message>
+        <message>
+            <source>Last sample before</source>
+            <translation>Öncesindeki son örnek</translation>
+        </message>
+        <message>
+            <source>No record kept yet</source>
+            <translation>Henüz saklanan kayıt yok</translation>
+        </message>
+        <message>
+            <source>A record is made when a critical event arrives while the flight recorder runs.</source>
+            <translation>Flight Recorder çalışırken kritik bir olay geldiğinde kayıt oluşturulur.</translation>
+        </message>
+        <message>
+            <source>%1 record(s) kept</source>
+            <translation>%1 kayıt saklanıyor</translation>
+        </message>
+        <message>
+            <source>The newest 40 are kept.</source>
+            <translation>En yeni 40 kayıt saklanır.</translation>
+        </message>
+        <message>
+            <source>The previous boot's last %1 sample(s) are in flight-prev.ring</source>
+            <translation>Önceki açılışın son %1 örneği flight-prev.ring içinde</translation>
+        </message>
+        <message>
+            <source>Its last sample: %1.</source>
+            <translation>Son örneği: %1.</translation>
+        </message>
+        <message>
+            <source>The flight recorder must run (centurion-boot-guard watch). A hard hang loses at most one sample interval.</source>
+            <translation>Flight Recorder çalışmalıdır (centurion-boot-guard watch). Tam bir donma en fazla bir örnekleme aralığı kaybettirir.</translation>
+        </message>
+        <message>
+            <source>Groups saved events into families by removing what changes between occurrences (PIDs, process names, addresses, timestamps, queue tags). The raw records are kept unchanged.</source>
+            <translation>Kayıtlı olayları, oluşumlar arasında değişen alanları (PID, süreç adı, adres, zaman damgası, kuyruk etiketi) ayıklayarak ailelere ayırır. Ham kayıtlar değiştirilmeden korunur.</translation>
+        </message>
+        <message>
+            <source>Families</source>
+            <translation>Aileler</translation>
+        </message>
+        <message>
+            <source>Family</source>
+            <translation>Aile</translation>
+        </message>
+        <message>
+            <source>Kind</source>
+            <translation>Tür</translation>
+        </message>
+        <message>
+            <source>Count</source>
+            <translation>Sayı</translation>
+        </message>
+        <message>
+            <source>Boots</source>
+            <translation>Açılışlar</translation>
+        </message>
+        <message>
+            <source>First</source>
+            <translation>İlk</translation>
+        </message>
+        <message>
+            <source>Last</source>
+            <translation>Son</translation>
+        </message>
+        <message>
+            <source>Normalised message</source>
+            <translation>Normalleştirilmiş ileti</translation>
+        </message>
+        <message>
+            <source>%1 saved event(s) form %2 families</source>
+            <translation>%1 kayıtlı olay %2 aile oluşturuyor</translation>
+        </message>
+        <message>
+            <source>Follows the same hardware fault across boots and gives its rate per 100 hours of the running time the saved records cover.</source>
+            <translation>Aynı donanım arızasını açılışlar boyunca izler ve sıklığını kayıtların kapsadığı çalışma süresinin her 100 saati başına verir.</translation>
+        </message>
+        <message>
+            <source>Faults seen in more than one boot</source>
+            <translation>Birden fazla açılışta görülen arızalar</translation>
+        </message>
+        <message>
+            <source>Rate / 100 h</source>
+            <translation>Oran / 100 sa</translation>
+        </message>
+        <message>
+            <source>%1 happened in %2 boots</source>
+            <translation>%1, %2 açılışta oluştu</translation>
+        </message>
+        <message>
+            <source>%1 times in %2 h of covered running time (%3 per 100 h).</source>
+            <translation>Kapsanan %2 sa çalışma süresinde %1 kez (100 saatte %3).</translation>
+        </message>
+        <message>
+            <source>%1 times; the running time is unknown, so no rate is given.</source>
+            <translation>%1 kez; çalışma süresi bilinmediğinden oran verilmiyor.</translation>
+        </message>
+        <message>
+            <source>No fault repeated across boots</source>
+            <translation>Açılışlar arasında tekrarlayan arıza yok</translation>
+        </message>
+        <message>
+            <source>Boot history was not available: rates need the running time of each boot.</source>
+            <translation>Açılış geçmişi alınamadı: oranlar her açılışın çalışma süresini gerektirir.</translation>
+        </message>
+        <message>
+            <source>Only boots after the oldest saved event count towards the running time.</source>
+            <translation>Yalnızca en eski kayıtlı olaydan sonraki açılışlar çalışma süresine sayılır.</translation>
+        </message>
+        <message>
+            <source>Keeps the configuration of a boot that ran at least 8 hours without an error or critical event, and shows what differs from it now.</source>
+            <translation>Hata veya kritik olay olmadan en az 8 saat çalışan bir açılışın yapılandırmasını saklar ve şimdi ondan neyin farklı olduğunu gösterir.</translation>
+        </message>
+        <message>
+            <source>saved by Centurion</source>
+            <translation>Centurion tarafından kaydedildi</translation>
+        </message>
+        <message>
+            <source>from the boot history (versions only)</source>
+            <translation>açılış geçmişinden (yalnızca sürümler)</translation>
+        </message>
+        <message>
+            <source>No stable reference yet</source>
+            <translation>Henüz kararlı referans yok</translation>
+        </message>
+        <message>
+            <source>It is saved after a boot runs 8 hours without an error or critical event.</source>
+            <translation>Bir açılış hata veya kritik olay olmadan 8 saat çalıştıktan sonra kaydedilir.</translation>
+        </message>
+        <message>
+            <source>Differences from the reference (%1, %2)</source>
+            <translation>Referanstan farklar (%1, %2)</translation>
+        </message>
+        <message>
+            <source>Setting</source>
+            <translation>Ayar</translation>
+        </message>
+        <message>
+            <source>The configuration matches the stable reference</source>
+            <translation>Yapılandırma kararlı referansla eşleşiyor</translation>
+        </message>
+        <message>
+            <source>Reference from %1.</source>
+            <translation>%1 tarihli referans.</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n setting(s) differ from the last stable reference, and %1 fault(s) came since</source>
+            <translation>
+                <numerusform>%n ayar son kararlı referanstan farklı ve o zamandan beri %1 arıza oldu</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Start with the differences above: returning one of them is the quickest test.</source>
+            <translation>Yukarıdaki farklardan başlayın: birini geri almak en hızlı testtir.</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n setting(s) differ from the last stable reference</source>
+            <translation>
+                <numerusform>%n ayar son kararlı referanstan farklı</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>No error or critical event since it.</source>
+            <translation>O zamandan beri hata veya kritik olay yok.</translation>
+        </message>
+        <message>
+            <source>Which checks are running and which cannot complete because of permissions, sensors or kernel support. A check that cannot run is never counted as "no problem".</source>
+            <translation>Hangi kontrollerin çalıştığını ve hangilerinin izinler, sensörler veya kernel desteği nedeniyle tamamlanamadığını gösterir. Çalışamayan bir kontrol asla "sorun yok" sayılmaz.</translation>
+        </message>
+        <message>
+            <source>Checks</source>
+            <translation>Kontroller</translation>
+        </message>
+        <message>
+            <source>Check</source>
+            <translation>Kontrol</translation>
+        </message>
+        <message>
+            <source>State</source>
+            <translation>Durum</translation>
+        </message>
+        <message>
+            <source>Why</source>
+            <translation>Neden</translation>
+        </message>
+        <message>
+            <source>Running</source>
+            <translation>Çalışıyor</translation>
+        </message>
+        <message>
+            <source>Cannot complete</source>
+            <translation>Tamamlanamıyor</translation>
+        </message>
+        <message>
+            <source>All %1 checks can run</source>
+            <translation>%1 kontrolün tamamı çalışabiliyor</translation>
+        </message>
+        <message>
+            <source>%1 of %2 checks can run</source>
+            <translation>%2 kontrolden %1 tanesi çalışabiliyor</translation>
+        </message>
+        <message>
+            <source>Not covered: %1.</source>
+            <translation>Kapsanmayan: %1.</translation>
+        </message>
+        <message>
+            <source>Whether the background collection works: sampling that stopped, logs that could not be written, kernel records lost before they were read and helpers that failed.</source>
+            <translation>Arka plandaki toplamanın çalışıp çalışmadığı: duran örnekleme, yazılamayan günlükler, okunmadan kaybolan kernel kayıtları ve başarısız helper'lar.</translation>
+        </message>
+        <message>
+            <source>Collection</source>
+            <translation>Toplama</translation>
+        </message>
+        <message>
+            <source>Part</source>
+            <translation>Bölüm</translation>
+        </message>
+        <message>
+            <source>Last success</source>
+            <translation>Son başarı</translation>
+        </message>
+        <message>
+            <source>Failures</source>
+            <translation>Başarısızlıklar</translation>
+        </message>
+        <message>
+            <source>Lost records</source>
+            <translation>Kayıp kayıtlar</translation>
+        </message>
+        <message>
+            <source>Last error</source>
+            <translation>Son hata</translation>
+        </message>
+        <message>
+            <source>never</source>
+            <translation>hiç</translation>
+        </message>
+        <message>
+            <source>%1: %2 kernel record(s) were overwritten before they were read</source>
+            <translation>%1: %2 kernel kaydı okunmadan önce üzerine yazıldı</translation>
+        </message>
+        <message>
+            <source>Events in that range may be missing; a burst of kernel messages fills the buffer faster than it is read.</source>
+            <translation>O aralıktaki olaylar eksik olabilir; yoğun bir kernel ileti dalgası arabelleği okunduğundan hızlı doldurur.</translation>
+        </message>
+        <message>
+            <source>%1 failed %2 time(s) this session</source>
+            <translation>%1 bu oturumda %2 kez başarısız oldu</translation>
+        </message>
+        <message>
+            <source>The session's collection state was not available</source>
+            <translation>Oturumun toplama durumu alınamadı</translation>
+        </message>
+        <message>
+            <source>Kernel log capture</source>
+            <translation>Kernel günlüğü yakalama</translation>
+        </message>
+        <message>
+            <source>Helpers</source>
+            <translation>Helper'lar</translation>
+        </message>
+        <message>
+            <source>Saved logs</source>
+            <translation>Kayıtlı günlükler</translation>
+        </message>
+        <message>
+            <source>no recent sample</source>
+            <translation>yakın zamanda örnek yok</translation>
+        </message>
+        <message>
+            <source>%1 has no recent sample</source>
+            <translation>%1 için yakın zamanda örnek yok</translation>
+        </message>
+        <message>
+            <source>Last: %1.</source>
+            <translation>Son: %1.</translation>
+        </message>
+        <message>
+            <source>Nothing saved yet.</source>
+            <translation>Henüz hiçbir şey kaydedilmedi.</translation>
+        </message>
+        <message>
+            <source>Pressure sampler</source>
+            <translation>Basınç örnekleyicisi</translation>
+        </message>
+        <message>
+            <source>Process memory sampler</source>
+            <translation>Süreç belleği örnekleyicisi</translation>
+        </message>
+        <message>
+            <source>File system sampler</source>
+            <translation>Dosya sistemi örnekleyicisi</translation>
+        </message>
+        <message>
+            <source>stopped or not installed</source>
+            <translation>durdu veya kurulu değil</translation>
+        </message>
+        <message>
+            <source>The flight recorder is not sampling</source>
+            <translation>Flight Recorder örnekleme yapmıyor</translation>
+        </message>
+        <message>
+            <source>Pre-crash records and cooling trends need it.</source>
+            <translation>Çökme öncesi kayıtlar ve soğutma eğilimleri buna ihtiyaç duyar.</translation>
+        </message>
+        <message>
+            <source>The log folder is not writable</source>
+            <translation>Günlük klasörü yazılabilir değil</translation>
+        </message>
+        <message>
+            <source>Every part of the collection reported in time</source>
+            <translation>Toplamanın her bölümü zamanında rapor verdi</translation>
+        </message>
+        <message>
+            <source>For incidents marked Monitoring or Resolved, checks separately whether the configuration recorded with the fix is still in effect and whether the same error family was seen again afterwards.</source>
+            <translation>İzleniyor veya Çözüldü olarak işaretlenen olaylar için, düzeltmeyle kaydedilen yapılandırmanın hâlâ geçerli olup olmadığını ve aynı hata ailesinin sonradan yeniden görülüp görülmediğini ayrı ayrı kontrol eder.</translation>
+        </message>
+        <message>
+            <source>Fixes under observation</source>
+            <translation>Gözlemdeki düzeltmeler</translation>
+        </message>
+        <message>
+            <source>Incident</source>
+            <translation>Olay</translation>
+        </message>
+        <message>
+            <source>Fix recorded</source>
+            <translation>Düzeltme kaydı</translation>
+        </message>
+        <message>
+            <source>Setting still applied</source>
+            <translation>Ayar hâlâ uygulanıyor</translation>
+        </message>
+        <message>
+            <source>Seen again</source>
+            <translation>Yeniden görüldü</translation>
+        </message>
+        <message>
+            <source>Observed since</source>
+            <translation>O zamandan beri gözlem</translation>
+        </message>
+        <message>
+            <source>Yes</source>
+            <translation>Evet</translation>
+        </message>
+        <message>
+            <source>No: %1</source>
+            <translation>Hayır: %1</translation>
+        </message>
+        <message>
+            <source>%1 h</source>
+            <translation>%1 sa</translation>
+        </message>
+        <message>
+            <source>%1 was seen again %2 time(s) after the fix</source>
+            <translation>%1, düzeltmeden sonra %2 kez yeniden görüldü</translation>
+        </message>
+        <message>
+            <source>The fix recorded on %1 did not stop it.</source>
+            <translation>%1 tarihinde kaydedilen düzeltme onu durdurmadı.</translation>
+        </message>
+        <message>
+            <source>Reopen the incident and try the next step.</source>
+            <translation>Olayı yeniden açın ve sonraki adımı deneyin.</translation>
+        </message>
+        <message>
+            <source>The setting recorded with the fix for %1 is no longer in effect</source>
+            <translation>%1 için düzeltmeyle kaydedilen ayar artık geçerli değil</translation>
+        </message>
+        <message>
+            <source>%1: not seen again, but only %2 h observed</source>
+            <translation>%1: yeniden görülmedi, ancak yalnızca %2 sa gözlendi</translation>
+        </message>
+        <message>
+            <source>A day or more of use makes the result meaningful.</source>
+            <translation>Bir gün veya daha uzun kullanım sonucu anlamlı kılar.</translation>
+        </message>
+        <message>
+            <source>%1: not seen again in %2 h</source>
+            <translation>%1: %2 sa içinde yeniden görülmedi</translation>
+        </message>
+        <message>
+            <source>No fix is under observation</source>
+            <translation>Gözlemde düzeltme yok</translation>
+        </message>
+        <message>
+            <source>Set an incident to Monitoring or Resolved in the incident notebook; the configuration is recorded with it.</source>
+            <translation>Olay defterinde bir olayı İzleniyor veya Çözüldü olarak ayarlayın; yapılandırma onunla birlikte kaydedilir.</translation>
+        </message>
+        <message>
+            <source>How much each correlation and recurrence rests on: data coverage, number of occurrences, time proximity and device match.</source>
+            <translation>Her ilişkinin ve tekrarın neye dayandığı: veri kapsamı, oluşum sayısı, zaman yakınlığı ve cihaz eşleşmesi.</translation>
+        </message>
+        <message>
+            <source>Findings and their basis</source>
+            <translation>Bulgular ve dayanakları</translation>
+        </message>
+        <message>
+            <source>Finding</source>
+            <translation>Bulgu</translation>
+        </message>
+        <message>
+            <source>Score</source>
+            <translation>Puan</translation>
+        </message>
+        <message>
+            <source>Correlation at %1: %2</source>
+            <translation>%1 sırasında ilişki: %2</translation>
+        </message>
+        <message>
+            <source>Recurrence: %1</source>
+            <translation>Tekrar: %1</translation>
+        </message>
+        <message>
+            <source>No correlation or recurrence to grade</source>
+            <translation>Derecelendirilecek ilişki veya tekrar yok</translation>
+        </message>
+        <message>
+            <source>%1 finding(s) graded</source>
+            <translation>%1 bulgu derecelendirildi</translation>
+        </message>
+        <message>
+            <source>Strong ≥ 70, Moderate ≥ 40, else Weak. A weak finding is a lead, not a conclusion.</source>
+            <translation>Güçlü ≥ 70, Orta ≥ 40, aksi hâlde Zayıf. Zayıf bir bulgu bir ipucudur, sonuç değil.</translation>
+        </message>
+        <message>
+            <source>GPU resets, GSP timeouts, Xid 79 / 119 / 154 and PCIe events in order, grouped into recovery episodes, with how each episode ended.</source>
+            <translation>GPU resetleri, GSP zaman aşımları, Xid 79 / 119 / 154 ve PCIe olayları sırayla, kurtarma bölümlerine ayrılmış ve her bölümün nasıl bittiğiyle.</translation>
+        </message>
+        <message>
+            <source>Recovery episodes</source>
+            <translation>Kurtarma bölümleri</translation>
+        </message>
+        <message>
+            <source>Started</source>
+            <translation>Başladı</translation>
+        </message>
+        <message>
+            <source>Steps</source>
+            <translation>Adımlar</translation>
+        </message>
+        <message>
+            <source>Ended with</source>
+            <translation>Sonuç</translation>
+        </message>
+        <message>
+            <source>no recovery recorded</source>
+            <translation>kurtarma kaydı yok</translation>
+        </message>
+        <message>
+            <source>reboot required</source>
+            <translation>yeniden başlatma gerekli</translation>
+        </message>
+        <message>
+            <source>GPU reset required</source>
+            <translation>GPU reseti gerekli</translation>
+        </message>
+        <message>
+            <source>recovery action reported</source>
+            <translation>kurtarma işlemi bildirildi</translation>
+        </message>
+        <message>
+            <source>GPU lost</source>
+            <translation>GPU kayboldu</translation>
+        </message>
+        <message>
+            <source>reset succeeded</source>
+            <translation>reset başarılı</translation>
+        </message>
+        <message>
+            <source>No GPU reset, GSP timeout or GPU loss is saved</source>
+            <translation>Kayıtlı GPU reseti, GSP zaman aşımı veya GPU kaybı yok</translation>
+        </message>
+        <message>
+            <source>%1 episode(s) ended with the GPU lost or a reset required</source>
+            <translation>%1 bölüm GPU'nun kaybolması veya reset gerekmesiyle bitti</translation>
+        </message>
+        <message>
+            <source>See HC01 for what came before each episode.</source>
+            <translation>Her bölümden önce ne olduğunu görmek için HC01'e bakın.</translation>
+        </message>
+        <message>
+            <source>Compare with the dGPU power page and the PCIe links.</source>
+            <translation>dGPU güç sayfası ve PCIe bağlantılarıyla karşılaştırın.</translation>
+        </message>
+        <message>
+            <source>%1 GPU recovery episode(s)</source>
+            <translation>%1 GPU kurtarma bölümü</translation>
+        </message>
+        <message>
+            <source>Per kernel version: running time, unclean ends and faults by kind and driver, as rates per 100 hours.</source>
+            <translation>Kernel sürümü başına: çalışma süresi, temiz olmayan kapanışlar ve tür ile sürücüye göre arızalar, 100 saat başına oran olarak.</translation>
+        </message>
+        <message>
+            <source>Boot history is not available</source>
+            <translation>Açılış geçmişi kullanılamıyor</translation>
+        </message>
+        <message>
+            <source>Kernels</source>
+            <translation>Kerneller</translation>
+        </message>
+        <message>
+            <source>Hours</source>
+            <translation>Saat</translation>
+        </message>
+        <message>
+            <source>Unclean</source>
+            <translation>Temiz olmayan</translation>
+        </message>
+        <message>
+            <source>Faults / 100 h</source>
+            <translation>Arıza / 100 sa</translation>
+        </message>
+        <message>
+            <source>By kind</source>
+            <translation>Türe göre</translation>
+        </message>
+        <message>
+            <source>Drivers</source>
+            <translation>Sürücüler</translation>
+        </message>
+        <message>
+            <source>Kernel %1 has %2× the fault rate of the others</source>
+            <translation>Kernel %1, diğerlerinin %2 katı arıza oranına sahip</translation>
+        </message>
+        <message>
+            <source>%1 faults in %2 h (%3).</source>
+            <translation>%2 sa içinde %1 arıza (%3).</translation>
+        </message>
+        <message>
+            <source>Boot the previous kernel for a comparable time to confirm.</source>
+            <translation>Doğrulamak için önceki kernel ile benzer bir süre açılış yapın.</translation>
+        </message>
+        <message>
+            <source>Boot parameters differ from the last stable reference</source>
+            <translation>Açılış parametreleri son kararlı referanstan farklı</translation>
+        </message>
+        <message>
+            <source>Then: %1
+Now: %2</source>
+            <translation>O zaman: %1
+Şimdi: %2</translation>
+        </message>
+        <message>
+            <source>No kernel stands out</source>
+            <translation>Öne çıkan kernel yok</translation>
+        </message>
+        <message>
+            <source>Only one kernel version in the boot history</source>
+            <translation>Açılış geçmişinde yalnızca tek kernel sürümü var</translation>
+        </message>
+        <message>
+            <source>A kernel needs at least 10 hours and 3 faults before it is called worse.</source>
+            <translation>Bir kernelin daha kötü sayılması için en az 10 saat ve 3 arıza gerekir.</translation>
+        </message>
+        <message>
+            <source>Firmware files the kernel could not load, drivers that failed to load, per kernel version: what a kernel update left missing.</source>
+            <translation>Kernelin yükleyemediği firmware dosyaları ve yüklenemeyen sürücüler, kernel sürümüne göre: bir kernel güncellemesinin eksik bıraktıkları.</translation>
+        </message>
+        <message>
+            <source>unknown kernel</source>
+            <translation>bilinmeyen kernel</translation>
+        </message>
+        <message>
+            <source>By kernel</source>
+            <translation>Kernele göre</translation>
+        </message>
+        <message>
+            <source>Missing firmware</source>
+            <translation>Eksik firmware</translation>
+        </message>
+        <message>
+            <source>Driver load failures</source>
+            <translation>Sürücü yükleme hataları</translation>
+        </message>
+        <message>
+            <source>Present now</source>
+            <translation>Şu an var</translation>
+        </message>
+        <message>
+            <source>Firmware missing only with the running kernel %1</source>
+            <translation>Yalnızca çalışan kernel %1 ile eksik firmware</translation>
+        </message>
+        <message>
+            <source>Install or update the firmware package (linux-firmware), then reboot.</source>
+            <translation>Firmware paketini (linux-firmware) kurun veya güncelleyin, ardından yeniden başlatın.</translation>
+        </message>
+        <message>
+            <source>%1 driver load failure(s) with the running kernel</source>
+            <translation>Çalışan kernel ile %1 sürücü yükleme hatası</translation>
+        </message>
+        <message>
+            <source>No missing firmware or driver load failure in the saved kernel log</source>
+            <translation>Kayıtlı kernel günlüğünde eksik firmware veya sürücü yükleme hatası yok</translation>
+        </message>
+        <message>
+            <source>Missing firmware is recorded only for other kernels</source>
+            <translation>Eksik firmware yalnızca diğer kerneller için kayıtlı</translation>
+        </message>
+        <message>
+            <source>Without boot history, lines of earlier boots are listed under "unknown kernel".</source>
+            <translation>Açılış geçmişi olmadan önceki açılışların satırları "bilinmeyen kernel" altında listelenir.</translation>
+        </message>
+        <message>
+            <source>Incident: %1</source>
+            <translation>Olay: %1</translation>
+        </message>
+        <message>
+            <source>Everything recorded about one incident: what it means, the kernel lines around it, the sensors before it, the configuration, your note and related findings. Copy / Save shows a preview and masks private details.</source>
+            <translation>Bir olay hakkında kaydedilen her şey: ne anlama geldiği, çevresindeki kernel satırları, öncesindeki sensörler, yapılandırma, notunuz ve ilgili bulgular. Kopyala / Kaydet bir önizleme gösterir ve özel ayrıntıları maskeler.</translation>
+        </message>
+        <message>
+            <source>%1 · boot %2 · %3</source>
+            <translation>%1 · açılış %2 · %3</translation>
+        </message>
+        <message>
+            <source>Kernel log ±2 min</source>
+            <translation>Kernel günlüğü ±2 dk</translation>
+        </message>
+        <message>
+            <source>Time</source>
+            <translation>Zaman</translation>
+        </message>
+        <message>
+            <source>Level</source>
+            <translation>Düzey</translation>
+        </message>
+        <message>
+            <source>Line</source>
+            <translation>Satır</translation>
+        </message>
+        <message>
+            <source>Sensors (flight recorder)</source>
+            <translation>Sensörler (Flight Recorder)</translation>
+        </message>
+        <message>
+            <source>CPU °C</source>
+            <translation>CPU °C</translation>
+        </message>
+        <message>
+            <source>GPU °C</source>
+            <translation>GPU °C</translation>
+        </message>
+        <message>
+            <source>CPU W</source>
+            <translation>CPU W</translation>
+        </message>
+        <message>
+            <source>MHz</source>
+            <translation>MHz</translation>
+        </message>
+        <message>
+            <source>Load</source>
+            <translation>Yük</translation>
+        </message>
+        <message>
+            <source>dGPU</source>
+            <translation>dGPU</translation>
+        </message>
+        <message>
+            <source>Configuration now</source>
+            <translation>Şu anki yapılandırma</translation>
+        </message>
+        <message>
+            <source>Value</source>
+            <translation>Değer</translation>
+        </message>
+        <message>
+            <source> device(s)</source>
+            <translation> cihaz</translation>
+        </message>
+        <message>
+            <source>No saved kernel line of this boot within two minutes of the event.</source>
+            <translation>Bu açılışın olaydan iki dakika içinde kayıtlı kernel satırı yok.</translation>
+        </message>
+        <message>
+            <source>No flight recorder samples of this boot around the event.</source>
+            <translation>Olayın çevresinde bu açılışa ait Flight Recorder örneği yok.</translation>
+        </message>
+        <message>
+            <source>The newest error or critical incident with its explanation, kernel lines, sensor history, note and related findings in one view. Any incident can be opened this way from the incident notebook.</source>
+            <translation>En yeni hata veya kritik olay; açıklaması, kernel satırları, sensör geçmişi, notu ve ilgili bulgularıyla tek görünümde. Her olay olay defterinden bu şekilde açılabilir.</translation>
+        </message>
+        <message>
+            <source>Newest incident: %1</source>
+            <translation>En yeni olay: %1</translation>
+        </message>
+        <message>
+            <source>%1 · see Technical details for the whole view.</source>
+            <translation>%1 · görünümün tamamı için Teknik ayrıntılara bakın.</translation>
+        </message>
+        <message>
+            <source>No error or critical incident is saved</source>
+            <translation>Kayıtlı hata veya kritik olay yok</translation>
+        </message>
+        <message>
+            <source>BIOS, kernel, drivers, power profile, hardware and key settings that differ from the last time you marked the system checked.</source>
+            <translation>Sistemi en son kontrol edildi olarak işaretlediğinizden bu yana farklılaşan BIOS, kernel, sürücüler, güç profili, donanım ve önemli ayarlar.</translation>
+        </message>
+        <message>
+            <source>Not marked checked yet</source>
+            <translation>Henüz kontrol edildi olarak işaretlenmedi</translation>
+        </message>
+        <message>
+            <source>Press "Mark as checked" to keep the current state; later changes are listed here.</source>
+            <translation>Geçerli durumu saklamak için "Kontrol edildi olarak işaretle"ye basın; sonraki değişiklikler burada listelenir.</translation>
+        </message>
+        <message>
+            <source>Since %1</source>
+            <translation>%1 tarihinden beri</translation>
+        </message>
+        <message>
+            <source>Change</source>
+            <translation>Değişiklik</translation>
+        </message>
+        <message>
+            <source>%1 error or critical event(s) were recorded</source>
+            <translation>%1 hata veya kritik olay kaydedildi</translation>
+        </message>
+        <message>
+            <source>Nothing changed since %1</source>
+            <translation>%1 tarihinden beri hiçbir şey değişmedi</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n change(s) since the last check</source>
+            <translation>
+                <numerusform>Son kontrolden beri %n değişiklik</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Each verified archive with when it was verified, the result, and whether the file is still the one that was verified.</source>
+            <translation>Doğrulanan her arşiv; ne zaman doğrulandığı, sonucu ve dosyanın hâlâ doğrulanan dosya olup olmadığıyla.</translation>
+        </message>
+        <message>
+            <source>Verification records</source>
+            <translation>Doğrulama kayıtları</translation>
+        </message>
+        <message>
+            <source>Archive</source>
+            <translation>Arşiv</translation>
+        </message>
+        <message>
+            <source>Verified</source>
+            <translation>Doğrulandı</translation>
+        </message>
+        <message>
+            <source>Result</source>
+            <translation>Sonuç</translation>
+        </message>
+        <message>
+            <source>Same file now</source>
+            <translation>Dosya hâlâ aynı</translation>
+        </message>
+        <message>
+            <source>passed</source>
+            <translation>geçti</translation>
+        </message>
+        <message>
+            <source>FAILED: %1</source>
+            <translation>BAŞARISIZ: %1</translation>
+        </message>
+        <message>
+            <source>yes</source>
+            <translation>evet</translation>
+        </message>
+        <message>
+            <source>no: changed since</source>
+            <translation>hayır: o zamandan beri değişti</translation>
+        </message>
+        <message>
+            <source>missing</source>
+            <translation>eksik</translation>
+        </message>
+        <message>
+            <source>%1 failed verification</source>
+            <translation>%1 doğrulamada başarısız oldu</translation>
+        </message>
+        <message>
+            <source>No archive has been verified yet</source>
+            <translation>Henüz hiçbir arşiv doğrulanmadı</translation>
+        </message>
+        <message>
+            <source>Health → Backup → Verify selected reads an archive end to end.</source>
+            <translation>Sağlık → Yedek → Seçileni doğrula bir arşivi baştan sona okur.</translation>
+        </message>
+        <message>
+            <source>Newest verified archive: %1</source>
+            <translation>En yeni doğrulanan arşiv: %1</translation>
+        </message>
+        <message>
+            <source>Verified %1.</source>
+            <translation>%1 tarihinde doğrulandı.</translation>
+        </message>
+        <message>
+            <source>No archive both passed verification and is unchanged since</source>
+            <translation>Hem doğrulamadan geçen hem de o zamandan beri değişmemiş arşiv yok</translation>
+        </message>
+        <message>
+            <source>The last 30 days against the 30 days before: critical events, fault rate, thermal state, battery and drive changes.</source>
+            <translation>Son 30 gün ile ondan önceki 30 gün: kritik olaylar, arıza oranı, termal durum, pil ve sürücü değişiklikleri.</translation>
+        </message>
+        <message>
+            <source>No saved history to compare</source>
+            <translation>Karşılaştırılacak kayıtlı geçmiş yok</translation>
+        </message>
+        <message>
+            <source>Events, boot history and the thermal trend are collected while Centurion runs.</source>
+            <translation>Olaylar, açılış geçmişi ve termal eğilim Centurion çalışırken toplanır.</translation>
+        </message>
+        <message>
+            <source>Periods</source>
+            <translation>Dönemler</translation>
+        </message>
+        <message>
+            <source>Measure</source>
+            <translation>Ölçü</translation>
+        </message>
+        <message>
+            <source>%1 – %2</source>
+            <translation>%1 – %2</translation>
+        </message>
+        <message>
+            <source>%1 – now</source>
+            <translation>%1 – şimdi</translation>
+        </message>
+        <message>
+            <source>Critical events</source>
+            <translation>Kritik olaylar</translation>
+        </message>
+        <message>
+            <source>Errors and critical events</source>
+            <translation>Hatalar ve kritik olaylar</translation>
+        </message>
+        <message>
+            <source>Running time (h)</source>
+            <translation>Çalışma süresi (sa)</translation>
+        </message>
+        <message>
+            <source>Faults per 100 h</source>
+            <translation>100 saat başına arıza</translation>
+        </message>
+        <message>
+            <source>Unclean ends</source>
+            <translation>Temiz olmayan kapanışlar</translation>
+        </message>
+        <message>
+            <source>Error families new in the period</source>
+            <translation>Dönemde yeni olan hata aileleri</translation>
+        </message>
+        <message>
+            <source>CPU °C at 20–35 W</source>
+            <translation>20–35 W'ta CPU °C</translation>
+        </message>
+        <message>
+            <source>Battery full capacity</source>
+            <translation>Pilin tam kapasitesi</translation>
+        </message>
+        <message>
+            <source>%1: media errors</source>
+            <translation>%1: medya hataları</translation>
+        </message>
+        <message>
+            <source>%1: wear</source>
+            <translation>%1: aşınma</translation>
+        </message>
+        <message>
+            <source>%1: %2 → %3</source>
+            <translation>%1: %2 → %3</translation>
+        </message>
+        <message>
+            <source>The recent period is not worse than the one before</source>
+            <translation>Son dönem bir öncekinden kötü değil</translation>
+        </message>
+        <message>
+            <source>Without boot history the running time and rates are unknown.</source>
+            <translation>Açılış geçmişi olmadan çalışma süresi ve oranlar bilinmez.</translation>
+        </message>
+        <message>
+            <source>The power profile and the firmware targets beside the limits the CPU and GPU drivers report, and every later change the samplers saw. The dGPU is not woken to read its limit.</source>
+            <translation>Güç profili ve firmware hedefleri, CPU ve GPU sürücülerinin bildirdiği limitlerin yanında ve örnekleyicilerin gördüğü sonraki her değişiklik. Limitini okumak için dGPU uyandırılmaz.</translation>
+        </message>
+        <message>
+            <source>Now</source>
+            <translation>Şimdi</translation>
+        </message>
+        <message>
+            <source>Source</source>
+            <translation>Kaynak</translation>
+        </message>
+        <message>
+            <source>Neither the firmware nor the CPU driver reports a power limit here</source>
+            <translation>Burada ne firmware ne de CPU sürücüsü bir güç limiti bildiriyor</translation>
+        </message>
+        <message>
+            <source>Only the platform profile (%1) is known.</source>
+            <translation>Yalnızca platform profili (%1) biliniyor.</translation>
+        </message>
+        <message>
+            <source>not exported</source>
+            <translation>dışa aktarılmıyor</translation>
+        </message>
+        <message>
+            <source>The CPU reached at most %1 W of its %2 W sustained target in the recorded period</source>
+            <translation>Kayıtlı dönemde CPU, %2 W sürekli hedefinin en fazla %1 W'ına ulaştı</translation>
+        </message>
+        <message>
+            <source>Either the load was light, or another limit (temperature, current, the driver) holds it lower. Throttling reasons (HC11) tells which.</source>
+            <translation>Ya yük hafifti ya da başka bir limit (sıcaklık, akım, sürücü) onu daha aşağıda tutuyor. Kısılma nedenleri (HC11) hangisi olduğunu söyler.</translation>
+        </message>
+        <message>
+            <source>Power limits are reported</source>
+            <translation>Güç limitleri bildiriliyor</translation>
+        </message>
+        <message>
+            <source>Profile: %1.</source>
+            <translation>Profil: %1.</translation>
+        </message>
+        <message>
+            <source>NVIDIA limits are read only by the GPU page while the dGPU is awake; here they would wake it.</source>
+            <translation>NVIDIA limitleri yalnızca dGPU uyanıkken GPU sayfası tarafından okunur; burada okumak onu uyandırırdı.</translation>
+        </message>
+        <message>
+            <source>Changes</source>
+            <translation>Değişiklikler</translation>
+        </message>
+        <message>
+            <source>%1 power limit change(s) in the last 7 days</source>
+            <translation>Son 7 günde %1 güç limiti değişikliği</translation>
+        </message>
+        <message>
+            <source>A limit that changes on its own (firmware, a daemon) can explain a sudden drop in performance.</source>
+            <translation>Kendiliğinden değişen bir limit (firmware, bir servis) performanstaki ani bir düşüşü açıklayabilir.</translation>
+        </message>
+        <message>
+            <source>Changes are recorded only while Centurion runs.</source>
+            <translation>Değişiklikler yalnızca Centurion çalışırken kaydedilir.</translation>
+        </message>
+        <message>
+            <source>What limits the CPU: temperature, power, current, a frequency cap or the platform profile, from the counters this hardware exposes and from the flight recorder.</source>
+            <translation>CPU'yu ne sınırlıyor: sıcaklık, güç, akım, frekans sınırı veya platform profili; bu donanımın sunduğu sayaçlardan ve Flight Recorder'dan.</translation>
+        </message>
+        <message>
+            <source>Counters and caps</source>
+            <translation>Sayaçlar ve sınırlar</translation>
+        </message>
+        <message>
+            <source>Reason</source>
+            <translation>Neden</translation>
+        </message>
+        <message>
+            <source>Reading</source>
+            <translation>Okunan</translation>
+        </message>
+        <message>
+            <source>Meaning</source>
+            <translation>Anlamı</translation>
+        </message>
+        <message>
+            <source>Thermal (core)</source>
+            <translation>Termal (çekirdek)</translation>
+        </message>
+        <message>
+            <source>times a core hit its temperature limit since boot</source>
+            <translation>açılıştan beri bir çekirdeğin sıcaklık limitine ulaşma sayısı</translation>
+        </message>
+        <message>
+            <source>Thermal (package)</source>
+            <translation>Termal (paket)</translation>
+        </message>
+        <message>
+            <source>times the package hit its temperature limit since boot</source>
+            <translation>açılıştan beri paketin sıcaklık limitine ulaşma sayısı</translation>
+        </message>
+        <message>
+            <source>The CPU hit its temperature limit %1 time(s) since boot</source>
+            <translation>CPU açılıştan beri %1 kez sıcaklık limitine ulaştı</translation>
+        </message>
+        <message>
+            <source>Heavy sustained load does this on thin laptops; many hits at light load point to cooling.</source>
+            <translation>İnce dizüstülerde ağır ve sürekli yük bunu yapar; hafif yükte çok sayıda ulaşma soğutmaya işaret eder.</translation>
+        </message>
+        <message>
+            <source>This CPU exports no thermal throttle counters (AMD); temperature limiting is estimated from the flight recorder.</source>
+            <translation>Bu CPU termal kısılma sayacı sunmuyor (AMD); sıcaklık kısıtlaması Flight Recorder'dan tahmin ediliyor.</translation>
+        </message>
+        <message>
+            <source>Frequency cap</source>
+            <translation>Frekans sınırı</translation>
+        </message>
+        <message>
+            <source>%1 of %2 MHz</source>
+            <translation>%1 / %2 MHz</translation>
+        </message>
+        <message>
+            <source>a software cap is set</source>
+            <translation>bir yazılım sınırı ayarlı</translation>
+        </message>
+        <message>
+            <source>no cap</source>
+            <translation>sınır yok</translation>
+        </message>
+        <message>
+            <source>The CPU frequency is capped at %1 MHz</source>
+            <translation>CPU frekansı %1 MHz ile sınırlandırılmış</translation>
+        </message>
+        <message>
+            <source>Its hardware maximum is %1 MHz.</source>
+            <translation>Donanım üst sınırı %1 MHz.</translation>
+        </message>
+        <message>
+            <source>A profile, a power daemon or a manual setting set scaling_max_freq.</source>
+            <translation>Bir profil, bir güç servisi veya elle yapılan bir ayar scaling_max_freq değerini ayarladı.</translation>
+        </message>
+        <message>
+            <source>Boost</source>
+            <translation>Boost</translation>
+        </message>
+        <message>
+            <source>on</source>
+            <translation>açık</translation>
+        </message>
+        <message>
+            <source>off</source>
+            <translation>kapalı</translation>
+        </message>
+        <message>
+            <source>off holds the CPU at its base clock</source>
+            <translation>kapalı olması CPU'yu temel saat hızında tutar</translation>
+        </message>
+        <message>
+            <source>the firmware's power and fan target</source>
+            <translation>firmware'in güç ve fan hedefi</translation>
+        </message>
+        <message>
+            <source>Thermal zone %1</source>
+            <translation>Termal bölge %1</translation>
+        </message>
+        <message>
+            <source>%1 °C, passive at %2 °C</source>
+            <translation>%1 °C, pasif eşik %2 °C</translation>
+        </message>
+        <message>
+            <source>the kernel is reducing speed for this zone</source>
+            <translation>kernel bu bölge için hızı düşürüyor</translation>
+        </message>
+        <message>
+            <source>Time at ≥ 95 °C (flight recorder)</source>
+            <translation>≥ 95 °C'de geçen süre (Flight Recorder)</translation>
+        </message>
+        <message>
+            <source>%1 of %2 samples</source>
+            <translation>%2 örnekten %1</translation>
+        </message>
+        <message>
+            <source>of those, %1 with the clock 25 % below its top</source>
+            <translation>bunların %1 tanesinde saat hızı tepe değerinin yüzde 25 altında</translation>
+        </message>
+        <message>
+            <source>The CPU ran hot and slowed down in %1 % of the recorded samples</source>
+            <translation>CPU kayıtlı örneklerin %%1 kadarında ısındı ve yavaşladı</translation>
+        </message>
+        <message>
+            <source>Temperature is the limiting factor in this period.</source>
+            <translation>Bu dönemde sınırlayıcı etken sıcaklık.</translation>
+        </message>
+        <message>
+            <source>See Passive cooling trend (HC39) for whether cooling got worse.</source>
+            <translation>Soğutmanın kötüleşip kötüleşmediği için Pasif soğutma eğilimine (HC39) bakın.</translation>
+        </message>
+        <message>
+            <source>The flight recorder has no samples of this boot.</source>
+            <translation>Flight Recorder'da bu açılışa ait örnek yok.</translation>
+        </message>
+        <message>
+            <source>Current (EDC/TDC) and NVIDIA throttle reasons are not readable without waking the dGPU or root access to model-specific registers.</source>
+            <translation>Akım (EDC/TDC) ve NVIDIA kısılma nedenleri, dGPU'yu uyandırmadan veya modele özgü yazmaçlara root erişimi olmadan okunamaz.</translation>
+        </message>
+        <message>
+            <source>No throttling reason stands out</source>
+            <translation>Öne çıkan bir kısılma nedeni yok</translation>
+        </message>
+        <message>
+            <source>Before each sleep and after the wake, Centurion notes PCIe links, drivers, power limits, sensors and the GPUs. This lists what came back different.</source>
+            <translation>Her uykudan önce ve uyandıktan sonra Centurion PCIe bağlantılarını, sürücüleri, güç limitlerini, sensörleri ve GPU'ları not eder. Burada farklı dönenler listelenir.</translation>
+        </message>
+        <message>
+            <source>Sleeps</source>
+            <translation>Uykular</translation>
+        </message>
+        <message>
+            <source>Slept</source>
+            <translation>Uyudu</translation>
+        </message>
+        <message>
+            <source>Woke</source>
+            <translation>Uyandı</translation>
+        </message>
+        <message>
+            <source>Differences</source>
+            <translation>Farklar</translation>
+        </message>
+        <message>
+            <source>none</source>
+            <translation>yok</translation>
+        </message>
+        <message>
+            <source>The dGPU state differed before and after %1 sleep(s) in the sleep log</source>
+            <translation>Uyku günlüğünde %1 uykuda dGPU durumu öncesi ve sonrasında farklıydı</translation>
+        </message>
+        <message>
+            <source>No sleep was recorded with Centurion running yet</source>
+            <translation>Centurion çalışırken henüz uyku kaydedilmedi</translation>
+        </message>
+        <message>
+            <source>Repeats after %1 sleeps: %2</source>
+            <translation>%1 uykudan sonra tekrarlayanlar: %2</translation>
+        </message>
+        <message>
+            <source>%1 of %2 sleep(s) came back with a difference</source>
+            <translation>%2 uykudan %1 tanesi bir farkla döndü</translation>
+        </message>
+        <message>
+            <source>All %1 recorded sleep(s) came back the same</source>
+            <translation>Kayıtlı %1 uykunun tamamı aynı döndü</translation>
+        </message>
+        <message>
+            <source>Link speed of a device that was asleep before the sleep is not read (reading it would wake it).</source>
+            <translation>Uykudan önce uyuyan bir cihazın bağlantı hızı okunmaz (okumak onu uyandırırdı).</translation>
+        </message>
+        <message>
+            <source>Time each GPU spent active (D0) and in runtime suspend (D3hot or D3cold), and the failed transitions the log shows.</source>
+            <translation>Her GPU'nun etkin (D0) ve çalışma zamanı askıda (D3hot veya D3cold) geçirdiği süre ve günlüğün gösterdiği başarısız geçişler.</translation>
+        </message>
+        <message>
+            <source>GPUs (since boot)</source>
+            <translation>GPU'lar (açılıştan beri)</translation>
+        </message>
+        <message>
+            <source>Device</source>
+            <translation>Cihaz</translation>
+        </message>
+        <message>
+            <source>Driver</source>
+            <translation>Sürücü</translation>
+        </message>
+        <message>
+            <source>Active</source>
+            <translation>Etkin</translation>
+        </message>
+        <message>
+            <source>Suspended</source>
+            <translation>Askıda</translation>
+        </message>
+        <message>
+            <source>Suspended share</source>
+            <translation>Askıda oranı</translation>
+        </message>
+        <message>
+            <source>D3cold allowed</source>
+            <translation>D3cold izinli</translation>
+        </message>
+        <message>
+            <source>no</source>
+            <translation>hayır</translation>
+        </message>
+        <message>
+            <source>dGPU by day</source>
+            <translation>Günlere göre dGPU</translation>
+        </message>
+        <message>
+            <source>Day</source>
+            <translation>Gün</translation>
+        </message>
+        <message>
+            <source>Awake on battery</source>
+            <translation>Pilde uyanık</translation>
+        </message>
+        <message>
+            <source>Asleep on battery</source>
+            <translation>Pilde uykuda</translation>
+        </message>
+        <message>
+            <source>Awake on AC</source>
+            <translation>Adaptörde uyanık</translation>
+        </message>
+        <message>
+            <source>%1 failed or slow power transition(s) in the saved logs</source>
+            <translation>Kayıtlı günlüklerde %1 başarısız veya yavaş güç geçişi</translation>
+        </message>
+        <message>
+            <source>See the GPU recovery timeline (HC12) for what followed.</source>
+            <translation>Ardından ne olduğu için GPU kurtarma zaman çizelgesine (HC12) bakın.</translation>
+        </message>
+        <message>
+            <source>No GPU found</source>
+            <translation>GPU bulunamadı</translation>
+        </message>
+        <message>
+            <source>No failed power transition in the saved logs</source>
+            <translation>Kayıtlı günlüklerde başarısız güç geçişi yok</translation>
+        </message>
+        <message>
+            <source>The kernel counts D3hot and D3cold together as suspended; power_state shows only the state now.</source>
+            <translation>Kernel D3hot ve D3cold'u birlikte askıda sayar; power_state yalnızca şu anki durumu gösterir.</translation>
+        </message>
+        <message>
+            <source>The dGPU's wake-ups with the processes that held it at the time, grouped, with regular repeats.</source>
+            <translation>dGPU'nun uyanışları, o anda onu tutan süreçlerle; gruplanmış ve düzenli tekrarlarıyla.</translation>
+        </message>
+        <message>
+            <source>No dGPU wake-up recorded</source>
+            <translation>Kayıtlı dGPU uyanışı yok</translation>
+        </message>
+        <message>
+            <source>They are recorded while Centurion runs on a laptop with a runtime-suspended dGPU.</source>
+            <translation>Çalışma zamanında askıya alınan dGPU'lu bir dizüstünde Centurion çalışırken kaydedilirler.</translation>
+        </message>
+        <message>
+            <source>(no process held it)</source>
+            <translation>(onu tutan süreç yoktu)</translation>
+        </message>
+        <message>
+            <source>By holder</source>
+            <translation>Tutana göre</translation>
+        </message>
+        <message>
+            <source>Holders</source>
+            <translation>Tutanlar</translation>
+        </message>
+        <message>
+            <source>Wakes</source>
+            <translation>Uyanışlar</translation>
+        </message>
+        <message>
+            <source>Typical gap</source>
+            <translation>Tipik aralık</translation>
+        </message>
+        <message>
+            <source>Most common hour</source>
+            <translation>En sık saat</translation>
+        </message>
+        <message>
+            <source>%1 wakes the dGPU regularly, about every %2</source>
+            <translation>%1, dGPU'yu düzenli olarak yaklaşık her %2 uyandırıyor</translation>
+        </message>
+        <message>
+            <source>%1 wakes; a periodic poll (a monitor widget, a sensor reader, a browser) fits.</source>
+            <translation>%1 uyanış; periyodik bir yoklama (bir izleme bileşeni, bir sensör okuyucu, bir tarayıcı) uyuyor.</translation>
+        </message>
+        <message>
+            <source>Stop or reconfigure that program, or move it to the integrated GPU.</source>
+            <translation>O programı durdurun veya yeniden yapılandırın ya da tümleşik GPU'ya taşıyın.</translation>
+        </message>
+        <message>
+            <source>%1 wake-up(s), no regular pattern</source>
+            <translation>%1 uyanış, düzenli bir örüntü yok</translation>
+        </message>
+        <message>
+            <source>A holder is the process with the GPU device open right after the wake; a kernel-side wake (udev, a sensor read) shows no process.</source>
+            <translation>Tutan, uyanıştan hemen sonra GPU cihazını açık tutan süreçtir; kernel tarafı bir uyanış (udev, bir sensör okuması) süreç göstermez.</translation>
+        </message>
+        <message>
+            <source>The clock the CPU reports under load against its rated and set maximum, per core now and over the flight recorder.</source>
+            <translation>CPU'nun yük altında bildirdiği saat hızı, nominal ve ayarlı üst sınırına karşı; çekirdek başına şimdi ve Flight Recorder boyunca.</translation>
+        </message>
+        <message>
+            <source>Cores now</source>
+            <translation>Şu anki çekirdekler</translation>
+        </message>
+        <message>
+            <source>CPU</source>
+            <translation>CPU</translation>
+        </message>
+        <message>
+            <source>Reported MHz</source>
+            <translation>Bildirilen MHz</translation>
+        </message>
+        <message>
+            <source>Set maximum</source>
+            <translation>Ayarlı üst sınır</translation>
+        </message>
+        <message>
+            <source>Hardware maximum</source>
+            <translation>Donanım üst sınırı</translation>
+        </message>
+        <message>
+            <source>Under full load the CPU ran at a median %1 MHz, %2 % of its %3 MHz maximum</source>
+            <translation>Tam yük altında CPU ortanca %1 MHz'de çalıştı; %3 MHz üst sınırının %%2 kadarı</translation>
+        </message>
+        <message>
+            <source>%1 loaded sample(s). All-core clocks well under the single-core maximum are normal; under 60 % usually means a power or temperature limit.</source>
+            <translation>%1 yüklü örnek. Tüm çekirdek saat hızlarının tek çekirdek üst sınırının epey altında olması normaldir; yüzde 60'ın altı genellikle bir güç veya sıcaklık limiti demektir.</translation>
+        </message>
+        <message>
+            <source>See Throttling reasons (HC11).</source>
+            <translation>Kısılma nedenlerine (HC11) bakın.</translation>
+        </message>
+        <message>
+            <source>No fully loaded period in the flight recorder</source>
+            <translation>Flight Recorder'da tam yüklü dönem yok</translation>
+        </message>
+        <message>
+            <source>The effective clock (APERF/MPERF) needs root access to model-specific registers; the reported clock is the driver's request or its estimate.</source>
+            <translation>Etkin saat hızı (APERF/MPERF) modele özgü yazmaçlara root erişimi gerektirir; bildirilen saat hızı sürücünün isteği veya tahminidir.</translation>
+        </message>
+        <message>
+            <source>Which power managers run beside Centurion, and the settings more than one of them changes.</source>
+            <translation>Centurion'un yanında hangi güç yöneticilerinin çalıştığı ve birden fazlasının değiştirdiği ayarlar.</translation>
+        </message>
+        <message>
+            <source>Power managers</source>
+            <translation>Güç yöneticileri</translation>
+        </message>
+        <message>
+            <source>Manager</source>
+            <translation>Yönetici</translation>
+        </message>
+        <message>
+            <source>%1 is managed by %2</source>
+            <translation>%1, %2 tarafından yönetiliyor</translation>
+        </message>
+        <message>
+            <source>Whoever writes last wins; a setting that flips back on its own is the usual sign.</source>
+            <translation>Son yazan kazanır; kendiliğinden eski hâline dönen bir ayar bunun olağan işaretidir.</translation>
+        </message>
+        <message>
+            <source>Keep one manager for this setting and turn it off in the others. Centurion does not change their configuration.</source>
+            <translation>Bu ayar için tek bir yönetici bırakın ve diğerlerinde kapatın. Centurion onların yapılandırmasını değiştirmez.</translation>
+        </message>
+        <message>
+            <source>No other power manager changes the settings Centurion manages</source>
+            <translation>Centurion'un yönettiği ayarları başka bir güç yöneticisi değiştirmiyor</translation>
+        </message>
+        <message>
+            <source>TLP runs at boot and on power changes; it counts as active when its state file exists. A manager under a different process name is not seen.</source>
+            <translation>TLP açılışta ve güç değişikliklerinde çalışır; durum dosyası varsa etkin sayılır. Farklı bir süreç adı altındaki bir yönetici görülmez.</translation>
+        </message>
+        <message>
+            <source>Adapter disconnects, USB-C Power Delivery contract changes and battery drain while on the adapter, side by side by day.</source>
+            <translation>Adaptör kopmaları, USB-C Power Delivery sözleşme değişiklikleri ve adaptördeyken pil boşalması, günlere göre yan yana.</translation>
+        </message>
+        <message>
+            <source>By day</source>
+            <translation>Günlere göre</translation>
+        </message>
+        <message>
+            <source>Port / contract changes</source>
+            <translation>Port / sözleşme değişiklikleri</translation>
+        </message>
+        <message>
+            <source>USB-C kernel messages</source>
+            <translation>USB-C kernel iletileri</translation>
+        </message>
+        <message>
+            <source>Drain on adapter</source>
+            <translation>Adaptörde boşalma</translation>
+        </message>
+        <message>
+            <source>Energy drained</source>
+            <translation>Boşalan enerji</translation>
+        </message>
+        <message>
+            <source>USB-C power now</source>
+            <translation>Şu anki USB-C gücü</translation>
+        </message>
+        <message>
+            <source>On %1 day(s) adapter changes came with battery drain on the adapter</source>
+            <translation>%1 günde adaptör değişiklikleri adaptördeyken pil boşalmasıyla birlikte geldi</translation>
+        </message>
+        <message>
+            <source>A weak or loosely seated adapter, or a PD contract below the laptop's need, drains the battery under load.</source>
+            <translation>Zayıf veya gevşek takılı bir adaptör ya da dizüstünün ihtiyacının altındaki bir PD sözleşmesi, yük altında pili boşaltır.</translation>
+        </message>
+        <message>
+            <source>Try the original adapter and cable; watch whether the contract changes under load.</source>
+            <translation>Orijinal adaptörü ve kabloyu deneyin; sözleşmenin yük altında değişip değişmediğini izleyin.</translation>
+        </message>
+        <message>
+            <source>No adapter event or drain on the adapter recorded</source>
+            <translation>Kayıtlı adaptör olayı veya adaptörde boşalma yok</translation>
+        </message>
+        <message>
+            <source>The Battery page records them while Centurion runs.</source>
+            <translation>Pil sayfası bunları Centurion çalışırken kaydeder.</translation>
+        </message>
+        <message>
+            <source>Adapter changes and drain on the adapter did not come together</source>
+            <translation>Adaptör değişiklikleri ve adaptörde boşalma birlikte gelmedi</translation>
+        </message>
+        <message>
+            <source>CPU temperature at the same package power, the oldest four weeks of the record against the newest two, beside the Cooling Test runs.</source>
+            <translation>Aynı paket gücünde CPU sıcaklığı; kaydın en eski dört haftası en yeni iki haftasına karşı, Soğutma Testi çalıştırmalarının yanında.</translation>
+        </message>
+        <message>
+            <source>Not enough history yet (%1 day(s), 14 needed)</source>
+            <translation>Henüz yeterli geçmiş yok (%1 gün, 14 gerekli)</translation>
+        </message>
+        <message>
+            <source>The trend is folded from the flight recorder every hour while Centurion runs.</source>
+            <translation>Eğilim, Centurion çalışırken her saat Flight Recorder'dan derlenir.</translation>
+        </message>
+        <message>
+            <source>CPU °C by package power</source>
+            <translation>Paket gücüne göre CPU °C</translation>
+        </message>
+        <message>
+            <source>Package power</source>
+            <translation>Paket gücü</translation>
+        </message>
+        <message>
+            <source>Then (%1 – %2)</source>
+            <translation>O zaman (%1 – %2)</translation>
+        </message>
+        <message>
+            <source>Now (last 14 days)</source>
+            <translation>Şimdi (son 14 gün)</translation>
+        </message>
+        <message>
+            <source>No power range has enough samples in both periods</source>
+            <translation>Hiçbir güç aralığında her iki dönemde de yeterli örnek yok</translation>
+        </message>
+        <message>
+            <source>At the same power the CPU runs %1 °C warmer than at the start of the record</source>
+            <translation>Aynı güçte CPU, kaydın başındakinden %1 °C daha sıcak çalışıyor</translation>
+        </message>
+        <message>
+            <source>A warmer room explains a few degrees; a steady rise points to dust or drying thermal paste.</source>
+            <translation>Daha sıcak bir oda birkaç dereceyi açıklar; istikrarlı bir artış toza veya kuruyan termal macuna işaret eder.</translation>
+        </message>
+        <message>
+            <source>Run the Cooling Test to confirm under a controlled load.</source>
+            <translation>Kontrollü bir yük altında doğrulamak için Soğutma Testini çalıştırın.</translation>
+        </message>
+        <message>
+            <source>Temperatures at the same power did not rise</source>
+            <translation>Aynı güçteki sıcaklıklar artmadı</translation>
+        </message>
+        <message>
+            <source>Cooling Test runs</source>
+            <translation>Soğutma Testi çalıştırmaları</translation>
+        </message>
+        <message>
+            <source>Steady °C</source>
+            <translation>Kararlı °C</translation>
+        </message>
+        <message>
+            <source>Start °C</source>
+            <translation>Başlangıç °C</translation>
+        </message>
+        <message>
+            <source>Fan rpm</source>
+            <translation>Fan rpm</translation>
+        </message>
+        <message>
+            <source>Baseline</source>
+            <translation>Referans</translation>
+        </message>
+        <message>
+            <source>Room temperature is not measured; compare periods of similar weather.</source>
+            <translation>Oda sıcaklığı ölçülmüyor; benzer hava koşullarındaki dönemleri karşılaştırın.</translation>
+        </message>
+        <message>
+            <source>CPU temperature per watt of package power above 10 W, week by week, and its slope.</source>
+            <translation>10 W üzerindeki paket gücünün watt'ı başına CPU sıcaklığı, haftadan haftaya, ve eğimi.</translation>
+        </message>
+        <message>
+            <source>Weeks</source>
+            <translation>Haftalar</translation>
+        </message>
+        <message>
+            <source>Week</source>
+            <translation>Hafta</translation>
+        </message>
+        <message>
+            <source>°C per W</source>
+            <translation>W başına °C</translation>
+        </message>
+        <message>
+            <source>Thermal resistance rose %1 % over %2 weeks</source>
+            <translation>Termal direnç %2 haftada %%1 arttı</translation>
+        </message>
+        <message>
+            <source>More degrees per watt means heat leaves the CPU less easily: dust, a fan, or the paste.</source>
+            <translation>Watt başına daha fazla derece, ısının CPU'dan daha zor çıktığı anlamına gelir: toz, bir fan veya macun.</translation>
+        </message>
+        <message>
+            <source>Clean the vents and run the Cooling Test.</source>
+            <translation>Havalandırma deliklerini temizleyin ve Soğutma Testini çalıştırın.</translation>
+        </message>
+        <message>
+            <source>Thermal resistance is steady (%1 % over %2 weeks)</source>
+            <translation>Termal direnç sabit (%2 haftada %%1)</translation>
+        </message>
+        <message>
+            <source>Not enough comparable weeks yet (%1, 4 needed with 100 samples above 10 W)</source>
+            <translation>Henüz yeterli karşılaştırılabilir hafta yok (%1; 10 W üzerinde 100 örnekli 4 hafta gerekli)</translation>
+        </message>
+        <message>
+            <source>The ratio uses the CPU temperature, not the difference to the room, which is not measured.</source>
+            <translation>Oran, ölçülmeyen oda sıcaklığına olan farkı değil CPU sıcaklığını kullanır.</translation>
+        </message>
+        <message>
+            <source>How fast the fans follow a temperature rise, target against actual speed where the driver exports a target, and unexpected drops.</source>
+            <translation>Fanların bir sıcaklık artışını ne kadar hızlı izlediği, sürücünün hedef sunduğu yerde hedef ve gerçek hız, ve beklenmedik düşüşler.</translation>
+        </message>
+        <message>
+            <source>Target and actual speed</source>
+            <translation>Hedef ve gerçek hız</translation>
+        </message>
+        <message>
+            <source>Fan</source>
+            <translation>Fan</translation>
+        </message>
+        <message>
+            <source>Target rpm</source>
+            <translation>Hedef rpm</translation>
+        </message>
+        <message>
+            <source>Actual rpm</source>
+            <translation>Gerçek rpm</translation>
+        </message>
+        <message>
+            <source>Difference</source>
+            <translation>Fark</translation>
+        </message>
+        <message>
+            <source>No fan target is exported here; only the actual speed from the flight recorder is compared.</source>
+            <translation>Burada fan hedefi dışa aktarılmıyor; yalnızca Flight Recorder'daki gerçek hız karşılaştırılıyor.</translation>
+        </message>
+        <message>
+            <source>The flight recorder has no samples</source>
+            <translation>Flight Recorder'da örnek yok</translation>
+        </message>
+        <message>
+            <source>The fans answered a temperature jump in a median %1</source>
+            <translation>Fanlar bir sıcaklık sıçramasına ortanca %1 içinde yanıt verdi</translation>
+        </message>
+        <message>
+            <source>%1 jump(s) of 8 °C or more were followed.</source>
+            <translation>8 °C veya daha büyük %1 sıçrama izlendi.</translation>
+        </message>
+        <message>
+            <source>No sudden temperature rise to measure the response against</source>
+            <translation>Yanıtın ölçüleceği ani bir sıcaklık artışı yok</translation>
+        </message>
+        <message>
+            <source>A fan slowed down sharply while the CPU stayed hot (%1 time(s))</source>
+            <translation>CPU sıcak kalırken bir fan keskin biçimde yavaşladı (%1 kez)</translation>
+        </message>
+        <message>
+            <source>A sticking fan or an EC curve problem; listen for the fan and compare with the Cooling Test.</source>
+            <translation>Takılan bir fan veya bir EC eğrisi sorunu; fanı dinleyin ve Soğutma Testi ile karşılaştırın.</translation>
+        </message>
+        <message>
+            <source>A fan read 0 rpm at 85 °C or more (%1 sample(s))</source>
+            <translation>85 °C veya üzerinde bir fan 0 rpm okudu (%1 örnek)</translation>
+        </message>
+        <message>
+            <source>A stopped fan under heat needs attention.</source>
+            <translation>Isı altında duran bir fan ilgi gerektirir.</translation>
+        </message>
+        <message>
+            <source>Check that the fan spins; clean it.</source>
+            <translation>Fanın döndüğünü kontrol edin; temizleyin.</translation>
+        </message>
+        <message>
+            <source>Sensors that cannot be read, read impossible values, or stay frozen while the load changes.</source>
+            <translation>Okunamayan, imkânsız değerler okuyan veya yük değişirken donup kalan sensörler.</translation>
+        </message>
+        <message>
+            <source>Temperature sensors now</source>
+            <translation>Şu anki sıcaklık sensörleri</translation>
+        </message>
+        <message>
+            <source>Sensor</source>
+            <translation>Sensör</translation>
+        </message>
+        <message>
+            <source>ok</source>
+            <translation>tamam</translation>
+        </message>
+        <message>
+            <source>cannot be read</source>
+            <translation>okunamıyor</translation>
+        </message>
+        <message>
+            <source>impossible value</source>
+            <translation>imkânsız değer</translation>
+        </message>
+        <message>
+            <source>%1 temperature sensor(s) cannot be read or read impossible values</source>
+            <translation>%1 sıcaklık sensörü okunamıyor veya imkânsız değerler okuyor</translation>
+        </message>
+        <message>
+            <source>A check that uses them is shown as not covered, never as normal.</source>
+            <translation>Onları kullanan bir kontrol kapsanmıyor olarak gösterilir, asla normal olarak değil.</translation>
+        </message>
+        <message>
+            <source>%1 stayed at one value for %2 samples while package power moved by %3 W</source>
+            <translation>Paket gücü %3 W değişirken %1, %2 örnek boyunca tek bir değerde kaldı</translation>
+        </message>
+        <message>
+            <source>A frozen sensor makes temperature-based decisions (fans, alerts) wrong.</source>
+            <translation>Donmuş bir sensör sıcaklığa dayalı kararları (fanlar, uyarılar) yanlış kılar.</translation>
+        </message>
+        <message>
+            <source>%1 reports more charge than its full capacity</source>
+            <translation>%1 tam kapasitesinden daha fazla şarj bildiriyor</translation>
+        </message>
+        <message>
+            <source>%1 of %2 Wh.</source>
+            <translation>%1 / %2 Wh.</translation>
+        </message>
+        <message>
+            <source>%1 reports a full capacity %2 % above its design</source>
+            <translation>%1, tasarımının %%2 üzerinde bir tam kapasite bildiriyor</translation>
+        </message>
+        <message>
+            <source>The gauge needs a full charge and discharge to recalibrate.</source>
+            <translation>Göstergenin yeniden kalibre olması için tam bir şarj ve deşarj gerekir.</translation>
+        </message>
+        <message>
+            <source>All sensors read plausible, changing values</source>
+            <translation>Tüm sensörler makul ve değişen değerler okuyor</translation>
+        </message>
+        <message>
+            <source>The NVIDIA sensor is skipped: reading it would wake a sleeping dGPU.</source>
+            <translation>NVIDIA sensörü atlanıyor: okumak uyuyan bir dGPU'yu uyandırırdı.</translation>
+        </message>
+        <message>
+            <source>The capacity trend with how many readings it rests on and how much they scatter; sudden jumps are marked on their own.</source>
+            <translation>Kapasite eğilimi, kaç okumaya dayandığı ve ne kadar dağıldıklarıyla; ani sıçramalar ayrıca işaretlenir.</translation>
+        </message>
+        <message>
+            <source>Jumps (more than 3 % from one reading to the next)</source>
+            <translation>Sıçramalar (bir okumadan sonrakine yüzde 3'ten fazla)</translation>
+        </message>
+        <message>
+            <source>Before</source>
+            <translation>Önce</translation>
+        </message>
+        <message>
+            <source>After</source>
+            <translation>Sonra</translation>
+        </message>
+        <message>
+            <source>Not enough readings for a trend (%1, 10 needed)</source>
+            <translation>Eğilim için yeterli okuma yok (%1, 10 gerekli)</translation>
+        </message>
+        <message>
+            <source>high</source>
+            <translation>yüksek</translation>
+        </message>
+        <message>
+            <source>medium</source>
+            <translation>orta</translation>
+        </message>
+        <message>
+            <source>low</source>
+            <translation>düşük</translation>
+        </message>
+        <message>
+            <source>Trend</source>
+            <translation>Eğilim</translation>
+        </message>
+        <message>
+            <source>Readings</source>
+            <translation>Okumalar</translation>
+        </message>
+        <message>
+            <source>Span</source>
+            <translation>Aralık</translation>
+        </message>
+        <message>
+            <source>%1 days</source>
+            <translation>%1 gün</translation>
+        </message>
+        <message>
+            <source>Change per year</source>
+            <translation>Yıllık değişim</translation>
+        </message>
+        <message>
+            <source>Scatter (standard deviation)</source>
+            <translation>Dağılım (standart sapma)</translation>
+        </message>
+        <message>
+            <source>Confidence</source>
+            <translation>Güven</translation>
+        </message>
+        <message>
+            <source>Capacity changes by %1 Wh a year, confidence %2</source>
+            <translation>Kapasite yılda %1 Wh değişiyor, güven %2</translation>
+        </message>
+        <message>
+            <source>%1 readings over %2 days, scatter ±%3 Wh.</source>
+            <translation>%2 günde %1 okuma, dağılım ±%3 Wh.</translation>
+        </message>
+        <message>
+            <source>%1 sudden jump(s) were left out of the trend</source>
+            <translation>%1 ani sıçrama eğilimin dışında bırakıldı</translation>
+        </message>
+        <message>
+            <source>The battery gauge recalibrates after a full charge or discharge; a jump is not wear.</source>
+            <translation>Pil göstergesi tam bir şarj veya deşarjdan sonra yeniden kalibre olur; bir sıçrama aşınma değildir.</translation>
+        </message>
+        <message>
+            <source>Battery drain per hour of sleep, grouped by sleep mode, dGPU state, length and kernel version.</source>
+            <translation>Uyku saati başına pil boşalması; uyku modu, dGPU durumu, süre ve kernel sürümüne göre gruplanmış.</translation>
+        </message>
+        <message>
+            <source>unknown mode</source>
+            <translation>bilinmeyen mod</translation>
+        </message>
+        <message>
+            <source>dGPU unknown</source>
+            <translation>dGPU bilinmiyor</translation>
+        </message>
+        <message>
+            <source>&lt; 1 h</source>
+            <translation>&lt; 1 sa</translation>
+        </message>
+        <message>
+            <source>1–8 h</source>
+            <translation>1–8 sa</translation>
+        </message>
+        <message>
+            <source>&gt; 8 h</source>
+            <translation>&gt; 8 sa</translation>
+        </message>
+        <message>
+            <source>kernel unknown</source>
+            <translation>kernel bilinmiyor</translation>
+        </message>
+        <message>
+            <source>Mode: %1</source>
+            <translation>Mod: %1</translation>
+        </message>
+        <message>
+            <source>dGPU before: %1</source>
+            <translation>Önceki dGPU: %1</translation>
+        </message>
+        <message>
+            <source>Length: %1</source>
+            <translation>Süre: %1</translation>
+        </message>
+        <message>
+            <source>Kernel: %1</source>
+            <translation>Kernel: %1</translation>
+        </message>
+        <message>
+            <source>Groups</source>
+            <translation>Gruplar</translation>
+        </message>
+        <message>
+            <source>Group</source>
+            <translation>Grup</translation>
+        </message>
+        <message>
+            <source>% per hour</source>
+            <translation>Saat başına %</translation>
+        </message>
+        <message>
+            <source>%1 drains %2 % per hour, over twice the best group</source>
+            <translation>%1 saatte %%2 boşalıyor; en iyi grubun iki katından fazla</translation>
+        </message>
+        <message>
+            <source>%1 sleep(s), %2 h.</source>
+            <translation>%1 uyku, %2 sa.</translation>
+        </message>
+        <message>
+            <source>No sleep with battery readings on both sides</source>
+            <translation>Her iki tarafında pil okuması olan uyku yok</translation>
+        </message>
+        <message>
+            <source>No group drains clearly more than the others</source>
+            <translation>Hiçbir grup diğerlerinden belirgin biçimde fazla boşalmıyor</translation>
+        </message>
+        <message>
+            <source>%1 sleep(s) compared.</source>
+            <translation>%1 uyku karşılaştırıldı.</translation>
+        </message>
+        <message>
+            <source>Connected devices are not in the sleep log; a USB device left plugged in is a common cause of a high group.</source>
+            <translation>Bağlı cihazlar uyku günlüğünde yok; takılı bırakılan bir USB cihazı yüksek bir grubun yaygın nedenidir.</translation>
+        </message>
+        <message>
+            <source>Without boot history the kernel version is unknown.</source>
+            <translation>Açılış geçmişi olmadan kernel sürümü bilinmez.</translation>
+        </message>
+        <message>
+            <source>Dates of fan cleaning, thermal paste, battery and SSD replacement, with the measurements before and after each.</source>
+            <translation>Fan temizliği, termal macun, pil ve SSD değişimi tarihleri; her birinin öncesindeki ve sonrasındaki ölçümlerle.</translation>
+        </message>
+        <message>
+            <source>Date</source>
+            <translation>Tarih</translation>
+        </message>
+        <message>
+            <source>Work</source>
+            <translation>İş</translation>
+        </message>
+        <message>
+            <source>Note</source>
+            <translation>Not</translation>
+        </message>
+        <message>
+            <source>No maintenance recorded</source>
+            <translation>Kayıtlı bakım yok</translation>
+        </message>
+        <message>
+            <source>Use "Add maintenance…" after cleaning the fans or replacing a part.</source>
+            <translation>Fanları temizledikten veya bir parçayı değiştirdikten sonra "Bakım ekle…"yi kullanın.</translation>
+        </message>
+        <message>
+            <source>The fans were last cleaned %1 days ago</source>
+            <translation>Fanlar en son %1 gün önce temizlendi</translation>
+        </message>
+        <message>
+            <source>Compare the cooling trend (HC39) before deciding.</source>
+            <translation>Karar vermeden önce soğutma eğilimini (HC39) karşılaştırın.</translation>
+        </message>
+        <message>
+            <source>%1 maintenance record(s)</source>
+            <translation>%1 bakım kaydı</translation>
+        </message>
+        <message>
+            <source>The NVIDIA kernel module beside the user-space libraries, NVML, the Vulkan driver and the GSP firmware: versions that do not match. Nothing is loaded and the dGPU is not woken.</source>
+            <translation>Kullanıcı alanı kitaplıklarının, NVML'nin, Vulkan sürücüsünün ve GSP firmware'inin yanında NVIDIA kernel modülü: eşleşmeyen sürümler. Hiçbir şey yüklenmez ve dGPU uyandırılmaz.</translation>
+        </message>
+        <message>
+            <source>OpenGL core</source>
+            <translation>OpenGL çekirdeği</translation>
+        </message>
+        <message>
+            <source>NVML</source>
+            <translation>NVML</translation>
+        </message>
+        <message>
+            <source>GLX</source>
+            <translation>GLX</translation>
+        </message>
+        <message>
+            <source>EGL core</source>
+            <translation>EGL çekirdeği</translation>
+        </message>
+        <message>
+            <source>CUDA</source>
+            <translation>CUDA</translation>
+        </message>
+        <message>
+            <source> (32-bit)</source>
+            <translation> (32 bit)</translation>
+        </message>
+        <message>
+            <source>Vulkan ICD library</source>
+            <translation>Vulkan ICD kitaplığı</translation>
+        </message>
+        <message>
+            <source>(no library_path)</source>
+            <translation>(library_path yok)</translation>
+        </message>
+        <message>
+            <source>Components</source>
+            <translation>Bileşenler</translation>
+        </message>
+        <message>
+            <source>Component</source>
+            <translation>Bileşen</translation>
+        </message>
+        <message>
+            <source>Version</source>
+            <translation>Sürüm</translation>
+        </message>
+        <message>
+            <source>Matches the kernel module</source>
+            <translation>Kernel modülüyle eşleşiyor</translation>
+        </message>
+        <message>
+            <source>Kernel module (nvidia)</source>
+            <translation>Kernel modülü (nvidia)</translation>
+        </message>
+        <message>
+            <source>not loaded</source>
+            <translation>yüklü değil</translation>
+        </message>
+        <message>
+            <source>Kernel module (nvidia_drm)</source>
+            <translation>Kernel modülü (nvidia_drm)</translation>
+        </message>
+        <message>
+            <source>Vulkan</source>
+            <translation>Vulkan</translation>
+        </message>
+        <message>
+            <source>GSP firmware folders</source>
+            <translation>GSP firmware klasörleri</translation>
+        </message>
+        <message>
+            <source>No NVIDIA driver is installed or loaded</source>
+            <translation>Kurulu veya yüklü NVIDIA sürücüsü yok</translation>
+        </message>
+        <message>
+            <source>The NVIDIA kernel module is not loaded</source>
+            <translation>NVIDIA kernel modülü yüklü değil</translation>
+        </message>
+        <message>
+            <source>User-space versions are listed; they are compared once the module loads.</source>
+            <translation>Kullanıcı alanı sürümleri listeleniyor; modül yüklendiğinde karşılaştırılırlar.</translation>
+        </message>
+        <message>
+            <source>User-space NVIDIA components do not match the %1 kernel module</source>
+            <translation>Kullanıcı alanı NVIDIA bileşenleri %1 kernel modülüyle eşleşmiyor</translation>
+        </message>
+        <message>
+            <source>A half-finished driver update: reinstall the driver packages for one version (both 64- and 32-bit) and reboot.</source>
+            <translation>Yarım kalmış bir sürücü güncellemesi: sürücü paketlerini tek bir sürüm için (hem 64 hem 32 bit) yeniden kurun ve yeniden başlatın.</translation>
+        </message>
+        <message>
+            <source>All NVIDIA components found match the %1 kernel module</source>
+            <translation>Bulunan tüm NVIDIA bileşenleri %1 kernel modülüyle eşleşiyor</translation>
+        </message>
+        <message>
+            <source>NVML is not called (it would wake the dGPU); its library version stands for it.</source>
+            <translation>NVML çağrılmıyor (dGPU'yu uyandırırdı); onun yerine kitaplık sürümü kullanılıyor.</translation>
+        </message>
+        <message>
+            <source>RAM, swap, PSI, major page faults and reclaim around stalls and freezes, from the 10-second pressure samples.</source>
+            <translation>10 saniyelik basınç örneklerinden; takılma ve donmalar çevresinde RAM, swap, PSI, büyük sayfa hataları ve geri kazanım.</translation>
+        </message>
+        <message>
+            <source>No pressure sample saved yet</source>
+            <translation>Henüz kayıtlı basınç örneği yok</translation>
+        </message>
+        <message>
+            <source>The sampler keeps the last hour while Centurion runs.</source>
+            <translation>Örnekleyici Centurion çalışırken son bir saati tutar.</translation>
+        </message>
+        <message>
+            <source>The last hour (every minute)</source>
+            <translation>Son bir saat (dakikada bir)</translation>
+        </message>
+        <message>
+            <source>Around the stall at %1</source>
+            <translation>%1 zamanındaki takılmanın çevresi</translation>
+        </message>
+        <message>
+            <source>Available</source>
+            <translation>Kullanılabilir</translation>
+        </message>
+        <message>
+            <source>Swap used</source>
+            <translation>Kullanılan swap</translation>
+        </message>
+        <message>
+            <source>Memory PSI some / full</source>
+            <translation>Bellek PSI some / full</translation>
+        </message>
+        <message>
+            <source>IO PSI full</source>
+            <translation>IO PSI full</translation>
+        </message>
+        <message>
+            <source>Major faults</source>
+            <translation>Büyük sayfa hataları</translation>
+        </message>
+        <message>
+            <source>Reclaim scans</source>
+            <translation>Geri kazanım taramaları</translation>
+        </message>
+        <message>
+            <source>All tasks stalled on memory up to %1 % of the time in the covered hour</source>
+            <translation>Kapsanan saatte tüm görevler zamanın %%1 kadarına varan kısmında bellek nedeniyle bekledi</translation>
+        </message>
+        <message>
+            <source>Memory PSI "full" above 10 % feels like a freeze: the system waits for reclaim and swap.</source>
+            <translation>Yüzde 10'un üzerindeki bellek PSI "full" donma gibi hissettirir: sistem geri kazanım ve swap için bekler.</translation>
+        </message>
+        <message>
+            <source>Close the largest programs (Memory leak suspects, HC23), or add zram or swap.</source>
+            <translation>En büyük programları kapatın (Bellek sızıntısı şüphelileri, HC23) ya da zram veya swap ekleyin.</translation>
+        </message>
+        <message>
+            <source>Memory pressure was low around the stall</source>
+            <translation>Takılmanın çevresinde bellek basıncı düşüktü</translation>
+        </message>
+        <message>
+            <source>The stall at %1 is not explained by memory; see Storage stalls (HC25).</source>
+            <translation>%1 zamanındaki takılma bellekle açıklanmıyor; Depolama beklemelerine (HC25) bakın.</translation>
+        </message>
+        <message>
+            <source>No memory stall in the covered hour</source>
+            <translation>Kapsanan saatte bellek takılması yok</translation>
+        </message>
+        <message>
+            <source>%1 – %2.</source>
+            <translation>%1 – %2.</translation>
+        </message>
+        <message>
+            <source>Only the last hour is kept, and only while Centurion runs; an older freeze shows no samples.</source>
+            <translation>Yalnızca son bir saat ve yalnızca Centurion çalışırken tutulur; daha eski bir donma örnek göstermez.</translation>
+        </message>
+        <message>
+            <source>Whether each out-of-memory kill was the whole system running out or a cgroup reaching its own limit, with the process killed.</source>
+            <translation>Her bellek yetersizliği sonlandırmasının tüm sistemin belleğinin tükenmesi mi yoksa bir cgroup'un kendi limitine ulaşması mı olduğu, sonlandırılan süreçle birlikte.</translation>
+        </message>
+        <message>
+            <source>Kills</source>
+            <translation>Sonlandırmalar</translation>
+        </message>
+        <message>
+            <source>Scope</source>
+            <translation>Kapsam</translation>
+        </message>
+        <message>
+            <source>Process</source>
+            <translation>Süreç</translation>
+        </message>
+        <message>
+            <source>Resident memory</source>
+            <translation>Yerleşik bellek</translation>
+        </message>
+        <message>
+            <source>cgroup limit: %1</source>
+            <translation>cgroup limiti: %1</translation>
+        </message>
+        <message>
+            <source>(unknown)</source>
+            <translation>(bilinmiyor)</translation>
+        </message>
+        <message>
+            <source>whole system</source>
+            <translation>tüm sistem</translation>
+        </message>
+        <message>
+            <source>cgroup limit</source>
+            <translation>cgroup limiti</translation>
+        </message>
+        <message>
+            <source>The whole system ran out of memory %1 time(s)</source>
+            <translation>Tüm sistemin belleği %1 kez tükendi</translation>
+        </message>
+        <message>
+            <source>Everything was short of memory; the kernel chose a victim.</source>
+            <translation>Her şeyin belleği yetersizdi; kernel bir kurban seçti.</translation>
+        </message>
+        <message>
+            <source>See the memory pressure timeline (HC20) and the leak suspects (HC23).</source>
+            <translation>Bellek basıncı zaman çizelgesine (HC20) ve sızıntı şüphelilerine (HC23) bakın.</translation>
+        </message>
+        <message>
+            <source>%1 kill(s) were a cgroup reaching its own limit</source>
+            <translation>%1 sonlandırma bir cgroup'un kendi limitine ulaşmasıydı</translation>
+        </message>
+        <message>
+            <source>The rest of the system had memory; a container, a systemd unit or a browser sandbox has a limit set.</source>
+            <translation>Sistemin geri kalanında bellek vardı; bir konteyner, bir systemd birimi veya bir tarayıcı sanal alanı için limit ayarlı.</translation>
+        </message>
+        <message>
+            <source>%1 OOM event(s), but their kernel lines are not saved</source>
+            <translation>%1 OOM olayı var, ancak kernel satırları kayıtlı değil</translation>
+        </message>
+        <message>
+            <source>No out-of-memory kill in the saved kernel log</source>
+            <translation>Kayıtlı kernel günlüğünde bellek yetersizliği sonlandırması yok</translation>
+        </message>
+        <message>
+            <source>A kill by systemd-oomd or earlyoom is in the journal, not in the kernel log, and is not shown here.</source>
+            <translation>systemd-oomd veya earlyoom'un yaptığı bir sonlandırma kernel günlüğünde değil journal'dadır ve burada gösterilmez.</translation>
+        </message>
+        <message>
+            <source>Compression ratio, the real RAM zram costs, swap traffic and recompression support, now and over the covered hour.</source>
+            <translation>Sıkıştırma oranı, zram'ın gerçek RAM maliyeti, swap trafiği ve yeniden sıkıştırma desteği; şimdi ve kapsanan saat boyunca.</translation>
+        </message>
+        <message>
+            <source>Devices</source>
+            <translation>Cihazlar</translation>
+        </message>
+        <message>
+            <source>Algorithm</source>
+            <translation>Algoritma</translation>
+        </message>
+        <message>
+            <source>Stored</source>
+            <translation>Saklanan</translation>
+        </message>
+        <message>
+            <source>Compressed</source>
+            <translation>Sıkıştırılmış</translation>
+        </message>
+        <message>
+            <source>RAM used</source>
+            <translation>Kullanılan RAM</translation>
+        </message>
+        <message>
+            <source>Ratio</source>
+            <translation>Oran</translation>
+        </message>
+        <message>
+            <source>Incompressible pages</source>
+            <translation>Sıkıştırılamayan sayfalar</translation>
+        </message>
+        <message>
+            <source>Recompression</source>
+            <translation>Yeniden sıkıştırma</translation>
+        </message>
+        <message>
+            <source>supported</source>
+            <translation>destekleniyor</translation>
+        </message>
+        <message>
+            <source>not supported</source>
+            <translation>desteklenmiyor</translation>
+        </message>
+        <message>
+            <source>%1 saves little: %2 : 1</source>
+            <translation>%1 az tasarruf sağlıyor: %2 : 1</translation>
+        </message>
+        <message>
+            <source>The data swapped out compresses badly (media, encrypted data); zram costs RAM for little gain.</source>
+            <translation>Swap'a atılan veri kötü sıkışıyor (medya, şifreli veri); zram az kazanç için RAM harcıyor.</translation>
+        </message>
+        <message>
+            <source>A stronger algorithm (zstd) or a disk swap for this workload.</source>
+            <translation>Bu iş yükü için daha güçlü bir algoritma (zstd) veya disk swap'ı.</translation>
+        </message>
+        <message>
+            <source>Swap traffic: %1 pages in, %2 pages out per minute over %3</source>
+            <translation>Swap trafiği: %3 boyunca dakikada %1 sayfa giriş, %2 sayfa çıkış</translation>
+        </message>
+        <message>
+            <source>Constant swapping in: the working set does not fit in RAM.</source>
+            <translation>Sürekli swap girişi: çalışma kümesi RAM'e sığmıyor.</translation>
+        </message>
+        <message>
+            <source>No zram device is set up</source>
+            <translation>Ayarlı zram cihazı yok</translation>
+        </message>
+        <message>
+            <source>zram compresses well</source>
+            <translation>zram iyi sıkıştırıyor</translation>
+        </message>
+        <message>
+            <source>Long-running processes whose memory keeps growing, across the last day of samples. A reused PID or a restart starts a new series.</source>
+            <translation>Son bir günlük örneklerde belleği büyümeye devam eden uzun süre çalışan süreçler. Yeniden kullanılan bir PID veya yeniden başlatma yeni bir seri başlatır.</translation>
+        </message>
+        <message>
+            <source>Growing processes</source>
+            <translation>Büyüyen süreçler</translation>
+        </message>
+        <message>
+            <source>From</source>
+            <translation>Başlangıç</translation>
+        </message>
+        <message>
+            <source>To</source>
+            <translation>Son</translation>
+        </message>
+        <message>
+            <source>Growth per hour</source>
+            <translation>Saatlik büyüme</translation>
+        </message>
+        <message>
+            <source>Observed</source>
+            <translation>Gözlem</translation>
+        </message>
+        <message>
+            <source>Series of this name</source>
+            <translation>Bu adın serileri</translation>
+        </message>
+        <message>
+            <source>%1 grew from %2 to %3 MiB in %4</source>
+            <translation>%1, %4 içinde %2 MiB'den %3 MiB'ye büyüdü</translation>
+        </message>
+        <message>
+            <source>Steady growth over hours is the shape of a leak; caches also grow, but level off.</source>
+            <translation>Saatler boyunca istikrarlı büyüme bir sızıntının şeklidir; önbellekler de büyür ama dengelenir.</translation>
+        </message>
+        <message>
+            <source>Restart it and watch whether it grows again.</source>
+            <translation>Yeniden başlatın ve yeniden büyüyüp büyümediğini izleyin.</translation>
+        </message>
+        <message>
+            <source>No process memory sample saved yet</source>
+            <translation>Henüz kayıtlı süreç belleği örneği yok</translation>
+        </message>
+        <message>
+            <source>The sampler saves the largest processes every 10 minutes.</source>
+            <translation>Örnekleyici en büyük süreçleri her 10 dakikada bir kaydeder.</translation>
+        </message>
+        <message>
+            <source>No process grew steadily for 6 hours or more</source>
+            <translation>6 saat veya daha uzun süre istikrarlı biçimde büyüyen süreç yok</translation>
+        </message>
+        <message>
+            <source>Media errors, temperature, wear and unsafe shutdowns over the SMART history of each drive.</source>
+            <translation>Her sürücünün SMART geçmişi boyunca medya hataları, sıcaklık, aşınma ve güvensiz kapanmalar.</translation>
+        </message>
+        <message>
+            <source>Drives</source>
+            <translation>Sürücüler</translation>
+        </message>
+        <message>
+            <source>Drive</source>
+            <translation>Sürücü</translation>
+        </message>
+        <message>
+            <source>Media errors</source>
+            <translation>Medya hataları</translation>
+        </message>
+        <message>
+            <source>Wear per year</source>
+            <translation>Yıllık aşınma</translation>
+        </message>
+        <message>
+            <source>Unsafe shutdowns per month</source>
+            <translation>Aylık güvensiz kapanma</translation>
+        </message>
+        <message>
+            <source>Hottest</source>
+            <translation>En sıcak</translation>
+        </message>
+        <message>
+            <source>Spare</source>
+            <translation>Yedek</translation>
+        </message>
+        <message>
+            <source>%1: %2 new media error(s) since %3</source>
+            <translation>%1: %3 tarihinden beri %2 yeni medya hatası</translation>
+        </message>
+        <message>
+            <source>The drive could not read or write data reliably.</source>
+            <translation>Sürücü veriyi güvenilir biçimde okuyamadı veya yazamadı.</translation>
+        </message>
+        <message>
+            <source>Back up now and check the drive's warranty.</source>
+            <translation>Hemen yedek alın ve sürücünün garantisini kontrol edin.</translation>
+        </message>
+        <message>
+            <source>%1 wears %2 % a year</source>
+            <translation>%1 yılda %%2 aşınıyor</translation>
+        </message>
+        <message>
+            <source>At this rate its rated endurance runs out in %1 years.</source>
+            <translation>Bu hızla nominal dayanıklılığı %1 yılda biter.</translation>
+        </message>
+        <message>
+            <source>%1 has %2 unsafe shutdowns a month</source>
+            <translation>%1 ayda %2 güvensiz kapanma yaşıyor</translation>
+        </message>
+        <message>
+            <source>Power was cut without the drive being told: hard resets, freezes or a battery that ran flat.</source>
+            <translation>Sürücüye haber verilmeden güç kesildi: sert resetler, donmalar veya biten bir pil.</translation>
+        </message>
+        <message>
+            <source>%1 reached %2 °C</source>
+            <translation>%1 %2 °C'ye ulaştı</translation>
+        </message>
+        <message>
+            <source>Above about 70 °C NVMe drives slow down to protect themselves.</source>
+            <translation>Yaklaşık 70 °C'nin üzerinde NVMe sürücüler kendilerini korumak için yavaşlar.</translation>
+        </message>
+        <message>
+            <source>No SMART history yet</source>
+            <translation>Henüz SMART geçmişi yok</translation>
+        </message>
+        <message>
+            <source>Open Health → Drive health once to take a sample.</source>
+            <translation>Örnek almak için Sağlık → Sürücü sağlığı'nı bir kez açın.</translation>
+        </message>
+        <message>
+            <source>No drive shows a worsening trend</source>
+            <translation>Hiçbir sürücü kötüleşen bir eğilim göstermiyor</translation>
+        </message>
+        <message>
+            <source>I/O pressure peaks beside NVMe timeouts, controller resets and file system events within two minutes.</source>
+            <translation>İki dakika içindeki NVMe zaman aşımları, denetleyici resetleri ve dosya sistemi olaylarının yanında G/Ç basıncı tepeleri.</translation>
+        </message>
+        <message>
+            <source>I/O pressure peaks (IO PSI full ≥ 10 %)</source>
+            <translation>G/Ç basıncı tepeleri (IO PSI full ≥ yüzde 10)</translation>
+        </message>
+        <message>
+            <source>IO PSI some / full</source>
+            <translation>IO PSI some / full</translation>
+        </message>
+        <message>
+            <source>Storage events within 2 min</source>
+            <translation>2 dk içindeki depolama olayları</translation>
+        </message>
+        <message>
+            <source>Storage events</source>
+            <translation>Depolama olayları</translation>
+        </message>
+        <message>
+            <source>%1 of %2 I/O stall(s) came with a storage error</source>
+            <translation>%2 G/Ç beklemesinden %1 tanesi bir depolama hatasıyla birlikte geldi</translation>
+        </message>
+        <message>
+            <source>The drive or its controller, not the load, held the system up.</source>
+            <translation>Sistemi yük değil, sürücü veya denetleyicisi bekletti.</translation>
+        </message>
+        <message>
+            <source>See NVMe trends (HC24); check APST / power-saving quirks for this drive.</source>
+            <translation>NVMe eğilimlerine (HC24) bakın; bu sürücü için APST / güç tasarrufu ayarlarını kontrol edin.</translation>
+        </message>
+        <message>
+            <source>%1 I/O stall(s), none with a storage error</source>
+            <translation>%1 G/Ç beklemesi, hiçbiri bir depolama hatasıyla değil</translation>
+        </message>
+        <message>
+            <source>Heavy I/O (an update, a copy, swapping) explains them.</source>
+            <translation>Yoğun G/Ç (bir güncelleme, bir kopyalama, swap) bunları açıklar.</translation>
+        </message>
+        <message>
+            <source>No I/O stall in the covered hour</source>
+            <translation>Kapsanan saatte G/Ç beklemesi yok</translation>
+        </message>
+        <message>
+            <source>%1 storage event(s) are saved</source>
+            <translation>%1 depolama olayı kayıtlı</translation>
+        </message>
+        <message>
+            <source>When each local file system fills up at its recent rate, in space and in inodes, once there are a few days of samples.</source>
+            <translation>Birkaç günlük örnek biriktiğinde, her yerel dosya sisteminin son hızıyla, alan ve inode bakımından ne zaman dolacağı.</translation>
+        </message>
+        <message>
+            <source>File systems</source>
+            <translation>Dosya sistemleri</translation>
+        </message>
+        <message>
+            <source>Mount</source>
+            <translation>Bağlama noktası</translation>
+        </message>
+        <message>
+            <source>Used</source>
+            <translation>Kullanılan</translation>
+        </message>
+        <message>
+            <source>Growth per day</source>
+            <translation>Günlük büyüme</translation>
+        </message>
+        <message>
+            <source>Full in (space)</source>
+            <translation>Dolma süresi (alan)</translation>
+        </message>
+        <message>
+            <source>Full in (inodes)</source>
+            <translation>Dolma süresi (inode)</translation>
+        </message>
+        <message>
+            <source>not growing</source>
+            <translation>büyümüyor</translation>
+        </message>
+        <message>
+            <source>%1 fills up in about %2 days at its recent rate</source>
+            <translation>%1 son hızıyla yaklaşık %2 günde doluyor</translation>
+        </message>
+        <message>
+            <source>Rate from %1 samples of the last 30 days.</source>
+            <translation>Hız, son 30 günün %1 örneğinden.</translation>
+        </message>
+        <message>
+            <source>Find what grows (logs, caches, snapshots) before it is full.</source>
+            <translation>Dolmadan önce neyin büyüdüğünü bulun (günlükler, önbellekler, anlık görüntüler).</translation>
+        </message>
+        <message>
+            <source>No file system sample saved yet</source>
+            <translation>Henüz kayıtlı dosya sistemi örneği yok</translation>
+        </message>
+        <message>
+            <source>The sampler saves usage every 6 hours.</source>
+            <translation>Örnekleyici kullanımı her 6 saatte bir kaydeder.</translation>
+        </message>
+        <message>
+            <source>No file system fills up within 60 days at its recent rate</source>
+            <translation>Son hızıyla 60 gün içinde dolan dosya sistemi yok</translation>
+        </message>
+        <message>
+            <source>A forecast needs at least 5 samples over 3 days; one big download bends it.</source>
+            <translation>Bir tahmin 3 gün boyunca en az 5 örnek gerektirir; tek bir büyük indirme onu saptırır.</translation>
+        </message>
+        <message>
+            <source>Corrected and uncorrected PCIe AER errors per device and boot, as rates per hour of running time.</source>
+            <translation>Cihaz ve açılış başına düzeltilmiş ve düzeltilmemiş PCIe AER hataları, çalışma süresinin saati başına oran olarak.</translation>
+        </message>
+        <message>
+            <source>Corrected / h now</source>
+            <translation>Şimdi düzeltilmiş / sa</translation>
+        </message>
+        <message>
+            <source>Corrected / h, median of earlier boots</source>
+            <translation>Düzeltilmiş / sa, önceki açılışların ortancası</translation>
+        </message>
+        <message>
+            <source>Uncorrected this boot</source>
+            <translation>Bu açılışta düzeltilmemiş</translation>
+        </message>
+        <message>
+            <source>%1 reported %2 uncorrected PCIe error(s) this boot</source>
+            <translation>%1 bu açılışta %2 düzeltilmemiş PCIe hatası bildirdi</translation>
+        </message>
+        <message>
+            <source>Uncorrected errors lose data on the link; a GPU or drive behind it may fail.</source>
+            <translation>Düzeltilmemiş hatalar bağlantıda veri kaybettirir; arkasındaki bir GPU veya sürücü arızalanabilir.</translation>
+        </message>
+        <message>
+            <source>%1 has %2 corrected errors per hour, more than in earlier boots</source>
+            <translation>%1 saatte %2 düzeltilmiş hataya sahip; önceki açılışlardan fazla</translation>
+        </message>
+        <message>
+            <source>A link that suddenly corrects many errors: a seating, power-saving (ASPM) or signal problem.</source>
+            <translation>Birden çok hata düzeltmeye başlayan bir bağlantı: yerleşim, güç tasarrufu (ASPM) veya sinyal sorunu.</translation>
+        </message>
+        <message>
+            <source>No device exports AER counters</source>
+            <translation>Hiçbir cihaz AER sayaçlarını dışa aktarmıyor</translation>
+        </message>
+        <message>
+            <source>The firmware handles AER (firmware-first) or the kernel lacks support.</source>
+            <translation>AER'i firmware yönetiyor (firmware-first) veya kernelde destek yok.</translation>
+        </message>
+        <message>
+            <source>PCIe error rates are steady</source>
+            <translation>PCIe hata oranları sabit</translation>
+        </message>
+        <message>
+            <source>Machine check and EDAC memory errors with the context that can be read: memory controllers, BIOS, temperature at the time.</source>
+            <translation>Okunabilen bağlamla birlikte makine denetimi ve EDAC bellek hataları: bellek denetleyicileri, BIOS, o andaki sıcaklık.</translation>
+        </message>
+        <message>
+            <source>Errors with context</source>
+            <translation>Bağlamıyla hatalar</translation>
+        </message>
+        <message>
+            <source>Error</source>
+            <translation>Hata</translation>
+        </message>
+        <message>
+            <source>CPU °C at the time</source>
+            <translation>O andaki CPU °C</translation>
+        </message>
+        <message>
+            <source>Package W</source>
+            <translation>Paket W</translation>
+        </message>
+        <message>
+            <source>Memory context</source>
+            <translation>Bellek bağlamı</translation>
+        </message>
+        <message>
+            <source>Item</source>
+            <translation>Öğe</translation>
+        </message>
+        <message>
+            <source>Installed (visible)</source>
+            <translation>Kurulu (görünen)</translation>
+        </message>
+        <message>
+            <source>%1 corrected, %2 uncorrected · %3</source>
+            <translation>%1 düzeltilmiş, %2 düzeltilmemiş · %3</translation>
+        </message>
+        <message>
+            <source>%1 machine check or memory error line(s) are saved</source>
+            <translation>%1 makine denetimi veya bellek hatası satırı kayıtlı</translation>
+        </message>
+        <message>
+            <source>Errors at high temperature point to heat; errors at idle after a BIOS or memory setting change point to the setting (EXPO/XMP, Curve Optimizer).</source>
+            <translation>Yüksek sıcaklıktaki hatalar ısıya; bir BIOS veya bellek ayarı değişikliğinden sonra boştayken görülen hatalar o ayara (EXPO/XMP, Curve Optimizer) işaret eder.</translation>
+        </message>
+        <message>
+            <source>Return memory and CPU tuning to defaults and run a memory test.</source>
+            <translation>Bellek ve CPU ayarlarını varsayılana döndürün ve bir bellek testi çalıştırın.</translation>
+        </message>
+        <message>
+            <source>No machine check or memory error is saved</source>
+            <translation>Kayıtlı makine denetimi veya bellek hatası yok</translation>
+        </message>
+        <message>
+            <source>No EDAC memory controller: corrected memory errors are not counted (common without ECC memory).</source>
+            <translation>EDAC bellek denetleyicisi yok: düzeltilmiş bellek hataları sayılmıyor (ECC bellek olmadan yaygındır).</translation>
+        </message>
+        <message>
+            <source>The memory speed and timings are in the SMBIOS tables, which only root can read; the Memory devices check (H-series) shows them.</source>
+            <translation>Bellek hızı ve zamanlamaları yalnızca root'un okuyabildiği SMBIOS tablolarındadır; Bellek cihazları kontrolü (H serisi) bunları gösterir.</translation>
+        </message>
+        <message>
+            <source>KWin, DRM/KMS, NVIDIA modeset, HDR, VRR, EDID and the outputs: what the hardware supports and, separately, what the session has on.</source>
+            <translation>KWin, DRM/KMS, NVIDIA modeset, HDR, VRR, EDID ve çıkışlar: donanımın desteklediği ve ayrıca oturumda açık olan.</translation>
+        </message>
+        <message>
+            <source>Connectors (hardware)</source>
+            <translation>Bağlayıcılar (donanım)</translation>
+        </message>
+        <message>
+            <source>Connector</source>
+            <translation>Bağlayıcı</translation>
+        </message>
+        <message>
+            <source>Status</source>
+            <translation>Durum</translation>
+        </message>
+        <message>
+            <source>Enabled</source>
+            <translation>Etkin</translation>
+        </message>
+        <message>
+            <source>EDID</source>
+            <translation>EDID</translation>
+        </message>
+        <message>
+            <source>Modes</source>
+            <translation>Modlar</translation>
+        </message>
+        <message>
+            <source>present</source>
+            <translation>var</translation>
+        </message>
+        <message>
+            <source>unreadable</source>
+            <translation>okunamıyor</translation>
+        </message>
+        <message>
+            <source>Session</source>
+            <translation>Oturum</translation>
+        </message>
+        <message>
+            <source>Session type</source>
+            <translation>Oturum türü</translation>
+        </message>
+        <message>
+            <source>unknown</source>
+            <translation>bilinmiyor</translation>
+        </message>
+        <message>
+            <source>Desktop</source>
+            <translation>Masaüstü</translation>
+        </message>
+        <message>
+            <source>NVIDIA fbdev</source>
+            <translation>NVIDIA fbdev</translation>
+        </message>
+        <message>
+            <source>Wayland runs with NVIDIA modeset off</source>
+            <translation>Wayland, NVIDIA modeset kapalıyken çalışıyor</translation>
+        </message>
+        <message>
+            <source>Wayland needs nvidia_drm.modeset=1; outputs on the NVIDIA GPU stay dark or fall back.</source>
+            <translation>Wayland nvidia_drm.modeset=1 gerektirir; NVIDIA GPU'daki çıkışlar karanlık kalır veya geri düşer.</translation>
+        </message>
+        <message>
+            <source>Add nvidia_drm.modeset=1 to the boot parameters.</source>
+            <translation>Açılış parametrelerine nvidia_drm.modeset=1 ekleyin.</translation>
+        </message>
+        <message>
+            <source>Outputs in the session (KWin)</source>
+            <translation>Oturumdaki çıkışlar (KWin)</translation>
+        </message>
+        <message>
+            <source>Output</source>
+            <translation>Çıkış</translation>
+        </message>
+        <message>
+            <source>Mode</source>
+            <translation>Mod</translation>
+        </message>
+        <message>
+            <source>HDR</source>
+            <translation>HDR</translation>
+        </message>
+        <message>
+            <source>VRR</source>
+            <translation>VRR</translation>
+        </message>
+        <message>
+            <source>Scale</source>
+            <translation>Ölçek</translation>
+        </message>
+        <message>
+            <source>always</source>
+            <translation>her zaman</translation>
+        </message>
+        <message>
+            <source>automatic</source>
+            <translation>otomatik</translation>
+        </message>
+        <message>
+            <source>kscreen-doctor is not available or gave no output; the session's HDR and VRR state is unknown.</source>
+            <translation>kscreen-doctor yok veya çıktı vermedi; oturumun HDR ve VRR durumu bilinmiyor.</translation>
+        </message>
+        <message>
+            <source>%1 connected output(s) are disabled at the DRM level</source>
+            <translation>%1 bağlı çıkış DRM düzeyinde devre dışı</translation>
+        </message>
+        <message>
+            <source>Off in the display settings, or the compositor could not drive them.</source>
+            <translation>Ekran ayarlarında kapalı veya kompozitör onları süremedi.</translation>
+        </message>
+        <message>
+            <source>Display configuration is consistent</source>
+            <translation>Ekran yapılandırması tutarlı</translation>
+        </message>
+        <message>
+            <source>Whether a panel supports VRR or HDR is a DRM property the compositor reads; it is shown here only as KWin reports it.</source>
+            <translation>Bir panelin VRR veya HDR desteklemesi kompozitörün okuduğu bir DRM özelliğidir; burada yalnızca KWin'in bildirdiği şekilde gösterilir.</translation>
+        </message>
+        <message>
+            <source>Vulkan driver manifests (ICDs), 32- and 64-bit drivers, implicit layers and conflicting manifests. vulkaninfo is not run (it would wake the dGPU).</source>
+            <translation>Vulkan sürücü bildirimleri (ICD'ler), 32 ve 64 bit sürücüler, örtük katmanlar ve çakışan bildirimler. vulkaninfo çalıştırılmaz (dGPU'yu uyandırırdı).</translation>
+        </message>
+        <message>
+            <source>Drivers (ICDs)</source>
+            <translation>Sürücüler (ICD'ler)</translation>
+        </message>
+        <message>
+            <source>Manifest</source>
+            <translation>Bildirim</translation>
+        </message>
+        <message>
+            <source>Library</source>
+            <translation>Kitaplık</translation>
+        </message>
+        <message>
+            <source>API</source>
+            <translation>API</translation>
+        </message>
+        <message>
+            <source>Architecture</source>
+            <translation>Mimari</translation>
+        </message>
+        <message>
+            <source>Library found</source>
+            <translation>Kitaplık bulundu</translation>
+        </message>
+        <message>
+            <source>%1 points to a missing library</source>
+            <translation>%1 eksik bir kitaplığı gösteriyor</translation>
+        </message>
+        <message>
+            <source>Remove the stale manifest or reinstall its driver.</source>
+            <translation>Eski bildirimi kaldırın veya sürücüsünü yeniden kurun.</translation>
+        </message>
+        <message>
+            <source>%1 manifests load the same driver %2</source>
+            <translation>%1 bildirim aynı sürücüyü yüklüyor: %2</translation>
+        </message>
+        <message>
+            <source>Applications may see the GPU twice; keep one manifest.</source>
+            <translation>Uygulamalar GPU'yu iki kez görebilir; tek bir bildirim bırakın.</translation>
+        </message>
+        <message>
+            <source>Implicit layers</source>
+            <translation>Örtük katmanlar</translation>
+        </message>
+        <message>
+            <source>Layer</source>
+            <translation>Katman</translation>
+        </message>
+        <message>
+            <source>Turned off by</source>
+            <translation>Kapatan</translation>
+        </message>
+        <message>
+            <source>Vulkan loader variables are set</source>
+            <translation>Vulkan yükleyici değişkenleri ayarlı</translation>
+        </message>
+        <message>
+            <source>They override the manifests for programs started from this session.</source>
+            <translation>Bu oturumdan başlatılan programlar için bildirimleri geçersiz kılarlar.</translation>
+        </message>
+        <message>
+            <source>No Vulkan driver manifest found</source>
+            <translation>Vulkan sürücü bildirimi bulunamadı</translation>
+        </message>
+        <message>
+            <source>Only 64-bit Vulkan drivers are installed</source>
+            <translation>Yalnızca 64 bit Vulkan sürücüleri kurulu</translation>
+        </message>
+        <message>
+            <source>32-bit games (Steam, Wine) need the 32-bit driver packages.</source>
+            <translation>32 bit oyunlar (Steam, Wine) 32 bit sürücü paketlerine ihtiyaç duyar.</translation>
+        </message>
+        <message>
+            <source>Vulkan manifests are consistent</source>
+            <translation>Vulkan bildirimleri tutarlı</translation>
+        </message>
+        <message>
+            <source>USB disconnects per port with autosuspend, controller resets, the port's place in the topology and nearby sleeps.</source>
+            <translation>Port başına USB kopmaları; otomatik askıya alma, denetleyici resetleri, portun topolojideki yeri ve yakındaki uykularla.</translation>
+        </message>
+        <message>
+            <source>Ports</source>
+            <translation>Portlar</translation>
+        </message>
+        <message>
+            <source>Port</source>
+            <translation>Port</translation>
+        </message>
+        <message>
+            <source>Parent hub</source>
+            <translation>Üst hub</translation>
+        </message>
+        <message>
+            <source>Disconnects</source>
+            <translation>Kopmalar</translation>
+        </message>
+        <message>
+            <source>Near a sleep</source>
+            <translation>Bir uykuya yakın</translation>
+        </message>
+        <message>
+            <source>Near a controller reset</source>
+            <translation>Bir denetleyici resetine yakın</translation>
+        </message>
+        <message>
+            <source>Power control now</source>
+            <translation>Şu anki güç denetimi</translation>
+        </message>
+        <message>
+            <source>Device now</source>
+            <translation>Şu anki cihaz</translation>
+        </message>
+        <message>
+            <source>Port %1 disconnected %2 times</source>
+            <translation>Port %1, %2 kez koptu</translation>
+        </message>
+        <message>
+            <source>%1 of them came with a controller reset: the controller, not the device, dropped.</source>
+            <translation>Bunların %1 tanesi bir denetleyici resetiyle geldi: cihaz değil denetleyici düştü.</translation>
+        </message>
+        <message>
+            <source>%1 of them came around a sleep: the device does not survive suspend.</source>
+            <translation>Bunların %1 tanesi bir uyku çevresinde geldi: cihaz askıya almayı atlatamıyor.</translation>
+        </message>
+        <message>
+            <source>Autosuspend is on for it: a device that does not wake from autosuspend reconnects.</source>
+            <translation>Onun için otomatik askıya alma açık: otomatik askıdan uyanmayan bir cihaz yeniden bağlanır.</translation>
+        </message>
+        <message>
+            <source>A loose cable or connector, or the device resets itself.</source>
+            <translation>Gevşek bir kablo veya bağlayıcı, ya da cihaz kendini resetliyor.</translation>
+        </message>
+        <message>
+            <source>Try turning autosuspend off for this device (Power page).</source>
+            <translation>Bu cihaz için otomatik askıya almayı kapatmayı deneyin (Güç sayfası).</translation>
+        </message>
+        <message>
+            <source>%1 USB controller reset or failure line(s)</source>
+            <translation>%1 USB denetleyici reseti veya hatası satırı</translation>
+        </message>
+        <message>
+            <source>Every device behind the controller drops together.</source>
+            <translation>Denetleyicinin arkasındaki her cihaz birlikte düşer.</translation>
+        </message>
+        <message>
+            <source>No USB disconnect in the saved kernel log</source>
+            <translation>Kayıtlı kernel günlüğünde USB kopması yok</translation>
+        </message>
+        <message>
+            <source>A few USB disconnects; none repeats</source>
+            <translation>Birkaç USB kopması var; hiçbiri tekrarlamıyor</translation>
+        </message>
+        <message>
+            <source>The saved kernel log keeps warnings and worse; ordinary unplugging may be missing from it.</source>
+            <translation>Kayıtlı kernel günlüğü uyarıları ve daha kötüsünü tutar; olağan çıkarmalar orada olmayabilir.</translation>
+        </message>
+        <message>
+            <source>Interrupt and softirq rates from the 10-second samples beside CPU pressure, and the kernel's latency warnings.</source>
+            <translation>10 saniyelik örneklerden CPU basıncının yanında kesme ve softirq oranları, ve kernelin gecikme uyarıları.</translation>
+        </message>
+        <message>
+            <source>Softirq peaks (3× the median or more)</source>
+            <translation>Softirq tepeleri (ortancanın 3 katı veya fazlası)</translation>
+        </message>
+        <message>
+            <source>Softirq / s</source>
+            <translation>Softirq / sn</translation>
+        </message>
+        <message>
+            <source>IRQ / s</source>
+            <translation>IRQ / sn</translation>
+        </message>
+        <message>
+            <source>CPU PSI some</source>
+            <translation>CPU PSI some</translation>
+        </message>
+        <message>
+            <source>Latency warnings within 1 min</source>
+            <translation>1 dk içindeki gecikme uyarıları</translation>
+        </message>
+        <message>
+            <source>Busiest interrupts since boot</source>
+            <translation>Açılıştan beri en yoğun kesmeler</translation>
+        </message>
+        <message>
+            <source>IRQ</source>
+            <translation>IRQ</translation>
+        </message>
+        <message>
+            <source>%1 kernel latency warning(s) are saved</source>
+            <translation>%1 kernel gecikme uyarısı kayıtlı</translation>
+        </message>
+        <message>
+            <source>An interrupt storm or a long handler: compare the busiest IRQ above with the device that misbehaves.</source>
+            <translation>Bir kesme fırtınası veya uzun bir işleyici: yukarıdaki en yoğun IRQ'yu sorun çıkaran cihazla karşılaştırın.</translation>
+        </message>
+        <message>
+            <source>%1 softirq peak(s) came with CPU pressure</source>
+            <translation>%1 softirq tepesi CPU basıncıyla birlikte geldi</translation>
+        </message>
+        <message>
+            <source>Interrupt work took CPU time from programs: audio dropouts and stutter fit.</source>
+            <translation>Kesme işi programlardan CPU zamanı aldı: ses kesintileri ve takılmalar uyuyor.</translation>
+        </message>
+        <message>
+            <source>No interrupt peak with pressure or latency warning in the covered hour</source>
+            <translation>Kapsanan saatte basınç veya gecikme uyarısıyla birlikte kesme tepesi yok</translation>
+        </message>
+        <message>
+            <source>PipeWire XRUN counts per node beside CPU pressure, USB audio disconnects and the audio device's power state.</source>
+            <translation>CPU basıncının, USB ses kopmalarının ve ses cihazının güç durumunun yanında düğüm başına PipeWire XRUN sayıları.</translation>
+        </message>
+        <message>
+            <source>PipeWire nodes (pw-top)</source>
+            <translation>PipeWire düğümleri (pw-top)</translation>
+        </message>
+        <message>
+            <source>Node</source>
+            <translation>Düğüm</translation>
+        </message>
+        <message>
+            <source>Errors (XRUNs)</source>
+            <translation>Hatalar (XRUN'lar)</translation>
+        </message>
+        <message>
+            <source>Quantum</source>
+            <translation>Quantum</translation>
+        </message>
+        <message>
+            <source>Rate</source>
+            <translation>Hız</translation>
+        </message>
+        <message>
+            <source>pw-top is not available or PipeWire is not running.</source>
+            <translation>pw-top yok veya PipeWire çalışmıyor.</translation>
+        </message>
+        <message>
+            <source>Context</source>
+            <translation>Bağlam</translation>
+        </message>
+        <message>
+            <source>Peak CPU pressure (covered hour)</source>
+            <translation>En yüksek CPU basıncı (kapsanan saat)</translation>
+        </message>
+        <message>
+            <source>USB audio kernel messages</source>
+            <translation>USB ses kernel iletileri</translation>
+        </message>
+        <message>
+            <source>HDA power saving (s)</source>
+            <translation>HDA güç tasarrufu (sn)</translation>
+        </message>
+        <message>
+            <source>Audio controller %1</source>
+            <translation>Ses denetleyicisi %1</translation>
+        </message>
+        <message>
+            <source>CPU pressure reached %1 %: the audio thread did not get the CPU in time.</source>
+            <translation>CPU basıncı %%1 değerine ulaştı: ses iş parçacığı CPU'yu zamanında alamadı.</translation>
+        </message>
+        <message>
+            <source>A USB audio device logged kernel messages: it may reset or drop.</source>
+            <translation>Bir USB ses cihazı kernel iletileri kaydetti: resetlenebilir veya düşebilir.</translation>
+        </message>
+        <message>
+            <source>The audio controller powers down after %1 s; waking it can cost a buffer.</source>
+            <translation>Ses denetleyicisi %1 sn sonra kapanıyor; onu uyandırmak bir arabelleğe mal olabilir.</translation>
+        </message>
+        <message>
+            <source>No CPU pressure or device problem in the covered period: a small quantum is the usual cause.</source>
+            <translation>Kapsanan dönemde CPU basıncı veya cihaz sorunu yok: olağan neden küçük bir quantum'dur.</translation>
+        </message>
+        <message>
+            <source>%1 XRUN(s) in the running PipeWire graph</source>
+            <translation>Çalışan PipeWire grafiğinde %1 XRUN</translation>
+        </message>
+        <message>
+            <source>Raise the quantum for the affected node, or remove the cause above.</source>
+            <translation>Etkilenen düğümün quantum'unu yükseltin veya yukarıdaki nedeni giderin.</translation>
+        </message>
+        <message>
+            <source>No XRUN in the running PipeWire graph</source>
+            <translation>Çalışan PipeWire grafiğinde XRUN yok</translation>
+        </message>
+        <message>
+            <source>PipeWire's counters could not be read</source>
+            <translation>PipeWire'ın sayaçları okunamadı</translation>
+        </message>
+        <message>
+            <source>XRUN counters are cumulative since each node started; they are read once, not over time.</source>
+            <translation>XRUN sayaçları her düğüm başladığından beri birikimlidir; zaman içinde değil, bir kez okunur.</translation>
+        </message>
+        <message>
+            <source>PCI and USB devices whose driver changed, that lost their driver or disappeared since the previous boot.</source>
+            <translation>Önceki açılıştan beri sürücüsü değişen, sürücüsünü kaybeden veya kaybolan PCI ve USB cihazları.</translation>
+        </message>
+        <message>
+            <source>No earlier boot recorded yet</source>
+            <translation>Henüz kayıtlı önceki açılış yok</translation>
+        </message>
+        <message>
+            <source>The bindings are saved once per boot while Centurion runs.</source>
+            <translation>Bağlantılar Centurion çalışırken her açılışta bir kez kaydedilir.</translation>
+        </message>
+        <message>
+            <source>Changes since %1</source>
+            <translation>%1 tarihinden beri değişiklikler</translation>
+        </message>
+        <message>
+            <source>ID</source>
+            <translation>Kimlik</translation>
+        </message>
+        <message>
+            <source>gone</source>
+            <translation>yok oldu</translation>
+        </message>
+        <message>
+            <source>another device</source>
+            <translation>başka bir cihaz</translation>
+        </message>
+        <message>
+            <source>absent</source>
+            <translation>yok</translation>
+        </message>
+        <message>
+            <source>%1 device(s) have no driver now that had one before</source>
+            <translation>Önceden sürücüsü olan %1 cihazın şimdi sürücüsü yok</translation>
+        </message>
+        <message>
+            <source>A kernel or driver update did not bring the module back, or it failed to load.</source>
+            <translation>Bir kernel veya sürücü güncellemesi modülü geri getirmedi ya da modül yüklenemedi.</translation>
+        </message>
+        <message>
+            <source>See Firmware changes (HC37) for load failures.</source>
+            <translation>Yükleme hataları için Firmware değişikliklerine (HC37) bakın.</translation>
+        </message>
+        <message>
+            <source>%1 PCI device(s) are gone since the previous boot</source>
+            <translation>Önceki açılıştan beri %1 PCI cihazı yok oldu</translation>
+        </message>
+        <message>
+            <source>A device that falls off the bus (dGPU, Wi-Fi, NVMe) or was turned off in the BIOS.</source>
+            <translation>Veri yolundan düşen (dGPU, Wi-Fi, NVMe) veya BIOS'ta kapatılan bir cihaz.</translation>
+        </message>
+        <message>
+            <source>No driver binding changed since the previous boot</source>
+            <translation>Önceki açılıştan beri hiçbir sürücü bağlantısı değişmedi</translation>
+        </message>
+        <message>
+            <source>Only expected changes (USB devices plugged in or out)</source>
+            <translation>Yalnızca beklenen değişiklikler (takılan veya çıkarılan USB cihazları)</translation>
+        </message>
+        <message>
+            <source>Centurion's services under systemd or OpenRC: running state, restarts, and whether what they produce is fresh.</source>
+            <translation>systemd veya OpenRC altındaki Centurion servisleri: çalışma durumu, yeniden başlatmalar ve ürettiklerinin güncel olup olmadığı.</translation>
+        </message>
+        <message>
+            <source>Services (systemd)</source>
+            <translation>Servisler (systemd)</translation>
+        </message>
+        <message>
+            <source>Services (OpenRC)</source>
+            <translation>Servisler (OpenRC)</translation>
+        </message>
+        <message>
+            <source>Services</source>
+            <translation>Servisler</translation>
+        </message>
+        <message>
+            <source>Service</source>
+            <translation>Servis</translation>
+        </message>
+        <message>
+            <source>Restarts</source>
+            <translation>Yeniden başlatmalar</translation>
+        </message>
+        <message>
+            <source>Last result</source>
+            <translation>Son sonuç</translation>
+        </message>
+        <message>
+            <source>%1 has failed</source>
+            <translation>%1 başarısız oldu</translation>
+        </message>
+        <message>
+            <source>Result: %1, exit status %2.</source>
+            <translation>Sonuç: %1, çıkış durumu %2.</translation>
+        </message>
+        <message>
+            <source>journalctl -u %1 shows why.</source>
+            <translation>Nedenini journalctl -u %1 gösterir.</translation>
+        </message>
+        <message>
+            <source>%1 restarted %2 times</source>
+            <translation>%1, %2 kez yeniden başladı</translation>
+        </message>
+        <message>
+            <source>failed</source>
+            <translation>başarısız</translation>
+        </message>
+        <message>
+            <source>started</source>
+            <translation>başladı</translation>
+        </message>
+        <message>
+            <source>stopped</source>
+            <translation>durdu</translation>
+        </message>
+        <message>
+            <source>rc-service %1 status, and its log.</source>
+            <translation>rc-service %1 status ve günlüğü.</translation>
+        </message>
+        <message>
+            <source>Expected outputs</source>
+            <translation>Beklenen çıktılar</translation>
+        </message>
+        <message>
+            <source>Last written</source>
+            <translation>Son yazılma</translation>
+        </message>
+        <message>
+            <source>fresh</source>
+            <translation>güncel</translation>
+        </message>
+        <message>
+            <source>stale</source>
+            <translation>eski</translation>
+        </message>
+        <message>
+            <source>Flight recorder ring (boot-guard watch)</source>
+            <translation>Flight Recorder halkası (boot-guard watch)</translation>
+        </message>
+        <message>
+            <source>The flight recorder ring is not being written</source>
+            <translation>Flight Recorder halkası yazılmıyor</translation>
+        </message>
+        <message>
+            <source>centurion-boot-guard watch is stopped or not installed.</source>
+            <translation>centurion-boot-guard watch durdu veya kurulu değil.</translation>
+        </message>
+        <message>
+            <source>Neither systemd nor OpenRC is detected; service states are not read.</source>
+            <translation>Ne systemd ne OpenRC algılandı; servis durumları okunmuyor.</translation>
+        </message>
+        <message>
+            <source>Centurion's services run and their outputs are fresh</source>
+            <translation>Centurion servisleri çalışıyor ve çıktıları güncel</translation>
+        </message>
+        <message>
+            <source>Clock jumps, clocksource changes and time inconsistencies after sleep.</source>
+            <translation>Saat sıçramaları, saat kaynağı değişiklikleri ve uykudan sonraki zaman tutarsızlıkları.</translation>
+        </message>
+        <message>
+            <source>Clock</source>
+            <translation>Saat</translation>
+        </message>
+        <message>
+            <source>Clocksource</source>
+            <translation>Saat kaynağı</translation>
+        </message>
+        <message>
+            <source>Hardware clock offset</source>
+            <translation>Donanım saati farkı</translation>
+        </message>
+        <message>
+            <source>%1 s</source>
+            <translation>%1 sn</translation>
+        </message>
+        <message>
+            <source>The hardware clock is %1 s off the system time</source>
+            <translation>Donanım saati sistem saatinden %1 sn farklı</translation>
+        </message>
+        <message>
+            <source>Time after a cold boot starts wrong until it syncs.</source>
+            <translation>Soğuk açılıştan sonra saat eşitlenene kadar yanlış başlar.</translation>
+        </message>
+        <message>
+            <source>Kernel clock messages</source>
+            <translation>Kernel saat iletileri</translation>
+        </message>
+        <message>
+            <source>The kernel marked a clocksource unstable</source>
+            <translation>Kernel bir saat kaynağını kararsız olarak işaretledi</translation>
+        </message>
+        <message>
+            <source>Often after a firmware update or with an unstable CPU tuning; the kernel falls back to a slower clock.</source>
+            <translation>Genellikle bir firmware güncellemesinden sonra veya kararsız bir CPU ayarıyla; kernel daha yavaş bir saate geri düşer.</translation>
+        </message>
+        <message>
+            <source>The wall clock went backwards %1 time(s) in the flight recorder</source>
+            <translation>Flight Recorder'da duvar saati %1 kez geri gitti</translation>
+        </message>
+        <message>
+            <source>A time sync step or a manual change; logs ordered by time can mislead around it.</source>
+            <translation>Bir zaman eşitleme adımı veya elle değişiklik; çevresinde zamana göre sıralanan günlükler yanıltabilir.</translation>
+        </message>
+        <message>
+            <source>%1 sleep(s) have inconsistent times</source>
+            <translation>%1 uykunun zamanları tutarsız</translation>
+        </message>
+        <message>
+            <source>The recorded wake is before the sleep, or the hardware slept longer than the wall clock passed.</source>
+            <translation>Kaydedilen uyanış uykudan önce veya donanım, duvar saatinde geçenden daha uzun uyudu.</translation>
+        </message>
+        <message>
+            <source>No clock jump or clocksource problem found</source>
+            <translation>Saat sıçraması veya saat kaynağı sorunu bulunamadı</translation>
+        </message>
+        <message>
+            <source>Devices replaced at the same place: each one keeps its own history, so an old device's errors or wear are not counted for the new one.</source>
+            <translation>Aynı yerde değiştirilen cihazlar: her biri kendi geçmişini tutar, böylece eski bir cihazın hataları veya aşınması yenisine sayılmaz.</translation>
+        </message>
+        <message>
+            <source>Replacements</source>
+            <translation>Değişimler</translation>
+        </message>
+        <message>
+            <source>Place</source>
+            <translation>Yer</translation>
+        </message>
+        <message>
+            <source>Earlier device</source>
+            <translation>Önceki cihaz</translation>
+        </message>
+        <message>
+            <source>Seen from</source>
+            <translation>Görüldüğü tarih</translation>
+        </message>
+        <message>
+            <source>PCI %1</source>
+            <translation>PCI %1</translation>
+        </message>
+        <message>
+            <source>Drive model %1</source>
+            <translation>Sürücü modeli %1</translation>
+        </message>
+        <message numerus="yes">
+            <source>%n separate drive record(s)</source>
+            <translation>
+                <numerusform>%n ayrı sürücü kaydı</numerusform>
+            </translation>
+        </message>
+        <message>
+            <source>Battery</source>
+            <translation>Pil</translation>
+        </message>
+        <message>
+            <source>design %1 Wh</source>
+            <translation>tasarım %1 Wh</translation>
+        </message>
+        <message>
+            <source>No replaced device in the records</source>
+            <translation>Kayıtlarda değiştirilen cihaz yok</translation>
+        </message>
+        <message>
+            <source>%1 replacement(s) or separate record(s)</source>
+            <translation>%1 değişim veya ayrı kayıt</translation>
+        </message>
+        <message>
+            <source>PCIe error history (HC27) and drive trends (HC24) keep each device apart by its id; a battery whose design capacity changed starts a new trend.</source>
+            <translation>PCIe hata geçmişi (HC27) ve sürücü eğilimleri (HC24) her cihazı kimliğiyle ayrı tutar; tasarım kapasitesi değişen bir pil yeni bir eğilim başlatır.</translation>
+        </message>
+        <message>
+            <source>The battery's design capacity changed on %1</source>
+            <translation>Pilin tasarım kapasitesi %1 tarihinde değişti</translation>
+        </message>
+        <message>
+            <source>A new battery: wear and capacity confidence (HC42) before this date belong to the old one.</source>
+            <translation>Yeni bir pil: bu tarihten önceki aşınma ve kapasite güveni (HC42) eskisine aittir.</translation>
+        </message>
+    </context>
 </TS>

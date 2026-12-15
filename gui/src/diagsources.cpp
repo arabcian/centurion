@@ -177,15 +177,47 @@ std::optional<LogLine> parseLine(const QString &line) {
     if (const auto m = kernel.match(line); m.hasMatch()) {
         bool ok = false; const auto seq = m.captured(3).toULongLong(&ok);
         if (!ok) return std::nullopt;
-        return LogLine{m.captured(1), m.captured(2).toLower(), m.captured(4).toLower(), {}, {}, m.captured(5), seq};
+        return LogLine{m.captured(1), m.captured(2).toLower(), m.captured(4).toLower(), {}, {}, m.captured(5), seq, false, {}};
     }
     if (const auto m = health.match(line); m.hasMatch()) {
         bool ok = false; const auto seq = m.captured(3).toULongLong(&ok);
         if (!ok) return std::nullopt;
-        return LogLine{m.captured(1), m.captured(2).toLower(), m.captured(4).toLower(), m.captured(5).toLower(),
-                       m.captured(6), m.captured(7), seq};
+        LogLine out{m.captured(1), m.captured(2).toLower(), m.captured(4).toLower(), m.captured(5).toLower(),
+                    m.captured(6), m.captured(7), seq, false, {}};
+        // Format 2: the structured fields after the last tab (the writer turns tabs in the text into spaces).
+        const qsizetype tab = out.text.lastIndexOf(QLatin1Char('\t'));
+        if (tab >= 0) {
+            const QJsonObject o = QJsonDocument::fromJson(out.text.mid(tab + 1).toUtf8()).object();
+            if (o.value(QStringLiteral("v")).toInt() == 2) {
+                out.fields = o;
+                out.fields.remove(QStringLiteral("v"));
+                out.text.truncate(tab);
+                out.text = out.text.trimmed();
+            }
+        }
+        return out;
     }
     return std::nullopt;
+}
+
+QString eventFieldsSuffix(const QJsonObject &event) {
+    static const QRegularExpression token(QStringLiteral("\\A[a-z][a-z0-9_]{0,23}\\z"));
+    static const QStringList inLine{QStringLiteral("kind"), QStringLiteral("level"), QStringLiteral("title"), QStringLiteral("text"),
+                                    QStringLiteral("seq"), QStringLiteral("wall_ms"), QStringLiteral("boot_id"), QStringLiteral("v")};
+    QJsonObject keep;
+    for (auto it = event.constBegin(); it != event.constEnd() && keep.size() < 16; ++it) {
+        if (inLine.contains(it.key()) || !token.match(it.key()).hasMatch()) continue;
+        const QJsonValue v = it.value();
+        if (v.isDouble() || v.isBool()) keep.insert(it.key(), v);
+        else if (v.isString() && !v.toString().isEmpty()) {
+            QString str = v.toString().left(128);
+            str.replace(QLatin1Char('\t'), QLatin1Char(' ')).replace(QLatin1Char('\n'), QLatin1Char(' ')).replace(QLatin1Char('\r'), QLatin1Char(' '));
+            keep.insert(it.key(), str);
+        }
+    }
+    if (keep.isEmpty()) return {};
+    keep.insert(QStringLiteral("v"), 2);
+    return QLatin1Char('\t') + QString::fromUtf8(QJsonDocument(keep).toJson(QJsonDocument::Compact));
 }
 
 std::array<LogFileCoverage, 2> scanSavedLog(

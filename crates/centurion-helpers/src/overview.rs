@@ -288,21 +288,57 @@ pub fn sleep_stats(log: &str, now: i64) -> SleepStats {
 
 // ── backups ──────────────────────────────────────────────────────────────────
 
-/// Seconds since the newest regular file directly inside any of the folders (None: none found).
-pub fn newest_age(dirs: &[PathBuf], now: i64) -> Option<i64> {
-    let mut newest: Option<i64> = None;
+/// The newest backup archive in the folders and the newest one this user verified.
+#[derive(Debug, Default, PartialEq)]
+pub struct Backups {
+    /// Seconds since the newest recognised archive was written.
+    pub age: i64,
+    pub newest: String,
+    /// The newest archive whose verification record still matches the file (same inode, size and
+    /// times): its name, when it was verified (the GUI's local ISO time) and whether it passed.
+    pub verified: Option<(String, String, bool)>,
+    /// The newest archive itself has a matching passed verification.
+    pub newest_verified: bool,
+}
+
+/// The stat identity BackupPage records with a verification (gui/src/archiveidentity.h).
+fn archive_identity(m: &std::fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
+    format!("{}:{}:{}:{}:{}:{}:{}", m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec(), m.ctime(), m.ctime_nsec())
+}
+
+/// B4: only archives Centurion makes count (`backup-….tar.*`, `centurion-config-….tar.gz`); other files in
+/// the folder (notes, downloads, a half-copied file) never make a backup look recent. Symlinks are not
+/// followed. `verify`: the GUI's backup-verify.json ({absolute path: {ok, when, identity}}).
+pub fn newest_backups(dirs: &[PathBuf], now: i64, verify: &Value) -> Option<Backups> {
+    // (written, name, Some((when verified, passed)) when a record still matches the file)
+    let mut found: Vec<(i64, String, Option<(String, bool)>)> = Vec::new();
     for d in dirs {
         let Ok(rd) = std::fs::read_dir(d) else { continue };
         for e in rd.flatten() {
-            let Ok(m) = e.metadata() else { continue };
-            if !m.is_file() { continue; }
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !(crate::backup::is_image_name(&name) || crate::backup::is_config_name(&name)) { continue; }
+            let Ok(m) = std::fs::symlink_metadata(e.path()) else { continue };
+            if !m.is_file() || m.len() == 0 { continue; }
             let Some(t) = m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()) else { continue };
-            let t = t.as_secs() as i64;
-            newest = Some(newest.map_or(t, |n| n.max(t)));
+            let rec = &verify[e.path().to_string_lossy().as_ref()];
+            let check = (rec["identity"].as_str() == Some(archive_identity(&m).as_str()))
+                .then(|| (rec["when"].as_str().unwrap_or("").to_owned(), rec["ok"].as_bool().unwrap_or(false)));
+            found.push((t.as_secs() as i64, name, check));
         }
     }
-    newest.map(|t| (now - t).max(0))
+    let newest = found.iter().max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)))?;
+    let verified = found.iter().filter(|f| f.2.is_some()).max_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    Some(Backups {
+        age: (now - newest.0).max(0),
+        newest: newest.1.clone(),
+        newest_verified: newest.2.as_ref().is_some_and(|(_, ok)| *ok),
+        verified: verified.map(|(_, n, c)| { let (w, ok) = c.clone().unwrap_or_default(); (n.clone(), w, ok) }),
+    })
 }
+
+/// Seconds since the newest recognised backup archive in any of the folders (None: none found).
+pub fn newest_age(dirs: &[PathBuf], now: i64) -> Option<i64> { newest_backups(dirs, now, &Value::Null).map(|b| b.age) }
 
 // ── dGPU usage (dgpu.json, written by the GUI's usage tracker) ───────────────
 
@@ -353,6 +389,7 @@ pub struct Inputs {
     pub sleep_log: String,
     pub dgpu_state: Option<Value>,
     pub backup_age: Option<i64>,
+    pub backups: Option<Backups>,
     pub has_battery: bool,
     pub has_dgpu: bool,
 }
@@ -421,7 +458,15 @@ pub fn cards(i: &Inputs) -> Vec<Value> {
         Some(age) => {
             let days = age / DAY;
             let lvl = if days <= BACKUP_OK_DAYS { OK } else if days <= BACKUP_WARN_DAYS { WARN } else { BAD };
-            out.push(card("backup", lvl, json!({"age_days": days, "backup_at": i.now - age})));
+            let mut fields = json!({"age_days": days, "backup_at": i.now - age});
+            if let Some(b) = &i.backups {
+                fields["newest"] = json!(b.newest);
+                fields["newest_verified"] = json!(b.newest_verified);
+                if let Some((name, when, ok)) = &b.verified {
+                    fields["verified"] = json!({"name": name, "when": when, "ok": ok});
+                }
+            }
+            out.push(card("backup", lvl, fields));
         }
         None => out.push(card("backup", NODATA, json!({}))),
     }
@@ -454,6 +499,7 @@ pub fn read_inputs(req: &Value) -> Inputs {
     let kernel = kernel_counts(health_logs(&st), now, offset, req["kernel_seen"].as_i64().unwrap_or(0));
     let backup_dirs: Vec<PathBuf> = req["backup_dirs"].as_array().into_iter().flatten()
         .filter_map(|v| v.as_str()).map(PathBuf::from).filter(|p| p.is_absolute()).collect();
+    let backups = newest_backups(&backup_dirs, now, &read_json(&st.join("backup-verify.json")).unwrap_or(Value::Null));
     Inputs {
         now,
         offset,
@@ -466,7 +512,8 @@ pub fn read_inputs(req: &Value) -> Inputs {
         smart: read_json(&st.join("smart.json")),
         sleep_log: read_tail(Path::new("/var/log/centurion/sleep.log"), TAIL_BYTES).unwrap_or_default(),
         dgpu_state: read_json(&st.join("dgpu.json")),
-        backup_age: newest_age(&backup_dirs, now),
+        backup_age: backups.as_ref().map(|b| b.age),
+        backups,
         has_battery: req["battery"].as_bool().unwrap_or(false),
         has_dgpu: req["dgpu"].as_bool().unwrap_or(false),
     }
@@ -691,10 +738,38 @@ mod tests {
     }
 
     #[test]
+    fn backups_count_only_recognised_archives_and_matching_verifications() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = std::env::temp_dir().join(format!("centurion-backups-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+        // An unrelated file is never a backup, however new.
+        std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+        assert_eq!(newest_backups(&[dir.clone()], now, &Value::Null), None);
+        let image = dir.join("backup-2026-10-29.tar.gz");
+        std::fs::write(&image, b"x").unwrap();
+        std::os::unix::fs::symlink(&image, dir.join("backup-2026-10-30.tar.gz")).unwrap();
+        let m = std::fs::symlink_metadata(&image).unwrap();
+        let identity = archive_identity(&m);
+        assert!(identity.starts_with(&format!("{}:{}:", m.dev(), m.ino())));
+        let verify = json!({image.to_string_lossy(): {"ok": true, "when": "2026-10-29T10:00:00", "identity": identity}});
+        let b = newest_backups(&[dir.clone()], now, &verify).unwrap();
+        assert_eq!(b.newest, "backup-2026-10-29.tar.gz", "the symlink is not counted");
+        assert!(b.newest_verified);
+        assert_eq!(b.verified, Some(("backup-2026-10-29.tar.gz".into(), "2026-10-29T10:00:00".into(), true)));
+        // A record of another file identity (the archive was replaced) does not count.
+        let stale = json!({image.to_string_lossy(): {"ok": true, "when": "x", "identity": "1:2:3:4:5:6:7"}});
+        let b = newest_backups(&[dir.clone()], now, &stale).unwrap();
+        assert!(!b.newest_verified && b.verified.is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn newest_age_reads_the_newest_file_and_skips_missing_folders() {
         let dir = std::env::temp_dir().join(format!("centurion-overview-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("a.tar.gz"), b"x").unwrap();
+        std::fs::write(dir.join("centurion-config-2026-10-29_142501.tar.gz"), b"x").unwrap();
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
         let age = newest_age(&[PathBuf::from("/nonexistent-centurion-dir"), dir.clone()], now).unwrap();
         assert!((0..60).contains(&age), "{age}");

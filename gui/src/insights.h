@@ -12,5 +12,7 @@ QStringList pareto(const QJsonArray &runs);
 QStringList capabilities();
 QStringList incident(const QJsonObject &event, const QString &bootId);
 void show(QWidget *parent, const QString &title, const QStringList &lines);
+/// incident() on a worker thread, then show(); a request superseded by a newer one is not shown.
+void showIncident(QWidget *parent, const QString &title, const QJsonObject &event);
 QWidget *capabilityPage(QWidget *parent = nullptr);
 }

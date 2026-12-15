@@ -91,6 +91,8 @@ set(CENTURION_GUI_SOURCES
     src/amdgpu.cpp       src/amdgpu.h
     src/amdgputab.cpp    src/amdgputab.h
     src/healthtab.cpp    src/healthtab.h
+    src/monitorstatus.cpp src/monitorstatus.h
+    src/healthsampler.cpp src/healthsampler.h
     src/runtimehealth.cpp src/runtimehealth.h src/dimmtemperatures.h
     src/overviewpage.cpp src/overviewpage.h
     src/reportpreview.cpp src/reportpreview.h
@@ -105,6 +107,7 @@ set(CENTURION_GUI_SOURCES
     src/advanceddiagnostics.cpp src/advanceddiagnostics.h
     src/diagnosticspage.cpp src/diagnosticspage.h
     src/advancedhealth.cpp src/advancedhealth.h
+    src/healthcenter.cpp src/healthcenter.h src/healthcenter_p.h src/healthcenter_incidents.cpp src/healthcenter_power.cpp src/healthcenter_system.cpp
     src/diagreport.cpp   src/diagreport.h
     src/diagreportview.cpp src/diagreportview.h
     src/diagnostichistoryview.cpp src/diagnostichistoryview.h src/diagnostichistory.h src/diagnostichistorydata.h
@@ -522,6 +525,11 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-advanceddiagnostics-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-advanceddiagnostics-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME advanceddiagnostics COMMAND centurion-advanceddiagnostics-test)
+    add_executable(centurion-healthcenter-test tests/healthcenter_test.cpp src/healthcenter.cpp src/healthcenter_incidents.cpp
+        src/healthcenter_power.cpp src/healthcenter_system.cpp src/flightrec.cpp ${DIAG_TEST_SOURCES})
+    target_link_libraries(centurion-healthcenter-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-healthcenter-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME healthcenter COMMAND centurion-healthcenter-test)
     add_executable(centurion-diagnostictools-test tests/diagnostictools_test.cpp ${DIAG_TEST_SOURCES})
     target_link_libraries(centurion-diagnostictools-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-diagnostictools-test PRIVATE QT_NO_KEYWORDS)
@@ -638,7 +646,7 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-launcherwatch-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME launcherwatch COMMAND centurion-launcherwatch-test)
     set_tests_properties(launcherwatch PROPERTIES TIMEOUT 90)
-    add_executable(centurion-klogpage-test tests/klogpage_test.cpp src/klogpage.cpp src/klogpage.h src/klogview.cpp src/eventinfo.cpp
+    add_executable(centurion-klogpage-test tests/klogpage_test.cpp src/klogpage.cpp src/klogpage.h src/monitorstatus.cpp src/klogview.cpp src/eventinfo.cpp
         src/privileged.cpp src/operationevents.h src/consolelog.cpp src/theme.cpp src/diagsources.cpp)
     target_link_libraries(centurion-klogpage-test PRIVATE Qt6::Widgets Qt6::DBus)
     target_compile_definitions(centurion-klogpage-test PRIVATE QT_NO_KEYWORDS CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture" CENTURION_PRIVILEGED_FIXTURE)

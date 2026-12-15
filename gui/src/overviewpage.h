@@ -66,6 +66,7 @@ private:
     QString checkedAt_;
     bool stale_ = false, kernelAvailable_ = false;
     QLabel *sensorStatus_ = nullptr;
+    QLabel *coverage_ = nullptr;  // Health Center features 5 and 47
     QTimer *sensorTimer_ = nullptr;
     std::unique_ptr<QObject> sensorContext_;
     bool sensorPending_ = false;

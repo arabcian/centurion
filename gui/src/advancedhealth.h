@@ -1,6 +1,7 @@
 #pragma once
 // Health → Problems → Investigations: on-demand H01–H18 reports (advanceddiagnostics), the incident notebook
 // (H17) and guided triage (H18). Nothing runs until a button is pressed; every source is read-only.
+#include "advanceddiagnostics.h"
 #include "diagreport.h"
 
 #include <QHash>
@@ -47,8 +48,8 @@ private:
     void showRelated(const QStringList &targets);
     void updateMode();
     void run();
-    void present(const QString &code, const QStringList &codes, const QString &label,
-                 const QHash<QString, QJsonObject> &data, const QStringList &failed, const diag::Report &s18);
+    void present(const QString &code, const QString &category, const QHash<QString, QJsonObject> &data,
+                 const QStringList &failed, const diag::Report &report);
     void activeGpuQuery();
     void refreshIncidents();
     void selectIncident();
@@ -62,6 +63,22 @@ private:
     QLineEdit *incidentSearch_;
     QLabel *incidentCount_, *draftInfo_;
     void saveNote();
+    /// Health Center (features 45, 47, 54): the action of the selected check, and saved presets.
+    void hcAction();
+    void refreshPresets();
+    void newPreset();
+    /// Features 46 / 50: the selected incident as a report in the report view (with preview and masking on export).
+    void openIncidentReport();
+    int presetStart_ = -1;
+    bool incidentReport_ = false;
+    QPushButton *hcAction_, *newPreset_, *deletePreset_, *incidentReportButton_;
+    void updateStoreInfo(int used = -1);
+    void populateIncidents(const QList<advanceddiagnostics::Incident> &list, int storedNotes);
+    quint64 incidentGeneration_ = 0;
+    /// Marks the selected incidents (or the current incident's whole family) reviewed.
+    void markReviewed(bool family);
+    QPushButton *markReviewed_, *markFamily_, *deleteNote_, *archiveResolved_;
+    QLabel *storeInfo_;
     bool busy_ = false;
     QComboBox *feature_, *category_, *incidentStatus_, *incidentFilter_;
     QPushButton *scan_, *gpuQuery_, *save_;
