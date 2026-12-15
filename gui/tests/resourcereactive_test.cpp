@@ -17,6 +17,7 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QTimer>
+#include <QTranslator>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMutex>
@@ -630,7 +631,7 @@ int main(int argc, char **argv) {
             d->findChild<QSpinBox *>(QStringLiteral("rrIdle"))->setValue(5);
             access.release();
             QCoreApplication::processEvents();
-            d->accept();
+            check(!d->isVisible(), "locking the lighting closes the dialog: OK could not save");
         });
         check(rr->config() == before, "a style edit is refused while keyboard lighting is locked");
         check(!button->isEnabled(), "and the button is disabled");
@@ -643,8 +644,7 @@ int main(int argc, char **argv) {
         withDialog(memoryButton, [&](QDialog *d) {
             rr->removeIndicator("memory/usage");
             QCoreApplication::processEvents();
-            d->findChild<QSpinBox *>(QStringLiteral("rrIdle"))->setValue(90);
-            d->accept();
+            check(!d->isVisible(), "removing the indicator closes its dialog");
         });
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         check(rr->config().indicators.size() == 1 && page->findChildren<QFrame *>(QStringLiteral("rrIndicator")).size() == 1,
@@ -654,6 +654,34 @@ int main(int argc, char **argv) {
         QCoreApplication::processEvents();
         check(page->findChild<QPushButton *>(QStringLiteral("style:memory/usage")) && rr->config().indicators[1].style == Style{},
               "an indicator added again starts with the default style");
+        auto *percentLow = page->findChild<QSpinBox *>(QStringLiteral("low:memory/usage"));
+        check(percentLow->prefix().isEmpty() && percentLow->suffix() == QStringLiteral(" %")
+                  && page->findChild<QSpinBox *>(QStringLiteral("low:") + temp)->suffix() == QStringLiteral(" °C"),
+              "English: percentages read 50 %, temperatures °C");
+#ifdef CENTURION_TEST_QM
+        {
+            // Turkish writes the percent sign first: the spin boxes follow the translation of "%1 %".
+            QTranslator turkish;
+            check(turkish.load(QStringLiteral(CENTURION_TEST_QM)), "load the Turkish translation");
+            QCoreApplication::installTranslator(&turkish);
+            QWidget trHost;
+            auto *trPage = rr->page(&trHost, new QWidget);
+            trHost.resize(1400, 800);
+            trHost.show();
+            QCoreApplication::processEvents();
+            auto *low = trPage->findChild<QSpinBox *>(QStringLiteral("low:memory/usage"));
+            check(low->prefix() == QStringLiteral("%") && low->suffix().isEmpty() && low->text() == QStringLiteral("%0")
+                      && trPage->findChild<QSpinBox *>(QStringLiteral("low:") + temp)->suffix() == QStringLiteral(" °C"),
+                  "Turkish range boxes read %0");
+            withDialog(trPage->findChild<QPushButton *>(QStringLiteral("style:memory/usage")), [&](QDialog *d) {
+                check(d->findChild<QSpinBox *>(QStringLiteral("rrIdle"))->text() == QStringLiteral("%30")
+                          && d->findChild<QSpinBox *>(QStringLiteral("rrMidpoint"))->text() == QStringLiteral("%50"),
+                      "Turkish dialog boxes read %30 and %50");
+                d->reject();
+            });
+            QCoreApplication::removeTranslator(&turkish);
+        }
+#endif
     }
 
     // A relaunch keeps everything; with nothing saved anywhere the defaults are used.
@@ -666,6 +694,17 @@ int main(int argc, char **argv) {
     settings.remove("lighting/sensor_graph");
     settings.sync();
     check(ResourceReactive(access, sources).config() == defaults(), "a first start uses the defaults");
+    for (const QByteArray damaged : {QByteArray("{\"indicators\":["), QByteArray("[1,2]"), QByteArray("\x01garbage")}) {
+        settings.setValue("lighting/resource_reactive", damaged);
+        settings.sync();
+        check(ResourceReactive(access, sources).config() == defaults(), "damaged settings start over with the defaults");
+        settings.sync();
+        check(QJsonDocument::fromJson(settings.value("lighting/resource_reactive").toByteArray()).isObject(),
+              "and are replaced by readable ones");
+    }
+    settings.setValue("lighting/resource_reactive", QByteArray(R"({"indicators":[]})"));
+    settings.sync();
+    check(ResourceReactive(access, sources).config().indicators.isEmpty(), "an empty list the user chose stays empty");
     std::cout << "resourcereactive: ok\n";
     return 0;
 }

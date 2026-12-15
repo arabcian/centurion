@@ -277,6 +277,14 @@ QString withUnit(double value, bool percent) {
     return percent ? ResourceReactive::tr("%1 %").arg(value, 0, 'f', 0) : QStringLiteral("%1 °C").arg(value, 0, 'f', 0);
 }
 
+// A percent spin box in the language's own order, as withUnit writes it ("50 %", in Turkish "%50").
+void percentAffixes(QSpinBox *box) {
+    const QString pattern = ResourceReactive::tr("%1 %");
+    const qsizetype at = pattern.indexOf(QLatin1String("%1"));
+    box->setPrefix(at < 0 ? QString() : pattern.left(at));
+    box->setSuffix(at < 0 ? QStringLiteral(" %") : pattern.mid(at + 2));
+}
+
 QColor themed(const char *hex) { return QColor(QString::fromLatin1(hex)); }
 
 // The keys of the quick selection buttons, by HID usage range.
@@ -360,8 +368,10 @@ ResourceReactive::ResourceReactive(LightingAccess &access, LightingSources &sour
     : QObject(parent), access_(access), sources_(sources) {
     auto settings = guiSettings();
     const QByteArray saved = settings.value(QLatin1String(ConfigKey)).toByteArray();
-    if (!saved.isEmpty()) {
-        config_ = fromJson(QJsonDocument::fromJson(saved).object());
+    // Saved text that is not a JSON object is damaged: start over as if nothing had been saved.
+    const QJsonDocument document = QJsonDocument::fromJson(saved);
+    if (document.isObject()) {
+        config_ = fromJson(document.object());
     } else {
         const auto old = QJsonDocument::fromJson(settings.value(QLatin1String(SensorGraphKey)).toByteArray()).object();
         config_ = migrate(old).value_or(defaults());
@@ -547,7 +557,7 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
     auto *midpoint = new QSpinBox(&dialog);
     midpoint->setObjectName(QStringLiteral("rrMidpoint"));
     midpoint->setRange(1, 99);
-    midpoint->setSuffix(QStringLiteral(" %"));
+    percentAffixes(midpoint);
     auto *middleValue = new QLabel(&dialog);
     middleValue->setObjectName(QStringLiteral("rrMiddleValue"));
     auto *position = new QHBoxLayout;
@@ -562,7 +572,7 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
     auto *idle = new QSpinBox(&dialog);
     idle->setObjectName(QStringLiteral("rrIdle"));
     idle->setRange(0, 100);
-    idle->setSuffix(QStringLiteral(" %"));
+    percentAffixes(idle);
     form->addRow(tr("Idle brightness"), idle);
     auto *reverse = new QCheckBox(tr("Reverse fill order"), &dialog);
     reverse->setObjectName(QStringLiteral("rrReverse"));
@@ -672,6 +682,12 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
         refresh();
     });
     refresh();
+    // Locked lighting or a removed indicator ends the edit: OK could no longer save it.
+    connect(this, &ResourceReactive::changed, &dialog, [this, &dialog, id] {
+        if (!access_.granted() || std::none_of(config_.indicators.cbegin(), config_.indicators.cend(),
+                                               [&](const Indicator &i) { return i.id == id; }))
+            dialog.reject();
+    });
     if (dialog.exec() != QDialog::Accepted) return;
     const Style style = draft();
     update([&](Config &c) {
@@ -913,7 +929,10 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
                 high->setObjectName(QStringLiteral("high:") + id);
                 for (auto *box : {low, high}) {
                     box->setRange(percent ? 0 : -20, percent ? 100 : 150);
-                    box->setSuffix(percent ? QStringLiteral(" %") : QStringLiteral(" °C"));
+                    if (percent)
+                        percentAffixes(box);
+                    else
+                        box->setSuffix(QStringLiteral(" °C"));
                     box->setKeyboardTracking(false);
                     connect(box, &QSpinBox::valueChanged, this, [this, id, low, high] {
                         // The upper limit always stays above the lower one.

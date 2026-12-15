@@ -615,6 +615,11 @@ if(CENTURION_BUILD_TESTS)
     set_target_properties(centurion-fake-nvml PROPERTIES OUTPUT_NAME nvidia-ml SOVERSION 1
                           LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fake-nvml)
     add_dependencies(centurion-resourcereactive-test centurion-fake-nvml)
+    if(Qt6LinguistTools_FOUND)
+        # The Turkish percent spin boxes ("%50") are checked against the compiled translation.
+        add_dependencies(centurion-resourcereactive-test centurion_lrelease)
+        target_compile_definitions(centurion-resourcereactive-test PRIVATE CENTURION_TEST_QM="${CMAKE_CURRENT_BINARY_DIR}/centurion_tr.qm")
+    endif()
     add_test(NAME resourcereactive COMMAND centurion-resourcereactive-test)
     set_tests_properties(resourcereactive PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml" TIMEOUT 30)
