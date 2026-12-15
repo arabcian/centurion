@@ -2,10 +2,21 @@
 #include "../src/lampcanvas.h"
 #include "../src/lightingaccess.h"
 #include "../src/privileged.h"
+#include "../src/theme.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QColorDialog>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QElapsedTimer>
 #include <QFrame>
+#include <QLabel>
+#include <QPushButton>
+#include <QSlider>
+#include <QSpinBox>
+#include <QTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMutex>
@@ -79,6 +90,44 @@ static QByteArray run(ResourceReactive &rr, const std::function<bool(const QByte
     } while (!done(frame) && timeout.elapsed() < limit);
     return frame;
 }
+
+// Calls `act` with the modal dialog of type T as soon as it is open.
+template <typename T> static void whenModal(std::function<void(T *)> act, int tries = 500) {
+    QTimer::singleShot(10, qApp, [act, tries] {
+        if (auto *dialog = qobject_cast<T *>(QApplication::activeModalWidget())) return act(dialog);
+        check(tries > 0, "a modal dialog opens");
+        whenModal<T>(act, tries - 1);
+    });
+}
+
+// Clicks `button`, lets `act` handle the dialog it opens and waits until `act` has run.
+static void withDialog(QAbstractButton *button, const std::function<void(QDialog *)> &act) {
+    bool done = false;
+    whenModal<QDialog>([&](QDialog *dialog) {
+        act(dialog);
+        done = true;
+    });
+    button->click();
+    QElapsedTimer waited;
+    waited.start();
+    while (!done && waited.elapsed() < 5000) {
+        QCoreApplication::processEvents();
+        QThread::msleep(5);
+    }
+    check(done, "the dialog was handled");
+    QCoreApplication::processEvents();
+}
+
+// Picks `color` in the QColorDialog that the button `name` of `dialog` opens.
+static void pickColor(QDialog *dialog, const char *name, QRgb color) {
+    whenModal<QColorDialog>([color](QColorDialog *picker) {
+        picker->setCurrentColor(QColor(color));
+        picker->accept();
+    });
+    dialog->findChild<QPushButton *>(QLatin1String(name))->click();
+}
+
+static QRgb pixel(const QLabel *label, int x, int y) { return label->pixmap().toImage().pixel(x, y) | 0xff000000u; }
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
@@ -213,6 +262,141 @@ int main(int argc, char **argv) {
     colors = paint(layout, {{{4}, {5}}}, {std::nullopt}, {false}, white);
     check(colors[4] == idle && colors[5] == idle, "without a reading the gauge only shows where it is");
 
+    // ── styles: palettes ──
+    // Channels of 0 and 200 so a blend half way is exact whatever the rounding of t.
+    const QRgb black = qRgb(0, 0, 0), red = qRgb(200, 0, 0), green = qRgb(0, 200, 0), blue = qRgb(0, 0, 200);
+    {
+        Style two;
+        two.colors = {black, white};
+        check(scaleColor(0, false, two) == black && scaleColor(1, false, two) == white, "two colours: the ends are the colours");
+        check(scaleColor(0.5, false, two) == qRgb(0x80, 0x80, 0x80), "black to white: 50 % is #808080");
+        check(scaleColor(-0.5, false, two) == black && scaleColor(1.5, false, two) == white, "two colours clamp outside 0–1");
+        Style three;
+        three.colors = {red, green, blue};
+        for (int mid : {1, 25, 50, 75, 99}) {
+            three.midpoint = mid;
+            const double m = mid / 100.0;
+            check(scaleColor(0, false, three) == red && scaleColor(m, false, three) == green && scaleColor(1, false, three) == blue,
+                  "three colours: low, middle at the midpoint, high");
+            check(scaleColor(m / 2, false, three) == blend(red, green, 0.5)
+                      && scaleColor((1 + m) / 2, false, three) == blend(green, blue, 0.5),
+                  "three colours: each half is its own linear ramp, also for an asymmetric midpoint");
+            check(scaleColor(m * 0.75, false, three) == blend(red, green, 0.75)
+                      && scaleColor(m + (1 - m) * 0.25, false, three) == blend(green, blue, 0.25),
+                  "three colours: the halves meet at the midpoint, not at 50 %");
+            check(scaleColor(-1, false, three) == red && scaleColor(2, false, three) == blue, "three colours clamp outside 0–1");
+        }
+        three.midpoint = 0;
+        check(scaleColor(0, false, three) == red && scaleColor(0.01, false, three) == green, "a midpoint below 1 % counts as 1 %");
+        three.midpoint = 100;
+        check(scaleColor(1, false, three) == blue && scaleColor(0.99, false, three) == green, "a midpoint above 99 % counts as 99 %");
+        check(scaleColor(0, true, Style{}) == levelColor(0, true) && scaleColor(1, true, Style{}) == levelColor(1, true)
+                  && scaleColor(0, true, Style{}) == levelColor(1, false),
+              "classic battery: red when empty, green when full");
+        Style battery;
+        battery.colors = {black, white};
+        check(scaleColor(0, true, battery) == black && scaleColor(1, true, battery) == white,
+              "a custom battery palette keeps the user's order");
+    }
+
+    // ── styles: how keys fill ──
+    {
+        const QList<QList<QVector<int>>> four{{{4}, {5}, {0}, {1}}};
+        const auto styled = [](resourcereactive::Display display, QList<QRgb> palette = {}, int idlePercent = 30) {
+            Indicator i = indicator(QStringLiteral("cpu/usage"));
+            i.style.display = display;
+            i.style.colors = palette;
+            i.style.idle = idlePercent;
+            return i;
+        };
+        colors = paint(layout, four, {2.5}, {false}, white, {styled(resourcereactive::Display::Automatic)});
+        check(colors[4] == levelColor(0.125, false) && colors[5] == levelColor(0.375, false)
+                  && colors[0] == blend(idle, levelColor(0.625, false), 0.5) && colors[1] == idle,
+              "Automatic, classic: the default meter");
+        colors = paint(layout, four, {2.0}, {false}, white, {styled(resourcereactive::Display::Automatic, {black, white})});
+        check(colors[4] == qRgb(0x80, 0x80, 0x80) && colors[5] == qRgb(0x80, 0x80, 0x80) && colors[0] == idle,
+              "Automatic, custom palette: the filled keys show the current colour");
+        colors = paint(layout, four, {4.0}, {false}, white, {styled(resourcereactive::Display::Scale, {black, white})});
+        check(colors[4] == black && colors[5] == scaleColor(1.0 / 3, false, Style{{black, white}}) && colors[1] == white,
+              "Scale, custom palette: each step has its place, both ends included");
+        colors = paint(layout, four, {4.0}, {true}, white, {styled(resourcereactive::Display::Scale)});
+        check(colors[4] == levelColor(0.125, true) && colors[1] == levelColor(0.875, true) && qRed(colors[4]) > qGreen(colors[4])
+                  && qGreen(colors[1]) > qRed(colors[1]),
+              "Scale, classic battery: red at the first key, green at the last");
+        colors = paint(layout, four, {4.0}, {true}, white, {styled(resourcereactive::Display::Automatic)});
+        check(colors[4] == levelColor(1, true) && colors[1] == levelColor(1, true), "Automatic battery: the charge colour");
+        colors = paint(layout, four, {2.5}, {false}, white, {styled(resourcereactive::Display::LiveBar)});
+        check(colors[4] == levelColor(2.5 / 4, false) && colors[5] == levelColor(2.5 / 4, false)
+                  && colors[0] == blend(idle, levelColor(2.5 / 4, false), 0.5) && colors[1] == idle,
+              "LiveBar: a bar in the current colour, the last key filled in part");
+        colors = paint(layout, four, {1.0}, {false}, white, {styled(resourcereactive::Display::Solid)});
+        check(colors[4] == levelColor(0.25, false) && colors[1] == levelColor(0.25, false), "Solid: every key in the current colour");
+        colors = paint(layout, four, {0.0}, {false}, white, {styled(resourcereactive::Display::Solid)});
+        check(colors[4] == levelColor(0, false) && colors[1] == levelColor(0, false), "Solid at 0 % still lights every key");
+        colors = paint(layout, four, {7.0}, {false}, white, {styled(resourcereactive::Display::Solid)});
+        check(colors[4] == levelColor(1, false) && colors[1] == levelColor(1, false), "Solid above the range: the top colour");
+        colors = paint(layout, four, {-2.0}, {false}, white, {styled(resourcereactive::Display::LiveBar)});
+        check(colors[4] == idle && colors[1] == idle, "a fill below zero leaves the gauge idle");
+        colors = paint(layout, four, {9.0}, {false}, white, {styled(resourcereactive::Display::Scale)});
+        check(colors[4] == levelColor(0.125, false) && colors[1] == levelColor(0.875, false), "a fill above the keys fills them all");
+        colors = paint(layout, four, {std::nullopt}, {true}, white, {styled(resourcereactive::Display::Solid)});
+        check(colors[4] == idle && colors[1] == idle, "Solid without a reading: idle, never an alarm colour");
+        for (resourcereactive::Display display : {resourcereactive::Display::Automatic, resourcereactive::Display::Scale, resourcereactive::Display::LiveBar}) {
+            colors = paint(layout, {{{4}}}, {0.3}, {false}, white, {styled(display)});
+            check(colors[4] == blend(idle, levelColor(0.3, false), 0.3), "a lone key shows the level's colour in every mode");
+        }
+        const QRgb identity = lampcanvas::identity(0).rgb();
+        for (auto [percent, expected] : {std::pair{0, black}, {30, idleColor(identity)}, {100, identity}}) {
+            colors = paint(layout, four, {std::nullopt}, {false}, white, {styled(resourcereactive::Display::Automatic, {}, percent)});
+            check(colors[4] == expected && colors[1] == expected, "idle brightness 0, 30 and 100 %");
+        }
+        colors = paint(layout, four, {1.5}, {false}, white, {styled(resourcereactive::Display::LiveBar, {}, 0)});
+        check(colors[5] == blend(black, levelColor(1.5 / 4, false), 0.5), "a part filled key blends from the idle brightness");
+        // Two gauges: a style belongs to one of them.
+        const QList<QList<QVector<int>>> two{{{4}, {5}}, {{0}, {1}}};
+        const auto plain = paint(layout, two, {1.0, 1.0}, {false, false}, white, {styled(resourcereactive::Display::Automatic), styled(resourcereactive::Display::Automatic)});
+        const auto mixed = paint(layout, two, {1.0, 1.0}, {false, false}, white,
+                                 {styled(resourcereactive::Display::Automatic), styled(resourcereactive::Display::Solid, {red, blue}, 0)});
+        check(plain[4] == mixed[4] && plain[5] == mixed[5] && mixed[0] != plain[0], "one indicator's style leaves the others alone");
+    }
+
+    // ── styles: settings ──
+    {
+        const auto entry = [](const char *style) {
+            return fromJson(QJsonDocument::fromJson(QByteArray(R"({"indicators":[{"id":"cpu/usage","keys":[30],"style":)") + style + "}]}")
+                                .object())
+                .indicators.value(0)
+                .style;
+        };
+        check(entry(R"({"colors":["#zzzzzz","#000000"]})").colors.isEmpty() && entry(R"({"colors":["#000000"]})").colors.isEmpty()
+                  && entry(R"({"colors":["#000000","#111111","#222222","#333333"]})").colors.isEmpty()
+                  && entry(R"({"colors":"#000000"})").colors.isEmpty() && entry(R"({"colors":[1,2]})").colors.isEmpty(),
+              "an invalid colour or palette size falls back to the classic palette");
+        check(entry(R"({"colors":["#000000","#c80000","#0000c8"]})").colors == QList<QRgb>{black, red, blue},
+              "a valid three colour palette loads");
+        check(entry(R"({"midpoint":0})").midpoint == 1 && entry(R"({"midpoint":500})").midpoint == 99
+                  && entry(R"({"midpoint":"x"})").midpoint == 50,
+              "the midpoint is kept in 1–99 %");
+        check(entry(R"({"idle":-5})").idle == 0 && entry(R"({"idle":150})").idle == 100 && entry(R"({"idle":null})").idle == 30,
+              "idle brightness is kept in 0–100 %");
+        check(entry(R"({"display":9})").display == resourcereactive::Display::Automatic && entry(R"({"display":-1})").display == resourcereactive::Display::Automatic
+                  && entry(R"({"display":"LiveBar"})").display == resourcereactive::Display::Automatic && entry(R"({"display":3})").display == resourcereactive::Display::Solid,
+              "an unknown display mode is Automatic");
+        check(entry("5") == Style{} && entry("[]") == Style{} && entry(R"({"reverse":"yes"})") == Style{},
+              "a malformed style is the default style");
+        const auto legacy = fromJson(QJsonDocument::fromJson(R"({"indicators":[{"id":"cpu/usage","low":5,"high":95,"keys":[30]}]})").object());
+        check(legacy.indicators.value(0) == Indicator{"cpu/usage", 5, 95, {30}} && legacy.indicators.value(0).style == Style{},
+              "settings from before styles load with the default style");
+        check(fromJson(QJsonDocument::fromJson("{\"indicators\":[{\"id\":").object()).indicators.isEmpty(),
+              "broken JSON loads nothing and does not crash");
+        Config custom = parsed;
+        custom.indicators[0].style = {{red, green, blue}, 25, 0, true, resourcereactive::Display::Solid};
+        custom.indicators[1].style = {{black, white}, 70, 100, false, resourcereactive::Display::Scale};
+        check(fromJson(toJson(custom)) == custom, "styles survive a round trip");
+        check(fromJson(QJsonDocument::fromJson(QJsonDocument(toJson(custom)).toJson()).object()) == custom,
+              "and a trip through the saved text");
+    }
+
     // ── the effect ──
     QTemporaryDir temp;
     check(temp.isValid(), "create fixture directory");
@@ -317,10 +501,167 @@ int main(int argc, char **argv) {
               "removing an indicator removes its card");
     }
 
+    // ── the Colours and fill dialog ──
+    {
+        const QString temp = QStringLiteral("pci/k10temp/temp1");
+        rr->select(0);
+        rr->assign(Q, true);
+        rr->assign(W, true);  // the temperature on Q W 1 2: lamps 4 5 0 1 in fill order
+        rr->addIndicator("memory/usage");
+        rr->assign(E, true);
+        rr->select(0);
+        check(rr->config().indicators.size() == 2 && rr->config().indicators[0].keys.size() == 4, "fixture: two gauges");
+        const Style memoryStyle = rr->config().indicators[1].style;
+        QWidget host;
+        auto *page = rr->page(&host, new QWidget);
+        host.resize(1400, 800);
+        host.show();
+        QCoreApplication::processEvents();
+        auto *button = page->findChild<QPushButton *>(QStringLiteral("style:") + temp);
+        check(button && button->isEnabled(), "every card has a Colours and fill button");
+
+        const Style chosen{{red, green, blue}, 25, 0, true, resourcereactive::Display::Scale};
+        QList<QRgb> simulated;
+        withDialog(button, [&](QDialog *d) {
+            check(d->windowTitle().startsWith(QStringLiteral("Colours and fill")), "the dialog names its indicator");
+            auto *palette = d->findChild<QComboBox *>(QStringLiteral("rrPalette"));
+            auto *display = d->findChild<QComboBox *>(QStringLiteral("rrDisplay"));
+            auto *midpoint = d->findChild<QSpinBox *>(QStringLiteral("rrMidpoint"));
+            auto *idleBox = d->findChild<QSpinBox *>(QStringLiteral("rrIdle"));
+            auto *reverse = d->findChild<QCheckBox *>(QStringLiteral("rrReverse"));
+            auto *sample = d->findChild<QSlider *>(QStringLiteral("rrSample"));
+            const auto swatch = [d](int i) { return d->findChild<QPushButton *>(QStringLiteral("rrColor%1").arg(i)); };
+            check(palette->currentIndex() == 0 && display->currentIndex() == 0 && midpoint->value() == 50 && idleBox->value() == 30
+                      && !reverse->isChecked(),
+                  "the dialog opens on the indicator's style");
+            check(!swatch(0)->isVisible() && !swatch(2)->isVisible() && !midpoint->isEnabled(), "the classic palette has no colour buttons");
+            palette->setCurrentIndex(1);
+            check(swatch(0)->isVisible() && !swatch(1)->isVisible() && swatch(2)->isVisible() && !midpoint->isEnabled(),
+                  "two colours: low and high");
+            palette->setCurrentIndex(2);
+            check(swatch(1)->isVisible() && midpoint->isEnabled(), "three colours: a middle colour and its position");
+            pickColor(d, "rrColor0", red);
+            pickColor(d, "rrColor1", green);
+            pickColor(d, "rrColor2", blue);
+            check(swatch(0)->toolTip() == QColor(red).name() && swatch(1)->toolTip() == QColor(green).name()
+                      && swatch(2)->toolTip() == QColor(blue).name(),
+                  "colours chosen in QColorDialog are taken");
+            midpoint->setValue(25);
+            check(d->findChild<QLabel *>(QStringLiteral("rrMiddleValue"))->text() == QStringLiteral("50 °C"),
+                  "the middle position is shown in the sensor's unit (25 % of 40–80 °C)");
+            const auto *ramp = d->findChild<QLabel *>(QStringLiteral("rrRamp"));
+            check(pixel(ramp, 0, 8) == red && pixel(ramp, 75, 8) == green && pixel(ramp, 300, 8) == blue,
+                  "the ramp shows the palette with the middle colour at its position");
+            display->setCurrentIndex(3);
+            check(!reverse->isEnabled(), "all keys in one colour have no order to reverse");
+            display->setCurrentIndex(1);
+            check(reverse->isEnabled(), "a meter can be reversed");
+            palette->setCurrentIndex(1);
+            palette->setCurrentIndex(2);
+            check(swatch(1)->toolTip() == QColor(green).name(), "switching palettes keeps the chosen colours");
+            idleBox->setValue(0);
+            reverse->setChecked(true);
+            sample->setValue(50);
+            check(d->findChild<QLabel *>(QStringLiteral("rrSampleValue"))->text()
+                      == QStringLiteral("60 °C · ") + QColor(scaleColor(0.5, false, chosen)).name(),
+                  "the preview shows the reading and its colour");
+            // The simulated keys: what paint() gives four keys at 50 %, drawn right to left when reversed.
+            Indicator styled = indicator(temp);
+            styled.style = chosen;
+            const auto expected = paint(layout, {{{0}, {1}, {2}, {3}}}, {2.0}, {false}, white, {styled});
+            const auto *keys = d->findChild<QLabel *>(QStringLiteral("rrKeys"));
+            for (int k = 0; k < 4; ++k) simulated.append(pixel(keys, (3 - k) * 150 + 75, 18));
+            for (int k = 0; k < 4; ++k) check(simulated[k] == expected[k], "the simulated keys use the frame's colours");
+            d->accept();
+        });
+        check(rr->config().indicators[0].style == chosen, "OK saves the style");
+        check(rr->config().indicators[1].style == memoryStyle, "the other indicator keeps its style");
+        // Reversed: the fill starts at 2 (lamp 1) and ends at Q (lamp 4). 60 °C on 40–80 °C is the preview's 50 %.
+        const int lamps[] = {1, 0, 5, 4};
+        QByteArray frame = run(*rr, [&](const QByteArray &f) { return lampAt(f, 1) == encoded(simulated[0]); });
+        for (int k = 0; k < 4; ++k) check(lampAt(frame, lamps[k]) == encoded(simulated[k]), "the keyboard shows what the preview showed");
+        {
+            // The card's gauge fills from the right when reversed.
+            auto *gauge = page->findChild<QWidget *>(QStringLiteral("gauge"));
+            QCoreApplication::processEvents();
+            const QImage bar = gauge->grab().toImage();
+            check(bar.pixelColor(bar.width() / 4, bar.height() / 2) == QColor(QString::fromLatin1(theme::WELL))
+                      && bar.pixelColor(bar.width() * 3 / 4, bar.height() / 2) != QColor(QString::fromLatin1(theme::WELL)),
+                  "a reversed gauge fills from the right");
+        }
+
+        withDialog(button, [&](QDialog *d) {
+            d->findChild<QComboBox *>(QStringLiteral("rrPalette"))->setCurrentIndex(0);
+            d->findChild<QSpinBox *>(QStringLiteral("rrIdle"))->setValue(77);
+            d->reject();
+        });
+        check(rr->config().indicators[0].style == chosen, "Cancel keeps the style");
+
+        withDialog(button, [&](QDialog *d) {
+            d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::RestoreDefaults)->click();
+            check(d->findChild<QComboBox *>(QStringLiteral("rrPalette"))->currentIndex() == 0
+                      && d->findChild<QComboBox *>(QStringLiteral("rrDisplay"))->currentIndex() == 0
+                      && d->findChild<QSpinBox *>(QStringLiteral("rrIdle"))->value() == 30
+                      && d->findChild<QSpinBox *>(QStringLiteral("rrMidpoint"))->value() == 50
+                      && !d->findChild<QCheckBox *>(QStringLiteral("rrReverse"))->isChecked(),
+                  "Restore Defaults puts the default style in the controls");
+            d->accept();
+        });
+        check(rr->config().indicators[0].style == Style{}, "and OK saves it");
+
+        // New readings while the dialog is open refresh the page under it.
+        withDialog(button, [&](QDialog *d) {
+            setTemperature(70);
+            run(*rr, [&](const QByteArray &) {
+                return sources.reading(temp) && sources.reading(temp)->value == 70;
+            });
+            check(d->isVisible(), "the dialog stays open while readings arrive");
+            d->findChild<QComboBox *>(QStringLiteral("rrPalette"))->setCurrentIndex(1);
+            d->findChild<QComboBox *>(QStringLiteral("rrDisplay"))->setCurrentIndex(2);
+            d->accept();
+        });
+        check(rr->config().indicators[0].style.colors.size() == 2 && rr->config().indicators[0].style.display == resourcereactive::Display::LiveBar,
+              "and its edit is saved");
+        setTemperature(60);
+
+        // Lighting locked while the dialog is open: OK is refused.
+        const Config before = rr->config();
+        withDialog(button, [&](QDialog *d) {
+            d->findChild<QSpinBox *>(QStringLiteral("rrIdle"))->setValue(5);
+            access.release();
+            QCoreApplication::processEvents();
+            d->accept();
+        });
+        check(rr->config() == before, "a style edit is refused while keyboard lighting is locked");
+        check(!button->isEnabled(), "and the button is disabled");
+        access.grant();
+        QCoreApplication::processEvents();
+        check(button->isEnabled(), "until the lighting is unlocked");
+
+        // The indicator removed while its dialog is open: nothing comes back, nothing crashes.
+        auto *memoryButton = page->findChild<QPushButton *>(QStringLiteral("style:memory/usage"));
+        withDialog(memoryButton, [&](QDialog *d) {
+            rr->removeIndicator("memory/usage");
+            QCoreApplication::processEvents();
+            d->findChild<QSpinBox *>(QStringLiteral("rrIdle"))->setValue(90);
+            d->accept();
+        });
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        check(rr->config().indicators.size() == 1 && page->findChildren<QFrame *>(QStringLiteral("rrIndicator")).size() == 1,
+              "a style edit does not bring a removed indicator back");
+        // Added again, it gets a new card and the default style.
+        rr->addIndicator("memory/usage");
+        QCoreApplication::processEvents();
+        check(page->findChild<QPushButton *>(QStringLiteral("style:memory/usage")) && rr->config().indicators[1].style == Style{},
+              "an indicator added again starts with the default style");
+    }
+
     // A relaunch keeps everything; with nothing saved anywhere the defaults are used.
     const Config saved = rr->config();
     rr.reset();
     check(ResourceReactive(access, sources).config() == saved, "settings survive a relaunch");
+    check(saved.indicators[0].style.colors.size() == 2 && saved.indicators[0].style.display == resourcereactive::Display::LiveBar,
+          "styles included");
     settings.remove("lighting/resource_reactive");
     settings.remove("lighting/sensor_graph");
     settings.sync();

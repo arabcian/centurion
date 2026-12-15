@@ -248,10 +248,11 @@ QHash<int, QRgb> paint(const lighting::LampLayout &layout, const QList<QList<QVe
         const qsizetype n = order.size();
         const Style &style = i < indicators.size() ? indicators[i].style : standard;
         const QRgb idle = blend(0, lampcanvas::identity(int(i)).rgb(), style.idle / 100.0);
-        const std::optional<double> fill = i < fills.size() ? fills[i] : std::nullopt;
+        const bool reading = i < fills.size() && fills[i].has_value();
+        const double fill = reading ? *fills[i] : 0.0;
         const bool isBattery = i < battery.size() && battery[i];
         for (qsizetype k = 0; k < n; ++k) {
-            const QRgb c = fill ? keyColor(style, isBattery, idle, k, n, *fill) : idle;
+            const QRgb c = reading ? keyColor(style, isBattery, idle, k, n, fill) : idle;
             for (int lamp : order[k])
                 if (lamp >= 0 && lamp < layout.lamps.size()) colors.insert(lamp, c);
         }
@@ -519,50 +520,59 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
     const bool percent = lightingsources::percentSource(id);
     const qsizetype count = orders_.at(selected_).size();
     QDialog dialog(parent->window());
+    dialog.setObjectName(QStringLiteral("rrStyle"));
     dialog.setWindowTitle(tr("Colours and fill — %1").arg(sources_.title(id)));
     auto *box = new QVBoxLayout(&dialog);
     auto *form = new QFormLayout;
     box->addLayout(form);
     auto *palette = new QComboBox(&dialog);
+    palette->setObjectName(QStringLiteral("rrPalette"));
     palette->addItems({tr("Classic"), tr("Two colours"), tr("Three colours")});
     form->addRow(tr("Palette"), palette);
     auto *swatches = new QHBoxLayout;
-    box->addLayout(swatches);
+    form->addRow(swatches);
     QList<QPushButton *> buttons;
     for (const auto &label : {tr("Low"), tr("Middle"), tr("High")}) {
         auto *button = new QPushButton(label, &dialog);
+        button->setObjectName(QStringLiteral("rrColor%1").arg(buttons.size()));
         buttons.append(button);
         swatches->addWidget(button);
     }
     auto *ramp = new QLabel(&dialog);
+    ramp->setObjectName(QStringLiteral("rrRamp"));
     ramp->setScaledContents(true);
     ramp->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     ramp->setFixedHeight(16);
-    box->addWidget(ramp);
-    auto *options = new QFormLayout;
-    box->addLayout(options);
+    form->addRow(ramp);
     auto *midpoint = new QSpinBox(&dialog);
+    midpoint->setObjectName(QStringLiteral("rrMidpoint"));
     midpoint->setRange(1, 99);
     midpoint->setSuffix(QStringLiteral(" %"));
     auto *middleValue = new QLabel(&dialog);
+    middleValue->setObjectName(QStringLiteral("rrMiddleValue"));
     auto *position = new QHBoxLayout;
     position->addWidget(midpoint);
     position->addWidget(middleValue);
-    options->addRow(tr("Middle of range"), position);
+    form->addRow(tr("Middle of range"), position);
     auto *display = new QComboBox(&dialog);
+    display->setObjectName(QStringLiteral("rrDisplay"));
     display->addItems({tr("Automatic"), tr("Fixed colour per step"), tr("Bar in current colour"),
                        tr("All keys in current colour")});
-    options->addRow(tr("Display"), display);
+    form->addRow(tr("Display"), display);
     auto *idle = new QSpinBox(&dialog);
+    idle->setObjectName(QStringLiteral("rrIdle"));
     idle->setRange(0, 100);
     idle->setSuffix(QStringLiteral(" %"));
-    options->addRow(tr("Idle brightness"), idle);
+    form->addRow(tr("Idle brightness"), idle);
     auto *reverse = new QCheckBox(tr("Reverse fill order"), &dialog);
+    reverse->setObjectName(QStringLiteral("rrReverse"));
     box->addWidget(reverse);
     auto *sample = new QSlider(Qt::Horizontal, &dialog);
+    sample->setObjectName(QStringLiteral("rrSample"));
     sample->setRange(0, 100);
     sample->setValue(50);
     auto *value = new QLabel(&dialog);
+    value->setObjectName(QStringLiteral("rrSampleValue"));
     auto *preview = new QHBoxLayout;
     preview->addWidget(new QLabel(tr("Preview"), &dialog));
     preview->addWidget(sample, 1);
@@ -570,6 +580,7 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
     box->addLayout(preview);
     const QRgb identity = lampcanvas::identity(selected_).rgb();
     auto *keys = new QLabel(&dialog);
+    keys->setObjectName(QStringLiteral("rrKeys"));
     keys->setScaledContents(true);
     keys->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     keys->setFixedHeight(24);
