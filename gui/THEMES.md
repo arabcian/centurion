@@ -10,32 +10,34 @@ Six additional cool palettes are available in the gallery.
 
 | Theme | Surface | Accent |
 | --- | --- | --- |
-| Fjord | Dark blue slate | Seafoam |
-| Iris Dusk | Smoky violet | Lilac |
+| Fjord | Deep sea green | Apricot |
+| Iris Dusk | Aubergine | Orchid |
 | Rainforest Mist | Deep spruce | Sage |
-| Blue Hour | Midnight blue | Periwinkle |
+| Blue Hour | Indigo | Periwinkle |
 | Sea Fog | Light blue-grey | Deep teal |
 | Lavender Snow | Light lavender | Iris |
+
+Ember pairs burnt orange with terracotta, Mocha uses caramel on coffee brown, Bordeaux uses raspberry on wine, and Olive uses citron on olive green.
 
 The 15 community presets are listed below.
 
 | New theme | Appearance |
 | --- | --- |
 | Catppuccin Mocha | Dark, mauve on charcoal-blue |
-| Catppuccin Macchiato | Dark, lavender on muted navy |
-| Catppuccin Frappé | Dark, violet on slate |
+| Catppuccin Macchiato | Dark, peach on muted navy |
+| Catppuccin Frappé | Dark, mint on slate |
 | Catppuccin Latte | Light, violet on cool white |
 | Nord | Dark, icy cyan and polar navy |
-| Dracula | Dark, purple and electric accents |
+| Dracula | Dark, pink on violet charcoal |
 | One Dark | Dark, blue on desaturated charcoal |
-| Solarized Dark | Dark, blue and teal on petrol |
+| Solarized Dark | Dark, ochre on petrol |
 | Solarized Light | Light, deep-blue on warm cream |
 | Gruvbox Light | Light, warm orange on parchment |
 | Rosé Pine Dawn | Light, pink on muted cream |
-| Kanagawa Wave | Dark, blue and wood-toned accents |
+| Kanagawa Wave | Dark, sand on ink |
 | Ayu Mirage | Dark, gold on deep slate |
 | GitHub Dark | Dark, blue on near-black |
-| Nightfox | Dark, cool blue with forest-green highlights |
+| Nightfox | Dark, lime on deep blue-green |
 
 
 ## 20 additional pastel colourways
