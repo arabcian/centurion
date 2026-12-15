@@ -82,9 +82,12 @@ int main(int argc,char **argv) {
     const auto points=curve->points();const auto selection=curve->selection();const auto readback=result->text();
     const char *stable=theme::FG;const auto initialRevision=theme::revision();
     quint64 signaled=0;QObject::connect(&theme::events(),&theme::ThemeEvents::themeChanged,root.get(),[&](quint64 rev){signaled=rev;});
+    // Unchanged palettes are skipped without a revision bump: start off ids.first() (current)
+    // and end off it, so every apply here and the ids.first() apply below is a real change.
     for(int i=0;i<20;++i){
-        CHECK(theme::applyLivePalette(app,ids[i%ids.size()]));app.processEvents();
-        CHECK(stable==theme::FG && QByteArray(stable)==theme::paletteColors(ids[i%ids.size()])[8].toLatin1());
+        const QString &id=ids[(i+2)%ids.size()];
+        CHECK(theme::applyLivePalette(app,id));app.processEvents();
+        CHECK(stable==theme::FG && QByteArray(stable)==theme::paletteColors(id)[8].toLatin1());
         CHECK(draft->value()==-45 && curve->points()==points && curve->selection()==selection && curve->zoom()==2. && result->text()==readback);
         CHECK(signaled==initialRevision+quint64(i)+1);
     }
