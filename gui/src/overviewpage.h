@@ -9,6 +9,7 @@
 #include <memory>
 #include "sysinfo.h"
 
+class QComboBox;
 class QGridLayout;
 class QLabel;
 class QTimer;
@@ -22,6 +23,7 @@ class OverviewPage : public QWidget {
     Q_OBJECT
 public:
     explicit OverviewPage(QWidget *parent = nullptr);
+    void setKernelAvailable(bool available);
     void refresh();          // coalesce refresh requests while the helper is running
     void scheduleRefresh();  // a kernel fault arrived: refresh once the burst is over
     int worst() const { return worst_; }  // -1 no data, 0 ok, 1 watch, 2 attention
@@ -56,6 +58,13 @@ private:
     static QString targetFor(const QString &id);
 
     QGridLayout *grid_;
+    QComboBox *areaFilter_;
+    QLabel *empty_;
+    QFrame *advice_;
+    QPushButton *refreshButton_;
+    int columns_ = 0;
+    QString checkedAt_;
+    bool stale_ = false, kernelAvailable_ = false;
     QLabel *sensorStatus_ = nullptr;
     QTimer *sensorTimer_ = nullptr;
     std::unique_ptr<QObject> sensorContext_;
@@ -63,11 +72,10 @@ private:
     std::optional<sysinfo::PresentationReading> lastCpuReading_;
     QLabel *summary_, *status_, *counts_ = nullptr, *recommendation_ = nullptr;
     QPushButton *recommendButton_ = nullptr;
-    QPushButton *recommendReviewButton_ = nullptr;
+
     QScrollArea *scroll_ = nullptr;
     QList<QFrame *> cards_;
     QString recommendedTarget_;
-    QJsonObject recommendedCard_;
     QJsonArray latestCards_;
     QTimer *debounce_;
     QJsonArray shown_;  // reviewed cards shared with the tray and D-Bus

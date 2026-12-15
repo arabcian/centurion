@@ -9,6 +9,10 @@
 #include "theme.h"
 #include "userhelper.h"
 
+#include <QAction>
+#include <QComboBox>
+#include <QMenu>
+#include <QSet>
 #include <QCoreApplication>
 #include <QDate>
 #include <QDateTime>
@@ -127,6 +131,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     counts_->setProperty("tone", "dim");
     heroLayout->addWidget(counts_);
     status_ = new QLabel;
+    status_->setTextFormat(Qt::PlainText);
     status_->setWordWrap(true);
     status_->setProperty("tone", "muted");
     heroLayout->addWidget(status_);
@@ -171,39 +176,21 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
 
     outer->addWidget(hero);
 
-    // Start from the symptom: each button runs the read-only guided triage (H18) for that area.
-    auto *problems = new QFrame;
-    problems->setObjectName(QStringLiteral("healthProblems"));
-    problems->setStyleSheet(QStringLiteral("QFrame#healthProblems{background:%1;border:1px solid %2;border-radius:10px}"
-                                           "QFrame#healthProblems QLabel{background:transparent;border:none}")
-                            .arg(theme::experimentalEnabled() ? theme::BG1 : theme::BG2, theme::BORDER));
-    auto *problemsLayout = new QVBoxLayout(problems);
-    problemsLayout->setContentsMargins(14, 10, 14, 11);
-    problemsLayout->setSpacing(6);
-    auto *problemsTitle = new QLabel(tr("Having a problem? Pick what is going wrong:"));
-    QFont problemsFont = problemsTitle->font();
-    problemsFont.setBold(true);
-    problemsTitle->setFont(problemsFont);
-    problemsLayout->addWidget(problemsTitle);
-    auto *problemsGrid = new QGridLayout;
-    problemsGrid->setSpacing(6);
-    const QList<advanceddiagnostics::TriageCategory> categories = advanceddiagnostics::triageCategories();
-    for (int i = 0; i < categories.size(); ++i) {
-        const advanceddiagnostics::TriageCategory &c = categories[i];
-        auto *b = new QPushButton(QCoreApplication::translate("advanceddiagnostics", c.shortLabel));
-        b->setToolTip(tr("%1\nRuns %2 (read-only) and shows what needs a look, then where to look next.")
-                          .arg(QCoreApplication::translate("advanceddiagnostics", c.label), c.checks.join(QStringLiteral(", "))));
-        const QString key = c.key;
-        connect(b, &QPushButton::clicked, this, [this, key] { Q_EMIT triage(key); });
-        problemsGrid->addWidget(b, i / 4, i % 4);
+    // Keep every guided check accessible without pushing findings below the fold.
+    auto *triageButton = new QPushButton(tr("Diagnose a symptom…"));
+    auto *menu = new QMenu(triageButton);
+    menu->setToolTipsVisible(true);
+    for (const auto &c : advanceddiagnostics::triageCategories()) {
+        auto *action = menu->addAction(QCoreApplication::translate("advanceddiagnostics", c.label));
+        action->setToolTip(tr("%1\nRuns %2 (read-only) and shows what needs a look, then where to look next.")
+                           .arg(QCoreApplication::translate("advanceddiagnostics", c.shortLabel), c.checks.join(QStringLiteral(", "))));
+        connect(action, &QAction::triggered, this, [this, key = c.key] { Q_EMIT triage(key); });
     }
-    problemsLayout->addLayout(problemsGrid);
-    auto *problemsHint = new QLabel(tr("Nothing is changed and a sleeping dGPU is not woken."));
-    problemsHint->setProperty("tone", "muted");
-    problemsLayout->addWidget(problemsHint);
-    outer->addWidget(problems);
+    triageButton->setMenu(menu);
+    triageButton->setToolTip(tr("Nothing is changed and a sleeping dGPU is not woken."));
 
-    auto *recommend = new QFrame;
+    auto *recommend = advice_ = new QFrame;
+    recommend->hide();
     recommend->setObjectName(QStringLiteral("healthAdvice"));
     recommend->setStyleSheet(QStringLiteral("QFrame#healthAdvice{background:%1;border:1px solid %2;border-radius:%3px}"
                                             "QFrame#healthAdvice QLabel{background:transparent;border:none}")
@@ -220,16 +207,23 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         if (!recommendedTarget_.isEmpty()) Q_EMIT openPage(recommendedTarget_);
     });
     adviceLayout->addWidget(recommendButton_);
-    recommendReviewButton_ = new QPushButton(tr("Mark reviewed"));
-    connect(recommendReviewButton_, &QPushButton::clicked, this, [this] { markReviewed(recommendedCard_); });
-    adviceLayout->addWidget(recommendReviewButton_);
-    recommendButton_->hide();
-    recommendReviewButton_->hide();
     outer->addWidget(recommend);
 
-    auto *section = new QLabel(tr("CHECKED AREAS"));
-    section->setStyleSheet(QStringLiteral("color:%1;font-weight:700;letter-spacing:1px").arg(theme::FG_DIM));
-    outer->addWidget(section);
+    auto *row = new QHBoxLayout;
+    areaFilter_ = new QComboBox;
+    areaFilter_->setObjectName(QStringLiteral("healthAreaFilter"));
+    areaFilter_->addItems({tr("All areas"), tr("Needs review"), tr("Not checked"), tr("Reviewed")});
+    connect(areaFilter_, &QComboBox::currentIndexChanged, this, [this] { rebuildCards(shown_); });
+    row->addWidget(areaFilter_);
+    row->addStretch();
+    row->addWidget(triageButton);
+    refreshButton_ = new QPushButton(tr("Check now"));
+    connect(refreshButton_, &QPushButton::clicked, this, &OverviewPage::refresh);
+    row->addWidget(refreshButton_);
+    outer->addLayout(row);
+    empty_ = new QLabel(tr("No areas match this filter."));
+    empty_->hide();
+    outer->addWidget(empty_);
     scroll_ = new QScrollArea;
     scroll_->setWidgetResizable(true);
     scroll_->setFrameShape(QFrame::NoFrame);
@@ -279,7 +273,7 @@ void OverviewPage::hideEvent(QHideEvent *e) {
     sensorStatus_->clear();
 }
 
-void OverviewPage::scheduleRefresh() { debounce_->start(); }
+void OverviewPage::scheduleRefresh() { if (!debounce_->isActive()) debounce_->start(); }
 
 void OverviewPage::resizeEvent(QResizeEvent *e) {
     QWidget::resizeEvent(e);
@@ -289,6 +283,8 @@ void OverviewPage::resizeEvent(QResizeEvent *e) {
 void OverviewPage::layoutCards() {
     if (!scroll_ || cards_.isEmpty()) return;
     const int columns = scroll_->viewport()->width() >= 650 ? 2 : 1;
+    if (columns_ == columns) return;
+    columns_ = columns;
     for (QFrame *card : cards_) grid_->removeWidget(card);
     for (int i = 0; i < cards_.size(); ++i)
         grid_->addWidget(cards_.at(i), i / columns, i % columns, Qt::AlignTop);
@@ -304,6 +300,8 @@ void OverviewPage::refresh() {
         refreshPending_ = true;
         return;
     }
+    debounce_->stop();
+    refreshButton_->setEnabled(false);
     busy_ = true;
     // This also serves the tray and Home badge while hidden. Keep the
     // entire discovery + helper sequence under the same busy flag.
@@ -338,6 +336,7 @@ void OverviewPage::requestCards(const QJsonObject &req) {
         onReply(r); // worstChanged may re-enter refresh() or destroy this page
         if (!self) return;
         busy_ = false;
+        refreshButton_->setEnabled(true);
         if (refreshPending_) {
             refreshPending_ = false;
             refresh();
@@ -346,14 +345,36 @@ void OverviewPage::requestCards(const QJsonObject &req) {
 }
 
 void OverviewPage::onReply(const QJsonObject &r) {
-    if (!r.value(QStringLiteral("ok")).toBool()) {
-        status_->setText(tr("Could not read the logs: %1").arg(r.value(QStringLiteral("error")).toString()));
+    const auto incoming = r.value(QStringLiteral("cards")).toArray();
+    QSet<QString> ids;
+    bool valid = r.value(QStringLiteral("ok")).toBool() && !incoming.isEmpty();
+    for (const auto &value : incoming) {
+        const auto card = value.toObject();
+        const auto id = card.value(QStringLiteral("id")).toString();
+        const auto level = card.value(QStringLiteral("level")).toInt(-2);
+        if (id.isEmpty() || ids.contains(id) || level < kNoData || level > kAttention) valid = false;
+        ids.insert(id);
+    }
+    stale_ = !valid;
+    if (!valid) {
+        const auto error = r.value(QStringLiteral("error")).toString(tr("Invalid health data."));
+        status_->setText(tr("Could not read the logs: %1").arg(error));
+        summary_->setText(checkedAt_.isEmpty() ? tr("Health check unavailable") : tr("Showing previous results from %1").arg(checkedAt_));
+        summary_->setStyleSheet(QStringLiteral("color:%1").arg(theme::WARN));
+        if (checkedAt_.isEmpty()) counts_->clear();
+        advice_->hide();
         return;
     }
-    latestCards_ = r.value(QStringLiteral("cards")).toArray();
-    status_->setText(tr("Last checked %1 · Only logged and available indicators are assessed")
-                         .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm"))));
+    checkedAt_ = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+    latestCards_ = incoming;
+    status_->setText(tr("Last checked %1 · Only logged and available indicators are assessed").arg(checkedAt_));
     updateCards();
+}
+
+void OverviewPage::setKernelAvailable(bool available) {
+    if (kernelAvailable_ == available) return;
+    kernelAvailable_ = available;
+    if (!latestCards_.isEmpty()) updateCards();
 }
 
 void OverviewPage::updateCards() {
@@ -366,6 +387,12 @@ void OverviewPage::updateCards() {
         QJsonObject card = value.toObject();
         const QString id = card.value(QStringLiteral("id")).toString();
         int level = card.value(QStringLiteral("level")).toInt(kNoData);
+        // A quiet saved log cannot certify a working live monitor.
+        // Preserve known problems even if the most recent scan failed.
+        if (!kernelAvailable_ && id == QLatin1String("kernel") && level == kOk) {
+            level = kNoData;
+            card.insert(QStringLiteral("level"), level);
+        }
         bool seen = false;
         if (level > kOk && id == QLatin1String("unclean")) {
             const qint64 newest = card.value(QStringLiteral("newest")).toInteger();
@@ -397,6 +424,10 @@ void OverviewPage::updateCards() {
         shown_ = cards;
         rebuildCards(cards);
     }
+    if (stale_) {
+        Q_EMIT worstChanged(worst_);
+        return;
+    }
     QString text;
     switch (worst_) {
     case kAttention: text = tr("A problem needs attention"); break;
@@ -422,12 +453,10 @@ void OverviewPage::showRecommendation(const QJsonArray &cards) {
         const int level = c.value(QStringLiteral("level")).toInt(kNoData);
         if (level > highest) { selected = c; highest = level; }
     }
-    recommendedCard_ = selected;
-    recommendReviewButton_->setVisible(!selected.isEmpty());
+
+    advice_->setVisible(!selected.isEmpty());
     if (selected.isEmpty()) {
         recommendedTarget_.clear();
-        recommendButton_->setVisible(false);
-        recommendation_->setText(tr("No urgent action suggested. Review unknown items or create a diagnostic report if you are troubleshooting."));
         return;
     }
     const QString id = selected.value(QStringLiteral("id")).toString();
@@ -461,10 +490,23 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         delete item;
     }
     cards_.clear();
+    columns_ = 0;
     QList<QJsonObject> sorted;
-    for (const QJsonValue &v : cards) sorted.append(v.toObject());
-    std::stable_sort(sorted.begin(), sorted.end(), [](const QJsonObject &a, const QJsonObject &b) {
-        return a.value(QStringLiteral("level")).toInt(kNoData) > b.value(QStringLiteral("level")).toInt(kNoData);
+    for (const QJsonValue &v : cards) {
+        const auto card = v.toObject();
+        const int level = card.value(QStringLiteral("level")).toInt(kNoData);
+        const int filter = areaFilter_->currentIndex();
+        if ((filter == 1 && level <= kOk) || (filter == 2 && level != kNoData)
+            || (filter == 3 && !card.value(QStringLiteral("acknowledged")).toBool())) continue;
+        sorted.append(card);
+    }
+    empty_->setVisible(sorted.isEmpty() && !cards.isEmpty());
+    const auto priority = [](const QJsonObject &card) {
+        const int level = card.value(QStringLiteral("level")).toInt(kNoData);
+        return level > kOk ? level + 1 : (level == kNoData ? 1 : 0);
+    };
+    std::stable_sort(sorted.begin(), sorted.end(), [priority](const auto &a, const auto &b) {
+        return priority(a) > priority(b);
     });
     for (const QJsonObject &c : sorted) {
         const QString id = c.value(QStringLiteral("id")).toString();
@@ -482,6 +524,8 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         QFont titleFont = title->font();
         titleFont.setBold(true);
         title->setFont(titleFont);
+        title->setWordWrap(true);
+        title->setTextFormat(Qt::PlainText);
         head->addWidget(title, 1);
         auto *tag = new QLabel(c.value(QStringLiteral("acknowledged")).toBool()
                               ? tr("Reviewed") : levelWord(level));
@@ -632,6 +676,13 @@ QString OverviewPage::cardBody(const QJsonObject &c) {
     if (c.value(QStringLiteral("level")).toInt(kNoData) == kNoData) {
         // SMART needs the administrator helper, so the Overview never reads it itself: say where the check is.
         if (id == QLatin1String("disk")) return tr("No drive check in the last 30 days. Open the details to run one.");
+        if (id == QLatin1String("kernel")) return tr("Live monitoring is unconfirmed. Check Events & Alerts.");
+        if (id == QLatin1String("cooling")) return tr("No conclusive result. Open Cooling to run a test.");
+        if (id == QLatin1String("sleep")) return tr("No recent sleep sessions. Check Sleep & Wake after resuming.");
+        if (id == QLatin1String("battery")) return tr("Capacity data unavailable. Check the battery history.");
+        if (id == QLatin1String("backup")) return tr("No backup found in the configured folders. Check the backup paths.");
+        if (id == QLatin1String("dgpu")) return tr("No usable GPU activity sample today. Check dGPU Power.");
+        if (id == QLatin1String("unclean")) return tr("No usable boot history. Inspect the recorded sessions.");
         return tr("No data yet.");
     }
     if (id == QLatin1String("kernel")) {

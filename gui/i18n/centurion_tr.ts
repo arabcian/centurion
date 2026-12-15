@@ -2856,6 +2856,22 @@ Kernel uptime: %2
             <source>Runtime Diagnostics</source>
             <translation>Çalışma Zamanı Tanılama</translation>
         </message>
+        <message>
+            <source>Mark all reviewed</source>
+            <translation>Tümünü incelendi olarak işaretle</translation>
+        </message>
+        <message>
+            <source>Clear filters</source>
+            <translation>Filtreleri temizle</translation>
+        </message>
+        <message>
+            <source>All components</source>
+            <translation>Tüm bileşenler</translation>
+        </message>
+        <message>
+            <source>Loading records for %1…</source>
+            <translation>%1 tarihli kayıtlar yükleniyor…</translation>
+        </message>
     </context>
     <context>
         <name>HomeTab</name>
@@ -7961,6 +7977,62 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
 </source>
             <translation>Bu sahnede saklanan %1 donanım yazılımı değeri (öznitelik = değer):
 </translation>
+        </message>
+        <message>
+            <source>Diagnose a symptom…</source>
+            <translation>Belirtiye göre tanı…</translation>
+        </message>
+        <message>
+            <source>All areas</source>
+            <translation>Tüm alanlar</translation>
+        </message>
+        <message>
+            <source>Needs review</source>
+            <translation>İnceleme bekleyenler</translation>
+        </message>
+        <message>
+            <source>No areas match this filter.</source>
+            <translation>Bu filtreye uyan alan yok.</translation>
+        </message>
+        <message>
+            <source>Invalid health data.</source>
+            <translation>Sistem sağlığı verileri geçersiz.</translation>
+        </message>
+        <message>
+            <source>Health check unavailable</source>
+            <translation>Sistem sağlığı kontrol edilemedi</translation>
+        </message>
+        <message>
+            <source>Showing previous results from %1</source>
+            <translation>%1 tarihli son başarılı kontrolün sonuçları gösteriliyor</translation>
+        </message>
+        <message>
+            <source>Live monitoring is unconfirmed. Check Events &amp; Alerts.</source>
+            <translation>Canlı izleme doğrulanamadı. Olaylar ve Uyarılar sayfasını kontrol edin.</translation>
+        </message>
+        <message>
+            <source>No conclusive result. Open Cooling to run a test.</source>
+            <translation>Kesin bir sonuç yok. Test için Soğutma sayfasını açın.</translation>
+        </message>
+        <message>
+            <source>No recent sleep sessions. Check Sleep &amp; Wake after resuming.</source>
+            <translation>Yakın zamanda uyku kaydı yok. Uyandıktan sonra Uyku ve Uyanma sayfasını kontrol edin.</translation>
+        </message>
+        <message>
+            <source>Capacity data unavailable. Check the battery history.</source>
+            <translation>Kapasite verisi yok. Pil geçmişini kontrol edin.</translation>
+        </message>
+        <message>
+            <source>No backup found in the configured folders. Check the backup paths.</source>
+            <translation>Seçilen klasörlerde yedek bulunamadı. Yedekleme yollarını kontrol edin.</translation>
+        </message>
+        <message>
+            <source>No usable GPU activity sample today. Check dGPU Power.</source>
+            <translation>Bugün kullanılabilir GPU etkinlik verisi yok. dGPU Gücü sayfasını kontrol edin.</translation>
+        </message>
+        <message>
+            <source>No usable boot history. Inspect the recorded sessions.</source>
+            <translation>Kullanılabilir açılış geçmişi yok. Kayıtlı oturumları inceleyin.</translation>
         </message>
     </context>
     <context>

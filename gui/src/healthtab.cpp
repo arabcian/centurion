@@ -75,6 +75,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QTimer>
+#include <QThreadPool>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <QSignalBlocker>
@@ -299,10 +300,6 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
 
     overview_ = new OverviewPage;
     connect(overview_, &OverviewPage::worstChanged, this, &HealthTab::levelChanged);
-    connect(overview_, &OverviewPage::worstChanged, this, [this](int) {
-        if (pages_ && pages_->currentWidget() == toolDirectory_ && toolMode_ && toolMode_->currentIndex() == 0)
-            rebuildToolCatalog();
-    });
     addPage(general, overview_, tr("System Overview"), QStringLiteral("overview"));
     auto *monitor = new QWidget;
     addPage(problems, monitor, tr("Events & Alerts"), QStringLiteral("monitor"));
@@ -448,7 +445,10 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         addTool(page, label, key);
     }
     if (smartTool) addPage(hardware, smartTool, tr("Drive Health"), QStringLiteral("smart"));
-    connect(toolSearch_, &QLineEdit::textChanged, this, [this] { rebuildToolCatalog(); });
+    catalogTimer_ = new QTimer(this);
+    catalogTimer_->setSingleShot(true);
+    connect(catalogTimer_, &QTimer::timeout, this, &HealthTab::rebuildToolCatalog);
+    connect(toolSearch_, &QLineEdit::textChanged, this, [this] { catalogTimer_->start(120); });
     // The block log is watched from start-up (tray alerts); the page itself is built when first opened.
     auto *blockLog = new BlockLog(this);
     connect(blockLog, &BlockLog::alert, this, [this](const QString &t, const QString &m) { Q_EMIT alert(notifyprefs::NETWORK, QString(), t, m); });
@@ -591,7 +591,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     auto *bScan = new QPushButton(tr("Check now"));
     connect(bScan, &QPushButton::clicked, this, &HealthTab::scan);
     top->addWidget(bScan);
-    auto *bSeen = new QPushButton(tr("Mark reviewed"));
+    auto *bSeen = review_ = new QPushButton(tr("Mark all reviewed"));
     bSeen->setToolTip(tr("Acknowledge existing event notifications without deleting logs or fixing the underlying causes."));
     connect(bSeen, &QPushButton::clicked, this, &HealthTab::markSeen);
     top->addWidget(bSeen);
@@ -618,7 +618,23 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     dayInfo_ = new QLabel;
     dayInfo_->setWordWrap(true);
     dayInfo_->setProperty("tone", "muted");
-    root->addWidget(dayInfo_);
+    auto *scope = new QHBoxLayout;
+    scope->addWidget(dayInfo_, 1);
+    componentFilter_ = new QComboBox;
+    componentFilter_->addItem(tr("All components"), QString());
+    connect(componentFilter_, &QComboBox::currentIndexChanged, this, [this] { applyDayFilter(); });
+    scope->addWidget(componentFilter_);
+    clearFilters_ = new QPushButton(tr("Clear filters"));
+    clearFilters_->hide();
+    connect(clearFilters_, &QPushButton::clicked, this, [this] {
+        const QSignalBlocker blockSearch(eventSearch_), blockLevel(severityFilter_), blockKind(componentFilter_);
+        componentFilter_->setCurrentIndex(0);
+        eventSearch_->clear();
+        severityFilter_->setCurrentIndex(0);
+        filterDay(QString());
+    });
+    scope->addWidget(clearFilters_);
+    root->addLayout(scope);
 
     auto *filterRow = new QHBoxLayout;
     eventSearch_ = new QLineEdit;
@@ -660,19 +676,20 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     list_->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     list_->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     list_->header()->setStretchLastSection(true);
-    connect(eventSearch_, &QLineEdit::textChanged, this, &HealthTab::applyDayFilter);
+    auto *filterTimer = new QTimer(this);
+    filterTimer->setSingleShot(true);
+    connect(filterTimer, &QTimer::timeout, this, &HealthTab::applyDayFilter);
+    connect(eventSearch_, &QLineEdit::textChanged, this, [filterTimer] { filterTimer->start(90); });
     connect(severityFilter_, &QComboBox::currentIndexChanged, this, [this](int) { applyDayFilter(); });
     connect(technicalEvents_, &QCheckBox::toggled, this, [this](bool technical) {
         source_->setVisible(technical);
         aer_->setVisible(technical);
         for (int i = 0; i < list_->topLevelItemCount(); ++i) {
             auto *item = list_->topLevelItem(i);
-            if (item->data(0, Qt::UserRole + 3).toBool()) continue;
-            const QJsonObject e = QJsonDocument::fromJson(item->data(0, Qt::UserRole).toByteArray()).object();
+            const QJsonObject e = eventOf(item);
             if (!e.isEmpty()) {
-                const QString title = e.value(QStringLiteral("title")).toString();
-                const QString key = item->data(0, Qt::UserRole + 1).toString();
-                const int repeats = groups_.value(key).n;
+                const QString title = item->data(0, Qt::UserRole + 5).toString();
+                const int repeats = item->data(0, Qt::UserRole + 6).toInt();
                 item->setText(3, (technical ? title : friendlyEvent(e)) +
                                  (repeats > 1 ? tr("  ×%1").arg(repeats) : QString()));
             }
@@ -794,8 +811,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     updateLogInfo();
     QTimer::singleShot(3000, this, &HealthTab::scan);
     // Overview: a first reading once the window is up; later ones on show, on faults and on Refresh.
-    QTimer::singleShot(8000, overview_, &OverviewPage::refresh);
-    connect(this, &HealthTab::fault, overview_, [o = overview_](const QJsonObject &) { o->scheduleRefresh(); });
+    QTimer::singleShot(8000, overview_, [o = overview_] { if (o->cards().isEmpty()) o->refresh(); });
     QTimer::singleShot(3500, this, &HealthTab::refreshDays);
     updateSummary();
 }
@@ -837,7 +853,7 @@ void HealthTab::drainKmsg() {
         buf[n] = 0;
         if (kmsgwake::wakes(buf)) relevant = true;
     }
-    if (relevant) debounce_->start();
+    if (relevant && !debounce_->isActive()) debounce_->start();
 }
 
 void HealthTab::scan() {
@@ -849,6 +865,7 @@ void HealthTab::scan() {
         source_->setText(QStringLiteral("tune-helper is not installed."));
         scanWarning_->setText(tr("Kernel event monitoring is unavailable: tune-profile-helper was not found."));
         scanWarning_->setVisible(true);
+        overview_->setKernelAvailable(false);
         return;
     }
     busy_ = true;
@@ -862,6 +879,7 @@ void HealthTab::scan() {
                 source_->setText(tr("Kernel log restricted and pkexec failed: ") + r.message());
                 scanWarning_->setText(tr("Kernel monitoring is unavailable: %1").arg(r.message()));
                 scanWarning_->setVisible(true);
+                overview_->setKernelAvailable(false);
                 return;
             }
             onReply(r.json, true);
@@ -889,6 +907,7 @@ void HealthTab::scan() {
         busy_ = false;
         scanWarning_->setText(tr("Kernel monitor could not start."));
         scanWarning_->setVisible(true);
+        overview_->setKernelAvailable(false);
         p->deleteLater();
     });
     QTimer::singleShot(10000, p, [guard] { if (guard && guard->state() != QProcess::NotRunning) guard->kill(); });
@@ -909,6 +928,7 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
         source_->setText(QStringLiteral("Scan failed: ") + r.value(QStringLiteral("error")).toString());
         scanWarning_->setText(tr("Kernel monitoring failed: %1").arg(r.value(QStringLiteral("error")).toString()));
         scanWarning_->setVisible(true);
+        overview_->setKernelAvailable(false);
         return;
     }
     const auto reject = [this] {
@@ -916,6 +936,7 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
         source_->setText(error);
         scanWarning_->setText(error);
         scanWarning_->setVisible(true);
+        overview_->setKernelAvailable(false);
     };
     const auto bootId = QString::fromStdString(diagnostichistory::fullBoot(
         r.value(QStringLiteral("boot_id")).toString().toStdString()));
@@ -962,6 +983,7 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
                          "sysctl kernel.dmesg_restrict=0 allows direct, faster checks.").arg(POLL_ROOT_MS / 60000)
         : tr("Watching the kernel log directly (scans only when a relevant line appears)."));
 
+    const bool changed = !ev.isEmpty() && ev.last().toObject().value(QStringLiteral("seq")).toInteger() > qint64(lastSeq_);
     int newBad = 0;
     bool newCritical = false;
     QString firstBad;
@@ -1003,9 +1025,17 @@ void HealthTab::onReply(const QJsonObject &r, bool viaRoot) {
     }
     aer_->setText(aer.isEmpty() ? QStringLiteral("<span style='color:%1'>PCIe AER counters: no nonzero totals reported (some devices may be unsupported).</span>").arg(theme::MUTED)
                                 : QStringLiteral("PCIe AER counters (since boot):<br>") + aer.join(QStringLiteral("<br>")));
+    overview_->setKernelAvailable(saved);
+    if (!saved) {
+        scanWarning_->setText(logInfo_->text());
+        scanWarning_->setVisible(true);
+    }
     updateSummary();
-    applyDayFilter();
-    if (saved && !ev.isEmpty()) refreshDays();
+    if (changed) applyDayFilter();
+    if (saved && !ev.isEmpty()) {
+        refreshDays();
+        overview_->scheduleRefresh();
+    }
 }
 
 void HealthTab::addEvent(const QJsonObject &e, const QString &bootId) {
@@ -1014,9 +1044,8 @@ void HealthTab::addEvent(const QJsonObject &e, const QString &bootId) {
     const int code = e.value(QStringLiteral("code")).toInt();
     const double tsUs = e.value(QStringLiteral("ts_us")).toDouble();
     QString title = rawTitle;
-    int *counter = &other_;
+    const auto level = e.value(QStringLiteral("level")).toString();
     if (kind == QLatin1String("xid")) {
-        counter = &xid_;
         const QString pci = e.value(QStringLiteral("pci")).toString();
         if (code == 154) {
             if (!lastRootXid_.isEmpty() && !pci.isEmpty() && pci == lastRootXidPci_ &&
@@ -1028,27 +1057,27 @@ void HealthTab::addEvent(const QJsonObject &e, const QString &bootId) {
             lastRootXidBoot_ = bootId;
             lastRootXidUs_ = tsUs;
         }
-    } else if (kind == QLatin1String("gsp")) counter = &gsp_;
-    else if (kind == QLatin1String("mce")) counter = &mce_;
-    else if (kind == QLatin1String("aer")) counter = &aerN_;
-    else if (kind == QLatin1String("lockup")) counter = &lockup_;
-    else if (kind == QLatin1String("nvme")) counter = &nvme_;
-    else if (kind == QLatin1String("fs") || kind == QLatin1String("f2fs")) counter = &fs_;
-    else if (kind == QLatin1String("igpu")) counter = &igpu_;
-    else if (kind == QLatin1String("wifi") || kind == QLatin1String("bluetooth")) counter = &wifi_;
-    else if (kind == QLatin1String("thermal")) counter = &thermal_;
-    else if (kind == QLatin1String("oom")) counter = &oom_;
-    else if (kind == QLatin1String("oops")) counter = &oops_;
+    }
     const auto eventMs = e.value(QStringLiteral("wall_ms")).toInteger();
     const auto eventTime = eventMs ? QDateTime::fromMSecsSinceEpoch(eventMs) : QDateTime{};
-    if (eventMs > seenMs_) ++*counter;  // only what is not marked seen counts
+    if (eventMs > seenMs_ || !eventMs) ++unreviewed_;
 
-    // The same event again (same boot, kind, code and raw title) within GROUP_US: one row, with a count.
-    const QString key = bootId + QLatin1Char('|') + kind + QLatin1Char('|') + QString::number(code) + QLatin1Char('|') + rawTitle;
+    // Never combine severities, dates or devices. If there is no PCI identity,
+    // retain distinct kernel messages even when the classifier title is generic.
+    const auto pci = e.value(QStringLiteral("pci")).toString();
+    const auto day = eventTime.date().toString(Qt::ISODate);
+    const auto identity = pci.isEmpty() ? e.value(QStringLiteral("text")).toString() : pci;
+    const QString key = QString::fromUtf8(QJsonDocument(QJsonArray{bootId, day, kind, code, level, rawTitle, identity})
+                                          .toJson(QJsonDocument::Compact));
     auto g = groups_.find(key);
-    if (g != groups_.end() && tsUs - g->lastUs <= GROUP_US && list_->indexOfTopLevelItem(g->row) >= 0) {
+    if (g != groups_.end() && tsUs >= g->lastUs && tsUs - g->lastUs <= GROUP_US) {
         g->lastUs = tsUs;
         ++g->n;
+        g->row->setData(0, Qt::UserRole + 6, g->n);
+        auto seqs = g->row->data(0, Qt::UserRole + 7).value<QList<quint64>>();
+        seqs.append(quint64(e.value(QStringLiteral("seq")).toInteger()));
+        if (seqs.size() > MAX_ROWS) seqs.removeFirst();
+        g->row->setData(0, Qt::UserRole + 7, QVariant::fromValue(seqs));
         list_->insertTopLevelItem(0, list_->takeTopLevelItem(list_->indexOfTopLevelItem(g->row)));  // newest first
         g->row->setText(0, g->firstTime.toString(QStringLiteral("yyyy-MM-dd HH:mm")) +
                            QStringLiteral(" – ") + eventTime.toString(QStringLiteral("HH:mm")));
@@ -1056,7 +1085,6 @@ void HealthTab::addEvent(const QJsonObject &e, const QString &bootId) {
         return;
     }
 
-    const QString level = e.value(QStringLiteral("level")).toString();
     auto *it = new QTreeWidgetItem({eventTime.toString(QStringLiteral("yyyy-MM-dd HH:mm")),
                                     level == QLatin1String("critical") ? tr("Critical") :
                                     level == QLatin1String("error") ? tr("Error") : tr("Notice"),
@@ -1064,6 +1092,7 @@ void HealthTab::addEvent(const QJsonObject &e, const QString &bootId) {
     it->setToolTip(3, tr("Original: %1\nKernel uptime: %2\n%3")
                           .arg(title, uptime(quint64(tsUs)), e.value(QStringLiteral("text")).toString()));
     it->setData(0, Qt::UserRole + 4, level);
+    it->setData(0, Qt::UserRole + 5, title);
     // The record itself (with its boot and seq) travels with the row: the menu and double-click need them.
     QJsonObject stored = e;
     stored.insert(QStringLiteral("boot_id"), bootId);
@@ -1073,7 +1102,6 @@ void HealthTab::addEvent(const QJsonObject &e, const QString &bootId) {
     const QColor c(levelColor(e.value(QStringLiteral("level")).toString()));
     for (int i = 0; i < 4; ++i) it->setForeground(i, c);
     list_->insertTopLevelItem(0, it);  // newest first
-    applyDayFilter();
     groups_[key] = Group{it, title, eventTime, tsUs, 1};
     while (list_->topLevelItemCount() - historyRows_.size() > MAX_ROWS) {
         int lastLive = list_->topLevelItemCount() - 1;
@@ -1089,8 +1117,7 @@ void HealthTab::addEvent(const QJsonObject &e, const QString &bootId) {
 void HealthTab::markSeen() {
     seenMs_ = QDateTime::currentMSecsSinceEpoch();
     guiSettings().setValue(QStringLiteral("health/seen_ms"), seenMs_);
-    xid_ = gsp_ = mce_ = aerN_ = lockup_ = other_ = 0;
-    nvme_ = fs_ = igpu_ = wifi_ = thermal_ = oom_ = oops_ = 0;
+    unreviewed_ = 0;
     updateSummary();
     overview_->refresh();  // the Overview cards, and the Home badge through them, count the same way
 }
@@ -1224,7 +1251,7 @@ void HealthTab::togglePin() {
 
 // The directory deliberately presents information before actions. One whole card opens the
 // existing page; its star is a separate, keyboard-focusable action and never opens that tool.
-QWidget *HealthTab::toolButton(const Tool &t, bool featured) {
+QWidget *HealthTab::toolButton(const Tool &t, bool featured, bool pinned) {
     const toolcatalog::Info info = toolcatalog::tool(t.key);
     // A content-sized clickable frame keeps the entire explanation visible and
     // leaves the separate star control independently focusable/clickable.
@@ -1277,7 +1304,6 @@ QWidget *HealthTab::toolButton(const Tool &t, bool featured) {
     row->addWidget(textArea, 1);
 
     auto *pin = new QToolButton;
-    const bool pinned = toolList(QStringLiteral("health/pinned_tools")).contains(t.key);
     pin->setObjectName(QStringLiteral("healthCatalogPin"));
     pin->setText(pinned ? QStringLiteral("★") : QStringLiteral("☆"));
     pin->setToolTip(pinned ? tr("Remove from favorites") : tr("Add to favorites"));
@@ -1300,6 +1326,7 @@ QWidget *HealthTab::toolButton(const Tool &t, bool featured) {
 
 void HealthTab::rebuildToolCatalog() {
     if (!toolScroll_ || !toolSearch_) return;
+    if (catalogTimer_) catalogTimer_->stop();
     // Its cards are a few hundred widgets: built only where they can be seen. Hidden (another page, a
     // tool, the window in the tray), the catalog is marked stale and built when it is shown (eventFilter).
     if (!toolScroll_->isVisible()) { toolCatalogStale_ = true; return; }
@@ -1336,14 +1363,16 @@ void HealthTab::rebuildToolCatalog() {
         layout->addWidget(note, 1);
         return w;
     };
-    auto cardsGrid = [this](const QList<const Tool *> &list, int columns, bool featured) -> QWidget * {
+    const auto pins = toolList(QStringLiteral("health/pinned_tools"));
+    const auto recent = toolList(QStringLiteral("health/recent_tools"));
+    auto cardsGrid = [this, &pins](const QList<const Tool *> &list, int columns, bool featured) -> QWidget * {
         auto *container = new QWidget;
         auto *g = new QGridLayout(container);
         g->setContentsMargins(0, 0, 0, 0);
         g->setSpacing(7);
         for (int c = 0; c < columns; ++c) g->setColumnStretch(c, 1);
         for (int i = 0; i < list.size(); ++i)
-            g->addWidget(toolButton(*list[i], featured), i / columns, i % columns);
+            g->addWidget(toolButton(*list[i], featured, pins.contains(list[i]->key)), i / columns, i % columns);
         return container;
     };
     auto byKeys = [this](const QStringList &keys) {
@@ -1355,13 +1384,13 @@ void HealthTab::rebuildToolCatalog() {
         }
         return result;
     };
-    auto matchesFilter = [this, &query](const Tool &t) {
+    auto matchesFilter = [this, &query, &pins, &recent](const Tool &t) {
         const toolcatalog::Info info = toolcatalog::tool(t.key);
         if (!toolAreaFilter_.isEmpty() && toolcatalog::areaName(info.area) != toolAreaFilter_) return false;
         if (toolFilter_ == QLatin1String("safe") && info.flags != 0) return false;
         if (toolFilter_ == QLatin1String("changes") && !(info.flags & toolcatalog::ChangesSettings)) return false;
-        if (toolFilter_ == QLatin1String("recent") && !toolList(QStringLiteral("health/recent_tools")).contains(t.key)) return false;
-        if (toolFilter_ == QLatin1String("pinned") && !toolList(QStringLiteral("health/pinned_tools")).contains(t.key)) return false;
+        if (toolFilter_ == QLatin1String("recent") && !recent.contains(t.key)) return false;
+        if (toolFilter_ == QLatin1String("pinned") && !pins.contains(t.key)) return false;
         return toolcatalog::matches(query, t.label + QLatin1Char('|') + toolcatalog::areaName(info.area) +
                                    QLatin1Char('|') + t.key, info.keywords);
     };
@@ -1369,13 +1398,11 @@ void HealthTab::rebuildToolCatalog() {
     // The catalog is for finding tools, not a second health dashboard.
     // System overview remains available in the Health navigation.
     if (query.isEmpty() && toolAreaFilter_.isEmpty() && toolFilter_ == QLatin1String("all")) {
-        const QList<const Tool *> favorites = byKeys(toolList(QStringLiteral("health/pinned_tools")));
-        v->addWidget(heading(tr("Favorites"), favorites.isEmpty()
-            ? tr("No favorites yet. Star a tool in All tools to add it here.")
-            : tr("Only tools you have added to favorites are shown here.")));
-        if (!favorites.isEmpty())
+        const auto favorites = byKeys(pins);
+        if (!favorites.isEmpty()) {
+            v->addWidget(heading(tr("Favorites"), tr("Only tools you have added to favorites are shown here.")));
             v->addWidget(cardsGrid(favorites, std::min(toolFeaturedColumns_, int(favorites.size())), true));
-
+        }
     }
 
     // The rail's search finds pages too: show the matching Health pages here as well.
@@ -1552,7 +1579,7 @@ bool HealthTab::eventFilter(QObject *watched, QEvent *event) {
     if (toolScroll_ && watched == toolScroll_->viewport() && event->type() == QEvent::Resize &&
         (std::clamp(std::max(toolScroll_->viewport()->width(), 300) / 480, 1, 2) != toolColumns_ ||
          std::clamp(std::max(toolScroll_->viewport()->width(), 300) / 390, 1, 3) != toolFeaturedColumns_))
-        QTimer::singleShot(0, this, [this] { rebuildToolCatalog(); });  // not while the viewport is being laid out
+        if (catalogTimer_) catalogTimer_->start(60);
     return QWidget::eventFilter(watched, event);
 }
 
@@ -1674,7 +1701,9 @@ void HealthTab::stepHistory(int delta) {
 void HealthTab::openDgpuPage() { showPage(pageByKey(QStringLiteral("dgpu"))); }
 
 void HealthTab::refreshDays() {
+    if (!chartRead_.request()) return;
     userhelper::run(QJsonObject{{QStringLiteral("op"), QStringLiteral("event_days")}}, this, [this](const QJsonObject &r) {
+        if (chartRead_.finish() == health::Refresh::Result::Restart) { refreshDays(); return; }
         QVector<DayBars::Day> days;
         for (const QJsonValue &v : r.value(QStringLiteral("days")).toArray()) {
             const QJsonObject o = v.toObject();
@@ -1684,7 +1713,6 @@ void HealthTab::refreshDays() {
             days << d;
         }
         days_->setVisible(!days.isEmpty());
-        dayInfo_->setVisible(!days.isEmpty());
         days_->setDays(days);
     });
 }
@@ -1697,12 +1725,24 @@ void HealthTab::filterDay(const QString &date) {
 }
 
 void HealthTab::loadHistoryDay() {
-    for (QTreeWidgetItem *it : historyRows_) {
-        if (list_->indexOfTopLevelItem(it) >= 0) delete list_->takeTopLevelItem(list_->indexOfTopLevelItem(it));
-    }
+    for (auto *row : std::as_const(historyRows_)) delete row;
     historyRows_.clear();
     dayHistoryLimited_ = false;
-    if (dayFilter_.isEmpty()) return;
+    if (!historyRead_.request(!dayFilter_.isEmpty())) return;
+    const QPointer<HealthTab> self(this);
+    QThreadPool::globalInstance()->start([self, day = dayFilter_] {
+        auto tail = diagsrc::savedLog(diagsrc::SavedLog::Health, MAX_ROWS, LOG_MAX_BYTES, day);
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, tail = std::move(tail)] {
+            if (!self) return;
+            const auto result = self->historyRead_.finish();
+            if (result == health::Refresh::Result::Restart) self->loadHistoryDay();
+            else if (result == health::Refresh::Result::Publish) self->populateHistory(tail);
+            self->applyDayFilter();
+        }, Qt::QueuedConnection);
+    });
+}
+
+void HealthTab::populateHistory(const diagsrc::LogTail &tail) {
     // health.log is bounded and rotated; a selected historical day may have
     // fallen out of retention. Never claim that an absent row means no event.
     QSet<QString> seen;
@@ -1712,10 +1752,12 @@ void HealthTab::loadHistoryDay() {
         const auto event = QJsonDocument::fromJson(item->data(0, Qt::UserRole).toByteArray()).object();
         const auto boot = event.value(QStringLiteral("boot_id")).toString().toLower();
         const auto seq = event.value(QStringLiteral("seq")).toInteger(-1);
-        if (seq >= 0 && !diagnostichistory::fullBoot(boot.toStdString()).empty())
-            seen.insert(boot + QLatin1Char('/') + QString::number(seq));
+        if (seq < 0 || diagnostichistory::fullBoot(boot.toStdString()).empty()) continue;
+        const auto prefix = boot + QLatin1Char('/');
+        seen.insert(prefix + QString::number(seq));
+        const auto repeats = item->data(0, Qt::UserRole + 7).value<QList<quint64>>();
+        for (auto repeat : repeats) seen.insert(prefix + QString::number(repeat));
     }
-    const auto tail = diagsrc::savedLog(diagsrc::SavedLog::Health, MAX_ROWS, LOG_MAX_BYTES, dayFilter_);
     dayHistoryLimited_ = tail.omittedLines > 0 || std::any_of(tail.files.cbegin(), tail.files.cend(), [](const auto &file) {
         return file.omittedBytes > 0 || file.rejectedLines > 0 || file.incompleteTail
             || file.state == diagsrc::LogFileState::Unreadable;
@@ -1731,10 +1773,12 @@ void HealthTab::loadHistoryDay() {
         const auto &level = it->level;
         const auto &original = it->title;
         const auto &raw = it->text;
-        const QJsonObject e{{QStringLiteral("kind"), it->kind}, {QStringLiteral("title"), original},
+        QJsonObject e{{QStringLiteral("kind"), it->kind}, {QStringLiteral("title"), original},
                             {QStringLiteral("level"), level}, {QStringLiteral("text"), raw},
                             {QStringLiteral("boot_id"), it->boot},
                             {QStringLiteral("wall_ms"), double(recordedAt.toMSecsSinceEpoch())}};
+        if (!diagnostichistory::fullBoot(it->boot.toStdString()).empty())
+            e.insert(QStringLiteral("seq"), qint64(it->seq));
         auto *item = new QTreeWidgetItem({it->time.left(16),
                                            level == QLatin1String("critical") ? tr("Critical") :
                                            level == QLatin1String("error") ? tr("Error") : tr("Notice"),
@@ -1744,7 +1788,7 @@ void HealthTab::loadHistoryDay() {
         item->setData(0, Qt::UserRole + 3, true);
         item->setData(0, Qt::UserRole + 4, level);
         item->setData(0, Qt::UserRole, QJsonDocument(e).toJson(QJsonDocument::Compact));
-        item->setData(0, Qt::UserRole + 5, QJsonDocument(e).toJson(QJsonDocument::Compact));  // for the explanation pane
+        item->setData(0, Qt::UserRole + 5, original);
         for (int c = 0; c < 4; ++c) item->setForeground(c, QColor(levelColor(level)));
         list_->addTopLevelItem(item);
         historyRows_.append(item);
@@ -1753,22 +1797,43 @@ void HealthTab::loadHistoryDay() {
 
 void HealthTab::applyDayFilter() {
     int shown = 0;
+    const auto component = componentFilter_->currentData().toString();
+    QSet<QString> components;
     const QString needle = eventSearch_ ? eventSearch_->text().trimmed() : QString();
     const QString severity = severityFilter_ ? severityFilter_->currentData().toString() : QStringLiteral("all");
     for (int i = 0; i < list_->topLevelItemCount(); ++i) {
         QTreeWidgetItem *it = list_->topLevelItem(i);
         const QString level = it->data(0, Qt::UserRole + 4).toString();
         const bool dayMatch = dayFilter_.isEmpty() || it->data(0, Qt::UserRole + 2).toString() == dayFilter_;
+        if (dayMatch) components.insert(it->text(2));
         const bool levelMatch = severity == QLatin1String("all") || severity == level ||
                                 (severity == QLatin1String("other") && level != QLatin1String("critical") && level != QLatin1String("error"));
         const bool textMatch = needle.isEmpty() ||
                                (it->text(2) + QLatin1Char(' ') + it->text(3) + QLatin1Char(' ') + it->toolTip(3))
                                    .contains(needle, Qt::CaseInsensitive);
-        const bool show = dayMatch && levelMatch && textMatch;
-        it->setHidden(!show);
+        const bool show = dayMatch && levelMatch && textMatch && (component.isEmpty() || it->text(2) == component);
+        if (it->isHidden() == show) it->setHidden(!show);
         if (show) ++shown;
     }
-    if (dayFilter_.isEmpty())
+    // Retain an active filter when switching dates, even on an empty day.
+    if (!component.isEmpty()) components.insert(component);
+    QStringList names = components.values();
+    names.sort();
+    const QSignalBlocker block(componentFilter_);
+    for (int i = 1; i < componentFilter_->count(); ++i) {
+        if (i > names.size() || componentFilter_->itemData(i).toString() != names.at(i - 1)) {
+            while (componentFilter_->count() > i) componentFilter_->removeItem(i);
+            break;
+        }
+    }
+    for (int i = componentFilter_->count() - 1; i < names.size(); ++i)
+        componentFilter_->addItem(names.at(i), names.at(i));
+    componentFilter_->setCurrentIndex(component.isEmpty() ? 0 : names.indexOf(component) + 1);
+    if (list_->currentItem() && list_->currentItem()->isHidden()) list_->setCurrentItem(nullptr);
+    clearFilters_->setVisible(!component.isEmpty() || !dayFilter_.isEmpty() || !needle.isEmpty() || severity != QLatin1String("all"));
+    if (historyRead_.pending())
+        dayInfo_->setText(tr("Loading records for %1…").arg(dayFilter_));
+    else if (dayFilter_.isEmpty())
         dayInfo_->setText(tr("%1 events shown from this session. Select a day to inspect saved history.").arg(shown));
     else if (shown == 0)
         dayInfo_->setText(tr("%1: No matching saved records are available. Logs may have rotated or been cleared.").arg(dayFilter_));
@@ -1783,9 +1848,10 @@ QString HealthTab::friendlyEvent(const QJsonObject &e) {
     const QString kind = e.value(QStringLiteral("kind")).toString().toLower();
     const int code = e.value(QStringLiteral("code")).toInt();
     if (kind == QLatin1String("xid")) {
+        if (code == 154 || e.value(QStringLiteral("title")).toString().contains(QStringLiteral("Xid 154")))
+            return tr("NVIDIA GPU entered recovery (see previous error)");
         if (code == 79 || e.value(QStringLiteral("title")).toString().contains(QStringLiteral("Xid 79")))
             return tr("NVIDIA GPU communication was lost");
-        if (code == 154) return tr("NVIDIA GPU entered recovery (see previous error)");
         return tr("NVIDIA graphics driver reported a GPU error");
     }
     if (kind == QLatin1String("gsp")) return tr("NVIDIA GPU firmware stopped responding");
@@ -1808,8 +1874,7 @@ QString HealthTab::friendlyEvent(const QJsonObject &e) {
 
 QJsonObject HealthTab::eventOf(const QTreeWidgetItem *item) const {
     if (!item) return {};
-    const QJsonObject live = QJsonDocument::fromJson(item->data(0, Qt::UserRole).toByteArray()).object();
-    return live.isEmpty() ? QJsonDocument::fromJson(item->data(0, Qt::UserRole + 5).toByteArray()).object() : live;
+    return QJsonDocument::fromJson(item->data(0, Qt::UserRole).toByteArray()).object();
 }
 
 void HealthTab::showEventDetail() {
@@ -1926,8 +1991,8 @@ void HealthTab::eventMenu(const QPoint &pos) {
                                insights::incident(saved, saved.value("boot_id").toString()));
             });
         }
-        menu.addAction(tr("Copy saved record"), this, [it] {
-            QApplication::clipboard()->setText(it->toolTip(3));
+        menu.addAction(tr("Copy saved record"), this, [record = it->toolTip(3)] {
+            QApplication::clipboard()->setText(record);
         });
         menu.exec(list_->viewport()->mapToGlobal(pos));
         return;
@@ -1945,15 +2010,15 @@ void HealthTab::eventMenu(const QPoint &pos) {
         tmp.setHtml(eventinfo::html(e, friendlyEvent(e)));
         QApplication::clipboard()->setText(tmp.toPlainText());
     });
-    menu.addAction(tr("Show only %1 events").arg(kind.toUpper()), this, [this, kind] { eventSearch_->setText(kind.toUpper()); });
+    menu.addAction(tr("Show only %1 events").arg(kind.toUpper()), this, [this, kind] { componentFilter_->setCurrentIndex(std::max(0, componentFilter_->findData(kind.toUpper()))); });
     menu.addSeparator();
     for (const auto &[label, act] : eventActions(e)) menu.addAction(label, this, act);
     menu.exec(list_->viewport()->mapToGlobal(pos));
 }
 
 void HealthTab::updateSummary() {
-    const int errors = xid_ + gsp_ + mce_ + aerN_ + lockup_ + other_ +
-                       nvme_ + fs_ + igpu_ + wifi_ + thermal_ + oom_ + oops_;
+    const int errors = unreviewed_;
+    review_->setEnabled(errors > 0);
     const QString label = errors ? tr("%1 reported event(s) to review").arg(errors) :
                                    tr("No new events to review");
     summary_->setText(label);

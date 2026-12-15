@@ -4,6 +4,8 @@
 #include "../src/overviewpage.h"
 #include "../src/userhelper.h"
 #include <QDialog>
+#include <QGridLayout>
+#include <QScrollArea>
 #include <QPushButton>
 #include <QTreeWidget>
 #include "../src/dgpupage.h"
@@ -177,6 +179,35 @@ static void overviewTest() {
     CHECK(scans == 2 && helpers == 2 && page.cards() == cards);
     std::exchange(reply, {})({{"ok", false}, {"error", "fixture"}});
     CHECK(page.cards() == cards);
+    auto respond = [&](QJsonArray data) {
+        page.refresh();
+        until([&] { return bool(reply); });
+        std::exchange(reply, {})({{"ok", true}, {"cards", data}});
+    };
+    respond({});
+    CHECK(page.cards() == cards);
+    respond({cards.first(), cards.first()});
+    CHECK(page.cards() == cards);
+    respond({QJsonObject{{"id", "disk"}, {"level", 99}}});
+    CHECK(page.cards() == cards);
+
+    cards.append(QJsonObject{{"id", "kernel"}, {"level", 0}});
+    cards.append(QJsonObject{{"id", "sleep"}, {"level", 2}, {"dgpu_errors", 1}});
+    respond(cards);
+    CHECK(page.worst() == 2 && page.cards().at(1).toObject()["level"] == -1);
+    auto *filter = page.findChild<QComboBox *>("healthAreaFilter");
+    auto *scroll = page.findChild<QScrollArea *>();
+    CHECK(filter && scroll && scroll->widget());
+    auto *grid = qobject_cast<QGridLayout *>(scroll->widget()->layout());
+    CHECK(grid && grid->count() == 3);
+    filter->setCurrentIndex(1);
+    CHECK(grid->count() == 1 && page.cards().size() == 3);
+    filter->setCurrentIndex(2);
+    CHECK(grid->count() == 1);
+    page.setKernelAvailable(true);
+    CHECK(grid->count() == 0 && page.cards() == cards && page.worst() == 2);
+    filter->setCurrentIndex(0);
+    CHECK(grid->count() == 3 && scans == 6 && helpers == 6);
     auto *pool = QThreadPool::globalInstance();
     pool->setMaxThreadCount(1);
     QSemaphore started, release;
@@ -189,7 +220,7 @@ static void overviewTest() {
     release.release();
     CHECK(pool->waitForDone(3000));
     QApplication::processEvents();
-    CHECK(scans == 2 && helpers == 2);
+    CHECK(scans == 6 && helpers == 6);
     testOverviewHelper = {};
     testOverviewGpu = {};
 }

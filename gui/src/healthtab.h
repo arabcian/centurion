@@ -10,7 +10,9 @@
 // the kernel log is restricted (dmesg_restrict=1) it falls back to a slow
 // pkexec poll. New critical events reach the tray as a notification.
 // Above the list, a 30-day chart of the saved events per day and kind; a click shows that day only.
+#include "healthrefresh.h"
 #include <QDateTime>
+namespace diagsrc { struct LogTail; }
 #include <QHash>
 #include <QStringList>
 #include <QJsonArray>
@@ -94,6 +96,9 @@ private:
     void filterDay(const QString &date);
     void applyDayFilter();
     void loadHistoryDay();
+    void populateHistory(const diagsrc::LogTail &tail);
+    health::Refresh historyRead_, chartRead_;
+    QPushButton *clearFilters_, *review_;
     void explainEvent(const QJsonObject &e);
     /// The event record a row stands for (live rows and saved-history rows alike); empty for none.
     QJsonObject eventOf(const QTreeWidgetItem *item) const;
@@ -122,7 +127,7 @@ private:
     void openTool(QWidget *page);
     void showToolCatalog();
     void rebuildToolCatalog();
-    QWidget *toolButton(const Tool &t, bool featured = false);
+    QWidget *toolButton(const Tool &t, bool featured, bool pinned);
     const Tool *toolOf(QWidget *page) const;
     const Tool *toolByKey(const QString &key) const;
     QStringList toolList(const QString &setting) const;
@@ -170,6 +175,7 @@ private:
     QScrollArea *toolScroll_ = nullptr;
     QWidget *toolCatalog_ = nullptr;
     bool toolCatalogStale_ = true;  // asked to rebuild while hidden: rebuilt when shown
+    QTimer *catalogTimer_ = nullptr;
     int toolColumns_ = 0;
     int toolFeaturedColumns_ = 0;
     QString toolFilter_ = QStringLiteral("all");  // all, safe, changes, recent, pinned
@@ -182,7 +188,7 @@ private:
     bool replaying_ = false;
     DiagnosticsPage *diagnostics_ = nullptr;
     QLineEdit *eventSearch_ = nullptr;
-    QComboBox *severityFilter_ = nullptr;
+    QComboBox *severityFilter_ = nullptr, *componentFilter_ = nullptr;
     QCheckBox *technicalEvents_ = nullptr;
     QList<QTreeWidgetItem *> historyRows_;
     QTimer *timer_, *debounce_;
@@ -190,8 +196,7 @@ private:
     quint64 lastSeq_ = 0;          // kernel cursor already processed by the live view
     quint64 savedCaptureSeq_ = 0;  // kernel cursor whose batch reached the saved log
     bool first_ = true, needsRoot_ = false, busy_ = false;
-    int xid_ = 0, gsp_ = 0, mce_ = 0, aerN_ = 0, lockup_ = 0, other_ = 0;
-    int nvme_ = 0, fs_ = 0, igpu_ = 0, wifi_ = 0, thermal_ = 0, oom_ = 0, oops_ = 0;
+    int unreviewed_ = 0;
     QString lastRootXid_;  // latest earlier Xid, evidence only (never a proven cause)
     QString lastRootXidPci_, lastRootXidBoot_;
     double lastRootXidUs_ = 0;
