@@ -78,3 +78,13 @@ surface ordering, correct light/dark classification, and hue diversity.
 The theme selector displays an inline three-colour swatch (background, text and accent) for each preset. A colour change does not change system power profiles, tuning data, or hardware settings.
 
 **For developers:** palettes are defined centrally in `gui/src/theme.cpp`; each preset contains exactly 19 tokens used by the Qt application stylesheet. Light themes use contrast-aware active-selection text and hover surfaces. Run `python gui/tests/theme_palettes_static_test.py` to validate the palette table without building Qt. This is a *static* test, not a GUI rendering or compilation check.
+
+### Profiling a slow theme change
+
+Start a fresh instance with `CENTURION_THEME_TIMING=1 centurion` and switch themes.
+The terminal reports milliseconds spent saving preferences, installing the Qt
+palette, replacing the application style sheet and refreshing presentation bindings.
+These timings cover synchronous work. They exclude the next frame and compositor.
+Selecting the same ID and colours twice skips the refresh, so only the settings
+line appears. Changes to a custom or KDE palette still refresh even if its ID stays
+the same.

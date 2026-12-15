@@ -17,6 +17,7 @@
 #include <QPointer>
 #include <QProxyStyle>
 #include <QSettings>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <QStandardPaths>
 #include <QRegularExpression>
@@ -171,7 +172,8 @@ const Palette PALETTES[] = {
 };
 QString g_current = QStringLiteral("graphite");
 const auto PLASMA_ID = QStringLiteral("plasma");
-QStringList g_plasmaColors;
+QStringList g_activeColors;
+bool g_sheetCurrent = false;
 // Stable addresses for every semantic token, including repeated custom colors.
 // Token contents may change only on the GUI thread.
 std::array<std::array<char, 8>, 19> activeStorage{};
@@ -356,7 +358,8 @@ static bool setTokens(const QString &id, const QStringList &colors) {
         *tok[i] = activeStorage[i].data();
     }
     g_current = id;
-    g_plasmaColors = id == PLASMA_ID ? colors : QStringList{};
+    g_activeColors = colors;
+    g_sheetCurrent = false;
     return true;
 }
 
@@ -1118,17 +1121,29 @@ void applyBase(QApplication &app) {
 // Refresh presentation only; do not reconstruct pages or invoke hardware probes.
 static bool applyPaletteSnapshot(QApplication &app, const QString &id, const QStringList &colors) {
     if (QThread::currentThread() != app.thread() || g_refreshing) return false;
+    // Compare the actual values too: a custom edit or a Plasma update keeps its ID.
+    if (g_sheetCurrent && id == g_current && colors == g_activeColors) {
+        g_lastLiveRefreshNanos = 0;
+        return true;
+    }
     if (!setTokens(id, colors)) return false;
-    g_refreshing = true;
+    const QScopedValueRollback<bool> refreshing(g_refreshing, true);
     QElapsedTimer timer;
     timer.start();
     app.setPalette(palette());
+    const auto paletteMs = timer.elapsed();
     applySheet(app);
+    const auto sheetMs = timer.elapsed();
     ++g_revision;
     Q_EMIT events().themeChanged(g_revision);
-    for (QWidget *w : QApplication::allWidgets()) w->update();
+    // Qt already schedules repaints on style changes. Custom painters without
+    // their own binding only need a repaint of the visible window tree.
+    for (QWidget *window : QApplication::topLevelWidgets())
+        if (window->isVisible()) window->update();
     g_lastLiveRefreshNanos = timer.nsecsElapsed();
-    g_refreshing = false;
+    if (qEnvironmentVariableIsSet("CENTURION_THEME_TIMING"))
+        qInfo("Theme refresh (ms): palette=%lld sheet=%lld bindings=%lld",
+              paletteMs, sheetMs - paletteMs, timer.elapsed() - sheetMs);
     return true;
 }
 
@@ -1145,7 +1160,7 @@ public:
             QStringList sources;
             const auto colors = plasmaPalette(&sources);
             watch(sources);
-            if (colors != g_plasmaColors && !applyPaletteSnapshot(app, PLASMA_ID, colors))
+            if (colors != g_activeColors && !applyPaletteSnapshot(app, PLASMA_ID, colors))
                 refresh_.start();
         });
         refresh_.start();
@@ -1178,7 +1193,16 @@ private:
 }
 
 void applySheet(QApplication &app) {
-    app.setStyleSheet(stylesheet());
+    const QString sheet = stylesheet();
+    if (app.styleSheet() != sheet) {
+        // Replacing a non-empty application QSS in place recursively repolishes
+        // descendants for each cached ancestor on Qt 6. Drop the old wrapper
+        // first so Qt walks the widget set a bounded number of times. Keep the
+        // two calls synchronous: never paint or dispatch input between them.
+        if (!app.styleSheet().isEmpty()) app.setStyleSheet(QString());
+        app.setStyleSheet(sheet);
+    }
+    g_sheetCurrent = true;
     static QPointer<PlasmaWatcher> watcher;
     if (g_current == PLASMA_ID) {
         if (!watcher) watcher = new PlasmaWatcher(app);
@@ -1198,9 +1222,15 @@ static bool persistAndApply(QApplication &app, const QString &id, const QStringL
     // change the live palette if the preference cannot be persisted.
     auto s = settings();
     s.setAtomicSyncRequired(true);
-    if (replaceCustom) s.setValue(QStringLiteral("customTheme/colors"), colors);
-    s.setValue(QStringLiteral("theme"), id);
+    QElapsedTimer timer;
+    timer.start();
+    if (replaceCustom && s.value(QStringLiteral("customTheme/colors")).toStringList() != colors)
+        s.setValue(QStringLiteral("customTheme/colors"), colors);
+    if (s.value(QStringLiteral("theme")).toString() != id)
+        s.setValue(QStringLiteral("theme"), id);
     s.sync();
+    if (qEnvironmentVariableIsSet("CENTURION_THEME_TIMING"))
+        qInfo("Theme settings (ms): %lld", timer.elapsed());
     if (s.status() != QSettings::NoError) return false;
     return applyPaletteSnapshot(app, id, colors);
 }

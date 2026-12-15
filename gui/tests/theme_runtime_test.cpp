@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QFile>
@@ -13,6 +14,17 @@
 #include <QByteArray>
 #include <cstdio>
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "Failed: %s\n", #x); return 1; } } while (false)
+class StyleProbe final : public QLabel {
+public:
+    using QLabel::QLabel;
+    int changes = 0;
+protected:
+    void changeEvent(QEvent *event) override {
+        if (event->type() == QEvent::StyleChange) ++changes;
+        QLabel::changeEvent(event);
+    }
+};
+
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     QTemporaryDir tmp;
@@ -158,6 +170,30 @@ int main(int argc, char **argv) {
     CHECK(theme::applyLiveCustomPreference(app,custom));
     CHECK(theme::currentTheme()==QStringLiteral("custom"));
     CHECK(theme::paletteColors(QStringLiteral("custom"))==custom);
+    // Depth used to multiply StyleChange deliveries on each switch. Check
+    // work, not wall time, so this also runs on slow CI hosts.
+    {
+        QWidget root;
+        QWidget *parent = &root;
+        for (int i = 0; i < 12; ++i) parent = new QWidget(parent);
+        StyleProbe leaf(parent);
+        leaf.setText(QStringLiteral("nested"));
+        root.show();
+        app.processEvents();
+        leaf.changes = 0;
+        const auto previous = theme::revision();
+        CHECK(theme::applyLiveCustomPreference(app, custom));
+        CHECK(leaf.changes == 0 && theme::revision() == previous);
+        auto edited = custom;
+        edited[8] = QStringLiteral("#fedcba");
+        CHECK(theme::applyLiveCustomPreference(app, edited));
+        app.processEvents();
+        CHECK(theme::revision() == previous + 1);
+        CHECK(leaf.changes > 0 && leaf.changes <= 4);
+        CHECK(leaf.palette().windowText().color() == QColor(edited[8]));
+        CHECK(theme::applyLiveCustomPreference(app, custom));
+        CHECK(leaf.palette().windowText().color() == QColor(custom[8]));
+    }
     const auto committed=settingsBytes(); const auto committedRevision=theme::revision();
     CHECK(!theme::applyLiveCustomPreference(app,malformed));
     CHECK(!theme::applyLivePreference(app,QStringLiteral("not-a-theme")));
