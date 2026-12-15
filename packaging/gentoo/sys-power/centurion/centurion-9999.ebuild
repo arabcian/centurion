@@ -274,6 +274,8 @@ pkg_postinst() {
 	elog "Keyboard lighting goes through pkexec (no udev uaccess rule); a wheel/sudo admin at"
 	elog "  the machine is not asked for a password."
 	elog "Lutris hooks: /usr/bin/centurion-gamemode PRE / POST / RUN (Game launch sub-tab)."
+	elog "centurion-health-collector starts in each desktop session (XDG autostart) to keep the"
+	elog "  memory leak check (HC23) supplied; disable it in the desktop's autostart settings."
 
 	# Not in the Gentoo repository: used when installed from another overlay (e.g. ::guru).
 	optfeature "extra AMD CPU sensors (overlays, e.g. ::guru)" sys-kernel/zenpower3 sys-kernel/zenergy
