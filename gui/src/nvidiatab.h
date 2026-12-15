@@ -14,6 +14,7 @@
 #include <functional>
 
 class QComboBox;
+class QProcess;
 class QLabel;
 class QPlainTextEdit;
 class QPushButton;
@@ -110,7 +111,15 @@ private:
     VfCurveWidget *vf_;
     QPushButton *liveButton_ = nullptr;
     QLabel *liveLabel_ = nullptr;
-    void updateClock();
+    void updateClock(bool probe = true);
+    void readVoltage();
+    void probeClock();
+    void shapeCurve(int mode);
+    void compareCurves();
+    QProcess *voltageJob_ = nullptr, *clockJob_ = nullptr;
+    int voltageFailures_ = 0;
+    QLabel *usage_, *state_, *probeResult_;
+    QPushButton *probeBtn_;
     void stopLive();
     void showCoverageHistory();
     QLabel *temp_, *power_, *clock_, *memClock_, *hotspot_, *vram_, *throttle_;

@@ -1,3 +1,4 @@
+#include "vfclockprobe.h"
 // Centurion — C++/Qt6 front end.
 // Root work is done by the Rust helpers in CENTURION_HELPER_DIR via pkexec.
 //
@@ -391,6 +392,8 @@ int main(int argc, char **argv) {
         theme::load(); i18n::install(app);
         return simulation::run(app);
     }
+    if (argc == 3 && std::strcmp(argv[1], "--vf-clock-probe") == 0)
+        return vfprobe::run(argv[2]);
     QApplication app(argc, argv);
     app.setApplicationName("Centurion");
     app.setApplicationVersion(CENTURION_VERSION);

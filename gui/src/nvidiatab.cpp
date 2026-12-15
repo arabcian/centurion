@@ -14,6 +14,11 @@
 #include "experimentalui.h"
 #include "vfcurvewidget.h"
 #include <QPointer>
+#include <QRegularExpression>
+#include <QElapsedTimer>
+#include <QMenu>
+#include <QFormLayout>
+#include <QDoubleSpinBox>
 #include <QUuid>
 #include "curvereadback.h"
 #include "curvejournal.h"
@@ -91,6 +96,17 @@ public:
     std::optional<unsigned> temp() { unsigned v; return temp_ && temp_(dev_, 0, &v) == 0 ? std::optional(v) : std::nullopt; }
     std::optional<unsigned> powerMw() { unsigned v; return power_ && power_(dev_, &v) == 0 ? std::optional(v) : std::nullopt; }
     std::optional<unsigned> clock(unsigned type) { unsigned v; return clock_ && clock_(dev_, type, &v) == 0 ? std::optional(v) : std::nullopt; }
+    struct Usage { unsigned gpu, memory; };
+    std::optional<Usage> usage() {
+        Usage u{};
+        if (usage_ && !usage_(dev_, &u) && u.gpu <= 100 && u.memory <= 100) return u;
+        return {};
+    }
+    std::optional<unsigned> state() {
+        unsigned n;
+        if (state_ && !state_(dev_, &n) && n <= 15) return n;
+        return {};
+    }
     const QString &uuid() const { return uuid_; }
     std::optional<unsigned> architecture() { unsigned v; return arch_ && arch_(dev_, &v) == 0 ? std::optional(v) : std::nullopt; }
     std::optional<unsigned long long> eventReasons() {
@@ -109,6 +125,8 @@ private:
         temp_ = reinterpret_cast<int (*)(void *, unsigned, unsigned *)>(sym("nvmlDeviceGetTemperature"));
         power_ = reinterpret_cast<int (*)(void *, unsigned *)>(sym("nvmlDeviceGetPowerUsage"));
         clock_ = reinterpret_cast<int (*)(void *, unsigned, unsigned *)>(sym("nvmlDeviceGetClockInfo"));
+        usage_ = reinterpret_cast<decltype(usage_)>(sym("nvmlDeviceGetUtilizationRates"));
+        state_ = reinterpret_cast<decltype(state_)>(sym("nvmlDeviceGetPerformanceState"));
         const auto getUuid = reinterpret_cast<int (*)(void *, char *, unsigned)>(sym("nvmlDeviceGetUUID"));
         arch_ = reinterpret_cast<int (*)(void *, unsigned *)>(sym("nvmlDeviceGetArchitecture"));
         reasons_ = reinterpret_cast<int (*)(void *, unsigned long long *)>(sym("nvmlDeviceGetCurrentClocksEventReasons"));
@@ -126,6 +144,8 @@ private:
     int (*temp_)(void *, unsigned, unsigned *) = nullptr;
     int (*power_)(void *, unsigned *) = nullptr;
     int (*clock_)(void *, unsigned, unsigned *) = nullptr;
+    int (*usage_)(void *, Usage *) = nullptr;
+    int (*state_)(void *, unsigned *) = nullptr;
     QString uuid_;
     int (*arch_)(void *, unsigned *) = nullptr;
     int (*reasons_)(void *, unsigned long long *) = nullptr;
@@ -329,6 +349,12 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
                           "power = at the power limit · thermal = temperature limit · — = boosting freely.\n"
                           "While undervolting: 'power' at the same clocks with less power means the UV works."));
     for (QLabel *l : {temp_, hotspot_, vram_, power_, clock_, memClock_, throttle_}) { stats->addWidget(l); stats->addSpacing(10); }
+    usage_ = lbl("GPU — · MEM —", theme::INFO, true);
+    usage_->setToolTip(tr("GPU busy time and memory read/write activity, in percent."));
+    state_ = lbl("P—", theme::ACCENT, true);
+    stats->addWidget(usage_);
+    stats->addSpacing(8);
+    stats->addWidget(state_);
     stats->addStretch();
     sv->addLayout(stats);
 
@@ -442,7 +468,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     vf_->setToolTip(tr("Click a point to select it, drag a selected point to move it.\n"
                     "Ctrl+click toggles a point, Shift+click selects a range, Ctrl/Shift+drag on empty space box-selects.\n"
                     "Ctrl+A selects all, then drag empty space to shift the whole curve.\n"
-                    "←/→ extend the selection, ↑/↓ nudge by 1 MHz (Shift: 15), Space toggles, Esc clears.\n"
+                    "←/→ extend the selection, ↑/↓ nudge by 1 MHz (Ctrl: 5, Shift: 15), Space toggles, Esc clears.\n"
                     "Wheel zooms at the cursor, Shift+wheel pans, +/− zoom, 0 fits."));
     connect(vf_, &VfCurveWidget::selectionChanged, this, &NvidiaTab::onSelectionChanged);
     connect(vf_, &VfCurveWidget::pointEdited, this, [this](int i, int f) {
@@ -474,7 +500,19 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     connect(readLayer, &QCheckBox::toggled, this, updateLayers);
     layers->addWidget(baseLayer); layers->addWidget(readLayer);
     layers->addWidget(new QLabel(tr("Solid: draft")));
+    auto *analysis = new QCheckBox(tr("Anomalies"));
+    analysis->setToolTip(tr("Triangles flag unusual changes relative to the base. Hover a point for details."));
+    connect(analysis, &QCheckBox::toggled, vf_, &VfCurveWidget::setAnalysis);
+    layers->addWidget(analysis);
     layers->addStretch();
+    auto *tools = new QPushButton(tr("Curve tools"));
+    auto *menu = new QMenu(tools);
+    tools->setMenu(menu);
+    menu->addAction(tr("Undervolt target…"), this, [this] { shapeCurve(0); });
+    menu->addAction(tr("Smart flatten…"), this, [this] { shapeCurve(1); });
+    menu->addAction(tr("Smooth selection…"), this, [this] { shapeCurve(2); });
+    menu->addAction(tr("Compare profile curves…"), this, &NvidiaTab::compareCurves);
+    layers->addWidget(tools);
     auto *diff = new QPushButton(tr("Point comparison…"));
     navigationtargets::mark(diff, QStringLiteral("nv.points"), QStringLiteral("Point comparison"), QStringLiteral("readback delta nokta karşılaştırma"));
     connect(diff, &QPushButton::clicked, this, [this] {
@@ -529,10 +567,15 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     liveButton_ = new QPushButton(tr("Show live V/F"));
     liveButton_->setObjectName("btnMini");
     liveButton_->setCheckable(true);
-    liveButton_->setToolTip(tr("Graphics clock from NVML. Rings mark the nearest points on the last GPU readback. Voltage is estimated."));
+    liveButton_->setToolTip(tr("Driver voltage when available. Otherwise rings show estimated matches on the last readback."));
     liveLabel_ = lbl(QString(), theme::OK, true);
     connect(liveButton_, &QPushButton::toggled, this, [this](bool on) {
         if (!on) {
+            if (voltageJob_) {
+                auto *job = voltageJob_;
+                voltageJob_ = nullptr;
+                job->kill();
+            }
             vf_->setLivePoints({});
             liveLabel_->clear();
             return;
@@ -543,6 +586,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
             liveLabel_->setText(tr("Read the curve and verify the GPU first."));
             return;
         }
+        voltageFailures_ = 0;
         updateClock();
     });
     auto *historyButton = new QPushButton(tr("V/F coverage history"));
@@ -553,6 +597,12 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     coverageBar->addWidget(historyButton);
     coverageBar->addWidget(liveLabel_);
     coverageBar->addStretch();
+    probeResult_ = lbl(QString(), theme::INFO);
+    probeBtn_ = new QPushButton(tr("Measure SM clock"));
+    probeBtn_->setToolTip(tr("Runs a short CUDA workload. It can change boost clocks. A gap alone does not prove clock stretching."));
+    connect(probeBtn_, &QPushButton::clicked, this, &NvidiaTab::probeClock);
+    coverageBar->addWidget(probeResult_);
+    coverageBar->addWidget(probeBtn_);
     cv->addLayout(coverageBar);
     gb->addSpacing(4);
     gb->addWidget(lbl("Zoom", theme::MUTED));
@@ -826,6 +876,11 @@ void NvidiaTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
     stopLive();
     statsTimer_->stop();
+    if (clockJob_) { auto *job = clockJob_; clockJob_ = nullptr; job->kill(); }
+    probeBtn_->setEnabled(true);
+    probeResult_->clear();
+    usage_->setText("GPU — · MEM —");
+    state_->setText("P—");
     stopSensorStream();
     streamFailed_ = false;
     streamAt_ = 0;
@@ -841,6 +896,11 @@ void NvidiaTab::pollStats() {
         for (QLabel *l : {temp_, power_, clock_, memClock_}) l->setToolTip(tr("NVML (libnvidia-ml.so.1) not available"));
         return;
     }
+    const auto usage = nvml_->usage();
+    const auto state = nvml_->state();
+    usage_->setText(usage ? QStringLiteral("GPU %1% · MEM %2%").arg(usage->gpu).arg(usage->memory)
+                          : QStringLiteral("GPU — · MEM —"));
+    state_->setText(state ? QStringLiteral("P%1").arg(*state) : QStringLiteral("P—"));
     if (auto t = nvml_->temp()) temp_->setText(QStringLiteral("Temp: %1 °C").arg(*t));
     if (auto p = nvml_->powerMw()) power_->setText(QStringLiteral("Power: %1 W").arg(*p / 1000.0, 0, 'f', 1));
     updateClock();
@@ -1694,10 +1754,14 @@ void NvidiaTab::stopLive() {
     liveLabel_->clear();
 }
 
-void NvidiaTab::updateClock() {
+void NvidiaTab::updateClock(bool probe) {
     const unsigned clock = nvml_->clock(0).value_or(0);
     clock_->setText(clock ? QStringLiteral("Clock: %1 MHz").arg(clock) : QStringLiteral("Clock: — MHz"));
     if (!liveButton_->isChecked()) return;
+    if (probe && clock && voltageFailures_ < 2 && QFileInfo::exists("/usr/bin/nvidia-smi")) {
+        readVoltage();
+        if (voltageJob_ && !liveLabel_->text().isEmpty()) return;
+    }
     const auto hits = vflive::candidates({readFreq_.constData(), size_t(readFreq_.size())}, clock);
     QVector<QPointF> points;
     for (int i : hits)
@@ -1775,4 +1839,301 @@ void NvidiaTab::showCoverageHistory() {
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttons);
     dialog.exec();
+}
+
+// Child lifetime is scoped to this tab. Stop probing unsupported drivers
+// until the next explicit activation. Never reuse mV from an older poll.
+void NvidiaTab::readVoltage() {
+    if (voltageJob_) return;
+    auto *job = voltageJob_ = new QProcess(this);
+    QElapsedTimer started;
+    started.start();
+    auto finish = [this,job,started](bool ok) {
+        job->deleteLater();
+        if (job != voltageJob_) return;
+        voltageJob_ = nullptr;
+        if (!liveButton_->isChecked() || !nvml_) return;
+        static const QRegularExpression graphics(QStringLiteral(
+            R"((?:^|\n)\s*Graphics\s*:\s*([0-9]+(?:\.[0-9]+)?)\s*mV\b)"));
+        const auto text = QString::fromLatin1(job->readAllStandardOutput());
+        const double mv = graphics.match(text).captured(1).toDouble();
+        const auto mhz = nvml_->clock(0).value_or(0);
+        if (!ok || started.elapsed() > 1500 || mv < 100 || mv > 2000 || !mhz) {
+            ++voltageFailures_;
+            updateClock(false);
+            return;
+        }
+        voltageFailures_ = 0;
+        clock_->setText(QStringLiteral("Clock: %1 MHz").arg(mhz));
+        vf_->setLivePoints({QPointF(mv, mhz)});
+        liveLabel_->setText(tr("%1 MHz · measured %2 mV").arg(mhz).arg(mv,0,'f',1));
+    };
+    connect(job, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus status) {
+        finish(status == QProcess::NormalExit && !code);
+    });
+    connect(job, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) finish(false);
+    });
+    QTimer::singleShot(1400, job, [job] { if (job->state() != QProcess::NotRunning) job->kill(); });
+    job->start("/usr/bin/nvidia-smi", {"-i",nvml_->uuid(),"-q","-d","VOLTAGE"});
+}
+
+void NvidiaTab::probeClock() {
+    if (clockJob_ || busy_ || !isVisible()) return;
+    if (!nvml_ || nvml_->uuid().isEmpty()) { probeResult_->setText(tr("GPU unavailable")); return; }
+    auto *job = clockJob_ = new QProcess(this);
+    probeBtn_->setEnabled(false);
+    probeResult_->setText(tr("Sampling…"));
+    auto finish = [this,job](int code) {
+        job->deleteLater();
+        if (job != clockJob_) return;
+        clockJob_ = nullptr;
+        probeBtn_->setEnabled(true);
+        probeResult_->setText(code == 3 ? tr("Clocks unstable · retry") : tr("CUDA measurement unavailable"));
+        if (code) return;
+        QVector<double> gaps;
+        int large = 0;
+        const auto output = job->readAllStandardOutput();
+        for (const auto &line : output.split('\n')) {
+            const auto pair = line.simplified().split(' ');
+            if (pair.size() != 2) continue;
+            const double reported = pair[0].toDouble(), effective = pair[1].toDouble();
+            if (!(reported > 0 && effective > 0 && effective <= 10000)) continue;
+            const double gap = 100 * (reported - effective) / reported;
+            gaps.append(gap);
+            if (gap >= 5) ++large;
+        }
+        if (gaps.size() < 4) return;
+        std::sort(gaps.begin(), gaps.end());
+        const double median = (gaps[gaps.size()/2] + gaps[(gaps.size()-1)/2])/2;
+        probeResult_->setText((large*4 >= gaps.size()*3 ? tr("Possible stretching · gap %1%") : tr("SM gap %1%"))
+                              .arg(median,0,'f',1));
+        log(tr("Reported / effective SM clock (MHz), accepted samples") + "\n" +
+            QString::fromLatin1(output.trimmed()));
+    };
+    connect(job, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus status) {
+        finish(status == QProcess::NormalExit ? code : 2);
+    });
+    connect(job, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError e) {
+        if (e == QProcess::FailedToStart) finish(2);
+    });
+    QTimer::singleShot(10000, job, [job] { if (job->state() != QProcess::NotRunning) job->kill(); });
+    job->start(QCoreApplication::applicationFilePath(), {"--vf-clock-probe", nvml_->uuid()});
+}
+
+void NvidiaTab::shapeCurve(int mode) {
+    if (busy_ || !curveReadbackValid_ || base_.isEmpty() || !unlock::Manager::instance().unlocked()) {
+        log(tr("Unlock editing and read the GPU curve first."));
+        return;
+    }
+    const auto base = base_;
+    const auto original = vf_->points();
+    const auto selected = vf_->selection();
+    const auto volts = pointVoltages_;
+    const auto ids = pointIds_;
+    const auto gpu = readGpuDevice_;
+    const auto draft = curveDraft();
+    const int compensation = capCompSpin_->value();
+    const int n = int(original.size());
+    const bool smooth = mode == 2;
+    if (smooth && selected.size() < 3) { log(tr("Select at least three adjacent points.")); return; }
+    if (n == 0 || n != base.size() || n != volts.size() || n != ids.size()) return;
+    const int initial = selected.isEmpty() ? n*2/3 : *std::max_element(selected.cbegin(),selected.cend());
+    QDialog dlg(this);
+    dlg.resize(860,520);
+    dlg.setWindowTitle(smooth ? tr("Smooth selection…") : mode ? tr("Smart flatten…") : tr("Undervolt target…"));
+    auto *layout = new QVBoxLayout(&dlg);
+    auto *form = new QFormLayout;
+    auto *mv = new QDoubleSpinBox(&dlg);
+    mv->setDecimals(3);
+    mv->setRange(volts.first()/1000.,volts.last()/1000.);
+    mv->setValue(volts[initial]/1000.);
+    auto *target = new QSpinBox(&dlg);
+    target->setRange(210,4000);
+    target->setValue(int(original[initial].y()));
+    auto *width = new QSpinBox(&dlg);
+    if (smooth) {
+        mv->hide(); target->hide();
+        width->setRange(1,100); width->setValue(50);
+        form->addRow(tr("Smoothing (%)"),width);
+    } else {
+        form->addRow(tr("Target voltage (mV)"),mv);
+        form->addRow(tr("Target clock (MHz)"),target);
+        width->setRange(0,n-1); width->setValue(mode ? 8 : 0);
+        form->addRow(tr("Transition points"),width);
+    }
+    layout->addLayout(form);
+    auto *plot = new VfCurveWidget;
+    plot->setEnabled(false);
+    plot->setAnalysis(true);
+    plot->setReferenceCurves(original,{});
+    layout->addWidget(plot,1);
+    auto *note = new QLabel;
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    auto *accept = buttons->button(QDialogButtonBox::Ok);
+    accept->setText(tr("Use draft"));
+    layout->addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::accepted,&dlg,&QDialog::accept);
+    connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject);
+    QVector<QPointF> result;
+    int anchor = 0;
+    const auto preview = [&] {
+        result = original;
+        const int goal = target->value();
+        const qint64 uv = qRound64(mv->value()*1000);
+        anchor = int(std::min_element(volts.cbegin(),volts.cend(),[uv](qint64 a,qint64 b) {
+            return std::abs(a-uv) < std::abs(b-uv);
+        }) - volts.cbegin());
+        bool valid = true, deep = false;
+        if (smooth) {
+            // One symmetric pass from immutable inputs. Preserve endpoints of each run.
+            for (int i=1; i+1<n; ++i) {
+                if (!selected.contains(i-1) || !selected.contains(i) || !selected.contains(i+1)) continue;
+                const double span = double(volts[i+1]-volts[i-1]);
+                if (span <= 0) continue;
+                const double t = (volts[i]-volts[i-1])/span;
+                const double line = std::lerp(original[i-1].y(),original[i+1].y(),t);
+                result[i].setY(std::round(std::lerp(original[i].y(),line,width->value()/100.)));
+            }
+        } else {
+            const int start = std::max(0,anchor-width->value()-1);
+            for (int i=0; i<anchor; ++i) {
+                if (i <= start) {
+                    if (original[i].y() > goal) valid = false;
+                    continue;
+                }
+                const double t = double(volts[i]-volts[start])/std::max<qint64>(1,volts[anchor]-volts[start]);
+                const double eased = t*t*(3-2*t);
+                result[i].setY(std::round(std::lerp(original[start].y(),double(goal),eased)));
+            }
+            for (int i=anchor; i<n; ++i) result[i].setY(goal);
+            if (goal+compensation > 4000) valid = false;
+        }
+        int changed = 0;
+        for (int i=0; i<n; ++i) {
+            if (original[i] != result[i]) ++changed;
+            const double delta = result[i].y()-base[i].y();
+            if (delta < MIN_OFFSET || delta > MAX_OFFSET || result[i].y() < 0) valid = false;
+            if (delta < -1000) deep = true;
+        }
+        plot->setPoints(result);
+        plot->fitAxes();
+        QString text = tr("Dashed: current draft · solid: preview · %1 changed points").arg(changed);
+        if (!smooth) text += "\n" + tr("Nearest point #%1 · %2 mV · cap %3 + %4 MHz")
+            .arg(ids[anchor]).arg(volts[anchor]/1000.).arg(goal).arg(compensation);
+        if (deep) text += "\n" + tr("Deep negative offsets may be ignored by the driver.");
+        if (!valid) text += "\n" + tr("Check the offset limits, earlier peaks and compensated cap.");
+        if (smooth && !changed) text += "\n" + tr("No change. Select a continuous range with a bend.");
+        note->setText(text);
+        accept->setEnabled(valid && (!smooth || changed));
+    };
+    connect(mv,&QDoubleSpinBox::valueChanged,&dlg,preview);
+    connect(target,&QSpinBox::valueChanged,&dlg,preview);
+    connect(width,&QSpinBox::valueChanged,&dlg,preview);
+    preview();
+    if (dlg.exec() != QDialog::Accepted || !accept->isEnabled()) return;
+    if (busy_ || !unlock::Manager::instance().unlocked() || !curveReadbackValid_ ||
+        base != base_ || ids != pointIds_ || gpu != readGpuDevice_ || volts != pointVoltages_ ||
+        draft != curveDraft() || compensation != capCompSpin_->value() || original != vf_->points()) {
+        log(tr("Curve changed. Open a new preview."));
+        return;
+    }
+    rememberCurveEdit();
+    for (int i=0; i<n; ++i) if (result[i] != original[i]) {
+        touchFlatten(i);
+        setOffsetClamped(i,int(result[i].y()-base[i].y()));
+    }
+    if (!smooth) {
+        flatFrom_ = anchor;
+        flatMhz_ = target->value();
+        restoringCurve_ = true;
+        coreCapSpin_->setValue(flatMhz_);
+        restoringCurve_ = false;
+    }
+    curveModified_ = true;
+    updateCoreOffsetUi();
+    recompute();
+    log(tr("Preview copied to draft. Validate before applying."));
+}
+
+void NvidiaTab::compareCurves() {
+    const auto names = profileNames();
+    if (!curveReadbackValid_ || base_.isEmpty() || names.size() < 2) {
+        log(tr("Read the curve and save two profiles first."));
+        return;
+    }
+    const auto base = base_;
+    const auto ids = pointIds_;
+    QDialog dlg(this);
+    dlg.setWindowTitle(tr("Compare profile curves…"));
+    dlg.resize(900,530);
+    auto *layout = new QVBoxLayout(&dlg);
+    auto *row = new QHBoxLayout;
+    auto *a = new QComboBox;
+    auto *b = new QComboBox;
+    for (auto *box : {a,b}) for (const auto &name : names) box->addItem(presetstorage::label(name), name);
+    b->setCurrentIndex(1);
+    row->addWidget(lbl(tr("A · dashed"),theme::MUTED,true));
+    row->addWidget(a,1);
+    row->addWidget(lbl(tr("B · solid"),theme::ACCENT,true));
+    row->addWidget(b,1);
+    layout->addLayout(row);
+    auto *plot = new VfCurveWidget;
+    plot->setEnabled(false);
+    layout->addWidget(plot,1);
+    auto *note = new QLabel;
+    note->setWordWrap(true);
+    layout->addWidget(note);
+    const auto project = [&](const QString &name) -> QVector<QPointF> {
+        QFile f(PROFILES_DIR + '/' + name + ".json");
+        if (!f.open(QIODevice::ReadOnly) || f.size() > 256*1024) return {};
+        const auto data = QJsonDocument::fromJson(f.read(256*1024+1)).object();
+        if (!data.value("curve_deltas").isObject()) return {};
+        for (const auto &key : {QStringLiteral("flatten_mhz"), QStringLiteral("flatten_from")}) {
+            const auto field = data.value(key);
+            if (!field.isUndefined() && !field.isNull() && field.toInt(-1) < 0) return {};
+        }
+        const auto deltas = data.value("curve_deltas").toObject();
+        const int flat = data.value("flatten_mhz").toInt();
+        const int from = data.value("flatten_from").toInt(-1);
+        if (flat < 0 || flat > 4000 || (flat && (from < 0 || from > ids.last()))) return {};
+        QVector<QPointF> result = base;
+        for (auto it=deltas.begin(); it!=deltas.end(); ++it) {
+            bool ok;
+            const int point = it.key().toInt(&ok);
+            if (!ok || !ids.contains(point) || QString::number(point) != it.key()) return {};
+        }
+        for (int i=0; i<ids.size(); ++i) {
+            auto v = deltas.value(QString::number(ids[i]));
+            bool ok = true;
+            const qint64 delta = v.isUndefined() ? 0 : v.isString() ? v.toString().toLongLong(&ok) : v.toInteger(LLONG_MAX);
+            if (!ok || delta < -2000000 || delta > 1000000) return {};
+            const int y = flat && ids[i]>=from ? flat : int(base[i].y())+floorDiv(delta,1000);
+            if (y < 0 || y-base[i].y() < MIN_OFFSET || y-base[i].y() > MAX_OFFSET) return {};
+            result[i].setY(y);
+        }
+        return result;
+    };
+    const auto refresh = [&] {
+        const auto first = project(a->currentData().toString()), second = project(b->currentData().toString());
+        const bool valid = !first.isEmpty() && !second.isEmpty() && a->currentIndex() != b->currentIndex();
+        plot->setVisible(valid);
+        if (!valid) { note->setText(tr("Choose two distinct profiles compatible with this curve.")); return; }
+        plot->setReferenceCurves(first,{});
+        plot->setPoints(second);
+        plot->fitAxes();
+        int changed = 0, peak = 0;
+        for (int i=0; i<first.size(); ++i) {
+            const int d = int(std::abs(first[i].y()-second[i].y()));
+            if (d) ++changed;
+            peak = std::max(peak,d);
+        }
+        note->setText(tr("Projected on one base, before clock caps · %1 differences · maximum %2 MHz").arg(changed).arg(peak));
+    };
+    connect(a,&QComboBox::currentIndexChanged,&dlg,refresh);
+    connect(b,&QComboBox::currentIndexChanged,&dlg,refresh);
+    refresh();
+    dlg.exec();
 }

@@ -12269,12 +12269,12 @@ Undervolt sırasında: aynı saatlerde daha az güçle 'power' görmek UV'nin ç
             <source>Click a point to select it, drag a selected point to move it.
 Ctrl+click toggles a point, Shift+click selects a range, Ctrl/Shift+drag on empty space box-selects.
 Ctrl+A selects all, then drag empty space to shift the whole curve.
-←/→ extend the selection, ↑/↓ nudge by 1 MHz (Shift: 15), Space toggles, Esc clears.
+←/→ extend the selection, ↑/↓ nudge by 1 MHz (Ctrl: 5, Shift: 15), Space toggles, Esc clears.
 Wheel zooms at the cursor, Shift+wheel pans, +/− zoom, 0 fits.</source>
             <translation>Seçmek için bir noktaya tıklayın, seçili noktayı taşımak için sürükleyin.
 Ctrl+tık noktayı seçer/bırakır, Shift+tık aralık seçer, boş alanda Ctrl/Shift+sürükleme kutuyla seçer.
 Ctrl+A hepsini seçer; ardından boş alanı sürükleyerek tüm eğriyi kaydırın.
-←/→ seçimi genişletir, ↑/↓ 1 MHz iter (Shift: 15), Space seçer/bırakır, Esc temizler.
+←/→ seçimi genişletir, ↑/↓ 1 MHz iter (Ctrl: 5, Shift: 15), Space seçer/bırakır, Esc temizler.
 Tekerlek imleçte yakınlaştırır, Shift+tekerlek kaydırır, +/− yakınlaştırır, 0 sığdırır.</translation>
         </message>
         <message>
@@ -12657,10 +12657,6 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <translation>Canlı V/F göster</translation>
         </message>
         <message>
-            <source>Graphics clock from NVML. Rings mark the nearest points on the last GPU readback. Voltage is estimated.</source>
-            <translation>Frekans NVML’den okunur. Halkalar GPU’dan son okunan eğride en yakın noktaları gösterir. Voltaj tahminidir.</translation>
-        </message>
-        <message>
             <source>Read the curve and verify the GPU first.</source>
             <translation>Önce eğriyi okuyun ve GPU kimliğini doğrulayın.</translation>
         </message>
@@ -12679,6 +12675,158 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <message>
             <source>%1 MHz · estimated %2–%3 mV (%4 candidates)</source>
             <translation>%1 MHz · tahmini %2–%3 mV (%4 olası nokta)</translation>
+        </message>
+        <message>
+            <source>GPU busy time and memory read/write activity, in percent.</source>
+            <translation>GPU’nun meşgul olduğu süre ve bellek okuma/yazma etkinliği, yüzde olarak.</translation>
+        </message>
+        <message>
+            <source>Anomalies</source>
+            <translation>Anormallikler</translation>
+        </message>
+        <message>
+            <source>Triangles flag unusual changes relative to the base. Hover a point for details.</source>
+            <translation>Üçgenler temel eğriye göre sıra dışı değişimleri gösterir. Ayrıntılar için noktaya gelin.</translation>
+        </message>
+        <message>
+            <source>Curve tools</source>
+            <translation>Eğri araçları</translation>
+        </message>
+        <message>
+            <source>Undervolt target…</source>
+            <translation>Düşük voltaj hedefi…</translation>
+        </message>
+        <message>
+            <source>Smart flatten…</source>
+            <translation>Akıllı düzleştirme…</translation>
+        </message>
+        <message>
+            <source>Smooth selection…</source>
+            <translation>Seçimi yumuşat…</translation>
+        </message>
+        <message>
+            <source>Compare profile curves…</source>
+            <translation>Profil eğrilerini karşılaştır…</translation>
+        </message>
+        <message>
+            <source>Driver voltage when available. Otherwise rings show estimated matches on the last readback.</source>
+            <translation>Varsa sürücünün bildirdiği voltaj gösterilir. Aksi halde halkalar son okunan eğrideki tahmini eşleşmeleri gösterir.</translation>
+        </message>
+        <message>
+            <source>Measure SM clock</source>
+            <translation>SM frekansını ölç</translation>
+        </message>
+        <message>
+            <source>Runs a short CUDA workload. It can change boost clocks. A gap alone does not prove clock stretching.</source>
+            <translation>Kısa bir CUDA yükü çalıştırır. Boost frekansı değişebilir. Fark tek başına saat esnemesini kanıtlamaz.</translation>
+        </message>
+        <message>
+            <source>%1 MHz · measured %2 mV</source>
+            <translation>%1 MHz · ölçülen %2 mV</translation>
+        </message>
+        <message>
+            <source>GPU unavailable</source>
+            <translation>GPU kullanılamıyor</translation>
+        </message>
+        <message>
+            <source>Sampling…</source>
+            <translation>Örnekleniyor…</translation>
+        </message>
+        <message>
+            <source>Clocks unstable · retry</source>
+            <translation>Frekans değişken · yeniden deneyin</translation>
+        </message>
+        <message>
+            <source>CUDA measurement unavailable</source>
+            <translation>CUDA ölçümü kullanılamıyor</translation>
+        </message>
+        <message>
+            <source>Possible stretching · gap %1%</source>
+            <translation>Olası saat esnemesi · fark %1%</translation>
+        </message>
+        <message>
+            <source>SM gap %1%</source>
+            <translation>SM farkı %1%</translation>
+        </message>
+        <message>
+            <source>Reported / effective SM clock (MHz), accepted samples</source>
+            <translation>Bildirilen / efektif SM frekansı (MHz), kabul edilen örnekler</translation>
+        </message>
+        <message>
+            <source>Unlock editing and read the GPU curve first.</source>
+            <translation>Önce düzenleme kilidini açın ve GPU eğrisini okuyun.</translation>
+        </message>
+        <message>
+            <source>Select at least three adjacent points.</source>
+            <translation>En az üç bitişik nokta seçin.</translation>
+        </message>
+        <message>
+            <source>Smoothing (%)</source>
+            <translation>Yumuşatma (%)</translation>
+        </message>
+        <message>
+            <source>Target voltage (mV)</source>
+            <translation>Hedef voltaj (mV)</translation>
+        </message>
+        <message>
+            <source>Target clock (MHz)</source>
+            <translation>Hedef frekans (MHz)</translation>
+        </message>
+        <message>
+            <source>Transition points</source>
+            <translation>Geçiş noktası sayısı</translation>
+        </message>
+        <message>
+            <source>Use draft</source>
+            <translation>Taslağa aktar</translation>
+        </message>
+        <message>
+            <source>Dashed: current draft · solid: preview · %1 changed points</source>
+            <translation>Kesikli çizgi mevcut taslağı, düz çizgi önizlemeyi gösterir · %1 nokta değişti</translation>
+        </message>
+        <message>
+            <source>Nearest point #%1 · %2 mV · cap %3 + %4 MHz</source>
+            <translation>En yakın nokta #%1 · %2 mV · sınır %3 + %4 MHz</translation>
+        </message>
+        <message>
+            <source>Deep negative offsets may be ignored by the driver.</source>
+            <translation>Sürücü büyük negatif ofsetleri yok sayabilir.</translation>
+        </message>
+        <message>
+            <source>Check the offset limits, earlier peaks and compensated cap.</source>
+            <translation>Ofset sınırlarını, önceki tepe noktalarını ve telafili frekans sınırını kontrol edin.</translation>
+        </message>
+        <message>
+            <source>No change. Select a continuous range with a bend.</source>
+            <translation>Değişiklik yok. Eğim değişikliği içeren kesintisiz bir aralık seçin.</translation>
+        </message>
+        <message>
+            <source>Curve changed. Open a new preview.</source>
+            <translation>Eğri değişti. Yeni bir önizleme açın.</translation>
+        </message>
+        <message>
+            <source>Preview copied to draft. Validate before applying.</source>
+            <translation>Önizleme taslağa aktarıldı. Uygulamadan önce doğrulayın.</translation>
+        </message>
+        <message>
+            <source>Read the curve and save two profiles first.</source>
+            <translation>Önce eğriyi okuyun ve iki profil kaydedin.</translation>
+        </message>
+        <message>
+            <source>A · dashed</source>
+            <translation>A · kesikli</translation>
+        </message>
+        <message>
+            <source>B · solid</source>
+            <translation>B · düz</translation>
+        </message>
+        <message>
+            <source>Choose two distinct profiles compatible with this curve.</source>
+            <translation>Bu eğriyle uyumlu iki farklı profil seçin.</translation>
+        </message>
+        <message>
+            <source>Projected on one base, before clock caps · %1 differences · maximum %2 MHz</source>
+            <translation>Aynı temel eğride, frekans sınırlarından önce · %1 fark · en fazla %2 MHz</translation>
         </message>
     </context>
     <context>
@@ -18315,8 +18463,8 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
         </message>
         <message>
             <location filename="../src/vfcurvewidget.cpp"/>
-            <source>Voltage/frequency points. Left/Right extend the selection, Up/Down change the selected points by 1 MHz (Shift: 15), Ctrl+A selects all, Esc clears.</source>
-            <translation>Voltaj/frekans noktaları. Sol/Sağ seçimi genişletir, Yukarı/Aşağı seçili noktaları 1 MHz değiştirir (Shift: 15), Ctrl+A hepsini seçer, Esc temizler.</translation>
+            <source>Voltage/frequency points. Left/Right extend the selection, Up/Down change the selected points by 1 MHz (Ctrl: 5, Shift: 15), Ctrl+A selects all, Esc clears.</source>
+            <translation>Voltaj/frekans noktaları. Sol/Sağ seçimi genişletir, Yukarı/Aşağı seçili noktaları 1 MHz değiştirir (Ctrl: 5, Shift: 15), Ctrl+A hepsini seçer, Esc temizler.</translation>
         </message>
         <message>
         <source>Inspect visible curve points</source>
@@ -18366,7 +18514,31 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
         <source>Validator marker (0/1)</source>
         <translation>Doğrulayıcı işareti (0/1)</translation>
     </message>
-</context>
+    <message>
+            <source>Frequency reversal</source>
+            <translation>Frekans düşüşü</translation>
+        </message>
+        <message>
+            <source>Abrupt rise</source>
+            <translation>Ani yükseliş</translation>
+        </message>
+        <message>
+            <source>Sharp offset transition</source>
+            <translation>Keskin ofset geçişi</translation>
+        </message>
+        <message>
+            <source>#%1 · %2 mV · draft %3 MHz</source>
+            <translation>#%1 · %2 mV · taslak %3 MHz</translation>
+        </message>
+        <message>
+            <source>Base %1 MHz · offset %2 MHz</source>
+            <translation>Temel %1 MHz · ofset %2 MHz</translation>
+        </message>
+        <message>
+            <source>Last read %1 MHz · difference %2 MHz</source>
+            <translation>Son okuma %1 MHz · fark %2 MHz</translation>
+        </message>
+    </context>
     <context>
         <name>KeyboardView</name>
         <message><source>Read-only keyboard layout</source><translation>Salt okunur klavye düzeni</translation></message>

@@ -8,6 +8,8 @@
 // one place, unlike the Python widget where arrow-key edits changed only
 // the plotted points and were lost on the next recompute.
 #include <QPointF>
+#include <QPixmap>
+#include <QFont>
 #include <QSet>
 #include <QVector>
 #include <QWidget>
@@ -24,7 +26,9 @@ public:
     int current() const { return cur_; }
     /// Read-only validator markers; independent of editor selection and undo.
     void setInvalidPoints(const QSet<int> &indices);
-    /// Readback coordinates, independent of draft edits and selection.
+
+    void setAnalysis(bool enabled) { analysis_ = enabled; update(); }
+    /// Measured or inferred live points independent of draft edits and selection.
     void setLivePoints(const QVector<QPointF> &points);
     /// Full view of the curve; also resets zoom and pan.
     void fitAxes();
@@ -61,6 +65,8 @@ Q_SIGNALS:
     void selectionShifted(int deltaMhz);
 
 protected:
+    void hideEvent(QHideEvent *e) override { background_ = QPixmap(); QWidget::hideEvent(e); }
+    bool event(QEvent *) override;
     void paintEvent(QPaintEvent *) override;
     void mousePressEvent(QMouseEvent *) override;
     void mouseMoveEvent(QMouseEvent *) override;
@@ -71,6 +77,11 @@ protected:
     void contextMenuEvent(QContextMenuEvent *) override;
 
 private:
+    QPixmap background_;
+    quint64 revision_ = 0;
+    QFont cachedFont_;
+    void paintBackground(QPainter &p);
+    QString anomaly(int i) const;
     QRectF plotRect() const;
     QPointF toPixel(QPointF v, const QRectF &area) const;
     QPointF toValue(QPointF px) const;
@@ -78,6 +89,7 @@ private:
     void applyView();
 
     QVector<QPointF> pts_, baseRef_, readRef_;
+    bool analysis_ = false;
     bool showBase_ = true, showRead_ = true;
     QSet<int> sel_, invalidPoints_;
     QVector<QPointF> live_;
