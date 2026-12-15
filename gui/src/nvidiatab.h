@@ -27,6 +27,7 @@ class NvApiTemps;
 class TrialBar;
 class NvidiaTab : public QWidget {
     Q_OBJECT
+    friend struct NvidiaTabTestAccess;  // gui/tests/gpucurve_test.cpp
 public:
     explicit NvidiaTab(QWidget *parent = nullptr);
     /// An NVIDIA display-class PCI device exists (the tab is only created then).
@@ -118,6 +119,10 @@ private:
     void compareCurves();
     QProcess *voltageJob_ = nullptr, *clockJob_ = nullptr;
     int voltageFailures_ = 0;
+    // Fixed, root-owned locations as in the helpers; Gentoo installs nvidia-smi in /opt/bin.
+    QStringList voltageTools_{QStringLiteral("/usr/bin/nvidia-smi"), QStringLiteral("/bin/nvidia-smi"),
+                              QStringLiteral("/opt/bin/nvidia-smi")};
+    QString voltageTool() const;
     QLabel *usage_, *state_, *probeResult_;
     QPushButton *probeBtn_;
     void stopLive();

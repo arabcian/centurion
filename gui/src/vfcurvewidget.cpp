@@ -1,6 +1,7 @@
 #include "vfcurvewidget.h"
 #include "theme.h"
 #include "charts.h"
+#include "vfshape.h"
 #include <QContextMenuEvent>
 #include <QMenu>
 #include <QHelpEvent>
@@ -340,15 +341,11 @@ void VfCurveWidget::paintBackground(QPainter &p) {
 }
 
 QString VfCurveWidget::anomaly(int i) const {
-    if (i <= 0 || i >= pts_.size() || baseRef_.size() != pts_.size()) return {};
-    const double step = pts_[i].y() - pts_[i-1].y();
-    const double stock = baseRef_[i].y() - baseRef_[i-1].y();
-    if (step < -15 && step < stock - 15) return tr("Frequency reversal");
-    if (step > std::max(90.0, stock + 75)) return tr("Abrupt rise");
-    if (i+1 < pts_.size()) {
-        const double next = pts_[i+1].y() - pts_[i].y();
-        const double refNext = baseRef_[i+1].y() - baseRef_[i].y();
-        if (std::abs((step-stock) - (next-refNext)) > 120) return tr("Sharp offset transition");
+    switch (vfshape::anomaly(pts_, baseRef_, i)) {
+    case vfshape::Anomaly::Reversal: return tr("Frequency reversal");
+    case vfshape::Anomaly::AbruptRise: return tr("Abrupt rise");
+    case vfshape::Anomaly::SharpTransition: return tr("Sharp offset transition");
+    case vfshape::Anomaly::None: break;
     }
     return {};
 }

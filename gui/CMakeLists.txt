@@ -618,11 +618,37 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME resourcereactive COMMAND centurion-resourcereactive-test)
     set_tests_properties(resourcereactive PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml" TIMEOUT 30)
+    # GPU Curve on the real NvidiaTab: fake NVML/CUDA/nvidia-smi, privileged:: stand-ins, no writes.
+    add_library(centurion-fake-nvml-minimal SHARED tests/fake_nvml.cpp)
+    target_compile_definitions(centurion-fake-nvml-minimal PRIVATE CENTURION_FAKE_NVML_MINIMAL)
+    set_target_properties(centurion-fake-nvml-minimal PROPERTIES OUTPUT_NAME nvidia-ml SOVERSION 1
+                          LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fake-nvml-minimal)
+    add_library(centurion-fake-cuda SHARED tests/fake_cuda.cpp)
+    set_target_properties(centurion-fake-cuda PROPERTIES OUTPUT_NAME cuda SOVERSION 1
+                          LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fake-cuda)
+    add_executable(centurion-gpucurve-test tests/gpucurve_test.cpp
+        src/nvidiatab.cpp src/nvidiatab.h src/vfcurvewidget.cpp src/vfcurvewidget.h src/vfshape.h src/vflive.h
+        src/vfclockprobe.h src/unlock.cpp src/unlock.h src/theme.cpp src/theme.h src/charts.cpp src/charts.h
+        src/consolelog.cpp src/consolelog.h src/trialbar.cpp src/trialbar.h src/nvregdialog.cpp src/nvregdialog.h
+        src/userhelper.cpp src/userhelper.h src/diagsources.cpp src/diagsources.h src/operationevents.h)
+    target_link_libraries(centurion-gpucurve-test PRIVATE Qt6::Widgets ${CMAKE_DL_LIBS})
+    target_compile_definitions(centurion-gpucurve-test PRIVATE QT_NO_KEYWORDS
+        CENTURION_HELPER_DIR="/nonexistent-centurion-test" CENTURION_VERSION="fixture")
+    add_dependencies(centurion-gpucurve-test centurion-fake-nvml centurion-fake-nvml-minimal centurion-fake-cuda)
+    add_test(NAME gpucurve COMMAND centurion-gpucurve-test)
+    set_tests_properties(gpucurve PROPERTIES TIMEOUT 120 ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml:${CMAKE_CURRENT_BINARY_DIR}/fake-cuda")
+    add_test(NAME gpucurve-widget-150 COMMAND centurion-gpucurve-test --widget)
+    set_tests_properties(gpucurve-widget-150 PROPERTIES TIMEOUT 60 ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5")
+    add_test(NAME gpucurve-minimal-nvml COMMAND centurion-gpucurve-test --minimal)
+    set_tests_properties(gpucurve-minimal-nvml PROPERTIES TIMEOUT 30 ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml-minimal")
     add_executable(centurion-cpustress-test tests/cpustress_test.cpp src/cpustress.cpp src/cpustress.h)
     target_link_libraries(centurion-cpustress-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-cpustress-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME cpustress COMMAND centurion-cpustress-test)
-    foreach(test IN ITEMS coarchive cohistory calibrationcoverage curvereadback curvejournal structuredtools autotuneprogress tunejournal autotunehistory curvevalues vflive)
+    foreach(test IN ITEMS coarchive cohistory calibrationcoverage curvereadback curvejournal structuredtools autotuneprogress tunejournal autotunehistory curvevalues vflive vfshape)
         add_executable(centurion-${test}-test tests/${test}_test.cpp)
         target_link_libraries(centurion-${test}-test PRIVATE Qt6::Core)
         target_compile_definitions(centurion-${test}-test PRIVATE QT_NO_KEYWORDS)

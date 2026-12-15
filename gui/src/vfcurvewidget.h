@@ -16,6 +16,7 @@
 
 class VfCurveWidget : public QWidget {
     Q_OBJECT
+    friend struct VfCurveWidgetTestAccess;  // gui/tests/gpucurve_test.cpp
 public:
     explicit VfCurveWidget(QWidget *parent = nullptr);
 
