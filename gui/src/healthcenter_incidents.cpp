@@ -216,7 +216,7 @@ static QList<Family> families(const QList<diagsrc::LogLine> &events) {
         const qint64 t = lineTime(l);
         if (!f.n) { f.key = key; f.kind = l.kind; f.title = l.title; f.sample = ad::normalizedMessage(l.text); f.first = t; f.device = ad::incidentDevice(l); }
         ++f.n;
-        f.boots.insert(l.boot);
+        f.boots.insert(l.boot.left(8));  // one boot in its 8-digit and its full form
         f.last = std::max(f.last, t);
         f.lines << l;
     }
@@ -313,6 +313,7 @@ static Report stableReference(const Sources &src) {
         return r;
     }
     const qint64 t = ref.value(QStringLiteral("t")).toInteger();
+    ref.remove(QStringLiteral("hours"));  // how long that boot ran, not a setting
     QJsonObject now = src.current;
     // Compare only what the reference holds (a history reference has versions only).
     for (const QString &k : now.keys()) if (!ref.contains(k)) now.remove(k);
@@ -345,8 +346,12 @@ static QList<Check> checks(const Sources &src) {
     QList<Check> out;
     const auto exists = [&root](const QString &p) { return QFileInfo::exists(root + p); };
     const QString restrict = rd(root, QStringLiteral("/proc/sys/kernel/dmesg_restrict"), 10);
-    out << Check{tr("Kernel log"), true, restrict == QStringLiteral("1") ? tr("restricted: read through pkexec on a timer (slower)") : tr("read directly")};
     const QJsonObject mon = src.stores.value(QStringLiteral("monitor")).toObject();
+    const QJsonObject capture = mon.value(QStringLiteral("kernelLog")).toObject();
+    const bool captureFailing = capture.contains(QStringLiteral("failed")) && capture.value(QStringLiteral("failed")).toInteger() >= capture.value(QStringLiteral("ok")).toInteger();
+    out << Check{tr("Kernel log"), !captureFailing,
+                 captureFailing ? tr("not running or failing: %1").arg(capture.value(QStringLiteral("error")).toString())
+                 : restrict == QStringLiteral("1") ? tr("restricted: read through pkexec on a timer (slower)") : tr("read directly")};
     if (!mon.isEmpty()) {
         const bool scanOk = mon.value(QStringLiteral("kernel_ok")).toBool();
         out << Check{tr("Kernel event scan"), scanOk, scanOk ? QString() : tr("not running or failing: %1").arg(mon.value(QStringLiteral("kernel_error")).toString())};
@@ -562,10 +567,12 @@ static Report gpuRecovery(const Sources &src) {
     for (const diagsrc::LogLine &l : src.events)
         if (l.kind == QStringLiteral("xid") || l.kind == QStringLiteral("gsp") || l.kind == QStringLiteral("d3cold") || l.kind == QStringLiteral("amdgpu")
             || (l.kind == QStringLiteral("aer") && (l.text.contains(QStringLiteral("01:00")) || l.text.contains(QStringLiteral("nvidia"))))) lines << l;
+    // The kernel line an event was made from is not a second step (same boot, second and message).
+    const auto same = [](const diagsrc::LogLine &l) { return l.boot.left(8) + l.time + l.text.simplified().left(40); };
     QSet<QString> have;
-    for (const diagsrc::LogLine &l : lines) have.insert(l.boot + l.time + l.title.left(20));
+    for (const diagsrc::LogLine &l : lines) have.insert(same(l));
     for (const diagsrc::LogLine &l : src.kernel)
-        if (gpuKernel.match(l.text).hasMatch() && (l.text.contains(QStringLiteral("reset"), Qt::CaseInsensitive) || l.text.contains(QStringLiteral("timeout"), Qt::CaseInsensitive)
+        if (!have.contains(same(l)) && gpuKernel.match(l.text).hasMatch() && (l.text.contains(QStringLiteral("reset"), Qt::CaseInsensitive) || l.text.contains(QStringLiteral("timeout"), Qt::CaseInsensitive)
                                                    || l.text.contains(QStringLiteral("fallen off")))) {
             diagsrc::LogLine k = l;
             k.kind = QStringLiteral("kernel");
@@ -781,7 +788,7 @@ QString unifiedIncident(const diagsrc::LogLine &line, const Sources &src) {
     const QString family = ad::errorSignature(line);
     int same = 0;
     QSet<QString> boots;
-    for (const diagsrc::LogLine &l : src.events) if (ad::errorSignature(l) == family) { ++same; boots.insert(l.boot); }
+    for (const diagsrc::LogLine &l : src.events) if (ad::errorSignature(l) == family) { ++same; boots.insert(l.boot.left(8)); }
     out << tr("Error family %1: %2 occurrence(s) in %3 boot(s).").arg(family.section(QLatin1Char(':'), 1)).arg(same).arg(boots.size());
     for (const Cluster &c : clusters(src.events, 120))
         if (sameBoot(c.boot, line.boot) && t >= c.start && t <= c.end && c.lines.size() > 1) {
@@ -869,7 +876,7 @@ static Report changesReport(const Sources &src) {
     d.headers = {tr("Change")};
     for (const QString &s : diff) d.add({s}, Level::Review);
     int events = 0;
-    for (const diagsrc::LogLine &l : src.events) if (lineTime(l) > t && l.level != QStringLiteral("warn")) ++events;
+    for (const diagsrc::LogLine &l : src.events) if (lineTime(l) > t && (l.level == QStringLiteral("error") || l.level == QStringLiteral("critical"))) ++events;
     if (events) d.add({tr("%1 error or critical event(s) were recorded").arg(events)}, Level::Review);
     r.tables << d;
     if (diff.isEmpty()) r.add(Level::Ok, tr("Nothing changed since %1").arg(when(t)));
@@ -919,7 +926,7 @@ static Report historyComparison(const Sources &src) {
         P &p = t < mid ? a : b;
         if (l.level == QStringLiteral("critical")) ++p.critical;
         if (l.level == QStringLiteral("error") || l.level == QStringLiteral("critical")) ++p.errors;
-        p.families.insert(ad::errorSignature(l));
+        if (l.level != QStringLiteral("info")) p.families.insert(ad::errorSignature(l));
     }
     for (const QJsonValue &v : src.boots) {
         const QJsonObject o = v.toObject();

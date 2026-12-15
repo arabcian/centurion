@@ -596,15 +596,25 @@ static Report fanResponse(const Sources &src) {
     QList<double> responses;
     int drops = 0, stalls = 0;
     QStringList dropTimes;
+    // A fan index that never reads above 0 is not a fan that stopped (an unused EC slot).
+    QList<bool> spins;
+    for (const QJsonValue &v : s) {
+        const QJsonArray f = v.toObject().value(QStringLiteral("fan")).toArray();
+        if (spins.size() < f.size()) spins.resize(f.size(), false);
+        for (int i = 0; i < f.size(); ++i) spins[i] = spins[i] || f.at(i).toDouble() > 0;
+    }
+    const qint64 maxGap = 3 * std::max<qint64>(5, src.flight.value(QStringLiteral("interval")).toInteger());
     for (int i = 1; i < s.size(); ++i) {
         const QJsonObject a = s.at(i - 1).toObject(), b = s.at(i).toObject();
         const QJsonArray fa = a.value(QStringLiteral("fan")).toArray(), fb = b.value(QStringLiteral("fan")).toArray();
         if (fa.isEmpty() || fb.isEmpty()) continue;
+        // Consecutive samples only (not across the previous boot's end or a sleep).
+        if (b.value(QStringLiteral("t")).toInteger() - a.value(QStringLiteral("t")).toInteger() > maxGap) continue;
         const double ca = a.value(QStringLiteral("cpu_c")).toDouble(-1), cb = b.value(QStringLiteral("cpu_c")).toDouble(-1);
         for (int f = 0; f < std::min(fa.size(), fb.size()); ++f) {
             const double ra = fa.at(f).toDouble(), rb = fb.at(f).toDouble();
             if (ra > 1500 && rb < ra * 0.6 && cb >= 70 && cb >= ca - 1) { ++drops; dropTimes << when(b.value(QStringLiteral("t")).toInteger()); }
-            if (rb == 0 && cb >= 85) ++stalls;
+            if (rb == 0 && cb >= 85 && spins.value(f)) ++stalls;
         }
         // A rise of 8 °C or more within one sample: how long until a fan is 500 rpm faster.
         if (ca >= 0 && cb - ca >= 8) {
@@ -760,10 +770,14 @@ static Report sleepDrain(const Sources &src) {
                      full = s.value(QStringLiteral("full")).toDouble(-1);
         const double h = (s.value(QStringLiteral("end")).toDouble() - s.value(QStringLiteral("start")).toDouble()) / 3600;
         if (before < 0 || after < 0 || full <= 0 || h < 0.25 || after > before) continue;
+        // On the adapter the battery does not drain: such a sleep would set the "best" rate to zero.
+        if (s.value(QStringLiteral("status_before")).toString() != QStringLiteral("Discharging")) continue;
+        if (s.contains(QStringLiteral("unit_after")) && s.value(QStringLiteral("unit_after")) != s.value(QStringLiteral("unit"))) continue;
         ++used;
         const double pct = 100 * (before - after) / full;
-        const QString mode = s.value(QStringLiteral("mode")).toString(tr("unknown mode"));
-        const QString dgpu = s.value(QStringLiteral("dgpu_before")).toString(tr("dGPU unknown"));
+        QString mode = s.value(QStringLiteral("mode")).toString(), dgpu = s.value(QStringLiteral("dgpu_before")).toString();
+        if (mode.isEmpty()) mode = tr("unknown mode");
+        if (dgpu.isEmpty()) dgpu = tr("dGPU unknown");
         const QString len = h < 1 ? tr("< 1 h") : h <= 8 ? tr("1–8 h") : tr("> 8 h");
         const QString kernel = kernelOf.value(s.value(QStringLiteral("boot")).toString().left(8), tr("kernel unknown"));
         for (const QString &k : {tr("Mode: %1").arg(mode), tr("dGPU before: %1").arg(dgpu), tr("Length: %1").arg(len), tr("Kernel: %1").arg(kernel)}) {

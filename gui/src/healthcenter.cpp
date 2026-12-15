@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QMutex>
 #include <QRegularExpression>
 #include <QSet>
 
@@ -301,12 +302,13 @@ QList<Cluster> clusters(const QList<diagsrc::LogLine> &lines, qint64 windowS) {
     QList<diagsrc::LogLine> sorted;
     for (const diagsrc::LogLine &l : lines) if (lineTime(l) > 0) sorted << l;
     std::stable_sort(sorted.begin(), sorted.end(), [](const diagsrc::LogLine &a, const diagsrc::LogLine &b) {
-        return a.boot != b.boot ? a.boot < b.boot : lineTime(a) < lineTime(b);
+        const QString x = a.boot.left(8), y = b.boot.left(8);  // one boot in its 8-digit and its full form
+        return x != y ? x < y : lineTime(a) < lineTime(b);
     });
     QList<Cluster> out;
     for (const diagsrc::LogLine &l : sorted) {
         const qint64 t = lineTime(l);
-        if (out.isEmpty() || out.last().boot != l.boot || t - out.last().end > windowS) out << Cluster{l.boot, t, t, {}};
+        if (out.isEmpty() || !sameBoot(out.last().boot, l.boot) || t - out.last().end > windowS) out << Cluster{l.boot, t, t, {}};
         out.last().end = t;
         out.last().lines << l;
     }
@@ -626,6 +628,9 @@ QString captureIncidentSnapshot(const QJsonObject &event, const QString &bootId)
     if (t <= 0) return tr("The event has no wall-clock time");
     QJsonArray before = samplesBetween(ring, t - 300, t + 120);
     if (before.isEmpty()) return tr("No flight samples around the event");
+    // Several captures run at once on the thread pool: one read-modify-write at a time.
+    static QMutex mutex;
+    const QMutexLocker lock(&mutex);
     QJsonObject store = loadStore(QStringLiteral("incident-snapshots"));
     QJsonArray items = store.value(QStringLiteral("items")).toArray();
     const QString key = boot + QLatin1Char('/') + QString::number(event.value(QStringLiteral("seq")).toInteger());
@@ -722,7 +727,7 @@ Sources sourcesFromSystem(const QString &code, const QHash<QString, QJsonObject>
     s.sleeps = advanceddiagnostics::sleepInputsFromSystem().sleeps;
     for (const char *name : {"incident-snapshots", "stable-reference", "last-check", "pressure-ring", "rss-history", "fs-usage", "thermal-trend",
                              "power-limits", "aer-history", "driver-bindings", "sleep-diffs", "maintenance", "smart", "battery", "cooling", "dgpu",
-                             "backup-verify", "throttle"})
+                             "backup-verify"})
         s.stores.insert(QLatin1String(name), loadStore(QLatin1String(name)));
     // The GUI's own collection state (monitorstatus), handed over by the caller.
     if (fetched.contains(QStringLiteral("monitor"))) s.stores.insert(QStringLiteral("monitor"), fetched.value(QStringLiteral("monitor")));

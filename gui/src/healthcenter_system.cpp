@@ -218,6 +218,7 @@ static Report zramEfficiency(const Sources &src) {
     diag::Table t;
     t.title = tr("Devices");
     t.headers = {tr("Device"), tr("Algorithm"), tr("Stored"), tr("Compressed"), tr("RAM used"), tr("Ratio"), tr("Incompressible pages"), tr("Recompression")};
+    bool poor = false;
     for (const QString &z : dirs(root, QStringLiteral("/sys/block"), QStringLiteral("zram*"))) {
         const QString base = QStringLiteral("/sys/block/") + z;
         const QStringList f = rd(root, base + QStringLiteral("/mm_stat"), 512).simplified().split(QLatin1Char(' '));
@@ -229,9 +230,11 @@ static Report zramEfficiency(const Sources &src) {
         t.add({z, alg, fmt(orig / 1048576, 0) + QStringLiteral(" MiB"), fmt(compr / 1048576, 0) + QStringLiteral(" MiB"), fmt(used / 1048576, 0) + QStringLiteral(" MiB"),
                used > 0 ? fmt(ratio, 2) + QStringLiteral(" : 1") : QStringLiteral("—"), f.size() >= 8 ? f.at(7) : QStringLiteral("—"), recomp ? tr("supported") : tr("not supported")},
               used > 0 && ratio < 1.5 ? Level::Review : Level::Info);
-        if (used > 64 << 20 && ratio < 1.5)
+        if (used > 64 << 20 && ratio < 1.5) {
+            poor = true;
             r.add(Level::Review, tr("%1 saves little: %2 : 1").arg(z, fmt(ratio, 2)), tr("The data swapped out compresses badly (media, encrypted data); zram costs RAM for little gain."),
                   tr("A stronger algorithm (zstd) or a disk swap for this workload."));
+        }
     }
     r.tables << t;
     const QJsonArray ring = pressure(src);
@@ -244,7 +247,7 @@ static Report zramEfficiency(const Sources &src) {
               in > 5000 ? tr("Constant swapping in: the working set does not fit in RAM.") : QString());
     }
     if (t.rows.isEmpty()) r.add(Level::Info, tr("No zram device is set up"));
-    else if (r.findings.isEmpty() || r.findings.last().level < Level::Review) r.add(Level::Ok, tr("zram compresses well"));
+    else if (!poor) r.add(Level::Ok, tr("zram compresses well"));
     return r;
 }
 

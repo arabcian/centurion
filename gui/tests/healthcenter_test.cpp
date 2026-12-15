@@ -268,11 +268,17 @@ int main(int argc, char **argv) {
         hc::Sources s = empty;
         for (int i = 0; i < 3; ++i) {
             s.sleeps << QJsonObject{{"start", double(now - 100000 + i * 20000)}, {"end", double(now - 100000 + i * 20000 + 8 * 3600)}, {"mode", "deep"},
-                                    {"energy_before", 60.0}, {"energy_after", 59.0}, {"full", 60.0}, {"dgpu_before", "suspended"}};
+                                    {"energy_before", 60.0}, {"energy_after", 59.0}, {"full", 60.0}, {"dgpu_before", "suspended"}, {"status_before", "Discharging"}};
             s.sleeps << QJsonObject{{"start", double(now - 40000 + i * 9000)}, {"end", double(now - 40000 + i * 9000 + 8 * 3600)}, {"mode", "s2idle"},
-                                    {"energy_before", 60.0}, {"energy_after", 48.0}, {"full", 60.0}, {"dgpu_before", "active"}};
+                                    {"energy_before", 60.0}, {"energy_after", 48.0}, {"full", 60.0}, {"dgpu_before", "active"}, {"status_before", "Discharging"}};
+            // Asleep on the adapter: no drain, not compared.
+            s.sleeps << QJsonObject{{"start", double(now - 200000 + i * 9000)}, {"end", double(now - 200000 + i * 9000 + 8 * 3600)}, {"mode", "adapter"},
+                                    {"energy_before", 60.0}, {"energy_after", 60.0}, {"full", 60.0}, {"status_before", "Charging"}};
         }
-        CHECK(has(hc::report(QStringLiteral("HC43"), s), Level::Review, QStringLiteral("Mode: s2idle")));
+        const diag::Report drain = hc::report(QStringLiteral("HC43"), s);
+        CHECK(has(drain, Level::Review, QStringLiteral("Mode: s2idle")));
+        CHECK(!drain.tables.isEmpty());
+        for (const QStringList &row : drain.tables.first().rows) CHECK(row.first() != QStringLiteral("Mode: adapter"));
     }
 
     // Feature 34: pw-top batch output, two iterations; the last one counts.
@@ -321,6 +327,63 @@ int main(int argc, char **argv) {
         CHECK(hc::addMaintenance(QStringLiteral("fans"), QStringLiteral("2026-11-01"), QStringLiteral("cleaned")).isEmpty());
         CHECK(!hc::addMaintenance(QStringLiteral("rocket"), QStringLiteral("2026-11-01"), QString()).isEmpty());
         CHECK(!hc::addMaintenance(QStringLiteral("fans"), QStringLiteral("yesterday"), QString()).isEmpty());
+    }
+
+    // Scan findings: one boot under its 8-digit (older health.log lines) and its full form is one boot.
+    {
+        hc::Sources m = empty;
+        m.events << line(now - 3000, QStringLiteral("aaaaaaaa"), 1, QStringLiteral("error"), QStringLiteral("nvme"), QStringLiteral("nvme0: I/O timeout"))
+                 << line(now - 1000, bootA, 9, QStringLiteral("error"), QStringLiteral("nvme"), QStringLiteral("nvme0: I/O timeout"));
+        CHECK(has(hc::report(QStringLiteral("HC03"), m), Level::Ok, QStringLiteral("No fault repeated")));
+        m.events << line(now - 990, bootA, 10, QStringLiteral("error"), QStringLiteral("fs"), QStringLiteral("EXT4-fs error"));
+        m.events.first() = line(now - 1010, QStringLiteral("aaaaaaaa"), 1, QStringLiteral("error"), QStringLiteral("nvme"), QStringLiteral("nvme0: I/O timeout"));
+        CHECK(hc::clusters(m.events, 120).size() == 1);
+    }
+    // HC04: how long the reference boot ran is not a setting.
+    {
+        hc::Sources f = empty;
+        f.stores.insert(QStringLiteral("stable-reference"), QJsonObject{{"t", double(now - 86400)}, {"boot", bootB}, {"hours", 9.5}, {"kernel", "6.18.0"}});
+        f.current = QJsonObject{{"kernel", "6.18.0"}};
+        CHECK(has(hc::report(QStringLiteral("HC04"), f), Level::Ok, QStringLiteral("matches")));
+    }
+    // HC05: a kernel log capture whose last attempt failed is not counted as running.
+    {
+        hc::Sources c = empty;
+        c.stores.insert(QStringLiteral("monitor"), QJsonObject{{"kernel_ok", true}, {"kernelLog", QJsonObject{{"ok", double(now - 600)}, {"failed", double(now - 60)}, {"error", "kernel.log"}}}});
+        CHECK(hc::coverage(c).blocked.contains(QStringLiteral("Kernel log")));
+        c.stores.insert(QStringLiteral("monitor"), QJsonObject{{"kernel_ok", true}, {"kernelLog", QJsonObject{{"ok", double(now - 10)}, {"failed", double(now - 60)}}}});
+        CHECK(!hc::coverage(c).blocked.contains(QStringLiteral("Kernel log")));
+    }
+    // HC47: only errors and critical events count as such.
+    {
+        hc::Sources c = empty;
+        c.stores.insert(QStringLiteral("last-check"), QJsonObject{{"t", double(now - 3600)}, {"kernel", "6.18.0"}});
+        c.current = QJsonObject{{"kernel", "6.18.0"}};
+        c.events << line(now - 60, bootA, 1, QStringLiteral("info"), QStringLiteral("power"), QStringLiteral("AC adapter"));
+        const diag::Report r = hc::report(QStringLiteral("HC47"), c);
+        CHECK(has(r, Level::Ok, QStringLiteral("Nothing changed")) && r.tables.first().rows.isEmpty());
+    }
+    // HC40: a fan slot that never spins is not a stopped fan; samples across a gap are not compared.
+    {
+        hc::Sources s = empty;
+        QJsonArray samples;
+        for (int i = 0; i < 20; ++i)
+            samples.append(QJsonObject{{"t", double(now - 400 + i * 10)}, {"cpu_c", 88.0}, {"fan", QJsonArray{3000, 0}}});
+        s.flight = QJsonObject{{"boot", bootA}, {"interval", 10}, {"samples", samples}};
+        s.flightPrev = QJsonObject{{"boot", bootB}, {"interval", 10}, {"samples", QJsonArray{QJsonObject{{"t", double(now - 90000)}, {"cpu_c", 40.0}, {"fan", QJsonArray{0, 0}}}}}};
+        const diag::Report r = hc::report(QStringLiteral("HC40"), s);
+        CHECK(!has(r, Level::Attention, QStringLiteral("0 rpm")));
+        CHECK(!has(r, Level::Review, QStringLiteral("answered")) && !has(r, Level::Ok, QStringLiteral("answered")));
+    }
+    // HC22: a zram device that saves little is not followed by "compresses well".
+    {
+        put(root, QStringLiteral("/sys/block/zram0/mm_stat"), "125829120 100000000 104857600 0 104857600 0 0 0\n");
+        put(root, QStringLiteral("/sys/block/zram0/comp_algorithm"), "lzo [lz4] zstd\n");
+        hc::Sources z = empty;
+        z.stores.insert(QStringLiteral("pressure-ring"), QJsonObject{{"samples", QJsonArray{QJsonObject{{"t", double(now - 600)}, {"pswpin", 0.0}, {"pswpout", 0.0}},
+                                                                                           QJsonObject{{"t", double(now)}, {"pswpin", 10.0}, {"pswpout", 20.0}}}}});
+        const diag::Report r = hc::report(QStringLiteral("HC22"), z);
+        CHECK(has(r, Level::Review, QStringLiteral("saves little")) && !has(r, Level::Ok, QStringLiteral("compresses well")));
     }
 
     qInfo() << "healthcenter: all checks passed";

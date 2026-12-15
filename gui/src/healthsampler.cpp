@@ -135,7 +135,7 @@ void HealthSampler::tick() {
     Job job;
     job.processes = n % EVERY_10_MIN == 0;
     job.hourly = n % EVERY_HOUR == 0;
-    job.persist = std::exchange(persistPending_, false) || (n > 0 && n % EVERY_10_MIN == 0);
+    job.persist = std::exchange(persistPending_, false) || n % EVERY_10_MIN == 0;
     busy_ = true;
     QPointer<HealthSampler> self(this);
     const QJsonArray ring = ring_;
