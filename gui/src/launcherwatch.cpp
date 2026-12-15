@@ -106,9 +106,12 @@ static bool launcherRunning(const QList<int> &pids) {
 }
 
 void LauncherWatch::slowTick() {
-    if (!enabled_) return;
+    // While the 5 s sweeps run they look for the launcher too. A sweep from here would only take their turn
+    // (one sweep at a time, a tick that finds one running is dropped): every 15 s the two timers meet, and a
+    // game's start or end then waited a whole extra period.
+    if (!enabled_ || fast_->isActive()) return;
     // The environment sweep that follows a launcher's appearance reuses this sweep's process list.
-    sweep(true, !fast_->isActive());
+    sweep(true);
 }
 
 void LauncherWatch::retune() {
@@ -192,21 +195,20 @@ static QHash<QString, QPair<QString, QString>> runningGames(const QList<int> &pi
 
 void LauncherWatch::fastTick() {
     if (!enabled_) return;
-    sweep(false, false);
+    sweep(false);
 }
 
-/// One /proc sweep on a worker thread: whether a launcher runs (`launcher`), and the running games, always
-/// when `launcher` is false, otherwise only when `gamesIfLauncher` and one was found. One sweep at a time:
-/// a tick that comes while one runs is dropped, not queued.
-void LauncherWatch::sweep(bool launcher, bool gamesIfLauncher) {
+/// One /proc sweep on a worker thread: whether a launcher runs, and the running games: always when
+/// `gamesIfLauncher` is false, otherwise only when a launcher was found. One sweep at a time: a tick that
+/// comes while one runs is dropped, not queued.
+void LauncherWatch::sweep(bool gamesIfLauncher) {
     if (job_) return;
     const quint64 generation = generation_;
-    job_ = QThread::create([this, launcher, gamesIfLauncher, generation] {
+    job_ = QThread::create([this, gamesIfLauncher, generation] {
         auto out = std::make_shared<SweepResult>();
         const QList<int> pids = ownPids();
-        out->checkedLauncher = launcher;
-        out->launcher = launcher && launcherRunning(pids);
-        out->checkedGames = !launcher || (gamesIfLauncher && out->launcher);
+        out->launcher = launcherRunning(pids);
+        out->checkedGames = !gamesIfLauncher || out->launcher;
         if (out->checkedGames) out->games = runningGames(pids);
         QMetaObject::invokeMethod(this, [this, out, generation] { if (generation == generation_) apply(*out); }, Qt::QueuedConnection);
     });
@@ -220,11 +222,9 @@ void LauncherWatch::sweep(bool launcher, bool gamesIfLauncher) {
 
 void LauncherWatch::apply(const SweepResult &r) {
     if (!enabled_) return;
-    if (r.checkedLauncher) {
-        launcher_ = r.launcher;
-        const int interval = launcher_ ? SLOW_MS : IDLE_MS;
-        if (slow_->interval() != interval) slow_->setInterval(interval);
-    }
+    launcher_ = r.launcher;
+    const int interval = launcher_ ? SLOW_MS : IDLE_MS;
+    if (slow_->interval() != interval) slow_->setInterval(interval);
     if (!r.checkedGames) { retune(); return; }
     for (auto it = r.games.cbegin(); it != r.games.cend(); ++it) {
         Game &g = games_[it.key()];
