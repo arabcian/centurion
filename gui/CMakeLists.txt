@@ -334,6 +334,18 @@ install(FILES data/centurion-autostart.desktop DESTINATION ${CMAKE_INSTALL_FULL_
         RENAME centurion.desktop)
 install(FILES data/centurion.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 
+# HC23 process samples while the user is logged in, with or without the window (Qt Core only, user rights).
+add_executable(centurion-health-collector src/healthcollector.cpp src/healthcenter.cpp src/healthcenter_incidents.cpp
+    src/healthcenter_power.cpp src/healthcenter_system.cpp src/flightrec.cpp src/diagreport.cpp src/diagsources.cpp
+    src/advanceddiagnostics.cpp src/evidencereports.cpp src/componentreports.cpp src/systemdiagnostics.cpp
+    src/diagnostictools.cpp src/eventinfo.cpp src/distroprofile.cpp src/sleepadvice.cpp src/coevidence.cpp
+    src/costrategy.cpp src/consolelog.cpp)
+target_link_libraries(centurion-health-collector PRIVATE Qt6::Core)
+target_compile_definitions(centurion-health-collector PRIVATE QT_NO_KEYWORDS)
+target_compile_options(centurion-health-collector PRIVATE -Wall -Wextra -Wpedantic)
+install(TARGETS centurion-health-collector RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES data/centurion-health-collector.desktop DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/xdg/autostart)
+
 # GUI unit tests (64-bit editor path). Off by default; ctest runs them.
 option(CENTURION_BUILD_TESTS "Build GUI unit tests" OFF)
 if(CENTURION_BUILD_TESTS)

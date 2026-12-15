@@ -36,7 +36,11 @@ power-limits, aer-history (30 boots), driver-bindings (20 boots), sleep-diffs (3
 The existing boot-guard service samples pressure, IRQ and the platform profile every 10 seconds. It keeps six hours
 of pressure samples and 200 profile changes. It records space and inode usage on local filesystems every six hours
 and retains up to 240 snapshots. The GUI supplies pressure and filesystem samples if the service data is unavailable.
-Process RSS and PipeWire samples stay in the GUI session. PipeWire is sampled every five minutes and HC34 shows
+PipeWire samples stay in the GUI session. Process RSS for HC23 is also sampled by
+`centurion-health-collector`, which XDG autostart starts in each desktop session with the user's rights, so the history
+continues while the window is closed. The window and the collector share `hc-rss-history.json` under a lock and save at
+most one sample per nine minutes; `/proc` entries the user cannot read (another user's processes under `hidepid`) are
+skipped, and a reused PID with a new start time is a new process. PipeWire is sampled every five minutes and HC34 shows
 counter increases with nearby CPU pressure and USB audio log messages when available.
 
 HC43 also uses the USB and Thunderbolt inventory taken before suspend by `centurion-sleep-log`. Device groups use

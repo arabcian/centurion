@@ -95,6 +95,7 @@ fi
 %license LICENSE NOTICE
 %doc README.md DISCLAIMER.md docs/HANDBOOK.md docs/TECHNICAL.md docs/AUTOTUNE.md
 %{_bindir}/centurion
+%{_bindir}/centurion-health-collector
 %{_bindir}/nvcurve
 %{_bindir}/centurion-gamemode
 %{_bindir}/centurion-safe-mode
@@ -133,6 +134,7 @@ fi
 %config(noreplace) %{_sysconfdir}/logrotate.d/centurion
 %{_datadir}/icons/hicolor/scalable/apps/centurion.svg
 %{_sysconfdir}/xdg/autostart/centurion.desktop
+%{_sysconfdir}/xdg/autostart/centurion-health-collector.desktop
 %{_datadir}/polkit-1/actions/com.centurion.policy
 %{_datadir}/polkit-1/rules.d/49-centurion.rules
 %{_udevrulesdir}/90-centurion-dgpu.rules

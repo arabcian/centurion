@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QLockFile>
 #include <QMutex>
 #include <QRegularExpression>
 #include <QSet>
@@ -447,6 +448,27 @@ QJsonArray processSample(const QString &root, int top) {
     for (int i = 0; i < std::min<int>(top, int(all.size())); ++i)
         out.append(QJsonObject{{"pid", all[i].pid}, {"start", all[i].start}, {"comm", all[i].comm.left(32)}, {"rss_kb", all[i].rss}});
     return out;
+}
+
+bool sampleProcesses(const QString &boot, qint64 now, const QString &root) {
+    if (boot.isEmpty()) return false;
+    const QString name = QStringLiteral("rss-history");
+    const QString path = storePath(name);
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
+    // The Centurion window and the session collector both write this record: one writer at a time, and a
+    // sample the other one saved less than PROCESS_SAMPLE_SPACING_S ago is enough.
+    QLockFile lock(path + QStringLiteral(".lock"));
+    if (!lock.tryLock()) return false;
+    QJsonObject store = loadStore(name);
+    const QJsonArray samples = store.value(QStringLiteral("samples")).toArray();
+    if (!samples.isEmpty()) {
+        const QJsonObject last = samples.last().toObject();
+        const qint64 age = now - last.value(QStringLiteral("t")).toInteger();
+        if (last.value(QStringLiteral("boot")).toString() == boot.left(8) && age >= 0 && age < PROCESS_SAMPLE_SPACING_S) return false;
+    }
+    appendBounded(store, QStringLiteral("samples"), QJsonObject{{"t", now}, {"boot", boot.left(8)}, {"procs", processSample(root, 20)}}, 144);
+    store.insert(QStringLiteral("schema"), 1);
+    return saveStore(name, store).isEmpty();
 }
 
 QJsonArray fsSample(const QString &root) {

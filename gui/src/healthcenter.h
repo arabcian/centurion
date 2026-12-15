@@ -105,6 +105,11 @@ void sampleAudioErrors(const QString &boot);
 QJsonObject pressureSample(const QString &root = {});
 /// The largest processes by RSS: {pid, start (clock ticks after boot), comm, rss_kb}.
 QJsonArray processSample(const QString &root = {}, int top = 40);
+/// Adds the 20 largest processes to rss-history ({t, boot: first 8 characters, procs}, the newest 144 samples) under
+/// a lock shared by the window and centurion-health-collector. Skipped (false) when the record is locked, unreadable,
+/// or already has a sample of this boot from the last PROCESS_SAMPLE_SPACING_S seconds.
+constexpr qint64 PROCESS_SAMPLE_SPACING_S = 540;
+bool sampleProcesses(const QString &boot, qint64 now, const QString &root = {});
 /// Local, non-network file systems: {mount, type, size, used, inodes, iused}.
 QJsonArray fsSample(const QString &root = {});
 /// PCI and USB devices with their driver: {bus, addr, id, cls, driver}.

@@ -32,12 +32,12 @@ fi
 rm -rf "$PREFIX/libexec/centurion"
 rm -f {/lib64,/usr/lib64,/lib,/usr/lib}/elogind/system-sleep/60-centurion-amdgpu {/usr/lib,/lib}/systemd/system-sleep/centurion-amdgpu
 rm -f {/lib64,/usr/lib64,/lib,/usr/lib}/elogind/system-sleep/40-centurion-sleep-log {/usr/lib,/lib}/systemd/system-sleep/centurion-sleep-log "$PREFIX/bin/centurion-display" "$PREFIX/bin/centurion-export"
-rm -f "$PREFIX/bin/centurion" "$PREFIX/bin/nvcurve" "$PREFIX/bin/centurion-gamemode" "$PREFIX/bin/centurion-intel-uv" "$PREFIX/bin/centurion-autotune" "$PREFIX/bin/centurion-calibrate" "$PREFIX/bin/centurion-netguard" /etc/init.d/centurion-netguard "$UNITDIR/centurion-netguard.service" /etc/init.d/centurion-calibrate-boot "$UNITDIR/centurion-calibrate-boot.service" \
+rm -f "$PREFIX/bin/centurion" "$PREFIX/bin/centurion-health-collector" "$PREFIX/bin/nvcurve" "$PREFIX/bin/centurion-gamemode" "$PREFIX/bin/centurion-intel-uv" "$PREFIX/bin/centurion-autotune" "$PREFIX/bin/centurion-calibrate" "$PREFIX/bin/centurion-netguard" /etc/init.d/centurion-netguard "$UNITDIR/centurion-netguard.service" /etc/init.d/centurion-calibrate-boot "$UNITDIR/centurion-calibrate-boot.service" \
       /etc/init.d/centurion-tune /etc/init.d/centurion-intel-uv /etc/init.d/centurion-intel-uv-daemon /etc/init.d/centurion-boot-guard {/lib64,/usr/lib64,/lib,/usr/lib}/elogind/system-sleep/50-centurion-intel-uv \
       "$PREFIX/share/applications/centurion.desktop" \
       "$PREFIX/share/icons/hicolor/scalable/apps/centurion.svg" \
       "$PREFIX/share/polkit-1/actions/com.centurion.policy" \
-      /etc/xdg/autostart/centurion.desktop \
+      /etc/xdg/autostart/centurion.desktop /etc/xdg/autostart/centurion-health-collector.desktop \
       /etc/polkit-1/rules.d/49-centurion.rules /etc/init.d/nvcurve-autoload
 rm -f "${UDEVDIR:-$PREFIX/lib/udev/rules.d}/70-centurion-lighting.rules" "${UDEVDIR:-$PREFIX/lib/udev/rules.d}/90-centurion-dgpu.rules"
 command -v udevadm >/dev/null && udevadm control --reload 2>/dev/null || true

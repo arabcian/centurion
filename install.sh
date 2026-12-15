@@ -22,6 +22,7 @@
 #
 # Layout:
 #   /usr/bin/centurion                   GUI (Qt6)
+#   /usr/bin/centurion-health-collector  HC23 process sampler, XDG autostart in each desktop session (user rights)
 #   /usr/bin/nvcurve                                nvcurve CLI (Rust)
 #   /usr/bin/centurion-gamemode                           Lutris/Steam game-mode hook (runs as the user)
 #   /usr/bin/centurion-netguard                           network guard daemon (IP blacklist, Wine/.exe guard, connection log)

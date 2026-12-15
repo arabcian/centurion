@@ -33,10 +33,7 @@ void work(const Job &job) {
         hc::saveStore(QStringLiteral("pressure-ring"), store);
     }
     if (job.processes) {
-        QJsonObject rss = hc::loadStore(QStringLiteral("rss-history"));
-        hc::appendBounded(rss, QStringLiteral("samples"), QJsonObject{{"t", now}, {"boot", boot.left(8)}, {"procs", hc::processSample({}, 20)}}, 144);
-        rss.insert(QStringLiteral("schema"), 1);
-        hc::saveStore(QStringLiteral("rss-history"), rss);
+        hc::sampleProcesses(boot, now);
         // Power limits: a change is recorded with what changed.
         QJsonObject limits = hc::loadStore(QStringLiteral("power-limits"));
         QJsonObject sample = hc::powerLimitsSample();

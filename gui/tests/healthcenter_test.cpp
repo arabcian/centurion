@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -257,6 +258,31 @@ int main(int argc, char **argv) {
         CHECK(p.at(0).toObject().value(QStringLiteral("rss_kb")).toInteger() == 2560 * pageKiB);
         CHECK(p.at(1).toObject().value(QStringLiteral("comm")).toString() == QStringLiteral("odd) name"));
         CHECK(p.at(1).toObject().value(QStringLiteral("start")).toInteger() == 777);
+
+        // The window and centurion-health-collector share rss-history: a lock, and one sample per 9 minutes.
+        const QString path = hc::storePath(QStringLiteral("rss-history"));
+        QFile::remove(path);
+        const auto count = [] { return hc::loadStore(QStringLiteral("rss-history")).value(QStringLiteral("samples")).toArray().size(); };
+        CHECK(!hc::sampleProcesses(QString(), now, proc));
+        CHECK(hc::sampleProcesses(bootA, now, proc) && count() == 1);
+        const QJsonObject first = hc::loadStore(QStringLiteral("rss-history")).value(QStringLiteral("samples")).toArray().first().toObject();
+        CHECK(first.value(QStringLiteral("t")).toInteger() == now && first.value(QStringLiteral("boot")).toString() == bootA.left(8));
+        CHECK(first.value(QStringLiteral("procs")).toArray() == p);
+        CHECK(!hc::sampleProcesses(bootA, now + 300, proc) && count() == 1);   // the other writer's sample is recent
+        CHECK(hc::sampleProcesses(bootA, now + hc::PROCESS_SAMPLE_SPACING_S, proc) && count() == 2);
+        CHECK(hc::sampleProcesses(bootB, now + hc::PROCESS_SAMPLE_SPACING_S + 1, proc) && count() == 3);  // a new boot
+        CHECK(hc::sampleProcesses(bootB, now - 3600, proc) && count() == 4);   // the clock went back: not a recent sample
+        {
+            QLockFile held(path + QStringLiteral(".lock"));
+            CHECK(held.tryLock());
+            CHECK(!hc::sampleProcesses(bootB, now + 7200, proc) && count() == 4);
+        }
+        CHECK(hc::sampleProcesses(bootB, now + 7200, proc) && count() == 5);
+        put(QString(), path, "{ not json");
+        CHECK(!hc::sampleProcesses(bootB, now + 9000, proc));
+        QFile damaged(path);
+        CHECK(damaged.open(QIODevice::ReadOnly) && damaged.readAll() == "{ not json");
+        QFile::remove(path);
     }
 
     // Feature 21: a system-wide kill and a cgroup kill told apart.
