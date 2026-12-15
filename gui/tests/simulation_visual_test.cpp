@@ -67,7 +67,9 @@ int main(int argc,char **argv) {
     if(qEnvironmentVariableIsSet("CENTURION_VISUAL_REQUIRE_BASELINES")) CHECK(!baseline.isEmpty() && QDir(baseline).exists());
     const QStringList ids{QStringLiteral("graphite"),QStringLiteral("pastel-mint-cream"),QStringLiteral("oled-black"),QStringLiteral("gruvbox")};
     CHECK(theme::saveUiMode(mode==QStringLiteral("experimental"))); CHECK(theme::saveCompactDensity(true));
-    CHECK(theme::saveTheme(ids.first())); theme::load();theme::apply(app);
+    // Start from the last palette: re-applying the active one is a deliberate no-op,
+    // so every loop iteration below must request a different palette.
+    CHECK(theme::saveTheme(ids.last())); theme::load();theme::apply(app);
     std::unique_ptr<QWidget> root(simulation::makeWorkspace(app));
     root->show();app.processEvents();
     auto *picker=root->findChild<QComboBox*>(QStringLiteral("fixturePicker"));
@@ -97,6 +99,7 @@ int main(int argc,char **argv) {
         CHECK(signaled==initialRevision+quint64(i)+1);
     }
     CHECK(!theme::applyLivePalette(app,QStringLiteral("no-such-palette")) && theme::revision()==initialRevision+20);
+    CHECK(theme::applyLivePalette(app,ids.last()) && theme::revision()==initialRevision+20 && signaled==initialRevision+20);
     CHECK(!theme::restartRequested());
     tabs->setCurrentIndex(1);
     const auto diagnosticText=diagnostics->toPlainText();
