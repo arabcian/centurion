@@ -50,6 +50,7 @@ class NetPage : public QWidget {
 public:
     /// `blockLog` reads and watches the block log; it outlives the page.
     explicit NetPage(class BlockLog *blockLog, QWidget *parent = nullptr);
+    ~NetPage() override;
 
 protected:
     void showEvent(QShowEvent *e) override;

@@ -1194,6 +1194,15 @@ void NetPage::poll() {
     }
 }
 
+NetPage::~NetPage() {
+    // runUser's helpers are children; ~QWidget would destroy them after this destructor,
+    // and ~QProcess emits finished(), whose callbacks touch members that are gone by then.
+    for (QProcess *p : findChildren<QProcess *>(Qt::FindDirectChildrenOnly)) {
+        disconnect(p, nullptr, this, nullptr);
+        delete p;
+    }
+}
+
 void NetPage::runUser(const QJsonObject &req, std::function<void(const QJsonObject &)> cb, int timeoutMs) {
     if (!QFileInfo(helper()).isExecutable()) { status_->setText(QStringLiteral("netguard-helper is not installed.")); cb({}); return; }
     auto *p = new QProcess(this);
