@@ -1758,7 +1758,7 @@ void NvidiaTab::updateClock(bool probe) {
     const unsigned clock = nvml_->clock(0).value_or(0);
     clock_->setText(clock ? QStringLiteral("Clock: %1 MHz").arg(clock) : QStringLiteral("Clock: — MHz"));
     if (!liveButton_->isChecked()) return;
-    if (probe && clock && voltageFailures_ < 2 && QFileInfo::exists("/usr/bin/nvidia-smi")) {
+    if (probe && clock && voltageFailures_ < 2 && !voltageTool().isEmpty()) {
         readVoltage();
         if (voltageJob_ && !liveLabel_->text().isEmpty()) return;
     }
@@ -1846,6 +1846,7 @@ void NvidiaTab::showCoverageHistory() {
 void NvidiaTab::readVoltage() {
     if (voltageJob_) return;
     auto *job = voltageJob_ = new QProcess(this);
+    consolelog::watch(voltageJob_);
     QElapsedTimer started;
     started.start();
     auto finish = [this,job,started](bool ok) {
@@ -1872,13 +1873,19 @@ void NvidiaTab::readVoltage() {
         if (e == QProcess::FailedToStart) finish(false);
     });
     QTimer::singleShot(1400, job, [job] { if (job->state() != QProcess::NotRunning) job->kill(); });
-    job->start("/usr/bin/nvidia-smi", {"-i",nvml_->uuid(),"-q","-d","VOLTAGE"});
+    job->start(voltageTool(), {"-i",nvml_->uuid(),"-q","-d","VOLTAGE"});
+}
+
+QString NvidiaTab::voltageTool() const {
+    for (const auto &path : voltageTools_) if (QFileInfo(path).isExecutable()) return path;
+    return {};
 }
 
 void NvidiaTab::probeClock() {
     if (clockJob_ || busy_ || !isVisible()) return;
     if (!nvml_ || nvml_->uuid().isEmpty()) { probeResult_->setText(tr("GPU unavailable")); return; }
     auto *job = clockJob_ = new QProcess(this);
+    consolelog::watch(clockJob_);
     probeBtn_->setEnabled(false);
     probeResult_->setText(tr("Sampling…"));
     auto finish = [this,job](int code) {
