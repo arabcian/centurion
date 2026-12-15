@@ -15,7 +15,7 @@
 //!
 //! See bootguard.rs for the state machine.
 
-use centurion_helpers::{bootguard, flight};
+use centurion_helpers::{bootguard, flight, health_history};
 use std::time::{Duration, Instant};
 
 fn fail(e: String) -> i32 { eprintln!("centurion-boot-guard: {e}"); 2 }
@@ -59,11 +59,16 @@ fn watch() -> i32 {
     let mut disarmed = bootguard::read()["state"] != "armed";
     let mut rec = flight::Recorder::open();
     if rec.is_none() { eprintln!("centurion-boot-guard: flight recorder unavailable"); }
+    let mut health = health_history::Recorder::open();
+    let mut next_flight = Instant::now();
     let mut disarm_at = Instant::now() + Duration::from_secs(bootguard::WINDOW_SECS);
     loop {
-        if let Some(r) = rec.as_mut() { r.sample(); }
-        // Re-read every time (a 64-byte file): a change in Health applies from the next sample.
         let interval = Duration::from_secs(flight::interval());
+        if Instant::now() >= next_flight {
+            if let Some(r) = rec.as_mut() { r.sample(); }
+            next_flight = Instant::now() + interval;
+        }
+        if let Some(history) = health.as_mut() { history.sample_if_due(); }
         let now = Instant::now();
         if !disarmed && now >= disarm_at {
             match bootguard::disarm() {
@@ -73,11 +78,10 @@ fn watch() -> i32 {
         }
         // Stay up until the service is stopped: SIGTERM at shutdown is how a clean end of this
         // boot gets recorded (for the GUI's login guard). Without a recorder nothing wakes it.
-        let wait = match (disarmed, rec.is_some()) {
-            (false, _) => interval.min(disarm_at.saturating_duration_since(now)),
-            (true, true) => interval,
-            (true, false) => Duration::from_secs(86_400),
-        };
+        let mut wait = Duration::from_secs(86_400);
+        if !disarmed { wait = wait.min(disarm_at.saturating_duration_since(now)); }
+        if rec.is_some() { wait = wait.min(next_flight.saturating_duration_since(now)); }
+        if let Some(history) = &health { wait = wait.min(history.wait()); }
         let ts = libc::timespec { tv_sec: wait.as_secs() as libc::time_t, tv_nsec: wait.subsec_nanos() as libc::c_long };
         if unsafe { libc::sigtimedwait(&set, std::ptr::null_mut(), &ts) } > 0 { break; }
     }

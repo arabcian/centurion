@@ -26,6 +26,11 @@ inline QList<QJsonValue> newestFirst(const QJsonArray &a) {
     for (qsizetype i = a.size(); i-- > 0;) out << a.at(i);
     return out;
 }
+/// The boot guard already keeps a pressure ring or filesystem history for this machine.
+bool systemPressureFresh(qint64 now);
+bool systemFilesystemsFresh(qint64 now);
+/// Reading a sleeping or unverified GPU's hwmon attributes can trigger runtime resume.
+bool hwmonSafe(const QString &root, const QString &base);
 /// Runs the optional commands a report reads (bounded, with timeouts); a report without one runs none.
 void readCommands(const QString &code, Sources &s);
 /// The run of one command: its stdout, empty when it is missing, failed or timed out.

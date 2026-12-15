@@ -6,8 +6,10 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QLockFile>
 #include <QMap>
 #include <QProcess>
 #include <QRegularExpression>
@@ -15,6 +17,7 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <sys/stat.h>
 
 namespace healthcenter {
 
@@ -35,7 +38,7 @@ QString command(const QString &program, const QStringList &args, int timeoutMs) 
         p.waitForFinished(1000);
         return {};
     }
-    if (p.exitStatus() != QProcess::NormalExit) return {};
+    if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) return {};
     return QString::fromUtf8(p.readAllStandardOutput().left(1 << 20));
 }
 
@@ -45,11 +48,66 @@ static const QStringList &serviceUnits() {
     return units;
 }
 
+static bool kscreenSafe(const QString &root) {
+    for (const QString &device : dirs(root, QStringLiteral("/sys/bus/pci/devices"))) {
+        const QString pci = QStringLiteral("/sys/bus/pci/devices/") + device;
+        if (rd(root, pci + QStringLiteral("/vendor"), 20) == QStringLiteral("0x10de")
+            && rd(root, pci + QStringLiteral("/class"), 20).startsWith(QStringLiteral("0x03"))
+            && rd(root, pci + QStringLiteral("/power/runtime_status"), 20) != QStringLiteral("active"))
+            return false;
+    }
+    return true;
+}
+
+static QString readPipeWireTop() {
+    return command(QStringLiteral("pw-top"), {QStringLiteral("-b"), QStringLiteral("-n"), QStringLiteral("2")}, 5000);
+}
+
+static QString recentEarlyoomLog(const QString &root) {
+    for (const QString &name : {QStringLiteral("earlyoom.log"), QStringLiteral("messages"), QStringLiteral("syslog")}) {
+        const QString path = root + QStringLiteral("/var/log/") + name;
+        if (!QFileInfo(path).isFile()) continue;
+        QFile log(path);
+        if (!log.open(QIODevice::ReadOnly)) continue;
+        const qint64 start = std::max<qint64>(0, log.size() - (256 << 10));
+        if (!log.seek(start)) continue;
+        QStringList lines;
+        auto tail = log.read(256 << 10);
+        if (start) tail.remove(0, tail.indexOf('\n') + 1);
+        for (const QString &line : QString::fromUtf8(tail).split(QLatin1Char('\n')))
+            if (line.contains(QStringLiteral("sending SIG"))
+                && (name == QStringLiteral("earlyoom.log") || line.contains(QStringLiteral("earlyoom"))))
+                lines << line;
+        if (!lines.isEmpty()) return lines.mid(std::max<qsizetype>(0, lines.size() - 200)).join(QLatin1Char('\n'));
+    }
+    return {};
+}
+
 void readCommands(const QString &code, Sources &s) {
     const bool all = code.isEmpty();
-    if (all || code == QStringLiteral("HC30")) s.commands.insert(QStringLiteral("kscreen-doctor"), command(QStringLiteral("kscreen-doctor"), {QStringLiteral("-j")}));
-    if (all || code == QStringLiteral("HC34")) s.commands.insert(QStringLiteral("pw-top"), command(QStringLiteral("pw-top"), {QStringLiteral("-b"), QStringLiteral("-n"), QStringLiteral("2")}, 5000));
-    if ((all || code == QStringLiteral("HC36")) && QFileInfo::exists(QStringLiteral("/run/systemd/system")))
+    if (all || code == QStringLiteral("HC30")) {
+        if (kscreenSafe(s.root))
+            s.commands.insert(QStringLiteral("kscreen-doctor"), command(QStringLiteral("kscreen-doctor"), {QStringLiteral("-j")}));
+        else
+            s.commands.insert(QStringLiteral("kscreen-skipped"), QStringLiteral("dgpu"));
+    }
+    if (all || code == QStringLiteral("HC34")) s.commands.insert(QStringLiteral("pw-top"), readPipeWireTop());
+    const bool systemd = QFileInfo::exists(s.root + QStringLiteral("/run/systemd/system"));
+    if (all || code == QStringLiteral("HC17")) {
+        if (systemd)
+            s.commands.insert(QStringLiteral("power-systemd"), command(QStringLiteral("systemctl"),
+                {QStringLiteral("list-units"), QStringLiteral("--type=service"), QStringLiteral("--all"),
+                 QStringLiteral("--no-legend"), QStringLiteral("--plain"), QStringLiteral("--no-pager")}));
+        else if (QFileInfo::exists(s.root + QStringLiteral("/run/openrc")))
+            s.commands.insert(QStringLiteral("power-openrc"), command(QStringLiteral("rc-status"), {QStringLiteral("-s"), QStringLiteral("-C")}));
+    }
+    if (all || code == QStringLiteral("HC21")) {
+        s.commands.insert(QStringLiteral("oom-journal"), command(QStringLiteral("journalctl"),
+            {QStringLiteral("--quiet"), QStringLiteral("--no-pager"), QStringLiteral("-o"), QStringLiteral("json"),
+             QStringLiteral("-n"), QStringLiteral("200"), QStringLiteral("-t"), QStringLiteral("systemd-oomd"), QStringLiteral("-t"), QStringLiteral("earlyoom")}));
+        s.commands.insert(QStringLiteral("oom-earlyoom"), recentEarlyoomLog(s.root));
+    }
+    if ((all || code == QStringLiteral("HC36")) && systemd)
         for (const QString &u : serviceUnits())
             s.commands.insert(QStringLiteral("systemctl:") + u,
                               command(QStringLiteral("systemctl"), {QStringLiteral("show"), u + QStringLiteral(".service"),
@@ -129,52 +187,59 @@ static Report driverConsistency(const Sources &src) {
 static Report pressureTimeline(const Sources &src) {
     diag::Report r = make(QStringLiteral("HC20"), tr("RAM, swap, PSI, major page faults and reclaim around stalls and freezes, from the 10-second pressure samples."));
     const QJsonArray ring = pressure(src);
-    if (ring.isEmpty()) { r.add(Level::Unknown, tr("No pressure sample saved yet"), tr("The sampler keeps the last hour while Centurion runs.")); return r; }
+    if (ring.isEmpty()) { r.add(Level::Unknown, tr("No pressure sample saved yet"), tr("Pressure samples are collected by the boot guard or while Centurion runs.")); return r; }
     const qint64 from = ring.first().toObject().value(QStringLiteral("t")).toInteger(), to = ring.last().toObject().value(QStringLiteral("t")).toInteger();
-    // Events in the covered hour that stand for a freeze.
+    // Events in the sampled period that stand for a freeze.
     static const QRegularExpression freeze(QStringLiteral(R"(hung_task|blocked for more than|soft lockup|hard LOCKUP|rcu.*stall|Out of memory|oom-kill)"), QRegularExpression::CaseInsensitiveOption);
     QList<qint64> marks;
     for (const diagsrc::LogLine &l : src.events) {
         const qint64 t = lineTime(l);
-        if (t >= from && t <= to && (l.kind == QStringLiteral("lockup") || l.kind == QStringLiteral("oom"))) marks << t;
+        if (t >= from && t <= to && sameBoot(l.boot, src.currentBoot) && (l.kind == QStringLiteral("lockup") || l.kind == QStringLiteral("oom"))) marks << t;
     }
     for (const diagsrc::LogLine &l : src.kernel) {
         const qint64 t = lineTime(l);
-        if (t >= from && t <= to && freeze.match(l.text).hasMatch()) marks << t;
+        if (t >= from && t <= to && sameBoot(l.boot, src.currentBoot) && freeze.match(l.text).hasMatch()) marks << t;
     }
+    const qint64 centre = marks.isEmpty() ? 0 : *std::max_element(marks.cbegin(), marks.cend());
     diag::Table t;
-    t.title = marks.isEmpty() ? tr("The last hour (every minute)") : tr("Around the stall at %1").arg(when(marks.last()));
+    t.title = centre == 0 ? tr("Sampled period (every minute)") : tr("Around the stall at %1").arg(when(centre));
     t.headers = {tr("Time"), tr("Available"), tr("Swap used"), tr("Memory PSI some / full"), tr("IO PSI full"), tr("Major faults"), tr("Reclaim scans")};
-    const qint64 centre = marks.isEmpty() ? 0 : marks.last();
     QJsonObject prev;
     int shown = 0;
-    double peakFull = 0;
+    double peakFull = std::nan("");
     for (const QJsonValue &v : ring) {
         const QJsonObject o = v.toObject();
         const qint64 ts = o.value(QStringLiteral("t")).toInteger();
-        peakFull = std::max(peakFull, o.value(QStringLiteral("mem_full")).toDouble());
-        const bool near = centre ? std::abs(ts - centre) <= 300 : (shown == 0 || ts - prev.value(QStringLiteral("t")).toInteger() >= 60);
-        if (!near) continue;
+        if (centre && std::abs(ts - centre) > 300) continue;
+        const double full = o.value(QStringLiteral("mem_full")).toDouble(std::nan(""));
+        if (std::isfinite(full)) peakFull = std::isfinite(peakFull) ? std::max(peakFull, full) : full;
+        if (!centre && shown && ts - prev.value(QStringLiteral("t")).toInteger() < 60) continue;
         const auto delta = [&](const char *k) {
-            return prev.isEmpty() || !o.contains(QLatin1String(k)) ? QStringLiteral("—")
-                                                                 : QString::number(qint64(o.value(QLatin1String(k)).toDouble() - prev.value(QLatin1String(k)).toDouble()));
+            const auto key = QLatin1String(k);
+            if (!prev.value(key).isDouble() || !o.value(key).isDouble() || ts - prev.value(QStringLiteral("t")).toInteger() > 120) return QStringLiteral("—");
+            const double change = o.value(key).toDouble() - prev.value(key).toDouble();
+            return change < 0 ? QStringLiteral("—") : QString::number(qint64(change));
         };
-        const double full = o.value(QStringLiteral("mem_full")).toDouble();
-        t.add({QDateTime::fromSecsSinceEpoch(ts).toString(QStringLiteral("HH:mm:ss")), fmt(o.value(QStringLiteral("avail_kb")).toDouble() / 1048576, 1) + QStringLiteral(" GiB"),
-               fmt(o.value(QStringLiteral("swap_used_kb")).toDouble() / 1048576, 1) + QStringLiteral(" GiB"),
-               QStringLiteral("%1 / %2").arg(fmt(o.value(QStringLiteral("mem_some")).toDouble(), 1), fmt(full, 1)), fmt(o.value(QStringLiteral("io_full")).toDouble(), 1),
+        const auto gib = [&](const char *key) {
+            const auto value = o.value(QLatin1String(key));
+            return value.isDouble() ? fmt(value.toDouble() / 1048576, 1) + QStringLiteral(" GiB") : QStringLiteral("—");
+        };
+        t.add({QDateTime::fromSecsSinceEpoch(ts).toString(QStringLiteral("HH:mm:ss")), gib("avail_kb"), gib("swap_used_kb"),
+               QStringLiteral("%1 / %2").arg(fmt(o.value(QStringLiteral("mem_some")).toDouble(std::nan("")), 1), fmt(full, 1)),
+               fmt(o.value(QStringLiteral("io_full")).toDouble(std::nan("")), 1),
                delta("pgmajfault"), delta("pgscan")}, full >= 10 ? Level::Review : Level::Info);
         prev = o;
         ++shown;
     }
     r.tables << t;
-    if (peakFull >= 10)
-        r.add(Level::Review, tr("All tasks stalled on memory up to %1 % of the time in the covered hour").arg(fmt(peakFull, 0)),
+    if (!std::isfinite(peakFull)) r.add(Level::Unknown, tr("Memory PSI was unavailable in the selected period"));
+    else if (peakFull >= 10)
+        r.add(Level::Review, tr("All tasks stalled on memory up to %1 % of the time in the sampled period").arg(fmt(peakFull, 0)),
               tr("Memory PSI \"full\" above 10 % feels like a freeze: the system waits for reclaim and swap."),
               tr("Close the largest programs (Memory leak suspects, HC23), or add zram or swap."));
     else if (!marks.isEmpty()) r.add(Level::Info, tr("Memory pressure was low around the stall"), tr("The stall at %1 is not explained by memory; see Storage stalls (HC25).").arg(when(centre)));
-    else r.add(Level::Ok, tr("No memory stall in the covered hour"), tr("%1 – %2.").arg(when(from), when(to)));
-    r.limits << tr("Only the last hour is kept, and only while Centurion runs; an older freeze shows no samples.");
+    else r.add(Level::Ok, tr("No memory stall in the sampled period"), tr("%1 – %2.").arg(when(from), when(to)));
+    r.limits << tr("The boot guard keeps up to six hours of pressure data. Without it, Centurion keeps one hour while its window is open.");
     return r;
 }
 
@@ -185,19 +250,56 @@ static Report oomScope(const Sources &src) {
     diag::Table t;
     t.title = tr("Kills");
     t.headers = {tr("When"), tr("Scope"), tr("Process"), tr("Resident memory")};
-    QHash<QString, QString> scope;  // pid → scope
-    int system = 0, cgroup = 0;
+    QHash<QString, QString> scope;  // boot and pid → scope
+    int system = 0, cgroup = 0, userspace = 0;
+    const auto scopeKey = [](const QString &boot, const QString &pid) { return boot + QLatin1Char('/') + pid; };
     for (const diagsrc::LogLine &l : src.kernel) {
         if (const auto m = constraint.match(l.text); m.hasMatch()) {
             const bool memcg = m.captured(1) == QStringLiteral("CONSTRAINT_MEMCG");
-            scope.insert(m.captured(4), memcg ? tr("cgroup limit: %1").arg(m.captured(2).isEmpty() ? tr("(unknown)") : m.captured(2)) : tr("whole system"));
+            scope.insert(scopeKey(l.boot, m.captured(4)), memcg ? tr("cgroup limit: %1").arg(m.captured(2).isEmpty() ? tr("(unknown)") : m.captured(2)) : tr("whole system"));
         }
         if (const auto m = killed.match(l.text); m.hasMatch()) {
-            const bool memcg = l.text.startsWith(QStringLiteral("Memory cgroup")) || scope.value(m.captured(1)).startsWith(tr("cgroup limit"));
-            const QString sc = scope.value(m.captured(1), memcg ? tr("cgroup limit") : tr("whole system"));
+            const QString savedScope = scope.take(scopeKey(l.boot, m.captured(1)));
+            const bool memcg = l.text.startsWith(QStringLiteral("Memory cgroup")) || savedScope.startsWith(tr("cgroup limit"));
+            const QString sc = savedScope.isEmpty() ? (memcg ? tr("cgroup limit") : tr("whole system")) : savedScope;
             (memcg ? cgroup : system)++;
             t.add({l.time, sc, QStringLiteral("%1 (%2)").arg(m.captured(2), m.captured(1)), fmt(m.captured(3).toDouble() / 1024, 0) + QStringLiteral(" MiB")},
                   memcg ? Level::Info : Level::Review);
+        }
+    }
+    static const QRegularExpression oomd(QStringLiteral(R"(^Killed (.+?) due to (?:memory pressure|memory used|swap used)\b)"));
+    static const QRegularExpression earlyoom(QStringLiteral(R"hc(sending (SIGTERM|SIGKILL) to process (\d+) uid \d+ "([^"]+)".*?VmRSS (\d+) MiB)hc"));
+    const auto addEarlyoom = [&](const QString &time, const QRegularExpressionMatch &m) {
+        t.add({time, tr("earlyoom: %1 sent").arg(m.captured(1)), QStringLiteral("%1 (%2)").arg(m.captured(3), m.captured(2)),
+               m.captured(4) + QStringLiteral(" MiB")}, Level::Review);
+        ++userspace;
+    };
+    bool earlyoomJournal = false;
+    for (const QString &line : src.commands.value(QStringLiteral("oom-journal")).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+        const auto entry = QJsonDocument::fromJson(line.toUtf8()).object();
+        const QString service = entry.value(QStringLiteral("SYSLOG_IDENTIFIER")).toString();
+        const QString message = entry.value(QStringLiteral("MESSAGE")).toString();
+        const qint64 stamp = entry.value(QStringLiteral("__REALTIME_TIMESTAMP")).toString().toLongLong() / 1000000;
+        const QString time = stamp > 0 ? when(stamp) : QStringLiteral("—");
+        if (service == QStringLiteral("systemd-oomd")) {
+            if (const auto m = oomd.match(message); m.hasMatch()) {
+                t.add({time, tr("systemd-oomd cgroup kill"), m.captured(1), QStringLiteral("—")}, Level::Review);
+                ++userspace;
+            }
+        } else if (service == QStringLiteral("earlyoom")) {
+            if (const auto m = earlyoom.match(message); m.hasMatch()) {
+                addEarlyoom(time, m);
+                earlyoomJournal = true;
+            }
+        }
+    }
+    if (!earlyoomJournal) {
+        for (const QString &line : src.commands.value(QStringLiteral("oom-earlyoom")).split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+            if (const auto m = earlyoom.match(line); m.hasMatch()) {
+                const auto service = line.indexOf(QStringLiteral("earlyoom"));
+                const QString time = service > 0 ? line.left(service).simplified().section(QLatin1Char(' '), 0, 2) : QStringLiteral("—");
+                addEarlyoom(time, m);
+            }
         }
     }
     int events = 0;
@@ -207,8 +309,13 @@ static Report oomScope(const Sources &src) {
                       tr("See the memory pressure timeline (HC20) and the leak suspects (HC23)."));
     if (cgroup) r.add(Level::Info, tr("%1 kill(s) were a cgroup reaching its own limit").arg(cgroup),
                       tr("The rest of the system had memory; a container, a systemd unit or a browser sandbox has a limit set."));
-    if (!system && !cgroup) r.add(events ? Level::Unknown : Level::Ok, events ? tr("%1 OOM event(s), but their kernel lines are not saved").arg(events) : tr("No out-of-memory kill in the saved kernel log"));
-    r.limits << tr("A kill by systemd-oomd or earlyoom is in the journal, not in the kernel log, and is not shown here.");
+    if (userspace) r.add(Level::Review, tr("%1 memory pressure action(s) by userspace OOM managers").arg(userspace));
+    if (!system && !cgroup) {
+        if (events) r.add(Level::Unknown, tr("%1 OOM event(s), but their kernel lines are not saved").arg(events));
+        else if (src.kernel.isEmpty()) r.add(Level::Unknown, tr("No readable kernel log for the OOM check"));
+        else if (!userspace) r.add(Level::Ok, tr("No out-of-memory kill in the saved kernel log"));
+    }
+    r.limits << tr("Userspace coverage is limited to recent readable journal entries and earlyoom log messages.");
     return r;
 }
 
@@ -568,10 +675,15 @@ static Report display(const Sources &src) {
     for (const QString &c : dirs(root, QStringLiteral("/sys/class/drm"), QStringLiteral("card*-*"))) {
         const QString base = QStringLiteral("/sys/class/drm/") + c;
         const QString status = rd(root, base + QStringLiteral("/status"), 20);
-        const qint64 edid = QFileInfo(root + base + QStringLiteral("/edid")).size();
+        QFile edid(root + base + QStringLiteral("/edid"));
+        const bool connected = status == QStringLiteral("connected");
+        // A DRM sysfs attribute can report size zero while exposing a cached EDID.
+        const bool edidReadable = connected && edid.open(QIODevice::ReadOnly) && edid.read(8).size() == 8;
         const int modes = int(rd(root, base + QStringLiteral("/modes"), 16384).split(QLatin1Char('\n'), Qt::SkipEmptyParts).size());
-        hw.add({c, status, rd(root, base + QStringLiteral("/enabled"), 20), status == QStringLiteral("connected") ? (edid > 0 ? tr("present") : tr("unreadable")) : QString(),
-                QString::number(modes)}, status == QStringLiteral("connected") && edid == 0 ? Level::Review : Level::Info);
+        hw.add({c, status, rd(root, base + QStringLiteral("/enabled"), 20), connected ? (edidReadable ? tr("present") : tr("unreadable")) : QString(),
+                QString::number(modes)}, connected && !edidReadable ? Level::Review : Level::Info);
+        if (connected && !edidReadable)
+            r.add(Level::Unknown, tr("EDID could not be read for %1").arg(c));
     }
     r.tables << hw;
     diag::Table s;
@@ -581,9 +693,12 @@ static Report display(const Sources &src) {
     s.add({tr("Desktop"), qEnvironmentVariable("XDG_CURRENT_DESKTOP", tr("unknown"))});
     const QString modeset = rd(root, QStringLiteral("/sys/module/nvidia_drm/parameters/modeset"), 10), fbdev = rd(root, QStringLiteral("/sys/module/nvidia_drm/parameters/fbdev"), 10);
     if (!rd(root, QStringLiteral("/sys/module/nvidia/version"), 40).isEmpty()) {
-        s.add({tr("NVIDIA modeset"), modeset}, modeset == QStringLiteral("Y") ? Level::Ok : Level::Attention);
+        s.add({tr("NVIDIA modeset"), modeset.isEmpty() ? tr("unknown") : modeset},
+              modeset == QStringLiteral("Y") ? Level::Ok : modeset == QStringLiteral("N") ? Level::Attention : Level::Unknown);
+        if (modeset.isEmpty() && qEnvironmentVariable("XDG_SESSION_TYPE") == QStringLiteral("wayland"))
+            r.add(Level::Unknown, tr("The NVIDIA modeset parameter could not be read"));
         if (!fbdev.isEmpty()) s.add({tr("NVIDIA fbdev"), fbdev});
-        if (modeset != QStringLiteral("Y") && qEnvironmentVariable("XDG_SESSION_TYPE") == QStringLiteral("wayland"))
+        if (modeset == QStringLiteral("N") && qEnvironmentVariable("XDG_SESSION_TYPE") == QStringLiteral("wayland"))
             r.add(Level::Attention, tr("Wayland runs with NVIDIA modeset off"), tr("Wayland needs nvidia_drm.modeset=1; outputs on the NVIDIA GPU stay dark or fall back."),
                   tr("Add nvidia_drm.modeset=1 to the boot parameters."));
     }
@@ -592,9 +707,15 @@ static Report display(const Sources &src) {
     diag::Table o;
     o.title = tr("Outputs in the session (KWin)");
     o.headers = {tr("Output"), tr("Enabled"), tr("Mode"), tr("HDR"), tr("VRR"), tr("Scale")};
+    bool complete = true;
     for (const QJsonValue &v : outputs) {
         const QJsonObject x = v.toObject();
-        if (!x.value(QStringLiteral("connected")).toBool()) continue;
+        const QJsonValue connected = x.value(QStringLiteral("connected"));
+        if (!connected.isBool()) complete = false;
+        if (!connected.toBool()) continue;
+        const QString name = x.value(QStringLiteral("name")).toString();
+        const QJsonValue enabled = x.value(QStringLiteral("enabled"));
+        const QJsonValue hdr = x.value(QStringLiteral("hdr"));
         const QString cur = x.value(QStringLiteral("currentModeId")).toString();
         QString mode;
         for (const QJsonValue &m : x.value(QStringLiteral("modes")).toArray())
@@ -602,14 +723,23 @@ static Report display(const Sources &src) {
                 const QJsonObject size = m.toObject().value(QStringLiteral("size")).toObject();
                 mode = QStringLiteral("%1×%2 @ %3 Hz").arg(size.value(QStringLiteral("width")).toInt()).arg(size.value(QStringLiteral("height")).toInt()).arg(fmt(m.toObject().value(QStringLiteral("refreshRate")).toDouble(), 0));
             }
-        const QString hdr = x.contains(QStringLiteral("hdr")) ? (x.value(QStringLiteral("hdr")).toBool() ? tr("on") : tr("off")) : tr("not supported");
+        const QString hdrText = hdr.isUndefined() ? tr("not supported") : hdr.isBool() ? (hdr.toBool() ? tr("on") : tr("off")) : tr("unknown");
         const QJsonValue vrr = x.value(QStringLiteral("vrrPolicy"));
-        const QString vrrText = vrr.isUndefined() ? tr("unknown") : vrr.toInt() == 0 ? tr("never") : vrr.toInt() == 1 ? tr("always") : tr("automatic");
-        o.add({x.value(QStringLiteral("name")).toString(), x.value(QStringLiteral("enabled")).toBool() ? tr("yes") : tr("no"), mode, hdr, vrrText,
-               fmt(x.value(QStringLiteral("scale")).toDouble(), 2)});
+        const int policy = vrr.toInt(-1);
+        const QString vrrText = vrr.isUndefined() ? tr("not supported") : policy == 0 ? tr("never") : policy == 1 ? tr("always")
+                                                                             : policy == 2 ? tr("automatic") : tr("unknown");
+        if (name.isEmpty() || (!enabled.isBool() && mode.isEmpty()) || (enabled.toBool() && mode.isEmpty())
+            || (!vrr.isUndefined() && (policy < 0 || policy > 2)) || (!hdr.isUndefined() && !hdr.isBool()))
+            complete = false;
+        const QString enabledText = enabled.isBool() ? (enabled.toBool() ? tr("yes") : tr("no")) : mode.isEmpty() ? tr("unknown") : tr("yes");
+        o.add({name, enabledText, mode, hdrText, vrrText, fmt(x.value(QStringLiteral("scale")).toDouble(std::nan("")), 2)});
     }
     if (!o.rows.isEmpty()) r.tables << o;
-    else r.limits << tr("kscreen-doctor is not available or gave no output; the session's HDR and VRR state is unknown.");
+    if (src.commands.contains(QStringLiteral("kscreen-skipped")))
+        r.add(Level::Unknown, tr("The session check was skipped to keep the NVIDIA GPU asleep"));
+    else if (o.rows.isEmpty() || !complete)
+        r.add(Level::Unknown, tr("The display session could not be read completely"),
+              tr("kscreen-doctor is not available or gave no output; the session's HDR and VRR state is unknown."));
     r.tables << s;
     int dark = 0;
     for (int i = 0; i < hw.rows.size(); ++i) if (hw.rows[i].at(1) == QStringLiteral("connected") && hw.rows[i].at(2) == QStringLiteral("disabled")) ++dark;
@@ -718,12 +848,13 @@ static Report irqLatency(const Sources &src) {
     for (int i = 1; i < ring.size(); ++i) {
         const QJsonObject a = ring.at(i - 1).toObject(), b = ring.at(i).toObject();
         const double dt = b.value(QStringLiteral("t")).toDouble() - a.value(QStringLiteral("t")).toDouble();
-        if (dt <= 0 || dt > 60) continue;
+        if (dt <= 0 || dt > 60 || !a.value(QStringLiteral("softirq")).isDouble() || !b.value(QStringLiteral("softirq")).isDouble()
+            || !a.value(QStringLiteral("irq")).isDouble() || !b.value(QStringLiteral("irq")).isDouble()) continue;
         const double soft = (b.value(QStringLiteral("softirq")).toDouble() - a.value(QStringLiteral("softirq")).toDouble()) / dt;
         const double irq = (b.value(QStringLiteral("irq")).toDouble() - a.value(QStringLiteral("irq")).toDouble()) / dt;
         if (soft < 0 || irq < 0) continue;
         softRates << soft;
-        all << Spike{b.value(QStringLiteral("t")).toInteger(), soft, irq, b.value(QStringLiteral("cpu_some")).toDouble()};
+        all << Spike{b.value(QStringLiteral("t")).toInteger(), soft, irq, b.value(QStringLiteral("cpu_some")).toDouble(std::nan(""))};
     }
     const double med = median(softRates);
     static const QRegularExpression lat(QStringLiteral(R"(hrtimer: interrupt took|perf: interrupt took too long|irq \d+: nobody cared|NOHZ tick-stop error|sched: RT throttling activated|watchdog: BUG: soft lockup)"));
@@ -760,37 +891,113 @@ static Report irqLatency(const Sources &src) {
     if (!warnings.isEmpty()) r.add(Level::Review, tr("%1 kernel latency warning(s) are saved").arg(warnings.size()), warnings.last().text.left(200),
                                    tr("An interrupt storm or a long handler: compare the busiest IRQ above with the device that misbehaves."));
     if (withPressure) r.add(Level::Review, tr("%1 softirq peak(s) came with CPU pressure").arg(withPressure), tr("Interrupt work took CPU time from programs: audio dropouts and stutter fit."));
-    if (ring.isEmpty()) r.add(Level::Unknown, tr("No pressure sample saved yet"));
-    else if (r.findings.isEmpty()) r.add(Level::Ok, tr("No interrupt peak with pressure or latency warning in the covered hour"));
+    if (all.isEmpty()) r.add(Level::Unknown, tr("No comparable interrupt counter samples"));
+    else if (r.findings.isEmpty()) r.add(Level::Ok, tr("No interrupt peak with pressure or latency warning in the sampled period"));
     return r;
+}
+
+struct AudioNode { QString name, quantum, rate; quint32 errors = 0; };
+
+static QMap<quint32, AudioNode> audioNodes(const QString &output, bool &complete) {
+    const QStringList lines = output.split(QLatin1Char('\n'));
+    const QString prefix = QStringLiteral("S ID QUANT RATE WAIT BUSY W/Q B/Q ERR ");
+    bool format = false;
+    qsizetype start = -1;
+    for (qsizetype i = 0; i < lines.size(); ++i) {
+        const QString header = lines.at(i).simplified();
+        if (header == prefix + QStringLiteral("NAME") || header == prefix + QStringLiteral("FORMAT NAME")) {
+            format = header.endsWith(QStringLiteral("FORMAT NAME"));
+            start = i + 1;
+        }
+    }
+    complete = start >= 0;
+    QMap<quint32, AudioNode> nodes;
+    if (!complete) return nodes;
+    static const QRegularExpression row(QStringLiteral(R"(^\s*(?:[A-Za-z!]\s+)?(\d+)\s+(\d+)\s+(\d+)(?:\s+\S+){4}\s+(\d+)( .+)$)"));
+    for (qsizetype i = start; i < lines.size(); ++i) {
+        if (lines.at(i).trimmed().isEmpty()) continue;
+        const auto m = row.match(lines.at(i));
+        bool idOk = false, errOk = false;
+        const quint32 id = m.captured(1).toUInt(&idOk), errors = m.captured(4).toUInt(&errOk);
+        const QString tail = m.captured(5);
+        // With FORMAT, pw-top prints one separator, a 16-character field and another separator.
+        QString name = format && tail.size() > 17 && tail.at(17).isSpace() ? tail.mid(18).trimmed() : tail.trimmed();
+        if (name.startsWith(QStringLiteral("+ ")) || name.startsWith(QStringLiteral("= "))) name = name.mid(2).trimmed();
+        if (!idOk || !errOk || name.isEmpty()) {
+            complete = false;
+            continue;
+        }
+        nodes.insert(id, AudioNode{name, m.captured(2), m.captured(3), errors});
+    }
+    return nodes;
+}
+
+static QString pipeWireSocketId() {
+    const QString runtime = qEnvironmentVariable("PIPEWIRE_RUNTIME_DIR", QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation));
+    const QString remote = qEnvironmentVariable("PIPEWIRE_REMOTE", QStringLiteral("pipewire-0"));
+    if (runtime.isEmpty() || remote.isEmpty()) return {};
+    const QString path = QDir::isAbsolutePath(remote) ? remote : runtime + QLatin1Char('/') + remote;
+    struct stat info{};
+    if (::stat(QFile::encodeName(path).constData(), &info) != 0 || !S_ISSOCK(info.st_mode)) return {};
+    return QStringLiteral("%1:%2:%3:%4").arg(info.st_dev).arg(info.st_ino).arg(info.st_ctim.tv_sec).arg(info.st_ctim.tv_nsec);
+}
+
+void sampleAudioErrors(const QString &boot) {
+    const QString server = pipeWireSocketId();
+    if (server.isEmpty() || boot.isEmpty()) return;
+    bool complete = false;
+    const auto nodes = audioNodes(readPipeWireTop(), complete);
+    if (!complete || nodes.isEmpty() || nodes.size() > 256 || server != pipeWireSocketId()) return;
+
+    const QString storeName = QStringLiteral("audio-errors");
+    const QString path = storePath(storeName);
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return;
+    QLockFile lock(path + QStringLiteral(".lock"));
+    if (!lock.tryLock()) return;
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    QJsonObject store = loadStore(storeName);
+    const QJsonObject last = store.value(QStringLiteral("last")).toObject();
+    const qint64 previous = last.value(QStringLiteral("t")).toInteger();
+    const QJsonObject oldNodes = last.value(QStringLiteral("nodes")).toObject();
+    // Compare the same node in the same running graph. A disappearance, reset, or long gap starts a new baseline.
+    const bool compare = last.value(QStringLiteral("boot")).toString() == boot && last.value(QStringLiteral("server")).toString() == server
+        && now - previous > 0 && now - previous <= 10 * 60;
+    QJsonObject current;
+    QJsonArray changes;
+    int matched = 0;
+    for (auto it = nodes.cbegin(); it != nodes.cend(); ++it) {
+        const QString id = QString::number(it.key());
+        const AudioNode &node = it.value();
+        const QString name = node.name.left(200);
+        current.insert(id, QJsonObject{{"name", name}, {"errors", qint64(node.errors)}});
+        const QJsonObject old = oldNodes.value(id).toObject();
+        const qint64 before = old.value(QStringLiteral("errors")).toInteger(-1);
+        if (!compare || old.value(QStringLiteral("name")).toString() != name || before < 0 || before > node.errors) continue;
+        ++matched;
+        if (before < node.errors && changes.size() < 64)
+            changes.append(QJsonObject{{"name", name}, {"errors", node.errors - before}});
+    }
+    if (matched)
+        appendBounded(store, QStringLiteral("samples"), QJsonObject{{"from", previous}, {"t", now}, {"boot", boot}, {"changes", changes}}, 288);
+    store.insert(QStringLiteral("schema"), 1);
+    store.insert(QStringLiteral("last"), QJsonObject{{"t", now}, {"boot", boot}, {"server", server}, {"nodes", current}});
+    saveStore(storeName, store);
 }
 
 static Report audioDropouts(const Sources &src) {
     diag::Report r = make(QStringLiteral("HC34"), tr("PipeWire XRUN counts per node beside CPU pressure, USB audio disconnects and the audio device's power state."));
-    const QString pw = src.commands.value(QStringLiteral("pw-top"));
     diag::Table t;
     t.title = tr("PipeWire nodes (pw-top)");
     t.headers = {tr("Node"), tr("Errors (XRUNs)"), tr("Quantum"), tr("Rate")};
-    int xruns = 0;
-    QSet<QString> seen;
-    // pw-top -b prints the table twice (two iterations): take the last block. Columns: S ID QUANT RATE WAIT BUSY W/Q B/Q ERR FORMAT NAME.
-    const QStringList rows = pw.split(QLatin1Char('\n'));
-    qsizetype start = 0;
-    for (qsizetype i = 0; i < rows.size(); ++i) if (rows[i].trimmed().startsWith(QStringLiteral("S "))) start = i + 1;
-    for (qsizetype i = start; i < rows.size(); ++i) {
-        const QStringList f = rows[i].simplified().split(QLatin1Char(' '));
-        if (f.size() < 10) continue;
-        bool ok = false;
-        const int err = f.at(8).toInt(&ok);
-        if (!ok) continue;
-        const QString name = f.last();  // FORMAT may hold spaces ("S32LE 2 48000"); node names do not
-        if (seen.contains(name)) continue;
-        seen.insert(name);
-        xruns += err;
-        t.add({name, QString::number(err), f.at(2), f.at(3)}, err ? Level::Review : Level::Info);
+    bool complete = false;
+    const auto nodes = audioNodes(src.commands.value(QStringLiteral("pw-top")), complete);
+    qint64 xruns = 0;
+    for (const AudioNode &node : nodes) {
+        xruns += node.errors;
+        t.add({node.name, QString::number(node.errors), node.quantum, node.rate}, node.errors ? Level::Review : Level::Info);
     }
-    if (pw.isEmpty()) r.limits << tr("pw-top is not available or PipeWire is not running.");
-    else r.tables << t;
+    if (!nodes.isEmpty()) r.tables << t;
+    if (!complete || nodes.isEmpty()) r.add(Level::Unknown, tr("PipeWire's counters could not be read"));
     const QJsonArray ring = pressure(src);
     double cpu = 0;
     for (const QJsonValue &v : ring) cpu = std::max(cpu, v.toObject().value(QStringLiteral("cpu_some")).toDouble());
@@ -801,22 +1008,54 @@ static Report audioDropouts(const Sources &src) {
     diag::Table c;
     c.title = tr("Context");
     c.headers = {tr("Item"), tr("Value")};
-    c.add({tr("Peak CPU pressure (covered hour)"), ring.isEmpty() ? QStringLiteral("—") : fmt(cpu, 1) + QStringLiteral(" %")}, cpu >= 20 ? Level::Review : Level::Info);
+    c.add({tr("Peak CPU pressure (sampled period)"), ring.isEmpty() ? QStringLiteral("—") : fmt(cpu, 1) + QStringLiteral(" %")}, cpu >= 20 ? Level::Review : Level::Info);
     c.add({tr("USB audio kernel messages"), QString::number(usbAudio)}, usbAudio ? Level::Review : Level::Info);
     c.add({tr("HDA power saving (s)"), powerSave.isEmpty() ? QStringLiteral("—") : powerSave});
     for (const QString &d : dirs(src.root, QStringLiteral("/sys/bus/pci/devices")))
         if (rd(src.root, QStringLiteral("/sys/bus/pci/devices/") + d + QStringLiteral("/class"), 20).startsWith(QStringLiteral("0x0403")))
             c.add({tr("Audio controller %1").arg(d), rd(src.root, QStringLiteral("/sys/bus/pci/devices/") + d + QStringLiteral("/power/runtime_status"), 20)});
     r.tables << c;
-    if (xruns) {
-        const QString why = cpu >= 20 ? tr("CPU pressure reached %1 %: the audio thread did not get the CPU in time.").arg(fmt(cpu, 0))
-                          : usbAudio ? tr("A USB audio device logged kernel messages: it may reset or drop.")
-                          : powerSave.toInt() > 0 ? tr("The audio controller powers down after %1 s; waking it can cost a buffer.").arg(powerSave)
-                                                  : tr("No CPU pressure or device problem in the covered period: a small quantum is the usual cause.");
-        r.add(Level::Review, tr("%1 XRUN(s) in the running PipeWire graph").arg(xruns), why, tr("Raise the quantum for the affected node, or remove the cause above."));
-    } else if (!pw.isEmpty()) r.add(Level::Ok, tr("No XRUN in the running PipeWire graph"));
-    else r.add(Level::Unknown, tr("PipeWire's counters could not be read"));
-    r.limits << tr("XRUN counters are cumulative since each node started; they are read once, not over time.");
+    diag::Table trend;
+    trend.title = tr("Audio counter increases (last 24 hours)");
+    trend.headers = {tr("From"), tr("To"), tr("Node"), tr("New errors"), tr("Peak CPU pressure"), tr("USB audio kernel messages")};
+    const auto history = src.stores.value(QStringLiteral("audio-errors")).toObject().value(QStringLiteral("samples")).toArray();
+    int windows = 0;
+    for (const auto &v : newestFirst(history)) {
+        const QJsonObject interval = v.toObject();
+        const qint64 from = interval.value(QStringLiteral("from")).toInteger(), to = interval.value(QStringLiteral("t")).toInteger();
+        const QString boot = interval.value(QStringLiteral("boot")).toString();
+        if (from <= 0 || to <= from || to > src.now || src.now - to > 24 * 3600) continue;
+        ++windows;
+        const QJsonArray changes = interval.value(QStringLiteral("changes")).toArray();
+        if (changes.isEmpty() || trend.rows.size() >= 100) continue;
+        double peak = std::nan("");
+        for (const auto &value : ring) {
+            const QJsonObject sample = value.toObject();
+            const qint64 t = sample.value(QStringLiteral("t")).toInteger();
+            if (t < from || t > to || !sameBoot(boot, sample.value(QStringLiteral("boot")).toString())) continue;
+            const QJsonValue pressure = sample.value(QStringLiteral("cpu_some"));
+            if (pressure.isDouble()) peak = std::isfinite(peak) ? std::max(peak, pressure.toDouble()) : pressure.toDouble();
+        }
+        const auto logs = kernelBetween(src.kernel, boot, from, to);
+        const auto nearbyUsb = std::count_if(logs.begin(), logs.end(), [](const auto &line) { return ua.match(line.text).hasMatch(); });
+        for (const auto &change : changes) {
+            const auto item = change.toObject();
+            trend.add({when(from), when(to), item.value(QStringLiteral("name")).toString(), QString::number(item.value(QStringLiteral("errors")).toInteger()),
+                       std::isfinite(peak) ? fmt(peak, 1) + QStringLiteral(" %") : QStringLiteral("—"), QString::number(nearbyUsb)}, Level::Review);
+            if (trend.rows.size() >= 100) break;
+        }
+    }
+    if (!trend.rows.isEmpty()) {
+        r.tables << trend;
+        r.add(Level::Review, tr("PipeWire error counters rose in the recorded history"));
+    }
+    if (xruns)
+        r.add(Level::Review, tr("%1 XRUN(s) in the running PipeWire graph").arg(xruns),
+              tr("Current counts cannot date an error. Use the recorded increases to compare with CPU pressure and USB audio messages."));
+    else if (complete && !nodes.isEmpty()) r.add(Level::Ok, tr("No XRUN in the running PipeWire graph"));
+    if (!windows)
+        r.limits << tr("No two comparable PipeWire samples have been saved yet.");
+    r.limits << tr("Centurion samples PipeWire every five minutes while the window is open. Error increases are shown per node and may share the same cause.");
     return r;
 }
 

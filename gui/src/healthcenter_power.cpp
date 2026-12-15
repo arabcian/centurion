@@ -374,18 +374,29 @@ static Report effectiveFrequency(const Sources &src) {
 static Report pmConflicts(const Sources &src) {
     diag::Report r = make(QStringLiteral("HC17"), tr("Which power managers run beside Centurion, and the settings more than one of them changes."));
     const QString &root = src.root;
-    struct Manager { const char *name; QStringList comms, files; QStringList settings; };
+    struct Manager { const char *name; QStringList comms, units, settings; };
     const QList<Manager> managers = {
-        {"Centurion", {QStringLiteral("centurion-boot-g"), QStringLiteral("centurion")}, {}, {QStringLiteral("platform profile"), QStringLiteral("EPP"), QStringLiteral("governor"), QStringLiteral("charge limit")}},
-        {"power-profiles-daemon", {QStringLiteral("power-profiles-")}, {}, {QStringLiteral("platform profile"), QStringLiteral("EPP")}},
-        {"tuned / tuned-ppd", {QStringLiteral("tuned"), QStringLiteral("tuned-ppd")}, {}, {QStringLiteral("platform profile"), QStringLiteral("EPP"), QStringLiteral("governor")}},
-        {"TLP", {}, {QStringLiteral("/run/tlp/last_pwr")}, {QStringLiteral("platform profile"), QStringLiteral("EPP"), QStringLiteral("governor"), QStringLiteral("charge limit"), QStringLiteral("runtime PM")}},
-        {"auto-cpufreq", {QStringLiteral("auto-cpufreq")}, {}, {QStringLiteral("governor"), QStringLiteral("EPP"), QStringLiteral("boost")}},
-        {"thermald", {QStringLiteral("thermald")}, {}, {QStringLiteral("power limits")}},
-        {"nvidia-powerd", {QStringLiteral("nvidia-powerd")}, {}, {QStringLiteral("GPU power")}},
-        {"system76-power", {QStringLiteral("system76-power")}, {}, {QStringLiteral("platform profile"), QStringLiteral("governor"), QStringLiteral("GPU power")}},
-        {"asusctl / supergfxctl", {QStringLiteral("asusd"), QStringLiteral("supergfxd")}, {}, {QStringLiteral("platform profile"), QStringLiteral("charge limit"), QStringLiteral("GPU power")}},
+        {"Centurion", {}, {}, {"platform profile", "EPP", "governor", "charge limit"}},
+        {"power-profiles-daemon", {"power-profiles-"}, {"power-profiles-daemon"}, {"platform profile", "EPP"}},
+        {"tuned / tuned-ppd", {"tuned", "tuned-ppd"}, {"tuned", "tuned-ppd"}, {"platform profile", "EPP", "governor"}},
+        {"TLP", {"tlp-pd"}, {"tlp", "tlp-pd"}, {"platform profile", "EPP", "governor", "charge limit", "runtime PM"}},
+        {"auto-cpufreq", {"auto-cpufreq"}, {"auto-cpufreq"}, {"governor", "EPP", "boost"}},
+        {"thermald", {"thermald"}, {"thermald"}, {"power limits"}},
+        {"nvidia-powerd", {"nvidia-powerd"}, {"nvidia-powerd"}, {"GPU power"}},
+        {"system76-power", {"system76-power"}, {"system76-power"}, {"platform profile", "governor", "GPU power"}},
+        {"asusctl / supergfxctl", {"asusd", "supergfxd"}, {"asusd", "supergfxd"}, {"platform profile", "charge limit", "GPU power"}},
     };
+    QHash<QString, bool> services;
+    for (const QString &line : src.commands.value(QStringLiteral("power-systemd")).split(QLatin1Char('\n'))) {
+        const auto fields = line.simplified().split(QLatin1Char(' '));
+        if (fields.size() >= 4 && fields.first().endsWith(QStringLiteral(".service")))
+            services.insert(fields.first().chopped(8), fields.at(2) == QStringLiteral("active") || fields.at(2) == QStringLiteral("reloading"));
+    }
+    static const QRegularExpression openrc(QStringLiteral(R"(^\s*(\S+)\s+\[\s*(\S+).*$)"));
+    for (const QString &line : src.commands.value(QStringLiteral("power-openrc")).split(QLatin1Char('\n'))) {
+        if (const auto m = openrc.match(line); m.hasMatch())
+            services.insert(m.captured(1), m.captured(2) == QStringLiteral("started"));
+    }
     QSet<QString> comms;
     for (const QString &d : dirs(root, QStringLiteral("/proc"))) {
         bool ok = false;
@@ -397,10 +408,12 @@ static Report pmConflicts(const Sources &src) {
     t.title = tr("Power managers");
     t.headers = {tr("Manager"), tr("Running"), tr("Changes")};
     for (const Manager &m : managers) {
-        bool running = false;
+        const QString name = QLatin1String(m.name);
+        bool running = name == QStringLiteral("Centurion");  // this page runs inside it
         for (const QString &c : m.comms) for (const QString &x : comms) if (x.startsWith(c)) running = true;
-        for (const QString &f : m.files) if (QFileInfo::exists(root + f)) running = true;
-        if (QLatin1String(m.name) == QLatin1String("Centurion")) running = true;  // this page runs inside it
+        for (const QString &unit : m.units) running = running || services.value(unit);
+        if (name == QStringLiteral("TLP") && !services.contains(QStringLiteral("tlp")))
+            running = running || QFileInfo::exists(root + QStringLiteral("/run/tlp/last_pwr"));
         t.add({QLatin1String(m.name), running ? tr("yes") : tr("no"), m.settings.join(QStringLiteral(", "))}, Level::Info);
         if (running) for (const QString &s : m.settings) bySetting[s] << QLatin1String(m.name);
     }
@@ -414,7 +427,7 @@ static Report pmConflicts(const Sources &src) {
                   tr("Keep one manager for this setting and turn it off in the others. Centurion does not change their configuration."));
     if (r.findings.isEmpty()) r.add(Level::Ok, tr("No other power manager changes the settings Centurion manages"));
     r.limits << tr("A setting another tool actually changed back is reported by Centurion's drift notification.");
-    r.limits << tr("TLP runs at boot and on power changes; it counts as active when its state file exists. A manager under a different process name is not seen.");
+    r.limits << tr("Power managers are detected from service status and process names. If service status is unavailable, a TLP state file indicates prior activity.");
     return r;
 }
 
@@ -455,7 +468,9 @@ static Report adapterStability(const Sources &src) {
     r.tables << t;
     // The contract now (Type-C class).
     QStringList now;
-    for (const QString &p : dirs(src.root, QStringLiteral("/sys/class/typec"), QStringLiteral("port[0-9]"))) {
+    static const QRegularExpression portId(QStringLiteral(R"(^port[0-9]+$)"));
+    for (const QString &p : dirs(src.root, QStringLiteral("/sys/class/typec"), QStringLiteral("port[0-9]*"))) {
+        if (!portId.match(p).hasMatch()) continue;
         const QString mode = rd(src.root, QStringLiteral("/sys/class/typec/") + p + QStringLiteral("/power_operation_mode"), 40);
         const QString role = rd(src.root, QStringLiteral("/sys/class/typec/") + p + QStringLiteral("/power_role"), 40);
         if (!mode.isEmpty()) now << QStringLiteral("%1: %2 (%3)").arg(p, mode, role);
@@ -471,7 +486,10 @@ static Report adapterStability(const Sources &src) {
 
 // ── HC39 passive cooling / HC41 thermal resistance ───────────────────────────────────────────────────
 
-struct BinStats { double c = 0; int n = 0; double r = 0; int rn = 0; };
+struct BinStats {
+    double c = 0, r = 0, a = 0, ar = 0;
+    int n = 0, rn = 0, an = 0, arn = 0;
+};
 
 /// Per power bin, the sums of the days from `from` to `to` (inclusive, ISO dates).
 static QMap<int, BinStats> binsBetween(const QJsonObject &days, const QString &from, const QString &to) {
@@ -504,20 +522,23 @@ static Report coolingTrend(const Sources &src) {
         const auto a = binsBetween(days, keys.first(), oldEnd), b = binsBetween(days, std::max(newStart, QDate::fromString(oldEnd, Qt::ISODate).addDays(1).toString(Qt::ISODate)), keys.last());
         diag::Table t;
         t.title = tr("CPU °C by package power");
-        t.headers = {tr("Package power"), tr("Then (%1 – %2)").arg(keys.first(), oldEnd), tr("Now (last 14 days)"), tr("Change"), tr("Samples")};
+        t.headers = {tr("Package power"), tr("Then (%1 – %2)").arg(keys.first(), oldEnd), tr("Now (last 14 days)"), tr("Change"), tr("Samples"), tr("Temperature basis")};
         double worst = 0;
         for (auto it = a.cbegin(); it != a.cend(); ++it) {
             if (!b.contains(it.key()) || it.value().n < 60 || b.value(it.key()).n < 60) continue;
-            const double then = it.value().c / it.value().n, now = b.value(it.key()).c / b.value(it.key()).n;
+            const BinStats &older = it.value(), newer = b.value(it.key());
+            const bool ambient = older.an >= 60 && newer.an >= 60;
+            const int nOld = ambient ? older.an : older.n, nNew = ambient ? newer.an : newer.n;
+            const double then = (ambient ? older.a : older.c) / nOld, now = (ambient ? newer.a : newer.c) / nNew;
             const double d = now - then;
             if (it.key() >= 10) worst = std::max(worst, d);
             t.add({QStringLiteral("%1–%2 W").arg(it.key()).arg(it.key() + 5), fmt(then, 1), fmt(now, 1), (d >= 0 ? QStringLiteral("+") : QString()) + fmt(d, 1),
-                   QStringLiteral("%1 / %2").arg(it.value().n).arg(b.value(it.key()).n)}, d >= 5 ? Level::Review : Level::Info);
+                   QStringLiteral("%1 / %2").arg(nOld).arg(nNew), ambient ? tr("Above ambient") : tr("CPU temperature")}, d >= 5 ? Level::Review : Level::Info);
         }
         r.tables << t;
         if (t.rows.isEmpty()) r.add(Level::Unknown, tr("No power range has enough samples in both periods"));
         else if (worst >= 5) r.add(Level::Review, tr("At the same power the CPU runs %1 °C warmer than at the start of the record").arg(fmt(worst, 1)),
-                                   tr("A warmer room explains a few degrees; a steady rise points to dust or drying thermal paste."),
+                                   tr("Where ambient samples are missing, a warmer room can explain part of the increase."),
                                    tr("Run the Cooling Test to confirm under a controlled load."));
         else r.add(Level::Ok, tr("Temperatures at the same power did not rise"));
     }
@@ -532,7 +553,7 @@ static Report coolingTrend(const Sources &src) {
                o.value(QStringLiteral("baseline")).toBool() ? tr("yes") : QString()});
     }
     r.tables << c;
-    r.limits << tr("Room temperature is not measured; compare periods of similar weather.");
+    r.limits << tr("Ambient adjustment needs at least 60 paired samples in both periods. Other rows use the CPU temperature.");
     return r;
 }
 
@@ -549,18 +570,22 @@ static Report thermalResistance(const Sources &src) {
         for (auto b = x.begin(); b != x.end(); ++b) {
             s.r += b.value().toObject().value(QStringLiteral("r")).toDouble();
             s.rn += b.value().toObject().value(QStringLiteral("rn")).toInt();
+            s.ar += b.value().toObject().value(QStringLiteral("ar")).toDouble();
+            s.arn += b.value().toObject().value(QStringLiteral("arn")).toInt();
         }
     }
+    const bool ambient = std::count_if(weeks.cbegin(), weeks.cend(), [](const BinStats &week) { return week.arn >= 100; }) >= 4;
     diag::Table t;
-    t.title = tr("Weeks");
+    t.title = ambient ? tr("Weekly temperature above ambient per watt") : tr("Weeks");
     t.headers = {tr("Week"), tr("°C per W"), tr("Samples")};
     QList<QPair<double, double>> pts;
     int i = 0;
     for (auto it = weeks.cbegin(); it != weeks.cend(); ++it, ++i) {
-        if (it.value().rn < 100) continue;
-        const double v = it.value().r / it.value().rn;
+        const int n = ambient ? it.value().arn : it.value().rn;
+        if (n < 100) continue;
+        const double v = (ambient ? it.value().ar : it.value().r) / n;
         pts << qMakePair(double(i), v);
-        t.add({it.key(), fmt(v, 2), QString::number(it.value().rn)});
+        t.add({it.key(), fmt(v, 2), QString::number(n)});
     }
     r.tables << t;
     double slope = 0, icpt = 0;
@@ -572,7 +597,7 @@ static Report thermalResistance(const Sources &src) {
                               tr("Clean the vents and run the Cooling Test."));
         else r.add(Level::Ok, tr("Thermal resistance is steady (%1 % over %2 weeks)").arg(fmt(rel * 100, 0)).arg(pts.size()));
     } else r.add(Level::Unknown, tr("Not enough comparable weeks yet (%1, 4 needed with 100 samples above 10 W)").arg(pts.size()));
-    r.limits << tr("The ratio uses the CPU temperature, not the difference to the room, which is not measured.");
+    if (!ambient) r.limits << tr("The ratio uses CPU temperature until four weeks have enough paired ambient readings.");
     return r;
 }
 
@@ -585,6 +610,7 @@ static Report fanResponse(const Sources &src) {
     targets.headers = {tr("Fan"), tr("Target rpm"), tr("Actual rpm"), tr("Difference")};
     for (const QString &h : dirs(src.root, QStringLiteral("/sys/class/hwmon"))) {
         const QString base = QStringLiteral("/sys/class/hwmon/") + h;
+        if (!hwmonSafe(src.root, base)) continue;
         for (const QString &f : dirs(src.root, base, QStringLiteral("fan*_target"))) {
             const QString idx = f.section(QLatin1Char('_'), 0, 0);
             const double target = num(src.root, base + QLatin1Char('/') + f), actual = num(src.root, base + QLatin1Char('/') + idx + QStringLiteral("_input"));
@@ -656,7 +682,7 @@ static Report sensorReliability(const Sources &src) {
     for (const QString &h : dirs(src.root, QStringLiteral("/sys/class/hwmon"))) {
         const QString base = QStringLiteral("/sys/class/hwmon/") + h;
         const QString name = rd(src.root, base + QStringLiteral("/name"), 40);
-        if (name == QStringLiteral("nvidia")) continue;  // reading it can wake the dGPU
+        if (!hwmonSafe(src.root, base)) continue;
         for (const QString &f : dirs(src.root, base, QStringLiteral("temp*_input"))) {
             bool ok = false;
             const double v = num(src.root, base + QLatin1Char('/') + f, &ok) / 1000;
@@ -773,7 +799,7 @@ static Report batteryConfidence(const Sources &src) {
 // ── HC43 sleep drain comparison ──────────────────────────────────────────────────────────────────────
 
 static Report sleepDrain(const Sources &src) {
-    diag::Report r = make(QStringLiteral("HC43"), tr("Battery drain per hour of sleep, grouped by sleep mode, dGPU state, length and kernel version."));
+    diag::Report r = make(QStringLiteral("HC43"), tr("Battery drain per hour of sleep, grouped by sleep mode, dGPU state, length, kernel version and connected devices."));
     QHash<QString, QString> kernelOf;
     for (const QJsonValue &v : src.boots) {
         const QJsonObject b = v.toObject();
@@ -781,7 +807,7 @@ static Report sleepDrain(const Sources &src) {
     }
     struct G { double pct = 0, hours = 0; int n = 0; };
     QMap<QString, G> groups;
-    int used = 0;
+    int used = 0, withDevices = 0;
     for (const QJsonObject &s : src.sleeps) {
         const double before = s.value(QStringLiteral("energy_before")).toDouble(-1), after = s.value(QStringLiteral("energy_after")).toDouble(-1),
                      full = s.value(QStringLiteral("full")).toDouble(-1);
@@ -789,6 +815,8 @@ static Report sleepDrain(const Sources &src) {
         if (before < 0 || after < 0 || full <= 0 || h < 0.25 || after > before) continue;
         // On the adapter the battery does not drain: such a sleep would set the "best" rate to zero.
         if (s.value(QStringLiteral("status_before")).toString() != QStringLiteral("Discharging")) continue;
+        const QString afterStatus = s.value(QStringLiteral("status_after")).toString();
+        if (afterStatus == QStringLiteral("Charging") || afterStatus == QStringLiteral("Full") || afterStatus == QStringLiteral("Not charging")) continue;
         if (s.contains(QStringLiteral("unit_after")) && s.value(QStringLiteral("unit_after")) != s.value(QStringLiteral("unit"))) continue;
         ++used;
         const double pct = 100 * (before - after) / full;
@@ -797,7 +825,24 @@ static Report sleepDrain(const Sources &src) {
         if (dgpu.isEmpty()) dgpu = tr("dGPU unknown");
         const QString len = h < 1 ? tr("< 1 h") : h <= 8 ? tr("1–8 h") : tr("> 8 h");
         const QString kernel = kernelOf.value(s.value(QStringLiteral("boot")).toString().left(8), tr("kernel unknown"));
-        for (const QString &k : {tr("Mode: %1").arg(mode), tr("dGPU before: %1").arg(dgpu), tr("Length: %1").arg(len), tr("Kernel: %1").arg(kernel)}) {
+        QStringList keys{tr("Mode: %1").arg(mode), tr("dGPU before: %1").arg(dgpu), tr("Length: %1").arg(len), tr("Kernel: %1").arg(kernel)};
+        const QJsonValue inventory = s.value(QStringLiteral("connected_devices"));
+        if (inventory.isArray()) {
+            QStringList devices;
+            for (const QJsonValue &v : inventory.toArray()) {
+                if (v.isString() && !v.toString().isEmpty()) devices << v.toString();
+            }
+            devices.removeDuplicates();
+            devices.sort();
+            if (!devices.isEmpty()) {
+                keys << tr("Connected devices: %1").arg(devices.join(QStringLiteral(", ")));
+                ++withDevices;
+            } else if (inventory.toArray().isEmpty()) {
+                keys << tr("Connected devices: none");
+                ++withDevices;
+            }
+        }
+        for (const QString &k : keys) {
             G &g = groups[k];
             g.pct += pct; g.hours += h; ++g.n;
         }
@@ -817,7 +862,10 @@ static Report sleepDrain(const Sources &src) {
     r.tables << t;
     if (!used) r.add(Level::Unknown, tr("No sleep with battery readings on both sides"));
     else if (r.findings.isEmpty()) r.add(Level::Ok, tr("No group drains clearly more than the others"), tr("%1 sleep(s) compared.").arg(used));
-    r.limits << tr("Connected devices are not in the sleep log; a USB device left plugged in is a common cause of a high group.");
+    if (withDevices < used)
+        r.limits << tr("A USB and Thunderbolt inventory was recorded for %1 of %2 compared sleeps. The other sleeps are omitted from device groups.").arg(withDevices).arg(used);
+    if (withDevices)
+        r.limits << tr("Device groups use the USB and Thunderbolt IDs and ports seen before sleep.");
     if (!src.bootsFetched) r.limits << tr("Without boot history the kernel version is unknown.");
     return r;
 }

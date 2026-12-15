@@ -39993,5 +39993,153 @@ Now: %2</source>
             <source>A new battery: wear and capacity confidence (HC42) before this date belong to the old one.</source>
             <translation>Yeni bir pil: bu tarihten önceki aşınma ve kapasite güveni (HC42) eskisine aittir.</translation>
         </message>
+        <message>
+            <source>Power managers are detected from service status and process names. If service status is unavailable, a TLP state file indicates prior activity.</source>
+            <translation>Güç yöneticileri servis durumu ve süreç adına göre saptanır. Servis durumu okunamazsa TLP durum dosyası önceki etkinliğe işaret eder.</translation>
+        </message>
+        <message>
+            <source>Where ambient samples are missing, a warmer room can explain part of the increase.</source>
+            <translation>Ortam sıcaklığı ölçülemediyse artışın bir kısmı odanın daha sıcak olmasından kaynaklanabilir.</translation>
+        </message>
+        <message>
+            <source>Ambient adjustment needs at least 60 paired samples in both periods. Other rows use the CPU temperature.</source>
+            <translation>Ortam sıcaklığına göre düzeltme için her iki dönemde de en az 60 eş zamanlı CPU ve ortam ölçümü gerekir. Diğer satırlarda CPU sıcaklığı kullanılır.</translation>
+        </message>
+        <message>
+            <source>Weekly temperature above ambient per watt</source>
+            <translation>Haftalık ortam üstü sıcaklık farkı / watt</translation>
+        </message>
+        <message>
+            <source>The ratio uses CPU temperature until four weeks have enough paired ambient readings.</source>
+            <translation>Dört hafta boyunca yeterli eş zamanlı ortam ölçümü birikene kadar oran CPU sıcaklığıyla hesaplanır.</translation>
+        </message>
+        <message>
+            <source>Battery drain per hour of sleep, grouped by sleep mode, dGPU state, length, kernel version and connected devices.</source>
+            <translation>Saatlik uyku tüketimi, uyku modu, dGPU durumu, süre, çekirdek sürümü ve bağlı aygıtlara göre gruplanır.</translation>
+        </message>
+        <message>
+            <source>Connected devices: %1</source>
+            <translation>Bağlı aygıtlar: %1</translation>
+        </message>
+        <message>
+            <source>Connected devices: none</source>
+            <translation>Bağlı aygıt yok</translation>
+        </message>
+        <message>
+            <source>A USB and Thunderbolt inventory was recorded for %1 of %2 compared sleeps. The other sleeps are omitted from device groups.</source>
+            <translation>Karşılaştırılan %2 uyku kaydının %1 tanesinde USB ve Thunderbolt aygıt listesi var. Aygıt grupları bu kayıtlarla sınırlı.</translation>
+        </message>
+        <message>
+            <source>Device groups use the USB and Thunderbolt IDs and ports seen before sleep.</source>
+            <translation>Aygıt grupları, uyku öncesinde görülen USB ve Thunderbolt kimliklerine ve bağlantı noktalarına göre oluşturulur.</translation>
+        </message>
+        <message>
+            <source>Temperature basis</source>
+            <translation>Ölçüm temeli</translation>
+        </message>
+        <message>
+            <source>Above ambient</source>
+            <translation>Ortam üstü sıcaklık farkı</translation>
+        </message>
+        <message>
+            <source>Pressure samples are collected by the boot guard or while Centurion runs.</source>
+            <translation>Basınç örneklerini boot-guard servisi veya açık Centurion uygulaması toplar.</translation>
+        </message>
+        <message>
+            <source>Sampled period (every minute)</source>
+            <translation>Örnekleme dönemi (dakikada bir)</translation>
+        </message>
+        <message>
+            <source>Memory PSI was unavailable in the selected period</source>
+            <translation>Seçilen dönemde bellek PSI verisi okunamadı</translation>
+        </message>
+        <message>
+            <source>All tasks stalled on memory up to %1 % of the time in the sampled period</source>
+            <translation>Örnekleme döneminde tüm görevler zamanın en çok % %1’inde bellek bekledi</translation>
+        </message>
+        <message>
+            <source>No memory stall in the sampled period</source>
+            <translation>Örnekleme döneminde bellek kaynaklı duraklama görülmedi</translation>
+        </message>
+        <message>
+            <source>The boot guard keeps up to six hours of pressure data. Without it, Centurion keeps one hour while its window is open.</source>
+            <translation>Boot-guard servisi altı saate kadar basınç verisi saklar. Servis yoksa Centurion açıkken bir saatlik veri tutulur.</translation>
+        </message>
+        <message>
+            <source>earlyoom: %1 sent</source>
+            <translation>earlyoom %1 sinyali gönderdi</translation>
+        </message>
+        <message>
+            <source>systemd-oomd cgroup kill</source>
+            <translation>systemd-oomd cgroup’u sonlandırdı</translation>
+        </message>
+        <message>
+            <source>%1 memory pressure action(s) by userspace OOM managers</source>
+            <translation>Kullanıcı alanı OOM yöneticileri bellek baskısı nedeniyle %1 işlem yaptı</translation>
+        </message>
+        <message>
+            <source>No readable kernel log for the OOM check</source>
+            <translation>OOM denetimi için okunabilir çekirdek günlüğü yok</translation>
+        </message>
+        <message>
+            <source>Userspace coverage is limited to recent readable journal entries and earlyoom log messages.</source>
+            <translation>Kullanıcı alanı kapsamı, okunabilen güncel journal girdileri ve earlyoom günlük mesajlarıyla sınırlı.</translation>
+        </message>
+        <message>
+            <source>EDID could not be read for %1</source>
+            <translation>%1 için EDID okunamadı</translation>
+        </message>
+        <message>
+            <source>The NVIDIA modeset parameter could not be read</source>
+            <translation>NVIDIA modeset parametresi okunamadı</translation>
+        </message>
+        <message>
+            <source>The session check was skipped to keep the NVIDIA GPU asleep</source>
+            <translation>NVIDIA GPU uyku durumunda kalsın diye oturum denetimi atlandı</translation>
+        </message>
+        <message>
+            <source>The display session could not be read completely</source>
+            <translation>Görüntü oturumunun tüm bilgileri okunamadı</translation>
+        </message>
+        <message>
+            <source>No comparable interrupt counter samples</source>
+            <translation>Karşılaştırılabilir kesme sayacı örneği yok</translation>
+        </message>
+        <message>
+            <source>No interrupt peak with pressure or latency warning in the sampled period</source>
+            <translation>Örnekleme döneminde baskı veya gecikme uyarısıyla örtüşen kesme zirvesi görülmedi</translation>
+        </message>
+        <message>
+            <source>Peak CPU pressure (sampled period)</source>
+            <translation>En yüksek CPU baskısı (örnekleme dönemi)</translation>
+        </message>
+        <message>
+            <source>Audio counter increases (last 24 hours)</source>
+            <translation>Ses hata sayaçlarındaki artış (son 24 saat)</translation>
+        </message>
+        <message>
+            <source>New errors</source>
+            <translation>Yeni hatalar</translation>
+        </message>
+        <message>
+            <source>Peak CPU pressure</source>
+            <translation>En yüksek CPU baskısı</translation>
+        </message>
+        <message>
+            <source>PipeWire error counters rose in the recorded history</source>
+            <translation>Kaydın kapsadığı dönemde PipeWire hata sayaçları arttı</translation>
+        </message>
+        <message>
+            <source>Current counts cannot date an error. Use the recorded increases to compare with CPU pressure and USB audio messages.</source>
+            <translation>Anlık sayaçlar hatanın zamanını göstermez. CPU baskısı ve USB ses mesajlarıyla karşılaştırmak için kaydedilen artışları kullanın.</translation>
+        </message>
+        <message>
+            <source>No two comparable PipeWire samples have been saved yet.</source>
+            <translation>Henüz karşılaştırılabilir iki PipeWire örneği kaydedilmedi.</translation>
+        </message>
+        <message>
+            <source>Centurion samples PipeWire every five minutes while the window is open. Error increases are shown per node and may share the same cause.</source>
+            <translation>Centurion pencere açıkken beş dakikada bir PipeWire örneği alır. Her düğümün hata artışı ayrı gösterilir ve artışların nedeni ortak olabilir.</translation>
+        </message>
     </context>
 </TS>

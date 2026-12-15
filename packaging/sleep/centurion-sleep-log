@@ -36,6 +36,35 @@ dgpu() {
 	printf 'none'
 }
 
+# Record bus IDs and port paths, without serial numbers or device names.
+# A missing field in the log means that the inventory was unavailable.
+connected_devices() (
+	[ -r /sys/bus/usb/devices ] || [ -r /sys/bus/thunderbolt/devices ] || exit 0
+	ids=$(
+		for d in /sys/bus/usb/devices/*-[0-9]*; do
+			[ -d "$d" ] || continue
+			port=${d##*/}
+			case "$port" in *[!0-9.-]*) continue ;; esac
+			IFS= read -r vendor 2>/dev/null < "$d/idVendor" || continue
+			IFS= read -r device 2>/dev/null < "$d/idProduct" || continue
+			id="$vendor:$device"
+			case "$id" in *[!0-9a-fA-F:]*) continue ;; esac
+			case "$id" in ????:????) printf 'usb:%s@%s\n' "$id" "$port" ;; esac
+		done
+		for d in /sys/bus/thunderbolt/devices/*-[1-9]*; do
+			[ -d "$d" ] || continue
+			port=${d##*/}
+			case "$port" in *[!0-9.-]*) continue ;; esac
+			IFS= read -r vendor 2>/dev/null < "$d/vendor" || continue
+			IFS= read -r device 2>/dev/null < "$d/device" || continue
+			id="${vendor#0x}:${device#0x}"
+			case "$id" in :*|*:|*[!0-9a-fA-F:]*) continue ;; esac
+			printf 'thunderbolt:%s@%s\n' "$id" "$port"
+		done
+	)
+	printf '%s\n' "$ids" | LC_ALL=C sort -u | awk 'NF { if (++n <= 48) { a = a sep "\"" $0 "\""; sep = "," } } END { if (n <= 48) printf "[%s]", a }'
+)
+
 # "name count" per wakeup source (counts only grow; the post hook diffs them).
 wakecounts() {
 	for w in /sys/class/wakeup/wakeup*; do
@@ -60,6 +89,8 @@ pre)
 	printf '%s %s %s\n' "$BOOT" "$(date +%s)" "$2" > "$INFLIGHT" 2>/dev/null
 	{
 		printf '%s\n' "$(date +%s)" "$2" "$(bat)" "$(dgpu)" "$(sed -n 's/.*\[\(.*\)\].*/\1/p' /sys/power/mem_sleep 2>/dev/null)"
+		devices=$(connected_devices)
+		[ -z "$devices" ] || printf 'devices %s\n' "$devices"
 		wakecounts
 	} > "$STATE.tmp" 2>/dev/null && mv -f "$STATE.tmp" "$STATE"
 	;;
@@ -71,7 +102,9 @@ post)
 	[ -r "$STATE" ] || exit 0
 	t0=$(sed -n 1p "$STATE"); kind=$(sed -n 2p "$STATE"); b0=$(sed -n 3p "$STATE"); g0=$(sed -n 4p "$STATE"); mode=$(sed -n 5p "$STATE")
 	t1=$(date +%s); b1=$(bat); g1=$(dgpu)
-	woke=$(wakecounts | awk -v f="$STATE" 'BEGIN { while ((getline l < f) > 0) { n++; if (n > 5) { split(l, a, " "); c[a[1]] = a[2] } } }
+	devices=$(sed -n '6s/^devices //p' "$STATE")
+	[ -z "$devices" ] || devices=",\"connected_devices\":$devices"
+	woke=$(wakecounts | awk -v f="$STATE" 'BEGIN { while ((getline l < f) > 0) { n++; if (n > 5 && l !~ /^devices /) { split(l, a, " "); c[a[1]] = a[2] } } }
 		{ if (($1 in c) && $2 > c[$1]) { printf "%s%s", s, $1; s = "," } }')
 	set -- $b0; e0=${1:-0}; full=${2:-0}; unit=${3:-uWh}; c0=${4:-}; st0=${5:-}
 	set -- $b1; e1=${1:-0}; unit1=${3:-}; c1=${4:-}; st1=${5:-}
@@ -82,10 +115,10 @@ post)
 	hw=$(rd /sys/power/suspend_stats/last_hw_sleep)
 	fails=$(rd /sys/power/suspend_stats/fail)
 	irq=$(rd /sys/power/pm_wakeup_irq)
-	line=$(printf '{"start":%s,"end":%s,"kind":"%s","mode":"%s","energy_before":%s,"energy_after":%s,"full":%s,"unit":"%s","unit_after":"%s","status_after":"%s","boot":"%s","cap_before":"%s","cap_after":"%s","status_before":"%s","dgpu_before":"%s","dgpu_after":"%s","hw_sleep_us":"%s","fail_total":"%s","wake_irq":"%s","woke_by":"%s"}' \
-		"${t0:-0}" "$t1" "$kind" "$mode" "$e0" "$e1" "$full" "$unit" "$unit1" "$st1" "$preboot" "$c0" "$c1" "$st0" "$g0" "$g1" "$hw" "$fails" "$irq" "$woke")
+	line=$(printf '{"start":%s,"end":%s,"kind":"%s","mode":"%s","energy_before":%s,"energy_after":%s,"full":%s,"unit":"%s","unit_after":"%s","status_after":"%s","boot":"%s","cap_before":"%s","cap_after":"%s","status_before":"%s","dgpu_before":"%s","dgpu_after":"%s","hw_sleep_us":"%s","fail_total":"%s","wake_irq":"%s","woke_by":"%s"%s}' \
+		"${t0:-0}" "$t1" "$kind" "$mode" "$e0" "$e1" "$full" "$unit" "$unit1" "$st1" "$preboot" "$c0" "$c1" "$st0" "$g0" "$g1" "$hw" "$fails" "$irq" "$woke" "$devices")
 	if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt "$MAX" ]; then
-		tail -n 400 "$LOG" > "$LOG.tmp" 2>/dev/null && mv -f "$LOG.tmp" "$LOG"
+		tail -c "$((MAX * 3 / 4))" "$LOG" | sed '1d' > "$LOG.tmp" 2>/dev/null && mv -f "$LOG.tmp" "$LOG"
 	fi
 	printf '%s\n' "$line" >> "$LOG" 2>/dev/null
 	chmod 0644 "$LOG" 2>/dev/null

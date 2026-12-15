@@ -1,9 +1,9 @@
 # Health Center (HC01–HC55)
 
 Checks that relate what Centurion already records. They are listed under Health → Investigations, grouped into
-Incidents, Diagnostics, Hardware Health, Power & Sleep, History and Maintenance. Every check is read-only: none writes a
-kernel or firmware setting, starts a hardware test, or wakes a runtime-suspended NVIDIA dGPU (no NVML or nvidia-smi).
-A check that cannot read its source says so; it never reports "no problem" for data it did not see.
+Incidents, Diagnostics, Hardware Health, Power & Sleep, History and Maintenance. Checks read hardware state without
+changing settings or starting hardware tests. Session display probing is skipped unless every detected NVIDIA GPU is
+runtime-active. NVIDIA readings that require a vendor tool are outside Health Center's collection scope.
 
 Code: `gui/src/healthcenter*.{h,cpp}` (reports, Qt Core only), `gui/src/healthsampler.{h,cpp}` (background samples),
 `gui/src/monitorstatus.{h,cpp}` (collection status). Tests: `gui/tests/healthcenter_test.cpp`.
@@ -33,7 +33,17 @@ Code: `gui/src/healthcenter*.{h,cpp}` (reports, Qt Core only), `gui/src/healthsa
 `hc-<name>.json` in the Centurion data folder, each bounded: incident-snapshots (40), stable-reference, last-check,
 pressure-ring (1 h of 10 s samples), rss-history (1 day), fs-usage (every 6 h, 240), thermal-trend (by day),
 power-limits, aer-history (30 boots), driver-bindings (20 boots), sleep-diffs (30), maintenance, presets (20).
-The sampler runs only while the GUI runs; checks that depend on it show the period they cover.
+The existing boot-guard service samples pressure, IRQ and the platform profile every 10 seconds. It keeps six hours
+of pressure samples and 200 profile changes. It records space and inode usage on local filesystems every six hours
+and retains up to 240 snapshots. The GUI supplies pressure and filesystem samples if the service data is unavailable.
+Process RSS and PipeWire samples stay in the GUI session. PipeWire is sampled every five minutes and HC34 shows
+counter increases with nearby CPU pressure and USB audio log messages when available.
+
+HC43 also uses the USB and Thunderbolt inventory taken before suspend by `centurion-sleep-log`. Device groups use
+bus IDs and ports, without device serial numbers. Older sleep records still contribute to mode, duration and GPU
+groups. HC21 reads recent journal records for systemd-oomd and earlyoom and falls back to readable earlyoom/syslog
+messages for earlyoom. HC39 and HC41 use an explicitly labelled hwmon ambient or inlet sensor when paired samples
+meet the report's minimums.
 
 ## Code findings B1–B10
 
@@ -44,4 +54,10 @@ thread, stale results are dropped · B7 note store fill level, delete and archiv
 apart on the Overview · B9 health.log format 2 keeps structured fields (old lines still read) · B10 Guided Triage lists
 completed, failed and unreachable checks separately.
 
-Not validated on hardware: the reports are tested on fixtures.
+## Verification
+
+`ctest -R '^healthcenter$'` runs the fixture checks. `python3 gui/tests/tur30_sleep_hook_test.py` exercises the shipped
+sleep hook with synthetic sysfs and a wake source. For hardware verification on an NVIDIA hybrid laptop, record the
+GPU's `power/runtime_status` before and after each report and confirm it stays suspended. Check HC13 and HC43 after
+a real sleep, and HC18 after an adapter change. HC30 and HC34 need a live compositor and PipeWire session to verify
+the installed command versions. Checking kernel log pagination and overruns requires a readable real `/dev/kmsg`.

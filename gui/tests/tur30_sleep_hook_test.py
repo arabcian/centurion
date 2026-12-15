@@ -19,7 +19,17 @@ with tempfile.TemporaryDirectory() as d:
     file('sys/class/power_supply/BAT0/energy_full',40000000)
     file('sys/class/power_supply/BAT0/status','Discharging')
     file('sys/power/mem_sleep','[s2idle] deep')
+    file('sys/bus/usb/devices/2-1/idVendor','abcd')
+    file('sys/bus/usb/devices/2-1/idProduct','0123')
+    file('sys/bus/usb/devices/2-1:1.0/idVendor','abcd')  # interface, not a device
+    file('sys/bus/usb/devices/2-1:1.0/idProduct','0123')
+    file('sys/bus/thunderbolt/devices/0-1/vendor','0x8086')
+    file('sys/bus/thunderbolt/devices/0-1/device','0x1234')
+    file('sys/class/wakeup/wakeup3/name','XHC0')
+    file('sys/class/wakeup/wakeup3/wakeup_count',2)
     invoke('pre')
+    (p/'sys/bus/usb/devices/2-1/idProduct').unlink()
+    file('sys/class/wakeup/wakeup3/wakeup_count',3)
     (p/'sys/class/power_supply/BAT0/energy_now').unlink()
     file('sys/class/power_supply/BAT0/charge_now',1000000)
     file('sys/class/power_supply/BAT0/charge_full',2000000)
@@ -27,6 +37,8 @@ with tempfile.TemporaryDirectory() as d:
     invoke('post')
     log=p/'var/log/centurion/sleep.log';record=json.loads(log.read_text().strip())
     assert record['boot']==boot and record['unit']=='uWh' and record['unit_after']=='uAh' and record['status_after']=='Charging'
+    assert record['connected_devices']==['thunderbolt:8086:1234@0-1','usb:abcd:0123@2-1']
+    assert record['woke_by']=='XHC0'
     invoke('pre');marker=p/'var/lib/centurion/sleep-inflight';before=marker.read_bytes();log_before=log.read_bytes()
     file('proc/sys/kernel/random/boot_id','12345678-abcd-1234-abcd-123456789abd')
     invoke('post');assert marker.read_bytes()==before and log.read_bytes()==log_before

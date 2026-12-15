@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <sys/statvfs.h>
+#include <unistd.h>
 
 namespace healthcenter {
 
@@ -366,6 +367,7 @@ static double psi(const QString &text, const char *kind, const char *field) {
 QJsonObject pressureSample(const QString &root) {
     QJsonObject s;
     s.insert(QStringLiteral("t"), QDateTime::currentSecsSinceEpoch());
+    s.insert(QStringLiteral("boot"), rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"), 80));
     auto put = [&s](const char *k, double v) { if (std::isfinite(v)) s.insert(QLatin1String(k), std::round(v * 100) / 100); };
     const QString cpu = rd(root, QStringLiteral("/proc/pressure/cpu"), 1024), mem = rd(root, QStringLiteral("/proc/pressure/memory"), 1024),
                   io = rd(root, QStringLiteral("/proc/pressure/io"), 1024);
@@ -429,7 +431,8 @@ QJsonArray processSample(const QString &root, int top) {
         const qint64 start = rest.at(19).toLongLong();
         const qint64 rssPages = rest.at(21).toLongLong();
         if (rssPages <= 0) continue;
-        all << P{pid, start, comm, rssPages * 4};
+        static const qint64 pageKiB = std::max<qint64>(1, ::sysconf(_SC_PAGESIZE) / 1024);
+        all << P{pid, start, comm, rssPages * pageKiB};
     }
     std::sort(all.begin(), all.end(), [](const P &a, const P &b) { return a.rss > b.rss; });
     QJsonArray out;
@@ -484,6 +487,14 @@ QJsonArray driverBindings(const QString &root) {
     return out;
 }
 
+bool hwmonSafe(const QString &root, const QString &base) {
+    const QString name = rd(root, base + QStringLiteral("/name"), 40);
+    const QString device = base + QStringLiteral("/device");
+    const bool gpu = name == QStringLiteral("amdgpu") || name == QStringLiteral("nouveau") || name == QStringLiteral("nvidia")
+        || rd(root, device + QStringLiteral("/class"), 20).startsWith(QStringLiteral("0x03"));
+    return !gpu || rd(root, device + QStringLiteral("/power/runtime_status"), 40) == QStringLiteral("active");
+}
+
 QJsonObject powerLimitsSample(const QString &root) {
     QJsonObject s;
     s.insert(QStringLiteral("t"), QDateTime::currentSecsSinceEpoch());
@@ -519,7 +530,7 @@ QJsonObject powerLimitsSample(const QString &root) {
     QJsonObject gpu;
     for (const QString &h : dirs(root, QStringLiteral("/sys/class/hwmon"))) {
         const QString base = QStringLiteral("/sys/class/hwmon/") + h;
-        if (rd(root, base + QStringLiteral("/name"), 40) != QStringLiteral("amdgpu")) continue;
+        if (rd(root, base + QStringLiteral("/name"), 40) != QStringLiteral("amdgpu") || !hwmonSafe(root, base)) continue;
         bool ok = false;
         const double cap = num(root, base + QStringLiteral("/power1_cap"), &ok);
         if (ok) gpu.insert(QStringLiteral("amdgpu_cap_w"), std::round(cap / 1e5) / 10);
@@ -542,7 +553,7 @@ QJsonObject sleepSide(const QString &root) {
         o.insert(QStringLiteral("driver"), QFileInfo(root + base + QStringLiteral("/driver")).symLinkTarget().section(QLatin1Char('/'), -1));
         o.insert(QStringLiteral("rpm"), rd(root, base + QStringLiteral("/power/runtime_status"), 40));
         // Link speed and width are read only for awake devices: the reads are cheap but must not wake one.
-        if (o.value(QStringLiteral("rpm")).toString() != QStringLiteral("suspended")) {
+        if (o.value(QStringLiteral("rpm")).toString() == QStringLiteral("active")) {
             const QString speed = rd(root, base + QStringLiteral("/current_link_speed"), 40), width = rd(root, base + QStringLiteral("/current_link_width"), 10);
             if (!speed.isEmpty()) o.insert(QStringLiteral("link"), speed + QStringLiteral(" x") + width);
         }
@@ -555,7 +566,7 @@ QJsonObject sleepSide(const QString &root) {
     for (const QString &h : dirs(root, QStringLiteral("/sys/class/hwmon"))) {
         const QString base = QStringLiteral("/sys/class/hwmon/") + h;
         const QString name = rd(root, base + QStringLiteral("/name"), 40);
-        if (name.isEmpty() || name == QStringLiteral("nvidia")) continue;
+        if (name.isEmpty() || !hwmonSafe(root, base)) continue;
         bool ok = false;
         const double t = num(root, base + QStringLiteral("/temp1_input"), &ok);
         if (ok) temps.insert(name + QLatin1Char('/') + h, t / 1000);
@@ -587,6 +598,16 @@ void foldThermal(QJsonObject &trend, const QJsonArray &samples) {
         if (w >= 10) {
             b.insert(QStringLiteral("r"), b.value(QStringLiteral("r")).toDouble() + c / w);
             b.insert(QStringLiteral("rn"), b.value(QStringLiteral("rn")).toInt() + 1);
+        }
+        const QJsonValue ambient = s.value(QStringLiteral("ambient_c"));
+        if (ambient.isDouble() && ambient.toDouble() >= 0 && ambient.toDouble() <= 55 && c > ambient.toDouble()) {
+            const double above = c - ambient.toDouble();
+            b.insert(QStringLiteral("an"), b.value(QStringLiteral("an")).toInt() + 1);
+            b.insert(QStringLiteral("a"), b.value(QStringLiteral("a")).toDouble() + above);
+            if (w >= 10) {
+                b.insert(QStringLiteral("arn"), b.value(QStringLiteral("arn")).toInt() + 1);
+                b.insert(QStringLiteral("ar"), b.value(QStringLiteral("ar")).toDouble() + above / w);
+            }
         }
         int fan = 0;
         for (const QJsonValue &f : s.value(QStringLiteral("fan")).toArray()) fan = std::max(fan, f.toInt());
@@ -710,6 +731,67 @@ QString deletePreset(const QString &name) {
 
 // ── Sources ──────────────────────────────────────────────────────────────────────────────────────────────
 
+static const QString pressureRingPath = QStringLiteral("/var/lib/centurion/health-pressure.ring");
+static const QString filesystemsPath = QStringLiteral("/var/lib/centurion/health-filesystems.json");
+
+static bool recentFile(const QString &path, qint64 now, qint64 limit) {
+    const QDateTime modified = QFileInfo(path).lastModified();
+    const qint64 age = now - modified.toSecsSinceEpoch();
+    return modified.isValid() && age >= 0 && age <= limit;
+}
+
+bool systemPressureFresh(qint64 now) { return recentFile(pressureRingPath, now, 30); }
+bool systemFilesystemsFresh(qint64 now) { return recentFile(filesystemsPath, now, 6 * 3600 + 300); }
+
+static QJsonObject systemPressure(const QString &boot, qint64 now, const QJsonObject &local) {
+    if (boot.isEmpty()) return local;
+    constexpr qsizetype slot = 512, slots = 2160;
+    const auto contents = diagsrc::readRecord(pressureRingPath, slot * slots);
+    if (!contents) return local;
+    QMap<qint64, QJsonObject> samples;
+    for (qsizetype i = 0; (i + 1) * slot <= contents->size(); ++i) {
+        const QByteArrayView row = QByteArrayView(*contents).sliced(i * slot, slot);
+        if (row.last() != '\n') continue;
+        auto sample = QJsonDocument::fromJson(row.toByteArray()).object();
+        const qint64 seq = sample.take(QStringLiteral("seq")).toInteger(-1);
+        const qint64 time = sample.value(QStringLiteral("t")).toInteger();
+        if (seq < 0 || seq % slots != i || time <= 0 || now < time || now - time > 6 * 3600
+            || sample.value(QStringLiteral("boot")).toString() != boot) continue;
+        samples.insert(time, sample);
+    }
+    if (samples.isEmpty()) return local;
+    const auto session = local.value(QStringLiteral("samples")).toArray();
+    for (const QJsonValue &v : session) {
+        const QJsonObject sample = v.toObject();
+        const qint64 t = sample.value(QStringLiteral("t")).toInteger();
+        if (t > samples.lastKey() && t <= now && sample.value(QStringLiteral("boot")).toString() == boot)
+            samples.insert(t, sample);
+    }
+    QJsonArray chronology;
+    for (const auto &sample : samples) chronology.append(sample);
+    return QJsonObject{{"schema", 1}, {"system", true}, {"samples", chronology}};
+}
+
+static QJsonObject combinedFileHistory(const QJsonObject &local) {
+    const auto system = diagsrc::loadJson(filesystemsPath, 4 << 20).value(QStringLiteral("samples")).toArray();
+    if (system.isEmpty()) return local;
+    QMap<qint64, QJsonObject> samples;
+    for (const auto &v : system) {
+        const QJsonObject sample = v.toObject();
+        const qint64 t = sample.value(QStringLiteral("t")).toInteger();
+        if (t > 0) samples.insert(t, sample);
+    }
+    for (const auto &v : local.value(QStringLiteral("samples")).toArray()) {
+        const QJsonObject sample = v.toObject();
+        const qint64 t = sample.value(QStringLiteral("t")).toInteger();
+        if (t > 0) samples.insert(t, sample);
+    }
+    QJsonArray chronology;
+    const auto values = samples.values();
+    for (const auto &sample : values.mid(std::max<qsizetype>(0, values.size() - 480))) chronology.append(sample);
+    return QJsonObject{{"schema", 1}, {"samples", chronology}};
+}
+
 Sources sourcesFromSystem(const QString &code, const QHash<QString, QJsonObject> &fetched) {
     Sources s;
     s.now = QDateTime::currentSecsSinceEpoch();
@@ -727,8 +809,15 @@ Sources sourcesFromSystem(const QString &code, const QHash<QString, QJsonObject>
     s.sleeps = advanceddiagnostics::sleepInputsFromSystem().sleeps;
     for (const char *name : {"incident-snapshots", "stable-reference", "last-check", "pressure-ring", "rss-history", "fs-usage", "thermal-trend",
                              "power-limits", "aer-history", "driver-bindings", "sleep-diffs", "maintenance", "smart", "battery", "cooling", "dgpu",
-                             "backup-verify"})
+                             "backup-verify", "audio-errors"})
         s.stores.insert(QLatin1String(name), loadStore(QLatin1String(name)));
+    if (code.isEmpty() || code == QStringLiteral("HC01"))
+        s.stores.insert(QStringLiteral("system-profiles"), diagsrc::loadJson(QStringLiteral("/var/lib/centurion/health-profiles.json"), 1 << 20));
+    static const QSet<QString> pressureReports{"HC05", "HC20", "HC22", "HC25", "HC33", "HC34", "HC52"};
+    if (code.isEmpty() || pressureReports.contains(code))
+        s.stores.insert(QStringLiteral("pressure-ring"), systemPressure(s.currentBoot, s.now, s.stores.value(QStringLiteral("pressure-ring")).toObject()));
+    if (code.isEmpty() || code == QStringLiteral("HC26") || code == QStringLiteral("HC52"))
+        s.stores.insert(QStringLiteral("fs-usage"), combinedFileHistory(s.stores.value(QStringLiteral("fs-usage")).toObject()));
     // The GUI's own collection state (monitorstatus), handed over by the caller.
     if (fetched.contains(QStringLiteral("monitor"))) s.stores.insert(QStringLiteral("monitor"), fetched.value(QStringLiteral("monitor")));
     s.current = configSnapshot();
@@ -743,6 +832,7 @@ Sources overviewSources(const QJsonObject &monitor) {
     s.currentBoot = diagsrc::bootId();
     s.flight = flightrec::parseRing(diagsrc::readRecord(QStringLiteral("/var/lib/centurion/flight.ring"), flightrec::RING_BYTES).value_or(QByteArray{}));
     for (const char *name : {"smart", "pressure-ring", "last-check"}) s.stores.insert(QLatin1String(name), loadStore(QLatin1String(name)));
+    s.stores.insert(QStringLiteral("pressure-ring"), systemPressure(diagsrc::bootId(), s.now, s.stores.value(QStringLiteral("pressure-ring")).toObject()));
     s.stores.insert(QStringLiteral("monitor"), monitor);
     s.current = configSnapshot();
     return s;

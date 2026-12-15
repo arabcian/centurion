@@ -2,7 +2,7 @@
 
 #include "diagsources.h"
 #include "flightrec.h"
-#include "healthcenter.h"
+#include "healthcenter_p.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -17,10 +17,11 @@
 namespace {
 constexpr int TICK_MS = 10 * 1000;
 constexpr int RING = 360;             // one hour of 10-second samples
+constexpr qint64 EVERY_5_MIN = 30;    // ticks
 constexpr qint64 EVERY_10_MIN = 60;   // ticks
 constexpr qint64 EVERY_HOUR = 360;
 
-struct Job { bool pressure = true, processes = false, hourly = false, persist = false; QJsonArray ring; };
+struct Job { bool audio = false, processes = false, hourly = false, persist = false; QJsonArray ring; };
 
 /// The hourly and ten-minute work; runs on a worker. Each store is written only here (single writer).
 void work(const Job &job) {
@@ -52,11 +53,13 @@ void work(const Job &job) {
             hc::saveStore(QStringLiteral("power-limits"), limits);
         }
     }
+    if (job.audio) hc::sampleAudioErrors(boot);
     if (!job.hourly) return;
     // File systems every 6 hours (a forecast needs days, not minutes).
     QJsonObject fs = hc::loadStore(QStringLiteral("fs-usage"));
     const QJsonArray fsSamples = fs.value(QStringLiteral("samples")).toArray();
-    if (fsSamples.isEmpty() || now - fsSamples.last().toObject().value(QStringLiteral("t")).toInteger() >= 6 * 3600 - 60) {
+    if (!hc::systemFilesystemsFresh(now)
+        && (fsSamples.isEmpty() || now - fsSamples.last().toObject().value(QStringLiteral("t")).toInteger() >= 6 * 3600 - 60)) {
         hc::appendBounded(fs, QStringLiteral("samples"), QJsonObject{{"t", now}, {"fs", hc::fsSample()}}, 240);
         fs.insert(QStringLiteral("schema"), 1);
         hc::saveStore(QStringLiteral("fs-usage"), fs);
@@ -117,8 +120,13 @@ HealthSampler::HealthSampler(QObject *parent) : QObject(parent), timer_(new QTim
     // The saved ring of this boot continues; an older boot's ring is not mixed in.
     const QJsonArray saved = healthcenter::loadStore(QStringLiteral("pressure-ring")).value(QStringLiteral("samples")).toArray();
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    for (const QJsonValue &v : saved)
-        if (now - v.toObject().value(QStringLiteral("t")).toInteger() < 3600) ring_.append(v);
+    const QString boot = diagsrc::bootId();
+    for (const QJsonValue &v : saved) {
+        const QJsonObject sample = v.toObject();
+        const qint64 age = now - sample.value(QStringLiteral("t")).toInteger();
+        if (age >= 0 && age < 3600 && healthcenter::sameBoot(boot, sample.value(QStringLiteral("boot")).toString()))
+            ring_.append(v);
+    }
     QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"), QStringLiteral("/org/freedesktop/login1"),
                                          QStringLiteral("org.freedesktop.login1.Manager"), QStringLiteral("PrepareForSleep"), this,
                                          SLOT(prepareForSleep(bool)));
@@ -133,6 +141,7 @@ void HealthSampler::tick() {
     if (busy_) return;
     const qint64 n = ticks_++;
     Job job;
+    job.audio = n % EVERY_5_MIN == 0;
     job.processes = n % EVERY_10_MIN == 0;
     job.hourly = n % EVERY_HOUR == 0;
     job.persist = std::exchange(persistPending_, false) || n % EVERY_10_MIN == 0;
@@ -140,16 +149,17 @@ void HealthSampler::tick() {
     QPointer<HealthSampler> self(this);
     const QJsonArray ring = ring_;
     QThreadPool::globalInstance()->start([self, job, ring]() mutable {
-        const QJsonObject sample = healthcenter::pressureSample();
+        const QJsonObject sample = healthcenter::systemPressureFresh(QDateTime::currentSecsSinceEpoch()) ? QJsonObject{} : healthcenter::pressureSample();
         job.ring = ring;
-        job.ring.append(sample);
+        if (!sample.isEmpty()) job.ring.append(sample);
         while (job.ring.size() > RING) job.ring.removeFirst();
         work(job);
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, sample] {
             if (!self) return;
             self->busy_ = false;
-            self->ring_.append(sample);
+            if (!sample.isEmpty()) self->ring_.append(sample);
             while (self->ring_.size() > RING) self->ring_.removeFirst();
+            if (self->persistPending_) self->tick();
         }, Qt::QueuedConnection);
     });
 }

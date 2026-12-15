@@ -25,8 +25,8 @@ static bool has(const diag::Report &r, Level l, const QString &needle) {
 static void put(const QString &root, const QString &path, const QByteArray &data) {
     QDir().mkpath(QFileInfo(root + path).absolutePath());
     QFile f(root + path);
-    f.open(QIODevice::WriteOnly);
-    f.write(data);
+    if (!f.open(QIODevice::WriteOnly) || f.write(data) != data.size())
+        qFatal("Unable to write Health Center fixture");
 }
 
 static diagsrc::LogLine line(qint64 t, const QString &boot, quint64 seq, const QString &level, const QString &kind, const QString &title,
@@ -231,6 +231,20 @@ int main(int argc, char **argv) {
         CHECK(has(r, Level::Info, QStringLiteral("1 kill(s) were a cgroup")));
     }
 
+    // Userspace OOM actions are separate from kernel kills and dry runs.
+    {
+        hc::Sources s = empty;
+        s.commands.insert(QStringLiteral("oom-journal"),
+            QStringLiteral(R"({"SYSLOG_IDENTIFIER":"systemd-oomd","MESSAGE":"Killed /user.slice/app.scope due to memory pressure for /user.slice"})" "\n"
+                           R"({"SYSLOG_IDENTIFIER":"systemd-oomd","MESSAGE":"Dry run: would have killed /other.scope"})"));
+        s.commands.insert(QStringLiteral("oom-earlyoom"),
+            QStringLiteral(R"(Dec 15 06:32:42 host earlyoom[11]: sending SIGTERM to process 432 uid 1000 "firefox": oom_score 1, oom_score_adj 0, VmRSS 400 MiB)"));
+        const auto r = hc::report(QStringLiteral("HC21"), s);
+        CHECK(r.tables.first().rows.size() == 2);
+        CHECK(has(r, Level::Review, QStringLiteral("2 memory pressure action")));
+        CHECK(has(r, Level::Unknown, QStringLiteral("No readable kernel log")));
+    }
+
     // Feature 13: a driver lost and a link that trained down after sleep.
     {
         const QJsonObject before{{"pci", QJsonObject{{"0000:01:00.0", QJsonObject{{"driver", "nvidia"}, {"link", "16.0 GT/s PCIe x8"}, {"id", "10de:28e0"}}},
@@ -278,28 +292,64 @@ int main(int argc, char **argv) {
         hc::Sources s = empty;
         for (int i = 0; i < 3; ++i) {
             s.sleeps << QJsonObject{{"start", double(now - 100000 + i * 20000)}, {"end", double(now - 100000 + i * 20000 + 8 * 3600)}, {"mode", "deep"},
-                                    {"energy_before", 60.0}, {"energy_after", 59.0}, {"full", 60.0}, {"dgpu_before", "suspended"}, {"status_before", "Discharging"}};
+                                    {"energy_before", 60.0}, {"energy_after", 59.0}, {"full", 60.0}, {"dgpu_before", "suspended"}, {"status_before", "Discharging"},
+                                    {"connected_devices", QJsonArray{}}};
             s.sleeps << QJsonObject{{"start", double(now - 40000 + i * 9000)}, {"end", double(now - 40000 + i * 9000 + 8 * 3600)}, {"mode", "s2idle"},
-                                    {"energy_before", 60.0}, {"energy_after", 48.0}, {"full", 60.0}, {"dgpu_before", "active"}, {"status_before", "Discharging"}};
+                                    {"energy_before", 60.0}, {"energy_after", 48.0}, {"full", 60.0}, {"dgpu_before", "active"}, {"status_before", "Discharging"},
+                                    {"connected_devices", QJsonArray{"usb:1234:5678@1-2"}}};
             // Asleep on the adapter: no drain, not compared.
             s.sleeps << QJsonObject{{"start", double(now - 200000 + i * 9000)}, {"end", double(now - 200000 + i * 9000 + 8 * 3600)}, {"mode", "adapter"},
                                     {"energy_before", 60.0}, {"energy_after", 60.0}, {"full", 60.0}, {"status_before", "Charging"}};
         }
         const diag::Report drain = hc::report(QStringLiteral("HC43"), s);
         CHECK(has(drain, Level::Review, QStringLiteral("Mode: s2idle")));
+        CHECK(has(drain, Level::Review, QStringLiteral("Connected devices: usb:1234:5678@1-2")));
         CHECK(!drain.tables.isEmpty());
         for (const QStringList &row : drain.tables.first().rows) CHECK(row.first() != QStringLiteral("Mode: adapter"));
     }
 
-    // Feature 34: pw-top batch output, two iterations; the last one counts.
+    // HC30: an unreadable compositor response does not mean the display is healthy.
     {
         hc::Sources s = empty;
-        s.commands.insert(QStringLiteral("pw-top"),
-                          QStringLiteral("S   ID  QUANT   RATE    WAIT    BUSY   W/Q   B/Q  ERR FORMAT           NAME\n"
-                                         "R   30   1024  48000   0.1ms   0.1ms  0.01  0.01    0                  Dummy-Driver\n"
-                                         "S   ID  QUANT   RATE    WAIT    BUSY   W/Q   B/Q  ERR FORMAT           NAME\n"
-                                         "R   30   1024  48000   0.1ms   0.1ms  0.01  0.01    7 S32LE 2 48000   alsa_output.pci\n"));
-        CHECK(has(hc::report(QStringLiteral("HC34"), s), Level::Review, QStringLiteral("7 XRUN")));
+        put(root, QStringLiteral("/sys/class/drm/card0-eDP-1/status"), "connected");
+        put(root, QStringLiteral("/sys/class/drm/card0-eDP-1/edid"), QByteArray(128, 'X'));
+        s.commands.insert(QStringLiteral("kscreen-doctor"), QStringLiteral("{\"outputs\":[{}]}"));
+        const auto missing = hc::report(QStringLiteral("HC30"), s);
+        CHECK(missing.tables.first().rows.first().at(3) == QStringLiteral("present"));
+        CHECK(has(missing, Level::Unknown, QStringLiteral("could not be read")));
+        CHECK(!has(missing, Level::Ok, QStringLiteral("consistent")));
+        s.commands.insert(QStringLiteral("kscreen-doctor"),
+            QStringLiteral(R"({"outputs":[{"connected":true,"name":"eDP-1","currentModeId":"2","hdr":true,"vrrPolicy":2,
+                "scale":1.25,"modes":[{"id":"2","size":{"width":2560,"height":1600},"refreshRate":165}]}]})"));
+        const auto valid = hc::report(QStringLiteral("HC30"), s);
+        CHECK(valid.tables.at(1).rows.first().at(2) == QStringLiteral("2560×1600 @ 165 Hz"));
+        CHECK(valid.tables.at(1).rows.first().at(4) == QStringLiteral("automatic"));
+        CHECK(has(valid, Level::Ok, QStringLiteral("consistent")));
+    }
+
+    // HC34: one row per ID, even when multiple nodes share a display name.
+    {
+        hc::Sources s = empty;
+        const QString header = QStringLiteral("S   ID  QUANT   RATE    WAIT    BUSY   W/Q   B/Q  ERR FORMAT           NAME\n");
+        const auto row = [](int id, int errors, const QString &format, const QString &name) {
+            return QStringLiteral("R %1 1024 48000 0.1ms 0.1ms 0.01 0.01 %2 %3 %4\n")
+                .arg(id).arg(errors).arg(format, 16).arg(name);
+        };
+        s.commands.insert(QStringLiteral("pw-top"), header + row(30, 100, {}, QStringLiteral("Dummy-Driver")) + header
+            + row(30, 4, QStringLiteral("S32LE 2 48000"), QStringLiteral("My audio node"))
+            + row(31, 3, {}, QStringLiteral("+ My audio node")));
+        const diag::Report live = hc::report(QStringLiteral("HC34"), s);
+        CHECK(has(live, Level::Review, QStringLiteral("7 XRUN")));
+        CHECK(live.tables.first().rows.size() == 2);
+        CHECK(live.tables.first().rows.first().first() == QStringLiteral("My audio node"));
+
+        s.commands.insert(QStringLiteral("pw-top"), header + QStringLiteral("truncated row"));
+        s.stores.insert(QStringLiteral("audio-errors"), QJsonObject{{"samples", QJsonArray{QJsonObject{
+            {"from", now - 420}, {"t", now - 120}, {"boot", bootA},
+            {"changes", QJsonArray{QJsonObject{{"name", "My audio node"}, {"errors", 2}}}}}}}});
+        CHECK(has(hc::report(QStringLiteral("HC34"), s), Level::Unknown, QStringLiteral("could not be read")));
+        CHECK(has(hc::report(QStringLiteral("HC34"), s), Level::Review, QStringLiteral("counter")));
+        CHECK(!has(hc::report(QStringLiteral("HC34"), s), Level::Ok, QStringLiteral("No XRUN")));
     }
 
     // Feature 51: another device at the same PCI address starts its own history.
@@ -315,12 +365,13 @@ int main(int argc, char **argv) {
     // Feature 39/41 folding: each sample once; per 5-W bin.
     {
         QJsonObject trend;
-        const QJsonArray s{QJsonObject{{"t", double(now)}, {"pkg_w", 22.0}, {"cpu_c", 70.0}, {"fan", QJsonArray{3000}}},
+        const QJsonArray s{QJsonObject{{"t", double(now)}, {"pkg_w", 22.0}, {"cpu_c", 70.0}, {"ambient_c", 25.0}, {"fan", QJsonArray{3000}}},
                            QJsonObject{{"t", double(now + 10)}, {"pkg_w", 24.0}, {"cpu_c", 72.0}}};
         hc::foldThermal(trend, s);
         hc::foldThermal(trend, s);  // again: nothing new
         const QJsonObject bin = trend.value(QStringLiteral("days")).toObject().begin().value().toObject().value(QStringLiteral("20")).toObject();
         CHECK(bin.value(QStringLiteral("n")).toInt() == 2 && bin.value(QStringLiteral("c")).toDouble() == 142 && bin.value(QStringLiteral("fan")).toInt() == 3000);
+        CHECK(bin.value(QStringLiteral("an")).toInt() == 1 && bin.value(QStringLiteral("a")).toDouble() == 45);
     }
 
     // Stores: saved owner-only and read back; an unreadable store is not overwritten.
@@ -408,6 +459,10 @@ int main(int argc, char **argv) {
         put(root, QStringLiteral("/run/tlp/last_pwr"), "0\n");
         r = hc::report(QStringLiteral("HC17"), p);
         CHECK(has(r, Level::Review, QStringLiteral("TLP")));
+        p.commands.insert(QStringLiteral("power-openrc"), QStringLiteral(" tlp [ stopped ]\n auto-cpufreq [ started ]\n"));
+        r = hc::report(QStringLiteral("HC17"), p);
+        CHECK(!has(r, Level::Review, QStringLiteral("TLP")));
+        CHECK(has(r, Level::Review, QStringLiteral("auto-cpufreq")));
         QFile::remove(root + QStringLiteral("/run/tlp/last_pwr"));
         QFile::remove(root + QStringLiteral("/proc/4242/comm"));
     }

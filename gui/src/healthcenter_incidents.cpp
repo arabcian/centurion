@@ -128,6 +128,7 @@ static Report correlation(const Sources &src) {
                                                      "Each group lists the explanations that fit and what they rest on; time proximity alone never proves a cause."));
     QList<diagsrc::LogLine> lines = src.events;
     lines += powerChanges(src.stores.value(QStringLiteral("power-limits")).toObject());
+    lines += powerChanges(src.stores.value(QStringLiteral("system-profiles")).toObject());
     if (src.events.isEmpty()) {
         r.add(Level::Unknown, tr("No classified event is saved yet"), tr("Events & alerts records them while Centurion runs."));
         return r;

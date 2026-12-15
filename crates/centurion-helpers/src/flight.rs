@@ -45,6 +45,7 @@ fn dirs(p: &Path) -> Vec<PathBuf> {
 pub struct Sensors {
     hwmon: PathBuf,
     cpu_temp: Option<PathBuf>,
+    ambient: Option<PathBuf>,      // explicitly labelled ambient or inlet temperature
     fans: Vec<PathBuf>,
     freqs: Vec<PathBuf>,
     rapl: Option<(PathBuf, f64)>,   // energy_uj, max_energy_range_uj
@@ -65,6 +66,11 @@ impl Sensors {
                 p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("fan") && n.ends_with("_input"))
             }));
         }
+        s.ambient = dirs(&root.join("sys/class/hwmon")).into_iter()
+            .filter(|h| !gpu_hwmon(h))
+            .flat_map(|h| dirs(&h))
+            .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("temp") && n.ends_with("_label"))
+                && rd(p).is_some_and(|label| ambient_label(&label)));
         for c in dirs(&root.join("sys/devices/system/cpu")) {
             let n = c.file_name().and_then(|n| n.to_str()).unwrap_or("");
             let f = c.join("cpufreq/scaling_cur_freq");
@@ -101,6 +107,10 @@ impl Sensors {
             })
         });
         if let Some(t) = temp { m.insert("cpu_c".into(), json!((t / 1000.0).round())); }
+        // Recheck the label and the chip behind the hwmon index before reading.
+        if let Some(label) = &self.ambient {
+            if let Some(t) = ambient_reading(label) { m.insert("ambient_c".into(), json!((t / 100.0).round() / 10.0)); }
+        }
         let dgpu = self.dgpu.as_deref().and_then(rd);
         if let Some(d) = &dgpu { m.insert("dgpu".into(), json!(d)); }
         if dgpu.as_deref() == Some("active") { if let Some(t) = ec_gpu() { m.insert("gpu_c".into(), json!(t)); } }
@@ -121,11 +131,34 @@ impl Sensors {
                 .or_else(|| Some(num(&b.join("current_now"))? * num(&b.join("voltage_now"))? / 1e12));
             if let Some(w) = w { m.insert("bat_w".into(), json!((w * 10.0).round() / 10.0)); }
         }
-        let fans: Vec<i64> = self.fans.iter().filter_map(|p| num(p)).map(|r| r as i64).collect();
+        let fans: Vec<i64> = self.fans.iter().filter_map(|p| {
+            let chip = p.parent()?;
+            if gpu_hwmon(chip) && rd(&chip.join("device/power/runtime_status")).as_deref() != Some("active") { return None; }
+            num(p).map(|rpm| rpm as i64)
+        }).collect();
         if !fans.is_empty() { m.insert("fan".into(), json!(fans)); }
         if let Some(l) = rd(&self.loadavg).and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok()) { m.insert("load".into(), json!(l)); }
         m
     }
+}
+
+fn gpu_hwmon(chip: &Path) -> bool {
+    rd(&chip.join("device/class")).is_some_and(|class| class.starts_with("0x03"))
+        || rd(&chip.join("name")).is_some_and(|name| matches!(name.as_str(), "amdgpu" | "nouveau" | "nvidia"))
+}
+
+fn ambient_label(label: &str) -> bool {
+    matches!(label.to_ascii_lowercase().as_str(), "ambient" | "ambient temperature" | "ambient temp" | "air inlet" | "inlet")
+}
+
+fn ambient_reading(label: &Path) -> Option<f64> {
+    let chip_dir = File::open(label.parent()?).ok()?;
+    let chip = PathBuf::from(format!("/proc/self/fd/{}", chip_dir.as_raw_fd()));
+    if gpu_hwmon(&chip) { return None; }
+    let name = label.file_name()?.to_str()?;
+    if !ambient_label(&rd(&chip.join(name))?) { return None; }
+    num(&chip.join(format!("{}_input", name.strip_suffix("_label")?)))
+        .filter(|t| (0.0..=55_000.0).contains(t))
 }
 
 /// One fixed-width line: the JSON, space padding, '\n'. Fans are dropped if it would not fit.
@@ -137,7 +170,11 @@ fn slot_line(mut v: Map<String, Value>) -> [u8; SLOT] {
     if serde_json::to_writer(&mut &mut *body, &v).is_err() {
         body.fill(b' ');
         v.remove("fan");
-        let _ = serde_json::to_writer(body, &v);
+        if serde_json::to_writer(&mut &mut *body, &v).is_err() {
+            body.fill(b' ');
+            v.remove("ambient_c");
+            let _ = serde_json::to_writer(body, &v);
+        }
     }
     end[0] = b'\n';
     bytes
@@ -317,6 +354,30 @@ mod tests {
         let result = parse_ring(&bytes, 2);
         assert_eq!(result["samples"], json!([{"s": SLOTS, "t": SLOTS + 1}, {"s": SLOTS + 2, "t": SLOTS + 3}]));
         assert_eq!(parse_ring(&bytes, 0)["samples"], json!([]));
+    }
+
+    #[test]
+    fn suspended_gpu_fan_is_skipped_and_an_independent_ambient_sensor_is_read() {
+        let root = std::env::temp_dir().join(format!("centurion-flight-hwmon-{}", std::process::id()));
+        let hwmon = root.join("sys/class/hwmon");
+        let room = hwmon.join("hwmon0");
+        let gpu = hwmon.join("hwmon1");
+        std::fs::create_dir_all(gpu.join("device/power")).unwrap();
+        std::fs::create_dir_all(&room).unwrap();
+        std::fs::write(room.join("name"), "room_sensor").unwrap();
+        std::fs::write(room.join("temp1_label"), "Ambient").unwrap();
+        std::fs::write(room.join("temp1_input"), "22300").unwrap();
+        std::fs::write(gpu.join("device/class"), "0x030000").unwrap();
+        std::fs::write(gpu.join("device/power/runtime_status"), "suspended").unwrap();
+        std::fs::write(gpu.join("fan1_input"), "2100").unwrap();
+        let mut sensors = Sensors::discover(&root);
+        let asleep = sensors.read(&mut || None);
+        std::fs::write(gpu.join("device/power/runtime_status"), "active").unwrap();
+        let awake = sensors.read(&mut || None);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(asleep["ambient_c"], 22.3);
+        assert!(!asleep.contains_key("fan"));
+        assert_eq!(awake["fan"], json!([2100]));
     }
 
     #[test]

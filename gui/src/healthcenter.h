@@ -99,6 +99,8 @@ QJsonArray samplesBetween(const QJsonObject &ring, qint64 from, qint64 to);
 
 // ── Samplers (healthsampler.cpp calls these; pure over `root`) ─────────────────────────────────────────────
 
+/// Samples the user's PipeWire graph and keeps counter increases in a bounded local record.
+void sampleAudioErrors(const QString &boot);
 /// PSI, memory, swap, zram, reclaim, major faults, interrupt and softirq totals now.
 QJsonObject pressureSample(const QString &root = {});
 /// The largest processes by RSS: {pid, start (clock ticks after boot), comm, rss_kb}.
