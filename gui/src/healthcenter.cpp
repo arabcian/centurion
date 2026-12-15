@@ -383,13 +383,21 @@ QJsonObject pressureSample(const QString &root) {
         put("swap_used_kb", mi.value(QStringLiteral("SwapTotal")) - mi.value(QStringLiteral("SwapFree")));
     const auto vm = keyValues(rd(root, QStringLiteral("/proc/vmstat"), 64 * 1024));
     put("pgmajfault", vm.value(QStringLiteral("pgmajfault"), std::nan("")));
-    double scan = 0, steal = 0;
-    bool anyScan = false;
-    for (auto it = vm.cbegin(); it != vm.cend(); ++it) {
-        if (it.key().startsWith(QLatin1String("pgscan_"))) { scan += it.value(); anyScan = true; }
-        if (it.key().startsWith(QLatin1String("pgsteal_"))) steal += it.value();
-    }
-    if (anyScan) { put("pgscan", scan); put("pgsteal", steal); }
+    const auto reclaim = [&vm](const QString &key) {
+        const QString anon = key + QStringLiteral("_anon"), file = key + QStringLiteral("_file");
+        if (vm.contains(anon) || vm.contains(file)) return vm.value(anon) + vm.value(file);
+        double total = 0;
+        bool found = false;
+        for (const char *name : {"_kswapd", "_direct", "_khugepaged", "_proactive"}) {
+            const QString k = key + QLatin1String(name);
+            if (!vm.contains(k)) continue;
+            total += vm.value(k);
+            found = true;
+        }
+        return found ? total : std::nan("");
+    };
+    put("pgscan", reclaim(QStringLiteral("pgscan")));
+    put("pgsteal", reclaim(QStringLiteral("pgsteal")));
     put("pswpin", vm.value(QStringLiteral("pswpin"), std::nan("")));
     put("pswpout", vm.value(QStringLiteral("pswpout"), std::nan("")));
     put("oom_kill", vm.value(QStringLiteral("oom_kill"), std::nan("")));
@@ -809,7 +817,7 @@ Sources sourcesFromSystem(const QString &code, const QHash<QString, QJsonObject>
     s.sleeps = advanceddiagnostics::sleepInputsFromSystem().sleeps;
     for (const char *name : {"incident-snapshots", "stable-reference", "last-check", "pressure-ring", "rss-history", "fs-usage", "thermal-trend",
                              "power-limits", "aer-history", "driver-bindings", "sleep-diffs", "maintenance", "smart", "battery", "cooling", "dgpu",
-                             "backup-verify", "audio-errors"})
+                             "backup-verify"})
         s.stores.insert(QLatin1String(name), loadStore(QLatin1String(name)));
     if (code.isEmpty() || code == QStringLiteral("HC01"))
         s.stores.insert(QStringLiteral("system-profiles"), diagsrc::loadJson(QStringLiteral("/var/lib/centurion/health-profiles.json"), 1 << 20));
@@ -818,6 +826,8 @@ Sources sourcesFromSystem(const QString &code, const QHash<QString, QJsonObject>
         s.stores.insert(QStringLiteral("pressure-ring"), systemPressure(s.currentBoot, s.now, s.stores.value(QStringLiteral("pressure-ring")).toObject()));
     if (code.isEmpty() || code == QStringLiteral("HC26") || code == QStringLiteral("HC52"))
         s.stores.insert(QStringLiteral("fs-usage"), combinedFileHistory(s.stores.value(QStringLiteral("fs-usage")).toObject()));
+    if (code.isEmpty() || code == QStringLiteral("HC34"))
+        s.stores.insert(QStringLiteral("audio-errors"), loadStore(QStringLiteral("audio-errors")));
     // The GUI's own collection state (monitorstatus), handed over by the caller.
     if (fetched.contains(QStringLiteral("monitor"))) s.stores.insert(QStringLiteral("monitor"), fetched.value(QStringLiteral("monitor")));
     s.current = configSnapshot();
@@ -832,7 +842,7 @@ Sources overviewSources(const QJsonObject &monitor) {
     s.currentBoot = diagsrc::bootId();
     s.flight = flightrec::parseRing(diagsrc::readRecord(QStringLiteral("/var/lib/centurion/flight.ring"), flightrec::RING_BYTES).value_or(QByteArray{}));
     for (const char *name : {"smart", "pressure-ring", "last-check"}) s.stores.insert(QLatin1String(name), loadStore(QLatin1String(name)));
-    s.stores.insert(QStringLiteral("pressure-ring"), systemPressure(diagsrc::bootId(), s.now, s.stores.value(QStringLiteral("pressure-ring")).toObject()));
+    s.stores.insert(QStringLiteral("system-pressure-live"), systemPressureFresh(s.now));
     s.stores.insert(QStringLiteral("monitor"), monitor);
     s.current = configSnapshot();
     return s;

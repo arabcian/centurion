@@ -395,7 +395,8 @@ static QList<Check> checks(const Sources &src) {
     out << Check{tr("Sleep log"), sleepLog, sleepLog ? QString() : tr("not installed or not readable (the sleep hook is missing)")};
     const QJsonArray ring = src.stores.value(QStringLiteral("pressure-ring")).toObject().value(QStringLiteral("samples")).toArray();
     const qint64 lastPressure = ring.isEmpty() ? 0 : ring.last().toObject().value(QStringLiteral("t")).toInteger();
-    const bool samplers = lastPressure && src.now - lastPressure <= 900;
+    const bool samplers = src.stores.value(QStringLiteral("system-pressure-live")).toBool()
+        || (lastPressure > 0 && src.now >= lastPressure && src.now - lastPressure <= 900);
     out << Check{tr("Health samplers"), samplers, samplers ? QString() : lastPressure ? tr("last saved sample %1").arg(when(lastPressure)) : tr("no sample saved yet")};
     return out;
 }

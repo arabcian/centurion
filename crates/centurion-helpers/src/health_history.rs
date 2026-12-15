@@ -86,7 +86,7 @@ impl Recorder {
         self.due.saturating_duration_since(Instant::now())
     }
 
-    pub fn sample_if_due(&mut self) {
+    pub fn sample_if_due(&mut self, boot_stable: bool) {
         if !self.wait().is_zero() {
             return;
         }
@@ -131,7 +131,8 @@ impl Recorder {
                 }
             }
         }
-        if now >= self.next_fs || self.next_fs.saturating_sub(now) > FS_INTERVAL {
+        // Filesystem probes can block. Finish the protected boot window before the first one.
+        if boot_stable && (now >= self.next_fs || self.next_fs.saturating_sub(now) > FS_INTERVAL) {
             let mut store = history(FILESYSTEMS);
             let fs = filesystems();
             self.next_fs = now + 15 * 60;
@@ -220,8 +221,8 @@ fn pressure_sample(root: &Path) -> Map<String, Value> {
     }
     let mut scan = None;
     let mut steal = None;
-    let mut scan_total = 0_u64;
-    let mut steal_total = 0_u64;
+    let mut scan_total = None;
+    let mut steal_total = None;
     if let Ok(text) = fs::read_to_string(root.join("proc/vmstat")) {
         for line in text.lines() {
             let Some((key, value)) = line.split_once(' ') else {
@@ -235,10 +236,12 @@ fn pressure_sample(root: &Path) -> Map<String, Value> {
                     out.insert(key.into(), json!(value));
                 }
                 "pgscan_kswapd" | "pgscan_direct" | "pgscan_khugepaged" | "pgscan_proactive" => {
-                    scan_total = scan_total.saturating_add(value)
+                    scan_total = Some(scan_total.unwrap_or(0_u64).saturating_add(value))
                 }
                 "pgsteal_kswapd" | "pgsteal_direct" | "pgsteal_khugepaged"
-                | "pgsteal_proactive" => steal_total = steal_total.saturating_add(value),
+                | "pgsteal_proactive" => {
+                    steal_total = Some(steal_total.unwrap_or(0_u64).saturating_add(value))
+                }
                 "pgscan_anon" | "pgscan_file" => {
                     scan = Some(scan.unwrap_or(0_u64).saturating_add(value))
                 }
@@ -248,8 +251,12 @@ fn pressure_sample(root: &Path) -> Map<String, Value> {
                 _ => (),
             }
         }
-        out.insert("pgscan".into(), json!(scan.unwrap_or(scan_total)));
-        out.insert("pgsteal".into(), json!(steal.unwrap_or(steal_total)));
+        if let Some(value) = scan.or(scan_total) {
+            out.insert("pgscan".into(), json!(value));
+        }
+        if let Some(value) = steal.or(steal_total) {
+            out.insert("pgsteal".into(), json!(value));
+        }
     }
     if let Ok(text) = fs::read_to_string(root.join("proc/stat")) {
         for line in text.lines() {

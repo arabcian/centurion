@@ -68,7 +68,6 @@ fn watch() -> i32 {
             if let Some(r) = rec.as_mut() { r.sample(); }
             next_flight = Instant::now() + interval;
         }
-        if let Some(history) = health.as_mut() { history.sample_if_due(); }
         let now = Instant::now();
         if !disarmed && now >= disarm_at {
             match bootguard::disarm() {
@@ -76,6 +75,7 @@ fn watch() -> i32 {
                 Err(e) => { fail(e); disarm_at = Instant::now() + interval; }
             }
         }
+        if let Some(history) = health.as_mut() { history.sample_if_due(disarmed); }
         // Stay up until the service is stopped: SIGTERM at shutdown is how a clean end of this
         // boot gets recorded (for the GUI's login guard). Without a recorder nothing wakes it.
         let mut wait = Duration::from_secs(86_400);
