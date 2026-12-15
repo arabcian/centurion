@@ -27,6 +27,7 @@ class NvApiTemps;
 class TrialBar;
 class NvidiaTab : public QWidget {
     Q_OBJECT
+    friend struct NvidiaTabTestAccess;  // gui/tests/gpucurve_test.cpp
 public:
     explicit NvidiaTab(QWidget *parent = nullptr);
     /// An NVIDIA display-class PCI device exists (the tab is only created then).
