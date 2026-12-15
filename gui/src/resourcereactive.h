@@ -2,12 +2,14 @@
 // Resource Reactive: a live lighting effect that turns the keyboard into gauges. The keys glow in a
 // background colour (white unless changed); each indicator (CPU load, GPU load, memory use, a disk's
 // activity, a temperature or the battery charge) owns the keys chosen for it and fills them like a bar
-// gauge, from the bottom row up and left to right within a row. Filled keys take the colour of their place
+// gauge, from the bottom row up and left to right within a row. By default, filled keys take the colour of their place
 // on the scale (green → yellow → red, like a level meter); the battery's keys all take the colour of the
 // charge (red when empty, green when full). The rest of the indicator's keys glow in a
 // dim tint of its own colour so every gauge stays visible when it is empty. The key that the level
 // ends in is filled in part, so the gauge moves smoothly instead of a whole key at a time.
 //
+// Each indicator can instead use a two- or three-stop palette, reverse its fill order,
+// change idle brightness or show the reading across the whole group.
 // Settings live in gui.ini under lighting/resource_reactive. The first Resource Reactive version kept
 // its keys inside lighting/sensor_graph ("resource_keys", "battery_keys"); those are taken over once.
 #include "lampcanvas.h"
@@ -26,10 +28,22 @@ class QWidget;
 
 namespace resourcereactive {
 
+// Stored in gui.ini. Automatic uses live colour for custom palettes and batteries.
+enum class Display { Automatic = 0, Scale = 1, LiveBar = 2, Solid = 3 };
+struct Style {
+    QList<QRgb> colors; // empty = classic, otherwise low, optional middle, high (even for battery)
+    int midpoint = 50; // percent of the configured range
+    int idle = 30;
+    bool reverse = false;
+    Display display = Display::Automatic;
+    bool operator==(const Style &) const = default;
+};
+
 struct Indicator {
     QString id;
     int low = 0, high = 100;
     QList<int> keys;  // lampcanvas key ids
+    Style style{};
     bool operator==(const Indicator &) const = default;
 };
 struct Config {
@@ -54,6 +68,7 @@ QList<QVector<int>> fillOrder(const QList<lampcanvas::Key> &caps, const QList<in
 double level(double value, int low, int high);
 /// The colour of a filled key: green, yellow, orange and red from empty to full. The battery reverses it.
 QRgb levelColor(double p, bool battery);
+QRgb scaleColor(double p, bool battery, const Style &style);
 /// The indicator's keys beyond its level: its own colour, dimmed.
 QRgb idleColor(QRgb identity);
 /// Linear blend from `a` (t = 0) to `b` (t = 1).
@@ -61,7 +76,8 @@ QRgb blend(QRgb a, QRgb b, double t);
 /// Lamp colours of one frame: the background everywhere, the gauges over it. `fills` is the fill level
 /// in keys (p × key count) of each indicator, or nullopt where it has no reading.
 QHash<int, QRgb> paint(const lighting::LampLayout &layout, const QList<QList<QVector<int>>> &orders,
-                       const QList<std::optional<double>> &fills, const QList<bool> &battery, QRgb background);
+                       const QList<std::optional<double>> &fills, const QList<bool> &battery, QRgb background,
+                       const QList<Indicator> &indicators = {});
 
 } // namespace resourcereactive
 
@@ -104,6 +120,7 @@ public:
 
 private:
     void update(const std::function<void(resourcereactive::Config &)> &edit);
+    void editStyle(const QString &id, QWidget *parent);
     void rebuild();
     QVector<QRgb> previewColors();
 

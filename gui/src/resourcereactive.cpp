@@ -4,6 +4,13 @@
 
 #include <QButtonGroup>
 #include <QColorDialog>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QSlider>
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -29,6 +36,34 @@
 namespace resourcereactive {
 
 namespace {
+QJsonObject encodeStyle(const Style &s) {
+    QJsonArray colors;
+    for (QRgb color : s.colors) colors.append(QColor(color).name());
+    return {{"colors", colors}, {"midpoint", s.midpoint}, {"idle", s.idle},
+            {"reverse", s.reverse}, {"display", int(s.display)}};
+}
+
+Style decodeStyle(const QJsonObject &o) {
+    Style s;
+    const auto colors = o.value("colors").toArray();
+    if (colors.size() == 2 || colors.size() == 3) {
+        for (const auto &item : colors) {
+            const QColor color(item.toString());
+            if (!color.isValid()) {
+                s.colors.clear();
+                break;
+            }
+            s.colors.append(color.rgb());
+        }
+    }
+    s.midpoint = std::clamp(o.value("midpoint").toInt(50), 1, 99);
+    s.idle = std::clamp(o.value("idle").toInt(30), 0, 100);
+    s.reverse = o.value("reverse").toBool();
+    const int display = o.value("display").toInt();
+    if (display >= 0 && display <= int(Display::Solid)) s.display = Display(display);
+    return s;
+}
+
 QList<int> parseKeys(const QJsonValue &value) {
     QList<int> keys;
     for (const auto &item : value.toArray()) {
@@ -63,7 +98,8 @@ void dropShared(QList<Indicator> &indicators) {
 QJsonObject toJson(const Config &config) {
     QJsonArray indicators;
     for (const Indicator &i : config.indicators)
-        indicators.append(QJsonObject{{"id", i.id}, {"low", i.low}, {"high", i.high}, {"keys", keyArray(i.keys)}});
+        indicators.append(QJsonObject{{"id", i.id}, {"low", i.low}, {"high", i.high}, {"keys", keyArray(i.keys)},
+                                      {"style", encodeStyle(i.style)}});
     return {{"indicators", indicators}, {"preset", config.smooth ? "smooth" : "instant"},
             {"background", QColor(config.background).name()}};
 }
@@ -81,6 +117,7 @@ Config fromJson(const QJsonObject &o) {
             continue;
         const int low = entry.value("low").toInt(i.low), high = entry.value("high").toInt(i.high);
         if (validRange(i.id, low, high)) i.low = low, i.high = high;
+        i.style = decodeStyle(entry.value("style").toObject());
         i.keys = parseKeys(entry.value("keys"));
         config.indicators.append(i);
     }
@@ -173,28 +210,48 @@ QRgb levelColor(double p, bool battery) {
     return blend(stops[i], stops[i + 1], at - i);
 }
 
+QRgb scaleColor(double p, bool battery, const Style &style) {
+    if (style.colors.size() == 2) return blend(style.colors.first(), style.colors.last(), p);
+    if (style.colors.size() != 3) return levelColor(p, battery);
+    const double mid = std::clamp(style.midpoint, 1, 99) / 100.0;
+    return p <= mid ? blend(style.colors[0], style.colors[1], p / mid)
+                    : blend(style.colors[1], style.colors[2], (p - mid) / (1.0 - mid));
+}
+
+static bool liveColor(const Style &style, bool battery, qsizetype count) {
+    return count == 1 || style.display == Display::Solid || style.display == Display::LiveBar
+        || (style.display == Display::Automatic && (battery || !style.colors.isEmpty()));
+}
+
 QRgb idleColor(QRgb identity) {
     return blend(0x000000, identity, 0.3);
 }
 
+// Shared by the real lamps and the editor's simulated keys. Keep the legacy
+// meter's centre samples, but include both endpoints for a custom scale.
+static QRgb keyColor(const Style &style, bool battery, QRgb idle, qsizetype k, qsizetype n, double fill) {
+    double place = fill / double(n);
+    if (!liveColor(style, battery, n))
+        place = style.colors.isEmpty() ? (k + 0.5) / double(n) : double(k) / double(n - 1);
+    const double coverage = style.display == Display::Solid ? 1.0 : fill - double(k);
+    return blend(idle, scaleColor(place, battery, style), coverage);
+}
+
 QHash<int, QRgb> paint(const lighting::LampLayout &layout, const QList<QList<QVector<int>>> &orders,
-                       const QList<std::optional<double>> &fills, const QList<bool> &battery, QRgb background) {
+                       const QList<std::optional<double>> &fills, const QList<bool> &battery, QRgb background,
+                       const QList<Indicator> &indicators) {
+    const Style standard;
     QHash<int, QRgb> colors;
     for (int lamp = 0; lamp < layout.lamps.size(); ++lamp) colors.insert(lamp, background);
     for (qsizetype i = 0; i < orders.size(); ++i) {
         const auto &order = orders[i];
         const qsizetype n = order.size();
-        const QRgb idle = idleColor(lampcanvas::identity(int(i)).rgb());
+        const Style &style = i < indicators.size() ? indicators[i].style : standard;
+        const QRgb idle = blend(0, lampcanvas::identity(int(i)).rgb(), style.idle / 100.0);
         const std::optional<double> fill = i < fills.size() ? fills[i] : std::nullopt;
-        const bool reversed = i < battery.size() && battery[i];
+        const bool isBattery = i < battery.size() && battery[i];
         for (qsizetype k = 0; k < n; ++k) {
-            QRgb c = idle;
-            if (fill) {
-                // A meter: each key keeps the colour of its place on the scale. A lone key and the battery show
-                // the level itself, so a well charged battery is green all the way up.
-                const double place = n > 1 && !reversed ? (k + 0.5) / double(n) : *fill / double(n);
-                c = blend(idle, levelColor(place, reversed), *fill - double(k));
-            }
+            const QRgb c = fill ? keyColor(style, isBattery, idle, k, n, *fill) : idle;
             for (int lamp : order[k])
                 if (lamp >= 0 && lamp < layout.lamps.size()) colors.insert(lamp, c);
         }
@@ -234,8 +291,11 @@ QList<QPair<QString, std::function<bool(int)>>> keyGroups() {
 class Gauge : public QWidget {
 public:
     explicit Gauge(QWidget *parent) : QWidget(parent) { setFixedHeight(8); }
-    void set(std::optional<double> p, bool battery) {
-        if (p == p_ && battery == battery_) return;
+    void set(std::optional<double> p, bool battery, const Style &style, qsizetype count) {
+        const bool live = liveColor(style, battery, count);
+        if (p == p_ && battery == battery_ && style == style_ && live == live_) return;
+        style_ = style;
+        live_ = live;
         p_ = p;
         battery_ = battery;
         update();
@@ -249,18 +309,23 @@ protected:
         painter.setPen(Qt::NoPen);
         painter.setBrush(themed(theme::WELL));
         painter.drawRoundedRect(r, r.height() / 2, r.height() / 2);
-        if (!p_ || *p_ <= 0) return;
-        // Like the keys: a meter along the scale, the battery in the colour of its charge.
-        QLinearGradient fill(r.topLeft(), r.topRight());
-        for (double at : {0.0, 0.33, 0.66, 1.0}) fill.setColorAt(at, QColor(levelColor(battery_ ? *p_ : at, battery_)));
+        if (!p_) return;
+        const bool solid = style_.display == Display::Solid;
+        const bool reverse = style_.reverse && !solid;
+        QLinearGradient fill(reverse ? r.topRight() : r.topLeft(), reverse ? r.topLeft() : r.topRight());
+        for (double at : {0.0, 1.0 / 3, style_.midpoint / 100.0, 2.0 / 3, 1.0})
+            fill.setColorAt(at, QColor(scaleColor(live_ ? *p_ : at, battery_, style_)));
         painter.setBrush(fill);
-        painter.setClipRect(QRectF(r.left(), r.top(), r.width() * *p_, r.height()));
+        const double width = r.width() * (solid ? 1.0 : *p_);
+        painter.setClipRect(QRectF(reverse ? r.right() - width : r.left(), r.top(), width, r.height()));
         painter.drawRoundedRect(r, r.height() / 2, r.height() / 2);
     }
 
 private:
     std::optional<double> p_;
     bool battery_ = false;
+    bool live_ = false;
+    Style style_;
 };
 
 // One indicator in the list: click it to edit its keys.
@@ -310,7 +375,11 @@ ResourceReactive::ResourceReactive(LightingAccess &access, LightingSources &sour
 void ResourceReactive::rebuild() {
     caps_ = lampcanvas::keys(layout_);
     orders_.clear();
-    for (const Indicator &i : config_.indicators) orders_.append(fillOrder(caps_, i.keys));
+    for (const Indicator &i : config_.indicators) {
+        auto order = fillOrder(caps_, i.keys);
+        if (i.style.reverse) std::reverse(order.begin(), order.end());
+        orders_.append(order);
+    }
     selected_ = std::clamp(selected_, 0, std::max(0, int(config_.indicators.size()) - 1));
 }
 
@@ -350,7 +419,7 @@ QByteArray ResourceReactive::compose() {
     }
     QByteArray frame(layout_.lamps.size() * 6, '0');
     frame += '\n';
-    lighting::overlay(frame, paint(layout_, orders_, fills, battery, config_.background));
+    lighting::overlay(frame, paint(layout_, orders_, fills, battery, config_.background, config_.indicators));
     return frame;
 }
 
@@ -440,6 +509,164 @@ void ResourceReactive::setSmooth(bool smooth) {
 
 void ResourceReactive::setBackground(QRgb color) {
     update([color](Config &c) { c.background = qRgb(qRed(color), qGreen(color), qBlue(color)); });
+}
+
+void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
+    if (!access_.granted() || selected_ < 0 || selected_ >= config_.indicators.size()) return;
+    const Indicator source = config_.indicators.at(selected_);
+    if (source.id != id) return;
+    const bool battery = id.startsWith(QLatin1String("battery/"));
+    const bool percent = lightingsources::percentSource(id);
+    const qsizetype count = orders_.at(selected_).size();
+    QDialog dialog(parent->window());
+    dialog.setWindowTitle(tr("Colours and fill — %1").arg(sources_.title(id)));
+    auto *box = new QVBoxLayout(&dialog);
+    auto *form = new QFormLayout;
+    box->addLayout(form);
+    auto *palette = new QComboBox(&dialog);
+    palette->addItems({tr("Classic"), tr("Two colours"), tr("Three colours")});
+    form->addRow(tr("Palette"), palette);
+    auto *swatches = new QHBoxLayout;
+    box->addLayout(swatches);
+    QList<QPushButton *> buttons;
+    for (const auto &label : {tr("Low"), tr("Middle"), tr("High")}) {
+        auto *button = new QPushButton(label, &dialog);
+        buttons.append(button);
+        swatches->addWidget(button);
+    }
+    auto *ramp = new QLabel(&dialog);
+    ramp->setScaledContents(true);
+    ramp->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    ramp->setFixedHeight(16);
+    box->addWidget(ramp);
+    auto *options = new QFormLayout;
+    box->addLayout(options);
+    auto *midpoint = new QSpinBox(&dialog);
+    midpoint->setRange(1, 99);
+    midpoint->setSuffix(QStringLiteral(" %"));
+    auto *middleValue = new QLabel(&dialog);
+    auto *position = new QHBoxLayout;
+    position->addWidget(midpoint);
+    position->addWidget(middleValue);
+    options->addRow(tr("Middle of range"), position);
+    auto *display = new QComboBox(&dialog);
+    display->addItems({tr("Automatic"), tr("Fixed colour per step"), tr("Bar in current colour"),
+                       tr("All keys in current colour")});
+    options->addRow(tr("Display"), display);
+    auto *idle = new QSpinBox(&dialog);
+    idle->setRange(0, 100);
+    idle->setSuffix(QStringLiteral(" %"));
+    options->addRow(tr("Idle brightness"), idle);
+    auto *reverse = new QCheckBox(tr("Reverse fill order"), &dialog);
+    box->addWidget(reverse);
+    auto *sample = new QSlider(Qt::Horizontal, &dialog);
+    sample->setRange(0, 100);
+    sample->setValue(50);
+    auto *value = new QLabel(&dialog);
+    auto *preview = new QHBoxLayout;
+    preview->addWidget(new QLabel(tr("Preview"), &dialog));
+    preview->addWidget(sample, 1);
+    preview->addWidget(value);
+    box->addLayout(preview);
+    const QRgb identity = lampcanvas::identity(selected_).rgb();
+    auto *keys = new QLabel(&dialog);
+    keys->setScaledContents(true);
+    keys->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    keys->setFixedHeight(24);
+    box->addWidget(keys);
+    auto *actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel
+                                         | QDialogButtonBox::RestoreDefaults, &dialog);
+    box->addWidget(actions);
+    connect(actions, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(actions, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+
+    QList<QRgb> colors;
+    const auto load = [&](const Style &s) {
+        colors = {scaleColor(0, battery, s), scaleColor(s.midpoint / 100.0, battery, s), scaleColor(1, battery, s)};
+        palette->setCurrentIndex(s.colors.isEmpty() ? 0 : int(s.colors.size()) - 1);
+        midpoint->setValue(s.midpoint);
+        display->setCurrentIndex(int(s.display));
+        idle->setValue(s.idle);
+        reverse->setChecked(s.reverse);
+    };
+    load(source.style);
+    const auto draft = [&] {
+        Style s;
+        if (palette->currentIndex() == 1) s.colors = {colors.first(), colors.last()};
+        if (palette->currentIndex() == 2) s.colors = colors;
+        s.midpoint = midpoint->value();
+        s.display = Display(display->currentIndex());
+        s.idle = idle->value();
+        s.reverse = reverse->isChecked();
+        return s;
+    };
+    const auto units = [&](double p) {
+        return withUnit(source.low + (source.high - source.low) * p, percent);
+    };
+    const auto refresh = [&] {
+        const Style s = draft();
+        const bool three = s.colors.size() == 3;
+        midpoint->setEnabled(three);
+        middleValue->setText(three ? units(s.midpoint / 100.0) : QString());
+        reverse->setEnabled(s.display != Display::Solid);
+        for (int i = 0; i < 3; ++i) {
+            buttons[i]->setVisible(!s.colors.isEmpty() && (i != 1 || three));
+            QPixmap icon(24, 16);
+            icon.fill(QColor(colors[i]));
+            buttons[i]->setIcon(QIcon(icon));
+            buttons[i]->setToolTip(QColor(colors[i]).name());
+        }
+        QPixmap gradient(301, 16);
+        {
+            QPainter painter(&gradient);
+            for (int x = 0; x <= 300; ++x) {
+                painter.setPen(QColor(scaleColor(x / 300.0, battery, s)));
+                painter.drawLine(x, 0, x, 15);
+            }
+        }
+        ramp->setPixmap(gradient);
+        const double p = sample->value() / 100.0;
+        value->setText(units(p) + QStringLiteral(" · ") + QColor(scaleColor(p, battery, s)).name());
+        // Show a sample row even before the user has assigned keys.
+        const int n = count ? int(count) : 10;
+        const int pitch = std::max(6, 600 / n);
+        QPixmap row(n * pitch, 36);
+        row.fill(Qt::transparent);
+        QPainter painter(&row);
+        painter.setPen(Qt::NoPen);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QRgb dim = blend(0, identity, s.idle / 100.0);
+        for (int k = 0; k < n; ++k) {
+            const int x = (s.reverse ? n - k - 1 : k) * pitch;
+            painter.setBrush(QColor(keyColor(s, battery, dim, k, n, p * n)));
+            painter.drawRoundedRect(QRect(x + 1, 0, pitch - 2, 36), 4, 4);
+        }
+        painter.end();
+        keys->setPixmap(row);
+    };
+    for (int i = 0; i < 3; ++i) {
+        connect(buttons[i], &QPushButton::clicked, &dialog, [&, i] {
+            const QColor color = QColorDialog::getColor(QColor(colors[i]), &dialog, buttons[i]->text());
+            if (!color.isValid()) return;
+            colors[i] = color.rgb();
+            refresh();
+        });
+    }
+    for (auto *combo : {palette, display}) connect(combo, &QComboBox::currentIndexChanged, &dialog, refresh);
+    for (auto *spin : {midpoint, idle}) connect(spin, &QSpinBox::valueChanged, &dialog, refresh);
+    connect(reverse, &QCheckBox::toggled, &dialog, refresh);
+    connect(sample, &QSlider::valueChanged, &dialog, refresh);
+    connect(actions->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dialog, [&] {
+        load(Style{});
+        refresh();
+    });
+    refresh();
+    if (dialog.exec() != QDialog::Accepted) return;
+    const Style style = draft();
+    update([&](Config &c) {
+        for (Indicator &i : c.indicators)
+            if (i.id == id) i.style = style;
+    });
 }
 
 QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
@@ -702,6 +929,13 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
                 grid->addWidget(dash, 2, 3);
                 grid->addWidget(high, 2, 4);
                 grid->addWidget(count, 2, 5, 1, 2);
+                auto *appearance = new QPushButton(tr("Colours and fill…"), card);
+                appearance->setObjectName(QStringLiteral("style:") + id);
+                connect(appearance, &QPushButton::clicked, this, [this, id, cards, n] {
+                    select(n);
+                    editStyle(id, cards);
+                });
+                grid->addWidget(appearance, 3, 0, 1, 7);
                 grid->setColumnStretch(1, 1);
                 grid->setColumnStretch(5, 1);
                 cardList->addWidget(card);
@@ -728,7 +962,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
                 ->setText(fresh ? withUnit(reading->value, percent) : waiting ? QStringLiteral("…") : tr("No data"));
             static_cast<Gauge *>(card->findChild<QWidget *>(QStringLiteral("gauge")))
                 ->set(fresh ? std::optional<double>(level(reading->value, i.low, i.high)) : std::nullopt,
-                      i.id.startsWith(QLatin1String("battery/")));
+                      i.id.startsWith(QLatin1String("battery/")), i.style, orders_.at(n).size());
             auto *low = card->findChild<QSpinBox *>(QStringLiteral("low:") + i.id);
             auto *high = card->findChild<QSpinBox *>(QStringLiteral("high:") + i.id);
             if (low && high) {
@@ -766,7 +1000,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
         } else {
             const auto &i = config_.indicators[std::clamp(selected_, 0, int(config_.indicators.size()) - 1)];
             editing->setText(tr("<span style='color:%1'>●</span> <b>%2</b> — click keys to add or remove them, or drag "
-                                "across several. They fill from the bottom row up, left to right.")
+                                "across several. Numbers show the fill order.")
                                  .arg(lampcanvas::identity(selected_).name(), sources_.title(i.id).toHtmlEscaped()));
         }
     };

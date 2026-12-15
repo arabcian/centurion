@@ -35769,6 +35769,78 @@ Etkin CPU eğrisi: </translation>
 <context>
     <name>ResourceReactive</name>
     <message>
+        <source>Colours and fill…</source>
+        <translation>Renkler ve dolum…</translation>
+    </message>
+    <message>
+        <source>Colours and fill — %1</source>
+        <translation>Renkler ve dolum — %1</translation>
+    </message>
+    <message>
+        <source>Classic</source>
+        <translation>Klasik</translation>
+    </message>
+    <message>
+        <source>Two colours</source>
+        <translation>İki renk</translation>
+    </message>
+    <message>
+        <source>Three colours</source>
+        <translation>Üç renk</translation>
+    </message>
+    <message>
+        <source>Palette</source>
+        <translation>Palet</translation>
+    </message>
+    <message>
+        <source>Low</source>
+        <translation>Düşük</translation>
+    </message>
+    <message>
+        <source>Middle</source>
+        <translation>Orta</translation>
+    </message>
+    <message>
+        <source>High</source>
+        <translation>Yüksek</translation>
+    </message>
+    <message>
+        <source>Middle of range</source>
+        <translation>Orta rengin konumu</translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation>Otomatik</translation>
+    </message>
+    <message>
+        <source>Fixed colour per step</source>
+        <translation>Her kademeye sabit renk</translation>
+    </message>
+    <message>
+        <source>Bar in current colour</source>
+        <translation>Anlık renkle dolan çubuk</translation>
+    </message>
+    <message>
+        <source>All keys in current colour</source>
+        <translation>Tüm tuşlar anlık renkte</translation>
+    </message>
+    <message>
+        <source>Display</source>
+        <translation>Gösterim</translation>
+    </message>
+    <message>
+        <source>Idle brightness</source>
+        <translation>Boş tuş parlaklığı</translation>
+    </message>
+    <message>
+        <source>Reverse fill order</source>
+        <translation>Dolum sırasını ters çevir</translation>
+    </message>
+    <message>
+        <source>Preview</source>
+        <translation>Önizleme</translation>
+    </message>
+    <message>
         <source>%1 %</source>
         <translation>%%1</translation>
     </message>
@@ -35941,8 +36013,8 @@ Etkin CPU eğrisi: </translation>
         <translation>Henüz gösterge yok. Soldaki &lt;b&gt;Kaynak ekle…&lt;/b&gt; düğmesini kullanın.</translation>
     </message>
     <message>
-        <source>&lt;span style=&apos;color:%1&apos;&gt;●&lt;/span&gt; &lt;b&gt;%2&lt;/b&gt; — click keys to add or remove them, or drag across several. They fill from the bottom row up, left to right.</source>
-        <translation>&lt;span style=&apos;color:%1&apos;&gt;●&lt;/span&gt; &lt;b&gt;%2&lt;/b&gt; — tuş eklemek ya da kaldırmak için tıklayın veya birkaçının üzerinden sürükleyin. Tuşlar alt sıradan yukarı, soldan sağa dolar.</translation>
+        <source>&lt;span style=&apos;color:%1&apos;&gt;●&lt;/span&gt; &lt;b&gt;%2&lt;/b&gt; — click keys to add or remove them, or drag across several. Numbers show the fill order.</source>
+        <translation>&lt;span style=&apos;color:%1&apos;&gt;●&lt;/span&gt; &lt;b&gt;%2&lt;/b&gt; — tuş eklemek ya da kaldırmak için tıklayın veya birkaçının üzerinden sürükleyin. Numaralar dolum sırasını gösterir.</translation>
     </message>
     <message numerus="yes">
         <source>%n key(s)</source>
