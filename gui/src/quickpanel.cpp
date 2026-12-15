@@ -12,6 +12,13 @@
 #include "telemetryservice.h"
 #include "theme.h"
 
+#include <algorithm>
+#include <QApplication>
+#include <QGridLayout>
+#include <QWindow>
+#ifdef CENTURION_LAYER_SHELL
+#include <LayerShellQt/Window>
+#endif
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -52,25 +59,54 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     setAttribute(Qt::WA_DeleteOnClose, false);
     setWindowTitle(tr("Centurion Quick Settings"));
     auto *v = new QVBoxLayout(this);
-    v->setContentsMargins(theme::GAP_M, theme::GAP_M, theme::GAP_M, theme::GAP_M);
-    v->setSpacing(theme::GAP_S);
+    v->setContentsMargins(theme::GAP_L, theme::GAP_L, theme::GAP_L, theme::GAP_L);
+    v->setSpacing(theme::GAP_M);
+    setMinimumWidth(400);
 
+    auto *header = new QHBoxLayout;
+    auto *logo = new QLabel;
+    logo->setPixmap(QApplication::windowIcon().pixmap(26, 26));
+    logo->setVisible(!QApplication::windowIcon().isNull());
+    header->addWidget(logo);
     auto *title = new QLabel(QStringLiteral("Centurion"));
-    title->setProperty("role", "value");
-    v->addWidget(title);
-    live_ = new QLabel(QStringLiteral("—"));
-    live_->setProperty("role", "telemetryValue");
-    live_->setTextFormat(Qt::PlainText);
-    v->addWidget(live_);
+    title->setProperty("role", "title");
+    header->addWidget(title, 1);
+    auto *open = new QPushButton(tr("Open Centurion"));
+    open->setObjectName(QStringLiteral("btnAccent"));
+    connect(open, &QPushButton::clicked, this, [this, openWindow] { hide(); openWindow(); });
+    header->addWidget(open);
+    v->addLayout(header);
+
+    auto *strip = new QFrame;
+    strip->setObjectName(QStringLiteral("telemetryReading"));
+    auto *readings = new QHBoxLayout(strip);
+    auto metric = [readings](const QString &name) {
+        auto *cell = new QVBoxLayout;
+        cell->setSpacing(theme::GAP_XS);
+        cell->addWidget(caption(name), 0, Qt::AlignCenter);
+        auto *value = new QLabel(QStringLiteral("—"));
+        value->setProperty("role", "telemetryValue");
+        value->setAccessibleName(name);
+        value->setTextFormat(Qt::PlainText);
+        cell->addWidget(value, 0, Qt::AlignCenter);
+        readings->addLayout(cell, 1);
+        return value;
+    };
+    cpu_ = metric(QStringLiteral("CPU"));
+    gpu_ = metric(QStringLiteral("GPU"));
+    power_ = metric(QStringLiteral("CPU Pkg"));
+    battery_ = metric(tr("Battery"));
+    v->addWidget(strip);
     limiter_ = caption(QString());
     limiter_->setWordWrap(true);
     v->addWidget(limiter_);
 
-    v->addWidget(caption(tr("Power Profile")));
     profileRow_ = new QWidget;
-    auto *pr = new QHBoxLayout(profileRow_);
+    auto *pr = new QGridLayout(profileRow_);
     pr->setContentsMargins(0, 0, 0, 0);
-    pr->setSpacing(theme::GAP_XS);
+    pr->setSpacing(theme::GAP_S);
+    pr->addWidget(caption(tr("Power Profile")), 0, 0, 1, 6);
+    for (int i = 0; i < 6; ++i) pr->setColumnStretch(i, 1);
     v->addWidget(profileRow_);
     profiles_->setExclusive(true);
     connect(profiles_, &QButtonGroup::buttonClicked, this, [this](QAbstractButton *b) {
@@ -79,9 +115,13 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     });
 
     if (!scenes::names().isEmpty()) {
-        v->addWidget(caption(tr("Scene")));
+        auto *row = new QHBoxLayout;
+        row->addWidget(caption(tr("Scene")));
         scene_ = new QComboBox;
-        v->addWidget(scene_);
+        scene_->setAccessibleName(tr("Scene"));
+        scene_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        row->addWidget(scene_, 1);
+        v->addLayout(row);
         connect(scene_, &QComboBox::activated, this, [this](int i) {
             // "(none)" is a state, not a scene: applying it failed with "scene '' not found".
             const QString name = scene_->itemData(i).toString();
@@ -134,10 +174,6 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
         });
     }
 
-    auto *open = new QPushButton(tr("Open Centurion"));
-    connect(open, &QPushButton::clicked, this, [this, openWindow] { hide(); openWindow(); });
-    v->addWidget(open);
-
     connect(home_, &HomeTab::profileChanged, this, [this] { if (isVisible()) refresh(); });
     liveTimer_.setInterval(LIVE_MS);
     connect(&liveTimer_, &QTimer::timeout, this, &QuickPanel::refreshLive);
@@ -145,18 +181,38 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
 
 void QuickPanel::popup(const QPoint &anchor) {
     if (win_) refresh();
-    live_->setText(QStringLiteral("—"));
+    for (auto *label : {cpu_, gpu_, power_, battery_}) {
+        label->setText(QStringLiteral("—"));
+        label->setToolTip({});
+    }
     refreshLimiter();
     adjustSize();
-    // Beside the click, inside the screen: above it when the panel sits at the bottom, as most panels do.
-    // (A Wayland compositor places the window itself and may ignore this.)
-    if (QScreen *s = QGuiApplication::screenAt(anchor) ? QGuiApplication::screenAt(anchor) : QGuiApplication::primaryScreen()) {
-        const QRect area = s->availableGeometry();
-        QPoint p(anchor.x() - width() / 2, anchor.y() - height() - theme::GAP_S);
-        if (p.y() < area.top()) p.setY(anchor.y() + theme::GAP_S);
-        p.setX(std::clamp(p.x(), area.left() + theme::GAP_S, std::max(area.left(), area.right() - width() - theme::GAP_S)));
-        p.setY(std::clamp(p.y(), area.top() + theme::GAP_S, std::max(area.top(), area.bottom() - height() - theme::GAP_S)));
-        move(p);
+    // Wayland has no reliable global cursor for a StatusNotifierItem activation.
+    // Ask Plasma to center this surface on the active output, even on an empty desktop.
+    if (QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) {
+#ifdef CENTURION_LAYER_SHELL
+        if (qEnvironmentVariable("XDG_CURRENT_DESKTOP").split(':').contains(QStringLiteral("KDE"), Qt::CaseInsensitive)) {
+            winId();
+            using Layer = LayerShellQt::Window;
+            auto *layer = Layer::get(windowHandle());
+            layer->setLayer(Layer::LayerTop);
+            layer->setWantsToBeOnActiveScreen(true);
+            layer->setAnchors(Layer::AnchorNone);
+            layer->setExclusiveZone(0);
+            layer->setKeyboardInteractivity(Layer::KeyboardInteractivityOnDemand);
+        }
+#endif
+    } else {
+        auto *screen = QGuiApplication::screenAt(anchor);
+        const QRect area = (screen ? screen : QGuiApplication::primaryScreen())->availableGeometry();
+        const int gap = theme::GAP_S;
+        const int x = anchor.x() - width() / 2;
+        int y = anchor.y() - height() - gap;
+        if (y < area.top()) y = anchor.y() + gap;
+        auto fit = [gap](int pos, int start, int space, int length) {
+            return std::clamp(pos, start + gap, start + std::max(gap, space - length - gap));
+        };
+        move(fit(x, area.left(), area.width(), width()), fit(y, area.top(), area.height(), height()));
     }
     show();
     if (!isVisible()) return;
@@ -190,17 +246,28 @@ void QuickPanel::refresh() {
     const bool searching = privileged::coSearchActive();
 
     // Profiles can change behind our back (driver reload): one button each, rebuilt on every open.
-    for (QAbstractButton *b : profiles_->buttons()) { profiles_->removeButton(b); b->deleteLater(); }
+    for (QAbstractButton *b : profiles_->buttons()) {
+        profiles_->removeButton(b);
+        profileRow_->layout()->removeWidget(b);
+        b->hide();
+        b->deleteLater();
+    }
     const auto current = home->currentProfile();
-    for (const QString &name : home->offeredProfiles()) {
+    const auto names = home->offeredProfiles();
+    auto *grid = static_cast<QGridLayout *>(profileRow_->layout());
+    const int columns = names.size() == 4 ? 2 : 3;
+    for (int i = 0; i < names.size(); ++i) {
+        const auto &name = names.at(i);
         auto *b = new QPushButton(dot(theme::profileAccent(name)), HomeTab::profileLabel(name));
         b->setCheckable(true);
         b->setChecked(current == name);
         b->setEnabled(!searching && !home->operationActive());
         b->setProperty("profile", name);
-        b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);  // equal widths
+        b->setStyleSheet(QStringLiteral("QPushButton { min-height: 24px; }"));
+        b->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
         profiles_->addButton(b);
-        profileRow_->layout()->addWidget(b);
+        const int span = 6 / std::min(columns, int(names.size()) - (i / columns) * columns);
+        grid->addWidget(b, 1 + i / columns, (i % columns) * span, 1, span);
     }
     profileRow_->setVisible(!profiles_->buttons().isEmpty());
 
@@ -260,23 +327,23 @@ void QuickPanel::refreshLive() {
             if (!isVisible() || !home) return;
             // TelemetryService expires old samples at delivery. Reuse the EC
             // value only if the GPU is still awake at this point.
-            QStringList parts;
-            if (auto c = results.value(int(M::CpuTemp)).freshCpuTempC())
-                parts << QStringLiteral("CPU %1 °C").arg(*c, 0, 'f', 0);
-            if (auto gpu = home->gpuTempC()) parts << QStringLiteral("GPU %1 °C").arg(*gpu);
+            const auto temp = results.value(int(M::CpuTemp)).freshCpuTempC();
+            cpu_->setText(temp ? QStringLiteral("%1 °C").arg(*temp, 0, 'f', 0) : QStringLiteral("—"));
+            const auto gpu = home->gpuTempC();
+            gpu_->setText(gpu ? QStringLiteral("%1 °C").arg(*gpu) : QStringLiteral("—"));
+
             const auto power = results.value(int(M::PackagePower));
-            if (power.quality == telemetry::Quality::Fresh && power.text)
-                parts << QStringLiteral("CPU %1").arg(*power.text);
+            const QString detail = power.quality == telemetry::Quality::Fresh && power.text ? *power.text : QString();
+            power_->setToolTip(detail);
+            power_->setText(power.quality == telemetry::Quality::Fresh && power.packageWatts
+                ? QString::number(*power.packageWatts, 'f', 1) + QStringLiteral(" W") : QStringLiteral("—"));
+
             const auto battery = results.value(int(M::Battery));
-            if (battery.quality == telemetry::Quality::Fresh) {
-                const double capacity = battery.values.value(QStringLiteral("battery_percent"), -1);
-                const double watts = battery.values.value(QStringLiteral("battery_power_w"), -1);
-                if (capacity >= 0 && capacity <= 100) {
-                    QString text = QStringLiteral("%1 %").arg(capacity, 0, 'f', 0);
-                    if (std::isfinite(watts) && watts > 0.05) text += QStringLiteral(" %1 W").arg(watts, 0, 'f', 1);
-                    parts << text;
-                }
-            }
-            live_->setText(parts.isEmpty() ? QStringLiteral("—") : parts.join(QStringLiteral("  ·  ")));
+            const double capacity = battery.values.value(QStringLiteral("battery_percent"), -1);
+            const double watts = battery.values.value(QStringLiteral("battery_power_w"), -1);
+            const bool valid = battery.quality == telemetry::Quality::Fresh && capacity >= 0 && capacity <= 100;
+            battery_->setText(valid ? QStringLiteral("%1 %").arg(capacity, 0, 'f', 0) : QStringLiteral("—"));
+            battery_->setToolTip(valid && std::isfinite(watts) && watts > 0.05
+                ? QStringLiteral("%1 W").arg(watts, 0, 'f', 1) : QString());
         });
 }

@@ -1,7 +1,7 @@
 #pragma once
 // Tray Quick Settings: a small panel on a left click of the tray icon with the
 // everyday switches (power profile, scene, keyboard brightness, battery charge
-// mode) and a live line, so they do not need the whole window.
+// mode) and live readings, so they do not need the whole window.
 
 #include <QFrame>
 #include <QElapsedTimer>
@@ -24,7 +24,7 @@ class QuickPanel : public QFrame {
 public:
     /// `claim` guards against stacked privileged writes (the tray's cooldown); `openWindow` shows the main window.
     QuickPanel(MainWindow *win, std::function<bool()> claim, std::function<void()> openWindow);
-    /// Refreshes every control and shows the panel next to `anchor` (global position of the click).
+    /// Refreshes every control and shows near the tray on X11 or centered on Plasma with LayerShellQt.
     void popup(const QPoint &anchor);
     /// Hidden a moment ago: a click on the tray icon first takes the focus from the panel (which hides it),
     /// then arrives as the click; that click closed the panel and must not open it again.
@@ -58,7 +58,10 @@ private:
     QPushButton *unlock_ = nullptr;
     QLabel *brightnessValue_ = nullptr;
     QCheckBox *longLife_ = nullptr;
-    QLabel *live_;
+    QLabel *cpu_;
+    QLabel *gpu_;
+    QLabel *power_;
+    QLabel *battery_;
     QLabel *limiter_;
     QTimer liveTimer_;
     QElapsedTimer hiddenAt_;

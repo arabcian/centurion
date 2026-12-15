@@ -893,6 +893,8 @@ static std::optional<PresentationReading> read_cpuPackagePower() {
             l << QStringLiteral("%1 …").arg(label);
         } else if (now > prev->time) {
             const double w = double(*uj - prev->uj) / double((now - prev->time).count()) / 1000.0;
+            if (label == QLatin1String("package") && !reading.packageWatts)
+                reading.packageWatts = w;
             l << QStringLiteral("%1 %2 W").arg(label, QString::number(w, 'f', 1));
         }
         reading.sources.append({QFile::encodeName(p), entry.identity, true});

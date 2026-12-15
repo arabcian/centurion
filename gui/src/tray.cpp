@@ -115,7 +115,8 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
             if (quick_->isVisible()) quick_->hide();
             else if (!quick_->justHidden()) {
                 adminRelease_.stop();  // rights granted from the tray stay while the panel is open
-                quick_->popup(QCursor::pos());
+                const QRect icon = geometry();
+                quick_->popup(icon.isValid() ? icon.center() : QCursor::pos());
             }
         } else if (r == DoubleClick || r == MiddleClick) {
             quick_->hide();

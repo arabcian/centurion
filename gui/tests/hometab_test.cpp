@@ -482,7 +482,8 @@ struct HomeTabTest {
         }
         HomeTab home(HomeTab::Isolated{});
         QuickPanel panel(&home);
-        panel.live_ = new QLabel("—", &panel);
+        for (auto **label : {&panel.cpu_, &panel.gpu_, &panel.power_, &panel.battery_})
+            *label = new QLabel("—", &panel);
         panel.limiter_ = new QLabel(&panel);
         panel.liveTimer_.setInterval(60000);
         auto *pool = QThreadPool::globalInstance();
@@ -498,7 +499,7 @@ struct HomeTabTest {
         CHECK(pool->waitForDone(3000));
         QApplication::processEvents();
         CHECK(!panel.liveTimer_.isActive() && calls == 0);
-        CHECK(panel.live_->text() == "—");
+        CHECK(panel.cpu_->text() == "—");
 
         // Hold all three acquisitions while the tray joins Home's poll.
         pool->setMaxThreadCount(4);
@@ -522,6 +523,7 @@ struct HomeTabTest {
                 CHECK(metric == M::PackagePower);
                 ++package;
                 r.text = "package 10.0 W";
+                r.packageWatts = 10.0;
             }
             CHECK(gate.tryAcquire(1, 5000));
             return r;
@@ -545,7 +547,8 @@ struct HomeTabTest {
         gate.release(3);
         until(idle);
         CHECK(cpu == 1 && battery == 1 && package == 1);
-        CHECK(panel.live_->text() == "CPU 0 °C  ·  CPU package 10.0 W  ·  76 % 4.5 W");
+        CHECK(panel.cpu_->text() == "0 °C" && panel.power_->text() == "10.0 W");
+        CHECK(panel.battery_->text() == "76 %" && panel.battery_->toolTip() == "4.5 W");
         CHECK(home.liveRows_.last().value->text() == "package 10.0 W");
         CHECK(home.limiterText().contains("PL1"));
 
@@ -559,12 +562,14 @@ struct HomeTabTest {
         CHECK(home.liveRows_.last().spark->values_.size() == 2);
         home.hide();
         panel.popup({});
-        CHECK(panel.live_->text() == "—" && !panel.limiter_->isVisible());
+        CHECK(panel.cpu_->text() == "—" && !panel.limiter_->isVisible());
+        CHECK(panel.power_->text() == "—" && panel.power_->toolTip().isEmpty());
+        CHECK(panel.battery_->text() == "—" && panel.battery_->toolTip().isEmpty());
         until([&] { return cpu == 3 && battery == 3 && package == 3; });
         sysinfo::testClock += telemetry::Tick(1000);
         gate.release(3);
         until(idle);
-        CHECK(panel.live_->text() == "—");
+        CHECK(panel.cpu_->text() == "—");
         panel.hide();
         CHECK(pool->waitForDone(3000));
         sysinfo::testReader = {};

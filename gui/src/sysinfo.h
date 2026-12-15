@@ -70,6 +70,8 @@ struct PresentationReading {
     std::optional<qint64> suspendNs{};
     // Rich battery details for display only, outside the D-Bus key map.
     std::shared_ptr<const BatteryState> batteryDetails{};
+    // Package only (no core subdomains), for compact power displays.
+    std::optional<double> packageWatts{};
     bool fresh() const;
     // Never substitute a zero or parse a formatted label for a missing sample.
     std::optional<double> freshCpuTempC() const {

@@ -230,6 +230,8 @@ authorization as the AUR package.
 
 ### Packaging for another distribution
 
+For centered tray Quick Settings on Plasma Wayland, install LayerShellQt ≥ 6.6 (including development files) before configuring CMake. Without it the compositor controls placement.
+
 Build (`cargo build --release`, `cmake -S gui -B gui/build …`), then
 `DESTDIR=… bash packaging/install-files.sh` installs the file layout
 `install.sh` uses; see the variables at the top of that script. The GUI's
