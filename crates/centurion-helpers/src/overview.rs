@@ -312,7 +312,8 @@ fn archive_identity(m: &std::fs::Metadata) -> String {
 /// followed. `verify`: the GUI's backup-verify.json ({absolute path: {ok, when, identity}}).
 pub fn newest_backups(dirs: &[PathBuf], now: i64, verify: &Value) -> Option<Backups> {
     // (written, name, Some((when verified, passed)) when a record still matches the file)
-    let mut found: Vec<(i64, String, Option<(String, bool)>)> = Vec::new();
+    type Found = (i64, String, Option<(String, bool)>);
+    let mut found: Vec<Found> = Vec::new();
     for d in dirs {
         let Ok(rd) = std::fs::read_dir(d) else { continue };
         for e in rd.flatten() {
@@ -746,7 +747,7 @@ mod tests {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
         // An unrelated file is never a backup, however new.
         std::fs::write(dir.join("notes.txt"), b"x").unwrap();
-        assert_eq!(newest_backups(&[dir.clone()], now, &Value::Null), None);
+        assert_eq!(newest_backups(std::slice::from_ref(&dir), now, &Value::Null), None);
         let image = dir.join("backup-2026-10-29.tar.gz");
         std::fs::write(&image, b"x").unwrap();
         std::os::unix::fs::symlink(&image, dir.join("backup-2026-10-30.tar.gz")).unwrap();
@@ -754,13 +755,13 @@ mod tests {
         let identity = archive_identity(&m);
         assert!(identity.starts_with(&format!("{}:{}:", m.dev(), m.ino())));
         let verify = json!({image.to_string_lossy(): {"ok": true, "when": "2026-10-29T10:00:00", "identity": identity}});
-        let b = newest_backups(&[dir.clone()], now, &verify).unwrap();
+        let b = newest_backups(std::slice::from_ref(&dir), now, &verify).unwrap();
         assert_eq!(b.newest, "backup-2026-10-29.tar.gz", "the symlink is not counted");
         assert!(b.newest_verified);
         assert_eq!(b.verified, Some(("backup-2026-10-29.tar.gz".into(), "2026-10-29T10:00:00".into(), true)));
         // A record of another file identity (the archive was replaced) does not count.
         let stale = json!({image.to_string_lossy(): {"ok": true, "when": "x", "identity": "1:2:3:4:5:6:7"}});
-        let b = newest_backups(&[dir.clone()], now, &stale).unwrap();
+        let b = newest_backups(std::slice::from_ref(&dir), now, &stale).unwrap();
         assert!(!b.newest_verified && b.verified.is_none());
         std::fs::remove_dir_all(&dir).unwrap();
     }
