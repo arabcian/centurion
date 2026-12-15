@@ -58,6 +58,8 @@ completed, failed and unreachable checks separately.
 
 `ctest -R '^healthcenter$'` runs the fixture checks. `python3 gui/tests/tur30_sleep_hook_test.py` exercises the shipped
 sleep hook with synthetic sysfs and a wake source. For hardware verification on an NVIDIA hybrid laptop, record the
-GPU's `power/runtime_status` before and after each report and confirm it stays suspended. Check HC13 and HC43 after
+GPU's `power/runtime_status` before and after each report and confirm it stays suspended. `gui/tests/live/` (built on
+its own) runs the reports one at a time, samples the status and `runtime_active_time` during each, and repeats a run
+that woke the GPU. Check HC13 and HC43 after
 a real sleep, and HC18 after an adapter change. HC30 and HC34 need a live compositor and PipeWire session to verify
 the installed command versions. Checking kernel log pagination and overruns requires a readable real `/dev/kmsg`.

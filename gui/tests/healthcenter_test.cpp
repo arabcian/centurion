@@ -12,6 +12,9 @@
 #include <QJsonObject>
 #include <QTemporaryDir>
 
+#include <algorithm>
+#include <unistd.h>
+
 #define CHECK(expr) do { if (!(expr)) { qCritical() << "FAILED" << #expr << "line" << __LINE__; return 1; } } while (false)
 
 using diag::Level;
@@ -215,6 +218,45 @@ int main(int argc, char **argv) {
         const diag::Report r = hc::report(QStringLiteral("HC23"), s);
         CHECK(has(r, Level::Review, QStringLiteral("leaky grew")));
         CHECK(!has(r, Level::Review, QStringLiteral("steady")));
+    }
+
+    // Feature 23: a reused PID with a new start time is a new process. Joined, the two halves would read as
+    // 12 hours of steady growth; each half alone is shorter than the 6-hour minimum.
+    {
+        hc::Sources s = empty;
+        QJsonArray samples;
+        for (int i = 0; i < 72; ++i)
+            samples.append(QJsonObject{{"t", double(now - (71 - i) * 600)}, {"boot", "aaaaaaaa"},
+                                       {"procs", QJsonArray{QJsonObject{{"pid", 44}, {"start", i < 36 ? 100 : 5000}, {"comm", "reused"},
+                                                                        {"rss_kb", double(200 + i * 1000 / 6) * 1024}}}}});
+        s.stores.insert(QStringLiteral("rss-history"), QJsonObject{{"samples", samples}});
+        const diag::Report r = hc::report(QStringLiteral("HC23"), s);
+        CHECK(!has(r, Level::Review, QStringLiteral("reused")));
+        CHECK(r.tables.first().rows.isEmpty());
+    }
+
+    // Feature 23 sampler: a /proc entry whose stat cannot be read (another user's process under hidepid, or one
+    // that exited) is skipped; the command name may contain ") " and the start time tells reused PIDs apart.
+    {
+        const QString proc = tmp.path() + QStringLiteral("/proc23");
+        const auto stat = [](int pid, const QByteArray &comm, qint64 start, qint64 rssPages) {
+            QByteArray fields = "S";
+            for (int field = 4; field <= 24; ++field)
+                fields += ' ' + QByteArray::number(field == 22 ? start : field == 24 ? rssPages : 0);
+            return QByteArray::number(pid) + " (" + comm + ") " + fields + " 0 0\n";
+        };
+        put(proc, QStringLiteral("/proc/100/stat"), stat(100, "plain", 1234, 2560));
+        put(proc, QStringLiteral("/proc/101/status"), "Name:\tother\n");  // a directory without a readable stat
+        put(proc, QStringLiteral("/proc/102/stat"), stat(102, "odd) name", 777, 512));
+        put(proc, QStringLiteral("/proc/self/stat"), stat(100, "plain", 1234, 2560));
+        const qint64 pageKiB = std::max<qint64>(1, ::sysconf(_SC_PAGESIZE) / 1024);
+        const QJsonArray p = hc::processSample(proc, 10);
+        CHECK(p.size() == 2);
+        CHECK(p.at(0).toObject().value(QStringLiteral("pid")).toInteger() == 100);
+        CHECK(p.at(0).toObject().value(QStringLiteral("start")).toInteger() == 1234);
+        CHECK(p.at(0).toObject().value(QStringLiteral("rss_kb")).toInteger() == 2560 * pageKiB);
+        CHECK(p.at(1).toObject().value(QStringLiteral("comm")).toString() == QStringLiteral("odd) name"));
+        CHECK(p.at(1).toObject().value(QStringLiteral("start")).toInteger() == 777);
     }
 
     // Feature 21: a system-wide kill and a cgroup kill told apart.
