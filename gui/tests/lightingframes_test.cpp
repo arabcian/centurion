@@ -405,7 +405,11 @@ int main() {
     for (int y = 0; y < 36; ++y)
         for (int x = 0; x < 8; ++x) image.setPixelColor(x, y, x % 2 ? Qt::white : Qt::black);
     const auto near = screenFrame(keyboard, image, LiveMode::DepthOfField, &focusPull);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    image = image.flipped(Qt::Horizontal);
+#else
     image = image.mirrored(true, false);
+#endif
     const auto crossing = screenFrame(keyboard, image, LiveMode::DepthOfField, &focusPull);
     for (int i = 0; i < 16; ++i) tail = screenFrame(keyboard, image, LiveMode::DepthOfField, &focusPull);
     check(qGreen(key(near, 1, 1)) > 190 && qGreen(key(crossing, 6, 1)) > 190 && qGreen(key(tail, 14, 1)) > 190

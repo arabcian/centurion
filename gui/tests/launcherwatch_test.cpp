@@ -48,7 +48,7 @@ int main(int argc, char **argv) {
     // Fake centurion-gamemode: records "<verb> <game>".
     {
         QFile tool(dir.filePath(QStringLiteral("centurion-gamemode")));
-        tool.open(QIODevice::WriteOnly);
+        CHECK(tool.open(QIODevice::WriteOnly));
         tool.write(QStringLiteral("#!/bin/sh\necho \"$1 $CENTURION_GAME\" >> '%1'\n").arg(log).toUtf8());
         tool.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
     }

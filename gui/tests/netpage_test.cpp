@@ -90,13 +90,13 @@ int main(int argc, char **argv) {
         for (int i = 0; i < listening; ++i) conns.append(conn(i, true));
         if (duplicate) conns.append(conn(0));
         QFile f(file(QStringLiteral("list.json")));
-        f.open(QIODevice::WriteOnly | QIODevice::Truncate);
+        CHECK(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
         f.write(QJsonDocument(QJsonObject{{"ok", true}, {"root", false}, {"conns", conns}}).toJson(QJsonDocument::Compact) + '\n');
     };
     const auto calls = [&] { QFile f(file(QStringLiteral("list.calls"))); return f.open(QIODevice::ReadOnly) ? f.readAll().count('x') : 0; };
     const auto touch = [&](const char *name, bool on) {
         if (!on) { QFile::remove(file(QLatin1String(name))); return; }
-        QFile f(file(QLatin1String(name))); f.open(QIODevice::WriteOnly);
+        QFile f(file(QLatin1String(name))); CHECK(f.open(QIODevice::WriteOnly));
     };
     setConns(200, 3);
 
@@ -189,7 +189,7 @@ int main(int argc, char **argv) {
             conns.append(c);
         }
         QFile f(file(QStringLiteral("list.json")));
-        f.open(QIODevice::WriteOnly | QIODevice::Truncate);
+        CHECK(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
         f.write(QJsonDocument(QJsonObject{{"ok", true}, {"conns", conns}}).toJson(QJsonDocument::Compact) + '\n');
     }
     CHECK(waitFor([&] { return connsTree->topLevelItemCount() == 5; }));
