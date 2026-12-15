@@ -9,6 +9,7 @@
 // Writes go through amdgpu-helper; every Apply is a trial that reverts to
 // the previous settings unless confirmed before the helper deadline.
 #include "amdgpu.h"
+#include <functional>
 #include <QJsonObject>
 #include <QVariantMap>
 #include <QWidget>
@@ -32,6 +33,8 @@ public:
     bool operationActive() const;
     static bool present() { return !amdgpu::cards().isEmpty(); }
     QStringList savedProfileNames() const;
+    using SceneCallback = std::function<void(bool, const QString &)>;
+    void applySceneProfile(const QString &name, SceneCallback done);
 
 protected:
     void showEvent(QShowEvent *e) override;
@@ -80,6 +83,8 @@ private:
     amdgpu::Live lastLive_;
     QString lastLiveTime_;
     qint64 lastLiveBootMs_ = -1;
+    SceneCallback sceneCallback_;
+    void completeScene(bool ok, const QString &detail);
     QString trialId_;
     qint64 trialDeadlineMs_ = -1;
     // The helper could not restore every field of the trial: Revert retries, Reset to stock abandons it.

@@ -28,6 +28,8 @@ public:
     /// authorized through pkexec (without a password for an administrator at the machine). Where that is
     /// refused, the effect resumes when the user unlocks keyboard lighting.
     void restoreSaved();
+    QList<QPair<QString, QString>> sceneModes() const;
+    bool selectSceneMode(const QString &id);
 
     Q_SIGNAL void failed(const QString &error);
 

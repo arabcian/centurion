@@ -167,6 +167,11 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
     QStringList commands;
     for (const Entry &e : entries)
         if (QLatin1String(e.cat.key) == QLatin1String("scenes") && !(e.exists && !replace)) {
+            const auto studio = e.obj.value("studio").toObject();
+            for (const auto key : {"before", "after", "failure", "exit", "restore"}) {
+                const auto cmd = studio.value(key).toString().trimmed();
+                if (!cmd.isEmpty()) commands << e.name + " / " + key + ": " + cmd;
+            }
             const QString c = e.obj.value("command").toString().trimmed();
             if (!c.isEmpty()) commands << QStringLiteral("%1:  %2").arg(e.name, c);
         }
@@ -196,7 +201,17 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         if (e.cat.root) { nvidia.append(e); continue; }
         QJsonObject obj = e.obj;
         if (QLatin1String(e.cat.key) == QLatin1String("scenes")) {
-            if (!keepCommands) obj.remove("command");
+            if (scenes::locked(e.name)) { ++skipped; continue; }
+            auto studio = obj.value("studio").toObject();
+            // Imported automatic actions require local opt-in.
+            studio.remove("workload");
+            studio.remove("adaptive");
+            if (!keepCommands) {
+                obj.remove("command");
+                for (const auto key : {"before", "after", "failure", "exit", "restore"}) studio.remove(key);
+            }
+            obj.remove("studio");
+            if (!studio.isEmpty()) obj["studio"] = studio;
             obj = scenes::withShortcutRevision(e.name, obj);
         }
         writeObj(e.cat.dir + '/' + e.name + ".json", obj) ? ++written : ++failed;

@@ -1,4 +1,12 @@
 #include "unlock.h"
+#include "amdgputab.h"
+#include "reactivelighting.h"
+#include "platformprofile.h"
+#include <QFormLayout>
+#include <QColorDialog>
+#include <QPainter>
+#include <QRegularExpression>
+#include <QDoubleSpinBox>
 #include "presetstorage.h"
 #include "scenestab.h"
 #include "consolelog.h"
@@ -157,6 +165,16 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     sceneSearch_->setClearButtonEnabled(true);
     ll->addWidget(sceneSearch_);
     list_ = new QListWidget;
+    list_->setDragDropMode(QAbstractItemView::InternalMove);
+    list_->setDefaultDropAction(Qt::MoveAction);
+    list_->setIconSize(QSize(32,32));
+    list_->setSpacing(3);
+    connect(list_->model(), &QAbstractItemModel::rowsMoved, this, [this] {
+        if (filling_) return;
+        QStringList order;
+        for (int i=0; i<list_->count(); ++i) order << list_->item(i)->data(Qt::UserRole).toString();
+        QSettings(scenes::dir()+"/.cards.ini",QSettings::IniFormat).setValue("order",order);
+    });
     connect(sceneSearch_, &QLineEdit::textChanged, this, &ScenesTab::filterList);
     list_->setFrameShape(QFrame::NoFrame);
     list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);  // long names elide instead
@@ -175,6 +193,20 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         }
     });
     ll->addWidget(list_, 1);
+    auto *diagnose = new QPushButton(tr("Health & conflicts…"));
+    ll->addWidget(diagnose);
+    connect(diagnose,&QPushButton::clicked,this,&ScenesTab::healthReport);
+    auto *stackRow = new QHBoxLayout;
+    auto *push = new QPushButton(tr("Push"));
+    auto *pop = new QPushButton(tr("Return"));
+    push->setToolTip(tr("Apply the selected saved scene temporarily"));
+    pop->setToolTip(tr("Apply the previous scene from this session"));
+    stackRow->addWidget(push); stackRow->addWidget(pop); ll->addLayout(stackRow);
+    connect(push,&QPushButton::clicked,this,[this] {
+        if (loaded_.name.isEmpty() || (hasUnappliedChanges() && !saveCurrent())) return;
+        eng_->pushScene(loaded_.name);
+    });
+    connect(pop,&QPushButton::clicked,eng_,&SceneEngine::popScene);
     auto *add = new QPushButton(tr("New scene…"));
     ll->addWidget(add);
     auto *io = new QHBoxLayout;
@@ -241,6 +273,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     auto addRow = [&](const QString &label, QWidget *w, const QString &tip) {
         auto *l = muted(label);
         l->setToolTip(tip);
+        if (label != tr("Advanced")) w->setProperty("sceneField",true);
         w->setToolTip(tip);
         g->addWidget(l, row, 0);
         g->addWidget(w, row++, 1, 1, 3);
@@ -414,6 +447,30 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     addRow(tr("Shortcut"), scRow, "A key combination that applies this scene from anywhere. Click the field and press the keys, then Save. "
                               "It is registered with the desktop (global-shortcuts portal), which may ask you to confirm it and "
                               "can change it later in its own shortcut settings.");
+    for (int i=0; i<g->count(); ++i) {
+        auto *field = g->itemAt(i)->widget();
+        if (field && !qobject_cast<QLabel *>(field)) field->setProperty("sceneField",true);
+    }
+    auto *tools = new QWidget;
+    auto *toolsLayout = new QHBoxLayout(tools);
+    toolsLayout->setContentsMargins(0,0,0,0);
+    auto *options = new QPushButton(tr("Scene options…"));
+    auto *protect = new QPushButton(tr("Lock / unlock"));
+    toolsLayout->addWidget(options,1); toolsLayout->addWidget(protect);
+    addRow(tr("Advanced"),tools,tr("Layers, AMD GPU, live effects, display, automatic actions and card style"));
+    connect(options,&QPushButton::clicked,this,&ScenesTab::editStudio);
+    connect(protect,&QPushButton::clicked,this,[this] {
+        if (!unlock::Manager::instance().unlocked() || loaded_.name.isEmpty()) {
+            setStatus(tr("Unlock Centurion first."),theme::WARN); return;
+        }
+        if (hasUnappliedChanges()) { setStatus(tr("Save or discard edits first."),theme::WARN); return; }
+        const auto n = loaded_.name;
+        QSettings settings(scenes::dir()+"/.cards.ini",QSettings::IniFormat);
+        settings.setValue("locks/"+n,!scenes::locked(n));
+        settings.sync();
+        reloadList(n);
+        updateDirty();
+    });
     connect(scClear, &QPushButton::clicked, shortcut_, &QKeySequenceEdit::clear);
     // One combination only: the field would otherwise keep recording up to four.
     connect(shortcut_, &QKeySequenceEdit::editingFinished, this, [this] {
@@ -663,10 +720,13 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
     connect(save_, &QPushButton::clicked, this, [this] { if (saveCurrent()) setStatus("Saved.", theme::OK); });
     connect(apply_, &QPushButton::clicked, this, &ScenesTab::applyCurrent);
     connect(preview_, &QPushButton::clicked, this, [this] {
-        const Scene s = fromEditor();
+        QString error;
+        const auto resolved = scenes::resolve(fromEditor(),&error);
+        if (!resolved) { QMessageBox::warning(this,tr("Scene dependencies"),error); return; }
+        const auto s = *resolved;
         QDialog dlg(this); dlg.setObjectName(QStringLiteral("scenePreview")); dlg.setWindowTitle(tr("Preview: %1").arg(s.name)); dlg.resize(1000,620);
         auto *layout=new QVBoxLayout(&dlg);
-        auto *note=new QLabel(tr("This preview shows the requested order. If a step fails, the scene continues with the remaining eligible steps and keeps settings already applied."));
+        auto *note=new QLabel(tr("This preview shows the requested order. Layers apply left to right, then local choices. Failed steps can leave partial changes. Optional recovery covers the power profile and brightness."));
         note->setWordWrap(true);layout->addWidget(note);
         auto *tabs=new QTabWidget; layout->addWidget(tabs,1);
         auto *table=new QTableWidget;table->setColumnCount(5);table->setHorizontalHeaderLabels({tr("Order"),tr("Component"),tr("Current"),tr("Requested"),tr("Execution notes")});
@@ -735,7 +795,7 @@ void ScenesTab::showEvent(QShowEvent *e) {
     // Scenes saved outside this tab (first-run wizard): the list follows, unsaved edits stay.
     QStringList shown;
     for (int i = 0; i < list_->count(); ++i) shown << list_->item(i)->data(Qt::UserRole).toString();
-    const bool listChanged = shown != scenes::names();
+    const bool listChanged = shown != scenes::cardOrder();
     if (listChanged) reloadList();
     fillOptions();
     if (!saved.name.isEmpty() && loaded_.name == saved.name) {
@@ -802,6 +862,7 @@ void ScenesTab::setEditor(const Scene &s) {
         if (kbdLevel_->findData(s.kbdLevel) < 0) kbdLevel_->addItem(QStringLiteral("Level %1  (not offered)").arg(s.kbdLevel), s.kbdLevel);
         kbdLevel_->setCurrentIndex(std::max(0, kbdLevel_->findData(s.kbdLevel)));
     }
+    studio_ = s.studio;
     zone4_ = s.zone4;
     updateZone4Label();
     fillRefresh(s.refresh);
@@ -843,6 +904,7 @@ void ScenesTab::updateShortcutNote() {
 Scene ScenesTab::fromEditor() const {
     Scene s;
     s.name = loaded_.name;
+    s.studio = studio_;
     s.platformProfile = profile_->currentData().toString();
     s.firmware = firmware_;
     s.fanTable = fanTable_;
@@ -971,7 +1033,7 @@ void ScenesTab::reloadList(const QString &selectName) {
     filling_ = true;
     const QString want = selectName.isEmpty() ? loaded_.name : selectName;
     list_->clear();
-    const QStringList names = scenes::names();
+    const QStringList names = scenes::cardOrder();
     const auto a = eng_->autoConfig();
     for (const QString &n : names) {
         QStringList tags;
@@ -988,6 +1050,7 @@ void ScenesTab::reloadList(const QString &selectName) {
             it->setToolTip(it->toolTip() + QLatin1Char('\n')
                            + (partial ? tr("Active, but its last apply had failed steps: only partly in effect") : tr("Active")));
         }
+        if (auto scene = scenes::load(n)) decorateCard(it,*scene);
         list_->addItem(it);
     }
     filling_ = false;
@@ -996,7 +1059,7 @@ void ScenesTab::reloadList(const QString &selectName) {
     editor_->setVisible(any);
     empty_->setVisible(!any);
     dup_->setEnabled(any);
-    del_->setEnabled(any && unlock::Manager::instance().unlocked());
+    del_->setEnabled(any && !scenes::locked(want) && unlock::Manager::instance().unlocked());
     if (!any) { ++editorRevision_; loaded_ = {}; return; }
     const int i = names.indexOf(want);
     list_->setCurrentRow(i < 0 ? 0 : i);  // fires select(); a no-op for the scene already loaded
@@ -1044,7 +1107,15 @@ bool ScenesTab::hasUnappliedChanges() const {
 
 void ScenesTab::updateDirty() {
     const bool dirty = hasUnappliedChanges();
-    save_->setEnabled(dirty && unlock::Manager::instance().unlocked());
+    const bool locked = scenes::locked(loaded_.name);
+    fwCapture_->setDisabled(locked);
+    fwClear_->setDisabled(locked || firmware_.isEmpty());
+    fanClear_->setDisabled(locked || fanTable_.isEmpty());
+    for (auto *widget : editor_->findChildren<QWidget *>(QString(),Qt::FindDirectChildrenOnly)) {
+        if (widget->property("sceneField").toBool()) widget->setDisabled(locked);
+    }
+    del_->setEnabled(!locked && !loaded_.name.isEmpty() && unlock::Manager::instance().unlocked());
+    save_->setEnabled(!locked && dirty && unlock::Manager::instance().unlocked());
     editor_->setTitle(dirty ? tr("%1 (unsaved changes)").arg(loaded_.name) : presetstorage::label(loaded_.name));
     // Firmware limits need Custom: say so where the choice is made.
     if (!firmware_.isEmpty() && profile_->currentData().toString() != QLatin1String("custom"))
@@ -1086,7 +1157,7 @@ static FwShown fwShown(const QString &key) {
 }
 
 void ScenesTab::updateFirmwareLabel() {
-    fwClear_->setEnabled(!firmware_.isEmpty());
+    fwClear_->setEnabled(!scenes::locked(loaded_.name) && !firmware_.isEmpty());
     if (firmware_.isEmpty()) {
         fwLabel_->setText(QStringLiteral("<span style='color:%1'>Unchanged</span>").arg(theme::MUTED));
         fwLabel_->setToolTip(QString());
@@ -1202,6 +1273,10 @@ bool ScenesTab::saveCurrent() {
     QString err;
     if (!scenes::save(s, &err)) { setStatus(tr("Could not save: %1").arg(err), theme::DANGER); return false; }
     loaded_ = s;
+    for (int i=0; i<list_->count(); ++i) {
+        auto *it = list_->item(i);
+        if (it->data(Qt::UserRole).toString() == s.name) decorateCard(it,s);
+    }
     updateDirty();
     win_->shortcuts()->sync();
     updateShortcutNote();
@@ -1250,6 +1325,7 @@ void ScenesTab::deleteScene() {
     const auto session = unlock::Manager::instance().writeSession();
     if (!session) return;
     const QString n = loaded_.name;
+    if (scenes::locked(n)) { setStatus(tr("Unlock this scene first."),theme::WARN); return; }
     if (n.isEmpty() || QMessageBox::question(this, tr("Delete scene"), tr("Delete scene '%1'?\n\nThe profiles it refers to are kept.").arg(n),
                                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
@@ -1573,7 +1649,9 @@ void SceneTabState::updateLastApply(const QString &scene) {
     }
     QString head = ScenesTab::tr("<b>Last apply:</b> %1 · Trigger: %2").arg(scene.toHtmlEscaped(), engine_->lastTrigger().toHtmlEscaped());
     if (sum.mixed())
-        head += QStringLiteral("<br>") + ScenesTab::tr("%1 component(s) applied, %2 failed — the applied ones stay in effect.")
+        head += QStringLiteral("<br>") + ScenesTab::tr("%1 successful steps, %2 failed. See Execution Log for recovery results.")
                                              .arg(sum.count(Bucket::Applied)).arg(sum.count(Bucket::Failed));
     lastApply_ = head + (rows.isEmpty() ? QString() : QStringLiteral("<br>") + rows.join(QStringLiteral("<br>")));
 }
+
+#include "scenestudioeditor.inc"

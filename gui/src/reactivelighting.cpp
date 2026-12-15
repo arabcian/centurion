@@ -619,6 +619,24 @@ void ReactiveLighting::restoreSaved() {
 }
 
 // A choice from the Lighting tab or the tray. Save it after the helper starts streaming.
+QList<QPair<QString, QString>> ReactiveLighting::sceneModes() const {
+    QList<QPair<QString, QString>> out;
+    for (const auto &[mode, label] : modes())
+        for (const auto &[value, key] : ModeNames)
+            if (value == mode) out.append(qMakePair(QString::fromLatin1(key), label));
+    return out;
+}
+
+bool ReactiveLighting::selectSceneMode(const QString &id) {
+    for (const auto &[mode, key] : ModeNames) {
+        if (id != QLatin1String(key)) continue;
+        if (!canSelect(mode)) return false;
+        select(mode);
+        return true;
+    }
+    return false;
+}
+
 void ReactiveLighting::select(Mode mode) {
     if (!canSelect(mode)) return;
     const bool restoring = restoreAttempts_ > 0;

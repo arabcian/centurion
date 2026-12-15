@@ -1,4 +1,11 @@
 #include "unlock.h"
+#include "amdgputab.h"
+#include "reactivelighting.h"
+#include <QSettings>
+#include <QLabel>
+#include <QScreen>
+#include <QApplication>
+#include <cmath>
 #include "operationevents.h"
 #include "scenes.h"
 #include "consolelog.h"
@@ -75,6 +82,7 @@ namespace scenes {
 QString outcomeLabel(const QString &state) {
     if (state == "started") return QCoreApplication::translate("SceneEngine", "Started");
     if (state == "running") return QCoreApplication::translate("SceneEngine", "Running");
+    if (state == "verified") return QCoreApplication::translate("SceneEngine","Confirmed by readback");
     if (state == "returned_ok" || state == "returned_unverified") return QCoreApplication::translate("SceneEngine", "Helper returned success; independent verification unavailable");
     if (state == "partial") return QCoreApplication::translate("SceneEngine", "Partial or skipped changes");
     if (state == "interrupted") return QCoreApplication::translate("SceneEngine", "Interrupted by game ownership");
@@ -158,11 +166,18 @@ QStringList names() {
     return out;
 }
 
+static Scene decodeScene(const QString &name, const QJsonObject &o);
 std::optional<Scene> load(const QString &name) {
     if (!validName(name) || !QFile::exists(sceneFile(name))) return std::nullopt;
     const QJsonObject o = readObject(sceneFile(name));
+    if (o.isEmpty()) return std::nullopt;
+    return decodeScene(name, o);
+}
+
+static Scene decodeScene(const QString &name, const QJsonObject &o) {
     Scene s;
     s.name = name;
+    s.studio = o.value("studio").toObject();
     if (const QString p = o.value("platform_profile").toString(); pp::VALID_PROFILES.contains(p)) s.platformProfile = p;
     const QJsonObject fw = o.value("firmware").toObject();
     for (auto it = fw.begin(); it != fw.end(); ++it)
@@ -193,6 +208,7 @@ std::optional<Scene> load(const QString &name) {
 
 QJsonObject sceneObject(const Scene &s) {
     QJsonObject o{{"version", 1}};
+    if (!s.studio.isEmpty()) o["studio"] = s.studio;
     if (!s.platformProfile.isEmpty()) o["platform_profile"] = s.platformProfile;
     if (!s.firmware.isEmpty()) {
         QJsonObject fw;
@@ -222,8 +238,73 @@ QJsonObject sceneObject(const Scene &s) {
     if (!s.shortcut.isEmpty()) o["shortcut"] = s.shortcut;
     return o;
 }
+bool locked(const QString &name) {
+    return validName(name) && QSettings(dir() + "/.cards.ini", QSettings::IniFormat)
+        .value("locks/" + name).toBool();
+}
+
+QStringList cardOrder() {
+    auto remaining = names();
+    QStringList result;
+    for (const auto &n : QSettings(dir() + "/.cards.ini", QSettings::IniFormat).value("order").toStringList())
+        if (remaining.removeOne(n)) result << n;
+    return result + remaining;
+}
+
+// Resolve locally. Never inherit code, shortcuts, presentation or automatic triggers.
+std::optional<Scene> resolve(const Scene &draft, QString *error) {
+    QSet<QString> path;
+    QMap<QString, QJsonObject> cache;
+    QString problem;
+    std::function<QJsonObject(const Scene &)> visit = [&](const Scene &s) -> QJsonObject {
+        if (path.contains(s.name) || path.size() >= 16 || cache.size() >= 128) {
+            problem = QStringLiteral("Circular or oversized scene graph at %1").arg(s.name);
+            return {};
+        }
+        if (cache.contains(s.name)) return cache.value(s.name);
+        path.insert(s.name);
+        QJsonObject result;
+        auto overlay = [&](QJsonObject obj) {
+            for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+                if (it.key() == "command" || it.key() == "shortcut") continue;
+                if (it.key() == "display" || it.key() == "lighting" || it.key() == "firmware" || it.key() == "studio") {
+                    auto sub = result.value(it.key()).toObject();
+                    const auto values = it.value().toObject();
+                    for (const auto &k : values.keys())
+                        if (it.key() != "studio" || QStringList{"amd","effect","mode","scale","hdr","colorProfile"}.contains(k))
+                            sub.insert(k, values.value(k));
+                    result.insert(it.key(), sub);
+                } else result.insert(it.key(), it.value());
+            }
+        };
+        const auto parent = s.studio.value("parent").toString();
+        QStringList refs;
+        if (!parent.isEmpty()) refs << parent;
+        for (const auto &v : s.studio.value("layers").toArray()) refs << v.toString();
+        for (const auto &ref : refs) {
+            const auto child = load(ref);
+            if (!child) { problem = "Missing scene: " + ref; return {}; }
+            overlay(visit(*child));
+            if (!problem.isEmpty()) return {};
+        }
+        overlay(sceneObject(s));
+        path.remove(s.name);
+        cache.insert(s.name, result);
+        return result;
+    };
+    const auto obj = visit(draft);
+    if (!problem.isEmpty()) { if (error) *error = problem; return std::nullopt; }
+    auto result = decodeScene(draft.name, obj);
+    result.command = draft.command;
+    result.shortcut = draft.shortcut;
+    for (const auto &key : draft.studio.keys()) result.studio.insert(key, draft.studio.value(key));
+    return result;
+}
+
 bool save(const Scene &s, QString *err) {
     if (!validName(s.name)) { if (err) *err = "invalid scene name"; return false; }
+    if (locked(s.name)) { if (err) *err = "Unlock this scene before saving."; return false; }
+    if (!resolve(s, err)) return false;
     const QString path = sceneFile(s.name);
     if (QFileInfo::exists(path) && !unlock::Manager::instance().unlocked()) {
         if (err) *err = QCoreApplication::translate("SceneEngine", "Unlock Centurion to change a saved scene.");
@@ -258,7 +339,7 @@ QJsonObject withShortcutRevision(const QString &name, QJsonObject scene) {
     }
     return scene;
 }
-bool remove(const QString &name) { return validName(name) && QFile::remove(sceneFile(name)); }
+bool remove(const QString &name) { return validName(name) && !locked(name) && QFile::remove(sceneFile(name)); }
 
 QString displayTool() {
     const QString p = QStandardPaths::findExecutable(QStringLiteral("centurion-display"));
@@ -341,13 +422,14 @@ QString activeScene() {
 
 bool activeScenePartial() { return readObject(stateFile()).value("partial").toBool(); }
 
-static bool beginScene(const QString &id, QString &previous, const QString &expectedGeneration) {
+static bool beginScene(const QString &id, QString &previous, const QString &expectedGeneration, QString &oldGeneration) {
     const StateLock lock;
     if (lock.fd < 0) return false;
     QJsonObject o = readObject(stateFile());
     if (!expectedGeneration.isNull()
         && (o.value("scene_generation").toString(QStringLiteral("")) != expectedGeneration
             || !o.value("game_scene").toString().isEmpty())) return false;
+    oldGeneration = o.value("scene_generation").toString();
     const auto active = o.value("active").toString();
     previous = validName(active) ? active : QString();
     o["scene_generation"] = id;
@@ -544,6 +626,9 @@ SceneEngine::SceneEngine(MainWindow *win) : QObject(win), win_(win), auto_(loadA
     powerTimer_->setInterval(POWER_POLL_MS);
     connect(powerTimer_, &QTimer::timeout, this, [this] { pollPower(true); });
     clock_.start();
+    policyTimer_ = new QTimer(this);
+    policyTimer_->setInterval(3000);
+    connect(policyTimer_, &QTimer::timeout, this, &SceneEngine::policyTick);
     for (QTimer **t : {&debounce_, &uevTimer_, &flapRelease_, &verify_, &gpuDefer_}) {
         *t = new QTimer(this);
         (*t)->setSingleShot(true);
@@ -707,6 +792,8 @@ bool SceneEngine::setPaused(bool on, QString *err) {
 bool scenes::ruleScene(const Scene &s) {
     Scene plain;
     plain.name = s.name;
+    for (const auto key : {"icon", "color", "seconds", "osd"})
+        if (s.studio.contains(key)) plain.studio.insert(key, s.studio.value(key));
     plain.platformProfile = s.platformProfile;
     plain.shortcut = s.shortcut;
     return !s.platformProfile.isEmpty() && s.platformProfile != QStringLiteral("custom") && s == plain;
@@ -828,7 +915,7 @@ void SceneEngine::requestRuleProcesses() {
 }
 
 void SceneEngine::ruleTick() {
-    if (privileged::coSearchActive() || (!auto_.enabled && ruleOwner_.isEmpty()) || auto_.paused || operationActive() || !pending_.isEmpty() ||
+    if (!workloadBase_.isEmpty() || !adaptiveProfile_.isEmpty() || privileged::coSearchActive() || (!auto_.enabled && ruleOwner_.isEmpty()) || auto_.paused || operationActive() || !pending_.isEmpty() ||
         startupPending_ || loginAfterCalibration_ || calibrationHold() || flapHold_ || candidate_ ||
         !bootGuardReason().isEmpty() || !loginGuardReason().isEmpty() ||
         readObject(loginGuardFile()).value("state").toString() == QStringLiteral("applying") ||
@@ -1083,6 +1170,7 @@ void SceneEngine::watchSceneState() {
     connect(stateWatch_, &QFileSystemWatcher::directoryChanged, this, [this] { stateTimer_->start(150); });
 }
 
+static void sceneToast(const QString &, const QJsonObject &, bool);
 void SceneEngine::externalStateChanged() {
     if (busy_) return;  // our own apply reports through started()/finished()
     const auto state = readObject(stateFile());
@@ -1093,6 +1181,17 @@ void SceneEngine::externalStateChanged() {
     const bool changedPartial = partial != seenPartial_;
     seenActive_ = now;
     seenPartial_ = partial;
+    if (state.contains("scene_generation") && state.value("scene_generation").toString() != activeGeneration_) {
+        policyTimer_->stop();
+        activeStudio_ = {};
+        activeGeneration_.clear();
+        workloadBase_.clear();
+        adaptiveProfile_.clear();
+        stack_.clear();
+        if (!sameScene) {
+            if (auto scene = load(now)) sceneToast(now, scene->studio, !partial);
+        }
+    }
     if (!sameScene) Q_EMIT activeSceneChanged(now, !now.isEmpty() && !state.value("game_scene").toString().isEmpty());
     else if (changedPartial) Q_EMIT activeScenePartialChanged();
 }
@@ -1306,12 +1405,14 @@ void SceneEngine::applyScene(const QString &name, const QString &trigger, const 
         return;
     }
     nextTrigger_ = trigger;
-    const auto s = load(name);
+    QString problem;
+    const auto draft = load(name);
+    const auto s = draft ? resolve(*draft, &problem) : std::nullopt;
     if (!s) {
         nextAuto_ = false;
         lastOutcome_ = QStringLiteral("rejected");
         Q_EMIT transactionState(QUuid::createUuid().toString(QUuid::WithoutBraces), name, {}, lastOutcome_, {});
-        Q_EMIT finished(name, false, {QStringLiteral("✗ scene '%1' not found").arg(name)});
+        Q_EMIT finished(name, false, {problem.isEmpty() ? QStringLiteral("✗ scene '%1' not found").arg(name) : problem});
         return;
     }
     start(*s, expectedGeneration);
@@ -1320,8 +1421,11 @@ void SceneEngine::applyScene(const QString &name, const QString &trigger, const 
 bool SceneEngine::applyTracked(const QString &name, std::uint64_t cpuLease,
                                std::function<void(const QString &, bool)> done, bool restoring) {
     if (!done || !cpuLease || operationActive() || !pending_.isEmpty() || gameSessions() > 0 || gameStarting() || gameSceneActive()) return false;
-    const auto s = load(name);
+    const auto draft = load(name);
+    const auto s = draft ? resolve(*draft) : std::nullopt;
     if (!s) return false;
+    for (const auto &k : s->studio.keys())
+        if (k != "icon" && k != "color" && k != "osd" && k != "seconds") return false;
     nextAuto_ = false;
     nextTrigger_ = restoring ? QStringLiteral("co-search: restore prior scene") : QStringLiteral("co-search");
     trackedCpuLease_ = cpuLease;
@@ -1429,6 +1533,8 @@ static std::vector<sceneplan::Step> requestedSteps(const Scene &s, sceneplan::Cp
         s.kbdLevel >= 0, s.panelOd >= 0, s.refresh > 0, !s.command.isEmpty(), s.screenBrightness > 0, cpu});
 }
 
+#include "scenestudio.inc"
+
 QList<QStringList> SceneEngine::orderedPreview(const Scene &s) const {
     using PlanStep = sceneplan::Step;
     auto tr=[](const char *text){return QCoreApplication::translate("SceneEngine",text);};
@@ -1439,6 +1545,7 @@ QList<QStringList> SceneEngine::orderedPreview(const Scene &s) const {
     const auto unknown=tr("Read at execution / unknown");
     const auto custom=after==QStringLiteral("custom")?tr("Requires Custom at execution"):tr("Custom prerequisite not currently satisfied");
     QList<QStringList> rows;
+    if (s.studio.contains("before")) rows.append(QStringList{tr("Before"),unknown,tr("Approved user action"),tr("Launch only")});
     for(auto step:plan) {
         QStringList row;
         switch(step) {
@@ -1463,8 +1570,14 @@ QList<QStringList> SceneEngine::orderedPreview(const Scene &s) const {
         case PlanStep::Command: row={tr("Command"),tr("Not applicable"),s.command,tr("User command runs at execution")};break;
         case PlanStep::Brightness: row={tr("Screen brightness"),unknown,QStringLiteral("%1 %").arg(s.screenBrightness),tr("After command; desktop helper at execution only")};break;
         }
-        rows.append(row);
+        if (step != PlanStep::Display) rows.append(row);
     }
+    auto pos = rows.size() - (s.screenBrightness > 0) - (!s.command.isEmpty());
+    if (s.studio.contains("amd")) rows.insert(pos++, QStringList{"AMD GPU",unknown,s.studio.value("amd").toString(),tr("Manual Apply · Keep or Revert")});
+    if (s.studio.contains("effect")) rows.insert(pos++, QStringList{"Reactive",unknown,s.studio.value("effect").toString(),tr("Needs lighting access")});
+    for (const auto &args : panelActions(s)) rows.insert(pos++, QStringList{"Display",unknown,args.join(' '),tr("Desktop helper")});
+    for (const auto key : {"after","restore","failure","exit"})
+        if (s.studio.contains(key)) rows.append(QStringList{QString::fromLatin1(key),unknown,tr("Approved user action"),tr("Conditional")});
     return rows;
 }
 
@@ -1537,7 +1650,22 @@ QStringList SceneEngine::preview(const Scene &s) const {
     if (!s.zone4.isEmpty()) out << (lighting::zone4Present() ? QStringLiteral("4-zone lighting") : QStringLiteral("✗ 4-zone lighting: no 4-zone keyboard here"));
     if (s.kbdLevel >= 0) out << QStringLiteral("Keyboard light: level %1").arg(s.kbdLevel);
     if (s.panelOd >= 0) out << QStringLiteral("Panel Over Drive: ") + (s.panelOd ? "on" : "off");
-    if (s.refresh > 0) out << QStringLiteral("Display: %1 Hz").arg(s.refresh);
+    for (const auto &args : panelActions(s)) out << "Display: " + args.join(' ');
+    if (s.studio.contains("mode") && studioMode(s).isEmpty()) out << "✗ Invalid display mode";
+    if (s.studio.contains("amd")) {
+        const auto n = s.studio.value("amd").toString();
+        out << (win_->amdgpu() && win_->amdgpu()->savedProfileNames().contains(n)
+            ? "AMD GPU trial: " + n : "✗ Missing AMD GPU profile: " + n);
+    }
+    if (s.studio.contains("effect")) {
+        bool known = false;
+        const auto id = s.studio.value("effect").toString();
+        if (win_->reactiveLighting())
+            for (const auto &pair : win_->reactiveLighting()->sceneModes()) known |= pair.first == id;
+        out << (known ? "Reactive: " + id : "✗ Missing reactive effect: " + id);
+    }
+    for (const auto key : {"before","after","failure","exit","restore"})
+        if (s.studio.contains(key)) out << "⚠ " + QString::fromLatin1(key) + " · " + s.studio.value(key).toString();
     if (!s.command.isEmpty()) out << "⚠ Command: " + s.command + " (runs as you; cannot be undone or checked)";
     if (s.screenBrightness > 0) out << QStringLiteral("Screen brightness: %1 %").arg(s.screenBrightness);
     if (out.isEmpty()) out << QStringLiteral("Nothing to change (every component is 'unchanged')");
@@ -1561,13 +1689,18 @@ void SceneEngine::emitStep(const QString &step, const QString &state, const QStr
 
 void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    QString previous;
+    QString previous, oldGeneration;
     bool ownsScene = false;
     {
         const StateLock writeLock(QStringLiteral("scene-write.lock"), true);
         if (writeLock.contended) {
             // Process rules are sampled again by their timer. An old observation
             // must never be replayed after its expected power profile is gone.
+            if (nextTrigger_ == "thermal adjustment" || nextTrigger_.startsWith("workload ")) {
+                nextAuto_ = false;
+                nextTrigger_.clear();
+                return;
+            }
             if (rulePending_ && nextTrigger_ == QStringLiteral("automatic process rule")) {
                 nextAuto_ = false;
                 nextTrigger_.clear();
@@ -1584,7 +1717,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             });
             return;
         }
-        if (writeLock.fd >= 0) ownsScene = beginScene(id, previous, expectedGeneration);
+        if (writeLock.fd >= 0) ownsScene = beginScene(id, previous, expectedGeneration, oldGeneration);
     }
     if (!ownsScene && !expectedGeneration.isNull()) {
         nextAuto_ = false;
@@ -1595,6 +1728,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     ok_ = true;
     log_.clear();
     steps_.clear();
+    const bool sameOwner = !activeGeneration_.isEmpty() && activeGeneration_ == oldGeneration && current_ == previous;
     priorScene_ = previous;
     current_ = s.name;
     autoApply_ = std::exchange(nextAuto_, false);
@@ -1625,6 +1759,38 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     using PlanStep = sceneplan::Step;
     const auto planned=requestedSteps(s, win_->ryzen()?sceneplan::Cpu::Ryzen:win_->intel()?sceneplan::Cpu::Intel:sceneplan::Cpu::None);
     const auto has=[&](PlanStep step){return sceneplan::contains(planned,step);};
+    const auto before = s.studio.value("recover").toBool() ? pp::currentProfile(pp::primaryHandler()).value_or(QString()) : QString();
+    if (sameOwner && previous != current_ && !trackedDone_ && !rulePending_)
+        enqueueHook("exit", activeStudio_.value("exit").toString());
+    previousBrightness_ = -1;
+    brightnessDevice_.clear();
+    if (s.studio.value("recover").toBool() && s.screenBrightness > 0) {
+        addStep("Capture brightness", [this](Done done) {
+            userhelper::runProgram(displayTool(), {"brightness"}, {}, this, [this,done](const QJsonObject &r) {
+                if (r.value("ok").toBool()) {
+                    previousBrightness_ = r.value("percent").toInt(-1);
+                    brightnessDevice_ = r.value("device").toString();
+                }
+                done(true, previousBrightness_ > 0 ? "captured" : "no restore point");
+            }, 30000);
+        });
+    }
+    if (approveSteps_ && !trackedDone_) {
+        for (const auto key : {"exit","restore","failure"}) {
+            const auto cmd = s.studio.value(key).toString().trimmed();
+            if (cmd.isEmpty()) continue;
+            addStep("Approve · " + QString::fromLatin1(key), [this,cmd](Done done) {
+                helper("tune-helper", {{"op","scene_command"},{"command",cmd}}, [done](bool ok,const QString &) {
+                    done(ok, ok ? "approved without launching" : "not approved");
+                });
+            });
+        }
+    }
+    if (trigger_ != "thermal adjustment") {
+        policy_ = s.studio;
+        baseProfile_ = s.platformProfile;
+    }
+    if (!trackedDone_) enqueueHook("before", s.studio.value("before").toString());
     // 0. EC fan boost FIRST: turning it off before the profile change means the fans never
     //    spin up for the new profile and then drop again.
     if (has(PlanStep::FanBoost)) {
@@ -1906,10 +2072,23 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                         : reply.value("error").toString(QStringLiteral("centurion-display failed")));
         }, 30000);
     };
-    if (has(PlanStep::Display)) {
-        addStep("Display", [runDisplay, hz = s.refresh](Done done) {
-            runDisplay({QStringLiteral("set-refresh"), QString::number(hz, 'f', 2)}, std::move(done));
-        });
+    if (s.studio.contains("amd")) addStep("AMD GPU", [this, name=s.studio.value("amd").toString()](Done done) {
+        if (!win_->amdgpu() || trigger_ != "manual" || !win_->isVisible() || !unlock::Manager::instance().unlocked()) {
+            done(true,"skipped · AMD trial requires manual Apply in unlocked window"); return;
+        }
+        win_->showTab("AMD GPU");
+        win_->amdgpu()->applySceneProfile(name, std::move(done));
+    });
+    if (s.studio.contains("effect")) addStep("Reactive", [this,sceneLightingAccess,id=s.studio.value("effect").toString()](Done done) {
+        auto *live = win_->reactiveLighting();
+        const bool requested = live && sceneLightingAccess() && live->selectSceneMode(id);
+        done(requested, requested ? "effect requested; stream startup asynchronous" : "lighting locked or effect unavailable");
+    });
+    if (s.studio.contains("mode") && studioMode(s).isEmpty())
+        addStep("Display mode", [](Done done){ done(false,"invalid display mode"); });
+    for (const auto &args : panelActions(s)) {
+        addStep(args.first() == "set-refresh" ? QStringLiteral("Display") : "Display · " + args.first(),
+            [runDisplay,args](Done done){ runDisplay(args, std::move(done)); });
     }
 
     // 7. User command (display mode, audio profile…) — as the user, no shell.
@@ -1936,6 +2115,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         });
     }
 
+    if (!trackedDone_ && !rulePending_) enqueueChecks(s,before);
     if (steps_.isEmpty()) log_ << QStringLiteral("nothing to change (every component is 'unchanged')");
     next();
 }
@@ -1968,6 +2148,8 @@ void SceneEngine::next() {
         if (stepDisposition_ == QStringLiteral("approval_required") || (ok && !stepDisposition_.isEmpty())) state = stepDisposition_;
         else if (ok && (msg.startsWith("skipped") || msg.startsWith("left alone"))) state = QStringLiteral("skipped");
         if (state == QStringLiteral("skipped")) incomplete_ = true;
+        if (state == "returned_ok" && (step.name == "Live verification" || step.name.endsWith(" readback"))
+            && !msg.contains("unverified")) state = QStringLiteral("verified");
         emitStep(step.name, state, msg);
         log_ << (ok ? QString() : QStringLiteral("✗ ")) + step.name + (msg.isEmpty() ? QString() : QStringLiteral(": ") + msg);
         QTimer::singleShot(0, this, &SceneEngine::next);
@@ -1991,6 +2173,7 @@ void SceneEngine::finish() {
     }
     const bool published = !gameOwns && publishScene(transactionId_, current_, !ok_ || incomplete_, !n.isEmpty());
     if (published) {
+        commitStudio(priorScene_, ok_ && !incomplete_);
         seenActive_ = current_;
         seenPartial_ = !ok_ || incomplete_;
     } else if (!gameOwns) {
@@ -2078,7 +2261,7 @@ void SceneEngine::finish() {
         }
         return;
     }
-    if (ok_ && published) armVerify();
+    if (ok_ && published && trigger_ != "thermal adjustment") armVerify();
 }
 
 void SceneEngine::gpuDeferredFire() {

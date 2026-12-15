@@ -30,6 +30,7 @@ private:
     bool applying_ = false;
 };
 
+class QListWidgetItem;
 class ScenesTab : public QWidget {
     Q_OBJECT
 public:
@@ -113,6 +114,10 @@ private:
     QLabel *rulesNote_ = nullptr;
     QLabel *lastApply_ = nullptr;
 
+    QJsonObject studio_;
+    void editStudio();
+    void healthReport();
+    void decorateCard(QListWidgetItem *item, const scenes::Scene &scene);
     scenes::Scene loaded_;           // as last saved / loaded
     QMap<QString, int> firmware_;    // editor copy of the firmware snapshot
     bool filling_ = false;

@@ -1186,6 +1186,29 @@ void AmdGpuTab::status(const QString &msg, const char *color) {
     status_->setText(msg);
 }
 
+void AmdGpuTab::applySceneProfile(const QString &name, SceneCallback done) {
+    if (!unlock::Manager::instance().unlocked() || operationActive() || !card() || !savedProfileNames().contains(name)) {
+        done(false, tr("AMD GPU locked, busy or profile unavailable"));
+        return;
+    }
+    const auto doc = QJsonDocument::fromJson(readFile(profilesDir() + '/' + name + ".json")).object();
+    const auto settings = doc.value("settings").toObject();
+    if (settings.isEmpty() || doc.value("pci_id").toString() != card()->pciId ||
+        doc.value("pci_slot").toString() != QFileInfo(card()->devicePath).fileName()) {
+        done(false, tr("Invalid profile or different PCI device"));
+        return;
+    }
+    sceneCallback_ = std::move(done);
+    apply(settings);
+}
+
+void AmdGpuTab::completeScene(bool ok, const QString &detail) {
+    if (!sceneCallback_) return;
+    auto callback = std::move(sceneCallback_);
+    sceneCallback_ = {};
+    QTimer::singleShot(0, this, [callback, ok, detail] { callback(ok, detail); });
+}
+
 void AmdGpuTab::apply(const QJsonObject &settings) {
     if (busy_ || ppdChanging_ || ppdExpected_ || !card() || !trialId_.isEmpty()) return;
     const Card selected = *card();
@@ -1200,12 +1223,14 @@ void AmdGpuTab::apply(const QJsonObject &settings) {
         }
         if (!r.ok()) {
             setBusy(false);
+            completeScene(false, r.message());
             const auto details = rollbackDetails(r.json.value(QStringLiteral("restored")).toArray());
             status(details.isEmpty() ? r.message() : r.message() + QStringLiteral(" · ") + details.join(QStringLiteral(" · ")),
                    theme::DANGER);
             return;
         }
         if (r.json.value(QStringLiteral("no_changes")).toBool()) {
+            completeScene(true, tr("Already active"));
             setBusy(false);
             QStringList details;
             for (const auto &line : r.json.value(QStringLiteral("applied")).toArray())
@@ -1219,6 +1244,7 @@ void AmdGpuTab::apply(const QJsonObject &settings) {
         const qint64 deadline = r.json.value(QStringLiteral("deadline_ms")).toInteger(-1);
         if (id.isEmpty() || deadline < 0) {
             setBusy(false);
+            completeScene(false, tr("Missing trial deadline"));
             status(tr("The helper did not return an AMD GPU trial deadline."), theme::DANGER);
             return;
         }
@@ -1272,6 +1298,7 @@ void AmdGpuTab::endTrial(bool keep, bool nextStep, bool resume) {
         if (r.json.value(QStringLiteral("recovery_pending")).toBool()) {
             // The helper keeps the trial and its backup: Revert retries the failed fields, Reset to stock gives up.
             trialTimer_->stop();
+            completeScene(false, tr("AMD GPU recovery pending"));
             trialRecovery_ = true;
             trialLabel_->setText(tr("Some previous GPU settings could not be restored. Revert again, or reset the card to stock."));
             setBusy(false);
@@ -1282,6 +1309,7 @@ void AmdGpuTab::endTrial(bool keep, bool nextStep, bool resume) {
         }
 
         trialTimer_->stop();
+        completeScene(r.ok() && keep, !r.ok() ? r.message() : keep ? tr("Trial kept") : tr("Trial reverted"));
         trialBar_->hide();
         trialId_.clear();
         trialDeadlineMs_ = -1;

@@ -1,0 +1,312 @@
+// Part of scenes.cpp. All actions stay in the existing, serial transaction queue.
+static QStringList studioMode(const Scene &s) {
+    static const QRegularExpression format(QStringLiteral("^([0-9]{3,5})x([0-9]{3,5})@([0-9]{2,3}(?:[.][0-9]{1,4})?)$"));
+    const auto m = format.match(s.studio.value("mode").toString());
+    if (!m.hasMatch()) return {};
+    return {m.captured(1), m.captured(2), m.captured(3)};
+}
+
+static QList<QStringList> panelActions(const Scene &s) {
+    QList<QStringList> actions;
+    auto mode = studioMode(s);
+    if (!mode.isEmpty()) {
+        mode.prepend("set-mode");
+        actions.append(mode);
+    } else if (s.refresh > 0) actions.append(QStringList{"set-refresh", QString::number(s.refresh, 'f', 2)});
+    const auto scale = s.studio.value("scale").toDouble();
+    if (scale >= 0.5 && scale <= 4) actions.append(QStringList{"set-scale", QString::number(scale)});
+    const auto hdr = s.studio.value("hdr").toString();
+    if (hdr == "on" || hdr == "off") actions.append(QStringList{"set-hdr", hdr});
+    const auto color = s.studio.value("colorProfile").toString();
+    if (color == "edid" || color == "srgb") actions.append(QStringList{"set-color-profile", color});
+    return actions;
+}
+
+void SceneEngine::enqueueHook(const QString &phase, const QString &cmd) {
+    if (cmd.trimmed().isEmpty()) return;
+    addStep("Hook · " + phase, [this, cmd, phase](Done done) {
+        const bool failed = !ok_ || incomplete_;
+        if ((phase == "failure" && !failed) || ((phase == "after" || phase == "restore") && failed)) {
+            done(true, "condition not met");
+            return;
+        }
+        auto argv = QProcess::splitCommand(cmd);
+        if (argv.isEmpty()) { done(false, "empty action"); return; }
+        // An outgoing scene cannot acquire a fresh approval by switching to another one.
+        helper("tune-helper", {{"op","scene_command"},{"command",cmd},{"approve",approveSteps_ && phase != "exit"}},
+               [this, argv, done](bool ok, const QString &) mutable {
+            if (!ok || readObject(stateFile()).value("scene_generation").toString() != transactionId_
+                || gameSessions() || gameStarting() || gameSceneActive()) {
+                done(false, "action unapproved or ownership changed"); return;
+            }
+            const auto program = argv.takeFirst();
+            consolelog::detached(program, argv);
+            done(QProcess::startDetached(program, argv), "user command launch");
+        });
+    });
+}
+
+void SceneEngine::enqueueChecks(const Scene &s, QString before) {
+    if (!s.platformProfile.isEmpty() || !s.firmware.isEmpty()) {
+        addStep("Live verification", [s](Done done) {
+            QStringList errors, verified, unknown;
+            const auto current = pp::currentProfile(pp::primaryHandler());
+            if (!s.platformProfile.isEmpty()) {
+                if (!current || current->isEmpty()) errors << "profile unreadable";
+                else if (*current != s.platformProfile) errors << "profile now " + *current;
+                else verified << *current;
+            }
+            if (!s.firmware.isEmpty()) {
+                QMap<QString, int> values;
+                for (const auto &a : FwattrTab::discover())
+                    if (a.ranged && !a.viaWmi()) values.insert(a.name, a.current);
+                for (auto it = s.firmware.begin(); it != s.firmware.end(); ++it) {
+                    if (!values.contains(it.key())) unknown << it.key();
+                    else if (values.value(it.key()) != it.value()) errors << it.key() + " differs";
+                    else verified << it.key();
+                }
+            }
+            QStringList report = errors;
+            if (!verified.isEmpty()) report << "confirmed: " + verified.join(", ");
+            if (!unknown.isEmpty()) report << "unverified: " + unknown.join(", ");
+            done(errors.isEmpty(), report.join(" · "));
+        });
+    }
+    if (s.fanFullSpeed >= 0) addStep("Fan readback", [this, want = s.fanFullSpeed](Done done) {
+        privileged::runUntilExit(privileged::helperPath("legion-profile-helper"), {{"fan_fullspeed","get"}}, this,
+            [want,done](const privileged::Result &r) {
+                const auto on = r.json.value("on");
+                bool match = r.ok() && on.isBool() && on.toBool() == bool(want);
+                done(match, match ? "confirmed" : "different or unavailable");
+            });
+    });
+    if (!panelActions(s).isEmpty()) addStep("Display readback", [this,s](Done done) {
+        userhelper::runProgram(displayTool(), {"list"}, {}, this, [s,done](const QJsonObject &r) {
+            if (!r.value("ok").toBool()) { done(false,"display unavailable"); return; }
+            QStringList mismatch;
+            const auto mode = studioMode(s);
+            const double hz = mode.isEmpty() ? s.refresh : mode.last().toDouble();
+            if (hz > 0 && std::abs(r.value("current").toDouble(-1) - hz) > 0.6) mismatch << "refresh";
+            if (!mode.isEmpty()) {
+                bool found = false;
+                for (const auto &v : r.value("modes").toArray()) {
+                    const auto m = v.toObject();
+                    if (m.value("current").toBool() && m.value("width").toInt() == mode[0].toInt()
+                        && m.value("height").toInt() == mode[1].toInt()) found = true;
+                }
+                if (!found) mismatch << "resolution";
+            }
+            if (s.studio.contains("scale") && std::abs(r.value("scale").toDouble(-1) - s.studio.value("scale").toDouble()) > 0.01)
+                mismatch << "scale";
+            if (s.studio.contains("hdr") && (!r.value("hdr").isBool() || r.value("hdr").toBool() != (s.studio.value("hdr") == "on")))
+                mismatch << "HDR";
+            QString msg = mismatch.isEmpty() ? QStringLiteral("readable fields match") : "different or unavailable: " + mismatch.join(", ");
+            if (s.studio.contains("colorProfile")) msg += " · color source unverified";
+            done(mismatch.isEmpty(), msg);
+        }, 30000);
+    });
+    if (s.screenBrightness > 0) addStep("Brightness readback", [this,want=s.screenBrightness](Done done) {
+        userhelper::runProgram(displayTool(), {"brightness"}, {}, this, [want,done](const QJsonObject &r) {
+            int pct = r.value("percent").toInt(-100);
+            done(r.value("ok").toBool() && std::abs(want-pct) <= 1, pct < 0 ? QStringLiteral("unavailable") : QString::number(pct) + "%");
+        },30000);
+    });
+    enqueueHook("after", s.studio.value("after").toString());
+    if (trigger_ == "stack restore" || trigger_ == "workload restore")
+        enqueueHook("restore", s.studio.value("restore").toString());
+    if (s.studio.value("recover").toBool() && !before.isEmpty() && !s.platformProfile.isEmpty() && before != s.platformProfile)
+        addStep("Power recovery", [this,before,want=s.platformProfile](Done done) {
+            if (ok_ && !incomplete_) { done(true,"not needed"); return; }
+            deferGpu_.clear();
+            expectedProfile_.clear();
+            auto h = pp::primaryHandler();
+            if (gameSessions() || gameStarting() || gameSceneActive() || calibrationHold() || privileged::coSearchActive()
+                || pp::currentProfile(h) != want || pp::tlpManagesProfile() || !pp::VALID_PROFILES.contains(before)) {
+                done(false,"ownership changed or restore unsafe"); return;
+            }
+            QJsonObject req{{"profile",before},{"expect",want}};
+            if (h) req["handler"] = h->node;
+            privileged::runUntilExit(privileged::helperPath("legion-profile-helper"),req,this,[this,before,h,done](const privileged::Result &r) {
+                bool restored = r.ok() && pp::currentProfile(h) == before;
+                if (restored) Q_EMIT win_->home()->profileChanged(before);
+                done(restored, restored ? "previous power profile restored" : "restore unconfirmed");
+            });
+        });
+    if (s.studio.value("recover").toBool() && s.screenBrightness > 0)
+        addStep("Brightness recovery", [this,want=s.screenBrightness](Done done) {
+            if ((ok_ && !incomplete_) || previousBrightness_ == want) { done(true,"not needed"); return; }
+            if (previousBrightness_ < 1 || previousBrightness_ > 100 || brightnessDevice_.isEmpty()) {
+                done(false,"no restore point"); return;
+            }
+            userhelper::runProgram(displayTool(), {"brightness"}, {}, this, [this,want,done](const QJsonObject &r) {
+                if (gameSessions() || gameStarting() || gameSceneActive() || calibrationHold() ||
+                    readObject(stateFile()).value("scene_generation").toString() != transactionId_ ||
+                    !r.value("ok").toBool() || r.value("device").toString() != brightnessDevice_ ||
+                    std::abs(r.value("percent").toInt(-100)-want) > 1) {
+                    done(false,"brightness or ownership changed"); return;
+                }
+                userhelper::runProgram(displayTool(), {"set-brightness",QString::number(previousBrightness_)}, {}, this,
+                    [done](const QJsonObject &reply) { done(reply.value("ok").toBool(),"restore request"); },30000);
+            },30000);
+        });
+    enqueueHook("failure", s.studio.value("failure").toString());
+}
+
+static void sceneToast(const QString &name, const QJsonObject &options, bool success) {
+    if (!options.value("osd").toBool() || !qobject_cast<QApplication *>(QCoreApplication::instance())
+        || !QGuiApplication::primaryScreen()) return;
+    auto *toast = new QLabel(nullptr, Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus
+                                      | Qt::WindowTransparentForInput);
+    toast->setAttribute(Qt::WA_ShowWithoutActivating);
+    toast->setTextFormat(Qt::PlainText);
+    toast->setText(options.value("icon").toString("◆").left(6) + "   " + name + (success ? "" : "   ·   Partial"));
+    QColor color(options.value("color").toString());
+    toast->setStyleSheet(QStringLiteral("QLabel{background:#181b24;color:#f5f7ff;border-left:5px solid %1;"
+        "padding:14px 22px;font-size:16px;font-weight:600;}").arg(color.isValid() ? color.name() : "#69c7db"));
+    toast->adjustSize();
+    const auto area = QGuiApplication::primaryScreen()->availableGeometry();
+    toast->move(area.center().x() - toast->width()/2, area.top() + 48);
+    toast->show();
+    QTimer::singleShot(std::clamp(options.value("seconds").toInt(3),1,10)*1000, toast, &QObject::deleteLater);
+}
+
+void SceneEngine::commitStudio(const QString &previous, bool success) {
+    policyTimer_->stop();
+    dwell_.invalidate();
+    activeGeneration_ = transactionId_;
+    activeStudio_ = policy_;
+    if (trigger_ != "thermal adjustment") {
+        adaptiveProfile_.clear();
+        if (trigger_ == "stack push" && !previous.isEmpty()) stack_ << previous;
+        else if (trigger_ == "stack restore" && success && !stack_.isEmpty()) stack_.removeLast();
+        else if (trigger_ != "stack restore") stack_.clear();
+        if (trigger_ == "workload enter") workloadBase_ = previous;
+        else workloadBase_.clear();
+        workloadTarget_ = policy_.value("workload").toString();
+        sceneToast(current_, policy_, success);
+    }
+    stackGeneration_ = transactionId_;
+    if (!success) { adaptiveProfile_.clear(); workloadBase_.clear(); }
+    if (success && (policy_.value("adaptive").toBool() || !workloadTarget_.isEmpty() || !workloadBase_.isEmpty()))
+        policyTimer_->start();
+}
+
+void SceneEngine::pushScene(const QString &name) {
+    auto state = readObject(stateFile());
+    const QString gen = state.value("scene_generation").toString();
+    if (operationActive() || gameSessions() || gameStarting() || gameSceneActive() || calibrationHold() || gen.isEmpty()
+        || !validName(state.value("active").toString()) || active() == name || stack_.size() >= 16) {
+        Q_EMIT finished({},false,{"Temporary scene needs an idle, different active scene (maximum depth 16)"}); return;
+    }
+    if (gen != stackGeneration_) stack_.clear();
+    applyScene(name,"stack push",gen);
+}
+
+void SceneEngine::popScene() {
+    if (operationActive() || gameSessions() || gameStarting() || gameSceneActive() || calibrationHold() || stack_.isEmpty()
+        || readObject(stateFile()).value("scene_generation").toString() != stackGeneration_) {
+        Q_EMIT finished({},false,{"No owned temporary scene to restore"}); return;
+    }
+    applyScene(stack_.last(),"stack restore",stackGeneration_);
+}
+
+bool SceneEngine::policyAllowed() const {
+    return !operationActive() && !auto_.paused && !startupPending_ && !loginAfterCalibration_
+        && !flapHold_ && !candidate_ && pending_.isEmpty() && ruleOwner_.isEmpty()
+        && !privileged::coSearchActive() && !calibrationHold() && bootGuardReason().isEmpty()
+        && loginGuardReason().isEmpty() && !gameSessions() && !gameStarting() && !gameSceneActive()
+        && onAc().value_or(false) && !activeScenePartial()
+        && readObject(stateFile()).value("scene_generation").toString() == activeGeneration_;
+}
+
+// Never start nvidia-smi or query a suspended adapter for workload rules.
+static int activeGpuLoad() {
+    int result = -1;
+    const QDir drm("/sys/class/drm");
+    for (const auto &card : drm.entryList({"card[0-9]*"}, QDir::Dirs)) {
+        if (card.contains('-')) continue;
+        const QString path = drm.filePath(card + "/device/");
+        if (pp::readText(path+"power/runtime_status").value_or(QString()) != "active") continue;
+        bool ok = false;
+        int pct = pp::readText(path+"gpu_busy_percent").value_or(QString()).toInt(&ok);
+        if (ok && pct >= 0 && pct <= 100) result = std::max(result,pct);
+    }
+    return result;
+}
+
+void SceneEngine::policyTick() {
+    if (policyReading_ || !policyAllowed()) { dwell_.invalidate(); return; }
+    const bool thermal = policy_.value("adaptive").toBool();
+    const bool workload = !workloadTarget_.isEmpty() || !workloadBase_.isEmpty();
+    const auto gen = activeGeneration_;
+    const int gpu = thermal && win_->home() ? win_->home()->gpuTempC().value_or(-1) : -1;
+    policyReading_ = true;
+    QThreadPool::globalInstance()->start([self=QPointer<SceneEngine>(this),gen,thermal,workload,gpu] {
+        double cpu = thermal ? sysinfo::cpuTempC().value_or(-1) : -1;
+        int battery = workload ? sysinfo::batteryState().capacity : -1;
+        int load = workload ? activeGpuLoad() : -1;
+        QMetaObject::invokeMethod(QCoreApplication::instance(),[self,gen,cpu,gpu,battery,load] {
+            if (!self) return;
+            self->policyReading_ = false;
+            self->acceptMetrics(gen,cpu,gpu,battery,load);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void SceneEngine::acceptMetrics(const QString &generation, double cpu, int gpu, int battery, int load) {
+    if (generation != activeGeneration_ || !policyAllowed()) { dwell_.invalidate(); return; }
+    const auto now = clock_.elapsed();
+    if (now - lastPolicyMs_ > 6000) dwell_.invalidate();
+    lastPolicyMs_ = now;
+    QString action, target;
+    int seconds = 15;
+    const int cpuLimit = std::clamp(policy_.value("cpuLimit").toInt(85),50,100);
+    const int gpuLimit = std::clamp(policy_.value("gpuLimit").toInt(78),45,95);
+    const auto live = pp::currentProfile(pp::primaryHandler());
+    const auto expected = adaptiveProfile_.isEmpty() ? baseProfile_ : adaptiveProfile_;
+    if (!live || expected.isEmpty() || *live != expected || pp::tlpManagesProfile()) {
+        dwell_.invalidate(); return;
+    }
+    if (policy_.value("adaptive").toBool() && (baseProfile_ == "performance" || baseProfile_ == "balanced-performance")) {
+        if (adaptiveProfile_.isEmpty() && (cpu >= cpuLimit || gpu >= gpuLimit)) {
+            target = "balanced"; action = "thermal adjustment"; seconds = 6;
+        } else if (!adaptiveProfile_.isEmpty() && cpu > 0 && cpu < cpuLimit-6
+                   && (gpu >= 0 ? gpu < gpuLimit-6 : !policy_.value("gpuRequired").toBool())) {
+            target = baseProfile_; action = "thermal adjustment"; seconds = 60;
+        }
+    }
+    if (action.isEmpty() && !workloadBase_.isEmpty() && ((load >= 0 && load < 20) || (battery >= 0 && battery <= 20))) {
+        action = "workload restore"; target = workloadBase_; seconds = 60;
+    } else if (action.isEmpty() && workloadBase_.isEmpty() && adaptiveProfile_.isEmpty()
+               && !workloadTarget_.isEmpty() && load > 65 && battery > 20 && current_ != workloadTarget_) {
+        action = "workload enter"; target = workloadTarget_;
+    }
+    if (action.isEmpty()) { dwell_.invalidate(); return; }
+    if (!dwell_.isValid() || dwellKey_ != action + target) {
+        dwell_.start(); dwellKey_ = action + target; return;
+    }
+    if (dwell_.elapsed() < seconds*1000) return;
+    dwell_.invalidate();
+    if (action == "thermal adjustment") {
+        Scene delta;
+        delta.name = current_;
+        delta.platformProfile = target;
+        const auto oldAdaptive = adaptiveProfile_;
+        adaptiveProfile_ = target == baseProfile_ ? QString() : target;
+        if (gpu >= 0) policy_["gpuRequired"] = true;
+        nextAuto_ = true;
+        applyExpect_ = *live;
+        nextTrigger_ = action;
+        start(delta,generation);
+        if (!busy_) adaptiveProfile_ = oldAdaptive;
+        applyExpect_.clear();
+    } else {
+        const auto draft = scenes::load(target);
+        const auto raw = draft ? resolve(*draft) : std::nullopt;
+        if (!raw || raw->platformProfile.isEmpty() || raw->studio.contains("amd") || policy_.contains("amd")) return;
+        nextAuto_ = true;
+        applyExpect_ = *live;
+        applyScene(target,action,generation);
+        applyExpect_.clear();
+    }
+}

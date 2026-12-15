@@ -56,6 +56,7 @@ struct Scene {
     QString command;               // optional; run as the user, no shell
     int screenBrightness = -1;     // internal panel backlight 1-100 %, set after the command; -1 = unchanged
     QString shortcut;              // global shortcut that applies the scene (QKeySequence portable text, "Ctrl+Alt+1"); not a step
+    QJsonObject studio{};
     bool operator==(const Scene &) const = default;
 };
 
@@ -74,6 +75,9 @@ struct Auto {
 };
 
 QString dir();
+bool locked(const QString &name);
+std::optional<Scene> resolve(const Scene &draft, QString *error = nullptr);
+QStringList cardOrder();
 bool validName(const QString &name);
 QStringList names();
 std::optional<Scene> load(const QString &name);
@@ -120,6 +124,9 @@ void resumeLoginGuard();
 class SceneEngine : public QObject {
     Q_OBJECT
 public:
+    void pushScene(const QString &name);
+    void popScene();
+    QStringList stack() const { return stack_; }
     explicit SceneEngine(MainWindow *win);
 
     /// Applies a saved scene. While one is running, the latest request is
@@ -171,6 +178,23 @@ Q_SIGNALS:
 
 private:
     using Done = std::function<void(bool ok, const QString &msg)>;
+    QStringList stack_;
+    QString stackGeneration_;
+    void policyTick();
+    QElapsedTimer dwell_;
+    QString dwellKey_, adaptiveProfile_, workloadBase_, workloadTarget_;
+    QJsonObject policy_, activeStudio_;
+    QTimer *policyTimer_ = nullptr;
+    QString activeGeneration_, baseProfile_;
+    bool policyAllowed() const;
+    qint64 lastPolicyMs_ = -1;
+    bool policyReading_ = false;
+    int previousBrightness_ = -1;
+    QString brightnessDevice_;
+    void acceptMetrics(const QString &generation, double cpu, int gpu, int battery, int load);
+    void commitStudio(const QString &previous, bool success);
+    void enqueueHook(const QString &phase, const QString &command);
+    void enqueueChecks(const scenes::Scene &scene, QString before);
     using Step = std::function<void(Done)>;
 
     void applyScene(const QString &name, const QString &trigger, const QString &expectedGeneration = {});
