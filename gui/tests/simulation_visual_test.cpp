@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QFont>
 #include <QImage>
+#include <QPixmap>
 #include <QLabel>
 #include <QPushButton>
 #include <QPlainTextEdit>
@@ -80,6 +81,13 @@ int main(int argc,char **argv) {
     CHECK(diagnostics->toPlainText().contains(QStringLiteral("S10")) && diagnostics->toPlainText().contains(QStringLiteral("S13")));
     draft->setValue(-45);apply->click();curve->selectAll();curve->setZoom(2.);
     const auto points=curve->points();const auto selection=curve->selection();const auto readback=result->text();
+    CHECK(points.size() >= 3);
+    const auto beforeMarker = curve->grab().toImage();
+    curve->setLivePoints({points.at(2)});
+    CHECK(curve->grab().toImage() != beforeMarker);
+    curve->setLivePoints({});
+    CHECK(curve->grab().toImage() == beforeMarker);
+    CHECK(curve->points() == points && curve->selection() == selection && curve->zoom() == 2.);
     const char *stable=theme::FG;const auto initialRevision=theme::revision();
     quint64 signaled=0;QObject::connect(&theme::events(),&theme::ThemeEvents::themeChanged,root.get(),[&](quint64 rev){signaled=rev;});
     for(int i=0;i<20;++i){

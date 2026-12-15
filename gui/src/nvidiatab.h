@@ -1,5 +1,4 @@
 #pragma once
-#include "vfcoveragehistory.h"
 // NVIDIA Curve Optimizer tab — port of nvcurve_gui.py (embedded mode).
 // Reads/applies the V/F curve, memory offset and VRAM lock through
 // nvcurve-root-helper; live stats via NVML (dlopen, only while visible).
@@ -109,17 +108,10 @@ private:
     void stopSensorStream();
 
     VfCurveWidget *vf_;
-    QTimer *observeTimer_ = nullptr;
-    QPushButton *observeButton_ = nullptr;
-    vfcoverage::Session observed_;
-    QString coverageCurveKey_;
-    std::vector<double> coverageClocks_;
-    QVector<QPointF> coverageGraph_;
-    void sampleObserved();
-    void finishObserved();
-    void restoreObserved();
-    bool matchesCoverageGpu() const;
-    void updateObservedOverlay();
+    QPushButton *liveButton_ = nullptr;
+    QLabel *liveLabel_ = nullptr;
+    void updateClock();
+    void stopLive();
     void showCoverageHistory();
     QLabel *temp_, *power_, *clock_, *memClock_, *hotspot_, *vram_, *throttle_;
     QComboBox *powerMizer_ = nullptr;

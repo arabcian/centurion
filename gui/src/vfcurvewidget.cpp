@@ -11,6 +11,7 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 static QColor C(const char *s) { return QColor(QString::fromLatin1(s)); }
 
@@ -132,7 +133,7 @@ void VfCurveWidget::wheelEvent(QWheelEvent *e) {
 void VfCurveWidget::setPoints(const QVector<QPointF> &pts) {
     const bool reshaped = pts.size() != pts_.size();
     invalidPoints_.clear();
-    if (pts.size() != pts_.size()) observed_.clear();
+    if (reshaped) live_.clear();
     pts_ = pts;
     if (reshaped) { sel_.clear(); cur_ = 0; anchor_ = 0; band_ = false; fitAxes(); }
     else if (dragIndex_ < 0 && !groupDrag_) applyView();  // keep edited points in frame
@@ -140,9 +141,23 @@ void VfCurveWidget::setPoints(const QVector<QPointF> &pts) {
     Q_EMIT selectionChanged();
 }
 
-void VfCurveWidget::setObservedCounts(const QVector<int> &counts) {
-    observed_ = counts.size() == pts_.size() ? counts : QVector<int>();
-    update();
+void VfCurveWidget::setLivePoints(const QVector<QPointF> &points) {
+    if (live_ == points) return;
+    // Reveal an off-screen match on activation, then respect manual zoom/pan.
+    if (live_.isEmpty() && !points.isEmpty() && zoom_ > 1.0001
+        && std::none_of(points.cbegin(), points.cend(), [this](const QPointF &v) {
+            return v.x() >= xMin_ && v.x() <= xMax_ && v.y() >= yMin_ && v.y() <= yMax_;
+        })) fitAxes();
+    const QRectF area = plotRect();
+    const auto invalidate = [&](const QVector<QPointF> &values) {
+        for (const auto &v : values) {
+            const auto px = toPixel(v, area);
+            update(QRectF(px.x() - 20, px.y() - 20, 40, 40).toAlignedRect());
+        }
+    };
+    invalidate(live_);
+    live_ = points;
+    invalidate(live_);
 }
 
 void VfCurveWidget::setInvalidPoints(const QSet<int> &indices) {
@@ -213,8 +228,7 @@ QRectF VfCurveWidget::plotRect() const {
     return QRectF(left, 10, std::max(1, width() - left - 12), std::max(1, height() - bottom - 10));
 }
 
-QPointF VfCurveWidget::toPixel(QPointF v) const {
-    const QRectF r = plotRect();
+QPointF VfCurveWidget::toPixel(QPointF v, const QRectF &r) const {
     return {r.left() + (v.x() - xMin_) / (xMax_ - xMin_) * r.width(),
             r.bottom() - (v.y() - yMin_) / (yMax_ - yMin_) * r.height()};
 }
@@ -231,7 +245,7 @@ int VfCurveWidget::hitTest(QPointF px) const {
     int best = -1;
     double bestD = 16 * 16;  // px radius
     for (int i = 0; i < pts_.size(); ++i) {
-        const QPointF point=toPixel(pts_[i]);
+        const QPointF point=toPixel(pts_[i], area);
         if(!area.contains(point))continue;
         const QPointF d = point - px;
         const double dd = d.x() * d.x() + d.y() * d.y();
@@ -245,6 +259,7 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
     p.setRenderHint(QPainter::Antialiasing);
     p.fillRect(rect(), C(theme::BG1));
     const QRectF r = plotRect();
+    const auto pixel = [&](QPointF v) { return toPixel(v, r); };
     p.fillRect(r, C(theme::BG0));
 
     QFont f = font();
@@ -255,14 +270,14 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
     p.setPen(QPen(C(theme::BORDER_SOFT), 1));
     const double xs = niceStep(xMax_ - xMin_, 10), ys = niceStep(yMax_ - yMin_, 8);
     for (double x = std::ceil(xMin_ / xs) * xs; x <= xMax_; x += xs) {
-        const double px = toPixel({x, 0}).x();
+        const double px = pixel({x, 0}).x();
         p.setPen(QPen(C(theme::BORDER_SOFT), 1));
         p.drawLine(QPointF(px, r.top()), QPointF(px, r.bottom()));
         p.setPen(C(theme::MUTED));
         p.drawText(QRectF(px - 30, r.bottom() + 2, 60, 14), Qt::AlignHCenter | Qt::AlignTop, QString::number(x, 'f', 0));
     }
     for (double y = std::ceil(yMin_ / ys) * ys; y <= yMax_; y += ys) {
-        const double py = toPixel({0, y}).y();
+        const double py = pixel({0, y}).y();
         p.setPen(QPen(C(theme::BORDER_SOFT), 1));
         p.drawLine(QPointF(r.left(), py), QPointF(r.right(), py));
         p.setPen(C(theme::MUTED));
@@ -299,7 +314,7 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
     const bool comp = compSpan(&cRef, &cFrom, &cTo);
     if (comp) {
         // Band between the reference and reference + compensation.
-        const double y0 = toPixel({0, cRef}).y(), y1 = toPixel({0, cRef + compMhz_}).y();
+        const double y0 = pixel({0, cRef}).y(), y1 = pixel({0, cRef + compMhz_}).y();
         QColor band = C(theme::WARN);
         band.setAlpha(26);
         p.fillRect(QRectF(QPointF(r.left(), y1), QPointF(r.right(), y0)), band);
@@ -312,23 +327,23 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
     }
     const auto reference = [&](const QVector<QPointF> &points, const char *color, Qt::PenStyle style) {
         if (points.isEmpty()) return;
-        QPainterPath ref(toPixel(points.first()));
-        for (int i = 1; i < points.size(); ++i) ref.lineTo(toPixel(points[i]));
+        QPainterPath ref(pixel(points.first()));
+        for (int i = 1; i < points.size(); ++i) ref.lineTo(pixel(points[i]));
         p.setPen(QPen(C(color), 1.6, style));
         p.setBrush(Qt::NoBrush);
         p.drawPath(ref);
     };
     if (showBase_) reference(baseRef_, theme::MUTED, Qt::DashLine);
     if (showRead_) reference(readRef_, theme::PURPLE, Qt::DotLine);
-    QPainterPath path(toPixel(pts_[0]));
-    for (int i = 1; i < pts_.size(); ++i) path.lineTo(toPixel(pts_[i]));
+    QPainterPath path(pixel(pts_[0]));
+    for (int i = 1; i < pts_.size(); ++i) path.lineTo(pixel(pts_[i]));
     p.setPen(QPen(C(theme::ACCENT), 2.2));
     p.setBrush(Qt::NoBrush);
     p.drawPath(path);
     if (comp && cTo > cFrom) {
         // Curve stretch the compensation adds on top of the reference point.
-        QPainterPath seg(toPixel(pts_[cFrom]));
-        for (int i = cFrom + 1; i <= cTo; ++i) seg.lineTo(toPixel(pts_[i]));
+        QPainterPath seg(pixel(pts_[cFrom]));
+        for (int i = cFrom + 1; i <= cTo; ++i) seg.lineTo(pixel(pts_[i]));
         QPen sp(C(theme::WARN), 4.5);
         sp.setCapStyle(Qt::RoundCap);
         p.setPen(sp);
@@ -337,42 +352,28 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
 
     p.setPen(QPen(C(theme::BG0), 1.2));
     p.setBrush(C(theme::INFO));
-    for (const QPointF &v : pts_) p.drawEllipse(toPixel(v), 4.2, 4.2);
+    for (const QPointF &v : pts_) p.drawEllipse(pixel(v), 4.2, 4.2);
     if (comp) {
         p.setPen(QPen(C(theme::BG0), 1.2));
         p.setBrush(C(theme::WARN));
-        for (int i = cFrom + 1; i <= cTo; ++i) p.drawEllipse(toPixel(pts_[i]), 4.6, 4.6);
+        for (int i = cFrom + 1; i <= cTo; ++i) p.drawEllipse(pixel(pts_[i]), 4.6, 4.6);
         // Point the GPU actually reaches with the compensated cap.
         p.setPen(QPen(C(theme::DANGER), 2));
         p.setBrush(Qt::NoBrush);
-        p.drawEllipse(toPixel(pts_[cTo]), 9.5, 9.5);
+        p.drawEllipse(pixel(pts_[cTo]), 9.5, 9.5);
     }
     p.setPen(QPen(C(theme::DANGER), 2));
     p.setBrush(C(theme::WARN));
-    for (int i : sel_) if (i < pts_.size()) p.drawEllipse(toPixel(pts_[i]), 6.5, 6.5);
+    for (int i : sel_) if (i < pts_.size()) p.drawEllipse(pixel(pts_[i]), 6.5, 6.5);
     if (hover_ >= 0 && hover_ < pts_.size() && dragIndex_ < 0) {
         p.setPen(QPen(C(theme::FG), 2));
         p.setBrush(sel_.contains(hover_) ? C(theme::WARN) : C(theme::ACCENT));
-        p.drawEllipse(toPixel(pts_[hover_]), 7.5, 7.5);
-    }
-    // Observed in a recorded session: a vertical band behind each curve point the GPU actually ran at,
-    // stronger where it ran longer. Stability evidence from that session covers these points only.
-    if (!observed_.isEmpty()) {
-        const int peak = *std::max_element(observed_.cbegin(), observed_.cend());
-        for (int i = 0; i < observed_.size() && peak > 0; ++i) {
-            if (observed_[i] <= 0) continue;
-            const double x = toPixel(pts_[i]).x();
-            const double left = i > 0 ? (x + toPixel(pts_[i - 1]).x()) / 2 : x - 3;
-            const double right = i + 1 < pts_.size() ? (x + toPixel(pts_[i + 1]).x()) / 2 : x + 3;
-            QColor fill = C(theme::OK);
-            fill.setAlpha(25 + 70 * observed_[i] / peak);
-            p.fillRect(QRectF(QPointF(left, r.top()), QPointF(std::max(right, left + 1), r.bottom())), fill);
-        }
+        p.drawEllipse(pixel(pts_[hover_]), 7.5, 7.5);
     }
     // Cross markers remain distinct from editable selection, even without colour.
     p.setPen(QPen(C(theme::DANGER), 2.5));
     for (int i : invalidPoints_) {
-        const auto px = toPixel(pts_[i]);
+        const auto px = pixel(pts_[i]);
         p.drawLine(px + QPointF(-8, -8), px + QPointF(8, 8));
         p.drawLine(px + QPointF(-8, 8), px + QPointF(8, -8));
     }
@@ -386,7 +387,22 @@ void VfCurveWidget::paintEvent(QPaintEvent *) {
     if (hasFocus() && cur_ < pts_.size()) {
         p.setPen(QPen(C(theme::FG), 1, Qt::DotLine));
         p.setBrush(Qt::NoBrush);
-        p.drawEllipse(toPixel(pts_[cur_]), 10, 10);
+        p.drawEllipse(pixel(pts_[cur_]), 10, 10);
+    }
+    // Keep the point centre free for selection and validation markers.
+    p.setBrush(Qt::NoBrush);
+    for (const auto &value : std::as_const(live_)) {
+        const auto px = pixel(value);
+        if (!r.contains(px)) continue;
+        const double radius = live_.size() == 1 ? 13 : 7;
+        QColor glow = C(theme::OK);
+        glow.setAlpha(75);
+        p.setPen(QPen(glow, 10));
+        p.drawEllipse(px, radius, radius);
+        p.setPen(QPen(C(theme::BG0), 5));
+        p.drawEllipse(px, radius, radius);
+        p.setPen(QPen(C(theme::OK), 3));
+        p.drawEllipse(px, radius, radius);
     }
 }
 
@@ -450,9 +466,10 @@ void VfCurveWidget::mouseMoveEvent(QMouseEvent *e) {
     }
     if (band_) {
         bandEnd_ = e->position();
-        const QRectF box = QRectF(bandStart_, bandEnd_).normalized().intersected(plotRect());
+        const auto area = plotRect();
+        const QRectF box = QRectF(bandStart_, bandEnd_).normalized().intersected(area);
         QSet<int> s = bandBase_;
-        for (int i = 0; i < pts_.size(); ++i) if (box.contains(toPixel(pts_[i]))) s.insert(i);
+        for (int i = 0; i < pts_.size(); ++i) if (box.contains(toPixel(pts_[i], area))) s.insert(i);
         if (s != sel_) { sel_ = s; Q_EMIT selectionChanged(); }
         update();
         return;
@@ -460,6 +477,7 @@ void VfCurveWidget::mouseMoveEvent(QMouseEvent *e) {
     const double y = toValue(e->position()).y();
     if (dragIndex_ >= 0) {
         dragFreq_ = std::clamp(y, 0.0, fullY1_);
+        if (pts_[dragIndex_].y() == std::round(dragFreq_)) return;
         pts_[dragIndex_].setY(std::round(dragFreq_));  // local preview; model updates on release
         update();
     } else if (groupDrag_) {

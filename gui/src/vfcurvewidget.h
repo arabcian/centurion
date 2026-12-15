@@ -24,8 +24,8 @@ public:
     int current() const { return cur_; }
     /// Read-only validator markers; independent of editor selection and undo.
     void setInvalidPoints(const QSet<int> &indices);
-    /// Samples per point from a recorded session (vfcoverage); empty or a size mismatch clears the overlay.
-    void setObservedCounts(const QVector<int> &counts);
+    /// Readback coordinates, independent of draft edits and selection.
+    void setLivePoints(const QVector<QPointF> &points);
     /// Full view of the curve; also resets zoom and pan.
     void fitAxes();
     void setReferenceCurves(const QVector<QPointF> &base, const QVector<QPointF> &readback);
@@ -72,7 +72,7 @@ protected:
 
 private:
     QRectF plotRect() const;
-    QPointF toPixel(QPointF v) const;
+    QPointF toPixel(QPointF v, const QRectF &area) const;
     QPointF toValue(QPointF px) const;
     int hitTest(QPointF px) const;
     void applyView();
@@ -80,7 +80,7 @@ private:
     QVector<QPointF> pts_, baseRef_, readRef_;
     bool showBase_ = true, showRead_ = true;
     QSet<int> sel_, invalidPoints_;
-    QVector<int> observed_;
+    QVector<QPointF> live_;
     int cur_ = 0;
     double xMin_ = 600, xMax_ = 1200, yMin_ = 0, yMax_ = 3000;
     double fullX0_ = 600, fullX1_ = 1200, fullY1_ = 3000;

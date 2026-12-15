@@ -12505,32 +12505,8 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <translation>Helper uygulamanın tamamlandığını bildirdi; yeni geri okuma denetleniyor.</translation>
     </message>
         <message>
-            <source>Samples the graphics clock while this tab is visible. Voltage is estimated from the last confirmed curve. Stopping or leaving this tab saves the session.</source>
-            <translation>Bu sekme görünürken grafik saat hızı örneklenir. Voltaj, son doğrulanan eğriden tahmin edilir. Kaydı durdurduğunuzda veya sekmeden ayrıldığınızda oturum kaydedilir.</translation>
-        </message>
-        <message>
-            <source>Read the curve and verify the GPU before recording.</source>
-            <translation>Kayda başlamadan önce eğriyi okuyun ve GPU kimliğini doğrulayın.</translation>
-        </message>
-        <message>
             <source>V/F coverage history</source>
             <translation>V/F kullanım geçmişi</translation>
-        </message>
-        <message>
-            <source>Voltage is estimated</source>
-            <translation>Voltaj tahminidir</translation>
-        </message>
-        <message>
-            <source>Restored V/F coverage from %1. Voltage is estimated from the curve.</source>
-            <translation>%1 tarihli V/F kullanımı geri yüklendi. Voltaj eğriden tahmin edilir.</translation>
-        </message>
-        <message>
-            <source>Could not save the V/F coverage session.</source>
-            <translation>V/F kullanım oturumu kaydedilemedi.</translation>
-        </message>
-        <message>
-            <source>Used region: %1 sample(s) on %2 curve point(s), points %3–%4. Voltage is estimated.</source>
-            <translation>Kullanılan bölge: %2 eğri noktasında %1 örnek, %3–%4 arası. Voltaj tahminidir.</translation>
         </message>
         <message>
             <source>No saved V/F coverage sessions.</source>
@@ -12579,14 +12555,6 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <message>
             <source>Apply the saved profile. Available while the GUI is locked.</source>
             <translation>Kaydedilen profili uygula. Arayüz kilitliyken de kullanılabilir.</translation>
-        </message>
-        <message>
-            <source>Record used region</source>
-            <translation>Kullanılan aralığı kaydet</translation>
-        </message>
-        <message>
-            <source>Recording the used curve region…</source>
-            <translation>Eğrinin kullanılan aralığı kaydediliyor…</translation>
         </message>
         <message>
             <source>GPU Status</source>
@@ -12684,7 +12652,35 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
             <source>Resetting…</source>
             <translation>Sıfırlanıyor…</translation>
         </message>
-</context>
+    <message>
+            <source>Show live V/F</source>
+            <translation>Canlı V/F göster</translation>
+        </message>
+        <message>
+            <source>Graphics clock from NVML. Rings mark the nearest points on the last GPU readback. Voltage is estimated.</source>
+            <translation>Frekans NVML’den okunur. Halkalar GPU’dan son okunan eğride en yakın noktaları gösterir. Voltaj tahminidir.</translation>
+        </message>
+        <message>
+            <source>Read the curve and verify the GPU first.</source>
+            <translation>Önce eğriyi okuyun ve GPU kimliğini doğrulayın.</translation>
+        </message>
+        <message>
+            <source>%1 MHz · outside curve</source>
+            <translation>%1 MHz · eğri dışında</translation>
+        </message>
+        <message>
+            <source>Clock unavailable</source>
+            <translation>Frekans okunamadı</translation>
+        </message>
+        <message>
+            <source>%1 MHz · estimated %2 mV</source>
+            <translation>%1 MHz · tahmini %2 mV</translation>
+        </message>
+        <message>
+            <source>%1 MHz · estimated %2–%3 mV (%4 candidates)</source>
+            <translation>%1 MHz · tahmini %2–%3 mV (%4 olası nokta)</translation>
+        </message>
+    </context>
     <context>
         <name>OptimizeTab</name>
     <message>

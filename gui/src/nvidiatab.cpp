@@ -4,7 +4,8 @@
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "nvidiatab.h"
-#include "vfcoverage.h"
+#include "vfcoveragehistory.h"
+#include "vflive.h"
 #include "profilediff.h"
 #include "trialbar.h"
 #include "privileged.h"
@@ -53,6 +54,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <array>
+#include <optional>
 #include <vector>
 #include <cmath>
 #include <cstring>
@@ -311,12 +313,12 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     auto *sv = new QVBoxLayout(status);
     auto *stats = new QHBoxLayout;
     const bool experimental = theme::experimentalEnabled();
-    temp_ = lbl("Temp: -- °C", experimental ? theme::FG_DIM : theme::ACCENT, !experimental);
-    power_ = lbl("Power: -- W", experimental ? theme::FG_DIM : theme::WARN, !experimental);
-    clock_ = lbl("Clock: -- MHz", experimental ? theme::FG_DIM : theme::INFO, !experimental);
-    memClock_ = lbl("Mem Clock: -- MHz", experimental ? theme::FG_DIM : theme::OK, !experimental);
-    hotspot_ = lbl("Hotspot: -- °C", experimental ? theme::FG_DIM : theme::DANGER, !experimental);
-    vram_ = lbl("VRAM: -- °C", experimental ? theme::FG_DIM : theme::PURPLE, !experimental);
+    temp_ = lbl("Temp: -- °C", theme::ACCENT, true);
+    power_ = lbl("Power: -- W", theme::WARN, true);
+    clock_ = lbl("Clock: -- MHz", theme::INFO, true);
+    memClock_ = lbl("Mem Clock: -- MHz", theme::OK, true);
+    hotspot_ = lbl("Hotspot: -- °C", theme::DANGER, true);
+    vram_ = lbl("VRAM: -- °C", theme::PURPLE, true);
     throttle_ = lbl("Limit: --", theme::FG_DIM);
     if (experimental) {
         const QFont numeric = QFontDatabase::systemFont(QFontDatabase::FixedFont);
@@ -524,33 +526,32 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     auto *bFit = new QPushButton(tr("Fit"));
     bFit->setObjectName("btnMini");
     bFit->setToolTip(tr("Show the whole curve (key: 0)"));
-    observeButton_ = new QPushButton(tr("Record used region"));
-    observeButton_->setObjectName("btnMini");
-    observeButton_->setCheckable(true);
-    observeButton_->setToolTip(tr("Samples the graphics clock while this tab is visible. Voltage is estimated from the last confirmed curve. Stopping or leaving this tab saves the session."));
-    observeTimer_ = new QTimer(this);
-    observeTimer_->setInterval(1000);
-    connect(observeTimer_, &QTimer::timeout, this, &NvidiaTab::sampleObserved);
-    connect(observeButton_, &QPushButton::toggled, this, [this](bool on) {
-        if (!on) { finishObserved(); return; }
-        if (busy_ || !curveReadbackValid_ || coverageCurveKey_.isEmpty() || !matchesCoverageGpu()) {
-            const QSignalBlocker blocker(observeButton_);
-            observeButton_->setChecked(false);
-            log(tr("Read the curve and verify the GPU before recording."));
+    liveButton_ = new QPushButton(tr("Show live V/F"));
+    liveButton_->setObjectName("btnMini");
+    liveButton_->setCheckable(true);
+    liveButton_->setToolTip(tr("Graphics clock from NVML. Rings mark the nearest points on the last GPU readback. Voltage is estimated."));
+    liveLabel_ = lbl(QString(), theme::OK, true);
+    connect(liveButton_, &QPushButton::toggled, this, [this](bool on) {
+        if (!on) {
+            vf_->setLivePoints({});
+            liveLabel_->clear();
             return;
         }
-        observed_ = {coverageCurveKey_, QDateTime::currentDateTimeUtc(), pointVoltages_, {}};
-        updateObservedOverlay();
-        observeTimer_->start();
-        log(tr("Recording the used curve region…"));
+        if (busy_ || !curveReadbackValid_ || !nvml_ || nvml_->uuid().isEmpty()
+            || nvml_->uuid().compare(readGpuDevice_.value("uuid").toString(), Qt::CaseInsensitive) != 0) {
+            stopLive();
+            liveLabel_->setText(tr("Read the curve and verify the GPU first."));
+            return;
+        }
+        updateClock();
     });
     auto *historyButton = new QPushButton(tr("V/F coverage history"));
     historyButton->setObjectName("btnMini");
     connect(historyButton, &QPushButton::clicked, this, &NvidiaTab::showCoverageHistory);
     auto *coverageBar = new QHBoxLayout;
-    coverageBar->addWidget(observeButton_);
+    coverageBar->addWidget(liveButton_);
     coverageBar->addWidget(historyButton);
-    coverageBar->addWidget(lbl(tr("Voltage is estimated"), theme::MUTED));
+    coverageBar->addWidget(liveLabel_);
     coverageBar->addStretch();
     cv->addLayout(coverageBar);
     gb->addSpacing(4);
@@ -790,7 +791,7 @@ bool NvidiaTab::present() {
     return false;
 }
 
-NvidiaTab::~NvidiaTab() { finishObserved(); stopSensorStream(); delete temps_; delete nvml_; }
+NvidiaTab::~NvidiaTab() { stopSensorStream(); delete temps_; delete nvml_; }
 
 void NvidiaTab::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
@@ -805,7 +806,6 @@ void NvidiaTab::showEvent(QShowEvent *e) {
                 if (curvereadback::identity(fixture, QStringLiteral("fixture"))) takeGpuPoints(fixture.value("vf_curve").toArray(), true);
             }
             curveReadbackValid_ = false;
-            updateObservedOverlay();
             // CENTURION_NVCURVE_VIEW="zoom,pan" (e.g. "4,0.3") for zoomed screenshots.
             if (const QStringList v = qEnvironmentVariable("CENTURION_NVCURVE_VIEW").split(','); v.size() == 2) {
                 vf_->setZoom(v[0].toDouble());
@@ -817,7 +817,6 @@ void NvidiaTab::showEvent(QShowEvent *e) {
     }
     if (!qEnvironmentVariableIsEmpty("CENTURION_NVCURVE_FAKE")) return;
     if (!nvml_) nvml_ = Nvml::open();
-    updateObservedOverlay();
     syncPowerMizer();
     pollStats();
     statsTimer_->start();
@@ -825,7 +824,7 @@ void NvidiaTab::showEvent(QShowEvent *e) {
 
 void NvidiaTab::hideEvent(QHideEvent *e) {
     QWidget::hideEvent(e);
-    finishObserved();
+    stopLive();
     statsTimer_->stop();
     stopSensorStream();
     streamFailed_ = false;
@@ -844,12 +843,15 @@ void NvidiaTab::pollStats() {
     }
     if (auto t = nvml_->temp()) temp_->setText(QStringLiteral("Temp: %1 °C").arg(*t));
     if (auto p = nvml_->powerMw()) power_->setText(QStringLiteral("Power: %1 W").arg(*p / 1000.0, 0, 'f', 1));
-    if (auto c = nvml_->clock(0)) clock_->setText(QStringLiteral("Clock: %1 MHz").arg(*c));
+    updateClock();
     if (auto m = nvml_->clock(2)) memClock_->setText(QStringLiteral("Mem Clock: %1 MHz").arg(*m));
     if (auto r = nvml_->eventReasons()) {
         const QString t = throttleText(*r);
-        throttle_->setText(QStringLiteral("Limit: ") + (t.isEmpty() ? QStringLiteral("—") : t));
-        theme::setLiveSheet(throttle_, [empty=t.isEmpty()] { return QStringLiteral("color:%1;").arg(empty ? theme::FG_DIM : theme::WARN); });
+        const QString label = QStringLiteral("Limit: ") + (t.isEmpty() ? QStringLiteral("—") : t);
+        if (throttle_->text() != label) {
+            throttle_->setText(label);
+            theme::setLiveSheet(throttle_, [empty=t.isEmpty()] { return QStringLiteral("color:%1;").arg(empty ? theme::FG_DIM : theme::WARN); });
+        }
     }
     if (!tempsTried_) {
         tempsTried_ = true;
@@ -1009,7 +1011,7 @@ void NvidiaTab::showCurveTransactions() {
 bool NvidiaTab::runHelper(const QJsonObject &payload, const QString &okMsg, const QString &failMsg, Done done) {
     if (!qEnvironmentVariableIsEmpty("CENTURION_NVCURVE_FAKE")) { log(tr("Hardware operations are disabled for the curve fixture.")); return false; }
     if (busy_) { log("⏳ Another operation is still running — please wait."); return false; }
-    finishObserved();
+    stopLive();
     clearCurveHistory();
     setBusy(true);
     const QString op = payload.value("op").toString();
@@ -1116,10 +1118,6 @@ void NvidiaTab::takeGpuPoints(const QJsonArray &pts, bool keepOffsets) {
     readOffsets_ = keepOffsets ? offs : QHash<int, int>();
     vf_->setPoints({});  // force re-fit for the new base
     resetGraphToLastRead();
-    coverageCurveKey_ = vfcoverage::fingerprint(readGpuDevice_, pts);
-    coverageClocks_.assign(freqs.begin(), freqs.end());
-    coverageGraph_ = vf_->points();
-    restoreObserved();
     vf_->fitAxes();
 }
 
@@ -1176,7 +1174,6 @@ void NvidiaTab::recompute() {
     pts.reserve(base_.size());
     for (int i = 0; i < base_.size(); ++i) pts.append(QPointF(base_[i].x(), std::max(0, int(base_[i].y()) + offsetOf(i))));
     vf_->setPoints(pts);
-    updateObservedOverlay();
 }
 
 int NvidiaTab::capSent() const {
@@ -1276,7 +1273,6 @@ void NvidiaTab::readCurve() {
     runHelper({{"op", "read_gpu_curve"}, {"request_id", t0}}, QString(), "Curve read failed", [this, t0](bool ok, const QJsonObject &) {
         readBtn_->setText(tr("Read Curve"));
         curveReadbackValid_ = false;
-        updateObservedOverlay();
         QJsonArray pts;
         if (!ok || !loadCurveFile("nvcurve_read.json", t0, &pts)) return;
         flatFrom_ = -1;
@@ -1401,7 +1397,6 @@ void NvidiaTab::applyOffsets() {
                {"expected_points", expectedPoints}, {"expected_device",deviceBefore}, {"profile_name", SCRATCH}, {"profile_data", data}},
               tr("Helper reported Apply completed; checking fresh readback."), "Apply failed", [this, t0, requested, baseBefore, flatFrom, idsBefore, voltsBefore, gpuBefore, deviceBefore](bool ok, const QJsonObject &) {
         curveReadbackValid_ = false;
-        updateObservedOverlay();
         QJsonArray pts;
         if (ok) { clearCurveHistory(); trial_->offer([this] { revertTrial(); }); }
         QJsonObject result;
@@ -1445,7 +1440,6 @@ void NvidiaTab::resetCurveImpl(bool fromTrial) {
     runHelper({{"op", "reset_gpu_curve"}, {"request_id", t0}, {"origin", fromTrial ? QStringLiteral("trial") : QStringLiteral("manual")}}, "Reset successful.", "Reset failed", [this, t0](bool ok, const QJsonObject &) {
         resetBtn_->setText(tr("Reset Curve"));
         curveReadbackValid_ = false;
-        updateObservedOverlay();
         if (!ok) return;
         flatFrom_ = -1;
         profiles_->setCurrentIndex(-1);
@@ -1628,7 +1622,6 @@ void NvidiaTab::applyNamedProfile(const QString &name) {
     runHelper({{"op", "apply_named_profile"}, {"request_id", t0}, {"name", name}}, QString(), "Could not apply '" + name + "'",
               [this, t0, name](bool ok, const QJsonObject &) {
         curveReadbackValid_ = false;
-        updateObservedOverlay();
         if (!ok) return;
         trial_->offer([this] { revertTrial(); });
         selectProfile(name);        // tray quick-apply: the box still showed the previous pick
@@ -1696,56 +1689,29 @@ static QString coverageHistoryPath() {
     return diagsrc::dataDir() + QStringLiteral("/vf-coverage-v1.json");
 }
 
-bool NvidiaTab::matchesCoverageGpu() const {
-    return nvml_ && !nvml_->uuid().isEmpty()
-        && nvml_->uuid().compare(readGpuDevice_.value("uuid").toString(), Qt::CaseInsensitive) == 0;
+void NvidiaTab::stopLive() {
+    liveButton_->setChecked(false);
+    liveLabel_->clear();
 }
 
-void NvidiaTab::updateObservedOverlay() {
-    const bool same = curveReadbackValid_ && matchesCoverageGpu() && !coverageCurveKey_.isEmpty()
-        && observed_.curve == coverageCurveKey_ && vf_->points() == coverageGraph_;
-    const auto &counts = observed_.coverage.counts;
-    vf_->setObservedCounts(same ? QVector<int>(counts.begin(), counts.end()) : QVector<int>{});
-}
-
-void NvidiaTab::restoreObserved() {
-    observed_ = {};
-    if (!coverageCurveKey_.isEmpty()) {
-        if (const auto history = vfcoverage::loadHistory(coverageHistoryPath())) {
-            for (auto it = history->crbegin(); it != history->crend(); ++it) {
-                if (it->curve != coverageCurveKey_ || it->voltages != pointVoltages_) continue;
-                observed_ = *it;
-                log(tr("Restored V/F coverage from %1. Voltage is estimated from the curve.")
-                        .arg(observed_.started.toLocalTime().toString(Qt::ISODate)));
-                break;
-            }
-        }
-    }
-    updateObservedOverlay();
-}
-
-void NvidiaTab::finishObserved() {
-    if (!observeTimer_ || !observeTimer_->isActive()) return;
-    observeTimer_->stop();
-    { const QSignalBlocker blocker(observeButton_); observeButton_->setChecked(false); }
-    const auto &coverage = observed_.coverage;
-    if (!coverage.samples) return;
-    if (!vfcoverage::saveSession(coverageHistoryPath(), observed_))
-        log(tr("Could not save the V/F coverage session."));
-    log(tr("Used region: %1 sample(s) on %2 curve point(s), points %3–%4. Voltage is estimated.")
-        .arg(coverage.samples).arg(coverage.observedPoints()).arg(coverage.lowest()).arg(coverage.highest()));
-}
-
-void NvidiaTab::sampleObserved() {
-    if (!curveReadbackValid_ || !matchesCoverageGpu()) {
-        finishObserved();
+void NvidiaTab::updateClock() {
+    const unsigned clock = nvml_->clock(0).value_or(0);
+    clock_->setText(clock ? QStringLiteral("Clock: %1 MHz").arg(clock) : QStringLiteral("Clock: — MHz"));
+    if (!liveButton_->isChecked()) return;
+    const auto hits = vflive::candidates({readFreq_.constData(), size_t(readFreq_.size())}, clock);
+    QVector<QPointF> points;
+    for (int i : hits)
+        points.append(QPointF(base_.at(i).x(), readFreq_.at(i)));
+    vf_->setLivePoints(points);
+    if (hits.empty()) {
+        liveLabel_->setText(clock ? tr("%1 MHz · outside curve").arg(clock) : tr("Clock unavailable"));
         return;
     }
-    const auto clock = nvml_->clock(0);
-    if (!clock || !*clock) return;
-    observed_.coverage = vfcoverage::add(std::move(observed_.coverage), coverageClocks_, double(*clock));
-    updateObservedOverlay();
-    if (observed_.coverage.samples >= vfcoverage::MaxSamples) finishObserved();
+    const auto mv = [this](int i) { return QString::number(pointVoltages_.at(i) / 1000.0, 'f', 1); };
+    liveLabel_->setText(hits.size() == 1
+        ? tr("%1 MHz · estimated %2 mV").arg(clock).arg(mv(hits.front()))
+        : tr("%1 MHz · estimated %2–%3 mV (%4 candidates)").arg(clock)
+            .arg(mv(hits.front()), mv(hits.back())).arg(hits.size()));
 }
 
 void NvidiaTab::showCoverageHistory() {
