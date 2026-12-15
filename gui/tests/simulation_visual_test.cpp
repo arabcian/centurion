@@ -91,6 +91,7 @@ int main(int argc,char **argv) {
         CHECK(signaled==initialRevision+quint64(i)+1);
     }
     CHECK(!theme::applyLivePalette(app,QStringLiteral("no-such-palette")) && theme::revision()==initialRevision+20);
+    CHECK(theme::applyLivePalette(app,ids.last()) && theme::revision()==initialRevision+20 && signaled==initialRevision+20);
     CHECK(!theme::restartRequested());
     tabs->setCurrentIndex(1);
     const auto diagnosticText=diagnostics->toPlainText();
