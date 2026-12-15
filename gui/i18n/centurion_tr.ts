@@ -36074,6 +36074,10 @@ ICMP süzme de yanıtların eksik görünmesine yol açabilir.</translation>
     <context>
         <name>healthcenter</name>
         <message>
+            <source>A setting another tool actually changed back is reported by Centurion&apos;s drift notification.</source>
+            <translation>Başka bir aracın gerçekten geri değiştirdiği bir ayarı Centurion&apos;un sapma bildirimi bildirir.</translation>
+        </message>
+        <message>
             <source>Event correlation</source>
             <translation>Olay ilişkilendirme</translation>
         </message>

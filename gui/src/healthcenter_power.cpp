@@ -52,7 +52,8 @@ QStringList limitsDiff(const QJsonObject &before, const QJsonObject &after) {
     std::sort(keys.begin(), keys.end());
     QStringList out;
     for (const QString &k : keys)
-        if (a.value(k) != b.value(k)) out << QStringLiteral("%1: %2 → %3").arg(k, a.value(k, tr("(none)")), b.value(k, tr("(none)")));
+        // Saved in the record: language-neutral, not tr("(none)") in the language of the moment.
+        if (a.value(k) != b.value(k)) out << QStringLiteral("%1: %2 → %3").arg(k, a.value(k, QStringLiteral("—")), b.value(k, QStringLiteral("—")));
     return out;
 }
 
@@ -406,10 +407,13 @@ static Report pmConflicts(const Sources &src) {
     r.tables << t;
     for (auto it = bySetting.cbegin(); it != bySetting.cend(); ++it)
         if (it.value().size() > 1)
-            r.add(Level::Review, tr("%1 is managed by %2").arg(it.key(), it.value().join(QStringLiteral(", "))),
+            // Beside Centurion only power-profiles-daemon (most desktops run it): a lead, not a finding.
+            r.add(it.value().size() == 2 && it.value().contains(QStringLiteral("power-profiles-daemon")) ? Level::Info : Level::Review,
+                  tr("%1 is managed by %2").arg(it.key(), it.value().join(QStringLiteral(", "))),
                   tr("Whoever writes last wins; a setting that flips back on its own is the usual sign."),
                   tr("Keep one manager for this setting and turn it off in the others. Centurion does not change their configuration."));
     if (r.findings.isEmpty()) r.add(Level::Ok, tr("No other power manager changes the settings Centurion manages"));
+    r.limits << tr("A setting another tool actually changed back is reported by Centurion's drift notification.");
     r.limits << tr("TLP runs at boot and on power changes; it counts as active when its state file exists. A manager under a different process name is not seen.");
     return r;
 }
@@ -711,17 +715,30 @@ static Report batteryConfidence(const Sources &src) {
     diag::Table jumps;
     jumps.title = tr("Jumps (more than 3 % from one reading to the next)");
     jumps.headers = {tr("Day"), tr("Before"), tr("After")};
-    double prev = -1;
     double design = 0;
+    struct Reading { QString day; qint64 t; double full; };
+    QList<Reading> readings;
     for (const QJsonValue &v : cap) {
         const QJsonObject o = v.toObject();
         const double full = o.value(QStringLiteral("full")).toDouble();
         const qint64 t = dayStart(o.value(QStringLiteral("d")).toString());
         if (full <= 0 || !t) continue;
         design = std::max(design, o.value(QStringLiteral("design")).toDouble());
-        if (prev > 0 && std::abs(full - prev) > prev * 0.03) jumps.add({o.value(QStringLiteral("d")).toString(), fmt(prev, 2), fmt(full, 2)}, Level::Review);
-        else pts << qMakePair(double(t) / 86400, full);  // a jump is not part of the trend
-        prev = full;
+        readings << Reading{o.value(QStringLiteral("d")).toString(), t, full};
+    }
+    // `base` is the last reading in the trend. A reading more than 3 % from it is a jump and is left out;
+    // when the next reading comes back near `base` it was a single outlier, otherwise the level moved.
+    double base = -1;
+    for (int i = 0; i < readings.size(); ++i) {
+        const Reading &x = readings.at(i);
+        const auto far = [](double a, double b) { return std::abs(a - b) > b * 0.03; };
+        if (base > 0 && far(x.full, base)) {
+            jumps.add({x.day, fmt(base, 2), fmt(x.full, 2)}, Level::Review);
+            if (i + 1 >= readings.size() || far(readings.at(i + 1).full, base)) base = x.full;
+            continue;
+        }
+        pts << qMakePair(double(x.t) / 86400, x.full);
+        base = x.full;
     }
     r.tables << jumps;
     double slope = 0, icpt = 0;

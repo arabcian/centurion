@@ -510,8 +510,10 @@ static Report memoryStability(const Sources &src) {
     const QString &root = src.root;
     static const QRegularExpression edac(QStringLiteral(R"(EDAC|Hardware Error|Machine check|mce:)"), QRegularExpression::CaseInsensitiveOption);
     QList<diagsrc::LogLine> lines;
-    for (const diagsrc::LogLine &l : src.events) if (l.kind == QStringLiteral("mce")) lines << l;
-    for (const diagsrc::LogLine &l : src.kernel) if (edac.match(l.text).hasMatch()) lines << l;
+    const auto same = [](const diagsrc::LogLine &l) { return l.boot.left(8) + l.time + l.text.simplified().left(40); };
+    QSet<QString> have;  // the kernel line an event was made from is not a second error
+    for (const diagsrc::LogLine &l : src.events) if (l.kind == QStringLiteral("mce")) { lines << l; have.insert(same(l)); }
+    for (const diagsrc::LogLine &l : src.kernel) if (!have.contains(same(l)) && edac.match(l.text).hasMatch()) lines << l;
     diag::Table t;
     t.title = tr("Errors with context");
     t.headers = {tr("When"), tr("Error"), tr("CPU °C at the time"), tr("Package W")};

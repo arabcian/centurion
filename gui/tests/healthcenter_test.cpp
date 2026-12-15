@@ -261,6 +261,16 @@ int main(int argc, char **argv) {
         s.stores.insert(QStringLiteral("battery"), QJsonObject{{"capacity", cap}});
         const diag::Report r = hc::report(QStringLiteral("HC42"), s);
         CHECK(has(r, Level::Info, QStringLiteral("sudden jump")));
+        // A single outlier: only it is left out (the reading after it, back at the old level, is in the trend).
+        CHECK(r.tables.first().rows.size() == 1);
+        CHECK(has(r, Level::Info, QStringLiteral("29 readings")) || has(r, Level::Ok, QStringLiteral("29 readings")));
+        // A step the next readings confirm: one jump, and the trend goes on from the new level.
+        QJsonArray step;
+        for (int i = 0; i < 30; ++i)
+            step.append(QJsonObject{{"d", QDate(2026, 10, 1).addDays(i).toString(Qt::ISODate)}, {"full", i < 15 ? 60.0 : 55.0}, {"design", 70.0}});
+        s.stores.insert(QStringLiteral("battery"), QJsonObject{{"capacity", step}});
+        const diag::Report st = hc::report(QStringLiteral("HC42"), s);
+        CHECK(st.tables.first().rows.size() == 1 && (has(st, Level::Info, QStringLiteral("29 readings")) || has(st, Level::Ok, QStringLiteral("29 readings"))));
     }
 
     // Feature 43: deep sleep drains less than s2idle with the dGPU awake.
@@ -384,6 +394,30 @@ int main(int argc, char **argv) {
                                                                                            QJsonObject{{"t", double(now)}, {"pswpin", 10.0}, {"pswpout", 20.0}}}}});
         const diag::Report r = hc::report(QStringLiteral("HC22"), z);
         CHECK(has(r, Level::Review, QStringLiteral("saves little")) && !has(r, Level::Ok, QStringLiteral("compresses well")));
+    }
+
+    // HC10: a missing limit is saved as a language-neutral dash, not a translated word.
+    CHECK(hc::limitsDiff(QJsonObject{}, QJsonObject{{"pl1", 45}}) == QStringList{QStringLiteral("pl1: — → 45")});
+
+    // HC17: power-profiles-daemon beside Centurion is a lead (Info), TLP a finding (Review).
+    {
+        put(root, QStringLiteral("/proc/4242/comm"), "power-profiles-\n");
+        hc::Sources p = empty;
+        diag::Report r = hc::report(QStringLiteral("HC17"), p);
+        CHECK(has(r, Level::Info, QStringLiteral("power-profiles-daemon")) && !has(r, Level::Review, QStringLiteral("managed by")));
+        put(root, QStringLiteral("/run/tlp/last_pwr"), "0\n");
+        r = hc::report(QStringLiteral("HC17"), p);
+        CHECK(has(r, Level::Review, QStringLiteral("TLP")));
+        QFile::remove(root + QStringLiteral("/run/tlp/last_pwr"));
+        QFile::remove(root + QStringLiteral("/proc/4242/comm"));
+    }
+    // HC28: an MCE event and the kernel line it was made from are one error.
+    {
+        hc::Sources m = empty;
+        const QString text = QStringLiteral("mce: [Hardware Error]: Machine check events logged");
+        m.events << line(now - 100, bootA, 3, QStringLiteral("error"), QStringLiteral("mce"), QStringLiteral("Machine check"), text);
+        m.kernel << line(now - 100, bootA, 0, QStringLiteral("err"), QStringLiteral("kernel"), QString(), text);
+        CHECK(has(hc::report(QStringLiteral("HC28"), m), Level::Review, QStringLiteral("1 machine check")));
     }
 
     qInfo() << "healthcenter: all checks passed";
