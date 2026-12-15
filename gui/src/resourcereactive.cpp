@@ -319,7 +319,7 @@ protected:
         painter.setBrush(themed(theme::WELL));
         painter.drawRoundedRect(r, r.height() / 2, r.height() / 2);
         if (!p_) return;
-        const bool solid = style_.display == Display::Solid;
+        const bool solid = style_.display == resourcereactive::Display::Solid;
         const bool reverse = style_.reverse && !solid;
         QLinearGradient fill(reverse ? r.topRight() : r.topLeft(), reverse ? r.topLeft() : r.topRight());
         for (double at : {0.0, 1.0 / 3, style_.midpoint / 100.0, 2.0 / 3, 1.0})
@@ -616,7 +616,7 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
         if (palette->currentIndex() == 1) s.colors = {colors.first(), colors.last()};
         if (palette->currentIndex() == 2) s.colors = colors;
         s.midpoint = midpoint->value();
-        s.display = Display(display->currentIndex());
+        s.display = static_cast<resourcereactive::Display>(display->currentIndex());
         s.idle = idle->value();
         s.reverse = reverse->isChecked();
         return s;
@@ -629,7 +629,7 @@ void ResourceReactive::editStyle(const QString &id, QWidget *parent) {
         const bool three = s.colors.size() == 3;
         midpoint->setEnabled(three);
         middleValue->setText(three ? units(s.midpoint / 100.0) : QString());
-        reverse->setEnabled(s.display != Display::Solid);
+        reverse->setEnabled(s.display != resourcereactive::Display::Solid);
         for (int i = 0; i < 3; ++i) {
             buttons[i]->setVisible(!s.colors.isEmpty() && (i != 1 || three));
             QPixmap icon(24, 16);
