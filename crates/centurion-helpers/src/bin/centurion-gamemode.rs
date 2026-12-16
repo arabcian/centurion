@@ -1776,14 +1776,18 @@ fn approve(names: &[String]) -> i32 {
             .filter_map(|e| e.file_name().to_str().and_then(|s| s.strip_suffix(".json")).map(str::to_owned)).collect()
     } else { names.to_vec() };
     let mut presets = serde_json::Map::new();
+    let mut targets = serde_json::Map::new();
     for n in all.into_iter().filter(|n| valid_name(n)) {
         if let Some(v) = read_json(&presets_dir().join(format!("{n}.json"))) {
-            if v["values"].is_object() { presets.insert(n, v["values"].clone()); }
+            if v["values"].is_object() {
+                targets.insert(n.clone(), v["storage_targets"].clone());
+                presets.insert(n, v["values"].clone());
+            }
         }
     }
     if presets.is_empty() { log!("centurion-gamemode APPROVE: no preset to approve"); return 1; }
     let n = presets.len();
-    match pkexec_helper(&format!("{HELPER_DIR}/tune-helper"), &json!({"op": "preset_save", "presets": presets})) {
+    match pkexec_helper(&format!("{HELPER_DIR}/tune-helper"), &json!({"op": "preset_save", "presets": presets, "preset_storage_targets": targets})) {
         Ok(v) => { let ok = report("APPROVE", &v); if ok { log!("centurion-gamemode APPROVE: {n} preset(s) approved"); } (!ok) as i32 }
         Err(e) => { log!("centurion-gamemode: {e}"); 1 }
     }

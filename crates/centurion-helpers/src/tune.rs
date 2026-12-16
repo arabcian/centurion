@@ -2598,13 +2598,13 @@ fn ahci_disk_files(attr: &str) -> Vec<PathBuf> {
 /// Row label for the GUI: the per-disk APM rows name their drive.
 pub fn row_label(t: &Tunable) -> String {
     if let Target::NvmeQueue(_, slot) | Target::NvmeControllerLatency(slot) = t.target {
-        if let Some((serial, path)) = nvme_namespaces().get(slot) {
+        if let Some((_, path)) = nvme_namespaces().get(slot) {
             let model = read(&path.join("device/model"))
                 .or_else(|| path.file_name().and_then(|n| n.to_str())
                     .and_then(|n| n.rsplit_once('n').map(|x| x.0.to_owned()))
                     .and_then(|ctl| read(&Path::new("/sys/class/nvme").join(ctl).join("model"))))
                 .unwrap_or_default();
-            return format!("{} · {} ({})", t.label, model.trim(), serial);
+            return format!("{} · {} ({})", t.label, model.trim(), path.file_name().unwrap_or_default().to_string_lossy());
         }
     }
     if let Target::F2fs(_, slot) = t.target {
@@ -3040,7 +3040,109 @@ pub fn sched_feature_state_for_test(raw: &str, name: &str) -> Option<&'static st
 /// These targets are plain sysfs attributes whose names can be reused after
 /// device removal. Do not generalize to command-backed or CPU-policy targets.
 pub fn scoped_storage(t: &Tunable) -> bool {
-    matches!(t.target, Target::NvmeQueue(..) | Target::F2fs(..) | Target::ZramMemLimit(..) | Target::PerBlock(..))
+    matches!(t.target, Target::NvmeQueue(..) | Target::NvmeControllerLatency(..) | Target::F2fs(..) | Target::ZramMemLimit(..) | Target::PerBlock(..))
+}
+
+/// These numbered slots may point at a different device after a topology change.
+pub fn bound_storage(t: &Tunable) -> bool {
+    matches!(t.target, Target::NvmeQueue(..) | Target::NvmeControllerLatency(..) | Target::F2fs(..))
+}
+
+/// Label the actual attribute selected in this describe, never resolve a
+/// second slot just for its display name.
+fn storage_label_at(t: &Tunable, path: &Path) -> Option<String> {
+    let device = match t.target {
+        Target::F2fs(..) => path.parent()?,
+        Target::NvmeQueue(..) | Target::NvmeControllerLatency(..) => path.parent()?.parent()?,
+        _ => return None,
+    };
+    let name = device.file_name()?.to_str()?;
+    let model = match t.target {
+        Target::NvmeQueue(..) => read(&device.join("device/model")),
+        Target::NvmeControllerLatency(..) => read(&device.join("model")),
+        _ => None,
+    };
+    Some(match model {
+        Some(model) => format!("{} · {} ({name})", t.label, model.trim()),
+        None => format!("{} · {name}", t.label),
+    })
+}
+
+
+fn storage_token(scope: &str, evidence: &Value) -> String {
+    let digest: String = crate::bootlogo::sha256(evidence.to_string().as_bytes())
+        .iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{scope}-v1:{digest}")
+}
+
+/// Resolve a trusted udev identifier to the same block object as sysfs. Never
+/// open the block device. If udev is absent or the link is ambiguous, callers
+/// can use the filesystem's current mount incarnation instead.
+fn block_id(dir: &Path, block: &Path) -> Option<String> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let owner = dir.symlink_metadata().ok()?;
+    if !owner.is_dir() || owner.uid() != 0 || owner.mode() & 0o022 != 0 { return None; }
+    let dev = read(&block.join("dev"))?;
+    let (major, minor) = dev.split_once(':')?;
+    let expected = libc::makedev(major.parse().ok()?, minor.parse().ok()?);
+    let mut found = None;
+    for entry in dir.read_dir().ok()?.flatten() {
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        if !valid_draft_wwid(&format!("uuid.{name}")) { continue; }
+        let Ok(link) = entry.path().symlink_metadata() else { continue };
+        if !link.is_symlink() || link.uid() != 0 { continue; }
+        let Ok(target) = entry.path().metadata() else { continue };
+        if !target.file_type().is_block_device() || target.rdev() != expected { continue; }
+        if found.replace(name).is_some() { return None; }
+    }
+    found
+}
+
+fn persistent_storage_evidence(t: &Tunable, path: &Path) -> Option<Value> {
+    match t.target {
+        Target::NvmeQueue(_, slot) | Target::NvmeControllerLatency(slot) => {
+            let devices = nvme_namespaces();
+            let (serial_ns, namespace) = devices.get(slot)?;
+            let wwid = read(&namespace.join("wwid")).filter(|w| valid_draft_wwid(w))?;
+            if devices.iter().filter(|(s, _)| s == serial_ns).count() != 1 ||
+                devices.iter().filter(|(_, d)| read(&d.join("wwid")).as_deref() == Some(wwid.as_str())).count() != 1 {
+                return None;
+            }
+            Some(json!(["nvme", serial_ns, wwid]))
+        }
+        Target::F2fs(..) => {
+            let name = path.parent()?.file_name()?;
+            let block = canonical_in_sysfs(&Path::new("/sys/class/block").join(name))?;
+            if !block.join("partition").is_file() { return None; }
+            let parent = block.parent()?;
+            let wwid = read(&parent.join("wwid")).filter(|w| valid_draft_wwid(w))?;
+            if nvme_namespaces().iter().filter(|(_, d)| read(&d.join("wwid")).as_deref() == Some(wwid.as_str())).count() != 1 {
+                return None;
+            }
+            let partition = block_id(Path::new("/dev/disk/by-partuuid"), &block)?;
+            let filesystem = block_id(Path::new("/dev/disk/by-uuid"), &block)?;
+            Some(json!(["f2fs-nvme-partition", wwid, partition, filesystem]))
+        }
+        _ => None,
+    }
+}
+
+/// An opaque profile identity and an opaque identity for the current boot and
+/// sysfs inode. Raw identifiers stay inside the helper. The returned stamp is
+/// also used for the actual descriptor check immediately before the write.
+pub fn storage_binding(t: &Tunable, path: &Path) -> Option<(String, String, Value)> {
+    if !bound_storage(t) { return None; }
+    let boot = crate::bootguard::boot_id();
+    if boot.is_empty() { return None; }
+    let stamp = storage_stamp(t, path)?;
+    let persistent = persistent_storage_evidence(t, path);
+    if !matches!(t.target, Target::F2fs(..)) && persistent.is_none() { return None; }
+    if storage_stamp(t, path).as_ref() != Some(&stamp) { return None; }
+    let instance = storage_token("session", &json!([boot, t.key, stamp, persistent]));
+    let target = persistent.map_or_else(|| instance.clone(), |evidence| {
+        storage_token("device", &json!([path.file_name().and_then(|n| n.to_str()), evidence]))
+    });
+    Some((target, instance, stamp))
 }
 
 /// Boot-local incarnation evidence. For NVMe queues also require a non-placeholder
@@ -3048,7 +3150,11 @@ pub fn scoped_storage(t: &Tunable) -> bool {
 /// Capture is passive; no block-device or PCI configuration file is opened.
 pub fn storage_stamp(t: &Tunable, path: &Path) -> Option<Value> {
     if !scoped_storage(t) || !files(t).iter().any(|p| p == path) { return None; }
-    storage_stamp_at(Path::new("/sys"), path, matches!(t.target, Target::NvmeQueue(..)))
+    let mut stamp = storage_stamp_at(Path::new("/sys"), path, matches!(t.target, Target::NvmeQueue(..)))?;
+    if matches!(t.target, Target::NvmeControllerLatency(..)) {
+        stamp["controller_identity"] = json!(storage_token("device", &persistent_storage_evidence(t, path)?));
+    }
+    Some(stamp)
 }
 
 fn storage_stamp_at(root: &Path, path: &Path, nvme: bool) -> Option<Value> {
@@ -4000,7 +4106,7 @@ fn draft_identity(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
             }
             // Bind the identity to the actual queue file used by this describe.
             if canonical_in_sysfs(&dev.join("queue").join(attr)).as_ref() != fs.first() || files(t).as_slice() != fs { return None; }
-            Some(json!(["nvme-queue", serial_ns, wwid, attr]).to_string())
+            Some(storage_token("draft", &json!(["nvme-queue", serial_ns, wwid, attr])))
         }
         _ => None,
     }
@@ -4055,10 +4161,23 @@ pub fn describe_with(light: bool) -> Value {
         if matches!(t.target, Target::NvmeQueue(..) | Target::F2fs(..) | Target::NvmeControllerLatency(..)) {
             row["base_label"] = json!(t.label);
         }
-        if matches!(t.target, Target::NvmeQueue(..)) && row["draft_identity"].as_str() != draft_identity(t, &fs).as_deref() {
-            row["draft_identity"] = Value::Null;
-            row["current"] = Value::Null;
-            row["available"] = json!(false);
+        if bound_storage(t) {
+            row["storage_bound"] = json!(true);
+            let binding = fs.first().and_then(|p| storage_binding(t, p));
+            if let Some((target, instance, stamp)) = binding {
+                let path = &fs[0];
+                row["label"] = json!(storage_label_at(t, path).unwrap_or_else(|| t.label.to_owned()));
+                if storage_stamp(t, path).as_ref() == Some(&stamp) {
+                    row["storage_target"] = json!(target);
+                    row["storage_instance"] = json!(instance);
+                } else {
+                    row["draft_identity"] = Value::Null;
+                    row["available"] = json!(false);
+                }
+            } else {
+                row["draft_identity"] = Value::Null;
+                row["available"] = json!(false);
+            }
         }
         if !light { row["help"] = json!(t.help); }
         if matches!(t.target, Target::Irq | Target::DeviceIrq(_)) && irqbalance {

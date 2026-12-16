@@ -57,7 +57,7 @@ pub fn capture() -> Result<Value, String> {
     }
     let mut values = Map::new();
     for t in tune::TUNABLES {
-        if tune::best_effort(t) || tune::user_switch(t) || !tune::vendor_ok(t) { continue; }
+        if tune::best_effort(t) || tune::user_switch(t) || tune::bound_storage(t) || !tune::vendor_ok(t) { continue; }
         // Only what can be written back: "mixed" (per-file values differ) and a byte-form dirty limit of 0
         // (the system runs the ratio form) are states, not values. Stored, they made every return to the
         // boot defaults report those knobs as failed.

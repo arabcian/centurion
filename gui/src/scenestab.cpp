@@ -834,7 +834,7 @@ void ScenesTab::refreshTuningOptions(const Choice &keep) {
         const Choice choice = decode(tuning_->itemData(i).toString());
         if (choice.kind == Choice::Profile)
             model->item(i)->setEnabled(OptimizeTab::storeFresh(choice.name,
-                optimize->presetObject(choice.name).value("values").toObject()));
+                optimize->presetObject(choice.name)));
     }
 }
 

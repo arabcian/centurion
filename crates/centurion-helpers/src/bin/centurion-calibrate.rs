@@ -626,7 +626,7 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
         const MANUAL: &[&str] = &["blk.nvme", "pm.nvme", "f2fs.fs", "zram.",
             "cpu.wake_latency_ccd", "irq.nvme", "irq.network", "irq.nvidia",
             "net.rps_cpus", "net.xps_cpus"];
-        if MANUAL.iter().any(|prefix| t.key.starts_with(prefix)) {
+        if tune::bound_storage(t) || MANUAL.iter().any(|prefix| t.key.starts_with(prefix)) {
             skipped.push((t.key.to_owned(), "manual hardware control: excluded from unattended calibration".into()));
             continue;
         }

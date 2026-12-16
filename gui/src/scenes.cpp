@@ -2034,14 +2034,14 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             if (p.isEmpty()) { done(false, "preset '" + c.name + "' not found"); return; }
             req["preset"] = c.name;
             const QJsonObject values = p.value("values").toObject();
-            if (OptimizeTab::storeFresh(c.name, values)) { run(req); return; }
+            if (OptimizeTab::storeFresh(c.name, p)) { run(req); return; }
             if (!approveSteps_) {
                 stepDisposition_ = QStringLiteral("approval_required");
                 done(false, tr("Preset '%1' needs approval. Apply the scene once from the unlocked window.").arg(c.name));
                 return;
             }
             privileged::runUntilExit(privileged::helperPath("tune-helper"),
-                            QJsonObject{{"op", "preset_save"}, {"name", c.name}, {"values", values}}, this,
+                            QJsonObject{{"op", "preset_save"}, {"name", c.name}, {"values", values}, {"storage_targets", p.value("storage_targets")}}, this,
                             [run, req, done](const privileged::Result &r) {
                                 if (!r.ok()) { done(false, r.message()); return; }
                                 run(req);

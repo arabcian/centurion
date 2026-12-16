@@ -334,7 +334,8 @@ QString OptimizeTab::configFile() {
 // Read the same root-owned record the apply helper uses. Older records
 // contain only the validated values; newer ones also record the submitted
 // values when validation adjusted them.
-bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &values, bool *partial) {
+bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &preset, bool *partial) {
+    const auto values = preset.value("values").toObject();
     if (partial) *partial = false;
     if (!validPresetName(name) || values.isEmpty()) return false;
     const QString path = storeFile(name);
@@ -346,6 +347,11 @@ bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &values, boo
     const auto record = QJsonDocument::fromJson(file.read(MAX_PRESET_BYTES + 1)).object();
     const auto approved = record.value(QStringLiteral("values"));
     if (!approved.isObject()) return false;
+    const auto storedTargets = record.value("storage_targets").toObject();
+    const auto localTargets = preset.value("storage_targets").toObject();
+    for (const QString &key : approved.toObject().keys()) {
+        if (storedTargets.value(key).toString() != localTargets.value(key).toString()) return false;
+    }
     const auto submitted = record.value(QStringLiteral("submitted_values_json"));
     if (submitted.isUndefined()) return approved.toObject() == values;
     if (!submitted.isString() || QJsonDocument::fromJson(submitted.toString().toUtf8()).object() != values) return false;
@@ -572,14 +578,14 @@ void OptimizeTab::buildUi() {
     connect(applySaved, &QPushButton::clicked, this, [this] {
         if (busy_) return;
         const QString name = presetCombo_->currentData().toString();
-        const auto values = presetObject(name).value("values").toObject();
-        if (values.isEmpty()) return;
-        if (storeFresh(name, values)) applyNamedPreset(name);
+        const auto preset = presetObject(name);
+        if (preset.value("values").toObject().isEmpty()) return;
+        if (storeFresh(name, preset)) applyNamedPreset(name);
         else if (unlock::Manager::instance().unlocked()
                  && QMessageBox::question(this, tr("Approve preset"),
                      tr("Approve and apply the saved values of '%1'?").arg(name)) == QMessageBox::Yes
                  && unlock::Manager::instance().unlocked())
-            approvePreset(name, values, [this, name] { applyNamedPreset(name); });
+            approvePreset(name, preset, [this, name] { applyNamedPreset(name); });
     });
     applySaved->setToolTip(tr("Apply the selected preset's approved values. Works while the window is locked; "
                               "a preset that was never approved asks for approval first."));
@@ -1901,6 +1907,7 @@ static QString tuningRowLabel(const QJsonObject &row) {
 
 void OptimizeTab::buildRows(const QJsonArray &rows) {
     QJsonObject values = collectValues();  // keep the user's edits across a rebuild
+    const QJsonObject targets = selectedStorage(values);
     QHash<QString,QString> previousIdentities;
     for (const Row &r : rows_) previousIdentities.insert(r.key,r.draftIdentity);
     QHash<QString, QString> uncheckedDrafts;
@@ -1930,6 +1937,7 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
         }
         r.help = QCoreApplication::translate("OptimizationBackend", o.value("help").toString().toUtf8().constData());
         r.kind = o.value("kind").toString();
+        r.storageBound = o.value("storage_bound").toBool();
         r.debugfs = o.value("debugfs").toBool();
         r.caution = o.value("caution").toBool();
         r.conflict = o.value("conflict").toString();
@@ -2107,7 +2115,35 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
             grid->addWidget(r.bootValue, line, 4);
             grid->addWidget(editor, line, 5);
             grid->addWidget(r.viewState, line, 6);
-            grid->addWidget(r.revert, line, 7);
+            if (r.storageBound) {
+                auto *actions = new QWidget(page);
+                auto *buttons = new QHBoxLayout(actions);
+                buttons->setContentsMargins(0, 0, 0, 0);
+                auto *target = new QToolButton(actions);
+                target->setText(QStringLiteral("ⓘ"));
+                target->setAccessibleName(tr("Verify storage target"));
+                target->setToolTip(tr("Verify storage target"));
+                buttons->addWidget(target);
+                buttons->addWidget(r.revert);
+                connect(target, &QToolButton::clicked, this, [this, key] {
+                    const Row *targetRow = row(key);
+                    if (!targetRow) return;
+                    QString message = targetRow->label;
+                    if (readbackStale_ || targetRow->cached || targetRow->storageInstance.isEmpty())
+                        message += QStringLiteral("\n\n") + tr("The current storage target could not be verified.");
+                    else if (targetRow->storageTarget.startsWith(QStringLiteral("session-")))
+                        message += tr("\n\nThis target can be verified only for the current boot.");
+                    else
+                        message += tr("\n\nCenturion can verify this target across boots.");
+                    message += tr("\n\nTo bind an old preset, select the intended device and value, then save the preset again.");
+                    QMessageBox box(QMessageBox::Information, tr("Verify storage target"), message, QMessageBox::Ok, this);
+                    box.setTextFormat(Qt::PlainText);
+                    box.exec();
+                });
+                grid->addWidget(actions, line, 7);
+            } else {
+                grid->addWidget(r.revert, line, 7);
+            }
             // Zebra stripe behind every other row, so a setting and its editor
             // across the wide gap read as one line. Layout itself is unchanged.
             if (line % 2 == 0) {
@@ -2164,7 +2200,7 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
     if (!values.isEmpty() || !run.isEmpty()) {
         // Restores exactly what was checked before the rebuild: no boot-default fill, or a row the
         // user had unchecked would come back checked.
-        QJsonObject p{{"values", values}, {"run", run}};
+        QJsonObject p{{"values", values}, {"run", run}, {"storage_targets", targets}};
         loadPresetObject(p, nullptr, false);
     }
     for (Row &r : rows_) if (uncheckedDrafts.contains(r.key)) {
@@ -2183,7 +2219,10 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
 void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
     const QString oldCurrent = r.current;
     const QString oldEditor = editorValue(r);
-    const QString identity = draftidentity::identity(r.key, o.value("draft_identity"));
+    const QString instance = o.value("storage_instance").toString();
+    const QString identity = draftidentity::identity(r.key, r.storageBound ? o.value("storage_instance") : o.value("draft_identity"));
+    r.storageInstance = instance;
+    r.storageTarget = o.value("storage_target").toString();
     const bool deviceLabel = o.contains("base_label") || r.key.startsWith(QStringLiteral("blk.nvme"));
     const QString label = deviceLabel ? tuningRowLabel(o) : QString();
     const bool targetChanged = ((!r.draftIdentity.isEmpty() || r.touched) && r.draftIdentity != identity)
@@ -2540,9 +2579,8 @@ QString OptimizeTab::presetDisplayName(const QString &name, bool *approved) cons
     if (builtin(name) && saved) label += QStringLiteral("  (edited)");
     bool fresh = false;
     if (storeHas(name)) {
-        const QJsonObject values = presetObject(name).value(QStringLiteral("values")).toObject();
         bool partial = false;
-        fresh = storeFresh(name, values, &partial);
+        fresh = storeFresh(name, presetObject(name), &partial);
         if (fresh) label.prepend(QStringLiteral("[%1]  ").arg(partial ? tr("Approved with omissions") : tr("Approved")));
         else label.prepend(QStringLiteral("[%1]  ").arg(tr("Approval needs review")));
     }
@@ -2808,13 +2846,18 @@ void OptimizeTab::offerRadioRepairApproval() {
     const QStringList pending = st.value(RADIO_REPAIR_PENDING).toStringList();
     if (pending.isEmpty()) return;
     // Root-owned copies (scenes, centurion-gamemode) that still hold the radio rows.
-    QJsonObject presets;
+    QJsonObject presets, targets;
     for (const QString &n : pending) {
-        const QJsonObject values = presetObject(n).value("values").toObject();
-        if (!values.isEmpty() && storeHas(n) && !storeFresh(n, values)) presets[n] = values;
+        const auto preset = presetObject(n);
+        const auto values = preset.value("values").toObject();
+        if (!values.isEmpty() && storeHas(n) && !storeFresh(n, preset)) {
+            presets[n] = values;
+            targets[n] = preset.value("storage_targets").toObject();
+        }
     }
     // The boot preset, when it was stored from one of the repaired presets.
     QJsonObject bootValues = boot_.value("values").toObject();
+    const auto bootTargets = boot_.value("storage_targets");
     const QString bootName = boot_.value("preset").toString();
     bool bootFix = false;
     if (pending.contains(bootName))
@@ -2830,16 +2873,16 @@ void OptimizeTab::offerRadioRepairApproval() {
         "Approve the repaired versions now? (Administrator password, once. Otherwise Scenes ask at their next switch, "
         "and the game preset and boot preset keep the old values until you save them again.)").arg(what.join(QStringLiteral("; ")));
     if (QMessageBox::question(this, tr("Presets switched Wi-Fi off"), msg) != QMessageBox::Yes) { st.remove(RADIO_REPAIR_PENDING); return; }
-    auto fixBoot = [this, bootFix, bootValues, bootName] {
+    auto fixBoot = [this, bootFix, bootValues, bootName, bootTargets] {
         if (!bootFix) { QSettings().remove(RADIO_REPAIR_PENDING); return; }
-        runOp({{"op", "set_boot"}, {"values", bootValues}, {"preset", bootName}}, tr("Boot preset"), [this](const QJsonObject &res) {
+        runOp({{"op", "set_boot"}, {"values", bootValues}, {"preset", bootName}, {"storage_targets", bootTargets}}, tr("Boot preset"), [this](const QJsonObject &res) {
             if (!res.value("ok").toBool()) return;
             QSettings().remove(RADIO_REPAIR_PENDING);
             showStatus(tr("Repaired presets approved; Wi-Fi is no longer switched off by them."), theme::OK, 10000);
         });
     };
     if (presets.isEmpty()) { fixBoot(); return; }
-    runOp({{"op", "preset_save"}, {"presets", presets}}, tr("Approve repaired presets"), [this, fixBoot](const QJsonObject &res) {
+    runOp({{"op", "preset_save"}, {"presets", presets}, {"preset_storage_targets", targets}}, tr("Approve repaired presets"), [this, fixBoot](const QJsonObject &res) {
         if (!res.value("ok").toBool()) return;
         showStatus(tr("Repaired presets approved; Wi-Fi is no longer switched off by them."), theme::OK, 10000);
         // runOp has cleared busy_ before calling back: the boot preset can follow right away.
@@ -2864,11 +2907,22 @@ QString OptimizeTab::bootValueFor(const Row &r, const QJsonObject &defs, bool *l
     return cur;
 }
 
+QJsonObject OptimizeTab::selectedStorage(const QJsonObject &values, bool instances) const {
+    QJsonObject targets;
+    if (readbackStale_) return targets;
+    for (const Row &r : rows_) {
+        const auto &token = instances ? r.storageInstance : r.storageTarget;
+        if (r.storageBound && r.available && !r.cached && !token.isEmpty() && values.contains(r.key))
+            targets[r.key] = token;
+    }
+    return targets;
+}
+
 QJsonObject OptimizeTab::withBootDefaults(const QJsonObject &values) const {
     QJsonObject out = values;
     const QJsonObject defs = bootDefaults();
     for (const Row &r : rows_) {
-        if (!r.include || out.contains(r.key)) continue;
+        if (!r.include || r.storageBound || out.contains(r.key)) continue;
         const QString v = bootValueFor(r, defs);
         if (v.isEmpty()) continue;
         const QStringList have = values.keys();
@@ -2888,6 +2942,7 @@ QString OptimizeTab::fillSummary(const Fill &f) const {
 
 int OptimizeTab::loadPresetObject(const QJsonObject &p, QStringList *skipped, bool fillDefaults, Fill *fill) {
     const QJsonObject values = p.value("values").toObject();
+    const QJsonObject targets = p.value("storage_targets").toObject();
     int n = 0;
     for (Row &r : rows_) {
         if (!r.include) continue;
@@ -2901,7 +2956,9 @@ int OptimizeTab::loadPresetObject(const QJsonObject &p, QStringList *skipped, bo
         Row *r = row(it.key());
         const QString raw = it->isString() ? it->toString() : QString::number(it->toVariant().toLongLong());
         const QString v = isCcdRoleKey(it.key()) ? canonicalCcd(raw) : raw;
-        if (!r || !validFor(*r, v) || !setEditorValue(*r, v)) { if (skipped) *skipped << it.key(); continue; }
+        if (!r || (r->storageBound && (readbackStale_ || r->cached || r->storageTarget.isEmpty()
+                || targets.value(r->key).toString() != r->storageTarget))
+                || !validFor(*r, v) || !setEditorValue(*r, v)) { if (skipped) *skipped << it.key(); continue; }
         r->touched = true;
         const QSignalBlocker b(r->include);
         r->include->setChecked(true);
@@ -2916,7 +2973,7 @@ int OptimizeTab::loadPresetObject(const QJsonObject &p, QStringList *skipped, bo
         // manual edit or another tool left behind, and a saved copy holds the whole state.
         const QJsonObject defs = bootDefaults();
         for (Row &r : rows_) {
-            if (!r.include || !r.available || set.contains(r.key)) continue;
+            if (!r.include || !r.available || r.storageBound || set.contains(r.key)) continue;
             if (r.userSwitch) { ++f.radios; continue; }  // Wi-Fi / Bluetooth on-off is the user's, not the snapshot's
             bool live = false;
             const QString v = bootValueFor(r, defs, &live);
@@ -2961,7 +3018,13 @@ void OptimizeTab::loadSelected() {
     loadedPreset_ = name;
     QString msg = tr("Loaded \"%1\": every row checked — %2").arg(name, fillSummary(f));
     if (bootDefaults().isEmpty()) msg += tr(" (no boot-guard snapshot yet: enable centurion-boot-guard and reboot once)");
-    if (!skipped.isEmpty()) msg += tr(", %1 not offered here (%2)").arg(skipped.size()).arg(skipped.join(", "));
+    if (!skipped.isEmpty()) {
+        msg += tr(", %1 not offered here (%2)").arg(skipped.size()).arg(skipped.join(", "));
+        if (std::any_of(skipped.cbegin(), skipped.cend(), [](const QString &key) {
+                return key.startsWith("f2fs.") || key.startsWith("blk.nvme") || key.startsWith("pm.nvme");
+            }))
+            msg += tr(". Review skipped storage rows and select the intended target before saving again");
+    }
     showStatus(msg + tr(". Review, then Apply checked."), skipped.isEmpty() ? theme::OK : theme::WARN, 10000);
 }
 
@@ -2976,6 +3039,15 @@ void OptimizeTab::saveAs() {
     const auto session = unlock::Manager::instance().writeSession();
     if (!session) return;
     const QJsonObject values = collectValues();
+    const QJsonObject targets = selectedStorage(values);
+    for (const Row &r : rows_) {
+        if (r.storageBound && values.contains(r.key) && !targets.contains(r.key)) {
+            QMessageBox::warning(this, tr("Save preset"),
+                tr("The current storage target could not be verified."));
+            return;
+        }
+    }
+    const QJsonObject preset{{"values", values}, {"run", collectRun()}, {"storage_targets", targets}};
     // Checked rows that have no value to save: say so instead of dropping them.
     QStringList dropped;
     for (const Row &r : rows_)
@@ -2996,13 +3068,13 @@ void OptimizeTab::saveAs() {
         QMessageBox::question(this, tr("Save preset"), tr("Overwrite \"%1\"?").arg(name)) != QMessageBox::Yes) return;
     if (!unlock::Manager::instance().canWrite(session)) return;
     QString err;
-    if (!writeUserPreset(name, {{"values", values}, {"run", collectRun()}}, &err)) {
+    if (!writeUserPreset(name, preset, &err)) {
         QMessageBox::critical(this, tr("Save preset"), err);
         return;
     }
     loadedPreset_ = name;
     reloadPresets(name);
-    approvePreset(name, values, [this, name, n = values.size()] {
+    approvePreset(name, preset, [this, name, n = values.size()] {
         showStatus(tr("Saved \"%1\" (%2 settings)").arg(name).arg(n), theme::OK);
     });
 }
@@ -3028,7 +3100,7 @@ void OptimizeTab::deleteSelected() {
         if (!writeUserPreset(name, p, &err)) { QMessageBox::critical(this, tr("Delete preset"), err); return; }
         reloadPresets(name);
         updateLaunchPreview();
-        approvePreset(name, p.value("values").toObject(), [this, name] {
+        approvePreset(name, p, [this, name] {
             showStatus(tr("\"%1\" is back to its built-in values (kept as the game preset).").arg(name), theme::OK, 8000);
         });
         return;
@@ -3069,13 +3141,13 @@ void OptimizeTab::useForGames() {
     // A built-in copied for centurion-gamemode carries every row (the others at their boot-guard
     // defaults), the same state loading it in the tab shows.
     if (copy) p["values"] = withBootDefaults(p.value("values").toObject());
-    if (!unlock::Manager::instance().unlocked() && !storeFresh(name, p.value("values").toObject())) return;
+    if (!unlock::Manager::instance().unlocked() && !storeFresh(name, p)) return;
     if (copy && !writeUserPreset(name, p, &err)) {
         QMessageBox::critical(this, tr("Use for games"), err);
         return;
     }
     auto announce = [this, name] {
-        if (!storeFresh(name, presetObject(name).value("values").toObject())) {
+        if (!storeFresh(name, presetObject(name))) {
             showStatus(tr("The saved preset needs approval before it can be applied."), theme::WARN);
             return;
         }
@@ -3091,18 +3163,26 @@ void OptimizeTab::useForGames() {
         showStatus(tr("★ \"%1\" is now the game preset. Hook centurion-gamemode into Lutris/Steam (Game launch tab).").arg(name), theme::OK, 10000);
     };
     // centurion-gamemode applies the root-owned approved copy, by name.
-    if (storeFresh(name, p.value("values").toObject())) announce(); else approvePreset(name, p.value("values").toObject(), announce);
+    if (storeFresh(name, p)) announce(); else approvePreset(name, p, announce);
 }
 
 void OptimizeTab::setBoot(const QString &home) {
     QJsonObject values = collectValues();
+    QJsonObject targets = selectedStorage(values);
     if (!home.isEmpty()) {
+        QJsonObject mergedTargets = boot_.value("storage_targets").toObject();
         // A page's button never replaces the stored boot preset: its checked rows are added to (or updated in) it.
         QJsonObject merged = boot_.value("values").toObject();
         bool any = false;
-        for (const Row &r : rows_) if (r.home == home && values.contains(r.key)) { merged[r.key] = values.value(r.key); any = true; }
+        for (const Row &r : rows_) if (r.home == home && values.contains(r.key)) {
+            merged[r.key] = values.value(r.key);
+            if (targets.contains(r.key)) mergedTargets[r.key] = targets.value(r.key);
+            else mergedTargets.remove(r.key);
+            any = true;
+        }
         if (!any) { QMessageBox::information(this, tr("Apply at boot"), tr("Check the rows to apply at boot first.")); return; }
         values = merged;
+        targets = mergedTargets;
     }
     if (values.isEmpty()) { QMessageBox::information(this, tr("Apply at boot"), tr("Check the rows to apply at boot first.")); return; }
     QStringList risky;
@@ -3118,7 +3198,7 @@ void OptimizeTab::setBoot(const QString &home) {
     const QString bootPreset = boot_.value("preset").toString();
     const QString name = !home.isEmpty() && validPresetName(bootPreset) ? bootPreset
                        : validPresetName(loadedPreset_) ? loadedPreset_ : QStringLiteral("Custom");
-    runOp({{"op", "set_boot"}, {"values", values}, {"preset", name}}, tr("Boot preset"), [this, name](const QJsonObject &res) {
+    runOp({{"op", "set_boot"}, {"values", values}, {"preset", name}, {"storage_targets", targets}}, tr("Boot preset"), [this, name](const QJsonObject &res) {
         if (!res.value("ok").toBool()) {
             showStatus(tr("Boot preset not stored: %1").arg(res.value("error").toString()), theme::DANGER, 10000);
             return;
@@ -4110,12 +4190,14 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     if (!unlock::Manager::instance().canWrite(session)) return;
     // What is saved is what the tab now holds (the user may have edited rows
     // while the report was open), plus the autotune record and summary.
-    QJsonObject p{{"values", collectValues()}, {"run", collectRun()}, {"summary", preset.value("summary")}, {"autotune", preset.value("autotune")}};
+    const auto values = collectValues();
+    QJsonObject p{{"values", values}, {"run", collectRun()}, {"summary", preset.value("summary")}, {"autotune", preset.value("autotune")},
+                  {"storage_targets", selectedStorage(values)}};
     QString err;
     if (!writeUserPreset(name, p, &err)) { QMessageBox::critical(this, tr("Save preset"), err); return; }
     loadedPreset_ = name;
     reloadPresets(name);
-    approvePreset(name, p.value("values").toObject(), [this, name, forGames] {
+    approvePreset(name, p, [this, name, forGames] {
         if (forGames) useForGames();
         else showStatus(tr("Saved \"%1\".").arg(name), theme::OK);
     });
@@ -4175,6 +4257,7 @@ void OptimizeTab::applySelected(const QString &home) {
     if (home.isEmpty() && presetObject(loadedPreset_).value(QStringLiteral("autotune")).isObject())
         for (const Row &r : rows_) if (!r.home.isEmpty()) values.remove(r.key);
     if (values.isEmpty()) { QMessageBox::information(this, tr("Apply"), tr("No row is checked.")); return; }
+    const QJsonObject instances = selectedStorage(values, true);
     QStringList risky;
     for (const Row &r : rows_) if (values.contains(r.key) && r.caution && differs(r)) risky << "• " + r.label + " → " + (r.combo ? r.combo->currentText() : editorValue(r));
     QString summary = tr("Apply %1 selected setting(s) to the running system? This does not save a boot preset.").arg(values.size());
@@ -4216,7 +4299,7 @@ void OptimizeTab::applySelected(const QString &home) {
         question->exec();
         const QAbstractButton *clicked = question->clickedButton();
         question->deleteLater();
-        if (clicked == anyway) { applyValues(values, loadedPreset_); return; }
+        if (clicked == anyway) { applyValues(values, loadedPreset_, false, false, instances); return; }
         if (clicked != verify) return;
         if (busy_ || optimizationHelperActive()) {
             QMessageBox::warning(this,tr("Optimization operation"),tr("An optimization helper is still running. Wait for its process to exit before retrying.")); return;
@@ -4242,7 +4325,7 @@ void OptimizeTab::applySelected(const QString &home) {
         progress->setMinimumDuration(0);
         setBusy(true);
         connect(proc, &QProcess::finished, this,
-            [this, proc, progress, values, criteria, name = loadedPreset_](int exitCode, QProcess::ExitStatus st) {
+            [this, proc, progress, values, instances, criteria, name = loadedPreset_](int exitCode, QProcess::ExitStatus st) {
                 const QString tail = QString::fromUtf8(proc->readAllStandardError()).right(650);
                 progress->close();
                 progress->deleteLater();
@@ -4256,7 +4339,7 @@ void OptimizeTab::applySelected(const QString &home) {
                 QMessageBox::information(this, tr("ABBA verification passed"),
                     tr("At least three paired ABBA blocks showed a positive, corrected confidence interval. "
                        "Only the verified preset values will be applied."));
-                applyValues(values, name, true);
+                applyValues(values, name, true, false, instances);
             });
         connect(proc, &QProcess::errorOccurred, this, [this, proc, progress](QProcess::ProcessError err) {
             if (err != QProcess::FailedToStart) return;
@@ -4283,11 +4366,12 @@ void OptimizeTab::applySelected(const QString &home) {
         progress->show();
         return;
     }
-    applyValues(values, loadedPreset_, autoPreset && highRisk);
+    applyValues(values, loadedPreset_, autoPreset && highRisk, false, instances);
 }
 
-void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, bool requireVerified, bool approvedPreset) {
-    QJsonObject req{{"op", "apply"}, {"mode", "manual"}, {"values", values}};
+void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, bool requireVerified, bool approvedPreset,
+                              const QJsonObject &storageInstances) {
+    QJsonObject req{{"op", "apply"}, {"mode", "manual"}, {"values", values}, {"storage_instances", storageInstances}};
     if (approvedPreset) req = QJsonObject{{"op", "apply_preset"}, {"mode", "manual"}};
     if (validPresetName(preset)) req["preset"] = preset;
     if (requireVerified) req["require_verified"] = true;
@@ -4320,7 +4404,7 @@ bool OptimizeTab::applyNamedPreset(const QString &name) {
     const QJsonObject p = presetObject(name);
     if (p.isEmpty()) return false;
     const auto all = p.value("values").toObject();
-    if (all.isEmpty() || !storeFresh(name, all)) {
+    if (all.isEmpty() || !storeFresh(name, p)) {
         showStatus(tr("The saved preset needs approval before it can be applied."), theme::WARN);
         return false;
     }
@@ -4409,8 +4493,9 @@ void OptimizeTab::returnToBootDefaults() {
     });
 }
 
-void OptimizeTab::approvePreset(const QString &name, const QJsonObject &values, std::function<void()> then) {
-    runOp({{"op", "preset_save"}, {"name", name}, {"values", values}}, tr("Approve preset"),
+void OptimizeTab::approvePreset(const QString &name, const QJsonObject &preset, std::function<void()> then) {
+    runOp({{"op", "preset_save"}, {"name", name}, {"values", preset.value("values")},
+           {"storage_targets", preset.value("storage_targets")}}, tr("Approve preset"),
           [this, then](const QJsonObject &res) {
               if (!res.value(QStringLiteral("ok")).toBool()) return;
               reloadPresets();
@@ -4551,6 +4636,7 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
 // cannot make saved values look as though they disappeared.
 void OptimizeTab::updateHomeBootStatuses() {
     const QJsonObject saved = boot_.value(QStringLiteral("values")).toObject();
+    const QJsonObject targets = boot_.value("storage_targets").toObject();
     for (Row &r : rows_) updateRowPresentation(r);
     for (auto it = homeBootStatus_.cbegin(); it != homeBootStatus_.cend(); ++it) {
         const QString home = it.key();
@@ -4559,6 +4645,10 @@ void OptimizeTab::updateHomeBootStatuses() {
         for (const Row &r : rows_) {
             if (r.home != home || !saved.contains(r.key)) continue;
             ++stored;
+            if (r.storageBound && (r.storageTarget.isEmpty() || targets.value(r.key).toString() != r.storageTarget)) {
+                ++unknown;
+                continue;
+            }
             const QJsonValue raw = saved.value(r.key);
             const QString expected = raw.isString() ? raw.toString()
                                    : raw.isDouble() ? QString::number(raw.toVariant().toLongLong()) : QString();
@@ -4586,6 +4676,7 @@ void OptimizeTab::updateHomeBootStatuses() {
 void OptimizeTab::loadHomeBootValues(const QString &home) {
     if (busy_) return;
     const QJsonObject saved = boot_.value(QStringLiteral("values")).toObject();
+    const QJsonObject targets = boot_.value("storage_targets").toObject();
     bool available = false, pending = false;
     for (const Row &r : rows_) {
         if (r.home != home || !r.include) continue;
@@ -4614,7 +4705,9 @@ void OptimizeTab::loadHomeBootValues(const QString &home) {
         const QJsonValue raw = saved.value(r.key);
         const QString value = raw.isString() ? raw.toString()
                             : raw.isDouble() ? QString::number(raw.toVariant().toLongLong()) : QString();
-        if (!validFor(r, value) || !setEditorValue(r, value)) { skipped << r.label; continue; }
+        if ((r.storageBound && (readbackStale_ || r.cached || r.storageTarget.isEmpty()
+                || targets.value(r.key).toString() != r.storageTarget))
+                || !validFor(r, value) || !setEditorValue(r, value)) { skipped << r.label; continue; }
         r.touched = true;
         const QSignalBlocker block(r.include);
         r.include->setChecked(true);
@@ -4679,7 +4772,7 @@ void OptimizeTab::refreshPresetApplyLock() {
     const QString name = presetCombo_->currentData().toString();
     const bool unlocked = unlock::Manager::instance().unlocked();
     const bool approved = !busy_ && !name.isEmpty() && !unlocked
-        && storeFresh(name, presetObject(name).value("values").toObject());
+        && storeFresh(name, presetObject(name));
     const bool selectable = !busy_ && !name.isEmpty() && (unlocked || approved);
     presetApply_->setEnabled(selectable);
     presetLoad_->setEnabled(selectable);

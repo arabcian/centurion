@@ -554,10 +554,59 @@ fn last_writes<'a>(checks: &'a [Readback], results: &mut [Value]) -> Vec<&'a Rea
 /// Applies `values` in table order. Returns per-key results and all-ok.
 /// `game`: the writes belong to the game layer (see GameLayer); any other apply made while a game runs
 /// takes the files it writes out of that layer, so the game's end leaves them alone.
-fn apply_values(st: &mut State, values: &Map<String, Value>, game: bool) -> (Vec<Value>, bool) {
-    apply_values_checked(st, values, game, None)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StorageReview { Live, Preset, Boot }
+
+/// Validate selected slots against the reviewed values before any preset
+/// restoration. Skip legacy unbound rows and boot targets unavailable at boot.
+fn storage_preflight(values: &mut Map<String, Value>, targets: &Value, review: StorageReview)
+    -> Result<(StorageStamps, Vec<String>), String>
+{
+    let shadowed = tune::shadowed(values);
+    let mut stamps = StorageStamps::new();
+    let mut omitted = Vec::new();
+    for key in values.keys() {
+        if shadowed.iter().any(|(k, _)| *k == key) { continue; }
+        let Some(t) = tune::find(key).filter(|t| tune::bound_storage(t)) else {
+            if key.starts_with("f2fs.") && tune::RETIRED_KEYS.contains(&key.as_str()) {
+                omitted.push(key.clone());
+            }
+            continue;
+        };
+        let Some(expected) = targets[key].as_str() else {
+            if review == StorageReview::Live {
+                return Err(format!("{key}: review and select the current storage target first"));
+            }
+            omitted.push(key.clone());
+            continue;
+        };
+        let fs = tune::files(t);
+        let matched = match fs.as_slice() {
+            [path] => tune::storage_binding(t, path).and_then(|(target, instance, stamp)| {
+                let observed = if review == StorageReview::Live { instance } else { target };
+                (expected == observed && (review != StorageReview::Boot || observed.starts_with("device-v1:")))
+                    .then_some((path.clone(), stamp))
+            }),
+            _ => None,
+        };
+        if let Some((path, stamp)) = matched {
+            stamps.insert(path, stamp);
+        } else if review == StorageReview::Boot {
+            omitted.push(key.clone());
+        } else {
+            return Err(format!("{key}: storage target unavailable or changed; review the profile and select the intended device"));
+        }
+    }
+    for key in &omitted { values.remove(key); }
+    Ok((stamps, omitted))
 }
-fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool, replacement: Option<&ReplaceSnapshot>) -> (Vec<Value>, bool) {
+
+fn apply_values(st: &mut State, values: &Map<String, Value>, game: bool) -> (Vec<Value>, bool) {
+    apply_values_checked(st, values, game, None, &StorageStamps::new())
+}
+
+fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
+                        replacement: Option<&ReplaceSnapshot>, approved_storage: &StorageStamps) -> (Vec<Value>, bool) {
     // A global row wins over the narrower rows it covers (tune::SHADOWS): those are left out, not
     // the whole preset - scenes filled at boot defaults carry both.
     let mut results = Vec::new();
@@ -650,6 +699,9 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
         for (f, data) in plan {
             if tune::scoped_storage(t) {
                 let Some(stamp) = tune::storage_stamp(t, &f) else { errs.push("storage target identity unavailable".into()); continue };
+                if tune::bound_storage(t) && approved_storage.get(&f) != Some(&stamp) {
+                    errs.push("storage target changed after approval".into()); continue;
+                }
                 if let Some(snapshot) = replacement {
                     if snapshot.stamps.get(&f) != Some(&stamp) || !snapshot.targets.get(t.key).is_some_and(|paths| paths.contains(&f)) {
                         errs.push("replacement storage target differs from preflight".into()); continue;
@@ -1119,7 +1171,7 @@ fn op_apply(req: &Value) -> Value {
     let Some(values) = req["values"].as_object() else { return json!({"ok": false, "error": "values must be an object"}) };
     let mut values = values.clone();
     let stripped = strip_auto_home(&req["preset"], &mut values);
-    note_stripped(apply_with(&values, req, false), stripped)
+    note_stripped(apply_with(&values, req, false, &req["storage_instances"], StorageReview::Live), stripped)
 }
 
 /// A daemon we stopped (irqbalance, nvidia-powerd) that did not start again keeps its mark, and every later
@@ -1162,7 +1214,14 @@ fn apply_scene_values(
 }
 
 /// Core of direct `apply` and the approved-preset operations.
-fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool) -> Value {
+fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
+              targets: &Value, review: StorageReview) -> Value {
+    let mut values = values.clone();
+    let (approved_storage, omitted) = match storage_preflight(&mut values, targets, review) {
+        Ok(approved) => approved,
+        Err(error) => return json!({"ok": false, "applied": false, "no_write_reason": "storage_target_changed", "error": error}),
+    };
+    let values = &values;
     if values.len() > TUNABLES.len() { return json!({"ok": false, "error": "too many values"}); }
     let mode = if scene_apply { "manual" } else { req["mode"].as_str().unwrap_or("manual") };
     if !["manual", "game"].contains(&mode) { return json!({"ok": false, "error": "mode must be manual or game"}); }
@@ -1171,7 +1230,7 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool) -> Va
     if replace && mode != "manual" { return json!({"ok": false, "error": "replace is only valid in manual mode"}); }
     let owner = if mode == "game" { session_owner(req) } else { (None, None) };
     let base = autotune::Pressure::sample();
-    let out = locked(|st| claim_guard((|| {
+    let mut out = locked(|st| claim_guard((|| {
         if req["require_verified"].as_bool() == Some(true) {
             if mode != "manual" || replace || st.refcount() != 0 || st.game.is_some() || st.baseline.iter().any(|(k, _, _)| k != "pci.latency_timer") {
                 return json!({"ok":false,"applied":false,"error":"verified Apply requires the same clean baseline and no game session"});
@@ -1190,7 +1249,7 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool) -> Va
             }
             if scene_apply {
                 return apply_scene_values(st, values, preset.clone(), restore_obsolete,
-                                          |st, values| apply_values(st, values, false));
+                    |st, values| apply_values_checked(st, values, false, None, &approved_storage));
             }
             let plan = match preflight_replace(values) {
                 Ok(p) => p,
@@ -1200,6 +1259,10 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool) -> Va
                 Ok(s) => s,
                 Err(e) => return e.reply(),
             };
+            if approved_storage.iter().any(|(path, stamp)| saved.stamps.get(path) != Some(stamp)) {
+                return json!({"ok": false, "applied": false, "no_write_reason": "storage_target_changed",
+                              "error": "storage target changed during replacement preflight"});
+            }
             before = Some(st.clone());
             restored = restore_obsolete(st, values);
             if !obsolete_restore_ok(&restored) {
@@ -1230,7 +1293,7 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool) -> Va
             if !replace { st.preset = preset.clone().or(st.preset.take()); }
             st.source = Some(mode.to_owned());
         }
-        let (results, mut ok) = apply_values_checked(st, values, mode == "game", replace.then_some(&saved));
+        let (results, mut ok) = apply_values_checked(st, values, mode == "game", replace.then_some(&saved), &approved_storage);
         // Best-effort per-device refusals (managed IRQs, suspended PCI/USB devices) stay "refused" in
         // the results but do not fail a replace: the kernel refuses them on every attempt, so a scene
         // switch would always roll back, while the same preset applied by hand succeeds.
@@ -1243,6 +1306,7 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool) -> Va
             _ => result,
         }
     })()));
+    if !omitted.is_empty() { out["storage_omitted_keys"] = json!(omitted); }
     guard_after(out, base)
 }
 
@@ -1485,7 +1549,7 @@ fn op_restore_defaults() -> Value {
     };
     // Snapshots written before capture() filtered them can hold "mixed" / 0-byte dirty limits: not values.
     let values = without_shadowed(d.values.iter()
-        .filter(|(k, v)| tune::find(k).is_some_and(|t| centurion_helpers::defaults::storable(t, v)))
+        .filter(|(k, v)| tune::find(k).is_some_and(|t| !tune::bound_storage(t) && centurion_helpers::defaults::storable(t, v)))
         .map(|(k, v)| (k.clone(), json!(v))).collect());
     if values.is_empty() { return json!({"ok": false, "error": "the boot-default snapshot holds no known settings"}); }
     locked_mode(true, |st| {
@@ -1655,28 +1719,36 @@ fn preset_omissions(record: &Value, approved: &Map<String, Value>) -> Vec<String
         .filter_map(|(key, _)| (!approved.contains_key(&key)).then_some(key)).collect()
 }
 
-fn store_preset(name: &str) -> Result<(Map<String, Value>, Vec<String>), String> {
+struct ApprovedPreset {
+    values: Map<String, Value>,
+    omitted: Vec<String>,
+    storage_targets: Value,
+}
+
+fn store_preset(name: &str) -> Result<ApprovedPreset, String> {
     let file = preset_file(name).ok_or("invalid preset name")?;
     let text = read_root_file(&file, 256 * 1024).ok_or_else(|| format!(
         "preset '{name}' has no readable approved copy (save it in Centurion → Optimizations)"))?;
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("preset '{name}': {e}"))?;
     let values = v["values"].as_object().cloned().ok_or_else(|| format!("preset '{name}' has no values"))?;
     let omitted = preset_omissions(&v, &values);
-    Ok((values, omitted))
+    Ok(ApprovedPreset { values, omitted, storage_targets: v["storage_targets"].clone() })
 }
 
 fn op_apply_preset(req: &Value, scene_apply: bool) -> Value {
     let mode = if scene_apply { "manual" } else { req["mode"].as_str().unwrap_or("manual") };
-    let (mut values, omitted) = match req["preset"].as_str() {
+    let ApprovedPreset { mut values, omitted, storage_targets } = match req["preset"].as_str() {
         Some(n) => match store_preset(n) { Ok(record) => record, Err(e) => return json!({"ok": false, "error": e}) },
         // No preset + replace (a scene that resets tuning): restore what the previous preset had set.
-        None if req["preset"].is_null() && (scene_apply || (mode == "manual" && req["replace"].as_bool() == Some(true))) => (Map::new(), Vec::new()),
+        None if req["preset"].is_null() && (scene_apply || (mode == "manual" && req["replace"].as_bool() == Some(true))) => ApprovedPreset { values: Map::new(), omitted: Vec::new(), storage_targets: Value::Null },
         None => return json!({"ok": false, "error": "preset must be a name"}),
     };
     let stripped = strip_auto_home(&req["preset"], &mut values);
     let parked = if mode == "game" && req["soft_park"].as_bool().unwrap_or(false) { tune::soft_park_values(&mut values) } else { None };
-    let mut r = apply_with(&values, req, scene_apply);
+    let mut r = apply_with(&values, req, scene_apply, &storage_targets, StorageReview::Preset);
     if let (Some(role), true) = (parked, r.is_object()) { r["parked"] = json!(role); }
+    let mut omitted = omitted;
+    omitted.extend(r["storage_omitted_keys"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_owned)));
     if !omitted.is_empty() { r["approval_omitted_keys"] = json!(omitted); }
     note_stripped(r, stripped)
 }
@@ -1701,9 +1773,16 @@ fn op_preset_save(req: &Value) -> Value {
         let Some(file) = preset_file(n) else { return json!({"ok": false, "error": format!("invalid preset name '{n}'")}) };
         if m.len() > TUNABLES.len() { return json!({"ok": false, "error": format!("{n}: too many values")}); }
         match clean_values(m) {
-            Ok((c, d)) => {
+            Ok((mut c, d)) => {
+                let bindings = if req["presets"].is_object() { &req["preset_storage_targets"][n] } else { &req["storage_targets"] };
+                let (_, omitted) = match storage_preflight(&mut c, bindings, StorageReview::Preset) {
+                    Ok(bound) => bound,
+                    Err(error) => return json!({"ok": false, "error": error, "preset": n}),
+                };
+                dropped.extend(omitted.into_iter().map(|key| json!({"key": key, "preset": n, "error": "storage target needs review"})));
                 dropped.extend(d.into_iter().map(|mut x| { x["preset"] = json!(n); x }));
-                let mut record = json!({"values": c});
+                let targets = storage_targets_for(&c, bindings);
+                let mut record = json!({"values": c, "storage_targets": targets});
                 if record["values"].as_object() != Some(*m) {
                     record["submitted_values_json"] = json!(serde_json::to_string(m).unwrap());
                 }
@@ -1754,6 +1833,14 @@ fn op_preset_delete(req: &Value) -> Value {
     }
 }
 
+fn storage_targets_for(values: &Map<String, Value>, bindings: &Value) -> Map<String, Value> {
+    values.keys().filter_map(|key| {
+        let target = bindings.get(key)?.as_str()?;
+        tune::find(key).filter(|t| tune::bound_storage(t))?;
+        Some((key.clone(), json!(target)))
+    }).collect()
+}
+
 fn op_set_boot(req: &Value) -> Value {
     if let Err(e) = secure_dir(ETC_DIR) { return json!({"ok": false, "error": e}); }
     match &req["values"] {
@@ -1763,11 +1850,25 @@ fn op_set_boot(req: &Value) -> Value {
             Err(e) => json!({"ok": false, "error": format!("{BOOT_FILE}: {e}")}),
         },
         Value::Object(values) => {
-            let (clean, dropped) = match clean_values(values) {
+            let (mut clean, mut dropped) = match clean_values(values) {
                 Ok(x) => x,
                 Err(rejected) => return json!({"ok": false, "error": "invalid values", "results": rejected}),
             };
-            let body = json!({"preset": valid_preset(&req["preset"]), "values": clean});
+            let bindings = &req["storage_targets"];
+            let (_, unbound) = match storage_preflight(&mut clean, bindings, StorageReview::Preset) {
+                Ok(bound) => bound,
+                Err(error) => return json!({"ok": false, "error": error}),
+            };
+            if !unbound.is_empty() {
+                return json!({"ok": false, "error": format!("Review these boot storage targets first: {}", unbound.join(", "))});
+            }
+            let targets = storage_targets_for(&clean, bindings);
+            if targets.values().any(|token| token.as_str().is_some_and(|s| s.starts_with("session-"))) {
+                return json!({"ok": false, "error": "a selected filesystem can be identified only for this boot"});
+            }
+            dropped.extend(values.keys().filter(|k| k.starts_with("f2fs.") && tune::RETIRED_KEYS.contains(&k.as_str()))
+                .map(|key| json!({"key": key, "error": "legacy slot retired"})));
+            let body = json!({"preset": valid_preset(&req["preset"]), "values": clean, "storage_targets": targets});
             match write_root_file(BOOT_FILE, &serde_json::to_vec_pretty(&body).unwrap()) {
                 Ok(()) => {
                     let mut out = json!({"ok": true, "boot": body});
@@ -1899,16 +2000,25 @@ fn op_boot() -> Value {
     let Some(b) = boot_preset() else { return json!({"ok": true, "applied": false, "message": "no boot preset", "boot_wake_errors":wake_errs}) };
     let Some(mut values) = b["values"].as_object().cloned() else { return json!({"ok": false, "error": "boot preset has no values", "boot_wake_errors":wake_errs}) };
     let stripped = strip_auto_home(&b["preset"], &mut values);
+    let requested: Vec<String> = values.keys().cloned().collect();
+    let (approved_storage, omitted) = match storage_preflight(&mut values, &b["storage_targets"], StorageReview::Boot) {
+        Ok(approved) => approved,
+        Err(error) => return json!({"ok": false, "applied": false, "error": error, "boot_wake_errors": wake_errs}),
+    };
     let base = autotune::Pressure::sample();
     let mut out = locked(|st| {
         st.preset = valid_preset(&b["preset"]);
         st.source = Some("boot".into());
-        let (results, ok) = apply_values(st, &values, false);
+        let (mut results, ok) = apply_values_checked(st, &values, false, None, &approved_storage);
+        results.extend(omitted.iter().map(|key| json!({
+            "key": key, "ok": true, "skipped": "saved storage target could not be verified at boot",
+        })));
         json!({"ok": ok, "applied": true, "results": results, "error": (!ok).then_some("some settings could not be applied")})
     });
     out["boot_preset_name"] = json!(valid_preset(&b["preset"]));
-    out["boot_requested"] = json!(values.keys().collect::<Vec<_>>());
+    out["boot_requested"] = json!(requested);
     out["boot_wake_errors"] = json!(wake_errs);
+    if !omitted.is_empty() { out["storage_omitted_keys"] = json!(omitted); }
     guard_after(note_stripped(out, stripped), base)
 }
 

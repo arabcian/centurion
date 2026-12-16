@@ -12843,6 +12843,42 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message>
+            <source>Verify storage target</source>
+            <translation>Depolama hedefini doğrula</translation>
+        </message>
+        <message>
+            <source>The current storage target could not be verified.</source>
+            <translation>Geçerli depolama hedefi doğrulanamadı.</translation>
+        </message>
+        <message>
+            <source>
+
+This target can be verified only for the current boot.</source>
+            <translation>
+
+Bu hedef sadece bu açılışta doğrulanabilir.</translation>
+        </message>
+        <message>
+            <source>
+
+Centurion can verify this target across boots.</source>
+            <translation>
+
+Centurion bu hedefi yeniden başlatma sonrasında da doğrulayabilir.</translation>
+        </message>
+        <message>
+            <source>
+
+To bind an old preset, select the intended device and value, then save the preset again.</source>
+            <translation>
+
+Eski bir profili bağlamak için aygıtı ve değeri seçip profili yeniden kaydedin.</translation>
+        </message>
+        <message>
+            <source>. Review skipped storage rows and select the intended target before saving again</source>
+            <translation>. Atlanan depolama satırlarını inceleyin ve yeniden kaydetmeden önce hedefi seçin</translation>
+        </message>
     <message>
         <source>Power profile changed; result read-only</source>
         <translation>Güç profili değişti; sonuç salt okunur</translation>

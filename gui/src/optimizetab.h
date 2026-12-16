@@ -64,7 +64,7 @@ public:
     bool tuningActive() const { return active_; }
     QString gamePreset() const;
     /// The root-owned approved copy of `name` exists and still holds `values`.
-    static bool storeFresh(const QString &name, const QJsonObject &values, bool *partial = nullptr);
+    static bool storeFresh(const QString &name, const QJsonObject &preset, bool *partial = nullptr);
 
     static QString presetsDir();
     static QString configFile();
@@ -82,12 +82,14 @@ private:
     struct Option { QString value, label; };
     struct Row {
         QString key, group, label, help, kind, current, draftIdentity;
+        QString storageTarget, storageInstance;
         QString home;      // System tools page that shows this row instead ("network", "storage", "kernel"; "" = this tab)
         QString conflict;  // another daemon fights this row (irqbalance vs irq.affinity)
         QList<Option> options;
         qint64 min = 0, max = 0;
         bool available = false, debugfs = false, caution = false, hotplug = false;
         bool userSwitch = false;  // radio on/off (rf.*): never filled in from the boot snapshot
+        bool storageBound = false;
         bool touched = false;  // user edited the editor since the last sync
         QString shadowedBy;    // label of the checked global row that covers this one (tune::SHADOWS)
         QCheckBox *include = nullptr;
@@ -154,6 +156,7 @@ private:
     /// just the rows it changes. Returns the number of rows the preset itself set.
     int loadPresetObject(const QJsonObject &p, QStringList *skipped, bool fillDefaults = true, Fill *fill = nullptr);
     /// `values` plus every other available row at its boot-guard default (bootValueFor).
+    QJsonObject selectedStorage(const QJsonObject &values, bool instances = false) const;
     QJsonObject withBootDefaults(const QJsonObject &values) const;
     /// Value for a row a preset leaves out: the one centurion-boot-guard captured early in this boot
     /// (/var/lib/centurion/defaults.json, `defs`); for a row the snapshot does not hold, the live
@@ -200,11 +203,12 @@ private:
     void importFieldData();
 
     void applySelected(const QString &home = {});  // home: only that page's checked rows
-    void applyValues(const QJsonObject &values, const QString &preset, bool requireVerified = false, bool approvedPreset = false);
+    void applyValues(const QJsonObject &values, const QString &preset, bool requireVerified = false, bool approvedPreset = false,
+                     const QJsonObject &storageInstances = {});
     void revertRow(const QString &key);
     void runOp(const QJsonObject &req, const QString &what, std::function<void(const QJsonObject &)> then = {});
     // Stores the preset's values root-owned (tune-helper preset_save) so it can be applied by name; then() runs on success.
-    void approvePreset(const QString &name, const QJsonObject &values, std::function<void()> then);
+    void approvePreset(const QString &name, const QJsonObject &preset, std::function<void()> then);
     QMap<QString, QPushButton *> homeApply_;
     void refreshEditorLock();
     void refreshPresetApplyLock();
