@@ -57,7 +57,7 @@ void SceneEngine::enqueueHook(const QString &phase, const QString &cmd) {
 
 void SceneEngine::enqueueChecks(const Scene &s, QString before) {
     if (!s.platformProfile.isEmpty() || !s.firmware.isEmpty()) {
-        addStep("Live verification", [s](Done done) {
+        addStep("Live verification", [this, s](Done done) {
             QStringList errors, verified, unknown;
             const auto current = pp::currentProfile(pp::primaryHandler());
             if (!s.platformProfile.isEmpty()) {
@@ -78,19 +78,26 @@ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
             QStringList report = errors;
             if (!verified.isEmpty()) report << "confirmed: " + verified.join(", ");
             if (!unknown.isEmpty()) report << "unverified: " + unknown.join(", ");
+            if (errors.isEmpty()) {
+                QStringList confirmed{"Power profile"};
+                if (unknown.isEmpty()) confirmed << "Firmware limits";
+                else stepDisposition_ = "partly_verified";
+                confirmSteps(confirmed);
+            }
             done(errors.isEmpty(), report.join(" · "));
         });
     }
     if (s.fanFullSpeed >= 0) addStep("Fan readback", [this, want = s.fanFullSpeed](Done done) {
         privileged::runUntilExit(privileged::helperPath("legion-profile-helper"), QJsonObject{{"fan_fullspeed", "get"}}, this,
-            [want,done](const privileged::Result &r) {
+            [this,want,done](const privileged::Result &r) {
                 const auto on = r.json.value("on");
                 bool match = r.ok() && on.isBool() && on.toBool() == bool(want);
+                if (match) confirmSteps({"Fan boost", "Fan boost check"});
                 done(match, match ? "confirmed" : "different or unavailable");
             });
     });
     if (!panelActions(s).isEmpty()) addStep("Display readback", [this,s](Done done) {
-        userhelper::runProgram(displayTool(), {"list"}, {}, this, [s,done](const QJsonObject &r) {
+        userhelper::runProgram(displayTool(), {"list"}, {}, this, [this,s,done](const QJsonObject &r) {
             if (!r.value("ok").toBool()) { done(false,"display unavailable"); return; }
             QStringList mismatch;
             const auto mode = studioMode(s);
@@ -109,14 +116,27 @@ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
                 mismatch << "scale";
             if (s.studio.contains("hdr") && (!r.value("hdr").isBool() || r.value("hdr").toBool() != (s.studio.value("hdr") == "on")))
                 mismatch << "HDR";
+            // centurion-display reads the color profile source from kscreen-doctor -o; older tools may not show it.
+            const auto color = s.studio.value("colorProfile").toString();
+            const auto source = r.value("color_profile_source").toString();
+            const bool wantColor = color == "edid" || color == "srgb";
+            const bool colorUnread = wantColor && source.isEmpty();
+            if (wantColor && !colorUnread && source.compare(color, Qt::CaseInsensitive) != 0) mismatch << "color source";
             QString msg = mismatch.isEmpty() ? QStringLiteral("readable fields match") : "different or unavailable: " + mismatch.join(", ");
-            if (s.studio.contains("colorProfile")) msg += " · color source unverified";
+            if (colorUnread) msg += " · color source unverified";
+            if (mismatch.isEmpty()) {
+                QStringList confirmed{"Display", "Display · set-mode", "Display · set-scale", "Display · set-hdr"};
+                if (!colorUnread) confirmed << "Display · set-color-profile";
+                else stepDisposition_ = "partly_verified";
+                confirmSteps(confirmed);
+            }
             done(mismatch.isEmpty(), msg);
         }, 30000);
     });
     if (s.screenBrightness > 0) addStep("Brightness readback", [this,want=s.screenBrightness](Done done) {
-        userhelper::runProgram(displayTool(), {"brightness"}, {}, this, [want,done](const QJsonObject &r) {
+        userhelper::runProgram(displayTool(), {"brightness"}, {}, this, [this,want,done](const QJsonObject &r) {
             int pct = r.value("percent").toInt(-100);
+            if (r.value("ok").toBool() && std::abs(want-pct) <= 1) confirmSteps({"Screen brightness"});
             done(r.value("ok").toBool() && std::abs(want-pct) <= 1, pct < 0 ? QStringLiteral("unavailable") : QString::number(pct) + "%");
         },30000);
     });

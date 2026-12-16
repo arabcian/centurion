@@ -31278,6 +31278,14 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <translation>Çalışıyor</translation>
         </message>
         <message>
+            <source>Confirmed by readback</source>
+            <translation>Geri okumayla doğrulandı</translation>
+        </message>
+        <message>
+            <source>Partly confirmed by readback</source>
+            <translation>Geri okumayla kısmen doğrulandı</translation>
+        </message>
+        <message>
             <source>Helper returned success; independent verification unavailable</source>
             <translation>Yardımcı başarı bildirdi; bağımsız doğrulama yok</translation>
         </message>

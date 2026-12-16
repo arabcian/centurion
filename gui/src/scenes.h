@@ -210,6 +210,7 @@ private:
     void addStep(const QString &what, Step step);
     void addLightingStep(const QString &what, Step step);
     void emitStep(const QString &step, const QString &state, const QString &detail = {});
+    void confirmSteps(const QStringList &steps);
     void next();
     void finish();
     void pollPower(bool timerTick = false);

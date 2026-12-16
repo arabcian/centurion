@@ -153,6 +153,36 @@ pub fn parse_kscreen(text: &str) -> Vec<Output> {
     }).filter(|o| !o.name.is_empty()).collect()
 }
 
+/// `kscreen-doctor -o` text: the "Color profile source:" value ("sRGB", "ICC" or "EDID") of output `name`.
+/// The JSON form (-j) carries no such field, so a scene's color-profile step can be read back only from here.
+pub fn parse_kscreen_color_source(text: &str, name: &str) -> Option<String> {
+    let mut inside = false;
+    for raw in text.lines() {
+        let line = strip_ansi(raw);
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("Output:") {
+            inside = rest.split_whitespace().nth(1) == Some(name);
+        } else if let Some(v) = line.strip_prefix("Color profile source:").filter(|_| inside) {
+            let v = v.trim();
+            return matches!(v, "sRGB" | "ICC" | "EDID").then(|| v.to_owned());
+        }
+    }
+    None
+}
+
+/// kscreen-doctor colours its text output even into a pipe.
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' { out.push(c); continue; }
+        if chars.next() == Some('[') {
+            for c in chars.by_ref() { if c.is_ascii_alphabetic() { break; } }
+        }
+    }
+    out
+}
+
 /// wlr-randr --json: [{"name", "enabled", "modes": [{"width", "height", "refresh", "current"}]}]
 pub fn parse_wlr(text: &str) -> Vec<Output> {
     let Ok(v) = serde_json::from_str::<Value>(text) else { return Vec::new() };
@@ -313,12 +343,15 @@ pub fn list_json() -> Value {
             None => json!({"ok": false, "backend": b.name(), "error": "no enabled internal panel (eDP) found"}),
             Some(o) => {
                 let (res, rates, cur) = panel_rates(o);
+                let color_source = if b == Backend::KScreen && o.color_profile {
+                    run(b.name(), &["-o"], Duration::from_secs(6)).ok().and_then(|t| parse_kscreen_color_source(&t, &o.name))
+                } else { None };
                 let modes: Vec<_> = o.modes.iter().map(|m| json!({
                     "width": m.width, "height": m.height, "refresh": m.refresh, "current": m.current,
                 })).collect();
                 json!({"ok": true, "backend": b.name(), "output": o.name, "resolution": res.map(|(w, h)| format!("{w}x{h}")),
                        "rates": rates, "current": cur, "modes": modes, "scale": o.scale, "hdr": o.hdr, "wcg": o.wcg,
-                       "color_profile": o.color_profile})
+                       "color_profile": o.color_profile, "color_profile_source": color_source})
             }
         },
     }
@@ -438,6 +471,17 @@ mod tests {
         assert_eq!(exact_mode(p, 1920, 1200, 60.0).unwrap().id, "3");
         assert!(exact_mode(p, 1920, 1200, 240.0).is_none());
         assert_eq!((p.scale, p.hdr, p.wcg, p.color_profile), (Some(1.25), Some(false), Some(true), true));
+    }
+
+    #[test]
+    fn kscreen_color_source() {
+        let t = "\x1b[01;32mOutput: \x1b[0;0m1 eDP-1 abc\n\t\x1b[01;33mHDR color profile source: \x1b[0;0mEDID\n\
+                 \t\x1b[01;33mColor profile source: \x1b[0;0msRGB\n\x1b[01;32mOutput: \x1b[0;0m2 HDMI-A-1 def\n\
+                 \t\x1b[01;33mColor profile source: \x1b[0;0mEDID\n";
+        assert_eq!(parse_kscreen_color_source(t, "eDP-1").as_deref(), Some("sRGB"));
+        assert_eq!(parse_kscreen_color_source(t, "HDMI-A-1").as_deref(), Some("EDID"));
+        assert_eq!(parse_kscreen_color_source(t, "DP-2"), None);
+        assert_eq!(parse_kscreen_color_source("Output: 1 eDP-1 x\n\tColor profile source: incapable\n", "eDP-1"), None);
     }
 
     #[test]

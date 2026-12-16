@@ -9,7 +9,7 @@ namespace sceneapplysummary {
 enum class Bucket { Applied, Failed, Skipped, Deferred, Running, Unknown };
 
 inline Bucket bucket(const std::string &state) {
-    if (state == "verified" || state == "returned_ok" || state == "returned_unverified" || state == "deferred_returned_unverified") return Bucket::Applied;
+    if (state == "verified" || state == "partly_verified" || state == "returned_ok" || state == "returned_unverified" || state == "deferred_returned_unverified") return Bucket::Applied;
     if (state == "failed" || state == "deferred_failed" || state == "soft_failure") return Bucket::Failed;
     if (state == "recovery_held" || state == "not_needed" || state == "skipped" || state == "deferred_skipped" || state == "deferred_superseded") return Bucket::Skipped;
     if (state == "deferred_pending" || state == "deferred_running") return Bucket::Deferred;

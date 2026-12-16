@@ -86,6 +86,7 @@ QString outcomeLabel(const QString &state) {
     if (state == "recovery_held") return QCoreApplication::translate("SceneEngine","Recovery withheld");
     if (state == "not_needed") return QCoreApplication::translate("SceneEngine","Not needed");
     if (state == "verified") return QCoreApplication::translate("SceneEngine","Confirmed by readback");
+    if (state == "partly_verified") return QCoreApplication::translate("SceneEngine","Partly confirmed by readback");
     if (state == "returned_ok" || state == "returned_unverified") return QCoreApplication::translate("SceneEngine", "Helper returned success; independent verification unavailable");
     if (state == "partial") return QCoreApplication::translate("SceneEngine", "Partial or skipped changes");
     if (state == "interrupted") return QCoreApplication::translate("SceneEngine", "Interrupted by game ownership");
@@ -1480,6 +1481,9 @@ void SceneEngine::helper(const QString &name, const QJsonObject &req, Done done,
     auto callback = [this, done, describe](const privileged::Result &r) {
         if (r.json.value("scene_approval_required").toBool()) stepDisposition_ = QStringLiteral("approval_required");
         if (!r.ok()) { done(false, r.message().isEmpty() ? QStringLiteral("failed") : r.message()); return; }
+        // The helper read its own write back (ryzen-co-helper's live CO check).
+        if (stepDisposition_.isEmpty() && r.json.value("verification").toString() == QLatin1String("verified"))
+            stepDisposition_ = QStringLiteral("verified");
         done(true, describe ? describe(r.json) : QString());
     };
     // A transaction cannot roll back or advance before the previous root process exits.
@@ -1720,6 +1724,16 @@ void SceneEngine::emitStep(const QString &step, const QString &state, const QStr
     Q_EMIT stepState(step, state, detail);
 }
 
+// A readback step confirmed what earlier steps of this apply reported: they are shown as confirmed,
+// with their own detail. Only plain successes are upgraded, never a failure, skip or partial result.
+void SceneEngine::confirmSteps(const QStringList &steps) {
+    QList<std::pair<QString, QString>> confirmed;
+    for (const auto &c : summary_.items())
+        if (c.state == "returned_ok" && steps.contains(QString::fromStdString(c.step)))
+            confirmed.append({QString::fromStdString(c.step), QString::fromStdString(c.detail)});
+    for (const auto &[step, detail] : confirmed) emitStep(step, QStringLiteral("verified"), detail);
+}
+
 void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     QString previous, oldGeneration;
@@ -1849,7 +1863,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                 const QString eff = r.json.value("effective").toString();
                 auto settle = [this, p, done](const QString &now) {
                     Q_EMIT win_->home()->profileChanged(now);  // Firmware tab relocks now, not at its next poll
-                    if (now == p) { done(true, HomeTab::profileLabel(p)); return; }
+                    if (now == p) { stepDisposition_ = QStringLiteral("verified"); done(true, HomeTab::profileLabel(p)); return; }
                     if (now.isEmpty()) { done(false, QStringLiteral("effective power profile could not be read")); return; }
                     done(false, QStringLiteral("asked for %1 but the firmware is on %2 (that mode may not be available in this power state)")
                                     .arg(HomeTab::profileLabel(p), HomeTab::profileLabel(now)));
@@ -1870,7 +1884,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             const QString h = privileged::helperPath("legion-profile-helper");
             privileged::runUntilExit(h, QJsonObject{{"fan_fullspeed", "get"}}, this, [this, h, on, done](const privileged::Result &r) {
                 if (!r.ok() || !r.json.value("on").isBool()) { done(false, "could not verify fan boost after power profile: " + r.message()); return; }
-                if (r.json.value("on").toBool() == on) { done(true, "unchanged"); return; }
+                if (r.json.value("on").toBool() == on) { stepDisposition_ = QStringLiteral("verified"); done(true, "unchanged"); return; }
                 privileged::runUntilExit(h, QJsonObject{{"device", "fan_fullspeed"}, {"value", on ? "1" : "0"}}, this,
                                 [done](const privileged::Result &r2) { done(r2.ok(), r2.ok() ? QStringLiteral("re-applied after the profile change") : r2.message()); });
             });
@@ -2045,8 +2059,9 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             }
             QJsonArray a;
             for (int x : lv) a << x;
+            // fan_table.rs reads every write back and restores the old table on a mismatch.
             helper("legion-profile-helper", QJsonObject{{"fan_table", "set"}, {"levels", a}}, done,
-                   [](const QJsonObject &) { return QStringLiteral("table written and verified"); });
+                   [this](const QJsonObject &) { stepDisposition_ = QStringLiteral("verified"); return QStringLiteral("table written and verified"); });
         });
     }
 

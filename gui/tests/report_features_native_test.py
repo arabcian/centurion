@@ -26,6 +26,7 @@ int main() {
     Summary ok; ok.record("Power profile", "returned_ok"); assert(!ok.mixed());
     assert(trigger("power", "on battery") == "power: on battery" && trigger("", "") == "unknown" && trigger("tray", "") == "tray");
     assert(bucket("deferred_superseded") == Bucket::Skipped && bucket("bogus") == Bucket::Unknown);
+    assert(bucket("verified") == Bucket::Applied && bucket("partly_verified") == Bucket::Applied);
 
     using nextbootcheck::State;
     const std::map<std::string, int64_t> want{{"boost_mhz", 200}, {"curve_optimizer", -20}, {"pbo_scalar", 10}};
