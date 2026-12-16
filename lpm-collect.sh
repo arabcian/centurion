@@ -14,13 +14,15 @@ esac
 OUTDIR=.
 RAW_ACPI=0
 GPU_ACTIVE=0
+TUNING_ONLY=0
 usage() {
     cat <<'EOF'
-Usage: lpm-collect.sh [-o DIR] [--raw-acpi] [--gpu-active]
+Usage: lpm-collect.sh [-o DIR] [--tuning-only] [--raw-acpi] [--gpu-active]
   lpm-collect.sh --monitor [--interval SECONDS]   Record hardware history until Ctrl-C
   lpm-collect.sh --share [-o DIR]                 Export shareable capabilities only
 Collects kernel, firmware and D-Bus interface discovery data.
   -o DIR        Output directory (default: current directory)
+  --tuning-only Collect only tuning settings, memory, I/O and network counters
   --raw-acpi    Include DSDT and SSDT AML for offline inspection (requires root)
   --gpu-active  Query NVIDIA directly, which can wake the GPU
 Run as root for additional readable firmware data and already-exposed MSRs.
@@ -29,6 +31,7 @@ EOF
 while (( $# )); do
     case $1 in
         -o) [[ -n ${2:-} ]] || { usage >&2; exit 2; }; OUTDIR=$2; shift ;;
+        --tuning-only) TUNING_ONLY=1 ;;
         --raw-acpi) RAW_ACPI=1 ;;
         --gpu-active) GPU_ACTIVE=1 ;;
         -h|--help) usage; exit 0 ;;
@@ -37,20 +40,29 @@ while (( $# )); do
     shift
 done
 
-rd() { timeout 2 head -c 4096 -- "$1" 2>/dev/null; }
+if (( TUNING_ONLY && (RAW_ACPI || GPU_ACTIVE) )); then
+    echo "--tuning-only excludes --raw-acpi and --gpu-active" >&2
+    exit 2
+fi
+
+rd() { timeout -k 1 2 head -c 4096 -- "$1" 2>/dev/null; }
 have() { command -v "$1" >/dev/null 2>&1; }
 hdr() { printf '\n===== %s\n' "$*"; }
 # run CMD... : prints the command, then its output; notes a missing tool instead of failing
 run() {
     hdr "$*"
-    if have "$1"; then timeout 20 "$@" 2>&1; else echo "($1 not installed)"; fi
+    if have "$1"; then
+        timeout -k 1 20 "$@" 2>&1 || printf '(exit %s)\n' "$?"
+    else
+        echo "($1 not installed)"
+    fi
 }
 # tree DIR [maxdepth] : every readable regular file under DIR as "path: value"
 tree() {
     [[ -d $1 ]] || { hdr "$1"; echo "(missing)"; return; }
     hdr "$1"
     find -H "$1" -maxdepth "${2:-3}" -type f -readable -print0 2>/dev/null | sort -z | while IFS= read -r -d '' f; do
-        case ${f,,} in */uevent|*/modalias|*/power/*|*/subsystem/*|*/driver/*|*/firmware_node/*|*/config|*/rom|*/resource*|*/eeprom|*/edid|*/data|*/vpd|*/reset|*/remove|*/rescan|*/trace_pipe*|*/tables/*|*/dynamic/*|*password*|*serial*|*uuid*) continue ;; esac
+        case ${f,,} in */uevent|*/modalias|*/power/*|*/subsystem/*|*/driver/*|*/firmware_node/*|*/config|*/rom|*/resource*|*/eeprom|*/edid|*/data|*/vpd|*/reset|*/remove|*/rescan|*/trace_pipe*|*/sched/debug|*/tables/*|*/dynamic/*|*password*|*serial*|*uuid*|*asset_tag*|*/subsysnqn|*/wwid|*/nguid|*/eui) continue ;; esac
         case $f in */current_value|*/default_value) interface_status "$f" || continue ;; esac
         v=$(rd "$f" | head -c 2000 | tr '\0' ' ')
         printf '%s: %s\n' "$f" "${v//$'\n'/ | }"
@@ -88,10 +100,15 @@ link_name() {
 # known scalar attributes. Permissions describe the file, not whether writes work.
 interface_status() {
     case ${1,,} in
-        *password*|*passwd*|*secret*|*token*|*serial*|*uuid*|*/address|*/perm_address|*/uevent)
+        *password*|*passwd*|*secret*|*token*|*serial*|*uuid*|*_key|*_keys|*/subsysnqn|*/wwid|*/address|*/perm_address|*/uevent)
             return 1 ;;
     esac
     case $1 in
+        /proc/sys/vm/stat_refresh|/proc/sys/vm/compact_memory|/proc/sys/vm/drop_caches)
+            return 1 ;;
+        /sys/block/*/queue/wbt_lat_usec|/sys/block/*/queue/max_sectors_kb|/sys/block/*/queue/max_hw_sectors_kb|\
+        /sys/block/*/queue/iostats|/sys/block/*/queue/io_poll|/sys/block/*/queue/discard_max_bytes)
+            return 0 ;;
         /proc/sys/vm/*|/proc/sys/kernel/sched_*|/proc/sys/net/core/*|/proc/sys/net/ipv4/tcp_*|\
         /proc/sys/kernel/numa_balancing|/proc/sys/kernel/split_lock_mitigate|\
         /proc/sys/kernel/watchdog|/proc/sys/kernel/nmi_watchdog|\
@@ -232,25 +249,148 @@ dbus_interfaces() {
     done
 }
 
+# A separate, bounded allowlist: no full sysctl dump, network addresses, mount
+# paths, swap filenames, drive serials or process command lines.
+sample_fields() {
+    local base=$1 attr value status
+    shift
+    for attr in "$@"; do
+        if (( count >= 2048 )); then clipped=1; return; fi
+        value=''
+        if [[ ! -e $base/$attr ]]; then
+            status=missing
+        elif value=$(rd "$base/$attr"); then
+            status=read
+            (( ${#value} >= 4096 )) && status=possibly-truncated
+        else
+            status=unavailable
+            value=''
+        fi
+        tsv "$base/$attr" "$status" "$value"
+        (( count+=1 ))
+    done
+}
+
+collect_tuning() {
+    local count=0 clipped=0 d q n=0 nic rc
+    {
+        tsv path status value
+        sample_fields /proc/sys/vm swappiness page-cluster vfs_cache_pressure vfs_cache_pressure_denom \
+            dirty_bytes dirty_background_bytes dirty_ratio dirty_background_ratio dirty_writeback_centisecs \
+            dirty_expire_centisecs watermark_scale_factor compaction_proactiveness laptop_mode max_map_count
+        sample_fields /proc/sys/fs aio-nr aio-max-nr inotify/max_queued_events inotify/max_user_instances inotify/max_user_watches
+        sample_fields /proc/sys/kernel sched_autogroup_enabled sched_rr_timeslice_ms numa_balancing
+        sample_fields /sys/kernel/mm transparent_hugepage/enabled transparent_hugepage/defrag \
+            transparent_hugepage/shrink_underused lru_gen/enabled lru_gen/min_ttl_ms ksm/run swap/vma_ra_enabled
+        sample_fields /sys/module/zswap/parameters enabled compressor max_pool_percent
+        sample_fields /proc/pressure cpu io memory
+        sample_fields /proc/sys/net/core default_qdisc netdev_max_backlog netdev_budget netdev_budget_usecs \
+            rmem_max wmem_max dev_weight gro_normal_batch busy_poll busy_read
+        sample_fields /proc/sys/net/ipv4 tcp_congestion_control tcp_available_congestion_control \
+            tcp_min_tso_segs tcp_tso_win_divisor tcp_moderate_rcvbuf tcp_rmem tcp_wmem tcp_autocorking \
+            tcp_ecn tcp_limit_output_bytes tcp_slow_start_after_idle tcp_mtu_probing tcp_fastopen
+        for d in /sys/block/zram[0-9]*; do
+            [[ -d $d ]] || continue
+            sample_fields "$d" disksize comp_algorithm mm_stat io_stat bd_stat
+        done
+        for d in /sys/fs/f2fs/*; do
+            [[ -f $d/free_segments ]] || continue
+            sample_fields "$d" free_segments dirty_segments pending_discard gc_mode gc_idle gc_idle_interval \
+                gc_min_sleep_time gc_max_sleep_time discard_idle_interval readdir_ra iostat_enable lifetime_write_kbytes
+        done
+        for d in /sys/block/{nvme*n*,sd*,vd*,mmcblk*}; do
+            [[ -d $d/queue ]] || continue
+            sample_fields "$d/queue" scheduler nomerges nr_requests read_ahead_kb rq_affinity \
+                wbt_lat_usec max_sectors_kb max_hw_sectors_kb iostats io_poll discard_max_bytes rotational
+            sample_fields "$d" stat
+        done
+        for d in /sys/class/net/*; do
+            [[ -d $d/device ]] || continue
+            (( count < 2048 )) || { clipped=1; break; }
+            sample_fields "$d" mtu operstate carrier tx_queue_len gro_flush_timeout napi_defer_hard_irqs \
+                threaded statistics/rx_dropped statistics/tx_dropped statistics/rx_errors statistics/tx_errors \
+                statistics/rx_packets statistics/tx_packets
+            for q in "$d"/queues/{rx,tx}-*; do
+                [[ -d $q ]] || continue
+                (( count < 2048 )) || { clipped=1; break; }
+                case $q in
+                    */rx-*) sample_fields "$q" rps_cpus rps_flow_cnt ;;
+                    */tx-*) sample_fields "$q" xps_cpus byte_queue_limits/limit ;;
+                esac
+            done
+        done
+    } > "$D/tuning.tsv" || return 1
+    printf 'tuning_records=%s\ntuning_limit=2048\ntuning_limit_reached=%s\n' "$count" "$clipped" >> "$D/collection.txt"
+    {
+        hdr 'kernel and uptime (s)'
+        uname -r
+        rd /proc/uptime
+        hdr 'memory (kB)'
+        awk '/^(MemTotal|MemAvailable|SwapTotal|SwapFree|Dirty|Writeback|AnonHugePages|SReclaimable|SUnreclaim):/' /proc/meminfo
+        hdr 'swap tiers (type, size KiB, used KiB, priority)'
+        awk 'NR>1 {print ($1 ~ /^\/dev\/zram[0-9]+$/ ? "zram" : $2),$3,$4,$5}' /proc/swaps
+        hdr 'VM counters since boot'
+        awk '/^(pswpin|pswpout|pgmajfault|oom_kill|compact_stall|compact_fail|allocstall_normal|workingset_refault_file) /' /proc/vmstat
+        run zramctl --bytes --output ALGORITHM,DISKSIZE,DATA,COMPR,TOTAL,STREAMS
+        run lsblk -o KNAME,TYPE,SIZE,ROTA,SCHED,FSTYPE
+    } > "$D/tuning-system.txt"
+    {
+        hdr 'per-CPU softnet counters (hex, first three columns: processed, dropped, time_squeeze)'
+        timeout 2 awk 'NR<=512 {print $1,$2,$3}' /proc/net/softnet_stat 2>/dev/null
+        run nstat -asz TcpRetransSegs TcpExtTCPTimeouts TcpExtTCPRcvQDrop UdpRcvbufErrors UdpSndbufErrors
+        for d in /sys/class/net/*; do
+            [[ -d $d/device ]] || continue
+            (( n++ < 8 )) || { echo '(interface limit reached)'; break; }
+            nic=$(basename -- "$d")
+            [[ $nic =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || continue
+            hdr "$nic driver=$(link_name "$d/device/driver")"
+            if have ethtool; then
+                for q in -k -l -g; do
+                    hdr "ethtool $q $nic"
+                    timeout -k 1 3 ethtool "$q" "$nic" 2>&1 | head -c 8192
+                    rc=${PIPESTATUS[0]}
+                    (( rc == 0 )) || printf '(exit %s)\n' "$rc"
+                done
+            else
+                echo '(ethtool not installed)'
+            fi
+        done
+    } > "$D/tuning-network.txt"
+    cat >> "$D/README.txt" <<'INFO'
+
+tuning.tsv          Selected settings and pressure metrics, with read status.
+tuning-system.txt   Memory, swap tiers, VM counters and block layout.
+tuning-network.txt  Network counters, offloads, channels and ring limits.
+Counters are snapshots. Compare deltas from the same boot and workload.
+missing/unavailable do not mean zero. Inspect the archive before sharing.
+INFO
+}
+
 ROOT=0; [[ $EUID -eq 0 ]] && ROOT=1
 [[ -d $OUTDIR ]] || { echo "Output directory does not exist: $OUTDIR" >&2; exit 2; }
 if (( RAW_ACPI && !ROOT )); then
     echo "--raw-acpi requires root" >&2
     exit 2
 fi
-PRODUCT=$(rd /sys/class/dmi/id/product_name | tr -c 'A-Za-z0-9._\n-' '_' | tr -d '\n')
-VERSION=$(rd /sys/class/dmi/id/product_version | tr -c 'A-Za-z0-9._\n-' '_' | tr -d '\n')
-NAME="lpm-${VERSION:-${PRODUCT:-unknown}}"
-[[ $VERSION == *[Ss]ystem* || -z $VERSION ]] && NAME="lpm-${PRODUCT:-unknown}"
+if (( TUNING_ONLY )); then
+    NAME=lpm-tuning
+else
+    PRODUCT=$(rd /sys/class/dmi/id/product_name | tr -c 'A-Za-z0-9._\n-' '_' | tr -d '\n')
+    VERSION=$(rd /sys/class/dmi/id/product_version | tr -c 'A-Za-z0-9._\n-' '_' | tr -d '\n')
+    NAME="lpm-${VERSION:-${PRODUCT:-unknown}}"
+    [[ $VERSION == *[Ss]ystem* || -z $VERSION ]] && NAME="lpm-${PRODUCT:-unknown}"
+fi
 WORK=$(mktemp -d) || exit 1
 D="$WORK/$NAME"
-mkdir -p "$D/acpi"
+mkdir -p "$D" || exit 1
 trap 'rm -rf "$WORK"' EXIT
 
 VENDOR=$(awk -F': ' '/^vendor_id/{print $2; exit}' /proc/cpuinfo)
 echo "lpm-collect: $NAME  ($VENDOR, root=$ROOT)"
-(( ROOT )) || echo "  unprivileged collection — protected firmware and MSR data may be unavailable"
+(( ROOT || TUNING_ONLY )) || echo "  unprivileged collection — protected firmware and MSR data may be unavailable"
 
+collect_full() {
+mkdir -p "$D/acpi" || exit 1
 echo "  mapping kernel and firmware interfaces"
 discover_interfaces
 {
@@ -349,7 +489,7 @@ EOF
     [[ -d /sys/fs/resctrl/info ]] && tree /sys/fs/resctrl/info 3
     hdr "kernel config (selected)"
     { zcat /proc/config.gz 2>/dev/null || cat "/boot/config-$(uname -r)" 2>/dev/null; } |
-        grep -E '^(# )?CONFIG_([A-Z0-9_]*)(AMD|INTEL|X86_|PSTATE|CPU_FREQ|CPU_IDLE|HZ|PREEMPT|SCHED|LENOVO|IDEAPAD|ACPI|WMI|THINKPAD|HWMON|RAPL|POWERCAP|NTSYNC|DRM|TYPEC|THERMAL|NVME|HID|I2C|BACKLIGHT|SECURITY_LOCKDOWN|PCIE_BWCTRL|MITIGATION|RESCTRL)'
+        grep -E '^(# )?CONFIG_([A-Z0-9_]*)(AMD|INTEL|X86_|PSTATE|CPU_FREQ|CPU_IDLE|HZ|PREEMPT|SCHED|LENOVO|IDEAPAD|ACPI|WMI|THINKPAD|HWMON|RAPL|POWERCAP|NTSYNC|DRM|TYPEC|THERMAL|NVME|HID|I2C|BACKLIGHT|SECURITY_LOCKDOWN|PCIE_BWCTRL|MITIGATION|RESCTRL|F2FS|ZRAM|ZSWAP|BLK_WBT|IOSCHED|TCP_CONG|NET_SCH|PSI|LRU_GEN|TRANSPARENT_HUGEPAGE)'
     run lsmod
 } > "$D/kernel.txt"
 
@@ -488,7 +628,7 @@ tree /sys/class/dmi/id 1 > "$D/dmi.txt"
 {
     run lsblk -o NAME,MODEL,SIZE,TRAN,ROTA,SCHED,FSTYPE
     for n in /sys/class/nvme/nvme*; do tree "$n" 1; done
-    run nvme list
+    # Omit nvme list because its table exposes raw drive serials.
     (( ROOT )) && for n in /dev/nvme[0-9]; do [[ -e $n ]] && run nvme id-ctrl "$n" -H; done
 } > "$D/storage.txt"
 
@@ -512,11 +652,21 @@ else
     echo "(not root)" > "$D/dmidecode.txt"
 fi
 
+}
+
+if (( !TUNING_ONLY )); then collect_full; fi
+echo "  collecting tuning settings and counters"
+collect_tuning || exit 1
+
 # ── mask identifiers ───────────────────────────────────────────────────────
-find "$D" -name '*.txt' -exec sed -i -E \
+mask_identifiers() {
+    find "$D" \( -name '*.txt' -o -name '*.tsv' \) -exec sed -i -E \
+    -e 's/(Device Serial Number)[[:space:]]+.*/\1 <masked>/I' \
     -e 's/((Serial Number|Asset Tag|UUID|serial|product_uuid)[^:]*: ).*/\1<masked>/I' \
-    -e 's/^(sn +: ).*/\1<masked>/' \
+    -e 's/^([[:space:]]*(sn|subnqn|subsysnqn|nguid|eui64)[[:space:]]*:).*/\1 <masked>/I' \
     -e 's/\b([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b/xx:xx:xx:xx:xx:xx/g' {} +
+}
+mask_identifiers || exit 1
 # (WMI GUIDs are left as they are: they name firmware interfaces, not this machine)
 
 OUT="$OUTDIR/$NAME.tar.gz"

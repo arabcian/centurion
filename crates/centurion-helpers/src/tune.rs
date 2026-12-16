@@ -274,6 +274,8 @@ pub const KNOB_GAP: std::time::Duration = std::time::Duration::from_millis(2);
 /// on purpose (applied after it; built-in presets and autotune rely on that).
 pub const SHADOWS: &[(&str, Option<&str>, &[&str])] = &[
     ("irq.affinity", None, &["irq.nvme", "irq.network", "irq.nvidia"]),
+    ("blk.nomerges", None, &["blk.nvme1.nomerges", "blk.nvme2.nomerges"]),
+    ("blk.wbt_lat_usec", None, &["blk.nvme1.wbt_lat_usec", "blk.nvme2.wbt_lat_usec"]),
     ("blk.scheduler", None, &["blk.nvme1.scheduler", "blk.nvme2.scheduler"]),
     ("blk.read_ahead_kb", None, &["blk.nvme1.read_ahead_kb", "blk.nvme2.read_ahead_kb"]),
     ("blk.nr_requests", None, &["blk.nvme1.nr_requests", "blk.nvme2.nr_requests"]),
@@ -568,27 +570,45 @@ pub const TUNABLES: &[Tunable] = &[
     t("vm.extfrag_threshold", "Memory", "vm.extfrag_threshold",
       "When a huge-page (or other high-order) allocation fails, the kernel computes a fragmentation index for the zone, 0-1000: towards 0 the failure is a plain lack of free memory, towards 1000 the memory is there but in pieces. Below this threshold (stock 500) it reclaims, above it it compacts. Lower = compaction is tried sooner, so page cache is not thrown away to satisfy a huge page that only needed memory to be moved; higher = reclaim first, fewer page-migration stalls. Only matters with THP in use and memory fragmented - exactly what centurion-calibrate's load phase builds, which is where this row is measured.",
       int(0, 1000), NO, Target::File("/proc/sys/vm/extfrag_threshold")),
-    t("f2fs.fs1.iostat_enable", "Storage", "F2FS 1 · I/O accounting",
+    t("f2fs.fs1.live.iostat_enable", "Storage", "F2FS 1 · I/O accounting",
       "Enable F2FS per-instance I/O statistics; useful for latency diagnosis, with some overhead. Only affects one live F2FS instance, sorted by sysfs identifier; do not combine with a conflicting global controller.",
       Kind::Bool, NO, Target::F2fs("iostat_enable", 0)),
-    t("f2fs.fs1.gc_idle", "Storage", "F2FS 1 · Idle GC mode",
+    t("f2fs.fs1.live.gc_idle", "Storage", "F2FS 1 · Idle GC mode",
       "F2FS idle garbage-collection mode. Kernel-version dependent; changing it may affect write amplification; leave default unless benchmarked. Only affects one live F2FS instance, sorted by sysfs identifier; do not combine with a conflicting global controller.",
       int(0, 2), NO, Target::F2fs("gc_idle", 0)),
-    t("f2fs.fs1.min_gc_sleep_time", "Storage", "F2FS 1 · Minimum GC sleep (ms)",
+    t("f2fs.fs1.live.gc_min_sleep_time", "Storage", "F2FS 1 · Minimum GC sleep (ms)",
       "Throttle F2FS background garbage collector between passes. Only if exposed by this kernel. Only affects one live F2FS instance, sorted by sysfs identifier; do not combine with a conflicting global controller.",
-      int(1, 600_000), NO, Target::F2fs("min_gc_sleep_time", 0)),
+      int(1, 600_000), NO, Target::F2fs("gc_min_sleep_time", 0)),
+    t("f2fs.fs1.readdir_ra", "Storage", "F2FS 1 · Directory read-ahead",
+      "Read inode blocks ahead while listing this F2FS directory tree. This may speed up large directory scans at the cost of extra reads. Check the partition shown before applying.",
+      Kind::Bool, NO, Target::F2fs("readdir_ra", 0)),
+    t("f2fs.fs1.gc_idle_interval", "Storage", "F2FS 1 · Idle time before GC (s)",
+      "Idle interval used by F2FS garbage collection on this partition. A longer interval postpones background work and may leave less free space for later writes. This is separate from GC sleep time.",
+      int(1, 60), NO, Target::F2fs("gc_idle_interval", 0)),
+    t("f2fs.fs1.discard_idle_interval", "Storage", "F2FS 1 · Idle time before discard (s)",
+      "Idle interval used by the F2FS discard thread on this partition. Longer waits can reduce competition with active I/O but delay block reclamation. Requires background discard.",
+      int(1, 60), NO, Target::F2fs("discard_idle_interval", 0)),
     t("zram.1_mem_limit_bytes", "Memory", "zram 1 · RAM limit (bytes)",
       "Physical RAM budget for the active zram device (0 = no memory limit). This is not the virtual disksize, and cannot change the compression algorithm of an active swap device.",
       int(0, 274_877_906_944), NO, Target::ZramMemLimit(0)),
-    t("f2fs.fs2.iostat_enable", "Storage", "F2FS 2 · I/O accounting",
+    t("f2fs.fs2.live.iostat_enable", "Storage", "F2FS 2 · I/O accounting",
       "Enable F2FS per-instance I/O statistics; useful for latency diagnosis, with some overhead. Only affects one live F2FS instance, sorted by sysfs identifier; do not combine with a conflicting global controller.",
       Kind::Bool, NO, Target::F2fs("iostat_enable", 1)),
-    t("f2fs.fs2.gc_idle", "Storage", "F2FS 2 · Idle GC mode",
+    t("f2fs.fs2.live.gc_idle", "Storage", "F2FS 2 · Idle GC mode",
       "F2FS idle garbage-collection mode. Kernel-version dependent; changing it may affect write amplification; leave default unless benchmarked. Only affects one live F2FS instance, sorted by sysfs identifier; do not combine with a conflicting global controller.",
       int(0, 2), NO, Target::F2fs("gc_idle", 1)),
-    t("f2fs.fs2.min_gc_sleep_time", "Storage", "F2FS 2 · Minimum GC sleep (ms)",
+    t("f2fs.fs2.live.gc_min_sleep_time", "Storage", "F2FS 2 · Minimum GC sleep (ms)",
       "Throttle F2FS background garbage collector between passes. Only if exposed by this kernel. Only affects one live F2FS instance, sorted by sysfs identifier; do not combine with a conflicting global controller.",
-      int(1, 600_000), NO, Target::F2fs("min_gc_sleep_time", 1)),
+      int(1, 600_000), NO, Target::F2fs("gc_min_sleep_time", 1)),
+    t("f2fs.fs2.readdir_ra", "Storage", "F2FS 2 · Directory read-ahead",
+      "Read inode blocks ahead while listing this F2FS directory tree. This may speed up large directory scans at the cost of extra reads. Check the partition shown before applying.",
+      Kind::Bool, NO, Target::F2fs("readdir_ra", 1)),
+    t("f2fs.fs2.gc_idle_interval", "Storage", "F2FS 2 · Idle time before GC (s)",
+      "Idle interval used by F2FS garbage collection on this partition. A longer interval postpones background work and may leave less free space for later writes. This is separate from GC sleep time.",
+      int(1, 60), NO, Target::F2fs("gc_idle_interval", 1)),
+    t("f2fs.fs2.discard_idle_interval", "Storage", "F2FS 2 · Idle time before discard (s)",
+      "Idle interval used by the F2FS discard thread on this partition. Longer waits can reduce competition with active I/O but delay block reclamation. Requires background discard.",
+      int(1, 60), NO, Target::F2fs("discard_idle_interval", 1)),
     t("zram.2_mem_limit_bytes", "Memory", "zram 2 · RAM limit (bytes)",
       "Physical RAM budget for the active zram device (0 = no memory limit). This is not the virtual disksize, and cannot change the compression algorithm of an active swap device.",
       int(0, 274_877_906_944), NO, Target::ZramMemLimit(1)),
@@ -800,6 +820,12 @@ pub const TUNABLES: &[Tunable] = &[
     t("vm.oom_kill_allocating_task", "Memory", "vm.oom_kill_allocating_task",
       "When memory runs out: 0 = the OOM killer scans every task and kills the one with the worst score, 1 = it kills the task that triggered the allocation without scanning. 1 is quicker on machines with very many tasks but can kill an innocent small process. Behaviour, not performance: never part of a calibration.",
       Kind::Bool, NO, Target::File("/proc/sys/vm/oom_kill_allocating_task")),
+    t("fs.inotify.max_queued_events", "Memory", "inotify event queue limit",
+      "Maximum queued events per newly created inotify instance. Raising this may help file watchers during large builds, but permits more kernel memory use. Restart the watcher to use the new limit.",
+      int(1024, 262_144), NO, Target::File("/proc/sys/fs/inotify/max_queued_events")),
+    t("fs.aio_max_nr", "Memory", "Native AIO request limit",
+      "System-wide limit on requests reserved by Linux native AIO contexts. Check aio-nr before adjusting. A low limit can make io_setup fail. This setting does not control io_uring.",
+      int(65_536, 1_048_576), NO, Target::File("/proc/sys/fs/aio-max-nr")),
     t("fs.inotify.max_user_instances", "Memory", "fs.inotify.max_user_instances",
       "How many inotify instances (file-change watchers) one user may hold open. Stock 128 is low for a desktop: every IDE, Steam, Syncthing, file manager, browser and Electron app takes several, and once the limit is reached new watchers fail (Too many open files / inotify instance limit reached) - a file manager stops refreshing or an editor stops noticing changes. 1024 is the common distribution value (Fedora, Arch). Each instance costs a little kernel memory only while it is in use.",
       int(128, 65536), NO, Target::File("/proc/sys/fs/inotify/max_user_instances")),
@@ -866,6 +892,15 @@ pub const TUNABLES: &[Tunable] = &[
     t("net.tcp_limit_output_bytes", "Network", "TCP output limit per socket (bytes)",
       "TCP Small Queues: how many bytes one TCP socket may have waiting in the qdisc and the device queue at once (stock 4194304 here). A lower limit keeps queues short, which cuts bufferbloat and latency for interactive traffic sharing the link; a higher one lets a single bulk transfer keep the link fuller. Only matters when a connection is fast enough to fill the limit.",
       int(4096, 1_073_741_824), NO, Target::File("/proc/sys/net/ipv4/tcp_limit_output_bytes")),
+    t("net.tcp_moderate_rcvbuf", "Network", "TCP receive buffer auto-tuning",
+      "Allow TCP to grow receive buffers up to the third tcp_rmem value as needed. Disabling this may reduce throughput on high-bandwidth, high-latency paths.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_moderate_rcvbuf")),
+    t("net.tcp_min_tso_segs", "Network", "TCP minimum TSO segments",
+      "Lower bound for TCP segmentation offload sizing when used by the congestion controller. Larger batches can reduce CPU work but increase bursts. This does not change UDP traffic.",
+      int(1, 64), NO, Target::File("/proc/sys/net/ipv4/tcp_min_tso_segs")),
+    t("net.tcp_tso_win_divisor", "Network", "TCP TSO window divisor",
+      "Divisor used to limit the share of the congestion window in a single TSO frame. A larger divisor favors smaller bursts and may cost CPU time. Compare under sustained TCP upload.",
+      int(1, 64), NO, Target::File("/proc/sys/net/ipv4/tcp_tso_win_divisor")),
     t("net.tcp_autocorking", "Network", "TCP autocorking",
       "When on (stock), TCP merges several small writes into one packet if an earlier packet of that socket is still queued in the device. Fewer packets and less CPU, at the cost of holding a small write back for a moment. Off sends every write immediately: lowest latency for chatty protocols, more small packets.",
       Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_autocorking")),
@@ -998,6 +1033,12 @@ pub const TUNABLES: &[Tunable] = &[
     t("blk.nvme1.rq_affinity", "Storage", "NVMe 1 · Completion affinity",
       "Applies only to NVMe slot 1 (sorted by controller serial/namespace). Overrides the global block row for this device. Check the displayed device model before saving presets.",
       int(0, 2), NO, Target::NvmeQueue("rq_affinity", 0)),
+    t("blk.nvme1.nomerges", "Storage", "NVMe 1 · Request merging",
+      "0 allows full merging, 1 checks only the last merge candidate and 2 disables merging on this NVMe queue. Compare CPU cost and sequential throughput. Uncheck global nomerges first.",
+      int(0, 2), NO, Target::NvmeQueue("nomerges", 0)),
+    t("blk.nvme1.wbt_lat_usec", "Storage", "NVMe 1 · Writeback latency target (µs)",
+      "Read latency target for writeback throttling on this NVMe queue. Lower targets can protect reads during heavy writes at the cost of write throughput. Zero disables throttling. Uncheck global writeback throttling first.",
+      int(0, 1_000_000), NO, Target::NvmeQueue("wbt_lat_usec", 0)),
     t("blk.nvme2.scheduler", "Storage", "NVMe 2 · I/O scheduler",
       "Applies only to NVMe slot 2 (sorted by controller serial/namespace). Overrides the global block row for this device. Check the displayed device model before saving presets.",
       Kind::Choice, BR, Target::NvmeQueue("scheduler", 1)),
@@ -1010,6 +1051,12 @@ pub const TUNABLES: &[Tunable] = &[
     t("blk.nvme2.rq_affinity", "Storage", "NVMe 2 · Completion affinity",
       "Applies only to NVMe slot 2 (sorted by controller serial/namespace). Overrides the global block row for this device. Check the displayed device model before saving presets.",
       int(0, 2), NO, Target::NvmeQueue("rq_affinity", 1)),
+    t("blk.nvme2.nomerges", "Storage", "NVMe 2 · Request merging",
+      "0 allows full merging, 1 checks only the last merge candidate and 2 disables merging on this NVMe queue. Compare CPU cost and sequential throughput. Uncheck global nomerges first.",
+      int(0, 2), NO, Target::NvmeQueue("nomerges", 1)),
+    t("blk.nvme2.wbt_lat_usec", "Storage", "NVMe 2 · Writeback latency target (µs)",
+      "Read latency target for writeback throttling on this NVMe queue. Lower targets can protect reads during heavy writes at the cost of write throughput. Zero disables throttling. Uncheck global writeback throttling first.",
+      int(0, 1_000_000), NO, Target::NvmeQueue("wbt_lat_usec", 1)),
     t("btrfs.discard_iops_limit", "Storage", "btrfs async discard IOPS limit",
       "Ceiling on background TRIM requests per second issued by btrfs async discard (discard=async, the default on SSDs since 6.2), on every mounted btrfs file system. Lower = background TRIM stays out of the way of game I/O longer, freed space is trimmed later; 0 = no limit.",
       int(0, 1000), NO, Target::BtrfsDiscard("iops_limit")),
@@ -1189,7 +1236,16 @@ pub const TUNABLES: &[Tunable] = &[
 ];
 
 /// Rows that were removed from the table; saved presets may still carry them and must not error.
-pub const RETIRED_KEYS: &[&str] = &["wq.power_efficient"];
+pub const RETIRED_KEYS: &[&str] = &[
+    "wq.power_efficient",
+    // Legacy slots included features/ and could now point at a different filesystem.
+    "f2fs.fs1.gc_idle",
+    "f2fs.fs1.iostat_enable",
+    "f2fs.fs1.min_gc_sleep_time",
+    "f2fs.fs2.gc_idle",
+    "f2fs.fs2.iostat_enable",
+    "f2fs.fs2.min_gc_sleep_time",
+];
 
 pub fn find(key: &str) -> Option<&'static Tunable> {
     TUNABLES.iter().find(|t| t.key == key)
@@ -2133,6 +2189,9 @@ pub fn user_switch(t: &Tunable) -> bool { matches!(t.target, Target::Rfkill(_)) 
 /// preset sets: the Optimizations tab leaves them out and the Health → System tools pages show them
 /// (network, storage and kernel tuning). Same keys, same presets, same apply/restore - only the page differs.
 pub const HOME_NETWORK: &[&str] = &[
+    "net.tcp_moderate_rcvbuf",
+    "net.tcp_min_tso_segs",
+    "net.tcp_tso_win_divisor",
     "net.tcp_slow_start_after_idle", "net.tcp_mtu_probing", "net.netdev_max_backlog", "net.tcp_notsent_lowat",
     "net.tcp_fastopen", "net.gro_flush_timeout", "net.napi_defer_hard_irqs", "net.busy_poll", "net.busy_read",
     "net.napi_threaded", "net.wifi_aql_enable", "net.wifi_aql_threshold", "net.wifi_napi_threaded",
@@ -2142,11 +2201,19 @@ pub const HOME_NETWORK: &[&str] = &[
     "net.tcp_pacing_ca_ratio", "net.tcp_ecn", "net.rmem_max", "net.wmem_max",
 ];
 pub const HOME_STORAGE: &[&str] = &[
+    "f2fs.fs1.readdir_ra",
+    "f2fs.fs1.gc_idle_interval",
+    "f2fs.fs1.discard_idle_interval",
+    "f2fs.fs2.readdir_ra",
+    "f2fs.fs2.gc_idle_interval",
+    "f2fs.fs2.discard_idle_interval",
     "blk.kyber_read_lat_ns", "blk.kyber_write_lat_ns", "blk.dl_read_expire_ms", "blk.dl_write_expire_ms",
     "blk.dl_fifo_batch", "blk.dl_writes_starved", "blk.bfq_low_latency", "blk.bfq_slice_idle_ms",
     "btrfs.discard_iops_limit", "btrfs.discard_kbps_limit", "btrfs.discard_max_size",
 ];
 pub const HOME_KERNEL: &[&str] = &[
+    "fs.inotify.max_queued_events",
+    "fs.aio_max_nr",
     "thp.khp_alloc_sleep_ms", "thp.khp_max_ptes_shared", "mm.ksm_advisor", "mm.ksm_use_zero_pages", "mm.ksm_smart_scan",
     "mm.ksm_pages_to_scan", "mm.ksm_sleep_ms", "mm.damon_reclaim",
     "vm.dirtytime_expire_seconds", "vm.oom_kill_allocating_task", "kernel.numa_promote_rate_limit",
@@ -2541,10 +2608,9 @@ pub fn row_label(t: &Tunable) -> String {
         }
     }
     if let Target::F2fs(_, slot) = t.target {
-        let mut dirs: Vec<_> = std::fs::read_dir("/sys/fs/f2fs").into_iter().flatten().flatten()
-            .map(|e| e.file_name().to_string_lossy().to_string()).collect();
-        dirs.sort();
-        if let Some(name) = dirs.get(slot) { return format!("{} · {name}", t.label); }
+        if let Some(name) = f2fs_instances(Path::new("/sys/fs/f2fs")).get(slot).and_then(|p| p.file_name()) {
+            return format!("{} · {}", t.label, name.to_string_lossy());
+        }
     }
     if let Target::PcieLinkCap(slot) = t.target {
         if let Some(name) = pcie_cap_name(slot) { return format!("PCIe link speed cap · {name}"); }
@@ -2826,10 +2892,17 @@ fn pcie_cap_name(slot: usize) -> Option<String> {
     } else { "network".to_owned() };
     Some(format!("{what} ({})", p.child))
 }
-fn f2fs_slot_path(slot: usize, attr: &str) -> Vec<PathBuf> {
-    let mut dirs: Vec<_> = std::fs::read_dir("/sys/fs/f2fs").into_iter().flatten().flatten()
-        .map(|e| e.path()).filter(|p| p.is_dir()).collect();
+// Resolve the same slots for every attribute, including when an optional file is absent.
+// Global features/ and tuning/ are not mounted filesystems.
+fn f2fs_instances(root: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = std::fs::read_dir(root).into_iter().flatten().flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path()).filter(|p| p.join("free_segments").is_file()).collect();
     dirs.sort();
+    dirs
+}
+fn f2fs_slot_path(slot: usize, attr: &str) -> Vec<PathBuf> {
+    let dirs = f2fs_instances(Path::new("/sys/fs/f2fs"));
     dirs.get(slot).map(|d| d.join(attr)).filter(|p| p.is_file())
         .and_then(|p| canonical_in_sysfs(&p)).into_iter().collect()
 }
@@ -3979,6 +4052,9 @@ pub fn describe_with(light: bool) -> Value {
             "files": fs.len(), "slow": slow_to_read(t), "draft_identity": draft,
             "current": current_with(t, &fs).or_else(|| if t.debugfs { debugfs.as_ref().and_then(|m| m.get(t.key)).and_then(Value::as_str).map(str::to_owned) } else { None }),
         });
+        if matches!(t.target, Target::NvmeQueue(..) | Target::F2fs(..) | Target::NvmeControllerLatency(..)) {
+            row["base_label"] = json!(t.label);
+        }
         if matches!(t.target, Target::NvmeQueue(..)) && row["draft_identity"].as_str() != draft_identity(t, &fs).as_deref() {
             row["draft_identity"] = Value::Null;
             row["current"] = Value::Null;
@@ -4083,6 +4159,59 @@ mod tests {
             Ccx { index: 0, cpus: (0..8).chain(16..24).collect(), l3_kib: 98304, max_khz: 5_200_000 },
             Ccx { index: 1, cpus: (8..16).chain(24..32).collect(), l3_kib: 32768, max_khz: 5_400_000 },
         ]
+    }
+    #[test]
+    fn f2fs_slots_ignore_global_directories_and_keep_missing_attributes_in_place() {
+        let root = std::env::temp_dir().join(format!("centurion-f2fs-{}", std::process::id()));
+        for name in ["features", "tuning", "nvme1n1p4", "nvme1n1p3"] {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+        }
+        for name in ["nvme1n1p4", "nvme1n1p3"] {
+            std::fs::write(root.join(name).join("free_segments"), "100").unwrap();
+        }
+        std::fs::write(root.join("nvme1n1p4/readdir_ra"), "1").unwrap();
+        let dirs = f2fs_instances(&root);
+        assert_eq!(dirs, [root.join("nvme1n1p3"), root.join("nvme1n1p4")]);
+        assert!(!dirs[0].join("readdir_ra").exists());
+        assert!(dirs[1].join("readdir_ra").is_file());
+        assert!(find("f2fs.fs2.gc_idle").is_none());
+        assert!(RETIRED_KEYS.contains(&"f2fs.fs2.gc_idle"));
+        assert!(matches!(find("f2fs.fs2.live.gc_min_sleep_time").unwrap().target, Target::F2fs("gc_min_sleep_time", 1)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn manual_rows_have_validated_limits_and_owners() {
+        for (key, page, min, max) in [
+            ("fs.inotify.max_queued_events", "kernel", 1024, 262144),
+            ("fs.aio_max_nr", "kernel", 65536, 1048576),
+            ("net.tcp_moderate_rcvbuf", "network", 0, 1),
+            ("net.tcp_min_tso_segs", "network", 1, 64),
+            ("net.tcp_tso_win_divisor", "network", 1, 64),
+        ] {
+            let t = find(key).unwrap();
+            assert_eq!(home(key), page);
+            for n in [min - 1, min, max, max + 1] {
+                assert_eq!(validate(t, &json!(n)).is_ok(), (min..=max).contains(&n), "{key} {n}");
+            }
+        }
+        for slot in 0..2 {
+            for attr in ["nomerges", "wbt_lat_usec"] {
+                let key = format!("blk.nvme{}.{attr}", slot + 1);
+                assert_eq!(home(&key), "");
+                assert!(matches!(find(&key).unwrap().target, Target::NvmeQueue(a, i) if a == attr && i == slot));
+                let global = format!("blk.{attr}");
+                let mut values = Map::new();
+                values.insert(key.clone(), json!(1));
+                assert!(shadowed(&values).is_empty());
+                values.insert(global.clone(), json!(0));
+                assert_eq!(shadowed(&values), [(key.as_str(), global.as_str())]);
+            }
+            for attr in ["gc_idle_interval", "discard_idle_interval", "readdir_ra"] {
+                let key = format!("f2fs.fs{}.{attr}", slot + 1);
+                assert_eq!(home(&key), "storage");
+                assert!(matches!(find(&key).unwrap().target, Target::F2fs(a, i) if a == attr && i == slot));
+            }
+        }
     }
     #[test]
     fn shadows_cover_every_per_device_row() {

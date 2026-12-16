@@ -15788,6 +15788,46 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
     <context>
         <name>OptimizationBackend</name>
         <message>
+            <source>Read inode blocks ahead while listing this F2FS directory tree. This may speed up large directory scans at the cost of extra reads. Check the partition shown before applying.</source>
+            <translation>Bu F2FS bölümünde dizin listelenirken inode bloklarını önceden okur. Büyük dizin taramaları hızlanabilir ancak gereksiz okuma da artabilir. Uygulamadan önce bölüm adını kontrol edin.</translation>
+        </message>
+        <message>
+            <source>Idle interval used by F2FS garbage collection on this partition. A longer interval postpones background work and may leave less free space for later writes. This is separate from GC sleep time.</source>
+            <translation>Bu bölümde F2FS çöp toplama işleminin beklediği boşta kalma süresidir. Uzun süreler arka plan işini erteler ve sonraki yazmalar için daha az boş alan bırakabilir. GC uyku süresinden bağımsızdır.</translation>
+        </message>
+        <message>
+            <source>Idle interval used by the F2FS discard thread on this partition. Longer waits can reduce competition with active I/O but delay block reclamation. Requires background discard.</source>
+            <translation>Bu bölümde F2FS discard iş parçacığının beklediği boşta kalma süresidir. Daha uzun bekleme G/Ç rekabetini azaltabilir ancak blokların geri kazanılmasını geciktirir. Arka planda discard etkin olmalıdır.</translation>
+        </message>
+        <message>
+            <source>0 allows full merging, 1 checks only the last merge candidate and 2 disables merging on this NVMe queue. Compare CPU cost and sequential throughput. Uncheck global nomerges first.</source>
+            <translation>Bu NVMe kuyruğunda 0 tam birleştirmeye izin verir, 1 yalnızca son adayı denetler, 2 birleştirmeyi kapatır. CPU yükünü ve sıralı aktarım hızını karşılaştırın. Önce genel nomerges seçimini kaldırın.</translation>
+        </message>
+        <message>
+            <source>Read latency target for writeback throttling on this NVMe queue. Lower targets can protect reads during heavy writes at the cost of write throughput. Zero disables throttling. Uncheck global writeback throttling first.</source>
+            <translation>Yoğun yazma sırasında okuma gecikmesini sınırlamak için bu NVMe kuyruğuna ait hedeftir. Düşük hedefler yazma hızını azaltabilir. Sıfır kısıtlamayı kapatır. Önce genel geri yazma kısıtlaması seçimini kaldırın.</translation>
+        </message>
+        <message>
+            <source>Maximum queued events per newly created inotify instance. Raising this may help file watchers during large builds, but permits more kernel memory use. Restart the watcher to use the new limit.</source>
+            <translation>Yeni açılan her inotify örneği için kuyruktaki olay sayısını sınırlar. Büyük derlemelerde olay kaybını azaltabilir ancak çekirdek belleği kullanımı artabilir. Yeni sınır için izleyiciyi yeniden başlatın.</translation>
+        </message>
+        <message>
+            <source>System-wide limit on requests reserved by Linux native AIO contexts. Check aio-nr before adjusting. A low limit can make io_setup fail. This setting does not control io_uring.</source>
+            <translation>Linux yerel AIO bağlamlarının ayırabildiği toplam istek sayısıdır. Önce aio-nr değerini kontrol edin. Düşük sınır io_setup çağrısını başarısız kılabilir. io_uring bundan etkilenmez.</translation>
+        </message>
+        <message>
+            <source>Allow TCP to grow receive buffers up to the third tcp_rmem value as needed. Disabling this may reduce throughput on high-bandwidth, high-latency paths.</source>
+            <translation>TCP gerektiğinde alım tamponunu tcp_rmem içindeki üçüncü değere kadar büyütebilir. Kapatmak yüksek bant genişliğine ve uzun gecikmeye sahip bağlantıları yavaşlatabilir.</translation>
+        </message>
+        <message>
+            <source>Lower bound for TCP segmentation offload sizing when used by the congestion controller. Larger batches can reduce CPU work but increase bursts. This does not change UDP traffic.</source>
+            <translation>Tıkanıklık denetleyicisi bu ayarı kullandığında TCP segment grubu için alt sınırı belirler. Büyük gruplar CPU işini azaltabilir ancak ani trafik yoğunluğunu artırabilir. UDP etkilenmez.</translation>
+        </message>
+        <message>
+            <source>Divisor used to limit the share of the congestion window in a single TSO frame. A larger divisor favors smaller bursts and may cost CPU time. Compare under sustained TCP upload.</source>
+            <translation>Tek bir TSO çerçevesine düşen tıkanıklık penceresi payının bölenidir. Büyük değerler daha küçük gönderim gruplarını tercih eder ve CPU yükünü artırabilir. Sürekli TCP yüklemesiyle karşılaştırın.</translation>
+        </message>
+        <message>
             <source>active = EPP/CPPC decides frequency (recommended on Zen 2+); guided = kernel sets a floor, firmware the rest; passive = legacy governor control. Leave on active unless you have a specific reason: guided/passive exist mainly for older firmware or debugging odd boost behaviour. Changing it resets every per-policy governor/EPP value underneath, which is why this row is always applied first and restored last of the non-hot-plug rows.</source>
             <translation>active: frekansı EPP/CPPC belirler (Zen 2 ve sonrasında önerilir); guided: alt sınırı çekirdek, kalanını firmware belirler; passive: eski tip frekans yöneticisi kontrolüdür. Özel bir nedeniniz yoksa active kullanın: guided/passive çoğunlukla eski firmware'ler veya alışılmadık Boost davranışını hata ayıklamak içindir. Modu değiştirmek, altındaki tüm policy'lerin frekans yöneticisi/EPP değerlerini sıfırlar. Bu nedenle bu satır, çekirdekleri çevrimiçi/çevrimdışı değiştirmeyen ayarlar arasında her zaman ilk uygulanır ve en son geri yüklenir.</translation>
         </message>
@@ -16898,6 +16938,66 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
     </context>
     <context>
         <name>OptimizationLabels</name>
+        <message>
+            <source>F2FS 1 · Directory read-ahead</source>
+            <translation>F2FS 1 · Dizin ön okuması</translation>
+        </message>
+        <message>
+            <source>F2FS 1 · Idle time before GC (s)</source>
+            <translation>F2FS 1 · Çöp toplama öncesi boşta kalma (sn)</translation>
+        </message>
+        <message>
+            <source>F2FS 1 · Idle time before discard (s)</source>
+            <translation>F2FS 1 · Discard öncesi boşta kalma (sn)</translation>
+        </message>
+        <message>
+            <source>NVMe 1 · Request merging</source>
+            <translation>NVMe 1 · İstek birleştirme</translation>
+        </message>
+        <message>
+            <source>NVMe 1 · Writeback latency target (µs)</source>
+            <translation>NVMe 1 · Geri yazma gecikme hedefi (µs)</translation>
+        </message>
+        <message>
+            <source>F2FS 2 · Directory read-ahead</source>
+            <translation>F2FS 2 · Dizin ön okuması</translation>
+        </message>
+        <message>
+            <source>F2FS 2 · Idle time before GC (s)</source>
+            <translation>F2FS 2 · Çöp toplama öncesi boşta kalma (sn)</translation>
+        </message>
+        <message>
+            <source>F2FS 2 · Idle time before discard (s)</source>
+            <translation>F2FS 2 · Discard öncesi boşta kalma (sn)</translation>
+        </message>
+        <message>
+            <source>NVMe 2 · Request merging</source>
+            <translation>NVMe 2 · İstek birleştirme</translation>
+        </message>
+        <message>
+            <source>NVMe 2 · Writeback latency target (µs)</source>
+            <translation>NVMe 2 · Geri yazma gecikme hedefi (µs)</translation>
+        </message>
+        <message>
+            <source>inotify event queue limit</source>
+            <translation>inotify olay kuyruğu sınırı</translation>
+        </message>
+        <message>
+            <source>Native AIO request limit</source>
+            <translation>Yerel AIO istek sınırı</translation>
+        </message>
+        <message>
+            <source>TCP receive buffer auto-tuning</source>
+            <translation>TCP alım tamponunu otomatik ayarla</translation>
+        </message>
+        <message>
+            <source>TCP minimum TSO segments</source>
+            <translation>TCP en az TSO segmenti</translation>
+        </message>
+        <message>
+            <source>TCP TSO window divisor</source>
+            <translation>TCP TSO pencere böleni</translation>
+        </message>
         <message>
             <source>amd-pstate mode</source>
             <translation>amd-pstate modu</translation>

@@ -1,5 +1,28 @@
 # Knob envanteri (kalibrasyon ve autotune)
 
+## 16 Aralık 2026 güncellemesi
+
+Güncel kaynakta 306 ayar tanımı var. Aşağıdaki eski envanter tarihsel bir özettir. Bir ayarın görünmesi donanım, çekirdek yapılandırması ve okuma yetkisine bağlıdır. Bu 15 satır elle seçilir. Yerleşik profiller değişmedi. Sayısal aralıklar Centurion sınırlarıdır.
+
+| Sayfa | Anahtar | Değer ve kapsam |
+|---|---|---|
+| Optimize → Storage | `blk.nvme{1,2}.nomerges` | Sürücü başına 0 tam birleştirme, 1 basit denetim, 2 kapalı |
+| Optimize → Storage | `blk.nvme{1,2}.wbt_lat_usec` | Sürücü başına 0–1.000.000 µs, 0 kısıtlamayı kapatır |
+| Kernel Tuning | `fs.inotify.max_queued_events` | Yeni inotify örneklerinde 1.024–262.144 olay |
+| Kernel Tuning | `fs.aio_max_nr` | Linux AIO için 65.536–1.048.576 istek, io_uring kapsam dışı |
+| Network Tuning | `net.tcp_moderate_rcvbuf` | TCP alım tamponunu otomatik büyütme, 0 veya 1 |
+| Network Tuning | `net.tcp_min_tso_segs`, `net.tcp_tso_win_divisor` | 1–64, TCP gönderim gruplarını etkiler |
+| Storage Tuning | `f2fs.fs{1,2}.readdir_ra` | Her F2FS bölümünde dizin okurken inode ön okuması, 0 veya 1 |
+| Storage Tuning | `f2fs.fs{1,2}.gc_idle_interval`, `f2fs.fs{1,2}.discard_idle_interval` | Bölüm başına 1–60 saniye. Discard satırının etkisi arka plan discard desteğine bağlıdır. |
+
+Genel `blk.nomerges` ve `blk.wbt_lat_usec` satırları seçilirse karşılık gelen disk satırları atlanır. NVMe sırası denetleyici seri numarası ve ad alanına göre belirlenir. Linux aygıt numarasına bakarak tahmin etmeyin.
+
+**F2FS profil geçişi.** Eski sıralama `features` gibi genel dizinleri de sayıyordu. Yeni sıralama `free_segments` sunan bağlı örnekleri dizin adına göre sıralar. Eski `f2fs.fs{1,2}.{gc_idle,iostat_enable,min_gc_sleep_time}` ayarları yanlış bölüme yazılmaması için atlanır. İlgili profilleri açın, bölüm adını doğrulayın ve gerekiyorsa `f2fs.fs{1,2}.live.{gc_idle,iostat_enable,gc_min_sleep_time}` satırlarını yeniden seçip kaydedin. Bağlı bölümler veya sıraları değişirse profili yeniden kontrol edin.
+
+**Veri toplama.** `bash lpm-collect.sh --tuning-only -o DIR` var olan dizine `lpm-tuning.tar.gz` yazar. Farklı ölçümler için farklı dizin kullanın. Normal toplama da aynı üç ayar dosyasını içerir. `missing` ve `unavailable` değerlerini sıfır kabul etmeyin. Sayaçları aynı açılıştaki iki ölçümün farkıyla yorumlayın. Paylaşmadan önce arşivi gözden geçirin. Tam toplama, özellikle isteğe bağlı ACPI tabloları, cihaza özgü bilgi içerebilir.
+
+---
+
 Kaynak koddan üretildi (2026-11-01; 2026-11-23: 13 EEVDF feature biti, /sys dökümünden 37 knob ve MC/PKG sched domain satırları eklendi; 2026-11-25: /sys dökümünden 6 knob daha, elle işlendi): `tune::TUNABLES`, `calib::EXCLUDED`, `calib::phases_for`, `calib::dev_key`; autotune sütunu `autotune.rs`'in test dışı kodunda knobun adının geçip geçmediğine göre.
 
 - **Kalibrasyon**: evet = tasarım oturumunda ölçülür (makineye göre atlanma koşulu parantez içinde).

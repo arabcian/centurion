@@ -1891,6 +1891,14 @@ void OptimizeTab::jumpToSetting(const QString &query) {
     showStatus(tr("No setting matched: %1").arg(text));
 }
 
+// The device suffix is live data. Only the static part belongs to the Qt catalogue.
+static QString tuningRowLabel(const QJsonObject &row) {
+    const QString label = row.value("label").toString();
+    const QString base = row.value("base_label").toString();
+    const QString source = !base.isEmpty() && label.startsWith(base) ? base : label;
+    return QCoreApplication::translate("OptimizationLabels", source.toUtf8().constData()) + label.mid(source.size());
+}
+
 void OptimizeTab::buildRows(const QJsonArray &rows) {
     QJsonObject values = collectValues();  // keep the user's edits across a rebuild
     QHash<QString,QString> previousIdentities;
@@ -1912,7 +1920,7 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
         Row r;
         r.key = o.value("key").toString();
         r.group = o.value("group").toString();
-        r.label = QCoreApplication::translate("OptimizationLabels", o.value("label").toString().toUtf8().constData());
+        r.label = tuningRowLabel(o);
         // Per-CCD rows: name the die's role from the live topology.
         static const QRegularExpression ccdKey(QStringLiteral("_ccd(\\d+)$"));  // compiled once, not per row
         if (const auto m = ccdKey.match(r.key); m.hasMatch()) {
@@ -2176,10 +2184,12 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
     const QString oldCurrent = r.current;
     const QString oldEditor = editorValue(r);
     const QString identity = draftidentity::identity(r.key, o.value("draft_identity"));
-    const bool targetChanged = (!r.draftIdentity.isEmpty() || r.touched) && r.draftIdentity != identity;
+    const bool deviceLabel = o.contains("base_label") || r.key.startsWith(QStringLiteral("blk.nvme"));
+    const QString label = deviceLabel ? tuningRowLabel(o) : QString();
+    const bool targetChanged = ((!r.draftIdentity.isEmpty() || r.touched) && r.draftIdentity != identity)
+        || (r.key.startsWith(QStringLiteral("f2fs.")) && !label.isEmpty() && label != r.label);
     r.draftIdentity = identity;
-    if (r.key.startsWith(QStringLiteral("blk.nvme1.")) || r.key.startsWith(QStringLiteral("blk.nvme2."))) {
-        const QString label=QCoreApplication::translate("OptimizationLabels",o.value("label").toString().toUtf8().constData());
+    if (deviceLabel) {
         if (!label.isEmpty() && label!=r.label) { r.label=label; r.name->setText((r.caution || !r.conflict.isEmpty()?QStringLiteral("⚠ "):QString())+label); }
     }
     if (targetChanged) {

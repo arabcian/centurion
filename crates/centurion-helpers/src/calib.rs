@@ -484,6 +484,7 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("btrfs.discard_kbps_limit", "background TRIM pacing: the storage suite never waits for it"),
     ("btrfs.discard_max_size", "background TRIM pacing: the storage suite never waits for it"),
     ("kernel.yield_type", "Project C kernels only: manual"),
+    ("fs.inotify.max_queued_events", "new inotify instances only"), ("fs.aio_max_nr", "system-wide AIO limit"),
     ("fs.inotify.max_user_instances", "a limit, not a cost"), ("fs.inotify.max_user_watches", "a limit, not a cost"),
     ("thp.khp_max_ptes_shared", "khugepaged: minutes"), ("mm.ksm_advisor", "no effect without mergeable memory"),
     ("vm.dirtytime_expire_seconds", "12 h timestamp age: longer than a run, unmeasurable"),

@@ -1,0 +1,66 @@
+"""Exercise the read-only tuning archive and identifier filtering, without root."""
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import unittest
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'lpm-collect.sh'
+
+
+class CollectorTest(unittest.TestCase):
+    def test_restricted_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run(['bash', SCRIPT, '--tuning-only', '-o', tmp],
+                                    capture_output=True, timeout=120)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            path = Path(tmp) / 'lpm-tuning.tar.gz'
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
+            with tarfile.open(path) as archive:
+                files = {m.name: archive.extractfile(m).read() for m in archive if m.isfile()}
+            self.assertEqual(set(files), {'lpm-tuning/' + name for name in (
+                'README.txt', 'collection.txt', 'tuning.tsv', 'tuning-system.txt', 'tuning-network.txt')})
+            lines = files['lpm-tuning/tuning.tsv'].splitlines()
+            self.assertEqual(lines[0], b'path\tstatus\tvalue')
+            self.assertLessEqual(len(lines) - 1, 2048)
+            self.assertIn(b'tuning_records=%d\n' % (len(lines) - 1), files['lpm-tuning/collection.txt'])
+            for row in lines[1:]:
+                field, status, value = row.split(b'\t')
+                self.assertIn(status, (b'missing', b'unavailable', b'read', b'possibly-truncated'))
+                self.assertNotRegex(field, rb'/(address|.*_key|serial|subsysnqn|wwid)$')
+                if status in (b'missing', b'unavailable'):
+                    self.assertFalse(value)
+            for key in (b'fs/inotify/max_queued_events', b'fs/aio-max-nr', b'net/ipv4/tcp_tso_win_divisor'):
+                self.assertIn(b'/proc/sys/' + key + b'\t', files['lpm-tuning/tuning.tsv'])
+
+    def test_incompatible_modes(self):
+        for flag in ('--gpu-active', '--raw-acpi'):
+            result = subprocess.run(['bash', SCRIPT, '--tuning-only', flag], capture_output=True)
+            self.assertEqual(result.returncode, 2)
+
+    def test_privacy_filters(self):
+        source = SCRIPT.read_text()
+        def function(name):
+            start = source.index('\n' + name + '() {')
+            return source[start:source.index('\n}', start)+2] + '\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / 'test.txt'
+            data.write_text('Device Serial Number sensitive\nsn        : sensitive\n'
+                            'subnqn    : sensitive\nUUID: sensitive\n'
+                            '00:11:22:33:44:55\nmodel: keep\n')
+            body = function('interface_status') + function('mask_identifiers') + '''
+D=$1
+for path in /proc/sys/net/{core/netdev_rss_key,ipv4/tcp_fastopen_key} /proc/sys/vm/stat_refresh; do
+    if interface_status "$path"; then exit 1; fi
+done
+interface_status /proc/sys/net/ipv4/tcp_fastopen || exit 1
+mask_identifiers
+'''
+            subprocess.run(['bash', '-c', body, 'test', tmp], check=True)
+            self.assertNotIn('sensitive', data.read_text())
+            self.assertNotIn('00:11:22:33:44:55', data.read_text())
+            self.assertIn('model: keep', data.read_text())
+
+
+if __name__ == '__main__':
+    unittest.main()
