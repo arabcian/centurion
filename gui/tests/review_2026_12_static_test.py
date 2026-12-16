@@ -41,6 +41,29 @@ cosearch, tab = read(src / 'cosearchdialog.cpp'), read(src / 'scenestab.cpp')
 live, health, sampler = read(src / 'reactivelighting.cpp'), read(src / 'healthcenter.cpp'), read(src / 'healthsampler.cpp')
 
 
+def bug01_co_search_lists_only_what_a_tracked_apply_runs():
+    listing = cosearch.split('void CoSearchDialog::loadSettings()', 1)[1].split('QFile f(', 1)[0]
+    assert 'scenes::resolve(*draft)' in listing and 'scenes::trackable(*s)' in listing
+    tracked = scenes.split('bool SceneEngine::applyTracked', 1)[1].split('\n}\n', 1)[0]
+    assert 'trackable(*s)' in tracked and 'if (!whole && !restoring) return false;' in tracked
+    assert 'start(whole ? *s : trackedSubset(*s));' in tracked
+    start = cosearch.split('priorScene_ = scenes::activeScene();', 1)[1].split('guard_->start();', 1)[0]
+    assert 'scenes::trackable(*prior)' in start      # checked before anything changes
+
+
+def bug02_deferred_gpu_follows_its_trigger():
+    fire = scenes.split('void SceneEngine::gpuDeferredFire()', 1)[1].split('void SceneEngine::armVerify()', 1)[0]
+    assert 'deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.paused)' in fire
+    assert '(!auto_.enabled || auto_.paused)' not in fire
+    assert 'gpuDeferTrigger_ = trigger_;' in scenes
+
+
+def bug03_thermal_control_outranks_workload():
+    metrics = studio.split('void SceneEngine::acceptMetrics', 1)[1]
+    assert 'scenepolicy::decide(p, {cpu, gpu, battery, load})' in metrics
+    assert 'p.workloadBaseProfile = base->platformProfile' in metrics
+
+
 CHECKS = [v for k, v in sorted(globals().items()) if k[:3] in ('sec', 'bug', 'rgb') or k[:2] == 'hc']
 for check in CHECKS:
     check()

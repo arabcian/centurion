@@ -77,6 +77,12 @@ struct Auto {
 QString dir();
 bool locked(const QString &name);
 std::optional<Scene> resolve(const Scene &draft, QString *error = nullptr);
+/// What a tracked apply (CO search) can run of a resolved scene: its classic components and the cosmetic
+/// Studio keys (icon, color, osd, seconds). Studio actions, policies, display modes, live effects, layers and
+/// AMD trials need a normal apply.
+Scene trackedSubset(const Scene &resolved);
+/// The whole resolved scene can run as a tracked apply (nothing would be left out by trackedSubset).
+bool trackable(const Scene &resolved);
 QStringList cardOrder();
 bool validName(const QString &name);
 QStringList names();
@@ -135,6 +141,7 @@ public:
     void apply(const QString &name, const QString &trigger = QStringLiteral("manual"));
     // Starts only when idle; no name-based matching or replaceable pending request.
     // Callback reports the main transaction outcome (deferred GPU work is separate).
+    // A scene that is not scenes::trackable is refused, except when `restoring`: then its trackedSubset runs.
     bool applyTracked(const QString &name, std::uint64_t cpuLease,
                       std::function<void(const QString &outcome, bool ok)> done, bool restoring = true);
     /// Dry run: one line per component of what applying `s` would do here, read-only (nothing is written).
@@ -279,6 +286,7 @@ private:
     QString deferGpu_;                                          // set by the running apply's GPU step
     QString gpuDeferProfile_, gpuDeferScene_;
     bool gpuDeferAuto_ = false;
+    QString gpuDeferTrigger_;  // trigger_ of the apply that left the GPU curve pending
     QTimer *gpuDefer_ = nullptr;
 
     scenes::Auto auto_;

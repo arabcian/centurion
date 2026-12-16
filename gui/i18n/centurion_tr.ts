@@ -21084,6 +21084,8 @@ Açık bağlantılar çalışmaya devam eder. Devam edilsin mi?</translation>
     </context>
     <context>
         <name>CoSearchDialog</name>
+        <message><source>The current scene '%1' uses Scene Studio features: after the search only its hardware settings are applied again. Apply it once more to resume its Studio actions and automation.</source><translation>Geçerli sahne '%1' Scene Studio özelliklerini kullanıyor: arama bittikten sonra yalnızca donanım ayarları yeniden uygulanır. Studio eylemleri ve otomasyonunun sürmesi için sahneyi bir kez daha uygulayın.</translation></message>
+        <message><source>The current scene '%1' cannot be loaded: it will not be applied again after the search.</source><translation>Geçerli sahne '%1' yüklenemiyor: arama bittikten sonra yeniden uygulanmayacak.</translation></message>
         <message><source>CO Search README</source><translation>CO Arama Kılavuzu</translation></message>
         <message><source>Read how CO Search works</source><translation>CO Araması'nın nasıl çalıştığını okuyun</translation></message>
         <message><source>Resume benchmark</source><translation>Ölçüme devam et</translation></message>

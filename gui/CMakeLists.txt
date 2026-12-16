@@ -75,7 +75,7 @@ set(CENTURION_GUI_SOURCES
     src/insights.cpp src/insights.h
     src/int64spinbox.cpp src/int64spinbox.h
     src/tray.cpp         src/tray.h
-    src/scenes.cpp       src/scenes.h
+    src/scenes.cpp       src/scenes.h src/scenepolicy.h
     src/scenestab.cpp    src/scenestab.h
     src/bootadvisor.cpp  src/bootadvisor.h
     src/bundle.cpp       src/bundle.h
@@ -513,6 +513,10 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-scenerules-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-scenerules-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME scenerules COMMAND centurion-scenerules-test)
+    add_executable(centurion-scenepolicy-test tests/scenepolicy_test.cpp src/scenepolicy.h)
+    target_link_libraries(centurion-scenepolicy-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-scenepolicy-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME scenepolicy COMMAND centurion-scenepolicy-test)
     add_executable(centurion-tlpprofile-test tests/tlpprofile_test.cpp src/platformprofile.cpp src/platformprofile.h src/profileverify.h)
     target_link_libraries(centurion-tlpprofile-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-tlpprofile-test PRIVATE QT_NO_KEYWORDS)

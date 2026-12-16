@@ -292,29 +292,30 @@ void SceneEngine::acceptMetrics(const QString &generation, double cpu, int gpu, 
     const auto now = clock_.elapsed();
     if (now - lastPolicyMs_ > 6000) dwell_.invalidate();
     lastPolicyMs_ = now;
-    QString action, target;
-    int seconds = 15;
-    const int cpuLimit = std::clamp(policy_.value("cpuLimit").toInt(85),50,100);
-    const int gpuLimit = std::clamp(policy_.value("gpuLimit").toInt(78),45,95);
     const auto live = pp::currentProfile(pp::primaryHandler());
     const auto expected = adaptiveProfile_.isEmpty() ? baseProfile_ : adaptiveProfile_;
     if (!live || expected.isEmpty() || *live != expected || pp::tlpManagesProfile()) {
         dwell_.invalidate(); return;
     }
-    if (policy_.value("adaptive").toBool() && (baseProfile_ == "performance" || baseProfile_ == "balanced-performance")) {
-        if (adaptiveProfile_.isEmpty() && (cpu >= cpuLimit || gpu >= gpuLimit)) {
-            target = "balanced"; action = "thermal adjustment"; seconds = 6;
-        } else if (!adaptiveProfile_.isEmpty() && cpu > 0 && cpu < cpuLimit-6
-                   && (gpu >= 0 ? gpu < gpuLimit-6 : !policy_.value("gpuRequired").toBool())) {
-            target = baseProfile_; action = "thermal adjustment"; seconds = 60;
-        }
+    scenepolicy::Policy p;
+    p.adaptive = policy_.value("adaptive").toBool();
+    p.gpuRequired = policy_.value("gpuRequired").toBool();
+    p.cpuLimit = std::clamp(policy_.value("cpuLimit").toInt(85),50,100);
+    p.gpuLimit = std::clamp(policy_.value("gpuLimit").toInt(78),45,95);
+    p.baseProfile = baseProfile_;
+    p.adaptiveProfile = adaptiveProfile_;
+    p.workloadBase = workloadBase_;
+    p.workloadTarget = workloadTarget_;
+    p.current = current_;
+    // Only needed while thermal control holds the profile down: may the return raise it?
+    if (!adaptiveProfile_.isEmpty() && !workloadBase_.isEmpty()) {
+        const auto draft = scenes::load(workloadBase_);
+        const auto base = draft ? resolve(*draft) : std::nullopt;
+        if (base) p.workloadBaseProfile = base->platformProfile;
     }
-    if (action.isEmpty() && !workloadBase_.isEmpty() && ((load >= 0 && load < 20) || (battery >= 0 && battery <= 20))) {
-        action = "workload restore"; target = workloadBase_; seconds = 60;
-    } else if (action.isEmpty() && workloadBase_.isEmpty() && adaptiveProfile_.isEmpty()
-               && !workloadTarget_.isEmpty() && load > 65 && battery > 20 && current_ != workloadTarget_) {
-        action = "workload enter"; target = workloadTarget_;
-    }
+    const auto decision = scenepolicy::decide(p, {cpu, gpu, battery, load});
+    const QString action = decision.action, target = decision.target;
+    const int seconds = decision.seconds;
     if (action.isEmpty()) { dwell_.invalidate(); return; }
     if (!dwell_.isValid() || dwellKey_ != action + target) {
         dwell_.start(); dwellKey_ = action + target; return;

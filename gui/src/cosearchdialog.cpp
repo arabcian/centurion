@@ -829,8 +829,10 @@ void CoSearchDialog::loadSettings() {
     reloadPresets();
     scene_->addItem(tr("(keep the current settings)"), QString());
     for (const QString &n : scenes::names()) {
-        const auto s = scenes::load(n);
-        if (s && s->cpu.kind != scenes::Choice::Profile) scene_->addItem(n, n);  // a CO profile would replace the trials
+        // Resolved (layers and parents included), and only what a tracked apply runs whole: the same test as applyTracked.
+        const auto draft = scenes::load(n);
+        const auto s = draft ? scenes::resolve(*draft) : std::nullopt;
+        if (s && s->cpu.kind != scenes::Choice::Profile && scenes::trackable(*s)) scene_->addItem(n, n);  // a CO profile would replace the trials
     }
     QFile f(settingsPath());
     if (!f.open(QIODevice::ReadOnly) || f.size() > 65536) return;
@@ -2150,6 +2152,16 @@ void CoSearchDialog::launch() {
     refreshTable();
     updateResultButtons();
     priorScene_ = scenes::activeScene();
+    // Checked before anything changes: how far the scene active now can be put back after the search.
+    if (!priorScene_.isEmpty() && scene_->currentData().toString() != priorScene_) {
+        const auto draft = scenes::load(priorScene_);
+        const auto prior = draft ? scenes::resolve(*draft) : std::nullopt;
+        if (!prior)
+            note(tr("The current scene '%1' cannot be loaded: it will not be applied again after the search.").arg(priorScene_), theme::WARN);
+        else if (!scenes::trackable(*prior))
+            note(tr("The current scene '%1' uses Scene Studio features: after the search only its hardware settings are applied "
+                    "again. Apply it once more to resume its Studio actions and automation.").arg(priorScene_), theme::WARN);
+    }
     guard_->start();
     const auto generation = trialGeneration_;
     auto begin = [this, generation] {

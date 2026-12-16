@@ -1,6 +1,7 @@
 #include "unlock.h"
 #include "amdgputab.h"
 #include "reactivelighting.h"
+#include "scenepolicy.h"
 #include <QSettings>
 #include <QLabel>
 #include <QScreen>
@@ -302,6 +303,16 @@ std::optional<Scene> resolve(const Scene &draft, QString *error) {
     for (const auto &key : draft.studio.keys()) result.studio.insert(key, draft.studio.value(key));
     return result;
 }
+
+Scene trackedSubset(const Scene &resolved) {
+    Scene out = resolved;
+    out.studio = {};
+    for (const auto key : {"icon", "color", "osd", "seconds"})
+        if (resolved.studio.contains(QLatin1String(key))) out.studio.insert(QLatin1String(key), resolved.studio.value(QLatin1String(key)));
+    return out;
+}
+
+bool trackable(const Scene &resolved) { return trackedSubset(resolved).studio == resolved.studio; }
 
 bool save(const Scene &s, QString *err) {
     if (!validName(s.name)) { if (err) *err = "invalid scene name"; return false; }
@@ -1426,13 +1437,15 @@ bool SceneEngine::applyTracked(const QString &name, std::uint64_t cpuLease,
     const auto draft = load(name);
     const auto s = draft ? resolve(*draft) : std::nullopt;
     if (!s) return false;
-    for (const auto &k : s->studio.keys())
-        if (k != "icon" && k != "color" && k != "osd" && k != "seconds") return false;
+    // The search scene must run whole. The scene active before it is restored as far as a tracked apply can:
+    // a search scene is trackable, so it changed nothing the subset leaves out.
+    const bool whole = trackable(*s);
+    if (!whole && !restoring) return false;
     nextAuto_ = false;
     nextTrigger_ = restoring ? QStringLiteral("co-search: restore prior scene") : QStringLiteral("co-search");
     trackedCpuLease_ = cpuLease;
     trackedDone_ = std::move(done);
-    start(*s);
+    start(whole ? *s : trackedSubset(*s));
     return true;
 }
 
@@ -2205,6 +2218,7 @@ void SceneEngine::finish() {
         gpuDeferScene_ = current_;
         gpuDeferTransactionId_ = transactionId_;
         gpuDeferAuto_ = autoApply_;
+        gpuDeferTrigger_ = trigger_;
         gpuDefer_->start(GPU_DEFER_MS);
     }
     if (ruleCompletion) {
@@ -2306,7 +2320,11 @@ void SceneEngine::gpuDeferredFire() {
                                         + QStringLiteral("GPU curve '%1' (%2 s after scene '%3'): %4").arg(name).arg(GPU_DEFER_MS / 1000).arg(scene, m)});
     };
     // Same rule as the remaining steps of an automatic switch: a game that started meanwhile wins.
-    if (gpuDeferAuto_ && (!auto_.enabled || auto_.paused)) { report(true, QStringLiteral("skipped (automatic scenes paused or disabled)")); return; }
+    // Judged by what triggered the apply: a Studio policy (workload, thermal) is not part of automatic switching.
+    if (gpuDeferAuto_ && !scenepolicy::deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.paused)) {
+        report(true, auto_.paused ? QStringLiteral("skipped (automatic scenes paused)") : QStringLiteral("skipped (automatic switching disabled)"));
+        return;
+    }
     if (gpuDeferAuto_ && (gameSessions() > 0 || gameStarting() || gameSceneActive())) { report(true, QStringLiteral("dropped, a game started")); return; }
     if (!nvidiaUsable()) { report(true, QStringLiteral("skipped (NVIDIA dGPU is off)")); return; }
     if (win_->nvidia() && win_->nvidia()->busy()) { report(false, QStringLiteral("the NVIDIA tab is busy; skipped")); return; }
