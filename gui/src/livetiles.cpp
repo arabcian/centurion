@@ -127,6 +127,8 @@ Sparkline *TileGrid::add(QLabel *caption, QLabel *value) {
     v->setSpacing(2);
     value->setProperty("role", "telemetryValue");
     value->setWordWrap(true);
+    // Without a trace the reading gets the spare height: keep it under the caption.
+    value->setAlignment(Qt::AlignLeading | Qt::AlignTop);
     value->setAccessibleDescription(caption->text());
     // Let both labels wrap at the full tile width. Only the plot gets the
     // spare height. Text-only sensors never reserve a strip for an empty plot.

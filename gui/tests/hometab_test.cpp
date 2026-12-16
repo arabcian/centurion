@@ -24,6 +24,7 @@
 #include <QDBusPendingReply>
 #include "../src/experimentalui.h"
 #include "../src/livetiles.h"
+#include <climits>
 #include "../src/telemetryservice.h"
 #include <QApplication>
 #include <QComboBox>
@@ -500,6 +501,104 @@ struct SensorBatchTest {
 struct HomeTabTest {
     using M = sysinfo::PresentationMetric;
     using Phase = HomeTab::LivePhase;
+    // Home → Live Sensors: ten tiles whose readings differ widely in length.
+    // Every width must give the fewest balanced rows, each row flush with both
+    // edges and equally wide tiles, and no reading may be cut off or run into its trace.
+    static void liveTiles() {
+        CHECK((livetiles::rowSizes(10, 5) == QList<int>{5, 5}));
+        CHECK((livetiles::rowSizes(10, 4) == QList<int>{4, 3, 3}));
+        CHECK((livetiles::rowSizes(10, 3) == QList<int>{3, 3, 2, 2}));
+        CHECK((livetiles::rowSizes(10, 2) == QList<int>{2, 2, 2, 2, 2}));
+        CHECK((livetiles::rowSizes(10, 1) == QList<int>(10, 1)));
+        CHECK(livetiles::rowSizes(0, 4).isEmpty());
+
+        const QStringList readings{
+            "72 °C", "88°C  ·  awake", "48 °C", "Fan 1 2450 RPM · Fan 2 2610 RPM · Fan 4 1880 RPM",
+            "NVMe 1 41 °C · NVMe 2 74 °C", "38.2 W", "package 24.5 W", "CCD0 9.1 W · CCD1 7.4 W",
+            "USB-C 1: 100 W PD · USB-C 2: none",
+            "Discharging · 76% · 18.4 W · about 3 h 12 min remaining at the current draw"};
+        livetiles::TileGrid grid;
+        QList<QLabel *> values;
+        QList<livetiles::Sparkline *> sparks;
+        for (int i = 0; i < readings.size(); ++i) {
+            auto *value = new QLabel(readings.at(i));
+            values.append(value);
+            sparks.append(grid.add(new QLabel(QStringLiteral("Sensor %1").arg(i + 1)), value));
+            if (i != 7 && i != 8) for (double v : {40., 42., 45.}) sparks.last()->push(v);  // CCD, USB-C: text only
+        }
+        grid.show();
+        auto settled = [&](int width, int height) {
+            grid.resize(width, height);
+            for (int i = 0; i < 4; ++i) QApplication::processEvents();
+        };
+        auto rows = [&] {
+            QMap<int, QList<QFrame *>> byY;
+            for (auto *v : std::as_const(values)) byY[v->parentWidget()->y()].append(static_cast<QFrame *>(v->parentWidget()));
+            QList<QList<QFrame *>> out;
+            for (auto &r : byY) {
+                std::sort(r.begin(), r.end(), [](QFrame *a, QFrame *b) { return a->x() < b->x(); });
+                out.append(r);
+            }
+            return out;
+        };
+        QSet<int> seen;
+        for (int width = 1700; width >= 330; width -= 7) {
+            settled(width, 900);
+            const auto r = rows();
+            QList<int> sizes;
+            for (const auto &row : r) sizes.append(int(row.size()));
+            CHECK(sizes == livetiles::rowSizes(10, sizes.first()));
+            seen.insert(sizes.first());
+            for (const auto &row : r) {
+                CHECK(row.first()->x() == 0 && row.last()->geometry().right() == grid.width() - 1);
+                int lo = INT_MAX, hi = 0;
+                for (auto *f : row) { lo = std::min(lo, f->width()); hi = std::max(hi, f->width()); }
+                CHECK(hi - lo <= 1);
+            }
+            // The last row reaches the grid's bottom edge: spare height goes to the tiles.
+            if (grid.minimumSizeHint().height() <= grid.height())
+                CHECK(r.last().first()->geometry().bottom() == grid.height() - 1);
+            for (int i = 0; i < values.size(); ++i) {
+                QLabel *value = values.at(i);
+                CHECK(value->heightForWidth(value->width()) <= value->height());
+                // Spare height (text-only tile, hidden trace) must not push the reading
+                // down: it stays directly under the caption, level with its neighbours.
+                if (value->height() > value->heightForWidth(value->width())) CHECK(value->alignment() & Qt::AlignTop);
+                if (sparks.at(i)->isVisible()) {
+                    CHECK(sparks.at(i)->y() >= value->geometry().bottom());
+                    CHECK(sparks.at(i)->width() >= value->width() - 2);
+                }
+            }
+            CHECK(!sparks.at(7)->isVisible() && !sparks.at(8)->isVisible());
+        }
+        CHECK(seen.contains(5) && seen.contains(4) && seen.contains(3) && seen.contains(2));
+
+        // Minimum heights follow the current width only: sweeping back up must
+        // give the same minimums as on the way down, never a stale taller one.
+        auto tallest = [&] {
+            int most = 0;
+            for (auto *v : std::as_const(values)) most = std::max(most, v->parentWidget()->minimumHeight());
+            return most;
+        };
+        QMap<int, int> down;
+        for (int width = 1700; width >= 330; width -= 37) { settled(width, 300); down[width] = tallest(); }
+        int narrowest = 0, widest = INT_MAX;
+        for (int width = 330 + (1700 - 330) % 37; width <= 1700; width += 37) {
+            settled(width, 300);
+            CHECK(tallest() == down.value(width));
+            narrowest = std::max(narrowest, tallest());
+            widest = std::min(widest, tallest());
+        }
+        CHECK(widest < narrowest);
+
+        // A missing reading hides the trace (no stale endpoint); a new one brings it back.
+        sparks.first()->push(std::nullopt);
+        CHECK(sparks.first()->isHidden() && sparks.first()->values_.size() == 3);
+        sparks.first()->push(46.);
+        CHECK(!sparks.first()->isHidden() && sparks.first()->values_.size() == 4);
+        for (int i = 0; i < 70; ++i) sparks.first()->push(i);
+        CHECK(sparks.first()->values_.size() == 60 && sparks.first()->values_.last() == 69.);
+    }
     static void quickPanel() {
         QTemporaryDir root;
         CHECK(root.isValid());
@@ -1645,6 +1744,7 @@ int main(int argc, char **argv) {
     else if (app.arguments().contains("--hwmon-locks")) testHwmonLocks();
     else if (app.arguments().contains("--locks")) testDiscoveryLocks();
     else if (app.arguments().contains("--quick-panel")) HomeTabTest::quickPanel();
+    else if (app.arguments().contains("--live-tiles")) HomeTabTest::liveTiles();
     else if (app.arguments().contains("--sensor-lifetime")) {
         testSensorLifetime();
         sysinfo::testClock += telemetry::Tick(2000); // expire the previous D-Bus snapshot’s empty battery slot
