@@ -998,7 +998,7 @@ void BackupPage::configRestore() {
                         [this, rootFiles](const QJsonObject &u) {
                             if (!u.value("ok").toBool()) { finished(tr("Restoring the user files failed: ") + str(u, "error"), false); return; }
                             for (const QJsonValue &d : u.value("commands_dropped").toArray())
-                                log(tr("scene \"%1\": its Command step was not restored (re-enter it in the scene editor)").arg(d.toString()));
+                                log(tr("scene \"%1\": its Command step and Studio actions were not restored (re-enter them in the scene editor)").arg(d.toString()));
                             finished(tr("Restored %1 user and %2 system file(s).").arg(num(u, "files")).arg(rootFiles), true);
                             QMessageBox ask(QMessageBox::Information, tr("Configuration restored"),
                                             tr("Centurion has to restart to load the restored configuration."),
@@ -1395,14 +1395,25 @@ void BackupPage::showDiff(const QJsonObject &r) {
             for (const QJsonValue &k : keys) {
                 const QJsonObject x = k.toObject();
                 auto val = [](const QJsonValue &v) { return v.isNull() ? tr("(none)") : v.toString(); };
+                // Secrets and scene programs: the helper reports only that they changed (config_diff.rs).
+                if (x.value(QLatin1String("redacted")).toBool()) {
+                    const QString hidden = tr("(hidden)");
+                    leaf(file, {str(x, "key"), x.value(QLatin1String("added")).toBool() ? tr("(none)") : hidden,
+                                x.value(QLatin1String("removed")).toBool() ? tr("(none)") : hidden}, QColor());
+                    continue;
+                }
                 leaf(file, {str(x, "key"), val(x.value(QLatin1String("old"))), val(x.value(QLatin1String("new")))}, QColor());
             }
             const QJsonObject lines = o.value(QLatin1String("lines")).toObject();
-            for (const QJsonValue &l : lines.value(QLatin1String("removed")).toArray()) leaf(file, {QStringLiteral("− ") + l.toString()}, bad);
-            for (const QJsonValue &l : lines.value(QLatin1String("added")).toArray()) leaf(file, {QStringLiteral("+ ") + l.toString()}, ok);
+            auto line = [](const QJsonValue &l) {
+                return l.toString() == QStringLiteral("\u2039redacted\u203a") ? tr("(hidden: may contain a secret)") : l.toString();
+            };
+            for (const QJsonValue &l : lines.value(QLatin1String("removed")).toArray()) leaf(file, {QStringLiteral("− ") + line(l)}, bad);
+            for (const QJsonValue &l : lines.value(QLatin1String("added")).toArray()) leaf(file, {QStringLiteral("+ ") + line(l)}, ok);
             if (num(lines, "more") > 0) leaf(file, {tr("… %n more line(s)", nullptr, int(num(lines, "more")))}, muted);
             if (o.value(QLatin1String("reordered")).toBool()) leaf(file, {tr("same lines, another order")}, muted);
             if (kind == QLatin1String("binary")) leaf(file, {tr("binary file: contents differ")}, muted);
+            if (kind == QLatin1String("redacted")) leaf(file, {tr("contents differ (hidden: may contain a secret)")}, muted);
             if (kind == QLatin1String("packages")) leaf(file, {tr("see \"Packages\" below")}, muted);
             if (!keys.isEmpty()) file->setText(0, file->text(0) + QStringLiteral("  ·  ") + tr("%n key(s)", nullptr, int(keys.size())));
             file->setExpanded(changed.size() <= 40);

@@ -629,6 +629,13 @@ QList<QPair<QString, QString>> ReactiveLighting::sceneModes() const {
     return out;
 }
 
+QString ReactiveLighting::captureInput(const QString &id) {
+    for (const auto &[mode, key] : ModeNames)
+        if (id == QLatin1String(key))
+            return usesScreen(mode) ? QStringLiteral("screen") : usesAudio(mode) ? QStringLiteral("audio") : QString();
+    return {};
+}
+
 bool ReactiveLighting::selectSceneMode(const QString &id, QString *error, int brightness) {
     auto reject = [error](const QString &reason) {
         if (error) *error = reason;

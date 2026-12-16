@@ -1437,18 +1437,27 @@ fn xdg(var: &str, fallback: &str) -> Option<PathBuf> {
 /// Directories under $XDG_CONFIG_HOME that hold Centurion data (the Ryzen tab shares
 /// its profile folder with the standalone Curve Optimizer applet).
 const USER_CONFIG_DIRS: &[&str] = &["centurion", "ryzen-curve-optimizer"];
+/// Permission grants kept under $XDG_CONFIG_HOME, relative to it: the screen-sharing portal's restore token
+/// (gui/src/screenportal.cpp) lets Centurion capture the screen without asking again. It belongs to this login on
+/// this machine: it is never copied into a backup, restored from one or shown in a comparison.
+pub(crate) const USER_CONFIG_PRIVATE: &[&str] = &["centurion/screen-restore-token"];
+
+/// `rel`: a path under $XDG_CONFIG_HOME ("centurion/…"). True for the permission grants above.
+pub(crate) fn private_user_file(rel: &str) -> bool { USER_CONFIG_PRIVATE.contains(&rel) }
 fn config_home() -> Option<PathBuf> { xdg("XDG_CONFIG_HOME", ".config") }
 fn user_state() -> Option<PathBuf> { xdg("XDG_STATE_HOME", ".local/state").map(|p| p.join("centurion")) }
 
 #[derive(Default)]
-struct Copier { files: u64, bytes: u64, skipped: Vec<String>, unread: Vec<PathBuf>, unread_overflow: bool, links: bool }
+struct Copier { files: u64, bytes: u64, skipped: Vec<String>, unread: Vec<PathBuf>, unread_overflow: bool, links: bool,
+                /// Source paths that are left out silently (permission grants, never copied).
+                private: Vec<PathBuf> }
 
 impl Copier {
     /// Copies a file or tree. The path named by the caller is followed if it
     /// is a symlink (/usr/src/linux); links inside a tree are copied as links
     /// (`links`) or left out. Unreadable or oversized entries are listed.
     fn copy(&mut self, src: &Path, dst: &Path, depth: u32) {
-        if crate::distro::PROFILE_SKIP.iter().any(|p| src == Path::new(p)) { return; }
+        if crate::distro::PROFILE_SKIP.iter().any(|p| src == Path::new(p)) || self.private.iter().any(|p| p == src) { return; }
         let md = match if depth == 0 { fs::metadata(src) } else { fs::symlink_metadata(src) } {
             Ok(m) => m,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
@@ -1573,6 +1582,7 @@ fn stage_config(s: &Path, centurion: bool, profile: bool, logs: bool) -> Staged 
     let mut sys = Copier::default();
     if centurion {
         if let Some(c) = config_home() {
+            user.private = USER_CONFIG_PRIVATE.iter().map(|p| c.join(p)).collect();
             for d in USER_CONFIG_DIRS { user.copy(&c.join(d), &s.join("user/config").join(d), 0); }
         }
         if logs { if let Some(c) = user_state() { state.copy(&c, &s.join("user/state/centurion"), 0); } }
@@ -1751,7 +1761,7 @@ pub fn config_preview(req: &Value) -> Value {
             let regular=matches!(m.kind,0|b'0');
             let kind=if regular{"file"}else if m.kind==b'5'{"directory"}else{"link"};
             let scope=if let Some(p)=m.path.strip_prefix("user/config/"){
-                if USER_CONFIG_DIRS.iter().any(|d|p.strip_prefix(*d).is_some_and(|rest|rest.starts_with('/'))){"user_candidate"}else{"not_restored"}
+                if !private_user_file(p)&&USER_CONFIG_DIRS.iter().any(|d|p.strip_prefix(*d).is_some_and(|rest|rest.starts_with('/'))){"user_candidate"}else{"not_restored"}
             }else if let Some(p)=m.path.strip_prefix("system/"){
                 let direct=|prefix:&str,names:&[&str]|p.strip_prefix(prefix).is_some_and(|n|names.contains(&n));
                 let child=|prefix:&str|p.strip_prefix(prefix).is_some_and(|n|!n.is_empty()&&!n.contains('/')&&safe_name(std::ffi::OsStr::new(n)).is_some());
@@ -1883,15 +1893,20 @@ pub fn config_restore_user(req: &Value) -> Value {
         // A scene's "command" step runs a program at the next scene switch: one that arrives from
         // an archive is dropped (the user re-enters it in the scene editor if it is theirs).
         let dropped = strip_scene_commands(&stage.0.join("user/config/centurion/scenes"));
-        let mut c = Copier::default();
+        // An archive made before permission grants were left out may still hold one: it stays out.
+        let mut c = Copier { private: USER_CONFIG_PRIVATE.iter().map(|p| stage.0.join("user/config").join(p)).collect(),
+                             ..Default::default() };
         for d in USER_CONFIG_DIRS { c.copy(&stage.0.join("user/config").join(d), &dst.join(d), 0); }
         Ok(json!({"ok": true, "files": c.files, "dir": dst, "skipped": c.skipped, "commands_dropped": dropped}))
     })();
     r.unwrap_or_else(fail)
 }
 
-/// Removes the "command" field from the staged scene files; returns the scenes that had one.
-/// A scene with a command that cannot be rewritten is removed from the stage, not restored as is.
+/// Scene Studio action hooks: programs the scene engine starts like "command" (gui/src/scenestudio.inc).
+const SCENE_HOOKS: &[&str] = &["before", "after", "exit", "restore", "failure"];
+
+/// Removes the "command" field and the Studio action hooks from the staged scene files; returns the scenes
+/// that had one. A scene with a command that cannot be rewritten is removed from the stage, not restored as is.
 fn strip_scene_commands(dir: &Path) -> Vec<String> {
     let mut out = Vec::new();
     if !fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) { return out; }
@@ -1901,7 +1916,11 @@ fn strip_scene_commands(dir: &Path) -> Vec<String> {
         let Ok(text) = fs::read_to_string(&p) else { let _ = fs::remove_file(&p); continue };
         let Ok(mut v) = serde_json::from_str::<Value>(&text) else { continue };
         let Some(o) = v.as_object_mut() else { continue };
-        if o.remove("command").is_some() {
+        let mut had = o.remove("command").is_some();
+        if let Some(studio) = o.get_mut("studio").and_then(Value::as_object_mut) {
+            for k in SCENE_HOOKS { had |= studio.remove(*k).is_some(); }
+        }
+        if had {
             let ok = serde_json::to_vec_pretty(&v).ok().is_some_and(|b| fs::write(&p, b).is_ok());
             if !ok { let _ = fs::remove_file(&p); }
             out.push(e.file_name().to_string_lossy().trim_end_matches(".json").to_owned());
@@ -2541,9 +2560,14 @@ mod tests {
         std::env::set_var("XDG_CONFIG_HOME", base.join("cfg"));
         let dest_s = dest.to_str().unwrap();
         fs::write(cfg.join("gpu.json"), r#"{"gpu":{"offset":-30},"keep":1}"#).unwrap();
+        fs::write(cfg.join("screen-restore-token"), "portal-token-a").unwrap();
         let a = config_backup(&json!({"dest_dir": dest_s, "include_profile": false, "tag": "a"}));
         assert_eq!(a["ok"], true, "{a}");
         let archive = Path::new(a["archive"].as_str().unwrap());
+        // The portal's permission grant never enters a backup.
+        let listing = Command::new("tar").arg("-tzf").arg(archive).output().unwrap();
+        assert!(!String::from_utf8_lossy(&listing.stdout).contains("screen-restore-token"));
+        assert!(String::from_utf8_lossy(&listing.stdout).contains("user/config/centurion/gpu.json"));
         assert_eq!(fs::metadata(archive).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(!fs::read_dir(&dest).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with(".centurion-archive-")));
         std::thread::sleep(Duration::from_millis(1100));  // "created" has whole seconds
@@ -2575,10 +2599,37 @@ mod tests {
         check_gpu(&r, "-30", "-25");
         // Against what is here now.
         fs::write(cfg.join("gpu.json"), r#"{"gpu":{"offset":-20},"keep":1}"#).unwrap();
+        fs::write(cfg.join("screen-restore-token"), "portal-token-b").unwrap();
         let c = config_diff(&json!({"a": b["archive"], "b": "current"}));
         assert_eq!(c["ok"], true, "{c}");
         assert_eq!(c["b"]["current"], true);
         check_gpu(&c, "-25", "-20");
+        assert!(!c.to_string().contains("screen-restore-token") && !c.to_string().contains("portal-token"), "{c}");
+        // A restore leaves the current grant alone.
+        let r = config_restore_user(&json!({"archive": a["archive"]}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(fs::read_to_string(cfg.join("screen-restore-token")).unwrap(), "portal-token-b");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn restore_strips_scene_programs_and_skips_old_grants() {
+        let base = std::env::temp_dir().join(format!("centurion-strip-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let dir = base.join("user/config/centurion/scenes");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("A.json"), r#"{"name":"A","studio":{"after":"x","icon":"I","effect":"screen"}}"#).unwrap();
+        fs::write(dir.join("B.json"), r#"{"name":"B","studio":{"icon":"I"}}"#).unwrap();
+        assert_eq!(strip_scene_commands(&dir), vec!["A".to_string()]);
+        let a: Value = serde_json::from_str(&fs::read_to_string(dir.join("A.json")).unwrap()).unwrap();
+        assert_eq!(a["studio"], json!({"icon": "I", "effect": "screen"}));
+        // An old archive's grant is skipped by the restore's copier.
+        fs::write(base.join("user/config/centurion/screen-restore-token"), "old").unwrap();
+        let dst = base.join("dst");
+        let mut c = Copier { private: USER_CONFIG_PRIVATE.iter().map(|p| base.join("user/config").join(p)).collect(), ..Default::default() };
+        c.copy(&base.join("user/config/centurion"), &dst.join("centurion"), 0);
+        assert!(dst.join("centurion/scenes/A.json").exists() && !dst.join("centurion/screen-restore-token").exists());
+        assert!(private_user_file("centurion/screen-restore-token") && !private_user_file("centurion/scenes.json"));
         let _ = fs::remove_dir_all(&base);
     }
 

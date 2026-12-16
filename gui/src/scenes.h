@@ -194,6 +194,7 @@ private:
     void acceptMetrics(const QString &generation, double cpu, int gpu, int battery, int load);
     void commitStudio(const QString &previous, bool success);
     void enqueueHook(const QString &phase, const QString &command);
+    void launchCommand(const QString &command, QJsonObject request, bool gameBlocks, Done done);
     void enqueueChecks(const scenes::Scene &scene, QString before);
     using Step = std::function<void(Done)>;
 

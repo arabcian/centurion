@@ -2119,15 +2119,9 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     if (has(PlanStep::Command)) {
         // Same approval as the values root writes: the command line is approved when the user applies the scene
         // from the unlocked window; automatic applies run it only if that exact line was approved before.
+        // Like the remaining steps, a game blocks it only during an automatic or tracked apply.
         addStep("Command", [this, cmd = s.command](Done done) {
-            QStringList argv = QProcess::splitCommand(cmd);
-            if (argv.isEmpty()) { done(false, "empty command"); return; }
-            helper("tune-helper", {{"op", "scene_command"}, {"command", cmd}}, [argv, done](bool ok, const QString &m) mutable {
-                if (!ok) { done(false, "command not approved: " + m); return; }
-                const QString prog = argv.takeFirst();
-                consolelog::detached(prog, argv);
-                done(QProcess::startDetached(prog, argv), QStringLiteral("user command launch"));
-            });
+            launchCommand(cmd, {}, autoApply_ || trackedDone_, std::move(done));
         });
     }
 

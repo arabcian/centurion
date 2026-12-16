@@ -9794,6 +9794,9 @@ Ayrıntılar için Sağlık → dGPU gücü.</translation>
 </context>
     <context>
         <name>BackupPage</name>
+        <message><source>contents differ (hidden: may contain a secret)</source><translation>içerik farklı (gizli: gizli bilgi içerebilir)</translation></message>
+        <message><source>(hidden: may contain a secret)</source><translation>(gizli: gizli bilgi içerebilir)</translation></message>
+        <message><source>(hidden)</source><translation>(gizli)</translation></message>
         <message><source>Folder</source><translation>Klasör</translation></message>
         <message><source>Folder for configuration backups</source><translation>Yapılandırma yedeklerinin klasörü</translation></message>
         <message><source>Open folder</source><translation>Klasörü aç</translation></message>
@@ -10935,8 +10938,8 @@ Yazılmakta olan arşiv, klasördeki eski backup-* imajları ve kullanımda olan
             <translation>Kullanıcı dosyaları geri yüklenemedi: </translation>
         </message>
         <message>
-            <source>scene "%1": its Command step was not restored (re-enter it in the scene editor)</source>
-            <translation>“%1” sahnesinin Komut adımı geri yüklenmedi. Adımı sahne düzenleyicisinde yeniden girin.</translation>
+            <source>scene "%1": its Command step and Studio actions were not restored (re-enter them in the scene editor)</source>
+            <translation>“%1” sahnesinin Komut adımı ve Studio eylemleri geri yüklenmedi. Bunları sahne düzenleyicisinde yeniden girin.</translation>
         </message>
         <message>
             <source>Restored %1 user and %2 system file(s).</source>

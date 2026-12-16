@@ -3,6 +3,7 @@
 #include "inteltab.h"
 #include "optimizetab.h"
 #include "privileged.h"
+#include "reactivelighting.h"
 #include "ryzentab.h"
 #include "scenes.h"
 #include "sysinfo.h"
@@ -192,6 +193,35 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
         keepCommands = cb.clickedButton() == withCmd;
     }
 
+    // A live lighting effect that captures the screen or system audio starts screen sharing or a playback monitor
+    // whenever the scene is applied. Imported ones are named and kept only when the user says so; the portal
+    // permission already granted on this machine is not touched either way.
+    QStringList captures;
+    for (const Entry &e : entries)
+        if (QLatin1String(e.cat.key) == QLatin1String("scenes") && !(e.exists && !replace)) {
+            const QString id = e.obj.value("studio").toObject().value("effect").toString();
+            const QString input = ReactiveLighting::captureInput(id);
+            if (!input.isEmpty())
+                captures << QStringLiteral("%1:  %2 (%3)").arg(e.name, id,
+                                input == QLatin1String("screen") ? QStringLiteral("captures the screen") : QStringLiteral("listens to system audio"));
+        }
+    bool keepCaptures = true;
+    if (!captures.isEmpty()) {
+        QMessageBox cb(QMessageBox::Warning, "Import settings",
+                       QStringLiteral("%1 scene(s) in this bundle start a live lighting effect that captures the screen "
+                                      "or listens to system audio when the scene is applied:").arg(captures.size()),
+                       QMessageBox::NoButton, parent);
+        cb.setInformativeText("Without them, these scenes leave live lighting as it is.");
+        cb.setDetailedText(captures.join('\n'));
+        QPushButton *strip = cb.addButton("Import without capture effects", QMessageBox::AcceptRole);
+        QPushButton *withCapture = cb.addButton("Import with capture effects", QMessageBox::DestructiveRole);
+        cb.addButton(QMessageBox::Cancel);
+        cb.setDefaultButton(strip);
+        cb.exec();
+        if (cb.clickedButton() != strip && cb.clickedButton() != withCapture) { done({}); return; }
+        keepCaptures = cb.clickedButton() == withCapture;
+    }
+
     if (!unlock::Manager::instance().canWrite(session)) { done("Import failed: the window was locked."); return; }
 
     int written = 0, skipped = 0, failed = 0;
@@ -206,6 +236,8 @@ void importFrom(const QString &path, QWidget *parent, std::function<void(const Q
             // Imported automatic actions require local opt-in.
             studio.remove("workload");
             studio.remove("adaptive");
+            if (!keepCaptures && !ReactiveLighting::captureInput(studio.value("effect").toString()).isEmpty())
+                studio.remove("effect");
             if (!keepCommands) {
                 obj.remove("command");
                 for (const auto key : {"before", "after", "failure", "exit", "restore"}) studio.remove(key);

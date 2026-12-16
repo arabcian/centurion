@@ -29,6 +29,8 @@ public:
     /// refused, the effect resumes when the user unlocks keyboard lighting.
     void restoreSaved();
     QList<QPair<QString, QString>> sceneModes() const;
+    /// What a scene effect id captures: "screen" (screen sharing), "audio" (system playback), or empty.
+    static QString captureInput(const QString &id);
     bool selectSceneMode(const QString &id, QString *error = nullptr, int brightness = -1);
 
     Q_SIGNAL void failed(const QString &error);

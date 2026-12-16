@@ -1,6 +1,6 @@
 //! Configuration comparisons. The staged files live as long as their index.
-use super::{abs_file, config_home, extract_limited, fail, has_section, is_root, mkdtemp, read_manifest,
-            stage_config, stamp, tool, Scratch, MAX_FILE, MAX_UNPACK_BYTES, MAX_UNPACK_MEMBERS};
+use super::{abs_file, config_home, extract_limited, fail, has_section, is_root, mkdtemp, private_user_file, read_manifest,
+            stage_config, stamp, tool, Scratch, MAX_FILE, MAX_UNPACK_BYTES, MAX_UNPACK_MEMBERS, SCENE_HOOKS};
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +15,8 @@ const DIFF_MAX: usize = 200;
 /// Lines shown per changed text file, each way.
 const LINES_MAX: usize = 40;
 const TEXT_MAX: usize = 256 << 10;
+/// Stands for a changed text line that may hold a secret (has_secret_word); the GUI shows it as hidden.
+const REDACTED_LINE: &str = "\u{2039}redacted\u{203a}";
 /// Not compared: logs (they change all the time) and generated profile facts that differ on every boot.
 const DIFF_SKIP: &[&str] = &["user/state/", "system/var/log/", "system-profile/mounts.txt", "system-profile/swaps.txt",
                              "system-profile/modules.txt", "system-profile/running-kernel-config.gz"];
@@ -128,7 +130,9 @@ fn compare(req: &Value) -> Result<Value, String> {
         Some(other) => (other.index(&tar, profile)?, other.info()),
         None => (Index::live(profile)?, json!({"current": true, "created": stamp().iso, "name": "current"})),
     };
-    let skip = |k: &String| DIFF_SKIP.iter().any(|s| k.starts_with(s));
+    // Permission grants (an archive made before they were left out may hold one) are not compared at all.
+    let skip = |k: &String| DIFF_SKIP.iter().any(|s| k.starts_with(s))
+        || k.strip_prefix("user/config/").is_some_and(private_user_file);
     let ignored = left.files.keys().chain(right.files.keys()).filter(|k| skip(k)).collect::<BTreeSet<_>>().len();
     left.files.retain(|k, _| !skip(k));
     right.files.retain(|k, _| !skip(k));
@@ -230,7 +234,9 @@ fn compare_files(a: &Files, b: &Files, prefixes: &BTreeSet<String>, profile: boo
             changed.push(|| json!({"path": k, "kind": "packages", "keys": []}));
         } else if let (Some((kind, x)), Some((_, y))) = (keys_of(k, &old), keys_of(k, &new)) {
             if x == y { same += 1; continue; }
-            changed.push(|| json!({"path": k, "kind": kind, "keys": key_changes(&x, &y)}));
+            changed.push(|| json!({"path": k, "kind": kind, "keys": key_changes(k, &x, &y)}));
+        } else if sensitive_file(k) {
+            changed.push(|| json!({"path": k, "kind": "redacted", "keys": []}));
         } else {
             changed.push(|| text_change(k, &old, &new));
         }
@@ -290,7 +296,10 @@ fn line_changes(a: &str, b: &str) -> Value {
         for l in t.lines() {
             if let Some(n) = extra.get_mut(l).filter(|n| **n > 0) {
                 *n -= 1;
-                if out.len() < LINES_MAX { out.push(l.chars().take(200).collect::<String>()); }
+                if out.len() < LINES_MAX {
+                    // A changed line that may hold a secret is counted, not shown.
+                    out.push(if has_secret_word(l) { REDACTED_LINE.to_owned() } else { l.chars().take(200).collect::<String>() });
+                }
                 else { more += 1; }
             }
         }
@@ -378,12 +387,41 @@ fn join_key(prefix: &str, k: &str) -> String {
     if prefix.is_empty() { k.to_owned() } else { format!("{prefix}.{k}") }
 }
 
+/// Words that mark a value as a secret: in a key's last part, in a file's name or in a text line.
+const SECRET_WORDS: &[&str] = &["token", "secret", "password", "passwd", "passphrase", "credential", "apikey", "api_key",
+                                "api-key", "auth", "cookie", "psk", "private_key", "private-key"];
+
+fn has_secret_word(text: &str) -> bool {
+    let t = text.to_ascii_lowercase();
+    SECRET_WORDS.iter().any(|w| t.contains(w))
+}
+
+/// A file whose whole contents are a secret (by its name): only "changed" is reported.
+fn sensitive_file(path: &str) -> bool {
+    path.rsplit('/').next().is_some_and(has_secret_word)
+}
+
+/// A value that is shown as "changed" only: credentials and tokens by their key, and in scene files the programs
+/// a scene starts (its "command" and Studio action hooks), whose arguments can carry secrets.
+fn sensitive_key(path: &str, key: &str) -> bool {
+    let last = key.rsplit('.').next().unwrap_or(key);
+    let last = last.split('[').next().unwrap_or(last);
+    if has_secret_word(last) || sensitive_file(path) { return true; }
+    let scene = path.contains("/centurion/scenes/") && path.ends_with(".json");
+    scene && (key == "command" || key.strip_prefix("studio.").is_some_and(|h| SCENE_HOOKS.contains(&h)))
+}
+
 /// The keys whose value differs (a missing key counts as null), values cut to keep the report readable.
-fn key_changes(a: &BTreeMap<String, String>, b: &BTreeMap<String, String>) -> Vec<Value> {
+/// Sensitive values (sensitive_key) are left out: the row only says that they changed.
+fn key_changes(path: &str, a: &BTreeMap<String, String>, b: &BTreeMap<String, String>) -> Vec<Value> {
     let keys: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
     keys.into_iter().filter(|k| a.get(*k) != b.get(*k)).take(DIFF_MAX)
-        .map(|k| json!({"key": k, "old": a.get(k).map(|v| v.chars().take(160).collect::<String>()),
-                        "new": b.get(k).map(|v| v.chars().take(160).collect::<String>())}))
+        .map(|k| if sensitive_key(path, k) {
+            json!({"key": k, "redacted": true, "added": !a.contains_key(k), "removed": !b.contains_key(k)})
+        } else {
+            json!({"key": k, "old": a.get(k).map(|v| v.chars().take(160).collect::<String>()),
+                   "new": b.get(k).map(|v| v.chars().take(160).collect::<String>())})
+        })
         .collect()
 }
 
@@ -519,6 +557,33 @@ mod tests {
     }
 
     #[test]
+    fn diff_masks_secrets_and_scene_programs() {
+        let scene = "user/config/centurion/scenes/Work.json";
+        let a = files(&[(scene, r#"{"command":"tool --token=abc","studio":{"before":"x --pw 1","icon":"A"}}"#),
+                        ("system-profile/root/etc/environment", "PATH=/bin\nAPI_TOKEN=s3cr3t-old\n"),
+                        ("user/config/centurion/notes.txt", "plain\npassword: hunter2\n"),
+                        ("user/config/centurion/some-token", "aaa\n")]);
+        let b = files(&[(scene, r#"{"command":"tool --token=xyz","studio":{"before":"x --pw 2","icon":"B"}}"#),
+                        ("system-profile/root/etc/environment", "PATH=/bin\nAPI_TOKEN=s3cr3t-new\n"),
+                        ("user/config/centurion/notes.txt", "plain\npassword: swordfish\n"),
+                        ("user/config/centurion/some-token", "bbb\n")]);
+        let d = diff_files(&a, &b).unwrap();
+        let text = d.to_string();
+        for secret in ["abc", "xyz", "--pw", "s3cr3t", "hunter2", "swordfish", "aaa", "bbb"] {
+            assert!(!text.contains(secret), "{secret} leaked: {text}");
+        }
+        let row = |p: &str| d["changed"].as_array().unwrap().iter().find(|r| r["path"] == p).cloned().unwrap();
+        assert_eq!(row(scene)["keys"], json!([
+            {"key": "command", "redacted": true, "added": false, "removed": false},
+            {"key": "studio.before", "redacted": true, "added": false, "removed": false},
+            {"key": "studio.icon", "old": "\"A\"", "new": "\"B\""}]));
+        assert_eq!(row("system-profile/root/etc/environment")["keys"],
+                   json!([{"key": "API_TOKEN", "redacted": true, "added": false, "removed": false}]));
+        assert_eq!(row("user/config/centurion/notes.txt")["lines"]["added"], json!([REDACTED_LINE]));
+        assert_eq!(row("user/config/centurion/some-token"), json!({"path": "user/config/centurion/some-token", "kind": "redacted", "keys": []}));
+    }
+
+    #[test]
     fn diff_ignores_reformatting() {
         let a = files(&[("system/etc/centurion/a.json", "{\"x\":1}")]);
         let b = files(&[("system/etc/centurion/a.json", "{\n  \"x\": 1\n}\n")]);
@@ -566,7 +631,7 @@ mod tests {
     fn ini_keys_by_section() {
         let a = keys_of("x.ini", b"[gpu]\n# note\nclock = 1\n").unwrap().1;
         let b = keys_of("x.ini", b"[gpu]\nclock=2\n[cpu]\nvolt=3\n").unwrap().1;
-        let keys: Vec<Value> = key_changes(&a, &b);
+        let keys: Vec<Value> = key_changes("x.ini", &a, &b);
         assert_eq!(keys.len(), 2);
         assert_eq!(keys[0]["key"], "cpu.volt");
         assert_eq!(keys[1]["key"], "gpu.clock");

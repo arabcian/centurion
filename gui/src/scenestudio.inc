@@ -22,6 +22,26 @@ static QList<QStringList> panelActions(const Scene &s) {
     return actions;
 }
 
+// The one launch path for the Command step and the Studio hooks. Root approves the exact line first; the
+// approval round trip can outlast a takeover by another scene or a game, so ownership is checked again right
+// before the program starts. `gameBlocks`: a running game also stops the launch.
+void SceneEngine::launchCommand(const QString &cmd, QJsonObject req, bool gameBlocks, Done done) {
+    auto argv = QProcess::splitCommand(cmd);
+    if (argv.isEmpty()) { done(false, "empty command"); return; }
+    req.insert("op", "scene_command");
+    req.insert("command", cmd);
+    helper("tune-helper", req, [this, argv, gameBlocks, id = transactionId_, done](bool ok, const QString &m) mutable {
+        if (!ok) { done(false, "command not approved: " + m); return; }
+        if (transactionId_ != id || readObject(stateFile()).value("scene_generation").toString() != id
+            || (gameBlocks && (gameSessions() || gameStarting() || gameSceneActive()))) {
+            done(false, "scene ownership changed before launch; command not started"); return;
+        }
+        const auto program = argv.takeFirst();
+        consolelog::detached(program, argv);
+        done(QProcess::startDetached(program, argv), "user command launch");
+    });
+}
+
 void SceneEngine::enqueueHook(const QString &phase, const QString &cmd) {
     if (cmd.trimmed().isEmpty()) return;
     addStep("Hook · " + phase, [this, cmd, phase](Done done) {
@@ -30,19 +50,8 @@ void SceneEngine::enqueueHook(const QString &phase, const QString &cmd) {
             done(true, "condition not met");
             return;
         }
-        auto argv = QProcess::splitCommand(cmd);
-        if (argv.isEmpty()) { done(false, "empty action"); return; }
         // An outgoing scene cannot acquire a fresh approval by switching to another one.
-        helper("tune-helper", {{"op","scene_command"},{"command",cmd},{"approve",approveSteps_ && phase != "exit"}},
-               [this, argv, done](bool ok, const QString &) mutable {
-            if (!ok || readObject(stateFile()).value("scene_generation").toString() != transactionId_
-                || gameSessions() || gameStarting() || gameSceneActive()) {
-                done(false, "action unapproved or ownership changed"); return;
-            }
-            const auto program = argv.takeFirst();
-            consolelog::detached(program, argv);
-            done(QProcess::startDetached(program, argv), "user command launch");
-        });
+        launchCommand(cmd, {{"approve", approveSteps_ && phase != "exit"}}, true, std::move(done));
     });
 }
 
