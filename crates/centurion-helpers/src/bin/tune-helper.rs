@@ -288,7 +288,7 @@ impl State {
                 m.iter().map(|(p, stamp)| (PathBuf::from(p), stamp.clone())).collect()
             }
         };
-        Ok(State {
+        let mut st = State {
             baseline,
             storage_stamps,
             sessions,
@@ -305,7 +305,25 @@ impl State {
                     Some((key.to_owned(), PathBuf::from(e[1].as_str()?), e[2].as_str()?.to_owned()))
                 }).take(MAX_BASELINE).collect()).unwrap_or_default(),
             }),
-        })
+        };
+        st.adopt_legacy_controller_stamps();
+        Ok(st)
+    }
+
+    /// Helpers before storage-target binding recorded the per-controller APST row without an identity
+    /// stamp. Such an entry can come only from that older helper (this one never records it unstamped),
+    /// so it adopts the controller's current identity once, as the older helper would have restored it
+    /// to the same file. Without this the original could not be restored until the next reboot.
+    fn adopt_legacy_controller_stamps(&mut self) {
+        let legacy: Vec<(String, PathBuf)> = self.baseline.iter()
+            .chain(self.game.iter().flat_map(|g| g.prev.iter()))
+            .filter(|(key, path, _)| !self.storage_stamps.contains_key(path)
+                && tune::find(key).is_some_and(|t| matches!(t.target, tune::Target::NvmeControllerLatency(_))))
+            .map(|(key, path, _)| (key.clone(), path.clone())).collect();
+        for (key, path) in legacy {
+            let Some(t) = tune::find(&key) else { continue };
+            if let Some(stamp) = tune::storage_stamp(t, &path) { self.storage_stamps.insert(path, stamp); }
+        }
     }
 
     fn save(&self) -> Result<(), String> {
@@ -558,7 +576,7 @@ fn last_writes<'a>(checks: &'a [Readback], results: &mut [Value]) -> Vec<&'a Rea
 enum StorageReview { Live, Preset, Boot }
 
 /// Validate selected slots against the reviewed values before any preset
-/// restoration. Skip legacy unbound rows and boot targets unavailable at boot.
+/// restoration. Skip legacy unbound rows, expired session targets and boot targets unavailable at boot.
 fn storage_preflight(values: &mut Map<String, Value>, targets: &Value, review: StorageReview)
     -> Result<(StorageStamps, Vec<String>), String>
 {
@@ -589,9 +607,12 @@ fn storage_preflight(values: &mut Map<String, Value>, targets: &Value, review: S
             }),
             _ => None,
         };
+        // A session-scoped target expires with its boot or mount by design: skip and report it like an
+        // unbound row. A changed device-scoped target still stops the whole apply.
+        let expired = review == StorageReview::Preset && expected.starts_with("session-");
         if let Some((path, stamp)) = matched {
             stamps.insert(path, stamp);
-        } else if review == StorageReview::Boot {
+        } else if review == StorageReview::Boot || expired {
             omitted.push(key.clone());
         } else {
             return Err(format!("{key}: storage target unavailable or changed; review the profile and select the intended device"));
