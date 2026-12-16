@@ -2118,8 +2118,12 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         if (!live) { done(false, tr("This keyboard has no live lighting backend.")); return; }
         QString error;
         if (!live->selectSceneMode(id, &error, brightness)) { done(false, error); return; }
-        done(true, id == "off" ? tr("Live lighting stop requested")
-                               : tr("Effect requested; stream authorization and startup are asynchronous"));
+        if (id == "off") { done(true, tr("Live lighting stop requested")); return; }
+        if (live->streamingMode() == id) { done(true, tr("Effect streaming")); return; }
+        // Authorization and startup are asynchronous: pending now, streaming or failed later (watchLiveEffect).
+        watchLiveEffect(id);
+        stepDisposition_ = QStringLiteral("deferred_pending");
+        done(true, tr("Effect requested; waiting for the stream to start"));
     });
     if (s.studio.contains("mode") && studioMode(s).isEmpty())
         addStep("Display mode", [](Done done){ done(false,"invalid display mode"); });
@@ -2301,6 +2305,41 @@ void SceneEngine::finish() {
         return;
     }
     if (ok_ && published && trigger_ != "thermal adjustment") armVerify();
+}
+
+// The Reactive step of transaction `transactionId_` is pending until the stream starts or fails. Its final state
+// goes to the Execution Log under that transaction; a failure after the transaction finished is reported like a
+// deferred GPU failure. Lighting never triggers power recovery (addLightingStep).
+void SceneEngine::watchLiveEffect(const QString &id) {
+    auto *live = win_->reactiveLighting();
+    endLiveWatch(QStringLiteral("deferred_superseded"), tr("A newer scene requested live lighting"));
+    liveTransaction_ = transactionId_;
+    liveScene_ = current_;
+    liveEffect_ = id;
+    liveStarted_ = connect(live, &ReactiveLighting::streaming, this, [this](const QString &mode) {
+        if (mode == liveEffect_) endLiveWatch(QStringLiteral("deferred_returned_unverified"), tr("Streaming"));
+        else endLiveWatch(QStringLiteral("deferred_superseded"), tr("Another live effect replaced it"));
+    });
+    liveFailed_ = connect(live, &ReactiveLighting::failed, this, [this, live](const QString &error) {
+        // The stream being replaced can report its own end; the requested effect is then still on its way.
+        if (live->requestedMode() == liveEffect_) return;
+        endLiveWatch(QStringLiteral("deferred_failed"), error);
+    });
+}
+
+void SceneEngine::endLiveWatch(const QString &state, const QString &detail) {
+    if (liveTransaction_.isEmpty()) return;
+    disconnect(liveStarted_);
+    disconnect(liveFailed_);
+    const QString id = std::exchange(liveTransaction_, QString());
+    const bool running = busy_ && transactionId_ == id;
+    if (transactionId_ == id) summary_.record("Reactive", state.toStdString(), detail.toStdString());
+    Q_EMIT transactionState(id, liveScene_, QStringLiteral("Reactive"), state, detail);
+    if (state != QLatin1String("deferred_failed")) return;
+    const QString line = QStringLiteral("✗ ") + tr("Live lighting of scene '%1': %2").arg(liveScene_, detail);
+    // Still running: the failure joins this transaction's result, as a synchronous lighting failure would.
+    if (running) { ok_ = false; log_ << line; }
+    else Q_EMIT finished(QString(), false, {line});
 }
 
 void SceneEngine::gpuDeferredFire() {

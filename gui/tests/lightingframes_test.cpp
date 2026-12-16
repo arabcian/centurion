@@ -541,4 +541,22 @@ int main() {
                       lampColor(screenFrame(lamps, image, LiveMode::Screen, nullptr, 0), 3)) > 120,
           "a uniform picture spans distinct colours across the keyboard");
 
+    // RGB-02: brightness scaling in one pass, the same bytes as decoding, scaling and encoding again.
+    {
+        const QByteArray frame = QByteArray("ff8000017f10ABCDEF") + '\n';
+        QByteArray out;
+        for (int b = 0; b <= 9; ++b) {
+            auto rgb = QByteArray::fromHex(frame);
+            for (char &c : rgb) c = static_cast<char>((static_cast<unsigned char>(c) * b + 9 / 2) / 9);
+            scaleFrame(frame, b, 9, out);
+            check(out == rgb.toHex() + '\n', "scaled frame matches the decoded reference");
+        }
+        const auto *before = out.constData();
+        scaleFrame(frame, 5, 9, out);
+        check(out.constData() == before, "the output buffer is reused between frames");
+        scaleFrame(QByteArray("ff80zz") + '\n', 5, 9, out);
+        check(out.isEmpty(), "a malformed frame is refused");
+        scaleFrame(QByteArray("ff8") + '\n', 5, 9, out);
+        check(out.isEmpty(), "an odd number of digits is refused");
+    }
 }

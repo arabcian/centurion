@@ -1019,6 +1019,28 @@ QHash<int, QRgb> rearOnlyOverlay(const LampLayout &layout, QRgb letters, QRgb wa
     return out;
 }
 
+void scaleFrame(const QByteArray &frame, int brightness, int full, QByteArray &out) {
+    auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    static constexpr char digits[] = "0123456789abcdef";
+    const qsizetype n = frame.endsWith('\n') ? frame.size() - 1 : frame.size();
+    out.resize(n + 1);
+    char *to = out.data();
+    for (qsizetype i = 0; i + 1 < n; i += 2) {
+        const int hi = nibble(frame[i]), lo = nibble(frame[i + 1]);
+        if (hi < 0 || lo < 0) { out.clear(); return; }
+        const int value = ((hi << 4 | lo) * brightness + full / 2) / full;
+        to[i] = digits[value >> 4];
+        to[i + 1] = digits[value & 15];
+    }
+    if (n % 2) { out.clear(); return; }
+    to[n] = '\n';
+}
+
 void overlay(QByteArray &frame, const QHash<int, QRgb> &colors) {
     for (auto it = colors.cbegin(); it != colors.cend(); ++it) {
         if (it.key() < 0 || (it.key() + 1) * 6 > frame.size() - 1) continue;

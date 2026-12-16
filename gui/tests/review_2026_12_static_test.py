@@ -83,6 +83,23 @@ def bug07_rolled_back_reflects_recovery():
     assert '{"rolled_back", recovery == QLatin1String("full")}' in scenes and '{"recovery", recovery}' in scenes
 
 
+def rgb01_live_effect_result_reaches_its_transaction():
+    step = scenes.split('addLightingStep("Reactive"', 1)[1].split('});', 1)[0]
+    assert 'watchLiveEffect(id);' in step and 'stepDisposition_ = QStringLiteral("deferred_pending");' in step
+    assert 'Q_EMIT streaming(id)' in live
+
+
+def rgb02_brightness_scaling_without_reencoding():
+    submit = live.split('bool ReactiveLighting::submitFrame', 1)[1].split('void ReactiveLighting::stop', 1)[0]
+    assert 'lighting::scaleFrame(' in submit and 'fromHex' not in submit and 'toHex' not in submit
+
+
+def rgb03_brightness_saved_with_the_effect():
+    remember = live.split('void ReactiveLighting::remember', 1)[1].split('void ReactiveLighting::start', 1)[0]
+    assert 'SavedBrightnessKey' in remember
+    assert 'restoreStart_ ? savedBrightness_ : -1' in live
+
+
 CHECKS = [v for k, v in sorted(globals().items()) if k[:3] in ('sec', 'bug', 'rgb') or k[:2] == 'hc']
 for check in CHECKS:
     check()

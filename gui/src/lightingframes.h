@@ -105,6 +105,10 @@ QVector<int> rearStripLamps(const LampLayout &layout);
 /// (other keys, the front strip) off. The rear strip keeps the effect. Empty without a rear strip.
 QHash<int, QRgb> rearOnlyOverlay(const LampLayout &layout, QRgb letters, QRgb wasd);
 
+/// An encoded frame (six hex digits per lamp, then a newline) with every channel scaled by brightness / full,
+/// rounded, written into `out` in one pass. `out` keeps its capacity between frames: no per-frame allocation
+/// once it has grown, no decode to bytes and re-encode. A malformed frame gives an empty `out`.
+void scaleFrame(const QByteArray &frame, int brightness, int full, QByteArray &out);
 /// Replaces the given lamps (index → colour) in an encoded frame, through the same LED drive curve.
 void overlay(QByteArray &frame, const QHash<int, QRgb> &colors);
 /// The colours an encoded frame sends to each lamp.

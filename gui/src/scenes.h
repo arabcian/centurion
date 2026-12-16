@@ -246,6 +246,10 @@ private:
     bool rulePending_ = false, rulePendingRestore_ = false;
     int ruleReads_ = 0;
     void gpuDeferredFire();
+    void watchLiveEffect(const QString &id);
+    void endLiveWatch(const QString &state, const QString &detail);
+    QString liveTransaction_, liveScene_, liveEffect_;  // the Reactive step waiting for its stream
+    QMetaObject::Connection liveStarted_, liveFailed_;
     void helper(const QString &name, const QJsonObject &req, Done done,
                 std::function<QString(const QJsonObject &)> describe = {}, std::uint64_t cpuLease = 0);
 

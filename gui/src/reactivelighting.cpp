@@ -64,6 +64,8 @@ constexpr auto LayoutKey = "lighting/lamp_layout";
 constexpr auto LiveAreaKey = "lighting/live_area", LettersKey = "lighting/live_letters", WasdKey = "lighting/live_wasd";
 
 constexpr auto SavedModeKey = "lighting/live_mode";
+/// A scene's stream brightness (0-8) saved with the effect it set; absent = full brightness.
+constexpr auto SavedBrightnessKey = "lighting/live_brightness";
 constexpr std::pair<lighting::LiveMode, const char *> ModeNames[] = {
     {lighting::LiveMode::Off, "off"}, {lighting::LiveMode::Audio, "audio"}, {lighting::LiveMode::Screen, "screen"},
     {lighting::LiveMode::BassBloom, "bass-bloom"}, {lighting::LiveMode::ScreenEdge, "screen-edge"},
@@ -171,7 +173,9 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
             return;
         }
         --restoreAttempts_;
+        restoreStart_ = true;
         start(saved_);
+        restoreStart_ = false;
     });
     connect(&access_, &LightingAccess::changed, this, [this] {
         if (!access_.granted()) {
@@ -283,6 +287,8 @@ bool ReactiveLighting::awaitPortalCheck(Mode mode, bool choice, bool fromScene) 
             // The running effect and the saved choice stay as they are.
             if (!probeChoice_) restoreAttempts_ = 0;
             status_ = tr("Screen capture on Wayland needs the GStreamer PipeWire plugin (pipewiresrc).");
+            // A scene's request ends here: report it like a stream that failed to start.
+            if (std::exchange(probeScene_, false)) Q_EMIT failed(status_);
             Q_EMIT changed();
             return;
         }
@@ -613,6 +619,11 @@ void ReactiveLighting::restoreSaved() {
                                      [&](const auto &entry) { return name == QLatin1String(entry.second); });
     if (saved == std::end(ModeNames) || saved->first == Mode::Off || mode_ != Mode::Off) return;
     saved_ = saved->first;
+    // The brightness the effect last streamed with comes back with it. A scene applied at login selects its own
+    // effect afterwards (select() cancels this pending restore, or replaces the restored stream): the scene wins.
+    bool ok = false;
+    const int brightness = guiSettings().value(QLatin1String(SavedBrightnessKey)).toInt(&ok);
+    savedBrightness_ = ok && brightness >= 0 && brightness < lighting::MAX_BRIGHTNESS ? brightness : -1;
     restoreAttempts_ = RestoreRetries + 1;
     // No unlock needed: only the stream is authorized (startHelper). Where pkexec refuses it, the effect
     // waits for the unlock (the helper's finished handler).
@@ -627,6 +638,21 @@ QList<QPair<QString, QString>> ReactiveLighting::sceneModes() const {
         for (const auto &[value, key] : ModeNames)
             if (value == mode) out.append(qMakePair(QString::fromLatin1(key), label));
     return out;
+}
+
+QString ReactiveLighting::streamingMode() const {
+    if (mode_ == Mode::Off || layout_.lamps.isEmpty()) return {};
+    for (const auto &[mode, key] : ModeNames)
+        if (mode == mode_) return QString::fromLatin1(key);
+    return {};
+}
+
+QString ReactiveLighting::requestedMode() const {
+    const Mode mode = pending_ != Mode::Off ? pending_ : probeFor_ != Mode::Off ? probeFor_ : mode_;
+    if (mode == Mode::Off) return {};
+    for (const auto &[value, key] : ModeNames)
+        if (value == mode) return QString::fromLatin1(key);
+    return {};
 }
 
 QString ReactiveLighting::captureInput(const QString &id) {
@@ -713,7 +739,13 @@ void ReactiveLighting::startPending() {
 void ReactiveLighting::remember(Mode mode) {
     const auto *entry = std::find_if(std::begin(ModeNames), std::end(ModeNames),
                                      [mode](const auto &named) { return named.first == mode; });
-    if (entry != std::end(ModeNames)) guiSettings().setValue(QLatin1String(SavedModeKey), QLatin1String(entry->second));
+    if (entry == std::end(ModeNames)) return;
+    auto settings = guiSettings();
+    settings.setValue(QLatin1String(SavedModeKey), QLatin1String(entry->second));
+    // Saved together, so a restart restores the effect as it last streamed (a scene's dimmed stream included).
+    if (mode != Mode::Off && streamBrightness_ >= 0 && streamBrightness_ < lighting::MAX_BRIGHTNESS)
+        settings.setValue(QLatin1String(SavedBrightnessKey), streamBrightness_);
+    else settings.remove(QLatin1String(SavedBrightnessKey));
 }
 
 void ReactiveLighting::start(Mode mode, bool fromScene) {
@@ -725,7 +757,7 @@ void ReactiveLighting::start(Mode mode, bool fromScene) {
     // Launch restore and scene selection can use stream-only authorization.
     if ((!access_.granted() && restoreAttempts_ <= 0 && !fromScene) || simulationguard::active.load()
         || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
-    const int brightness = fromScene ? requestedBrightness_ : -1;
+    const int brightness = fromScene ? requestedBrightness_ : restoreStart_ ? savedBrightness_ : -1;
     if (mode_ != Mode::Off || stopping()) {
         if (!stopping() && streamBrightness_ != brightness) {
             streamBrightness_ = brightness;
@@ -888,6 +920,7 @@ void ReactiveLighting::readHelper() {
                 status_.clear();
                 if (usesScreen(mode_)) captureScreen();
                 Q_EMIT changed();
+                if (const QString id = streamingMode(); !id.isEmpty()) Q_EMIT streaming(id);
             }
         }
     }
@@ -1021,22 +1054,20 @@ bool ReactiveLighting::submitFrame(const QByteArray &source) {
     if (helper_->state() != QProcess::Running || helper_->bytesToWrite() != 0) return false;
     // Frames contain six hex digits per lamp and a final newline. Scale
     // encoded RGB only, without touching the controller's stored brightness.
-    QByteArray frame = source;
-    if (streamBrightness_ >= 0 && streamBrightness_ < lighting::MAX_BRIGHTNESS) {
-        auto rgb = QByteArray::fromHex(source);
-        constexpr int full = lighting::MAX_BRIGHTNESS;
-        for (char &channel : rgb) {
-            const auto value = static_cast<unsigned char>(channel);
-            channel = static_cast<char>((value * streamBrightness_ + full / 2) / full);
-        }
-        frame = rgb.toHex();
-        frame.append('\n');
+    // One pass into a buffer that keeps its capacity (lighting::scaleFrame).
+    const bool scaled = streamBrightness_ >= 0 && streamBrightness_ < lighting::MAX_BRIGHTNESS;
+    if (scaled) {
+        lighting::scaleFrame(source, streamBrightness_, lighting::MAX_BRIGHTNESS, scaled_);
+        if (scaled_.isEmpty()) return false;
     }
+    const QByteArray &frame = scaled ? scaled_ : source;
     if (frame == previousFrame_) return true;
     if (helper_->write(frame) == frame.size()) {
-        previousFrame_ = frame;
+        // Swapped, not copied: the scaled buffer then holds the older frame's storage for the next one.
+        if (scaled) previousFrame_.swap(scaled_);
+        else previousFrame_ = source;
         Q_EMIT frameShown();
-        if (mode_ == Mode::ResourceReactive) resource_->shown(frame);
+        if (mode_ == Mode::ResourceReactive) resource_->shown(previousFrame_);
         return true;
     }
     return false;

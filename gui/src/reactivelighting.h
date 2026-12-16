@@ -33,7 +33,14 @@ public:
     static QString captureInput(const QString &id);
     bool selectSceneMode(const QString &id, QString *error = nullptr, int brightness = -1);
 
+    /// The effect a running stream shows (a sceneModes() id), empty while none streams.
+    QString streamingMode() const;
+    /// The effect on its way (waiting for the running one to stop, for the capture check, or starting), else empty.
+    QString requestedMode() const;
+
     Q_SIGNAL void failed(const QString &error);
+    /// A stream started and reached the keyboard; `id` is its sceneModes() id.
+    Q_SIGNAL void streaming(const QString &id);
 
 private:
     using Mode = lighting::LiveMode;
@@ -100,6 +107,7 @@ private:
     /// The layout the preview draws: the running stream's, else the last one seen.
     lighting::LampLayout previewLayout_;
     QByteArray reply_, pcm_, previousFrame_;
+    QByteArray scaled_;  // the brightness-scaled frame, reused (submitFrame)
     QImage captured_;
     QString status_;
     Mode mode_ = Mode::Off;
@@ -110,6 +118,9 @@ private:
     // Keep the active gain unchanged during a Wayland probe or input switch.
     int requestedBrightness_ = -1;
     int streamBrightness_ = -1;
+    /// The stream brightness saved with the effect (remember) and used by the launch restore; -1 = full.
+    int savedBrightness_ = -1;
+    bool restoreStart_ = false;  // start() runs for the launch restore
     int restoreAttempts_ = 0;
     /// GStreamer's pipewiresrc, which the Wayland portal client needs: checked once, without blocking, before
     /// the first screen effect replaces anything. `probeFor_` is the effect waiting for it (Off once another

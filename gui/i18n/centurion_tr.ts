@@ -31261,6 +31261,12 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <name>SceneEngine</name>
         <message><source>✗ Workload scene applied only partly; Return applies '%1' again</source><translation>✗ Yük sahnesi yalnızca kısmen uygulandı; Return düğmesi '%1' sahnesini yeniden uygular</translation></message>
         <message><source>✗ Automatic return to '%1' did not complete; Return tries again</source><translation>✗ '%1' sahnesine otomatik dönüş tamamlanamadı; Return düğmesi yeniden dener</translation></message>
+        <message><source>Streaming</source><translation>Akışta</translation></message>
+        <message><source>Live lighting of scene '%1': %2</source><translation>'%1' sahnesinin canlı aydınlatması: %2</translation></message>
+        <message><source>Effect streaming</source><translation>Efekt akışta</translation></message>
+        <message><source>Effect requested; waiting for the stream to start</source><translation>Efekt istendi; akışın başlaması bekleniyor</translation></message>
+        <message><source>Another live effect replaced it</source><translation>Yerini başka bir canlı efekt aldı</translation></message>
+        <message><source>A newer scene requested live lighting</source><translation>Daha yeni bir sahne canlı aydınlatma istedi</translation></message>
         <message><source>Unlock Centurion to change a saved scene.</source><translation>Kayıtlı bir sahneyi değiştirmek için Centurion kilidini açın.</translation></message>
         <message><source>Preset '%1' needs approval. Apply the scene once from the unlocked window.</source><translation>'%1' hazır ayarının onaylanması gerekiyor. Kilidi açıp sahneyi bir kez uygulayın.</translation></message>
         <message>
