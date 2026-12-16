@@ -4190,9 +4190,9 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     if (!unlock::Manager::instance().canWrite(session)) return;
     // What is saved is what the tab now holds (the user may have edited rows
     // while the report was open), plus the autotune record and summary.
-    const auto values = collectValues();
-    QJsonObject p{{"values", values}, {"run", collectRun()}, {"summary", preset.value("summary")}, {"autotune", preset.value("autotune")},
-                  {"storage_targets", selectedStorage(values)}};
+    const auto current = collectValues();
+    QJsonObject p{{"values", current}, {"run", collectRun()}, {"summary", preset.value("summary")}, {"autotune", preset.value("autotune")},
+                  {"storage_targets", selectedStorage(current)}};
     QString err;
     if (!writeUserPreset(name, p, &err)) { QMessageBox::critical(this, tr("Save preset"), err); return; }
     loadedPreset_ = name;
