@@ -73,7 +73,7 @@ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
         });
     }
     if (s.fanFullSpeed >= 0) addStep("Fan readback", [this, want = s.fanFullSpeed](Done done) {
-        privileged::runUntilExit(privileged::helperPath("legion-profile-helper"), {{"fan_fullspeed","get"}}, this,
+        privileged::runUntilExit(privileged::helperPath("legion-profile-helper"), QJsonObject{{"fan_fullspeed", "get"}}, this,
             [want,done](const privileged::Result &r) {
                 const auto on = r.json.value("on");
                 bool match = r.ok() && on.isBool() && on.toBool() == bool(want);
