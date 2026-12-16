@@ -200,6 +200,7 @@ private:
     void applyScene(const QString &name, const QString &trigger, const QString &expectedGeneration = {});
     void start(const scenes::Scene &s, const QString &expectedGeneration = {});
     void addStep(const QString &what, Step step);
+    void addLightingStep(const QString &what, Step step);
     void emitStep(const QString &step, const QString &state, const QString &detail = {});
     void next();
     void finish();
@@ -241,7 +242,7 @@ private:
                 std::function<QString(const QJsonObject &)> describe = {}, std::uint64_t cpuLease = 0);
 
     MainWindow *win_;
-    struct TransactionStep { QString name; Step apply; };
+    struct TransactionStep { QString name; Step apply; bool canTriggerRecovery = true; };
     QList<TransactionStep> steps_;
     QString priorScene_;
     QStringList log_;
@@ -257,6 +258,7 @@ private:
     QString transactionId_, gpuDeferTransactionId_, lastOutcome_;
     QString stepDisposition_;
     bool incomplete_ = false;
+    bool recoveryNeeded_ = false;
     int deferredInFlight_ = 0;
     bool startupPending_ = false;  // login scene waiting for the first readable power source
     bool loginAfterCalibration_ = false;

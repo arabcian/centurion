@@ -29,7 +29,7 @@ public:
     /// refused, the effect resumes when the user unlocks keyboard lighting.
     void restoreSaved();
     QList<QPair<QString, QString>> sceneModes() const;
-    bool selectSceneMode(const QString &id, QString *error = nullptr);
+    bool selectSceneMode(const QString &id, QString *error = nullptr, int brightness = -1);
 
     Q_SIGNAL void failed(const QString &error);
 
@@ -105,6 +105,9 @@ private:
     /// An effect that needs another input than the running one: started once the running one has stopped.
     Mode pending_ = Mode::Off;
     bool pendingScene_ = false;
+    // Keep the active gain unchanged during a Wayland probe or input switch.
+    int requestedBrightness_ = -1;
+    int streamBrightness_ = -1;
     int restoreAttempts_ = 0;
     /// GStreamer's pipewiresrc, which the Wayland portal client needs: checked once, without blocking, before
     /// the first screen effect replaces anything. `probeFor_` is the effect waiting for it (Off once another

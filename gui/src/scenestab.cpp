@@ -345,7 +345,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         ll->addWidget(lightProfile_, 1);
         ll->addWidget(lightBright_, 1);
         addRow(tr("Keyboard lighting"), lh, "A lighting profile of the keyboard controller (edit them in the Lighting tab) "
-                                        "and its brightness. Off turns the backlight off.");
+                                        "and its brightness. With a live effect, brightness scales only the stream (0 = dark, 9 = full). Stored profiles require lighting access.");
     }
     if (lighting::zone4Present()) {
         zone4Label_ = new QLabel;
@@ -555,7 +555,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
                 return QDateTime::fromString(a.time, Qt::ISODate) < QDateTime::fromString(b.time, Qt::ISODate);
             });
             for(const auto &e:events) {
-                const bool routine = e.state=="running" || e.state=="returned_ok" || e.state=="deferred_running" || e.state=="restoring" || e.state=="restore_returned_ok";
+                const bool routine = e.state=="not_needed" || e.state=="running" || e.state=="returned_ok" || e.state=="deferred_running" || e.state=="restoring" || e.state=="restore_returned_ok";
                 if(!all->isChecked() && routine) continue;
                 auto *group=groups.value(e.id,nullptr);
                 if(!group){group=new QTreeWidgetItem(tree,{e.time + QStringLiteral("  ·  ") + e.scene}); group->setToolTip(0,e.id); group->setData(0,Qt::UserRole,e.id); groups.insert(e.id,group);}
@@ -1637,6 +1637,7 @@ void SceneTabState::updateLastApply(const QString &scene) {
     QStringList rows;
     for (const auto &c : sum.items()) {
         const auto b = bucket(c.state);
+        if (c.state == "not_needed") continue;
         const char *color = b == Bucket::Applied ? theme::OK : b == Bucket::Failed ? theme::DANGER : theme::WARN;
         const QString mark = b == Bucket::Applied ? QStringLiteral("✓") : b == Bucket::Failed ? QStringLiteral("✗")
                            : b == Bucket::Deferred ? QStringLiteral("⏳") : QStringLiteral("–");

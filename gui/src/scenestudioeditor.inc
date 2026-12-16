@@ -101,7 +101,7 @@ void ScenesTab::editStudio() {
         append->setCurrentIndex(0);
     });
 
-    auto *devices = page(tr("Devices"),tr("AMD GPU requires manual Apply and confirmation on the AMD GPU page. Live effects use the existing lighting permissions and effect settings. Mode overrides refresh rate."));
+    auto *devices = page(tr("Devices"),tr("AMD GPU requires manual Apply and confirmation on the AMD GPU page. Live effects use stream authorization. Keyboard brightness scales the live effect only. Mode overrides refresh rate."));
     choice(devices,"amd",tr("AMD GPU trial"),win_->amdgpu() ? win_->amdgpu()->savedProfileNames() : QStringList{});
     QStringList ids; QMap<QString,QString> labels;
     if (win_->reactiveLighting()) for (const auto &pair : win_->reactiveLighting()->sceneModes()) {
@@ -125,7 +125,7 @@ void ScenesTab::editStudio() {
     field(actions,"failure",tr("On failure"));
     field(actions,"exit",tr("On exit"));
     field(actions,"restore",tr("On restore"));
-    check(actions,"recover",tr("Recover power profile and brightness on failure if still owned"));
+    check(actions,"recover",tr("Restore power profile and screen brightness on failure (except lighting errors)"));
     auto *rules = page(tr("Adaptive"),tr("On AC, step from Performance or Balanced Performance to Balanced after 6 s above either limit. Restore after 60 s below both limits by 6 °C. Pausing Scenes also pauses these rules."));
     check(rules,"adaptive",tr("Enable temperature control"));
     number(rules,"cpuLimit",tr("CPU limit (°C)"),50,100,85);

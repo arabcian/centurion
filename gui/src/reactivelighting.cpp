@@ -1,4 +1,5 @@
 #include "reactivelighting.h"
+#include "lighting.h"
 #include "consolelog.h"
 #include "lampcanvas.h"
 #include "lightingaccess.h"
@@ -628,7 +629,7 @@ QList<QPair<QString, QString>> ReactiveLighting::sceneModes() const {
     return out;
 }
 
-bool ReactiveLighting::selectSceneMode(const QString &id, QString *error) {
+bool ReactiveLighting::selectSceneMode(const QString &id, QString *error, int brightness) {
     auto reject = [error](const QString &reason) {
         if (error) *error = reason;
         return false;
@@ -643,6 +644,7 @@ bool ReactiveLighting::selectSceneMode(const QString &id, QString *error) {
                                           : tr("Screen capture support is unavailable."));
         if (mode != Mode::Off && mode != mode_ && privileged::pkexecPath().isEmpty())
             return reject(tr("Live lighting requires pkexec to authorize the keyboard stream."));
+        requestedBrightness_ = std::clamp(brightness, -1, lighting::MAX_BRIGHTNESS);
         select(mode, true);
         return true;
     }
@@ -716,7 +718,12 @@ void ReactiveLighting::start(Mode mode, bool fromScene) {
     // Launch restore and scene selection can use stream-only authorization.
     if ((!access_.granted() && restoreAttempts_ <= 0 && !fromScene) || simulationguard::active.load()
         || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
+    const int brightness = fromScene ? requestedBrightness_ : -1;
     if (mode_ != Mode::Off || stopping()) {
+        if (!stopping() && streamBrightness_ != brightness) {
+            streamBrightness_ = brightness;
+            screenDirty_ = true;
+        }
         const bool sameInput = (usesAudio(mode_) && usesAudio(mode)) || (usesScreen(mode_) && usesScreen(mode));
         if (!stopping() && mode != mode_ && sameInput && modeAvailable(mode)) {
             screenDirty_ = true;
@@ -748,6 +755,7 @@ void ReactiveLighting::start(Mode mode, bool fromScene) {
         return;
     }
     paletteClock_.start();
+    streamBrightness_ = brightness;
     mode_ = mode;
     restoreStream_ = !access_.granted();
     streamSession_ = 0;
@@ -1000,11 +1008,24 @@ void ReactiveLighting::renderScreen() {
 
 // The helper shows the newest frame at the controller's pace and drops older ones, so a frame is
 // written whenever the pipe is drained. The previews draw exactly the frame the keyboard was sent.
-bool ReactiveLighting::submitFrame(const QByteArray &frame) {
+bool ReactiveLighting::submitFrame(const QByteArray &source) {
     if (!userStream_ && !access_.granted()) return false;
-    if (frame.isEmpty()) return false;
-    if (frame == previousFrame_) return true;
+    if (source.isEmpty()) return false;
     if (helper_->state() != QProcess::Running || helper_->bytesToWrite() != 0) return false;
+    // Frames contain six hex digits per lamp and a final newline. Scale
+    // encoded RGB only, without touching the controller's stored brightness.
+    QByteArray frame = source;
+    if (streamBrightness_ >= 0 && streamBrightness_ < lighting::MAX_BRIGHTNESS) {
+        auto rgb = QByteArray::fromHex(source);
+        constexpr int full = lighting::MAX_BRIGHTNESS;
+        for (char &channel : rgb) {
+            const auto value = static_cast<unsigned char>(channel);
+            channel = static_cast<char>((value * streamBrightness_ + full / 2) / full);
+        }
+        frame = rgb.toHex();
+        frame.append('\n');
+    }
+    if (frame == previousFrame_) return true;
     if (helper_->write(frame) == frame.size()) {
         previousFrame_ = frame;
         Q_EMIT frameShown();

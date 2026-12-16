@@ -158,7 +158,9 @@ Spectrum saves the keyboard layout after the first successful read. Later visits
 Use **Enable administrator rights** in the Lighting tab or under **Keyboard Lighting** in the tray to change built-in profiles, brightness, colours or live effects. Closing the main window releases the rights. A grant from the tray expires one minute after the menu closes. When lighting locks, a live effect stops and the controller returns to its stored effect.
 In the desktop app, **Scenes → Scene options → Devices → Live effect** can switch or stop a live effect while keyboard lighting is locked. Starting a new stream uses the same polkit authorization as launch restore. Screen effects still require desktop capture permission. The scene log records the request. Check Lighting for the running effect or an authorization error.
 
-Stored RGB profiles, keyboard brightness and 4-zone writes still require an enabled lighting session. Leave those fields unchanged for a live-only scene. Locked RGB steps are reported separately and other scene steps still run.
+When a live effect is selected, the keyboard brightness field scales the stream only. Level 9 sends full output, lower levels dim the effect and 0 sends black. Leave the keyboard profile at **Unchanged** for a live-only scene. Choosing a stored profile, changing brightness without an active effect selected in the scene, or writing 4-zone settings still requires an unlocked lighting session.
+
+**Scene options → Actions** can request the previous power profile and screen brightness after a failed step. Lighting errors alone and skipped steps do not trigger recovery or cancel the deferred GPU curve. **Recovery withheld** gives the reason Centurion avoided a write. A failed restore request still reports an error.
 
 1. Pick one of the 6 hardware **profiles**.
 2. Select keys: click, drag, Ctrl / Shift to add.

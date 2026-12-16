@@ -116,13 +116,28 @@ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
         enqueueHook("restore", s.studio.value("restore").toString());
     if (s.studio.value("recover").toBool() && !before.isEmpty() && !s.platformProfile.isEmpty() && before != s.platformProfile)
         addStep("Power recovery", [this,before,want=s.platformProfile](Done done) {
-            if (ok_ && !incomplete_) { done(true,"not needed"); return; }
+            if (!recoveryNeeded_) { stepDisposition_ = "not_needed"; done(true,{}); return; }
             deferGpu_.clear();
             expectedProfile_.clear();
             auto h = pp::primaryHandler();
-            if (gameSessions() || gameStarting() || gameSceneActive() || calibrationHold() || privileged::coSearchActive()
-                || pp::currentProfile(h) != want || pp::tlpManagesProfile() || !pp::VALID_PROFILES.contains(before)) {
-                done(false,"ownership changed or restore unsafe"); return;
+            const auto current = pp::currentProfile(h);
+            if (current == before) {
+                stepDisposition_ = "not_needed";
+                done(true,tr("Previous power profile is already active"));
+                return;
+            }
+            QString reason;
+            if (gameSessions() || gameStarting() || gameSceneActive()) reason = tr("Game owns the power profile");
+            else if (calibrationHold()) reason = tr("Calibration is active");
+            else if (privileged::coSearchActive()) reason = tr("Curve search is active");
+            else if (!current || current->isEmpty()) reason = tr("Cannot read the current power profile");
+            else if (*current != want) reason = tr("Profile changed externally to %1 (expected %2)").arg(*current,want);
+            else if (pp::tlpManagesProfile()) reason = tr("TLP manages the power profile");
+            else if (!pp::VALID_PROFILES.contains(before)) reason = tr("Unrecognized previous profile: %1").arg(before);
+            if (!reason.isEmpty()) {
+                stepDisposition_ = "recovery_held";
+                done(true,reason);
+                return;
             }
             QJsonObject req{{"profile",before},{"expect",want}};
             if (h) req["handler"] = h->node;
@@ -134,16 +149,26 @@ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
         });
     if (s.studio.value("recover").toBool() && s.screenBrightness > 0)
         addStep("Brightness recovery", [this,want=s.screenBrightness](Done done) {
-            if ((ok_ && !incomplete_) || previousBrightness_ == want) { done(true,"not needed"); return; }
+            if (!recoveryNeeded_ || previousBrightness_ == want) {
+                stepDisposition_ = "not_needed"; done(true,{}); return;
+            }
             if (previousBrightness_ < 1 || previousBrightness_ > 100 || brightnessDevice_.isEmpty()) {
-                done(false,"no restore point"); return;
+                stepDisposition_ = "recovery_held"; done(true,tr("No brightness restore point")); return;
             }
             userhelper::runProgram(displayTool(), {"brightness"}, {}, this, [this,want,done](const QJsonObject &r) {
-                if (gameSessions() || gameStarting() || gameSceneActive() || calibrationHold() ||
-                    readObject(stateFile()).value("scene_generation").toString() != transactionId_ ||
-                    !r.value("ok").toBool() || r.value("device").toString() != brightnessDevice_ ||
-                    std::abs(r.value("percent").toInt(-100)-want) > 1) {
-                    done(false,"brightness or ownership changed"); return;
+                QString reason;
+                if (gameSessions() || gameStarting() || gameSceneActive()) reason = tr("Game is active");
+                else if (calibrationHold()) reason = tr("Calibration is active");
+                else if (privileged::coSearchActive()) reason = tr("Curve search is active");
+                else if (readObject(stateFile()).value("scene_generation").toString() != transactionId_)
+                    reason = tr("Another scene has taken over");
+                else if (!r.value("ok").toBool()) reason = tr("Cannot read screen brightness");
+                else if (r.value("device").toString() != brightnessDevice_) reason = tr("Backlight device changed");
+                else if (std::abs(r.value("percent").toInt(-100)-want) > 1) reason = tr("Screen brightness changed externally");
+                if (!reason.isEmpty()) {
+                    stepDisposition_ = "recovery_held";
+                    done(true,reason);
+                    return;
                 }
                 userhelper::runProgram(displayTool(), {"set-brightness",QString::number(previousBrightness_)}, {}, this,
                     [done](const QJsonObject &reply) { done(reply.value("ok").toBool(),"restore request"); },30000);

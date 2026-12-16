@@ -82,6 +82,8 @@ namespace scenes {
 QString outcomeLabel(const QString &state) {
     if (state == "started") return QCoreApplication::translate("SceneEngine", "Started");
     if (state == "running") return QCoreApplication::translate("SceneEngine", "Running");
+    if (state == "recovery_held") return QCoreApplication::translate("SceneEngine","Recovery withheld");
+    if (state == "not_needed") return QCoreApplication::translate("SceneEngine","Not needed");
     if (state == "verified") return QCoreApplication::translate("SceneEngine","Confirmed by readback");
     if (state == "returned_ok" || state == "returned_unverified") return QCoreApplication::translate("SceneEngine", "Helper returned success; independent verification unavailable");
     if (state == "partial") return QCoreApplication::translate("SceneEngine", "Partial or skipped changes");
@@ -1455,6 +1457,11 @@ void SceneEngine::addStep(const QString &what, Step step) {
     steps_.append({what, std::move(step)});
 }
 
+void SceneEngine::addLightingStep(const QString &what, Step step) {
+    // Keep lighting errors visible without undoing power, display or deferred GPU work.
+    steps_.append({what, std::move(step), false});
+}
+
 void SceneEngine::helper(const QString &name, const QJsonObject &req, Done done,
                          std::function<QString(const QJsonObject &)> describe, std::uint64_t cpuLease) {
     auto callback = [this, done, describe](const privileged::Result &r) {
@@ -1526,10 +1533,15 @@ void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done
     done(false, "no CPU curve backend for this CPU");
 }
 
+static bool usesLiveLighting(const Scene &s) {
+    const auto id = s.studio.value("effect").toString();
+    return !id.isEmpty() && id != "off";
+}
+
 static std::vector<sceneplan::Step> requestedSteps(const Scene &s, sceneplan::Cpu cpu) {
     return sceneplan::steps({s.fanFullSpeed >= 0, !s.platformProfile.isEmpty(), !s.firmware.isEmpty(),
         s.cpu.kind != Choice::Unchanged, s.gpu.kind != Choice::Unchanged, s.tuning.kind != Choice::Unchanged,
-        s.fanTable.size() == 10, s.lightProfile >= 0 || s.lightBrightness >= 0, !s.zone4.isEmpty(),
+        s.fanTable.size() == 10, s.lightProfile >= 0 || (!usesLiveLighting(s) && s.lightBrightness >= 0), !s.zone4.isEmpty(),
         s.kbdLevel >= 0, s.panelOd >= 0, s.refresh > 0, !s.command.isEmpty(), s.screenBrightness > 0, cpu});
 }
 
@@ -1562,7 +1574,7 @@ QList<QStringList> SceneEngine::orderedPreview(const Scene &s) const {
         case PlanStep::Gpu: row={tr("GPU curve"),unknown,choice(s.gpu),s.gpu.kind==Choice::Profile?tr("Deferred profile after scene completion; GPU must be usable"):tr("GPU must be usable; reset is immediate after any CPU gap")};break;
         case PlanStep::Optimization: row={tr("Optimizations"),unknown,s.tuning.kind==Choice::Reset?tr("Restore originals"):choice(s.tuning),tr("Replace preset; game ownership checked at execution")};break;
         case PlanStep::FanCurve: {QStringList levels;for(int n:s.fanTable)levels<<QString::number(n);row={tr("Fan curve"),unknown,levels.join(QLatin1Char(' ')),custom};break;}
-        case PlanStep::Spectrum: row={tr("Lighting"),unknown,tr("Profile %1 / brightness %2").arg(s.lightProfile<0?tr("Unchanged"):QString::number(s.lightProfile),s.lightBrightness<0?tr("Unchanged"):QString::number(s.lightBrightness)),tr("Spectrum capability checked at execution")};break;
+        case PlanStep::Spectrum: row={tr("Lighting"),unknown,tr("Profile %1 / brightness %2").arg(s.lightProfile<0?tr("Unchanged"):QString::number(s.lightProfile),usesLiveLighting(s)||s.lightBrightness<0?tr("Unchanged"):QString::number(s.lightBrightness)),tr("Stored keyboard settings require lighting access")};break;
         case PlanStep::Zone4: row={tr("4-zone lighting"),unknown,QString::fromUtf8(QJsonDocument(s.zone4).toJson(QJsonDocument::Compact)),tr("Keyboard capability checked at execution")};break;
         case PlanStep::Keyboard: row={tr("Keyboard light"),unknown,QString::number(s.kbdLevel),QString()};break;
         case PlanStep::PanelOd: row={tr("Panel Over Drive"),unknown,s.panelOd?tr("On"):tr("Off"),QString()};break;
@@ -1574,7 +1586,13 @@ QList<QStringList> SceneEngine::orderedPreview(const Scene &s) const {
     }
     auto pos = rows.size() - (s.screenBrightness > 0) - (!s.command.isEmpty());
     if (s.studio.contains("amd")) rows.insert(pos++, QStringList{"AMD GPU",unknown,s.studio.value("amd").toString(),tr("Manual Apply · Keep or Revert")});
-    if (s.studio.contains("effect")) rows.insert(pos++, QStringList{"Reactive",unknown,s.studio.value("effect").toString(),tr("Needs lighting access")});
+    if (s.studio.contains("effect")) {
+        auto effect = s.studio.value("effect").toString();
+        if (usesLiveLighting(s) && s.lightBrightness >= 0)
+            effect += tr(" · live brightness %1/9").arg(s.lightBrightness);
+        rows.insert(pos++, QStringList{"Reactive",unknown,effect,usesLiveLighting(s)
+            ? tr("Stream authorization only. Stored brightness stays unchanged.") : tr("Stop the live stream")});
+    }
     for (const auto &args : panelActions(s)) rows.insert(pos++, QStringList{"Display",unknown,args.join(' '),tr("Desktop helper")});
     for (const auto key : {"after","restore","failure","exit"})
         if (s.studio.contains(key)) rows.append(QStringList{QString::fromLatin1(key),unknown,tr("Approved user action"),tr("Conditional")});
@@ -1645,7 +1663,9 @@ QStringList SceneEngine::preview(const Scene &s) const {
         out << (s.tuning.kind == Choice::Reset ? QStringLiteral("Optimizations: restore originals") : "Optimizations: preset '" + s.tuning.name + "'");
     if (s.fanTable.size() == 10)
         out << (profileAfter == QStringLiteral("custom") ? QStringLiteral("Fan curve: custom EC table") : QStringLiteral("✗ Fan curve: needs the Custom power profile"));
-    if (s.lightProfile >= 0 || s.lightBrightness >= 0)
+    if (usesLiveLighting(s) && s.lightBrightness >= 0)
+        out << QStringLiteral("Live effect brightness: %1/9 (stream only)").arg(s.lightBrightness);
+    if (s.lightProfile >= 0 || (!usesLiveLighting(s) && s.lightBrightness >= 0))
         out << (lighting::present() ? QStringLiteral("Lighting: keyboard profile / brightness") : QStringLiteral("✗ Lighting: no Spectrum keyboard here"));
     if (!s.zone4.isEmpty()) out << (lighting::zone4Present() ? QStringLiteral("4-zone lighting") : QStringLiteral("✗ 4-zone lighting: no 4-zone keyboard here"));
     if (s.kbdLevel >= 0) out << QStringLiteral("Keyboard light: level %1").arg(s.kbdLevel);
@@ -1748,6 +1768,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     transactionId_ = id;
     lastOutcome_.clear();
     incomplete_ = false;
+    recoveryNeeded_ = false;
     deferGpu_.clear();
     if (!ownsScene) {
         incomplete_ = true;
@@ -2024,7 +2045,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     };
     // 6. Spectrum keyboard lighting.
     if (has(PlanStep::Spectrum)) {
-        addStep("Lighting", [this, sceneLightingAccess, p = s.lightProfile, b = s.lightBrightness](Done done) {
+        addLightingStep("Lighting", [this, sceneLightingAccess, p = s.lightProfile, b = usesLiveLighting(s) ? -1 : s.lightBrightness](Done done) {
             if (!lighting::present()) { stepDisposition_ = QStringLiteral("skipped"); done(true, "no Spectrum keyboard here; skipped"); return; }
             QJsonObject req{{"op", "set"}};
             if (p >= 0) req["profile"] = p;
@@ -2040,7 +2061,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
 
     // 6a. 4-zone RGB keyboard — the same request as the Lighting tab's Apply.
     if (has(PlanStep::Zone4)) {
-        addStep("4-zone lighting", [this, sceneLightingAccess, z = s.zone4](Done done) {
+        addLightingStep("4-zone lighting", [this, sceneLightingAccess, z = s.zone4](Done done) {
             if (!lighting::zone4Present()) { stepDisposition_ = QStringLiteral("skipped"); done(true, "no 4-zone keyboard here; skipped"); return; }
             QJsonObject req = z;
             req["op"] = "z4_set";
@@ -2052,7 +2073,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
 
     // 6b. White keyboard backlight level, 6c. panel Over Drive.
     if (has(PlanStep::Keyboard)) {
-        addStep("Keyboard light", [this, n = s.kbdLevel](Done done) {
+        addLightingStep("Keyboard light", [this, n = s.kbdLevel](Done done) {
             helper("legion-profile-helper", {{"device", "kbd_backlight"}, {"value", QString::number(n)}}, done,
                    [n](const QJsonObject &) { return QStringLiteral("level %1").arg(n); });
         });
@@ -2079,11 +2100,11 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         win_->showTab("AMD GPU");
         win_->amdgpu()->applySceneProfile(name, std::move(done));
     });
-    if (s.studio.contains("effect")) addStep("Reactive", [this,id=s.studio.value("effect").toString()](Done done) {
+    if (s.studio.contains("effect")) addLightingStep("Reactive", [this,id=s.studio.value("effect").toString(), brightness=s.lightBrightness](Done done) {
         auto *live = win_->reactiveLighting();
         if (!live) { done(false, tr("This keyboard has no live lighting backend.")); return; }
         QString error;
-        if (!live->selectSceneMode(id, &error)) { done(false, error); return; }
+        if (!live->selectSceneMode(id, &error, brightness)) { done(false, error); return; }
         done(true, id == "off" ? tr("Live lighting stop requested")
                                : tr("Effect requested; stream authorization and startup are asynchronous"));
     });
@@ -2147,6 +2168,7 @@ void SceneEngine::next() {
     emitStep(step.name, QStringLiteral("running"));
     step.apply([this, step](bool ok, const QString &msg) {
         ok_ &= ok;
+        if (!ok && step.canTriggerRecovery) recoveryNeeded_ = true;
         QString state = ok ? QStringLiteral("returned_ok") : QStringLiteral("failed");
         if (stepDisposition_ == QStringLiteral("approval_required") || (ok && !stepDisposition_.isEmpty())) state = stepDisposition_;
         else if (ok && (msg.startsWith("skipped") || msg.startsWith("left alone"))) state = QStringLiteral("skipped");
