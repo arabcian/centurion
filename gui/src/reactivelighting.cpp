@@ -212,11 +212,11 @@ ReactiveLighting::ReactiveLighting(LightingAccess &access, QObject *parent)
         readHelper();
         stopTimer_.stop();
         if (mode_ != Mode::Off) {
-            if (restoreStream_ && (code == 126 || code == 127)) {
+            if (restoreStream_ && restoreAttempts_ > 0 && (code == 126 || code == 127)) {
                 // Not authorized (dialog dismissed, not allowed): the saved effect waits for the unlock instead.
                 stop({});
                 status_ = tr("Unlock keyboard lighting to resume the saved effect.");
-            } else if (!streamSession_ && (code == 126 || code == 127)) {
+            } else if ((!streamSession_ || restoreStream_) && (code == 126 || code == 127)) {
                 restoreAttempts_ = 0;
                 stop(tr("Live lighting authorization was cancelled or denied."));
             } else {
@@ -261,10 +261,11 @@ bool ReactiveLighting::screenAvailable() const {
 
 // Before a screen effect replaces anything on Wayland: is the portal client's GStreamer element there?
 // True while that is being checked (the effect starts from the answer, unless another choice came first).
-bool ReactiveLighting::awaitPortalCheck(Mode mode, bool choice) {
+bool ReactiveLighting::awaitPortalCheck(Mode mode, bool choice, bool fromScene) {
     if (!usesScreen(mode) || !portalCapture() || pipewire_ == Plugin::Found || pipewire_ == Plugin::Missing) return false;
     probeFor_ = mode;
     probeChoice_ = choice;
+    probeScene_ = fromScene;
     status_ = tr("Checking screen capture support…");
     Q_EMIT changed();
     if (pipewire_ == Plugin::Checking) return true;
@@ -285,8 +286,9 @@ bool ReactiveLighting::awaitPortalCheck(Mode mode, bool choice) {
             return;
         }
         status_.clear();
-        if (probeChoice_) select(wanted);
-        else start(wanted);
+        const bool fromSceneRequest = std::exchange(probeScene_, false);
+        if (probeChoice_) select(wanted, fromSceneRequest);
+        else start(wanted, fromSceneRequest);
     });
     return true;
 }
@@ -618,7 +620,6 @@ void ReactiveLighting::restoreSaved() {
     Q_EMIT changed();
 }
 
-// A choice from the Lighting tab or the tray. Save it after the helper starts streaming.
 QList<QPair<QString, QString>> ReactiveLighting::sceneModes() const {
     QList<QPair<QString, QString>> out;
     for (const auto &[mode, label] : modes())
@@ -627,29 +628,50 @@ QList<QPair<QString, QString>> ReactiveLighting::sceneModes() const {
     return out;
 }
 
-bool ReactiveLighting::selectSceneMode(const QString &id) {
+bool ReactiveLighting::selectSceneMode(const QString &id, QString *error) {
+    auto reject = [error](const QString &reason) {
+        if (error) *error = reason;
+        return false;
+    };
+    if (simulationguard::active.load() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")
+        || qEnvironmentVariableIsSet("CENTURION_SCREENSHOT"))
+        return reject(tr("Live lighting is disabled in simulation or training."));
     for (const auto &[mode, key] : ModeNames) {
         if (id != QLatin1String(key)) continue;
-        if (!canSelect(mode)) return false;
-        select(mode);
+        if (!modeAvailable(mode))
+            return reject(usesAudio(mode) ? tr("Audio reactive lighting requires parec.")
+                                          : tr("Screen capture support is unavailable."));
+        if (mode != Mode::Off && mode != mode_ && privileged::pkexecPath().isEmpty())
+            return reject(tr("Live lighting requires pkexec to authorize the keyboard stream."));
+        select(mode, true);
         return true;
     }
-    return false;
+    return reject(tr("Unknown live effect: %1").arg(id));
 }
 
-void ReactiveLighting::select(Mode mode) {
-    if (!canSelect(mode)) return;
+// A scene can request a stream like launch restore. Only the helper authorizes
+// device access. This never grants a LightingAccess session for stored settings.
+void ReactiveLighting::select(Mode mode, bool fromScene) {
+    if (!fromScene && !canSelect(mode)) return;
     const bool restoring = restoreAttempts_ > 0;
     restore_.stop();
     restoreAttempts_ = 0;
     pending_ = Mode::Off;
+    pendingScene_ = false;
     probeFor_ = Mode::Off;  // a later choice wins over one still waiting for the capture check
-    if (mode != mode_ && awaitPortalCheck(mode, true)) return;
+    if (mode != mode_ && awaitPortalCheck(mode, true, fromScene)) return;
+    if (fromScene && stopping() && mode != Mode::Off) {
+        pending_ = mode;
+        pendingScene_ = true;
+        Q_EMIT changed();
+        return;
+    }
     // Another input: the running effect stops (the keyboard gets its stored effect back for a moment) and
     // the new one starts once the helper has exited.
     const bool sameInput = (usesAudio(mode_) && usesAudio(mode)) || (usesScreen(mode_) && usesScreen(mode));
     if (mode != Mode::Off && mode_ != Mode::Off && mode != mode_ && !sameInput) {
         pending_ = mode;
+        pendingScene_ = fromScene;
         const auto all = modes();
         const auto name = std::find_if(all.cbegin(), all.cend(), [mode](const auto &m) { return m.first == mode; });
         stop({});
@@ -658,7 +680,7 @@ void ReactiveLighting::select(Mode mode) {
         startPending();  // nothing to wait for when the helper had not started yet
         return;
     }
-    start(mode);
+    start(mode, fromScene);
     if (restoring && mode == Mode::Off) {
         status_.clear();  // the pending restore's message
         Q_EMIT changed();
@@ -670,12 +692,13 @@ void ReactiveLighting::startPending() {
     if (pending_ == Mode::Off || stopping() || mode_ != Mode::Off) return;
     const Mode mode = pending_;
     pending_ = Mode::Off;
-    if (!access_.granted()) {
+    const bool fromScene = std::exchange(pendingScene_, false);
+    if (!fromScene && !access_.granted()) {
         status_.clear();
         Q_EMIT changed();
         return;
     }
-    start(mode);
+    start(mode, fromScene);
 }
 
 void ReactiveLighting::remember(Mode mode) {
@@ -684,14 +707,14 @@ void ReactiveLighting::remember(Mode mode) {
     if (entry != std::end(ModeNames)) guiSettings().setValue(QLatin1String(SavedModeKey), QLatin1String(entry->second));
 }
 
-void ReactiveLighting::start(Mode mode) {
+void ReactiveLighting::start(Mode mode, bool fromScene) {
     if (mode == Mode::Off) {
         probeFor_ = Mode::Off;
         if (mode_ != Mode::Off) stop({});
         return;
     }
-    // Only a restore (restoreAttempts_) starts an effect while keyboard lighting is locked.
-    if ((!access_.granted() && restoreAttempts_ <= 0) || simulationguard::active.load()
+    // Launch restore and scene selection can use stream-only authorization.
+    if ((!access_.granted() && restoreAttempts_ <= 0 && !fromScene) || simulationguard::active.load()
         || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
     if (mode_ != Mode::Off || stopping()) {
         const bool sameInput = (usesAudio(mode_) && usesAudio(mode)) || (usesScreen(mode_) && usesScreen(mode));
@@ -704,7 +727,7 @@ void ReactiveLighting::start(Mode mode) {
         Q_EMIT changed();
         return;
     }
-    if (awaitPortalCheck(mode, false)) return;
+    if (awaitPortalCheck(mode, false, fromScene)) return;
     // A missing tool or capture support does not come back by retrying a restore.
     const QString parec = usesAudio(mode) ? audioTool() : QString();
     if (usesAudio(mode) && parec.isEmpty()) {
@@ -787,7 +810,7 @@ void ReactiveLighting::startHelper() {
     QStringList arguments{QStringLiteral("--disable-internal-agent"), privileged::helperPath(QStringLiteral("lighting-helper")),
                           QStringLiteral("stream"), QStringLiteral("--layout")};
     // With keyboard lighting unlocked the helper waits for a start signal, sent only while that session is still
-    // open. A launch restore has no session: the stream starts as soon as pkexec has authorized it.
+    // open. A locked scene or launch restore has no session: the stream starts as soon as pkexec has authorized it.
     if (restoreStream_) streamSession_ = RestoreSession;
     else arguments << QStringLiteral("--wait-start");
     helper_->start(pkexec, arguments);

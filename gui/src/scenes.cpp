@@ -2079,10 +2079,13 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         win_->showTab("AMD GPU");
         win_->amdgpu()->applySceneProfile(name, std::move(done));
     });
-    if (s.studio.contains("effect")) addStep("Reactive", [this,sceneLightingAccess,id=s.studio.value("effect").toString()](Done done) {
+    if (s.studio.contains("effect")) addStep("Reactive", [this,id=s.studio.value("effect").toString()](Done done) {
         auto *live = win_->reactiveLighting();
-        const bool requested = live && sceneLightingAccess() && live->selectSceneMode(id);
-        done(requested, requested ? "effect requested; stream startup asynchronous" : "lighting locked or effect unavailable");
+        if (!live) { done(false, tr("This keyboard has no live lighting backend.")); return; }
+        QString error;
+        if (!live->selectSceneMode(id, &error)) { done(false, error); return; }
+        done(true, id == "off" ? tr("Live lighting stop requested")
+                               : tr("Effect requested; stream authorization and startup are asynchronous"));
     });
     if (s.studio.contains("mode") && studioMode(s).isEmpty())
         addStep("Display mode", [](Done done){ done(false,"invalid display mode"); });

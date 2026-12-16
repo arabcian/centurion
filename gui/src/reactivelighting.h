@@ -29,7 +29,7 @@ public:
     /// refused, the effect resumes when the user unlocks keyboard lighting.
     void restoreSaved();
     QList<QPair<QString, QString>> sceneModes() const;
-    bool selectSceneMode(const QString &id);
+    bool selectSceneMode(const QString &id, QString *error = nullptr);
 
     Q_SIGNAL void failed(const QString &error);
 
@@ -37,9 +37,9 @@ private:
     using Mode = lighting::LiveMode;
     struct ScreenCapture;
 
-    void select(Mode mode);
+    void select(Mode mode, bool fromScene = false);
     void remember(Mode mode);
-    void start(Mode mode);
+    void start(Mode mode, bool fromScene = false);
     void stop(const QString &status);
     void startHelper();
     void readHelper();
@@ -56,7 +56,7 @@ private:
     void finishShutdown();
     QString audioTool() const;
     bool screenAvailable() const;
-    bool awaitPortalCheck(Mode mode, bool choice);
+    bool awaitPortalCheck(Mode mode, bool choice, bool fromScene = false);
     bool modeAvailable(Mode mode) const;
     bool canSelect(Mode mode) const;
     void startPending();
@@ -104,6 +104,7 @@ private:
     Mode saved_ = Mode::Off;
     /// An effect that needs another input than the running one: started once the running one has stopped.
     Mode pending_ = Mode::Off;
+    bool pendingScene_ = false;
     int restoreAttempts_ = 0;
     /// GStreamer's pipewiresrc, which the Wayland portal client needs: checked once, without blocking, before
     /// the first screen effect replaces anything. `probeFor_` is the effect waiting for it (Off once another
@@ -112,9 +113,10 @@ private:
     Plugin pipewire_ = Plugin::Unknown;
     Mode probeFor_ = Mode::Off;
     bool probeChoice_ = false;
+    bool probeScene_ = false;
     quint64 streamSession_ = 0; // Lighting access session that authorized start.
     bool userStream_ = false;
-    /// The running or starting effect is a restore at launch with keyboard lighting still locked: its helper is
+    /// The running or starting effect is a launch restore or scene request while keyboard lighting is locked: its helper is
     /// authorized by pkexec alone, with no lighting access session to bind it to.
     bool restoreStream_ = false;
 };
