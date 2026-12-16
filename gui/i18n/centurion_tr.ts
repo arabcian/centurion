@@ -7561,6 +7561,15 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message><source>Scene '%1' cannot be deleted: these scenes are built on it and could no longer be applied. Choose another parent or layer for them first.</source><translation>'%1' sahnesi silinemez: aşağıdaki sahneler onun üzerine kurulu ve sahne silinirse uygulanamaz. Önce bu sahneler için başka bir üst sahne veya katman seçin.</translation></message>
+        <message><source>These settings use it and will no longer refer to it:</source><translation>Şu ayarlar bu sahneyi kullanıyor; silindikten sonra artık ona başvurmayacak:</translation></message>
+        <message><source>Process rule: %1</source><translation>İşlem kuralı: %1</translation></message>
+        <message><source>Deleted '%1'. Locked scenes still name it as their high load scene: %2</source><translation>'%1' silindi. Kilitli sahneler onu hâlâ yüksek yük sahnesi olarak gösteriyor: %2</translation></message>
+        <message><source>Automatic switching: on battery</source><translation>Otomatik geçiş: pilde</translation></message>
+        <message><source>Automatic switching: on AC</source><translation>Otomatik geçiş: adaptörde</translation></message>
+        <message><source>%1: parent</source><translation>%1: üst sahne</translation></message>
+        <message><source>%1: layer</source><translation>%1: katman</translation></message>
+        <message><source>%1: high load scene</source><translation>%1: yüksek yük sahnesi</translation></message>
         <message><source>Unlock Centurion to save the scene changes before applying.</source><translation>Uygulamadan önce sahne değişikliklerini kaydetmek için Centurion kilidini açın.</translation></message>
         <message><source>Automatic app and game rules…</source><translation>Otomatik uygulama ve oyun kuralları…</translation></message>
         <message><source>Temporarily switch power profiles on AC while an app or GameMode game runs.</source><translation>Adaptör takılıyken bir uygulama veya GameMode oyunu çalıştığı sürece güç profilini geçici olarak değiştir.</translation></message>
@@ -31250,6 +31259,8 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
     </context>
     <context>
         <name>SceneEngine</name>
+        <message><source>✗ Workload scene applied only partly; Return applies '%1' again</source><translation>✗ Yük sahnesi yalnızca kısmen uygulandı; Return düğmesi '%1' sahnesini yeniden uygular</translation></message>
+        <message><source>✗ Automatic return to '%1' did not complete; Return tries again</source><translation>✗ '%1' sahnesine otomatik dönüş tamamlanamadı; Return düğmesi yeniden dener</translation></message>
         <message><source>Unlock Centurion to change a saved scene.</source><translation>Kayıtlı bir sahneyi değiştirmek için Centurion kilidini açın.</translation></message>
         <message><source>Preset '%1' needs approval. Apply the scene once from the unlocked window.</source><translation>'%1' hazır ayarının onaylanması gerekiyor. Kilidi açıp sahneyi bir kez uygulayın.</translation></message>
         <message>

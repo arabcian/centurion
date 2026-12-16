@@ -1,7 +1,8 @@
 #pragma once
-// Scene engine decisions that do not touch the machine: which automatic policy may act and what the Studio policy
-// tick chooses. SceneEngine (scenes.cpp, scenestudio.inc) uses these; gui/tests/scenepolicy_test.cpp checks them
-// without Qt widgets or hardware.
+// Scene engine decisions that do not touch the machine: which automatic policy may act, what the Studio policy
+// tick chooses, how the temporary-scene histories change after an apply, which saved settings point at a scene,
+// and what a transaction's recovery steps achieved. SceneEngine (scenes.cpp, scenestudio.inc) and ScenesTab use
+// these; gui/tests/scenepolicy_test.cpp checks them without Qt widgets or hardware.
 //
 // Who may change the machine, highest first: hardware and firmware limits, Boot Guard and crash recovery,
 // thermal control, calibration and hardware trials, power source, game and process rules, workload policy,
@@ -81,6 +82,65 @@ inline Decision decide(const Policy &p, const Metrics &m) {
         && p.current != p.workloadTarget)
         return {QStringLiteral("workload enter"), p.workloadTarget, 15};
     return d;
+}
+
+/// The manual Scene Stack (Push / Return) and the automatic workload return point after an apply that was published.
+/// Each changes only through its own kind of transition: a workload switch keeps the manual stack, and a failed
+/// workload switch (or thermal step) keeps the return point so that Return can try it again.
+inline void commitHistory(QStringList &stack, QString &workloadBase, const QString &trigger, const QString &previous, bool success) {
+    if (trigger == QLatin1String("thermal adjustment")) return;
+    if (trigger == QLatin1String("stack push") && !previous.isEmpty()) stack << previous;
+    else if (trigger == QLatin1String("stack restore") && success && !stack.isEmpty()) stack.removeLast();
+    else if (trigger != QLatin1String("stack restore") && !trigger.startsWith(QLatin1String("workload "))) stack.clear();
+    if (trigger == QLatin1String("workload enter")) workloadBase = previous;
+    else if (trigger != QLatin1String("workload restore") || success) workloadBase.clear();
+}
+
+/// Saved settings that name `scene`. `blocking`: scenes that inherit from it (parent, layers) and could no longer
+/// be applied without it. `detachable`: references the deletion can simply drop (workload target, process rules,
+/// AC / battery scene).
+enum class Ref { Parent, Layer, Workload, Rule, OnAc, OnBattery };
+struct Reference {
+    QString who;  // the scene, or the rule's process ("GameMode"); empty for AC / battery
+    Ref kind;
+    bool operator==(const Reference &) const = default;
+};
+struct Dependents {
+    QList<Reference> blocking, detachable;
+};
+
+/// `studios`: every other saved scene's raw (unresolved) studio object by name. `rules`: (process or "GameMode", scene).
+inline Dependents dependents(const QString &scene, const QMap<QString, QJsonObject> &studios,
+                             const QList<std::pair<QString, QString>> &rules, const QString &onAc, const QString &onBattery) {
+    Dependents d;
+    for (auto it = studios.cbegin(); it != studios.cend(); ++it) {
+        if (it.key() == scene) continue;
+        const QJsonObject &s = it.value();
+        if (s.value("parent").toString() == scene) d.blocking.append({it.key(), Ref::Parent});
+        if (s.value("layers").toArray().contains(scene)) d.blocking.append({it.key(), Ref::Layer});
+        if (s.value("workload").toString() == scene) d.detachable.append({it.key(), Ref::Workload});
+    }
+    for (const auto &[process, target] : rules)
+        if (target == scene) d.detachable.append({process, Ref::Rule});
+    if (onAc == scene) d.detachable.append({{}, Ref::OnAc});
+    if (onBattery == scene) d.detachable.append({{}, Ref::OnBattery});
+    return d;
+}
+
+/// What a transaction's recovery steps (Power recovery, Brightness recovery) achieved, from their final states:
+/// "none" (none needed or none configured), "full", "partial", "held" (withheld, nothing restored) or "failed".
+inline QString recoveryOutcome(const QList<std::pair<QString, QString>> &components) {
+    int restored = 0, held = 0, failed = 0;
+    for (const auto &[step, state] : components) {
+        if (!step.endsWith(QLatin1String(" recovery"))) continue;
+        if (state == QLatin1String("returned_ok") || state == QLatin1String("verified")) ++restored;
+        else if (state == QLatin1String("recovery_held") || state == QLatin1String("skipped")) ++held;
+        else if (state == QLatin1String("failed")) ++failed;
+    }
+    if (!restored && !held && !failed) return QStringLiteral("none");
+    if (restored && !held && !failed) return QStringLiteral("full");
+    if (restored) return QStringLiteral("partial");
+    return failed ? QStringLiteral("failed") : QStringLiteral("held");
 }
 
 } // namespace scenepolicy

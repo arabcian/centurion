@@ -1,5 +1,5 @@
-// Scene engine policy without hardware: deferred GPU enable state and thermal priority over workload rules
-// (gui/src/scenepolicy.h).
+// Scene engine policy without hardware: deferred GPU enable state, thermal priority over workload rules,
+// temporary-scene histories, deletion dependencies and recovery outcomes (gui/src/scenepolicy.h).
 #include "../src/scenepolicy.h"
 
 #include <cstdio>
@@ -71,9 +71,63 @@ static void thermalPriority() {
     CHECK(profileRank("low-power") < profileRank("balanced") && profileRank("balanced") < profileRank("performance"));
 }
 
+// BUG-04 / BUG-05: separate manual and automatic histories.
+static void histories() {
+    QStringList stack;
+    QString base;
+    commitHistory(stack, base, "stack push", "Daily", true);
+    CHECK(stack == QStringList{"Daily"});
+    commitHistory(stack, base, "workload enter", "Temp", true);      // automatic switch keeps the manual stack
+    CHECK(stack == QStringList{"Daily"} && base == "Temp");
+    commitHistory(stack, base, "thermal adjustment", "Render", false);
+    CHECK(base == "Temp");                                             // a failed thermal step keeps the way back
+    commitHistory(stack, base, "workload restore", "Render", false);
+    CHECK(base == "Temp" && stack == QStringList{"Daily"});           // failed return: Return tries again
+    commitHistory(stack, base, "workload restore", "Render", true);
+    CHECK(base.isEmpty() && stack == QStringList{"Daily"});
+    commitHistory(stack, base, "stack restore", "Temp", true);
+    CHECK(stack.isEmpty());
+    commitHistory(stack, base, "workload enter", "Daily", false);     // partial entry keeps its way back
+    CHECK(base == "Daily");
+    commitHistory(stack, base, "manual", "Render", true);
+    CHECK(base.isEmpty() && stack.isEmpty());
+    stack = {"A"};
+    commitHistory(stack, base, "power: on AC", "B", true);            // other switches still end the manual stack
+    CHECK(stack.isEmpty());
+}
+
+// BUG-06: what points at a scene before it is deleted.
+static void deletion() {
+    QMap<QString, QJsonObject> studios{
+        {"Child", QJsonObject{{"parent", "Base"}}},
+        {"Mixed", QJsonObject{{"layers", QJsonArray{"Other", "Base"}}, {"workload", "Base"}}},
+        {"Base", QJsonObject{{"parent", "Base"}}},
+        {"Free", QJsonObject{{"icon", "x"}}}};
+    const auto d = dependents("Base", studios, {{"steam", "Base"}, {"GameMode", "Other"}}, "Base", "Free");
+    CHECK((d.blocking == QList<Reference>{{"Child", Ref::Parent}, {"Mixed", Ref::Layer}}));
+    CHECK((d.detachable == QList<Reference>{{"Mixed", Ref::Workload}, {"steam", Ref::Rule}, {{}, Ref::OnAc}}));
+    const auto none = dependents("Free", studios, {}, {}, {});
+    CHECK(none.blocking.isEmpty() && none.detachable.isEmpty());
+}
+
+// BUG-07: recovery outcome from the components' final states.
+static void recovery() {
+    using C = QList<std::pair<QString, QString>>;
+    CHECK(recoveryOutcome(C{{"Power profile", "failed"}}) == "none");
+    CHECK(recoveryOutcome(C{{"Power recovery", "not_needed"}}) == "none");
+    CHECK(recoveryOutcome(C{{"Power recovery", "returned_ok"}, {"Brightness recovery", "returned_ok"}}) == "full");
+    CHECK(recoveryOutcome(C{{"Power recovery", "returned_ok"}, {"Brightness recovery", "recovery_held"}}) == "partial");
+    CHECK(recoveryOutcome(C{{"Power recovery", "returned_ok"}, {"Brightness recovery", "failed"}}) == "partial");
+    CHECK(recoveryOutcome(C{{"Power recovery", "recovery_held"}}) == "held");
+    CHECK(recoveryOutcome(C{{"Power recovery", "failed"}, {"Brightness recovery", "recovery_held"}}) == "failed");
+}
+
 int main() {
     deferredGpu();
     thermalPriority();
+    histories();
+    deletion();
+    recovery();
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("scenepolicy: ok");
     return 0;

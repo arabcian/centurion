@@ -2250,11 +2250,17 @@ void SceneEngine::finish() {
     Q_EMIT transactionState(transactionId_, current_, {}, lastOutcome_, {});
     // Local append-only transaction history for Incident Timeline; never log request secrets or command arguments.
     QJsonArray componentsJson;
-    for (const auto &part : summary_.items())
+    QList<std::pair<QString, QString>> finalStates;
+    for (const auto &part : summary_.items()) {
         componentsJson.append(QJsonObject{{"step", QString::fromStdString(part.step)}, {"state", QString::fromStdString(part.state)},
                                           {"detail", QString::fromStdString(part.detail).left(512)}});
+        finalStates.append({QString::fromStdString(part.step), QString::fromStdString(part.state)});
+    }
+    // What the recovery steps really did, per component in "components"; rolled_back only when all of them restored.
+    const QString recovery = scenepolicy::recoveryOutcome(finalStates);
     QJsonObject record{{"boot", diagsrc::bootId()}, {"t", QDateTime::currentSecsSinceEpoch()}, {"scene", current_},
-                       {"previous", priorScene_}, {"ok", ok_}, {"rolled_back", false},
+                       {"previous", priorScene_}, {"ok", ok_}, {"rolled_back", recovery == QLatin1String("full")},
+                       {"recovery", recovery},
                        {"transaction_id", transactionId_}, {"outcome", lastOutcome_},
                        {"partial", !ok_ || incomplete_}, {"game_took_over", gameOwns},
                        {"steps", QJsonArray::fromStringList(log_)},

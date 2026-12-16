@@ -64,6 +64,25 @@ def bug03_thermal_control_outranks_workload():
     assert 'p.workloadBaseProfile = base->platformProfile' in metrics
 
 
+def bug04_05_histories_are_separate():
+    commit = studio.split('void SceneEngine::commitStudio', 1)[1].split('void SceneEngine::pushScene', 1)[0]
+    assert 'scenepolicy::commitHistory(stack_, workloadBase_, trigger_, previous, success);' in commit
+    assert 'workloadBase_.clear()' not in commit and 'stack_.clear()' not in commit
+    pop = studio.split('void SceneEngine::popScene()', 1)[1].split('bool SceneEngine::policyAllowed', 1)[0]
+    assert 'applyScene(workloadBase_, "workload restore", stackGeneration_)' in pop
+
+
+def bug06_delete_checks_dependents():
+    delete = tab.split('void ScenesTab::deleteScene()', 1)[1].split('void ScenesTab::reloadAuto()', 1)[0]
+    assert delete.index('scenepolicy::dependents(') < delete.index('scenes::remove(n)')
+    assert 'deps.blocking.isEmpty()' in delete and 'a.rules.erase(' in delete
+
+
+def bug07_rolled_back_reflects_recovery():
+    assert '{"rolled_back", false}' not in scenes
+    assert '{"rolled_back", recovery == QLatin1String("full")}' in scenes and '{"recovery", recovery}' in scenes
+
+
 CHECKS = [v for k, v in sorted(globals().items()) if k[:3] in ('sec', 'bug', 'rgb') or k[:2] == 'hc']
 for check in CHECKS:
     check()

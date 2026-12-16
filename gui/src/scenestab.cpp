@@ -9,6 +9,7 @@
 #include <QDoubleSpinBox>
 #include "presetstorage.h"
 #include "scenestab.h"
+#include "scenepolicy.h"
 #include "consolelog.h"
 #include "diagsources.h"
 #include "profilediff.h"
@@ -1326,16 +1327,57 @@ void ScenesTab::deleteScene() {
     if (!session) return;
     const QString n = loaded_.name;
     if (scenes::locked(n)) { setStatus(tr("Unlock this scene first."),theme::WARN); return; }
-    if (n.isEmpty() || QMessageBox::question(this, tr("Delete scene"), tr("Delete scene '%1'?\n\nThe profiles it refers to are kept.").arg(n),
-                                             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+    if (n.isEmpty()) return;
+    // What still points at this scene. Scenes built on it (parent, layer) could no longer be applied: change them first.
+    QMap<QString, QJsonObject> studios;
+    for (const QString &other : scenes::names())
+        if (const auto s = scenes::load(other)) studios.insert(other, s->studio);
+    auto a = eng_->autoConfig();
+    QList<std::pair<QString, QString>> rules;
+    for (const auto &r : a.rules) rules.append({r.gameMode && r.process.isEmpty() ? QStringLiteral("GameMode") : r.process, r.scene});
+    const auto deps = scenepolicy::dependents(n, studios, rules, a.onAc, a.onBattery);
+    const auto lines = [](const QList<scenepolicy::Reference> &refs) {
+        QStringList out;
+        for (const auto &r : refs) {
+            switch (r.kind) {
+            case scenepolicy::Ref::Parent: out << tr("%1: parent").arg(r.who); break;
+            case scenepolicy::Ref::Layer: out << tr("%1: layer").arg(r.who); break;
+            case scenepolicy::Ref::Workload: out << tr("%1: high load scene").arg(r.who); break;
+            case scenepolicy::Ref::Rule: out << tr("Process rule: %1").arg(r.who); break;
+            case scenepolicy::Ref::OnAc: out << tr("Automatic switching: on AC"); break;
+            case scenepolicy::Ref::OnBattery: out << tr("Automatic switching: on battery"); break;
+            }
+        }
+        return QStringLiteral("• ") + out.join(QStringLiteral("\n• "));
+    };
+    if (!deps.blocking.isEmpty()) {
+        QMessageBox::warning(this, tr("Delete scene"),
+                             tr("Scene '%1' cannot be deleted: these scenes are built on it and could no longer be applied. "
+                                "Choose another parent or layer for them first.").arg(n) + QStringLiteral("\n\n") + lines(deps.blocking));
+        return;
+    }
+    QString question = tr("Delete scene '%1'?\n\nThe profiles it refers to are kept.").arg(n);
+    if (!deps.detachable.isEmpty())
+        question += QStringLiteral("\n\n") + tr("These settings use it and will no longer refer to it:") + QStringLiteral("\n")
+                    + lines(deps.detachable);
+    if (QMessageBox::question(this, tr("Delete scene"), question, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
     if (!unlock::Manager::instance().canWrite(session)) return;
     if (!scenes::remove(n)) { setStatus(tr("Could not delete scene '%1'.").arg(n), theme::DANGER); return; }
+    QStringList kept;  // locked scenes keep their (now unused) high load reference
+    for (auto it = studios.cbegin(); it != studios.cend(); ++it) {
+        if (it.key() == n || it.value().value("workload").toString() != n) continue;
+        auto s = scenes::load(it.key());
+        if (!s) continue;
+        s->studio.remove("workload");
+        if (!scenes::save(*s)) kept << it.key();
+    }
     ++editorRevision_;
     win_->shortcuts()->sync();
     win_->optimize()->forgetGameScene(n);
-    auto a = eng_->autoConfig();
-    if (a.onAc == n || a.onBattery == n) {
+    const auto before = a.rules.size();
+    a.rules.erase(std::remove_if(a.rules.begin(), a.rules.end(), [&n](const scenes::Rule &r) { return r.scene == n; }), a.rules.end());
+    if (a.onAc == n || a.onBattery == n || a.rules.size() != before) {
         if (a.onAc == n) a.onAc.clear();
         if (a.onBattery == n) a.onBattery.clear();
         eng_->setAuto(a);
@@ -1343,7 +1385,8 @@ void ScenesTab::deleteScene() {
     loaded_ = {};
     reloadList();
     reloadAuto();
-    setStatus("Deleted '" + n + "'.");
+    if (kept.isEmpty()) setStatus("Deleted '" + n + "'.");
+    else setStatus(tr("Deleted '%1'. Locked scenes still name it as their high load scene: %2").arg(n, kept.join(", ")), theme::WARN);
 }
 
 void ScenesTab::reloadAuto() {

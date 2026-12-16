@@ -209,18 +209,19 @@ void SceneEngine::commitStudio(const QString &previous, bool success) {
     dwell_.invalidate();
     activeGeneration_ = transactionId_;
     activeStudio_ = policy_;
+    scenepolicy::commitHistory(stack_, workloadBase_, trigger_, previous, success);
     if (trigger_ != "thermal adjustment") {
         adaptiveProfile_.clear();
-        if (trigger_ == "stack push" && !previous.isEmpty()) stack_ << previous;
-        else if (trigger_ == "stack restore" && success && !stack_.isEmpty()) stack_.removeLast();
-        else if (trigger_ != "stack restore") stack_.clear();
-        if (trigger_ == "workload enter") workloadBase_ = previous;
-        else workloadBase_.clear();
         workloadTarget_ = policy_.value("workload").toString();
         sceneToast(current_, policy_, success);
     }
     stackGeneration_ = transactionId_;
-    if (!success) { adaptiveProfile_.clear(); workloadBase_.clear(); }
+    if (!success) adaptiveProfile_.clear();
+    // A workload switch that did not complete keeps its way back (commitHistory): say how to take it.
+    if (!success && !workloadBase_.isEmpty() && trigger_.startsWith(QLatin1String("workload ")))
+        log_ << (trigger_ == QLatin1String("workload enter")
+                     ? tr("✗ Workload scene applied only partly; Return applies '%1' again").arg(workloadBase_)
+                     : tr("✗ Automatic return to '%1' did not complete; Return tries again").arg(workloadBase_));
     if (success && (policy_.value("adaptive").toBool() || !workloadTarget_.isEmpty() || !workloadBase_.isEmpty()))
         policyTimer_->start();
 }
@@ -237,11 +238,14 @@ void SceneEngine::pushScene(const QString &name) {
 }
 
 void SceneEngine::popScene() {
-    if (operationActive() || gameSessions() || gameStarting() || gameSceneActive() || calibrationHold() || stack_.isEmpty()
+    if (operationActive() || gameSessions() || gameStarting() || gameSceneActive() || calibrationHold()
+        || (stack_.isEmpty() && workloadBase_.isEmpty())
         || readObject(stateFile()).value("scene_generation").toString() != stackGeneration_) {
         Q_EMIT finished({},false,{"No owned temporary scene to restore"}); return;
     }
-    applyScene(stack_.last(),"stack restore",stackGeneration_);
+    // The manual stack first; with none, the automatic workload return point (kept after a switch that did not complete).
+    if (stack_.isEmpty()) applyScene(workloadBase_, "workload restore", stackGeneration_);
+    else applyScene(stack_.last(),"stack restore",stackGeneration_);
 }
 
 bool SceneEngine::policyAllowed() const {
