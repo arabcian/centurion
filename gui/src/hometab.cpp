@@ -715,13 +715,11 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         //   Hardware & Firmware / Live Sensors │ Device
         auto *plotPanel = new QGroupBox(tr("Monitoring"));
         auto *chartLayout = new QVBoxLayout(plotPanel);
-        temperaturePlot_ = new experimentalui::TemperaturePlot;
-        auto *rangeRow = new QHBoxLayout;
-        rangeRow->addStretch(1);
         auto *range = new QComboBox;
         range->setAccessibleName(tr("Monitoring time range"));
         for (const int minutes : {1, 5, 15, 30, 60}) range->addItem(tr("%1 min").arg(minutes), minutes);
         range->setCurrentIndex(std::max(0, range->findData(uiSettings.value(QStringLiteral("ui/home_plot_minutes"), 5).toInt())));
+        temperaturePlot_ = new experimentalui::TemperaturePlot(plotPanel, range);
         temperaturePlot_->setRangeMinutes(range->currentData().toInt());
         connect(range, &QComboBox::currentIndexChanged, this, [this, range](int) {
             const int minutes = range->currentData().toInt();
@@ -729,8 +727,6 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
                 .setValue(QStringLiteral("ui/home_plot_minutes"), minutes);
         });
-        rangeRow->addWidget(range);
-        chartLayout->addLayout(rangeRow);
         chartLayout->addWidget(temperaturePlot_, 1);
         auto *details = new QTabWidget;
         detailTabs=details;
@@ -1048,6 +1044,7 @@ QGroupBox *HomeTab::buildLiveBox() {
             gpuLiveValue_ = new QLabel;
             gpuLiveValue_->hide();
             gpuSpark_ = tiles->add(gpuLiveKey_, gpuLiveValue_);
+            gpuSpark_->setSeries(livetiles::Sparkline::Series::Gpu);
             gpuSpark_->setLimits(s.warn, s.danger);
             continue;
         }
@@ -1056,6 +1053,7 @@ QGroupBox *HomeTab::buildLiveBox() {
         auto *val = new QLabel(QStringLiteral("—"));
         val->hide();
         auto *spark = tiles->add(key, val);
+        if (s.metric == Metric::CpuTemp) spark->setSeries(livetiles::Sparkline::Series::Cpu);
         spark->setLimits(s.warn, s.danger);
         liveRows_.append({key, val, s.getter, s.metric, spark, s.unit, s.largest});
     }
@@ -1303,6 +1301,7 @@ void HomeTab::refreshGpuLive() {
     const std::optional<QString> raw = pp::readText(dgpuRuntimeStatus_);
     const QString st = raw.value_or(QString());
     QString t;
+    std::optional<double> gpuTemp;
     if (!raw && !QFileInfo::exists(QDir::cleanPath(QFileInfo(dgpuRuntimeStatus_).absolutePath() + QStringLiteral("/..")))) {
         // iGPU-only mode / released dGPU: the device left the PCI bus. This used to read as "awake".
         t = tr("off (not on the PCI bus)");
@@ -1310,11 +1309,12 @@ void HomeTab::refreshGpuLive() {
         t = tr("asleep (runtime suspended, ~0 W)");
     } else if (st == QLatin1String("active")) {
         gpuRuntimeActive_ = true;
-        t = ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000 ? tr("%1°C  ·  awake").arg(ecGpuTemp_) : tr("awake");
-        if (ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000) gpuSpark_->push(ecGpuTemp_);
+        if (ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000) gpuTemp = ecGpuTemp_;
+        t = gpuTemp ? tr("%1°C  ·  awake").arg(ecGpuTemp_) : tr("awake");
     } else {
         t = st.isEmpty() ? tr("GPU runtime state unavailable") : st;  // suspending / resuming / error
     }
+    gpuSpark_->push(gpuTemp);
     if (gpuLiveValue_->text() != t) gpuLiveValue_->setText(t);
     gpuLiveKey_->show();
     gpuLiveValue_->show();

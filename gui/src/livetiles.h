@@ -11,8 +11,7 @@ class QLabel;
 class QVBoxLayout;
 
 // Home → Live as equal-width reading tiles. Every row spans the full width and
-// holds tiles of one width, so each row is mirror-symmetric: equal rows when the
-// tile count has a divisor that fits, otherwise rows that differ by one tile.
+// holds equally wide tiles. Use the fewest rows that fit, balanced to within one tile.
 namespace livetiles {
 
 // Tile counts per row for `count` tiles when at most `fit` fit on one row.
@@ -26,14 +25,18 @@ std::optional<double> number(const QString &text, const QString &unit, bool larg
 // `danger` (same unit as the readings; unset = never).
 class Sparkline : public QWidget {
 public:
+    enum class Series { Other, Cpu, Gpu };
+    void setSeries(Series series) { series_ = series; update(); }
     explicit Sparkline(QWidget *parent = nullptr);
     void push(std::optional<double> value);
     void setLimits(double warn, double danger) { warn_ = warn; danger_ = danger; }
     QSize sizeHint() const override;
+    QSize minimumSizeHint() const override;
 protected:
     void paintEvent(QPaintEvent *event) override;
 private:
     friend struct ::HomeTabTest;
+    Series series_ = Series::Other;
     QList<double> values_;
     double warn_, danger_;
 };

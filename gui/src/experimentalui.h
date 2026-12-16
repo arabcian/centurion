@@ -230,12 +230,31 @@ inline QToolButton *disclosure(const QString &text, QWidget *panel, bool expande
 // break the line rather than pretending an asleep GPU has a zero temperature.
 class TemperaturePlot : public QWidget {
 public:
-    explicit TemperaturePlot(QWidget *parent = nullptr) : QWidget(parent) {
+    explicit TemperaturePlot(QWidget *parent = nullptr, QWidget *rangeControl = nullptr)
+        : QWidget(parent), rangeControl_(rangeControl) {
         clock_.start();
-        setMinimumHeight(std::max(116, fontMetrics().height() * 6));
+        // Let the selector share the legend row without losing keyboard focus
+        // or making the chart reserve a second header.
+        if (rangeControl_) {
+            auto *column = new QVBoxLayout(this);
+            column->setContentsMargins(0, 0, 0, 0);
+            column->setSpacing(0);
+            column->addWidget(rangeControl_, 0, Qt::AlignAbsolute | Qt::AlignRight);
+            column->addStretch(1);
+        }
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         setAccessibleName(QObject::tr("Temperature history"));
         setToolTip(QObject::tr("CPU and EC GPU temperatures. Missing samples and gaps are not estimated."));
+    }
+    QSize minimumSizeHint() const override {
+        QFont legend = font();
+        legend.setWeight(QFont::DemiBold);
+        const QFontMetrics fm(legend);
+        const int labels = fm.horizontalAdvance(QStringLiteral("CPU  105°"))
+                         + fm.horizontalAdvance(QStringLiteral("GPU  105°")) + 2 * 28;
+        const QSize selector = rangeControl_ ? rangeControl_->sizeHint() : QSize(0, 0);
+        return {labels + theme::GAP_L + selector.width(),
+                std::max(116, selector.height() + 5 * fm.height() + theme::GAP_L)};
     }
     void append(std::optional<double> cpu, std::optional<double> gpu) {
         const qint64 now = clock_.elapsed();
@@ -253,25 +272,20 @@ protected:
         p.setRenderHint(QPainter::Antialiasing);
         const int left = fontMetrics().horizontalAdvance(QStringLiteral("100")) + 12;
         const int lineHeight = fontMetrics().height() + 6;
-        const QRectF plot = QRectF(rect()).adjusted(left, lineHeight + 5, -12, -lineHeight);
+        const int headerHeight = rangeControl_ ? std::max(lineHeight, rangeControl_->height()) : lineHeight;
+        const QRectF plot = QRectF(rect()).adjusted(left, headerHeight + theme::GAP_S, -12, -lineHeight);
         const qint64 now = clock_.elapsed(), rangeMs = qint64(rangeMinutes_) * 60000;
         const qint64 firstMs = now - rangeMs;
         if (plot.width() < 30 || plot.height() < 30) return;
         const QColor muted(theme::MUTED), grid(theme::BORDER_SOFT);
         QFont caption = font();
         if (caption.pointSizeF() > 2) caption.setPointSizeF(caption.pointSizeF() - 1);
-        caption.setWeight(QFont::DemiBold);
-        caption.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
-        p.setFont(caption);
-        p.setPen(muted);
-        if (width() > 400) p.drawText(QRectF(4, 3, width() / 2, lineHeight), Qt::AlignLeft | Qt::AlignVCenter, QObject::tr("Temperatures"));
-        caption.setLetterSpacing(QFont::AbsoluteSpacing, 0);
         caption.setWeight(QFont::Normal);
         p.setFont(caption);
-        // Horizontal rules only (dashed): the eye follows the level, time needs no grid.
-        // Short plot (Home's top row): a label every 20 °C, so they never touch.
-        const int step = plot.height() < 140 ? 20 : 10;
-        for (int t = step == 20 ? 40 : 30; t <= 100; t += step) {
+        // Keep grid labels one line apart even with enlarged typography.
+        const int labelGap = p.fontMetrics().height() + theme::GAP_XS;
+        const int step = plot.height() >= 8 * labelGap ? 10 : (plot.height() >= 4 * labelGap ? 20 : 40);
+        for (int t = step == 10 ? 30 : 40; t <= 100; t += step) {
             const double y = plot.bottom() - (t - 25.0) / 80.0 * plot.height();
             if (y < plot.top() || y > plot.bottom()) continue;
             p.setPen(QPen(grid, 1, Qt::DashLine));
@@ -289,7 +303,7 @@ protected:
             return;
         }
         // Legend, right-aligned on the caption line, with the live reading of each series.
-        qreal legendRight = plot.right();
+        qreal legendRight = rangeControl_ ? rangeControl_->x() - theme::GAP_L : plot.right();
         auto draw = [&](bool cpu, const QColor &color, const QString &name) {
             QPainterPath path;
             bool inSegment = false;
@@ -324,7 +338,7 @@ protected:
             f.setWeight(QFont::DemiBold);
             p.setFont(f);
             const qreal w = p.fontMetrics().horizontalAdvance(text);
-            const QRectF label(legendRight - w, 3, w, lineHeight);
+            const QRectF label(legendRight - w, 0, w, headerHeight);
             p.setPen(live ? QColor(theme::FG) : muted);
             p.drawText(label, Qt::AlignLeft | Qt::AlignVCenter, text);
             p.setPen(Qt::NoPen);
@@ -335,12 +349,22 @@ protected:
         };
         draw(false, QColor(theme::OK), QStringLiteral("GPU"));
         draw(true, QColor(theme::INFO), QStringLiteral("CPU"));
+        // Only use the remaining width. A translation or a wider time selector
+        // must never paint over the current temperatures.
+        const QString title = QObject::tr("Temperatures");
+        caption.setWeight(QFont::DemiBold);
+        caption.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
+        p.setFont(caption);
+        p.setPen(muted);
+        if (p.fontMetrics().horizontalAdvance(title) + theme::GAP_S <= legendRight)
+            p.drawText(QRectF(4, 0, legendRight - 4, headerHeight), Qt::AlignLeft | Qt::AlignVCenter, title);
     }
 private:
     friend struct ::HomeTabTest;
     struct Sample { qint64 ms; std::optional<double> cpu, gpu; };
     QVector<Sample> samples_;
     QElapsedTimer clock_;
+    QWidget *const rangeControl_;
     int rangeMinutes_ = 5;
 };
 }
