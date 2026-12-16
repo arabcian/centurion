@@ -678,6 +678,8 @@ QLabel[role="value"] { color: @FG; font-weight: 600; }
 QFrame#telemetryReading { background: @WELL_FACE; border: 1px solid @BORDER_SOFT;
   border-top-color: @RAIL_SHADE; border-bottom-color: @BORDER; border-radius: 6px; }
 QLabel[role="telemetryValue"] { color: @FG; font-size: 11pt; font-weight: 700; }
+/* Home → Live Sensors: five narrow tiles a row; at 11pt the readings wrapped down onto the trace. */
+QWidget#liveTiles QLabel[role="telemetryValue"] { font-size: 9.5pt; font-weight: 600; }
 /* Text tones (setProperty("tone", …)) instead of per-widget color stylesheets: follow theme switches. */
 *[tone="muted"] { color: @MUTED; }
 *[tone="dim"] { color: @FG_DIM; }

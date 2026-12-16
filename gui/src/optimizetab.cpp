@@ -1905,6 +1905,20 @@ static QString tuningRowLabel(const QJsonObject &row) {
     return QCoreApplication::translate("OptimizationLabels", source.toUtf8().constData()) + label.mid(source.size());
 }
 
+// A drive's model name made every per-device row twice as long as its neighbours:
+// "NVMe 1 · Read-ahead (KiB) · PM9A1 NVMe Samsung 1024GB (nvme1n1)" is shown as
+// "NVMe 1 · Read-ahead (KiB) · nvme1n1". Only the device suffix after base_label is
+// touched; the full label stays in the tooltip.
+static QString shortStorageLabel(const QString &label, const QJsonObject &row) {
+    const QString raw = row.value("label").toString(), base = row.value("base_label").toString();
+    if (base.isEmpty() || !raw.startsWith(base)) return label;
+    static const QRegularExpression model(QStringLiteral("^ · .* \\(([^()]+)\\)$"));
+    const QString suffix = raw.mid(base.size());
+    const auto m = model.match(suffix);
+    if (!m.hasMatch() || !label.endsWith(suffix)) return label;
+    return label.left(label.size() - suffix.size()) + QStringLiteral(" · ") + m.captured(1);
+}
+
 void OptimizeTab::buildRows(const QJsonArray &rows) {
     QJsonObject values = collectValues();  // keep the user's edits across a rebuild
     const QJsonObject targets = selectedStorage(values);
@@ -2032,12 +2046,14 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
             const QString key = r.key;
             r.include = new QCheckBox(page);
             r.include->setToolTip(tr("Include in Apply, Save and boot preset"));
-            r.name = new QLabel((r.caution || !r.conflict.isEmpty() ? QStringLiteral("⚠ ") : QString()) + r.label, page);
+            const QString shown = shortStorageLabel(r.label, rows[i].toObject());
+            r.name = new QLabel((r.caution || !r.conflict.isEmpty() ? QStringLiteral("⚠ ") : QString()) + shown, page);
             // Fixed-width div: Qt wraps rich-text tooltips to the widget's width by
             // default, which for a short label would squeeze a long explanation into
             // a tall, narrow column. 420px reads as normal paragraphs instead.
             QString tip = QStringLiteral("<div style='max-width:420px;'><b>%1</b><br>%2</div>")
                               .arg(r.key.toHtmlEscaped(), r.help.toHtmlEscaped());
+            if (shown != r.label) tip.prepend(r.label.toHtmlEscaped() + QStringLiteral("<br>"));
             if (r.debugfs) tip += tr("<br><i>debugfs: current values can only be read by root.</i>");
             if (r.hotplug) tip += tr("<br><i>Hot-plugs CPU cores: applied last and restored first.</i>");
             if (r.caution) tip += QStringLiteral("<br><span style='color:%1'>%2</span>").arg(theme::WARN, tr("May adversely affect stability, temperature or idle power consumption."));
@@ -2100,8 +2116,11 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
                 });
             }
             editor->setToolTip(tip);
+            // Buttons as tall as the editor: a glyph the UI font lacks (ⓘ, ↺) is drawn from a
+            // fallback font whose line height can be twice as tall, and that doubled the row.
+            const int buttonHeight = editor->sizeHint().height();
             r.revert = new QPushButton("↺", page);
-            r.revert->setFixedWidth(30);
+            r.revert->setFixedSize(30, buttonHeight);
             r.revert->setToolTip(tr("Restore this setting's original value"));
             connect(r.revert, &QPushButton::clicked, this, [this, key] { revertRow(key); });
             connect(r.include, &QCheckBox::toggled, this, [this, key] { if (Row *x = row(key)) markRow(*x); applyShadows(); });
@@ -2121,6 +2140,7 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
                 buttons->setContentsMargins(0, 0, 0, 0);
                 auto *target = new QToolButton(actions);
                 target->setText(QStringLiteral("ⓘ"));
+                target->setFixedSize(30, buttonHeight);
                 target->setAccessibleName(tr("Verify storage target"));
                 target->setToolTip(tr("Verify storage target"));
                 buttons->addWidget(target);
@@ -2229,7 +2249,7 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
         || (r.key.startsWith(QStringLiteral("f2fs.")) && !label.isEmpty() && label != r.label);
     r.draftIdentity = identity;
     if (deviceLabel) {
-        if (!label.isEmpty() && label!=r.label) { r.label=label; r.name->setText((r.caution || !r.conflict.isEmpty()?QStringLiteral("⚠ "):QString())+label); }
+        if (!label.isEmpty() && label!=r.label) { r.label=label; r.name->setText((r.caution || !r.conflict.isEmpty()?QStringLiteral("⚠ "):QString())+shortStorageLabel(label, o)); }
     }
     if (targetChanged) {
         // A numbered device slot must not retain an edit for its predecessor.

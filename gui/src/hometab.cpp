@@ -767,8 +767,9 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         cells->setContentsMargins(0,0,0,0); cells->setSpacing(experimental ? theme::GAP_S : 6);
         int index = 0;
         for (const auto &entry : panels) if (entry.second) {
-            // Experimental: cards take their content's height; the page's leftover space goes below them.
-            entry.second->setSizePolicy(QSizePolicy::Preferred,experimental ? QSizePolicy::Preferred : QSizePolicy::Expanding);
+            // Every card grows: the rows share the height evenly (see arrange()), so the top cards
+            // stand as tall as the bottom ones instead of stopping at their content.
+            entry.second->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Expanding);
             cells->addWidget(entry.second,index/2,index%2); ++index;
         }
         // Only a window too small for the content scrolls.
@@ -809,7 +810,9 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
                 cells->addWidget(visible[i],i/columns,i%columns,1,columns==2 && i==visible.size()-1 && i%2==0 ? 2:1);
             cells->setColumnStretch(0,1); cells->setColumnStretch(1,columns==2?1:0);
             const int rows = int(visible.size()+columns-1)/columns;
-            for (int i=0; i<5; ++i) cells->setRowStretch(i,experimental ? (i==rows?1:0) : (i==(visible.size()-1)/columns?1:0));
+            // Experimental: equal stretch on every row, so both rows are equally tall whenever the window
+            // leaves room for it; a row only grows past its share when its content needs more.
+            for (int i=0; i<5; ++i) cells->setRowStretch(i,experimental ? (i<rows?1:0) : (i==(visible.size()-1)/columns?1:0));
         };
         // New children are hidden only by an explicit visibility choice, not because Home itself is hidden.
         profileBox->show(); if (dev) dev->show();

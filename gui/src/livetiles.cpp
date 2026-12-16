@@ -87,6 +87,7 @@ void Sparkline::paintEvent(QPaintEvent *) {
 }
 
 TileGrid::TileGrid(QWidget *parent) : QWidget(parent), rows_(new QVBoxLayout(this)) {
+    setObjectName(QStringLiteral("liveTiles"));  // the style sheet sizes these readings
     rows_->setContentsMargins(0, 0, 0, 0);
     rows_->setSpacing(theme::GAP_S);
     rows_->addStretch(1);
@@ -100,15 +101,19 @@ Sparkline *TileGrid::add(QLabel *caption, QLabel *value) {
     auto *v = new QVBoxLayout(frame);
     v->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
     v->setSpacing(2);
-    caption->setWordWrap(true);
     value->setProperty("role", "telemetryValue");
     value->setWordWrap(true);
     value->setAccessibleDescription(caption->text());
+    // The trace shares the caption's line, so a reading that wraps grows the tile
+    // downwards and never runs into the trace.
     auto *spark = new Sparkline(frame);
-    v->addWidget(caption);
+    auto *head = new QHBoxLayout;
+    head->setSpacing(theme::GAP_S);
+    head->addWidget(caption);
+    head->addWidget(spark, 1);
+    v->addLayout(head);
     v->addWidget(value);
     v->addStretch(1);
-    v->addWidget(spark);
     frame->hide();  // placed by reflow()
     tiles_.append({frame, value});
     value->installEventFilter(this);
