@@ -1,6 +1,7 @@
 // Health Center checks (HC01 … HC55) over fixtures: a fake sysfs / procfs tree and hand-made records.
 // No hardware, root or GPU is touched; no command runs (Sources.commands is filled by hand).
 #include "../src/healthcenter.h"
+#include "../src/healthcenter_p.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -56,6 +57,22 @@ int main(int argc, char **argv) {
     const QString root = tmp.path() + QStringLiteral("/root");
     const qint64 now = QDateTime(QDate(2026, 12, 1), QTime(12, 0)).toSecsSinceEpoch();
     const QString bootA = QStringLiteral("aaaaaaaa-1111-2222-3333-444444444444"), bootB = QStringLiteral("bbbbbbbb-1111-2222-3333-444444444444");
+
+    // HC-01: the system pressure ring counts by its valid rows, not by its modification time.
+    {
+        auto row = [](qint64 seq, qint64 t, const QString &boot) {
+            QByteArray r = QJsonDocument(QJsonObject{{"seq", seq}, {"t", t}, {"boot", boot}, {"psi", 1}}).toJson(QJsonDocument::Compact);
+            r = r.leftJustified(511, ' ');
+            return r + '\n';
+        };
+        QByteArray ring = row(0, now - 5, bootA) + row(1, now - 1, bootB) + QByteArray(511, 'x') + '\n' + row(7, now - 2, bootA);
+        auto rows = hc::pressureRows(ring, bootA, now);
+        CHECK(rows.size() == 1 && rows.lastKey() == now - 5);           // other boot, garbage and a wrong slot are left out
+        CHECK(hc::pressureRows(ring, bootB, now).lastKey() == now - 1);
+        CHECK(hc::pressureRows(row(0, now + 60, bootA), bootA, now).isEmpty());  // from the future
+        CHECK(hc::pressureRows(row(0, now - 7 * 3600, bootA), bootA, now).isEmpty());
+        CHECK(hc::pressureRows(ring, QString(), now).isEmpty());
+    }
 
     // Every registered check builds a report with its own code from empty sources, and never says "no problem"
     // where nothing could be read: a smoke test over the whole registry.

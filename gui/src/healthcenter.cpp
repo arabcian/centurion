@@ -770,17 +770,12 @@ static bool recentFile(const QString &path, qint64 now, qint64 limit) {
     return modified.isValid() && age >= 0 && age <= limit;
 }
 
-bool systemPressureFresh(qint64 now) { return recentFile(pressureRingPath, now, 30); }
-bool systemFilesystemsFresh(qint64 now) { return recentFile(filesystemsPath, now, 6 * 3600 + 300); }
-
-static QJsonObject systemPressure(const QString &boot, qint64 now, const QJsonObject &local) {
-    if (boot.isEmpty()) return local;
+QMap<qint64, QJsonObject> pressureRows(const QByteArray &contents, const QString &boot, qint64 now) {
     constexpr qsizetype slot = 512, slots = 2160;
-    const auto contents = diagsrc::readRecord(pressureRingPath, slot * slots);
-    if (!contents) return local;
     QMap<qint64, QJsonObject> samples;
-    for (qsizetype i = 0; (i + 1) * slot <= contents->size(); ++i) {
-        const QByteArrayView row = QByteArrayView(*contents).sliced(i * slot, slot);
+    if (boot.isEmpty()) return samples;
+    for (qsizetype i = 0; (i + 1) * slot <= contents.size(); ++i) {
+        const QByteArrayView row = QByteArrayView(contents).sliced(i * slot, slot);
         if (row.last() != '\n') continue;
         auto sample = QJsonDocument::fromJson(row.toByteArray()).object();
         const qint64 seq = sample.take(QStringLiteral("seq")).toInteger(-1);
@@ -789,6 +784,24 @@ static QJsonObject systemPressure(const QString &boot, qint64 now, const QJsonOb
             || sample.value(QStringLiteral("boot")).toString() != boot) continue;
         samples.insert(time, sample);
     }
+    return samples;
+}
+
+// A recently written file is not enough: the newest sample that passes the same checks as the history itself
+// (slot, sequence, this boot, time) must be recent. Otherwise this session keeps sampling on its own.
+bool systemPressureFresh(qint64 now) {
+    if (!recentFile(pressureRingPath, now, 30)) return false;
+    const auto contents = diagsrc::readRecord(pressureRingPath, 512 * 2160);
+    const auto rows = contents ? pressureRows(*contents, diagsrc::bootId(), now) : QMap<qint64, QJsonObject>{};
+    return !rows.isEmpty() && now - rows.lastKey() <= 30;
+}
+bool systemFilesystemsFresh(qint64 now) { return recentFile(filesystemsPath, now, 6 * 3600 + 300); }
+
+static QJsonObject systemPressure(const QString &boot, qint64 now, const QJsonObject &local) {
+    if (boot.isEmpty()) return local;
+    const auto contents = diagsrc::readRecord(pressureRingPath, 512 * 2160);
+    if (!contents) return local;
+    QMap<qint64, QJsonObject> samples = pressureRows(*contents, boot, now);
     if (samples.isEmpty()) return local;
     const auto session = local.value(QStringLiteral("samples")).toArray();
     for (const QJsonValue &v : session) {

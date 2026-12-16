@@ -29,5 +29,6 @@ private:
     bool busy_ = false;
     bool persistPending_ = false;
     QJsonArray ring_;            // pressureSample()s, oldest first
-    QJsonObject sleepBefore_;    // sleepSide() before the current sleep
+    QJsonObject sleepBefore_;    // sleepSide() before the current sleep, read on a worker
+    quint64 sleepSession_ = 0;   // one per PrepareForSleep(true): pairs a "before" with its own wake
 };

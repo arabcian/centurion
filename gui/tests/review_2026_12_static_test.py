@@ -100,6 +100,18 @@ def rgb03_brightness_saved_with_the_effect():
     assert 'restoreStart_ ? savedBrightness_ : -1' in live
 
 
+def hc01_pressure_freshness_by_valid_rows():
+    fresh = health.split('bool systemPressureFresh(qint64 now)', 1)[1].split('bool systemFilesystemsFresh', 1)[0]
+    assert 'pressureRows(' in fresh and 'rows.lastKey()' in fresh
+
+
+def hc02_sleep_side_off_the_gui_thread():
+    sleep = sampler.split('void HealthSampler::prepareForSleep', 1)[1]
+    before = sleep.split('return;', 1)[0]
+    assert before.index('QThreadPool::globalInstance()->start') < before.index('healthcenter::sleepSide()')
+    assert 'sleepSession_ != session' in sleep and 'suspendOffsetNs()' in sleep
+
+
 CHECKS = [v for k, v in sorted(globals().items()) if k[:3] in ('sec', 'bug', 'rgb') or k[:2] == 'hc']
 for check in CHECKS:
     check()

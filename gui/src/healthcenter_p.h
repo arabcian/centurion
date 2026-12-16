@@ -1,6 +1,7 @@
 #pragma once
 // Internals shared by the healthcenter*.cpp files.
 #include "healthcenter.h"
+#include <QMap>
 
 #include <cmath>
 
@@ -26,8 +27,11 @@ inline QList<QJsonValue> newestFirst(const QJsonArray &a) {
     for (qsizetype i = a.size(); i-- > 0;) out << a.at(i);
     return out;
 }
-/// The boot guard already keeps a pressure ring or filesystem history for this machine.
+/// The boot guard already keeps a pressure ring or filesystem history for this machine. The pressure ring counts
+/// only with a valid sample of this boot from the last 30 s (pressureRows), not by its modification time alone.
 bool systemPressureFresh(qint64 now);
+/// The valid rows of the system pressure ring (slot = seq % slots, this boot, at most 6 h old) by time.
+QMap<qint64, QJsonObject> pressureRows(const QByteArray &contents, const QString &boot, qint64 now);
 bool systemFilesystemsFresh(qint64 now);
 /// Reading a sleeping or unverified GPU's hwmon attributes can trigger runtime resume.
 bool hwmonSafe(const QString &root, const QString &base);

@@ -3,6 +3,7 @@
 #include "diagsources.h"
 #include "flightrec.h"
 #include "healthcenter_p.h"
+#include "sysinfo.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -10,6 +11,7 @@
 #include <QPointer>
 #include <QThreadPool>
 #include <QTimer>
+#include <QUuid>
 
 #include <climits>
 #include <utility>
@@ -162,18 +164,34 @@ void HealthSampler::tick() {
 }
 
 void HealthSampler::prepareForSleep(bool sleeping) {
+    QPointer<HealthSampler> self(this);
     if (sleeping) {
-        // Read now: the system suspends right after the signal's delay inhibitors are released.
-        sleepBefore_ = healthcenter::sleepSide();
+        // Read on a worker: PCI, hwmon and power limit reads can be slow on some firmware, and the GUI thread must
+        // not wait on them. A read the suspend interrupted (the suspended time grew during it) is not a "before".
+        const quint64 session = ++sleepSession_;
+        sleepBefore_ = {};
+        QThreadPool::globalInstance()->start([self, session] {
+            const qint64 offset = sysinfo::suspendOffsetNs();
+            QJsonObject before = healthcenter::sleepSide();
+            const qint64 after = sysinfo::suspendOffsetNs();
+            if (offset < 0 || after < 0 || after - offset > 1000LL * 1000 * 1000) before = {};
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [self, session, before] {
+                if (self && self->sleepSession_ == session) self->sleepBefore_ = before;
+            }, Qt::QueuedConnection);
+        });
         return;
     }
-    if (sleepBefore_.isEmpty()) return;
-    const QJsonObject before = std::exchange(sleepBefore_, QJsonObject{});
-    // After the wake, devices settle first (runtime resume, link training).
-    QTimer::singleShot(20 * 1000, this, [before] {
-        QThreadPool::globalInstance()->start([before] {
+    // After the wake, devices settle first (runtime resume, link training). The pair is kept only when the
+    // "before" belongs to this same sleep (its session) and was read in full before the suspend.
+    const quint64 session = sleepSession_;
+    QTimer::singleShot(20 * 1000, this, [self, session] {
+        if (!self || self->sleepSession_ != session || self->sleepBefore_.isEmpty()) return;
+        const QJsonObject before = std::exchange(self->sleepBefore_, QJsonObject{});
+        const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        QThreadPool::globalInstance()->start([before, id] {
             QJsonObject store = healthcenter::loadStore(QStringLiteral("sleep-diffs"));
-            healthcenter::appendBounded(store, QStringLiteral("items"), QJsonObject{{"before", before}, {"after", healthcenter::sleepSide()}}, 30);
+            healthcenter::appendBounded(store, QStringLiteral("items"),
+                                        QJsonObject{{"session", id}, {"before", before}, {"after", healthcenter::sleepSide()}}, 30);
             store.insert(QStringLiteral("schema"), 1);
             healthcenter::saveStore(QStringLiteral("sleep-diffs"), store);
         });
