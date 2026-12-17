@@ -45,7 +45,7 @@ void SceneEngine::launchCommand(const QString &cmd, QJsonObject req, bool gameBl
 void SceneEngine::enqueueHook(const QString &phase, const QString &cmd) {
     if (cmd.trimmed().isEmpty()) return;
     addStep("Hook · " + phase, [this, cmd, phase](Done done) {
-        const bool failed = !ok_ || incomplete_;
+        const bool failed = !ok_ || incomplete_ || lightingFailed_ || lightingIncomplete_;
         if ((phase == "failure" && !failed) || ((phase == "after" || phase == "restore") && failed)) {
             done(true, "condition not met");
             return;
@@ -312,6 +312,18 @@ static int activeGpuLoad() {
     return result;
 }
 
+// sysfs only, so the dGPU is not woken: suspended or not on the bus = idle. No NVIDIA device counts as idle.
+static bool dgpuAsleep() {
+    const QDir d(QStringLiteral("/sys/bus/pci/devices"));
+    for (const auto &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
+        const auto path = d.filePath(e) + QLatin1Char('/');
+        if (pp::readText(path + "vendor").value_or(QString()) != QLatin1String("0x10de")
+            || !pp::readText(path + "class").value_or(QString()).startsWith(QLatin1String("0x03"))) continue;
+        return pp::readText(path + "power/runtime_status").value_or(QString()) == QLatin1String("suspended");
+    }
+    return true;
+}
+
 void SceneEngine::policyTick() {
     if (policyReading_ || !policyAllowed()) { dwell_.invalidate(); return; }
     const bool thermal = policy_.value("adaptive").toBool();
@@ -323,15 +335,16 @@ void SceneEngine::policyTick() {
         double cpu = thermal ? sysinfo::cpuTempC().value_or(-1) : -1;
         int battery = workload ? sysinfo::batteryState().capacity : -1;
         int load = workload ? activeGpuLoad() : -1;
-        QMetaObject::invokeMethod(QCoreApplication::instance(),[self,gen,cpu,gpu,battery,load] {
+        const bool asleep = thermal && gpu < 0 && dgpuAsleep();
+        QMetaObject::invokeMethod(QCoreApplication::instance(),[self,gen,cpu,gpu,battery,load,asleep] {
             if (!self) return;
             self->policyReading_ = false;
-            self->acceptMetrics(gen,cpu,gpu,battery,load);
+            self->acceptMetrics(gen,cpu,gpu,battery,load,asleep);
         }, Qt::QueuedConnection);
     });
 }
 
-void SceneEngine::acceptMetrics(const QString &generation, double cpu, int gpu, int battery, int load) {
+void SceneEngine::acceptMetrics(const QString &generation, double cpu, int gpu, int battery, int load, bool gpuAsleep) {
     if (generation != activeGeneration_ || !policyAllowed()) { dwell_.invalidate(); return; }
     const auto now = clock_.elapsed();
     if (now - lastPolicyMs_ > 6000) dwell_.invalidate();
@@ -357,7 +370,7 @@ void SceneEngine::acceptMetrics(const QString &generation, double cpu, int gpu, 
         const auto base = draft ? resolve(*draft) : std::nullopt;
         if (base) p.workloadBaseProfile = base->platformProfile;
     }
-    const auto decision = scenepolicy::decide(p, {cpu, gpu, battery, load});
+    const auto decision = scenepolicy::decide(p, {cpu, gpu, battery, load, gpuAsleep});
     const QString action = decision.action, target = decision.target;
     const int seconds = decision.seconds;
     if (action.isEmpty()) { dwell_.invalidate(); return; }

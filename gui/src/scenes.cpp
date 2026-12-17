@@ -766,9 +766,10 @@ void SceneEngine::startupApply() {
 
 bool SceneEngine::setAuto(const Auto &a, QString *err, bool applyAcBaseline) {
     if (privileged::coSearchActive()) { if (err) *err = privileged::coSearchUnavailable(); return false; }
-    const bool wasOn = auto_.enabled;
+    const bool wasOn = auto_.enabled, wasPaused = auto_.paused;
     if (!saveAuto(a, err)) return false;
     auto_ = a;
+    if (a.paused != wasPaused) Q_EMIT pausedChanged(a.paused);
     ++ruleObservationEpoch_;
     ruleProcesses_.reset();
     ruleGameProcesses_.reset();
@@ -1788,11 +1789,15 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         nextAuto_ = false;
         nextTrigger_.clear();
         if (tracked) tracked(QStringLiteral("failed"),false);
-        else if (expectedGeneration.isNull()) Q_EMIT finished(s.name,false,QStringList{tr("Cannot acquire scene ownership")});
+        else if (expectedGeneration.isNull()) {
+            lastOutcome_ = QStringLiteral("rejected");
+            Q_EMIT finished(s.name,false,QStringList{tr("Cannot acquire scene ownership")});
+        }
         return;
     }
     busy_ = true;
     ok_ = true;
+    lightingFailed_ = lightingIncomplete_ = false;
     log_.clear();
     steps_.clear();
     const bool sameOwner = !activeGeneration_.isEmpty() && activeGeneration_ == oldGeneration && current_ == previous;
@@ -2215,12 +2220,13 @@ void SceneEngine::next() {
     auto completed=std::make_shared<bool>(false);
     step.apply([this, step, completed, generation=transactionId_](bool ok, const QString &msg) {
         if (!busy_ || generation!=transactionId_ || std::exchange(*completed,true)) return;
-        ok_ &= ok;
+        if (step.canTriggerRecovery) ok_ &= ok;
+        else lightingFailed_ |= !ok;
         if (!ok && step.canTriggerRecovery) recoveryNeeded_ = true;
         QString state = ok ? QStringLiteral("returned_ok") : QStringLiteral("failed");
         if (stepDisposition_ == QStringLiteral("approval_required") || (ok && !stepDisposition_.isEmpty())) state = stepDisposition_;
         else if (ok && (msg.startsWith("skipped") || msg.startsWith("left alone"))) state = QStringLiteral("skipped");
-        if (state == QStringLiteral("skipped")) incomplete_ = true;
+        if (state == QStringLiteral("skipped")) (step.canTriggerRecovery ? incomplete_ : lightingIncomplete_) = true;
         if (state == "returned_ok" && (step.name == "Live verification" || step.name.endsWith(" readback"))
             && !msg.contains("unverified")) state = QStringLiteral("verified");
         emitStep(step.name, state, msg);
@@ -2240,6 +2246,9 @@ void SceneEngine::finish() {
         emitStep(QStringLiteral("GPU curve"),QStringLiteral("deferred_skipped"));
         n.clear();
     }
+    // From here on a lighting failure or skip counts like any other (partial apply, outcome, record).
+    ok_ = ok_ && !lightingFailed_;
+    incomplete_ = incomplete_ || lightingIncomplete_;
     const bool ruleCompletion = rulePending_ && trigger_ == QStringLiteral("automatic process rule");
     if (ruleCompletion && !gameOwns) {
         const auto live = pp::currentProfile(pp::primaryHandler());
@@ -2380,7 +2389,7 @@ void SceneEngine::endLiveWatch(const QString &state, const QString &detail) {
     if (state != QLatin1String("deferred_failed")) return;
     const QString line = QStringLiteral("✗ ") + tr("Live lighting of scene '%1': %2").arg(liveScene_, detail);
     // Still running: the failure joins this transaction's result, as a synchronous lighting failure would.
-    if (running) { ok_ = false; log_ << line; }
+    if (running) { lightingFailed_ = true; log_ << line; }
     else Q_EMIT finished(QString(), false, {line});
 }
 

@@ -21,6 +21,19 @@ static void deferredGpu() {
     CHECK(!deferredGpuAllowed("power: on AC", true, true));
 }
 
+// Lowered with a GPU reading: an unreadable GPU only counts as cool while the dGPU is asleep or gone.
+static void thermalRestoreWithoutGpuReading() {
+    Policy p;
+    p.adaptive = true;
+    p.gpuRequired = true;
+    p.baseProfile = "performance";
+    p.adaptiveProfile = "balanced";
+    CHECK(decide(p, {.cpu = 60, .gpu = -1, .battery = 80, .load = -1}).action.isEmpty());
+    const auto d = decide(p, {.cpu = 60, .gpu = -1, .battery = 80, .load = -1, .gpuAsleep = true});
+    CHECK(d.action == "thermal adjustment" && d.target == "performance");
+    CHECK(decide(p, {.cpu = 90, .gpu = -1, .battery = 80, .load = -1, .gpuAsleep = true}).action.isEmpty());  // CPU still hot
+}
+
 static Policy hotGamingWorkload() {
     Policy p;
     p.adaptive = true;
@@ -125,6 +138,7 @@ static void recovery() {
 int main() {
     deferredGpu();
     thermalPriority();
+    thermalRestoreWithoutGpuReading();
     histories();
     deletion();
     recovery();

@@ -156,6 +156,8 @@ public:
     QString lastOutcome() const { return lastOutcome_; }
     /// Why the last (or running) apply started, and the latest state of each of its components.
     QString lastTrigger() const { return trigger_; }
+    /// Transaction id of the last (or running) apply: lastComponents() belong to it.
+    QString lastTransaction() const { return transactionId_; }
     const sceneapplysummary::Summary &lastComponents() const { return summary_; }
     /// Active scene (applied by the GUI or by centurion-gamemode at game start/exit).
     QString active() const { return scenes::activeScene(); }
@@ -199,7 +201,7 @@ private:
     bool policyReading_ = false;
     int previousBrightness_ = -1;
     QString brightnessDevice_;
-    void acceptMetrics(const QString &generation, double cpu, int gpu, int battery, int load);
+    void acceptMetrics(const QString &generation, double cpu, int gpu, int battery, int load, bool gpuAsleep);
     void commitStudio(const QString &previous, bool success);
     void enqueueHook(const QString &phase, const QString &command);
     void launchCommand(const QString &command, QJsonObject request, bool gameBlocks, Done done);
@@ -263,6 +265,8 @@ private:
     // Keep scene-write.lock across asynchronous steps and terminal publication.
     std::shared_ptr<void> transactionLock_;
     bool ok_ = true, busy_ = false;
+    // Lighting steps make the apply partial (folded into ok_ / incomplete_ in finish()), but never cancel the deferred GPU curve.
+    bool lightingFailed_ = false, lightingIncomplete_ = false;
     std::uint64_t trackedCpuLease_ = 0;
     std::function<void(const QString &, bool)> trackedDone_;
     QString current_, pending_;

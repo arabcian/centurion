@@ -41,6 +41,7 @@ struct Metrics {
     int gpu = -1;       // °C, -1 = not read
     int battery = -1;   // %, -1 = not read
     int load = -1;      // active GPU busy %, -1 = not read (a suspended adapter is never woken)
+    bool gpuAsleep = false;  // the NVIDIA dGPU is runtime-suspended or off the bus: idle, so not the hot part
 };
 
 struct Policy {
@@ -60,7 +61,7 @@ struct Decision {
 
 inline bool thermalHot(const Policy &p, const Metrics &m) { return m.cpu >= p.cpuLimit || m.gpu >= p.gpuLimit; }
 inline bool thermalCooled(const Policy &p, const Metrics &m) {
-    return m.cpu > 0 && m.cpu < p.cpuLimit - 6 && (m.gpu >= 0 ? m.gpu < p.gpuLimit - 6 : !p.gpuRequired);
+    return m.cpu > 0 && m.cpu < p.cpuLimit - 6 && (m.gpu >= 0 ? m.gpu < p.gpuLimit - 6 : !p.gpuRequired || m.gpuAsleep);
 }
 
 /// One policy tick. Thermal control first; then the workload return, unless thermal control lowered the profile

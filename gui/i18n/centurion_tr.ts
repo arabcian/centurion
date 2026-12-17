@@ -7928,6 +7928,18 @@ Başvurduğu profiller korunur.</translation>
             <source>Could not delete scene '%1'.</source>
             <translation>'%1' sahnesi silinemedi.</translation>
         </message>
+        <message>
+            <source>Could not delete scene '%1': automatic switching still uses it (%2).</source>
+            <translation>'%1' sahnesi silinemedi: otomatik geçiş hâlâ onu kullanıyor (%2).</translation>
+        </message>
+        <message>
+            <source>%1 Automatic switching was not reloaded: %2</source>
+            <translation>%1 Otomatik geçiş yeniden yüklenmedi: %2</translation>
+        </message>
+        <message>
+            <source>&lt;b&gt;Last apply:&lt;/b&gt; %1 · rejected: %2</source>
+            <translation>&lt;b&gt;Son uygulama:&lt;/b&gt; %1 · reddedildi: %2</translation>
+        </message>
     <message>
         <source>Execution Log…</source>
         <translation>Yürütme Günlüğü…</translation>

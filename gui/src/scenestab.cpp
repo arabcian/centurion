@@ -125,7 +125,9 @@ SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(eng
         history_.append(StepEvent{QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, state,
                                   detail.size() > 16384 ? detail.left(16384) + QStringLiteral("\n…") : detail});
         if (history_.size() > 200) history_.removeFirst();
-        if ((step == QStringLiteral("GPU curve") || step == QStringLiteral("Reactive")) && !engine_->busy()) updateLastApply(scene);
+        // Only the last apply: lastComponents() hold its steps, not those of an older transaction.
+        if ((step == QStringLiteral("GPU curve") || step == QStringLiteral("Reactive")) && !engine_->busy()
+            && id == engine_->lastTransaction()) updateLastApply(scene);
     });
     connect(engine_, &SceneEngine::started, this, [this](const QString &name) {
         applying_ = true;
@@ -148,7 +150,10 @@ SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(eng
             status_ = ScenesTab::tr("%1 — %2. See Execution Log.").arg(name, scenes::outcomeLabel(outcome));
             statusColor_ = theme::WARN;
         }
-        updateLastApply(name);
+        // Nothing ran: the components on record belong to the previous apply.
+        if (outcome == QLatin1String("rejected"))
+            lastApply_ = ScenesTab::tr("<b>Last apply:</b> %1 · rejected: %2").arg(name.toHtmlEscaped(), log.join(QLatin1Char(' ')).toHtmlEscaped());
+        else updateLastApply(name);
     });
     connect(engine_, &SceneEngine::activeSceneChanged, this, [this](const QString &name, bool game) {
         status_ = name.isEmpty() ? ScenesTab::tr("No active scene is recorded.")
@@ -247,6 +252,9 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         bundle::importFrom(path, this, [this](const QString &r) {
             if (r.isEmpty()) return;  // cancelled
             setStatus(r, r.startsWith("Import failed") ? theme::DANGER : theme::OK);
+            // The bundle may have replaced scenes.json: the engine switches by what it holds in memory.
+            if (QString err; !eng_->setAuto(scenes::loadAuto(), &err))
+                setStatus(tr("%1 Automatic switching was not reloaded: %2").arg(r, err), theme::WARN);
             loaded_ = {};
             reloadList();
             reloadAuto();
@@ -336,7 +344,14 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         if (gpuLabel_) gpuLabel_->setVisible(on);
     };
     showGpuRow();
-    connect(win_, &MainWindow::nvidiaTabAdded, this, [this, showGpuRow] { showGpuRow(); fillOptions(); });
+    connect(win_, &MainWindow::nvidiaTabAdded, this, [this, showGpuRow] {
+        showGpuRow();
+        fillOptions();
+        // The GPU profiles exist now: the editor's choice stops showing as "(missing)", and stays selected.
+        filling_ = true;
+        fillChoice(gpu_, win_->nvidia()->profileNames(), tr("Reset curve"), decode(gpu_->currentData().toString()));
+        filling_ = false;
+    });
     tuning_ = new QComboBox;
     addRow(tr("Optimizations"), tuning_,
            "An Optimizations preset. Switching presets restores every knob the new one does not set, "
@@ -1048,6 +1063,9 @@ void ScenesTab::fillOptions() {
     profile_->clear();
     profile_->addItem(tr("Unchanged"), QString());
     for (const QString &p : win_->home()->offeredProfiles()) profile_->addItem(HomeTab::profileLabel(p), p);
+    // Same as setEditor(): the scene's own profile stays selected even when it is not offered now.
+    if (!keepProfile.isEmpty() && profile_->findData(keepProfile) < 0)
+        profile_->addItem(HomeTab::profileLabel(keepProfile) + "  (not offered)", keepProfile);
     profile_->setCurrentIndex(std::max(0, profile_->findData(keepProfile)));
     // Component combos are (re)filled by setEditor() with the scene's own choice kept.
     filling_ = false;
@@ -1593,6 +1611,17 @@ void ScenesTab::deleteScene() {
     if (QMessageBox::question(this, tr("Delete scene"), question, QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
     if (!unlock::Manager::instance().canWrite(session)) return;
+    // Detach automatic switching first: if that is refused, the scene stays and nothing points at a missing file.
+    const auto before = a.rules.size();
+    a.rules.erase(std::remove_if(a.rules.begin(), a.rules.end(), [&n](const scenes::Rule &r) { return r.scene == n; }), a.rules.end());
+    if (a.onAc == n || a.onBattery == n || a.rules.size() != before) {
+        if (a.onAc == n) a.onAc.clear();
+        if (a.onBattery == n) a.onBattery.clear();
+        if (QString err; !eng_->setAuto(a, &err)) {
+            setStatus(tr("Could not delete scene '%1': automatic switching still uses it (%2).").arg(n, err), theme::DANGER);
+            return;
+        }
+    }
     if (!scenes::remove(n)) { setStatus(tr("Could not delete scene '%1'.").arg(n), theme::DANGER); return; }
     QStringList kept;  // locked scenes keep their (now unused) high load reference
     for (auto it = studios.cbegin(); it != studios.cend(); ++it) {
@@ -1605,13 +1634,6 @@ void ScenesTab::deleteScene() {
     ++editorRevision_;
     win_->shortcuts()->sync();
     win_->optimize()->forgetGameScene(n);
-    const auto before = a.rules.size();
-    a.rules.erase(std::remove_if(a.rules.begin(), a.rules.end(), [&n](const scenes::Rule &r) { return r.scene == n; }), a.rules.end());
-    if (a.onAc == n || a.onBattery == n || a.rules.size() != before) {
-        if (a.onAc == n) a.onAc.clear();
-        if (a.onBattery == n) a.onBattery.clear();
-        eng_->setAuto(a);
-    }
     loaded_ = {};
     reloadList();
     reloadAuto();
