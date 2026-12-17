@@ -21435,6 +21435,14 @@ Bu arama silinsin ve çökme dışlamaları korunsun mu? İptal, günlüğü sak
             <source>Clean confirmation rounds: %1</source>
             <translation>Temiz doğrulama turları: %1</translation>
         </message>
+        <message>
+            <source>Clean rounds: %1 · error-free for %2 s</source>
+            <translation>Temiz turlar: %1 · %2 sn hatasız</translation>
+        </message>
+        <message>
+            <source>Continuous verification starts with the next round.</source>
+            <translation>Sürekli doğrulama bir sonraki turda başlar.</translation>
+        </message>
         <message><source>The current scene '%1' uses Scene Studio features: after the search only its hardware settings are applied again. Apply it once more to resume its Studio actions and automation.</source><translation>Geçerli sahne '%1' Scene Studio özelliklerini kullanıyor: arama bittikten sonra yalnızca donanım ayarları yeniden uygulanır. Studio eylemleri ve otomasyonunun sürmesi için sahneyi bir kez daha uygulayın.</translation></message>
         <message><source>The current scene '%1' cannot be loaded: it will not be applied again after the search.</source><translation>Geçerli sahne '%1' yüklenemiyor: arama bittikten sonra yeniden uygulanmayacak.</translation></message>
         <message><source>CO Search README</source><translation>CO Arama Kılavuzu</translation></message>

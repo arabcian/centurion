@@ -525,7 +525,7 @@ fn guarded_tuning_apply(req: &Value) -> Result<Value, String> {
 }
 
 fn retry_scene_tuning(expected: Option<&str>, apply: impl FnOnce(&Value) -> Result<Value, String>) -> bool {
-    let Some(_write_lock) = user_lock("scene-write.lock") else { return false };
+    let Some(_write_lock) = user_lock_bounded("scene-write.lock", SCENE_LEASE_WAIT) else { return false };
     let state = read_scene_state();
     let record = &state["tuning_deferred"];
     if expected.is_some_and(|id| state["scene_generation"].as_str() != Some(id)) { return true; }
@@ -569,6 +569,33 @@ fn user_lock(name: &str) -> Option<std::fs::File> {
     loop {
         if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } == 0 { return Some(f); }
         if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted { return None; }
+    }
+}
+
+/// The scene lease is held across hardware steps, which can wait for a polkit prompt.
+/// A game transition gives up after a bounded wait instead of blocking its launcher.
+const SCENE_LEASE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+fn user_lock_bounded(name: &str, wait: std::time::Duration) -> Option<std::fs::File> {
+    let dir = runtime_dir();
+    std::fs::create_dir_all(&dir).ok()?;
+    lock_bounded_at(&dir.join(name), wait)
+}
+
+fn lock_bounded_at(path: &Path, wait: std::time::Duration) -> Option<std::fs::File> {
+    use std::os::unix::io::AsRawFd;
+    let f = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(path).ok()?;
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 { return Some(f); }
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::Interrupted { continue; }
+        if error.raw_os_error() != Some(libc::EWOULDBLOCK) { return None; }
+        if std::time::Instant::now() >= deadline {
+            log!("centurion-gamemode: {} still held after {} s; scene not applied", path.display(), wait.as_secs());
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
 
@@ -842,7 +869,7 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let id = format!("{}-{nanos}-{}", std::process::id(), NEXT_SCENE.fetch_add(1, Ordering::Relaxed));
     // A deferred write that already owns the generation finishes before a new one can claim it.
-    let Some(write_lock) = user_lock("scene-write.lock") else { return false };
+    let Some(write_lock) = user_lock_bounded("scene-write.lock", SCENE_LEASE_WAIT) else { return false };
     let owns_state = edit_scene_state(|st| {
         if let Some(expected) = restore_generation {
             if st["scene_generation"].as_str().unwrap_or("") != expected || !st["game_scene"].is_null() {
@@ -1984,6 +2011,19 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scene_lease_wait_is_bounded() {
+        use std::os::unix::io::AsRawFd;
+        let path = std::env::temp_dir().join(format!("centurion-lease-{}.lock", std::process::id()));
+        let held = std::fs::OpenOptions::new().create(true).write(true).truncate(false).open(&path).unwrap();
+        assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
+        let start = std::time::Instant::now();
+        assert!(lock_bounded_at(&path, std::time::Duration::from_millis(200)).is_none(), "held by another writer");
+        assert!(start.elapsed() >= std::time::Duration::from_millis(200) && start.elapsed() < std::time::Duration::from_secs(2));
+        drop(held);
+        assert!(lock_bounded_at(&path, std::time::Duration::from_millis(200)).is_some(), "released lease is taken at once");
+        let _ = std::fs::remove_file(&path);
+    }
     #[test]
     fn wrap_cancel_before_exec_and_after_spawn() {
         super::request_stop(libc::SIGTERM);

@@ -5,6 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Review fixes for ada3751
+- Built-in DRAM test: cache flush and single-worker sweeps no longer follow the
+  pattern order, so every pattern and its inverse is read after a flush.
+- SPD: a second EXPO signature no longer lists the same profiles twice.
+- centurion-gamemode waits at most 20 s for the scene lease instead of blocking
+  a game launch indefinitely.
+- CO Search: continuous verification enabled during a round starts counting with
+  the next round instead of reading an unstarted timer.
+- Tests: updated stale model count and scene lifecycle source check; added
+  regression tests for refinement, ZenSMU command pairs, SPD/XMP/EXPO, boot guard and DMI.
+
 ### Ryzen search, recovery and platform coverage
 - Added a physical-core load to continuous verification, an error-free timer,
   selectable all-core refinement and additional evidence for clamped readbacks.

@@ -98,6 +98,8 @@ fn extension_profiles(b:&[u8])->Vec<Value> {
                 for i in 0..2 {
                     if b[base+6+i]&1!=0 {parse("EXPO",i,base+64+i*64,8);}
                 }
+                // ZenSMU stops at the first EXPO block. A second signature is not a second module.
+                break;
             }
         }
     }

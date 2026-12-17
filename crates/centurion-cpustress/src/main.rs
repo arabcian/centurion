@@ -409,6 +409,12 @@ fn flush_lines(chunk:&[u64])->bool {
 #[cfg(not(target_arch="x86_64"))]
 fn flush_lines(_: &[u64])->bool {false}
 
+// Flush and single-worker phases do not follow the pattern order. Within the first
+// eight sweeps every pattern's inverse is read after a flush, and the next eight flush
+// the patterns themselves. Single-worker sweeps cover patterns 0, 1, 2 and 3 in turn.
+fn flush_phase(pass:u64)->bool {(pass+pass/8)%2==1}
+fn single_worker(pass:u64)->bool {(pass/2)%4==(pass/8)%4}
+
 fn dram_phase(data:&mut [u64], workers:usize, pass:u64, verify:bool)->Result<(),String> {
     let stride=data.len().div_ceil(workers);
     std::thread::scope(|scope| {
@@ -429,7 +435,7 @@ fn dram_phase(data:&mut [u64], workers:usize, pass:u64, verify:bool)->Result<(),
                     }
                 } else {
                     for (i,x) in chunk.iter_mut().enumerate() {*x=dram_word(pass,base+i)}
-                    if pass%4>=2 {flush_lines(chunk);}
+                    if flush_phase(pass) {flush_lines(chunk);}
                 }
                 Ok(())
             }).map_err(|e|e.to_string())?);
@@ -462,7 +468,7 @@ fn dram(args: &[String]) -> Result<(), String> {
     loop {
         // Separate phases ensure the entire working set is filled before verification.
         // Alternate low- and high-concurrency memory traffic.
-        let width=if pass%16<2 {1} else {workers};
+        let width=if single_worker(pass) {1} else {workers};
         dram_phase(&mut data,width,pass,false)?;
         dram_phase(&mut data,width,pass,true)?;
         pass+=1;
@@ -591,6 +597,7 @@ mod review_ada3751 {
         });
         #[cfg(target_arch = "x86_64")]
         {
+            #[allow(unused_unsafe)]
             let info = unsafe { std::arch::x86_64::__cpuid(1) };
             let expect = info.edx & (1 << 19) != 0 && (info.ebx >> 8) & 255 == 8;
             assert_eq!(supported, expect, "support must follow CPUID, never assumed");
@@ -614,13 +621,19 @@ mod review_ada3751 {
 
     #[test]
     fn every_pattern_is_verified_after_a_cache_flush() {
-        // dram_phase flushes after writing when pass % 4 >= 2. Each of the four patterns
-        // (pass / 2 % 4) should get at least one flushed verification within the first 16 passes.
-        let mut flushed = [false; 4];
+        // Each of the four patterns (pass / 2 % 4) and its inverse (odd pass) gets a flushed
+        // verification within the first 16 passes; the shortest run (8 passes) covers every pattern.
+        let mut flushed = [[false; 2]; 4];
         for pass in 0..16u64 {
-            if pass % 4 >= 2 { flushed[((pass / 2) % 4) as usize] = true; }
+            if flush_phase(pass) { flushed[((pass / 2) % 4) as usize][(pass % 2) as usize] = true; }
         }
-        assert_eq!(flushed, [true; 4], "patterns without a flushed read: {:?}",
-                   (0..4).filter(|&i| !flushed[i]).collect::<Vec<_>>());
+        assert_eq!(flushed, [[true; 2]; 4], "pattern/inverse without a flushed read");
+        let early: Vec<u64> = (0..8u64).filter(|&p| flush_phase(p)).map(|p| (p / 2) % 4).collect();
+        assert_eq!(early, [0, 1, 2, 3]);
+        // Single-worker sweeps are not tied to one pattern.
+        let mut single = [false; 4];
+        for pass in 0..32u64 { if single_worker(pass) { single[((pass / 2) % 4) as usize] = true; } }
+        assert_eq!(single, [true; 4]);
+        assert!((0..32u64).filter(|&p| single_worker(p)).count() <= 8, "most sweeps stay parallel");
     }
 }

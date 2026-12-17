@@ -2638,7 +2638,11 @@ void CoSearchDialog::finishTrial(const Outcome &o) {
          o.pass ? theme::OK : theme::DANGER);
     const bool repeat = confirmPassed_ && continuous_->isChecked();
     if (repeat) {
-        note(tr("Clean rounds: %1 · error-free for %2 s").arg(++cleanRounds_).arg(cleanTime_.elapsed()/1000));
+        // Continuous mode enabled during this round: it had no physical load and no timer. Count from the next round.
+        if (cleanTime_.isValid())
+            note(tr("Clean rounds: %1 · error-free for %2 s").arg(++cleanRounds_).arg(cleanTime_.elapsed()/1000));
+        else
+            note(tr("Continuous verification starts with the next round."));
         confirmPassed_ = false;
     } else {
         cleanRounds_ = 0;
