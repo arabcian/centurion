@@ -17,7 +17,7 @@ fn run() -> Value {
     let req = match read_request(8192) { Ok(v) => v, Err(e) => return e };
     let Some(o) = req.as_object() else { return json!({"ok": false, "error": "payload must be an object"}) };
     let _hardware = match (matches!(o.get("op").and_then(Value::as_str), Some("apply" | "set_panel_od" | "set_igpu_mode" | "dgpu_release" | "dgpu_restore" | "dgpu_awake"))).then(|| {
-        if o.get("op").and_then(Value::as_str) == Some("dgpu_restore") { centurion_helpers::helper_lock(centurion_helpers::calctx::CO_LOCK) }
+        if o.get("op").and_then(Value::as_str) == Some("dgpu_restore") { centurion_helpers::calctx::recovery_lock() }
         else { centurion_helpers::calctx::hardware_lock() }
     }).transpose() {
         Ok(lock) => lock,

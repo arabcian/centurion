@@ -1,0 +1,46 @@
+From 1360cf7b3a25aa5bc2b14715a60d3ca72b61eb32 Mon Sep 17 00:00:00 2001
+From: review <review@localhost>
+Date: Thu, 17 Dec 2026 06:33:33 +0000
+Subject: [PATCH 1/2] review(f86c9e9): build fixes needed to run tests (not for
+ merge as-is)
+
+---
+ crates/centurion-helpers/src/machine.rs | 5 +++--
+ gui/src/cosearchdialog.cpp              | 2 +-
+ 2 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/crates/centurion-helpers/src/machine.rs b/crates/centurion-helpers/src/machine.rs
+index 2ee2d50..5c68d6f 100644
+--- a/crates/centurion-helpers/src/machine.rs
++++ b/crates/centurion-helpers/src/machine.rs
+@@ -488,11 +488,12 @@ pub fn policy() -> serde_json::Value {
+         }).collect();
+     let wmi: Vec<_> = std::fs::read_dir("/sys/bus/wmi/devices").into_iter().flatten()
+         .filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).take(128).collect();
++    let thermal_drivers: Vec<_> = ["ideapad_laptop","lenovo_wmi_other","lenovo_wmi_gamezone","lenovo_wmi_capdata01","thinkpad_acpi"]
++        .into_iter().filter(|m| Path::new("/sys/module").join(m).exists()).collect();
+     serde_json::json!({"known":known, "writable":known, "discovery":lenovo && !known,
+         "vendor":read(dmi,"sys_vendor"),"model":info.model,"type":info.machine_type,
+         "bios":read(dmi,"bios_version"),"persistent_firmware":verified_firmware(),
+         "thermal_backend":if known && requires_discovered_wmi() {"NonGaming / kernel platform-profile"} else {"kernel platform-profile"},
+         "platform_profiles":profiles,"handlers":handlers,"wmi":wmi,
+-        "thermal_drivers":["ideapad_laptop","lenovo_wmi_other","lenovo_wmi_gamezone","lenovo_wmi_capdata01","thinkpad_acpi"]
+-            .into_iter().filter(|m| Path::new("/sys/module").join(m).exists()).collect::<Vec<_>>()})
++        "thermal_drivers":thermal_drivers})
+ }
+diff --git a/gui/src/cosearchdialog.cpp b/gui/src/cosearchdialog.cpp
+index 0ea8bf9..5d784a5 100644
+--- a/gui/src/cosearchdialog.cpp
++++ b/gui/src/cosearchdialog.cpp
+@@ -2233,7 +2233,7 @@ void CoSearchDialog::launch() {
+     guard_->start();
+     const auto generation = trialGeneration_;
+     cleanRounds_=0;
+-    initialStock_.clear();
++    initialStock_ = QJsonObject();
+     auto begin = [this, generation] {
+         if (generation != trialGeneration_ || !running_ || resetting_) return;
+         if (stopIfSuspended()) return;
+-- 
+2.43.0
+

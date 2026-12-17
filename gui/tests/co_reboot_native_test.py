@@ -19,8 +19,8 @@ tuning = re.search(r'struct Tuning \{.*?\n\};', header, re.S)
 walk = re.search(r'    struct Walk \{.*?\n    \};', header, re.S)
 assert function and tuning and walk, 'native test could not locate current search implementation'
 # Mirrored below: Search::report() (Stage::PerCore) and guardAgainstCrash(); fail if they change.
-for fragment in ['if (w.up) w.done = true;', 'w.floor = std::max(w.floor, cand_);',
-                 'if (w.pass < 0) w.done = true;\n            else w.up = true;',
+for fragment in ['if (w.up) { w.done = !tuning_.refine || w.pass <= w.floor + 1; if (!w.done) w.up = false; }', 'w.floor = std::max(w.floor, cand_);',
+                 'if (w.pass < 0) w.done = !tuning_.refine || w.pass <= w.floor + 1;\n            else w.up = true;',
                  'w.floor = std::max(w.floor, failed);\n        if (w.pass <= w.floor) w.pass = std::min(0, w.floor + 1);']:
     assert fragment in source, f'costrategy.cpp changed: {fragment!r}'
 compiler = shutil.which('g++')
@@ -32,10 +32,10 @@ struct Search {
 ''' + walk.group() + '''
 };
 ''' + function.group() + r'''
-static void report(Search::Walk &w, int cand, bool pass) {
+static void report(Search::Walk &w, int cand, bool pass, bool refine) {
     w.seeded = true;
-    if (pass) { w.pass = cand; if (w.up) w.done = true; }
-    else { w.floor = std::max(w.floor, cand); if (w.pass < 0) w.done = true; else w.up = true; }
+    if (pass) { w.pass = cand; if (w.up) { w.done = !refine || w.pass <= w.floor + 1; if (!w.done) w.up = false; } }
+    else { w.floor = std::max(w.floor, cand); if (w.pass < 0) w.done = !refine || w.pass <= w.floor + 1; else w.up = true; }
 }
 static void guard(Search::Walk &w, int failed) {
     w.floor = std::max(w.floor, failed);
@@ -55,10 +55,10 @@ static int run(Search::Walk &w, int limit, Tuning t, int stable, int crashAt, in
         assert((crashed == 0 || c > crashed) && "crash value retried after the reboot");
         if (n++ == crashAt) {
             crashed = c;
-            report(w, c, false);  // the resumed search counts it as failed ...
+            report(w, c, false, t.refine);  // the resumed search counts it as failed ...
             guard(w, c);          // ... and the persistent guard holds it
             t = after;            // settings changed after the reboot
-        } else report(w, c, c >= stable);
+        } else report(w, c, c >= stable, t.refine);
         assert(n < 100 && w.floor < w.pass);
         if (w.done) break;
     }
@@ -66,7 +66,8 @@ static int run(Search::Walk &w, int limit, Tuning t, int stable, int crashAt, in
 }
 
 int main() {
-    const Tuning profiles[] = {{-5, 1}, {-15, 3}, {-25, 9}, {-40, 10}, {-5, 5}, {-35, 7}};
+    const Tuning profiles[] = {{-5, 1}, {-15, 3}, {-25, 9}, {-40, 10}, {-5, 5}, {-35, 7},
+                               {-5, 1, true}, {-15, 3, true}, {-25, 9, true}, {-5, 5, true}, {-35, 7, true}};
     const Tuning aggressive{-50, 10};
     long crashes = 0, clean = 0;
     for (Tuning t : profiles)
@@ -81,7 +82,7 @@ int main() {
                         ++crashes;
                         assert(w.pass > c);
                         // A new search with the guard applied, any start and step: never at or below the crash.
-                        for (Tuning n : {aggressive, Tuning{-5, 1}})
+                        for (Tuning n : {aggressive, Tuning{-5, 1}, Tuning{-50, 10, true}})
                             for (int s2 : {0, -50, c, c + 1}) {
                                 Search::Walk fresh{0, limit - 1, true, false, false};
                                 fresh.start = std::clamp(s2, limit, 0);

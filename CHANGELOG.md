@@ -24,6 +24,21 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Validate power baselines and restore owned changes in reverse order. Release
   the shared hardware hold after a verified automatic rollback.
 
+### Fixed
+- Build: `machine::policy()` compiles again; Curve Search no longer needs a Qt newer than 6.4; clippy is clean.
+- A Ryzen trial hold no longer blocks recovery: fan auto / Full Speed, stock CO reset, NVIDIA and dGPU
+  resets and the AOD / boot logo restores always run. An unverified advanced trial no longer refuses `reset`.
+- CPU and advanced rollbacks leave values another tool changed in place (reported as a conflict).
+- iGPU CO requires the integrated display behind the 00:08.x bridge (no discrete card or eGPU).
+- `nvcurve-root-helper` refuses new GPU state on unrecognised machines; resets stay available.
+- The RSMU qualification inventory counts only in a root-only `/etc/centurion`.
+- DMI machine type and marketing name of different models now mean inventory only.
+- Refine by 1 also tests the values between a failed start and stock, and keeps the step above
+  a recorded crash; the native per-core and crash-guard simulations cover it again.
+- Dynamic Boost floor and ceiling are written in an order that never inverts them.
+- Unsupported machines show the read-only inventory; Custom stays available on handlers that advertise it.
+- Turkish translations for the new Ryzen, Curve Search, Home, scene and memory strings.
+
 ### Security
 - Use the Rust helper for startup inventory and model decisions. Unknown machines get inventory only.
   AOD edits and firmware OC require 83RU / 16AFR10H and SMCN19WW or SMCN20WW.

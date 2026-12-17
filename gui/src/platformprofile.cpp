@@ -107,9 +107,13 @@ static bool customBiosTooOld() {
 
 bool Handler::supportsCustom() const {
     if (customBiosTooOld()) return false;
+    // A handler that advertises Custom supports it, whatever its name (some Legion
+    // generations expose it through ideapad_laptop).
+    if (choices.contains(QStringLiteral("custom"))) return true;
+    // Otherwise only the Legion / GameZone handlers get Centurion's Custom mode:
+    // ThinkPad, IdeaPad and ITS handlers keep their own profile list.
     if (name.contains("ideapad",Qt::CaseInsensitive) || name.contains("thinkpad",Qt::CaseInsensitive)
         || name.compare("its",Qt::CaseInsensitive)==0) return false;
-    if (choices.contains(QStringLiteral("custom"))) return true;
     const QString l = name.toLower();
     for (const char *h : {"gamezone", "legion"})
         if (l.contains(QLatin1String(h))) return true;

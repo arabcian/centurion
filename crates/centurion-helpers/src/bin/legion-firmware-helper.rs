@@ -29,7 +29,9 @@ fn run() -> Value {
     // The boot logo travels hex-encoded in the request; every other op is a few hundred bytes.
     let req = match read_request(2 * bootlogo::MAX_LOGO + 4096) { Ok(v) => v, Err(e) => return e };
     let Some(o) = req.as_object() else { return json!({"ok": false, "error": "payload must be an object"}) };
-    let _hardware = match calctx::hardware_lock() {
+    // Restores put back what Centurion recorded; a CO trial or an unverified BIOS must not lock them out.
+    let restore = matches!(o.get("op").and_then(Value::as_str), Some("aod_restore" | "boot_logo_reset"));
+    let _hardware = match if restore { calctx::recovery_lock() } else { calctx::hardware_lock() } {
         Ok(lock) => lock,
         Err(error) => return json!({"ok":false,"error":error}),
     };

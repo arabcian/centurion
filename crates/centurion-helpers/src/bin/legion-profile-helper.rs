@@ -409,7 +409,9 @@ fn run() -> Value {
         || obj.get("device").and_then(Value::as_str).is_some_and(|d| fan_index(d).is_some());
     if gated { if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; } }
     if writes { if let Some(r) = centurion_helpers::refuse_during_calibration() { return r; } }
-    let _hardware = match (writes).then(|| centurion_helpers::calctx::hardware_lock()).transpose() {
+    // Handing the fans back to the EC (or Full Speed) is never held by a CO trial.
+    let _hardware = match writes.then(|| if cooling_recovery(obj) { centurion_helpers::calctx::recovery_lock() }
+                                         else { centurion_helpers::calctx::hardware_lock() }).transpose() {
         Ok(lock) => lock,
         Err(error) => return json!({"ok":false,"error":error}),
     };
@@ -458,6 +460,15 @@ fn run() -> Value {
         Some(_) => return json!({"ok": false, "error": "'expect' must be a kernel profile name or absent"}),
     };
     set_profile(node, profile, expect)
+}
+
+/// Fan writes that only return control to the EC or raise cooling.
+fn cooling_recovery(obj: &serde_json::Map<String, Value>) -> bool {
+    match (obj.get("device").and_then(Value::as_str), obj.get("value").and_then(Value::as_str)) {
+        (Some(d), Some("0")) if fan_index(d).is_some() => true,
+        (Some("fan_fullspeed"), Some("1")) => true,
+        _ => false,
+    }
 }
 
 fn main() {
@@ -566,5 +577,22 @@ mod tests {
                 prop_assert!(!s.contains('/') && !s.contains(".."));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::cooling_recovery;
+    use serde_json::json;
+    #[test]
+    fn only_auto_or_full_speed_bypass_the_trial_hold() {
+        let ok = |v: serde_json::Value| cooling_recovery(v.as_object().unwrap());
+        assert!(ok(json!({"device": "fan1_target", "value": "0"})));
+        assert!(ok(json!({"device": "fan_fullspeed", "value": "1"})));
+        assert!(!ok(json!({"device": "fan1_target", "value": "1800"})));
+        assert!(!ok(json!({"device": "fan_fullspeed", "value": "0"})));
+        assert!(!ok(json!({"profile": "performance"})));
+        assert!(!ok(json!({"fan_table": "set", "levels": [1,2,3,4,5,6,7,8,9,10]})));
+        assert!(!ok(json!({"device": "kbd_backlight", "value": "0"})));
     }
 }

@@ -471,9 +471,11 @@ pub const FW_READ_ONLY: [&str; 3] = ["dgpu_enable", "dgpu_didvid", "gpu_mode"];
 /// so sysfs reports success). The cross-loading (CPU+GPU load) limits form a second chain with
 /// the same order; boards that expose them get the same treatment. Attributes a board lacks
 /// simply never appear in the request.
-const FW_PL_CHAINS: [&[&str]; 2] = [
+const FW_PL_CHAINS: [&[&str]; 3] = [
     &["ppt_pl1_spl", "ppt_pl2_sppt", "ppt_pl3_fppt", "ppt_pl4_ipl"],
     &["ppt_pl1_spl_cl", "ppt_pl2_sppt_cl", "ppt_pl3_fppt_cl", "ppt_pl4_ipl_cl"],
+    // Dynamic Boost floor <= ceiling (legion_wmi boost_down / boost_up).
+    &["gpu_nv_cpu_boost", "gpu_nv_ppab"],
 ];
 /// Written after the chains: bounded by / recomputed from the limits above when those change,
 /// so a value written before them was lost (alphabetical order put it first).
@@ -559,5 +561,22 @@ mod tests {
         assert!(!trusted_path(&p), "a world-writable parent must never be trusted");
         std::fs::remove_dir_all(&base).unwrap();
         assert!(!trusted_path(Path::new("/nonexistent/centurion")));
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    /// Dynamic Boost floor/ceiling are not in FW_PL_CHAINS: raising both writes the
+    /// floor first (request order), producing floor > ceiling in between.
+    #[test]
+    fn boost_interval_intermediate_order() {
+        let (down, up) = ("gpu_nv_cpu_boost", "gpu_nv_ppab");
+        for items in [[(down, Some(5), 15), (up, Some(10), 20)], [(down, Some(15), 5), (up, Some(20), 10)]] {
+            let mut v = [items[0].1.unwrap(), items[1].1.unwrap()];
+            for i in super::fw_write_order(&items) {
+                v[i] = items[i].2;
+                assert!(v[0] <= v[1], "intermediate floor {} > ceiling {} for {items:?}", v[0], v[1]);
+            }
+        }
     }
 }

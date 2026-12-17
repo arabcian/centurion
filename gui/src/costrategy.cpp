@@ -54,12 +54,15 @@ int Search::Walk::coreCandidate(int limit, Tuning tuning) const {
     // crash), or limit - 1 when there is none: nothing at or below it is ever probed.
     if (done) return 1;
     // The start failed: climb from the failure towards stock; the first pass is the result.
-    // Probe only the untested interval, never the failure boundary.
-    if (tuning.refine && seeded && floor >= limit && pass < 0)
+    // Refine: inside one coarse step above a failure, probe the untested values one point at a
+    // time, never the failure boundary. A wider gap (a recorded crash far below) keeps the step.
+    if (tuning.refine && seeded && floor >= limit && pass < 0 && pass - floor <= tuning.step)
         return pass - 1 > floor ? pass - 1 : 1;
     if (up) {
         const int c = floor + tuning.step;
-        return c < pass ? c : 1;
+        if (c < pass) return c;
+        // The climb reached stock: with refine, the values between the failure and stock are still untried.
+        return tuning.refine && pass - 1 > floor ? pass - 1 : 1;
     }
     const int deepest = std::max(limit, floor + 1);
     if (pass <= deepest) return 1;

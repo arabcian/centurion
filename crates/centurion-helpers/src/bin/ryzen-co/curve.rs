@@ -18,6 +18,10 @@ pub(super) struct Baseline {
     before: CurveOffsets,
     restore: Vec<CoreUpdate>,
     all: Option<i64>,
+    /// The curve the write aimed for. With it, a rollback leaves alone any
+    /// slot that another writer moved outside the before..target interval.
+    #[serde(default)]
+    target: Option<CurveOffsets>,
 }
 
 pub(super) enum Verification {
@@ -100,7 +104,16 @@ impl CurveWrite {
                 restore.push((ccd, 0, slot, value));
             }
         }
-        Ok(Baseline { before: before.clone(), restore, all })
+        Ok(Baseline { before: before.clone(), restore, all, target: None })
+    }
+
+    /// The same baseline, aware of this write's target curve.
+    pub(super) fn capture_with_target(&self, spec: &Spec, before: &CurveOffsets) -> Result<Baseline, String> {
+        let mut baseline = self.capture(spec, before)?;
+        baseline.target = Some(CurveOffsets { coall: None, cores: before.cores.iter().map(|core| smu::CoreOffset {
+            ccd: core.ccd, slot: core.slot,
+            coper: i16::try_from(self.expected_offset(core)).unwrap_or(core.coper) }).collect() });
+        Ok(baseline)
     }
 
     /// Per-core writes that take the live curve to the target. Every physical slot moves
@@ -190,6 +203,20 @@ pub(super) fn read_settled() -> Result<CurveOffsets, String> {
     smu::read_curve()
 }
 
+/// A slot outside the interval between its value before the write and the
+/// write's target was changed by someone else: do not overwrite it.
+fn foreign_change(before: &CurveOffsets, target: &CurveOffsets, live: &Result<CurveOffsets, String>) -> Option<String> {
+    let live = live.as_ref().ok()?;
+    let slots = |curve: &CurveOffsets| curve.cores.iter().map(|core| (core.ccd, core.slot)).collect::<Vec<_>>();
+    if slots(live) != slots(before) || slots(target) != slots(before) {
+        return Some("Physical SMU slots changed; the curve was not overwritten".into());
+    }
+    live.cores.iter().zip(&before.cores).zip(&target.cores).find(|((now, old), want)| {
+        !(old.coper.min(want.coper)..=old.coper.max(want.coper)).contains(&now.coper)
+    }).map(|((now, old), want)| format!("CCD{}/S{} is {} (before {}, trial {}): changed by another writer, not overwritten",
+        now.ccd, now.slot, now.coper, old.coper, want.coper))
+}
+
 fn compare(
     before: Option<&CurveOffsets>,
     after: &Result<CurveOffsets, String>,
@@ -237,9 +264,17 @@ impl Baseline {
     fn restore_with(
         &self,
         mut write: impl FnMut(OffsetWrite) -> Result<(), smu::SmuError>,
-        read: impl FnOnce() -> Result<CurveOffsets, String>,
+        mut read: impl FnMut() -> Result<CurveOffsets, String>,
         out: &mut Value,
     ) {
+        if let Some(conflict) = self.target.as_ref().and_then(|target| foreign_change(&self.before, target, &read())) {
+            out["rollback"] = json!([]);
+            out["rollback_verification"] = json!("conflict");
+            out["rollback_result"] = json!("rollback_skipped");
+            out["state"] = json!("unknown");
+            out["rollback_detail"] = json!(conflict);
+            return;
+        }
         let mut commands = Vec::new();
         if let Some(value) = self.all {
             let result = write(OffsetWrite::All(value));
@@ -383,6 +418,36 @@ mod tests {
         assert_eq!(out["rollback_verification"], "mismatch");
         assert_eq!(out["state"], "unknown");
         assert!(out.get("restored_offsets").is_none());
+    }
+
+    #[test]
+    fn rollback_never_overwrites_foreign_change() {
+        let before = snapshot(&[-10, -10, -10]);
+        let spec = smu::spec_for(Family::FireRange);
+        let baseline = CurveWrite::All(-30).capture_with_target(spec, &before).unwrap();
+        // Clamped / partial values of our own write are restored.
+        let mut writes = 0;
+        let mut reads = vec![Ok(snapshot(&[-25, -30, -10])), Ok(before.clone())].into_iter();
+        let mut out = json!({});
+        baseline.restore_with(|_| { writes += 1; Ok(()) }, || reads.next().unwrap(), &mut out);
+        assert!(writes > 0);
+        assert_eq!(out["state"], "original");
+        // Another tool moved a core outside before..target: nothing is written.
+        let mut writes = 0;
+        let mut out = json!({});
+        baseline.restore_with(|_| { writes += 1; Ok(()) }, || Ok(snapshot(&[-30, 5, -30])), &mut out);
+        assert_eq!(writes, 0);
+        assert_eq!(out["rollback_verification"], "conflict");
+        assert_eq!(out["state"], "unknown");
+        // An unreadable live curve still gets the rollback (safest known state).
+        let mut writes = 0;
+        let mut reads = vec![Err("lost".to_string()), Ok(before.clone())].into_iter();
+        let mut out = json!({});
+        baseline.restore_with(|_| { writes += 1; Ok(()) }, || reads.next().unwrap(), &mut out);
+        assert!(writes > 0);
+        // Journals written before the target existed still parse.
+        let old: Baseline = serde_json::from_value(json!({"before": before, "restore": [], "all": -10})).unwrap();
+        assert!(old.target.is_none());
     }
 
     #[test]

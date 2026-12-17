@@ -406,8 +406,14 @@ fn run() -> Value {
                 "centurion-calibrate (pid {pid}) is measuring: power profile, firmware limits, fan and curves stay as they are until it ends")});
         }
     }
+    // New GPU state only on a recognised machine (as every other helper); resets stay available everywhere.
+    if CURVE_WRITES.contains(&op) && !op.starts_with("reset") {
+        if let Err(error) = centurion_helpers::machine::check() {
+            return json!({"ok": false, "unsupported": true, "error": error});
+        }
+    }
     let _hardware = match CURVE_WRITES.contains(&op)
-        .then(|| if op.starts_with("reset") { centurion_helpers::helper_lock(centurion_helpers::calctx::CO_LOCK) } else { centurion_helpers::calctx::hardware_lock() }).transpose() {
+        .then(|| if op.starts_with("reset") { centurion_helpers::calctx::recovery_lock() } else { centurion_helpers::calctx::hardware_lock() }).transpose() {
         Ok(lock) => lock, Err(error) => return json!({"ok":false,"error":error}),
     };
     // Raw sensor register reads take the same GPU write lock as the writes.

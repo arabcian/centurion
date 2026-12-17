@@ -2886,6 +2886,22 @@ Kernel uptime: %2
     <context>
         <name>HomeTab</name>
         <message>
+            <source>Scene · %1</source>
+            <translation>Sahne · %1</translation>
+        </message>
+        <message>
+            <source>Partial apply</source>
+            <translation>Kısmi uygulama</translation>
+        </message>
+        <message>
+            <source>Boot presets paused</source>
+            <translation>Açılış ön ayarları duraklatıldı</translation>
+        </message>
+        <message>
+            <source>Login scene paused</source>
+            <translation>Oturum açma sahnesi duraklatıldı</translation>
+        </message>
+        <message>
             <source>Set or change unlock PIN…</source>
             <translation>Kilit PIN'ini belirle veya değiştir…</translation>
         </message>
@@ -11127,6 +11143,10 @@ Devam etmek için RESTORE yazın:</translation>
     <context>
         <name>MemTestBox</name>
         <message>
+            <source>Built-in patterns use at most 8 GiB and half of available memory. Pages may be swapped.</source>
+            <translation>Yerleşik desenler en fazla 8 GiB ve kullanılabilir belleğin yarısını kullanır. Sayfalar takas alanına yazılabilir.</translation>
+        </message>
+        <message>
             <source>Memory Test</source>
             <translation>Bellek testi</translation>
         </message>
@@ -15030,6 +15050,110 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
 </context>
     <context>
         <name>RyzenTab</name>
+        <message>
+            <source>Read live values before testing. Only qualified firmware can run a 30-second trial. Shaper and iGPU changes are limited to five points. Fmax can only be reduced by up to 300 MHz.</source>
+            <translation>Denemeden önce canlı değerleri okuyun. Yalnız doğrulanmış firmware 30 saniyelik deneme çalıştırabilir. Shaper ve iGPU değişiklikleri beş puanla sınırlıdır. Fmax yalnız en fazla 300 MHz düşürülebilir.</translation>
+        </message>
+        <message>
+            <source>Curve Shaper</source>
+            <translation>Curve Shaper</translation>
+        </message>
+        <message>
+            <source>iGPU Curve Optimizer</source>
+            <translation>iGPU Curve Optimizer</translation>
+        </message>
+        <message>
+            <source>PBO · Fmax (MHz)</source>
+            <translation>PBO · Fmax (MHz)</translation>
+        </message>
+        <message>
+            <source>Minimum</source>
+            <translation>En düşük</translation>
+        </message>
+        <message>
+            <source>Low</source>
+            <translation>Düşük</translation>
+        </message>
+        <message>
+            <source>Medium</source>
+            <translation>Orta</translation>
+        </message>
+        <message>
+            <source>High</source>
+            <translation>Yüksek</translation>
+        </message>
+        <message>
+            <source>Maximum</source>
+            <translation>En yüksek</translation>
+        </message>
+        <message>
+            <source>Cold</source>
+            <translation>Soğuk</translation>
+        </message>
+        <message>
+            <source>Moderate</source>
+            <translation>Ilık</translation>
+        </message>
+        <message>
+            <source>Hot</source>
+            <translation>Sıcak</translation>
+        </message>
+        <message>
+            <source>Read live</source>
+            <translation>Canlı oku</translation>
+        </message>
+        <message>
+            <source>Test for 30 s</source>
+            <translation>30 sn dene</translation>
+        </message>
+        <message>
+            <source>Revert now</source>
+            <translation>Şimdi geri al</translation>
+        </message>
+        <message>
+            <source>Read CPU capabilities, power limits and AOD parameters</source>
+            <translation>CPU yeteneklerini, güç sınırlarını ve AOD parametrelerini oku</translation>
+        </message>
+        <message>
+            <source>Original values restored and verified.</source>
+            <translation>Özgün değerler geri yüklendi ve doğrulandı.</translation>
+        </message>
+        <message>
+            <source>Rollback unverified. %1</source>
+            <translation>Geri alma doğrulanamadı. %1</translation>
+        </message>
+        <message>
+            <source>Finish the active CO operation first.</source>
+            <translation>Önce etkin CO işlemini tamamlayın.</translation>
+        </message>
+        <message>
+            <source>Unlock hardware controls first.</source>
+            <translation>Önce donanım denetimlerinin kilidini açın.</translation>
+        </message>
+        <message>
+            <source>Temporary hardware change</source>
+            <translation>Geçici donanım değişikliği</translation>
+        </message>
+        <message>
+            <source>An unstable setting can freeze the computer before automatic rollback. Start the trial?</source>
+            <translation>Kararsız bir ayar, otomatik geri almadan önce bilgisayarı dondurabilir. Deneme başlatılsın mı?</translation>
+        </message>
+        <message>
+            <source>Read ACPI AOD ranges with ZenSMU</source>
+            <translation>ACPI AOD aralıklarını ZenSMU ile oku</translation>
+        </message>
+        <message>
+            <source>ZenSMU unavailable. Use the CPU inventory for local AML hints.</source>
+            <translation>ZenSMU bulunamadı. Yerel AML ipuçları için CPU envanterini kullanın.</translation>
+        </message>
+        <message>
+            <source>ACPI AOD unavailable or incomplete.</source>
+            <translation>ACPI AOD yok ya da eksik.</translation>
+        </message>
+        <message>
+            <source>%1 headroom %2 W</source>
+            <translation>%1 boşluk %2 W</translation>
+        </message>
         <message><source>Curve Optimizer</source><translation>Curve Optimizer</translation></message>
         <message><source>SMU Telemetry</source><translation>SMU Telemetrisi</translation></message>
         <message><source>Raw PM Table</source><translation>Ham PM tablosu</translation></message>
@@ -18717,6 +18841,34 @@ Ctrl+tekerlek: yakınlaştır; orta tuşla sürükle veya ok tuşlarıyla kaydı
     <context>
         <name>QObject</name>
         <message>
+            <source>Read-only hardware inventory. Hardware controls are unavailable.</source>
+            <translation>Salt okunur donanım envanteri. Donanım denetimleri kullanılamaz.</translation>
+        </message>
+        <message>
+            <source>Partial apply</source>
+            <translation>Kısmi uygulama</translation>
+        </message>
+        <message>
+            <source>Adaptive cooling</source>
+            <translation>Uyarlamalı soğutma</translation>
+        </message>
+        <message>
+            <source>no DMI information</source>
+            <translation>DMI bilgisi yok</translation>
+        </message>
+        <message>
+            <source>The machine policy is unavailable: legion-profile-helper did not answer.</source>
+            <translation>Makine ilkesi alınamadı: legion-profile-helper yanıt vermedi.</translation>
+        </message>
+        <message>
+            <source>This Lenovo model (%1) is not verified. Hardware controls stay off.</source>
+            <translation>Bu Lenovo modeli (%1) doğrulanmamış. Donanım denetimleri kapalı kalır.</translation>
+        </message>
+        <message>
+            <source>This computer (%1) is not supported. See Centurion’s supported hardware list.</source>
+            <translation>Bu bilgisayar (%1) desteklenmiyor. Centurion’un desteklenen donanım listesine bakın.</translation>
+        </message>
+        <message>
             <location filename="../src/experimentalui.h"/>
             <source>Temperature history</source>
             <translation>Sıcaklık geçmişi</translation>
@@ -21229,6 +21381,60 @@ Açık bağlantılar çalışmaya devam eder. Devam edilsin mi?</translation>
     </context>
     <context>
         <name>CoSearchDialog</name>
+        <message>
+            <source>Refine by 1</source>
+            <translation>1 adım hassaslaştır</translation>
+        </message>
+        <message>
+            <source>Repeat confirmation until unchecked (500 ms between loads)</source>
+            <translation>İşaret kaldırılana kadar doğrulamayı tekrarla (yükler arasında 500 ms)</translation>
+        </message>
+        <message>
+            <source>Uncheck to finish after the current round. Stop cancels and resets the curve.</source>
+            <translation>Geçerli turdan sonra bitirmek için işareti kaldırın. Durdur, işlemi iptal eder ve eğriyi sıfırlar.</translation>
+        </message>
+        <message>
+            <source>Stability:</source>
+            <translation>Kararlılık:</translation>
+        </message>
+        <message>
+            <source>XML export failed.</source>
+            <translation>XML dışa aktarma başarısız oldu.</translation>
+        </message>
+        <message>
+            <source>Two unexpected reboots interrupted this search.</source>
+            <translation>İki beklenmeyen yeniden başlatma bu aramayı yarıda kesti.</translation>
+        </message>
+        <message>
+            <source>Search recovery paused</source>
+            <translation>Arama kurtarma duraklatıldı</translation>
+        </message>
+        <message>
+            <source>
+Discard this search and retain the crash exclusions? Cancel keeps the journal.</source>
+            <translation>
+Bu arama silinsin ve çökme dışlamaları korunsun mu? İptal, günlüğü saklar.</translation>
+        </message>
+        <message>
+            <source>After a coarse failure, test untried offsets one point at a time inside the passing interval.</source>
+            <translation>Kaba bir başarısızlıktan sonra, geçen aralıktaki denenmemiş değerleri birer puan dene.</translation>
+        </message>
+        <message>
+            <source>Measuring per-core stock throughput before continuous verification…</source>
+            <translation>Sürekli doğrulamadan önce çekirdek başına stok verim ölçülüyor…</translation>
+        </message>
+        <message>
+            <source>Stock baseline incomplete</source>
+            <translation>Stok temel ölçümü eksik</translation>
+        </message>
+        <message>
+            <source>Interrupted between loads</source>
+            <translation>Yükler arasında kesildi</translation>
+        </message>
+        <message>
+            <source>Clean confirmation rounds: %1</source>
+            <translation>Temiz doğrulama turları: %1</translation>
+        </message>
         <message><source>The current scene '%1' uses Scene Studio features: after the search only its hardware settings are applied again. Apply it once more to resume its Studio actions and automation.</source><translation>Geçerli sahne '%1' Scene Studio özelliklerini kullanıyor: arama bittikten sonra yalnızca donanım ayarları yeniden uygulanır. Studio eylemleri ve otomasyonunun sürmesi için sahneyi bir kez daha uygulayın.</translation></message>
         <message><source>The current scene '%1' cannot be loaded: it will not be applied again after the search.</source><translation>Geçerli sahne '%1' yüklenemiyor: arama bittikten sonra yeniden uygulanmayacak.</translation></message>
         <message><source>CO Search README</source><translation>CO Arama Kılavuzu</translation></message>
@@ -31395,6 +31601,10 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
     </context>
     <context>
         <name>SceneEngine</name>
+        <message>
+            <source>Finish the current CPU trial before applying a scene.</source>
+            <translation>Sahne uygulamadan önce geçerli CPU denemesini tamamlayın.</translation>
+        </message>
         <message><source>✗ Workload scene applied only partly; Return applies '%1' again</source><translation>✗ Yük sahnesi yalnızca kısmen uygulandı; Return düğmesi '%1' sahnesini yeniden uygular</translation></message>
         <message><source>✗ Automatic return to '%1' did not complete; Return tries again</source><translation>✗ '%1' sahnesine otomatik dönüş tamamlanamadı; Return düğmesi yeniden dener</translation></message>
         <message><source>Streaming</source><translation>Akışta</translation></message>
