@@ -2016,7 +2016,11 @@ impl Calibration {
     pub fn load_checked() -> Loaded { Calibration::load_checked_at(FILE, OLD_FILE, BACKUP, &Fingerprint::current()) }
     fn load_checked_at(file: &str, old_file: &str, backup: &str, fp: &Fingerprint) -> Loaded {
         let parse = |p: &str, max: u64| -> Result<Option<Calibration>, String> {
-            let meta = match std::fs::symlink_metadata(p) { Ok(m) => m, Err(_) => return Ok(None) };
+            let meta = match std::fs::symlink_metadata(p) {
+                Ok(m) => m,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(e) => return Err(format!("{p}: {e}")),
+            };
             if meta.len() > max { return Err(format!("{p}: {} bytes, larger than {max}", meta.len())); }
             let text = crate::read_root_file(p, max).ok_or_else(|| format!("{p}: unreadable (owner/mode/type)"))?;
             let v: Value = serde_json::from_str(&text).map_err(|e| format!("{p}: {e}"))?;

@@ -17,6 +17,7 @@ const SLOT: usize = 512;
 const SLOTS: u64 = 2160; // six hours at ten seconds
 pub const INTERVAL: Duration = Duration::from_secs(10);
 const FS_INTERVAL: u64 = 6 * 3600;
+const MAX_HISTORY: u64 = 4 << 20;
 
 pub struct Recorder {
     file: File,
@@ -62,12 +63,12 @@ impl Recorder {
             })
             .max()
             .map_or(0, |seq| seq + 1);
-        let profiles = history(PROFILES);
+        let profiles = history(PROFILES).unwrap_or_default();
         let profile = (profiles["boot"] == boot)
             .then_some(&profiles["last"])
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let next_fs = history(FILESYSTEMS)["samples"]
+        let next_fs = history(FILESYSTEMS).unwrap_or_default()["samples"]
             .as_array()
             .and_then(|a| a.last())
             .and_then(|s| s["t"].as_u64())
@@ -112,8 +113,10 @@ impl Recorder {
             }
         }
         if let Some(profile) = profile_now() {
-            if self.profile.as_ref() != Some(&profile) {
-                let mut store = history(PROFILES);
+            if let Some(mut store) = (self.profile.as_ref() != Some(&profile))
+                .then(|| history(PROFILES))
+                .flatten()
+            {
                 if let Some(old) = &self.profile {
                     append(
                         &mut store,
@@ -133,9 +136,9 @@ impl Recorder {
         }
         // Filesystem probes can block. Finish the protected boot window before the first one.
         if boot_stable && (now >= self.next_fs || self.next_fs.saturating_sub(now) > FS_INTERVAL) {
-            let mut store = history(FILESYSTEMS);
-            let fs = filesystems();
             self.next_fs = now + 15 * 60;
+            let Some(mut store) = history(FILESYSTEMS) else { return };
+            let fs = filesystems();
             if !fs.is_empty() {
                 append(&mut store, "samples", json!({"t": now, "fs": fs}), 240);
                 if save(FILESYSTEMS, &store) {
@@ -146,24 +149,41 @@ impl Recorder {
     }
 }
 
-fn history(path: &str) -> Value {
-    crate::read_root_file(path, 4 << 20)
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({"schema": 1}))
+// Only genuine absence starts a new history. A transient read failure or
+// malformed file must not turn the next sample into a destructive reset.
+fn history(path: &str) -> Option<Value> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(json!({"schema": 1})),
+        Err(_) => return None,
+        Ok(_) => {}
+    }
+    let bytes = crate::read_root_bytes(path, MAX_HISTORY)?;
+    let store: Value = serde_json::from_slice(&bytes).ok()?;
+    let field = if path == PROFILES { "changes" } else { "samples" };
+    if !store.is_object() || store.get(field).is_some_and(|v| !v.is_array())
+        || store.get("schema").is_some_and(|v| v.as_u64() != Some(1))
+    {
+        return None;
+    }
+    Some(store)
 }
 
 fn save(path: &str, store: &Value) -> bool {
-    serde_json::to_vec(store).is_ok_and(|bytes| crate::write_root_file(path, &bytes).is_ok())
+    serde_json::to_vec(store).is_ok_and(|bytes| {
+        bytes.len() as u64 <= MAX_HISTORY && crate::write_root_file(path, &bytes).is_ok()
+    })
 }
 
 fn append(store: &mut Value, field: &str, sample: Value, limit: usize) {
-    let mut samples = store[field].take().as_array().cloned().unwrap_or_default();
+    let mut samples = match store[field].take() {
+        Value::Array(samples) => samples,
+        _ => Vec::new(),
+    };
     samples.push(sample);
     if samples.len() > limit {
         samples.drain(..samples.len() - limit);
     }
-    store[field] = json!(samples);
+    store[field] = Value::Array(samples);
 }
 
 fn profile_now() -> Option<String> {

@@ -95,8 +95,8 @@ const STORE_DIR: &str = "/etc/centurion/presets";
 
 /// The approved (root-owned) copy of a preset's values. tune-profile-helper applies from it by name.
 fn store_values(name: &str) -> Option<Value> {
-    let v: Value = serde_json::from_str(&centurion_helpers::read_root_file(&format!("{STORE_DIR}/{name}.json"), 256 * 1024)?).ok()?;
-    v["values"].is_object().then(|| v["values"].clone())
+    let mut v: Value = serde_json::from_str(&centurion_helpers::read_root_file(&format!("{STORE_DIR}/{name}.json"), 256 * 1024)?).ok()?;
+    v["values"].is_object().then(|| v["values"].take())
 }
 
 fn xdg_config() -> PathBuf {
@@ -234,12 +234,14 @@ fn apply_manual(name: &str) -> Result<bool, String> {
 }
 
 fn start_reference(name: Option<&str>, only_scene: bool, call: impl FnOnce(&Value) -> Result<Value, String>) -> Result<Value, String> {
-    let preset = if only_scene { None } else { Some(load_preset(name)?.0) };
+    // game_start_with validated the preset before changing scenes. The privileged
+    // helper still resolves the approved values by name at apply time.
+    let preset = if only_scene { None } else { Some(name.ok_or("missing game preset")?) };
     let v = call(&json!({"op": "apply_preset", "mode": "game", "preset": preset,
                          "scene_only": only_scene, "soft_park": !only_scene, "owner_pid": OWNER.load(Ordering::SeqCst)}))?;
     // A partial preset can own a reference. A preflight refusal or an old helper
     // rejecting scene-only mode cannot. Never mistake those for a live game.
-    if v["state"]["refcount"].as_u64().unwrap_or(0) == 0 || !v["state_error"].is_null() {
+    if v["game_acquired"] == false || v["state"]["refcount"].as_u64().unwrap_or(0) == 0 || !v["state_error"].is_null() {
         return Err(v["error"].as_str().unwrap_or("game session not recorded").to_owned());
     }
     if let Some(r) = v["parked"].as_str() {
@@ -336,15 +338,27 @@ fn game_start_with(name: Option<&str>, game: &str, count: impl FnOnce() -> i64,
     // Field record (centurion-calibrate --field): which game ran with which values; with A/B on, every
     // other launch of a game runs at the boot defaults (A) under the same game scene.
     let only_scene = scene_only(&cfg, name);
+    // A reference turn skips apply, but must still reject an invalid explicit
+    // preset. Fail before advancing A/B or touching the current scene/session.
+    let (eff, preset) = if only_scene {
+        (None, Value::Null)
+    } else {
+        match load_preset(name.or_else(|| cfg["game_preset"].as_str())) {
+            Ok((name, preset)) => (Some(name), preset),
+            Err(e) => {
+                log!("centurion-gamemode: {e}");
+                game_decision("PRE", false, &e);
+                return (false, 1);
+            }
+        }
+    };
     let ab = if first && !only_scene { ab_turn(&cfg, game) } else { None };
-    // Use the approved preset on both turns: A reads back the same keys B intends to change.
-    let eff = name.or_else(|| cfg["game_preset"].as_str()).map(str::to_owned);
-    let values = eff.as_deref().filter(|n| valid_name(n)).and_then(store_values).unwrap_or(Value::Null);
+    let values = &preset["values"];
     let boot = if first { centurion_helpers::bootguard::boot_id() } else { String::new() };
     let session = first.then(|| {
         let id = format!("{boot}-{}-{}", now_s(), std::process::id());
         log_session(&json!({"id": id, "start": now_s(), "game": game, "preset": if ab == Some("A") { Value::Null } else { json!(eff) },
-                            "values": if ab == Some("A") { json!({}) } else { values.clone() }, "ab": ab}));
+                            "values": if ab == Some("A") { json!({}) } else { values.to_owned() }, "ab": ab}));
         id
     });
     update_scene_state(|st| {
@@ -370,7 +384,6 @@ fn game_start_with(name: Option<&str>, game: &str, count: impl FnOnce() -> i64,
         if state["partial"] == true || state["gpu_pending"].is_string() || state["gpu_running"].is_string() { return None; }
         let platform = centurion_helpers::calctx::capture(None);
         if platform["power"] == "?" { return None; }
-        let (_, preset) = load_preset(eff.as_deref()).ok()?;
         let run = &preset["run"];
         if run.as_object().is_some_and(|r| r.iter().any(|(key, value)|
             match key.as_str() {
@@ -379,14 +392,14 @@ fn game_start_with(name: Option<&str>, game: &str, count: impl FnOnce() -> i64,
                 "autogroup" => false, // Only used with a nice boost.
                 _ => true,
             })) { return None; }
-        if preset["values"] != values || values.as_object()?.is_empty() { return None; }
-        let baseline = centurion_helpers::field::readback(&values)?;
+        if values.as_object()?.is_empty() { return None; }
+        let baseline = centurion_helpers::field::readback(values)?;
         Some((json!({"boot": boot, "game": game, "workload": workload, "scene": state["active"],
             "platform": platform, "baseline": baseline, "preset": values}), state["scene_generation"].clone()))
     }();
     let record_context = |side: &str| {
         let Some((context, generation)) = &field_context else { return };
-        let Some(observed) = centurion_helpers::field::readback(&values) else { return };
+        let Some(observed) = centurion_helpers::field::readback(values) else { return };
         let baseline = &context["baseline"];
         if side == "B" {
             if !centurion_helpers::field::applied_targets(baseline, &observed) { return; }
@@ -429,6 +442,15 @@ fn game_start_with(name: Option<&str>, game: &str, count: impl FnOnce() -> i64,
         Err(e) => {
             log!("centurion-gamemode: {e}");
             game_decision("PRE", false, &e);
+            if let Some(id) = &session {
+                update_scene_state(|st| {
+                    if st["game_session"].as_str() == Some(id.as_str()) {
+                        st["game_session"] = Value::Null;
+                        st["game_comparison"] = Value::Null;
+                    }
+                });
+                log_session(&json!({"id": id, "end": now_s(), "failed": true}));
+            }
             // No game session exists, so nothing will ever call POST / release: do not leave the
             // game scene (Custom profile + its limits) behind with the machine believing a game runs.
             if first && cfg["game_scene"].as_str().is_some() && !paused {
@@ -482,7 +504,7 @@ fn ab_turn(cfg: &Value, game: &str) -> Option<&'static str> {
     let f = state_dir().join("ab.json");
     let mut st = read_json(&f).filter(Value::is_object).unwrap_or_else(|| json!({}));
     let n = st[game].as_u64().unwrap_or(0);
-    st[game] = json!(n + 1);
+    st[game] = json!(n.wrapping_add(1));
     let _ = std::fs::create_dir_all(state_dir());
     let _ = std::fs::write(&f, st.to_string());
     Some(if n % 2 == 0 { "B" } else { "A" })

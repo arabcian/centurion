@@ -28,10 +28,19 @@ using diag::Level;
 // ── Commands ────────────────────────────────────────────────────────────────────────────────────────
 
 QString command(const QString &program, const QStringList &args, int timeoutMs) {
-    if (QStandardPaths::findExecutable(program).isEmpty()) return {};
+    const QString executable = QStandardPaths::findExecutable(program);
+    if (executable.isEmpty()) return {};
+    QByteArray output;
     QProcess p;
-    p.setProcessChannelMode(QProcess::SeparateChannels);
-    p.start(program, args, QIODevice::ReadOnly);
+    p.setStandardErrorFile(QProcess::nullDevice());
+    // Drain while waiting, including after the retained prefix is full.
+    const auto drain = [&] {
+        constexpr qsizetype cap = 1 << 20;
+        const auto chunk = p.readAllStandardOutput();
+        output.append(chunk.constData(), std::min(chunk.size(), cap - output.size()));
+    };
+    QObject::connect(&p, &QProcess::readyReadStandardOutput, &p, drain);
+    p.start(executable, args, QIODevice::ReadOnly);
     if (!p.waitForStarted(timeoutMs)) return {};
     if (!p.waitForFinished(timeoutMs)) {
         p.kill();
@@ -39,7 +48,8 @@ QString command(const QString &program, const QStringList &args, int timeoutMs) 
         return {};
     }
     if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) return {};
-    return QString::fromUtf8(p.readAllStandardOutput().left(1 << 20));
+    drain();
+    return QString::fromUtf8(output);
 }
 
 static const QStringList &serviceUnits() {

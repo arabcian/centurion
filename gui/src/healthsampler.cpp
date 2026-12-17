@@ -120,11 +120,13 @@ HealthSampler::HealthSampler(QObject *parent) : QObject(parent), timer_(new QTim
     const QJsonArray saved = healthcenter::loadStore(QStringLiteral("pressure-ring")).value(QStringLiteral("samples")).toArray();
     const qint64 now = QDateTime::currentSecsSinceEpoch();
     const QString boot = diagsrc::bootId();
-    for (const QJsonValue &v : saved) {
+    // Retain at most one ring even when a restored file contains many valid rows.
+    for (qsizetype i = saved.size(); i > 0 && ring_.size() < RING; --i) {
+        const auto v = saved.at(i - 1);
         const QJsonObject sample = v.toObject();
-        const qint64 age = now - sample.value(QStringLiteral("t")).toInteger();
-        if (age >= 0 && age < 3600 && healthcenter::sameBoot(boot, sample.value(QStringLiteral("boot")).toString()))
-            ring_.append(v);
+        const qint64 t = sample.value(QStringLiteral("t")).toInteger();
+        if (t <= now && t > now - 3600 && healthcenter::sameBoot(boot, sample.value(QStringLiteral("boot")).toString()))
+            ring_.prepend(v);
     }
     QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"), QStringLiteral("/org/freedesktop/login1"),
                                          QStringLiteral("org.freedesktop.login1.Manager"), QStringLiteral("PrepareForSleep"), this,
@@ -146,18 +148,16 @@ void HealthSampler::tick() {
     job.persist = std::exchange(persistPending_, false) || n % EVERY_10_MIN == 0;
     busy_ = true;
     QPointer<HealthSampler> self(this);
-    const QJsonArray ring = ring_;
-    QThreadPool::globalInstance()->start([self, job, ring]() mutable {
+    job.ring = ring_;
+    QThreadPool::globalInstance()->start([self, job = std::move(job)]() mutable {
         const QJsonObject sample = healthcenter::systemPressureFresh(QDateTime::currentSecsSinceEpoch()) ? QJsonObject{} : healthcenter::pressureSample();
-        job.ring = ring;
         if (!sample.isEmpty()) job.ring.append(sample);
         while (job.ring.size() > RING) job.ring.removeFirst();
         work(job);
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, sample] {
+        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, ring = std::move(job.ring)]() mutable {
             if (!self) return;
             self->busy_ = false;
-            if (!sample.isEmpty()) self->ring_.append(sample);
-            while (self->ring_.size() > RING) self->ring_.removeFirst();
+            self->ring_ = std::move(ring);
             if (self->persistPending_) self->tick();
         }, Qt::QueuedConnection);
     });

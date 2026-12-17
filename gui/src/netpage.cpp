@@ -95,7 +95,7 @@ static constexpr int POLL_MS = 3000;
 static const char *const CONN_LOG = CENTURION_CONN_LOG;
 static constexpr int LOG_TAB = 2, MAX_LOG_ROWS = 3000, TRAFFIC_DAYS_SHOWN = 30;
 static constexpr qint64 LOG_TAIL = 512 * 1024;  // of an existing log, only the end is loaded
-enum { IdxRole = Qt::UserRole, KeyRole, ExeRole, IpRole, SortRole, PidRole, UidRole, RecordedConnectionRole };
+enum { IdxRole = Qt::UserRole, KeyRole, ExeRole, IpRole, SortRole, PidRole, UidRole, RecordedConnectionRole, ArrivalRole };
 
 static QString helper() { return privileged::helperPath(QStringLiteral("netguard-helper")); }
 static QString str(const QJsonObject &o, const char *k) { return o.value(QLatin1String(k)).toString(); }
@@ -120,7 +120,10 @@ public:
         const int c = treeWidget() ? treeWidget()->sortColumn() : 0;
         const QVariant a = data(c, SortRole), b = o.data(c, SortRole);
         if (a.isValid() && b.isValid()) {
-            if (a.metaType().id() == QMetaType::LongLong && b.metaType().id() == QMetaType::LongLong) return a.toLongLong() < b.toLongLong();
+            if (a.metaType().id() == QMetaType::LongLong && b.metaType().id() == QMetaType::LongLong) {
+                if (a.toLongLong() != b.toLongLong()) return a.toLongLong() < b.toLongLong();
+                return data(c, ArrivalRole).toULongLong() < o.data(c, ArrivalRole).toULongLong();
+            }
             return a.toDouble() < b.toDouble();
         }
         const auto *other = dynamic_cast<const SortItem *>(&o);
@@ -1617,6 +1620,11 @@ static std::deque<QJsonObject> newestConnRecords(QFile &f, qint64 from, qint64 &
         if (!str(record, "remote").isEmpty()) out.push_front(std::move(record));
     };
     qint64 pos = f.size(), stop = from;
+    if (pos < from) { end = 0; return {}; }
+    // Include one byte before the initial window so a record starting exactly
+    // on the boundary survives. Never commit the cursor past an incomplete line.
+    const bool clipped = from == 0 && pos > LOG_TAIL;
+    if (clipped) from = pos - LOG_TAIL - 1;
     QByteArray carry;     // the end of a line that starts in an earlier block
     bool whole = false;   // a line end was found: what follows the last one is half-written
     bool skip = false;    // carry outgrew MAX_LINE
@@ -1640,7 +1648,7 @@ static std::deque<QJsonObject> newestConnRecords(QFile &f, qint64 from, qint64 &
             if (carry.size() > MAX_LINE) { carry.clear(); skip = true; }
         }
     }
-    if (pos == from && whole && !skip && out.size() < size_t(MAX_LOG_ROWS)) take(carry);  // the line at `from`
+    if (!clipped && pos == from && whole && !skip && out.size() < size_t(MAX_LOG_ROWS)) take(carry);  // the line at `from`
     end = stop;
     return out;
 }
@@ -1659,21 +1667,15 @@ void NetPage::readConnLog() {
         if (!opened) { filterConnLog(); return; }
     }
     if (f.size() == connPos_) { filterConnLog(); return; }
-    if (connPos_ == 0 && f.size() > LOG_TAIL) {
-        f.seek(f.size() - LOG_TAIL);
-        f.readLine();  // the line the seek landed in
-        connPos_ = f.pos();
-    }
     // Keep the newest records of a backlog before allocating any tree items.
     // A poll after a busy session can otherwise build thousands of discarded rows.
-    std::deque<std::pair<quint64, QJsonObject>> recent;
-    static quint64 seq = 0;  // keeps lines of the same second in arrival order
-    for (QJsonObject &record : newestConnRecords(f, connPos_, connPos_)) recent.emplace_back(seq++ % 1000000, std::move(record));
+    const auto recent = newestConnRecords(f, connPos_, connPos_);
+    connSequence_ += recent.size();
+    quint64 sequence = connSequence_;
     QList<QTreeWidgetItem *> fresh;
     fresh.reserve(recent.size());
-    while (!recent.empty()) {
-        const auto [sequence, o] = std::move(recent.back());
-        recent.pop_back();
+    for (auto record = recent.crbegin(); record != recent.crend(); ++record) {
+        const auto &o = *record;
         const QString remote = str(o, "remote"), exe = str(o, "exe");
         const bool in = str(o, "dir") == QLatin1String("in"), blocked = o.value(QLatin1String("blocked")).toBool();
         const bool closed = in && !o.value(QLatin1String("open")).toBool(true);
@@ -1695,7 +1697,8 @@ void NetPage::readConnLog() {
         it->setData(0, PidRole, pid);
         it->setData(0, ExeRole, exe);
         it->setData(0, UidRole, o.value(QLatin1String("uid")).toInteger(-1));
-        it->setData(0, SortRole, double(o.value(QLatin1String("ts")).toInteger()) * 1e6 + double(sequence));
+        it->setData(0, SortRole, o.value(QLatin1String("ts")).toInteger());
+        it->setData(0, ArrivalRole, sequence--);
         it->setToolTip(2, pid ? tr("%1 (pid %2)").arg(exe).arg(pid) : exe);
         it->setToolTip(5, in ? tr("local port; the peer used port %1").arg(o.value(QLatin1String("rport")).toInt())
                              : QStringLiteral("remote port; local port %1").arg(o.value(QLatin1String("lport")).toInt()));

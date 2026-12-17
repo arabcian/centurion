@@ -155,9 +155,11 @@ std::optional<QByteArray> readRecord(const QString &path, qint64 limit) {
     return readRecordImpl(path, limit, nullptr);
 }
 
-QJsonObject loadJson(const QString &path, qint64 limit, bool *missing) {
+QJsonObject loadJson(const QString &path, qint64 limit, bool *missing, bool *validObject) {
     const auto data = readRecordImpl(path, limit, missing);
-    return data ? QJsonDocument::fromJson(*data).object() : QJsonObject{};
+    const auto document = data ? QJsonDocument::fromJson(*data) : QJsonDocument{};
+    if (validObject) *validObject = document.isObject();
+    return document.object();
 }
 
 QString saveJson(const QString &path, const QJsonObject &o) {

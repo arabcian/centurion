@@ -298,7 +298,9 @@ protected:
         p.setPen(muted);
         p.drawText(QRectF(plot.left(), plot.bottom() + 3, 90, lineHeight), Qt::AlignLeft, QObject::tr("-%1 min").arg(rangeMinutes_));
         p.drawText(QRectF(plot.right() - 90, plot.bottom() + 3, 90, lineHeight), Qt::AlignRight, QObject::tr("Now"));
-        if (samples_.size() < 2) {
+        const auto first = std::lower_bound(samples_.cbegin(), samples_.cend(), firstMs,
+            [](const Sample &sample, qint64 ms) { return sample.ms < ms; });
+        if (first == samples_.cend()) {
             p.drawText(plot, Qt::AlignCenter, QObject::tr("Waiting for sensor samples"));
             return;
         }
@@ -310,8 +312,8 @@ protected:
             std::optional<double> last;
             qreal x = 0;
             qint64 previousMs = -1;
-            for (const auto &sample : samples_) {
-                if (sample.ms < firstMs) continue;
+            for (auto it = first; it != samples_.cend(); ++it) {
+                const auto &sample = *it;
                 const auto &value = cpu ? sample.cpu : sample.gpu;
                 if (!value || (previousMs >= 0 && sample.ms - previousMs > 6000)) inSegment = false;
                 previousMs = sample.ms;
@@ -325,7 +327,7 @@ protected:
             }
             p.setPen(QPen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.drawPath(path);
-            const bool live = inSegment && !samples_.isEmpty() && now - samples_.last().ms <= 6000;
+            const bool live = inSegment && !samples_.isEmpty() && now - samples_.constLast().ms <= 6000;
             if (live) {  // the live reading: a dot
                 p.setPen(Qt::NoPen);
                 p.setBrush(color);

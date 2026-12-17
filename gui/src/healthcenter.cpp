@@ -18,6 +18,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -136,17 +137,23 @@ QJsonObject loadStore(const QString &name) { return diagsrc::loadJson(storePath(
 
 QString saveStore(const QString &name, const QJsonObject &o) {
     const QString path = storePath(name);
-    bool missing = false;
-    const QJsonObject existing = diagsrc::loadJson(path, 8 << 20, &missing);
-    if (!missing && existing.isEmpty() && QFileInfo(path).size() > 2) return tr("The record %1 is unreadable; not overwriting it").arg(path);
+    bool missing = false, valid = false;
+    diagsrc::loadJson(path, 8 << 20, &missing, &valid);
+    if (!missing && !valid) return tr("The record %1 is unreadable; not overwriting it").arg(path);
     QDir().mkpath(QFileInfo(path).absolutePath());
     return diagsrc::saveJson(path, o);
 }
 
 void appendBounded(QJsonObject &store, const QString &key, const QJsonValue &sample, int max) {
+    if (max <= 0) { store.insert(key, QJsonArray{}); return; }
     QJsonArray a = store.value(key).toArray();
+    if (a.size() > max) {
+        // Bound work on oversized imports without repeatedly shifting the array.
+        QJsonArray tail;
+        for (qsizetype i = a.size() - max + 1; i < a.size(); ++i) tail.append(a.at(i));
+        a = std::move(tail);
+    } else if (a.size() == max) a.removeFirst();
     a.append(sample);
-    while (a.size() > max) a.removeFirst();
     store.insert(key, a);
 }
 

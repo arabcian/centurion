@@ -1154,6 +1154,7 @@ fn locked_mode<F: FnOnce(&mut State) -> Value>(full_recovery: bool, f: F) -> Val
             return json!({"ok": false, "error": "stale game restoration incomplete; retry restore before applying new settings", "stale_game_released": stale, "state_error": saved, "state": summary(&st)});
         }
     }
+    let previous_refs = st.refcount();
     let mut out = f(&mut st);
     let wrote = out["results"].as_array().is_some_and(|a| a.iter().any(|r| r["written"].as_u64().unwrap_or(0) > 0 || r["restored"].as_u64().unwrap_or(0) > 0))
         || out["restored"]["restored"].as_u64().unwrap_or(0) > 0;
@@ -1162,6 +1163,11 @@ fn locked_mode<F: FnOnce(&mut State) -> Value>(full_recovery: bool, f: F) -> Val
         if !errs.is_empty() { out["wireless_pm_warnings"] = json!(errs); }
     }
     let save_error = st.save().err();
+    // A refused PRE may still see another launcher's positive refcount.
+    // A partial apply, conversely, may have acquired a reference that needs POST.
+    if st.refcount() > 0 {
+        out["game_acquired"] = json!(st.refcount() > previous_refs && save_error.is_none());
+    }
     record_lock_outcome(&mut out, stale, save_error);
     out["state"] = summary(&st);
     out
@@ -1322,7 +1328,7 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
         // the results but do not fail a replace: the kernel refuses them on every attempt, so a scene
         // switch would always roll back, while the same preset applied by hand succeeds.
         ok &= obsolete_restore_ok(&restored);
-        if values.is_empty() && st.baseline.is_empty() { st.source = None; }
+        if values.is_empty() && st.baseline.is_empty() && st.refcount() == 0 { st.source = None; }
         let result = json!({"ok": ok, "applied": ok, "results": results, "restored": restored,
             "error": (!ok).then_some("some settings could not be applied")});
         match before {

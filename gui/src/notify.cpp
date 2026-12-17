@@ -44,7 +44,7 @@ void Notifier::notify(const QString &topic, const QString &title, const QString 
         // Only a missing id means the server did not show it. A reply without a
         // sender name was still shown: falling back would show it a second time.
         if (!id) {
-            if (latest) fallback();
+            if (latest && fallback) fallback();
             return;
         }
         const QString owner = !sender.isEmpty() ? sender : !owner_.isEmpty() ? owner_ : SERVICE;

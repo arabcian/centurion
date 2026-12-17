@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <limits>
 
 namespace lightingsources {
 
@@ -93,7 +94,10 @@ CpuTicks cpuTicks(const QByteArray &stat) {
             if (!ok || values[i] < 0) return false;
         }
         qint64 total = 0;
-        for (qint64 v : values) total += v;
+        for (qint64 v : values) {
+            if (v > std::numeric_limits<qint64>::max() - total) return false;
+            total += v;
+        }
         out = {total - values[3] - values[4], total};
         return false;
     });
@@ -358,11 +362,12 @@ void LightingSources::sample() {
         for (const QString &disk : block.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name))
             if (QFileInfo::exists(block.filePath(disk) + QStringLiteral("/device"))) raw.disks.append(disk);
         raw.diskTicks = busyTicks(readAll(QStringLiteral("/proc/diskstats")), raw.disks);
+        // Measure disk deltas between diskstats reads, excluding variable GPU/EC latency.
+        raw.at = steadyMs();
         raw.gpus = amdGpus() + nvidiaGpus(*nvml);
         raw.nvmlNeedsClose = nvml->needsClose();
         raw.nvmlSession = nvml->session();
         raw.battery = sysinfo::batteryState();
-        raw.at = steadyMs();
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, raw, generation, at] {
             if (!self) return;
             self->sampling_ = false;

@@ -60,12 +60,13 @@ pub fn session_log(home: &Path) -> PathBuf { home.join(".local/state/centurion/g
 pub fn sessions(text: &str) -> Vec<Value> {
     let mut by: BTreeMap<String, Value> = BTreeMap::new();
     for l in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(l) else { continue };
-        let Some(id) = v["id"].as_str().map(str::to_owned) else { continue };
+        let Ok(Value::Object(v)) = serde_json::from_str::<Value>(l) else { continue };
+        let Some(id) = v.get("id").and_then(Value::as_str).map(str::to_owned) else { continue };
         let e = by.entry(id).or_insert_with(|| json!({}));
-        if let (Some(o), Some(n)) = (e.as_object_mut(), v.as_object()) { for (k, x) in n { o.insert(k.clone(), x.clone()); } }
+        if let Some(o) = e.as_object_mut() { o.extend(v); }
     }
-    by.into_values().filter(|v| v["start"].is_u64()).collect()
+    // A refused PRE cannot own a log, even within the five-minute POST grace.
+    by.into_values().filter(|v| v["start"].is_u64() && v["failed"] != true).collect()
 }
 
 /// A log timestamp identifies a launch only when exactly one window fits.
