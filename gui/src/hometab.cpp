@@ -3,6 +3,7 @@
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "hometab.h"
+#include "smartwatch.h"
 #include "livetiles.h"
 
 #include <limits>
@@ -1304,7 +1305,8 @@ std::optional<int> HomeTab::gpuTempC() const {
 void HomeTab::wantGpuTemp() {
 #ifndef CENTURION_HOME_TEST
     probeDgpu();
-    if (dgpuRuntimeStatus_.isEmpty()) return;
+    // Unattended: never raise a password prompt for a non-admin; they get the stream when Home opens.
+    if (dgpuRuntimeStatus_.isEmpty() || (!ecStream_ && !smart::silentHelperAccess())) return;
     if (!gpuLease_) {
         gpuLease_ = new QTimer(this);
         gpuLease_->setSingleShot(true);

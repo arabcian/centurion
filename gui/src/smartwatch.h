@@ -49,6 +49,8 @@ void setAutomaticSamplingEnabled(bool enabled);
 // successful batch. Timeout does not release the flight before process exit.
 using SampleCallback = std::function<void(const privileged::Result &, const RecordResult &)>;
 void requestSample(QObject *owner, SampleCallback callback, std::function<void()> onTimeout = {});
+// A wheel/sudo admin runs the root helpers without a password (49-centurion.rules); anyone else gets a prompt.
+bool silentHelperAccess();
 
 } // namespace smart
 

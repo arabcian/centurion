@@ -106,6 +106,8 @@ void saveSample(Flight &flight, const privileged::Result &r) {
 
 } // namespace
 
+bool smart::silentHelperAccess() { return adminAtMachine(); }
+
 // The page and unattended watch share one acquisition, including its real
 // terminal lifetime. Destroyed pages cannot receive a callback. No hardware
 // write or retry is initiated by this broker.
