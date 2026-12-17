@@ -568,3 +568,59 @@ mod tests {
         assert!(wrong.is_empty());
     }
 }
+
+// Review ada3751 (item 45, DRAM test): cache flush helper and pattern coverage.
+#[cfg(test)]
+mod review_ada3751 {
+    use super::*;
+
+    #[test]
+    fn flush_accepts_unaligned_and_partial_slices() {
+        let data: Vec<u64> = (0..1031).collect();
+        let supported = flush_lines(&data[..1]);
+        // Every start offset inside a cache line and every short tail, including one word.
+        for start in 0..9 {
+            for len in [1usize, 2, 7, 8, 9, 15, 16, 17, 1000] {
+                assert_eq!(flush_lines(&data[start..start + len]), supported, "start {start} len {len}");
+            }
+        }
+        assert_eq!(data.iter().copied().sum::<u64>(), (0..1031u64).sum::<u64>(), "flush must not change data");
+        // Parallel callers on disjoint chunks.
+        std::thread::scope(|s| {
+            for chunk in data.chunks(100) { s.spawn(move || assert_eq!(flush_lines(chunk), supported)); }
+        });
+        #[cfg(target_arch = "x86_64")]
+        {
+            let info = unsafe { std::arch::x86_64::__cpuid(1) };
+            let expect = info.edx & (1 << 19) != 0 && (info.ebx >> 8) & 255 == 8;
+            assert_eq!(supported, expect, "support must follow CPUID, never assumed");
+        }
+    }
+
+    #[test]
+    fn four_patterns_and_inverses() {
+        for idx in [0usize, 1, 63, 64, 4095] {
+            for base in [0u64, 8, 16] {
+                for p in 0..4u64 {
+                    let pass = base + 2 * p;
+                    assert_eq!(dram_word(pass, idx), !dram_word(pass + 1, idx), "pass {pass} word {idx}");
+                }
+            }
+        }
+        // The four patterns differ from each other for the same word.
+        let w: Vec<u64> = (0..4).map(|p| dram_word(2 * p, 5)).collect();
+        for i in 0..4 { for j in i + 1..4 { assert_ne!(w[i], w[j]); } }
+    }
+
+    #[test]
+    fn every_pattern_is_verified_after_a_cache_flush() {
+        // dram_phase flushes after writing when pass % 4 >= 2. Each of the four patterns
+        // (pass / 2 % 4) should get at least one flushed verification within the first 16 passes.
+        let mut flushed = [false; 4];
+        for pass in 0..16u64 {
+            if pass % 4 >= 2 { flushed[((pass / 2) % 4) as usize] = true; }
+        }
+        assert_eq!(flushed, [true; 4], "patterns without a flushed read: {:?}",
+                   (0..4).filter(|&i| !flushed[i]).collect::<Vec<_>>());
+    }
+}

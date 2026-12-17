@@ -884,3 +884,191 @@ pub fn aod_restore() -> Value {
     })();
     res.unwrap_or_else(|e| json!({"ok": false, "error": e}))
 }
+
+// Review ada3751 (items 47, 48): DDR4 geometry/timings and XMP/EXPO extension profiles against the
+// JEDEC DDR4 SPD layout and the ZenSMU aca7428 decoder offsets (ops/memory/spd.rs).
+#[cfg(test)]
+mod review_ada3751 {
+    use super::*;
+
+    fn ddr4_base() -> [u8; 512] {
+        let mut b = [0u8; 512];
+        b[2] = 12; b[3] = 3; b[18] = 5; // SODIMM, tCK 625 ps (DDR4-3200)
+        b[4] = 5; b[12] = 1; b[13] = 3; // 8 Gbit, x8, 1 rank, 64-bit bus
+        b
+    }
+    fn with_crc(mut b: [u8; 512]) -> [u8; 512] {
+        let crc = spd_crc(&b[..126]).to_le_bytes();
+        b[126..128].copy_from_slice(&crc);
+        b
+    }
+
+    #[test]
+    fn ddr4_organizations() {
+        // (byte 4, byte 6, byte 12, byte 13) -> capacity MiB
+        let cases: &[(u8, u8, u8, u8, Option<u32>)] = &[
+            (5, 0, 0x01, 3, Some(8192)),          // 8 Gb x8, 1 rank
+            (5, 0, 0x09, 3, Some(16384)),         // 8 Gb x8, 2 ranks
+            (6, 0, 0x08, 3, Some(65536)),         // 16 Gb x4, 2 ranks
+            (5, 0, 0x02, 3, Some(4096)),          // 8 Gb x16, 1 rank
+            (8, 0, 0x01, 3, Some(12288)),         // 12 Gb x8
+            (5, 0, 0x49, 3, None),                // asymmetric package: no single size
+            (5, 0x80, 0x01, 3, None),             // non-monolithic (3DS): die count unknown here
+            (0x0f, 0, 0x01, 3, None),             // reserved density
+            (5, 0, 0x03, 0, None),                // x32 device on an 8-bit bus
+            (5, 0, 0x05, 3, None),                // reserved device width
+        ];
+        for &(d, pkg, org, bus, want) in cases {
+            let mut b = ddr4_base();
+            b[4] = d; b[6] = pkg; b[12] = org; b[13] = bus;
+            let v = decode(&with_crc(b)).unwrap();
+            assert_eq!(v["capacity_mib"], json!(want), "byte4={d:#x} byte6={pkg:#x} byte12={org:#x}");
+            assert_eq!(v["crc_valid"], true);
+        }
+    }
+
+    #[test]
+    fn ddr4_cas_and_fine_timings() {
+        let mut b = ddr4_base();
+        // CL 22 and 24 in the low range, then the same bits in the high range (bit 31).
+        b[20] = 0; b[21] = 0; b[22] = 0b0010_1000; b[23] = 0;
+        assert_eq!(decode(&with_crc(b)).unwrap()["cas_supported"], json!([26, 28]));
+        b[23] = 0x80;
+        assert_eq!(decode(&with_crc(b)).unwrap()["cas_supported"], json!([42, 44]));
+        b[23] = 0;
+        b[34] = 0x40; b[35] = 0x0b;            // tRFC4 = 0x0b40 * 0.125 = 360 ns
+        b[36] = 0x01; b[37] = 0x40;            // tFAW = 320 MTB = 40 ns
+        b[38] = 27; b[119] = 0;                // tRRD_S 3.375 ns
+        b[39] = 40; b[118] = (-6i8) as u8;     // tRRD_L 4.994 ns (fine correction)
+        b[40] = 40; b[117] = (-2i8) as u8;     // tCCD_L 4.998 ns
+        b[41] = 0; b[42] = 120;                // tWR 15 ns
+        b[43] = 0x10; b[44] = 20; b[45] = 60;  // tWTR_S 2.5 ns, tWTR_L (256+60)*125 = 39.5 ns
+        let v = decode(&with_crc(b)).unwrap();
+        assert_eq!(v["tRFC4_ns"], json!(360.0));
+        assert_eq!(v["tFAW"]["ns"], json!(40.0));
+        assert_eq!(v["tRRDS"]["ns"], json!(3.375));
+        assert_eq!(v["tRRDL"]["ns"], json!(4.994));
+        assert_eq!(v["tCCDL"]["ns"], json!(4.998));
+        assert_eq!(v["tCCDL"]["clk"], json!(cycles(4998, 625)));
+        assert_eq!(v["tWR"]["ns"], json!(15.0));
+        assert_eq!(v["tWTRS"]["ns"], json!(2.5));
+        assert_eq!(v["tWTRL"]["ns"], json!(39.5));
+        // A zero field stays null instead of becoming 0 cycles.
+        b[41] = 0; b[42] = 0;
+        assert!(decode(&with_crc(b)).unwrap()["tWR"].is_null());
+    }
+
+    #[test]
+    fn ddr4_short_buffers_and_crc() {
+        let b = with_crc(ddr4_base());
+        for n in [0usize, 3, 127, 351] {
+            assert!(decode(&b[..n]).is_err(), "{n} bytes");
+        }
+        // 352 bytes: base block only, no extension, no panic.
+        let v = decode(&b[..352]).unwrap();
+        assert_eq!(v["profiles"], json!([]));
+        let mut bad = b; bad[126] ^= 0xff;
+        assert_eq!(decode(&bad).unwrap()["crc_valid"], false);
+    }
+
+    fn xmp2_dump(enable: u8) -> [u8; 512] {
+        let mut b = ddr4_base();
+        b[384] = 0x0c; b[385] = 0x4a; b[386] = enable; b[387] = 0x20;
+        let p = &mut b[393..440];
+        p[0] = 0x85;               // 1.05 V programmed (not a measurement)
+        p[3] = 5;                  // tCK 625 ps
+        p[8] = 110; p[9] = 110; p[10] = 110; // 13.75 ns
+        p[11] = 0x21; p[12] = 0x00; p[13] = 0x40; // tRAS 32 ns, tRC 72 ns
+        p[14..16].copy_from_slice(&2800u16.to_le_bytes()); // tRFC1 350 ns in MTB
+        p[16..18].copy_from_slice(&2080u16.to_le_bytes());
+        p[18..20].copy_from_slice(&1280u16.to_le_bytes());
+        b
+    }
+
+    #[test]
+    fn xmp2_profile_matches_zensmu_layout() {
+        let v = decode(&with_crc(xmp2_dump(1))).unwrap();
+        let p = &v["profiles"][0];
+        assert_eq!(p["kind"], "XMP 2");
+        assert_eq!(p["speed_mts"], 3200);
+        assert_eq!(p["cl"], cycles(13750, 625));
+        assert_eq!(p["ras"], cycles(32000, 625));
+        assert_eq!(p["rc"], cycles(72000, 625));
+        assert_eq!(p["rfc1"], cycles(350_000, 625));
+        assert_eq!(p["rfc2"], cycles(260_000, 625));
+        assert_eq!(p["rfc4"], cycles(160_000, 625));
+        assert!(p["wr"].is_null(), "XMP 2.0 has no tWR field");
+        assert_eq!(p["vdd_mv"], 1050);
+        assert!(p.get("voltage_codes").is_none());
+        // Profile flags: profile 1 disabled, profile 2 enabled but empty -> no profiles.
+        assert_eq!(decode(&with_crc(xmp2_dump(2))).unwrap()["profiles"], json!([]));
+        // A block cut at the end of the buffer is not decoded.
+        let b = with_crc(xmp2_dump(1));
+        assert_eq!(decode(&b[..400]).unwrap()["profiles"], json!([]));
+    }
+
+    fn ddr5_dump() -> Vec<u8> {
+        let mut b = vec![0u8; 1024];
+        b[2] = 18; b[20..22].copy_from_slice(&416u16.to_le_bytes());
+        b
+    }
+    fn ddr5_profile(p: &mut [u8], start: usize) {
+        p[0] = 0x26; p[1] = 0x26; p[2] = 0x3c; // raw voltage codes
+        p[4..6].copy_from_slice(&333u16.to_le_bytes()); // DDR5-6000
+        for (k, ps) in [(0, 10000u16), (2, 12000), (4, 12000), (6, 32000), (8, 44000), (10, 30000)] {
+            p[start + k..start + k + 2].copy_from_slice(&ps.to_le_bytes());
+        }
+        for (k, ns) in [(12, 295u16), (14, 160), (16, 130)] {
+            p[start + k..start + k + 2].copy_from_slice(&ns.to_le_bytes());
+        }
+    }
+
+    #[test]
+    fn xmp3_and_expo_profiles_match_zensmu_layout() {
+        let mut b = ddr5_dump();
+        b[640] = 0x0c; b[641] = 0x4a; b[642] = 0x30; b[643] = 0b001;
+        ddr5_profile(&mut b[704..768], 16);
+        let v = decode(&b).unwrap();
+        let p = &v["profiles"][0];
+        assert_eq!((p["kind"].as_str(), p["speed_mts"].as_u64()), (Some("XMP 3"), Some(6006)));
+        assert_eq!(p["cl"], cycles(10000, 333));
+        assert_eq!(p["ras"], cycles(32000, 333));
+        assert_eq!(p["rc"], cycles(44000, 333));
+        assert_eq!(p["wr"], cycles(30000, 333));
+        assert_eq!(p["rfc1"], cycles(295_000, 333));
+        assert_eq!(p["rfcsb"], cycles(130_000, 333));
+        assert_eq!(p["voltage_codes"], json!([0x26, 0x26, 0x3c]));
+        assert!(p.get("vdd_mv").is_none(), "raw DDR5 codes are never shown as a measured voltage");
+
+        let mut e = ddr5_dump();
+        e[832..836].copy_from_slice(b"EXPO"); e[838] = 1;
+        ddr5_profile(&mut e[896..960], 8);
+        let v = decode(&e).unwrap();
+        assert_eq!(v["profiles"].as_array().unwrap().len(), 1);
+        let p = &v["profiles"][0];
+        assert_eq!(p["kind"], "EXPO");
+        assert_eq!(p["rc"], cycles(44000, 333));
+        assert_eq!(p["rfc1"], cycles(295_000, 333));
+        // XMP profile 3 and EXPO share bytes 832..: the XMP 3 slot is skipped.
+        e[640] = 0x0c; e[641] = 0x4a; e[643] = 0b100;
+        let kinds: Vec<_> = decode(&e).unwrap()["profiles"].as_array().unwrap().iter()
+            .map(|p| p["kind"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(kinds, ["EXPO"]);
+        // Boundary: profile 2 of an EXPO block at 832 ends exactly at 1024 bytes.
+        e[839] = 1; ddr5_profile(&mut e[960..1024], 8);
+        assert_eq!(decode(&e).unwrap()["profiles"].as_array().unwrap().len(), 2);
+        assert_eq!(decode(&e[..1000]).unwrap()["profiles"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn expo_signature_in_both_slots_is_listed_once() {
+        // ZenSMU stops at the first EXPO block it finds. A dump with the signature at 640 and 832
+        // must not list the same profile twice.
+        let mut e = ddr5_dump();
+        for base in [640usize, 832] {
+            e[base..base + 4].copy_from_slice(b"EXPO"); e[base + 6] = 1;
+            ddr5_profile(&mut e[base + 64..base + 128], 8);
+        }
+        assert_eq!(decode(&e).unwrap()["profiles"].as_array().unwrap().len(), 1);
+    }
+}

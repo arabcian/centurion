@@ -613,3 +613,67 @@ mod dmi_policy_tests {
         assert!(writable(&dmi("LENOVO", "21J80012US", "", "")));
     }
 }
+
+// Review ada3751 (item 58): the four new NonGaming records never inherit Legion permissions,
+// and conflicting identity fields are refused.
+#[cfg(test)]
+mod review_ada3751 {
+    use super::*;
+    fn dmi(vendor: &str, name: &str, version: &str, family: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        let p = std::env::temp_dir().join(format!("centurion-ada3751-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        std::fs::create_dir_all(&p).unwrap();
+        for (f, v) in [("sys_vendor", vendor), ("product_name", name), ("product_version", version), ("product_family", family)] {
+            std::fs::write(p.join(f), format!("{v}\n")).unwrap();
+        }
+        p
+    }
+    // machine::check() = check_at() and known_at(); a conflict leaves discovery only.
+    fn writable(d: &std::path::Path) -> bool { check_at(d).is_ok() && known_at(d) }
+    const NEW: &[(&str, &str, Series)] = &[
+        ("21KG", "ThinkBook 14 G6 IRL", Series::ThinkBook),
+        ("83E3", "Yoga Pro 7 14AHP9", Series::Yoga),
+        ("82XE", "IdeaPad Slim 5 14ABR8", Series::IdeaPad),
+        ("83D8", "Slim 7 14IMH9", Series::LenovoSlim),
+    ];
+
+    #[test]
+    fn new_models_by_name_type_and_full_mtm() {
+        for &(mt, name, series) in NEW {
+            for product in [mt.to_owned(), format!("{mt}0001US"), format!("{mt}CTO1WW")] {
+                let d = dmi("LENOVO", &product, "", "");
+                assert_eq!(check_at(&d).as_deref(), Ok(name), "{product}");
+                assert!(writable(&d), "{product}");
+                let info = info_at(&d);
+                assert_eq!(info.series, series, "{product}");
+                assert!(rgb_firmware_controlled(&info).is_some(), "{name}: Legion RGB must stay blocked");
+                assert!(!overdrive_capability_untrusted(&info) || series == Series::Unknown);
+            }
+            let by_name = dmi("LENOVO", "ZZZZ", &format!("Lenovo {name}"), "");
+            assert_eq!(check_at(&by_name).as_deref(), Ok(name));
+            assert!(!writable(&dmi("Not Lenovo", mt, name, "")), "{name}: wrong vendor");
+            // A Legion family string next to a NonGaming machine type is a conflict.
+            assert!(!writable(&dmi("LENOVO", mt, "Legion Pro 7 16AFR10H", "")), "{mt} + Legion name");
+            // A Legion machine type with a NonGaming name is a conflict, too.
+            assert!(!writable(&dmi("LENOVO", "83RU", name, "")), "83RU + {name}");
+        }
+    }
+
+    #[test]
+    fn contradictory_names_between_fields() {
+        let all: Vec<_> = ADDITIONAL_MODELS.lines().filter_map(|l| l.strip_prefix("MODEL(\"")?.strip_suffix("\")")?.split_once("\", \"")).collect();
+        assert_eq!(all.len(), 14);
+        for (i, &(_, a)) in all.iter().enumerate() {
+            for &(_, b) in &all[i + 1..] {
+                // Unknown machine type: two different marketing names cannot both be true.
+                assert!(!writable(&dmi("LENOVO", "ZZZZ", a, b)), "{a} / {b}");
+                assert!(!writable(&dmi("LENOVO", "ZZZZ", b, a)), "{b} / {a}");
+            }
+        }
+        // Same name in both fields is consistent.
+        assert!(writable(&dmi("LENOVO", "ZZZZ", "Slim 7 14IMH9", "Lenovo Slim 7 14IMH9")));
+        // Type of one model and the name of another.
+        assert!(!writable(&dmi("LENOVO", "21KG", "Yoga Pro 7 14AHP9", "")));
+    }
+}

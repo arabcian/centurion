@@ -234,3 +234,27 @@ mod tests {
         assert_eq!(shutdown_state(armed, "current")["state"], "ok");
     }
 }
+
+// Review ada3751 (item 51): the advanced trial marker as a persisted state.
+#[cfg(test)]
+mod review_ada3751 {
+    use super::*;
+    #[test]
+    fn marker_states() {
+        let marker = json!({"id":"t1","feature":"ppt","started":1});
+        // Written by begin_advanced before the first arm (no "state" field yet): valid.
+        let v = state(true, Some(json!({"boot_id":"a","advanced_trial":marker}).to_string())).unwrap();
+        assert!(previous_boot_died(&v, "b"));
+        assert!(!previous_boot_died(&v, "a"));
+        // After the startup window ("ok"), a reboot still counts.
+        assert!(previous_boot_died(&json!({"state":"ok","boot_id":"a","advanced_trial":marker}), "b"));
+        // Cleared marker after a verified rollback: a later reboot is normal.
+        assert!(!previous_boot_died(&json!({"state":"ok","boot_id":"a","advanced_trial":null}), "b"));
+        // A marker without a boot ID never looks like the current boot.
+        assert!(!previous_boot_died(&json!({"state":"ok","advanced_trial":marker}), "b"));
+        // A clean shutdown record does not clear the marker.
+        let after = shutdown_state(json!({"state":"ok","boot_id":"a","advanced_trial":marker}), "a");
+        assert_eq!(after["advanced_trial"], marker);
+        assert!(previous_boot_died(&after, "b"));
+    }
+}

@@ -6,6 +6,8 @@
 #include <QJsonArray>
 #include <QMap>
 #include <cstdio>
+#include <algorithm>
+#include <optional>
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
@@ -834,6 +836,52 @@ int main(int argc, char **argv) {
         CHECK(per.exclude(first.ccd, first.slot));
         CHECK(!per.startVerification({-1, 0}));
         CHECK(per.startVerification({0, -1}));
+    }
+    // Review ada3751 (item 40): all-core refinement with selectable step. A trial passes when the
+    // offset is at or above `stable`. The sequence of probes and the confirmed value are checked.
+    {
+        auto walk = [](Tuning t, int limit, int stable, QList<int> &seq) -> std::optional<int> {
+            Search s(Mode::AllCore, Level::Fast, limit, cpu(2), t);
+            for (int guard = 0; guard < 80; ++guard) {
+                const auto probe = s.next();
+                if (!probe) return std::nullopt;
+                if (s.confirming()) return probe->allCore;
+                if (!probe->allCore) return std::nullopt;
+                seq << *probe->allCore;
+                CHECK(*probe->allCore >= limit && *probe->allCore <= -1);
+                s.report({*probe->allCore >= stable, {}});
+            }
+            return std::nullopt;
+        };
+        QList<int> seq;
+        // Step 1: one point at a time from the start.
+        CHECK(walk(Tuning{-5, 1, true}, -30, -9, seq) == -9);
+        CHECK((seq == QList<int>{-5, -6, -7, -8, -9, -10}));
+        // Step 2: -9 fails, the bracket (-9, -7) leaves only -8.
+        seq.clear();
+        CHECK(walk(Tuning{-5, 2, true}, -30, -8, seq) == -8);
+        CHECK((seq == QList<int>{-5, -7, -9, -8}));
+        // Step 10: coarse until the failure at -25, then each point inside (-25, -15).
+        seq.clear();
+        CHECK(walk(Tuning{-5, 10, true}, -30, -20, seq) == -20);
+        CHECK((seq == QList<int>{-5, -15, -25, -16, -17, -18, -19, -20, -21}));
+        // The first step fails: climb towards stock one point at a time.
+        seq.clear();
+        CHECK(walk(Tuning{-5, 7, true}, -30, -3, seq) == -3);
+        CHECK((seq == QList<int>{-5, -1, -2, -3, -4}));
+        // The first step fails at every value: no confirmation, curve stays at stock.
+        seq.clear();
+        CHECK(!walk(Tuning{-5, 7, true}, -30, 0, seq).has_value());
+        CHECK(seq.size() == 2 && seq.first() == -5 && seq.last() == -1);
+        // Lower bound: a stride past the limit never goes below the limit.
+        seq.clear();
+        CHECK(walk(Tuning{-5, 7, true}, -10, -50, seq) == -10);
+        CHECK(!seq.isEmpty() && *std::min_element(seq.begin(), seq.end()) == -10);
+        // Refine off keeps the original walk (steps of 5, then 1) whatever the step field says.
+        QList<int> a, b;
+        CHECK(walk(Tuning{-5, 7, false}, -30, -12, a) == -12);
+        CHECK(walk(Tuning{-5, 1, false}, -30, -12, b) == -12);
+        CHECK(a == b && (a == QList<int>{-5, -10, -15, -11, -12, -13}));
     }
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::puts("costrategy: all checks passed");

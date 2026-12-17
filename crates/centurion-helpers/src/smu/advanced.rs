@@ -444,3 +444,53 @@ mod hardening_tests {
         assert!(serde_json::from_str::<Setting>(r#"{"shaper":[[-200,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]]}"#).is_err());
     }
 }
+
+// Review ada3751 (items 42, 43, 44): family boundaries and command pairs against
+// brauliobo/zensmu aca7428 hw/profiles/mod.rs (apu1_base, apu1_rembrandt, apu1_phoenix,
+// apu1_strix, apu1_strix_halo, zen4_desktop, dragon_range_capabilities, zen5_desktop).
+#[cfg(test)]
+mod review_ada3751 {
+    use super::{supports,igpu_ops,Family,Family::*};
+    const ALL: &[Family] = &[Cezanne,Rembrandt,Phoenix,HawkPoint,StrixPoint,KrackanPoint,StrixHalo,DragonRange,FireRange];
+
+    #[test]
+    fn igpu_pairs_match_zensmu() {
+        let want = |f: Family| match f {
+            Cezanne => (0xc6, 0x53),                 // get RSMU 0xC6, set RSMU 0x53 (MP1 0x64 alternative unused)
+            Rembrandt => (0x30, 0xb7),
+            Phoenix | HawkPoint | StrixPoint | KrackanPoint | StrixHalo => (0x20, 0x1f),
+            DragonRange | FireRange => (0xd7, 0xa7), // zen4_desktop, inherited by zen5_desktop
+        };
+        for &f in ALL { assert_eq!(igpu_ops(f), want(f), "{f:?}"); }
+    }
+
+    #[test]
+    fn feature_matrix() {
+        for &f in ALL {
+            let range = matches!(f, DragonRange | FireRange);
+            for desktop in [false, true] {
+                assert_eq!(supports(f, "shaper", desktop), f == FireRange, "{f:?} shaper");
+                for n in ["ppt","tdc","edc","tctl","fmax","scalar","factory"] {
+                    assert_eq!(supports(f, n, desktop), range, "{f:?} {n}");
+                }
+                for n in ["stapm","fast","slow"] {
+                    assert_eq!(supports(f, n, desktop), !range && f != Cezanne && !desktop, "{f:?} {n}");
+                }
+                for n in ["", "co", "AM02", "raw", "ppt "] { assert!(!supports(f, n, desktop), "{f:?} {n:?}"); }
+            }
+        }
+    }
+
+    #[test]
+    fn apu_display_requires_the_internal_bridge() {
+        use super::is_apu_display;
+        let ok = "/sys/devices/pci0000:00/0000:00:08.1/0000:c4:00.0";
+        assert!(is_apu_display(ok, "0x1002", "0x030000"));
+        assert!(!is_apu_display(ok, "0x10de", "0x030000"), "NVIDIA");
+        assert!(!is_apu_display(ok, "0x1002", "0x040300"), "audio function");
+        assert!(!is_apu_display("/sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0", "0x1002", "0x030000"), "slot dGPU");
+        assert!(!is_apu_display("/sys/devices/pci0000:00/0000:00:08.1/0000:c4:00.0/0000:c5:00.0", "0x1002", "0x030000"), "behind a bridge");
+        assert!(!is_apu_display("/sys/devices/pci0000:00/0000:00:07.1/0000:c4:00.0", "0x1002", "0x030000"), "wrong bridge");
+        assert!(!is_apu_display("", "0x1002", "0x030000"), "missing sysfs");
+    }
+}
