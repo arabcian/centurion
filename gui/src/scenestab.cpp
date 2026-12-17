@@ -766,7 +766,15 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
             auto promise = std::make_shared<QPromise<History>>();
             promise->start();
             watcher.setFuture(promise->future());
-            QThreadPool::globalInstance()->start([promise, load, previous = cache] {
+            // Health sweeps, SMART probes and other blocking jobs share the global pool. Queued
+            // behind them this ~5 ms read waited for seconds. One private thread also keeps a
+            // cancelled read of a closed window from overlapping the next one.
+            static QThreadPool *const reader = [] {
+                auto *pool = new QThreadPool(QCoreApplication::instance());
+                pool->setMaxThreadCount(1);
+                return pool;
+            }();
+            reader->start([promise, load, previous = cache] {
                 const auto stopped = [&promise] { return promise->isCanceled(); };
                 if (!stopped()) promise->addResult(load(previous, stopped));
                 promise->finish();

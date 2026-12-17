@@ -7,6 +7,7 @@
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -72,6 +73,78 @@ int main(int argc, char **argv) {
         CHECK(hc::pressureRows(row(0, now + 60, bootA), bootA, now).isEmpty());  // from the future
         CHECK(hc::pressureRows(row(0, now - 7 * 3600, bootA), bootA, now).isEmpty());
         CHECK(hc::pressureRows(ring, QString(), now).isEmpty());
+    }
+
+    // The fast freshness check agrees with the full scan: wrap-around 2159 → 0, an older boot,
+    // rows in the wrong slot, future rows and the 30 / 31 s boundary.
+    {
+        constexpr qsizetype slots = 2160;
+        auto row = [](qint64 seq, qint64 t, const QString &boot) {
+            QByteArray r = QJsonDocument(QJsonObject{{"seq", seq}, {"t", t}, {"boot", boot}, {"psi", 1}}).toJson(QJsonDocument::Compact);
+            return r.leftJustified(511, ' ') + '\n';
+        };
+        const auto full = [](const QByteArray &ring, const QString &boot, qint64 at) {
+            const auto rows = hc::pressureRows(ring, boot, at);
+            return !rows.isEmpty() && at - rows.lastKey() <= 30;
+        };
+        // seq 0 … last written every 10 s, newest at `newest`; slot = seq % slots.
+        const auto build = [&](qint64 last, qint64 newest, const QString &boot) {
+            QByteArray ring(qsizetype(std::min<qint64>(last + 1, slots)) * 512, ' ');
+            for (qint64 seq = std::max<qint64>(0, last - slots + 1); seq <= last; ++seq)
+                ring.replace((seq % slots) * 512, 512, row(seq, newest - (last - seq) * 10, boot));
+            return ring;
+        };
+        int cases = 0;
+        for (const qint64 last : {qint64(5), qint64(slots - 1), qint64(slots), qint64(slots + 1), qint64(3 * slots + 17)}) {
+            auto ring = build(last, now, bootA);
+            for (const qint64 age : {0, 1, 29, 30, 31, 45, 7 * 3600}) {
+                CHECK(hc::pressureFresh(ring, bootA, now + age) == full(ring, bootA, now + age));
+                CHECK(hc::pressureFresh(ring, bootA, now + age) == (age <= 30));
+                ++cases;
+            }
+            CHECK(!hc::pressureFresh(ring, bootB, now) && !full(ring, bootB, now));     // previous boot only
+            CHECK(!hc::pressureFresh(ring, bootA, now - 7 * 3600) && !full(ring, bootA, now - 7 * 3600)); // all rows in the future
+            // The newest row in the wrong slot is ignored by both.
+            const qsizetype slot = last % slots, other = (slot + 1) % (ring.size() / 512);
+            if (other != slot) {
+                auto moved = ring;
+                moved.replace(other * 512, 512, row(last, now, bootA));
+                moved.replace(slot * 512, 512, row(last + 7, now, bootA));
+                for (const qint64 age : {0, 10, 30, 31, 41})
+                    CHECK(hc::pressureFresh(moved, bootA, now + age) == full(moved, bootA, now + age));
+            }
+            cases += 2;
+        }
+        // Random rings and a moving hint: the verdict never differs from the full scan.
+        quint32 seed = 12345;
+        const auto rnd = [&seed](quint32 n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+        for (int i = 0; i < 400; ++i) {
+            const qint64 last = rnd(3 * slots);
+            auto ring = build(last, now, rnd(4) ? bootA : bootB);
+            for (int k = 0; k < 6; ++k) {
+                const qsizetype slot = rnd(ring.size() / 512);
+                ring.replace(slot * 512, 512, row(rnd(3) ? qint64(slot + slots * rnd(3)) : qint64(rnd(9000)),
+                                                  now - 60 + rnd(120), rnd(2) ? bootA : bootB));
+            }
+            const qint64 at = now + qint64(rnd(80)) - 20;
+            CHECK(hc::pressureFresh(ring, bootA, at) == full(ring, bootA, at));
+            ++cases;
+        }
+        // 60 successive ten-second polls with the producer one slot ahead each time.
+        QElapsedTimer clock;
+        qint64 fastNs = 0, fullNs = 0;
+        for (int poll = 0; poll < 60; ++poll) {
+            const auto ring = build(slots + poll, now + poll * 10, bootA);
+            clock.start();
+            const bool fast = hc::pressureFresh(ring, bootA, now + poll * 10 + 5);
+            fastNs += clock.nsecsElapsed();
+            clock.start();
+            const bool all = full(ring, bootA, now + poll * 10 + 5);
+            fullNs += clock.nsecsElapsed();
+            CHECK(fast && all);
+        }
+        qInfo().noquote() << QStringLiteral("pressure freshness: %1 cases agree; 60 polls fast %2 µs, full %3 µs")
+                                 .arg(cases).arg(fastNs / 1000).arg(fullNs / 1000);
     }
 
     // Every registered check builds a report with its own code from empty sources, and never says "no problem"

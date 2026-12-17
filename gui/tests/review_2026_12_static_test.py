@@ -101,8 +101,13 @@ def rgb03_brightness_saved_with_the_effect():
 
 
 def hc01_pressure_freshness_by_valid_rows():
+    # The fast check and the full history accept rows through the same pressureRow();
+    # healthcenter_test compares their verdicts directly.
     fresh = health.split('bool systemPressureFresh(qint64 now)', 1)[1].split('bool systemFilesystemsFresh', 1)[0]
-    assert 'pressureRows(' in fresh and 'rows.lastKey()' in fresh
+    assert 'pressureFresh(*contents, diagsrc::bootId(), now)' in fresh
+    fast = health.split('bool pressureFresh(', 1)[1].split('bool systemPressureFresh', 1)[0]
+    rows = health.split('QMap<qint64, QJsonObject> pressureRows(', 1)[1].split('bool pressureFresh(', 1)[0]
+    assert 'pressureRow(contents, i, boot, now, 30)' in fast and 'pressureRow(contents, i, boot, now, 6 * 3600)' in rows
 
 
 def hc02_sleep_side_off_the_gui_thread():

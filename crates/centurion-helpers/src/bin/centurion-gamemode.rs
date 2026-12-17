@@ -95,6 +95,12 @@ const STORE_DIR: &str = "/etc/centurion/presets";
 
 /// The approved (root-owned) copy of a preset's values. tune-profile-helper applies from it by name.
 fn store_values(name: &str) -> Option<Value> {
+    // Tests run in an isolated child process without a root-owned store.
+    #[cfg(test)]
+    if let Some(dir) = std::env::var_os("CENTURION_TEST_STORE") {
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(Path::new(&dir).join(format!("{name}.json"))).ok()?).ok()?;
+        return v["values"].is_object().then(|| v["values"].take());
+    }
     let mut v: Value = serde_json::from_str(&centurion_helpers::read_root_file(&format!("{STORE_DIR}/{name}.json"), 256 * 1024)?).ok()?;
     v["values"].is_object().then(|| v["values"].take())
 }
@@ -472,6 +478,12 @@ fn ab_launch_live(st: &Value) -> bool {
 /// The recorded A launch belongs to `owner` (this launcher). ab_a is one flag for the whole user, so
 /// a game started next to an A launch read it as its own: no launch boost / affinity for it, and its
 /// POST skipped the release. An unrecorded owner is untracked: taken for any launcher, as before.
+/// WRAP's extra launch tuning (nice, CPU binding, zram, slice): only after a fully successful
+/// PRE of a real preset. A partial or uncertain start still gets POST, never the boost.
+fn launch_boost((entered, status): (bool, i32), preset: bool, st: &Value) -> bool {
+    entered && status == 0 && preset && !ab_launch_of(st, OWNER.load(Ordering::SeqCst))
+}
+
 fn ab_launch_of(st: &Value, owner: i32) -> bool {
     st["ab_a"] == true && st["ab_owner"]["pid"].as_i64().map_or(true, |p| p == i64::from(owner))
 }
@@ -1820,8 +1832,7 @@ fn wrap(args: &[String]) -> i32 {
     // POST may still be necessary for a partial apply or a timed-out helper.
     // Neither case authorizes extra launch tuning.
     let (entered, status) = game_start(pname.as_deref(), &game_name(Some(&cmd)));
-    let boost = entered && status == 0 && pname.is_some()
-        && !ab_launch_of(&read_scene_state(), OWNER.load(Ordering::SeqCst));
+    let boost = launch_boost((entered, status), pname.is_some(), &read_scene_state());
     if boost { prepare_run(&preset, parked.as_deref()); }
     let pending = WRAP_PENDING.load(Ordering::SeqCst);
     let spawned = if pending == 0 { Some(spawn_game(&cmd)) } else { None };
@@ -2500,5 +2511,156 @@ mod tests {
     fn split() {
         let a: Vec<String> = ["--", "wine", "game.exe"].iter().map(|s| s.to_string()).collect();
         assert_eq!(split_cmd(&a), (None, vec!["wine".to_string(), "game.exe".to_string()]));
+    }
+
+    /// Runs the named test again in a child process with private XDG directories.
+    /// Returns true inside the child, which then performs the scenario itself.
+    fn isolated(test: &str) -> bool {
+        if std::env::var_os("CENTURION_TRANSITION_TEST_CHILD").is_some() { return true; }
+        let dir = std::env::temp_dir().join(format!("centurion-{}-{}", test.rsplit(':').next().unwrap(), std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let result = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env("CENTURION_TRANSITION_TEST_CHILD", "1").env("CENTURION_TEST_STORE", dir.join("store"))
+            .env("XDG_RUNTIME_DIR", dir.join("runtime")).env("XDG_CONFIG_HOME", dir.join("config"))
+            .env("XDG_STATE_HOME", dir.join("state")).status().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(result.success());
+        false
+    }
+
+    #[test]
+    fn wrap_boost_and_ab_turns_follow_pre_outcome() {
+        if !isolated("tests::wrap_boost_and_ab_turns_follow_pre_outcome") { return; }
+        std::fs::create_dir_all(scenes_dir()).unwrap();
+        for name in ["Daily", "Game"] { std::fs::write(scenes_dir().join(format!("{name}.json")), "{}").unwrap(); }
+        assert!(apply_scene("Daily", SceneParts { cpu: true, gpu: true, tuning: true }, false, Some("")));
+        std::fs::create_dir_all(presets_dir()).unwrap();
+        std::fs::write(presets_dir().join("Fast.json"), "{}").unwrap();
+        let store = PathBuf::from(std::env::var_os("CENTURION_TEST_STORE").unwrap());
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::write(store.join("Fast.json"), json!({"values": {"vm.swappiness": 10}}).to_string()).unwrap();
+        std::fs::write(config_dir().join("tune.json"), json!({"game_scene": "Game", "game_preset": "Fast"}).to_string()).unwrap();
+        let ab_file = state_dir().join("ab.json");
+        let calls = std::cell::RefCell::new(Vec::<Value>::new());
+        let start = |reply: Result<Value, String>| game_start_with(None, "Test", || 0, |req| {
+            calls.borrow_mut().push(req.clone());
+            reply
+        });
+        let boost = |s: (bool, i32)| launch_boost(s, true, &read_scene_state());
+        let leave = || { update_scene_state(|st| st["game_session"] = Value::Null); leave_game_scene("post"); };
+
+        // Refused: no reference, so no POST and no boost.
+        let refused = start(Ok(json!({"ok": false, "game_acquired": false, "error": "refused"})));
+        assert_eq!(refused, (false, 1));
+        assert!(!boost(refused));
+        assert_eq!(read_scene_state()["active"], "Daily");
+        // Partial apply: the reference exists, so POST is kept, but nothing extra is tuned.
+        let partial = start(Ok(json!({"ok": false, "state": {"refcount": 1}, "results": [{"key": "x", "error": "EIO"}]})));
+        assert_eq!(partial, (true, 1));
+        assert!(!boost(partial));
+        leave();
+        // A helper still running past its timeout: POST stays possible, no boost.
+        let pending = start(Err(format!("tune-helper: {STILL_RUNNING} after 60 s")));
+        assert_eq!(pending, (true, 1));
+        assert!(!boost(pending));
+        leave();
+        let full = start(Ok(json!({"ok": true, "state": {"refcount": 1}})));
+        assert_eq!(full, (true, 0));
+        assert!(boost(full));
+        leave();
+        assert!(calls.borrow().iter().all(|r| r["op"] == "apply_preset" && r["preset"] == "Fast" && r["scene_only"] == false));
+        assert_eq!(calls.borrow().len(), 4);
+        assert!(!ab_file.exists(), "A/B off: no turn recorded");
+
+        // A/B: a refused B does not use up the B turn.
+        std::fs::write(config_dir().join("tune.json"), json!({"game_scene": "Game", "game_preset": "Fast", "field_ab": true}).to_string()).unwrap();
+        assert_eq!(start(Err("authorization dismissed".into())), (false, 1));
+        assert!(!ab_file.exists());
+        assert_eq!(start(Ok(json!({"ok": false, "state": {"refcount": 1}}))), (true, 1));
+        assert!(!ab_file.exists(), "a partial B is not a comparable B turn");
+        leave();
+        assert_eq!(start(Ok(json!({"ok": true, "state": {"refcount": 1}}))), (true, 0));
+        assert_eq!(read_json(&ab_file).unwrap(), json!({"Test": 1}));
+        leave();
+        // A turn whose owner record cannot be saved: no success, no turn consumed, game scene left.
+        let lock = runtime_dir().join("scene.json.lock");
+        let _ = std::fs::remove_file(&lock);
+        std::fs::create_dir(&lock).unwrap();
+        let before = calls.borrow().len();
+        assert_eq!(start(Ok(json!({"ok": true}))), (false, 1));
+        std::fs::remove_dir(&lock).unwrap();
+        assert_eq!(calls.borrow().len(), before, "an A turn never asks the helper");
+        assert_eq!(read_json(&ab_file).unwrap(), json!({"Test": 1}));
+        assert_ne!(read_scene_state()["ab_a"], true);
+        // Retried: A is recorded, the turn advances and WRAP adds no boost to the reference run.
+        let a = start(Ok(json!({"ok": true})));
+        assert_eq!(a, (true, 0));
+        assert_eq!(read_json(&ab_file).unwrap(), json!({"Test": 2}));
+        assert_eq!(read_scene_state()["ab_a"], true);
+        assert!(!boost(a));
+        // A damaged turn file is kept as it is and the comparison stays off.
+        std::fs::write(&ab_file, "{").unwrap();
+        update_scene_state(|st| { st["ab_a"] = Value::Null; st["ab_owner"] = Value::Null; });
+        leave();
+        assert_eq!(start(Ok(json!({"ok": true, "state": {"refcount": 1}}))), (true, 0));
+        assert_eq!(std::fs::read_to_string(&ab_file).unwrap(), "{");
+    }
+
+    #[test]
+    fn orphan_session_closes_only_after_confirmed_prune() {
+        if !isolated("tests::orphan_session_closes_only_after_confirmed_prune") { return; }
+        std::fs::create_dir_all(scenes_dir()).unwrap();
+        for name in ["Daily", "Game"] { std::fs::write(scenes_dir().join(format!("{name}.json")), "{}").unwrap(); }
+        assert!(apply_scene("Daily", SceneParts { cpu: true, gpu: true, tuning: true }, false, Some("")));
+        std::fs::write(config_dir().join("tune.json"), json!({"game_scene": "Game"}).to_string()).unwrap();
+        assert_eq!(game_start_with(None, "Test", || 0, |_| Ok(json!({"ok": true, "state": {"refcount": 1}}))), (true, 0));
+        let id = read_scene_state()["game_session"].as_str().unwrap().to_owned();
+        let sessions = || std::fs::read_to_string(state_dir().join("game-sessions.jsonl")).unwrap();
+        for reply in [Err("helper unavailable".to_owned()), Ok(json!({"ok": false, "state": {"refcount": 0}})),
+                      Ok(json!({"ok": true, "state": {"refcount": 1}}))] {
+            assert!(!recover_orphan_game(|_| reply));
+            assert_eq!(read_scene_state()["game_session"], id.as_str(), "still matched to the frame log");
+            assert_eq!(read_scene_state()["active"], "Game");
+            assert!(!sessions().contains("\"failed\""));
+        }
+        assert!(recover_orphan_game(|_| Ok(json!({"ok": true, "state": {"refcount": 0}}))));
+        assert!(read_scene_state()["game_session"].is_null());
+        assert_eq!(read_scene_state()["active"], "Daily");
+        let last: Value = serde_json::from_str(sessions().lines().last().unwrap()).unwrap();
+        assert_eq!((last["id"].as_str(), last["failed"].as_bool()), (Some(id.as_str()), Some(true)));
+    }
+
+    #[test]
+    fn game_scene_history_is_bounded_and_kept_when_damaged() {
+        if !isolated("tests::game_scene_history_is_bounded_and_kept_when_damaged") { return; }
+        let path = state_dir().join("game-scenes.json");
+        let history = || serde_json::from_slice::<Vec<Value>>(&std::fs::read(&path).unwrap()).unwrap();
+        for i in 0..101 {
+            record_game_transition(json!({"n": i, "detail": "quote \" slash \\ line\n tab\t \u{1}"})).unwrap();
+        }
+        let events = history();
+        assert_eq!(events.len(), 100);
+        assert!(events.iter().enumerate().all(|(k, e)| e["n"] == k + 1), "newest 100, oldest first");
+        assert_eq!(events[0]["detail"], "quote \" slash \\ line\n tab\t \u{1}");
+        // Large events: the newest ones that fit in 256 KiB, still in order.
+        let big = "\"".repeat(6000); // 12 KB once escaped
+        for i in 0..40 { record_game_transition(json!({"n": 1000 + i, "detail": big})).unwrap(); }
+        let bytes = std::fs::metadata(&path).unwrap().len();
+        assert!(bytes <= MAX_PRESET_BYTES);
+        let events = history();
+        assert_eq!(events.last().unwrap()["n"], 1039);
+        assert!(events.windows(2).all(|w| w[0]["n"].as_u64() < w[1]["n"].as_u64()));
+        assert!(bytes + 12_100 > MAX_PRESET_BYTES, "no room left for one more large event");
+        assert!(record_game_transition(json!({"detail": "x".repeat(MAX_PRESET_BYTES as usize)})).is_err());
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), bytes);
+        // Damaged history: the write fails and the file is kept for diagnosis.
+        std::fs::write(&path, b"[{\"n\": 1,").unwrap();
+        assert!(record_game_transition(json!({"n": 2})).is_err());
+        game_event("Game", "PRE", true, json!({}));
+        assert_eq!(std::fs::read(&path).unwrap(), b"[{\"n\": 1,");
+        let leftovers: Vec<_> = std::fs::read_dir(state_dir()).unwrap().filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp")).collect();
+        assert!(leftovers.is_empty());
     }
 }

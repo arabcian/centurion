@@ -803,27 +803,29 @@ QMap<qint64, QJsonObject> pressureRows(const QByteArray &contents, const QString
     return samples;
 }
 
-bool systemPressureFresh(qint64 now) {
-    if (!recentFile(pressureRingPath, now, 30)) return false;
-    const auto contents = diagsrc::readRecord(pressureRingPath, pressureSlot * pressureSlots);
-    if (!contents || contents->size() < pressureSlot) return false;
-    const auto boot = diagsrc::bootId();
-    if (boot.isEmpty()) return false;
+bool pressureFresh(const QByteArray &contents, const QString &boot, qint64 now) {
+    if (contents.size() < pressureSlot || boot.isEmpty()) return false;
     // This hint only changes the search order. Never reuse a previous verdict.
     // Normally the writer has advanced one slot since the last ten-second tick.
     static std::atomic<qsizetype> hint{0};
-    const auto count = contents->size() / pressureSlot;
+    const auto count = std::min(pressureSlots, contents.size() / pressureSlot);
     const auto start = hint.load(std::memory_order_relaxed) % count;
     // Check the preceding slot second if this tick beat the producer.
     for (qsizetype n = 0; n < count; ++n) {
         const auto offset = n == 0 ? 0 : (n == 1 ? count - 1 : n - 1);
         const auto i = (start + offset) % count;
-        if (!pressureRow(*contents, i, boot, now, 30).isEmpty()) {
+        if (!pressureRow(contents, i, boot, now, 30).isEmpty()) {
             hint.store((i + 1) % count, std::memory_order_relaxed);
             return true;
         }
     }
     return false;
+}
+
+bool systemPressureFresh(qint64 now) {
+    if (!recentFile(pressureRingPath, now, 30)) return false;
+    const auto contents = diagsrc::readRecord(pressureRingPath, pressureSlot * pressureSlots);
+    return contents && pressureFresh(*contents, diagsrc::bootId(), now);
 }
 
 bool systemFilesystemsFresh(qint64 now) {

@@ -32,6 +32,8 @@ inline QList<QJsonValue> newestFirst(const QJsonArray &a) {
 bool systemPressureFresh(qint64 now);
 /// The valid rows of the system pressure ring (slot = seq % slots, this boot, at most 6 h old) by time.
 QMap<qint64, QJsonObject> pressureRows(const QByteArray &contents, const QString &boot, qint64 now);
+/// Same verdict as "the newest pressureRows() sample is at most 30 s old", without parsing every slot.
+bool pressureFresh(const QByteArray &contents, const QString &boot, qint64 now);
 bool systemFilesystemsFresh(qint64 now);
 /// Reading a sleeping or unverified GPU's hwmon attributes can trigger runtime resume.
 bool hwmonSafe(const QString &root, const QString &base);
