@@ -31688,16 +31688,16 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <translation>Kısmi geri alma</translation>
         </message>
         <message>
-            <source>Deferred GPU step pending</source>
-            <translation>Ertelenen GPU adımı bekliyor</translation>
+            <source>Deferred step pending</source>
+            <translation>Ertelenen adım bekliyor</translation>
         </message>
         <message>
-            <source>Deferred GPU step running</source>
-            <translation>Ertelenen GPU adımı çalışıyor</translation>
+            <source>Deferred step running</source>
+            <translation>Ertelenen adım çalışıyor</translation>
         </message>
         <message>
-            <source>Deferred GPU step superseded</source>
-            <translation>Ertelenen GPU adımının yerini yeni işlem aldı</translation>
+            <source>Deferred step superseded</source>
+            <translation>Ertelenen adımın yerini yeni işlem aldı</translation>
         </message>
         <message>
             <source>Skipped</source>
@@ -31708,8 +31708,8 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <translation>Başarısız</translation>
         </message>
         <message>
-            <source>Deferred GPU helper returned success; verification unavailable</source>
-            <translation>Ertelenen GPU yardımcısı başarı bildirdi; doğrulama yok</translation>
+            <source>Deferred step returned success; verification unavailable</source>
+            <translation>Ertelenen adım başarı bildirdi; doğrulama yok</translation>
         </message>
         <message>
             <source>Restoring</source>

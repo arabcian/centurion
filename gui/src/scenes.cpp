@@ -92,13 +92,13 @@ QString outcomeLabel(const QString &state) {
     if (state == "interrupted") return QCoreApplication::translate("SceneEngine", "Interrupted by game ownership");
     if (state == "compensated_unverified") return QCoreApplication::translate("SceneEngine", "Compensating actions returned success; restoration unverified");
     if (state == "partial_rollback") return QCoreApplication::translate("SceneEngine", "Partial rollback");
-    if (state == "deferred_pending") return QCoreApplication::translate("SceneEngine", "Deferred GPU step pending");
-    if (state == "deferred_running") return QCoreApplication::translate("SceneEngine", "Deferred GPU step running");
-    if (state == "deferred_superseded") return QCoreApplication::translate("SceneEngine", "Deferred GPU step superseded");
+    if (state == "deferred_pending") return QCoreApplication::translate("SceneEngine", "Deferred step pending");
+    if (state == "deferred_running") return QCoreApplication::translate("SceneEngine", "Deferred step running");
+    if (state == "deferred_superseded") return QCoreApplication::translate("SceneEngine", "Deferred step superseded");
     if (state == "deferred_skipped" || state == "skipped") return QCoreApplication::translate("SceneEngine", "Skipped");
     if (state == "approval_required") return QCoreApplication::translate("SceneEngine", "Approval required");
     if (state == "deferred_failed" || state == "failed") return QCoreApplication::translate("SceneEngine", "Failed");
-    if (state == "deferred_returned_unverified") return QCoreApplication::translate("SceneEngine", "Deferred GPU helper returned success; verification unavailable");
+    if (state == "deferred_returned_unverified") return QCoreApplication::translate("SceneEngine", "Deferred step returned success; verification unavailable");
     if (state == "restoring") return QCoreApplication::translate("SceneEngine", "Restoring");
     if (state == "restore_returned_ok") return QCoreApplication::translate("SceneEngine", "Restore returned success; verification unavailable");
     if (state == "restore_failed") return QCoreApplication::translate("SceneEngine", "Restore failed");

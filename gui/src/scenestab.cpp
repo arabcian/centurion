@@ -125,7 +125,7 @@ SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(eng
         history_.append(StepEvent{QDateTime::currentDateTime().toString(Qt::ISODate), id, scene, step, state,
                                   detail.size() > 16384 ? detail.left(16384) + QStringLiteral("\n…") : detail});
         if (history_.size() > 200) history_.removeFirst();
-        if (step == QStringLiteral("GPU curve") && !engine_->busy()) updateLastApply(scene);
+        if ((step == QStringLiteral("GPU curve") || step == QStringLiteral("Reactive")) && !engine_->busy()) updateLastApply(scene);
     });
     connect(engine_, &SceneEngine::started, this, [this](const QString &name) {
         applying_ = true;
@@ -1001,7 +1001,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         }
     });
     connect(eng_, &SceneEngine::transactionState, this, [this](const QString &, const QString &, const QString &step) {
-        if (step == QStringLiteral("GPU curve") && !eng_->busy()) syncLastApply();
+        if ((step == QStringLiteral("GPU curve") || step == QStringLiteral("Reactive")) && !eng_->busy()) syncLastApply();
     });
     connect(eng_, &SceneEngine::powerSourceChanged, this, &ScenesTab::updatePowerLabel);
     connect(eng_, &SceneEngine::activeScenePartialChanged, this, [this] { reloadList(loaded_.name); });
