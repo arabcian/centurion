@@ -352,7 +352,8 @@ fn game_start_with(name: Option<&str>, game: &str, count: impl FnOnce() -> i64,
             }
         }
     };
-    let ab = if first && !only_scene { ab_turn(&cfg, game) } else { None };
+    let turn = if first && !only_scene { ab_turn(&cfg, game) } else { None };
+    let ab = turn.as_ref().map(|(side, _)| *side);
     let values = &preset["values"];
     let boot = if first { centurion_helpers::bootguard::boot_id() } else { String::new() };
     let session = first.then(|| {
@@ -418,7 +419,13 @@ fn game_start_with(name: Option<&str>, game: &str, count: impl FnOnce() -> i64,
         // running game (it used to take the game scene for an orphan and leave it ~15 s into the game).
         let owner = OWNER.load(Ordering::SeqCst);
         let rec = centurion_helpers::proc_start_time(owner).map_or(Value::Null, |t| json!({"pid": owner, "start": t}));
-        update_scene_state(|st| { st["ab_a"] = json!(true); st["ab_owner"] = rec; });
+        if !update_scene_state(|st| { st["ab_a"] = json!(true); st["ab_owner"] = rec; true }) {
+            game_decision("PRE", false, "could not record A/B owner");
+            if first && !paused && cfg["game_scene"].is_string() { leave_game_scene("pre_failed"); }
+            finish_incomplete_session(session.as_deref());
+            return (false, 1);
+        }
+        commit_ab_turn(turn);
         game_decision("PRE", true, "A/B · A");
         record_context("A");
         return (true, 0);
@@ -429,7 +436,7 @@ fn game_start_with(name: Option<&str>, game: &str, count: impl FnOnce() -> i64,
             let info = reply["error"].as_str().or(reply["message"].as_str()).unwrap_or("");
             game_decision("PRE", ok, &format!("preset={} · refcount={} · {info}",
                 eff.as_deref().unwrap_or("—"), reply["state"]["refcount"]));
-            if ok { record_context("B"); }
+            if ok { commit_ab_turn(turn); record_context("B"); }
             (true, (!ok) as i32)
         },
         Err(e) if e.contains(STILL_RUNNING) => {
@@ -442,15 +449,7 @@ fn game_start_with(name: Option<&str>, game: &str, count: impl FnOnce() -> i64,
         Err(e) => {
             log!("centurion-gamemode: {e}");
             game_decision("PRE", false, &e);
-            if let Some(id) = &session {
-                update_scene_state(|st| {
-                    if st["game_session"].as_str() == Some(id.as_str()) {
-                        st["game_session"] = Value::Null;
-                        st["game_comparison"] = Value::Null;
-                    }
-                });
-                log_session(&json!({"id": id, "end": now_s(), "failed": true}));
-            }
+            finish_incomplete_session(session.as_deref());
             // No game session exists, so nothing will ever call POST / release: do not leave the
             // game scene (Custom profile + its limits) behind with the machine believing a game runs.
             if first && cfg["game_scene"].as_str().is_some() && !paused {
@@ -498,16 +497,39 @@ fn game_name(cmd: Option<&[String]>) -> String {
 
 /// A/B turn of a game when the comparison is on (tune.json "field_ab": true for every game, or a
 /// list of game names): launches alternate B (game preset), A (reference without the preset), B, A, ...
-fn ab_turn(cfg: &Value, game: &str) -> Option<&'static str> {
+fn ab_turn(cfg: &Value, game: &str) -> Option<(&'static str, Value)> {
     let on = match &cfg["field_ab"] { Value::Bool(b) => *b, Value::Array(a) => a.iter().any(|g| g.as_str() == Some(game)), _ => false };
     if !on { return None; }
     let f = state_dir().join("ab.json");
-    let mut st = read_json(&f).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let mut st = match std::fs::symlink_metadata(&f) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Ok(meta) if meta.is_file() => read_json(&f).filter(Value::is_object)?,
+        _ => return None,
+    };
     let n = st[game].as_u64().unwrap_or(0);
     st[game] = json!(n.wrapping_add(1));
-    let _ = std::fs::create_dir_all(state_dir());
-    let _ = std::fs::write(&f, st.to_string());
-    Some(if n % 2 == 0 { "B" } else { "A" })
+    Some((if n % 2 == 0 { "B" } else { "A" }, st))
+}
+
+// The start lock spans selection and commit. A refused or uncertain PRE
+// must not silently consume the next comparison turn.
+fn commit_ab_turn(turn: Option<(&str, Value)>) {
+    let Some((_, state)) = turn else { return };
+    let dir = state_dir();
+    if let Err(e) = replace_history(&dir.join("ab.json"), state.to_string().as_bytes()) {
+        log!("centurion-gamemode: cannot save comparison turn: {e}");
+    }
+}
+
+fn finish_incomplete_session(expected: Option<&str>) {
+    let Some(id) = expected else { return };
+    update_scene_state(|st| {
+        if st["game_session"].as_str() == Some(id) {
+            st["game_session"] = Value::Null;
+            st["game_comparison"] = Value::Null;
+        }
+    });
+    log_session(&json!({"id": id, "end": now_s(), "failed": true}));
 }
 
 fn log_session(v: &Value) {
@@ -788,26 +810,51 @@ fn record_game_transition(event: Value) -> std::io::Result<()> {
     let _lock = user_lock("game-scenes.lock")
         .ok_or_else(|| std::io::Error::other("could not lock game scene history"))?;
     let dir = state_dir();
-    std::fs::create_dir_all(&dir)?;
     let path = dir.join("game-scenes.json");
-    let mut events: Vec<Value> = match read_json(&path) {
-        Some(Value::Array(events)) => events,
-        _ => Vec::new(),
+    // Preserve a damaged history for diagnosis instead of replacing it with one event.
+    use std::io::Read;
+    let events = match std::fs::OpenOptions::new().read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path) {
+        Ok(file) => {
+            if !file.metadata()?.is_file() { return Err(std::io::Error::other("invalid history file")); }
+            let mut bytes = Vec::new();
+            file.take(MAX_PRESET_BYTES + 1).read_to_end(&mut bytes)?;
+            if bytes.len() as u64 > MAX_PRESET_BYTES { return Err(std::io::Error::other("oversized history")); }
+            serde_json::from_slice::<Vec<Value>>(&bytes)?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e),
     };
-    events.push(event);
-    // Keep the newest records within both readers' 256 KiB limit, including JSON escaping.
-    let mut bytes = 2;
-    let keep = events.iter().rev().take(100).take_while(|e| {
-        bytes += e.to_string().len() + 1;
-        bytes <= MAX_PRESET_BYTES as usize
-    }).count();
-    if keep == 0 { return Err(std::io::Error::other("game event exceeds history limit")); }
-    events.drain(..events.len() - keep);
-    let tmp = dir.join("game-scenes.json.tmp");
-    let mut file = std::fs::OpenOptions::new().create(true).truncate(true).write(true)
-        .mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&tmp)?;
-    serde_json::to_writer(&mut file, &events)?;
-    std::fs::rename(tmp, path)
+    // Serialize each retained event once. Write a single contiguous buffer,
+    // avoiding a syscall for each JSON token while the transition lock is held.
+    let mut chunks = Vec::new();
+    let mut size = 2;
+    for item in std::iter::once(&event).chain(events.iter().rev()).take(100) {
+        let encoded = serde_json::to_vec(item)?;
+        size += encoded.len() + usize::from(!chunks.is_empty());
+        if size > MAX_PRESET_BYTES as usize { break; }
+        chunks.push(encoded);
+    }
+    if chunks.is_empty() { return Err(std::io::Error::other("game event exceeds history limit")); }
+    let mut bytes = Vec::with_capacity(size.min(MAX_PRESET_BYTES as usize));
+    bytes.push(b'[');
+    for chunk in chunks.iter().rev() {
+        if bytes.len() > 1 { bytes.push(b','); }
+        bytes.extend_from_slice(chunk);
+    }
+    bytes.push(b']');
+    replace_history(&path, &bytes)
+}
+
+fn replace_history(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    if bytes.len() as u64 > MAX_PRESET_BYTES { return Err(std::io::Error::other("oversized history")); }
+    if let Some(dir) = path.parent() { std::fs::create_dir_all(dir)?; }
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut file = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o600).open(&tmp)?;
+    let result = file.write_all(bytes).and_then(|_| std::fs::rename(&tmp, path));
+    if result.is_err() { let _ = std::fs::remove_file(tmp); }
+    result
 }
 
 fn enter_game_scene(scene: &str, cpu: bool, gpu: bool) {
@@ -1770,14 +1817,16 @@ fn wrap(args: &[String]) -> i32 {
         }
     }
     let parked = soft_park(&mut preset);
-    // The refcount is taken as soon as the helper was reached, even if a knob failed.
-    let (entered, _) = game_start(pname.as_deref(), &game_name(Some(&cmd)));
-    // An A launch of the A/B comparison runs exactly at the boot state: no launch boost either.
-    if pname.is_some() && !ab_launch_of(&read_scene_state(), OWNER.load(Ordering::SeqCst)) { prepare_run(&preset, parked.as_deref()); }
+    // POST may still be necessary for a partial apply or a timed-out helper.
+    // Neither case authorizes extra launch tuning.
+    let (entered, status) = game_start(pname.as_deref(), &game_name(Some(&cmd)));
+    let boost = entered && status == 0 && pname.is_some()
+        && !ab_launch_of(&read_scene_state(), OWNER.load(Ordering::SeqCst));
+    if boost { prepare_run(&preset, parked.as_deref()); }
     let pending = WRAP_PENDING.load(Ordering::SeqCst);
     let spawned = if pending == 0 { Some(spawn_game(&cmd)) } else { None };
     drop(tuning_guard);
-    if preset["run"]["slice_us"].as_u64().is_some() { let _ = tune::set_thread_slice_us(0); }
+    if boost && preset["run"]["slice_us"].as_u64().is_some() { let _ = tune::set_thread_slice_us(0); }
     let code = match spawned {
         None => 128 + pending.trailing_zeros() as i32,
         Some(Ok(child)) => wait_for_game(child),
@@ -2063,6 +2112,9 @@ fn recover_orphan_game(prune: impl FnOnce(&Value) -> Result<Value, String>) -> b
     // Preserve the return target until the helper confirms both restore and state save.
     match prune(&json!({"op": "prune"})) {
         Ok(reply) if release_finished(&reply) => {
+            // This launch has no trustworthy end measurement. Do not let its
+            // open six-hour matching window shadow the next game's frame log.
+            finish_incomplete_session(read_scene_state()["game_session"].as_str());
             leave_game_scene("orphan");
             true
         }
