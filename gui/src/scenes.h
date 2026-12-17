@@ -250,6 +250,7 @@ private:
     bool rulePending_ = false, rulePendingRestore_ = false;
     int ruleReads_ = 0;
     void gpuDeferredFire();
+    void recordDeferredGpu(const QString &id, const QString &scene, const QString &state, const QString &detail);
     void watchLiveEffect(const QString &id);
     void endLiveWatch(const QString &state, const QString &detail);
     QString liveTransaction_, liveScene_, liveEffect_;  // the Reactive step waiting for its stream
@@ -296,8 +297,10 @@ private:
     QTimer *verify_ = nullptr;  // re-checks the profile a few seconds after an automatic switch (the EC can override it late)
     // GPU curve profile of the scene being applied: written GPU_DEFER_MS after the scene, not as one of its steps.
     QString deferGpu_;                                          // set by the running apply's GPU step
+    QString gpuDeferBlocker_;                                   // first unsafe prerequisite, not every partial component
     QString gpuDeferProfile_, gpuDeferScene_;
     bool gpuDeferAuto_ = false;
+    int gpuDeferBusyRetries_ = 0;
     QString gpuDeferTrigger_;  // trigger_ of the apply that left the GPU curve pending
     QTimer *gpuDefer_ = nullptr;
 

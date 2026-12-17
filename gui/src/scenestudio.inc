@@ -146,7 +146,7 @@ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
     if (s.studio.value("recover").toBool() && !before.isEmpty() && !s.platformProfile.isEmpty() && before != s.platformProfile)
         addStep("Power recovery", [this,before,want=s.platformProfile](Done done) {
             if (!recoveryNeeded_) { stepDisposition_ = "not_needed"; done(true,{}); return; }
-            deferGpu_.clear();
+            // Keep the pending choice until finish() records why it was cancelled.
             expectedProfile_.clear();
             auto h = pp::primaryHandler();
             const auto current = pp::currentProfile(h);

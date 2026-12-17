@@ -21,6 +21,20 @@ static void deferredGpu() {
     CHECK(!deferredGpuAllowed("power: on AC", true, true));
 }
 
+// A scene can be partial for an unrelated reason while its GPU curve is still wanted.
+static void gpuPrerequisites() {
+    CHECK(!blocksDeferredGpu("Optimizations", "partial", true));
+    CHECK(!blocksDeferredGpu("Fan curve", "skipped", true));
+    CHECK(!blocksDeferredGpu("Power profile", "verified", true));
+    CHECK(blocksDeferredGpu("Optimizations", "failed", false));
+    CHECK(blocksDeferredGpu("Optimizations", "skipped", true)); // game-owned preset
+    CHECK(blocksDeferredGpu("Fan curve", "failed", false));
+    CHECK(blocksDeferredGpu("Power profile", "failed", false));
+    CHECK(blocksDeferredGpu("Firmware limits", "partial", true));
+    CHECK(blocksDeferredGpu("CPU curve", "skipped", true));
+    CHECK(blocksDeferredGpu("Command", "failed", false));
+}
+
 // Lowered with a GPU reading: an unreadable GPU only counts as cool while the dGPU is asleep or gone.
 static void thermalRestoreWithoutGpuReading() {
     Policy p;
@@ -137,6 +151,7 @@ static void recovery() {
 
 int main() {
     deferredGpu();
+    gpuPrerequisites();
     thermalPriority();
     thermalRestoreWithoutGpuReading();
     histories();

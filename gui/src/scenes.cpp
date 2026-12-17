@@ -1472,16 +1472,27 @@ bool SceneEngine::applyTracked(const QString &name, std::uint64_t cpuLease,
 /// listed with the module loaded while the GPU is dead: every NVIDIA / WMI-GPU call
 /// against it can then hang in the kernel (the helper sits in D state), so a scene
 /// skips those steps instead of trying them. Directory listing only: no GPU wake-up.
-static bool nvidiaUsable() {
+static QString nvidiaUnavailableReason() {
     const QDir d(QStringLiteral("/sys/bus/pci/devices"));
-    bool onBus = false;
+    bool onBus = false, bound = false, usable = false;
     for (const QString &e : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
         auto rd = [&](const char *f) { QFile x(d.filePath(e) + '/' + QLatin1String(f)); return x.open(QIODevice::ReadOnly) ? x.readAll().trimmed() : QByteArray(); };
-        if (rd("vendor") == "0x10de" && rd("class").startsWith("0x03") && QFileInfo::exists(d.filePath(e) + QStringLiteral("/driver"))
-            && rd("power/runtime_status") != "error") { onBus = true; break; }
+        if (rd("vendor") != "0x10de" || !rd("class").startsWith("0x03")) continue;
+        onBus = true;
+        if (!QFileInfo::exists(d.filePath(e) + QStringLiteral("/driver"))) continue;
+        bound = true;
+        if (rd("power/runtime_status") != "error") { usable = true; break; }
     }
-    return onBus && !QDir(QStringLiteral("/proc/driver/nvidia/gpus")).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty();
+    const auto tr = [](const char *msg) { return QCoreApplication::translate("SceneEngine", msg); };
+    if (!onBus) return tr("No NVIDIA GPU detected on the PCI bus");
+    if (!bound) return tr("NVIDIA GPU has no bound driver");
+    if (!usable) return tr("NVIDIA GPU reports a runtime power-management error");
+    if (QDir(QStringLiteral("/proc/driver/nvidia/gpus")).entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty())
+        return tr("The NVIDIA driver has not initialized a GPU (no entries in /proc/driver/nvidia/gpus)");
+    return {};
 }
+
+static bool nvidiaUsable() { return nvidiaUnavailableReason().isEmpty(); }
 
 void SceneEngine::addStep(const QString &what, Step step) {
     steps_.append({what, std::move(step)});
@@ -1679,11 +1690,14 @@ QStringList SceneEngine::preview(const Scene &s) const {
     if (s.cpu.kind != Choice::Unchanged)
         out << (win_->ryzen() ? "CPU curve: " + choice(s.cpu) : win_->intel() ? "CPU undervolt: " + choice(s.cpu)
                                                                                : QStringLiteral("✗ CPU curve: no supported CPU tuning interface"));
-    if (s.gpu.kind != Choice::Unchanged)
-        out << (nvidiaUsable() ? "GPU curve: " + choice(s.gpu)
-                                     + (s.gpu.kind == Choice::Profile ? QStringLiteral(" (%1 s after the scene)").arg(GPU_DEFER_MS / 1000) : QString())
-                               : NvidiaTab::present() ? QStringLiteral("✗ GPU curve: skipped (NVIDIA dGPU is off)")
-                                                      : QStringLiteral("✗ GPU curve: skipped (no NVIDIA GPU on the bus)"));
+    if (s.gpu.kind != Choice::Unchanged) {
+        const auto reason = nvidiaUnavailableReason();
+        if (s.gpu.kind == Choice::Profile)
+            out << tr("GPU curve: %1 (%2 s after the scene; GPU availability checked before applying)").arg(choice(s.gpu)).arg(GPU_DEFER_MS / 1000)
+                + (reason.isEmpty() ? QString() : tr(" — currently unavailable: %1").arg(reason));
+        else
+            out << (reason.isEmpty() ? "GPU curve: " + choice(s.gpu) : tr("✗ GPU curve: skipped (%1)").arg(reason));
+    }
     const auto missing = [&](const Choice &c, const QStringList &names, const QString &component) {
         if (c.kind == Choice::Profile && !names.contains(c.name))
             out << QCoreApplication::translate("SceneEngine", "✗ %1: referenced profile '%2' is not available").arg(component, c.name);
@@ -1813,7 +1827,8 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     verify_->stop();
     // A new scene cancels the GPU curve an earlier one still has pending (here or in centurion-gamemode).
     if (gpuDefer_->isActive() && !gpuDeferTransactionId_.isEmpty())
-        Q_EMIT transactionState(gpuDeferTransactionId_, gpuDeferScene_, QStringLiteral("GPU curve"), QStringLiteral("deferred_superseded"), {});
+        recordDeferredGpu(gpuDeferTransactionId_, gpuDeferScene_, QStringLiteral("deferred_superseded"),
+                          tr("A newer scene replaced the pending GPU curve"));
     gpuDefer_->stop();
     operations::notifyChanged();
     gpuDeferTransactionId_.clear();
@@ -1822,7 +1837,9 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     incomplete_ = false;
     recoveryNeeded_ = false;
     deferGpu_.clear();
+    gpuDeferBlocker_.clear();
     if (!ownsScene) {
+        gpuDeferBlocker_ = tr("Could not record scene ownership");
         incomplete_ = true;
         log_ << QStringLiteral("Could not record scene ownership");
     }
@@ -1935,15 +1952,20 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                 else if (a->ranged) batch.append(QJsonObject{{"path", a->path}, {"value", it.value()}});
                 else ++unknown;
             }
-            if (unknown) incomplete_ = true;
+            if (unknown) {
+                incomplete_ = true;
+                stepDisposition_ = QStringLiteral("partial");
+            }
             const QString note = unknown ? QStringLiteral(" (%1 not present here)").arg(unknown) : QString();
             auto afterSysfs = [this, wmi, note, done, n = batch.size()](bool sysfsOk, const QString &error) {
                 const QString msg = sysfsOk ? QStringLiteral("%1 sysfs value(s)").arg(n)
                                             : QStringLiteral("sysfs: ") + error;
                 if (wmi.isEmpty()) { done(sysfsOk, msg + note); return; }
-                if (!nvidiaUsable()) {
+                const auto unavailable = nvidiaUnavailableReason();
+                if (!unavailable.isEmpty()) {
                     incomplete_ = true;
-                    done(sysfsOk, msg + QStringLiteral("; %1 GPU value(s) skipped (NVIDIA dGPU is off)").arg(wmi.size()) + note);
+                    stepDisposition_ = QStringLiteral("partial");
+                    done(sysfsOk, msg + tr("; %1 GPU value(s) skipped (%2)").arg(wmi.size()).arg(unavailable) + note);
                     return;
                 }
                 helper("legion-gpu-helper", {{"op", "apply"}, {"values", wmi}}, [done, sysfsOk, msg, note, w = wmi.size()](bool ok, const QString &m) {
@@ -1976,7 +1998,9 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             });
         } else {
             incomplete_ = true;
-            emitStep(QStringLiteral("CPU tuning"), QStringLiteral("skipped"));
+            const auto reason = tr("No supported CPU tuning interface");
+            gpuDeferBlocker_ = tr("CPU tuning: %1").arg(reason);
+            emitStep(QStringLiteral("CPU tuning"), QStringLiteral("skipped"), reason);
         }
     }
 
@@ -1986,8 +2010,8 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
         addStep("GPU curve", [this, c = s.gpu, cpuStep](Done done) {
             // Always a log line: the step used to vanish without a word when the dGPU was
             // off at start-up (no NVIDIA tab), even after the card had been brought back.
-            if (!nvidiaUsable()) { stepDisposition_ = QStringLiteral("skipped"); done(true, NvidiaTab::present() ? "skipped (NVIDIA dGPU is off)" : "skipped (no NVIDIA GPU on the bus)"); return; }
-            win_->ensureNvidiaTab();  // the card came back after start-up
+            // A deferred profile should not be rejected using an early availability snapshot:
+            // a power/display transition may initialize the dGPU before the timer fires.
             // A curve profile (undervolt / overclock) is applied GPU_DEFER_MS after the scene, in the background
             // (armed by finish()): never in the middle of the power-profile / firmware-limit / CPU-curve switch.
             if (c.kind == Choice::Profile && !trackedCpuLease_) {
@@ -2003,8 +2027,19 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                     done(true, QStringLiteral("skipped (scene ownership changed before GPU reset)"));
                     return;
                 }
+                const auto reason = nvidiaUnavailableReason();
+                if (!reason.isEmpty()) {
+                    stepDisposition_ = QStringLiteral("skipped");
+                    done(true, tr("skipped (%1)").arg(reason));
+                    return;
+                }
+                win_->ensureNvidiaTab();  // the card may have come back after start-up
                 // Two NvAPI sessions writing the ClockBoostTable at once is asking for trouble.
-                if (win_->nvidia() && win_->nvidia()->busy()) { done(false, "the NVIDIA tab is busy; skipped"); return; }
+                if (win_->nvidia() && win_->nvidia()->busy()) {
+                    stepDisposition_ = QStringLiteral("skipped");
+                    done(true, tr("skipped (the NVIDIA tab is busy)"));
+                    return;
+                }
                 if (c.kind == Choice::Profile) {
                     helper("nvcurve-root-helper", {{"op", "apply_named_profile"}, {"name", c.name}}, done);
                     return;
@@ -2078,7 +2113,12 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     //     the table there and nowhere else); skipped with a note otherwise, not an error.
     if (has(PlanStep::FanCurve)) {
         addStep("Fan curve", [this, lv = s.fanTable](Done done) {
-            if (pp::currentProfile(pp::primaryHandler()) != QStringLiteral("custom")) {
+            const auto profile = pp::currentProfile(pp::primaryHandler());
+            if (!profile || profile->isEmpty()) {
+                done(false, tr("Could not read the current power profile; fan curve not applied"));
+                return;
+            }
+            if (*profile != QStringLiteral("custom")) {
                 done(true, "skipped (the EC uses its own curve outside the Custom power profile)");
                 return;
             }
@@ -2198,9 +2238,11 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
 void SceneEngine::next() {
     if (!steps_.isEmpty()
         && readObject(stateFile()).value("scene_generation").toString() != transactionId_) {
-        log_ << QStringLiteral("Scene ownership changed or is unavailable; remaining steps skipped");
+        const auto reason = tr("Scene ownership changed or is unavailable");
+        gpuDeferBlocker_ = reason;
+        log_ << reason + tr("; remaining steps skipped");
         ok_ = false;
-        for (const auto &pending : steps_) emitStep(pending.name, QStringLiteral("skipped"));
+        for (const auto &pending : steps_) emitStep(pending.name, QStringLiteral("skipped"), reason);
         steps_.clear();
         incomplete_ = true;
     }
@@ -2208,8 +2250,9 @@ void SceneEngine::next() {
     // A game owns the machine if it starts during an automatic scene switch.
     // Never undo power/firmware settings under the game's new tuning ownership.
     if ((autoApply_ || trackedDone_) && !steps_.isEmpty() && (gameSessions() > 0 || gameStarting() || gameSceneActive())) {
-        log_ << QStringLiteral("a game started — remaining steps skipped; the game owns further changes");
-        for (const auto &pending : steps_) emitStep(pending.name, QStringLiteral("skipped"));
+        const auto reason = tr("A game started; the game owns further changes");
+        log_ << reason + tr("; remaining steps skipped");
+        for (const auto &pending : steps_) emitStep(pending.name, QStringLiteral("skipped"), reason);
         steps_.clear();
         gameTookOver_ = true;
     }
@@ -2229,6 +2272,14 @@ void SceneEngine::next() {
         if (state == QStringLiteral("skipped")) (step.canTriggerRecovery ? incomplete_ : lightingIncomplete_) = true;
         if (state == "returned_ok" && (step.name == "Live verification" || step.name.endsWith(" readback"))
             && !msg.contains("unverified")) state = QStringLiteral("verified");
+        if (step.canTriggerRecovery && gpuDeferBlocker_.isEmpty()
+            && scenepolicy::blocksDeferredGpu(step.name, state, ok)) {
+            gpuDeferBlocker_ = tr("%1: %2").arg(step.name, scenes::outcomeLabel(state));
+            // Keep the cause concise and do not duplicate command/hook details.
+            if (!msg.isEmpty() && step.name != QLatin1String("Command")
+                && !step.name.startsWith(QLatin1String("Hook · ")) && !step.name.startsWith(QLatin1String("Approve · ")))
+                gpuDeferBlocker_ += QStringLiteral(" — ") + msg.simplified().left(280);
+        }
         emitStep(step.name, state, msg);
         log_ << (ok ? QString() : QStringLiteral("✗ ")) + step.name + (msg.isEmpty() ? QString() : QStringLiteral(": ") + msg);
         QTimer::singleShot(0, this, &SceneEngine::next);
@@ -2242,10 +2293,16 @@ void SceneEngine::finish() {
     const bool gameOwns = gameTookOver_ || ((autoApply_ || trackedDone_) && (gameSessions() > 0 || gameStarting() || gameSceneActive()));
     gameTookOver_ = false;
     QString n = std::exchange(deferGpu_, QString());
-    if (!n.isEmpty() && (!ok_ || incomplete_)) {
-        emitStep(QStringLiteral("GPU curve"),QStringLiteral("deferred_skipped"));
+    const auto cancelGpu = [this, &n](const QString &reason) {
+        if (n.isEmpty()) return;
+        emitStep(QStringLiteral("GPU curve"), QStringLiteral("deferred_skipped"), reason);
+        log_ << tr("GPU curve '%1' skipped: %2").arg(n, reason);
         n.clear();
-    }
+        incomplete_ = true;
+    };
+    if (gameOwns) cancelGpu(tr("A game took ownership before the deferred GPU curve could be scheduled"));
+    else if (!gpuDeferBlocker_.isEmpty() || !ok_)
+        cancelGpu(tr("A prerequisite did not complete: %1").arg(gpuDeferBlocker_.isEmpty() ? tr("scene failed") : gpuDeferBlocker_));
     // From here on a lighting failure or skip counts like any other (partial apply, outcome, record).
     ok_ = ok_ && !lightingFailed_;
     incomplete_ = incomplete_ || lightingIncomplete_;
@@ -2255,6 +2312,7 @@ void SceneEngine::finish() {
         if (!live || *live != rulePendingProfile_) {
             ok_ = false;
             incomplete_ = true;
+            cancelGpu(tr("Automatic process rule: requested power profile was not verified"));
         }
     }
     const bool published = !gameOwns && publishScene(transactionId_, current_, !ok_ || incomplete_, !n.isEmpty());
@@ -2266,13 +2324,14 @@ void SceneEngine::finish() {
         incomplete_ = true;
         log_ << QStringLiteral("Could not publish this scene as active");
     }
-    if (!n.isEmpty() && !published) emitStep(QStringLiteral("GPU curve"), QStringLiteral("deferred_skipped"));
+    if (!published) cancelGpu(tr("Could not publish this scene and its pending GPU curve as active"));
     if (!n.isEmpty() && published) {
         gpuDeferProfile_ = n;
         gpuDeferScene_ = current_;
         gpuDeferTransactionId_ = transactionId_;
         gpuDeferAuto_ = autoApply_;
         gpuDeferTrigger_ = trigger_;
+        gpuDeferBusyRetries_ = 0;
         gpuDefer_->start(GPU_DEFER_MS);
     }
     if (ruleCompletion) {
@@ -2393,6 +2452,17 @@ void SceneEngine::endLiveWatch(const QString &state, const QString &detail) {
     else Q_EMIT finished(QString(), false, {line});
 }
 
+// The initial scene receipt is already on disk when the delayed write runs.
+// Append a component event under the same transaction ID rather than losing its final result on restart.
+void SceneEngine::recordDeferredGpu(const QString &id, const QString &scene, const QString &state, const QString &detail) {
+    if (id.isEmpty()) return;
+    const QJsonObject record{{"boot", diagsrc::bootId()}, {"t", QDateTime::currentSecsSinceEpoch()}, {"scene", scene},
+                             {"transaction_id", id}, {"event", "deferred_gpu"}, {"outcome", state},
+                             {"components", QJsonArray{QJsonObject{{"step", "GPU curve"}, {"state", state}, {"detail", detail.left(512)}}}}};
+    diagsrc::appendSavedLog(diagsrc::SavedLog::SceneTransactions, QJsonDocument(record).toJson(QJsonDocument::Compact) + '\n', 512LL << 10);
+    Q_EMIT transactionState(id, scene, QStringLiteral("GPU curve"), state, detail);
+}
+
 void SceneEngine::gpuDeferredFire() {
     // Claimed under the state lock: a scene applied since (here or by centurion-gamemode) replaced or cancelled it.
     auto writeLock = std::make_shared<StateLock>(QStringLiteral("scene-write.lock"), true);
@@ -2400,20 +2470,37 @@ void SceneEngine::gpuDeferredFire() {
         gpuDefer_->start(250);
         return;
     }
+    // A short NVIDIA tab read/apply can overlap the scheduled time. Retry while
+    // this exact request is still pending, without claiming it or holding the lock.
+    if (writeLock->fd >= 0 && gpuDeferBusyRetries_ < 5 && win_->nvidia() && win_->nvidia()->busy()) {
+        const auto st = readObject(stateFile());
+        if (st.value("scene_generation").toString() == gpuDeferTransactionId_
+            && st.value("gpu_pending").toString() == gpuDeferTransactionId_
+            && (!gpuDeferAuto_ || (scenepolicy::deferredGpuAllowed(gpuDeferTrigger_, auto_.enabled, auto_.paused)
+                                 && !gameStarting() && gameSessions() == 0 && !gameSceneActive()))) {
+            ++gpuDeferBusyRetries_;
+            gpuDefer_->start(1000);
+            return;
+        }
+    }
     const QString id = std::exchange(gpuDeferTransactionId_, QString());
     const QString name = gpuDeferProfile_, scene = gpuDeferScene_;
     if (writeLock->fd < 0 || !claimGpuPending(id)) {
-        Q_EMIT transactionState(id, scene, QStringLiteral("GPU curve"), QStringLiteral("deferred_superseded"), {});
+        const auto state = writeLock->fd < 0 ? QStringLiteral("deferred_failed") : QStringLiteral("deferred_superseded");
+        const auto detail = writeLock->fd < 0 ? tr("Could not acquire scene write lock")
+                                              : tr("Pending GPU curve ownership changed or could not be verified");
+        if (transactionId_ == id) summary_.record("GPU curve", state.toStdString(), detail.toStdString());
+        recordDeferredGpu(id, scene, state, detail);
         return;
     }
     auto report = [this, name, scene, id](bool ok, const QString &m) {
         const QString state = !ok ? QStringLiteral("deferred_failed") : m == QStringLiteral("applied") ? QStringLiteral("deferred_returned_unverified") : QStringLiteral("deferred_skipped");
         const bool published = finishGpuPending(id, !ok || state == QStringLiteral("deferred_skipped"));
         if (transactionId_ == id) summary_.record("GPU curve", state.toStdString(), m.toStdString());
-        Q_EMIT transactionState(id, scene, QStringLiteral("GPU curve"), state, m);
+        recordDeferredGpu(id, scene, state, m);
         if (transactionId_ != id || !published) return;
         Q_EMIT finished(QString(), ok, {(ok ? QString() : QStringLiteral("✗ "))
-                                        + QStringLiteral("GPU curve '%1' (%2 s after scene '%3'): %4").arg(name).arg(GPU_DEFER_MS / 1000).arg(scene, m)});
+                                        + tr("Deferred GPU curve '%1' of scene '%2': %3").arg(name, scene, m)});
     };
     // Same rule as the remaining steps of an automatic switch: a game that started meanwhile wins.
     // Judged by what triggered the apply: a Studio policy (workload, thermal) is not part of automatic switching.
@@ -2422,8 +2509,10 @@ void SceneEngine::gpuDeferredFire() {
         return;
     }
     if (gpuDeferAuto_ && (gameSessions() > 0 || gameStarting() || gameSceneActive())) { report(true, QStringLiteral("dropped, a game started")); return; }
-    if (!nvidiaUsable()) { report(true, QStringLiteral("skipped (NVIDIA dGPU is off)")); return; }
-    if (win_->nvidia() && win_->nvidia()->busy()) { report(false, QStringLiteral("the NVIDIA tab is busy; skipped")); return; }
+    const auto reason = nvidiaUnavailableReason();
+    if (!reason.isEmpty()) { report(true, tr("skipped (%1)").arg(reason)); return; }
+    win_->ensureNvidiaTab();
+    if (win_->nvidia() && win_->nvidia()->busy()) { report(true, tr("skipped (the NVIDIA tab is still busy after waiting)")); return; }
     ++deferredInFlight_;
     Q_EMIT transactionState(id, scene, QStringLiteral("GPU curve"), QStringLiteral("deferred_running"), {});
     helper("nvcurve-root-helper", QJsonObject{{"op", "apply_named_profile"}, {"name", name}},

@@ -29,6 +29,17 @@ inline bool deferredGpuAllowed(const QString &trigger, bool autoEnabled, bool pa
     return !paused && (autoEnabled || policyTrigger(trigger));
 }
 
+/// A partial scene is not necessarily an unsafe GPU context. A Custom-only fan table
+/// is inapplicable outside Custom (the EC uses its own fan control), and an accepted
+/// Optimizations preset can report individual exceptions. Neither should veto an
+/// independent NVIDIA profile. Hard failures and all other incomplete steps still do.
+inline bool blocksDeferredGpu(const QString &step, const QString &state, bool ok) {
+    if (!ok) return true;
+    if (state == QLatin1String("partial")) return step != QLatin1String("Optimizations");
+    if (state == QLatin1String("skipped")) return step != QLatin1String("Fan curve");
+    return false;
+}
+
 /// Platform profiles from least to most power. Custom, max-power and unknown rank highest (never "lower").
 inline int profileRank(const QString &profile) {
     static const QMap<QString, int> ranks{{"low-power", 0}, {"quiet", 1}, {"cool", 1}, {"balanced", 2},

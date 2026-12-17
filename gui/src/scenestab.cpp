@@ -602,12 +602,15 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
                     const auto scene = record["scene"].toString();
                     const auto time = QDateTime::fromSecsSinceEpoch(record["t"].toInteger()).toString(Qt::ISODate);
                     auto &transaction = result.archived.emplaceBack();
-                    transaction.append(StepEvent{time, id, scene, {}, record["outcome"].toString(), record["trigger"].toString()});
+                    // A deferred GPU completion is a component event, not a second scene apply.
+                    if (record["event"].toString() != QLatin1String("deferred_gpu"))
+                        transaction.append(StepEvent{time, id, scene, {}, record["outcome"].toString(), record["trigger"].toString()});
                     for (const auto &value : record["components"].toArray()) {
                         const auto component = value.toObject();
                         transaction.append(StepEvent{time, id, scene, component["step"].toString(),
                                                 component["state"].toString(), component["detail"].toString()});
                     }
+                    if (transaction.isEmpty()) result.archived.removeLast();
                 }
             }
             if (stopped()) return result;
