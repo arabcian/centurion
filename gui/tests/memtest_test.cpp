@@ -71,6 +71,12 @@ int main(int argc, char **argv) {
         Plan b = plan(Tool::Builtin, 20 * 1024 * 1024, 50, 60, 8 << 20);
         CHECK(b.error.isEmpty() && b.mib == 8192 && b.args == (QStringList{"dram", "8192", "60"}));
         CHECK(plan(Tool::Builtin, 120 * 1024, 90, 60, -1).error == QLatin1String("memory"));  // 108 MiB by percent, but half of available = 60 MiB < MIN_MIB
+        Run err;
+        feed(err,Tool::Builtin,QStringLiteral("DRAM cache flush: true"));
+        feed(err,Tool::Builtin,QStringLiteral("Hardware Error: data pass=2 worker=1 offset=64"));
+        feed(err,Tool::Builtin,QStringLiteral("Status: PASS"));
+        CHECK(err.flushActive && err.firstIncident.contains("offset=64"));
+        CHECK(verdict(err,Tool::Builtin,0,false,false,false,0)==Verdict::Fail);
         Run ok; feed(ok, Tool::Builtin, QStringLiteral("Status: PASS (4 sweeps)"));
         CHECK(verdict(ok, Tool::Builtin, 0, false, false, false, 0) == Verdict::Pass);
         CHECK(verdict(ok, Tool::Builtin, 0, false, false, true, 0) == Verdict::Incomplete);   // cancelled

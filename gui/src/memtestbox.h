@@ -54,6 +54,6 @@ private:
     memtest::Plan plan_;
     QJsonObject bios_, dimmPeaks_, dimmAtError_, dimmLatest_;
     qint64 firstErrorSecond_ = -1;
-    int seconds_ = 0, mce_ = 0;
+    int seconds_ = 0, mce_ = 0, umcEvents_ = 0, fabricEvents_ = 0;
     bool stopped_ = false, cancelled_ = false, settling_ = false, kernelLive_ = true;
 };

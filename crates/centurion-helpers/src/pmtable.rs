@@ -155,6 +155,30 @@ pub(crate) fn exact_limits() -> Option<Vec<(&'static str,u32)>> {
         (limit.fract()==0.0).then_some((name,limit as u32))).collect())
 }
 
+/// Clock fields only. Never copy the core sensor map between PM versions.
+pub(crate) fn memory_clocks()->Option<Value> {
+    let id=fs::read_to_string(format!("{DIR}/codename")).ok()?.trim().parse().ok()?;
+    let version=read_version()?;
+    let spec=crate::smu::host_spec().ok()?;
+    let base=match (spec.family,id,version) {
+        (crate::smu::Family::DragonRange,20,0x0054_0004|0x0054_0005|0x0054_0104|0x0054_0105|0x0054_0108)=>0x118,
+        (crate::smu::Family::DragonRange,20,0x0054_0208)=>0x11c,
+        (crate::smu::Family::FireRange,23,0x0062_1202|0x0062_0105|0x0062_0205)=>0x11c,
+        _=>return None,
+    };
+    let layout=layout_for(id,version)?;
+    let mut raw=Vec::new();
+    File::open(format!("{DIR}/pm_table")).ok()?.take((MAX_TABLE_BYTES+1) as u64).read_to_end(&mut raw).ok()?;
+    if raw.len()!=layout.min_bytes || read_version()!=Some(version) {return None}
+    let mhz=|off:usize| {
+        let n=f32::from_le_bytes(raw.get(off..off+4)?.try_into().ok()?);
+        (100.0..=8000.0).contains(&n).then_some(n)
+    };
+    let (f,u,m)=(mhz(base)?,mhz(base+16)?,mhz(base+32)?);
+    Some(json!({"fclk":f,"uclk":u,"mclk":m,"uclk_mclk":u/m,"fclk_mclk":f/m,
+        "fclk_uclk":f/u,"ddr_mts":2.0*m,"version":format!("{version:#010x}")}))
+}
+
 /// One sample for the Ryzen monitor. The existing layout and limits fields
 /// remain available, with the complete table version on failures as well.
 pub fn sample() -> Value {

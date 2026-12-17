@@ -36,7 +36,9 @@ Plan plan(Tool t, qint64 availKib, int percent, int seconds, qint64 memlockBytes
 struct Run {
     int errors = 0;        // memtester FAILURE lines; stressapptest "Hardware Error" lines or its final count
     bool unlocked = false; // memtester could not lock its memory and tested it unlocked
-    bool statusPass = false, statusFail = false;  // stressapptest's closing "Status:" line
+    bool statusPass = false, statusFail = false;
+    QString firstIncident;
+    bool flushActive = false;  // stressapptest's closing "Status:" line
 };
 void feed(Run &r, Tool t, const QString &line);
 

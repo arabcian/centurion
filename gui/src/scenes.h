@@ -16,6 +16,7 @@
 //   ~/.config/centurion/scenes.json      {"auto", "on_ac", "on_battery"}
 #include "sceneapplysummary.h"
 #include <QElapsedTimer>
+#include <memory>
 #include <QJsonObject>
 #include <QMap>
 #include <QSet>
@@ -259,6 +260,8 @@ private:
     QList<TransactionStep> steps_;
     QString priorScene_;
     QStringList log_;
+    // Keep scene-write.lock across asynchronous steps and terminal publication.
+    std::shared_ptr<void> transactionLock_;
     bool ok_ = true, busy_ = false;
     std::uint64_t trackedCpuLease_ = 0;
     std::function<void(const QString &, bool)> trackedDone_;

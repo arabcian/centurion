@@ -101,6 +101,17 @@ int main(int argc, char **argv) {
             const auto terminal=copy.remainingIfPass(false); CHECK(terminal && terminal->seconds==0 && terminal->trials==0);
         }
     }
+    // An all-core coarse failure leaves a bracket. Probe each point once.
+    {
+        Search s(Mode::AllCore,Level::Fast,-30,cpu(2),Tuning{-5,7,true});
+        for (int expected : {-5,-12,-6,-7,-8}) {
+            const auto probe=s.next();
+            CHECK(probe && probe->allCore==expected);
+            s.report({expected>-8,{}});
+        }
+        const auto confirmation=s.next();
+        CHECK(s.confirming() && confirmation && confirmation->allCore==-7);
+    }
     // Test order alternates between CCDs.
     {
         Search s(Mode::AllCore, Level::Fast, -30, cpu(4));

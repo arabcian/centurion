@@ -70,12 +70,12 @@ fn secs(t: Instant) -> f64 { (t.elapsed().as_secs_f64() * 1000.0).round() / 1000
 #[derive(Debug, PartialEq)]
 struct Args { per_core: bool, load: Load, seconds: u64, cycles: u32, transitions: bool, cpus: Option<Vec<usize>>, co: bool, kernel: usize, hop: bool }
 
-const USAGE: &str = "usage: centurion-cpustress dram <MiB> <seconds> | info | percore --load <sse|avx2|avx512|power> --seconds <s> [--cycles N] [--transitions] [--cpus LIST] | allcore --load <sse|avx2|avx512|power> --seconds <s> [--transitions] | percore|allcore --load co [--seconds 24|60] [--cycles N] [--kernel 0-2] [--cpus LIST (percore)] | percore --load hop --seconds <s> [--cpus LIST]";
+const USAGE: &str = "usage: centurion-cpustress dram <MiB> <seconds> | info | physical --load sse --seconds <s> | percore --load <sse|avx2|avx512|power> --seconds <s> [--cycles N] [--transitions] [--cpus LIST] | allcore --load <sse|avx2|avx512|power> --seconds <s> [--transitions] | percore|allcore --load co [--seconds 24|60] [--cycles N] [--kernel 0-2] [--cpus LIST (percore)] | percore --load hop --seconds <s> [--cpus LIST]";
 
 fn parse(argv: &[String]) -> Result<Args, String> {
     let per_core = match argv.first().map(String::as_str) {
         Some("percore") => true,
-        Some("allcore") => false,
+        Some("allcore" | "physical") => false,
         _ => return Err(USAGE.into()),
     };
     let (mut load, mut seconds, mut cycles, mut transitions, mut cpus, mut kernel) = (None, None, None, false, None, None);
@@ -94,6 +94,7 @@ fn parse(argv: &[String]) -> Result<Args, String> {
     }
     let load = load.ok_or("--load is required")?;
     let co = load == "co";
+    if argv[0]=="physical" && (co || load=="hop") {return Err("physical requires a standard load".into())}
     let cycles = cycles.unwrap_or(1);
     if !(1..=100).contains(&cycles) { return Err("--cycles must be 1..100".into()); }
     if co {
@@ -118,6 +119,9 @@ fn parse(argv: &[String]) -> Result<Args, String> {
     if !per_core && cycles != 1 { return Err("unknown argument --cycles".into()); }
     let seconds = seconds.ok_or("--seconds is required")?;
     if !(1..=86_400).contains(&seconds) { return Err("--seconds must be 1..86400".into()); }
+    if argv[0]=="physical" {
+        cpus=Some(topo::cores().iter().map(|c|c.cpus[0]).collect());
+    }
     Ok(Args { per_core, load: Load::parse(load).ok_or("--load must be sse, avx2, avx512, power, co or hop")?, seconds, cycles, transitions, cpus, co, kernel: 0, hop: false })
 }
 
@@ -264,6 +268,9 @@ fn run(a: &Args) -> i32 {
             }
             None => firsts.clone(),
         }
+    } else if let Some(requested)=&a.cpus {
+        if *requested!=firsts {return end("init_failed",0.0,0,0,&[],"physical topology changed")}
+        firsts.clone()
     } else { let mut o = online.clone(); o.sort_unstable(); o };
     if tested.is_empty() { return end("init_failed", 0.0, 0, 0, &[], "no online CPU"); }
 
@@ -381,6 +388,27 @@ fn dram_word(pass:u64,index:usize)->u64 {
     if pass&1==0 {word} else {!word}
 }
 
+// CLFLUSH invalidates the line through the coherent cache hierarchy.
+// Check CPUID and the line width before using the instruction in a VM.
+#[cfg(target_arch="x86_64")]
+fn flush_lines(chunk:&[u64])->bool {
+    use std::arch::x86_64::{__cpuid,_mm_clflush,_mm_mfence};
+    #[allow(unused_unsafe)]
+    let info=unsafe {__cpuid(1)};
+    if info.edx & (1<<19)==0 || ((info.ebx>>8)&255)!=8 {return false}
+    // Every pointer comes from a nonempty, live subslice. Include the trailing
+    // line even if the allocator did not align the first word to 64 bytes.
+    unsafe {
+        _mm_mfence();
+        for line in chunk.chunks(8) {_mm_clflush(line.as_ptr().cast());}
+        if let Some(last)=chunk.last() {_mm_clflush((last as *const u64).cast());}
+        _mm_mfence();
+    }
+    true
+}
+#[cfg(not(target_arch="x86_64"))]
+fn flush_lines(_: &[u64])->bool {false}
+
 fn dram_phase(data:&mut [u64], workers:usize, pass:u64, verify:bool)->Result<(),String> {
     let stride=data.len().div_ceil(workers);
     std::thread::scope(|scope| {
@@ -393,11 +421,15 @@ fn dram_phase(data:&mut [u64], workers:usize, pass:u64, verify:bool)->Result<(),
                         let got=std::hint::black_box(*x);
                         let wanted=dram_word(pass,base+i);
                         if got!=wanted {
-                            return Err(format!("Hardware Error: word {}, pass {pass}, expected {wanted:#x}, got {got:#x}",base+i));
+                            let retry=unsafe {std::ptr::read_volatile(x)};
+                            let offset=(base+i)*8;
+                            let mask=got^wanted;
+                            return Err(format!("Hardware Error: data pass={pass} worker={block} offset={offset} xor={mask:#x} repeat={} workers={workers}",retry==got));
                         }
                     }
                 } else {
                     for (i,x) in chunk.iter_mut().enumerate() {*x=dram_word(pass,base+i)}
+                    if pass%4>=2 {flush_lines(chunk);}
                 }
                 Ok(())
             }).map_err(|e|e.to_string())?);
@@ -424,23 +456,26 @@ fn dram(args: &[String]) -> Result<(), String> {
     data.try_reserve_exact(words).map_err(|e| e.to_string())?;
     data.resize(words, 0);
     let workers=std::thread::available_parallelism().map_or(1,|n|n.get()).min(8).min(mib);
+    println!("DRAM cache flush: {}",flush_lines(&data[..1]));
     let start=Instant::now();
     let mut pass=0;
     loop {
         // Separate phases ensure the entire working set is filled before verification.
-        dram_phase(&mut data,workers,pass,false)?;
-        dram_phase(&mut data,workers,pass,true)?;
+        // Alternate low- and high-concurrency memory traffic.
+        let width=if pass%16<2 {1} else {workers};
+        dram_phase(&mut data,width,pass,false)?;
+        dram_phase(&mut data,width,pass,true)?;
         pass+=1;
-        if pass%2==0 {
+        {
             let now=edac_counts();
             for (path,old) in &before {
                 match now.get(path) {
-                    Some(n) if n>old=>return Err(format!("Hardware Error: {} increased by {}",path.display(),n-old)),
+                    Some(n) if n>old=>return Err(format!("Hardware Error: EDAC pass={pass} workers={width} {} increased by {}",path.display(),n-old)),
                     Some(n) if n==old=>{},
                     _=>return Err("EDAC counter disappeared or reset; incomplete test".into()),
                 }
             }
-            if pass>=8 && start.elapsed().as_secs()>=seconds {break}
+            if pass>=8 && pass%2==0 && start.elapsed().as_secs()>=seconds {break}
         }
     }
     println!("Status: PASS ({pass} sweeps, {workers} workers)");

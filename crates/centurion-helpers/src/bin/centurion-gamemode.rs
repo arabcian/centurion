@@ -864,7 +864,6 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
         }
         true
     });
-    drop(write_lock);
     if !owns_state { return false; }
     let superseded = || read_scene_state()["scene_generation"].as_str() != Some(id.as_str());
     let mut ok = true;
@@ -1121,6 +1120,7 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
         line("brightness", centurion_helpers::display::set_brightness(pct as u32));
     }
 
+    if !ok { deferred_gpu=None; }
     // Publish the result and deferred GPU request together while this scene owns the state.
     let published = edit_scene_state(|st| {
         if st["scene_generation"].as_str() != Some(id.as_str()) { return false; }
@@ -1134,6 +1134,9 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
         return false;
     }
 
+    // Keep the same lease as the GUI until publication. Deferred workers
+    // reacquire it and validate the generation before touching hardware.
+    drop(write_lock);
     // 9. the GPU curve profile, GPU_DEFER after everything above.
     if let Some(n) = deferred_gpu {
         match defer_gpu_curve(&n, &id) {

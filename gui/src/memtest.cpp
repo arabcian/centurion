@@ -52,7 +52,11 @@ void feed(Run &r, Tool t, const QString &line) {
         if (line.contains(QLatin1String("unlocked"))) r.unlocked = true;
         return;
     }
-    if (line.contains(QLatin1String("Hardware Error:"))) ++r.errors;
+    if (t==Tool::Builtin && line.startsWith("DRAM cache flush: ")) r.flushActive=line.endsWith("true");
+    if (line.contains(QLatin1String("Hardware Error:"))) {
+        ++r.errors;
+        if (r.firstIncident.isEmpty()) r.firstIncident=line.left(384);
+    }
     static const QRegularExpression stats(QStringLiteral("Found (\\d+) hardware incidents"));
     if (const auto m = stats.match(line); m.hasMatch()) r.errors = std::max(r.errors, m.captured(1).toInt());
     if (line.contains(QLatin1String("Status: PASS"))) r.statusPass = true;

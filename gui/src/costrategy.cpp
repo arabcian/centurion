@@ -42,9 +42,9 @@ int Trial::seconds() const {
     return total;
 }
 
-int Search::Walk::candidate(int start) const {
+int Search::Walk::candidate(int start, int stride) const {
     if (done) return 1;
-    int c = seeded ? pass - (coarse ? 5 : 1) : std::max(start, floor + 1);
+    int c = seeded ? pass - (coarse ? stride : 1) : std::max(start, floor + 1);
     if (c <= floor) c = pass - 1;  // all-core: don't overshoot a known failing offset
     return c > floor ? c : 1;
 }
@@ -254,7 +254,7 @@ void Search::finishAllCore() {
 std::optional<Trial> Search::next() {
     if (!validTopology(cores_, limit_)) return std::nullopt;
     if (stage_ == Stage::AllCore) {
-        const int c = all_.candidate(tuning_.allCoreStart);
+        const int c = all_.candidate(tuning_.allCoreStart, tuning_.refine ? tuning_.step : 5);
         if (c <= 0) {
             cand_ = c; ++trials_; auto trial = allCoreTrial(c);
             trial.reason = !all_.seeded ? DecisionReason::InitialProbe : all_.coarse ? DecisionReason::CoarseDescent : DecisionReason::FineDescent;
@@ -386,7 +386,7 @@ void Search::report(const Outcome &o) {
             all_.floor = std::max(all_.floor, std::min(-1, cand_ + (o.interrupted ? 1 : 0)));
             if (all_.pass <= all_.floor) all_.pass = std::min(0, all_.floor + 1);
             // A failed start keeps the steps of 5 from stock; after a pass, steps of 1.
-            if (all_.pass < 0) all_.coarse = false;
+            if (all_.pass < 0 || tuning_.refine) all_.coarse = false;
         }
         break;
     case Stage::PerCore: {
@@ -461,7 +461,9 @@ int Search::estimateMinutes(Mode mode, Level level, int cores, int limit, Tuning
                           + std::max(VERIFY_SECONDS, cores * QUICK_SECONDS + 430 + (cores >= 2 ? 300 : 0));
         return (seconds + 59) / 60;
     }
-    const int allTrials = std::max(1, -limit * 2 / 3 / 5) + 3;
+    const int allTrials = tuning.refine && tuning.valid()
+        ? (-limit + tuning.step - 1)/tuning.step + tuning.step
+        : std::max(1, -limit * 2 / 3 / 5) + 3;
     return allTrials * (std::min(s.topCores, cores) + s.trialCycles)
            + cores * s.confirmPerCore + s.confirmAllCore;
 }

@@ -166,7 +166,7 @@ private:
         bool excluded = false; // per-core: left at stock by the user
         int start = 0;         // per-core: first probe; 0 = start one step below stock
         bool up = false;       // per-core: the start failed, climbing towards stock
-        int candidate(int start) const;  // all-core descent
+        int candidate(int start, int stride) const;  // all-core descent
 
         int coreCandidate(int limit, Tuning tuning) const;
     };

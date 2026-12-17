@@ -414,7 +414,7 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     allStart_ = new QSpinBox;
     allStart_->setRange(ryzen::coFloor(), -1);
     allStart_->setValue(-5);
-    allStart_->setToolTip(tr("All-core: the first offset tried; then steps of 5, and steps of 1 after a failure. "
+    allStart_->setToolTip(tr("All-core starts here. Enable Refine by 1 to choose the initial step. "
                              "Per-core uses each core's own Start in the table instead."));
     row1->addWidget(new QLabel(tr("All-core start:")));
     row1->addWidget(allStart_);
@@ -474,12 +474,13 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     tuningRow->addWidget(new QLabel(tr("Step:")));
     tuningRow->addWidget(step_);
     refine_ = new QCheckBox(tr("Refine by 1"));
+    refine_->setToolTip(tr("All-core uses the selected step until a failure, then probes individual points inside the safe bracket. Off keeps the original five-point walk."));
     continuous_ = new QCheckBox(tr("Repeat confirmation until unchecked (500 ms between loads)"));
     continuous_->setToolTip(tr("Uncheck to finish after the current round. Stop cancels and resets the curve."));
     tuningRow->addWidget(refine_);
     tuningRow->addWidget(applyTuning_);
     tuningRow->addStretch();
-    form->addRow(tr("Per-core controls:"), tuningRow);
+    form->addRow(tr("Search controls:"), tuningRow);
     form->addRow(tr("Stability:"), continuous_);
     auto *row2 = new QHBoxLayout;
     scene_ = new QComboBox;
@@ -685,8 +686,8 @@ Tuning CoSearchDialog::tuning() const {
 void CoSearchDialog::updateEstimate() {
     const auto mode = Mode(mode_->currentData().toInt());
     const bool perCore = mode == Mode::PerCore;
-    refine_->setEnabled(perCore && !finalizing_);
-    step_->setEnabled(perCore && !finalizing_);
+    refine_->setEnabled((perCore || !running_) && !finalizing_);
+    step_->setEnabled((perCore || (!running_ && refine_->isChecked())) && !finalizing_);
     preset_->setEnabled(perCore && !running_ && !finalizing_);
     allStart_->setEnabled(!perCore && !running_ && !finalizing_);
     // The previous CPU curve may still be applied between finishTrial() and step().
@@ -2252,6 +2253,7 @@ void CoSearchDialog::launch() {
     }
     guard_->start();
     const auto generation = trialGeneration_;
+    cleanTime_.invalidate();
     cleanRounds_=0;
     initialStock_ = QJsonObject();
     auto begin = [this, generation] {
@@ -2264,7 +2266,7 @@ void CoSearchDialog::launch() {
         measurementProfile_ = pp::currentProfile(pp::primaryHandler()).value_or(QString());
         note(tr("%1 search, %2 level, limit %3. Every tested candidate will be cleared afterward.")
                  .arg(search_->mode() == Mode::AllCore ? tr("All-core") : tr("Per-core"), name(search_->level())).arg(search_->limit()));
-        if (search_->mode() == Mode::PerCore && search_->tuning().refine)
+        if (search_->tuning().refine)
             note(tr("After a coarse failure, test untried offsets one point at a time inside the passing interval."));
         else if (search_->mode() == Mode::PerCore)
             note(tr("Per-core: step %1. A core's first failure after a pass ends it at its last passing value; a failed "
@@ -2337,6 +2339,12 @@ void CoSearchDialog::step() {
             reset(tr("Search finished"));
         });
         return;
+    }
+    if (continuous_->isChecked() && search_->confirming()) {
+        if (initialStock_.isEmpty()) { reset(tr("Restart with continuous verification enabled to record stock throughput.")); return; }
+        trial_->tests.prepend(Test{{QStringLiteral("physical"),QStringLiteral("--load"),QStringLiteral("sse"),
+                                    QStringLiteral("--seconds"),QStringLiteral("15")},15});
+        if (!cleanTime_.isValid()) cleanTime_.start();
     }
     ++trialGeneration_;
     ++trialNo_;
@@ -2616,6 +2624,10 @@ void CoSearchDialog::finishTrial(const Outcome &o) {
     if (!firstFailure_.isEmpty()) attempt["first_failure"] = std::exchange(firstFailure_, QJsonObject());
     attempt["observed_result"] = o.interrupted ? "interrupted" : o.pass ? "pass" : "fail";
     attempt["resolved_ms"] = QDateTime::currentMSecsSinceEpoch();
+    if (search_->confirming() && cleanTime_.isValid()) {
+        attempt["clean_ms"]=o.pass ? double(cleanTime_.elapsed()) : 0.0;
+        if (!o.pass) cleanTime_.invalidate();
+    }
     attempts_.append(attempt);
     trialEvidence_ = {};
     confirmPassed_ = search_->confirming() && o.pass;
@@ -2626,7 +2638,7 @@ void CoSearchDialog::finishTrial(const Outcome &o) {
          o.pass ? theme::OK : theme::DANGER);
     const bool repeat = confirmPassed_ && continuous_->isChecked();
     if (repeat) {
-        note(tr("Clean confirmation rounds: %1").arg(++cleanRounds_));
+        note(tr("Clean rounds: %1 · error-free for %2 s").arg(++cleanRounds_).arg(cleanTime_.elapsed()/1000));
         confirmPassed_ = false;
     } else {
         cleanRounds_ = 0;
@@ -2646,7 +2658,7 @@ void CoSearchDialog::finishTrial(const Outcome &o) {
     // A failed write for the next trial triggers reset; the old candidate stays quarantinable.
     refreshTable();
     const auto generation = trialGeneration_;
-    QTimer::singleShot(repeat ? 500 : 0, this, [this, generation] {
+    QTimer::singleShot((repeat || (continuous_->isChecked() && search_->confirming())) ? 500 : 0, this, [this, generation] {
         if (generation == trialGeneration_ && running_ && !resetting_) step();
     });
 }

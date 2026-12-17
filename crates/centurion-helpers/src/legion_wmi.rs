@@ -240,7 +240,7 @@ fn acpi_raw_inner(expr: &str) -> Result<String, String> {
         let paths = wmi();
         if (path == paths.other && !paths.has_other) || (path == paths.gamezone && !paths.has_gamezone)
             || ((path.ends_with(".WMAC") || path.ends_with(".WQA6"))
-                && (!crate::machine::verified_firmware() || paths.dev != FALLBACK_DEV
+                && (!crate::machine::oc_layout() || paths.dev != FALLBACK_DEV
                     || !crate::fan_table::has_wmi_object(path)))
         {
             return Err("this model does not expose a verified interface for this firmware operation".into());
@@ -983,7 +983,15 @@ enum OdBackend { GameZone, Wmae }
 fn od_backend() -> Option<OdBackend> {
     if crate::machine::requires_discovered_wmi() { return None; }
     if crate::machine::overdrive_capability_untrusted(crate::machine::info()) && !wmi().has_gamezone {return None;}
-    if wmaa(0x31, 0) == Ok(1) { return Some(OdBackend::GameZone); }
+    if wmi().has_gamezone || acpi_fake().is_some() {
+        match wmaa(0x31,0) {
+            Ok(1)=>return Some(OdBackend::GameZone),
+            // Explicitly unsupported or malformed reply takes precedence
+            // over the generic capability table (including OLED panels).
+            Ok(_)=>return None,
+            Err(_)=>{}
+        }
+    }
     let excluded = crate::machine::overdrive_capability_untrusted(crate::machine::info());
     (!excluded && cap_usable(FEAT_OVERDRIVE, CAP_GET | CAP_SET)).then_some(OdBackend::Wmae)
 }
@@ -1547,6 +1555,7 @@ pub fn fw_oc_status() -> Value {
     let mut tunes = serde_json::Map::new();
     let mut why = Vec::new();
     for (i, (k, id)) in OC_TUNES.iter().enumerate() {
+        if acpi_fake().is_none() && !crate::machine::oc_allowed(k) {continue}
         let raw = match acpi_raw(&format!("{}.WQA6 0x{i:x}", wmi().dev)) { Ok(r) => r, Err(e) => { why.push(format!("{k}: {e}")); continue } };
         let b = parse_buf(&raw);
         if b.len() < 0x18 || u32::from_le_bytes([b[4], b[5], b[6], b[7]]) != *id {
@@ -1567,6 +1576,9 @@ pub fn fw_oc_status() -> Value {
 }
 
 fn fw_oc_write(id: u32, value: i64) -> Result<(), String> {
+    if acpi_fake().is_none() && !OC_TUNES.iter().any(|(key,n)|*n==id && crate::machine::oc_allowed(key)) {
+        return Err("CPU OC field not qualified on this BIOS".into())
+    }
     let raw: u32 = if value < 0 { 0x8000_0000 | value.unsigned_abs() as u32 } else { value as u32 };
     let mut b = Vec::with_capacity(12);
     b.extend_from_slice(&0x11u32.to_le_bytes());

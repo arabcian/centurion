@@ -62,3 +62,35 @@ compare-and-swap against external writers.
 Use simulated devices for regression testing. Test stale snapshots, partial
 row writes, driver disappearance, failure of an individual restore row,
 worker startup failure, locked controls and a different trial owner.
+
+## Discovery and recovery
+
+The machine policy and Ryzen capability report expose the detected CPU,
+driver, PM layout and per-feature command mapping. A mapped command is
+not proof of successful readback. A matching write profile still requires
+the driver's self-test, live checks, unlock and an armed rollback worker.
+Unknown firmware never inherits authorization from a similar BIOS string.
+
+| CPU group | Candidate operations |
+| --- | --- |
+| Fire Range | Existing 83RU restrictions above |
+| Granite Ridge | Selected 9000 desktop SKUs with CPUID 1Ah/44h and PM 00620105 or 00620205. Shaper, PBO and integrated GPU where present |
+| Dragon Range | PBO including MP1-only PPT writes, integrated GPU, no Shaper |
+| Cezanne | Integrated GPU |
+| Rembrandt, Phoenix, Hawk Point, Strix Point, Krackan Point, Strix Halo | Family-specific integrated GPU commands and existing mobile limits |
+
+All groups require a supported Lenovo identity. New groups use the full DMI
+product name for qualification. No new hardware combinations are certified
+by this change. The firmware OC table separately authorizes PBO scalar,
+boost and CPU CO. Each field must also pass WMI discovery and live bounds.
+
+An advanced trial records its ID in the persistent boot guard before
+writing. A verified rollback retires the matching marker. A reboot with
+a pending marker pauses automatic presets for review, even after the normal
+startup window. Recovery never replays a previous boot's SMU parameters.
+
+Three stable intermediate observations indicate a possible clamp. A changing
+readback or an independent writer can be ambiguous without firmware attribution.
+Scene writers share the per-user scene lease through publication. Individual
+hardware operations still take their own locks. External programs, unrelated
+hardware clients and commands started by a scene cannot be rolled back atomically.

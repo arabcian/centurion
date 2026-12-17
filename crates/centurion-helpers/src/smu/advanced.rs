@@ -1,4 +1,4 @@
-//! Fixed Fire Range RSMU and mobile APU MP1 operations. Protocol reference: brauliobo/zensmu
+//! Family-specific RSMU and MP1 operations. Protocol reference: brauliobo/zensmu
 //! aca7428, hw/profiles and ops/{co,shaper,pbo}. Never accept user opcodes.
 use super::*;
 use serde::{Deserialize,Serialize};
@@ -24,16 +24,78 @@ fn mobile_mailbox()->Result<DriverMb,String> {
     Ok(mb)
 }
 
-fn mailbox() -> Result<DriverMb,String> {
-    let spec = host_spec()?;
-    if spec.family != Family::FireRange || !crate::machine::verified_firmware()
-        || crate::pmtable::read_version() != Some(0x0062_1202) {
-        return Err("Requires Fire Range, verified Lenovo firmware and PM 0x00621202".into());
+// Family::FireRange covers CPUID 1Ah/44h shared with Granite Ridge.
+// A desktop command table must never be selected just by the PM buffer length.
+fn granite() -> bool {
+    if cpu_ids()!=Some((0x1a,0x44)) {return false}
+    let info=crate::cpuinfo_head();
+    let brand=info.lines().find_map(|l|l.strip_prefix("model name")?.split_once(':').map(|p|p.1)).unwrap_or("");
+    brand.split_whitespace().any(|w|matches!(w,"9600X"|"9700X"|"9800X3D"|"9900X"|"9900X3D"|"9950X"|"9950X3D"))
+}
+
+fn igpu_ops(f:Family)->(u32,u32) {
+    match f {
+        Family::Cezanne=>(0xc6,0x53),
+        Family::Rembrandt=>(0x30,0xb7),
+        Family::DragonRange|Family::FireRange=>(0xd7,0xa7),
+        Family::Phoenix|Family::HawkPoint|Family::StrixPoint|Family::KrackanPoint|Family::StrixHalo=>(0x20,0x1f),
     }
-    let mb = DriverMb::open(spec,DriverMailbox::Rsmu)?;
-    if !matches!(mb.link,DriverLink::Atomic(_)) { return Err("Atomic ryzen_smu ioctl required".into()); }
+}
+
+fn supports(f:Family,name:&str,desktop:bool)->bool {
+    let range=matches!(f,Family::DragonRange|Family::FireRange);
+    match name {
+        "shaper"=>f==Family::FireRange,
+        "igpu"=>true,
+        "ppt"|"tdc"|"edc"|"tctl"|"fmax"|"scalar"|"factory"=>range,
+        "stapm"|"fast"|"slow"=>!range && f!=Family::Cezanne && !desktop,
+        _=>false,
+    }
+}
+
+fn platform_ready(f:Family)->bool {
+    let info=crate::pmtable::diagnostics();
+    if info["driver_codename"].as_u64()!=Some(driver_codename(f) as u64) ||
+        !info["pm_table_min_bytes"].is_number() {return false}
+    if f!=Family::FireRange {return true}
+    if granite() {
+        matches!(crate::pmtable::read_version(),Some(0x0062_0105|0x0062_0205))
+    } else {
+        crate::machine::verified_firmware() && crate::pmtable::read_version()==Some(0x0062_1202)
+    }
+}
+
+fn mailbox(name:&str,writing:bool)->Result<DriverMb,String> {
+    let spec=host_spec()?;
+    if !supports(spec.family,name,granite()) || !platform_ready(spec.family) {
+        return Err("No matching CPU, driver and PM layout for this operation".into())
+    }
+    if mobile(name) {return mobile_mailbox()}
+    // Dragon Range PPT is MP1-only. Never replay a failed operation on another mailbox.
+    let kind=if writing && spec.family==Family::DragonRange && name=="ppt" {
+        DriverMailbox::Mp1
+    } else {DriverMailbox::Rsmu};
+    let mb=DriverMb::open(spec,kind)?;
+    if !matches!(mb.link,DriverLink::Atomic(_)) {return Err("Atomic ryzen_smu ioctl required".into())}
     mb.selftest()?;
     Ok(mb)
+}
+
+pub fn inventory()->serde_json::Value {
+    use serde_json::json;
+    let Ok(spec)=host_spec() else {return json!({"supported":false})};
+    let desktop=granite();
+    let ready=crate::machine::check().is_ok() && platform_ready(spec.family)
+        && std::path::Path::new("/dev/ryzen_smu").exists();
+    let apu=integrated_display_present();
+    let mut features=serde_json::Map::<String,serde_json::Value>::new();
+    for name in ["shaper","igpu","ppt","tdc","edc","tctl","scalar","fmax","stapm","fast","slow"] {
+        let mapped=supports(spec.family,name,desktop) && (name!="igpu" || apu);
+        features.insert(name.into(),json!({"mapped":mapped,"probe_allowed":ready && mapped,
+            "write_profile":ready && mapped && qualified_name(name)}));
+    }
+    json!({"family":if desktop {"Granite Ridge"} else {spec.name},"cpuid":cpu_ids(),
+        "driver":crate::pmtable::diagnostics(),"features":features,"atomic_node":std::path::Path::new("/dev/ryzen_smu").exists()})
 }
 
 fn command(mb:&DriverMb, selector:u32, arg:u32) -> Result<[u32;6],String> {
@@ -49,7 +111,7 @@ fn command(mb:&DriverMb, selector:u32, arg:u32) -> Result<[u32;6],String> {
 
 // Fused values are informational. Never use them as a rollback target.
 pub fn factory_limits()->Result<serde_json::Value,String> {
-    let mb=mailbox()?;
+    let mb=mailbox("factory",false)?;
     let read=|op|command(&mb,op,0).ok().map(|w|w[0]);
     let fused=|op|read(op).map(|v|if v>=1000 {v as f64/1000.0} else {v as f64})
         .filter(|v|(1.0..=600.0).contains(v));
@@ -87,6 +149,19 @@ pub(crate) fn is_apu_display(path:&str, vendor:&str, class:&str) -> bool {
         && parts[n-3].starts_with("pci0000:") && parts[n-2].len() == 12 && parts[n-2].starts_with("0000:00:08.")
 }
 
+fn qualified_name(name:&str)->bool {
+        let bios=std::fs::read_to_string("/sys/class/dmi/id/bios_version").unwrap_or_default();
+        let fw=std::fs::read_to_string(format!("{KMOD_DIR}/version")).unwrap_or_default();
+        let Some((family,model))=cpu_ids() else {return false};
+        let Some(pm)=crate::pmtable::read_version() else {return false};
+        let product=std::fs::read_to_string("/sys/class/dmi/id/product_name").unwrap_or_default();
+        let mt=if crate::machine::verified_firmware() && !granite() {"83RU"} else {product.trim()};
+        if !root_only_dir("/etc/centurion") {return false}
+        if [mt,bios.trim(),fw.trim()].iter().any(|v|v.is_empty() || v.chars().any(char::is_whitespace)) {return false}
+        crate::read_root_file("/etc/centurion/verified-rsmu",4096)
+            .is_some_and(|s| s.lines().any(|line| line == format!("{mt} {} {family}:{model} {} {pm:08x} {}",bios.trim(),fw.trim(),name)))
+    }
+
 impl Setting {
     pub fn name(&self) -> &'static str {
         match self {Self::Shaper(_)=>"shaper",Self::Igpu(_)=>"igpu",Self::Fmax(_)=>"fmax",
@@ -121,7 +196,7 @@ impl Setting {
         }
     }
     pub fn read(name:&str)->Result<Self,String> {
-        let mb=if mobile(name) {mobile_mailbox()?} else {mailbox()?};
+        let mb=mailbox(name,false)?;
         let value=match name {
             "ppt"=>Self::Ppt(limit("PPT")?), "tdc"=>Self::Tdc(limit("TDC")?),
             "edc"=>Self::Edc(limit("EDC")?), "tctl"=>Self::Tctl(limit("THM")?),
@@ -135,7 +210,7 @@ impl Setting {
             _=>{
         let op = match name {
             "shaper"=>0x84, "fmax"=>0x6e,
-            "igpu" if integrated_display_present()=>0xd7,
+            "igpu" if integrated_display_present()=>igpu_ops(host_spec()?.family).0,
             _=>return Err("Unknown or unavailable feature".into())
         };
         let words=command(&mb,op,0)?;
@@ -152,16 +227,7 @@ impl Setting {
     }
     // Root-owned per-feature qualification, independent from support for ordinary CO.
     pub fn qualified(&self)->bool {
-        let bios=std::fs::read_to_string("/sys/class/dmi/id/bios_version").unwrap_or_default();
-        let fw=std::fs::read_to_string(format!("{KMOD_DIR}/version")).unwrap_or_default();
-        let Some((family,model))=cpu_ids() else {return false};
-        let Some(pm)=crate::pmtable::read_version() else {return false};
-        let product=std::fs::read_to_string("/sys/class/dmi/id/product_name").unwrap_or_default();
-        let mt=if mobile(self.name()) {product.trim()} else {"83RU"};
-        if !root_only_dir("/etc/centurion") {return false}
-        if [mt,bios.trim(),fw.trim()].iter().any(|v|v.is_empty() || v.chars().any(char::is_whitespace)) {return false}
-        crate::read_root_file("/etc/centurion/verified-rsmu",4096)
-            .is_some_and(|s| s.lines().any(|line| line == format!("{mt} {} {family}:{model} {} {pm:08x} {}",bios.trim(),fw.trim(),self.name())))
+        qualified_name(self.name())
     }
     pub fn check_related_limits(&self)->Result<(),String> {
         let ok=match self {
@@ -212,7 +278,7 @@ impl Setting {
     fn send(&self, restoring:bool)->Result<(),String> {
         if !self.valid() {return Err("Invalid advanced value".into());}
         if !restoring && !self.qualified() {return Err("Qualification missing".into())}
-        let mb=if mobile(self.name()) {mobile_mailbox()?} else {mailbox()?};
+        let mb=mailbox(self.name(),true)?;
         let mut failure = None;
         match self {
             Self::Shaper(rows)=>for (i,&[a,b,c]) in rows.iter().enumerate() {
@@ -222,8 +288,8 @@ impl Setting {
                     failure.get_or_insert(error);
                 }
             },
-            Self::Igpu(v)=>{command(&mb,0xa7,*v as u16 as u32)?;},
-            Self::Ppt(v)=>{command(&mb,0x56,*v*1000)?;},
+            Self::Igpu(v)=>{command(&mb,igpu_ops(host_spec()?.family).1,*v as u16 as u32)?;},
+            Self::Ppt(v)=>{command(&mb,if matches!(mb.mailbox,DriverMailbox::Mp1) {0x3e} else {0x56},*v*1000)?;},
             Self::Tdc(v)=>{command(&mb,0x57,*v*1000)?;},
             Self::Edc(v)=>{command(&mb,0x58,*v*1000)?;},
             Self::Tctl(v)=>{command(&mb,0x59,*v)?;},
@@ -234,6 +300,22 @@ impl Setting {
             Self::Fmax(v)=>{command(&mb,0x70,*v)?;},
         }
         failure.map_or(Ok(()), Err)
+    }
+    pub fn verify_against(&self,old:&Self)->Result<(),String> {
+        let mut previous=None;
+        for ms in [150,350,500] {
+            std::thread::sleep(Duration::from_millis(ms));
+            let live=Self::read(self.name()).map_err(|_|"unavailable")?;
+            if previous.as_ref().is_some_and(|v|v!=&live) && &live!=self {
+                return Err("conflict".into());
+            }
+            previous=Some(live);
+        }
+        match previous {
+            Some(ref v) if v==self=>Ok(()),
+            Some(ref v) if v!=old && v.between(old,self)=>Err("clamped".into()),
+            _=>Err("mismatch".into())
+        }
     }
     pub fn verify(&self)->Result<(),String> {
         let mut first=None;
@@ -250,6 +332,17 @@ impl Setting {
 #[cfg(test)]
 mod tests {
     use super::Setting::*;
+    #[test]
+    fn family_boundaries() {
+        use super::{supports,igpu_ops,Family::*};
+        assert!(supports(FireRange,"shaper",true));
+        assert!(!supports(DragonRange,"shaper",false));
+        assert!(!supports(StrixPoint,"shaper",false));
+        assert!(!supports(FireRange,"stapm",false));
+        assert!(supports(DragonRange,"ppt",false));
+        assert_eq!(igpu_ops(Rembrandt),(0x30,0xb7));
+        assert_eq!(igpu_ops(Phoenix),(0x20,0x1f));
+    }
     #[test]
     fn bounded_trials() {
         assert!(Ppt(95).allowed(&Ppt(100)));

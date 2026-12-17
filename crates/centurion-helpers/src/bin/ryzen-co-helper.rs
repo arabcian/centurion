@@ -207,14 +207,21 @@ fn apply(
     write_state(&json!({"state": "unknown"}));
     let (mut out, write_error) = write.send(&mut smu, before.as_ref());
     let first = curve::read_settled();
-    let after = curve::read_settled();
+    let second = curve::read_settled();
+    let after = if matches!(write.verify(before.as_ref(),&second),Verification::Verified) {
+        second.clone()
+    } else {curve::read_settled()};
     let verification = write.verify(before.as_ref(), &after);
     verification.report(&mut out);
     // A changing readback may belong to another writer. Never claim a proven
     // clamp without a firmware limit, or overwrite an external curve blindly.
     let changed = matches!((&first, &after), (Ok(a), Ok(b)) if a != b);
-    let conflict = changed && !matches!(verification, Verification::Verified) && write_error.is_none();
+    let changed=changed || matches!((&first,&second),(Ok(a),Ok(b)) if a!=b);
+    let lost_target=matches!(write.verify(before.as_ref(),&first),Verification::Verified)
+        && matches!(write.verify(before.as_ref(),&second),Verification::Mismatch(_));
+    let conflict = (lost_target || (changed && !matches!(verification, Verification::Verified))) && write_error.is_none();
     if conflict && pending.is_some() {
+        out["verification"]=json!("conflict");
         out["conflict"] = json!(true);
         out["ok"] = json!(false);
         out["error"] = json!("Unstable readback during timed trial");
@@ -233,12 +240,12 @@ fn apply(
             && now.cores.iter().zip(&old.cores).all(|(n,b)| {
                 let target = write.expected_offset(b);
                 (n.ccd,n.slot) == (b.ccd,b.slot) && (i64::from(n.coper) == target ||
-                    (target < i64::from(n.coper) && n.coper < 0 && n.coper != b.coper))
+                    ((target.min(i64::from(b.coper))+1..target.max(i64::from(b.coper))).contains(&i64::from(n.coper))))
             }) {
             out["possible_clamp"] = json!(true);
-            if first.as_ref().ok()==Some(now) {
+            if first.as_ref().ok()==Some(now) && second.as_ref().ok()==Some(now) {
                 out["verification_class"]=json!("clamped");
-                out["classification_basis"]=json!("inferred from two stable bounded readbacks");
+                out["classification_basis"]=json!("inferred from three stable bounded readbacks");
             }
         }
     }
@@ -356,6 +363,7 @@ fn run() -> Value {
         let mobile: Vec<_> = limits["limits"].as_array().into_iter().flatten()
             .filter(|v| matches!(v["name"].as_str(),Some("STAPM"|"PPT fast"|"PPT slow"))).collect();
         return json!({"ok":true,"cpu":readback_status(),"bios":machine::info().bios.version,
+            "hardware_matrix":smu::advanced::inventory(),
             "factory":smu::advanced::factory_limits().unwrap_or_else(|error|json!({"error":error})),
             "pm":limits,"mobile_limits":mobile,"mobile_trials":["stapm","fast","slow"],"curve_shaper":{"rows":5,"columns":3,"read":"advanced_read","write":"qualified_trial_only"},
             "igpu_co":"qualified_trial_only","live_pbo_write":"qualified_reduction_trial_only","pbo_trials":["ppt","tdc","edc","tctl","scalar","fmax"],"boot_hold":bootguard::should_skip(),

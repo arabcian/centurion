@@ -80,7 +80,9 @@ fn dmi_conflict(machine_type: &str, names: &[String]) -> bool {
     let by_name = additional_by_name(names);
     let gaming_name = names.iter().any(|n| names_family(n) || names_cn_model(n));
     let gaming_type = MACHINE_TYPES.iter().any(|(mt, _)| mt.eq_ignore_ascii_case(code));
-    (by_code.is_some() && gaming_name) || (gaming_type && by_name.is_some())
+    let disagree=names.iter().filter_map(|n|additional_by_name(std::slice::from_ref(n)))
+        .any(|n|Some(n)!=by_name);
+    disagree || (by_code.is_some() && gaming_name) || (gaming_type && by_name.is_some())
         || matches!((by_code, by_name), (Some(a), Some(b)) if a != b)
 }
 
@@ -296,6 +298,9 @@ pub fn overdrive_capability_untrusted(info: &Info) -> bool {
 /// Legion 7 Gen 6 accepts the lighting commands but ignores them, and GKCN boards
 /// before BIOS 54 do the same. Some(reason) = do not promise lighting changes here.
 pub fn rgb_firmware_controlled(info: &Info) -> Option<&'static str> {
+    if matches!(info.series,Series::Yoga|Series::ThinkBook|Series::IdeaPad|Series::LenovoSlim) {
+        return Some("NonGaming keyboard: use the kernel backlight interface; Legion RGB is unavailable");
+    }
     if info.series == Series::Legion7 && info.generation == 6 {
         return Some("Legion 7 Gen 6: keyboard RGB is firmware-controlled; lighting commands are accepted but ignored");
     }
@@ -321,13 +326,32 @@ pub fn known_at(dmi: &Path) -> bool {
             .any(|word| CODES.iter().any(|code| word.starts_with(*code))))
 }
 
-pub fn verified_firmware() -> bool {
+fn mapped_83ru() -> bool {
     let dmi = Path::new("/sys/class/dmi/id");
     let product = read(dmi,"product_name");
     check_at(dmi).is_ok() && matches!(product.len(),4|10) && product.starts_with("83RU")
         && product.bytes().all(|b| b.is_ascii_alphanumeric()) && ["product_version","product_family"].iter().any(|key|
         read(dmi,key).split_whitespace().any(|word| word.eq_ignore_ascii_case("16AFR10H")))
-        && matches!(read(dmi,"bios_version").as_str(), "SMCN19WW" | "SMCN20WW")
+        && known_at(dmi)
+}
+
+pub fn verified_firmware()->bool {
+    mapped_83ru() && matches!(read(Path::new("/sys/class/dmi/id"),"bios_version").as_str(),"SMCN19WW"|"SMCN20WW")
+}
+
+// Separate permission records: qualifying a memory layout never enables CPU OC.
+pub fn oc_allowed(key:&str)->bool {
+    const OC_BIOS:&[(&str,&[&str])]=&[
+        ("pbo_scalar",&["SMCN19WW","SMCN20WW"]),
+        ("boost_mhz",&["SMCN19WW","SMCN20WW"]),
+        ("curve_optimizer",&["SMCN19WW","SMCN20WW"]),
+    ];
+    let bios=read(Path::new("/sys/class/dmi/id"),"bios_version");
+    mapped_83ru() && OC_BIOS.iter().any(|(k,versions)| *k==key && versions.contains(&bios.as_str()))
+}
+
+pub fn oc_layout()->bool {
+    ["pbo_scalar","boost_mhz","curve_optimizer"].iter().any(|key|oc_allowed(key))
 }
 
 pub fn policy() -> serde_json::Value {
@@ -348,9 +372,15 @@ pub fn policy() -> serde_json::Value {
     serde_json::json!({"known":known, "writable":known, "discovery":lenovo && !known,
         "vendor":read(dmi,"sys_vendor"),"model":info.model,"type":info.machine_type,
         "bios":read(dmi,"bios_version"),"persistent_firmware":verified_firmware(),
-        "firmware_policy":{"aod_edit":verified_firmware(),"firmware_oc_layout":verified_firmware(),
+        "firmware_policy":{"aod_edit":verified_firmware(),"firmware_oc_layout":oc_layout(),
+            "oc_fields":{"pbo_scalar":oc_allowed("pbo_scalar"),"boost_mhz":oc_allowed("boost_mhz"),
+                "curve_optimizer":oc_allowed("curve_optimizer")},
+            "bios_discovery_only":known && !oc_layout() && !verified_firmware(),
+            "ryzen":crate::smu::advanced::inventory(),
             "display_override":verified_firmware(),"display":"gamezone_probe","logo":"efi_descriptor",
             "aod_restore":"matching_backup"},
+        "keyboard_rgb_block":rgb_firmware_controlled(&info),
+        "panel_od_restricted":requires_discovered_wmi() || overdrive_capability_untrusted(&info),
         "thermal_backend":if known && requires_discovered_wmi() {"NonGaming / kernel platform-profile"} else {"kernel platform-profile"},
         "platform_profiles":profiles,"handlers":handlers,"wmi":wmi,
         "thermal_drivers":thermal_drivers})
@@ -560,9 +590,9 @@ mod dmi_policy_tests {
         assert!(!writable(&dmi("LENOVO", "ZZZZ", "XY9000", "")));
     }
     #[test]
-    fn ten_additional_models_by_type() {
+    fn additional_models_by_type() {
         let models: Vec<_> = ADDITIONAL_MODELS.lines().filter_map(|l| l.strip_prefix("MODEL(\"")?.strip_suffix("\")")?.split_once("\", \"")).collect();
-        assert_eq!(models.len(), 10);
+        assert_eq!(models.len(), 14);
         for (mt, name) in models {
             assert!(writable(&dmi("LENOVO", mt, "", "")), "{mt}");
             assert!(writable(&dmi("LENOVO", "ZZZZ", name, "")), "{name}");
