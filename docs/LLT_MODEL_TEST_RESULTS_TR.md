@@ -15,7 +15,8 @@ statik inceleme veya gerçek yardımcı ikilisinin sahte DMI ile çalıştırıl
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | düzeltme sonrası | Temiz. |
 | `python3 tests/nvcurve_safety_static_test.py` | düzeltme sonrası | Geçti. |
 | `cmake -S gui -B build/gui -DBUILD_TESTING=ON` | df85c23 | Yapılandırılıyor ama `BUILD_TESTING` kullanılmıyor (CMake uyarısı), test hedefi oluşmuyor. Projenin seçeneği `-DCENTURION_BUILD_TESTS=ON`. |
-| CI GUI adımları (`-DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON -DCENTURION_SANITIZE=ON -DCENTURION_LTO=OFF`, `cmake --build -j2`, `ctest`) | düzeltme sonrası | Sürüyor: ASan derlemesi -j2 ile bitmedi, sonuç ayrı commit ile eklenecek. |
+| CI GUI adımları (`-DCMAKE_BUILD_TYPE=Debug -DCENTURION_BUILD_TESTS=ON -DCENTURION_SANITIZE=ON -DCENTURION_LTO=OFF`, `cmake --build -j2`, `ctest`) | düzeltme sonrası | Derleme temiz; `ctest` 144/144 geçti. |
+| CI GUI Python adımları (44) | düzeltme sonrası | 40 geçti. 4 başarısız (`console_watch_static_test`, `tur29_contract_static_test`, `scene_wifi_contract_static_test`, `palettecontrast_native_test`); dördü de taban `3166ca2`'de aynı şekilde başarısız, bu değişiklikten değil. |
 
 ## P0 · DMI fixture matrisi
 
