@@ -127,6 +127,7 @@ private:
     std::optional<cosearch::Search> search_;
     std::optional<cosearch::Trial> trial_;
     QCheckBox *refine_, *continuous_;
+    QJsonObject initialStock_;
     int cleanRounds_ = 0;
     int testIndex_ = 0;
     cosearch::Outcome outcome_;

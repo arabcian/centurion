@@ -29,7 +29,13 @@ pub fn hardware_lock() -> Result<std::fs::File,String> {
     match std::fs::symlink_metadata(CO_TRIAL) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(lock),
         Err(e) => Err(format!("Cannot verify CO trial state: {e}")),
-        Ok(_) => Err("Finish or revert the active Ryzen CO trial first".into()),
+        Ok(_) => {
+            let state=crate::read_root_file(CO_TRIAL,65536)
+                .and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok());
+            if state.is_some_and(|v|v["restored"]["state"]=="original" && v["restored"]["rollback_verification"]=="verified") {
+                Ok(lock)
+            } else {Err("Finish or revert the active Ryzen CO trial first".into())}
+        }
     }
 }
 pub const CO_TRIAL: &str = "/run/centurion/ryzen-co-trial.json";

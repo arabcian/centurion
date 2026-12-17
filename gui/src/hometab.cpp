@@ -1018,6 +1018,27 @@ QGroupBox *HomeTab::buildLiveBox() {
     box->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     auto *outer = new QVBoxLayout(box);
     outer->setContentsMargins(6, 2, 6, 4);
+#ifndef CENTURION_HOME_TEST
+    auto *sceneStatus=new QLabel(box);
+    sceneStatus->setTextFormat(Qt::PlainText);
+    sceneStatus->setWordWrap(true);
+    auto *sceneTimer=new QTimer(sceneStatus);
+    auto updateScene=[sceneStatus] {
+        if (!sceneStatus->parentWidget()->isVisible()) return;
+        QStringList state;
+        const auto active=scenes::activeScene();
+        if (!active.isEmpty()) state<<tr("Scene · %1").arg(active);
+        if (scenes::activeScenePartial()) state<<tr("Partial apply");
+        if (!scenes::bootGuardReason().isEmpty()) state<<tr("Boot presets paused");
+        if (!scenes::loginGuardReason().isEmpty()) state<<tr("Login scene paused");
+        sceneStatus->setText(state.join("   /   "));
+        sceneStatus->setVisible(!state.isEmpty());
+    };
+    connect(sceneTimer,&QTimer::timeout,sceneStatus,updateScene);
+    sceneTimer->start(3000);
+    QTimer::singleShot(0,sceneStatus,updateScene);
+    outer->addWidget(sceneStatus);
+#endif
     auto *tiles = new livetiles::TileGrid;
     outer->addWidget(tiles, 1);
 

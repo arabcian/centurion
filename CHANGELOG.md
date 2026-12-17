@@ -5,6 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Ryzen and platform safeguards
+- Added an atomic Fire Range read path and separately qualified, self-reverting
+  trials for Curve Shaper, iGPU CO and PBO Fmax. No write qualification is shipped.
+  See docs/RYZEN_TRIALS.md before evaluating hardware support.
+- Added XMP/EXPO timing rows, optional read-only ZenSMU AOD inventory, mobile
+  power headroom, a pre-search stock measurement, repeat-crash recovery hold,
+  per-core XML metrics, scene status and failure details in the overlay.
+- Validate power baselines and restore owned changes in reverse order. Release
+  the shared hardware hold after a verified automatic rollback.
+
 ### Security
 - Use the Rust helper for startup inventory and model decisions. Unknown machines get inventory only.
   The persistent firmware helper now requires 83RU / 16AFR10H and SMCN19WW or SMCN20WW.

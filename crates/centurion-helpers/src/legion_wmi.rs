@@ -511,7 +511,11 @@ fn nvidia_power_limits() -> Option<(i64, i64, Option<f64>)> {
     let exe = ["/usr/bin/nvidia-smi", "/bin/nvidia-smi", "/opt/bin/nvidia-smi"].iter().find(|p| crate::trusted_path(Path::new(p)))?;
     let output = crate::child_output::capture(Path::new(exe), &["-q", "-d", "POWER"], TIMEOUT, 256 * 1024, 0).ok()?;
     if !output.status?.success() || output.stdout.incomplete { return None; }
-    parse_power_limits(std::str::from_utf8(&output.stdout.bytes).ok()?)
+    let text=std::str::from_utf8(&output.stdout.bytes).ok()?;
+    // Never apply a power envelope from a different card (e.g. an eGPU).
+    if text.lines().map(str::trim).filter(|s|s.starts_with("GPU ") &&
+        s.split_whitespace().nth(1).is_some_and(|id|id.contains(':'))).count()!=1 {return None}
+    parse_power_limits(text)
 }
 
 pub fn check_power_attribute(attr: &str, value: i64) -> Result<(),String> {
@@ -610,6 +614,7 @@ pub(crate) fn testing_gpu_limits() -> Vec<(&'static Feat, i64, i64)> {
 
 pub(crate) fn testing_gpu_set(key: &str, expected: i64, value: i64) -> Result<(), String> {
     let f = testing_gpu_feature(key).ok_or("Unknown WMAE GPU limit")?;
+    let _hardware = crate::calctx::hardware_lock()?;
     let _lock = crate::helper_lock("legion-power-limits")?;
     if !acpi_available() || !crate::dgpu_usable() { return Err("WMAE GPU limit is no longer available".into()); }
     let caps = cached_capabilities().or_else(|| read_capdata00(false));
@@ -774,10 +779,27 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
     // Keys arrive alphabetically (fppt, spl, sppt): write the CPU limits in firmware-safe order.
     let keys: Vec<(&str, Option<i64>, i64)> = plan.iter()
         .map(|(_, f, v, wmae, cur)| (f.attr, if *wmae { wmae_get(f.id).ok() } else { *cur }, *v)).collect();
+    if keys.iter().any(|(_,old,_)|old.is_none()) {
+        return json!({"ok":false,"state":"original","error":"Cannot establish the complete power baseline"});
+    }
+    if values.contains_key("boost_up") || values.contains_key("boost_down") {
+        let effective=|k:&str| values.get(k).and_then(Value::as_i64).or_else(||wmae_get(feat(k)?.id).ok());
+        if !matches!((effective("boost_down"),effective("boost_up")),(Some(lo),Some(hi)) if lo<=hi) {
+            return json!({"ok":false,"state":"original","error":"Invalid or unavailable Dynamic Boost interval"});
+        }
+    }
     let order = crate::fw_write_order(&keys);
     let plan: Vec<_> = order.into_iter().map(|i| plan[i]).collect();
 
+    let mut attempted = Vec::new();
     for (key, f, v, wmae, _) in plan {
+        let original=keys.iter().find(|(attr,_,_)|*attr==f.attr).and_then(|(_,value,_)|*value);
+        let read=|| if wmae {wmae_get(f.id).ok()} else {sysfs_read(f.attr).map(|s|s.cur)};
+        if read()!=original || expected_wmae.is_some_and(|expected| Some(expected)!=original) {
+            all=false;
+            results.push(json!({"what":key,"ok":false,"message":"Power limit changed before apply"}));
+            break;
+        }
         let r = (|| {
             if wmae {
                 if !acpi_available() { return Err("acpi_call not available".into()); }
@@ -789,11 +811,14 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
                 if expected_wmae.is_some() && v == before {
                     return Ok(format!("{} = {} {} (WMAE)", f.label, before, f.unit));
                 }
+                if Some(before)!=original {return Err("WMAE ownership changed".into());}
+                attempted.push((f,wmae,v,original));
                 wmae_set(f.id, v)?;
                 let back = wmae_get(f.id)?;
                 if back != v { return Err(format!("readback {back} ≠ {v}")); }
                 Ok(format!("{} = {} {} (WMAE)", f.label, back, f.unit))
             } else {
+                attempted.push((f,wmae,v,original));
                 sysfs_write(f.attr, v)?;  // re-validates against the live range at write time
                 let back = sysfs_read(f.attr).map(|r| r.cur).ok_or_else(|| format!("{}: not present", f.attr))?;
                 if back != v { return Err(format!("readback {back} ≠ {v}")); }
@@ -806,7 +831,21 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
                                Err(m) => json!({"what": key, "ok": false, "message": m}) });
         if failed { break; }  // never keep writing EC limits after one failed
     }
-    json!({"ok": all, "results": results, "custom": in_custom(),
+    let mut rollback=Vec::new();
+    let mut restored=true;
+    if !all {
+        for (f,wmae,want,original) in attempted.into_iter().rev() {
+            let read=|| if wmae {wmae_get(f.id).ok()} else {sysfs_read(f.attr).map(|s|s.cur)};
+            let now=read();
+            if let Some(old)=original.filter(|&old|old>0 && now==Some(want) && old!=want) {
+                let _=if wmae {wmae_set(f.id,old)} else {sysfs_write(f.attr,old)};
+            }
+            let verified=original.is_some() && read()==original;
+            restored &= verified;
+            rollback.push(json!({"key":f.key,"verified":verified}));
+        }
+    }
+    json!({"ok": all,"rollback":rollback,"rollback_verified":if all {None} else {Some(restored)}, "results": results, "custom": in_custom(),
            "note": if in_custom() { Value::Null } else { json!("Not in the Custom platform profile — the firmware overwrites these on the next profile change.") }})
 }
 
@@ -942,7 +981,8 @@ const FEAT_OVERDRIVE: u32 = 0x001A_0000;
 enum OdBackend { GameZone, Wmae }
 
 fn od_backend() -> Option<OdBackend> {
-    if crate::machine::requires_discovered_wmi() && !wmi().has_gamezone { return None; }
+    if crate::machine::requires_discovered_wmi() { return None; }
+    if crate::machine::overdrive_capability_untrusted(crate::machine::info()) && !wmi().has_gamezone {return None;}
     if wmaa(0x31, 0) == Ok(1) { return Some(OdBackend::GameZone); }
     let excluded = crate::machine::overdrive_capability_untrusted(crate::machine::info());
     (!excluded && cap_usable(FEAT_OVERDRIVE, CAP_GET | CAP_SET)).then_some(OdBackend::Wmae)

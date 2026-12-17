@@ -6,6 +6,7 @@
 #include "scenes.h"
 #include "navigationtargets.h"
 #include <algorithm>
+#include <memory>
 #include <QFontMetrics>
 #include "cosearchdialog.h"
 #include "ryzentab.h"
@@ -344,10 +345,19 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     tabs->addTab(curveScroll, tr("Curve Optimizer"));
     auto *shaper = new QWidget;
     auto *shaperLayout = new QVBoxLayout(shaper);
-    auto *notice = new QLabel(tr("Offline Curve Shaper draft · No verified live Shaper or iGPU CO interface. "
-                                 "These points are stored locally and never sent to the SMU."));
+    auto *notice = new QLabel(tr("Read live values before testing. Only qualified firmware can run a 30-second trial. "
+                                 "Shaper and iGPU changes are limited to five points. Fmax can only be reduced by up to 300 MHz."));
     notice->setWordWrap(true);
     shaperLayout->addWidget(notice);
+    auto *features = new QComboBox;
+    features->addItem(tr("Curve Shaper"),"shaper");
+    features->addItem(tr("iGPU Curve Optimizer"),"igpu");
+    features->addItem(tr("PBO · Fmax (MHz)"),"fmax");
+    auto *single = new QSpinBox;
+    auto *matrix = new QWidget;
+    QList<QSpinBox *> points;
+    shaperLayout->addWidget(features);
+    shaperLayout->addWidget(single);
     auto *grid = new QGridLayout;
     const QStringList bands{tr("Minimum"),tr("Low"),tr("Medium"),tr("High"),tr("Maximum")};
     const QStringList temperatures{tr("Cold"),tr("Moderate"),tr("Hot")};
@@ -359,7 +369,8 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         for (int col = 0; col < 3; ++col) {
             const auto key = QStringLiteral("shaperDraft/%1/%2").arg(row).arg(col);
             auto *point = new QSpinBox;
-            point->setRange(-50,50);
+            points << point;
+            point->setRange(-50,30);
             point->setAccessibleName(bands[row] + " / " + temperatures[col]);
             point->setValue(draft.value(key,0).toInt());
             connect(point,&QSpinBox::valueChanged,point,[file,key](int value) {
@@ -368,7 +379,24 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
             grid->addWidget(point,row + 1,col + 1);
         }
     }
-    shaperLayout->addLayout(grid);
+    matrix->setLayout(grid);
+    shaperLayout->addWidget(matrix);
+    auto *line = new QHBoxLayout;
+    auto *readAdvanced = new QPushButton(tr("Read live"));
+    auto *tryAdvanced = new QPushButton(tr("Test for 30 s"));
+    auto *undoAdvanced = new QPushButton(tr("Revert now"));
+    for (auto *button : {readAdvanced,tryAdvanced,undoAdvanced}) line->addWidget(button);
+    shaperLayout->addLayout(line);
+    undoAdvanced->setEnabled(false);
+    auto selectFeature = [=](int index) {
+        matrix->setVisible(index == 0);
+        single->setVisible(index != 0);
+        single->setRange(index == 1 ? -30 : 1000,index == 1 ? 20 : 6500);
+        single->setValue(index == 1 ? 0 : 1000);
+        tryAdvanced->setEnabled(false);
+    };
+    connect(features,&QComboBox::currentIndexChanged,shaper,selectFeature);
+    selectFeature(0);
     auto *inspect = new QPushButton(tr("Read CPU capabilities, power limits and AOD parameters"));
     auto *report = new QPlainTextEdit;
     report->setReadOnly(true);
@@ -380,6 +408,99 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
             inspect->setEnabled(true);
             report->setPlainText(r.ok() ? QString::fromUtf8(QJsonDocument(r.json).toJson()) : r.message());
         });
+    });
+    auto revertAdvanced = [=,this](const QString &id) {
+        if (id.isEmpty() || undoAdvanced->property("trial").toString() != id || !undoAdvanced->isEnabled()) return;
+        undoAdvanced->setEnabled(false);
+        privileged::run(helperPath(), QJsonObject{{"op","trial_revert"},{"params",QJsonObject{{"trial",id}}}},
+            shaper, [=,this](const privileged::Result &r) {
+                const bool verified = r.ok() && r.json.value("state").toString()=="original";
+                report->setPlainText(verified ? tr("Original values restored and verified.") : tr("Rollback unverified. %1").arg(r.message()));
+                undoAdvanced->setEnabled(!verified);
+                if (verified) {
+                    advancedPending_=false;
+                    operations::notifyChanged();
+                    undoAdvanced->setProperty("trial",QString());
+                    features->setEnabled(true);
+                    readAdvanced->setEnabled(true);
+                }
+            });
+    };
+    connect(undoAdvanced,&QPushButton::clicked,shaper,[=] { revertAdvanced(undoAdvanced->property("trial").toString()); });
+    auto requestAdvanced = [=,this](bool apply) {
+        if (busy_ || privileged::coSearchActive() || trial_->running()) { report->setPlainText(tr("Finish the active CO operation first.")); return; }
+        if (apply && !unlock::Manager::instance().unlocked()) { report->setPlainText(tr("Unlock hardware controls first.")); return; }
+        const auto key=features->currentData().toString();
+        QJsonObject params{{"feature",key}};
+        if (apply) {
+            QJsonArray rows;
+            for (int i=0;i<15;i+=3) rows.append(QJsonArray{points[i]->value(),points[i+1]->value(),points[i+2]->value()});
+            params["expected"]=QJsonValue::fromVariant(tryAdvanced->property("baseline"));
+            params["target"]=QJsonObject{{key,key=="shaper" ? QJsonValue(rows) : QJsonValue(single->value())}};
+            if (QMessageBox::warning(shaper,tr("Temporary hardware change"),
+                tr("An unstable setting can freeze the computer before automatic rollback. Start the trial?"),
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+        }
+        features->setEnabled(false);
+        readAdvanced->setEnabled(false);
+        tryAdvanced->setEnabled(false);
+        privileged::run(helperPath(),QJsonObject{{"op",apply ? "advanced_trial" : "advanced_read"},{"params",params}},
+            shaper,[=,this](const privileged::Result &r) {
+                report->setPlainText(r.ok() ? QString::fromUtf8(QJsonDocument(r.json).toJson()) : r.message());
+                const auto id=r.json.value("trial").toString();
+                if (apply && !id.isEmpty() && r.json.value("state").toString()!="original") {
+                    advancedPending_=true;
+                    operations::notifyChanged();
+                    undoAdvanced->setProperty("trial",id);
+                    undoAdvanced->setEnabled(true);
+                    QTimer::singleShot(31000,shaper,[=] { revertAdvanced(id); });
+                    return;
+                }
+                features->setEnabled(true);
+                readAdvanced->setEnabled(true);
+                if (apply || !r.ok()) return;
+                const auto live=r.json.value("live").toObject().value(key);
+                if (key=="shaper") {
+                    const auto rows=live.toArray();
+                    if (rows.size()!=5) return;
+                    for (int i=0;i<15;++i) {
+                        const auto row=rows.at(i/3).toArray();
+                        if (row.size()!=3) return;
+                        points[i]->setValue(row.at(i%3).toInt());
+                    }
+                } else single->setValue(live.toInt());
+                tryAdvanced->setProperty("baseline",r.json.value("live").toVariant());
+                tryAdvanced->setEnabled(r.json.value("qualified").toBool());
+            });
+    };
+    connect(readAdvanced,&QPushButton::clicked,shaper,[=] {requestAdvanced(false);});
+    connect(tryAdvanced,&QPushButton::clicked,shaper,[=] {requestAdvanced(true);});
+    // Optional unprivileged driver-backed AOD inventory. No shell or setter arguments.
+    auto *aod = new QPushButton(tr("Read ACPI AOD ranges with ZenSMU"));
+    shaperLayout->addWidget(aod);
+    connect(aod,&QPushButton::clicked,shaper,[=] {
+        const auto exe=QStandardPaths::findExecutable("zensmu",{"/usr/bin","/usr/local/bin"});
+        if (exe.isEmpty()) { report->setPlainText(tr("ZenSMU unavailable. Use the CPU inventory for local AML hints.")); return; }
+        auto *p=new QProcess(shaper);
+        aod->setEnabled(false);
+        auto data=std::make_shared<QByteArray>();
+        connect(p,&QProcess::readyReadStandardOutput,p,[p,data] {
+            data->append(p->readAllStandardOutput());
+            if (data->size()>1048576) p->kill();
+        });
+        connect(p,&QProcess::errorOccurred,shaper,[=](QProcess::ProcessError e) {
+            if (e==QProcess::FailedToStart) {report->setPlainText(p->errorString()); aod->setEnabled(true); p->deleteLater();}
+        });
+        connect(p,&QProcess::finished,shaper,[=](int code,QProcess::ExitStatus status) {
+            data->append(p->readAllStandardOutput());
+            const auto obj=QJsonDocument::fromJson(*data).object().value("aod").toObject();
+            report->setPlainText(code==0 && status==QProcess::NormalExit && data->size()<=1048576 && obj.value("available").toBool()
+                ? QString::fromUtf8(QJsonDocument(obj).toJson()) : tr("ACPI AOD unavailable or incomplete."));
+            aod->setEnabled(true);
+            p->deleteLater();
+        });
+        QTimer::singleShot(15000,p,[p]{if (p->state()!=QProcess::NotRunning) p->kill();});
+        p->start(exe,QStringList{"--json","memory","--aod-params"});
     });
     auto *smu = new SmuTelemetryTab;
     tabs->addTab(smu, tr("SMU Telemetry"));
@@ -907,7 +1028,7 @@ void RyzenTab::setBusy(bool b) {
     if (!b && liveReadPending_) QTimer::singleShot(0, this, &RyzenTab::refreshLiveOffsets);
 }
 
-bool RyzenTab::trialActive() const { return trial_->running(); }
+bool RyzenTab::trialActive() const { return advancedPending_ || trial_->running(); }
 
 void RyzenTab::refreshWriteButtons() {
     const bool unlocked = unlock::Manager::instance().unlocked();
@@ -983,7 +1104,7 @@ bool RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function
     if (privileged::coSearchActive()) { log(privileged::coSearchUnavailable(), "err"); return false; }
     if (busy_) { log(tr("Previous operation still running, please wait."), "err"); return false; }
     const bool applying = !preview && (op == QLatin1String("set_coall") || op == QLatin1String("set_coper_batch"));
-    if (applying && trial_->running()) {
+    if (applying && trialActive()) {
         log(tr("Keep or revert the active trial before applying another curve."), "err");
         return false;
     }
@@ -1747,6 +1868,12 @@ void RyzenTab::showMsr(const QJsonObject &s) {
     const QJsonObject pm = s.value("pm").toObject();
     if (!pm.isEmpty()) {
         QStringList binding;
+        for (const auto &item:pm.value("dptc").toArray()) {
+            const auto entry=item.toObject();
+            if (entry.value("headroom_w").isDouble())
+                details << tr("%1 headroom %2 W").arg(entry.value("name").toString().toHtmlEscaped())
+                    .arg(entry.value("headroom_w").toDouble(),0,'f',1);
+        }
         const auto limitsArray = pm.value("limits").toArray();
         for (const QJsonValue &v : limitsArray) {
             const QJsonObject l = v.toObject();

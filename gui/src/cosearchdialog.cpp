@@ -1114,6 +1114,31 @@ void CoSearchDialog::showSessionArchive() {
             xml.writeStartElement("Entry");
             xml.writeTextElement("Identifier",record.value("id").toString());
             xml.writeTextElement("Value",QString::number(record.value("attempts").toArray().size()));
+            xml.writeEndElement(); xml.writeEndElement(); xml.writeEndElement();
+            auto metric=[&](const QString &title,const QString &scale,int value) {
+                xml.writeStartElement("Result");
+                xml.writeTextElement("Identifier","local/centurion-co-1.0.0");
+                xml.writeTextElement("Title",title);
+                xml.writeTextElement("Scale",scale);
+                xml.writeTextElement("DisplayFormat","BAR_GRAPH");
+                xml.writeStartElement("Data");
+                xml.writeStartElement("Entry");
+                xml.writeTextElement("Identifier",record.value("id").toString());
+                xml.writeTextElement("Value",QString::number(value));
+                xml.writeEndElement(); xml.writeEndElement(); xml.writeEndElement();
+            };
+            metric("Unexpected reboots","Reboots",record.value("reboots").toInt());
+            metric("Verification passed","Boolean",int(record.value("verification_passed").toBool()));
+            if (record.value("verification_passed").toBool() && record.value("reset_ok").toBool())
+                for (const auto &v:record.value("topology").toArray()) {
+                    const auto core=v.toObject();
+                    if (!core.value("excluded").toBool() && core.value("value").isDouble())
+                        metric(QStringLiteral("CCD %1 slot %2").arg(core.value("ccd").toInt()).arg(core.value("slot").toInt()),
+                               "CO points",core.value("value").toInt());
+                }
+            const auto stock=record.value("initial_stock_chunks").toObject();
+            for (auto it=stock.constBegin();it!=stock.constEnd();++it)
+                metric(QStringLiteral("Stock CPU %1").arg(it.key()),"Chunks per 5 s",it.value().toInt());
             xml.writeEndDocument();
             if (xml.hasError()) { QMessageBox::warning(&dlg,tr("Session archive"),tr("XML export failed.")); return; }
         } else bytes=coarchive::encode(QJsonArray{record});
@@ -1893,9 +1918,8 @@ void CoSearchDialog::offerResume() {
     auto ask = [this, j, snapshot, s, interrupted, pending, cleanExit, crashed, currentBoot, discard, topology](const coevidence::Verdict &verdict) mutable {
         endRecovery();
         if (recoveryCancelled_) { note(tr("Recovery cancelled; the journal is kept."), theme::WARN); return; }
-        // No reboot lockout: every crashed candidate is guarded for good, so a resume can never
-        // repeat it and a reboot loop cannot form. Each resume is still the user's decision.
-        const int rebootCount = std::max(0, j.value("reboots").toInt()) + int(crashed);
+        // Repeated unexpected reboots require a new search. Preserve crash guards.
+        const int rebootCount = std::clamp(j.value("reboots").toInt(),0,100000) + int(crashed);
         const QString what = pending ? interrupted->what : tr("the last resolved trial");
         // The final verification has every core undervolted: there the logs may name the culprit. A single-core
         // probe already knows its core (the guard above); evidence there is only reported.
@@ -1952,6 +1976,15 @@ void CoSearchDialog::offerResume() {
             } else text += "\n\n" + tr("No further candidate in the current search state.");
         } else text += "\n\n" + tr("Next candidate unavailable: crash guard could not be read.");
         if (crashed) text += "\n\n" + tr("System logs: %1").arg(verdict.summary);
+        const auto hold=scenes::bootGuardReason();
+        if (rebootCount>=2 || !hold.isEmpty()) {
+            const auto reason=hold.isEmpty()?tr("Two unexpected reboots interrupted this search."):hold;
+            if (QMessageBox::warning(this,tr("Search recovery paused"),
+                reason+tr("\nDiscard this search and retain the crash exclusions? Cancel keeps the journal."),
+                QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Discard
+                && corecovery::readJournal(journalPath())==snapshot) discard([]{});
+            return;
+        }
         const auto answer = QMessageBox::question(this, tr("Resume CO search"),
             text + "\n\n" + tr("Suspected reboots in this search so far: %1.").arg(rebootCount) + "\n\n"
                  + tr("Resume after resetting the CPU curve to stock? No discards this interrupted search (its values so far "
@@ -2199,6 +2232,8 @@ void CoSearchDialog::launch() {
     }
     guard_->start();
     const auto generation = trialGeneration_;
+    cleanRounds_=0;
+    initialStock_.clear();
     auto begin = [this, generation] {
         if (generation != trialGeneration_ || !running_ || resetting_) return;
         if (stopIfSuspended()) return;
@@ -2209,7 +2244,9 @@ void CoSearchDialog::launch() {
         measurementProfile_ = pp::currentProfile(pp::primaryHandler()).value_or(QString());
         note(tr("%1 search, %2 level, limit %3. Every tested candidate will be cleared afterward.")
                  .arg(search_->mode() == Mode::AllCore ? tr("All-core") : tr("Per-core"), name(search_->level())).arg(search_->limit()));
-        if (search_->mode() == Mode::PerCore)
+        if (search_->mode() == Mode::PerCore && search_->tuning().refine)
+            note(tr("After a coarse failure, test untried offsets one point at a time inside the passing interval."));
+        else if (search_->mode() == Mode::PerCore)
             note(tr("Per-core: step %1. A core's first failure after a pass ends it at its last passing value; a failed "
                     "Start climbs back by the step. You can change the step during the run.").arg(search_->tuning().step));
         // Baseline: only kernel events logged after this point count against a trial.
@@ -2221,7 +2258,15 @@ void CoSearchDialog::launch() {
             if (mceCounters().isEmpty())
                 note(tr("MCA threshold counters are not readable here: corrected errors count only once the kernel logs them "
                         "(its MCE poll can take up to 5 minutes), so a pass is weaker evidence."));
-            step();
+            if (!continuous_->isChecked()) { step(); return; }
+            note(tr("Measuring per-core stock throughput before continuous verification…"));
+            measureThroughput([this,generation](const QHash<int,int> &chunks,int code) {
+                if (generation!=trialGeneration_ || !running_ || resetting_) return;
+                if (abort_ || code || chunks.isEmpty()) {reset(tr("Stock baseline incomplete"));return;}
+                for (auto it=chunks.cbegin();it!=chunks.cend();++it)
+                    initialStock_.insert(QString::number(it.key()),it.value());
+                step();
+            });
         });
     };
     const QString scene = scene_->currentData().toString();
@@ -2859,7 +2904,7 @@ void CoSearchDialog::done(bool resetOk, const QString &reason) {
         {"topology", topology}, {"cpu_fingerprint",fingerprint}, {"cpu_model",cpu}, {"reset_ok", resetOk}, {"complete", finished_ && resetOk},
         {"verification_passed", finished_ && confirmPassed_},
         {"bios", biosVersion()}, {"verify_profile", verifiedProfile_}, {"notes", reason},
-        {"attempts", attempts_}, {"reboots", hardReboots_}};
+        {"initial_stock_chunks",initialStock_}, {"attempts", attempts_}, {"reboots", hardReboots_}};
     if (trial_ && !trialEvidence_.isEmpty()) {
         auto unresolved = trialEvidence_; unresolved["what"] = trial_->what;
         unresolved["observed_result"] = QStringLiteral("unknown");

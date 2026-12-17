@@ -236,6 +236,10 @@ fn apply(
                     (target < i64::from(n.coper) && n.coper < 0 && n.coper != b.coper))
             }) {
             out["possible_clamp"] = json!(true);
+            if first.as_ref().ok()==Some(now) {
+                out["verification_class"]=json!("clamped");
+                out["classification_basis"]=json!("inferred from two stable bounded readbacks");
+            }
         }
     }
 
@@ -328,6 +332,14 @@ fn run() -> Value {
         Some(Value::Object(m)) => m,
         _ => return json!({"ok": false, "error": "params must be a JSON object"}),
     };
+    if matches!(op,"advanced_read"|"advanced_trial") {
+        if op=="advanced_trial" {
+            if let Some(r)=unlock::refuse(&Value::Null) {return r}
+            if let Some(error)=bootguard::should_skip() {return json!({"ok":false,"error":error})}
+        }
+        if let Some(r)=refuse_during_calibration() {return r}
+        return trial::advanced(params,op=="advanced_trial").unwrap_or_else(|error|json!({"ok":false,"error":error}));
+    }
     if op == "curve_capabilities" {
         let _lock = match helper_lock(CO_LOCK) {
             Ok(lock) => lock, Err(error) => return json!({"ok":false,"error":error}),
@@ -336,8 +348,8 @@ fn run() -> Value {
         let mobile: Vec<_> = limits["limits"].as_array().into_iter().flatten()
             .filter(|v| matches!(v["name"].as_str(),Some("STAPM"|"PPT fast"|"PPT slow"))).collect();
         return json!({"ok":true,"cpu":readback_status(),"bios":machine::info().bios.version,
-            "pm":limits,"mobile_limits":mobile,"curve_shaper":{"rows":5,"columns":3,"read":false,"write":false},
-            "igpu_co":false,"live_pbo_write":false,"boot_hold":bootguard::should_skip(),
+            "pm":limits,"mobile_limits":mobile,"curve_shaper":{"rows":5,"columns":3,"read":"advanced_read","write":"qualified_trial_only"},
+            "igpu_co":"qualified_trial_only","live_pbo_write":"fmax_reduction_trial_only","boot_hold":bootguard::should_skip(),
             "aod":memory_spd::discover_aod()});
     }
     if op == "readback_status" { return readback_status(); }
@@ -404,6 +416,7 @@ fn run() -> Value {
         && profile.is_some() && !timed && op != "reset";
     let mut out = apply(op, timed, &write, spec, skip_unchanged, smu::read_curve, Smu::open)
         .unwrap_or_else(|error| json!({"ok": false, "error": error}));
+    if out.get("verification_class").is_none() {out["verification_class"]=out["verification"].clone();}
     report_verification(op, profile, &out);
     if op == "reset" && out["ok"] == true {
         if let Err(error) = trial::clear() {

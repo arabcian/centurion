@@ -107,9 +107,11 @@ static bool customBiosTooOld() {
 
 bool Handler::supportsCustom() const {
     if (customBiosTooOld()) return false;
+    if (name.contains("ideapad",Qt::CaseInsensitive) || name.contains("thinkpad",Qt::CaseInsensitive)
+        || name.compare("its",Qt::CaseInsensitive)==0) return false;
     if (choices.contains(QStringLiteral("custom"))) return true;
     const QString l = name.toLower();
-    for (const char *h : {"lenovo", "gamezone", "legion", "ideapad"})
+    for (const char *h : {"gamezone", "legion"})
         if (l.contains(QLatin1String(h))) return true;
     return false;
 }

@@ -34,10 +34,56 @@ fn cycles(t_ps: u32, tck_ps: u32) -> u32 {
     ((t_ps as u64 * 1000 / tck_ps as u64 + 974) / 1000) as u32
 }
 
+// Extension offsets from ZenSMU aca7428 ops/memory/spd. Only display
+// complete records. Never feed overclock profiles into AOD safety floors.
+fn extension_profiles(b:&[u8])->Vec<Value> {
+    let mut out=Vec::new();
+    let mut add=|kind:&str,index:usize,ps:[i32;4]| {
+        let [ck,aa,rcd,rp]=ps;
+        if !(150..=2500).contains(&ck) || ![aa,rcd,rp].iter().all(|v|(4000..=50000).contains(v)) {return}
+        let clocks=|v:i32| cycles(v as u32,ck as u32);
+        out.push(json!({"kind":kind,"index":index+1,"speed_mts":(2_000_000+ck/2)/ck,
+            "cl":clocks(aa),"rcd":clocks(rcd),"rp":clocks(rp)}));
+    };
+    if b.get(2)==Some(&12) && b.get(384..386)==Some(&[12,74][..]) {
+        for i in 0..2 {
+            let off=393+i*47;
+            if let Some(p)=b.get(off..off+47) {
+                if b[386] & (1<<i)==0 {continue}
+                let t=|m:usize,f:usize| 125*i32::from(p[m])+i32::from(p[f] as i8);
+                add("XMP 2",i,[t(3,38),t(8,37),t(9,36),t(10,35)]);
+            }
+        }
+    } else if b.get(2)==Some(&18) {
+        let mut parse=|kind:&str,i:usize,off:usize,start:usize| {
+            if let Some(p)=b.get(off..off+64) {
+                let t=|j:usize| i32::from(u16::from_le_bytes([p[j],p[j+1]]));
+                add(kind,i,[t(4),t(start),t(start+2),t(start+4)]);
+            }
+        };
+        if b.get(640..642)==Some(&[12,74][..]) && b.len()>=644 {
+            for i in 0..3 {
+                if b[643] & (1<<i)!=0 && !(i==2 && b.get(832..836)==Some(&b"EXPO"[..])) {
+                    parse("XMP 3",i,704+i*64,16);
+                }
+            }
+        }
+        for base in [640,832] {
+            if b.get(base..base+4)==Some(&b"EXPO"[..]) && b.len()>=base+8 {
+                for i in 0..2 {
+                    if b[base+6+i]&1!=0 {parse("EXPO",i,base+64+i*64,8);}
+                }
+            }
+        }
+    }
+    out
+}
+
 fn xmp_header(b: &[u8], offset: usize) -> Value {
     let Some(h) = b.get(offset..offset+4) else { return Value::Null };
     if h[..2] != [0x0c,0x4a] { return Value::Null; }
-    json!({"revision":format!("{}.{}",h[3] >> 4,h[3] & 15),"flags":h[2],"offset":offset})
+    let (rev,flags)=if offset==640 {(h[2],h[3])} else {(h[3],h[2])};
+    json!({"revision":format!("{}.{}",rev >> 4,rev & 15),"flags":flags,"offset":offset})
 }
 
 fn ddr4(b: &[u8]) -> Result<Value,String> {
@@ -54,7 +100,7 @@ fn ddr4(b: &[u8]) -> Result<Value,String> {
         "tAA":t(ps(b[24],123)),"tRCD":t(ps(b[25],122)),"tRP":t(ps(b[26],121)),
         "tRAS":t(((i32::from(b[27]&15)<<8)+i32::from(b[28]))*125),
         "tRC":t(((i32::from(b[27]>>4)<<8)+i32::from(b[29]))*125+i32::from(b[120] as i8)),
-        "tRFC1_ns":rfc(30),"tRFC2_ns":rfc(32),"xmp":xmp_header(b,384)}))
+        "tRFC1_ns":rfc(30),"tRFC2_ns":rfc(32),"xmp":xmp_header(b,384),"profiles":extension_profiles(b)}))
 }
 
 pub fn decode(b: &[u8]) -> Result<Value, String> {
@@ -69,10 +115,10 @@ pub fn decode(b: &[u8]) -> Result<Value, String> {
     let die_gb = match b[4] & 0x1F { 1 => 4, 2 => 8, 3 => 12, 4 => 16, 5 => 24, 6 => 32, 7 => 48, 8 => 64, _ => 0 };
     let part = String::from_utf8_lossy(&b[521..551]).trim().to_string();
     let t = |o: usize| { let ps = w(o); json!({"ns": ps as f64 / 1000.0, "clk": cycles(ps, tck)}) };
-    let expo = b.len() >= 0x344 && &b[0x340..0x344] == b"EXPO";
+    let expo = [640,832].into_iter().find(|&o| b.get(o..o+4)==Some(&b"EXPO"[..]));
     Ok(json!({
         "type":"DDR5", "form": form,"xmp":xmp_header(b,640),
-        "expo_header":if expo { b.get(0x344..0x348) } else { None },
+        "expo_header":expo.and_then(|o| b.get(o+4..o+8)), "profiles":extension_profiles(b),
         "die_density_gbit": die_gb,
         "manufacturer": maker(b[512], b[513]),
         "manufacturer_id": format!("{:02X}{:02X}", b[512] & 0x7F, b[513]),
@@ -82,7 +128,7 @@ pub fn decode(b: &[u8]) -> Result<Value, String> {
         "speed_mts": mt,
         "tAA": t(30), "tRCD": t(32), "tRP": t(34), "tRAS": t(36), "tRC": t(38), "tWR": t(40),
         "tRFC1_ns": w(42), "tRFC2_ns": w(44), "tRFCsb_ns": w(46),
-        "expo": expo,
+        "expo": expo.is_some(),
     }))
 }
 
@@ -115,6 +161,15 @@ pub fn read_all() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn truncated_extension_is_not_a_profile() {
+        let mut b=[0u8;1024]; b[2]=18; b[832..836].copy_from_slice(b"EXPO"); b[839]=1;
+        for (i,n) in [(4,333u16),(8,10000),(10,12000),(12,12000)] {
+            b[960+i..962+i].copy_from_slice(&n.to_le_bytes());
+        }
+        for n in 0..1024 {assert!(extension_profiles(&b[..n]).is_empty());}
+        assert_eq!(extension_profiles(&b)[0]["index"],2);
+    }
     #[test]
     fn ddr4_fine_time_and_xmp() {
         let mut b = [0u8;512];

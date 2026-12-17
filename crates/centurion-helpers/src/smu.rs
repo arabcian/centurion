@@ -42,6 +42,7 @@ use std::os::unix::io::AsRawFd;
 use std::time::{Duration, Instant};
 
 mod readback;
+pub mod advanced;
 pub use readback::{read_curve, read_curve_supported, CoreOffset, CurveOffsets};
 
 const SMU_TIMEOUT: Duration = Duration::from_secs(1);

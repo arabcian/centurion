@@ -209,11 +209,24 @@ void SceneEngine::enqueueChecks(const Scene &s, QString before) {
 static void sceneToast(const QString &name, const QJsonObject &options, bool success) {
     if (!options.value("osd").toBool() || !qobject_cast<QApplication *>(QCoreApplication::instance())
         || !QGuiApplication::primaryScreen()) return;
+    static QPointer<QLabel> previousToast;
+    if (previousToast) {previousToast->hide(); previousToast->deleteLater();}
     auto *toast = new QLabel(nullptr, Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus
                                       | Qt::WindowTransparentForInput);
+    previousToast=toast;
     toast->setAttribute(Qt::WA_ShowWithoutActivating);
     toast->setTextFormat(Qt::PlainText);
-    toast->setText(options.value("icon").toString("◆").left(6) + "   " + name + (success ? "" : "   ·   Partial"));
+    QStringList detail;
+    const auto source=options.value("appliedBy").toString().simplified().left(48);
+    if (!source.isEmpty()) detail<<source;
+    if (!success) detail<<QObject::tr("Partial apply");
+    if (options.value("adaptive").toBool()) detail<<QObject::tr("Adaptive cooling");
+    const auto failed=options.value("failedStep").toString().simplified().left(48);
+    if (!failed.isEmpty()) detail<<failed;
+    toast->setText(options.value("icon").toString("◆").left(6) + "   " + name.simplified().left(60)
+        + (detail.isEmpty()?QString():QStringLiteral("\n")+detail.join(" · ")));
+    toast->setMaximumWidth(QGuiApplication::primaryScreen()->availableGeometry().width()*3/4);
+    toast->setWordWrap(true);
     QColor color(options.value("color").toString());
     toast->setStyleSheet(QStringLiteral("QLabel{background:#181b24;color:#f5f7ff;border-left:5px solid %1;"
         "padding:14px 22px;font-size:16px;font-weight:600;}").arg(color.isValid() ? color.name() : "#69c7db"));
@@ -233,7 +246,14 @@ void SceneEngine::commitStudio(const QString &previous, bool success) {
     if (trigger_ != "thermal adjustment") {
         adaptiveProfile_.clear();
         workloadTarget_ = policy_.value("workload").toString();
-        sceneToast(current_, policy_, success);
+        auto overlay=policy_;
+        overlay["appliedBy"]=trigger_;
+        for (const auto &item:summary_.items()) {
+            if (sceneapplysummary::bucket(item.state)==sceneapplysummary::Bucket::Failed) {
+                overlay["failedStep"]=QString::fromStdString(item.step); break;
+            }
+        }
+        sceneToast(current_, overlay, success);
     }
     stackGeneration_ = transactionId_;
     if (!success) adaptiveProfile_.clear();

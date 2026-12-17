@@ -1429,6 +1429,19 @@ void SceneEngine::applyScene(const QString &name, const QString &trigger, const 
         Q_EMIT finished(name, false, {problem.isEmpty() ? QStringLiteral("✗ scene '%1' not found").arg(name) : problem});
         return;
     }
+    const bool profileWrite = s->cpu.kind==scenes::Choice::Profile || s->gpu.kind==scenes::Choice::Profile;
+    QString hold;
+    if (profileWrite) hold=scenes::bootGuardReason();
+    if (hold.isEmpty() && win_ && win_->ryzen() && win_->ryzen()->trialActive())
+        hold=tr("Finish the current CPU trial before applying a scene.");
+    if (!hold.isEmpty()) {
+        nextAuto_=false;
+        nextTrigger_.clear();
+        lastOutcome_=QStringLiteral("rejected");
+        Q_EMIT transactionState(QUuid::createUuid().toString(QUuid::WithoutBraces),name,{},lastOutcome_,hold);
+        Q_EMIT finished(name,false,{hold});
+        return;
+    }
     start(*s, expectedGeneration);
 }
 

@@ -87,20 +87,21 @@ pub fn wmi_query_path(guid: &str) -> Result<(String, u32), String> {
 pub(crate) fn has_wmi_object(path: &str) -> bool {
     let Some((dev, method)) = path.rsplit_once('.') else { return false };
     let Some(oid) = method.get(2..) else { return false };
-    fs::read_dir(WMI_DEVICES).into_iter().flatten().filter_map(Result::ok).any(|entry| {
+    fs::read_dir(WMI_DEVICES).into_iter().flatten().filter_map(Result::ok).filter(|entry| {
         let name = entry.file_name().to_string_lossy().to_ascii_uppercase();
         name.len() == 36 && wmi_node(&name).is_ok_and(|n| n.dev == dev && n.oid == oid
-            && (!method.starts_with("WQ") || !n.expensive))
-    })
+            && (if method.starts_with("WQ") { !n.expensive && n.instances>=3 } else { n.instances>0 }))
+    }).take(2).count()==1
 }
 
 pub fn wmi_node(guid: &str) -> Result<WmiNode, String> {
-    let dev = fs::read_dir(WMI_DEVICES).map_err(|e| format!("{WMI_DEVICES}: {e}"))?
+    let mut matches = fs::read_dir(WMI_DEVICES).map_err(|e| format!("{WMI_DEVICES}: {e}"))?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .find(|p| p.file_name().and_then(|n| n.to_str())
-            .is_some_and(|n| n.to_ascii_uppercase().starts_with(guid)))
-        .ok_or("no such WMI interface (not a Lenovo Legion, or lenovo WMI not exposed)")?;
+        .filter(|p| p.file_name().and_then(|n| n.to_str())
+            .is_some_and(|n| n.len()==36 && n.to_ascii_uppercase().starts_with(guid)));
+    let dev = matches.next().ok_or("no such WMI interface (not a Lenovo Legion, or lenovo WMI not exposed)")?;
+    if matches.next().is_some() {return Err("Ambiguous WMI block".into())}
     let oid = fs::read_to_string(dev.join("object_id")).map(|s| s.trim().to_string())
         .map_err(|_| "the WMI block has no object_id (not a method block)".to_string())?;
     if oid.len() != 2 || !oid.bytes().all(|b| b.is_ascii_alphanumeric()) {

@@ -115,7 +115,7 @@ fn decode(layout: &Layout, raw: &[u8]) -> Option<Vec<Limit>> {
     }).collect()
 }
 
-fn read_version() -> Option<u32> {
+pub(crate) fn read_version() -> Option<u32> {
     let raw = fs::read(format!("{DIR}/pm_table_version")).ok()?;
     if let Ok(text) = std::str::from_utf8(&raw) {
         if let Ok(version) = u32::from_str_radix(text.trim().trim_start_matches("0x"), 16) {
@@ -159,6 +159,9 @@ pub fn sample() -> Value {
     {
         return json!({"error": format!("pm_table: {e}"), "version": version_label});
     }
+    if codename == Some(23) && raw.len()!=layout.min_bytes {
+        return json!({"error":"Unexpected Zen 5 table length","version":version_label,"bytes":raw.len()});
+    }
     let Some(values) = decode(&layout, &raw) else {
         return json!({"error": "PM table size or values do not match its layout", "version": version_label});
     };
@@ -166,7 +169,9 @@ pub fn sample() -> Value {
     let limits: Vec<_> = values.iter().map(|&(name, unit, limit, value)|
         json!({"name": name, "unit": unit, "limit": round(limit), "value": round(value),
                "pct": round(100.0 * value / limit)})).collect();
-    json!({"version": version_label, "layout": layout.name, "limits": limits})
+    let mobile:Vec<_>=limits.iter().filter(|v| matches!(v["name"].as_str(),Some("STAPM"|"PPT fast"|"PPT slow")))
+        .map(|v|json!({"name":v["name"],"headroom_w":v["limit"].as_f64().zip(v["value"].as_f64()).map(|(max,used)|max-used)})).collect();
+    json!({"version": version_label, "layout": layout.name, "limits": limits,"dptc":mobile})
 }
 
 const FIRE_RANGE_VERSION: u32 = 0x0062_1202;

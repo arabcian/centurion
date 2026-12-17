@@ -9,6 +9,11 @@ use std::io;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 
+use centurion_helpers::smu::advanced::Setting;
+#[derive(Deserialize,Serialize)]
+#[serde(untagged)]
+enum Backup { Cpu(Baseline), Advanced(Setting) }
+
 const SECONDS: i64 = 30;
 
 #[derive(Deserialize, Serialize)]
@@ -16,7 +21,7 @@ pub(super) struct Trial {
     pub(super) id: String,
     pub(super) deadline_ms: i64,
     owner: u32,
-    baseline: Baseline,
+    baseline: Backup,
     restored: Option<Value>,
 }
 
@@ -66,6 +71,52 @@ pub(super) fn clear() -> Result<(), String> {
 }
 
 pub(super) fn arm(baseline: Baseline) -> Result<Trial, String> {
+    start(Backup::Cpu(baseline))
+}
+
+pub(super) fn advanced(params:&Map<String,Value>, apply:bool) -> Result<Value,String> {
+    let _lock=helper_lock(CO_LOCK)?;
+    let name=params.get("feature").and_then(Value::as_str).ok_or("Missing feature")?;
+    if centurion_helpers::calibration_hold().is_some() {return Err("Calibration active".into())}
+    if apply { before_write(false)?; }
+    let old=Setting::read(name)?;
+    if !apply {return Ok(json!({"ok":true,"live":old,"qualified":old.qualified()}))}
+    if !old.qualified() {return Err("This CPU, SMU and BIOS have no validated write profile for this feature".into())}
+    let expected:Setting=serde_json::from_value(params.get("expected").cloned().ok_or("Read live before applying")?)
+        .map_err(|e| e.to_string())?;
+    if expected!=old {
+        return Ok(json!({"ok":false,"verification":"conflict","error":"Live settings changed. Read them again."}));
+    }
+    let target:Setting=serde_json::from_value(params.get("target").cloned().ok_or("Missing target")?)
+        .map_err(|e| e.to_string())?;
+    if !target.allowed(&old) {return Err("Outside conservative trial limits".into())}
+    if target==old {return Ok(json!({"ok":true,"unchanged":true,"live":old}))}
+    if centurion_helpers::calibration_hold().is_some() {return Err("Calibration active".into())}
+    old.verify()?;
+    if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
+        return Err(error["error"].as_str().unwrap_or("Locked").to_owned());
+    }
+    let mut trial=start(Backup::Advanced(old))?;
+    let mut out=json!({"ok":false,"trial":trial.id,"deadline_ms":trial.deadline_ms});
+    let result=if trial.expired().unwrap_or(true) {Err("Trial expired before write".into())}
+        else {target.write().and_then(|_|target.verify())};
+    if result.is_err() || trial.expired().unwrap_or(true) {
+        let reason=result.err().unwrap_or_else(||"Trial expired".into());
+        out["verification"]=json!(match reason.as_str() {
+            "conflict" | "mismatch" => reason.as_str(),
+            _ => "unavailable"
+        });
+        out["error"]=json!(reason);
+        restore(&mut trial,&mut out)?;
+    } else {
+        out["ok"]=json!(true);
+        out["verification"]=json!("verified");
+        out["live"]=json!(target);
+    }
+    Ok(out)
+}
+
+fn start(baseline:Backup)->Result<Trial,String> {
     let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")
         .map_err(|e| format!("Cannot generate trial ID: {e}"))?;
     let trial = Trial {
@@ -94,12 +145,23 @@ pub(super) fn arm(baseline: Baseline) -> Result<Trial, String> {
 
 pub(super) fn restore(trial: &mut Trial, out: &mut Value) -> Result<(), String> {
     let mut rollback = json!({});
-    match Smu::open() {
-        Ok(mut smu) => trial.baseline.restore(&mut smu, &mut rollback),
+    match &trial.baseline {
+        Backup::Advanced(value) => {
+            let sent = value.restore();
+            let check = value.verify();
+            rollback=json!({"state":if check.is_ok() {"original"} else {"unknown"},
+                "rollback_verification":if check.is_ok() {"verified"} else {"failed"},
+                "rollback_detail":check.err().or(sent.err())});
+        }
+        Backup::Cpu(baseline) => {
+        match Smu::open() {
+        Ok(mut smu) => baseline.restore(&mut smu, &mut rollback),
         Err(error) => rollback = json!({"state": "unknown", "rollback_verification": "unavailable",
             "rollback_detail": error}),
     }
     update_after_failure(&rollback);
+        }
+    }
     wlog::log("Ryzen CO trial", &format!("rollback {} {}", rollback["rollback_verification"],
         rollback["rollback_detail"].as_str().unwrap_or("")));
     out.as_object_mut().unwrap().extend(rollback.as_object().unwrap().clone());
@@ -113,8 +175,13 @@ pub(super) fn restore(trial: &mut Trial, out: &mut Value) -> Result<(), String> 
 }
 
 pub(super) fn before_write(reset: bool) -> Result<(), String> {
-    if reset { return Ok(()); }
     if let Some(mut trial) = read()? {
+        if reset {
+            if matches!(&trial.baseline,Backup::Cpu(_)) {return Ok(())}
+            if trial.restored.as_ref().map_or(true,|r|r["state"]!="original") {
+                restore(&mut trial,&mut json!({}))?;
+            }
+        }
         if trial.restored.is_none() && trial.expired()? {
             restore(&mut trial, &mut json!({}))?;
         }
@@ -149,6 +216,7 @@ pub(super) fn control(op: &str, params: &Map<String, Value>) -> Result<Value, St
         return Ok(out);
     }
     if op == "trial_keep" {
+        if matches!(&trial.baseline,Backup::Advanced(_)) {return Err("Advanced trials always revert".into())}
         clear()?;
         return Ok(json!({"ok": true, "kept": true}));
     }

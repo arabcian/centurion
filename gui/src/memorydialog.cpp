@@ -116,6 +116,16 @@ void MemoryDialog::load() {
             {"tRdRd SCL/SC/SD/DD", none, "__rdrd"}, {"tWrWr SCL/SC/SD/DD", none, "__wrwr"},
             {"tREFI", none, "tREFI"}, {"tMOD / tMRD", none, "__mod"}, {"tMODPDA / tMRDPDA", none, "__pda"},
             {"tSTAG", none, "tSTAG"}, {"tPHY WRD/RDL/WRL", none, "__phy"},
+            {"Profiles (CL / RCD / RP)", [](const QJsonObject &m) {
+                QStringList list;
+                for (const auto &v : m.value("profiles").toArray()) {
+                    const auto p=v.toObject();
+                    list << QStringLiteral("%1 #%2 · %3 MT/s · %4/%5/%6").arg(p.value("kind").toString())
+                        .arg(p.value("index").toInt()).arg(p.value("speed_mts").toInt())
+                        .arg(p.value("cl").toInt()).arg(p.value("rcd").toInt()).arg(p.value("rp").toInt());
+                }
+                return list.isEmpty() ? QStringLiteral("—") : list.join(QStringLiteral(" · "));
+            }, {}},
             {"XMP header", [](const QJsonObject &m) {
                 const auto x = m.value("xmp").toObject();
                 return x.isEmpty() ? QStringLiteral("—") : QStringLiteral("%1 · flags 0x%2")
