@@ -18,6 +18,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <atomic>
 #include <utility>
 #include <cmath>
 #include <sys/statvfs.h>
@@ -777,32 +778,65 @@ static bool recentFile(const QString &path, qint64 now, qint64 limit) {
     return modified.isValid() && age >= 0 && age <= limit;
 }
 
+static constexpr qsizetype pressureSlot = 512, pressureSlots = 2160;
+
+// The sampler and full reports must accept exactly the same records.
+static QJsonObject pressureRow(const QByteArray &contents, qsizetype index, const QString &boot, qint64 now, qint64 ageLimit) {
+    const auto row = QByteArray::fromRawData(contents.constData() + index * pressureSlot, pressureSlot);
+    if (row.back() != '\n') return {};
+    auto sample = QJsonDocument::fromJson(row).object();
+    const qint64 seq = sample.take(QStringLiteral("seq")).toInteger(-1);
+    const qint64 time = sample.value(QStringLiteral("t")).toInteger();
+    if (seq < 0 || seq % pressureSlots != index || time <= 0 || now < time || now - time > ageLimit
+        || sample.value(QStringLiteral("boot")).toString() != boot) return {};
+    return sample;
+}
+
 QMap<qint64, QJsonObject> pressureRows(const QByteArray &contents, const QString &boot, qint64 now) {
-    constexpr qsizetype slot = 512, slots = 2160;
     QMap<qint64, QJsonObject> samples;
     if (boot.isEmpty()) return samples;
-    for (qsizetype i = 0; (i + 1) * slot <= contents.size(); ++i) {
-        const QByteArrayView row = QByteArrayView(contents).sliced(i * slot, slot);
-        if (row.last() != '\n') continue;
-        auto sample = QJsonDocument::fromJson(row.toByteArray()).object();
-        const qint64 seq = sample.take(QStringLiteral("seq")).toInteger(-1);
-        const qint64 time = sample.value(QStringLiteral("t")).toInteger();
-        if (seq < 0 || seq % slots != i || time <= 0 || now < time || now - time > 6 * 3600
-            || sample.value(QStringLiteral("boot")).toString() != boot) continue;
-        samples.insert(time, sample);
+    const auto count = std::min(pressureSlots, contents.size() / pressureSlot);
+    for (qsizetype i = 0; i < count; ++i) {
+        const auto sample = pressureRow(contents, i, boot, now, 6 * 3600);
+        if (!sample.isEmpty()) samples.insert(sample.value(QStringLiteral("t")).toInteger(), sample);
     }
     return samples;
 }
 
-// A recently written file is not enough: the newest sample that passes the same checks as the history itself
-// (slot, sequence, this boot, time) must be recent. Otherwise this session keeps sampling on its own.
 bool systemPressureFresh(qint64 now) {
     if (!recentFile(pressureRingPath, now, 30)) return false;
-    const auto contents = diagsrc::readRecord(pressureRingPath, 512 * 2160);
-    const auto rows = contents ? pressureRows(*contents, diagsrc::bootId(), now) : QMap<qint64, QJsonObject>{};
-    return !rows.isEmpty() && now - rows.lastKey() <= 30;
+    const auto contents = diagsrc::readRecord(pressureRingPath, pressureSlot * pressureSlots);
+    if (!contents || contents->size() < pressureSlot) return false;
+    const auto boot = diagsrc::bootId();
+    if (boot.isEmpty()) return false;
+    // This hint only changes the search order. Never reuse a previous verdict.
+    // Normally the writer has advanced one slot since the last ten-second tick.
+    static std::atomic<qsizetype> hint{0};
+    const auto count = contents->size() / pressureSlot;
+    const auto start = hint.load(std::memory_order_relaxed) % count;
+    // Check the preceding slot second if this tick beat the producer.
+    for (qsizetype n = 0; n < count; ++n) {
+        const auto offset = n == 0 ? 0 : (n == 1 ? count - 1 : n - 1);
+        const auto i = (start + offset) % count;
+        if (!pressureRow(*contents, i, boot, now, 30).isEmpty()) {
+            hint.store((i + 1) % count, std::memory_order_relaxed);
+            return true;
+        }
+    }
+    return false;
 }
-bool systemFilesystemsFresh(qint64 now) { return recentFile(filesystemsPath, now, 6 * 3600 + 300); }
+
+bool systemFilesystemsFresh(qint64 now) {
+    constexpr qint64 limit = 6 * 3600 + 300;
+    if (!recentFile(filesystemsPath, now, limit)) return false;
+    const auto rows = diagsrc::loadJson(filesystemsPath, 4 << 20).value(QStringLiteral("samples")).toArray();
+    for (qsizetype i = rows.size(); i > 0; --i) {
+        const auto row = rows.at(i - 1).toObject();
+        const auto t = row.value(QStringLiteral("t")).toInteger();
+        if (t > 0 && t <= now && now - t <= limit && !row.value(QStringLiteral("fs")).toArray().isEmpty()) return true;
+    }
+    return false;
+}
 
 static QJsonObject systemPressure(const QString &boot, qint64 now, const QJsonObject &local) {
     if (boot.isEmpty()) return local;
@@ -810,11 +844,12 @@ static QJsonObject systemPressure(const QString &boot, qint64 now, const QJsonOb
     if (!contents) return local;
     QMap<qint64, QJsonObject> samples = pressureRows(*contents, boot, now);
     if (samples.isEmpty()) return local;
+    const auto lastSystem = samples.lastKey();
     const auto session = local.value(QStringLiteral("samples")).toArray();
     for (const QJsonValue &v : session) {
         const QJsonObject sample = v.toObject();
         const qint64 t = sample.value(QStringLiteral("t")).toInteger();
-        if (t > samples.lastKey() && t <= now && sample.value(QStringLiteral("boot")).toString() == boot)
+        if (t > lastSystem && t <= now && sample.value(QStringLiteral("boot")).toString() == boot)
             samples.insert(t, sample);
     }
     QJsonArray chronology;
