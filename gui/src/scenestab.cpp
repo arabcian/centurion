@@ -41,6 +41,7 @@
 #include <iterator>
 #include <memory>
 #include <tuple>
+#include <utility>
 #include <QCoreApplication>
 #include <QDate>
 #include <QDialog>
@@ -71,6 +72,8 @@
 #include <QSpinBox>
 #include <QTimer>
 #include <QThreadPool>
+#include <QFutureWatcher>
+#include <QPromise>
 #include <QPointer>
 #include <QVBoxLayout>
 #include <QScrollArea>
@@ -513,32 +516,44 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         auto *detail = new QPlainTextEdit; detail->setReadOnly(true); detail->setMaximumHeight(130); layout->addWidget(detail);
         connect(tree,&QTreeWidget::currentItemChanged,&dlg,[detail](QTreeWidgetItem *it,QTreeWidgetItem *){detail->setPlainText(it?it->data(0,Qt::UserRole).toString():QString());});
         const QString gameHistory = diagsrc::stateDir() + QStringLiteral("/game-scenes.json");
-        const auto refresh = [this, tree, all, gameOnly, gameHistory] {
-            tree->clear(); QHash<QString,QTreeWidgetItem*> groups;
-            using StepEvent = SceneTabState::StepEvent;
-            auto events = gameOnly->isChecked() ? QList<StepEvent>() : state_->history_;
-            QSet<QString> liveIds;
-            for (const auto &event : std::as_const(events)) liveIds.insert(event.id);
+        tree->setUniformRowHeights(true);
+        detail->setLineWrapMode(QPlainTextEdit::NoWrap);
+        using StepEvent = SceneTabState::StepEvent;
+        struct History {
+            QList<QList<StepEvent>> archived;
+            QList<StepEvent> games;
+            QList<QPair<QDateTime, qint64>> stamps;
+        };
+        // The worker owns its input and result. Closing the modal dialog drops the
+        // watcher without waiting for the filesystem or calling back into dead widgets.
+        const auto load = [gameHistory](const QList<QPair<QDateTime, qint64>> &previous) {
+            History result;
+            const auto log = diagsrc::savedLogPath(diagsrc::SavedLog::SceneTransactions);
+            for (const auto &path : {log, log + QStringLiteral(".1"), gameHistory}) {
+                const QFileInfo info(path);
+                result.stamps.append(qMakePair(info.lastModified(), info.size()));
+            }
+            if (result.stamps == previous) return result;
             QList<QJsonObject> recent;
-            if (!gameOnly->isChecked()) diagsrc::scanSavedLog(diagsrc::SavedLog::SceneTransactions, 512LL << 10,
+            const auto coverage = diagsrc::scanSavedLog(diagsrc::SavedLog::SceneTransactions, 512LL << 10,
                 [&](const QString &line, bool) {
                     const auto record = QJsonDocument::fromJson(line.toUtf8()).object();
                     const auto id = record["transaction_id"].toString();
                     if (id.isEmpty() || !record["t"].isDouble()) return false;
-                    if (!liveIds.contains(id)) {
-                        recent.append(record);
-                        if (recent.size() > 100) recent.removeFirst();
-                    }
+                    recent.append(record);
+                    // Up to 200 live events can shadow saved transactions.
+                    if (recent.size() > 300) recent.removeFirst();
                     return true;
                 });
             for (const auto &record : recent) {
                 const auto id = record["transaction_id"].toString();
                 const auto scene = record["scene"].toString();
                 const auto time = QDateTime::fromSecsSinceEpoch(record["t"].toInteger()).toString(Qt::ISODate);
-                events.append(StepEvent{time, id, scene, {}, record["outcome"].toString(), record["trigger"].toString()});
+                auto &transaction = result.archived.emplaceBack();
+                transaction.append(StepEvent{time, id, scene, {}, record["outcome"].toString(), record["trigger"].toString()});
                 for (const auto &value : record["components"].toArray()) {
                     const auto component = value.toObject();
-                    events.append(StepEvent{time, id, scene, component["step"].toString(),
+                    transaction.append(StepEvent{time, id, scene, component["step"].toString(),
                                             component["state"].toString(), component["detail"].toString()});
                 }
             }
@@ -571,39 +586,133 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
                     const auto detail = record["detail"].toString();
                     if (!detail.isEmpty()) source += QStringLiteral(" · ") + detail;
                     const auto id = QStringLiteral("game-launch-%1").arg(i);
-                    events.append(StepEvent{time, id, scene, {}, record["ok"].toBool() ? QStringLiteral("returned_unverified") : QStringLiteral("partial"), source});
+                    result.games.append(StepEvent{time, id, scene, {}, record["ok"].toBool() ? QStringLiteral("returned_unverified") : QStringLiteral("partial"), source});
                     for (const auto &v : record["steps"].toArray()) {
                         const auto part = v.toObject();
                         if (!part["ok"].isBool() || part["step"].toString().isEmpty()) continue;
-                        const auto result = !part["ok"].toBool() ? QStringLiteral("failed")
+                        const auto stepResult = !part["ok"].toBool() ? QStringLiteral("failed")
                             : part["pending"].toBool() ? QStringLiteral("deferred_pending") : QStringLiteral("returned_unverified");
-                        events.append(StepEvent{time, id, scene, part["step"].toString(), result, part["detail"].toString()});
+                        result.games.append(StepEvent{time, id, scene, part["step"].toString(), stepResult, part["detail"].toString()});
                     }
                 }
             }
-            std::stable_sort(events.begin(), events.end(), [](const StepEvent &a, const StepEvent &b) {
-                return QDateTime::fromString(a.time, Qt::ISODate) < QDateTime::fromString(b.time, Qt::ISODate);
-            });
-            for(const auto &e:events) {
-                const bool routine = e.state=="not_needed" || e.state=="running" || e.state=="returned_ok" || e.state=="deferred_running" || e.state=="restoring" || e.state=="restore_returned_ok";
-                if(!all->isChecked() && routine) continue;
-                auto *group=groups.value(e.id,nullptr);
-                if(!group){group=new QTreeWidgetItem(tree,{e.time + QStringLiteral("  ·  ") + e.scene}); group->setToolTip(0,e.id); group->setData(0,Qt::UserRole,e.id); groups.insert(e.id,group);}
-                QString label=scenes::outcomeLabel(e.state);
-                if(e.state=="returned_ok" || e.state=="returned_unverified" || e.state=="deferred_returned_unverified")label=tr("Returned (not verified)");
-                if(e.step.isEmpty()){group->setText(2,label); if (!e.detail.isEmpty()) {group->setText(3,e.detail); group->setData(0,Qt::UserRole,e.detail);} if(e.state=="partial" || e.state=="partial_rollback" || e.state=="interrupted")group->setForeground(2,QColor(theme::WARN));}
-                else {auto *item=new QTreeWidgetItem(group,{e.time.section('T',1),e.step,label,e.detail.section('\n',0,0)}); item->setToolTip(3,e.detail); item->setData(0,Qt::UserRole,e.detail); if(e.state=="failed" || e.state=="approval_required" || e.state=="restore_failed" || e.state=="deferred_failed")item->setForeground(2,QColor(theme::DANGER));}
-            }
-            if(tree->topLevelItemCount()) tree->topLevelItem(tree->topLevelItemCount()-1)->setExpanded(true);
+            // A concurrent replacement may temporarily fail the reader's version check.
+            // Retry on the next poll even if the metadata no longer changes.
+            if ((!data && result.stamps.constLast().first.isValid()) ||
+                std::any_of(coverage.begin(), coverage.end(), [](const auto &file) {
+                    return file.state == diagsrc::LogFileState::Unreadable;
+                })) result.stamps.append(qMakePair(QDateTime{}, qint64(-1)));
+            return result;
         };
-        QTimer gameHistoryTimer;
-        connect(&gameHistoryTimer, &QTimer::timeout, &dlg, [gameHistory, refresh, last = QFileInfo(gameHistory).lastModified()]() mutable {
-            const auto modified = QFileInfo(gameHistory).lastModified();
-            if (modified != last) { last = modified; refresh(); }
+        History cache;
+        // Only expanded groups need child widgets. The detail pane keeps the full
+        // text even when the visible row uses a short single-line preview.
+        QHash<QTreeWidgetItem *, QList<QPair<StepEvent, QString>>> pending;
+        QFutureWatcher<History> watcher;
+        connect(tree, &QTreeWidget::itemExpanded, &watcher, [&pending](QTreeWidgetItem *group) {
+            const auto rows = pending.take(group);
+            for (const auto &row : rows) {
+                const auto &e = row.first;
+                auto *item = new QTreeWidgetItem(group, {e.time.section('T', 1), e.step, row.second, e.detail.left(256).section('\n', 0, 0)});
+                item->setToolTip(3, e.detail);
+                item->setData(0, Qt::UserRole, e.detail);
+                if (e.state == "failed" || e.state == "approval_required" || e.state == "restore_failed" || e.state == "deferred_failed")
+                    item->setForeground(2, QColor(theme::DANGER));
+            }
         });
-        gameHistoryTimer.start(1000);
-        connect(gameOnly, &QCheckBox::toggled, &dlg, refresh);
-        refresh(); connect(all,&QCheckBox::toggled,&dlg,refresh); connect(eng_, &SceneEngine::transactionState, &dlg, refresh); connect(eng_, &SceneEngine::finished, &dlg, refresh);
+        QTimer redraw;
+        redraw.setSingleShot(true);
+        redraw.setInterval(75);
+        const auto refresh = [this, tree, all, gameOnly, &cache, &redraw, &pending] {
+            pending.clear();
+            redraw.stop();
+            QList<StepEvent> events;
+            if (!gameOnly->isChecked()) {
+                events = state_->history_;
+                QSet<QString> liveIds;
+                for (const auto &event : std::as_const(events)) liveIds.insert(event.id);
+                qsizetype start = cache.archived.size();
+                int remaining = 100;
+                while (start > 0 && remaining > 0) {
+                    if (!liveIds.contains(cache.archived.at(--start).constFirst().id)) --remaining;
+                }
+                for (; start < cache.archived.size(); ++start) {
+                    const auto &transaction = cache.archived.at(start);
+                    if (!liveIds.contains(transaction.constFirst().id)) events.append(transaction);
+                }
+            }
+            events.append(cache.games);
+            // All three sources use local Qt::ISODate with second resolution.
+            // Compare the fixed-width timestamps directly, preserving step order.
+            std::stable_sort(events.begin(), events.end(), [](const StepEvent &a, const StepEvent &b) {
+                return a.time < b.time;
+            });
+            QHash<QString, QTreeWidgetItem *> groups;
+            QList<QTreeWidgetItem *> roots;
+            QHash<QString, QString> labels;
+            for (const auto &e : std::as_const(events)) {
+                const bool routine = e.state == "not_needed" || e.state == "running" || e.state == "returned_ok"
+                    || e.state == "deferred_running" || e.state == "restoring" || e.state == "restore_returned_ok";
+                if (!all->isChecked() && routine) continue;
+                auto *group = groups.value(e.id, nullptr);
+                if (!group) {
+                    group = new QTreeWidgetItem(QStringList{e.time + QStringLiteral("  ·  ") + e.scene});
+                    group->setToolTip(0, e.id);
+                    group->setData(0, Qt::UserRole, e.id);
+                    groups.insert(e.id, group);
+                    roots.append(group);
+                }
+                if (!labels.contains(e.state)) {
+                    const bool unverified = e.state == "returned_ok" || e.state == "returned_unverified" || e.state == "deferred_returned_unverified";
+                    labels.insert(e.state, unverified ? tr("Returned (not verified)") : scenes::outcomeLabel(e.state));
+                }
+                const QString label = labels.value(e.state);
+                if (e.step.isEmpty()) {
+                    group->setText(2, label);
+                    if (!e.detail.isEmpty()) {
+                        group->setText(3, e.detail.left(256));
+                        group->setData(0, Qt::UserRole, e.detail);
+                    }
+                    if (e.state == "partial" || e.state == "partial_rollback" || e.state == "interrupted")
+                        group->setForeground(2, QColor(theme::WARN));
+                } else {
+                    group->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+                    pending[group].append(qMakePair(e, label));
+                }
+            }
+            tree->setUpdatesEnabled(false);
+            tree->clear();
+            tree->addTopLevelItems(roots);
+            if (!roots.isEmpty()) roots.constLast()->setExpanded(true);
+            tree->setUpdatesEnabled(true);
+        };
+        QTimer poll;
+        poll.setSingleShot(true);
+        connect(&poll, &QTimer::timeout, &watcher, [&watcher, &cache, load] {
+            auto promise = std::make_shared<QPromise<History>>();
+            promise->start();
+            watcher.setFuture(promise->future());
+            QThreadPool::globalInstance()->start([promise, load, previous = cache.stamps] {
+                promise->addResult(load(previous));
+                promise->finish();
+            });
+        });
+        connect(&watcher, &QFutureWatcher<History>::finished, &watcher, [&] {
+            const auto snapshot = watcher.result();
+            if (snapshot.stamps != cache.stamps || snapshot.stamps.size() > 3) {
+                cache = snapshot;
+                refresh();
+            }
+            poll.start(cache.stamps.size() > 3 ? 5000 : 1000);
+        });
+        connect(&redraw, &QTimer::timeout, &watcher, refresh);
+        connect(gameOnly, &QCheckBox::toggled, &watcher, refresh);
+        connect(all, &QCheckBox::toggled, &watcher, refresh);
+        const auto schedule = [&redraw] { if (!redraw.isActive()) redraw.start(); };
+        connect(eng_, &SceneEngine::transactionState, &watcher, schedule);
+        connect(eng_, &SceneEngine::finished, &watcher, schedule);
+        poll.start(0);
+        if (!state_->history_.isEmpty()) redraw.start();
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); dlg.exec();
     });
