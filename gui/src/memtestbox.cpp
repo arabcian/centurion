@@ -74,7 +74,7 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
     intro->setWordWrap(true);
     root->addWidget(intro);
     if (tool_ == memtest::Tool::Builtin) {
-        auto *limit = new QLabel(tr("Built-in patterns use at most 8 GiB and half of available memory. Pages may be swapped."));
+        auto *limit = new QLabel(tr("Built-in patterns alternate single and parallel workers and flush cache lines where supported. They use at most 8 GiB and half of available memory. Pages may be swapped."));
         limit->setWordWrap(true);
         root->addWidget(limit);
     }
@@ -138,7 +138,13 @@ void MemTestBox::setKernelLog(bool live) {
 }
 
 void MemTestBox::onFault(const QJsonObject &e) {
-    if (proc_ && e.value(QStringLiteral("kind")).toString() == QLatin1String("mce")) ++mce_;
+    if (!proc_ || e.value("kind").toString()!="mce") return;
+    ++mce_;
+    const auto msg=e.value("text").toString().toLower();
+    if (msg.contains("unified memory controller") || msg.contains("umc") || msg.contains("dram ecc"))
+        ++umcEvents_;
+    if (msg.contains("data fabric") || msg.contains("infinity fabric") || msg.contains("fclk"))
+        ++fabricEvents_;
 }
 
 void MemTestBox::start() {
@@ -165,7 +171,8 @@ void MemTestBox::start() {
                     this, [this, p](const privileged::Result &result) {
         const auto umc = result.json.value("umc").toObject();
         if (result.ok() && !umc.value("timings").toObject().isEmpty()) {
-            launch(p, QJsonObject{{"available", true}, {"umc", umc}});
+            launch(p, QJsonObject{{"available", true}, {"umc", umc},
+                                  {"memory_clocks",result.json.value("memory_clocks")}});
             return;
         }
         userhelper::run(QJsonObject{{QStringLiteral("op"), QStringLiteral("mem_snapshot")}}, this,
@@ -179,7 +186,7 @@ void MemTestBox::launch(const memtest::Plan &p, const QJsonObject &bios) {
     seconds_ = minutes_->currentData().toInt() * 60;
     run_state_ = {};
     partial_.clear();
-    mce_ = 0;
+    mce_ = umcEvents_ = fabricEvents_ = 0;
     dimmLatest_ = dimmTemperatures();
     dimmPeaks_ = dimmLatest_;
     dimmAtError_ = {};
@@ -261,6 +268,10 @@ void MemTestBox::conclude(int exitCode, bool crashed, qint64 seconds) {
         {QStringLiteral("mce"), mce_}, {QStringLiteral("clamped"), plan_.clamped},
         {QStringLiteral("unlocked"), run_state_.unlocked}, {QStringLiteral("bios"), bios_}};
     if (!kernelLive_) result[QStringLiteral("kernel_log")] = false;  // a pass without kernel events is weaker evidence
+    result.insert("umc_mentions",umcEvents_);
+    result.insert("fabric_mentions",fabricEvents_);
+    if (tool_==memtest::Tool::Builtin) result.insert("cache_flush",run_state_.flushActive);
+    if (!run_state_.firstIncident.isEmpty()) result.insert("first_incident",run_state_.firstIncident);
     result.insert("dimm_peak_c", dimmPeaks_);
     if (firstErrorSecond_ < 0 && (run_state_.errors || mce_)) {
         firstErrorSecond_ = seconds;
@@ -283,9 +294,12 @@ void MemTestBox::conclude(int exitCode, bool crashed, qint64 seconds) {
     if (v == memtest::Verdict::Pass) text = QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::OK, tr("No errors.").toHtmlEscaped());
     else if (v == memtest::Verdict::Fail)
         text = QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::DANGER,
-            tr("Memory errors: %1 from the test, %2 machine check(s). The memory timings or speed are not stable.")
+            tr("Memory errors: %1 from the test, %2 machine check(s). The cause is not established.")
                 .arg(run_state_.errors).arg(mce_).toHtmlEscaped());
     else text = tr("Not finished: the test was stopped or ended early (exit code %1).").arg(exitCode).toHtmlEscaped();
+    if (!run_state_.firstIncident.isEmpty()) text+="<br>"+run_state_.firstIncident.toHtmlEscaped();
+    if (tool_==memtest::Tool::Builtin) text+="<br>"+(run_state_.flushActive?tr("Cache flush phases active."):tr("Cache flush not confirmed."));
+    if (mce_) text+="<br>"+tr("Machine checks mentioning UMC: %1 · fabric/FCLK: %2. These are diagnostic clues.").arg(umcEvents_).arg(fabricEvents_).toHtmlEscaped();
     if (run_state_.unlocked) text += QStringLiteral("<br>") + tr("memtester could not lock its memory: parts of it may have been swapped out and not tested.").toHtmlEscaped();
     if (!saved) text += QStringLiteral("<br>") + tr("The result could not be saved to %1.").arg(memtest::stateFile()).toHtmlEscaped();
     status_->setText(text);

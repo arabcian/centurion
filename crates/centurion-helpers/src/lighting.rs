@@ -405,6 +405,9 @@ impl Drop for Restore<'_> {
 /// autonomous mode (the stored effect) comes back on return, on SIGTERM / SIGINT / SIGHUP / SIGPIPE,
 /// and on abort (panics abort in release builds). Only SIGKILL leaves the lamps as last drawn.
 pub fn stream(include_layout: bool) -> Value {
+    if let Some(error)=crate::machine::rgb_firmware_controlled(crate::machine::info()) {
+        return json!({"ok":false,"error":error});
+    }
     if unsafe { libc::geteuid() } != 0 { return administrator_required(); }
     let a = match LampArray::open() { Ok(a) => a, Err(e) => return la_err(e) };
     if unsafe { libc::flock(a.raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {

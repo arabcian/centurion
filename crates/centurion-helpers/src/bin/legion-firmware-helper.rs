@@ -40,9 +40,15 @@ fn run() -> Value {
     // AOD restore checks the backup against this machine and BIOS itself.
     let op = o.get("op").and_then(Value::as_str);
     let force = o.get("force").and_then(Value::as_bool).unwrap_or(false);
-    let needs_layout = matches!(op, Some("aod_set" | "set_fw_oc" | "set_fw_oc_many"))
+    let oc_ok=match op {
+        Some("set_fw_oc")=>o.get("key").and_then(Value::as_str).is_some_and(machine::oc_allowed),
+        Some("set_fw_oc_many")=>o.get("values").and_then(Value::as_object)
+            .is_some_and(|v|!v.is_empty() && v.keys().all(|k|machine::oc_allowed(k))),
+        _=>true,
+    };
+    let needs_layout = matches!(op, Some("aod_set"))
         || (force && matches!(op, Some("set_gpu_mode" | "set_igpu_mode")));
-    if needs_layout && !machine::verified_firmware() {
+    if !oc_ok || (needs_layout && !machine::verified_firmware()) {
         return json!({"ok":false,"error":"Persistent changes require an exact verified model and BIOS","state":"original"});
     }
     if let Some(r) = refuse_during_calibration() { return r; }

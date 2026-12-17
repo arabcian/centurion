@@ -36,14 +36,39 @@ fn cycles(t_ps: u32, tck_ps: u32) -> u32 {
 
 // Extension offsets from ZenSMU aca7428 ops/memory/spd. Only display
 // complete records. Never feed overclock profiles into AOD safety floors.
+fn spd_crc(data:&[u8])->u16 {
+    let mut crc=0u16;
+    for &byte in data {
+        crc^=(byte as u16)<<8;
+        for _ in 0..8 {crc=if crc&0x8000!=0 {(crc<<1)^0x1021} else {crc<<1};}
+    }
+    crc
+}
+
 fn extension_profiles(b:&[u8])->Vec<Value> {
     let mut out=Vec::new();
-    let mut add=|kind:&str,index:usize,ps:[i32;4]| {
+    let mut add=|kind:&str,index:usize,ps:[i32;4],p:&[u8],start:usize| {
         let [ck,aa,rcd,rp]=ps;
         if !(150..=2500).contains(&ck) || ![aa,rcd,rp].iter().all(|v|(4000..=50000).contains(v)) {return}
         let clocks=|v:i32| cycles(v as u32,ck as u32);
-        out.push(json!({"kind":kind,"index":index+1,"speed_mts":(2_000_000+ck/2)/ck,
-            "cl":clocks(aa),"rcd":clocks(rcd),"rp":clocks(rp)}));
+        let word=|j:usize| i32::from(u16::from_le_bytes([p[j],p[j+1]]));
+        let d4=kind=="XMP 2";
+        let (ras,rc,wr,base,scale)=if d4 {
+            let ras=(i32::from(p[11]&15)*256+i32::from(p[12]))*125;
+            let rc=(i32::from(p[11]>>4)*256+i32::from(p[13]))*125+i32::from(p[34] as i8);
+            (ras,rc,0,14,125)
+        } else {(word(start+6),word(start+8),word(start+10),start+12,1000)};
+        let optional=|v:i32|(v>0).then(||clocks(v));
+        let mut profile=json!({"kind":kind,"index":index+1,"speed_mts":(2_000_000+ck/2)/ck,
+            "tck_ps":ck,"mclk_mhz":1_000_000.0/ck as f64,
+            "cl":clocks(aa),"rcd":clocks(rcd),"rp":clocks(rp),
+            "ras":optional(ras),"rc":optional(rc),"wr":optional(wr),
+            "rfc1":optional(word(base)*scale),"rfc2":optional(word(base+2)*scale)});
+        profile[if d4 {"rfc4"} else {"rfcsb"}]=json!(optional(word(base+4)*scale));
+        if d4 && p[0]!=0 {profile["vdd_mv"]=json!(u32::from(p[0]>>7)*1000+u32::from(p[0]&127)*10);}
+        // Preserve the raw DDR5 voltage codes instead of guessing their scale.
+        if !d4 {profile["voltage_codes"]=json!(&p[..3]);}
+        out.push(profile);
     };
     if b.get(2)==Some(&12) && b.get(384..386)==Some(&[12,74][..]) {
         for i in 0..2 {
@@ -51,14 +76,14 @@ fn extension_profiles(b:&[u8])->Vec<Value> {
             if let Some(p)=b.get(off..off+47) {
                 if b[386] & (1<<i)==0 {continue}
                 let t=|m:usize,f:usize| 125*i32::from(p[m])+i32::from(p[f] as i8);
-                add("XMP 2",i,[t(3,38),t(8,37),t(9,36),t(10,35)]);
+                add("XMP 2",i,[t(3,38),t(8,37),t(9,36),t(10,35)],p,0);
             }
         }
     } else if b.get(2)==Some(&18) {
         let mut parse=|kind:&str,i:usize,off:usize,start:usize| {
             if let Some(p)=b.get(off..off+64) {
                 let t=|j:usize| i32::from(u16::from_le_bytes([p[j],p[j+1]]));
-                add(kind,i,[t(4),t(start),t(start+2),t(start+4)]);
+                add(kind,i,[t(4),t(start),t(start+2),t(start+4)],p,start);
             }
         };
         if b.get(640..642)==Some(&[12,74][..]) && b.len()>=644 {
@@ -94,7 +119,23 @@ fn ddr4(b: &[u8]) -> Result<Value,String> {
     let t = |n: i32| if n <= 0 { Value::Null } else { json!({"ns":n as f64/1000.0,"clk":cycles(n as u32,tck as u32)}) };
     let rfc = |i: usize| u16::from_le_bytes([b[i],b[i+1]]) as f64 / 8.0;
     let form = match b[3]&15 {1=>"RDIMM",2=>"UDIMM",3=>"SODIMM",4=>"LRDIMM",_=>"?"};
-    Ok(json!({"type":"DDR4","form":form,"manufacturer":maker(b[320],b[321]),
+    let ranks=1+((b[12]>>3)&7);
+    let device=4u32.checked_shl(u32::from(b[12]&7)).filter(|&x|x<=32);
+    let bus=8u32.checked_shl(u32::from(b[13]&7)).filter(|&x|x<=64);
+    let density=match b[4]&15 {n @ 0..=7=>Some(256u32<<n),8=>Some(12288),9=>Some(24576),_=>None};
+    let size=density.zip(device).zip(bus).and_then(|((mb,d),w)|
+        (w>=d && b[6]&0x80==0 && b[12]&0x40==0).then_some(mb/8*(w/d)*u32::from(ranks)));
+    let cas=u32::from_le_bytes([b[20],b[21],b[22],b[23]]);
+    let cls:Vec<u32>=(0..30u32).filter(|i|cas&(1u32<<*i)!=0)
+        .map(|i|i+if cas>>31==1 {23} else {7}).collect();
+    Ok(json!({"type":"DDR4","form":form,
+        "ranks":ranks,"device_width":device,"bus_width":bus,"capacity_mib":size,"cas_supported":cls,
+        "crc_valid":spd_crc(&b[..126])==u16::from_le_bytes([b[126],b[127]]),
+        "tRFC4_ns":rfc(34),"tFAW":t((i32::from(b[36]&15)*256+i32::from(b[37]))*125),
+        "tRRDS":t(ps(b[38],119)),"tRRDL":t(ps(b[39],118)),"tCCDL":t(ps(b[40],117)),
+        "tWR":t((i32::from(b[41]&15)*256+i32::from(b[42]))*125),
+        "tWTRS":t((i32::from(b[43]&15)*256+i32::from(b[44]))*125),
+        "tWTRL":t((i32::from(b[43]>>4)*256+i32::from(b[45]))*125),"manufacturer":maker(b[320],b[321]),
         "manufacturer_id":format!("{:02X}{:02X}", b[320]&127,b[321]),"dram_manufacturer":maker(b[350],b[351]),
         "part":String::from_utf8_lossy(&b[329..349]).trim(),"tck_ps":tck,"speed_mts":2_000_000/tck,
         "tAA":t(ps(b[24],123)),"tRCD":t(ps(b[25],122)),"tRP":t(ps(b[26],121)),
@@ -117,7 +158,7 @@ pub fn decode(b: &[u8]) -> Result<Value, String> {
     let t = |o: usize| { let ps = w(o); json!({"ns": ps as f64 / 1000.0, "clk": cycles(ps, tck)}) };
     let expo = [640,832].into_iter().find(|&o| b.get(o..o+4)==Some(&b"EXPO"[..]));
     Ok(json!({
-        "type":"DDR5", "form": form,"xmp":xmp_header(b,640),
+        "type":"DDR5", "form": form,"crc_valid":spd_crc(&b[..510])==u16::from_le_bytes([b[510],b[511]]),"xmp":xmp_header(b,640),
         "expo_header":expo.and_then(|o| b.get(o+4..o+8)), "profiles":extension_profiles(b),
         "die_density_gbit": die_gb,
         "manufacturer": maker(b[512], b[513]),
@@ -161,6 +202,19 @@ pub fn read_all() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ddr4_crc_and_geometry() {
+        let mut b=[0u8;512];
+        b[2]=12; b[18]=5; b[4]=5; b[12]=9; b[13]=3; b[20]=1;
+        let crc=spd_crc(&b[..126]).to_le_bytes();
+        b[126..128].copy_from_slice(&crc);
+        let v=decode(&b).unwrap();
+        assert_eq!(v["capacity_mib"],16384);
+        assert_eq!(v["cas_supported"],json!([7]));
+        assert_eq!(v["crc_valid"],true);
+        b[40]^=1;
+        assert_eq!(decode(&b).unwrap()["crc_valid"],false);
+    }
     #[test]
     fn truncated_extension_is_not_a_profile() {
         let mut b=[0u8;1024]; b[2]=18; b[832..836].copy_from_slice(b"EXPO"); b[839]=1;
@@ -319,6 +373,7 @@ pub fn read_umc() -> Result<Value, String> {
 
 pub fn read_everything() -> Value {
     let mut v = read_all();
+    if let Some(c)=crate::pmtable::memory_clocks() {v["memory_clocks"]=c;}
     let spd_ok = v["ok"].as_bool().unwrap_or(false);
     if !spd_ok {
         v["spd_error"] = v["error"].take();

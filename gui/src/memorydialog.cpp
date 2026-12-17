@@ -120,13 +120,27 @@ void MemoryDialog::load() {
                  return QStringLiteral("DDR5 %1, %2 Gbit dies").arg(m.value("form").toString()).arg(m.value("die_density_gbit").toInt()); }, {}},
             {"Speed", [](const QJsonObject &m) {
                  return QStringLiteral("%1 MT/s").arg(m.value("speed_mts").toInt()); }, "__speed"},
+            {"SPD base CRC", [](const QJsonObject &m) {return m.value("crc_valid").isBool() ?
+                (m.value("crc_valid").toBool()?QStringLiteral("OK"):QStringLiteral("Mismatch")):QStringLiteral("—");},{}},
+            {"DDR4 organization", [](const QJsonObject &m) {
+                QStringList parts;
+                for (const auto &key:{"capacity_mib","ranks","device_width","bus_width"})
+                    if (m.value(key).isDouble()) parts<<QString::fromLatin1(key)+" "+QString::number(m.value(key).toInt());
+                return parts.isEmpty()?QStringLiteral("—"):parts.join(" · ");
+            },{}},
+            {"DDR4 CAS", [](const QJsonObject &m) {
+                QStringList vals;
+                for (const auto &cl:m.value("cas_supported").toArray()) vals<<QString::number(cl.toInt());
+                return vals.isEmpty()?QStringLiteral("—"):vals.join(", ");
+            },{}},
+            {"tRFC4", ns("tRFC4_ns"), {}},{"tCCD_L",timing("tCCDL"),{}},
             {"tCL", timing("tAA"), "tCL", true}, {"tRCD (rd)", timing("tRCD"), "tRCDRD", true},
             {"tRCD (wr)", none, "tRCDWR"}, {"tRP", timing("tRP"), "tRP", true},
             {"tRAS", timing("tRAS"), "tRAS", true}, {"tRC", timing("tRC"), "tRC", true},
             {"tWR", timing("tWR"), "tWR", true},
             {"tRFC1", ns("tRFC1_ns"), "tRFC1"}, {"tRFC2", ns("tRFC2_ns"), "tRFC2"}, {"tRFCsb", ns("tRFCsb_ns"), {}},
-            {"tCWL", none, "tCWL"}, {"tRRD_S", none, "tRRDS"}, {"tRRD_L", none, "tRRDL"}, {"tFAW", none, "tFAW"},
-            {"tRTP", none, "tRTP"}, {"tWTR_S", none, "tWTRS"}, {"tWTR_L", none, "tWTRL"},
+            {"tCWL", none, "tCWL"}, {"tRRD_S", timing("tRRDS"), "tRRDS"}, {"tRRD_L", timing("tRRDL"), "tRRDL"}, {"tFAW", timing("tFAW"), "tFAW"},
+            {"tRTP", none, "tRTP"}, {"tWTR_S", timing("tWTRS"), "tWTRS"}, {"tWTR_L", timing("tWTRL"), "tWTRL"},
             {"tRdWr", none, "tRdWr"}, {"tWrRd", none, "tWrRd"},
             {"tRdRd SCL/SC/SD/DD", none, "__rdrd"}, {"tWrWr SCL/SC/SD/DD", none, "__wrwr"},
             {"tREFI", none, "tREFI"}, {"tMOD / tMRD", none, "__mod"}, {"tMODPDA / tMRDPDA", none, "__pda"},
@@ -141,6 +155,18 @@ void MemoryDialog::load() {
                 }
                 return list.isEmpty() ? QStringLiteral("—") : list.join(QStringLiteral(" · "));
             }, {}},
+            {"Profile timings (cycles)", [](const QJsonObject &m) {
+                QStringList rows;
+                for (auto v:m.value("profiles").toArray()) {
+                    const auto profile=v.toObject();
+                    QStringList details;
+                    for (const auto &key:{"ras","rc","wr","rfc1","rfc2","rfc4","rfcsb","vdd_mv"})
+                        if (profile.value(key).isDouble()) details<<QString::fromLatin1(key)+" "+QString::number(profile.value(key).toInt());
+                    if (!details.isEmpty()) rows<<QStringLiteral("%1 #%2 · %3").arg(profile.value("kind").toString())
+                        .arg(profile.value("index").toInt()).arg(details.join(" · "));
+                }
+                return rows.isEmpty()?QStringLiteral("—"):rows.join("\n");
+            },{}},
             {"XMP header", [](const QJsonObject &m) {
                 const auto x = m.value("xmp").toObject();
                 return x.isEmpty() ? QStringLiteral("—") : QStringLiteral("%1 · flags 0x%2")
@@ -179,6 +205,7 @@ void MemoryDialog::load() {
             for (int c = 0; c < mods.size(); ++c) {
                 auto *it = new QTableWidgetItem(rows[i].spd ? rows[i].spd(mods[c].toObject()) : QStringLiteral("—"));
                 if (!rows[i].spd) it->setForeground(dim);
+                it->setToolTip(it->text());
                 table_->setItem(i, c, it);
             }
             if (haveRun) {
@@ -199,6 +226,7 @@ void MemoryDialog::load() {
             }
         }
         table_->setVerticalHeaderLabels(vh);
+        table_->resizeRowsToContents();
 
         QStringList notes;
         for (const auto &x : r.json.value("errors").toArray()) notes << x.toString();
@@ -210,10 +238,18 @@ void MemoryDialog::load() {
             ? QStringLiteral("<span style='color:%1'>%2 module(s) read%3. Orange = tighter than the module's JEDEC profile.</span>")
                   .arg(theme::OK).arg(mods.size()).arg(haveRun ? QStringLiteral(", live timings from the memory controller") : QString())
             : QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::WARN, notes.join("<br>").toHtmlEscaped().replace("&lt;br&gt;", "<br>")));
-        userhelper::run({{"op", "mem_snapshot"}}, this, [this, revision, run, umc](const QJsonObject &reply) {
+        const auto clocks=r.json.value("memory_clocks").toObject();
+        userhelper::run({{"op", "mem_snapshot"}}, this, [this, revision, run, umc, clocks](const QJsonObject &reply) {
             if (property("memoryReadRevision").toULongLong() != revision) return;
             const auto bios = reply.value("available").isBool() ? reply : reply.value("result").toObject();
             QStringList report;
+            if (!clocks.isEmpty()) {
+                report<<tr("FCLK %1 · UCLK %2 · MCLK %3 MHz · DDR %4 MT/s")
+                    .arg(clocks["fclk"].toDouble()).arg(clocks["uclk"].toDouble()).arg(clocks["mclk"].toDouble()).arg(clocks["ddr_mts"].toDouble());
+                report<<tr("UCLK/MCLK %1 · FCLK/MCLK %2 · FCLK/UCLK %3 · PM %4")
+                    .arg(clocks["uclk_mclk"].toDouble(),0,'f',3).arg(clocks["fclk_mclk"].toDouble(),0,'f',3)
+                    .arg(clocks["fclk_uclk"].toDouble(),0,'f',3).arg(clocks["version"].toString());
+            }
             if (umc.value("mclk_mhz").toInt() > 0)
                 report << tr("MCLK %1 MHz (DDR %2 MT/s)").arg(umc.value("mclk_mhz").toInt()).arg(umc.value("speed_mts").toInt());
             if (!bios.value("available").toBool() || run.isEmpty()) {

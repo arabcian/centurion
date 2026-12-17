@@ -72,7 +72,8 @@ class LltModelSync(unittest.TestCase):
         self.assertNotIn(shared, read("gui/src/sysinfo.cpp"))
         self.assertIn(f'include_str!("{shared}")', read("crates/centurion-helpers/src/machine.rs"))
         types = re.findall(r'MODEL\("([A-Z0-9]{4})",', read(f"crates/centurion-helpers/src/{shared}"))
-        self.assertEqual(len(types), 10)
+        self.assertEqual(len(types), 14)
+        self.assertTrue({"21KG","83E3","82XE","83D8"} <= set(types))
         self.assertEqual(len(set(types)), len(types))
         self.assertTrue(set(types).isdisjoint(LLT_MACHINE_TYPES))
 

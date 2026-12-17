@@ -5,6 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Ryzen search, recovery and platform coverage
+- Added a physical-core load to continuous verification, an error-free timer,
+  selectable all-core refinement and additional evidence for clamped readbacks.
+- Hold automatic presets after a reboot during an advanced trial. Expose
+  command mappings and qualification separately. Extend selected Ryzen operations
+  to Granite Ridge, Dragon Range and mobile iGPU families.
+- Keep GUI and game scene writers serialized through publication. Respect
+  negative panel capability replies and guard non-gaming keyboard streams.
+- Extend DDR4, XMP and EXPO timings and clock ratios. Add cache flush phases
+  and controller/fabric evidence to memory test reports.
+
 ### Firmware recovery and Ryzen limits
 - Use the Lenovo logo descriptor and GameZone capability for normal logo and MUX operations.
   AOD restore verifies a matching backup, including product and SHA-256 on new backups.

@@ -106,15 +106,25 @@ pub(super) fn advanced(params:&Map<String,Value>, apply:bool) -> Result<Value,St
         return Ok(json!({"ok":false,"verification":"conflict","error":"Baseline changed before trial"}));
     }
     let mut trial=start(Backup::Advanced(old),Some(target.clone()))?;
+    if let Err(error)=centurion_helpers::bootguard::begin_advanced(&trial.id,name) {
+        clear()?;
+        return Err(error);
+    }
     let mut out=json!({"ok":false,"trial":trial.id,"deadline_ms":trial.deadline_ms});
     let result=if trial.expired().unwrap_or(true) {Err("Trial expired before write".into())}
-        else {target.write().and_then(|_|target.verify())};
+        else {
+            let Backup::Advanced(ref original)=trial.baseline else {unreachable!()};
+            target.write().and_then(|_|target.verify_against(original))
+        };
     if result.is_err() || trial.expired().unwrap_or(true) {
         let reason=result.err().unwrap_or_else(||"Trial expired".into());
         out["verification"]=json!(match reason.as_str() {
-            "conflict" | "mismatch" => reason.as_str(),
+            "conflict" | "mismatch" | "clamped" => reason.as_str(),
             _ => "unavailable"
         });
+        if reason=="clamped" {
+            out["classification_basis"]=json!("stable intermediate value on three reads; firmware cause inferred");
+        }
         out["error"]=json!(reason);
         restore(&mut trial,&mut out)?;
     } else {
@@ -164,6 +174,11 @@ pub(super) fn restore(trial: &mut Trial, out: &mut Value) -> Result<(), String> 
             "rollback_detail": error}),
     }
     update_after_failure(&rollback);
+        }
+    }
+    if matches!(trial.baseline,Backup::Advanced(_)) && rollback["rollback_verification"]=="verified" {
+        if let Err(error)=centurion_helpers::bootguard::finish_advanced(&trial.id) {
+            rollback=json!({"state":"unknown","rollback_verification":"guard_pending","rollback_detail":error});
         }
     }
     wlog::log("Ryzen CO trial", &format!("rollback {} {}", rollback["rollback_verification"],

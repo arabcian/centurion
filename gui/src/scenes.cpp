@@ -565,6 +565,8 @@ static QString bootId() {
 QString bootGuardReason() {
     const QJsonObject o = readObject(QStringLiteral("/var/lib/centurion/boot-guard.json"));
     if (o.value("tripped").toBool()) return o.value("reason").toString(QStringLiteral("boot presets are paused"));
+    if (o.value("advanced_trial").isObject())
+        return QStringLiteral("Advanced Ryzen trial pending verified rollback");
     // Same rule as centurion-boot-guard check: the previous boot died armed.
     if (o.value("state").toString() == QLatin1String("armed") && o.value("boot_id").toString() != bootId())
         return QStringLiteral("the previous boot did not stay up after the presets were applied");
@@ -1752,8 +1754,8 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     QString previous, oldGeneration;
     bool ownsScene = false;
     {
-        const StateLock writeLock(QStringLiteral("scene-write.lock"), true);
-        if (writeLock.contended) {
+        auto writeLock = std::make_shared<StateLock>(QStringLiteral("scene-write.lock"), true);
+        if (writeLock->contended) {
             // Process rules are sampled again by their timer. An old observation
             // must never be replayed after its expected power profile is gone.
             if (nextTrigger_ == "thermal adjustment" || nextTrigger_.startsWith("workload ")) {
@@ -1777,11 +1779,16 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             });
             return;
         }
-        if (writeLock.fd >= 0) ownsScene = beginScene(id, previous, expectedGeneration, oldGeneration);
+        if (writeLock->fd >= 0) ownsScene = beginScene(id, previous, expectedGeneration, oldGeneration);
+        if (ownsScene) transactionLock_ = std::move(writeLock);
     }
-    if (!ownsScene && !expectedGeneration.isNull()) {
+    if (!ownsScene) {
+        auto tracked=std::exchange(trackedDone_, {});
+        trackedCpuLease_=0;
         nextAuto_ = false;
         nextTrigger_.clear();
+        if (tracked) tracked(QStringLiteral("failed"),false);
+        else if (expectedGeneration.isNull()) Q_EMIT finished(s.name,false,QStringList{tr("Cannot acquire scene ownership")});
         return;
     }
     busy_ = true;
@@ -2205,7 +2212,9 @@ void SceneEngine::next() {
     const TransactionStep step = steps_.takeFirst();
     stepDisposition_.clear();
     emitStep(step.name, QStringLiteral("running"));
-    step.apply([this, step](bool ok, const QString &msg) {
+    auto completed=std::make_shared<bool>(false);
+    step.apply([this, step, completed, generation=transactionId_](bool ok, const QString &msg) {
+        if (!busy_ || generation!=transactionId_ || std::exchange(*completed,true)) return;
         ok_ &= ok;
         if (!ok && step.canTriggerRecovery) recoveryNeeded_ = true;
         QString state = ok ? QStringLiteral("returned_ok") : QStringLiteral("failed");
@@ -2226,7 +2235,11 @@ void SceneEngine::finish() {
     // the current transaction or steal its tracked completion.
     const bool gameOwns = gameTookOver_ || ((autoApply_ || trackedDone_) && (gameSessions() > 0 || gameStarting() || gameSceneActive()));
     gameTookOver_ = false;
-    const QString n = std::exchange(deferGpu_, QString());
+    QString n = std::exchange(deferGpu_, QString());
+    if (!n.isEmpty() && (!ok_ || incomplete_)) {
+        emitStep(QStringLiteral("GPU curve"),QStringLiteral("deferred_skipped"));
+        n.clear();
+    }
     const bool ruleCompletion = rulePending_ && trigger_ == QStringLiteral("automatic process rule");
     if (ruleCompletion && !gameOwns) {
         const auto live = pp::currentProfile(pp::primaryHandler());
@@ -2304,6 +2317,7 @@ void SceneEngine::finish() {
         recordBytes = QJsonDocument(record).toJson(QJsonDocument::Compact);
     }
     diagsrc::appendSavedLog(diagsrc::SavedLog::SceneTransactions, recordBytes + '\n', 512LL << 10);
+    transactionLock_.reset();
     const QString outcomeReceipt = lastOutcome_;
     auto tracked = std::exchange(trackedDone_, {});
     trackedCpuLease_ = 0;

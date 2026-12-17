@@ -60,7 +60,7 @@ fn write(v: &Value) -> Result<(), String> {
 
 /// A previous boot left the guard armed (it never reached its stable window).
 fn previous_boot_died(v: &Value, current: &str) -> bool {
-    v["state"] == "armed" && v["boot_id"].as_str().is_some_and(|b| b != current)
+    (v["state"] == "armed" || !v["advanced_trial"].is_null()) && v["boot_id"].as_str().is_some_and(|b| b != current)
 }
 
 /// Presets must be skipped: already tripped, or the previous boot died armed
@@ -70,6 +70,9 @@ pub fn should_skip() -> Option<String> {
     let Some(v) = load() else { return Some(DAMAGED.to_owned()) };
     if v["tripped"] == true {
         return Some(v["reason"].as_str().unwrap_or("boot presets are paused").to_owned());
+    }
+    if !v["advanced_trial"].is_null() {
+        return Some("An advanced Ryzen trial has not been restored and verified".into());
     }
     if previous_boot_died(&v, &boot_id()) {
         return Some("the previous boot did not stay up after the presets were applied".into());
@@ -81,6 +84,31 @@ fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs
 
 fn damaged_state() -> Value {
     json!({"state": "paused", "tripped": true, "tripped_at": now(), "reason": DAMAGED})
+}
+
+/// Persist independently of the tmpfs rollback journal and the startup window.
+/// A reboot during a trial holds automatic writes until the user reviews it.
+pub fn begin_advanced(id:&str,feature:&str)->Result<(),String> {
+    let _lock=crate::helper_lock("boot-guard")?;
+    let cur=boot_id();
+    if cur.is_empty() {return Err("No boot ID".into())}
+    if let Some(why)=should_skip() {return Err(why)}
+    let mut v=load().ok_or(DAMAGED)?;
+    if !v["advanced_trial"].is_null() {return Err("Unresolved advanced trial".into())}
+    v["boot_id"]=json!(cur);
+    v["advanced_trial"]=json!({"id":id,"feature":feature,"started":now()});
+    write(&v)
+}
+
+pub fn finish_advanced(id:&str)->Result<(),String> {
+    let _lock=crate::helper_lock("boot-guard")?;
+    let mut v=load().ok_or(DAMAGED)?;
+    if v["advanced_trial"].is_null() {return Ok(())}
+    if v["advanced_trial"]["id"]!=id || v["boot_id"]!=boot_id() {
+        return Err("Advanced trial ownership changed".into())
+    }
+    v["advanced_trial"]=Value::Null;
+    write(&v)
 }
 
 /// Start of a boot: trips the guard if the previous boot died armed, else arms
@@ -99,6 +127,9 @@ pub fn arm() -> Result<Value, String> {
             "the previous boot ended within {} minutes of applying the boot presets without a clean shutdown \
              (crash, hang or forced power-off) — an unstable undervolt or curve is the usual cause",
             WINDOW_SECS / 60));
+    }
+    if !v["advanced_trial"].is_null() {
+        v["reason"]=json!("Reboot during an advanced Ryzen trial. Review firmware settings before resuming presets.");
     }
     v["boot_id"] = json!(cur);
     v["state"] = json!(if v["tripped"] == true { "paused" } else { "armed" });
@@ -142,6 +173,14 @@ pub fn reset() -> Result<Value, String> {
     let mut v = read();
     let cur = boot_id();
     if cur.is_empty() { return Err("no boot_id".into()); }
+    if !v["advanced_trial"].is_null() {
+        if v["boot_id"]==cur && v["tripped"]!=true {
+            return Err("Restore the active advanced trial before clearing its guard".into())
+        }
+        v["advanced_trial"]=Value::Null;
+        v["state"]=json!("ok");
+        v["boot_id"]=json!(cur);
+    }
     v["tripped"] = json!(false);
     v["reason"] = Value::Null;
     v["tripped_at"] = Value::Null;
@@ -154,6 +193,12 @@ pub fn reset() -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn advanced_marker_outlives_boot_window() {
+        let v=json!({"state":"ok","boot_id":"a","advanced_trial":{"id":"x"}});
+        assert!(previous_boot_died(&v,"b"));
+        assert!(!previous_boot_died(&v,"a"));
+    }
     #[test]
     fn died_detection() {
         assert!(previous_boot_died(&json!({"state": "armed", "boot_id": "a"}), "b"));
