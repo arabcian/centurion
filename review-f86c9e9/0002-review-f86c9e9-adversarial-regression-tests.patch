@@ -1,0 +1,329 @@
+From 1e523501f47ed9782b277169d0e482058cbb60ee Mon Sep 17 00:00:00 2001
+From: review <review@localhost>
+Date: Thu, 17 Dec 2026 06:33:33 +0000
+Subject: [PATCH 2/2] review(f86c9e9): adversarial regression tests
+
+---
+ crates/centurion-helpers/src/fan_table.rs    | 32 +++++++
+ crates/centurion-helpers/src/lib.rs          | 17 ++++
+ crates/centurion-helpers/src/machine.rs      | 55 +++++++++++
+ crates/centurion-helpers/src/smu/advanced.rs | 46 +++++++++
+ gui/tests/co_walk_refine_native_test.py      | 98 ++++++++++++++++++++
+ gui/tests/memtest_test.cpp                   | 15 +++
+ 6 files changed, 263 insertions(+)
+ create mode 100644 gui/tests/co_walk_refine_native_test.py
+
+diff --git a/crates/centurion-helpers/src/fan_table.rs b/crates/centurion-helpers/src/fan_table.rs
+index 339255f..74c5a11 100644
+--- a/crates/centurion-helpers/src/fan_table.rs
++++ b/crates/centurion-helpers/src/fan_table.rs
+@@ -317,3 +317,35 @@ mod tests {
+         assert_eq!((0..10).map(|i| b[4 + 4 * i]).collect::<Vec<_>>(), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+     }
+ }
++
++#[cfg(test)]
++mod review_f86c9e9 {
++    use super::*;
++    #[test]
++    fn write_error_restores() {
++        let mut writes = Vec::new();
++        let mut fail = true;
++        let e = write_checked(&[5;10], &[6;10], |v| { writes.push(v.to_vec()); if std::mem::take(&mut fail) { Err("EIO".into()) } else { Ok(()) } },
++            || Ok(vec![5;10])).unwrap_err();
++        assert_eq!(writes, vec![vec![6;10], vec![5;10]]);
++        assert!(e.contains("previous table restored"), "{e}");
++    }
++    #[test]
++    fn failed_restore_never_reported_as_success() {
++        let e = write_checked(&[5;10], &[6;10], |_| Ok(()), || Err("lost".into())).unwrap_err();
++        assert!(e.contains("could NOT restore"), "{e}");
++        let mut n = 0;
++        let e = write_checked(&[5;10], &[6;10], |_| Ok(()), || { n += 1; if n == 1 { Ok(vec![7;10]) } else { Err("lost after rollback".into()) } }).unwrap_err();
++        assert!(e.contains("could NOT restore"), "{e}");
++    }
++    #[test]
++    fn partial_table_is_failure() {
++        let mut back = vec![6;10]; back[9] = 5;
++        let e = write_checked(&[5;10], &[6;10], |_| Ok(()), { let mut r = vec![Ok(back), Ok(vec![5;10])].into_iter(); move || r.next().unwrap() }).unwrap_err();
++        assert!(e.contains("previous table restored"));
++    }
++    #[test]
++    fn tail_floors_enforced() {
++        assert!(validate(&[1,1,1,1,1,1,1,1,1,1]).is_err());
++    }
++}
+diff --git a/crates/centurion-helpers/src/lib.rs b/crates/centurion-helpers/src/lib.rs
+index 0dec6fd..821bd33 100644
+--- a/crates/centurion-helpers/src/lib.rs
++++ b/crates/centurion-helpers/src/lib.rs
+@@ -560,3 +560,20 @@ mod tests {
+         assert!(!trusted_path(Path::new("/nonexistent/centurion")));
+     }
+ }
++
++#[cfg(test)]
++mod review_f86c9e9 {
++    /// Dynamic Boost floor/ceiling are not in FW_PL_CHAINS: raising both writes the
++    /// floor first (request order), producing floor > ceiling in between.
++    #[test]
++    fn boost_interval_intermediate_order() {
++        let (down, up) = ("gpu_nv_cpu_boost", "gpu_nv_ppab");
++        for items in [[(down, Some(5), 15), (up, Some(10), 20)], [(down, Some(15), 5), (up, Some(20), 10)]] {
++            let mut v = [items[0].1.unwrap(), items[1].1.unwrap()];
++            for i in super::fw_write_order(&items) {
++                v[i] = items[i].2;
++                assert!(v[0] <= v[1], "intermediate floor {} > ceiling {} for {items:?}", v[0], v[1]);
++            }
++        }
++    }
++}
+diff --git a/crates/centurion-helpers/src/machine.rs b/crates/centurion-helpers/src/machine.rs
+index 5c68d6f..81c00b0 100644
+--- a/crates/centurion-helpers/src/machine.rs
++++ b/crates/centurion-helpers/src/machine.rs
+@@ -497,3 +497,58 @@ pub fn policy() -> serde_json::Value {
+         "platform_profiles":profiles,"handlers":handlers,"wmi":wmi,
+         "thermal_drivers":thermal_drivers})
+ }
++
++#[cfg(test)]
++mod review_f86c9e9 {
++    use super::*;
++    struct Dir(std::path::PathBuf);
++    impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
++    fn dmi(vendor: &str, name: &str, version: &str, family: &str) -> Dir {
++        use std::sync::atomic::{AtomicU32, Ordering};
++        static N: AtomicU32 = AtomicU32::new(0);
++        let p = std::env::temp_dir().join(format!("centurion-review-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
++        std::fs::create_dir_all(&p).unwrap();
++        for (f, v) in [("sys_vendor", vendor), ("product_name", name), ("product_version", version), ("product_family", family)] {
++            std::fs::write(p.join(f), format!("{v}\n")).unwrap();
++        }
++        Dir(p)
++    }
++    fn writable(d: &Dir) -> bool { check_at(&d.0).is_ok() && known_at(&d.0) }
++
++    #[test]
++    fn foreign_vendor_refused() {
++        assert!(!writable(&dmi("ASUSTeK", "83RU", "Legion Pro 7 16AFR10H", "Legion Pro 7 16AFR10H")));
++    }
++    #[test]
++    fn target_83ru_known() {
++        assert!(writable(&dmi("LENOVO", "83RU", "Legion Pro 7 16AFR10H", "Legion Pro 7 16AFR10H")));
++    }
++    #[test]
++    fn cn_names_known() {
++        for n in ["Y9000P IAX10", "R9000K", "Lenovo GeekPro G5000"] {
++            assert!(writable(&dmi("LENOVO", "ZZZZ", n, "")), "{n}");
++        }
++        assert!(!writable(&dmi("LENOVO", "ZZZZ", "XY9000", "")));
++    }
++    #[test]
++    fn ten_additional_models_by_type() {
++        let models: Vec<_> = ADDITIONAL_MODELS.lines().filter_map(|l| l.strip_prefix("MODEL(\"")?.strip_suffix("\")")?.split_once("\", \"")).collect();
++        assert_eq!(models.len(), 10);
++        for (mt, name) in models {
++            assert!(writable(&dmi("LENOVO", mt, "", "")), "{mt}");
++            assert!(writable(&dmi("LENOVO", "ZZZZ", name, "")), "{name}");
++        }
++    }
++    #[test]
++    fn non_gaming_ideapad_slim_refused() {
++        assert!(!writable(&dmi("LENOVO", "83E6", "IdeaPad Slim 3 15IRU8", "IdeaPad Slim 3 15IRU8")));
++        assert!(!writable(&dmi("LENOVO", "21KC", "ThinkPad X1 Carbon Gen 12", "ThinkPad X1")));
++    }
++    /// Observed behaviour, reported: a ThinkBook machine type with a Legion marketing
++    /// name is accepted; the mismatch between DMI fields is not detected.
++    #[test]
++    fn mismatched_dmi_fields_accepted() {
++        assert!(writable(&dmi("LENOVO", "21J8", "Legion 5 15ACH6", "Legion 5")));
++        assert!(writable(&dmi("LENOVO", "83RU", "ThinkBook 16p G4 IRH", "")));
++    }
++}
+diff --git a/crates/centurion-helpers/src/smu/advanced.rs b/crates/centurion-helpers/src/smu/advanced.rs
+index ca93a52..eaecea8 100644
+--- a/crates/centurion-helpers/src/smu/advanced.rs
++++ b/crates/centurion-helpers/src/smu/advanced.rs
+@@ -132,3 +132,49 @@ mod tests {
+         assert!(serde_json::from_str::<super::Setting>(r#"{"shaper":[[0,0,0]]}"#).is_err());
+     }
+ }
++
++#[cfg(test)]
++mod review_f86c9e9 {
++    use super::Setting::{self, *};
++    #[test]
++    fn shaper_bounds() {
++        let base = [[0i8;3];5];
++        let with = |r: usize, c: usize, v: i8| { let mut m = base; m[r][c] = v; Shaper(m) };
++        assert!(with(0,0,-5).allowed(&Shaper(base)));
++        assert!(!with(0,0,-6).allowed(&Shaper(base)), "step > 5");
++        assert!(!with(0,0,1).allowed(&Shaper(base)), "positive change");
++        let mut deep = base; deep[2][1] = -18;
++        let mut deeper = deep; deeper[2][1] = -20;
++        assert!(Shaper(deeper).allowed(&Shaper(deep)));
++        deeper[2][1] = -21;
++        assert!(!Shaper(deeper).allowed(&Shaper(deep)), "below -20");
++        // Unchanged cells outside the trial window stay allowed.
++        let mut odd = base; odd[4][2] = 25;
++        let mut next = odd; next[0][0] = -3;
++        assert!(Shaper(next).allowed(&Shaper(odd)));
++        // Moving an out-of-window cell back towards the window is refused.
++        let mut low = base; low[1][1] = -30;
++        let mut up = low; up[1][1] = -25;
++        assert!(!Shaper(up).allowed(&Shaper(low)));
++    }
++    #[test]
++    fn igpu_and_fmax_bounds() {
++        assert!(Igpu(-15).allowed(&Igpu(-10)));
++        assert!(!Igpu(-16).allowed(&Igpu(-11)));
++        assert!(!Igpu(1).allowed(&Igpu(0)));
++        assert!(Fmax(4700).allowed(&Fmax(5000)));
++        assert!(!Fmax(4699).allowed(&Fmax(5000)));
++        assert!(Fmax(5000).allowed(&Fmax(5000)));
++        assert!(!Fmax(999).allowed(&Fmax(1200)), "below valid range");
++        assert!(!Fmax(5000).allowed(&Igpu(0)));
++    }
++    #[test]
++    fn json_shapes() {
++        assert!(serde_json::from_str::<Setting>(r#"{"shaper":[[0,0,0],[0,0,0],[0,0,0],[0,0,0]]}"#).is_err());
++        assert!(serde_json::from_str::<Setting>(r#"{"shaper":[[0,0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]]}"#).is_err());
++        assert!(serde_json::from_str::<Setting>(r#"{"igpu":70000}"#).is_err());
++        assert!(serde_json::from_str::<Setting>(r#"{"fmax":-1}"#).is_err());
++        assert!(serde_json::from_str::<Setting>(r#"{"igpu":"-5"}"#).is_err());
++        assert!(serde_json::from_str::<Setting>(r#"{"shaper":[[-200,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]]}"#).is_err());
++    }
++}
+diff --git a/gui/tests/co_walk_refine_native_test.py b/gui/tests/co_walk_refine_native_test.py
+new file mode 100644
+index 0000000..222c002
+--- /dev/null
++++ b/gui/tests/co_walk_refine_native_test.py
+@@ -0,0 +1,98 @@
++#!/usr/bin/env python3
++"""Native C++ tests of the actual per-core search candidate implementation (without Qt).
++
++`Tuning`, `Walk` and `coreCandidate()` are taken from costrategy.h / costrategy.cpp as they are, so
++the test cannot drift from the code. It checks the per-core rules: every start, step, limit and
++stability threshold; the first failure after a pass ends the core; a failed start climbs back
++towards stock; nothing is probed twice, past the limit or at/below a known failure; the result is
++never an unstable value and is within one step of the threshold (exact with a step of 1).
++"""
++from pathlib import Path
++import re
++import shutil
++import subprocess
++import tempfile
++
++root = Path(__file__).resolve().parents[1]
++source = (root / 'src/costrategy.cpp').read_text()
++header = (root / 'src/costrategy.h').read_text()
++function = re.search(r'int Search::Walk::coreCandidate\(int limit, Tuning tuning\) const \{.*?\n\}', source, re.S)
++tuning = re.search(r'struct Tuning \{.*?\n\};', header, re.S)
++walk = re.search(r'    struct Walk \{.*?\n    \};', header, re.S)
++assert function and tuning and walk, 'native test could not locate current search implementation'
++# The simulation below mirrors Search::report() (Stage::PerCore) and setStart(); fail if they change.
++for fragment in ['if (w.up) { w.done = !tuning_.refine || w.pass <= w.floor + 1; if (!w.done) w.up = false; }', 'w.floor = std::max(w.floor, cand_);',
++                 'if (w.pass < 0) w.done = !tuning_.refine || w.pass <= w.floor + 1;\n            else w.up = true;',
++                 'per_[i].start = std::clamp(value, limit_, 0);', 'all_.floor = std::clamp(limit_, -50, -1) - 1;', 'per_.append(Walk{0, all_.floor, true, false, false});']:
++    assert fragment in source, f'costrategy.cpp changed: {fragment!r}'
++compiler = shutil.which('g++')
++if compiler is None:
++    print('SKIP: g++ not installed')
++    raise SystemExit(0)
++
++code = '#include <algorithm>\n#include <cassert>\n#include <cstdio>\n#include <set>\n' + tuning.group() + '''
++struct Search {
++''' + walk.group() + '''
++};
++''' + function.group() + r'''
++// Search::report(), per-core stage.
++static bool REFINE = false;
++static void report(Search::Walk &w, int cand, bool pass) {
++    w.seeded = true;
++    if (pass) { w.pass = cand; if (w.up) { w.done = !REFINE || w.pass <= w.floor + 1; if (!w.done) w.up = false; } }
++    else { w.floor = std::max(w.floor, cand); if (w.pass < 0) w.done = !REFINE || w.pass <= w.floor + 1; else w.up = true; }
++}
++
++int main() {
++    long cases = 0, probes = 0;
++    int maxProbes = 0;
++    for (int refine = 0; refine <= 1; ++refine)
++    for (int step = 1; step <= 10; ++step) {
++        REFINE = refine;
++        const Tuning t{-5, step, refine != 0};
++        assert(t.valid());
++        for (int limit = -50; limit <= -5; ++limit)
++            for (int start = limit; start <= 0; ++start)
++                for (int stable = limit; stable <= 0; ++stable) {
++                    Search::Walk w{0, limit - 1, true, false, false};
++                    w.start = std::clamp(start, limit, 0);
++                    std::set<int> seen;
++                    int n = 0;
++                    for (;;) {
++                        const int c = w.coreCandidate(limit, t);
++                        if (c > 0) { w.done = true; break; }
++                        if (n == 0) assert(c == (start < 0 ? start : std::max(-step, limit)));
++                        assert(c < 0 && c >= limit && c > w.floor && c < w.pass);
++                        assert(seen.insert(c).second && "a value was probed twice");
++                        report(w, c, c >= stable);
++                        ++n;
++                        assert(n < 70);
++                        if (w.done) break;
++                    }
++                    // Never an unstable value; within one step of the threshold (exact with a step of 1).
++                    assert(w.pass >= stable && w.pass < stable + step);
++                    if (step == 1 || refine) assert(w.pass == stable);
++                    ++cases; probes += n; maxProbes = std::max(maxProbes, n);
++                }
++    }
++    REFINE = false;
++    {
++        // A tuning change during the run only affects the next candidate.
++        Search::Walk w{0, -51, true, false, false};
++        w.start = -15;
++        assert(w.coreCandidate(-50, {-5, 5}) == -15);
++        report(w, -15, true);
++        assert(w.coreCandidate(-50, {-5, 5}) == -20);
++        assert(w.coreCandidate(-50, {-5, 9}) == -24);
++        report(w, -24, false);  // first failure after a pass: done, result -15
++        assert(w.done && w.pass == -15 && w.coreCandidate(-50, {-5, 1}) > 0);
++    }
++    std::printf("PASS: %ld native per-core walks, %ld probes, max %d probes/core\n", cases, probes, maxProbes);
++}
++'''
++with tempfile.TemporaryDirectory(prefix='centurion-co-walk-') as tmp:
++    src = Path(tmp) / 'test.cpp'
++    exe = Path(tmp) / 'test'
++    src.write_text(code)
++    subprocess.run([compiler, '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror', str(src), '-o', str(exe)], check=True)
++    subprocess.run([str(exe)], check=True)
+diff --git a/gui/tests/memtest_test.cpp b/gui/tests/memtest_test.cpp
+index 5387d30..e062254 100644
+--- a/gui/tests/memtest_test.cpp
++++ b/gui/tests/memtest_test.cpp
+@@ -66,5 +66,20 @@ int main(int argc, char **argv) {
+     CHECK(all.size() == KEEP && all.first().toObject().value("t").toInt() == 3 && all.last().toObject().value("t").toInt() == KEEP + 2);
+ 
+     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
++    // Review f86c9e9: built-in DRAM pattern test.
++    {
++        Plan b = plan(Tool::Builtin, 20 * 1024 * 1024, 50, 60, 8 << 20);
++        CHECK(b.error.isEmpty() && b.mib == 8192 && b.args == (QStringList{"dram", "8192", "60"}));
++        CHECK(plan(Tool::Builtin, 120 * 1024, 90, 60, -1).error == QLatin1String("memory"));  // 108 MiB by percent, but half of available = 60 MiB < MIN_MIB
++        Run ok; feed(ok, Tool::Builtin, QStringLiteral("Status: PASS (4 sweeps)"));
++        CHECK(verdict(ok, Tool::Builtin, 0, false, false, false, 0) == Verdict::Pass);
++        CHECK(verdict(ok, Tool::Builtin, 0, false, false, true, 0) == Verdict::Incomplete);   // cancelled
++        CHECK(verdict(ok, Tool::Builtin, 0, false, false, false, 1) == Verdict::Fail);        // MCE
++        Run none;  // missing PASS line
++        CHECK(verdict(none, Tool::Builtin, 0, false, false, false, 0) == Verdict::Incomplete);
++        CHECK(verdict(none, Tool::Builtin, 0, false, true, false, 0) == Verdict::Incomplete); // stopped at deadline
++        Run bad; feed(bad, Tool::Builtin, QStringLiteral("Hardware Error: word 12, pass 3"));
++        CHECK(bad.errors == 1 && verdict(bad, Tool::Builtin, 1, false, false, false, 0) == Verdict::Fail);
++    }
+     return failures ? 1 : 0;
+ }
+-- 
+2.43.0
+
