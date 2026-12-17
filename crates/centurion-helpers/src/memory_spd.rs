@@ -34,7 +34,31 @@ fn cycles(t_ps: u32, tck_ps: u32) -> u32 {
     ((t_ps as u64 * 1000 / tck_ps as u64 + 974) / 1000) as u32
 }
 
+fn xmp_header(b: &[u8], offset: usize) -> Value {
+    let Some(h) = b.get(offset..offset+4) else { return Value::Null };
+    if h[..2] != [0x0c,0x4a] { return Value::Null; }
+    json!({"revision":format!("{}.{}",h[3] >> 4,h[3] & 15),"flags":h[2],"offset":offset})
+}
+
+fn ddr4(b: &[u8]) -> Result<Value,String> {
+    if b.len() < 352 || b[17] & 15 != 0 { return Err("short DDR4 SPD or unknown timebase".into()); }
+    let ps = |m: u8, fine: usize| i32::from(m)*125 + i32::from(b[fine] as i8);
+    let tck = ps(b[18],125);
+    if !(250..=5000).contains(&tck) { return Err("invalid DDR4 tCK".into()); }
+    let t = |n: i32| if n <= 0 { Value::Null } else { json!({"ns":n as f64/1000.0,"clk":cycles(n as u32,tck as u32)}) };
+    let rfc = |i: usize| u16::from_le_bytes([b[i],b[i+1]]) as f64 / 8.0;
+    let form = match b[3]&15 {1=>"RDIMM",2=>"UDIMM",3=>"SODIMM",4=>"LRDIMM",_=>"?"};
+    Ok(json!({"type":"DDR4","form":form,"manufacturer":maker(b[320],b[321]),
+        "manufacturer_id":format!("{:02X}{:02X}", b[320]&127,b[321]),"dram_manufacturer":maker(b[350],b[351]),
+        "part":String::from_utf8_lossy(&b[329..349]).trim(),"tck_ps":tck,"speed_mts":2_000_000/tck,
+        "tAA":t(ps(b[24],123)),"tRCD":t(ps(b[25],122)),"tRP":t(ps(b[26],121)),
+        "tRAS":t(((i32::from(b[27]&15)<<8)+i32::from(b[28]))*125),
+        "tRC":t(((i32::from(b[27]>>4)<<8)+i32::from(b[29]))*125+i32::from(b[120] as i8)),
+        "tRFC1_ns":rfc(30),"tRFC2_ns":rfc(32),"xmp":xmp_header(b,384)}))
+}
+
 pub fn decode(b: &[u8]) -> Result<Value, String> {
+    if b.get(2) == Some(&0x0c) { return ddr4(b); }
     // Highest byte used below is 553 (DRAM manufacturer ID).
     if b.len() < 554 { return Err(format!("SPD too short ({} bytes)", b.len())); }
     if b[2] != 0x12 { return Err(format!("not DDR5 SPD (type byte {:#04x})", b[2])); }
@@ -47,7 +71,8 @@ pub fn decode(b: &[u8]) -> Result<Value, String> {
     let t = |o: usize| { let ps = w(o); json!({"ns": ps as f64 / 1000.0, "clk": cycles(ps, tck)}) };
     let expo = b.len() >= 0x344 && &b[0x340..0x344] == b"EXPO";
     Ok(json!({
-        "form": form,
+        "type":"DDR5", "form": form,"xmp":xmp_header(b,640),
+        "expo_header":if expo { b.get(0x344..0x348) } else { None },
         "die_density_gbit": die_gb,
         "manufacturer": maker(b[512], b[513]),
         "manufacturer_id": format!("{:02X}{:02X}", b[512] & 0x7F, b[513]),
@@ -65,7 +90,8 @@ pub fn read_all() -> Value {
     if !Path::new(DRV).is_dir() { modprobe("spd5118"); }
     let mut mods = Vec::new();
     let mut errs = Vec::new();
-    if let Ok(rd) = fs::read_dir(DRV) {
+    for driver in [DRV,"/sys/bus/i2c/drivers/ee1004"] {
+        let Ok(rd) = fs::read_dir(driver) else { continue };
         let mut devs: Vec<_> = rd.filter_map(|e| e.ok()).map(|e| e.path())
             .filter(|p| p.join("eeprom").is_file()).collect();
         devs.sort();
@@ -79,7 +105,7 @@ pub fn read_all() -> Value {
     }
     if mods.is_empty() {
         let why = if errs.is_empty() {
-            "no DDR5 SPD found — needs the spd5118 driver and a scanned SMBus (i2c_piix4 / i2c_i801)".to_string()
+            "no SPD found — needs spd5118 or ee1004 and a scanned SMBus (i2c_piix4 / i2c_i801)".to_string()
         } else { errs.join("; ") };
         return json!({"ok": false, "error": why});
     }
@@ -89,6 +115,17 @@ pub fn read_all() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ddr4_fine_time_and_xmp() {
+        let mut b = [0u8;512];
+        b[2]=12; b[18]=7; b[125]=(-42i8) as u8;
+        b[384..388].copy_from_slice(&[12,74,1,32]);
+        let v=decode(&b).unwrap();
+        assert_eq!(v["tck_ps"],833);
+        assert_eq!(v["xmp"]["revision"],"2.0");
+        assert!(decode(&b[..351]).is_err());
+        assert!(decode(&b[..352]).unwrap()["xmp"].is_null());
+    }
     #[test]
     fn decodes_5600_cl46() {
         let mut b = vec![0u8; 1024];
@@ -232,7 +269,8 @@ pub fn read_everything() -> Value {
         v["spd_error"] = v["error"].take();
         v.as_object_mut().map(|o| o.remove("error"));
     }
-    match read_umc() {
+    let ddr4 = v["modules"].as_array().is_some_and(|a| a.iter().any(|m| m["type"] == "DDR4"));
+    match if ddr4 { Err("DDR4: DDR5 UMC decoder disabled".to_owned()) } else { read_umc() } {
         Ok(u) => v["umc"] = u,
         Err(e) => v["umc_error"] = json!(e),
     }
@@ -347,9 +385,9 @@ mod aod_range_tests {
 const AOD_VERIFIED_BIOS: &[&str] = &["SMCN19WW", "SMCN20WW"];
 
 fn aod_supported() -> Result<(), String> {
-    let model = format!("{} {}", dmi("product_version"), dmi("product_family"));
+
     let bios = dmi("bios_version");
-    if !model.contains("16AFR10H") || !AOD_VERIFIED_BIOS.iter().any(|v| bios.starts_with(v)) {
+    if !crate::machine::verified_firmware() {
         return Err(format!("editing is only mapped for Legion Pro 7 16AFR10H with BIOS {} (this one: {}); \
             this machine is view-only", AOD_VERIFIED_BIOS.join(" / "), if bios.is_empty() { "unknown" } else { &bios }));
     }
@@ -434,7 +472,7 @@ fn safe_floor(name: &str, spd: &[Value], live: &Value) -> Option<u64> {
 }
 
 fn spd_modules() -> Vec<Value> {
-    read_all()["modules"].as_array().cloned().unwrap_or_default()
+    read_all()["modules"].as_array().into_iter().flatten().filter(|m| m["type"] == "DDR5").cloned().collect()
 }
 
 const PROT_VAR: &str = "/sys/firmware/efi/efivars/AmdVariableProtection-408f573d-65ee-49ed-8bc5-5a32bbeae745";
@@ -443,6 +481,29 @@ const PROT_VAR: &str = "/sys/firmware/efi/efivars/AmdVariableProtection-408f573d
 /// BIOS option is enabled; any non-zero is treated as "protected".
 fn protection() -> Option<bool> {
     fs::read(PROT_VAR).ok().filter(|b| b.len() >= 5).map(|b| b[4] != 0)
+}
+
+// Inventory only. AML names are hints, never callable paths or evidence
+// that the efivar layout matches. Do not evaluate AML or return raw tables.
+pub fn discover_aod() -> Value {
+    use std::io::Read;
+    let mut hints = Vec::new();
+    let mut remaining = 16usize * 1024 * 1024;
+    for entry in fs::read_dir("/sys/firmware/acpi/tables").into_iter().flatten().filter_map(Result::ok).take(256) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name != "DSDT" && !name.starts_with("SSDT") { continue; }
+        let Ok(file) = fs::File::open(entry.path()) else { continue };
+        let mut data = Vec::new();
+        if file.take(remaining.min(4194304) as u64).read_to_end(&mut data).is_err() { continue; }
+        remaining -= data.len();
+        for tag in ["AOD_", "_AOD", "AOD0", "AOD1", "AodSetup"] {
+            if data.windows(tag.len()).any(|w| w == tag.as_bytes()) { hints.push(json!({"table":name,"tag":tag})); }
+        }
+        if remaining == 0 { break; }
+    }
+    let mapped = aod_supported().is_ok() && aod_load().is_ok_and(|b| aod_verify(&b).is_ok());
+    let fields: Vec<_> = AOD_FIELDS.iter().filter(|_| mapped).map(|&(n,_,lo,hi)| json!({"name":n,"min":lo,"max":hi})).collect();
+    json!({"aml_hints":hints,"variable_present":Path::new(AOD_VAR).exists(),"mapped":mapped,"parameters":fields})
 }
 
 pub fn aod_get() -> Value {

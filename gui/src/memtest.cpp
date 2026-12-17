@@ -14,6 +14,7 @@ QString toolName(Tool t) {
     switch (t) {
     case Tool::Stressapptest: return QStringLiteral("stressapptest");
     case Tool::Memtester: return QStringLiteral("memtester");
+    case Tool::Builtin: return QStringLiteral("centurion-cpustress");
     case Tool::None: break;
     }
     return {};
@@ -34,7 +35,11 @@ Plan plan(Tool t, qint64 availKib, int percent, int seconds, qint64 memlockBytes
     }
     if (t == Tool::None) { p.error = QStringLiteral("no tool"); return p; }
     if (p.mib < MIN_MIB) { p.error = p.clamped ? QStringLiteral("memlock") : QStringLiteral("memory"); return p; }
-    if (t == Tool::Stressapptest)
+    if (t == Tool::Builtin) {
+        p.mib = std::min<qint64>(p.mib, std::min<qint64>(8192, availKib / 2048));
+        if (p.mib < MIN_MIB) { p.error = QStringLiteral("memory"); return p; }
+        p.args = {QStringLiteral("dram"), QString::number(p.mib), QString::number(seconds)};
+    } else if (t == Tool::Stressapptest)
         p.args = {QStringLiteral("-M"), QString::number(p.mib), QStringLiteral("-s"), QString::number(seconds)};
     else
         p.args = {QString::number(p.mib) + QLatin1Char('M')};  // no loop count: runs until stopped at the deadline
@@ -59,7 +64,7 @@ Verdict verdict(const Run &r, Tool t, int exitCode, bool crashed, bool stopped, 
     if (r.errors > 0 || r.statusFail || mce > 0) return Verdict::Fail;
     if (t == Tool::Memtester && !crashed && (exitCode & 0x06)) return Verdict::Fail;  // address-line / test failure bits
     if (cancelled) return Verdict::Incomplete;
-    if (t == Tool::Stressapptest) return !crashed && exitCode == 0 && r.statusPass ? Verdict::Pass : Verdict::Incomplete;
+    if (t == Tool::Stressapptest || t == Tool::Builtin) return !crashed && exitCode == 0 && r.statusPass ? Verdict::Pass : Verdict::Incomplete;
     return stopped || (!crashed && exitCode == 0) ? Verdict::Pass : Verdict::Incomplete;
 }
 

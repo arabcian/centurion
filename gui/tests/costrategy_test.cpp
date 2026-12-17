@@ -154,6 +154,16 @@ int main(int argc, char **argv) {
         CHECK(s.next()->perCore.first() == std::max(-15, limit));
     }
 
+    // Recover the single-point boundaries on both sides of a coarse start.
+    {
+        Search s(Mode::PerCore, Level::Fast, -40, cpu(4), Tuning{-5, 7, true});
+        startAll(s, -18);
+        Sim sim{stable};
+        const auto result = runAll(s,sim);
+        CHECK(result.size() == stable.size());
+        if (result.size() == stable.size()) CHECK(byCpu(s,result) == stable);
+    }
+
     // Manual starting offset and step; a step change applies to future trials only.
     {
         Search s(Mode::PerCore, Level::Fast, -40, cpu(2), Tuning{-5, 7});

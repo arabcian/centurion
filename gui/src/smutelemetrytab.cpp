@@ -508,6 +508,7 @@ SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
         {QStringLiteral("MCLK (MHz)"), clock("mclk"), 0},
         {tr("Memory (MT/s)"), clock("mclk"), 0, {}, 2},
         {QStringLiteral("UCLK / MCLK"), {"ratios.uclk_mclk", "ratios.uclk_mclk_avg"}, 3},
+        {QStringLiteral("FCLK / UCLK"), {"ratios.fclk_uclk", "ratios.fclk_uclk_avg"}, 3},
         {QStringLiteral("FCLK / MCLK"), {"ratios.fclk_mclk", "ratios.fclk_mclk_avg"}, 3},
         {QStringLiteral("iGPU (MHz)"), {QStringLiteral("igpu.clock"), {}}, 0, gnrSingle},
     });
@@ -941,6 +942,10 @@ void SmuTelemetryTab::render() {
     for (const auto *suffix : {"", "_avg"}) {
         const auto mclk = lookup(sample, QStringLiteral("clocks.mclk") + suffix);
         if (!mclk.isDouble() || mclk.toDouble() <= 0) continue;
+        const auto uclk = lookup(sample, QStringLiteral("clocks.uclk") + suffix);
+        const auto fclk = lookup(sample, QStringLiteral("clocks.fclk") + suffix);
+        if (uclk.toDouble() > 0 && fclk.toDouble() > 0)
+            ratios.insert(QStringLiteral("fclk_uclk") + suffix, fclk.toDouble() / uclk.toDouble());
         for (const auto *clockName : {"uclk", "fclk"}) {
             const auto value = lookup(sample, QStringLiteral("clocks.") + clockName + suffix);
             if (value.isDouble() && value.toDouble() > 0)

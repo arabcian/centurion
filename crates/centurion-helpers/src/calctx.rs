@@ -21,6 +21,17 @@ use std::process::{Command, Stdio};
 pub const CO_STATE: &str = "/run/centurion/co-state.json";
 /// The CO helper and calibration take this lock before arming a trial or a hold.
 pub const CO_LOCK: &str = "ryzen-co-helper";
+
+/// Preserve the existing CO lock inode and acquisition order used by
+/// calibration and the rollback worker. Never hold this across user input.
+pub fn hardware_lock() -> Result<std::fs::File,String> {
+    let lock = crate::helper_lock(CO_LOCK)?;
+    match std::fs::symlink_metadata(CO_TRIAL) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(lock),
+        Err(e) => Err(format!("Cannot verify CO trial state: {e}")),
+        Ok(_) => Err("Finish or revert the active Ryzen CO trial first".into()),
+    }
+}
 pub const CO_TRIAL: &str = "/run/centurion/ryzen-co-trial.json";
 /// Last Ryzen CO write whose live readback did not verify; the desktop session notifies it.
 pub const CO_VERIFY_ALERT: &str = "/run/centurion/ryzen-co-verify-alert.json";

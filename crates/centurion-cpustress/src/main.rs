@@ -350,8 +350,50 @@ fn info() -> i32 {
     0
 }
 
+// A bounded unprivileged memory check. Pattern depends on the word address
+// and pass, with a complementary pass to exercise both bit polarities.
+fn dram(args: &[String]) -> Result<(), String> {
+    if args.len() != 2 { return Err("dram <MiB> <seconds>".into()); }
+    let mib = args[0].parse::<usize>().map_err(|_| "invalid MiB")?;
+    let seconds = args[1].parse::<u64>().map_err(|_| "invalid duration")?;
+    let info = std::fs::read_to_string("/proc/meminfo").map_err(|e| e.to_string())?;
+    let available = info.lines().find_map(|s| s.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<usize>().ok())
+        .ok_or("MemAvailable missing")?;
+    if !(1..=8192).contains(&mib) || mib > available / 2048 || !(1..=86400).contains(&seconds) {
+        return Err("outside DRAM memory or time budget".into());
+    }
+    let words = mib * 131072;
+    let mut data = Vec::<u64>::new();
+    data.try_reserve_exact(words).map_err(|e| e.to_string())?;
+    data.resize(words, 0);
+    let start = std::time::Instant::now();
+    let mut pass = 0u64;
+    loop {
+        let seed = (pass / 2).wrapping_mul(0xd6e8_feb8_6659_fd93);
+        let pattern = |i: usize| {
+            let v = (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ seed;
+            if pass & 1 == 0 { v } else { !v }
+        };
+        for (i, x) in data.iter_mut().enumerate() { *x = pattern(i); }
+        std::hint::black_box(&mut data);
+        for (i, x) in data.iter().enumerate().rev() {
+            if std::hint::black_box(*x) != pattern(i) {
+                return Err(format!("Hardware Error: word {i}, pass {pass}"));
+            }
+        }
+        pass += 1;
+        if pass % 2 == 0 && start.elapsed().as_secs() >= seconds { break; }
+    }
+    println!("Status: PASS ({pass} sweeps)");
+    Ok(())
+}
+
 fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
+    if argv.first().map(String::as_str) == Some("dram") {
+        if let Err(e) = dram(&argv[1..]) { eprintln!("{e}"); std::process::exit(1); }
+        return;
+    }
     if argv.first().map(String::as_str) == Some("info") { std::process::exit(info()); }
     match parse(&argv) {
         Ok(a) => {

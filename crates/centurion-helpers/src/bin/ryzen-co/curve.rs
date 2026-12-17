@@ -162,7 +162,7 @@ impl CurveWrite {
             .then_some(before)
     }
 
-    fn expected_offset(&self, core: &smu::CoreOffset) -> i64 {
+    pub(super) fn expected_offset(&self, core: &smu::CoreOffset) -> i64 {
         match self {
             Self::All(value) => *value,
             Self::PerCore { entries, reset_first } => entries.iter()
@@ -253,6 +253,7 @@ impl Baseline {
         let verification = compare(Some(&self.before), &read(), |core| i64::from(core.coper));
         out["rollback"] = json!(commands);
         out["rollback_verification"] = json!(verification.status());
+        out["rollback_result"] = json!(if verification.detail().is_none() { "rollback_verified" } else { "rollback_failed" });
         out["state"] = json!("unknown");
         if let Some(error) = verification.detail() {
             out["rollback_detail"] = json!(error);

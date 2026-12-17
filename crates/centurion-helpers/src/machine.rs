@@ -80,7 +80,12 @@ pub fn check_at(dmi: &Path) -> Result<String, String> {
     }
 }
 
-pub fn check() -> Result<String, String> { check_at(Path::new("/sys/class/dmi/id")) }
+pub fn check() -> Result<String, String> {
+    let dmi = Path::new("/sys/class/dmi/id");
+    let model = check_at(dmi)?;
+    if !known_at(dmi) { return Err(format!("{model}: discovery only")); }
+    Ok(model)
+}
 
 /// The additional models must expose the actual WMI interface before Legion methods are used.
 pub fn requires_discovered_wmi() -> bool {
@@ -304,6 +309,14 @@ mod tests {
     }
 
     #[test]
+    fn unknown_legion_inventory_only() {
+        let d = dmi("LENOVO","Legion Future","Legion");
+        std::fs::write(d.0.join("product_name"),"ZZZZ").unwrap();
+        assert!(!known_at(&d.0));
+        std::fs::write(d.0.join("product_version"),"Legion Pro 7 16AFR10H").unwrap();
+        assert!(known_at(&d.0));
+    }
+    #[test]
     fn accepted() {
         for (ver, fam) in [("Legion Pro 7 16AFR10H", "Legion Pro 7 16AFR10H"), ("LOQ 15IRH8", ""),
                            ("", "IdeaPad Gaming 3 15ACH6"), ("Lenovo Legion Y540-15IRH", "Legion Y540"),
@@ -438,4 +451,47 @@ mod tests {
         // The new Legion 5 machine types keep the Legion Fn-lock meaning.
         assert!(!fn_lock_inverted(series_of("", "83VK")) && !fn_lock_inverted(series_of("", "83Q6")));
     }
+}
+
+// Recognition is shared by the unprivileged inventory and every privileged helper.
+pub fn known_at(dmi: &Path) -> bool {
+    const CODES: &[&str] = &["8APU1", "17ACH", "17ARH", "17ITH", "17IMH", "17ITL", "16ACH", "16ADR", "16AFR", "16AHP", "16APH", "16ARH", "16ARP", "16ARX", "16IAH", "16IAX", "16IMH", "16IRH", "16IRX", "16ITH", "18IAX", "NX", "15ACH", "15AHP", "15ALC", "15IPH", "15AKP", "15APH", "15ARH", "15ARP", "15ASH", "15IAH", "15IAX", "15IHU", "15IMH", "15IRH", "15IRX", "15ITH", "14AHP", "14APH", "14IRP", "14AKP", "14IRH", "14IAP", "G5000", "R9000", "R7000", "Y9000", "Y7000", "17IR", "15IR", "15IC", "15IK"];
+    let names = [read(dmi,"product_version"), read(dmi,"product_family")];
+    let product = read(dmi,"product_name");
+    let mt = product.get(..4).unwrap_or("");
+    additional_model(&product, &names).is_some()
+        || (matches!(product.len(),4|10) && product.bytes().all(|b| b.is_ascii_alphanumeric())
+            && MACHINE_TYPES.iter().any(|(code,_)| code.eq_ignore_ascii_case(mt)))
+        || names.iter().any(|name| name.to_ascii_uppercase().split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| CODES.iter().any(|code| word.starts_with(*code))))
+}
+
+pub fn verified_firmware() -> bool {
+    let dmi = Path::new("/sys/class/dmi/id");
+    let product = read(dmi,"product_name");
+    check_at(dmi).is_ok() && matches!(product.len(),4|10) && product.starts_with("83RU")
+        && product.bytes().all(|b| b.is_ascii_alphanumeric()) && ["product_version","product_family"].iter().any(|key|
+        read(dmi,key).split_whitespace().any(|word| word.eq_ignore_ascii_case("16AFR10H")))
+        && matches!(read(dmi,"bios_version").as_str(), "SMCN19WW" | "SMCN20WW")
+}
+
+pub fn policy() -> serde_json::Value {
+    let dmi = Path::new("/sys/class/dmi/id");
+    let info = info_at(dmi);
+    let lenovo = read(dmi,"sys_vendor").eq_ignore_ascii_case("LENOVO");
+    let known = check_at(dmi).is_ok() && known_at(dmi);
+    let profiles = read(Path::new("/sys/firmware/acpi"), "platform_profile_choices");
+    let handlers: Vec<_> = std::fs::read_dir("/sys/class/platform-profile").into_iter().flatten()
+        .filter_map(Result::ok).take(32).map(|e| {
+            let dir = e.path();
+            serde_json::json!({"handler":read(&dir,"name"),"choices":read(&dir,"choices"),"active":read(&dir,"profile")})
+        }).collect();
+    let wmi: Vec<_> = std::fs::read_dir("/sys/bus/wmi/devices").into_iter().flatten()
+        .filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).take(128).collect();
+    serde_json::json!({"known":known, "writable":known, "discovery":lenovo && !known,
+        "vendor":read(dmi,"sys_vendor"),"model":info.model,"type":info.machine_type,
+        "bios":read(dmi,"bios_version"),"persistent_firmware":verified_firmware(),
+        "platform_profiles":profiles,"handlers":handlers,"wmi":wmi,
+        "thermal_drivers":["ideapad_laptop","lenovo_wmi_other","lenovo_wmi_gamezone","lenovo_wmi_capdata01","thinkpad_acpi"]
+            .into_iter().filter(|m| Path::new("/sys/module").join(m).exists()).collect::<Vec<_>>()})
 }

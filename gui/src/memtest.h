@@ -13,7 +13,7 @@
 
 namespace memtest {
 
-enum class Tool { None, Stressapptest, Memtester };
+enum class Tool { None, Stressapptest, Memtester, Builtin };
 enum class Verdict { Pass, Fail, Incomplete };
 
 constexpr qint64 MIN_MIB = 64;  // less than this tests too little to mean anything

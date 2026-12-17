@@ -88,10 +88,11 @@ void MemoryDialog::load() {
         auto timing = [](const char *k) {
             return [k](const QJsonObject &m) {
                 const QJsonObject t = m.value(k).toObject();
+                if (t.isEmpty()) return QStringLiteral("—");
                 return QStringLiteral("%1  (%2 ns)").arg(t.value("clk").toInt()).arg(t.value("ns").toDouble(), 0, 'f', 2);
             };
         };
-        auto ns = [](const char *k) { return [k](const QJsonObject &m) { return QStringLiteral("%1 ns").arg(m.value(k).toInt()); }; };
+        auto ns = [](const char *k) { return [k](const QJsonObject &m) { return m.value(k).isDouble() ? QStringLiteral("%1 ns").arg(m.value(k).toDouble()) : QStringLiteral("—"); }; };
         auto none = std::function<QString(const QJsonObject &)>();
         QList<Row> rows = {
             {"Part", [](const QJsonObject &m) { return m.value("part").toString(); }, {}},
@@ -100,6 +101,7 @@ void MemoryDialog::load() {
                  return n.isEmpty() ? "ID " + m.value("manufacturer_id").toString() : n; }, {}},
             {"DRAM maker", [](const QJsonObject &m) { const QString n = m.value("dram_manufacturer").toString(); return n.isEmpty() ? QStringLiteral("?") : n; }, {}},
             {"Type", [](const QJsonObject &m) {
+                 if (m.value("type").toString() == "DDR4") return QStringLiteral("DDR4 ") + m.value("form").toString();
                  return QStringLiteral("DDR5 %1, %2 Gbit dies").arg(m.value("form").toString()).arg(m.value("die_density_gbit").toInt()); }, {}},
             {"Speed", [](const QJsonObject &m) {
                  return QStringLiteral("%1 MT/s").arg(m.value("speed_mts").toInt()); }, "__speed"},
@@ -114,6 +116,10 @@ void MemoryDialog::load() {
             {"tRdRd SCL/SC/SD/DD", none, "__rdrd"}, {"tWrWr SCL/SC/SD/DD", none, "__wrwr"},
             {"tREFI", none, "tREFI"}, {"tMOD / tMRD", none, "__mod"}, {"tMODPDA / tMRDPDA", none, "__pda"},
             {"tSTAG", none, "tSTAG"}, {"tPHY WRD/RDL/WRL", none, "__phy"},
+            {"XMP header", [](const QJsonObject &m) {
+                const auto x = m.value("xmp").toObject();
+                return x.isEmpty() ? QStringLiteral("—") : QStringLiteral("%1 · flags 0x%2")
+                    .arg(x.value("revision").toString()).arg(x.value("flags").toInt(),2,16,QLatin1Char('0')); }, {}},
             {"EXPO profile", [](const QJsonObject &m) { return m.value("expo").toBool() ? QStringLiteral("present") : QStringLiteral("none"); }, {}},
         };
         auto iv = [&](const char *k) { return QString::number(run.value(k).toInt()); };

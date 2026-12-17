@@ -1,3 +1,7 @@
+#include "privileged.h"
+#include <QProcess>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include "sysinfo.h"
 #include "telemetrycache.h"
 #include <functional>
@@ -39,77 +43,26 @@ static Opt joined(const QStringList &l) { return l.isEmpty() ? Opt() : Opt(l.joi
 
 Opt dmi(const QString &f) { return rd(QStringLiteral("/sys/class/dmi/id/") + f); }
 
-static bool additionalLenovoModel(const QString &product, const QString &version, const QString &family) {
-    static const struct { const char *type; const char *name; } models[] = {
-#define MODEL(type, name) {type, name},
-#include "../../crates/centurion-helpers/src/additional_lenovo_models.inc"
-#undef MODEL
-    };
-    static const QRegularExpression machineType(QStringLiteral("^[A-Za-z0-9]{4}([A-Za-z0-9]{6})?$"));
-    const QString code = machineType.match(product).hasMatch() ? product.left(4) : QString();
-    auto normalized = [](QString name) {
-        name = name.simplified();
-        if (name.startsWith(QLatin1String("Lenovo "), Qt::CaseInsensitive)) name.remove(0, 7);
-        return name;
-    };
-    const QString marketing = normalized(version), series = normalized(family);
-    for (const auto &model : models) {
-        if (code.compare(QLatin1String(model.type), Qt::CaseInsensitive) == 0
-            || marketing.compare(QLatin1String(model.name), Qt::CaseInsensitive) == 0
-            || series.compare(QLatin1String(model.name), Qt::CaseInsensitive) == 0) return true;
-    }
-    return false;
+static QJsonObject machinePolicy() {
+    static const auto policy = [] {
+        QProcess proc;
+        proc.start(privileged::helperPath(QStringLiteral("legion-profile-helper")), QStringList{QStringLiteral("--machine-policy")});
+        if (proc.waitForFinished(3000) && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0)
+            return QJsonDocument::fromJson(proc.readAllStandardOutput()).object();
+        return QJsonObject{};
+    }();
+    return policy;
 }
 
 bool supportedMachine(QString *reason) {
-    // Word-anchored: "Legion Pro 7", "LOQ 15IRH8", "IdeaPad Gaming 3" — not "Legionnaire".
-    static const QRegularExpression family(QStringLiteral("\\b(legion|loq|ideapad gaming)\\b"),
-                                           QRegularExpression::CaseInsensitiveOption);
-    const QString vendor = dmi(QStringLiteral("sys_vendor")).value_or(QString());
-    const QString version = dmi(QStringLiteral("product_version")).value_or(QString());
-    const QString fam = dmi(QStringLiteral("product_family")).value_or(QString());
-    const QString product = dmi(QStringLiteral("product_name")).value_or(QString());
-    const QString shown = !version.isEmpty() ? version : !fam.isEmpty() ? fam : product;
-    const bool lenovo = vendor.compare(QLatin1String("LENOVO"), Qt::CaseInsensitive) == 0;
-    // China-market names that may omit "Legion" (Y9000P, R9000K, GeekPro G5000…);
-    // same list as the helpers (crates/centurion-helpers/src/machine.rs, CN_MODELS).
-    static const QRegularExpression cn(QStringLiteral("(^|[^A-Za-z0-9])(Y9000|R9000|Y7000|R7000|G5000)"),
-                                       QRegularExpression::CaseInsensitiveOption);
-    if (lenovo && (family.match(version).hasMatch() || family.match(fam).hasMatch()
-                   || cn.match(version).hasMatch() || cn.match(fam).hasMatch()
-                   || additionalLenovoModel(product, version, fam))) return true;
-    if (reason) {
-        QString what = QStringList{vendor, shown}.filter(QRegularExpression(QStringLiteral("\\S"))).join(' ');
-        if (what.isEmpty()) what = QStringLiteral("no DMI information");
-        *reason = QStringLiteral("This computer (%1) is not supported. See Centurion’s supported hardware list.").arg(what);
-    }
+    const auto policy = machinePolicy();
+    if (policy.value("writable").toBool()) return true;
+    if (reason) *reason = policy.isEmpty() ? QStringLiteral("Machine policy unavailable. Check legion-profile-helper.")
+        : QString::fromUtf8(QJsonDocument(policy).toJson());
     return false;
 }
 
-bool knownModel() {
-    if (additionalLenovoModel(dmi(QStringLiteral("product_name")).value_or(QString()),
-                              dmi(QStringLiteral("product_version")).value_or(QString()),
-                              dmi(QStringLiteral("product_family")).value_or(QString()))) return true;
-    // LenovoLegionToolkit platform-code hints for the original gaming families.
-    static const char *const prefixes[] = {
-        "8APU1",                                                    // Legion Go
-        "17ACH", "17ARH", "17ITH", "17IMH", "17ITL",
-        "16ACH", "16ADR", "16AFR", "16AHP", "16APH", "16ARH", "16ARP", "16ARX",
-        "16IAH", "16IAX", "16IMH", "16IRH", "16IRX", "16ITH",
-        "18IAX", "NX",
-        "15ACH", "15AHP", "15ALC", "15IPH", "15AKP", "15APH", "15ARH", "15ARP",
-        "15ASH", "15IAH", "15IAX", "15IHU", "15IMH", "15IRH", "15IRX", "15ITH",
-        "14AHP", "14APH", "14IRP", "14AKP", "14IRH", "14IAP",
-        "G5000", "R9000", "R7000", "Y9000", "Y7000",                // China market
-        "17IR", "15IR", "15IC", "15IK",                             // limited compatibility
-    };
-    for (const char *f : {"product_version", "product_family"}) {
-        const QString name = dmi(QLatin1String(f)).value_or(QString());
-        for (const char *p : prefixes)
-            if (name.contains(QLatin1String(p), Qt::CaseInsensitive)) return true;
-    }
-    return false;
-}
+bool knownModel() { return machinePolicy().value("known").toBool(); }
 
 QString reportInfo() {
     QStringList out;

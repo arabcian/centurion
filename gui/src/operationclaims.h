@@ -12,7 +12,7 @@ inline bool conflicts(const Claim &a,const Claim &b){return a.resource==b.resour
 inline RequestClaims classify(std::string_view helper,std::string_view op){
     using R=Resource;using A=Access;
     if(helper=="ryzen-co-helper"){
-        if(op=="probe"||op=="read_curve")return {{{R::CpuCurve,A::Read}},false};
+        if(op=="probe"||op=="read_curve"||op=="curve_capabilities")return {{{R::CpuCurve,A::Read}},false};
         if(op=="set_coall"||op=="set_coper_batch"||op=="trial_apply"||op=="trial_keep")return {{{R::CpuCurve,A::Write}},false};
         if(op=="reset"||op=="trial_revert"||op=="trial_status")return {{{R::CpuCurve,A::Write}},true};
     }else if(helper=="intel-uv-helper"){

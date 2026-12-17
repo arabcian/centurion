@@ -16,6 +16,9 @@ fn main() {
         if !root {
             std::process::exit(finish(lighting::administrator_required()));
         }
+        if let Some(error) = machine::rgb_firmware_controlled(machine::info()) {
+            std::process::exit(finish(json!({"ok":false,"error":error})));
+        }
         let layout = args.next().as_deref() == Some("--layout");
         if args.next().as_deref() == Some("--wait-start") {
             emit(&json!({"ready": true}));

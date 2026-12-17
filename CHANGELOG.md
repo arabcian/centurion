@@ -6,6 +6,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ## [Unreleased]
 
 ### Security
+- Use the Rust helper for startup inventory and model decisions. Unknown machines get inventory only.
+  The persistent firmware helper now requires 83RU / 16AFR10H and SMCN19WW or SMCN20WW.
+  Resolve WMI methods independently, verify fan rollback on lost replies, and serialize
+  profile, firmware, NVIDIA and Ryzen writes through the CO lock.
+- Ryzen Curve adds optional single-step refinement, repeat confirmation, delayed readback,
+  a local-only Curve Shaper draft and capability inventory. No new SMU write opcodes.
+- Memory adds DDR4 SPD via ee1004, extension headers and a built-in memory pattern test.
+  Run manually with `centurion-cpustress dram <MiB> <seconds>`.
 - Platform profile writes: `legion-profile-helper` no longer reports the requested profile as the effective one when the
   readback fails (`effective: null`, `verified: false`, `readback_error`); a failed final write after a detour step is
   `partial`. New optional `expect` field refuses the write (`owner_changed` / `state_unknown`) when another manager changed

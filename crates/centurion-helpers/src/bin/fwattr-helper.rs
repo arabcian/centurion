@@ -113,6 +113,9 @@ fn check_one(path_v: Option<&Value>, value_v: Option<&Value>) -> Result<Target, 
         return err("could not read attribute metadata".into());
     };
 
+    if let Err(reason) = centurion_helpers::legion_wmi::check_power_attribute(attr_of(path), value) {
+        return err(reason);
+    }
     let ranged = !(minv == 0 && maxv == 0 && step == 0);
     if ranged {
         if value < minv || value > maxv {
@@ -203,6 +206,9 @@ fn run() -> Value {
     if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; }
     let req = match req { Value::Object(mut o) if o.get("batch").is_some_and(Value::is_array) => o.remove("batch").unwrap_or_default(), v => v };
     if let Some(r) = centurion_helpers::refuse_during_calibration() { return r; }
+    let _hardware = match centurion_helpers::calctx::hardware_lock() {
+        Ok(lock) => lock, Err(error) => return json!({"ok":false,"error":error}),
+    };
     let _lock = match centurion_helpers::helper_lock("fwattr-helper") { Ok(l) => l, Err(e) => return json!({"ok": false, "error": e}) };
     if let Some(r) = centurion_helpers::refuse_during_calibration() { return r; }
     match &req {

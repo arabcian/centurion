@@ -54,6 +54,9 @@ int Search::Walk::coreCandidate(int limit, Tuning tuning) const {
     // crash), or limit - 1 when there is none: nothing at or below it is ever probed.
     if (done) return 1;
     // The start failed: climb from the failure towards stock; the first pass is the result.
+    // Probe only the untested interval, never the failure boundary.
+    if (tuning.refine && seeded && floor >= limit && pass < 0)
+        return pass - 1 > floor ? pass - 1 : 1;
     if (up) {
         const int c = floor + tuning.step;
         return c < pass ? c : 1;
@@ -389,12 +392,12 @@ void Search::report(const Outcome &o) {
         w.seeded = true;
         if (o.pass) {
             w.pass = cand_;
-            if (w.up) w.done = true;  // first pass above a failed start
+            if (w.up) { w.done = !tuning_.refine || w.pass <= w.floor + 1; if (!w.done) w.up = false; }  // first pass above a failed start
         } else {
             w.floor = std::max(w.floor, cand_);
             // The result is the last pass; nothing more negative is tried. A failed start (nothing
             // passed yet) climbs from the failure towards stock instead.
-            if (w.pass < 0) w.done = true;
+            if (w.pass < 0) w.done = !tuning_.refine || w.pass <= w.floor + 1;
             else w.up = true;
         }
         tested_ = -1;
@@ -449,7 +452,7 @@ int Search::estimateMinutes(Mode mode, Level level, int cores, int limit, Tuning
         int probes = 0;
         for (int i = 0; i < cores; ++i) {
             const int first = std::clamp(starts.value(i, 0), limit, 0);
-            probes += 1 + (first - limit + tuning.step - 1) / tuning.step;
+            probes += 1 + (first - limit + tuning.step - 1) / tuning.step + (tuning.refine ? tuning.step - 1 : 0);
         }
         const int seconds = probes * s.trialCycles * QUICK_SECONDS
                           + std::max(VERIFY_SECONDS, cores * QUICK_SECONDS + 430 + (cores >= 2 ? 300 : 0));
@@ -461,7 +464,7 @@ int Search::estimateMinutes(Mode mode, Level level, int cores, int limit, Tuning
 }
 
 static QJsonObject tuningJson(Tuning tuning) {
-    return {{"all_core_start", tuning.allCoreStart}, {"step", tuning.step}};
+    return {{"all_core_start", tuning.allCoreStart}, {"step", tuning.step}, {"refine", tuning.refine}};
 }
 
 /// Versions 3 / 4 had one per-core "initial" (it becomes every core's start, see load()) and a fixed
@@ -472,6 +475,7 @@ static std::optional<Tuning> parseTuning(const QJsonObject &o, int version) {
         if (!o.value("all_core_start").isDouble() || !o.value("step").isDouble()) return std::nullopt;
         t.allCoreStart = o.value("all_core_start").toInt(1);
         t.step = o.value("step").toInt(-1);
+        t.refine = o.value("refine").toBool();
     } else {
         if (!o.value("initial").isDouble() || (version == 4 && !o.value("step").isDouble())) return std::nullopt;
         const int initial = o.value("initial").toInt(1);

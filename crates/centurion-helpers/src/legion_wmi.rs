@@ -235,11 +235,13 @@ fn acpi_raw_inner(expr: &str) -> Result<String, String> {
     use std::io::{Read, Write};
     const MAX_REPLY: u64 = 4096;
     if let Some(fake) = acpi_fake() { return acpi_reply(fake(expr).as_bytes()); }
-    if crate::machine::requires_discovered_wmi() {
+    {
         let path = expr.split_whitespace().next().unwrap_or("");
         let paths = wmi();
         if (path == paths.other && !paths.has_other) || (path == paths.gamezone && !paths.has_gamezone)
-            || path == format!("{}.WMAC", paths.dev) || path == format!("{}.WQA6", paths.dev)
+            || ((path.ends_with(".WMAC") || path.ends_with(".WQA6"))
+                && (!crate::machine::verified_firmware() || paths.dev != FALLBACK_DEV
+                    || !crate::fan_table::has_wmi_object(path)))
         {
             return Err("this model does not expose a verified interface for this firmware operation".into());
         }
@@ -512,6 +514,16 @@ fn nvidia_power_limits() -> Option<(i64, i64, Option<f64>)> {
     parse_power_limits(std::str::from_utf8(&output.stdout.bytes).ok()?)
 }
 
+pub fn check_power_attribute(attr: &str, value: i64) -> Result<(),String> {
+    let Some(f) = FEATURES.iter().find(|f| f.attr == attr) else { return Ok(()) };
+    if !(f.lo..=f.hi).contains(&value) { return Err(format!("{attr}: outside hardware safety range")); }
+    if f.key == "ctgp" {
+        let (_, max, _) = nvidia_power_limits().ok_or("cannot verify live GPU power limit")?;
+        if value > max - DYN_BOOST_MAX { return Err("cTGP exceeds GPU budget".into()); }
+    }
+    Ok(())
+}
+
 fn parse_power_limits(text: &str) -> Option<(i64, i64, Option<f64>)> {
     // Use the first GPU only. Never fill a missing limit from a second card.
     let mut gpu_seen = false;
@@ -712,20 +724,37 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
                     against it on this machine/BIOS; refusing", f.label));
             }
             if wmae {
+                if !testing_gpu_access(capabilities(), f.id) ||
+                    (!crate::machine::verified_firmware() && !cap_usable(f.id, CAP_GET | CAP_SET)) {
+                    return Err(format!("{key}: firmware write capability unavailable"));
+                }
+                if f.via_acpi {
+                    if let Some(range) = sysfs_read(f.attr).filter(|r| r.ranged) {
+                        if !(range.min..=range.max).contains(&v) || (range.step > 1 && (v-range.min)%range.step != 0) {
+                            return Err(format!("{key}: outside firmware range or step"));
+                        }
+                    } else if !crate::machine::verified_firmware() {
+                        return Err(format!("{key}: model-specific power range unavailable"));
+                    }
+                }
                 // No firmware range here; a sanity clamp so a typo can't send
                 // something absurd to the EC. cTGP: the GPU's own vBIOS maximum
                 // (nvidia-smi Max Power Limit, minus the Dynamic Boost headroom it
                 // includes) when the driver can report it — a cTGP above what the
                 // board is designed to deliver is never a valid target — else
                 // the wide sanity ceiling.
-                let cap = if f.key == "ctgp" { ctgp_cap() } else { f.hi };
+                let cap = if f.key == "ctgp" {
+                    let (_, max, _) = nvidia_power_limits().ok_or("cannot verify live GPU power limit")?;
+                    (max - DYN_BOOST_MAX).min(f.hi)
+                } else { f.hi };
                 if v < f.lo || v > cap { return Err(format!("{} must be {}..{cap} {}", f.label, f.lo, f.unit)); }
             } else {
                 // Same check sysfs_write() does at write time, done here too so
                 // a bad sysfs value rejects the whole request before any WMAE
                 // knob (sorted earlier, e.g. ctgp before spl) has been written.
                 let r = sys.as_ref().ok_or_else(|| format!("{}: attribute not present", f.attr))?;
-                let (lo, hi) = if r.ranged { (r.min, r.max) } else { (f.lo, f.hi) };
+                if !r.ranged && !crate::machine::verified_firmware() { return Err(format!("{key}: missing model limits")); }
+                let (lo, hi) = if r.ranged { (r.min.max(f.lo), r.max.min(f.hi)) } else { (f.lo, f.hi) };
                 if v < lo || v > hi { return Err(format!("{}: {v} outside {lo}..{hi} {}", f.label, f.unit)); }
                 if r.ranged && r.step > 1 && (v - r.min) % r.step != 0 {
                     return Err(format!("{}: {v} is not on the firmware's {}-step grid from {}", f.label, r.step, r.min));
@@ -913,6 +942,7 @@ const FEAT_OVERDRIVE: u32 = 0x001A_0000;
 enum OdBackend { GameZone, Wmae }
 
 fn od_backend() -> Option<OdBackend> {
+    if crate::machine::requires_discovered_wmi() && !wmi().has_gamezone { return None; }
     if wmaa(0x31, 0) == Ok(1) { return Some(OdBackend::GameZone); }
     let excluded = crate::machine::overdrive_capability_untrusted(crate::machine::info());
     (!excluded && cap_usable(FEAT_OVERDRIVE, CAP_GET | CAP_SET)).then_some(OdBackend::Wmae)
@@ -1423,7 +1453,8 @@ pub fn wmae_toggle_set(key: &str, on: bool) -> Value {
     let r: Result<(), String> = if key == KEY_FLIP {
         match flip_backend() {
             Some(FlipBackend::Wmae) => wmae_switch(key, 0x0003_0000, on),
-            Some(FlipBackend::Uefi) => fbswif_set(on),
+            Some(FlipBackend::Uefi) if crate::machine::verified_firmware() => fbswif_set(on),
+            Some(FlipBackend::Uefi) => Err("unverified BIOS for persistent Flip to Start".into()),
             None => Err("flip to start is not available on this firmware".into()),
         }
     } else if key == KEY_USB_BATTERY {

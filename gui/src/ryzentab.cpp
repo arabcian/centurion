@@ -342,9 +342,49 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     curveScroll->setWidgetResizable(true);
     curveScroll->setWidget(curveControls_);
     tabs->addTab(curveScroll, tr("Curve Optimizer"));
+    auto *shaper = new QWidget;
+    auto *shaperLayout = new QVBoxLayout(shaper);
+    auto *notice = new QLabel(tr("Offline Curve Shaper draft · No verified live Shaper or iGPU CO interface. "
+                                 "These points are stored locally and never sent to the SMU."));
+    notice->setWordWrap(true);
+    shaperLayout->addWidget(notice);
+    auto *grid = new QGridLayout;
+    const QStringList bands{tr("Minimum"),tr("Low"),tr("Medium"),tr("High"),tr("Maximum")};
+    const QStringList temperatures{tr("Cold"),tr("Moderate"),tr("Hot")};
+    const auto file = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini");
+    QSettings draft(file, QSettings::IniFormat);
+    for (int col = 0; col < 3; ++col) grid->addWidget(new QLabel(temperatures[col]), 0, col + 1);
+    for (int row = 0; row < 5; ++row) {
+        grid->addWidget(new QLabel(bands[row]),row + 1,0);
+        for (int col = 0; col < 3; ++col) {
+            const auto key = QStringLiteral("shaperDraft/%1/%2").arg(row).arg(col);
+            auto *point = new QSpinBox;
+            point->setRange(-50,50);
+            point->setAccessibleName(bands[row] + " / " + temperatures[col]);
+            point->setValue(draft.value(key,0).toInt());
+            connect(point,&QSpinBox::valueChanged,point,[file,key](int value) {
+                QSettings(file,QSettings::IniFormat).setValue(key,value);
+            });
+            grid->addWidget(point,row + 1,col + 1);
+        }
+    }
+    shaperLayout->addLayout(grid);
+    auto *inspect = new QPushButton(tr("Read CPU capabilities, power limits and AOD parameters"));
+    auto *report = new QPlainTextEdit;
+    report->setReadOnly(true);
+    shaperLayout->addWidget(inspect);
+    shaperLayout->addWidget(report,1);
+    connect(inspect,&QPushButton::clicked,shaper,[shaper,inspect,report] {
+        inspect->setEnabled(false);
+        privileged::run(helperPath(),QJsonObject{{"op","curve_capabilities"}},shaper,[inspect,report](const privileged::Result &r) {
+            inspect->setEnabled(true);
+            report->setPlainText(r.ok() ? QString::fromUtf8(QJsonDocument(r.json).toJson()) : r.message());
+        });
+    });
     auto *smu = new SmuTelemetryTab;
     tabs->addTab(smu, tr("SMU Telemetry"));
     tabs->addTab(smu->rawView(), tr("Raw PM Table"));
+    tabs->addTab(shaper, tr("Curve Shaper"));
     // The Curve Optimizer monitor runs only while its own page is shown, not behind SMU Telemetry.
     connect(tabs, &QTabWidget::currentChanged, this, [this] { QTimer::singleShot(0, this, &RyzenTab::updateCurveMonitor); });
     auto *root = new QVBoxLayout(curveControls_);

@@ -189,6 +189,11 @@ fn handle_request(req: &Value, administrator: bool) -> Value {
     if matches!(op, "authorize" | "set" | "write" | "reset" | "z4_set" | "la_restore" | "la_fill") && !administrator {
         return administrator_required();
     }
+    if matches!(op,"set"|"write"|"reset"|"z4_set"|"la_restore"|"la_fill") {
+        if let Some(error) = crate::machine::rgb_firmware_controlled(crate::machine::info()) {
+            return json!({"ok":false,"error":error});
+        }
+    }
     if op == "authorize" { return json!({"ok": true}); }
     if matches!(op, "z4_probe" | "z4_set") { return handle_zone4(op, req); }
     if op == "la_probe" { return la_probe(); }

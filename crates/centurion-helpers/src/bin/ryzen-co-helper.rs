@@ -206,9 +206,38 @@ fn apply(
     };
     write_state(&json!({"state": "unknown"}));
     let (mut out, write_error) = write.send(&mut smu, before.as_ref());
+    let first = curve::read_settled();
     let after = curve::read_settled();
     let verification = write.verify(before.as_ref(), &after);
     verification.report(&mut out);
+    // A changing readback may belong to another writer. Never claim a proven
+    // clamp without a firmware limit, or overwrite an external curve blindly.
+    let changed = matches!((&first, &after), (Ok(a), Ok(b)) if a != b);
+    let conflict = changed && !matches!(verification, Verification::Verified) && write_error.is_none();
+    if conflict && pending.is_some() {
+        out["conflict"] = json!(true);
+        out["ok"] = json!(false);
+        out["error"] = json!("Unstable readback during timed trial");
+        if let Some(trial) = pending.as_mut() { let _ = trial::restore(trial, &mut out); }
+        return Ok(out);
+    }
+    if conflict {
+        out["ok"] = json!(false);
+        out["verification"] = json!("conflict");
+        out["state"] = json!("unknown");
+        out["error"] = json!("CO changed between delayed reads; inspect the live curve");
+        return Ok(out);
+    }
+    if let (Some(old), Ok(now)) = (&before, &after) {
+        if matches!(verification, Verification::Mismatch(_)) && now.cores.len() == old.cores.len()
+            && now.cores.iter().zip(&old.cores).all(|(n,b)| {
+                let target = write.expected_offset(b);
+                (n.ccd,n.slot) == (b.ccd,b.slot) && (i64::from(n.coper) == target ||
+                    (target < i64::from(n.coper) && n.coper < 0 && n.coper != b.coper))
+            }) {
+            out["possible_clamp"] = json!(true);
+        }
+    }
 
     let failed = write_error.is_some() || matches!(verification, Verification::Mismatch(_))
         || (baseline.is_some() && !matches!(verification, Verification::Verified));
@@ -299,6 +328,18 @@ fn run() -> Value {
         Some(Value::Object(m)) => m,
         _ => return json!({"ok": false, "error": "params must be a JSON object"}),
     };
+    if op == "curve_capabilities" {
+        let _lock = match helper_lock(CO_LOCK) {
+            Ok(lock) => lock, Err(error) => return json!({"ok":false,"error":error}),
+        };
+        let limits = pmtable::sample();
+        let mobile: Vec<_> = limits["limits"].as_array().into_iter().flatten()
+            .filter(|v| matches!(v["name"].as_str(),Some("STAPM"|"PPT fast"|"PPT slow"))).collect();
+        return json!({"ok":true,"cpu":readback_status(),"bios":machine::info().bios.version,
+            "pm":limits,"mobile_limits":mobile,"curve_shaper":{"rows":5,"columns":3,"read":false,"write":false},
+            "igpu_co":false,"live_pbo_write":false,"boot_hold":bootguard::should_skip(),
+            "aod":memory_spd::discover_aod()});
+    }
     if op == "readback_status" { return readback_status(); }
     if op == "preview" {
         let action = obj.get("action").and_then(Value::as_str).unwrap_or("");
@@ -339,6 +380,11 @@ fn run() -> Value {
     if write.below(CO_EXTREME_THRESHOLD) && params.get("allow_extreme").and_then(Value::as_bool) != Some(true) {
         return json!({"ok": false, "error": format!("Offsets below {CO_EXTREME_THRESHOLD} require explicit confirmation"),
             "requires_extreme_confirmation": true, "extreme_threshold": CO_EXTREME_THRESHOLD});
+    }
+    if op != "reset" && obj.get("scene").and_then(Value::as_bool) == Some(true) {
+        if let Some(error) = bootguard::should_skip() {
+            return json!({"ok":false,"boot_guard":true,"error":error});
+        }
     }
     if op != "reset" {
         if let Some(r) = unlock::refuse(&req) { return r; }
@@ -400,7 +446,7 @@ fn run() -> Value {
 /// Leaves a mismatched or unavailable live verification for the desktop session to
 /// notify, whichever caller (tab, scene, tray, game mode, resume) sent the write.
 fn report_verification(op: &str, profile: Option<&str>, out: &Value) {
-    if !matches!(out["verification"].as_str(), Some("mismatch" | "unavailable")) { return; }
+    if !matches!(out["verification"].as_str(), Some("mismatch" | "unavailable" | "conflict")) { return; }
     let t_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let alert = json!({"t_ms": t_ms, "op": op, "profile": profile, "verification": out["verification"],
         "detail": out["verification_detail"], "error": out["error"], "state": out["state"],

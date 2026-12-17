@@ -56,6 +56,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QSaveFile>
+#include <QXmlStreamWriter>
 #include <QScopeGuard>
 #include <QSignalBlocker>
 #include <QTableWidget>
@@ -472,9 +473,14 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     tuningRow->addWidget(preset_, 1);
     tuningRow->addWidget(new QLabel(tr("Step:")));
     tuningRow->addWidget(step_);
+    refine_ = new QCheckBox(tr("Refine by 1"));
+    continuous_ = new QCheckBox(tr("Repeat confirmation until unchecked (500 ms between loads)"));
+    continuous_->setToolTip(tr("Uncheck to finish after the current round. Stop cancels and resets the curve."));
+    tuningRow->addWidget(refine_);
     tuningRow->addWidget(applyTuning_);
     tuningRow->addStretch();
     form->addRow(tr("Per-core controls:"), tuningRow);
+    form->addRow(tr("Stability:"), continuous_);
     auto *row2 = new QHBoxLayout;
     scene_ = new QComboBox;
     scene_->setToolTip(tr("Scene applied for the search: set it to the power level you will use every day, since the\n"
@@ -574,6 +580,7 @@ CoSearchDialog::CoSearchDialog(QWidget *parent) : QDialog(parent), notifier_(new
     v->addWidget(split, 1);
 
     loadSettings();
+    connect(refine_, &QCheckBox::toggled, this, &CoSearchDialog::updateEstimate);
     for (QComboBox *c : {mode_, level_}) connect(c, &QComboBox::currentIndexChanged, this, &CoSearchDialog::updateEstimate);
     for (QSpinBox *spin : {limit_, allStart_, step_})
         connect(spin, &QSpinBox::valueChanged, this, &CoSearchDialog::updateEstimate);
@@ -672,12 +679,13 @@ void CoSearchDialog::note(const QString &s, const char *tone) {
 }
 
 Tuning CoSearchDialog::tuning() const {
-    return {allStart_->value(), step_->value()};
+    return {allStart_->value(), step_->value(), refine_->isChecked()};
 }
 
 void CoSearchDialog::updateEstimate() {
     const auto mode = Mode(mode_->currentData().toInt());
     const bool perCore = mode == Mode::PerCore;
+    refine_->setEnabled(perCore && !finalizing_);
     step_->setEnabled(perCore && !finalizing_);
     preset_->setEnabled(perCore && !running_ && !finalizing_);
     allStart_->setEnabled(!perCore && !running_ && !finalizing_);
@@ -758,7 +766,7 @@ void CoSearchDialog::applyTuning() {
     if (!search_->setTuning(tuning())) return;
     if (!writeJournal()) {
         search_->setTuning(previous);
-        step_->setValue(previous.step);
+        step_->setValue(previous.step); refine_->setChecked(previous.refine);
         note(tr("Could not save updated CO steps; previous safe tuning retained."), theme::DANGER);
         return;
     }
@@ -841,7 +849,7 @@ void CoSearchDialog::loadSettings() {
     level_->setCurrentIndex(std::max(0, level_->findData(o.value("level").toString())));
     limit_->setValue(o.value("limit").toInt(limit_->value()));
     allStart_->setValue(o.value("all_core_start").toInt(allStart_->value()));
-    step_->setValue(o.value("step").toInt(step_->value()));
+    step_->setValue(o.value("step").toInt(step_->value())); refine_->setChecked(o.value("refine").toBool());
     for (const QJsonValue &v : o.value("excluded").toArray())
         excluded_.insert(coreKey(v.toObject().value("ccd").toInt(), v.toObject().value("slot").toInt()));
     for (const QJsonValue &v : o.value("starts").toArray()) {
@@ -862,7 +870,7 @@ void CoSearchDialog::saveSettings() const {
     if (!f.open(QIODevice::WriteOnly)) return;
     f.write(QJsonDocument(QJsonObject{{"mode", Mode(mode_->currentData().toInt()) == Mode::PerCore ? "per" : "all"},
                                       {"level", level_->currentData().toString()}, {"limit", limit_->value()},
-                                      {"all_core_start", allStart_->value()}, {"step", step_->value()},
+                                      {"all_core_start", allStart_->value()}, {"step", step_->value()}, {"refine", refine_->isChecked()},
                                       {"excluded", excluded}, {"starts", starts}, {"preset", preset_->currentData().toString()},
                                       {"scene", scene_->currentData().toString()}}).toJson());
     f.commit();
@@ -1074,7 +1082,7 @@ void CoSearchDialog::showSessionArchive() {
         if (pick->currentIndex()<0) return;
         const auto record=entries->at(pick->currentData().toInt()).toObject();
         if (QMessageBox::question(&dlg,tr("Session archive"),tr("Historical logs may contain private system details. Export this frozen record?"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
-        const auto path=QFileDialog::getSaveFileName(&dlg,tr("Export selected session…"),QStringLiteral("co-session-export.json"),QStringLiteral("JSON (*.json)"));
+        const auto path=QFileDialog::getSaveFileName(&dlg,tr("Export selected session…"),QStringLiteral("co-session-export"),QStringLiteral("JSON (*.json);;Phoronix XML (*.xml)"));
         if (path.isEmpty()) return;
         // Never let an export overwrite recovery state (including aliases or links).
         const auto target=QFileInfo(path); const auto state=QFileInfo(stateDir()).canonicalFilePath();
@@ -1082,7 +1090,34 @@ void CoSearchDialog::showSessionArchive() {
         if (state.isEmpty() || parent.isEmpty() || parent==state || parent.startsWith(state+QLatin1Char('/')) || target.isSymLink() || target.exists()) {
             QMessageBox::warning(&dlg,tr("Session archive"),tr("Choose a new export file outside Centurion state.")); return;
         }
-        const auto bytes=coarchive::encode(QJsonArray{record}); QFile out(path);
+        QByteArray bytes;
+        if (path.endsWith(".xml", Qt::CaseInsensitive)) {
+            QXmlStreamWriter xml(&bytes);
+            xml.setAutoFormatting(true);
+            xml.writeStartDocument();
+            xml.writeStartElement("PhoronixTestSuite");
+            xml.writeStartElement("Generated");
+            xml.writeTextElement("Title", "Centurion CO Search");
+            xml.writeTextElement("Description", record.value("id").toString());
+            xml.writeEndElement();
+            xml.writeStartElement("System");
+            xml.writeTextElement("Identifier", record.value("id").toString());
+            xml.writeTextElement("Hardware", record.value("cpu_model").toString());
+            xml.writeTextElement("Software", record.value("bios").toString());
+            xml.writeEndElement();
+            xml.writeStartElement("Result");
+            xml.writeTextElement("Identifier","local/centurion-co-1.0.0");
+            xml.writeTextElement("Title","CO search attempts");
+            xml.writeTextElement("Scale","Attempts");
+            xml.writeTextElement("DisplayFormat","BAR_GRAPH");
+            xml.writeStartElement("Data");
+            xml.writeStartElement("Entry");
+            xml.writeTextElement("Identifier",record.value("id").toString());
+            xml.writeTextElement("Value",QString::number(record.value("attempts").toArray().size()));
+            xml.writeEndDocument();
+            if (xml.hasError()) { QMessageBox::warning(&dlg,tr("Session archive"),tr("XML export failed.")); return; }
+        } else bytes=coarchive::encode(QJsonArray{record});
+        QFile out(path);
         if (!out.open(QIODevice::WriteOnly|QIODevice::NewOnly) || !out.setPermissions(QFileDevice::ReadOwner|QFileDevice::WriteOwner) || out.write(bytes)!=bytes.size() || !out.flush())
             QMessageBox::warning(&dlg,tr("Session archive"),tr("Could not export session."));
     });
@@ -1960,7 +1995,7 @@ void CoSearchDialog::offerResume() {
         level_->setCurrentIndex(level_->findData(name(s->level())));
         limit_->setValue(s->limit());
         allStart_->setValue(s->tuning().allCoreStart);
-        step_->setValue(s->tuning().step);
+        step_->setValue(s->tuning().step); refine_->setChecked(s->tuning().refine);
         scene_->setCurrentIndex(std::max(0, scene_->findData(j.value("scene").toString())));
         attempts_ = j.value("attempts").toArray();
         peakMhz_.clear();
@@ -2400,7 +2435,15 @@ void CoSearchDialog::testFinished(int code, bool crashed) {
             measuredOverheadMs_ += std::max(qint64(0), measured - expected);
             ++measuredTests_;
         }
-        if (++testIndex_ < trial_->tests.size()) { runTest(); return; }
+        if (++testIndex_ < trial_->tests.size()) {
+            if (!continuous_->isChecked() || !search_->confirming()) { runTest(); return; }
+            QTimer::singleShot(500, this, [this, gen = trialGeneration_] {
+                if (!currentTrial(gen) || test_) return;
+                if (abort_ || stopIfSuspended()) { reset(tr("Interrupted between loads")); return; }
+                runTest();
+            });
+            return;
+        }
     }
     // Allow the Health kernel-event debounce to flush before interpreting this result.
     const auto generation = trialGeneration_;
@@ -2516,7 +2559,14 @@ void CoSearchDialog::finishTrial(const Outcome &o) {
     note(o.pass ? tr("Passed: %1").arg(trial_->what)
                 : tr("FAILED: %1%2").arg(trial_->what, named.isEmpty() ? QString() : tr(" (CPU %1)").arg(named.join(','))),
          o.pass ? theme::OK : theme::DANGER);
-    search_->report(o);
+    const bool repeat = confirmPassed_ && continuous_->isChecked();
+    if (repeat) {
+        note(tr("Clean confirmation rounds: %1").arg(++cleanRounds_));
+        confirmPassed_ = false;
+    } else {
+        cleanRounds_ = 0;
+        search_->report(o);
+    }
     if (probed >= 0 && search_->coreState(probed).done) {
         const Core &c = search_->cores()[probed];
         note(tr("CCD%1 / %2 finished at %3: it is not tested more negative than that again.")
@@ -2531,7 +2581,7 @@ void CoSearchDialog::finishTrial(const Outcome &o) {
     // A failed write for the next trial triggers reset; the old candidate stays quarantinable.
     refreshTable();
     const auto generation = trialGeneration_;
-    QTimer::singleShot(0, this, [this, generation] {
+    QTimer::singleShot(repeat ? 500 : 0, this, [this, generation] {
         if (generation == trialGeneration_ && running_ && !resetting_) step();
     });
 }

@@ -406,6 +406,10 @@ fn run() -> Value {
                 "centurion-calibrate (pid {pid}) is measuring: power profile, firmware limits, fan and curves stay as they are until it ends")});
         }
     }
+    let _hardware = match CURVE_WRITES.contains(&op)
+        .then(|| if op.starts_with("reset") { centurion_helpers::helper_lock(centurion_helpers::calctx::CO_LOCK) } else { centurion_helpers::calctx::hardware_lock() }).transpose() {
+        Ok(lock) => lock, Err(error) => return json!({"ok":false,"error":error}),
+    };
     // Raw sensor register reads take the same GPU write lock as the writes.
     let _lock = match ops::gpu_write_lock() {
         Ok(f) => f,

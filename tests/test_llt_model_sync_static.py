@@ -2,8 +2,7 @@
 """The model tables match LenovoLegionToolkit 2.34.0 (Utils/Compatibility.cs).
 
 Pins the last LLT state the tables were compared with, so the next comparison
-starts from a known point: GUI known-model prefixes (gui/src/sysinfo.cpp,
-knownModel) and the helpers' machine-type -> series table
+starts from a known point: shared model prefixes (machine.rs, known_at) and the helpers' machine-type -> series table
 (crates/centurion-helpers/src/machine.rs, MACHINE_TYPES).
 """
 import pathlib
@@ -45,9 +44,9 @@ def read(rel: str) -> str:
 
 class LltModelSync(unittest.TestCase):
     def test_gui_known_model_prefixes(self):
-        src = read("gui/src/sysinfo.cpp")
-        body = src[src.index("bool knownModel()"):]
-        body = body[body.index("prefixes[] = {"):body.index("};")]
+        src = read("crates/centurion-helpers/src/machine.rs")
+        body = src[src.index("const CODES:"):]
+        body = body[:body.index("];")]
         found = re.findall(r'"([^"]+)"', body)
         self.assertEqual(len(found), len(set(found)), "duplicate prefix")
         self.assertEqual(set(found), LLT_PREFIXES)
@@ -64,13 +63,13 @@ class LltModelSync(unittest.TestCase):
         rs = read("crates/centurion-helpers/src/machine.rs")
         cpp = read("gui/src/sysinfo.cpp")
         rs_cn = set(re.findall(r'"(\w+)"', re.search(r"CN_MODELS: &\[&str\] = &\[([^\]]+)\]", rs).group(1)))
-        cpp_cn = set(re.search(r"\(\^\|\[\^A-Za-z0-9\]\)\(([^)]+)\)", cpp).group(1).split("|"))
-        self.assertEqual(rs_cn, cpp_cn)
+        self.assertIn("--machine-policy", cpp)
+        self.assertNotIn("CN_MODELS", cpp)
         self.assertTrue(rs_cn <= LLT_PREFIXES)
 
     def test_extra_models_use_one_table(self):
         shared = "additional_lenovo_models.inc"
-        self.assertIn(f'#include "../../crates/centurion-helpers/src/{shared}"', read("gui/src/sysinfo.cpp"))
+        self.assertNotIn(shared, read("gui/src/sysinfo.cpp"))
         self.assertIn(f'include_str!("{shared}")', read("crates/centurion-helpers/src/machine.rs"))
         types = re.findall(r'MODEL\("([A-Z0-9]{4})",', read(f"crates/centurion-helpers/src/{shared}"))
         self.assertEqual(len(types), 10)

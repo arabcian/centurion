@@ -42,6 +42,7 @@ enum class Level { Fast, Medium, Long };
 struct Tuning {
     int allCoreStart = -5;  // all-core: first offset tried (per-core cores have their own start)
     int step = 1;           // per-core: descent after each pass / climb after a failed start, in CO points
+    bool refine = false;
     bool valid() const { return allCoreStart >= -50 && allCoreStart <= -1 && step >= 1 && step <= 10; }
     bool operator==(const Tuning &) const = default;
 };

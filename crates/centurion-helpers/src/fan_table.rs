@@ -83,6 +83,17 @@ pub fn wmi_query_path(guid: &str) -> Result<(String, u32), String> {
     Ok((format!("{}.WQ{}", n.dev, n.oid), n.instances))
 }
 
+// CPU OC object IDs are only meaningful on the independently pinned BIOS.
+pub(crate) fn has_wmi_object(path: &str) -> bool {
+    let Some((dev, method)) = path.rsplit_once('.') else { return false };
+    let Some(oid) = method.get(2..) else { return false };
+    fs::read_dir(WMI_DEVICES).into_iter().flatten().filter_map(Result::ok).any(|entry| {
+        let name = entry.file_name().to_string_lossy().to_ascii_uppercase();
+        name.len() == 36 && wmi_node(&name).is_ok_and(|n| n.dev == dev && n.oid == oid
+            && (!method.starts_with("WQ") || !n.expensive))
+    })
+}
+
 pub fn wmi_node(guid: &str) -> Result<WmiNode, String> {
     let dev = fs::read_dir(WMI_DEVICES).map_err(|e| format!("{WMI_DEVICES}: {e}"))?
         .filter_map(|e| e.ok())
@@ -187,15 +198,22 @@ fn set_raw(method: &str, levels: &[u8]) -> Result<(), String> {
 pub fn write_levels(method: &str, levels: &[u8]) -> Result<Vec<u8>, String> {
     validate(levels)?;
     let before = read_levels(method)?;
-    set_raw(method, levels)?;
-    let back = read_levels(method)?;
-    if back != levels {
-        let restored = set_raw(method, &before).is_ok() && read_levels(method).ok().as_deref() == Some(&before[..]);
+    validate(&before)?;
+    write_checked(&before, levels, |values| set_raw(method, values), || read_levels(method))
+}
+
+fn write_checked(before: &[u8], levels: &[u8], mut set: impl FnMut(&[u8]) -> Result<(),String>,
+                 mut get: impl FnMut() -> Result<Vec<u8>,String>) -> Result<Vec<u8>,String> {
+    let result = set(levels).and_then(|_| get());
+    if result.as_deref() != Ok(levels) {
+        let back = result;
+        let _ = set(before);
+        let restored = get().ok().as_deref() == Some(before);
         return Err(format!("the firmware did not take the table (read back {back:?}); {}. \
             Extreme mode keeps a fixed table — switch to Custom.",
             if restored { "previous table restored" } else { "could NOT restore the previous table" }));
     }
-    Ok(back)
+    Ok(levels.to_vec())
 }
 
 /// Custom-mode (0xFF) rows of LENOVO_FAN_TABLE_DATA if the DSDT holds them as static
@@ -258,6 +276,15 @@ pub fn handle(op: &str, levels: Option<&Value>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lost_reply_restores_and_verifies() {
+        let mut writes = Vec::new();
+        let mut reads = [Err("lost reply".to_string()),Ok(vec![8;10])].into_iter();
+        let error = write_checked(&[8;10], &[9;10], |v| { writes.push(v.to_vec()); Ok(()) },
+            || reads.next().unwrap()).unwrap_err();
+        assert_eq!(writes, vec![vec![9;10],vec![8;10]]);
+        assert!(error.contains("previous table restored"));
+    }
     #[test]
     fn validation() {
         assert!(validate(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]).is_ok());

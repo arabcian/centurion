@@ -53,7 +53,7 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
     outer->addWidget(frame);
     auto *root = new QVBoxLayout(frame);
 
-    for (const auto t : {memtest::Tool::Stressapptest, memtest::Tool::Memtester}) {
+    for (const auto t : {memtest::Tool::Stressapptest, memtest::Tool::Builtin, memtest::Tool::Memtester}) {
         program_ = findTool(memtest::toolName(t));
         if (!program_.isEmpty()) { tool_ = t; break; }
     }
@@ -73,6 +73,11 @@ MemTestBox::MemTestBox(QWidget *parent) : QWidget(parent) {
             .arg(memtest::toolName(tool_)).toHtmlEscaped()));
     intro->setWordWrap(true);
     root->addWidget(intro);
+    if (tool_ == memtest::Tool::Builtin) {
+        auto *limit = new QLabel(tr("Built-in patterns use at most 8 GiB and half of available memory. Pages may be swapped."));
+        limit->setWordWrap(true);
+        root->addWidget(limit);
+    }
     klogNote_ = new QLabel(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::MUTED,
         tr("The kernel log is not readable without a password here, so machine checks are not counted during the test; "
            "only the test's own results are.").toHtmlEscaped()));

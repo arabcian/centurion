@@ -88,6 +88,16 @@ fn set_profile(node: Option<&str>, profile: &str, expect: Option<&str>) -> Value
         return json!({"ok": false, "error": format!("'{profile}' is not a kernel profile name")});
     }
 
+    if centurion_helpers::machine::requires_discovered_wmi() {
+        let choices = match node {
+            Some(n) if valid_node(n) => Path::new(PPROF_CLASS_DIR).join(n).join("choices"),
+            None => PathBuf::from("/sys/firmware/acpi/platform_profile_choices"),
+            _ => return json!({"ok":false,"error":"invalid profile handler"}),
+        };
+        if profile == "custom" || !read_trimmed(&choices).is_ok_and(|v| v.split_whitespace().any(|p| p == profile)) {
+            return json!({"ok":false,"error":"NonGaming thermal profile unavailable on this handler"});
+        }
+    }
     let target: PathBuf = match node {
         Some(node) => {
             if !valid_node(node) {
@@ -301,7 +311,7 @@ fn device_target(key: &str, value: &str) -> Result<PathBuf, String> {
             // fanN_min is the EC's advertised floor, not a hard limit: requests below
             // it are passed through and the EC decides (it may clamp). Only the
             // ceiling and negatives are refused.
-            let hi = rd("max").unwrap_or(10_000);
+            let hi = rd("max").filter(|m| *m > 0).ok_or("fan maximum unavailable")?;
             if rpm < 0 || rpm > hi { return Err(format!("{rpm} RPM is outside 0..{hi} (0 = auto)")); }
             // 1..min would pin the fan below its lowest stable speed (or stop it)
             // while the EC's own curve is switched off by the manual target.
@@ -399,6 +409,10 @@ fn run() -> Value {
         || obj.get("device").and_then(Value::as_str).is_some_and(|d| fan_index(d).is_some());
     if gated { if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; } }
     if writes { if let Some(r) = centurion_helpers::refuse_during_calibration() { return r; } }
+    let _hardware = match (writes).then(|| centurion_helpers::calctx::hardware_lock()).transpose() {
+        Ok(lock) => lock,
+        Err(error) => return json!({"ok":false,"error":error}),
+    };
     let _lock = match writes.then(|| centurion_helpers::helper_lock("legion-profile-helper")).transpose() { Ok(l) => l, Err(e) => return json!({"ok": false, "error": e}) };
     if writes { if let Some(r) = centurion_helpers::refuse_during_calibration() { return r; } }
     if let Some(op) = obj.get("fan_table") {
@@ -447,6 +461,10 @@ fn run() -> Value {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--machine-policy")) {
+        centurion_helpers::emit(&centurion_helpers::machine::policy());
+        return;
+    }
     init();
     centurion_helpers::watchdog(120);
     std::process::exit(finish(run()));
