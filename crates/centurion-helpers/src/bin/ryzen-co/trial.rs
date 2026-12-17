@@ -12,7 +12,12 @@ use std::process::{Command, Stdio};
 use centurion_helpers::smu::advanced::Setting;
 #[derive(Deserialize,Serialize)]
 #[serde(untagged)]
-enum Backup { Cpu(Baseline), Advanced(Setting) }
+enum Backup {
+    Cpu(Baseline),
+    Advanced { advanced: Setting, target: Setting },
+    /// Journal written by f86c9e9 before the target was recorded (boot-local).
+    AdvancedV0(Setting),
+}
 
 const SECONDS: i64 = 30;
 
@@ -96,7 +101,7 @@ pub(super) fn advanced(params:&Map<String,Value>, apply:bool) -> Result<Value,St
     if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
         return Err(error["error"].as_str().unwrap_or("Locked").to_owned());
     }
-    let mut trial=start(Backup::Advanced(old))?;
+    let mut trial=start(Backup::Advanced { advanced: old, target: target.clone() })?;
     let mut out=json!({"ok":false,"trial":trial.id,"deadline_ms":trial.deadline_ms});
     let result=if trial.expired().unwrap_or(true) {Err("Trial expired before write".into())}
         else {target.write().and_then(|_|target.verify())};
@@ -146,13 +151,8 @@ fn start(baseline:Backup)->Result<Trial,String> {
 pub(super) fn restore(trial: &mut Trial, out: &mut Value) -> Result<(), String> {
     let mut rollback = json!({});
     match &trial.baseline {
-        Backup::Advanced(value) => {
-            let sent = value.restore();
-            let check = value.verify();
-            rollback=json!({"state":if check.is_ok() {"original"} else {"unknown"},
-                "rollback_verification":if check.is_ok() {"verified"} else {"failed"},
-                "rollback_detail":check.err().or(sent.err())});
-        }
+        Backup::Advanced { advanced, target } => rollback = restore_advanced(advanced, Some(target)),
+        Backup::AdvancedV0(advanced) => rollback = restore_advanced(advanced, None),
         Backup::Cpu(baseline) => {
         match Smu::open() {
         Ok(mut smu) => baseline.restore(&mut smu, &mut rollback),
@@ -174,13 +174,47 @@ pub(super) fn restore(trial: &mut Trial, out: &mut Value) -> Result<(), String> 
     Ok(())
 }
 
+/// Restores the advanced baseline only while the live value is still ours
+/// (baseline, target or a partial / clamped step between them). Another
+/// writer's value is reported as a conflict instead of being overwritten.
+fn restore_advanced(advanced: &Setting, target: Option<&Setting>) -> Value {
+    if let (Some(target), Ok(live)) = (target, Setting::read(advanced.name())) {
+        if &live == advanced && advanced.verify().is_ok() {
+            return json!({"state":"original","rollback_verification":"verified","rollback_detail":null});
+        }
+        if !live.between(advanced, target) {
+            return json!({"state":"unknown","rollback_verification":"conflict",
+                "rollback_detail":"Live value changed outside this trial; it was not overwritten"});
+        }
+    }
+    let sent = advanced.restore();
+    let check = advanced.verify();
+    json!({"state":if check.is_ok() {"original"} else {"unknown"},
+        "rollback_verification":if check.is_ok() {"verified"} else {"failed"},
+        "rollback_detail":check.err().or(sent.err())})
+}
+
+/// After a successful stock reset: drop the journal unless an unverified
+/// advanced trial still needs its own revert.
+pub(super) fn clear_after_reset() -> Result<(), String> {
+    match read() {
+        Ok(Some(trial)) if !matches!(&trial.baseline,Backup::Cpu(_))
+            && trial.restored.as_ref().map_or(true,|r|r["state"]!="original") => Ok(()),
+        _ => clear(),
+    }
+}
+
 pub(super) fn before_write(reset: bool) -> Result<(), String> {
     if let Some(mut trial) = read()? {
         if reset {
-            if matches!(&trial.baseline,Backup::Cpu(_)) {return Ok(())}
-            if trial.restored.as_ref().map_or(true,|r|r["state"]!="original") {
-                restore(&mut trial,&mut json!({}))?;
+            // Stock CPU CO recovery is always possible. An advanced trial is
+            // reverted first (once more if unverified), but its outcome never
+            // blocks the reset of the independent per-core curve.
+            if !matches!(&trial.baseline,Backup::Cpu(_))
+                && trial.restored.as_ref().map_or(true,|r|r["state"]!="original") {
+                let _ = restore(&mut trial,&mut json!({}));
             }
+            return Ok(());
         }
         if trial.restored.is_none() && trial.expired()? {
             restore(&mut trial, &mut json!({}))?;
@@ -188,7 +222,11 @@ pub(super) fn before_write(reset: bool) -> Result<(), String> {
         match trial.restored {
             None => return Err("Keep or revert the active Ryzen CO trial before applying another curve".into()),
             Some(ref rollback) if rollback["state"] != "original" => {
-                return Err("Ryzen CO trial rollback is unverified. Revert again or reset to stock before applying".into());
+                return Err(if matches!(&trial.baseline,Backup::Cpu(_)) {
+                    "Ryzen CO trial rollback is unverified. Revert again or reset to stock before applying"
+                } else {
+                    "Advanced Ryzen trial rollback is unverified. Use Revert now again or restart the computer"
+                }.into());
             }
             _ => {}
         }
@@ -216,7 +254,7 @@ pub(super) fn control(op: &str, params: &Map<String, Value>) -> Result<Value, St
         return Ok(out);
     }
     if op == "trial_keep" {
-        if matches!(&trial.baseline,Backup::Advanced(_)) {return Err("Advanced trials always revert".into())}
+        if !matches!(&trial.baseline,Backup::Cpu(_)) {return Err("Advanced trials always revert".into())}
         clear()?;
         return Ok(json!({"ok": true, "kept": true}));
     }

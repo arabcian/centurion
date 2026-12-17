@@ -317,3 +317,35 @@ mod tests {
         assert_eq!((0..10).map(|i| b[4 + 4 * i]).collect::<Vec<_>>(), vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     }
 }
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::*;
+    #[test]
+    fn write_error_restores() {
+        let mut writes = Vec::new();
+        let mut fail = true;
+        let e = write_checked(&[5;10], &[6;10], |v| { writes.push(v.to_vec()); if std::mem::take(&mut fail) { Err("EIO".into()) } else { Ok(()) } },
+            || Ok(vec![5;10])).unwrap_err();
+        assert_eq!(writes, vec![vec![6;10], vec![5;10]]);
+        assert!(e.contains("previous table restored"), "{e}");
+    }
+    #[test]
+    fn failed_restore_never_reported_as_success() {
+        let e = write_checked(&[5;10], &[6;10], |_| Ok(()), || Err("lost".into())).unwrap_err();
+        assert!(e.contains("could NOT restore"), "{e}");
+        let mut n = 0;
+        let e = write_checked(&[5;10], &[6;10], |_| Ok(()), || { n += 1; if n == 1 { Ok(vec![7;10]) } else { Err("lost after rollback".into()) } }).unwrap_err();
+        assert!(e.contains("could NOT restore"), "{e}");
+    }
+    #[test]
+    fn partial_table_is_failure() {
+        let mut back = vec![6;10]; back[9] = 5;
+        let e = write_checked(&[5;10], &[6;10], |_| Ok(()), { let mut r = vec![Ok(back), Ok(vec![5;10])].into_iter(); move || r.next().unwrap() }).unwrap_err();
+        assert!(e.contains("previous table restored"));
+    }
+    #[test]
+    fn tail_floors_enforced() {
+        assert!(validate(&[1,1,1,1,1,1,1,1,1,1]).is_err());
+    }
+}

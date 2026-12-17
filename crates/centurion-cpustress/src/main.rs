@@ -382,7 +382,7 @@ fn dram(args: &[String]) -> Result<(), String> {
             }
         }
         pass += 1;
-        if pass % 2 == 0 && start.elapsed().as_secs() >= seconds { break; }
+        if pass.is_multiple_of(2) && start.elapsed().as_secs() >= seconds { break; }
     }
     println!("Status: PASS ({pass} sweeps)");
     Ok(())

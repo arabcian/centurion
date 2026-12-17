@@ -2233,7 +2233,7 @@ void CoSearchDialog::launch() {
     guard_->start();
     const auto generation = trialGeneration_;
     cleanRounds_=0;
-    initialStock_.clear();
+    initialStock_ = QJsonObject();
     auto begin = [this, generation] {
         if (generation != trialGeneration_ || !running_ || resetting_) return;
         if (stopIfSuspended()) return;

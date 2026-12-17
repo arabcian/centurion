@@ -32,6 +32,8 @@ bool knownModel();
 
 /// Plain-text DMI / CPU / kernel summary for a support report (no serial numbers).
 QString reportInfo();
+/// reportInfo() plus the helper's machine policy: the read-only inventory of an unsupported machine.
+QString machineInventory();
 
 /// IdeaPad-style keyboards: the EC's Fn-lock bit is "F1–F12 primary", the
 /// opposite of what the Fn-lock switch means on Legion / LOQ (same rule as

@@ -40,23 +40,48 @@ fn names_family(name: &str) -> bool {
 /// Match the extra models by PSREF machine type or full DMI marketing name.
 const ADDITIONAL_MODELS: &str = include_str!("additional_lenovo_models.inc");
 
-fn additional_model(machine_type: &str, names: &[String]) -> Option<&'static str> {
-    let code = match machine_type.len() {
+fn additional_models() -> impl Iterator<Item = (&'static str, &'static str)> + Clone {
+    ADDITIONAL_MODELS.lines().filter_map(|line| {
+        line.strip_prefix("MODEL(\"")?.strip_suffix("\")")?.split_once("\", \"")
+    })
+}
+
+fn machine_code(machine_type: &str) -> &str {
+    match machine_type.len() {
         4 | 10 if machine_type.bytes().all(|b| b.is_ascii_alphanumeric()) => &machine_type[..4],
         _ => "",
-    };
+    }
+}
+
+fn additional_by_code(machine_type: &str) -> Option<&'static str> {
+    let code = machine_code(machine_type);
+    additional_models().find(|(mt, _)| code.eq_ignore_ascii_case(mt)).map(|(_, model)| model)
+}
+
+fn additional_by_name(names: &[String]) -> Option<&'static str> {
     let names: Vec<_> = names.iter().map(|name| {
         name.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_lowercase()
     }).collect();
-    let mut models = ADDITIONAL_MODELS.lines().filter_map(|line| {
-        line.strip_prefix("MODEL(\"")?.strip_suffix("\")")?.split_once("\", \"")
-    });
+    additional_models().find(|(_, model)| names.iter().any(|name| {
+        name.strip_prefix("lenovo ").unwrap_or(name).eq_ignore_ascii_case(model)
+    })).map(|(_, model)| model)
+}
+
+fn additional_model(machine_type: &str, names: &[String]) -> Option<&'static str> {
     // A matched machine type is stronger evidence than a marketing alias.
-    models.clone().find(|(mt, _)| code.eq_ignore_ascii_case(mt)).or_else(|| {
-        models.find(|(_, model)| names.iter().any(|name| {
-            name.strip_prefix("lenovo ").unwrap_or(name).eq_ignore_ascii_case(model)
-        }))
-    }).map(|(_, model)| model)
+    additional_by_code(machine_type).or_else(|| additional_by_name(names))
+}
+
+/// The machine type and the marketing name describe different machines
+/// (a ThinkBook type with a Legion name, a Legion type with a Yoga name...).
+fn dmi_conflict(machine_type: &str, names: &[String]) -> bool {
+    let code = machine_code(machine_type);
+    let by_code = additional_by_code(machine_type);
+    let by_name = additional_by_name(names);
+    let gaming_name = names.iter().any(|n| names_family(n) || names_cn_model(n));
+    let gaming_type = MACHINE_TYPES.iter().any(|(mt, _)| mt.eq_ignore_ascii_case(code));
+    (by_code.is_some() && gaming_name) || (gaming_type && by_name.is_some())
+        || matches!((by_code, by_name), (Some(a), Some(b)) if a != b)
 }
 
 /// Ok(model name) on a supported machine, Err(reason) otherwise.
@@ -282,6 +307,52 @@ pub fn rgb_firmware_controlled(info: &Info) -> Option<&'static str> {
 /// (hotkeys are the primary function there): 1 = F1–F12 primary.
 pub fn fn_lock_inverted(series: Series) -> bool { matches!(series, Series::IdeaPadGaming | Series::IdeaPad | Series::ThinkBook | Series::Yoga | Series::Unknown) }
 
+// Recognition is shared by the unprivileged inventory and every privileged helper.
+pub fn known_at(dmi: &Path) -> bool {
+    const CODES: &[&str] = &["8APU1", "17ACH", "17ARH", "17ITH", "17IMH", "17ITL", "16ACH", "16ADR", "16AFR", "16AHP", "16APH", "16ARH", "16ARP", "16ARX", "16IAH", "16IAX", "16IMH", "16IRH", "16IRX", "16ITH", "18IAX", "NX", "15ACH", "15AHP", "15ALC", "15IPH", "15AKP", "15APH", "15ARH", "15ARP", "15ASH", "15IAH", "15IAX", "15IHU", "15IMH", "15IRH", "15IRX", "15ITH", "14AHP", "14APH", "14IRP", "14AKP", "14IRH", "14IAP", "G5000", "R9000", "R7000", "Y9000", "Y7000", "17IR", "15IR", "15IC", "15IK"];
+    let names = [read(dmi,"product_version"), read(dmi,"product_family")];
+    let product = read(dmi,"product_name");
+    let mt = product.get(..4).unwrap_or("");
+    if dmi_conflict(&product, &names) { return false; }
+    additional_model(&product, &names).is_some()
+        || (matches!(product.len(),4|10) && product.bytes().all(|b| b.is_ascii_alphanumeric())
+            && MACHINE_TYPES.iter().any(|(code,_)| code.eq_ignore_ascii_case(mt)))
+        || names.iter().any(|name| name.to_ascii_uppercase().split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| CODES.iter().any(|code| word.starts_with(*code))))
+}
+
+pub fn verified_firmware() -> bool {
+    let dmi = Path::new("/sys/class/dmi/id");
+    let product = read(dmi,"product_name");
+    check_at(dmi).is_ok() && matches!(product.len(),4|10) && product.starts_with("83RU")
+        && product.bytes().all(|b| b.is_ascii_alphanumeric()) && ["product_version","product_family"].iter().any(|key|
+        read(dmi,key).split_whitespace().any(|word| word.eq_ignore_ascii_case("16AFR10H")))
+        && matches!(read(dmi,"bios_version").as_str(), "SMCN19WW" | "SMCN20WW")
+}
+
+pub fn policy() -> serde_json::Value {
+    let dmi = Path::new("/sys/class/dmi/id");
+    let info = info_at(dmi);
+    let lenovo = read(dmi,"sys_vendor").eq_ignore_ascii_case("LENOVO");
+    let known = check_at(dmi).is_ok() && known_at(dmi);
+    let profiles = read(Path::new("/sys/firmware/acpi"), "platform_profile_choices");
+    let handlers: Vec<_> = std::fs::read_dir("/sys/class/platform-profile").into_iter().flatten()
+        .filter_map(Result::ok).take(32).map(|e| {
+            let dir = e.path();
+            serde_json::json!({"handler":read(&dir,"name"),"choices":read(&dir,"choices"),"active":read(&dir,"profile")})
+        }).collect();
+    let wmi: Vec<_> = std::fs::read_dir("/sys/bus/wmi/devices").into_iter().flatten()
+        .filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).take(128).collect();
+    let thermal_drivers: Vec<_> = ["ideapad_laptop","lenovo_wmi_other","lenovo_wmi_gamezone","lenovo_wmi_capdata01","thinkpad_acpi"]
+        .into_iter().filter(|m| Path::new("/sys/module").join(m).exists()).collect();
+    serde_json::json!({"known":known, "writable":known, "discovery":lenovo && !known,
+        "vendor":read(dmi,"sys_vendor"),"model":info.model,"type":info.machine_type,
+        "bios":read(dmi,"bios_version"),"persistent_firmware":verified_firmware(),
+        "thermal_backend":if known && requires_discovered_wmi() {"NonGaming / kernel platform-profile"} else {"kernel platform-profile"},
+        "platform_profiles":profiles,"handlers":handlers,"wmi":wmi,
+        "thermal_drivers":thermal_drivers})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -453,46 +524,59 @@ mod tests {
     }
 }
 
-// Recognition is shared by the unprivileged inventory and every privileged helper.
-pub fn known_at(dmi: &Path) -> bool {
-    const CODES: &[&str] = &["8APU1", "17ACH", "17ARH", "17ITH", "17IMH", "17ITL", "16ACH", "16ADR", "16AFR", "16AHP", "16APH", "16ARH", "16ARP", "16ARX", "16IAH", "16IAX", "16IMH", "16IRH", "16IRX", "16ITH", "18IAX", "NX", "15ACH", "15AHP", "15ALC", "15IPH", "15AKP", "15APH", "15ARH", "15ARP", "15ASH", "15IAH", "15IAX", "15IHU", "15IMH", "15IRH", "15IRX", "15ITH", "14AHP", "14APH", "14IRP", "14AKP", "14IRH", "14IAP", "G5000", "R9000", "R7000", "Y9000", "Y7000", "17IR", "15IR", "15IC", "15IK"];
-    let names = [read(dmi,"product_version"), read(dmi,"product_family")];
-    let product = read(dmi,"product_name");
-    let mt = product.get(..4).unwrap_or("");
-    additional_model(&product, &names).is_some()
-        || (matches!(product.len(),4|10) && product.bytes().all(|b| b.is_ascii_alphanumeric())
-            && MACHINE_TYPES.iter().any(|(code,_)| code.eq_ignore_ascii_case(mt)))
-        || names.iter().any(|name| name.to_ascii_uppercase().split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|word| CODES.iter().any(|code| word.starts_with(*code))))
-}
+#[cfg(test)]
+mod dmi_policy_tests {
+    use super::*;
+    struct Dir(std::path::PathBuf);
+    impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+    fn dmi(vendor: &str, name: &str, version: &str, family: &str) -> Dir {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        let p = std::env::temp_dir().join(format!("centurion-review-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        std::fs::create_dir_all(&p).unwrap();
+        for (f, v) in [("sys_vendor", vendor), ("product_name", name), ("product_version", version), ("product_family", family)] {
+            std::fs::write(p.join(f), format!("{v}\n")).unwrap();
+        }
+        Dir(p)
+    }
+    fn writable(d: &Dir) -> bool { check_at(&d.0).is_ok() && known_at(&d.0) }
 
-pub fn verified_firmware() -> bool {
-    let dmi = Path::new("/sys/class/dmi/id");
-    let product = read(dmi,"product_name");
-    check_at(dmi).is_ok() && matches!(product.len(),4|10) && product.starts_with("83RU")
-        && product.bytes().all(|b| b.is_ascii_alphanumeric()) && ["product_version","product_family"].iter().any(|key|
-        read(dmi,key).split_whitespace().any(|word| word.eq_ignore_ascii_case("16AFR10H")))
-        && matches!(read(dmi,"bios_version").as_str(), "SMCN19WW" | "SMCN20WW")
-}
-
-pub fn policy() -> serde_json::Value {
-    let dmi = Path::new("/sys/class/dmi/id");
-    let info = info_at(dmi);
-    let lenovo = read(dmi,"sys_vendor").eq_ignore_ascii_case("LENOVO");
-    let known = check_at(dmi).is_ok() && known_at(dmi);
-    let profiles = read(Path::new("/sys/firmware/acpi"), "platform_profile_choices");
-    let handlers: Vec<_> = std::fs::read_dir("/sys/class/platform-profile").into_iter().flatten()
-        .filter_map(Result::ok).take(32).map(|e| {
-            let dir = e.path();
-            serde_json::json!({"handler":read(&dir,"name"),"choices":read(&dir,"choices"),"active":read(&dir,"profile")})
-        }).collect();
-    let wmi: Vec<_> = std::fs::read_dir("/sys/bus/wmi/devices").into_iter().flatten()
-        .filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).take(128).collect();
-    serde_json::json!({"known":known, "writable":known, "discovery":lenovo && !known,
-        "vendor":read(dmi,"sys_vendor"),"model":info.model,"type":info.machine_type,
-        "bios":read(dmi,"bios_version"),"persistent_firmware":verified_firmware(),
-        "thermal_backend":if known && requires_discovered_wmi() {"NonGaming / kernel platform-profile"} else {"kernel platform-profile"},
-        "platform_profiles":profiles,"handlers":handlers,"wmi":wmi,
-        "thermal_drivers":["ideapad_laptop","lenovo_wmi_other","lenovo_wmi_gamezone","lenovo_wmi_capdata01","thinkpad_acpi"]
-            .into_iter().filter(|m| Path::new("/sys/module").join(m).exists()).collect::<Vec<_>>()})
+    #[test]
+    fn foreign_vendor_refused() {
+        assert!(!writable(&dmi("ASUSTeK", "83RU", "Legion Pro 7 16AFR10H", "Legion Pro 7 16AFR10H")));
+    }
+    #[test]
+    fn target_83ru_known() {
+        assert!(writable(&dmi("LENOVO", "83RU", "Legion Pro 7 16AFR10H", "Legion Pro 7 16AFR10H")));
+    }
+    #[test]
+    fn cn_names_known() {
+        for n in ["Y9000P IAX10", "R9000K", "Lenovo GeekPro G5000"] {
+            assert!(writable(&dmi("LENOVO", "ZZZZ", n, "")), "{n}");
+        }
+        assert!(!writable(&dmi("LENOVO", "ZZZZ", "XY9000", "")));
+    }
+    #[test]
+    fn ten_additional_models_by_type() {
+        let models: Vec<_> = ADDITIONAL_MODELS.lines().filter_map(|l| l.strip_prefix("MODEL(\"")?.strip_suffix("\")")?.split_once("\", \"")).collect();
+        assert_eq!(models.len(), 10);
+        for (mt, name) in models {
+            assert!(writable(&dmi("LENOVO", mt, "", "")), "{mt}");
+            assert!(writable(&dmi("LENOVO", "ZZZZ", name, "")), "{name}");
+        }
+    }
+    #[test]
+    fn non_gaming_ideapad_slim_refused() {
+        assert!(!writable(&dmi("LENOVO", "83E6", "IdeaPad Slim 3 15IRU8", "IdeaPad Slim 3 15IRU8")));
+        assert!(!writable(&dmi("LENOVO", "21KC", "ThinkPad X1 Carbon Gen 12", "ThinkPad X1")));
+    }
+    /// Machine type and marketing name of different machines: inventory only.
+    #[test]
+    fn mismatched_dmi_fields_inventory_only() {
+        assert!(!writable(&dmi("LENOVO", "21J8", "Legion 5 15ACH6", "Legion 5")));
+        assert!(!writable(&dmi("LENOVO", "83RU", "ThinkBook 16p G4 IRH", "")));
+        assert!(!writable(&dmi("LENOVO", "21J8", "Yoga Pro 7 14APH8", "")));
+        assert!(writable(&dmi("LENOVO", "21J8", "ThinkBook 16p G4 IRH", "ThinkBook 16p G4 IRH")));
+        assert!(writable(&dmi("LENOVO", "21J80012US", "", "")));
+    }
 }

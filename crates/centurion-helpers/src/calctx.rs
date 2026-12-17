@@ -24,6 +24,8 @@ pub const CO_LOCK: &str = "ryzen-co-helper";
 
 /// Preserve the existing CO lock inode and acquisition order used by
 /// calibration and the rollback worker. Never hold this across user input.
+/// Refuses while a Ryzen trial runs or its rollback is unverified: new hardware
+/// state is not layered on an unknown curve. Recovery writes use `recovery_lock`.
 pub fn hardware_lock() -> Result<std::fs::File,String> {
     let lock = crate::helper_lock(CO_LOCK)?;
     match std::fs::symlink_metadata(CO_TRIAL) {
@@ -32,12 +34,20 @@ pub fn hardware_lock() -> Result<std::fs::File,String> {
         Ok(_) => {
             let state=crate::read_root_file(CO_TRIAL,65536)
                 .and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok());
-            if state.is_some_and(|v|v["restored"]["state"]=="original" && v["restored"]["rollback_verification"]=="verified") {
-                Ok(lock)
-            } else {Err("Finish or revert the active Ryzen CO trial first".into())}
+            if trial_allows_hardware(state.as_ref()) { Ok(lock) }
+            else {Err("Finish or revert the active Ryzen CO trial first (fan auto, Full Speed, stock CO reset and firmware restores stay available)".into())}
         }
     }
 }
+
+/// Same lock, without the trial hold: only for writes that return hardware to a
+/// safe or recorded state (fan auto / Full Speed, CO reset, firmware restores).
+pub fn recovery_lock() -> Result<std::fs::File,String> { crate::helper_lock(CO_LOCK) }
+
+pub(crate) fn trial_allows_hardware(state: Option<&serde_json::Value>) -> bool {
+    state.is_some_and(|v| v["restored"]["state"]=="original" && v["restored"]["rollback_verification"]=="verified")
+}
+
 pub const CO_TRIAL: &str = "/run/centurion/ryzen-co-trial.json";
 /// Last Ryzen CO write whose live readback did not verify; the desktop session notifies it.
 pub const CO_VERIFY_ALERT: &str = "/run/centurion/ryzen-co-verify-alert.json";
@@ -430,5 +440,18 @@ mod tests {
         assert!(dims(&cl).contains(&("ctx.cl".to_owned(), "70".to_owned())));
         assert!(!dims(&d).iter().any(|(k, _)| k == "ctx.cl"));
         assert!(scene_file("../x").is_err() && scene_file("").is_err());
+    }
+}
+
+#[cfg(test)]
+mod trial_hold_tests {
+    use super::trial_allows_hardware;
+    use serde_json::json;
+    #[test]
+    fn hold_follows_trial_state() {
+        assert!(!trial_allows_hardware(None), "unreadable journal");
+        assert!(!trial_allows_hardware(Some(&json!({"restored": null}))), "trial running");
+        assert!(!trial_allows_hardware(Some(&json!({"restored": {"state":"unknown","rollback_verification":"failed"}}))));
+        assert!(trial_allows_hardware(Some(&json!({"restored": {"state":"original","rollback_verification":"verified"}}))));
     }
 }

@@ -66,5 +66,20 @@ int main(int argc, char **argv) {
     CHECK(all.size() == KEEP && all.first().toObject().value("t").toInt() == 3 && all.last().toObject().value("t").toInt() == KEEP + 2);
 
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
+    // Review f86c9e9: built-in DRAM pattern test.
+    {
+        Plan b = plan(Tool::Builtin, 20 * 1024 * 1024, 50, 60, 8 << 20);
+        CHECK(b.error.isEmpty() && b.mib == 8192 && b.args == (QStringList{"dram", "8192", "60"}));
+        CHECK(plan(Tool::Builtin, 120 * 1024, 90, 60, -1).error == QLatin1String("memory"));  // 108 MiB by percent, but half of available = 60 MiB < MIN_MIB
+        Run ok; feed(ok, Tool::Builtin, QStringLiteral("Status: PASS (4 sweeps)"));
+        CHECK(verdict(ok, Tool::Builtin, 0, false, false, false, 0) == Verdict::Pass);
+        CHECK(verdict(ok, Tool::Builtin, 0, false, false, true, 0) == Verdict::Incomplete);   // cancelled
+        CHECK(verdict(ok, Tool::Builtin, 0, false, false, false, 1) == Verdict::Fail);        // MCE
+        Run none;  // missing PASS line
+        CHECK(verdict(none, Tool::Builtin, 0, false, false, false, 0) == Verdict::Incomplete);
+        CHECK(verdict(none, Tool::Builtin, 0, false, true, false, 0) == Verdict::Incomplete); // stopped at deadline
+        Run bad; feed(bad, Tool::Builtin, QStringLiteral("Hardware Error: word 12, pass 3"));
+        CHECK(bad.errors == 1 && verdict(bad, Tool::Builtin, 1, false, false, false, 0) == Verdict::Fail);
+    }
     return failures ? 1 : 0;
 }

@@ -30,6 +30,30 @@ fn command(mb:&DriverMb, selector:u32, arg:u32) -> Result<[u32;6],String> {
     Ok(tx.args)
 }
 
+/// The qualification inventory counts only in a root-owned directory nobody else can write.
+fn root_only_dir(path:&str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir() && m.uid() == 0 && m.mode() & 0o022 == 0)
+}
+
+/// The APU's own display function: AMD, display class, and directly behind
+/// the internal GPP bridge 00:08.x of the root complex. A discrete card or an
+/// eGPU (slot bridge, Thunderbolt/USB4 chain) never matches.
+fn integrated_display_present() -> bool {
+    std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().filter_map(Result::ok).any(|d| {
+        let field = |key:&str| std::fs::read_to_string(d.path().join(key)).unwrap_or_default();
+        let real = std::fs::canonicalize(d.path()).unwrap_or_default();
+        is_apu_display(&real.to_string_lossy(), field("vendor").trim(), field("class").trim())
+    })
+}
+
+pub(crate) fn is_apu_display(path:&str, vendor:&str, class:&str) -> bool {
+    let parts: Vec<&str> = path.trim_end_matches('/').split('/').collect();
+    let n = parts.len();
+    vendor == "0x1002" && class.starts_with("0x03") && n >= 3
+        && parts[n-3].starts_with("pci0000:") && parts[n-2].len() == 12 && parts[n-2].starts_with("0000:00:08.")
+}
+
 impl Setting {
     pub fn name(&self) -> &'static str {
         match self {Self::Shaper(_)=>"shaper",Self::Igpu(_)=>"igpu",Self::Fmax(_)=>"fmax"}
@@ -54,10 +78,7 @@ impl Setting {
     pub fn read(name:&str)->Result<Self,String> {
         let op = match name {
             "shaper"=>0x84, "fmax"=>0x6e,
-            "igpu" if std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().filter_map(Result::ok).any(|d| {
-                let field = |key:&str| std::fs::read_to_string(d.path().join(key)).unwrap_or_default();
-                field("vendor").trim()=="0x1002" && field("class").starts_with("0x03")
-            })=>0xd7,
+            "igpu" if integrated_display_present()=>0xd7,
             _=>return Err("Unknown or unavailable feature".into())
         };
         let words=command(&mailbox()?,op,0)?;
@@ -75,8 +96,20 @@ impl Setting {
         let bios=std::fs::read_to_string("/sys/class/dmi/id/bios_version").unwrap_or_default();
         let fw=std::fs::read_to_string(format!("{KMOD_DIR}/version")).unwrap_or_default();
         let Some((family,model))=cpu_ids() else {return false};
-        !fw.trim().is_empty() && crate::read_root_file("/etc/centurion/verified-rsmu",4096)
+        !fw.trim().is_empty() && root_only_dir("/etc/centurion") && crate::read_root_file("/etc/centurion/verified-rsmu",4096)
             .is_some_and(|s| s.lines().any(|line| line == format!("83RU {} {family}:{model} {} 00621202 {}",bios.trim(),fw.trim(),self.name())))
+    }
+    /// Every value lies between `a` and `b` (inclusive): a full, partial or
+    /// clamped step of the change from `a` to `b`.
+    pub fn between(&self, a:&Self, b:&Self)->bool {
+        let within=|v:i64,x:i64,y:i64| (x.min(y)..=x.max(y)).contains(&v);
+        match (self,a,b) {
+            (Self::Shaper(v),Self::Shaper(x),Self::Shaper(y))=>v.iter().flatten().zip(x.iter().flatten()).zip(y.iter().flatten())
+                .all(|((&v,&x),&y)| within(v.into(),x.into(),y.into())),
+            (Self::Igpu(v),Self::Igpu(x),Self::Igpu(y))=>within((*v).into(),(*x).into(),(*y).into()),
+            (Self::Fmax(v),Self::Fmax(x),Self::Fmax(y))=>within((*v).into(),(*x).into(),(*y).into()),
+            _=>false
+        }
     }
     pub fn write(&self)->Result<(),String> {
         self.send(false)
@@ -125,10 +158,80 @@ mod tests {
         assert!(!Igpu(-6).allowed(&Igpu(0)));
         assert!(!Igpu(0).allowed(&Fmax(5000)));
         let mut matrix=[[0i8;3];5];
-        matrix[4][2]=-5;
+        matrix[4][2] = -5;
         assert!(Shaper(matrix).allowed(&Shaper([[0;3];5])));
-        matrix[4][2]=-21;
+        matrix[4][2] = -21;
         assert!(!Shaper(matrix).allowed(&Shaper([[0;3];5])));
         assert!(serde_json::from_str::<super::Setting>(r#"{"shaper":[[0,0,0]]}"#).is_err());
+    }
+    #[test]
+    fn igpu_topology() {
+        use super::is_apu_display as apu;
+        assert!(apu("/sys/devices/pci0000:00/0000:00:08.1/0000:c5:00.0", "0x1002", "0x030000"));
+        assert!(!apu("/sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0", "0x1002", "0x030000"), "discrete AMD card");
+        assert!(!apu("/sys/devices/pci0000:00/0000:00:08.1/0000:c5:00.0/0000:c6:00.0/0000:c7:00.0", "0x1002", "0x030000"), "eGPU chain");
+        assert!(!apu("/sys/devices/pci0000:00/0000:00:03.1/0000:62:00.0/0000:63:01.0/0000:65:00.0", "0x1002", "0x038000"), "USB4 eGPU");
+        assert!(!apu("/sys/devices/pci0000:00/0000:00:08.1/0000:c5:00.0", "0x10de", "0x030000"), "NVIDIA");
+        assert!(!apu("/sys/devices/pci0000:00/0000:00:08.1/0000:c5:00.1", "0x1002", "0x040300"), "HDMI audio");
+    }
+    #[test]
+    fn between_marks_own_values() {
+        assert!(Fmax(4800).between(&Fmax(5000),&Fmax(4700)));
+        assert!(!Fmax(5100).between(&Fmax(5000),&Fmax(4700)), "raised by another tool");
+        assert!(Igpu(-3).between(&Igpu(0),&Igpu(-5)));
+        assert!(!Igpu(-8).between(&Igpu(0),&Igpu(-5)));
+        let (base, mut target) = ([[0i8;3];5], [[0i8;3];5]);
+        target[0] = [-5,-5,-5]; target[3] = [-4,-4,-4];
+        let mut partial = base; partial[0] = target[0];
+        assert!(Shaper(partial).between(&Shaper(base),&Shaper(target)), "row 0 written, row 3 failed");
+        partial[1][1] = 7;
+        assert!(!Shaper(partial).between(&Shaper(base),&Shaper(target)));
+        assert!(!Igpu(0).between(&Fmax(1),&Fmax(2)));
+    }
+}
+
+#[cfg(test)]
+mod hardening_tests {
+    use super::Setting::{self, *};
+    #[test]
+    fn shaper_bounds() {
+        let base = [[0i8;3];5];
+        let with = |r: usize, c: usize, v: i8| { let mut m = base; m[r][c] = v; Shaper(m) };
+        assert!(with(0,0,-5).allowed(&Shaper(base)));
+        assert!(!with(0,0,-6).allowed(&Shaper(base)), "step > 5");
+        assert!(!with(0,0,1).allowed(&Shaper(base)), "positive change");
+        let mut deep = base; deep[2][1] = -18;
+        let mut deeper = deep; deeper[2][1] = -20;
+        assert!(Shaper(deeper).allowed(&Shaper(deep)));
+        deeper[2][1] = -21;
+        assert!(!Shaper(deeper).allowed(&Shaper(deep)), "below -20");
+        // Unchanged cells outside the trial window stay allowed.
+        let mut odd = base; odd[4][2] = 25;
+        let mut next = odd; next[0][0] = -3;
+        assert!(Shaper(next).allowed(&Shaper(odd)));
+        // Moving an out-of-window cell back towards the window is refused.
+        let mut low = base; low[1][1] = -30;
+        let mut up = low; up[1][1] = -25;
+        assert!(!Shaper(up).allowed(&Shaper(low)));
+    }
+    #[test]
+    fn igpu_and_fmax_bounds() {
+        assert!(Igpu(-15).allowed(&Igpu(-10)));
+        assert!(!Igpu(-16).allowed(&Igpu(-11)));
+        assert!(!Igpu(1).allowed(&Igpu(0)));
+        assert!(Fmax(4700).allowed(&Fmax(5000)));
+        assert!(!Fmax(4699).allowed(&Fmax(5000)));
+        assert!(Fmax(5000).allowed(&Fmax(5000)));
+        assert!(!Fmax(999).allowed(&Fmax(1200)), "below valid range");
+        assert!(!Fmax(5000).allowed(&Igpu(0)));
+    }
+    #[test]
+    fn json_shapes() {
+        assert!(serde_json::from_str::<Setting>(r#"{"shaper":[[0,0,0],[0,0,0],[0,0,0],[0,0,0]]}"#).is_err());
+        assert!(serde_json::from_str::<Setting>(r#"{"shaper":[[0,0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]]}"#).is_err());
+        assert!(serde_json::from_str::<Setting>(r#"{"igpu":70000}"#).is_err());
+        assert!(serde_json::from_str::<Setting>(r#"{"fmax":-1}"#).is_err());
+        assert!(serde_json::from_str::<Setting>(r#"{"igpu":"-5"}"#).is_err());
+        assert!(serde_json::from_str::<Setting>(r#"{"shaper":[[-200,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]]}"#).is_err());
     }
 }

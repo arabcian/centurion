@@ -420,9 +420,11 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "centurion: %s\n", qPrintable(QString(why).replace('\n', ' ')));
         if (withWindow) {  // started from the menu; the login autostart stays silent
             theme::apply(app);
-            QMessageBox box(QMessageBox::Information, QStringLiteral("Centurion"),
-                QObject::tr("Read-only hardware inventory. Hardware controls are unavailable."), QMessageBox::Ok);
-            box.setDetailedText(why);
+            // Inventory only: what Centurion read, no controls and no helper writes.
+            QMessageBox box(QMessageBox::Information, QStringLiteral("Centurion"), why, QMessageBox::Ok);
+            box.setInformativeText(QObject::tr("Read-only hardware inventory. Hardware controls are unavailable."));
+            box.setDetailedText(sysinfo::machineInventory());
+            box.setTextInteractionFlags(Qt::TextSelectableByMouse);
             box.exec();
         }
         return 1;

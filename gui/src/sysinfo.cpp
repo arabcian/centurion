@@ -2,6 +2,7 @@
 #include <QProcess>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include "sysinfo.h"
 #include "telemetrycache.h"
 #include <functional>
@@ -57,9 +58,24 @@ static QJsonObject machinePolicy() {
 bool supportedMachine(QString *reason) {
     const auto policy = machinePolicy();
     if (policy.value("writable").toBool()) return true;
-    if (reason) *reason = policy.isEmpty() ? QStringLiteral("Machine policy unavailable. Check legion-profile-helper.")
-        : QString::fromUtf8(QJsonDocument(policy).toJson());
+    if (reason) {
+        const QString what = QStringList{policy.value("vendor").toString(), policy.value("model").toString(),
+                                         policy.value("type").toString()}.filter(QRegularExpression(QStringLiteral("\\S"))).join(' ');
+        const QString shown = what.isEmpty() ? QObject::tr("no DMI information") : what;
+        *reason = policy.isEmpty() ? QObject::tr("The machine policy is unavailable: legion-profile-helper did not answer.")
+            : policy.value("discovery").toBool()
+                ? QObject::tr("This Lenovo model (%1) is not verified. Hardware controls stay off.").arg(shown)
+                : QObject::tr("This computer (%1) is not supported. See Centurion’s supported hardware list.").arg(shown);
+    }
     return false;
+}
+
+QString machineInventory() {
+    QString text = reportInfo();
+    const auto policy = machinePolicy();
+    if (!policy.isEmpty())
+        text += QStringLiteral("\n\n") + QString::fromUtf8(QJsonDocument(policy).toJson(QJsonDocument::Indented));
+    return text;
 }
 
 bool knownModel() { return machinePolicy().value("known").toBool(); }

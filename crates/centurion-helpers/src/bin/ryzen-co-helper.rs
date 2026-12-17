@@ -190,7 +190,7 @@ fn apply(
             Err(_) => None,
         }
     };
-    let baseline = before.as_ref().map(|before| write.capture(spec, before)).transpose()?;
+    let baseline = before.as_ref().map(|before| write.capture_with_target(spec, before)).transpose()?;
     if skip_unchanged {
         if let Some(offsets) = baseline.as_ref().and_then(|baseline| write.matching_offsets(baseline)) {
             return Ok(json!({"ok": true, "unchanged": true, "verification": "verified", "offsets": offsets}));
@@ -419,7 +419,7 @@ fn run() -> Value {
     if out.get("verification_class").is_none() {out["verification_class"]=out["verification"].clone();}
     report_verification(op, profile, &out);
     if op == "reset" && out["ok"] == true {
-        if let Err(error) = trial::clear() {
+        if let Err(error) = trial::clear_after_reset() {
             out["ok"] = json!(false);
             out["error"] = json!(format!("Reset sent, but the Ryzen CO trial could not be cleared: {error}"));
             out["state"] = json!("unknown");
