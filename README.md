@@ -140,7 +140,10 @@ could otherwise whitelist itself). There is no install-time level to choose.
 ## Supported hardware
 
 Centurion accepts Lenovo Legion, LOQ and IdeaPad Gaming, recognized China-market
-gaming variants, and the models below. The GUI and hardware helpers check the
+gaming variants, and the models below. The [DMI catalog](crates/centurion-helpers/src/machine.rs)
+has 103 gaming machine types, including Legion Go. Another 32 types are in
+[the additional model list](crates/centurion-helpers/src/additional_lenovo_models.inc).
+These are identity records. They do not certify that every control works. The GUI and hardware helpers check the
 Lenovo vendor and DMI identity before using Lenovo-specific interfaces.
 
 | Additional model | Lenovo machine type |
@@ -150,11 +153,20 @@ Lenovo vendor and DMI identity before using Lenovo-specific interfaces.
 | Lenovo Slim Pro 9 14IRP8 / 16IRP8 | `83BV` / `83C0` |
 | Yoga Pro 7 14APH8 | `82Y8` |
 | IdeaPad Pro 5 14APH8 / IdeaPad 5 15ALC05 | `83AM` / `82LN` |
+| ThinkBook 16p G3 ARH / 14 G6 IRL / 16 G6 IRL | `21EK` / `21KG` / `21KH` |
+| ThinkBook 14 G6 ABP / 16 G6 ABP | `21KJ` / `21KK` |
+| Yoga Pro 7 14AHP9 / 14IMH9 / 14ASP9 | `83E3` / `83E2` / `83HN` |
+| Yoga Pro 9 16IMH9 / Yoga Slim 7 14ILL10 / Lenovo Slim 7 14IMH9 | `83DN` / `83JX` / `83D8` |
+| IdeaPad Pro 5 16IMH9 / 16AHP9 | `83D4` / `83D5` |
+| IdeaPad Slim 5 14ABR8 / 14IMH9 / 14AHP9 / 16IMH9 | `82XE` / `83DA` / `83DB` / `83DC` |
+| IdeaPad Slim 5 16ARP10 / 14AHP10 / 16AHP10 / 14AKP10 / 16AKP10 | `83HU` / `83HV` / `83HW` / `83HX` / `83HY` |
 
 The additional models are recognized from the machine type or full marketing
 name. Firmware controls depend on what Linux and the device expose. These
 models require discovery of the matching Lenovo WMI block for Legion WMI
-operations. The model entries have been validated with DMI fixtures.
+operations. Gaming types without a usable marketing name also require WMI discovery.
+Device info includes series, generation (0 when unknown), Fn Lock polarity and
+advisory lighting hints. Only the actual controller probe establishes HID support.
 
 - **Developed and tested on:** Lenovo Legion Pro 7 16AFR10H (Ryzen 9 9955HX3D, RTX 5080).
 - **Should work on:** other Legion / LOQ models whose kernel exposes

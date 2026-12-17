@@ -79,7 +79,30 @@ fn dmi_conflict(machine_type: &str, names: &[String]) -> bool {
     let by_code = additional_by_code(machine_type);
     let by_name = additional_by_name(names);
     let gaming_name = names.iter().any(|n| names_family(n) || names_cn_model(n));
-    let gaming_type = MACHINE_TYPES.iter().any(|(mt, _)| mt.eq_ignore_ascii_case(code));
+    let record = gaming_record(code);
+    let gaming_type = record.is_some();
+    // A family conflict must not select another family's keyboard polarity.
+    if let Some((series, _)) = record {
+        for name in names {
+            if names_cn_model(name) || (series == Series::IdeaPadGaming && name.eq_ignore_ascii_case("IdeaPad")) { continue; }
+            let lower = name.to_ascii_lowercase();
+            if lower.contains("thinkpad") || lower.contains("thinkbook") || lower.contains("yoga")
+                || (lower.contains("ideapad") && !lower.contains("ideapad gaming"))
+                || (lower.contains("ideapad gaming") && series != Series::IdeaPadGaming)
+                || (lower.contains("loq") && series != Series::Loq)
+                || (lower.contains("legion") && matches!(series, Series::Loq | Series::IdeaPadGaming))
+            { return true; }
+        }
+    }
+    if let Some(model) = by_code {
+        let expected = series_of(model, "");
+        for name in names {
+            let observed = series_of(name, "");
+            if name.to_ascii_lowercase().contains("thinkpad")
+                || (observed != Series::Unknown && observed != expected)
+            { return true; }
+        }
+    }
     let disagree=names.iter().filter_map(|n|additional_by_name(std::slice::from_ref(n)))
         .any(|n|Some(n)!=by_name);
     disagree || (by_code.is_some() && gaming_name) || (gaming_type && by_name.is_some())
@@ -102,6 +125,8 @@ pub fn check_at(dmi: &Path) -> Result<String, String> {
         Ok(shown)
     } else if let Some(model) = additional_model(&machine_type, &names) {
         Ok(model.to_owned())
+    } else if let Some(label) = type_label(&machine_type, &names) {
+        Ok(label)
     } else {
         Err(format!("unsupported Lenovo model ({shown}): see Centurion’s supported hardware list"))
     }
@@ -121,7 +146,8 @@ pub fn requires_discovered_wmi() -> bool {
         let dmi = Path::new("/sys/class/dmi/id");
         let names = [read(dmi, "product_version"), read(dmi, "product_family")];
         !names.iter().any(|n| names_family(n) || names_cn_model(n))
-            && additional_model(&read(dmi, "product_name"), &names).is_some()
+            && (additional_model(&read(dmi, "product_name"), &names).is_some()
+                || type_label(&read(dmi, "product_name"), &names).is_some())
     })
 }
 
@@ -192,32 +218,151 @@ impl Series {
 }
 
 /// DMI product_name prefix (Lenovo machine type) → series.
-const MACHINE_TYPES: &[(&str, Series)] = &[
-    ("83F0", Series::Legion5), ("83F1", Series::Legion5), ("83M0", Series::Legion5), ("83NX", Series::Legion5),
-    ("83N2", Series::Legion5), ("83LY", Series::Legion5), ("83DG", Series::Legion5), ("83EW", Series::Legion5),
-    ("83EG", Series::Legion5), ("83JJ", Series::Legion5), ("82RC", Series::Legion5), ("82RB", Series::Legion5),
-    ("82TB", Series::Legion5), ("83EF", Series::Legion5), ("82RE", Series::Legion5), ("82RD", Series::Legion5),
-    ("83Q7", Series::Legion5), ("83Q6", Series::Legion5), ("83RW", Series::Legion5), ("83VK", Series::Legion5),
-    ("83DH", Series::LegionSlim5), ("83EX", Series::LegionSlim5), ("82Y5", Series::LegionSlim5),
-    ("82Y9", Series::LegionSlim5), ("82YA", Series::LegionSlim5), ("83D6", Series::LegionSlim5),
-    ("83LT", Series::LegionPro5), ("83F3", Series::LegionPro5), ("83DF", Series::LegionPro5), ("83F2", Series::LegionPro5),
-    ("83LU", Series::LegionPro5), ("82WM", Series::LegionPro5), ("83NN", Series::LegionPro5), ("82WK", Series::LegionPro5),
-    ("82JQ", Series::LegionPro5),
-    ("83KY", Series::Legion7), ("83FD", Series::Legion7), ("82UH", Series::Legion7), ("82TD", Series::Legion7),
-    ("82N6", Series::Legion7), ("83V9", Series::Legion7),
-    ("83RU", Series::LegionPro7), ("83F5", Series::LegionPro7), ("83DE", Series::LegionPro7), ("82WR", Series::LegionPro7),
-    ("82WQ", Series::LegionPro7), ("82WS", Series::LegionPro7),
-    ("83G0", Series::Legion9), ("83EY", Series::Legion9),
-    ("83E1", Series::LegionGo),
+// Platform suffixes from Lenovo Support (type lookup), LLT and LenovoLegionLinux.
+// These identify a product, never an EC layout or a supported write method.
+const MACHINE_TYPES: &[(&str, Series, &str)] = &[
+    ("81FV", Series::LegionLegacy, "Y530-15ICH"),
+    ("81SX", Series::LegionLegacy, "Y540-15IRH"),
+    ("81SY", Series::LegionLegacy, "Y540-15IRH-PG0"),
+    ("82TF", Series::LegionLegacy, "16IAH7"),
+    ("82UG", Series::LegionLegacy, "16ARHA7"),
+    ("82Y3", Series::LegionLegacy, "16IRH8"),
+    ("82Y4", Series::LegionLegacy, "16APH8"),
+    ("82K8", Series::LegionLegacy, "15ACH6"),
+    ("82B1", Series::Legion5, "15ARH05H"),
+    ("82B5", Series::Legion5, "15ARH05"),
+    ("82AU", Series::Legion5, "15IMH05"),
+    ("82AW", Series::Legion5, "15IMH05H"),
+    ("81Y6", Series::Legion5, "15IMH05H"),
+    ("82B3", Series::Legion5, "17IMH05"),
+    ("82JH", Series::Legion5, "15ITH6H"),
+    ("82JK", Series::Legion5, "15ITH6"),
+    ("82JM", Series::Legion5, "17ITH6H"),
+    ("82JN", Series::Legion5, "17ITH6"),
+    ("82JU", Series::Legion5, "15ACH6H"),
+    ("82JW", Series::Legion5, "15ACH6"),
+    ("82JY", Series::Legion5, "17ACH6H"),
+    ("82K0", Series::Legion5, "17ACH6"),
+    ("82NW", Series::Legion5, "15ACH6A"),
+    ("83F0", Series::Legion5, "15IAX10"),
+    ("83F1", Series::Legion5, "15AKP10"),
+    ("83M0", Series::Legion5, "15AHP10"),
+    ("83NX", Series::Legion5, "16IAX10"),
+    ("83N2", Series::Legion5, "15IAX10"),
+    ("83LY", Series::Legion5, "15IRX10"),
+    ("83DG", Series::Legion5, "16IRX9"),
+    ("83EW", Series::Legion5, "16IRX9"),
+    ("83EG", Series::Legion5, "15APH9"),
+    ("83JJ", Series::Legion5, "15IRX9"),
+    ("82RC", Series::Legion5, "15IAH7"),
+    ("82RB", Series::Legion5, "15IAH7H"),
+    ("82TB", Series::Legion5, "15IAH7H"),
+    ("83EF", Series::Legion5, "15ARP8"),
+    ("82RE", Series::Legion5, "15ARH7"),
+    ("82RD", Series::Legion5, "15ARH7H"),
+    ("83Q7", Series::Legion5, "15AHP11"),
+    ("83Q6", Series::Legion5, "15AGP11"),
+    ("83RW", Series::Legion5, "15IPH11"),
+    ("83VK", Series::Legion5, "15IAX11"),
+    ("83DH", Series::LegionSlim5, "16AHP9"),
+    ("83EX", Series::LegionSlim5, "16ARP9"),
+    ("82Y5", Series::LegionSlim5, "14APH8"),
+    ("82Y9", Series::LegionSlim5, "16APH8"),
+    ("82YA", Series::LegionSlim5, "16IRH8"),
+    ("83D6", Series::LegionSlim5, "16IRH8"),
+    ("82JF", Series::LegionPro5, "16ITH6"),
+    ("82JD", Series::LegionPro5, "16ITH6H"),
+    ("82JS", Series::LegionPro5, "16ACH6"),
+    ("82RG", Series::LegionPro5, "16ARH7H"),
+    ("82RF", Series::LegionPro5, "16IAH7H"),
+    ("83LT", Series::LegionPro5, "16ADR10"),
+    ("83F3", Series::LegionPro5, "16IAX10"),
+    ("83DF", Series::LegionPro5, "16IRX9"),
+    ("83F2", Series::LegionPro5, "16AFR10"),
+    ("83LU", Series::LegionPro5, "16IAX10H"),
+    ("82WM", Series::LegionPro5, "16ARX8"),
+    ("83NN", Series::LegionPro5, "16IRX10"),
+    ("82WK", Series::LegionPro5, "16IRX8"),
+    ("82JQ", Series::LegionPro5, "16ACH6H"),
+    ("83KY", Series::Legion7, "16IAX10"),
+    ("83FD", Series::Legion7, "16IRX9"),
+    ("82UH", Series::Legion7, "16ARHA7"),
+    ("82TD", Series::Legion7, "16IAX7"),
+    ("82N6", Series::Legion7, "16ACHG6"),
+    ("83V9", Series::Legion7, "15ASH11"),
+    ("83Q8", Series::Legion7, "16AGP11"),
+    ("83RU", Series::LegionPro7, "16AFR10H"),
+    ("83F5", Series::LegionPro7, "16IAX10H"),
+    ("83DE", Series::LegionPro7, "16IRX9H"),
+    ("82WR", Series::LegionPro7, "16IRX8"),
+    ("82WQ", Series::LegionPro7, "16IRX8H"),
+    ("82WS", Series::LegionPro7, "16ARX8H"),
+    ("83RV", Series::LegionPro7, "16ADR10H"),
+    ("83G0", Series::Legion9, "16IRX9"),
+    ("83EY", Series::Legion9, "18IAX10"),
+    ("83AG", Series::Legion9, "16IRX8"),
+    ("83E1", Series::LegionGo, "8APU1"),
+    ("81Y4", Series::IdeaPadGaming, "15IMH05"),
+    ("82EY", Series::IdeaPadGaming, "15ARH05"),
+    ("82K1", Series::IdeaPadGaming, "15IHU6"),
+    ("82K2", Series::IdeaPadGaming, "15ACH6"),
+    ("82S9", Series::IdeaPadGaming, "15IAH7"),
+    ("82SB", Series::IdeaPadGaming, "15ARH7"),
+    ("82SA", Series::IdeaPadGaming, "16IAH7"),
+    ("82SC", Series::IdeaPadGaming, "16ARH7"),
+    ("82XT", Series::Loq, "15APH8"),
+    ("82XV", Series::Loq, "15IRH8"),
+    ("82XU", Series::Loq, "16APH8"),
+    ("82XW", Series::Loq, "16IRH8"),
+    ("83DV", Series::Loq, "15IRX9"),
+    ("83KH", Series::Loq, "15IRX9"),
+    ("83DX", Series::Loq, "15AHP9"),
+    ("83JC", Series::Loq, "15ARP9"),
+    ("83GS", Series::Loq, "15IAX9"),
+    ("83LK", Series::Loq, "15IAX9E"),
+    ("83JE", Series::Loq, "15IRX10"),
+    ("83JG", Series::Loq, "15AHP10"),
+    ("83JH", Series::Loq, "17IRX10"),
+    ("83S0", Series::Loq, "15ARP10E"),
 ];
+
+fn gaming_record(product: &str) -> Option<(Series, &'static str)> {
+    let code = machine_code(product.trim());
+    MACHINE_TYPES.iter().find(|r| r.0.eq_ignore_ascii_case(code)).map(|r| (r.1, r.2))
+}
+
+fn missing_name(name: &str) -> bool {
+    matches!(name.trim().to_ascii_lowercase().as_str(),
+        "" | "none" | "not specified" | "n/a" | "to be filled by o.e.m." | "default string")
+}
+
+// Only substitute a type-derived label when DMI supplies no full name.
+// Never synthesize evidence for mapped_83ru() or any firmware allowlist.
+fn type_label(product: &str, names: &[String]) -> Option<String> {
+    let (series, platform) = gaming_record(product)?;
+    if !names.iter().all(|s| missing_name(s) || s.eq_ignore_ascii_case(platform)
+        || s.eq_ignore_ascii_case(product) || s.eq_ignore_ascii_case("LENOVO")) { return None; }
+    let label = match machine_code(product).to_ascii_uppercase().as_str() {
+        "82TF" | "82UG" | "82Y3" | "82Y4" | "82K8" => "Legion S7",
+        "82AW" => "Legion 5P",
+        _ => series.name(),
+    };
+    Some(format!("{label} {platform}"))
+}
 
 /// Machine type first; else the marketing name. "IdeaPad Gaming" is tested
 /// before any plain "IdeaPad" rule could apply, and a bare "Legion" is the
 /// catch-all for models missing from the table.
 pub fn series_of(model: &str, machine_type: &str) -> Series {
-    let mt: String = machine_type.trim().chars().take(4).collect::<String>().to_ascii_uppercase();
-    if let Some(&(_, s)) = MACHINE_TYPES.iter().find(|(k, _)| *k == mt) { return s; }
+    if let Some((series, _)) = gaming_record(machine_type) { return series; }
     let m = model.to_ascii_lowercase();
+    if m.contains("legion pro 7") || m.contains("legion 7 pro") { return Series::LegionPro7; }
+    if m.contains("legion 7 ") || m.ends_with("legion 7") { return Series::Legion7; }
+    if m.contains("legion pro 5") || m.contains("legion 5 pro") { return Series::LegionPro5; }
+    if m.contains("legion slim 5") { return Series::LegionSlim5; }
+    if m.contains("legion 5 ") || m.ends_with("legion 5") { return Series::Legion5; }
+    if m.contains("legion 9 ") || m.ends_with("legion 9") { return Series::Legion9; }
+    if m.contains("legion go ") || m.ends_with("legion go") { return Series::LegionGo; }
     if m.contains("loq") { return Series::Loq; }
     if m.contains("ideapad gaming") { return Series::IdeaPadGaming; }
     if m.contains("legion") || names_cn_model(model) { return Series::LegionLegacy; }
@@ -231,33 +376,33 @@ pub fn series_of(model: &str, machine_type: &str) -> Series {
 /// Product generation from the model code: "16AFR10H" → 10, "15ARH05H" → 5,
 /// "15IRH8" → 8, "… G4" → 4. 0 = cannot tell (e.g. "Y540-15IRH").
 pub fn generation_of(model: &str) -> u32 {
-    let c: Vec<char> = model.chars().collect();
-    let take = |i: usize| -> u32 {
-        let d: String = c[i..].iter().take(2).take_while(|x| x.is_ascii_digit()).collect();
-        d.parse().unwrap_or(0)
-    };
-    // 1-2 digits right after three letters: the platform code (AFR10, IRH8).
-    for i in 3..c.len() {
-        if c[i].is_ascii_digit() && c[i - 3..i].iter().all(|x| x.is_ascii_alphabetic()) { return take(i); }
-    }
-    // "G<n>" / "Gen<n>"-style suffix.
-    for i in 1..c.len() {
-        if c[i].is_ascii_digit() && c[i - 1].eq_ignore_ascii_case(&'g') {
-            let d: String = c[i..].iter().take_while(|x| x.is_ascii_digit()).collect();
-            if let Ok(v) = d.parse() { return v; }
+    // Platform codes start with a panel size or an AMD/Intel platform
+    // (e.g. 16ACHg6, IRX9). Avoid interpreting Legion5 or LOQ15 as a generation.
+    for word in model.split(|ch: char| !ch.is_ascii_alphanumeric()) {
+        let platform = word.trim_start_matches(|ch: char| ch.is_ascii_digit());
+        let letters = platform.bytes().take_while(u8::is_ascii_alphabetic).count();
+        if !(3..=4).contains(&letters) || !matches!(platform.as_bytes()[0], b'A' | b'a' | b'I' | b'i') {
+            continue;
+        }
+        let tail = &platform[letters..];
+        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+        if (1..=2).contains(&digits) {
+            if let Ok(v) = tail[..digits].parse() { return v; }
         }
     }
-    // A lone 1-2 digit number that is not a screen size.
-    let mut i = 0;
-    while i < c.len() {
-        if c[i].is_ascii_digit() {
-            let j = (i..c.len()).find(|&k| !c[k].is_ascii_digit()).unwrap_or(c.len());
-            if j - i <= 2 {
-                let v: u32 = c[i..j].iter().collect::<String>().parse().unwrap_or(0);
-                if !(14..=18).contains(&v) { return v; }
-            }
-            i = j;
-        } else { i += 1; }
+    // Explicit Gen 10, Gen10, G6, G4+. Series numbers (Legion 7) and
+    // screen sizes are not evidence for firmware generation quirks.
+    let lower = model.to_ascii_lowercase();
+    let mut words = lower.split(|ch: char| !ch.is_ascii_alphanumeric()).filter(|s| !s.is_empty());
+    while let Some(word) = words.next() {
+        let number = if word == "gen" {
+            words.next().unwrap_or("")
+        } else if let Some(s) = word.strip_prefix("gen").or_else(|| word.strip_prefix('g')) {
+            s
+        } else { continue };
+        if number.len() <= 2 {
+            if let Ok(v) = number.parse() { return v; }
+        }
     }
     0
 }
@@ -269,9 +414,18 @@ pub fn info_at(dmi: &Path) -> Info {
     let names = [read(dmi, "product_version"), read(dmi, "product_family")];
     let product = read(dmi, "product_name");
     let model = additional_model(&product, &names).map(str::to_owned)
-        .or_else(|| names.iter().find(|s| !s.is_empty()).cloned()).unwrap_or_default();
-    let machine_type: String = product.chars().take(4).collect();
-    Info { series: series_of(&model, &machine_type), generation: generation_of(&model), bios: bios_at(dmi), model, machine_type }
+        .or_else(|| type_label(&product, &names))
+        .or_else(|| names.iter().find(|n| (names_family(n) || names_cn_model(n)) && generation_of(n) != 0).cloned())
+        .or_else(|| names.iter().find(|n| names_family(n) || names_cn_model(n)).cloned())
+        .or_else(|| names.iter().find(|s| !missing_name(s)).cloned()).unwrap_or_default();
+    let machine_type = machine_code(&product).to_ascii_uppercase();
+    let mut generation = generation_of(&model);
+    if generation == 0 {
+        if let Some((_, platform)) = gaming_record(&product) {
+            generation = generation_of(platform);
+        }
+    }
+    Info { series: series_of(&model, &machine_type), generation, bios: bios_at(dmi), model, machine_type }
 }
 
 pub fn info() -> &'static Info {
@@ -314,14 +468,12 @@ pub fn fn_lock_inverted(series: Series) -> bool { matches!(series, Series::IdeaP
 
 // Recognition is shared by the unprivileged inventory and every privileged helper.
 pub fn known_at(dmi: &Path) -> bool {
-    const CODES: &[&str] = &["8APU1", "17ACH", "17ARH", "17ITH", "17IMH", "17ITL", "16ACH", "16ADR", "16AFR", "16AHP", "16APH", "16ARH", "16ARP", "16ARX", "16IAH", "16IAX", "16IMH", "16IRH", "16IRX", "16ITH", "18IAX", "NX", "15ACH", "15AHP", "15ALC", "15IPH", "15AKP", "15APH", "15ARH", "15ARP", "15ASH", "15IAH", "15IAX", "15IHU", "15IMH", "15IRH", "15IRX", "15ITH", "14AHP", "14APH", "14IRP", "14AKP", "14IRH", "14IAP", "G5000", "R9000", "R7000", "Y9000", "Y7000", "17IR", "15IR", "15IC", "15IK"];
+    const CODES: &[&str] = &["8APU1", "17ACH", "17ARH", "17ITH", "17IMH", "17ITL", "16ACH", "16ADR", "16AFR", "16AHP", "16APH", "16ARH", "16ARP", "16ARX", "16IAH", "16IAX", "16IMH", "16IRH", "16IRX", "16ITH", "18IAX", "NX", "15ACH", "15AHP", "15ALC", "15IPH", "15AGP", "16AGP", "15AKP", "15APH", "15ARH", "15ARP", "15ASH", "15IAH", "15IAX", "15IHU", "15IMH", "15IRH", "15IRX", "15ITH", "14AHP", "14APH", "14IRP", "14AKP", "14IRH", "14IAP", "G5000", "R9000", "R7000", "Y9000", "Y7000", "17IR", "15IR", "15IC", "15IK"];
     let names = [read(dmi,"product_version"), read(dmi,"product_family")];
     let product = read(dmi,"product_name");
-    let mt = product.get(..4).unwrap_or("");
     if dmi_conflict(&product, &names) { return false; }
     additional_model(&product, &names).is_some()
-        || (matches!(product.len(),4|10) && product.bytes().all(|b| b.is_ascii_alphanumeric())
-            && MACHINE_TYPES.iter().any(|(code,_)| code.eq_ignore_ascii_case(mt)))
+        || gaming_record(&product).is_some()
         || names.iter().any(|name| name.to_ascii_uppercase().split(|c: char| !c.is_ascii_alphanumeric())
             .any(|word| CODES.iter().any(|code| word.starts_with(*code))))
 }
@@ -354,6 +506,25 @@ pub fn oc_layout()->bool {
     ["pbo_scalar","boost_mhz","curve_optimizer"].iter().any(|key|oc_allowed(key))
 }
 
+// LLT SpectrumKeyboardBacklightController and Compatibility.cs. Firmware
+// and installed keyboard options vary within one MT. Hints are for inventory
+// only. The HID probe remains authoritative for all lighting commands.
+fn lighting_hints(info: &Info) -> serde_json::Value {
+    let mt = info.machine_type.as_str();
+    let spectrum = match mt {
+        "83F2" | "83LT" | "83F3" | "83F0" | "83LY" | "83M0" | "83F1" | "83NX" |
+        "83N2" | "83LU" | "83NN" | "83JE" | "83JF" | "83JG" | "83JH" | "83Q1" |
+        "83Q6" | "83Q8" | "83RW" | "83VK" => Some("24-zone"),
+        "83KY" | "83F5" | "83LV" | "83F6" | "83F4" | "83RU" | "83RV" | "83EY" => Some("per-key"),
+        _ => None,
+    };
+    let panel_excluded = matches!(mt, "82JH" | "82JK" | "82JM" | "82JN" | "82JU" |
+        "82JW" | "82JY" | "82K0" | "82K1" | "82K2" | "82NW")
+        && gaming_record(mt).is_some_and(|(_, platform)| info.model.to_ascii_uppercase().contains(platform));
+    serde_json::json!({"spectrum_hint":spectrum, "alternative_layout":matches!(mt, "83G0" | "83AG"),
+        "panel_lighting_excluded":panel_excluded})
+}
+
 pub fn policy() -> serde_json::Value {
     let dmi = Path::new("/sys/class/dmi/id");
     let info = info_at(dmi);
@@ -371,6 +542,9 @@ pub fn policy() -> serde_json::Value {
         .into_iter().filter(|m| Path::new("/sys/module").join(m).exists()).collect();
     serde_json::json!({"known":known, "writable":known, "discovery":lenovo && !known,
         "vendor":read(dmi,"sys_vendor"),"model":info.model,"type":info.machine_type,
+        "series":info.series.name(),"generation":info.generation,
+        "fn_lock_inverted":known && fn_lock_inverted(info.series),
+        "requires_discovered_wmi":requires_discovered_wmi(),
         "bios":read(dmi,"bios_version"),"persistent_firmware":verified_firmware(),
         "firmware_policy":{"aod_edit":verified_firmware(),"firmware_oc_layout":oc_layout(),
             "oc_fields":{"pbo_scalar":oc_allowed("pbo_scalar"),"boost_mhz":oc_allowed("boost_mhz"),
@@ -379,9 +553,10 @@ pub fn policy() -> serde_json::Value {
             "ryzen":crate::smu::advanced::inventory(),
             "display_override":verified_firmware(),"display":"gamezone_probe","logo":"efi_descriptor",
             "aod_restore":"matching_backup"},
+        "lighting_hints":if known { lighting_hints(&info) } else { serde_json::Value::Null },
         "keyboard_rgb_block":rgb_firmware_controlled(&info),
         "panel_od_restricted":requires_discovered_wmi() || overdrive_capability_untrusted(&info),
-        "thermal_backend":if known && requires_discovered_wmi() {"NonGaming / kernel platform-profile"} else {"kernel platform-profile"},
+        "thermal_backend":if known && requires_discovered_wmi() {"discovered WMI / kernel platform-profile"} else {"kernel platform-profile"},
         "platform_profiles":profiles,"handlers":handlers,"wmi":wmi,
         "thermal_drivers":thermal_drivers})
 }
@@ -472,7 +647,7 @@ mod tests {
             assert!(check_at(&wrong_vendor.0).is_err());
             count += 1;
         }
-        assert_eq!(count, 14);
+        assert_eq!(count, 32);
         let unrelated = dmi("LENOVO", "Yoga Pro 7 14IRH8", "Yoga");
         assert!(check_at(&unrelated.0).is_err());
         let shared_platform = dmi("LENOVO", "Yoga 14APH8", "Yoga");
@@ -498,7 +673,7 @@ mod tests {
     fn series_and_generation() {
         assert_eq!(series_of("Legion Pro 7 16AFR10H", "83RU"), Series::LegionPro7);
         assert_eq!(series_of("Legion 5 Pro 16ACH6H", "82JQ"), Series::LegionPro5);
-        assert_eq!(series_of("Legion 5 15ARH05H", "82B1"), Series::LegionLegacy);
+        assert_eq!(series_of("Legion 5 15ARH05H", "82B1"), Series::Legion5);
         assert_eq!(series_of("LOQ 15IRH8", "82XV"), Series::Loq);
         assert_eq!(series_of("IdeaPad Gaming 3 15ACH6", "82K2"), Series::IdeaPadGaming);
         assert_eq!(series_of("Lenovo Y9000P IAX10", ""), Series::LegionLegacy);
@@ -551,7 +726,8 @@ mod tests {
         assert!(!overdrive_capability_untrusted(&mk("Legion 5 15IRX10", "83Q6")));
         // Lower-case or padded DMI machine types still match the table.
         assert_eq!(series_of("", " 83v9 "), Series::Legion7);
-        assert_eq!(series_of("", "83q6xxxx"), Series::Legion5);
+        assert_eq!(series_of("", "83q6xxxx"), Series::Unknown);
+        assert_eq!(series_of("", "83q6cto1ww"), Series::Legion5);
         // The new Legion 5 machine types keep the Legion Fn-lock meaning.
         assert!(!fn_lock_inverted(series_of("", "83VK")) && !fn_lock_inverted(series_of("", "83Q6")));
     }
@@ -575,6 +751,35 @@ mod dmi_policy_tests {
     fn writable(d: &Dir) -> bool { check_at(&d.0).is_ok() && known_at(&d.0) }
 
     #[test]
+    fn catalog_identity_and_quirks() {
+        let mut seen = std::collections::HashSet::new();
+        for &(mt, series, platform) in MACHINE_TYPES {
+            assert!(seen.insert(mt) && additional_by_code(mt).is_none(), "{mt}");
+            for product in [mt.to_owned(), format!("{mt}CTO1WW").to_ascii_lowercase()] {
+                let d = dmi("LENOVO", &product, "Not Specified", "");
+                assert!(writable(&d), "{product}");
+                let info = info_at(&d.0);
+                assert_eq!(info.series, series);
+                assert_eq!(info.machine_type, mt);
+                assert!(info.model.ends_with(platform));
+                if !platform.starts_with('Y') { assert_ne!(info.generation, 0, "{mt}"); }
+            }
+        }
+        assert_eq!(seen.len(), 103);
+        assert!(!writable(&dmi("LENOVO", "82K2", "LOQ 15IRH8", "")));
+        assert!(!writable(&dmi("LENOVO", "83JE", "Legion 5", "")));
+        assert!(!writable(&dmi("LENOVO", "82K2X", "", "")));
+        assert!(!writable(&dmi("Other", "83JE", "", "")));
+        let info = info_at(&dmi("LENOVO", "82N6", "Legion 7", "").0);
+        assert_eq!(info.generation, 6);
+        assert!(rgb_firmware_controlled(&info).is_some());
+        assert!(fn_lock_inverted(info_at(&dmi("LENOVO", "82K2", "", "").0).series));
+        assert!(overdrive_capability_untrusted(&info_at(&dmi("LENOVO", "83Q8", "", "").0)));
+        assert_eq!(info_at(&dmi("LENOVO", "ZZZZ", "Legion 7", "Legion 7 16IAX10").0).generation, 10);
+        assert_eq!(generation_of("Legion 7"), 0);
+        assert_eq!(generation_of("Legion 7 Gen 10"), 10);
+    }
+    #[test]
     fn foreign_vendor_refused() {
         assert!(!writable(&dmi("ASUSTeK", "83RU", "Legion Pro 7 16AFR10H", "Legion Pro 7 16AFR10H")));
     }
@@ -592,7 +797,7 @@ mod dmi_policy_tests {
     #[test]
     fn additional_models_by_type() {
         let models: Vec<_> = ADDITIONAL_MODELS.lines().filter_map(|l| l.strip_prefix("MODEL(\"")?.strip_suffix("\")")?.split_once("\", \"")).collect();
-        assert_eq!(models.len(), 14);
+        assert_eq!(models.len(), 32);
         for (mt, name) in models {
             assert!(writable(&dmi("LENOVO", mt, "", "")), "{mt}");
             assert!(writable(&dmi("LENOVO", "ZZZZ", name, "")), "{name}");
@@ -663,7 +868,7 @@ mod review_ada3751 {
     #[test]
     fn contradictory_names_between_fields() {
         let all: Vec<_> = ADDITIONAL_MODELS.lines().filter_map(|l| l.strip_prefix("MODEL(\"")?.strip_suffix("\")")?.split_once("\", \"")).collect();
-        assert_eq!(all.len(), 14);
+        assert_eq!(all.len(), 32);
         for (i, &(_, a)) in all.iter().enumerate() {
             for &(_, b) in &all[i + 1..] {
                 // Unknown machine type: two different marketing names cannot both be true.

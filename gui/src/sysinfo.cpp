@@ -93,6 +93,9 @@ QString reportInfo() {
 }
 
 bool fnLockInverted() {
+    const auto inverted = machinePolicy().value(QStringLiteral("fn_lock_inverted"));
+    if (inverted.isBool()) return inverted.toBool();
+    // Older helpers do not publish the flag.
     for (const char *f : {"product_version", "product_family"})
         if (dmi(QLatin1String(f)).value_or(QString()).contains(QLatin1String("ideapad gaming"), Qt::CaseInsensitive)) return true;
     return false;
