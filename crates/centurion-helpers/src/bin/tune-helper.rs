@@ -22,6 +22,7 @@
 //!       "replace":true (manual only): first restore every knob this request
 //!       does not set, so switching presets never leaves the previous one's
 //!       extra keys behind; refused while a game session holds game mode
+//!   {"op":"apply_preset","mode":"game","scene_only":true,"preset":null,"owner_pid":N}  track only
 //!   {"op":"release","owner_pid":N}                     game POST: end one session, restore at 0
 //!   {"op":"prune"}                                     end sessions whose launcher died
 //!   {"op":"restore"}                                   write every saved original back now
@@ -212,6 +213,8 @@ struct State {
 
 #[derive(Default, Clone)]
 struct GameLayer {
+    /// A scene-only launch saved no knobs and started no isolation services.
+    scene_only: bool,
     /// `preset` / `source` as they were before the first game session.
     preset: Option<String>,
     source: Option<String>,
@@ -296,6 +299,7 @@ impl State {
             source: v["source"].as_str().map(str::to_owned),
             origins: v["origins"].as_object().map(|o| o.iter().filter_map(|(k, x)| Some((k.clone(), x.as_str()?.to_owned()))).collect()).unwrap_or_default(),
             game: v["game"].as_object().map(|g| GameLayer {
+                scene_only: g.get("scene_only").and_then(Value::as_bool).unwrap_or(false),
                 preset: g.get("preset").and_then(Value::as_str).map(str::to_owned),
                 source: g.get("source").and_then(Value::as_str).map(str::to_owned),
                 fresh: g.get("fresh").and_then(Value::as_array).map(|a| a.iter().filter_map(|p| p.as_str().map(PathBuf::from)).collect()).unwrap_or_default(),
@@ -329,7 +333,7 @@ impl State {
     fn save(&self) -> Result<(), String> {
         let origins: Map<String, Value> = self.origins.iter()
             .filter(|(k, _)| self.baseline.iter().any(|(b, _, _)| b == *k)).map(|(k, o)| (k.clone(), json!(o))).collect();
-        let game = self.game.as_ref().map(|g| json!({"preset": g.preset, "source": g.source, "fresh": g.fresh,
+        let game = self.game.as_ref().map(|g| json!({"scene_only": g.scene_only, "preset": g.preset, "source": g.source, "fresh": g.fresh,
             "prev": g.prev.iter().map(|(k, p, v)| json!([k, p, v])).collect::<Vec<_>>()}));
         let storage_stamps: Map<String, Value> = self.storage_stamps.iter()
             .filter(|(p, _)| self.has(p)).map(|(p, v)| Ok((p.to_str().ok_or("invalid storage path encoding")?.to_owned(), v.clone())))
@@ -1116,7 +1120,12 @@ fn end_game(st: &mut State) -> Value {
     let mut items: Vec<(String, PathBuf, String)> = fresh_idx.iter().map(|&i| st.baseline[i].clone()).collect();
     let recorded: std::collections::HashSet<_> = st.baseline.iter().map(|(_, p, _)| p).collect();
     items.extend(g.prev.iter().filter(|(_, f, _)| recorded.contains(f)).cloned());
-    let report = st.restore_batch(&items, &fresh_idx, true);
+    let report = if g.scene_only && items.is_empty() {
+        // No tuning to unwind. Do not touch a partition or services we never started.
+        RestoreReport::new(&[], vec![], vec![])
+    } else {
+        st.restore_batch(&items, &fresh_idx, true)
+    };
     st.sessions.clear();
     st.preset = g.preset.clone();
     st.source = g.source.clone();
@@ -1295,13 +1304,7 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
             st.preset = preset.clone();
         }
         if mode == "game" {
-            if st.refcount() >= MAX_REFCOUNT { return json!({"ok": false, "error": "too many concurrent game sessions"}); }
-            st.sessions.push(owner);
-            if st.refcount() > 1 {
-                return json!({"ok": true, "applied": false,
-                    "message": format!("game mode already active ({} games running)", st.refcount())});
-            }
-            st.game = Some(GameLayer { preset: st.preset.clone(), source: st.source.clone(), ..Default::default() });
+            if let Some(reply) = begin_game(st, owner, false) { return reply; }
         }
         if mode == "manual" && st.refcount() > 0 {
             // A manual Apply while a game runs: the state stays "game" (stale-launcher cleanup keys on it);
@@ -1706,6 +1709,9 @@ fn op_isolate_join(req: &Value) -> Value {
             cpus = groups.iter().flat_map(|g| g.cpus.iter().copied()).filter(|c| !pg.cpus.contains(c)).collect();
             cpus.sort_unstable();
         }
+        // Another game can supply a RUN preset while the original scene is still active.
+        // From here on the last release must tear down any isolation it created.
+        if let Some(g) = st.game.as_mut() { g.scene_only = false; }
         if cgroup_policy {
             if let Err(e) = centurion_helpers::isolate::setup(&cpus, weight, uclamp_min, uclamp_max, memory_low) { return json!({"ok": false, "error": e}); }
         }
@@ -1756,7 +1762,29 @@ fn store_preset(name: &str) -> Result<ApprovedPreset, String> {
     Ok(ApprovedPreset { values, omitted, storage_targets: v["storage_targets"].clone() })
 }
 
+/// None means this is the first game and its optional tuning can now be applied.
+/// Even a scene-only game needs an empty layer, otherwise end_game would restore
+/// the entire manual/boot baseline as if this were a legacy session.
+fn begin_game(st: &mut State, owner: (Option<i32>, Option<u64>), scene_only: bool) -> Option<Value> {
+    if st.refcount() >= MAX_REFCOUNT { return Some(json!({"ok": false, "error": "too many concurrent game sessions"})); }
+    st.sessions.push(owner);
+    if st.refcount() > 1 {
+        return Some(json!({"ok": true, "applied": false,
+            "message": format!("game mode already active ({} games running)", st.refcount())}));
+    }
+    st.game = Some(GameLayer { scene_only, preset: st.preset.clone(), source: st.source.clone(), ..Default::default() });
+    st.source = Some("game".into());
+    None
+}
+
 fn op_apply_preset(req: &Value, scene_apply: bool) -> Value {
+    if !scene_apply && req["mode"] == "game" && req["scene_only"] == true && req.get("preset") == Some(&Value::Null) {
+        // Only acquire a reference. Do not run preset writes, replace or reset.
+        let owner = session_owner(req);
+        return locked(|st| begin_game(st, owner, true).unwrap_or_else(|| json!({
+            "ok": true, "applied": false, "message": "game scene active without a game preset"
+        })));
+    }
     let mode = if scene_apply { "manual" } else { req["mode"].as_str().unwrap_or("manual") };
     let ApprovedPreset { mut values, omitted, storage_targets } = match req["preset"].as_str() {
         Some(n) => match store_preset(n) { Ok(record) => record, Err(e) => return json!({"ok": false, "error": e}) },
@@ -2208,6 +2236,26 @@ pub(crate) fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scene_only_game_preserves_previous_layer_and_counts_overlapping_launches() {
+        let mut st = State { preset: Some("Desktop".into()), source: Some("manual".into()),
+            baseline: vec![original("/fake/untouched")], ..Default::default() };
+        let before = st.baseline.clone();
+        assert!(begin_game(&mut st, (Some(100), Some(1)), true).is_none());
+        assert_eq!(st.source.as_deref(), Some("game"));
+        assert_eq!(begin_game(&mut st, (Some(101), Some(2)), true).unwrap()["applied"], false);
+        assert_eq!(st.refcount(), 2);
+        assert!(st.game.as_ref().unwrap().scene_only);
+        st.sessions.pop();
+        assert_eq!(st.refcount(), 1);
+        assert!(restore_confirmed(&end_game(&mut st)));
+        assert_eq!(st.refcount(), 0);
+        assert_eq!(st.baseline, before);
+        assert_eq!(st.preset.as_deref(), Some("Desktop"));
+        assert_eq!(st.source.as_deref(), Some("manual"));
+        assert!(st.game.is_none());
+    }
+
     #[test]
     fn last_write_wins_without_reordering_other_checks() {
         let check = |row, path: &str| Readback {

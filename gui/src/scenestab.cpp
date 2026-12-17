@@ -501,7 +501,10 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         auto *layout = new QVBoxLayout(&dlg);
         auto *hint = new QLabel(tr("Actual transaction callbacks. A successful helper response is not independent hardware readback."));
         hint->setWordWrap(true); layout->addWidget(hint);
-        auto *all = new QCheckBox(tr("Show all events")); layout->addWidget(all);
+        auto *filters = new QHBoxLayout;
+        auto *all = new QCheckBox(tr("Show all events")); filters->addWidget(all);
+        auto *gameOnly = new QCheckBox(tr("Game Launch only")); filters->addWidget(gameOnly);
+        filters->addStretch(); layout->addLayout(filters);
         auto *tree = new QTreeWidget; tree->setColumnCount(4);
         tree->setHeaderLabels({tr("Time / Scene"),tr("Step"),tr("Result"),tr("Details")});
         tree->setAlternatingRowColors(true); tree->header()->setSectionResizeMode(QHeaderView::Interactive);
@@ -510,14 +513,14 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         auto *detail = new QPlainTextEdit; detail->setReadOnly(true); detail->setMaximumHeight(130); layout->addWidget(detail);
         connect(tree,&QTreeWidget::currentItemChanged,&dlg,[detail](QTreeWidgetItem *it,QTreeWidgetItem *){detail->setPlainText(it?it->data(0,Qt::UserRole).toString():QString());});
         const QString gameHistory = diagsrc::stateDir() + QStringLiteral("/game-scenes.json");
-        const auto refresh = [this, tree, all, gameHistory] {
+        const auto refresh = [this, tree, all, gameOnly, gameHistory] {
             tree->clear(); QHash<QString,QTreeWidgetItem*> groups;
             using StepEvent = SceneTabState::StepEvent;
-            auto events = state_->history_;
+            auto events = gameOnly->isChecked() ? QList<StepEvent>() : state_->history_;
             QSet<QString> liveIds;
             for (const auto &event : std::as_const(events)) liveIds.insert(event.id);
             QList<QJsonObject> recent;
-            diagsrc::scanSavedLog(diagsrc::SavedLog::SceneTransactions, 512LL << 10,
+            if (!gameOnly->isChecked()) diagsrc::scanSavedLog(diagsrc::SavedLog::SceneTransactions, 512LL << 10,
                 [&](const QString &line, bool) {
                     const auto record = QJsonDocument::fromJson(line.toUtf8()).object();
                     const auto id = record["transaction_id"].toString();
@@ -545,11 +548,37 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
                 for (qsizetype i = 0; i < records.size(); ++i) {
                     const auto record = records.at(i).toObject();
                     const auto phase = record["phase"].toString();
-                    if ((phase != "enter" && phase != "return") || !record["ok"].isBool()) continue;
+                    if (!record["ok"].isBool() || !record["t"].isDouble()) continue;
                     const auto time = QDateTime::fromSecsSinceEpoch(record["t"].toInteger()).toString(Qt::ISODate);
-                    const auto source = phase == "enter" ? tr("Game Launch · game start") : tr("Game Launch · last game closed");
-                    events.append(StepEvent{time, QStringLiteral("game-launch-%1").arg(i), record["scene"].toString(),
-                                            {}, record["ok"].toBool() ? QStringLiteral("returned_unverified") : QStringLiteral("partial"), source});
+                    const auto reason = record["reason"].toString().section('/', 0, 0);
+                    const auto rule = record["reason"].toString().section('/', 1, 1);
+                    QString source;
+                    if (phase == "enter") source = tr("Game Launch · game start");
+                    else if (phase == "PRE" || phase == "POST") source = QStringLiteral("Game Launch · ") + phase;
+                    else if (phase != "return") continue;
+                    else if (reason == "pre_failed") source = tr("Game Launch · start failed, reverting scene");
+                    else if (reason == "orphan") source = tr("Game Launch · launcher gone, no POST");
+                    else if (reason == "post") source = tr("Game Launch · last game closed");
+                    else source = tr("Game Launch · scene restored (reason unknown)");
+                    if (rule == "on_ac") source += tr(" · AC power");
+                    if (rule == "on_battery") source += tr(" · battery power");
+                    if (rule == "before_game") source += tr(" · previous scene");
+                    const auto scene = record["scene"].toString();
+                    const auto from = record["from"].toString();
+                    if (!from.isEmpty()) source += QStringLiteral(" · %1 → %2").arg(from, scene);
+                    const auto pid = record["owner_pid"].toInteger();
+                    if (pid > 0) source += QStringLiteral(" · PID %1").arg(pid);
+                    const auto detail = record["detail"].toString();
+                    if (!detail.isEmpty()) source += QStringLiteral(" · ") + detail;
+                    const auto id = QStringLiteral("game-launch-%1").arg(i);
+                    events.append(StepEvent{time, id, scene, {}, record["ok"].toBool() ? QStringLiteral("returned_unverified") : QStringLiteral("partial"), source});
+                    for (const auto &v : record["steps"].toArray()) {
+                        const auto part = v.toObject();
+                        if (!part["ok"].isBool() || part["step"].toString().isEmpty()) continue;
+                        const auto result = !part["ok"].toBool() ? QStringLiteral("failed")
+                            : part["pending"].toBool() ? QStringLiteral("deferred_pending") : QStringLiteral("returned_unverified");
+                        events.append(StepEvent{time, id, scene, part["step"].toString(), result, part["detail"].toString()});
+                    }
                 }
             }
             std::stable_sort(events.begin(), events.end(), [](const StepEvent &a, const StepEvent &b) {
@@ -573,6 +602,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
             if (modified != last) { last = modified; refresh(); }
         });
         gameHistoryTimer.start(1000);
+        connect(gameOnly, &QCheckBox::toggled, &dlg, refresh);
         refresh(); connect(all,&QCheckBox::toggled,&dlg,refresh); connect(eng_, &SceneEngine::transactionState, &dlg, refresh); connect(eng_, &SceneEngine::finished, &dlg, refresh);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); dlg.exec();

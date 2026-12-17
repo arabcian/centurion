@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Game Launch and Scenes
+- PRE and WRAP now keep a game scene active without a starred game preset.
+  The helper tracks overlapping games without writing optimization values.
+  RUN waits for scene setup. Install the matching tune-profile-helper too.
+- Scenes → Execution Log can filter Game Launch events and shows scene steps,
+  launcher PID, preset, session count and why a scene returned (POST, failed
+  start or orphan recovery). Older entries have no recorded return reason.
+
 ### Review fixes for ada3751
 - Built-in DRAM test: cache flush and single-worker sweeps no longer follow the
   pattern order, so every pattern and its inverse is read after a flush.

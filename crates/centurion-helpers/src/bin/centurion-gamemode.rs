@@ -24,7 +24,8 @@
 //!                   POST returns to the scene active before the game (or to
 //!                   the AC / battery scene when automatic switching is on).
 //!                   The scene's Optimizations part is skipped: the game preset
-//!                   owns tuning while a game runs.
+//!                   owns tuning while a game runs. With no game preset selected,
+//!                   track the game without changing optimization settings.
 //!   "undervolt_cpu" / "undervolt_gpu"
 //!                   with a game scene: whether its CPU / GPU curve is applied (a GPU
 //!                   curve profile 20 s after the scene, in the background — GPU_DEFER);
@@ -221,16 +222,30 @@ fn report(tag: &str, v: &Value) -> bool {
     ok
 }
 
-fn apply(name: Option<&str>, mode: &str) -> Result<bool, String> {
+fn scene_only(cfg: &Value, name: Option<&str>) -> bool {
+    name.is_none() && cfg["game_preset"].is_null() && cfg["game_scene"].as_str().is_some_and(valid_name)
+}
+
+fn apply_manual(name: &str) -> Result<bool, String> {
     // The request names the preset; tune-profile-helper takes the values from the approved store.
-    let (name, _) = load_preset(name)?;
-    let mut req = json!({"op": "apply_preset", "mode": mode, "preset": name, "soft_park": mode == "game"});
-    if mode == "game" { req["owner_pid"] = json!(OWNER.load(Ordering::SeqCst)); }
-    let v = pkexec(&req)?;
+    let (name, _) = load_preset(Some(name))?;
+    let v = pkexec(&json!({"op": "apply_preset", "mode": "manual", "preset": name}))?;
+    Ok(report("APPLY", &v))
+}
+
+fn start_reference(name: Option<&str>, only_scene: bool, call: impl FnOnce(&Value) -> Result<Value, String>) -> Result<Value, String> {
+    let preset = if only_scene { None } else { Some(load_preset(name)?.0) };
+    let v = call(&json!({"op": "apply_preset", "mode": "game", "preset": preset,
+                         "scene_only": only_scene, "soft_park": !only_scene, "owner_pid": OWNER.load(Ordering::SeqCst)}))?;
+    // A partial preset can own a reference. A preflight refusal or an old helper
+    // rejecting scene-only mode cannot. Never mistake those for a live game.
+    if v["state"]["refcount"].as_u64().unwrap_or(0) == 0 || !v["state_error"].is_null() {
+        return Err(v["error"].as_str().unwrap_or("game session not recorded").to_owned());
+    }
     if let Some(r) = v["parked"].as_str() {
         log!("centurion-gamemode PRE: CCD '{r}' parked for the game without hot-unplug (game kept off it, IRQs and kernel work moved onto it)");
     }
-    Ok(report(if mode == "game" { "PRE" } else { "APPLY" }, &v))
+    Ok(v)
 }
 
 fn release_finished(reply: &Value) -> bool {
@@ -238,7 +253,9 @@ fn release_finished(reply: &Value) -> bool {
 }
 
 /// Release game mode; only a confirmed last release returns to the previous scene.
-fn post() -> Result<bool, String> {
+fn post() -> Result<bool, String> { post_with(pkexec) }
+
+fn post_with(release: impl FnOnce(&Value) -> Result<Value, String>) -> Result<bool, String> {
     // Same lock as the start sequence: a game started right after this one closed must not enter its
     // scene (and record `before_game`) while this POST is still switching back.
     let _start_lock = user_lock("gamemode-start.lock").ok_or("could not lock game transitions")?;
@@ -262,19 +279,25 @@ fn post() -> Result<bool, String> {
         // An A launch opened no game session: nothing to release, only the game scene to leave.
         update_scene_state(|st| { st["ab_a"] = Value::Null; st["ab_owner"] = Value::Null; });
         // A game started next to the A launch took a real session: the scene is its POST's to leave.
-        if game_refcount() == 0 { end_session(); leave_game_scene(); apply_deferred_tuning(); }
+        if game_refcount() == 0 { end_session(); leave_game_scene("post"); apply_deferred_tuning(); }
         return Ok(true);
     }
-    let v = pkexec(&json!({"op": "release", "owner_pid": OWNER.load(Ordering::SeqCst)}))?;
+    let v = match release(&json!({"op": "release", "owner_pid": OWNER.load(Ordering::SeqCst)})) {
+        Ok(reply) => reply,
+        Err(e) => { game_decision("POST", false, &e); return Err(e); }
+    };
     let ok = report("POST", &v);
     // Also when the session was already gone (launcher pruned by an earlier helper call, GUI not
     // running to clean up): no live session left and a game scene still set means it is ours to leave.
     // Not while an A launch is still running: the scene and the field session are its POST's to end
     // (the mirror of the A path above, which leaves them to a real session's POST).
     let last_closed = release_finished(&v) && !ab_launch_live(&read_scene_state());
+    let info = v["error"].as_str().or(v["message"].as_str())
+        .unwrap_or(if last_closed { "last release" } else { "scene retained" });
+    game_decision("POST", ok, &format!("refcount={} · {info}", v["state"]["refcount"]));
     if last_closed {
         end_session();
-        leave_game_scene();
+        leave_game_scene("post");
         apply_deferred_tuning();
     }
     if last_closed && v["restored"] == true && update_scene_state(|st| st.as_object_mut().and_then(|o| o.remove("zram_marked")).is_some()) {
@@ -291,6 +314,11 @@ fn post() -> Result<bool, String> {
 /// undervolt), then the game-mode preset. Returns whether the helper took the
 /// game-mode reference (so POST must run) and the exit code.
 fn game_start(name: Option<&str>, game: &str) -> (bool, i32) {
+    game_start_with(name, game, game_refcount, pkexec)
+}
+
+fn game_start_with(name: Option<&str>, game: &str, count: impl FnOnce() -> i64,
+                   acquire: impl FnOnce(&Value) -> Result<Value, String>) -> (bool, i32) {
     // Two games launched at the same moment must not both see "first game"
     // and both switch scenes: serialise the start sequence per user.
     let Some(_start_lock) = user_lock("gamemode-start.lock") else {
@@ -304,12 +332,13 @@ fn game_start(name: Option<&str>, game: &str) -> (bool, i32) {
     if st0["ab_a"] == true && !ab_launch_live(&st0) {
         update_scene_state(|st| { st["ab_a"] = Value::Null; st["ab_owner"] = Value::Null; });
     }
-    let first = game_refcount() == 0 && !ab_launch_live(&read_scene_state());
+    let first = count() == 0 && !ab_launch_live(&read_scene_state());
     // Field record (centurion-calibrate --field): which game ran with which values; with A/B on, every
     // other launch of a game runs at the boot defaults (A) under the same game scene.
-    let ab = if first { ab_turn(&cfg, game) } else { None };
+    let only_scene = scene_only(&cfg, name);
+    let ab = if first && !only_scene { ab_turn(&cfg, game) } else { None };
     // Use the approved preset on both turns: A reads back the same keys B intends to change.
-    let eff = name.map(str::to_owned).or_else(default_preset);
+    let eff = name.or_else(|| cfg["game_preset"].as_str()).map(str::to_owned);
     let values = eff.as_deref().filter(|n| valid_name(n)).and_then(store_values).unwrap_or(Value::Null);
     let boot = if first { centurion_helpers::bootguard::boot_id() } else { String::new() };
     let session = first.then(|| {
@@ -377,27 +406,34 @@ fn game_start(name: Option<&str>, game: &str) -> (bool, i32) {
         let owner = OWNER.load(Ordering::SeqCst);
         let rec = centurion_helpers::proc_start_time(owner).map_or(Value::Null, |t| json!({"pid": owner, "start": t}));
         update_scene_state(|st| { st["ab_a"] = json!(true); st["ab_owner"] = rec; });
+        game_decision("PRE", true, "A/B · A");
         record_context("A");
         return (true, 0);
     }
-    match apply(name, "game") {
-        Ok(ok) => {
+    match start_reference(eff.as_deref(), only_scene, acquire) {
+        Ok(reply) => {
+            let ok = report("PRE", &reply);
+            let info = reply["error"].as_str().or(reply["message"].as_str()).unwrap_or("");
+            game_decision("PRE", ok, &format!("preset={} · refcount={} · {info}",
+                eff.as_deref().unwrap_or("—"), reply["state"]["refcount"]));
             if ok { record_context("B"); }
             (true, (!ok) as i32)
         },
         Err(e) if e.contains(STILL_RUNNING) => {
             // The helper may still open the session: the scene stays, POST (or the GUI's orphan
             // clean-up, if no session ever appears) leaves it. `true` so WRAP still runs POST.
+            game_decision("PRE", false, &e);
             log!("centurion-gamemode: {e} — the game scene stays");
             (true, 1)
         }
         Err(e) => {
             log!("centurion-gamemode: {e}");
+            game_decision("PRE", false, &e);
             // No game session exists, so nothing will ever call POST / release: do not leave the
             // game scene (Custom profile + its limits) behind with the machine believing a game runs.
             if first && cfg["game_scene"].as_str().is_some() && !paused {
                 log!("centurion-gamemode: game mode could not start — leaving the game scene again");
-                leave_game_scene();
+                leave_game_scene("pre_failed");
             }
             (false, 1)
         }
@@ -696,17 +732,36 @@ fn launcher_pid() -> i32 {
 }
 
 /// Keep completed game transitions available when the Scenes tab opens after POST.
-fn apply_game_transition(scene: &str, parts: SceneParts, restore: Option<&str>) -> bool {
+fn apply_game_transition(scene: &str, parts: SceneParts, restore: Option<&str>, reason: &str) -> bool {
     let entering = restore.is_none();
-    let ok = apply_scene(scene, parts, entering, restore);
+    let mut steps = Vec::new();
+    let state = read_scene_state();
+    let from = state["active"].as_str().filter(|n| valid_name(n));
+    let ok = apply_scene_traced(scene, parts, entering, restore, &mut steps);
     let phase = if entering { "enter" } else { "return" };
-    if let Err(error) = record_game_transition(scene, phase, ok) {
-        log!("centurion-gamemode: could not record scene transition: {error}");
-    }
+    game_event(scene, phase, ok, json!({"reason": reason, "from": from, "steps": steps}));
     ok
 }
 
-fn record_game_transition(scene: &str, phase: &str, ok: bool) -> std::io::Result<()> {
+fn game_decision(phase: &str, ok: bool, detail: &str) {
+    let st = read_scene_state();
+    if let Some(scene) = st["game_scene"].as_str() {
+        game_event(scene, phase, ok, json!({"detail": detail.chars().take(1024).collect::<String>()}));
+    }
+}
+
+fn game_event(scene: &str, phase: &str, ok: bool, mut event: Value) {
+    event["scene"] = json!(scene.chars().take(64).collect::<String>());
+    event["t"] = json!(now_s());
+    event["phase"] = json!(phase);
+    event["ok"] = json!(ok);
+    event["owner_pid"] = json!(OWNER.load(Ordering::SeqCst));
+    if let Err(error) = record_game_transition(event) {
+        log!("centurion-gamemode: could not record scene transition: {error}");
+    }
+}
+
+fn record_game_transition(event: Value) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let _lock = user_lock("game-scenes.lock")
         .ok_or_else(|| std::io::Error::other("could not lock game scene history"))?;
@@ -717,8 +772,15 @@ fn record_game_transition(scene: &str, phase: &str, ok: bool) -> std::io::Result
         Some(Value::Array(events)) => events,
         _ => Vec::new(),
     };
-    events.push(json!({"scene": scene.chars().take(64).collect::<String>(), "t": now_s(), "phase": phase, "ok": ok}));
-    events.drain(..events.len().saturating_sub(100));
+    events.push(event);
+    // Keep the newest records within both readers' 256 KiB limit, including JSON escaping.
+    let mut bytes = 2;
+    let keep = events.iter().rev().take(100).take_while(|e| {
+        bytes += e.to_string().len() + 1;
+        bytes <= MAX_PRESET_BYTES as usize
+    }).count();
+    if keep == 0 { return Err(std::io::Error::other("game event exceeds history limit")); }
+    events.drain(..events.len() - keep);
     let tmp = dir.join("game-scenes.json.tmp");
     let mut file = std::fs::OpenOptions::new().create(true).truncate(true).write(true)
         .mode(0o600).custom_flags(libc::O_NOFOLLOW).open(&tmp)?;
@@ -727,7 +789,7 @@ fn record_game_transition(scene: &str, phase: &str, ok: bool) -> std::io::Result
 }
 
 fn enter_game_scene(scene: &str, cpu: bool, gpu: bool) {
-    let ok = apply_game_transition(scene, SceneParts { cpu, gpu, tuning: false }, None);
+    let ok = apply_game_transition(scene, SceneParts { cpu, gpu, tuning: false }, None, "pre");
     if !ok { log!("centurion-gamemode: game scene \"{scene}\" was applied only partly — see the lines above"); }
 }
 
@@ -740,14 +802,16 @@ fn game_scene_generation(st: &Value) -> Option<&str> {
         .filter(|id| !id.is_empty() && st["scene_generation"].as_str() == Some(*id))
 }
 
-fn leave_game_scene() {
+fn leave_game_scene(reason: &str) {
     let paused = scenes_paused();
     // Claim the switch back under the lock: the GUI's orphan clean-up does the same, so only one of the
     // two leaves the scene.
     let mut before = None;
     let mut generation = None;
+    let mut scene = String::new();
     if !edit_scene_state(|st| {
-        if st["game_scene"].is_null() { return false; }
+        let Some(name) = st["game_scene"].as_str() else { return false; };
+        scene = name.to_owned();
         before = st["before_game"].as_str().map(str::to_owned);
         generation = game_scene_generation(st).map(str::to_owned);
         st["game_scene"] = Value::Null;
@@ -755,24 +819,26 @@ fn leave_game_scene() {
         st["before_game"] = Value::Null;
         true
     }) { return; }
-    let Some(generation) = generation else { return };
-    if paused {
-        log!("centurion-gamemode: last game closed — scenes are paused, no scene change");
-        return;
-    }
+    let keep = |why: &str| {
+        log!("centurion-gamemode: {reason} — {why}");
+        game_event(&scene, if reason == "pre_failed" { "PRE" } else { "POST" }, true, json!({"detail": format!("{reason} · {why}")}));
+    };
+    let Some(generation) = generation else { return keep("a newer scene owns the settings") };
+    if paused { return keep("scenes paused, no scene change"); }
     let auto = read_json(&config_dir().join("scenes.json")).unwrap_or(Value::Null);
-    let target = if auto["auto"] == true {
+    let (target, rule) = if auto["auto"] == true {
         let key = if on_ac_settled().unwrap_or(true) { "on_ac" } else { "on_battery" };
-        auto[key].as_str().filter(|n| valid_name(n)).map(str::to_owned)
+        (auto[key].as_str().filter(|n| valid_name(n)).map(str::to_owned), key)
     } else {
-        before.filter(|n| valid_name(n))
+        (before.filter(|n| valid_name(n)), "before_game")
     };
     match target {
         Some(t) => {
-            log!("centurion-gamemode: last game closed — back to scene \"{t}\"");
-            apply_game_transition(&t, SceneParts { cpu: true, gpu: true, tuning: true }, Some(&generation));
+            log!("centurion-gamemode: {reason} ({rule}) — back to scene \"{t}\"");
+            apply_game_transition(&t, SceneParts { cpu: true, gpu: true, tuning: true }, Some(&generation),
+                                  &format!("{reason}/{rule}"));
         }
-        None => log!("centurion-gamemode: last game closed — no earlier scene to return to (the game scene stays)"),
+        None => keep("no return scene configured"),
     }
 }
 
@@ -859,9 +925,15 @@ fn apply_keyboard_lighting(req: &Value) -> Result<String, String> {
 /// Applies a saved scene in dependency order, printing one line per part.
 /// A failing part is reported and the rest still runs. Returns overall ok.
 fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_generation: Option<&str>) -> bool {
+    apply_scene_traced(name, parts, entering_game, restore_generation, &mut Vec::new())
+}
+
+fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restore_generation: Option<&str>,
+                      steps: &mut Vec<Value>) -> bool {
     let Some(_tuning_guard) = tuning_allowed() else { return false };
     if !valid_name(name) { log!("centurion-gamemode: invalid scene name '{name}'"); return false; }
     let Some(s) = read_json(&scenes_dir().join(format!("{name}.json"))).filter(Value::is_object) else {
+        steps.push(json!({"step":"Scene", "ok":false, "detail":"scene missing or unreadable"}));
         log!("centurion-gamemode: scene \"{name}\" not found ({})", scenes_dir().display());
         return false;
     };
@@ -869,7 +941,10 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let id = format!("{}-{nanos}-{}", std::process::id(), NEXT_SCENE.fetch_add(1, Ordering::Relaxed));
     // A deferred write that already owns the generation finishes before a new one can claim it.
-    let Some(write_lock) = user_lock_bounded("scene-write.lock", SCENE_LEASE_WAIT) else { return false };
+    let Some(write_lock) = user_lock_bounded("scene-write.lock", SCENE_LEASE_WAIT) else {
+        steps.push(json!({"step":"scene-write.lock", "ok":false, "detail":"could not acquire scene lock"}));
+        return false;
+    };
     let owns_state = edit_scene_state(|st| {
         if let Some(expected) = restore_generation {
             if st["scene_generation"].as_str().unwrap_or("") != expected || !st["game_scene"].is_null() {
@@ -891,12 +966,22 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
         }
         true
     });
-    if !owns_state { return false; }
+    if !owns_state {
+        steps.push(json!({"step":"Scene", "ok":false, "detail":"scene changed or state unavailable"}));
+        return false;
+    }
     let superseded = || read_scene_state()["scene_generation"].as_str() != Some(id.as_str());
     let mut ok = true;
-    let mut line = |what: &str, r: Result<String, String>| match r {
-        Ok(m) => log!("centurion-gamemode: scene {name}: {what}: {m}"),
-        Err(e) => { ok = false; log!("centurion-gamemode: scene {name}: ✗ {what}: {e}"); }
+    let trace = entering_game || restore_generation.is_some();
+    let mut line = |what: &str, r: Result<String, String>| {
+        let success = r.is_ok();
+        let msg = r.unwrap_or_else(|e| e);
+        ok &= success;
+        log!("centurion-gamemode: scene {name}: {}{what}: {msg}", if success { "" } else { "✗ " });
+        if !trace { return; }
+        // Command arguments and their output do not belong in persistent history.
+        let detail = if what == "command" { String::new() } else { msg.chars().take(512).collect() };
+        steps.push(json!({"step":what, "ok":success, "detail":detail}));
     };
 
     if superseded() { return false; }
@@ -1157,6 +1242,7 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
         true
     });
     if !published {
+        steps.push(json!({"step":"Scene", "ok":false, "detail":"could not publish active scene"}));
         log!("centurion-gamemode: scene {name}: could not publish this scene as active");
         return false;
     }
@@ -1167,8 +1253,13 @@ fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_gener
     // 9. the GPU curve profile, GPU_DEFER after everything above.
     if let Some(n) = deferred_gpu {
         match defer_gpu_curve(&n, &id) {
-            Ok(()) => log!("centurion-gamemode: scene {name}: GPU curve: \"{n}\" in {} s, in the background", GPU_DEFER.as_secs()),
+            Ok(()) => {
+                let detail = format!("{n} · +{} s", GPU_DEFER.as_secs());
+                steps.push(json!({"step":"GPU curve", "ok":true, "pending":true, "detail":detail}));
+                log!("centurion-gamemode: scene {name}: GPU curve: {detail}");
+            }
             Err(error) => {
+                steps.push(json!({"step":"GPU curve", "ok":false, "detail":error.chars().take(512).collect::<String>()}));
                 log!("centurion-gamemode: scene {name}: ✗ GPU curve: {error}");
                 edit_scene_state(|st| {
                     if st["scene_generation"].as_str() != Some(id.as_str()) || st["gpu_pending"].as_str() != Some(id.as_str()) {
@@ -1635,14 +1726,20 @@ fn wrap(args: &[String]) -> i32 {
     let (name, cmd) = split_cmd(args);
     if cmd.is_empty() { log!("centurion-gamemode WRAP: no command"); return 2; }
     let Some(tuning_guard) = tuning_allowed() else { return exec_game(&cmd) };
-    let (pname, mut preset) = match load_preset(name.as_deref()) {
-        Ok(p) => p,
-        Err(e) => {
-            // Like RUN: a missing or unapproved preset never blocks the launch.
-            log!("centurion-gamemode: {e} — starting without tuning");
-            let err = Command::new(&cmd[0]).args(&cmd[1..]).exec();
-            log!("centurion-gamemode: {}: {err}", cmd[0]);
-            return 127;
+    let cfg = read_json(&config_dir().join("tune.json")).unwrap_or(Value::Null);
+    let (pname, mut preset) = if scene_only(&cfg, name.as_deref()) {
+        (None, Value::Null)
+    } else {
+        match load_preset(name.as_deref()) {
+            Ok((n, p)) => (Some(n), p),
+            Err(e) => {
+                // Like RUN: a missing or unapproved preset never blocks the launch.
+                if let Some(scene) = cfg["game_scene"].as_str().filter(|n| valid_name(n)) {
+                    game_event(scene, "PRE", false, json!({"detail": e.chars().take(1024).collect::<String>()}));
+                }
+                log!("centurion-gamemode: {e} — starting without tuning");
+                return exec_game(&cmd);
+            }
         }
     };
     for sig in WRAP_SIGNALS {
@@ -1652,9 +1749,9 @@ fn wrap(args: &[String]) -> i32 {
     }
     let parked = soft_park(&mut preset);
     // The refcount is taken as soon as the helper was reached, even if a knob failed.
-    let (entered, _) = game_start(Some(&pname), &game_name(Some(&cmd)));
+    let (entered, _) = game_start(pname.as_deref(), &game_name(Some(&cmd)));
     // An A launch of the A/B comparison runs exactly at the boot state: no launch boost either.
-    if !ab_launch_of(&read_scene_state(), OWNER.load(Ordering::SeqCst)) { prepare_run(&preset, parked.as_deref()); }
+    if pname.is_some() && !ab_launch_of(&read_scene_state(), OWNER.load(Ordering::SeqCst)) { prepare_run(&preset, parked.as_deref()); }
     let pending = WRAP_PENDING.load(Ordering::SeqCst);
     let spawned = if pending == 0 { Some(spawn_game(&cmd)) } else { None };
     drop(tuning_guard);
@@ -1749,6 +1846,11 @@ fn run_exec(args: &[String]) -> i32 {
     let (name, cmd) = split_cmd(args);
     if cmd.is_empty() { log!("centurion-gamemode RUN: no command"); return 2; }
     let Some(_tuning_guard) = tuning_allowed() else { return exec_game(&cmd) };
+    let cfg = read_json(&config_dir().join("tune.json")).unwrap_or(Value::Null);
+    if scene_only(&cfg, name.as_deref()) {
+        wait_for_start(&Value::Null);
+        return exec_game(&cmd);
+    }
     match load_preset(name.as_deref()) {
         Ok((_, mut p)) => {
             let parked = soft_park(&mut p);
@@ -1939,7 +2041,7 @@ fn recover_orphan_game(prune: impl FnOnce(&Value) -> Result<Value, String>) -> b
     // Preserve the return target until the helper confirms both restore and state save.
     match prune(&json!({"op": "prune"})) {
         Ok(reply) if release_finished(&reply) => {
-            leave_game_scene();
+            leave_game_scene("orphan");
             true
         }
         Ok(reply) => {
@@ -1986,7 +2088,7 @@ fn main() {
     let code = match mode.as_deref() {
         Some("PRE") => { OWNER.store(owner_override().unwrap_or_else(launcher_pid), Ordering::SeqCst); pre(args.get(1).map(String::as_str)) }
         Some("POST") => { OWNER.store(owner_override().unwrap_or_else(launcher_pid), Ordering::SeqCst); post().map_or_else(fail, |ok| (!ok) as i32) }
-        Some("APPLY") if args.len() == 2 => apply(Some(&args[1]), "manual").map_or_else(fail, |ok| (!ok) as i32),
+        Some("APPLY") if args.len() == 2 => apply_manual(&args[1]).map_or_else(fail, |ok| (!ok) as i32),
         Some("APPROVE") => approve(&args[1..]),
         Some("RESTORE") => pkexec(&json!({"op": "restore"})).map_or_else(fail, |v| (!report("RESTORE", &v)) as i32),
         Some("UNDERVOLT") => (!undervolt(true)) as i32,
@@ -2143,6 +2245,45 @@ mod tests {
         let parts = || SceneParts { cpu: true, gpu: true, tuning: true };
         assert!(apply_scene("Daily", parts(), false, Some("")));
         assert!(!apply_scene("Manual", parts(), false, Some("")));
+
+        // A scene with no starred preset used to return to Daily during PRE.
+        let cfg = json!({"game_scene":"Game", "field_ab":true});
+        std::fs::write(config_dir().join("tune.json"), cfg.to_string()).unwrap();
+        assert!(!scene_only(&cfg, Some("Named")));
+        assert!(!scene_only(&json!({"game_scene":"Game", "game_preset":"Missing"}), None));
+        assert!(!scene_only(&json!({}), None));
+        let launch = |running: i64| game_start_with(None, "Test", || running, |req| {
+            assert_eq!(req["op"], "apply_preset");
+            assert_eq!(req["mode"], "game");
+            assert_eq!(req["scene_only"], true);
+            assert_eq!(req["soft_park"], false);
+            assert_eq!(req.get("preset"), Some(&Value::Null));
+            Ok(json!({"ok":true,"state":{"refcount":running+1}}))
+        });
+        assert_eq!(launch(0), (true, 0));
+        let active = read_scene_state();
+        assert_eq!(active["active"], "Game");
+        assert_eq!(active["before_game"], "Daily");
+        assert_eq!(launch(1), (true, 0));
+        assert_eq!(read_scene_state()["scene_generation"], active["scene_generation"]);
+        assert!(post_with(|_| Ok(json!({"ok":true,"state":{"refcount":1}}))).unwrap());
+        assert_eq!(read_scene_state()["active"], "Game");
+        assert!(post_with(|_| Ok(json!({"ok":true,"state":{"refcount":0}}))).unwrap());
+        assert_eq!(read_scene_state()["active"], "Daily");
+        let history = || read_json(&state_dir().join("game-scenes.json")).unwrap().as_array().unwrap().clone();
+        assert_eq!(history().last().unwrap()["reason"], "post/before_game");
+        assert_eq!(game_start_with(None, "Test", || 0, |_| Err("authorization dismissed".into())), (false, 1));
+        assert_eq!(read_scene_state()["active"], "Daily");
+        let events = history();
+        assert_eq!(events[events.len()-2]["detail"], "authorization dismissed");
+        assert_eq!(events.last().unwrap()["reason"], "pre_failed/before_game");
+        assert_eq!(events.last().unwrap()["from"], "Game");
+        assert!(start_reference(None, true, |_| Ok(json!({"ok":false,"error":"refused"}))).is_err());
+        assert!(start_reference(None, true, |_| Ok(json!({"ok":false,"state":{"refcount":0}}))).is_err());
+        assert_eq!(game_start_with(Some("Missing"), "Test", || 0, |_| panic!("unapproved preset reached helper")), (false, 1));
+        assert_eq!(read_scene_state()["active"], "Daily");
+        std::fs::remove_file(config_dir().join("tune.json")).unwrap();
+
         enter_game_scene("Game", true, true);
         assert_eq!(read_scene_state()["before_game"], "Daily");
         assert!(!recover_orphan_game(|req| {
@@ -2152,14 +2293,15 @@ mod tests {
         assert_eq!(read_scene_state()["before_game"], "Daily");
         assert_eq!(read_scene_state()["active"], "Game");
         assert!(recover_orphan_game(|_| Ok(json!({"ok": true, "state": {"refcount": 0}}))));
+        assert_eq!(history().last().unwrap()["reason"], "orphan/before_game");
         assert_eq!(read_scene_state()["active"], "Daily");
         enter_game_scene("Game", true, true);
         let old = read_scene_state()["scene_generation"].as_str().unwrap().to_owned();
         update_scene_state(|st| st["gpu_pending"] = json!(old));
         assert!(apply_scene("Manual", parts(), false, None));
         assert!(!claim_gpu_curve(&old));
-        leave_game_scene();
-        leave_game_scene();
+        leave_game_scene("post");
+        leave_game_scene("post");
         assert_eq!(read_scene_state()["active"], "Manual");
 
         let generation = read_scene_state()["scene_generation"].as_str().unwrap().to_owned();
@@ -2217,6 +2359,8 @@ mod tests {
                 assert_eq!(read_scene_state()["active"], if daily { "Daily" } else { "Manual" });
             });
         }
+        enter_game_scene("Missing", true, true);
+        assert_eq!(history().last().unwrap()["steps"][0]["ok"], false);
         // A failed initial claim must abort before dispatching even a user command.
         let marker = runtime_dir().join("unexpected");
         std::fs::write(scenes_dir().join("Broken.json"), json!({"command": format!("touch {}", marker.display())}).to_string()).unwrap();

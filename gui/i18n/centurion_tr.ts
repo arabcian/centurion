@@ -8046,6 +8046,34 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <translation>%1 (kaydedilmemiş değişiklikler)</translation>
         </message>
         <message>
+            <source>Game Launch only</source>
+            <translation>Yalnızca Oyun Başlatma</translation>
+        </message>
+        <message>
+            <source>Game Launch · start failed, reverting scene</source>
+            <translation>Oyun Başlatma · oturum açılamadı, sahne geri alınıyor</translation>
+        </message>
+        <message>
+            <source>Game Launch · launcher gone, no POST</source>
+            <translation>Oyun Başlatma · başlatıcı kapandı, POST gelmedi</translation>
+        </message>
+        <message>
+            <source>Game Launch · scene restored (reason unknown)</source>
+            <translation>Oyun Başlatma · sahneye dönüş (neden bilinmiyor)</translation>
+        </message>
+        <message>
+            <source> · AC power</source>
+            <translation> · adaptör bağlı</translation>
+        </message>
+        <message>
+            <source> · battery power</source>
+            <translation> · pilde</translation>
+        </message>
+        <message>
+            <source> · previous scene</source>
+            <translation> · önceki sahne</translation>
+        </message>
+        <message>
             <source>Game Launch · game start</source>
             <translation>Oyun Başlatma · oyun açıldı</translation>
         </message>
