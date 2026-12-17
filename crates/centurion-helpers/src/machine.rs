@@ -472,7 +472,7 @@ mod tests {
             assert!(check_at(&wrong_vendor.0).is_err());
             count += 1;
         }
-        assert_eq!(count, 10);
+        assert_eq!(count, 14);
         let unrelated = dmi("LENOVO", "Yoga Pro 7 14IRH8", "Yoga");
         assert!(check_at(&unrelated.0).is_err());
         let shared_platform = dmi("LENOVO", "Yoga 14APH8", "Yoga");
