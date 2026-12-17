@@ -24,8 +24,12 @@ LLT_PREFIXES = {
     "G5000", "R9000", "R7000", "Y9000", "Y7000",
     "17IR", "15IR", "15IC", "15IK",
 }
+# Centurion additions: the Gen 11 AGP platforms (83Q6 15AGP11, 83Q8 16AGP11).
+CENTURION_PREFIXES = {"15AGP", "16AGP"}
 
-# LLT 2.34.0 MachineTypeMap (LegionSeries names mapped to machine.rs Series).
+# LLT 2.34.0 MachineTypeMap (LegionSeries names mapped to machine.rs Series); unchanged on
+# LLT dev 20af9c852f91128f7fc7c3d43d6410feef51e89a. machine.rs adds types from Lenovo Support
+# and LenovoLegionLinux, so this map must be a subset of MACHINE_TYPES with the same series.
 LLT_MACHINE_TYPES = {
     **dict.fromkeys(["83F0", "83F1", "83M0", "83NX", "83N2", "83LY", "83DG", "83EW", "83EG", "83JJ",
                      "82RC", "82RB", "82TB", "83EF", "82RE", "82RD", "83Q7", "83Q6", "83RW", "83VK"], "Legion5"),
@@ -49,15 +53,16 @@ class LltModelSync(unittest.TestCase):
         body = body[:body.index("];")]
         found = re.findall(r'"([^"]+)"', body)
         self.assertEqual(len(found), len(set(found)), "duplicate prefix")
-        self.assertEqual(set(found), LLT_PREFIXES)
+        self.assertEqual(set(found), LLT_PREFIXES | CENTURION_PREFIXES)
 
     def test_helper_machine_types(self):
         src = read("crates/centurion-helpers/src/machine.rs")
         body = src[src.index("const MACHINE_TYPES"):]
         body = body[:body.index("];")]
-        pairs = re.findall(r'\("(\w{4})", Series::(\w+)\)', body)
+        pairs = re.findall(r'\("(\w{4})", Series::(\w+), "[^"]+"\)', body)
         self.assertEqual(len(pairs), len({k for k, _ in pairs}), "duplicate machine type")
-        self.assertEqual(dict(pairs), LLT_MACHINE_TYPES)
+        self.assertEqual(len(pairs), 103)
+        self.assertLessEqual(LLT_MACHINE_TYPES.items(), dict(pairs).items())
 
     def test_china_names_agree(self):
         rs = read("crates/centurion-helpers/src/machine.rs")
@@ -72,10 +77,13 @@ class LltModelSync(unittest.TestCase):
         self.assertNotIn(shared, read("gui/src/sysinfo.cpp"))
         self.assertIn(f'include_str!("{shared}")', read("crates/centurion-helpers/src/machine.rs"))
         types = re.findall(r'MODEL\("([A-Z0-9]{4})",', read(f"crates/centurion-helpers/src/{shared}"))
-        self.assertEqual(len(types), 14)
+        self.assertEqual(len(types), 32)
         self.assertTrue({"21KG","83E3","82XE","83D8"} <= set(types))
         self.assertEqual(len(set(types)), len(types))
         self.assertTrue(set(types).isdisjoint(LLT_MACHINE_TYPES))
+        helper = read("crates/centurion-helpers/src/machine.rs")
+        body = helper[helper.index("const MACHINE_TYPES"):]
+        self.assertTrue(set(types).isdisjoint(re.findall(r'\("(\w{4})", Series::', body[:body.index("];")])))
 
     def test_extra_system_fan(self):
         src = read("crates/centurion-helpers/src/legion_wmi.rs")

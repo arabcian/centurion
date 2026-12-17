@@ -383,9 +383,10 @@ mod dmi {
             prop_assert!(lenovo || gate.is_err());
         }
 
-        /// A machine type in the table decides the series whatever the marketing name says.
+        /// A machine type in the table decides the series whatever the marketing name says
+        /// (DMI product_name is the 4-character type or the 10-character MTM).
         #[test]
-        fn machine_type_wins(model in ".{0,40}", pad in "[ \t]{0,3}", tail in "[A-Z0-9]{0,4}") {
+        fn machine_type_wins(model in ".{0,40}", pad in "[ \t]{0,3}", tail in "([A-Z0-9]{6})?") {
             prop_assert_eq!(series_of(&model, &format!("{pad}83V9{tail}")), Series::Legion7);
             prop_assert_eq!(series_of(&model, &format!("{pad}83vk{tail}")), Series::Legion5);
             prop_assert_eq!(series_of(&model, &format!("{pad}83Q6{tail}")), Series::Legion5);

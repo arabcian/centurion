@@ -142,13 +142,14 @@ pub fn check() -> Result<String, String> {
 /// The additional models must expose the actual WMI interface before Legion methods are used.
 pub fn requires_discovered_wmi() -> bool {
     static REQUIRED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *REQUIRED.get_or_init(|| {
-        let dmi = Path::new("/sys/class/dmi/id");
-        let names = [read(dmi, "product_version"), read(dmi, "product_family")];
-        !names.iter().any(|n| names_family(n) || names_cn_model(n))
-            && (additional_model(&read(dmi, "product_name"), &names).is_some()
-                || type_label(&read(dmi, "product_name"), &names).is_some())
-    })
+    *REQUIRED.get_or_init(|| requires_discovered_wmi_at(Path::new("/sys/class/dmi/id")))
+}
+
+fn requires_discovered_wmi_at(dmi: &Path) -> bool {
+    let names = [read(dmi, "product_version"), read(dmi, "product_family")];
+    !names.iter().any(|n| names_family(n) || names_cn_model(n))
+        && (additional_model(&read(dmi, "product_name"), &names).is_some()
+            || type_label(&read(dmi, "product_name"), &names).is_some())
 }
 
 /// BIOS identity: "SMCN19WW" → prefix "SMCN" (the board family), version 19.
@@ -478,12 +479,16 @@ pub fn known_at(dmi: &Path) -> bool {
             .any(|word| CODES.iter().any(|code| word.starts_with(*code))))
 }
 
-fn mapped_83ru() -> bool {
-    let dmi = Path::new("/sys/class/dmi/id");
+fn mapped_83ru() -> bool { mapped_83ru_at(Path::new("/sys/class/dmi/id")) }
+
+fn mapped_83ru_at(dmi: &Path) -> bool {
     let product = read(dmi,"product_name");
     check_at(dmi).is_ok() && matches!(product.len(),4|10) && product.starts_with("83RU")
-        && product.bytes().all(|b| b.is_ascii_alphanumeric()) && ["product_version","product_family"].iter().any(|key|
-        read(dmi,key).split_whitespace().any(|word| word.eq_ignore_ascii_case("16AFR10H")))
+        && product.bytes().all(|b| b.is_ascii_alphanumeric()) && ["product_version","product_family"].iter().any(|key| {
+        // The DMI name itself, not a label type_label() derived from the type.
+        let name = read(dmi,key);
+        names_family(&name) && name.split_whitespace().any(|word| word.eq_ignore_ascii_case("16AFR10H"))
+    })
         && known_at(dmi)
 }
 
@@ -880,5 +885,142 @@ mod review_ada3751 {
         assert!(writable(&dmi("LENOVO", "ZZZZ", "Slim 7 14IMH9", "Lenovo Slim 7 14IMH9")));
         // Type of one model and the name of another.
         assert!(!writable(&dmi("LENOVO", "21KG", "Yoga Pro 7 14AHP9", "")));
+    }
+}
+
+// DMI fixture matrix for the LLT model catalog (docs/LLT_MODEL_HANDOFF_TR.md, P0/P1).
+#[cfg(test)]
+mod llt_handoff_tests {
+    use super::*;
+    struct Dir(std::path::PathBuf);
+    impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+    fn dmi(vendor: &str, name: &str, version: &str, family: &str) -> Dir {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        let p = std::env::temp_dir().join(format!("centurion-llt-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        std::fs::create_dir_all(&p).unwrap();
+        for (f, v) in [("sys_vendor", vendor), ("product_name", name), ("product_version", version), ("product_family", family)] {
+            std::fs::write(p.join(f), format!("{v}\n")).unwrap();
+        }
+        Dir(p)
+    }
+    fn writable(d: &Dir) -> bool { check_at(&d.0).is_ok() && known_at(&d.0) }
+    fn additional() -> Vec<(&'static str, &'static str)> { additional_models().collect() }
+
+    #[test]
+    fn every_record_by_type_case_length_vendor() {
+        let all: Vec<&str> = MACHINE_TYPES.iter().map(|r| r.0).chain(additional().into_iter().map(|r| r.0)).collect();
+        assert_eq!(all.len(), 135);
+        for mt in all {
+            for product in [mt.to_owned(), mt.to_ascii_lowercase(), format!("{mt}CTO1WW"), format!("{mt}cto1ww").to_ascii_lowercase()] {
+                for blank in ["", "Not Specified", "None", "Default string", "To Be Filled By O.E.M."] {
+                    assert!(writable(&dmi("LENOVO", &product, blank, blank)), "{product} / {blank:?}");
+                    assert!(writable(&dmi("lenovo", &product, blank, "")), "{product} lower-case vendor");
+                }
+            }
+            for bad in [mt[..3].to_owned(), format!("{mt}X"), format!("{mt}CTO1W"), format!("{mt}CTO1WWX"), format!("{mt}-CTO1W"), format!(" {mt} X")] {
+                let d = dmi("LENOVO", &bad, "", "");
+                assert!(check_at(&d.0).is_err() && !known_at(&d.0), "length {bad:?}");
+            }
+            for vendor in ["", "ASUSTeK COMPUTER INC.", "LENOVO Inc", "Dell Inc."] {
+                assert!(check_at(&dmi(vendor, mt, "", "").0).is_err(), "{vendor:?} {mt}");
+            }
+        }
+    }
+
+    #[test]
+    fn conflicting_family_disables_writes() {
+        for &(mt, series, _) in MACHINE_TYPES {
+            let mut other = vec!["ThinkBook 14 G6 IRL", "Yoga Pro 7 14AHP9", "ThinkPad X1 Carbon Gen 11", "IdeaPad Slim 5 14IMH9"];
+            match series {
+                Series::Loq => other.extend(["Legion 5 15IRX10", "IdeaPad Gaming 3 15ACH6"]),
+                Series::IdeaPadGaming => other.extend(["LOQ 15IRH8", "Legion 5 15ACH6"]),
+                _ => other.extend(["LOQ 15IRH8", "IdeaPad Gaming 3 15ACH6"]),
+            }
+            for name in other {
+                for (v, f) in [(name, ""), ("", name)] {
+                    assert!(!writable(&dmi("LENOVO", mt, v, f)), "{mt} + {name}");
+                }
+            }
+        }
+        for (mt, _) in additional() {
+            for name in ["Legion 5 15IRX10", "LOQ 15IRH8", "IdeaPad Gaming 3 15ACH6", "ThinkPad X1 Carbon Gen 11", "Y9000P IAX10"] {
+                assert!(!writable(&dmi("LENOVO", mt, name, "")), "{mt} + {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn type_only_machines_need_discovered_wmi() {
+        for &(mt, ..) in MACHINE_TYPES {
+            assert!(requires_discovered_wmi_at(&dmi("LENOVO", mt, "", "").0), "{mt}");
+        }
+        for (mt, name) in additional() {
+            assert!(requires_discovered_wmi_at(&dmi("LENOVO", mt, "", "").0), "{mt}");
+            assert!(requires_discovered_wmi_at(&dmi("LENOVO", "ZZZZ", name, "").0), "{name}");
+            // Non-gaming keyboards never get Legion RGB commands.
+            let info = info_at(&dmi("LENOVO", mt, "", "").0);
+            assert!(rgb_firmware_controlled(&info).is_some(), "{mt} {name} {:?}", info.series);
+        }
+        // A full gaming marketing name keeps the verified path.
+        assert!(!requires_discovered_wmi_at(&dmi("LENOVO", "83RU", "Legion Pro 7 16AFR10H", "Legion Pro 7 16AFR10H").0));
+    }
+
+    #[test]
+    fn type_83ru_alone_grants_no_firmware_layout() {
+        let full = "Legion Pro 7 16AFR10H";
+        assert!(mapped_83ru_at(&dmi("LENOVO", "83RU", full, full).0));
+        assert!(mapped_83ru_at(&dmi("LENOVO", "83RUCTO1WW", full, "").0));
+        for (v, f) in [("", ""), ("Not Specified", "Not Specified"), ("16AFR10H", ""), ("", "16AFR10H"),
+                       ("16AFR10H", "16AFR10H"), ("LENOVO", "16AFR10H"), ("83RU", "16AFR10H")] {
+            assert!(!mapped_83ru_at(&dmi("LENOVO", "83RU", v, f).0), "{v:?} / {f:?}");
+        }
+        assert!(!mapped_83ru_at(&dmi("LENOVO", "83F2", full, full).0));
+        assert!(!mapped_83ru_at(&dmi("ASUSTeK", "83RU", full, full).0));
+    }
+
+    #[test]
+    fn generation_not_from_series_or_serial() {
+        for (mt, name, generation) in [("81SX", "Legion Y540-15IRH", 0), ("82B1", "Legion 5 15ARH05H", 5),
+            ("82JU", "Legion 5 15ACH6H", 6), ("82RF", "Legion 5 Pro 16IAH7H", 7), ("82XV", "LOQ 15IRH8", 8),
+            ("83GS", "LOQ 15IAX9", 9), ("83JE", "LOQ 15IRX10", 10), ("83Q8", "Legion 7 16AGP11", 11)] {
+            for (v, f) in [("", ""), (name, name), ("Not Specified", name)] {
+                let d = dmi("LENOVO", mt, v, f);
+                std::fs::write(d.0.join("product_serial"), "PF4G7X11\n").unwrap();
+                assert_eq!(info_at(&d.0).generation, generation, "{mt} {v:?}/{f:?}");
+            }
+        }
+        for name in ["Legion 7", "Legion 5", "LOQ15", "Legion5", "LOQ", "Legion 9 PF4G7X11"] {
+            assert_eq!(info_at(&dmi("LENOVO", "ZZZZ", name, "").0).generation, 0, "{name}");
+        }
+    }
+
+    #[test]
+    fn machine_policy_quirks() {
+        let info = |mt: &str| info_at(&dmi("LENOVO", mt, "", "").0);
+        let i = info("82N6");
+        assert_eq!((i.series, i.generation), (Series::Legion7, 6));
+        assert!(rgb_firmware_controlled(&i).is_some());
+        let i = info("83Q8");
+        assert_eq!((i.series, i.generation), (Series::Legion7, 11));
+        assert!(overdrive_capability_untrusted(&i));
+        assert!(fn_lock_inverted(info("82K2").series));
+        assert!(!fn_lock_inverted(info("83JE").series));
+        // Same answers with the marketing name present.
+        assert!(fn_lock_inverted(info_at(&dmi("LENOVO", "82K2", "IdeaPad Gaming 3 15ACH6", "IdeaPad Gaming 3 15ACH6").0).series));
+        assert!(!fn_lock_inverted(info_at(&dmi("LENOVO", "83JE", "LOQ 15IRX10", "LOQ 15IRX10").0).series));
+    }
+
+    #[test]
+    fn lighting_hints_inventory() {
+        let hints = |mt: &str, name: &str| lighting_hints(&info_at(&dmi("LENOVO", mt, name, name).0));
+        for name in ["", "LOQ 15IRX10"] { assert_eq!(hints("83JE", name)["spectrum_hint"], "24-zone"); }
+        for name in ["", "Legion Pro 7 16AFR10H"] { assert_eq!(hints("83RU", name)["spectrum_hint"], "per-key"); }
+        for name in ["", "Legion 9 16IRX8"] { assert_eq!(hints("83AG", name)["alternative_layout"], true); }
+        for name in ["", "Legion 5 15ACH6H"] { assert_eq!(hints("82JU", name)["panel_lighting_excluded"], true); }
+        // Lower-case DMI machine type gives the same hints.
+        assert_eq!(hints("83jecto1ww", "")["spectrum_hint"], "24-zone");
+        assert_eq!(hints("83AG", "")["spectrum_hint"], serde_json::Value::Null);
+        assert_eq!(hints("83JE", "")["panel_lighting_excluded"], false);
     }
 }
