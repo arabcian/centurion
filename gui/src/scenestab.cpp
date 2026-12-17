@@ -31,7 +31,9 @@
 #include <QJsonDocument>
 #include <QCheckBox>
 #include <QColor>
+#include <QFile>
 #include <QFileInfo>
+#include <optional>
 #include <QProcess>
 #include <QSettings>
 #include <QStandardPaths>
@@ -73,6 +75,10 @@
 #include <QTimer>
 #include <QThreadPool>
 #include <QFutureWatcher>
+#include <QCryptographicHash>
+#include <QScrollBar>
+#include <sys/stat.h>
+#include <cerrno>
 #include <QPromise>
 #include <QPointer>
 #include <QVBoxLayout>
@@ -519,48 +525,92 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         tree->setUniformRowHeights(true);
         detail->setLineWrapMode(QPlainTextEdit::NoWrap);
         using StepEvent = SceneTabState::StepEvent;
+        // Atomic replacements of the same length can share a millisecond timestamp.
+        struct Stamp {
+            quint64 device = 0, inode = 0;
+            qint64 size = 0, seconds = 0, nanos = 0;
+            bool operator==(const Stamp &) const = default;
+        };
         struct History {
             QList<QList<StepEvent>> archived;
             QList<StepEvent> games;
-            QList<QPair<QDateTime, qint64>> stamps;
+            QList<Stamp> logs;
+            std::optional<Stamp> game;
+            bool logsChanged = false, gameChanged = false, retry = false;
         };
-        // The worker owns its input and result. Closing the modal dialog drops the
-        // watcher without waiting for the filesystem or calling back into dead widgets.
-        const auto load = [gameHistory](const QList<QPair<QDateTime, qint64>> &previous) {
+        // No widget references cross the thread boundary. Reuse each source
+        // independently, retaining the last good snapshot on a transient failure.
+        const auto load = [gameHistory](const History &previous, const auto &stopped) {
             History result;
+            const auto stamp = [](const QString &path) -> std::optional<Stamp> {
+                struct stat st{};
+                if (::lstat(QFile::encodeName(path).constData(), &st) != 0) {
+                    if (errno == ENOENT) return Stamp{};
+                    return std::nullopt;
+                }
+                if (!S_ISREG(st.st_mode)) return std::nullopt;
+                return Stamp{quint64(st.st_dev), quint64(st.st_ino), qint64(st.st_size),
+                             qint64(st.st_mtim.tv_sec), qint64(st.st_mtim.tv_nsec)};
+            };
+            if (stopped()) return result;
             const auto log = diagsrc::savedLogPath(diagsrc::SavedLog::SceneTransactions);
-            for (const auto &path : {log, log + QStringLiteral(".1"), gameHistory}) {
-                const QFileInfo info(path);
-                result.stamps.append(qMakePair(info.lastModified(), info.size()));
-            }
-            if (result.stamps == previous) return result;
-            QList<QJsonObject> recent;
-            const auto coverage = diagsrc::scanSavedLog(diagsrc::SavedLog::SceneTransactions, 512LL << 10,
-                [&](const QString &line, bool) {
-                    const auto record = QJsonDocument::fromJson(line.toUtf8()).object();
-                    const auto id = record["transaction_id"].toString();
-                    if (id.isEmpty() || !record["t"].isDouble()) return false;
-                    recent.append(record);
-                    // Up to 200 live events can shadow saved transactions.
-                    if (recent.size() > 300) recent.removeFirst();
-                    return true;
+            const auto current = stamp(log), rotated = stamp(log + QStringLiteral(".1"));
+            if (current && rotated) result.logs = {*current, *rotated};
+            else result.retry = true;
+            if (!result.logs.isEmpty() && result.logs != previous.logs) {
+                QList<QJsonObject> recent;
+                const auto coverage = diagsrc::scanSavedLog(diagsrc::SavedLog::SceneTransactions, 512LL << 10,
+                    [&](const QString &line, bool) {
+                        const auto record = QJsonDocument::fromJson(line.toUtf8()).object();
+                        const auto id = record["transaction_id"].toString();
+                        if (id.isEmpty() || !record["t"].isDouble()) return false;
+                        recent.append(record);
+                        // Up to 200 live events can shadow saved transactions.
+                        if (recent.size() > 300) recent.removeFirst();
+                        return true;
+                    }, {}, stopped);
+                result.logsChanged = std::none_of(coverage.begin(), coverage.end(), [](const auto &file) {
+                    return file.state == diagsrc::LogFileState::Unreadable;
                 });
-            for (const auto &record : recent) {
-                const auto id = record["transaction_id"].toString();
-                const auto scene = record["scene"].toString();
-                const auto time = QDateTime::fromSecsSinceEpoch(record["t"].toInteger()).toString(Qt::ISODate);
-                auto &transaction = result.archived.emplaceBack();
-                transaction.append(StepEvent{time, id, scene, {}, record["outcome"].toString(), record["trigger"].toString()});
-                for (const auto &value : record["components"].toArray()) {
-                    const auto component = value.toObject();
-                    transaction.append(StepEvent{time, id, scene, component["step"].toString(),
-                                            component["state"].toString(), component["detail"].toString()});
+                if (!result.logsChanged) {
+                    result.retry = true;
+                    // On first open show whichever file was readable. Do not
+                    // replace a complete cached archive with a partial scan.
+                    if (previous.logs.isEmpty() && previous.archived.isEmpty() && !recent.isEmpty()) {
+                        result.logsChanged = true;
+                        result.logs.clear();
+                    } else recent.clear();
+                }
+                for (const auto &record : std::as_const(recent)) {
+                    if (stopped()) return result;
+                    const auto id = record["transaction_id"].toString();
+                    const auto scene = record["scene"].toString();
+                    const auto time = QDateTime::fromSecsSinceEpoch(record["t"].toInteger()).toString(Qt::ISODate);
+                    auto &transaction = result.archived.emplaceBack();
+                    transaction.append(StepEvent{time, id, scene, {}, record["outcome"].toString(), record["trigger"].toString()});
+                    for (const auto &value : record["components"].toArray()) {
+                        const auto component = value.toObject();
+                        transaction.append(StepEvent{time, id, scene, component["step"].toString(),
+                                                component["state"].toString(), component["detail"].toString()});
+                    }
                 }
             }
-            const auto data = diagsrc::readRecord(gameHistory, 256 * 1024);
-            if (data) {
-                const auto records = QJsonDocument::fromJson(*data).array();
-                for (qsizetype i = 0; i < records.size(); ++i) {
+            if (stopped()) return result;
+            result.game = stamp(gameHistory);
+            if (!result.game) { result.retry = true; return result; }
+            if (result.game != previous.game) {
+                if (*result.game == Stamp{}) {
+                    result.gameChanged = true;
+                    return result;
+                }
+                const auto data = diagsrc::readRecord(gameHistory, 256 * 1024);
+                const auto document = data ? QJsonDocument::fromJson(*data) : QJsonDocument{};
+                if (!document.isArray()) { result.retry = true; return result; }
+                result.gameChanged = true;
+                const auto records = document.array();
+                QHash<QByteArray, int> duplicates;
+                for (qsizetype i = std::max<qsizetype>(0, records.size() - 100); i < records.size(); ++i) {
+                    if (stopped()) return result;
                     const auto record = records.at(i).toObject();
                     const auto phase = record["phase"].toString();
                     if (!record["ok"].isBool() || !record["t"].isDouble()) continue;
@@ -585,7 +635,10 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
                     if (pid > 0) source += QStringLiteral(" · PID %1").arg(pid);
                     const auto detail = record["detail"].toString();
                     if (!detail.isEmpty()) source += QStringLiteral(" · ") + detail;
-                    const auto id = QStringLiteral("game-launch-%1").arg(i);
+                    // Array indices shift as old events roll off the history.
+                    const auto hash = QCryptographicHash::hash(QJsonDocument(record).toJson(QJsonDocument::Compact),
+                                                               QCryptographicHash::Sha256).toHex();
+                    const auto id = QStringLiteral("game-launch-%1-%2").arg(QString::fromLatin1(hash)).arg(duplicates[hash]++);
                     result.games.append(StepEvent{time, id, scene, {}, record["ok"].toBool() ? QStringLiteral("returned_unverified") : QStringLiteral("partial"), source});
                     for (const auto &v : record["steps"].toArray()) {
                         const auto part = v.toObject();
@@ -596,12 +649,6 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
                     }
                 }
             }
-            // A concurrent replacement may temporarily fail the reader's version check.
-            // Retry on the next poll even if the metadata no longer changes.
-            if ((!data && result.stamps.constLast().first.isValid()) ||
-                std::any_of(coverage.begin(), coverage.end(), [](const auto &file) {
-                    return file.state == diagsrc::LogFileState::Unreadable;
-                })) result.stamps.append(qMakePair(QDateTime{}, qint64(-1)));
             return result;
         };
         History cache;
@@ -624,8 +671,21 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         redraw.setSingleShot(true);
         redraw.setInterval(75);
         const auto refresh = [this, tree, all, gameOnly, &cache, &redraw, &pending] {
-            pending.clear();
             redraw.stop();
+            QSet<QString> expanded;
+            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+                const auto *item = tree->topLevelItem(i);
+                if (item->isExpanded()) expanded.insert(item->toolTip(0));
+            }
+            auto *selected = tree->currentItem();
+            auto *parent = selected && selected->parent() ? selected->parent() : selected;
+            const auto selectedId = parent ? parent->toolTip(0) : QString{};
+            const auto selectedStep = selected && selected != parent ? selected->text(1) : QString{};
+            const auto selectedTime = selected ? selected->text(0) : QString{};
+            const auto selectedDetail = selected ? selected->data(0, Qt::UserRole) : QVariant{};
+            const auto scroll = tree->verticalScrollBar()->value();
+            const bool initial = tree->topLevelItemCount() == 0;
+            pending.clear();
             QList<StepEvent> events;
             if (!gameOnly->isChecked()) {
                 events = state_->history_;
@@ -683,7 +743,21 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
             tree->setUpdatesEnabled(false);
             tree->clear();
             tree->addTopLevelItems(roots);
-            if (!roots.isEmpty()) roots.constLast()->setExpanded(true);
+            for (const auto &id : std::as_const(expanded))
+                if (auto *group = groups.value(id)) group->setExpanded(true);
+            if (initial && !roots.isEmpty()) roots.constLast()->setExpanded(true);
+            if (auto *group = groups.value(selectedId)) {
+                auto *target = group;
+                if (!selectedStep.isEmpty()) {
+                    for (int i = 0; i < group->childCount(); ++i) {
+                        auto *row = group->child(i);
+                        if (row->text(1) == selectedStep && row->text(0) == selectedTime
+                            && row->data(0, Qt::UserRole) == selectedDetail) { target = row; break; }
+                    }
+                }
+                tree->setCurrentItem(target);
+            }
+            if (!initial) tree->verticalScrollBar()->setValue(scroll);
             tree->setUpdatesEnabled(true);
         };
         QTimer poll;
@@ -692,29 +766,38 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
             auto promise = std::make_shared<QPromise<History>>();
             promise->start();
             watcher.setFuture(promise->future());
-            QThreadPool::globalInstance()->start([promise, load, previous = cache.stamps] {
-                promise->addResult(load(previous));
+            QThreadPool::globalInstance()->start([promise, load, previous = cache] {
+                const auto stopped = [&promise] { return promise->isCanceled(); };
+                if (!stopped()) promise->addResult(load(previous, stopped));
                 promise->finish();
             });
         });
         connect(&watcher, &QFutureWatcher<History>::finished, &watcher, [&] {
+            if (watcher.isCanceled()) return;
             const auto snapshot = watcher.result();
-            if (snapshot.stamps != cache.stamps || snapshot.stamps.size() > 3) {
-                cache = snapshot;
-                refresh();
+            if (snapshot.logsChanged) {
+                cache.logs = snapshot.logs;
+                cache.archived = snapshot.archived;
             }
-            poll.start(cache.stamps.size() > 3 ? 5000 : 1000);
+            if (snapshot.gameChanged) {
+                cache.game = snapshot.game;
+                cache.games = snapshot.games;
+            }
+            if (snapshot.gameChanged || (snapshot.logsChanged && !gameOnly->isChecked())) refresh();
+            poll.start(snapshot.retry ? 5000 : 1000);
         });
         connect(&redraw, &QTimer::timeout, &watcher, refresh);
         connect(gameOnly, &QCheckBox::toggled, &watcher, refresh);
         connect(all, &QCheckBox::toggled, &watcher, refresh);
-        const auto schedule = [&redraw] { if (!redraw.isActive()) redraw.start(); };
+        const auto schedule = [&redraw, gameOnly] { if (!gameOnly->isChecked() && !redraw.isActive()) redraw.start(); };
         connect(eng_, &SceneEngine::transactionState, &watcher, schedule);
         connect(eng_, &SceneEngine::finished, &watcher, schedule);
         poll.start(0);
         if (!state_->history_.isEmpty()) redraw.start();
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
-        connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); dlg.exec();
+        connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        dlg.exec();
+        watcher.cancel();
     });
     auto *diff = new QPushButton(tr("Compare…"));
     connect(diff,&QPushButton::clicked,this,[this] {

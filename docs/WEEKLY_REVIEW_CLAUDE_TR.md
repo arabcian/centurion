@@ -4,6 +4,19 @@
 
 Önce uzak experimental ucunu kaydet. Bu dosyanın eklendiği commitin ebeveyn zincirinde kod düzeltmelerini doğrula. Sonraki değişiklikleri ayrıca raporla. Testler ve gerçek donanım ölçümleri bekliyor. Özellikle Scenes → Execution Log zaman zaman çok geç açılıyor. Önce bunu ölç.
 
+## İkinci tur • 17 Aralık
+
+Bu tur için karşılaştırma tabanı [4190f22](https://github.com/arabcian/centurion/commit/4190f2295e384b2ba829e6306e3b36edb797a5c2). Önceki testlere şu senaryoları ekle. Bu turda da derleme, test ve ölçümler bekliyor.
+
+| Öncelik | Deneme | Beklenen sonuç |
+|---|---|---|
+| P0 | WRAP ile PRE reddi, kısmi uygulama ve hâlâ çalışan yardımcı yanıtlarını ayrı ayrı taklit et. Sahte helper çağrılarını kaydet. | Oyun başlar. Ek nice, CPU bağlama, zram ve zamanlayıcı ayarları uygulanmaz. Reddedilen istek POST göndermez. Kısmi veya belirsiz edinimde POST korunur. Tam başarıda normal ayarlar uygulanır. |
+| P0 | A/B açıkken B reddi → başarılı B → A uygula. A sahipliği yazılamadığında tekrarla. Yetim sahnede önce başarısız sonra başarılı prune yanıtı ver. | Başarısız başlangıç sırayı tüketmez. A sahipliği kaydedilemezse başarı bildirilmez. Sadece doğrulanmış son temizlemeden sonra yetim kayıt kare zamanı eşleşmesinden çıkar. |
+| P1 | Geçici XDG dizininde 101 oyun olayı, kaçış karakterleri, 256 KiB sınırı ve bozuk JSON ile dene. | Yeni kayıtta kronolojik son en çok 100 olay sınır içinde kalır. Bozuk dosya korunur ve yazma hatası loglanır. |
+| P1 | Execution Log açıkken grup ve alt adım seç, kaydır. Sadece oyun dosyasını aynı uzunlukta başka dosyayla değiştir. Sonra arşivi döndür, izinleri geçici kaldır ve geri ver. | Değişmeyen kaynak yeniden ayrıştırılmaz. Mevcut seçim ve açık gruplar korunur. Okuma hatasında son sağlam veri kalır, tekrar okumayla güncellenir. Kapanışta eski tarama iptal edilir. Game Launch only açıkken canlı normal sahne sinyalleri ağacı yenilemez. |
+| P1 | 2160 yuvalı basınç geçmişinde 2159 → 0 geçişi, önceki açılış, yanlış sıra, gelecekteki zaman, 30 ve 31 saniyelik örneklerle dene. | Hızlı sonuç tam taramayla aynı olur. 60 ardışık yoklamada ayrıştırılan satır sayısını ve CPU süresini karşılaştır. Okunan dosya boyutu değişmedi. |
+| P1 | Yeni mtime taşıyan boş veya eski disk geçmişi, saati geri alma, başarısız disk sorgusu, 30 üstü AER açılışı ve aşırı büyük tarih değerleri. | Yerel örnekleme gerektiğinde sürer. Boş sonuç kaydedilmez. AER temizliği sonlanır ve mevcut açılış dahil en fazla 30 giriş kalır. Sürücü bağlama geçmişi en çok 20 giriş içerir. |
+
 ## Kapsam
 
 10 Aralık 12.52 – 17 Aralık 12.52 TSİ. İlk ebeveyn zincirinde 129, yan dallarda 29 benzersiz commit var. GitHub'ın 096d01c..3ab69b5 karşılaştırmasındaki 164 commitin altısı eski main geçmişine ait. Birleşimlerle birlikte net 276 dosya değişmiş. Aşağıdaki dizin zaman filtresine uyan 158 commiti içerir. Commit listesi ve erişilebilen yamalar statik olarak tarandı. Ayrıntılı kaynak incelemesi olası sorunların görüldüğü kod yollarına odaklandı. Dizin her satırın elle doğrulandığı veya her commitin ayrı ayrı derlendiği anlamına gelmez.
