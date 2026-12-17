@@ -340,16 +340,25 @@ fn run() -> Value {
         if let Some(r)=refuse_during_calibration() {return r}
         return trial::advanced(params,op=="advanced_trial").unwrap_or_else(|error|json!({"ok":false,"error":error}));
     }
+    if op == "aod_inventory" {
+        let _guard=match calctx::hardware_lock() {
+            Ok(lock)=>lock, Err(error)=>return json!({"ok":false,"error":error}),
+        };
+        if let Some(r)=refuse_during_calibration() {return r}
+        return aod_inventory::read().unwrap_or_else(|error|json!({"ok":false,"error":error}));
+    }
     if op == "curve_capabilities" {
-        let _lock = match helper_lock(CO_LOCK) {
+        if let Some(r)=refuse_during_calibration() {return r}
+        let _lock = match calctx::hardware_lock() {
             Ok(lock) => lock, Err(error) => return json!({"ok":false,"error":error}),
         };
         let limits = pmtable::sample();
         let mobile: Vec<_> = limits["limits"].as_array().into_iter().flatten()
             .filter(|v| matches!(v["name"].as_str(),Some("STAPM"|"PPT fast"|"PPT slow"))).collect();
         return json!({"ok":true,"cpu":readback_status(),"bios":machine::info().bios.version,
-            "pm":limits,"mobile_limits":mobile,"curve_shaper":{"rows":5,"columns":3,"read":"advanced_read","write":"qualified_trial_only"},
-            "igpu_co":"qualified_trial_only","live_pbo_write":"fmax_reduction_trial_only","boot_hold":bootguard::should_skip(),
+            "factory":smu::advanced::factory_limits().unwrap_or_else(|error|json!({"error":error})),
+            "pm":limits,"mobile_limits":mobile,"mobile_trials":["stapm","fast","slow"],"curve_shaper":{"rows":5,"columns":3,"read":"advanced_read","write":"qualified_trial_only"},
+            "igpu_co":"qualified_trial_only","live_pbo_write":"qualified_reduction_trial_only","pbo_trials":["ppt","tdc","edc","tctl","scalar","fmax"],"boot_hold":bootguard::should_skip(),
             "aod":memory_spd::discover_aod()});
     }
     if op == "readback_status" { return readback_status(); }

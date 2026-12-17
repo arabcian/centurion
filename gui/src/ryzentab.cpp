@@ -57,6 +57,7 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QSpinBox>
+#include <QVariant>
 #include <QScrollArea>
 #include <QSet>
 #include <QStandardPaths>
@@ -346,13 +347,21 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     auto *shaper = new QWidget;
     auto *shaperLayout = new QVBoxLayout(shaper);
     auto *notice = new QLabel(tr("Read live values before testing. Only qualified firmware can run a 30-second trial. "
-                                 "Shaper and iGPU changes are limited to five points. Fmax can only be reduced by up to 300 MHz."));
+                                 "Shaper and iGPU changes are limited to five points. Fmax can only be reduced by up to 300 MHz. Power, current and temperature reductions are limited to 5 units and 10%, Scalar to one step."));
     notice->setWordWrap(true);
     shaperLayout->addWidget(notice);
     auto *features = new QComboBox;
     features->addItem(tr("Curve Shaper"),"shaper");
     features->addItem(tr("iGPU Curve Optimizer"),"igpu");
     features->addItem(tr("PBO · Fmax (MHz)"),"fmax");
+    features->addItem(tr("PBO · PPT (W)"),"ppt");
+    features->addItem(tr("PBO · TDC (A)"),"tdc");
+    features->addItem(tr("PBO · EDC (A)"),"edc");
+    features->addItem(tr("PBO · Tctl (°C)"),"tctl");
+    features->addItem(tr("PBO · Scalar (×)"),"scalar");
+    features->addItem(tr("Mobile DPTC · STAPM (W)"),"stapm");
+    features->addItem(tr("Mobile DPTC · Fast PPT (W)"),"fast");
+    features->addItem(tr("Mobile DPTC · Slow PPT (W)"),"slow");
     auto *single = new QSpinBox;
     auto *matrix = new QWidget;
     QList<QSpinBox *> points;
@@ -391,13 +400,15 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     auto selectFeature = [=](int index) {
         matrix->setVisible(index == 0);
         single->setVisible(index != 0);
-        single->setRange(index == 1 ? -30 : 1000,index == 1 ? 20 : 6500);
-        single->setValue(index == 1 ? 0 : 1000);
+        single->setRange(-30,6500);
+        single->clear();
+        single->setEnabled(false);
+        tryAdvanced->setProperty("baseline",QVariant());
         tryAdvanced->setEnabled(false);
     };
     connect(features,&QComboBox::currentIndexChanged,shaper,selectFeature);
     selectFeature(0);
-    auto *inspect = new QPushButton(tr("Read CPU capabilities, power limits and AOD parameters"));
+    auto *inspect = new QPushButton(tr("Read CPU capabilities, PBO factory limits and power telemetry"));
     auto *report = new QPlainTextEdit;
     report->setReadOnly(true);
     shaperLayout->addWidget(inspect);
@@ -428,7 +439,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     };
     connect(undoAdvanced,&QPushButton::clicked,shaper,[=] { revertAdvanced(undoAdvanced->property("trial").toString()); });
     auto requestAdvanced = [=,this](bool apply) {
-        if (busy_ || privileged::coSearchActive() || trial_->running()) { report->setPlainText(tr("Finish the active CO operation first.")); return; }
+        if (busy_ || privileged::coSearchActive() || trialActive()) { report->setPlainText(tr("Finish the active CO operation first.")); return; }
         if (apply && !unlock::Manager::instance().unlocked()) { report->setPlainText(tr("Unlock hardware controls first.")); return; }
         const auto key=features->currentData().toString();
         QJsonObject params{{"feature",key}};
@@ -442,6 +453,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
                 QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
         }
         features->setEnabled(false);
+        single->setEnabled(false);
         readAdvanced->setEnabled(false);
         tryAdvanced->setEnabled(false);
         privileged::run(helperPath(),QJsonObject{{"op",apply ? "advanced_trial" : "advanced_read"},{"params",params}},
@@ -460,6 +472,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
                 readAdvanced->setEnabled(true);
                 if (apply || !r.ok()) return;
                 const auto live=r.json.value("live").toObject().value(key);
+                if (features->currentData().toString()!=key) return;
                 if (key=="shaper") {
                     const auto rows=live.toArray();
                     if (rows.size()!=5) return;
@@ -468,44 +481,41 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
                         if (row.size()!=3) return;
                         points[i]->setValue(row.at(i%3).toInt());
                     }
-                } else single->setValue(live.toInt());
+                } else {
+                    if (!live.isDouble()) return;
+                    const int value=live.toInt();
+                    if (key=="igpu") single->setRange(-30,20);
+                    else if (key=="fmax") single->setRange(qMax(1000,value-300),value);
+                    else if (key=="scalar") single->setRange(qMax(1,value-1),value);
+                    else {
+                        const int floor=key=="tctl"?50:(key=="ppt"?10:5);
+                        single->setRange(qMax(floor,value-qMin(5,value/10)),value);
+                    }
+                    single->setValue(value);
+                    single->setEnabled(r.json.value("qualified").toBool());
+                }
+                if (!r.json.value("qualified").toBool())
+                    report->appendPlainText(tr("Read only. No verified write profile for this firmware and feature."));
                 tryAdvanced->setProperty("baseline",r.json.value("live").toVariant());
                 tryAdvanced->setEnabled(r.json.value("qualified").toBool());
             });
     };
     connect(readAdvanced,&QPushButton::clicked,shaper,[=] {requestAdvanced(false);});
     connect(tryAdvanced,&QPushButton::clicked,shaper,[=] {requestAdvanced(true);});
-    // Optional unprivileged driver-backed AOD inventory. No shell or setter arguments.
-    auto *aod = new QPushButton(tr("Read ACPI AOD ranges with ZenSMU"));
+    auto *aod = new QPushButton(tr("Read ACPI AOD ranges"));
     shaperLayout->addWidget(aod);
     connect(aod,&QPushButton::clicked,shaper,[=] {
-        const auto exe=QStandardPaths::findExecutable("zensmu",{"/usr/bin","/usr/local/bin"});
-        if (exe.isEmpty()) { report->setPlainText(tr("ZenSMU unavailable. Use the CPU inventory for local AML hints.")); return; }
-        auto *p=new QProcess(shaper);
         aod->setEnabled(false);
-        auto data=std::make_shared<QByteArray>();
-        connect(p,&QProcess::readyReadStandardOutput,p,[p,data] {
-            data->append(p->readAllStandardOutput());
-            if (data->size()>1048576) p->kill();
-        });
-        connect(p,&QProcess::errorOccurred,shaper,[=](QProcess::ProcessError e) {
-            if (e==QProcess::FailedToStart) {report->setPlainText(p->errorString()); aod->setEnabled(true); p->deleteLater();}
-        });
-        connect(p,&QProcess::finished,shaper,[=](int code,QProcess::ExitStatus status) {
-            data->append(p->readAllStandardOutput());
-            const auto obj=QJsonDocument::fromJson(*data).object().value("aod").toObject();
-            report->setPlainText(code==0 && status==QProcess::NormalExit && data->size()<=1048576 && obj.value("available").toBool()
-                ? QString::fromUtf8(QJsonDocument(obj).toJson()) : tr("ACPI AOD unavailable or incomplete."));
-            aod->setEnabled(true);
-            p->deleteLater();
-        });
-        QTimer::singleShot(15000,p,[p]{if (p->state()!=QProcess::NotRunning) p->kill();});
-        p->start(exe,QStringList{"--json","memory","--aod-params"});
+        privileged::run(helperPath(),QJsonObject{{"op","aod_inventory"}},shaper,
+            [aod,report](const privileged::Result &r) {
+                aod->setEnabled(true);
+                report->setPlainText(r.ok() ? QString::fromUtf8(QJsonDocument(r.json).toJson()) : r.message());
+            });
     });
     auto *smu = new SmuTelemetryTab;
     tabs->addTab(smu, tr("SMU Telemetry"));
     tabs->addTab(smu->rawView(), tr("Raw PM Table"));
-    tabs->addTab(shaper, tr("Curve Shaper"));
+    tabs->addTab(shaper, tr("Curve Shaper / PBO / DPTC"));
     // The Curve Optimizer monitor runs only while its own page is shown, not behind SMU Telemetry.
     connect(tabs, &QTabWidget::currentChanged, this, [this] { QTimer::singleShot(0, this, &RyzenTab::updateCurveMonitor); });
     auto *root = new QVBoxLayout(curveControls_);

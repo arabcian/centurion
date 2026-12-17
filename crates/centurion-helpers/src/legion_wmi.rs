@@ -433,7 +433,7 @@ pub fn gpu_mode_status() -> Value {
     if !acpi_available() {
         return json!({"ok": false, "error": "acpi_call is not loaded (modprobe acpi_call)", "active": mode_name(active_dgpu)});
     }
-    let supported = wmaa(GZ_GSYNC_SUPPORTED, 0).map(|v| v != 0).unwrap_or(false);
+    let supported = wmaa(GZ_GSYNC_SUPPORTED, 0).map(|v| v == 1).unwrap_or(false);
     let next = pending_request().unwrap_or(active_dgpu);
     json!({
         "ok": true,
@@ -454,7 +454,7 @@ pub fn set_gpu_mode(mode: &str, force: bool) -> Value {
     let dgpu = match mode { "dgpu" => true, "hybrid" => false, _ => return json!({"ok": false, "error": "mode must be 'hybrid' or 'dgpu'"}) };
     if !acpi_available() { modprobe_acpi_call(); }
     if !acpi_available() { return json!({"ok": false, "error": "acpi_call is not loaded (modprobe acpi_call)"}); }
-    if !wmaa(GZ_GSYNC_SUPPORTED, 0).is_ok_and(|v| v != 0) {
+    if !wmaa(GZ_GSYNC_SUPPORTED, 0).is_ok_and(|v| v == 1) {
         return json!({"ok": false, "error": "the firmware does not report GPU mode switching support"});
     }
     let kind = igpu_kind();
@@ -1554,6 +1554,11 @@ pub fn fw_oc_status() -> Value {
             continue;
         }
         let (cur, min, max) = (f32_at(&b, 0x0C).unwrap(), f32_at(&b, 0x10).unwrap(), f32_at(&b, 0x14).unwrap());
+        if [cur,min,max].iter().any(|x| !x.is_finite() || x.fract()!=0.0 || x.abs()>65535.0)
+            || min>cur || cur>max {
+            why.push(format!("{k}: invalid firmware OC range"));
+            continue;
+        }
         let cur = if cur == 0.0 { 0.0 } else { cur }; // -0.0 = CO off
         tunes.insert((*k).into(), json!({"value": cur.round() as i64, "min": min.round() as i64, "max": max.round() as i64}));
     }

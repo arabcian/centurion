@@ -33,6 +33,7 @@ pub mod health_nvme;
 pub mod testing_knobs;
 mod testing_nvme;
 mod testing_pcie_trace;
+pub mod aod_inventory;
 pub mod memory_spd;
 pub mod intel_uv;
 pub mod intel_uv_daemon;

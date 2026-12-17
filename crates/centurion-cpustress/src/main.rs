@@ -70,7 +70,7 @@ fn secs(t: Instant) -> f64 { (t.elapsed().as_secs_f64() * 1000.0).round() / 1000
 #[derive(Debug, PartialEq)]
 struct Args { per_core: bool, load: Load, seconds: u64, cycles: u32, transitions: bool, cpus: Option<Vec<usize>>, co: bool, kernel: usize, hop: bool }
 
-const USAGE: &str = "usage: centurion-cpustress info | percore --load <sse|avx2|avx512|power> --seconds <s> [--cycles N] [--transitions] [--cpus LIST] | allcore --load <sse|avx2|avx512|power> --seconds <s> [--transitions] | percore|allcore --load co [--seconds 24|60] [--cycles N] [--kernel 0-2] [--cpus LIST (percore)] | percore --load hop --seconds <s> [--cpus LIST]";
+const USAGE: &str = "usage: centurion-cpustress dram <MiB> <seconds> | info | percore --load <sse|avx2|avx512|power> --seconds <s> [--cycles N] [--transitions] [--cpus LIST] | allcore --load <sse|avx2|avx512|power> --seconds <s> [--transitions] | percore|allcore --load co [--seconds 24|60] [--cycles N] [--kernel 0-2] [--cpus LIST (percore)] | percore --load hop --seconds <s> [--cpus LIST]";
 
 fn parse(argv: &[String]) -> Result<Args, String> {
     let per_core = match argv.first().map(String::as_str) {
@@ -352,6 +352,61 @@ fn info() -> i32 {
 
 // A bounded unprivileged memory check. Pattern depends on the word address
 // and pass, with a complementary pass to exercise both bit polarities.
+// Compare each controller separately so errors cannot be hidden by counter resets.
+fn edac_counts() -> std::collections::BTreeMap<std::path::PathBuf,u64> {
+    let mut counts=std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir("/sys/devices/system/edac/mc").into_iter().flatten().flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("mc") {continue}
+        for file in ["ce_count","ue_count"] {
+            let path=entry.path().join(file);
+            if let Some(n)=std::fs::read_to_string(&path).ok().and_then(|v|v.trim().parse().ok()) {
+                counts.insert(path,n);
+            }
+        }
+    }
+    counts
+}
+
+fn dram_word(pass:u64,index:usize)->u64 {
+    let i=index as u64;
+    let word=match (pass/2)%4 {
+        0=>i.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (pass/8),
+        1=>0xaaaa_aaaa_aaaa_aaaau64.rotate_left((i&1) as u32),
+        2=>1u64.rotate_left((i.wrapping_add(pass/8)&63) as u32),
+        _=> {
+            let mix=(i^(pass/8)).wrapping_mul(0xd6e8_feb8_6659_fd93);
+            (mix^(mix>>32)).wrapping_mul(0x94d0_49bb_1331_11eb)
+        }
+    };
+    if pass&1==0 {word} else {!word}
+}
+
+fn dram_phase(data:&mut [u64], workers:usize, pass:u64, verify:bool)->Result<(),String> {
+    let stride=data.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        let mut handles=Vec::new();
+        for (block,chunk) in data.chunks_mut(stride).enumerate() {
+            handles.push(std::thread::Builder::new().spawn_scoped(scope,move || -> Result<(),String> {
+                let base=block*stride;
+                if verify {
+                    for (i,x) in chunk.iter().enumerate().rev() {
+                        let got=std::hint::black_box(*x);
+                        let wanted=dram_word(pass,base+i);
+                        if got!=wanted {
+                            return Err(format!("Hardware Error: word {}, pass {pass}, expected {wanted:#x}, got {got:#x}",base+i));
+                        }
+                    }
+                } else {
+                    for (i,x) in chunk.iter_mut().enumerate() {*x=dram_word(pass,base+i)}
+                }
+                Ok(())
+            }).map_err(|e|e.to_string())?);
+        }
+        for handle in handles {handle.join().map_err(|_|"DRAM worker failed")??;}
+        Ok(())
+    })
+}
+
 fn dram(args: &[String]) -> Result<(), String> {
     if args.len() != 2 { return Err("dram <MiB> <seconds>".into()); }
     let mib = args[0].parse::<usize>().map_err(|_| "invalid MiB")?;
@@ -362,29 +417,33 @@ fn dram(args: &[String]) -> Result<(), String> {
     if !(1..=8192).contains(&mib) || mib > available / 2048 || !(1..=86400).contains(&seconds) {
         return Err("outside DRAM memory or time budget".into());
     }
+    let before=edac_counts();
+    if before.is_empty() {eprintln!("EDAC counters unavailable; checking data patterns only");}
     let words = mib * 131072;
     let mut data = Vec::<u64>::new();
     data.try_reserve_exact(words).map_err(|e| e.to_string())?;
     data.resize(words, 0);
-    let start = std::time::Instant::now();
-    let mut pass = 0u64;
+    let workers=std::thread::available_parallelism().map_or(1,|n|n.get()).min(8).min(mib);
+    let start=Instant::now();
+    let mut pass=0;
     loop {
-        let seed = (pass / 2).wrapping_mul(0xd6e8_feb8_6659_fd93);
-        let pattern = |i: usize| {
-            let v = (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ seed;
-            if pass & 1 == 0 { v } else { !v }
-        };
-        for (i, x) in data.iter_mut().enumerate() { *x = pattern(i); }
-        std::hint::black_box(&mut data);
-        for (i, x) in data.iter().enumerate().rev() {
-            if std::hint::black_box(*x) != pattern(i) {
-                return Err(format!("Hardware Error: word {i}, pass {pass}"));
+        // Separate phases ensure the entire working set is filled before verification.
+        dram_phase(&mut data,workers,pass,false)?;
+        dram_phase(&mut data,workers,pass,true)?;
+        pass+=1;
+        if pass%2==0 {
+            let now=edac_counts();
+            for (path,old) in &before {
+                match now.get(path) {
+                    Some(n) if n>old=>return Err(format!("Hardware Error: {} increased by {}",path.display(),n-old)),
+                    Some(n) if n==old=>{},
+                    _=>return Err("EDAC counter disappeared or reset; incomplete test".into()),
+                }
             }
+            if pass>=8 && start.elapsed().as_secs()>=seconds {break}
         }
-        pass += 1;
-        if pass % 2 == 0 && start.elapsed().as_secs() >= seconds { break; }
     }
-    println!("Status: PASS ({pass} sweeps)");
+    println!("Status: PASS ({pass} sweeps, {workers} workers)");
     Ok(())
 }
 
@@ -420,6 +479,15 @@ mod tests {
         assert!(worker_issue(0, Ok(Err("affinity failed".into()))).is_some());
         assert!(worker_issue(0, Err(Box::new("worker panic"))).is_some());
         assert!(worker_issue(0, Ok(Ok(1))).is_none());
+    }
+
+    #[test]
+    fn pattern_pairs_are_complements() {
+        for pass in (0..16).step_by(2) {
+            for i in [0,63,64,131071] {
+                assert_eq!(dram_word(pass,i),!dram_word(pass+1,i));
+            }
+        }
     }
 
     #[test]

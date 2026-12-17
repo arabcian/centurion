@@ -22,6 +22,8 @@ pub(super) struct Trial {
     pub(super) deadline_ms: i64,
     owner: u32,
     baseline: Backup,
+    #[serde(default)]
+    target: Option<Setting>,
     restored: Option<Value>,
 }
 
@@ -71,7 +73,7 @@ pub(super) fn clear() -> Result<(), String> {
 }
 
 pub(super) fn arm(baseline: Baseline) -> Result<Trial, String> {
-    start(Backup::Cpu(baseline))
+    start(Backup::Cpu(baseline),None)
 }
 
 pub(super) fn advanced(params:&Map<String,Value>, apply:bool) -> Result<Value,String> {
@@ -79,6 +81,9 @@ pub(super) fn advanced(params:&Map<String,Value>, apply:bool) -> Result<Value,St
     let name=params.get("feature").and_then(Value::as_str).ok_or("Missing feature")?;
     if centurion_helpers::calibration_hold().is_some() {return Err("Calibration active".into())}
     if apply { before_write(false)?; }
+    if !matches!(name,"shaper"|"igpu"|"fmax"|"ppt"|"tdc"|"edc"|"scalar"|"tctl"|"stapm"|"fast"|"slow") {
+        return Err("Unknown advanced feature".into());
+    }
     let old=Setting::read(name)?;
     if !apply {return Ok(json!({"ok":true,"live":old,"qualified":old.qualified()}))}
     if !old.qualified() {return Err("This CPU, SMU and BIOS have no validated write profile for this feature".into())}
@@ -96,7 +101,11 @@ pub(super) fn advanced(params:&Map<String,Value>, apply:bool) -> Result<Value,St
     if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
         return Err(error["error"].as_str().unwrap_or("Locked").to_owned());
     }
-    let mut trial=start(Backup::Advanced(old))?;
+    target.check_related_limits()?;
+    if Setting::read(name)?!=old {
+        return Ok(json!({"ok":false,"verification":"conflict","error":"Baseline changed before trial"}));
+    }
+    let mut trial=start(Backup::Advanced(old),Some(target.clone()))?;
     let mut out=json!({"ok":false,"trial":trial.id,"deadline_ms":trial.deadline_ms});
     let result=if trial.expired().unwrap_or(true) {Err("Trial expired before write".into())}
         else {target.write().and_then(|_|target.verify())};
@@ -116,7 +125,7 @@ pub(super) fn advanced(params:&Map<String,Value>, apply:bool) -> Result<Value,St
     Ok(out)
 }
 
-fn start(baseline:Backup)->Result<Trial,String> {
+fn start(baseline:Backup,target:Option<Setting>)->Result<Trial,String> {
     let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")
         .map_err(|e| format!("Cannot generate trial ID: {e}"))?;
     let trial = Trial {
@@ -124,6 +133,7 @@ fn start(baseline:Backup)->Result<Trial,String> {
         deadline_ms: boot_ms()? + SECONDS * 1000,
         owner: caller()?,
         baseline,
+        target,
         restored: None,
     };
     let mut worker = Command::new("/proc/self/exe");
@@ -147,11 +157,17 @@ pub(super) fn restore(trial: &mut Trial, out: &mut Value) -> Result<(), String> 
     let mut rollback = json!({});
     match &trial.baseline {
         Backup::Advanced(value) => {
-            let sent = value.restore();
+            let current=Setting::read(value.name());
+            let sent=match (&trial.target,current) {
+                (_,Ok(ref live)) if live==value=>Ok(()),
+                (Some(target),Ok(ref live)) if !target.owns(value,live)=>
+                    Err("conflict: external setting preserved".into()),
+                _=>value.restore(),
+            };
             let check = value.verify();
             rollback=json!({"state":if check.is_ok() {"original"} else {"unknown"},
                 "rollback_verification":if check.is_ok() {"verified"} else {"failed"},
-                "rollback_detail":check.err().or(sent.err())});
+                "rollback_detail":sent.err().or(check.err())});
         }
         Backup::Cpu(baseline) => {
         match Smu::open() {

@@ -491,6 +491,9 @@ pub fn policy() -> serde_json::Value {
     serde_json::json!({"known":known, "writable":known, "discovery":lenovo && !known,
         "vendor":read(dmi,"sys_vendor"),"model":info.model,"type":info.machine_type,
         "bios":read(dmi,"bios_version"),"persistent_firmware":verified_firmware(),
+        "firmware_policy":{"aod_edit":verified_firmware(),"firmware_oc_layout":verified_firmware(),
+            "display_override":verified_firmware(),"display":"gamezone_probe","logo":"efi_descriptor",
+            "aod_restore":"matching_backup"},
         "thermal_backend":if known && requires_discovered_wmi() {"NonGaming / kernel platform-profile"} else {"kernel platform-profile"},
         "platform_profiles":profiles,"handlers":handlers,"wmi":wmi,
         "thermal_drivers":["ideapad_laptop","lenovo_wmi_other","lenovo_wmi_gamezone","lenovo_wmi_capdata01","thinkpad_acpi"]

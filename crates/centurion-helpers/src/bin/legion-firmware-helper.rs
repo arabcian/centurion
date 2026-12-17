@@ -33,12 +33,18 @@ fn run() -> Value {
         Ok(lock) => lock,
         Err(error) => return json!({"ok":false,"error":error}),
     };
-    if !machine::verified_firmware() {
+    // init() already requires a known Lenovo identity. Logo and display
+    // operations validate their own EFI variables / GameZone capabilities.
+    // AOD restore checks the backup against this machine and BIOS itself.
+    let op = o.get("op").and_then(Value::as_str);
+    let force = o.get("force").and_then(Value::as_bool).unwrap_or(false);
+    let needs_layout = matches!(op, Some("aod_set" | "set_fw_oc" | "set_fw_oc_many"))
+        || (force && matches!(op, Some("set_gpu_mode" | "set_igpu_mode")));
+    if needs_layout && !machine::verified_firmware() {
         return json!({"ok":false,"error":"Persistent changes require an exact verified model and BIOS","state":"original"});
     }
     if let Some(r) = refuse_during_calibration() { return r; }
-    let force = o.get("force").and_then(Value::as_bool).unwrap_or(false);
-    match o.get("op").and_then(Value::as_str) {
+    match op {
         Some("aod_set") => memory_spd::aod_set(o.get("values"), o.get("confirm_below_safe").and_then(Value::as_bool).unwrap_or(false)),
         Some("aod_restore") => memory_spd::aod_restore(),
         Some("set_fw_oc") => match (o.get("key").and_then(Value::as_str), o.get("value").and_then(Value::as_i64)) {

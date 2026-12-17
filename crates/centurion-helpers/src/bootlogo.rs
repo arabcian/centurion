@@ -349,6 +349,9 @@ pub fn reset() -> Value {
     let r = (|| -> Result<Value, String> {
         let desc_var = read_var(DESC_VAR, DESC_LEN)?;
         let sum_var = read_var(SUM_VAR, SUM_LEN)?;
+        if parse_desc(&desc_var).is_none() || desc_var[4] > 1 {
+            return Err("Unrecognized Lenovo logo descriptor".into());
+        }
         crate::wlog::log("bootlogo", "reset");
         if desc_var[4] != 0 {
             let mut d = desc_var.clone();

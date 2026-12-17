@@ -1082,7 +1082,7 @@ void CoSearchDialog::showSessionArchive() {
         if (pick->currentIndex()<0) return;
         const auto record=entries->at(pick->currentData().toInt()).toObject();
         if (QMessageBox::question(&dlg,tr("Session archive"),tr("Historical logs may contain private system details. Export this frozen record?"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
-        const auto path=QFileDialog::getSaveFileName(&dlg,tr("Export selected session…"),QStringLiteral("co-session-export"),QStringLiteral("JSON (*.json);;Phoronix XML (*.xml)"));
+        const auto path=QFileDialog::getSaveFileName(&dlg,tr("Export selected session…"),QStringLiteral("co-session-export"),QStringLiteral("JSON (*.json);;Phoronix XML (*.xml);;Markdown (*.md)"));
         if (path.isEmpty()) return;
         // Never let an export overwrite recovery state (including aliases or links).
         const auto target=QFileInfo(path); const auto state=QFileInfo(stateDir()).canonicalFilePath();
@@ -1091,7 +1091,27 @@ void CoSearchDialog::showSessionArchive() {
             QMessageBox::warning(&dlg,tr("Session archive"),tr("Choose a new export file outside Centurion state.")); return;
         }
         QByteArray bytes;
-        if (path.endsWith(".xml", Qt::CaseInsensitive)) {
+        if (path.endsWith(".md",Qt::CaseInsensitive)) {
+            // Export fixed labels and numeric fields only. Do not render archive text as markup.
+            QString md=QStringLiteral("# Centurion CO Search\n\n");
+            md+=tr("Unexpected reboots: %1").arg(record.value("reboots").toInt());
+            md+=QStringLiteral("\n\n")+tr("Verification passed: %1").arg(record.value("verification_passed").toBool()?tr("Yes"):tr("No"));
+            md+=QStringLiteral("\n\n")+tr("Stock reset confirmed: %1").arg(record.value("reset_ok").toBool()?tr("Yes"):tr("No"));
+            md+=QStringLiteral("\n\n| # | Core index | CO | Planned seconds | Result |\n|---:|---:|---:|---:|---|\n");
+            int number=0;
+            for (const auto &v:record.value("attempts").toArray()) {
+                const auto a=v.toObject();
+                auto cell=[&](const char *key) {
+                    return a.value(key).isDouble()?QString::number(a.value(key).toInt()):QStringLiteral("—");
+                };
+                const auto result=a.value("observed_result").toString();
+                const QString status=result=="interrupted"?tr("Interrupted"):
+                    !a.value("pass").isBool()?tr("Unknown"):a.value("pass").toBool()?tr("Pass"):tr("Fail");
+                md+=QStringLiteral("| %1 | %2 | %3 | %4 | %5 |\n")
+                    .arg(++number).arg(cell("core"),cell("value"),cell("planned_seconds"),status);
+            }
+            bytes=md.toUtf8();
+        } else if (path.endsWith(".xml", Qt::CaseInsensitive)) {
             QXmlStreamWriter xml(&bytes);
             xml.setAutoFormatting(true);
             xml.writeStartDocument();

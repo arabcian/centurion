@@ -659,7 +659,8 @@ fn save_backup(data: &[u8], tag: &str) -> Result<String, String> {
     let mut f = fs::OpenOptions::new().write(true).create_new(true).mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&bin).map_err(|e| format!("backup {bin}: {e}"))?;
     f.write_all(data).and_then(|_| f.sync_all()).map_err(|e| format!("backup {bin}: {e}"))?;
-    let meta = json!({"bios_version": dmi("bios_version"), "product": dmi("product_version")});
+    let meta = json!({"bios_version": dmi("bios_version"), "product": dmi("product_version"),
+        "model":dmi("product_name"),"sha256":crate::bootlogo::sha256(data).to_vec()});
     crate::write_root_file(&format!("{stem}{tag}.json"), meta.to_string().as_bytes())?;
     Ok(bin)
 }
@@ -783,16 +784,32 @@ pub fn aod_set(values: Option<&Value>, below_safe_ok: bool) -> Value {
 /// edit). The current variable is backed up first, so this is reversible too.
 pub fn aod_restore() -> Value {
     let res = (|| -> Result<Value, String> {
-        aod_supported()?;
+        crate::secure_dir(BACKUP_DIR)?;
         let src = latest_backup().ok_or("no backup in /var/lib/centurion")?;
-        let data = fs::read(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+        let data = crate::read_root_bytes(src.to_str().ok_or("Invalid backup path")?, AOD_SIZE as u64)
+            .ok_or("Unreadable or untrusted AOD backup")?;
         let cur = aod_load()?;
         if data.len() != AOD_SIZE || data[..4] != cur[..4] {
             return Err("the backup does not match this variable's layout/attributes; refusing".into());
         }
         // A backup taken under another BIOS version may use another layout.
-        let meta = fs::read_to_string(src.with_extension("json")).ok()
+        let meta = crate::read_root_file(src.with_extension("json").to_str().ok_or("Invalid metadata path")?,4096)
             .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        let m = meta.as_ref().ok_or("Missing AOD metadata")?;
+        let product=dmi("product_version");
+        if !dmi("product_name").starts_with("83RU") || product.is_empty() || m["product"]!=product.as_str() || dmi("bios_version").is_empty() {
+            return Err("AOD backup product or BIOS identity unavailable or mismatched".into());
+        }
+        if m.get("sha256").is_some() || m.get("model").is_some() {
+            let model=dmi("product_name");
+            if model.is_empty() || m["model"]!=model.as_str() ||
+                m["sha256"]!=json!(crate::bootlogo::sha256(&data).to_vec()) {
+                return Err("AOD backup model or checksum mismatch".into());
+            }
+        } else {
+            // Legacy backups lack the stronger provenance record.
+            aod_supported()?;
+        }
         let bios = meta.as_ref().and_then(|m| m["bios_version"].as_str())
             .ok_or("the backup has no BIOS version record; refusing")?;
         if bios != dmi("bios_version") {

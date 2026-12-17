@@ -5,11 +5,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Firmware recovery and Ryzen limits
+- Use the Lenovo logo descriptor and GameZone capability for normal logo and MUX operations.
+  AOD restore verifies a matching backup, including product and SHA-256 on new backups.
+  Keep layout checks for AOD edits, CPU firmware OC and forced display overrides.
+- Query ACPI AOD parameters through the driver without launching ZenSMU. Add PBO
+  factory queries and separately qualified, temporary PBO and mobile DPTC reductions.
+  No hardware write profiles are bundled.
+- Add a Markdown CO history export and parallel DRAM patterns with optional EDAC monitoring.
+
 ### Ryzen and platform safeguards
 - Added an atomic Fire Range read path and separately qualified, self-reverting
   trials for Curve Shaper, iGPU CO and PBO Fmax. No write qualification is shipped.
   See docs/RYZEN_TRIALS.md before evaluating hardware support.
-- Added XMP/EXPO timing rows, optional read-only ZenSMU AOD inventory, mobile
+- Added XMP/EXPO timing rows, read-only AOD inventory, mobile
   power headroom, a pre-search stock measurement, repeat-crash recovery hold,
   per-core XML metrics, scene status and failure details in the overlay.
 - Validate power baselines and restore owned changes in reverse order. Release
@@ -17,11 +26,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### Security
 - Use the Rust helper for startup inventory and model decisions. Unknown machines get inventory only.
-  The persistent firmware helper now requires 83RU / 16AFR10H and SMCN19WW or SMCN20WW.
+  AOD edits and firmware OC require 83RU / 16AFR10H and SMCN19WW or SMCN20WW.
   Resolve WMI methods independently, verify fan rollback on lost replies, and serialize
   profile, firmware, NVIDIA and Ryzen writes through the CO lock.
 - Ryzen Curve adds optional single-step refinement, repeat confirmation, delayed readback,
-  a local-only Curve Shaper draft and capability inventory. No new SMU write opcodes.
+  a Curve Shaper draft and capability inventory. See the qualified trial rules above.
 - Memory adds DDR4 SPD via ee1004, extension headers and a built-in memory pattern test.
   Run manually with `centurion-cpustress dram <MiB> <seconds>`.
 - Platform profile writes: `legion-profile-helper` no longer reports the requested profile as the effective one when the

@@ -142,6 +142,19 @@ pub(crate) fn diagnostics() -> Value {
     })
 }
 
+/// Never reconstruct a baseline from rounded presentation values.
+pub(crate) fn exact_limits() -> Option<Vec<(&'static str,u32)>> {
+    let id=fs::read_to_string(format!("{DIR}/codename")).ok()?.trim().parse().ok()?;
+    let version=read_version()?;
+    let layout=layout_for(id,version)?;
+    let mut raw=Vec::new();
+    File::open(format!("{DIR}/pm_table")).ok()?.take((MAX_TABLE_BYTES+1) as u64)
+        .read_to_end(&mut raw).ok()?;
+    if raw.len()!=layout.min_bytes || read_version()!=Some(version) {return None}
+    Some(decode(&layout,&raw)?.into_iter().filter_map(|(name,_,limit,_)|
+        (limit.fract()==0.0).then_some((name,limit as u32))).collect())
+}
+
 /// One sample for the Ryzen monitor. The existing layout and limits fields
 /// remain available, with the complete table version on failures as well.
 pub fn sample() -> Value {

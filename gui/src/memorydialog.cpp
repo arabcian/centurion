@@ -27,7 +27,7 @@ MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(par
     auto *v = new QVBoxLayout(this);
     auto *intro = new QLabel("<b>SPD</b>: the JEDEC timings each module is rated for (stored on the module, never "
                              "changed by BIOS tuning). <b>Running</b>: what the memory controller actually uses now, read "
-                             "from the AMD UMC through ryzen_smu. Everything here is read-only.");
+                             "from the AMD UMC through ryzen_smu. The timing table is read-only. Recovery writes a saved BIOS backup.");
     intro->setWordWrap(true);
     intro->setTextFormat(Qt::RichText);
     v->addWidget(intro);
@@ -54,11 +54,26 @@ MemoryDialog::MemoryDialog(const QString &helper, QWidget *parent) : QDialog(par
         return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(f.readAll()).trimmed() : QString();
     };
     edit->setVisible((dmi("product_version") + ' ' + dmi("product_family")).contains(QLatin1String("16AFR10H"))
-                     && (dmi("bios_version").startsWith(QLatin1String("SMCN19WW"))
-                         || dmi("bios_version").startsWith(QLatin1String("SMCN20WW"))));  // keep in step with AOD_VERIFIED_BIOS
+                     && (dmi("bios_version")==QLatin1String("SMCN19WW")
+                         || dmi("bios_version")==QLatin1String("SMCN20WW")));  // keep in step with AOD_VERIFIED_BIOS
     auto *close = new QPushButton(tr("Close"));
     h->addWidget(reload);
     h->addWidget(edit);
+    auto *recover = new QPushButton(tr("Recover timing backup…"));
+    recover->setVisible(dmi("product_name").startsWith("83RU"));
+    h->addWidget(recover);
+    connect(recover,&QPushButton::clicked,this,[this,recover] {
+        if (QMessageBox::warning(this,tr("Restore BIOS memory timings"),
+            tr("Restore the most recent backup for this model and BIOS? This replaces the current memory settings on next boot. An unstable backup can prevent booting."),
+            QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+        recover->setEnabled(false);
+        privileged::run(privileged::helperPath(privileged::FIRMWARE_HELPER),QJsonObject{{"op","aod_restore"}},this,
+            [this,recover](const privileged::Result &r) {
+                recover->setEnabled(true);
+                if (!r.ok()) QMessageBox::warning(this,tr("Recovery failed"),r.message());
+                else QMessageBox::information(this,tr("Recovery"),tr("Backup verified. Reboot to use the restored settings."));
+            }, privileged::FIRMWARE_TIMEOUT_MS);
+    });
     h->addStretch(1);
     h->addWidget(close);
     v->addLayout(h);
