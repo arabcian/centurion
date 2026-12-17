@@ -1293,9 +1293,27 @@ void HomeTab::updateLimiter(std::optional<double> cpuC, std::optional<double> cp
     limiter_->setVisible(!text.isEmpty());
 }
 
+// Reads runtime_status itself: gpuRuntimeActive_ is only refreshed while the tab is visible.
 std::optional<int> HomeTab::gpuTempC() const {
-    if (gpuRuntimeActive_ && ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000) return ecGpuTemp_;
+    if (ecGpuTemp_ > 0 && monoMs() - ecAt_ < 5000 && !dgpuRuntimeStatus_.isEmpty()
+        && pp::readText(dgpuRuntimeStatus_).value_or(QString()) == QLatin1String("active"))
+        return ecGpuTemp_;
     return std::nullopt;
+}
+
+void HomeTab::wantGpuTemp() {
+#ifndef CENTURION_HOME_TEST
+    probeDgpu();
+    if (dgpuRuntimeStatus_.isEmpty()) return;
+    if (!gpuLease_) {
+        gpuLease_ = new QTimer(this);
+        gpuLease_->setSingleShot(true);
+        gpuLease_->setInterval(10000);
+        connect(gpuLease_, &QTimer::timeout, this, [this] { if (!isVisible()) stopEcStream(); });
+    }
+    gpuLease_->start();
+    if (!ecStream_ && !ecFailed_) startEcStream();
+#endif
 }
 
 // Both answer from the charge combo, which applyDevice keeps on the firmware's choice, so the quick panel
@@ -1311,11 +1329,14 @@ QString HomeTab::chargeType() const {
     return charge_ && charge_->currentIndex() >= 0 ? charge_->currentData().toString() : QString();
 }
 
+void HomeTab::probeDgpu() {
+    if (dgpuProbed_) return;
+    dgpuProbed_ = true;
+    if (const QString pci = nvidiaPciDir(); !pci.isEmpty()) dgpuRuntimeStatus_ = pci + QStringLiteral("/power/runtime_status");
+}
+
 void HomeTab::refreshGpuLive() {
-    if (!dgpuProbed_) {
-        dgpuProbed_ = true;
-        if (const QString pci = nvidiaPciDir(); !pci.isEmpty()) dgpuRuntimeStatus_ = pci + QStringLiteral("/power/runtime_status");
-    }
+    probeDgpu();
     gpuRuntimeActive_ = false;
     if (dgpuRuntimeStatus_.isEmpty()) return;  // no NVIDIA dGPU: row stays hidden
     // sysfs + EC only — the driver is never queried, so this cannot keep the GPU awake.
@@ -2551,7 +2572,7 @@ void HomeTab::hideEvent(QHideEvent *e) {
     // Queued telemetry is cancelled immediately. Keep the device worker slot
     // occupied until completion so rapid tab changes cannot stack EC reads.
     if (livePhase_ == LivePhase::WaitingForTelemetry) livePhase_ = LivePhase::Idle;
-    stopEcStream();
+    if (!gpuLease_ || !gpuLease_->isActive()) stopEcStream();
 }
 
 void HomeTab::setSceneEngine(SceneEngine *eng) {

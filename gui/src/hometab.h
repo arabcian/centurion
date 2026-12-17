@@ -66,6 +66,8 @@ public:
     QString limiterText() const;
     /// The EC's dGPU temperature while the GPU is awake and the sample is recent.
     std::optional<int> gpuTempC() const;
+    // Keeps the EC stream running for ~10 s while the tab is hidden (scene thermal policy, renewed each tick).
+    void wantGpuTemp();
     /// charge_types choices and the selected one ("Long_Life"); empty without charge_types.
     QStringList chargeTypes() const;
     QString chargeType() const;
@@ -179,9 +181,11 @@ private:
     // NVIDIA driver is never queried here (see hometab.cpp).
     QString dgpuRuntimeStatus_;        // <pci>/power/runtime_status of the NVIDIA dGPU
     bool dgpuProbed_ = false;
+    void probeDgpu();
     void refreshGpuLive();
-    // EC-side dGPU temperature (legion-ec-sensors root stream, only while the
-    // tab is visible): the GPU temperature without asking the driver.
+    QTimer *gpuLease_ = nullptr;       // wantGpuTemp(): stream kept while hidden until it fires
+    // EC-side dGPU temperature (legion-ec-sensors root stream, while the tab is
+    // visible or a wantGpuTemp() lease runs): the GPU temperature without asking the driver.
     QProcess *ecStream_ = nullptr;
     bool ecFailed_ = false;            // unsupported firmware / not authorized: don't retry
     int ecGpuTemp_ = 0;                // °C, 0 = no reading

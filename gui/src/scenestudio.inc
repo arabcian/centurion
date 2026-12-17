@@ -329,6 +329,7 @@ void SceneEngine::policyTick() {
     const bool thermal = policy_.value("adaptive").toBool();
     const bool workload = !workloadTarget_.isEmpty() || !workloadBase_.isEmpty();
     const auto gen = activeGeneration_;
+    if (thermal && win_->home()) win_->home()->wantGpuTemp();  // EC stream also while Home is hidden (MUX: dGPU never sleeps)
     const int gpu = thermal && win_->home() ? win_->home()->gpuTempC().value_or(-1) : -1;
     policyReading_ = true;
     QThreadPool::globalInstance()->start([self=QPointer<SceneEngine>(this),gen,thermal,workload,gpu] {
