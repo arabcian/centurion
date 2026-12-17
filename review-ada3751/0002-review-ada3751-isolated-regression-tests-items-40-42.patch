@@ -1,0 +1,506 @@
+From d2b8619313d1777baf57b59c6c6ecec6aa132918 Mon Sep 17 00:00:00 2001
+From: qa <qa@localhost>
+Date: Thu, 17 Dec 2026 08:18:20 +0000
+Subject: [PATCH 2/2] review ada3751: isolated regression tests (items 40,
+ 42-45, 47-48, 51, 58)
+
+---
+ crates/centurion-cpustress/src/main.rs       |  56 ++++++
+ crates/centurion-helpers/src/bootguard.rs    |  24 +++
+ crates/centurion-helpers/src/machine.rs      |  64 +++++++
+ crates/centurion-helpers/src/memory_spd.rs   | 188 +++++++++++++++++++
+ crates/centurion-helpers/src/smu/advanced.rs |  50 +++++
+ gui/tests/costrategy_test.cpp                |  48 +++++
+ 6 files changed, 430 insertions(+)
+
+diff --git a/crates/centurion-cpustress/src/main.rs b/crates/centurion-cpustress/src/main.rs
+index 3c9b1f7..86192a5 100644
+--- a/crates/centurion-cpustress/src/main.rs
++++ b/crates/centurion-cpustress/src/main.rs
+@@ -568,3 +568,59 @@ mod tests {
+         assert!(wrong.is_empty());
+     }
+ }
++
++// Review ada3751 (item 45, DRAM test): cache flush helper and pattern coverage.
++#[cfg(test)]
++mod review_ada3751 {
++    use super::*;
++
++    #[test]
++    fn flush_accepts_unaligned_and_partial_slices() {
++        let data: Vec<u64> = (0..1031).collect();
++        let supported = flush_lines(&data[..1]);
++        // Every start offset inside a cache line and every short tail, including one word.
++        for start in 0..9 {
++            for len in [1usize, 2, 7, 8, 9, 15, 16, 17, 1000] {
++                assert_eq!(flush_lines(&data[start..start + len]), supported, "start {start} len {len}");
++            }
++        }
++        assert_eq!(data.iter().copied().sum::<u64>(), (0..1031u64).sum::<u64>(), "flush must not change data");
++        // Parallel callers on disjoint chunks.
++        std::thread::scope(|s| {
++            for chunk in data.chunks(100) { s.spawn(move || assert_eq!(flush_lines(chunk), supported)); }
++        });
++        #[cfg(target_arch = "x86_64")]
++        {
++            let info = unsafe { std::arch::x86_64::__cpuid(1) };
++            let expect = info.edx & (1 << 19) != 0 && (info.ebx >> 8) & 255 == 8;
++            assert_eq!(supported, expect, "support must follow CPUID, never assumed");
++        }
++    }
++
++    #[test]
++    fn four_patterns_and_inverses() {
++        for idx in [0usize, 1, 63, 64, 4095] {
++            for base in [0u64, 8, 16] {
++                for p in 0..4u64 {
++                    let pass = base + 2 * p;
++                    assert_eq!(dram_word(pass, idx), !dram_word(pass + 1, idx), "pass {pass} word {idx}");
++                }
++            }
++        }
++        // The four patterns differ from each other for the same word.
++        let w: Vec<u64> = (0..4).map(|p| dram_word(2 * p, 5)).collect();
++        for i in 0..4 { for j in i + 1..4 { assert_ne!(w[i], w[j]); } }
++    }
++
++    #[test]
++    fn every_pattern_is_verified_after_a_cache_flush() {
++        // dram_phase flushes after writing when pass % 4 >= 2. Each of the four patterns
++        // (pass / 2 % 4) should get at least one flushed verification within the first 16 passes.
++        let mut flushed = [false; 4];
++        for pass in 0..16u64 {
++            if pass % 4 >= 2 { flushed[((pass / 2) % 4) as usize] = true; }
++        }
++        assert_eq!(flushed, [true; 4], "patterns without a flushed read: {:?}",
++                   (0..4).filter(|&i| !flushed[i]).collect::<Vec<_>>());
++    }
++}
+diff --git a/crates/centurion-helpers/src/bootguard.rs b/crates/centurion-helpers/src/bootguard.rs
+index b87d81e..67e04ed 100644
+--- a/crates/centurion-helpers/src/bootguard.rs
++++ b/crates/centurion-helpers/src/bootguard.rs
+@@ -234,3 +234,27 @@ mod tests {
+         assert_eq!(shutdown_state(armed, "current")["state"], "ok");
+     }
+ }
++
++// Review ada3751 (item 51): the advanced trial marker as a persisted state.
++#[cfg(test)]
++mod review_ada3751 {
++    use super::*;
++    #[test]
++    fn marker_states() {
++        let marker = json!({"id":"t1","feature":"ppt","started":1});
++        // Written by begin_advanced before the first arm (no "state" field yet): valid.
++        let v = state(true, Some(json!({"boot_id":"a","advanced_trial":marker}).to_string())).unwrap();
++        assert!(previous_boot_died(&v, "b"));
++        assert!(!previous_boot_died(&v, "a"));
++        // After the startup window ("ok"), a reboot still counts.
++        assert!(previous_boot_died(&json!({"state":"ok","boot_id":"a","advanced_trial":marker}), "b"));
++        // Cleared marker after a verified rollback: a later reboot is normal.
++        assert!(!previous_boot_died(&json!({"state":"ok","boot_id":"a","advanced_trial":null}), "b"));
++        // A marker without a boot ID never looks like the current boot.
++        assert!(!previous_boot_died(&json!({"state":"ok","advanced_trial":marker}), "b"));
++        // A clean shutdown record does not clear the marker.
++        let after = shutdown_state(json!({"state":"ok","boot_id":"a","advanced_trial":marker}), "a");
++        assert_eq!(after["advanced_trial"], marker);
++        assert!(previous_boot_died(&after, "b"));
++    }
++}
+diff --git a/crates/centurion-helpers/src/machine.rs b/crates/centurion-helpers/src/machine.rs
+index 71407d7..7deac7c 100644
+--- a/crates/centurion-helpers/src/machine.rs
++++ b/crates/centurion-helpers/src/machine.rs
+@@ -613,3 +613,67 @@ mod dmi_policy_tests {
+         assert!(writable(&dmi("LENOVO", "21J80012US", "", "")));
+     }
+ }
++
++// Review ada3751 (item 58): the four new NonGaming records never inherit Legion permissions,
++// and conflicting identity fields are refused.
++#[cfg(test)]
++mod review_ada3751 {
++    use super::*;
++    fn dmi(vendor: &str, name: &str, version: &str, family: &str) -> std::path::PathBuf {
++        use std::sync::atomic::{AtomicU32, Ordering};
++        static N: AtomicU32 = AtomicU32::new(0);
++        let p = std::env::temp_dir().join(format!("centurion-ada3751-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
++        std::fs::create_dir_all(&p).unwrap();
++        for (f, v) in [("sys_vendor", vendor), ("product_name", name), ("product_version", version), ("product_family", family)] {
++            std::fs::write(p.join(f), format!("{v}\n")).unwrap();
++        }
++        p
++    }
++    // machine::check() = check_at() and known_at(); a conflict leaves discovery only.
++    fn writable(d: &std::path::Path) -> bool { check_at(d).is_ok() && known_at(d) }
++    const NEW: &[(&str, &str, Series)] = &[
++        ("21KG", "ThinkBook 14 G6 IRL", Series::ThinkBook),
++        ("83E3", "Yoga Pro 7 14AHP9", Series::Yoga),
++        ("82XE", "IdeaPad Slim 5 14ABR8", Series::IdeaPad),
++        ("83D8", "Slim 7 14IMH9", Series::LenovoSlim),
++    ];
++
++    #[test]
++    fn new_models_by_name_type_and_full_mtm() {
++        for &(mt, name, series) in NEW {
++            for product in [mt.to_owned(), format!("{mt}0001US"), format!("{mt}CTO1WW")] {
++                let d = dmi("LENOVO", &product, "", "");
++                assert_eq!(check_at(&d).as_deref(), Ok(name), "{product}");
++                assert!(writable(&d), "{product}");
++                let info = info_at(&d);
++                assert_eq!(info.series, series, "{product}");
++                assert!(rgb_firmware_controlled(&info).is_some(), "{name}: Legion RGB must stay blocked");
++                assert!(!overdrive_capability_untrusted(&info) || series == Series::Unknown);
++            }
++            let by_name = dmi("LENOVO", "ZZZZ", &format!("Lenovo {name}"), "");
++            assert_eq!(check_at(&by_name).as_deref(), Ok(name));
++            assert!(!writable(&dmi("Not Lenovo", mt, name, "")), "{name}: wrong vendor");
++            // A Legion family string next to a NonGaming machine type is a conflict.
++            assert!(!writable(&dmi("LENOVO", mt, "Legion Pro 7 16AFR10H", "")), "{mt} + Legion name");
++            // A Legion machine type with a NonGaming name is a conflict, too.
++            assert!(!writable(&dmi("LENOVO", "83RU", name, "")), "83RU + {name}");
++        }
++    }
++
++    #[test]
++    fn contradictory_names_between_fields() {
++        let all: Vec<_> = ADDITIONAL_MODELS.lines().filter_map(|l| l.strip_prefix("MODEL(\"")?.strip_suffix("\")")?.split_once("\", \"")).collect();
++        assert_eq!(all.len(), 14);
++        for (i, &(_, a)) in all.iter().enumerate() {
++            for &(_, b) in &all[i + 1..] {
++                // Unknown machine type: two different marketing names cannot both be true.
++                assert!(!writable(&dmi("LENOVO", "ZZZZ", a, b)), "{a} / {b}");
++                assert!(!writable(&dmi("LENOVO", "ZZZZ", b, a)), "{b} / {a}");
++            }
++        }
++        // Same name in both fields is consistent.
++        assert!(writable(&dmi("LENOVO", "ZZZZ", "Slim 7 14IMH9", "Lenovo Slim 7 14IMH9")));
++        // Type of one model and the name of another.
++        assert!(!writable(&dmi("LENOVO", "21KG", "Yoga Pro 7 14AHP9", "")));
++    }
++}
+diff --git a/crates/centurion-helpers/src/memory_spd.rs b/crates/centurion-helpers/src/memory_spd.rs
+index fbe9597..e56326d 100644
+--- a/crates/centurion-helpers/src/memory_spd.rs
++++ b/crates/centurion-helpers/src/memory_spd.rs
+@@ -884,3 +884,191 @@ pub fn aod_restore() -> Value {
+     })();
+     res.unwrap_or_else(|e| json!({"ok": false, "error": e}))
+ }
++
++// Review ada3751 (items 47, 48): DDR4 geometry/timings and XMP/EXPO extension profiles against the
++// JEDEC DDR4 SPD layout and the ZenSMU aca7428 decoder offsets (ops/memory/spd.rs).
++#[cfg(test)]
++mod review_ada3751 {
++    use super::*;
++
++    fn ddr4_base() -> [u8; 512] {
++        let mut b = [0u8; 512];
++        b[2] = 12; b[3] = 3; b[18] = 5; // SODIMM, tCK 625 ps (DDR4-3200)
++        b[4] = 5; b[12] = 1; b[13] = 3; // 8 Gbit, x8, 1 rank, 64-bit bus
++        b
++    }
++    fn with_crc(mut b: [u8; 512]) -> [u8; 512] {
++        let crc = spd_crc(&b[..126]).to_le_bytes();
++        b[126..128].copy_from_slice(&crc);
++        b
++    }
++
++    #[test]
++    fn ddr4_organizations() {
++        // (byte 4, byte 6, byte 12, byte 13) -> capacity MiB
++        let cases: &[(u8, u8, u8, u8, Option<u32>)] = &[
++            (5, 0, 0x01, 3, Some(8192)),          // 8 Gb x8, 1 rank
++            (5, 0, 0x09, 3, Some(16384)),         // 8 Gb x8, 2 ranks
++            (6, 0, 0x08, 3, Some(65536)),         // 16 Gb x4, 2 ranks
++            (5, 0, 0x02, 3, Some(4096)),          // 8 Gb x16, 1 rank
++            (8, 0, 0x01, 3, Some(12288)),         // 12 Gb x8
++            (5, 0, 0x49, 3, None),                // asymmetric package: no single size
++            (5, 0x80, 0x01, 3, None),             // non-monolithic (3DS): die count unknown here
++            (0x0f, 0, 0x01, 3, None),             // reserved density
++            (5, 0, 0x03, 0, None),                // x32 device on an 8-bit bus
++            (5, 0, 0x05, 3, None),                // reserved device width
++        ];
++        for &(d, pkg, org, bus, want) in cases {
++            let mut b = ddr4_base();
++            b[4] = d; b[6] = pkg; b[12] = org; b[13] = bus;
++            let v = decode(&with_crc(b)).unwrap();
++            assert_eq!(v["capacity_mib"], json!(want), "byte4={d:#x} byte6={pkg:#x} byte12={org:#x}");
++            assert_eq!(v["crc_valid"], true);
++        }
++    }
++
++    #[test]
++    fn ddr4_cas_and_fine_timings() {
++        let mut b = ddr4_base();
++        // CL 22 and 24 in the low range, then the same bits in the high range (bit 31).
++        b[20] = 0; b[21] = 0; b[22] = 0b0010_1000; b[23] = 0;
++        assert_eq!(decode(&with_crc(b)).unwrap()["cas_supported"], json!([26, 28]));
++        b[23] = 0x80;
++        assert_eq!(decode(&with_crc(b)).unwrap()["cas_supported"], json!([42, 44]));
++        b[23] = 0;
++        b[34] = 0x40; b[35] = 0x0b;            // tRFC4 = 0x0b40 * 0.125 = 360 ns
++        b[36] = 0x01; b[37] = 0x40;            // tFAW = 320 MTB = 40 ns
++        b[38] = 27; b[119] = 0;                // tRRD_S 3.375 ns
++        b[39] = 40; b[118] = (-6i8) as u8;     // tRRD_L 4.994 ns (fine correction)
++        b[40] = 40; b[117] = (-2i8) as u8;     // tCCD_L 4.998 ns
++        b[41] = 0; b[42] = 120;                // tWR 15 ns
++        b[43] = 0x10; b[44] = 20; b[45] = 60;  // tWTR_S 2.5 ns, tWTR_L (256+60)*125 = 39.5 ns
++        let v = decode(&with_crc(b)).unwrap();
++        assert_eq!(v["tRFC4_ns"], json!(360.0));
++        assert_eq!(v["tFAW"]["ns"], json!(40.0));
++        assert_eq!(v["tRRDS"]["ns"], json!(3.375));
++        assert_eq!(v["tRRDL"]["ns"], json!(4.994));
++        assert_eq!(v["tCCDL"]["ns"], json!(4.998));
++        assert_eq!(v["tCCDL"]["clk"], json!(cycles(4998, 625)));
++        assert_eq!(v["tWR"]["ns"], json!(15.0));
++        assert_eq!(v["tWTRS"]["ns"], json!(2.5));
++        assert_eq!(v["tWTRL"]["ns"], json!(39.5));
++        // A zero field stays null instead of becoming 0 cycles.
++        b[41] = 0; b[42] = 0;
++        assert!(decode(&with_crc(b)).unwrap()["tWR"].is_null());
++    }
++
++    #[test]
++    fn ddr4_short_buffers_and_crc() {
++        let b = with_crc(ddr4_base());
++        for n in [0usize, 3, 127, 351] {
++            assert!(decode(&b[..n]).is_err(), "{n} bytes");
++        }
++        // 352 bytes: base block only, no extension, no panic.
++        let v = decode(&b[..352]).unwrap();
++        assert_eq!(v["profiles"], json!([]));
++        let mut bad = b; bad[126] ^= 0xff;
++        assert_eq!(decode(&bad).unwrap()["crc_valid"], false);
++    }
++
++    fn xmp2_dump(enable: u8) -> [u8; 512] {
++        let mut b = ddr4_base();
++        b[384] = 0x0c; b[385] = 0x4a; b[386] = enable; b[387] = 0x20;
++        let p = &mut b[393..440];
++        p[0] = 0x85;               // 1.05 V programmed (not a measurement)
++        p[3] = 5;                  // tCK 625 ps
++        p[8] = 110; p[9] = 110; p[10] = 110; // 13.75 ns
++        p[11] = 0x21; p[12] = 0x00; p[13] = 0x40; // tRAS 32 ns, tRC 72 ns
++        p[14..16].copy_from_slice(&2800u16.to_le_bytes()); // tRFC1 350 ns in MTB
++        p[16..18].copy_from_slice(&2080u16.to_le_bytes());
++        p[18..20].copy_from_slice(&1280u16.to_le_bytes());
++        b
++    }
++
++    #[test]
++    fn xmp2_profile_matches_zensmu_layout() {
++        let v = decode(&with_crc(xmp2_dump(1))).unwrap();
++        let p = &v["profiles"][0];
++        assert_eq!(p["kind"], "XMP 2");
++        assert_eq!(p["speed_mts"], 3200);
++        assert_eq!(p["cl"], cycles(13750, 625));
++        assert_eq!(p["ras"], cycles(32000, 625));
++        assert_eq!(p["rc"], cycles(72000, 625));
++        assert_eq!(p["rfc1"], cycles(350_000, 625));
++        assert_eq!(p["rfc2"], cycles(260_000, 625));
++        assert_eq!(p["rfc4"], cycles(160_000, 625));
++        assert!(p["wr"].is_null(), "XMP 2.0 has no tWR field");
++        assert_eq!(p["vdd_mv"], 1050);
++        assert!(p.get("voltage_codes").is_none());
++        // Profile flags: profile 1 disabled, profile 2 enabled but empty -> no profiles.
++        assert_eq!(decode(&with_crc(xmp2_dump(2))).unwrap()["profiles"], json!([]));
++        // A block cut at the end of the buffer is not decoded.
++        let b = with_crc(xmp2_dump(1));
++        assert_eq!(decode(&b[..400]).unwrap()["profiles"], json!([]));
++    }
++
++    fn ddr5_dump() -> Vec<u8> {
++        let mut b = vec![0u8; 1024];
++        b[2] = 18; b[20..22].copy_from_slice(&416u16.to_le_bytes());
++        b
++    }
++    fn ddr5_profile(p: &mut [u8], start: usize) {
++        p[0] = 0x26; p[1] = 0x26; p[2] = 0x3c; // raw voltage codes
++        p[4..6].copy_from_slice(&333u16.to_le_bytes()); // DDR5-6000
++        for (k, ps) in [(0, 10000u16), (2, 12000), (4, 12000), (6, 32000), (8, 44000), (10, 30000)] {
++            p[start + k..start + k + 2].copy_from_slice(&ps.to_le_bytes());
++        }
++        for (k, ns) in [(12, 295u16), (14, 160), (16, 130)] {
++            p[start + k..start + k + 2].copy_from_slice(&ns.to_le_bytes());
++        }
++    }
++
++    #[test]
++    fn xmp3_and_expo_profiles_match_zensmu_layout() {
++        let mut b = ddr5_dump();
++        b[640] = 0x0c; b[641] = 0x4a; b[642] = 0x30; b[643] = 0b001;
++        ddr5_profile(&mut b[704..768], 16);
++        let v = decode(&b).unwrap();
++        let p = &v["profiles"][0];
++        assert_eq!((p["kind"].as_str(), p["speed_mts"].as_u64()), (Some("XMP 3"), Some(6006)));
++        assert_eq!(p["cl"], cycles(10000, 333));
++        assert_eq!(p["ras"], cycles(32000, 333));
++        assert_eq!(p["rc"], cycles(44000, 333));
++        assert_eq!(p["wr"], cycles(30000, 333));
++        assert_eq!(p["rfc1"], cycles(295_000, 333));
++        assert_eq!(p["rfcsb"], cycles(130_000, 333));
++        assert_eq!(p["voltage_codes"], json!([0x26, 0x26, 0x3c]));
++        assert!(p.get("vdd_mv").is_none(), "raw DDR5 codes are never shown as a measured voltage");
++
++        let mut e = ddr5_dump();
++        e[832..836].copy_from_slice(b"EXPO"); e[838] = 1;
++        ddr5_profile(&mut e[896..960], 8);
++        let v = decode(&e).unwrap();
++        assert_eq!(v["profiles"].as_array().unwrap().len(), 1);
++        let p = &v["profiles"][0];
++        assert_eq!(p["kind"], "EXPO");
++        assert_eq!(p["rc"], cycles(44000, 333));
++        assert_eq!(p["rfc1"], cycles(295_000, 333));
++        // XMP profile 3 and EXPO share bytes 832..: the XMP 3 slot is skipped.
++        e[640] = 0x0c; e[641] = 0x4a; e[643] = 0b100;
++        let kinds: Vec<_> = decode(&e).unwrap()["profiles"].as_array().unwrap().iter()
++            .map(|p| p["kind"].as_str().unwrap().to_owned()).collect();
++        assert_eq!(kinds, ["EXPO"]);
++        // Boundary: profile 2 of an EXPO block at 832 ends exactly at 1024 bytes.
++        e[839] = 1; ddr5_profile(&mut e[960..1024], 8);
++        assert_eq!(decode(&e).unwrap()["profiles"].as_array().unwrap().len(), 2);
++        assert_eq!(decode(&e[..1000]).unwrap()["profiles"].as_array().unwrap().len(), 1);
++    }
++
++    #[test]
++    fn expo_signature_in_both_slots_is_listed_once() {
++        // ZenSMU stops at the first EXPO block it finds. A dump with the signature at 640 and 832
++        // must not list the same profile twice.
++        let mut e = ddr5_dump();
++        for base in [640usize, 832] {
++            e[base..base + 4].copy_from_slice(b"EXPO"); e[base + 6] = 1;
++            ddr5_profile(&mut e[base + 64..base + 128], 8);
++        }
++        assert_eq!(decode(&e).unwrap()["profiles"].as_array().unwrap().len(), 1);
++    }
++}
+diff --git a/crates/centurion-helpers/src/smu/advanced.rs b/crates/centurion-helpers/src/smu/advanced.rs
+index d24a762..b30c222 100644
+--- a/crates/centurion-helpers/src/smu/advanced.rs
++++ b/crates/centurion-helpers/src/smu/advanced.rs
+@@ -444,3 +444,53 @@ mod hardening_tests {
+         assert!(serde_json::from_str::<Setting>(r#"{"shaper":[[-200,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]]}"#).is_err());
+     }
+ }
++
++// Review ada3751 (items 42, 43, 44): family boundaries and command pairs against
++// brauliobo/zensmu aca7428 hw/profiles/mod.rs (apu1_base, apu1_rembrandt, apu1_phoenix,
++// apu1_strix, apu1_strix_halo, zen4_desktop, dragon_range_capabilities, zen5_desktop).
++#[cfg(test)]
++mod review_ada3751 {
++    use super::{supports,igpu_ops,Family,Family::*};
++    const ALL: &[Family] = &[Cezanne,Rembrandt,Phoenix,HawkPoint,StrixPoint,KrackanPoint,StrixHalo,DragonRange,FireRange];
++
++    #[test]
++    fn igpu_pairs_match_zensmu() {
++        let want = |f: Family| match f {
++            Cezanne => (0xc6, 0x53),                 // get RSMU 0xC6, set RSMU 0x53 (MP1 0x64 alternative unused)
++            Rembrandt => (0x30, 0xb7),
++            Phoenix | HawkPoint | StrixPoint | KrackanPoint | StrixHalo => (0x20, 0x1f),
++            DragonRange | FireRange => (0xd7, 0xa7), // zen4_desktop, inherited by zen5_desktop
++        };
++        for &f in ALL { assert_eq!(igpu_ops(f), want(f), "{f:?}"); }
++    }
++
++    #[test]
++    fn feature_matrix() {
++        for &f in ALL {
++            let range = matches!(f, DragonRange | FireRange);
++            for desktop in [false, true] {
++                assert_eq!(supports(f, "shaper", desktop), f == FireRange, "{f:?} shaper");
++                for n in ["ppt","tdc","edc","tctl","fmax","scalar","factory"] {
++                    assert_eq!(supports(f, n, desktop), range, "{f:?} {n}");
++                }
++                for n in ["stapm","fast","slow"] {
++                    assert_eq!(supports(f, n, desktop), !range && f != Cezanne && !desktop, "{f:?} {n}");
++                }
++                for n in ["", "co", "AM02", "raw", "ppt "] { assert!(!supports(f, n, desktop), "{f:?} {n:?}"); }
++            }
++        }
++    }
++
++    #[test]
++    fn apu_display_requires_the_internal_bridge() {
++        use super::is_apu_display;
++        let ok = "/sys/devices/pci0000:00/0000:00:08.1/0000:c4:00.0";
++        assert!(is_apu_display(ok, "0x1002", "0x030000"));
++        assert!(!is_apu_display(ok, "0x10de", "0x030000"), "NVIDIA");
++        assert!(!is_apu_display(ok, "0x1002", "0x040300"), "audio function");
++        assert!(!is_apu_display("/sys/devices/pci0000:00/0000:00:01.1/0000:01:00.0", "0x1002", "0x030000"), "slot dGPU");
++        assert!(!is_apu_display("/sys/devices/pci0000:00/0000:00:08.1/0000:c4:00.0/0000:c5:00.0", "0x1002", "0x030000"), "behind a bridge");
++        assert!(!is_apu_display("/sys/devices/pci0000:00/0000:00:07.1/0000:c4:00.0", "0x1002", "0x030000"), "wrong bridge");
++        assert!(!is_apu_display("", "0x1002", "0x030000"), "missing sysfs");
++    }
++}
+diff --git a/gui/tests/costrategy_test.cpp b/gui/tests/costrategy_test.cpp
+index 049fbd2..ceb2bfd 100644
+--- a/gui/tests/costrategy_test.cpp
++++ b/gui/tests/costrategy_test.cpp
+@@ -6,6 +6,8 @@
+ #include <QJsonArray>
+ #include <QMap>
+ #include <cstdio>
++#include <algorithm>
++#include <optional>
+ 
+ static int failures = 0;
+ #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+@@ -835,6 +837,52 @@ int main(int argc, char **argv) {
+         CHECK(!per.startVerification({-1, 0}));
+         CHECK(per.startVerification({0, -1}));
+     }
++    // Review ada3751 (item 40): all-core refinement with selectable step. A trial passes when the
++    // offset is at or above `stable`. The sequence of probes and the confirmed value are checked.
++    {
++        auto walk = [](Tuning t, int limit, int stable, QList<int> &seq) -> std::optional<int> {
++            Search s(Mode::AllCore, Level::Fast, limit, cpu(2), t);
++            for (int guard = 0; guard < 80; ++guard) {
++                const auto probe = s.next();
++                if (!probe) return std::nullopt;
++                if (s.confirming()) return probe->allCore;
++                if (!probe->allCore) return std::nullopt;
++                seq << *probe->allCore;
++                CHECK(*probe->allCore >= limit && *probe->allCore <= -1);
++                s.report({*probe->allCore >= stable, {}});
++            }
++            return std::nullopt;
++        };
++        QList<int> seq;
++        // Step 1: one point at a time from the start.
++        CHECK(walk(Tuning{-5, 1, true}, -30, -9, seq) == -9);
++        CHECK((seq == QList<int>{-5, -6, -7, -8, -9, -10}));
++        // Step 2: -9 fails, the bracket (-9, -7) leaves only -8.
++        seq.clear();
++        CHECK(walk(Tuning{-5, 2, true}, -30, -8, seq) == -8);
++        CHECK((seq == QList<int>{-5, -7, -9, -8}));
++        // Step 10: coarse until the failure at -25, then each point inside (-25, -15).
++        seq.clear();
++        CHECK(walk(Tuning{-5, 10, true}, -30, -20, seq) == -20);
++        CHECK((seq == QList<int>{-5, -15, -25, -16, -17, -18, -19, -20, -21}));
++        // The first step fails: climb towards stock one point at a time.
++        seq.clear();
++        CHECK(walk(Tuning{-5, 7, true}, -30, -3, seq) == -3);
++        CHECK((seq == QList<int>{-5, -1, -2, -3, -4}));
++        // The first step fails at every value: no confirmation, curve stays at stock.
++        seq.clear();
++        CHECK(!walk(Tuning{-5, 7, true}, -30, 0, seq).has_value());
++        CHECK(seq.size() == 2 && seq.first() == -5 && seq.last() == -1);
++        // Lower bound: a stride past the limit never goes below the limit.
++        seq.clear();
++        CHECK(walk(Tuning{-5, 7, true}, -10, -50, seq) == -10);
++        CHECK(!seq.isEmpty() && *std::min_element(seq.begin(), seq.end()) == -10);
++        // Refine off keeps the original walk (steps of 5, then 1) whatever the step field says.
++        QList<int> a, b;
++        CHECK(walk(Tuning{-5, 7, false}, -30, -12, a) == -12);
++        CHECK(walk(Tuning{-5, 1, false}, -30, -12, b) == -12);
++        CHECK(a == b && (a == QList<int>{-5, -10, -15, -11, -12, -13}));
++    }
+     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
+     std::puts("costrategy: all checks passed");
+     return 0;
+-- 
+2.43.0
+

@@ -1,0 +1,26 @@
+From 7636ed06989eb305a6acdf8f1c2de0674b8b3e57 Mon Sep 17 00:00:00 2001
+From: qa <qa@localhost>
+Date: Thu, 17 Dec 2026 08:18:19 +0000
+Subject: [PATCH 1/2] review ada3751: update stale additional-model count in
+ machine test (10 -> 14)
+
+---
+ crates/centurion-helpers/src/machine.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/crates/centurion-helpers/src/machine.rs b/crates/centurion-helpers/src/machine.rs
+index 2b6c018..71407d7 100644
+--- a/crates/centurion-helpers/src/machine.rs
++++ b/crates/centurion-helpers/src/machine.rs
+@@ -472,7 +472,7 @@ mod tests {
+             assert!(check_at(&wrong_vendor.0).is_err());
+             count += 1;
+         }
+-        assert_eq!(count, 10);
++        assert_eq!(count, 14);
+         let unrelated = dmi("LENOVO", "Yoga Pro 7 14IRH8", "Yoga");
+         assert!(check_at(&unrelated.0).is_err());
+         let shared_platform = dmi("LENOVO", "Yoga 14APH8", "Yoga");
+-- 
+2.43.0
+
