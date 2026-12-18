@@ -1,0 +1,37 @@
+Internal ctest changing into directory: /tmp/claude-0/s/483992143771/scratchpad/hc/build
+Test project /tmp/claude-0/s/483992143771/scratchpad/hc/build
+      Start   8: diagnostichistory
+ 1/12 Test   #8: diagnostichistory ................   Passed    0.25 sec
+      Start  20: overviewrefresh
+ 2/12 Test  #20: overviewrefresh ..................Subprocess aborted***Exception:   0.11 sec
+QStandardPaths: XDG_RUNTIME_DIR not set, defaulting to '/tmp/runtime-root'
+FAIL 203: grid && grid->count() == 3
+
+      Start  21: healthrefresh
+ 3/12 Test  #21: healthrefresh ....................   Passed    0.00 sec
+      Start  66: navigation-targets
+ 4/12 Test  #66: navigation-targets ...............   Passed    0.04 sec
+      Start  78: advanceddiagnostics
+ 5/12 Test  #78: advanceddiagnostics ..............   Passed    1.15 sec
+      Start  79: healthcenter
+ 6/12 Test  #79: healthcenter .....................   Passed    4.77 sec
+      Start  80: diagnostictools
+ 7/12 Test  #80: diagnostictools ..................   Passed    0.55 sec
+      Start  81: health-testing-model
+ 8/12 Test  #81: health-testing-model .............   Passed    0.08 sec
+      Start 121: klogpage
+ 9/12 Test #121: klogpage .........................   Passed    1.00 sec
+      Start 123: klogview
+10/12 Test #123: klogview .........................   Passed    0.01 sec
+      Start 124: toolcatalog
+11/12 Test #124: toolcatalog ......................   Passed    0.01 sec
+      Start 136: eventinfo
+12/12 Test #136: eventinfo ........................   Passed    0.01 sec
+
+92% tests passed, 1 tests failed out of 12
+
+Total Test time (real) =   7.98 sec
+
+The following tests FAILED:
+	 20 - overviewrefresh (Subprocess aborted)
+Errors while running CTest

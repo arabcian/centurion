@@ -1,0 +1,148 @@
+Internal ctest changing into directory: /tmp/claude-0/s/483992143771/scratchpad/hc/build
+  1/144 Test  #20: overviewrefresh ..........................Subprocess aborted***Exception:   0.04 sec
+  2/144 Test  #78: advanceddiagnostics ......................   Passed    0.32 sec
+  3/144 Test  #80: diagnostictools ..........................   Passed    0.05 sec
+  4/144 Test   #8: diagnostichistory ........................   Passed    0.07 sec
+  5/144 Test  #81: health-testing-model .....................   Passed    0.01 sec
+  6/144 Test  #66: navigation-targets .......................   Passed    0.02 sec
+  7/144 Test #123: klogview .................................   Passed    0.00 sec
+  8/144 Test #124: toolcatalog ..............................   Passed    0.00 sec
+  9/144 Test #136: eventinfo ................................   Passed    0.00 sec
+ 10/144 Test  #21: healthrefresh ............................   Passed    0.00 sec
+ 11/144 Test   #1: smartwatch ...............................   Passed    0.01 sec
+ 12/144 Test   #2: smartdaily ...............................   Passed    0.01 sec
+ 13/144 Test   #3: smartgroups ..............................   Passed    0.00 sec
+ 14/144 Test   #4: smartsession .............................   Passed    0.00 sec
+ 15/144 Test   #5: smartcancel ..............................   Passed    0.00 sec
+ 16/144 Test   #6: smarthistory .............................   Passed    0.01 sec
+ 17/144 Test   #7: smartfifo ................................   Passed    0.01 sec
+ 18/144 Test   #9: historyio-co .............................   Passed    0.01 sec
+ 19/144 Test  #10: historyio-autotune .......................   Passed    0.02 sec
+ 20/144 Test  #11: historyio-diagnostic .....................   Passed    0.01 sec
+ 21/144 Test  #12: historyio-vf .............................   Passed    0.01 sec
+ 22/144 Test  #13: historyio-logs ...........................   Passed    0.01 sec
+ 23/144 Test  #14: historyio-lookup .........................   Passed    0.00 sec
+ 24/144 Test  #15: kernelparamsmodel ........................   Passed    0.10 sec
+ 25/144 Test  #16: tur29-ui .................................   Passed    0.00 sec
+ 26/144 Test  #17: telemetrycache ...........................   Passed    0.00 sec
+ 27/144 Test  #18: hometab ..................................   Passed    0.09 sec
+ 28/144 Test  #19: drivedialog ..............................   Passed    0.08 sec
+ 29/144 Test  #22: sensorbatch ..............................   Passed    0.03 sec
+ 30/144 Test #121: klogpage .................................   Passed    0.94 sec
+ 31/144 Test  #24: sensorlifetime ...........................   Passed    0.03 sec
+ 32/144 Test  #25: quickpanel ...............................   Passed    0.04 sec
+ 33/144 Test  #26: livetiles ................................   Passed    0.53 sec
+ 34/144 Test  #27: batterylive ..............................   Passed    0.08 sec
+ 35/144 Test  #28: dgpulifetime .............................   Passed    0.03 sec
+ 36/144 Test  #29: batteryminute ............................   Passed    0.06 sec
+ 37/144 Test  #30: batteryhistory ...........................   Passed    0.05 sec
+ 38/144 Test  #31: batteryretry .............................   Passed    0.03 sec
+ 39/144 Test  #32: hwmonparallel ............................   Passed    0.08 sec
+ 40/144 Test  #33: hwmonmetadata ............................   Passed    0.02 sec
+ 41/144 Test  #34: hwmoncontended ...........................   Passed    0.13 sec
+ 42/144 Test  #35: hwmonnames ...............................   Passed    0.02 sec
+ 43/144 Test  #36: hwmonlocks ...............................   Passed    0.02 sec
+ 44/144 Test  #37: discoverylocks ...........................   Passed    0.02 sec
+ 45/144 Test  #38: telemetryservice .........................   Passed    0.06 sec
+ 46/144 Test  #39: userhelper ...............................   Passed    1.52 sec
+ 47/144 Test  #79: healthcenter .............................   Passed    4.21 sec
+ 48/144 Test  #23: slowdisk .................................   Passed    4.55 sec
+ 49/144 Test  #42: unlock ...................................   Passed    0.06 sec
+ 50/144 Test  #40: consolelog ...............................   Passed    2.84 sec
+ 51/144 Test  #44: simulation-visual-classic-en-1 ...........   Passed    1.38 sec
+ 52/144 Test  #45: simulation-visual-experimental-tr-1 ......   Passed    1.38 sec
+ 53/144 Test  #46: simulation-visual-classic-tr-1 ...........   Passed    1.26 sec
+ 54/144 Test  #43: simulation-visual-experimental-en-1 ......   Passed    6.48 sec
+ 55/144 Test  #47: simulation-visual-experimental-en-1.25 ...   Passed    1.91 sec
+ 56/144 Test  #48: simulation-visual-classic-en-1.25 ........   Passed    2.08 sec
+ 57/144 Test  #49: simulation-visual-experimental-tr-1.25 ...   Passed    1.99 sec
+ 58/144 Test  #50: simulation-visual-classic-tr-1.25 ........   Passed    2.05 sec
+ 59/144 Test  #51: simulation-visual-experimental-en-1.5 ....   Passed    2.68 sec
+ 60/144 Test  #52: simulation-visual-classic-en-1.5 .........   Passed    2.55 sec
+ 61/144 Test  #53: simulation-visual-experimental-tr-1.5 ....   Passed    2.60 sec
+ 62/144 Test  #54: simulation-visual-classic-tr-1.5 .........   Passed    2.50 sec
+ 63/144 Test  #55: simulation-visual-experimental-en-1.75 ...   Passed    3.09 sec
+ 64/144 Test  #56: simulation-visual-classic-en-1.75 ........   Passed    2.99 sec
+ 65/144 Test  #57: simulation-visual-experimental-tr-1.75 ...   Passed    3.05 sec
+ 66/144 Test  #58: simulation-visual-classic-tr-1.75 ........   Passed    3.00 sec
+ 67/144 Test  #59: simulation-visual-experimental-en-2 ......   Passed    3.70 sec
+ 68/144 Test  #60: simulation-visual-classic-en-2 ...........   Passed    3.76 sec
+ 69/144 Test  #61: simulation-visual-experimental-tr-2 ......   Passed    3.92 sec
+ 70/144 Test  #63: frametime ................................   Passed    0.00 sec
+ 71/144 Test  #62: simulation-visual-classic-tr-2 ...........   Passed    3.78 sec
+ 72/144 Test  #65: workspace-state ..........................   Passed    0.03 sec
+ 73/144 Test  #67: smulayout ................................   Passed    0.00 sec
+ 74/144 Test  #68: lazywidget ...............................   Passed    0.02 sec
+ 75/144 Test  #69: blocklog .................................   Passed    0.80 sec
+ 76/144 Test  #70: blacklistmodel ...........................   Passed    0.34 sec
+ 77/144 Test  #71: combopopupdefer ..........................   Passed    0.03 sec
+ 78/144 Test  #72: scenerules ...............................   Passed    0.00 sec
+ 79/144 Test  #73: scenepolicy ..............................   Passed    0.00 sec
+ 80/144 Test  #74: tlpprofile ...............................   Passed    0.01 sec
+ 81/144 Test  #75: theme-runtime ............................   Passed    0.96 sec
+ 82/144 Test  #76: tuningviewstate ..........................   Passed    0.01 sec
+ 83/144 Test  #64: appearance-layout ........................   Passed    3.40 sec
+ 84/144 Test  #77: draftidentity ............................   Passed    0.01 sec
+ 85/144 Test  #83: sleepadvice ..............................   Passed    0.00 sec
+ 86/144 Test  #84: flightrec ................................   Passed    0.00 sec
+ 87/144 Test  #82: int64spinbox .............................   Passed    0.02 sec
+ 88/144 Test  #86: autotunereport ...........................   Passed    0.00 sec
+ 89/144 Test  #85: insights .................................   Passed    0.02 sec
+ 90/144 Test  #87: report-features ..........................   Passed    0.02 sec
+ 91/144 Test  #88: memtest ..................................   Passed    0.02 sec
+ 92/144 Test  #89: gpustress ................................   Passed    0.02 sec
+ 93/144 Test  #90: lightingframes ...........................   Passed    0.08 sec
+ 94/144 Test  #92: resourcereactive .........................   Passed   11.62 sec
+ 95/144 Test  #91: reactivelighting .........................   Passed   18.21 sec
+ 96/144 Test  #94: gpucurve-widget-150 ......................   Passed    2.78 sec
+ 97/144 Test  #95: gpucurve-minimal-nvml ....................   Passed    0.03 sec
+ 98/144 Test  #96: cpustress ................................   Passed    0.03 sec
+ 99/144 Test  #97: coarchive ................................   Passed    0.05 sec
+100/144 Test  #98: cohistory ................................   Passed    0.00 sec
+101/144 Test  #99: calibrationcoverage ......................   Passed    0.00 sec
+102/144 Test #100: curvereadback ............................   Passed    0.00 sec
+103/144 Test #101: curvejournal .............................   Passed    0.00 sec
+104/144 Test #102: structuredtools ..........................   Passed    0.01 sec
+105/144 Test #103: autotuneprogress .........................   Passed    0.00 sec
+106/144 Test #104: tunejournal ..............................   Passed    0.08 sec
+107/144 Test #105: autotunehistory ..........................   Passed    0.06 sec
+108/144 Test #106: curvevalues ..............................   Passed    0.00 sec
+109/144 Test #107: vflive ...................................   Passed    0.00 sec
+110/144 Test #108: vfshape ..................................   Passed    0.00 sec
+111/144 Test #109: corecovery-boot ..........................   Passed    0.00 sec
+112/144 Test #110: corecovery-lookup ........................   Passed    0.00 sec
+113/144 Test #111: corecovery-per ...........................   Passed    0.01 sec
+114/144 Test #112: corecovery-all ...........................   Passed    0.00 sec
+115/144 Test #113: corecovery-journal .......................   Passed    0.01 sec
+116/144 Test #114: corecovery-changes .......................   Passed    0.01 sec
+117/144 Test #115: corecovery-limits ........................   Passed    0.00 sec
+118/144 Test #116: costrategy ...............................   Passed    0.19 sec
+119/144 Test #117: coinsights ...............................   Passed    0.00 sec
+120/144 Test #118: coevidence ...............................   Passed    0.00 sec
+121/144 Test #119: slotmap ..................................   Passed    0.00 sec
+122/144 Test  #93: gpucurve .................................   Passed   15.53 sec
+123/144 Test  #41: privileged-lifecycle .....................   Passed   61.51 sec
+124/144 Test #125: notifyprefs ..............................   Passed    0.00 sec
+125/144 Test #126: blocklistsubs ............................   Passed    0.21 sec
+126/144 Test #127: traffic ..................................   Passed    0.00 sec
+127/144 Test #128: netrules .................................   Passed    0.01 sec
+128/144 Test #129: batteryadvice ............................   Passed    0.00 sec
+129/144 Test #130: dgpuwriter ...............................   Passed    0.01 sec
+130/144 Test #131: batterywriter ............................   Passed    0.05 sec
+131/144 Test #132: dgpuusage ................................   Passed    0.03 sec
+132/144 Test #133: cooling ..................................   Passed    1.05 sec
+133/144 Test #134: i18n .....................................   Passed    0.00 sec
+134/144 Test #135: mangohud .................................   Passed    0.00 sec
+135/144 Test #137: shortcuts ................................   Passed    0.01 sec
+136/144 Test #138: notifyorder ..............................   Passed    0.01 sec
+137/144 Test #139: notify ...................................   Passed    2.02 sec
+138/144 Test #140: gamemodereply ............................   Passed    0.01 sec
+139/144 Test #141: notifyowner ..............................   Passed    1.77 sec
+140/144 Test #142: notifyactivation .........................   Passed    0.28 sec
+141/144 Test #143: sensorclients ............................   Passed    6.07 sec
+142/144 Test #122: netpage ..................................   Passed   14.96 sec
+143/144 Test #120: launcherwatch ............................   Passed   21.05 sec
+144/144 Test #144: screenportal .............................   Passed    2.43 sec
+99% tests passed, 1 tests failed out of 144
+The following tests FAILED:
+	 20 - overviewrefresh (Subprocess aborted)

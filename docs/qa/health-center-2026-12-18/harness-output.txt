@@ -1,0 +1,260 @@
+===== row02
+NOTE  ROW 02: clean profile, navigation groups
+NOTE  groups: ▾  START[open]{overview,diagnostics,monitor,tools} ▸  HARDWARE[closed]{sleep,cooling,smart} ▸  MAINTENANCE[closed]{network,backup} ▸  ADVANCED[closed]{capabilities,curves,klog,kernelparams,console,testing} ▾  SHORTCUTS[open,hidden]{page:investigations,page:evidence,page:runtimehealth,page:boot}
+PASS  Start group open with overview, diagnostics, monitor, tools: overview,diagnostics,monitor,tools
+PASS  Hardware / Maintenance / Advanced start collapsed
+PASS  clean profile opens System Overview: overview
+NOTE  hardware pages (fixture: no battery, fake dGPU sysfs set): sleep,cooling,smart
+PASS  no battery listed without a battery
+PASS  dGPU page listed iff present (present=0)
+PASS  mouse click toggles group '▾  HARDWARE' -> open
+PASS  mouse click toggles group '▸  HARDWARE' -> closed
+PASS  mouse click toggles group '▾  MAINTENANCE' -> open
+PASS  mouse click toggles group '▸  MAINTENANCE' -> closed
+PASS  mouse click toggles group '▾  ADVANCED' -> open
+PASS  mouse click toggles group '▸  ADVANCED' -> closed
+PASS  mouse group toggles build no page / run no tool (lazy built 0 -> 0, page overview)
+NOTE  keyboard on '▸  HARDWARE': Right opens=1 Left closes=1 Space toggles=1 Enter after Space -> expanded=0
+PASS  keyboard Right/Left opens and closes ▸  HARDWARE
+NOTE  keyboard on '▸  MAINTENANCE': Right opens=1 Left closes=1 Space toggles=1 Enter after Space -> expanded=0
+PASS  keyboard Right/Left opens and closes ▸  MAINTENANCE
+NOTE  keyboard on '▸  ADVANCED': Right opens=1 Left closes=1 Space toggles=1 Enter after Space -> expanded=0
+PASS  keyboard Right/Left opens and closes ▸  ADVANCED
+PASS  keyboard group toggles build no page (lazy built 0 -> 0, page overview)
+NOTE  Down from the open 'Advanced' header selects page 'capabilities' (lazy built 0 -> 1)
+PASS  fake dGPU runtime_status still 'suspended'
+SUMMARY pass=17 fail=0
+===== row03
+NOTE  ROW 03: System Overview cards
+NOTE  card order: Sleep drain / Needs attention {toggle=no} || thermal / Review {toggle=no} || Kernel errors / Not checked {toggle=yes} || Drive Health / Normal {toggle=yes} || Unclean shutdowns / Reviewed · Needs attention {toggle=yes}
+PASS  unreviewed warnings first and open, other cards collapsed
+PASS  reviewed card keeps its severity: 'Reviewed · Needs attention'
+PASS  arrow opens a collapsed card: Details for Drive Health
+PASS  keyboard Space closes it again
+NOTE  after failed read: summary='Showing previous results from 2026-12-18 06:25' status='Could not read the logs: fixture failure' cards=5
+PASS  failed read marks previous results
+PASS  empty reply not shown as healthy: 'Showing previous results from 2026-12-18 06:25' worst=2
+PASS  fresh empty reply: 'Health check unavailable'
+PASS  fake dGPU runtime_status still 'suspended'
+SUMMARY pass=8 fail=0
+===== row04
+NOTE  ROW 04: health/page keys
+PASS  health/page=runtimehealth -> page diagnostics/runtimehealth, tab 2 'Live measurements'
+PASS  health/page=boot -> page diagnostics/boot, tab 3 'Boot history'
+PASS  health/page=evidence -> page diagnostics/evidence, tab 1 'This boot'
+PASS  health/page=investigations -> page diagnostics/investigations, tab 0 'Guided checks'
+PASS  health/page=diagnostics -> page diagnostics/investigations, tab 0 'Guided checks'
+PASS  one Diagnostics page in the rail (diagnostics=1, legacy=)
+NOTE  navigation entries (quick navigator): page:backup=Backups | page:console=Console | page:cooling=Cooling | page:curves=Curve Stability | page:diagnostics=Diagnostics | page:boot=Diagnostics › Boot history | page:investigations=Diagnostics › Guided checks | page:runtimehealth=Diagnostics › Live measurements | page:evidence=Diagnostics › This boot | page:smart=Drive Health | page:monitor=Events & Alerts | page:capabilities=Feature support | page:klog=Kernel Log | page:kernelparams=Kernel Parameters | page:network=Network Protection | page:sleep=Sleep & Wake | page:overview=System Overview | page:tools=System Tools | page:testing=Testing
+PASS  legacy favourite page:runtimehealth opens diagnostics/runtimehealth
+PASS  target page:boot -> diagnostics/boot
+PASS  target page:evidence -> diagnostics/evidence
+PASS  target page:investigations -> diagnostics/investigations
+PASS  saved health/page after navigation: investigations
+PASS  fake dGPU runtime_status still 'suspended'
+SUMMARY pass=12 fail=0
+===== row05
+NOTE  ROW 05: back / forward history
+NOTE  visited: overview -> diagnostics/investigations -> diagnostics/evidence -> diagnostics/runtimehealth -> tools/tool:PCIe Link Negotiation Lab -> monitor
+NOTE  history_: page:overview , page:investigations , page:evidence , page:runtimehealth , tool:PCIe Link Negotiation Lab , page:monitor
+PASS  no catalog step recorded between a tool and its neighbours
+PASS  Alt+Left replays: monitor <- tools/tool:PCIe Link Negotiation Lab <- diagnostics/runtimehealth <- diagnostics/evidence <- diagnostics/investigations <- overview
+PASS  Alt+Right replays: overview -> diagnostics/investigations -> diagnostics/evidence -> diagnostics/runtimehealth -> tools/tool:PCIe Link Negotiation Lab -> monitor
+PASS  Alt+Left with an active rail filter reaches diagnostics/evidence (item visible=1, filter now '')
+PASS  restart after tool (health/page=tools) opens tools/catalog without building any tool
+PASS  fake dGPU runtime_status still 'suspended'
+SUMMARY pass=6 fail=0
+===== row06
+NOTE  ROW 06: symptoms from the Overview and from Diagnostics (helpers absent)
+PASS  symptom 'gpu' (H04,H16,H21,S04,S06): same report from Overview and Diagnostics (1684 chars), opened at diagnostics/investigations
+PASS  symptom 'gpu' names unreadable sources: [Unknown] H04 · This helper did not return Xid events | [Unknown] H16 · This boot's kernel events could not be scanned
+NOTE  message: Not available: diagnostics: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  symptom 'cpu' (H02,H19,H22,H13,H15): same report from Overview and Diagnostics (1760 chars), opened at diagnostics/investigations
+PASS  symptom 'cpu' names unreadable sources: [Unknown] H19 · The helper did not return this boot's component events | The installed health-reader is older than this page; reinstall Centurion's helpers.
+NOTE  message: Not available: diagnostics: pkexec was not found. Install polkit (apt install pkexec).; boots: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  symptom 'crash' (H01,H19,H23,H15,H13): same report from Overview and Diagnostics (1912 chars), opened at diagnostics/investigations
+PASS  symptom 'crash' names unreadable sources: [Unknown] H19 · The helper did not return this boot's component events | The installed health-reader is older than this page; reinstall Centurion's helpers.
+NOTE  message: Not available: boots: pkexec was not found. Install polkit (apt install pkexec).; diagnostics: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  symptom 'storage' (H06,H20,H05,H03): same report from Overview and Diagnostics (1288 chars), opened at diagnostics/investigations
+PASS  symptom 'storage' names unreadable sources: [Unknown] H06 · The NVMe logs could not be read | helper unavailable or permission denied
+NOTE  message: Not available: nvme_deep: pkexec was not found. Install polkit (apt install pkexec).; diagnostics: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  symptom 'radio' (H09,S07,S18): same report from Overview and Diagnostics (1348 chars), opened at diagnostics/investigations
+PASS  symptom 'radio' names unreadable sources: [Unknown] 1 check(s) could not read their sources: S07
+NOTE  message: Not available: diagnostics: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  symptom 'sleep' (H12,H15): same report from Overview and Diagnostics (1163 chars), opened at diagnostics/investigations
+PASS  symptom 'sleep' names unreadable sources: [Unknown] 2 check(s) could not read their sources: H12, H15
+NOTE  message: Not available: boots: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  symptom 'usb' (H10,H24,S13,H03): same report from Overview and Diagnostics (1353 chars), opened at diagnostics/investigations
+PASS  symptom 'usb' names unreadable sources: [Unknown] H24 · The helper did not return this boot's component events | The installed health-reader is older than this page; reinstall Centurion's helpers.
+NOTE  message: Not available: diagnostics: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  second symptom while running (busy=1): category stays 'gpu', message 'A check is still running. Choose the symptom again when it finishes.'
+PASS  fake dGPU runtime_status still 'suspended'
+SUMMARY pass=16 fail=0
+===== row06b
+NOTE  ROW 06: symptoms from the Overview and from Diagnostics (helpers absent)
+PASS  symptom 'gpu' (H04,H16,H21,S04,S06): same report from Overview and Diagnostics (1684 chars), opened at diagnostics/investigations
+PASS  symptom 'gpu' names unreadable sources: [Unknown] H04 · This helper did not return Xid events | [Unknown] H16 · This boot's kernel events could not be scanned
+NOTE  message: Not available: diagnostics: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  symptom 'cpu' (H02,H19,H22,H13,H15): same report from Overview and Diagnostics (1760 chars), opened at diagnostics/investigations
+PASS  symptom 'cpu' names unreadable sources: [Unknown] H19 · The helper did not return this boot's component events | The installed health-reader is older than this page; reinstall Centurion's helpers.
+NOTE  message: Not available: diagnostics: pkexec was not found. Install polkit (apt install pkexec).; boots: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  symptom 'crash' (H01,H19,H23,H15,H13): same report from Overview and Diagnostics (1912 chars), opened at diagnostics/investigations
+PASS  symptom 'crash' names unreadable sources: [Unknown] H19 · The helper did not return this boot's component events | The installed health-reader is older than this page; reinstall Centurion's helpers.
+NOTE  message: Not available: boots: pkexec was not found. Install polkit (apt install pkexec).; diagnostics: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  symptom 'storage' (H06,H20,H05,H03): same report from Overview and Diagnostics (1288 chars), opened at diagnostics/investigations
+PASS  symptom 'storage' names unreadable sources: [Unknown] H06 · The NVMe logs could not be read | helper unavailable or permission denied
+NOTE  message: Not available: nvme_deep: pkexec was not found. Install polkit (apt install pkexec).; diagnostics: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  symptom 'radio' (H09,S07,S18): same report from Overview and Diagnostics (1348 chars), opened at diagnostics/investigations
+PASS  symptom 'radio' names unreadable sources: [Unknown] 1 check(s) could not read their sources: S07
+NOTE  message: Not available: diagnostics: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  symptom 'sleep' (H12,H15): same report from Overview and Diagnostics (1163 chars), opened at diagnostics/investigations
+PASS  symptom 'sleep' names unreadable sources: [Unknown] 2 check(s) could not read their sources: H12, H15
+NOTE  message: Not available: boots: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  symptom 'usb' (H10,H24,S13,H03): same report from Overview and Diagnostics (1353 chars), opened at diagnostics/investigations
+PASS  symptom 'usb' names unreadable sources: [Unknown] H24 · The helper did not return this boot's component events | The installed health-reader is older than this page; reinstall Centurion's helpers.
+NOTE  message: Not available: diagnostics: pkexec was not found. Install polkit (apt install pkexec).. The report says Unknown where that data was needed.
+PASS  second symptom while running (busy=1): category stays 'gpu', message 'A check is still running. Choose the symptom again when it finishes.'
+PASS  fake dGPU runtime_status still 'suspended'
+SUMMARY pass=16 fail=0
+===== row08
+NOTE  ROW 08: Live measurements
+NOTE  topic 0 'Storage and I/O': report empty=1, Every 5 s visible=1, More actions visible=1 [Measure SSD writes / Enter SSD counters… / Trace writes (4 s)]
+PASS  selecting topic 0 starts no measurement
+NOTE  topic 1 'Scheduler and IRQs': report empty=1, Every 5 s visible=1, More actions visible=0 []
+PASS  selecting topic 1 starts no measurement
+NOTE  topic 2 'Latency and wakeups': report empty=1, Every 5 s visible=1, More actions visible=1 [Trace latency and timers (4 s)]
+PASS  selecting topic 2 starts no measurement
+NOTE  topic 3 'Kernel changes': report empty=1, Every 5 s visible=0, More actions visible=1 [Save kernel baseline]
+PASS  selecting topic 3 starts no measurement
+PASS  no auto option on topic 3
+NOTE  topic 4 'USB reliability': report empty=1, Every 5 s visible=0, More actions visible=1 [Trace USB runtime power (10 s)]
+PASS  selecting topic 4 starts no measurement
+PASS  no auto option on topic 4
+NOTE  topic 5 'Wi-Fi link': report empty=1, Every 5 s visible=1, More actions visible=1 [Measure Wi-Fi packet loss…]
+PASS  selecting topic 5 starts no measurement
+NOTE  topic 6 'PipeWire XRUNs': report empty=1, Every 5 s visible=1, More actions visible=0 []
+PASS  selecting topic 6 starts no measurement
+NOTE  auto: first update at 16 ms, updates=4, gaps=4753,4799,5043
+PASS  auto measurement starts at once and repeats
+PASS  no auto refresh while another tab is shown (updates=0)
+PASS  changing topic switches auto measurement off
+PASS  late PipeWire reply not written to Storage topic
+NOTE  topic 6 after return: ''
+PASS  fake dGPU runtime_status still 'suspended'
+SUMMARY pass=14 fail=0
+===== row09
+NOTE  ROW 09: catalog browsing, stars, warnings, CO Search lock
+PASS  opening the catalog builds no tool (built 0)
+NOTE  catalog: 27 tools in 8 collapsed categories, 0 cards visible
+PASS  expanding 3 categories opens no tool (10 cards now)
+NOTE  10 stars visible
+PASS  star pins without opening: Memory Architecture Explorer
+PASS  typing a search builds no tool
+NOTE  tools with warning badges: PipeWire Audio Doctor:Can change settings ; EDID / VRR:Can change settings ; CPU:Can change settings ; Memory:Can change settings ; DMI:Needs root ; PCIe detail:Can change settings/Needs root ; USB:Can change settings ; Storage:Can change settings ; SMART details:Can change settings/Needs root ; NVIDIA:May wake the dGPU ; Graphics:May wake the dGPU ; Kernel:Can change settings ; Firmware updates:Can change settings/Uses the internet ; Configuration files:Can change settings
+PASS  visible cards show their warning badges before opening (2 ok, 0 missing)
+NOTE  CO Search lease acquired=1 active=1
+FAIL  locked during CO Search: cooling,backup,testing,CPU,Firmware updates | NOT locked: Kernel tuning(absent)
+PASS  notice shown on a locked tool: Unavailable during CO Search.
+PASS  notice shown on the locked Cooling page
+PASS  lock released after CO Search
+PASS  fake dGPU runtime_status still 'suspended'
+SUMMARY pass=9 fail=1
+===== row09b
+NOTE  ROW 09b: open locked tools during CO Search
+NOTE  opened 'Firmware updates' while CO Search active=1: page enabled=0 notice=1 built=1
+NOTE  opened 'CPU' while CO Search active=1: page enabled=0 notice=1 built=2
+PASS  fake dGPU runtime_status still 'suspended'
+SUMMARY pass=1 fail=0
+===== row10
+NOTE  ROW 10: catalog filters and search
+NOTE  all=0 area[Processor, Memory & Board]=4 area+favorites=0 message='No tool matches the current search or filter. Try a device, symptom or error code, or clear the filters.' clearVisible=1
+PASS  combined scope + category with no results offers Clear filters
+PASS  Clear filters resets scope and category
+PASS  clearing the search keeps the chosen category
+NOTE  category after restart: index 0 'All categories'
+PASS  filtered results open collapsed groups (collapsed 0, matches 5)
+PASS  focus stays in the search while typing
+PASS  Ctrl+Shift+F opens the catalog with focus in search: tools/catalog
+NOTE  search 'runtime diagnostics' -> pages [Diagnostics › Live measurements] tools []
+PASS  focus kept after search 'runtime diagnostics'
+NOTE  search 'Xid 79' -> pages [] tools [PCIe Link Check] terms: Xid — An error code the NVIDIA driver writes to the kernel log; the number says what failed.
+PASS  focus kept after search 'Xid 79'
+NOTE  search 'IRQ' -> pages [Diagnostics › Live measurements] tools []
+PASS  focus kept after search 'IRQ'
+NOTE  search 'sıcaklık' -> pages [Cooling] tools [Sensors]
+PASS  focus kept after search 'sıcaklık'
+NOTE  search 'güç' -> pages [] tools [Power Limits]
+PASS  focus kept after search 'güç'
+NOTE  search 'ısınma' -> pages [Cooling] tools []
+PASS  focus kept after search 'ısınma'
+NOTE  search 'canlı ölçüm' -> pages [Diagnostics › Live measurements] tools []
+PASS  focus kept after search 'canlı ölçüm'
+NOTE  search 'SSD' -> pages [Diagnostics › Live measurements, Drive Health] tools [Storage, SMART Details]
+PASS  focus kept after search 'SSD'
+NOTE  rail search 'Live measurements' -> shortcuts [page:runtimehealth] (group visible=1)
+PASS  rail search 'Live measurements' finds Live measurements
+NOTE  rail search 'runtime' -> shortcuts [page:runtimehealth] (group visible=1)
+PASS  rail search 'runtime' finds Live measurements
+NOTE  rail search 'Canlı' -> shortcuts [page:runtimehealth] (group visible=1)
+NOTE  recent filter shows: Wi-Fi & Bluetooth Check, Power Limits | settings: Power Limit Source Map,Wi-Fi / Bluetooth Firmware Doctor
+PASS  Recent lists the two opened tools
+PASS  fake dGPU runtime_status still 'suspended'
+SUMMARY pass=18 fail=0
+===== row10-tr
+NOTE  ROW 10: catalog filters and search
+NOTE  all=0 area[İşlemci, bellek ve anakart]=4 area+favorites=0 message='' clearVisible=1
+PASS  combined scope + category with no results offers Clear filters
+PASS  Clear filters resets scope and category
+PASS  clearing the search keeps the chosen category
+NOTE  category after restart: index 0 'Tüm kategoriler'
+PASS  filtered results open collapsed groups (collapsed 0, matches 5)
+PASS  focus stays in the search while typing
+PASS  Ctrl+Shift+F opens the catalog with focus in search: tools/catalog
+NOTE  search 'runtime diagnostics' -> pages [Tanılama › Canlı ölçümler] tools []
+PASS  focus kept after search 'runtime diagnostics'
+NOTE  search 'Xid 79' -> pages [] tools [Bağlantı Denetimi aç] terms: Xid — NVIDIA sürücüsünün çekirdek günlüğüne yazdığı hata kodu; numara neyin başarısız olduğunu söyler.
+PASS  focus kept after search 'Xid 79'
+NOTE  search 'IRQ' -> pages [Tanılama › Canlı ölçümler] tools []
+PASS  focus kept after search 'IRQ'
+NOTE  search 'sıcaklık' -> pages [Soğutma] tools [ınırları aç,  Şarj Cihazı aç, rler aç, ç]
+PASS  focus kept after search 'sıcaklık'
+NOTE  search 'güç' -> pages [] tools [ınırları aç,  Şarj Cihazı aç, rler aç, ç]
+PASS  focus kept after search 'güç'
+NOTE  search 'ısınma' -> pages [Soğutma] tools []
+PASS  focus kept after search 'ısınma'
+NOTE  search 'canlı ölçüm' -> pages [Tanılama › Canlı ölçümler] tools []
+PASS  focus kept after search 'canlı ölçüm'
+NOTE  search 'SSD' -> pages [Disk sağlığı, Tanılama › Canlı ölçümler] tools [ama aç,  ayrıntıları aç]
+PASS  focus kept after search 'SSD'
+NOTE  rail search 'Live measurements' -> shortcuts [page:runtimehealth] (group visible=1)
+PASS  rail search 'Live measurements' finds Live measurements
+NOTE  rail search 'runtime' -> shortcuts [page:runtimehealth] (group visible=1)
+PASS  rail search 'runtime' finds Live measurements
+NOTE  rail search 'Canlı' -> shortcuts [page:runtimehealth] (group visible=1)
+NOTE  recent filter shows:  ve Bluetooth Denetimi aç, ınırları aç | settings: Power Limit Source Map,Wi-Fi / Bluetooth Firmware Doctor
+PASS  Recent lists the two opened tools
+PASS  fake dGPU runtime_status still 'suspended'
+SUMMARY pass=18 fail=0
+===== row14
+NOTE  ROW 14: More actions per measurement
+PASS  topic 0 'Storage and I/O' More actions shown [Measure SSD writes / Enter SSD counters… / Trace writes (4 s)]
+PASS  topic 1 'Scheduler and IRQs' More actions hidden []
+PASS  topic 2 'Latency and wakeups' More actions shown [Trace latency and timers (4 s)]
+PASS  topic 3 'Kernel changes' More actions shown [Save kernel baseline]
+PASS  topic 4 'USB reliability' More actions shown [Trace USB runtime power (10 s)]
+PASS  topic 5 'Wi-Fi link' More actions shown [Measure Wi-Fi packet loss…]
+PASS  topic 6 'PipeWire XRUNs' More actions hidden []
+PASS  fake dGPU runtime_status still 'suspended'
+SUMMARY pass=8 fail=0
+===== execve (strace -f), excluding the harness itself
+strace-02: 
+strace-03: 
+strace-04: 
+strace-05: 
+strace-06:  2 /usr/bin/gzip; 2 /usr/bin/zcat;
+strace-06b:  2 /usr/bin/gzip; 2 /usr/bin/zcat;
+strace-08:  1 /tmp/claude-0/s/483992143771/scratchpad/fakebin/pw-top; 1 /usr/bin/sleep;
+strace-09:  2 /usr/bin/lscpu;
+strace-09b:  2 /usr/bin/lscpu;
+strace-10: 
+strace-14: 
