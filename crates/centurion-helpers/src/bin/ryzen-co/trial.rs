@@ -314,6 +314,9 @@ pub(super) fn control(op: &str, params: &Map<String, Value>) -> Result<Value, St
                 return Err("Trial expired or advanced trial guard changed".into());
             }
             centurion_helpers::bootguard::finish_advanced(&trial.id)?;
+        } else if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
+            // Keep cancels the automatic rollback: the same unlocked window as the write (the trial ID is world-readable).
+            return Err(error["error"].as_str().unwrap_or("Locked").to_owned());
         }
         clear()?;
         return Ok(json!({"ok": true, "kept": true}));

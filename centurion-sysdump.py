@@ -46,8 +46,10 @@ def read_file(path):
         signal.setitimer(signal.ITIMER_REAL, 2)
         data = os.read(fd, MAX_VALUE + 1)
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        os.close(fd)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        finally:
+            os.close(fd)  # also when a late alarm interrupts the line above
     return data
 
 
@@ -62,7 +64,15 @@ def main():
     n = 0
     skipped = {"binary": 0, "unreadable": 0, "denied": 0, "writeonly": 0}
     truncated = ""
-    with gzip.open(out, "wt", encoding="utf-8") as f:
+    # Runs as root in whatever directory it was started from: never follow a link or reuse someone else's file there.
+    try:
+        st = os.lstat(out)
+        if stat.S_ISREG(st.st_mode) and st.st_uid == 0:
+            os.unlink(out)
+    except FileNotFoundError:
+        pass
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+    with os.fdopen(fd, "wb") as raw, gzip.open(raw, "wt", encoding="utf-8") as f:
         meta = {"meta": {"kernel": platform.release(), "version": platform.version(),
                          "machine": platform.machine(), "date": time.strftime("%F %T"),
                          "debugfs_mounted": os.path.isdir("/sys/kernel/debug/sched"),

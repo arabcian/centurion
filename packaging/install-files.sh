@@ -94,5 +94,6 @@ if [[ -n $SYSTEMD_SLEEP ]]; then
     install "${own[@]}" -m 0755 packaging/sleep/centurion-sleep-log "$DESTDIR$SYSTEMD_SLEEP/centurion-sleep-log"
     subst packaging/sleep/centurion-amdgpu > "$DESTDIR$SYSTEMD_SLEEP/centurion-amdgpu"
     chmod 0755 "$DESTDIR$SYSTEMD_SLEEP/centurion-amdgpu"
-    [[ $EUID -eq 0 ]] && chown root:root "$DESTDIR$SYSTEMD_SLEEP/centurion-amdgpu"
+    # An if, not &&: as the script's last command a false test would be its exit status (non-root rpmbuild).
+    if [[ $EUID -eq 0 ]]; then chown root:root "$DESTDIR$SYSTEMD_SLEEP/centurion-amdgpu"; fi
 fi

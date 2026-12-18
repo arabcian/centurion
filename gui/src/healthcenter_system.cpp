@@ -3,6 +3,7 @@
 #include "healthcenter_p.h"
 
 #include "advanceddiagnostics.h"
+#include "consolelog.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -32,6 +33,7 @@ QString command(const QString &program, const QStringList &args, int timeoutMs) 
     if (executable.isEmpty()) return {};
     QByteArray output;
     QProcess p;
+    consolelog::watch(&p);
     p.setStandardErrorFile(QProcess::nullDevice());
     // Drain while waiting, including after the retained prefix is full.
     const auto drain = [&] {

@@ -9,7 +9,7 @@ class Contract(unittest.TestCase):
         s=src('scenes.cpp')
         self.assertIn('const auto id = QUuid::createUuid()',s)
         self.assertIn('transactionId_ = id',s)
-        self.assertIn('beginScene(id, previous, expectedGeneration)',s)
+        self.assertIn('beginScene(id, previous, expectedGeneration, oldGeneration)',s)
         self.assertIn('gpuDeferTransactionId_ = transactionId_',s)
         self.assertIn('std::exchange(gpuDeferTransactionId_',s)
         self.assertIn('if (transactionId_ != id || !published) return;',s)

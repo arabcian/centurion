@@ -12,7 +12,7 @@ for home in ('network','storage','kernel'):
     for k in re.findall(pat,m.group(1)): homes[k]=home
 assert len(records)>100 and len({r[0] for r in records}) == len(records)
 out = ['// Generated from tune.rs by tools/generate_navigation_index.py. Do not edit.', '#pragma once', 'namespace tuningnavigation {', 'struct Entry { const char *key, *group, *label, *home; };', 'inline constexpr Entry entries[] = {']
-for k,g,l,h in records: out.append('    {'+', '.join(json.dumps(x,ensure_ascii=False) for x in (k,g,l,homes.get(k,'')))+'},')
+for k,g,l,_h in records: out.append('    {'+', '.join(json.dumps(x,ensure_ascii=False) for x in (k,g,l,homes.get(k,'')))+'},')
 out += ['};']
 # Which knob writes which kernel file: lets the read-only Kernel Parameters page name the knob behind a row.
 # '*' stands for one path component (cpuN, policyN, domainN); per-device targets (disks, NICs, IRQs) are left out.

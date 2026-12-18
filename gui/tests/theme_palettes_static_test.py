@@ -119,7 +119,7 @@ def legible(color, bg):
 # profile button (BG2): darkened on the light ones, unchanged on the dark ones.
 for fixed in ('#7cc6bd', '#e070b0'):
     assert f'legible("{fixed}")' in src, fixed
-    for ident, display_name, values in rows:
+    for ident, _display_name, values in rows:
         colors = re.findall(r'"(#[0-9a-fA-F]{6})"', values)
         shown = legible(fixed, colors[2])
         if luminance(colors[2]) > luminance(fixed):
