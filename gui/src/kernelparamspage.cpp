@@ -58,7 +58,7 @@ KernelParamsPage::KernelParamsPage(QWidget *parent) : QWidget(parent) {
     filter_ = new QLineEdit;
     filter_->setPlaceholderText(tr("Filter by name or value"));
     filter_->setClearButtonEnabled(true);
-    auto *btn = new QPushButton(tr("Read"));
+    auto *btn = readButton_ = new QPushButton(tr("Read"));
     row->addWidget(scope_);
     row->addWidget(filter_, 1);
     row->addWidget(btn);
@@ -74,11 +74,10 @@ KernelParamsPage::KernelParamsPage(QWidget *parent) : QWidget(parent) {
 
     tree_ = new QTableView;
     model_ = new KernelParamsModel(tree_);
-    proxy_ = new QSortFilterProxyModel(tree_);
+    proxy_ = new KernelParamsProxy(tree_);
     proxy_->setSourceModel(model_);
-    proxy_->setFilterRole(KernelParamsModel::SearchRole);
-    proxy_->setFilterKeyColumn(0);
-    proxy_->setFilterCaseSensitivity(Qt::CaseInsensitive);
+    // Re-sort/re-filter once after an entire capture, not on each changed row.
+    proxy_->setDynamicSortFilter(false);
     tree_->setModel(proxy_);
     tree_->setSelectionBehavior(QAbstractItemView::SelectRows);
     tree_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -118,11 +117,15 @@ KernelParamsPage::KernelParamsPage(QWidget *parent) : QWidget(parent) {
 
     connect(btn, &QPushButton::clicked, this, &KernelParamsPage::read);
     connect(scope_, &QComboBox::activated, this, &KernelParamsPage::read);
-    connect(filter_, &QLineEdit::textChanged, this, &KernelParamsPage::applyFilter);
+    auto *filterTimer = new QTimer(this);
+    filterTimer->setSingleShot(true);
+    filterTimer->setInterval(150);
+    connect(filter_, &QLineEdit::textChanged, filterTimer, [filterTimer] { filterTimer->start(); });
+    connect(filterTimer, &QTimer::timeout, this, &KernelParamsPage::applyFilter);
 
     auto &manager = unlock::Manager::instance();
     const auto syncLock = [this, btn](bool unlocked) {
-        btn->setEnabled(unlocked);
+        btn->setEnabled(unlocked && !busy_);
         scope_->setEnabled(unlocked && !busy_);
         filter_->setEnabled(unlocked);
         if (unlocked) {
@@ -150,17 +153,20 @@ void KernelParamsPage::read() {
     if (!QFileInfo(helper).isExecutable()) { status_->setText(tr("health-reader is not installed.")); return; }
     const QString root = scope_->currentData().toString();
     busy_ = true;
+    readButton_->setEnabled(false);
     export_->setEnabled(false);
     scope_->setEnabled(false);
     capturedScope_.clear();
     captured_ = QJsonArray{};
     if(viewScope_!=root) { model_->clear(); viewScope_=root; }
-    status_->setText(model_->rowCount()>0?tr("Reading… previous capture is shown until the new read completes."):tr("Reading…"));
+    status_->setText(model_->rowCount()>0 ? tr("Reading… previous capture is shown until the new read completes.") :
+        root == "/sys" ? tr("Scanning /sys… a full capture can take several seconds.") : tr("Reading…"));
     const auto generation = lockGeneration_;
     privileged::run(helper, QJsonObject{{"op", "ksnap"}, {"roots", QJsonArray{root}}}, this, [this, root, generation](const privileged::Result &r) {
         busy_ = false;
         if (!unlock::Manager::instance().unlocked()) return;
         scope_->setEnabled(true);
+        readButton_->setEnabled(true);
         if (generation != lockGeneration_) { status_->clear(); return; }
         if (!r.ok()) {
             model_->clear();
@@ -182,6 +188,8 @@ void KernelParamsPage::read() {
         }
         if(!fill(entries)) { model_->clear(); status_->setText(tr("Invalid or duplicate setting paths in capture.")); return; }
         msg += tr("%1 settings").arg(entries.size());
+        if (r.json.value("elapsed_ms").isDouble())
+            msg += tr(" · scan: %1 s").arg(r.json.value("elapsed_ms").toDouble() / 1000.0, 0, 'f', 1);
         if (r.json.value(QStringLiteral("truncated")).toBool()) msg += tr(" — list cut short (%1)").arg(r.json.value(QStringLiteral("reason")).toString());
         status_->setText(msg);
         captured_ = entries;
@@ -197,6 +205,7 @@ bool KernelParamsPage::fill(const QJsonArray &entries) {
     const auto path=tree_->currentIndex().data(KernelParamsModel::PathRole).toString();
     const auto anchor=tree_->indexAt(QPoint(1,1)).data(KernelParamsModel::PathRole).toString();
     if(!model_->replace(entries)) return false;
+    proxy_->invalidate();
     const auto selected=proxy_->mapFromSource(model_->byPath(path));
     if(selected.isValid()) tree_->selectionModel()->setCurrentIndex(selected,QItemSelectionModel::ClearAndSelect|QItemSelectionModel::Rows);
     else tree_->selectionModel()->clear();
@@ -206,7 +215,7 @@ bool KernelParamsPage::fill(const QJsonArray &entries) {
 }
 
 void KernelParamsPage::applyFilter() {
-    proxy_->setFilterFixedString(filter_->text().trimmed());
+    proxy_->setNeedle(filter_->text().trimmed());
 }
 
 void KernelParamsPage::exportSnapshot() {

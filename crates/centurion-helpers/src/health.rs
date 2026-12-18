@@ -60,8 +60,13 @@ pub fn scrub(s: &str) -> String {
     while i < b.len() {
         let st = if b[i..].starts_with(b"0x") { i + 2 } else { i };
         let boundary = i == 0 || !b[i - 1].is_ascii_hexdigit();
-        let hex = b[st..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
-        if boundary && hex >= 16 && b[st..st + 4].eq_ignore_ascii_case(b"ffff") {
+        // Only count a hex run when it can actually be a kernel address.
+        // Long ordinary values (e.g. CPU masks) used to rescan the same run
+        // for every character, making a broad sysfs capture quadratic.
+        let hex = if boundary && b.get(st..st+4).is_some_and(|p| p.eq_ignore_ascii_case(b"ffff")) {
+            b[st..].iter().take_while(|c| c.is_ascii_hexdigit()).count()
+        } else { 0 };
+        if hex >= 16 {
             out.push_str("<addr>");
             i = st + hex;
         } else {
@@ -462,6 +467,9 @@ mod tests {
         assert_eq!(scrub("RIP: 0010:foo+0x1/0x2 ffff8881234567ab and 0xffffffffc0123456 ok"), "RIP: 0010:foo+0x1/0x2 <addr> and <addr> ok");
         assert_eq!(scrub("Bank 5: be00000000800400 IPID 0x000000000000abcd"), "Bank 5: be00000000800400 IPID 0x000000000000abcd");
         assert_eq!(scrub("ünïcode ffff"), "ünïcode ffff");
+        let mask = "a".repeat(4096);
+        assert_eq!(scrub(&mask), mask);
+        assert_eq!(scrub("x ffffABCD12345678 0xFFFF123456789ABC bffff123456789abc"), "x <addr> <addr> bffff123456789abc");
     }
     #[test]
     fn klog_keeps_low_level_hardware_faults_only() {

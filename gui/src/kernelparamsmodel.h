@@ -9,12 +9,14 @@
 #include <QJsonObject>
 #include <QStringList>
 #include <QVariant>
+#include <QSortFilterProxyModel>
 #include <utility>
 #include <vector>
 
 // The Centurion knobs (tune.rs keys) that write a kernel file, from the generated navigation index.
 inline QStringList knobsForPath(const QString &path) {
-    struct Index { QHash<QString, QStringList> exact; QList<std::pair<QRegularExpression, QString>> wild; };
+    struct Wildcard { QString prefix; QRegularExpression pattern; QString key; };
+    struct Index { QHash<QString, QStringList> exact; QList<Wildcard> wild; };
     static const Index idx = [] {
         Index i;
         for (const auto &e : tuningnavigation::paths) {
@@ -22,12 +24,14 @@ inline QStringList knobsForPath(const QString &path) {
             if (!p.contains(QLatin1Char('*'))) { i.exact[p] << k; continue; }
             QString rx = QRegularExpression::escape(p);
             rx.replace(QStringLiteral("\\*"), QStringLiteral("[^/]*"));
-            i.wild.append({QRegularExpression(QStringLiteral("^") + rx + QStringLiteral("$")), k});
+            i.wild.append({p.left(p.indexOf(QLatin1Char('*'))), QRegularExpression(QStringLiteral("^") + rx + QStringLiteral("$")), k});
         }
         return i;
     }();
     QStringList out = idx.exact.value(path);
-    for (const auto &[rx, k] : idx.wild) if (rx.match(path).hasMatch() && !out.contains(k)) out << k;
+    for (const auto &entry : idx.wild)
+        if (path.startsWith(entry.prefix) && entry.pattern.match(path).hasMatch() && !out.contains(entry.key))
+            out << entry.key;
     return out;
 }
 
@@ -52,16 +56,25 @@ public:
         if (!index.isValid() || index.row()<0 || index.row()>=rowCount() || index.column()<0 || index.column()>=4) return {};
         const auto &r=rows_[std::size_t(index.row())];
         if (role==PathRole) return r.path;
-        if (role==SearchRole) return r.path+QLatin1Char('\n')+r.value+QLatin1Char('\n')+knobsForPath(r.path).join(QLatin1Char(' '));
+        if (role==SearchRole) return r.path+QLatin1Char('\n')+r.value+QLatin1Char('\n')+keys(r).join(QLatin1Char(' '));
         if (role==Qt::ToolTipRole && index.column()==1) return r.value;
-        if (index.column()==3 && (role==Qt::DisplayRole || role==Qt::ToolTipRole)) return knobText(r.path, role==Qt::ToolTipRole);
+        if (index.column()==3 && (role==Qt::DisplayRole || role==Qt::ToolTipRole)) return knobText(keys(r), role==Qt::ToolTipRole);
         if (role!=Qt::DisplayRole) return {};
         if (index.column()==0) return r.path;
         if (index.column()==1) {
-            const auto first=r.value.section(QLatin1Char('\n'),0,0);
-            return r.value.contains(QLatin1Char('\n'))?first+QStringLiteral(" …"):first;
+            const auto newline = r.value.indexOf(QLatin1Char('\n'));
+            return newline < 0 ? r.value : r.value.left(newline) + QStringLiteral(" …");
         }
         return r.writable?QCoreApplication::translate("KernelParamsPage","yes"):QString();
+    }
+    bool matches(int sourceRow, const QString &needle) const {
+        if (sourceRow < 0 || sourceRow >= rowCount()) return false;
+        if (needle.isEmpty()) return true;
+        const auto &r = rows_[std::size_t(sourceRow)];
+        // Most searches match the path/value without allocating a combined
+        // string or executing any wildcard regular expressions.
+        if (r.path.contains(needle, Qt::CaseInsensitive) || r.value.contains(needle, Qt::CaseInsensitive)) return true;
+        return keys(r).join(QLatin1Char(' ')).contains(needle, Qt::CaseInsensitive);
     }
     QModelIndex byPath(const QString &path) const {
         const auto it=std::lower_bound(rows_.begin(),rows_.end(),path,[](const Row &r,const QString &p){return r.path<p;});
@@ -76,7 +89,7 @@ public:
             if(!v.isObject()) return false;
             const auto o=v.toObject(); const auto p=o.value(QStringLiteral("p")), val=o.value(QStringLiteral("v")), w=o.value(QStringLiteral("w"));
             if(!p.isString() || !val.isString() || !w.isBool() || p.toString().isEmpty()) return false;
-            next.push_back({p.toString(),val.toString(),w.toBool()});
+            next.push_back({p.toString(),val.toString(),w.toBool(),false,{}});
         }
         std::sort(next.begin(),next.end(),[](const Row&a,const Row&b){return a.path<b.path;});
         std::vector<QString> oldKeys,newKeys;
@@ -98,12 +111,19 @@ public:
             beginInsertRows({},int(r.first),int(r.first+r.count-1));
             rows_.insert(rows_.begin()+r.first,next.begin()+r.first,next.begin()+r.first+r.count);endInsertRows();
         }
+        int firstChanged = -1, lastChanged = -1;
         for(std::size_t i=0;i<next.size();++i) {
             if(rows_[i].value==next[i].value && rows_[i].writable==next[i].writable) continue;
-            const bool value=rows_[i].value!=next[i].value, writable=rows_[i].writable!=next[i].writable;
-            rows_[i]=std::move(next[i]);
-            Q_EMIT dataChanged(index(int(i),value?0:2),index(int(i),writable?2:1),{Qt::DisplayRole,Qt::ToolTipRole,SearchRole});
+            rows_[i].value=std::move(next[i].value);
+            rows_[i].writable=next[i].writable;
+            if (firstChanged < 0) firstChanged = int(i);
+            lastChanged = int(i);
         }
+        // One notification for the changed span avoids a proxy resort per row
+        // when thousands of counters change on a full /sys refresh.
+        if (firstChanged >= 0)
+            Q_EMIT dataChanged(index(firstChanged, 0), index(lastChanged, 2),
+                               {Qt::DisplayRole, Qt::ToolTipRole, SearchRole});
         return true;
     }
 private:
@@ -113,8 +133,7 @@ private:
         return key;
     }
     // Display: the knob's label (+N when several knobs write the same file). Tooltip: every key and label.
-    static QString knobText(const QString &path, bool tip) {
-        const QStringList keys = knobsForPath(path);
+    static QString knobText(const QStringList &keys, bool tip) {
         if (keys.isEmpty()) return {};
         if (tip) {
             QStringList lines;
@@ -125,6 +144,48 @@ private:
             return QCoreApplication::translate("KernelParamsPage", "%n scheduler feature bits", nullptr, int(keys.size()));
         return keys.size() == 1 ? label(keys.first()) : QStringLiteral("%1 (+%2)").arg(label(keys.first())).arg(keys.size() - 1);
     }
-    struct Row { QString path,value;bool writable; };
+    struct Row {
+        QString path, value;
+        bool writable;
+        mutable bool keysReady = false;
+        mutable QStringList knobKeys;
+    };
+    static const QStringList &keys(const Row &row) {
+        if (!row.keysReady) {
+            row.knobKeys = knobsForPath(row.path);
+            row.keysReady = true;
+        }
+        return row.knobKeys;
+    }
     std::vector<Row> rows_;
+};
+
+// Source rows are already ordered by path. Avoid repeatedly materializing
+// QVariant strings for comparisons in the default sort and for filtering.
+class KernelParamsProxy final : public QSortFilterProxyModel {
+public:
+    explicit KernelParamsProxy(QObject *parent = nullptr) : QSortFilterProxyModel(parent) {}
+    void setNeedle(const QString &needle) {
+        if (needle_ == needle) return;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 10, 0)
+        beginFilterChange();
+        needle_ = needle;
+        endFilterChange(QSortFilterProxyModel::Direction::Rows);
+#else
+        needle_ = needle;
+        invalidateFilter();
+#endif
+    }
+protected:
+    bool filterAcceptsRow(int sourceRow, const QModelIndex &parent) const override {
+        Q_UNUSED(parent);
+        const auto *model = static_cast<const KernelParamsModel *>(sourceModel());
+        return model && model->matches(sourceRow, needle_);
+    }
+    bool lessThan(const QModelIndex &left, const QModelIndex &right) const override {
+        if (left.column() == 0 && right.column() == 0) return left.row() < right.row();
+        return QSortFilterProxyModel::lessThan(left, right);
+    }
+private:
+    QString needle_;
 };

@@ -409,7 +409,11 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     };
     connect(features,&QComboBox::currentIndexChanged,shaper,selectFeature);
     selectFeature(0);
-    // Keep live/trial/rollback feedback separate from read-only inventories.
+    // The live readout is a collapsible snapshot, separate from trial/rollback feedback.
+    auto *liveReport = new CpuInventoryView(CpuInventoryView::Kind::AdvancedLive, shaper);
+    readAdvanced->setObjectName("readAdvancedLive");
+    shaperLayout->addWidget(liveReport, 1);
+    liveReport->hide();
     auto *report = new QPlainTextEdit;
     report->setReadOnly(true);
     report->setMaximumHeight(160);
@@ -461,9 +465,12 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     };
     connect(undoAdvanced,&QPushButton::clicked,shaper,[=] { revertAdvanced(undoAdvanced->property("trial").toString()); });
     auto requestAdvanced = [=,this](bool apply) {
-        report->show();
-        if (busy_ || privileged::coSearchActive() || trialActive()) { report->setPlainText(tr("Finish the active CO operation first.")); return; }
-        if (apply && !unlock::Manager::instance().unlocked()) { report->setPlainText(tr("Unlock hardware controls first.")); return; }
+        const auto fail = [=](const QString &message) {
+            if (apply) { report->show(); report->setPlainText(message); }
+            else liveReport->finishRead({}, message);
+        };
+        if (busy_ || privileged::coSearchActive() || trialActive()) { fail(tr("Finish the active CO operation first.")); return; }
+        if (apply && !unlock::Manager::instance().unlocked()) { fail(tr("Unlock hardware controls first.")); return; }
         const auto key=features->currentData().toString();
         QJsonObject params{{"feature",key}};
         if (apply) {
@@ -477,12 +484,21 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         }
         features->setEnabled(false);
         single->setEnabled(false);
-        readAdvanced->setEnabled(false);
         tryAdvanced->setEnabled(false);
-        report->setPlainText(apply ? tr("Starting temporary trial…") : tr("Reading live values…"));
+        if (apply) {
+            readAdvanced->setChecked(false);
+            readAdvanced->setEnabled(false);
+            report->show();
+            report->setPlainText(tr("Starting temporary trial…"));
+        } else {
+            liveReport->setAdvancedFeature(key);
+            report->hide();
+            tryAdvanced->setProperty("baseline", QVariant());
+        }
         privileged::run(helperPath(),QJsonObject{{"op",apply ? "advanced_trial" : "advanced_read"},{"params",params}},
             shaper,[=,this](const privileged::Result &r) {
-                report->setPlainText(r.ok() ? QString::fromUtf8(QJsonDocument(r.json).toJson()) : r.message());
+                if (apply) report->setPlainText(r.ok() ? QString::fromUtf8(QJsonDocument(r.json).toJson()) : r.message());
+                else liveReport->finishRead(r.json, r.ok() ? QString() : r.message());
                 const auto id=r.json.value("trial").toString();
                 if (apply && !id.isEmpty() && r.json.value("state").toString()!="original") {
                     advancedPending_=true;
@@ -500,11 +516,13 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
                 if (key=="shaper") {
                     const auto rows=live.toArray();
                     if (rows.size()!=5) return;
-                    for (int i=0;i<15;++i) {
-                        const auto row=rows.at(i/3).toArray();
-                        if (row.size()!=3) return;
-                        points[i]->setValue(row.at(i%3).toInt());
+                    for (const auto &entry : rows) {
+                        const auto row = entry.toArray();
+                        if (row.size() != 3) return;
+                        for (const auto &point : row) if (!point.isDouble()) return;
                     }
+                    for (int i=0;i<15;++i)
+                        points[i]->setValue(rows.at(i/3).toArray().at(i%3).toInt());
                 } else {
                     if (!live.isDouble()) return;
                     const int value=live.toInt();
@@ -518,13 +536,20 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
                     single->setValue(value);
                     single->setEnabled(r.json.value("qualified").toBool());
                 }
-                if (!r.json.value("qualified").toBool())
-                    report->appendPlainText(tr("Read only. No verified write profile for this firmware and feature."));
                 tryAdvanced->setProperty("baseline",r.json.value("live").toVariant());
                 tryAdvanced->setEnabled(r.json.value("qualified").toBool());
             });
     };
-    connect(readAdvanced,&QPushButton::clicked,shaper,[=] {requestAdvanced(false);});
+    liveReport->bindToggle(readAdvanced, nullptr, tr("Hide live values"), [=] { requestAdvanced(false); });
+    // Keep one inventory open at a time without suppressing trial/rollback feedback.
+    connect(readAdvanced, &QPushButton::toggled, shaper, [=](bool open) {
+        if (open) { inspect->setChecked(false); aod->setChecked(false); }
+    });
+    for (auto *button : {inspect, aod})
+        connect(button, &QPushButton::toggled, shaper, [=](bool open) {
+            if (open) readAdvanced->setChecked(false);
+        });
+    connect(features, &QComboBox::currentIndexChanged, shaper, [=] { readAdvanced->setChecked(false); });
     connect(tryAdvanced,&QPushButton::clicked,shaper,[=] {requestAdvanced(true);});
     auto *smu = new SmuTelemetryTab;
     tabs->addTab(smu, tr("SMU Telemetry"));

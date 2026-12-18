@@ -84,7 +84,23 @@ struct NvidiaTabTestAccess {
     QProcess *clockJob() { return t.clockJob_; }
     void tools(const QStringList &paths) { t.voltageTools_ = paths; }
     QStringList tools() { return t.voltageTools_; }
-    void poll() { t.pollStats(); }
+    bool poll() {
+        t.pollStats();
+        QElapsedTimer deadline; deadline.start();
+        while (t.statsPending_) {
+            if (deadline.elapsed() > 4000) return false;
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            QThread::msleep(5);
+        }
+        return true;
+    }
+    bool pendingStats() const { return t.statsPending_; }
+    QSet<QString> metricStyles() const {
+        QSet<QString> styles;
+        for (auto *label : {t.temp_, t.hotspot_, t.vram_, t.power_, t.clock_, t.memClock_, t.usage_, t.state_})
+            styles.insert(label->styleSheet());
+        return styles;
+    }
     void stopTimer() { t.statsTimer_->stop(); }
     QString usage() { return t.usage_->text(); }
     QString usageTip() { return t.usage_->toolTip(); }
@@ -225,17 +241,17 @@ static int voltage(NvidiaTab &tab, NvidiaTabTestAccess &a) {
 
     // One N/A: estimate, never the older measurement.
     write("smi-mode", "na");
-    a.poll();
+    CHECK(a.poll());
     CHECK(waitFor([&] { return !a.voltageJob(); }, 3000));
     CHECK(a.liveText() == QStringLiteral("2265 MHz · estimated 900.0 mV"));
     CHECK(w.live() == QVector<QPointF>{QPointF(900, 2265)});
     // A second failure stops probing until the live view is switched on again.
     write("smi-mode", "zero");
-    a.poll();
+    CHECK(a.poll());
     CHECK(waitFor([&] { return !a.voltageJob(); }, 3000));
     const int stopped = calls("smi-calls");
-    a.poll();
-    a.poll();
+    CHECK(a.poll());
+    CHECK(a.poll());
     CHECK(!a.voltageJob() && calls("smi-calls") == stopped);
     CHECK(a.liveText().contains("estimated"));
     a.live()->setChecked(false);
@@ -275,6 +291,7 @@ static int voltage(NvidiaTab &tab, NvidiaTabTestAccess &a) {
     CHECK(waitFor([&] { return !alive(pid); }, 2000));
     tab.show();
     a.stopTimer();
+    CHECK(a.poll());
 
     // No nvidia-smi installed: estimates only, nothing started.
     a.tools({dir + QStringLiteral("/missing-nvidia-smi")});
@@ -283,10 +300,10 @@ static int voltage(NvidiaTab &tab, NvidiaTabTestAccess &a) {
     CHECK(!a.voltageJob() && calls("smi-calls") == none && a.liveText().contains("estimated"));
     // Equal readback points: one ring per candidate, the range and their count.
     qputenv("CENTURION_FAKE_NVML_CLOCK", "2790");
-    a.poll();
+    CHECK(a.poll());
     CHECK(w.live().size() == 2 && a.liveText() == QStringLiteral("2790 MHz · estimated 1075.0–1080.0 mV (2 candidates)"));
     qputenv("CENTURION_FAKE_NVML_CLOCK", "5000");
-    a.poll();
+    CHECK(a.poll());
     CHECK(w.live().isEmpty() && a.liveText() == QStringLiteral("5000 MHz · outside curve"));
     qputenv("CENTURION_FAKE_NVML_CLOCK", "2265");
     a.live()->setChecked(false);
@@ -304,7 +321,7 @@ static int voltage(NvidiaTab &tab, NvidiaTabTestAccess &a) {
 // ── #9 / #10 utilisation and P-state ───────────────────────────────────────
 static int status(NvidiaTabTestAccess &a, bool minimal) {
     if (minimal) {
-        a.poll();
+        CHECK(a.poll());
         CHECK(a.usage() == QStringLiteral("GPU — · MEM —") && a.state() == QStringLiteral("P—"));
         CHECK(a.clock() == QStringLiteral("Clock: 2265 MHz"));
         return EXIT_SUCCESS;
@@ -314,26 +331,27 @@ static int status(NvidiaTabTestAccess &a, bool minimal) {
                                                          {"101,5", "GPU — · MEM —"}, {"5,101", "GPU — · MEM —"}};
     for (const auto &[value, text] : usage) {
         qputenv("CENTURION_FAKE_NVML_UTIL", value);
-        a.poll();
+        CHECK(a.poll());
         CHECK(a.usage() == QString::fromUtf8(text));
     }
     const std::pair<const char *, const char *> states[]{{"0", "P0"}, {"8", "P8"}, {"15", "P15"}, {"32", "P—"}, {"16", "P—"}};
     for (const auto &[value, text] : states) {
         qputenv("CENTURION_FAKE_NVML_PSTATE", value);
-        a.poll();
+        CHECK(a.poll());
         CHECK(a.state() == QString::fromUtf8(text));
     }
     qputenv("CENTURION_FAKE_NVML_PSTATE", "8");
     qputenv("CENTURION_FAKE_NVML_UTIL", "12,34");
-    a.poll();
+    CHECK(a.poll());
     CHECK(a.state() == QStringLiteral("P8"));
     qputenv("CENTURION_FAKE_NVML_LOST", "1");
-    a.poll();
+    CHECK(a.poll());
     CHECK(a.usage() == QStringLiteral("GPU — · MEM —") && a.state() == QStringLiteral("P—"));
     CHECK(a.clock() == QStringLiteral("Clock: — MHz"));
     qunsetenv("CENTURION_FAKE_NVML_LOST");
     qunsetenv("CENTURION_FAKE_NVML_PSTATE");
     qunsetenv("CENTURION_FAKE_NVML_UTIL");
+    CHECK(a.poll());
     return EXIT_SUCCESS;
 }
 
@@ -375,6 +393,7 @@ static int probe(NvidiaTab &tab, NvidiaTabTestAccess &a) {
     CHECK(!a.clockJob());
     tab.show();
     a.stopTimer();
+    CHECK(a.poll());
 
     // The real vfprobe::run against fake CUDA and NVML.
     CHECK(run("real") && a.probeText() == QStringLiteral("SM gap 0.0%"));
@@ -720,10 +739,20 @@ int main(int argc, char **argv) {
     if (!a.tools().contains(QStringLiteral("/usr/bin/nvidia-smi")) || !a.tools().contains(QStringLiteral("/opt/bin/nvidia-smi"))) return 93;
     for (const auto &path : a.tools()) if (!path.startsWith('/')) return 94;
     a.tools({dir + QStringLiteral("/nvidia-smi")});
+    // Slow warm-device initialization must not block the show event or GUI event loop.
+    qputenv("CENTURION_FAKE_NVML_INIT_DELAY_MS", "650");
     window.show();
     tab->resize(window.size());
     if (!waitFor([&] { return tab->isVisible(); }, 2000)) return 92;
     a.stopTimer();
+    CHECK(a.pendingStats());
+    bool eventDelivered = false;
+    QTimer::singleShot(0, &window, [&] { eventDelivered = true; });
+    CHECK(waitFor([&] { return eventDelivered; }, 300));
+    CHECK(a.pendingStats());
+    CHECK(a.poll());
+    qunsetenv("CENTURION_FAKE_NVML_INIT_DELAY_MS");
+    CHECK(a.metricStyles().size() == 8);
     if (int rc = status(a, minimal)) return rc;
     if (minimal) return EXIT_SUCCESS;
     a.load(readback(), QString::fromLatin1(UUID));

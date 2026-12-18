@@ -31,5 +31,31 @@ int main(int argc,char **argv) {
     CHECK(knobsForPath(QStringLiteral("/sys/devices/system/cpu/cpufreq/policy12/x/scaling_governor")).isEmpty());
     CHECK(knobsForPath(QStringLiteral("/sys/kernel/debug/sched/features")).size()>20);
     CHECK(knobsForPath(QStringLiteral("/sys/kernel/debug/sched/verbose")).isEmpty());
+    // Broad captures: case-insensitive value/path/knob filtering and one bulk
+    // notification even when many separated counters change.
+    KernelParamsModel broad;
+    KernelParamsProxy fast;
+    fast.setSourceModel(&broad);
+    fast.setDynamicSortFilter(false);
+    QJsonArray full;
+    for (int i=59999;i>=0;--i) full.append(row(i));
+    CHECK(broad.replace(full));
+    fast.sort(0,Qt::AscendingOrder);
+    CHECK(fast.rowCount()==60000 && fast.index(0,0).data().toString()=="/sys/test/00000");
+    fast.setNeedle("OLD");
+    CHECK(fast.rowCount()==60000);
+    fast.setNeedle("/sys/test/59999");
+    CHECK(fast.rowCount()==1);
+    fast.setNeedle("updated");
+    CHECK(fast.rowCount()==0);
+    int notifications=0;
+    QObject::connect(&broad,&QAbstractItemModel::dataChanged,&broad,[&]{++notifications;});
+    for(int i=0;i<60000;i+=3) full.replace(i,row(59999-i,"updated"));
+    CHECK(broad.replace(full));
+    fast.invalidate();
+    CHECK(notifications==1 && fast.rowCount()==20000);
+    fast.setNeedle("");
+    fast.sort(0,Qt::DescendingOrder);
+    CHECK(fast.index(0,0).data().toString()=="/sys/test/59999");
     return EXIT_SUCCESS;
 }

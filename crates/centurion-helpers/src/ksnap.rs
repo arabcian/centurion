@@ -67,13 +67,18 @@ struct Out {
 /// True if `p` (inside `sys`) must not be read or entered.
 fn denied(sys: &Path, p: &Path) -> bool {
     let Ok(rel) = p.strip_prefix(sys) else { return true };
-    let comps: Vec<&str> = rel.components().filter_map(|c| c.as_os_str().to_str()).collect();
-    if comps.len() != rel.components().count() { return true; }  // not UTF-8
-    if comps.iter().any(|c| DENY_NAMES.contains(c)) { return true; }
-    let rel_s = comps.join("/");
-    if DENY_PREFIXES.iter().any(|d| rel_s.strip_prefix(d).is_some_and(|r| r.is_empty() || r.starts_with('/'))) { return true; }
-    // /sys/kernel/debug itself may be listed; below it only the allowlisted subtrees.
-    if comps.len() >= 3 && comps[0] == "kernel" && comps[1] == "debug" && !DEBUGFS_ALLOW.contains(&comps[2]) { return true; }
+    // Check the same component-based deny policy without allocating a Vec
+    // and rebuilding the relative path for every sysfs entry.
+    for comp in rel.components() {
+        let Some(name) = comp.as_os_str().to_str() else { return true };
+        if DENY_NAMES.contains(&name) { return true; }
+    }
+    if DENY_PREFIXES.iter().any(|d| rel.starts_with(d)) { return true; }
+    if let Ok(debug) = rel.strip_prefix("kernel/debug") {
+        if let Some(first) = debug.components().next() {
+            if !first.as_os_str().to_str().is_some_and(|name| DEBUGFS_ALLOW.contains(&name)) { return true; }
+        }
+    }
     false
 }
 
@@ -119,15 +124,19 @@ fn walk(sys: &Path, dir: &Path, depth: usize, started: Instant, out: &mut Out, l
     if started.elapsed() > lim.budget { out.truncated = Some("time"); return; }
     if depth > MAX_DEPTH { return; }
     let Ok(rd) = std::fs::read_dir(dir) else { out.unreadable += 1; return };
-    let mut kids: Vec<(PathBuf, std::fs::FileType)> = rd.flatten().filter_map(|e| Some((e.path(), e.file_type().ok()?))).collect();
+    let mut kids: Vec<(PathBuf, std::fs::FileType)> = Vec::new();
+    for entry in rd.flatten() {
+        if started.elapsed() > lim.budget { out.truncated = Some("time"); return; }
+        if let Ok(kind) = entry.file_type() { kids.push((entry.path(), kind)); }
+    }
     kids.sort_by(|a, b| a.0.cmp(&b.0));
     for (p, ft) in kids {
         if out.truncated.is_some() { return; }
+        if started.elapsed() > lim.budget { out.truncated = Some("time"); return; }
         if ft.is_symlink() { continue; }
         if denied(sys, &p) { out.denied += 1; continue; }
         if ft.is_dir() { walk(sys, &p, depth + 1, started, out, lim); }
         else if ft.is_file() {
-            if started.elapsed() > lim.budget { out.truncated = Some("time"); return; }
             if let Ok(md) = std::fs::symlink_metadata(&p) { add_file(sys, &p, md.mode(), out, lim); }
         }
     }
@@ -255,6 +264,19 @@ mod tests {
         // A single allowed file as the root.
         let one = scan_in(&t.0, &[t.0.join("kernel/debug/sched/base_slice_ns")], &Limits::default());
         assert_eq!(paths(&one, &t.0), ["kernel/debug/sched/base_slice_ns"]);
+    }
+
+    #[test]
+    fn deny_policy_respects_component_boundaries() {
+        let t = Tmp::new("boundaries");
+        t.file("kernel/slabx/test", b"allowed", 0o444);
+        t.file("kernel/slab/test", b"denied", 0o444);
+        t.file("kernel/debug/sched/test", b"allowed", 0o444);
+        t.file("kernel/debug/scheduler/test", b"denied", 0o444);
+        t.file("k/product_serial_backup", b"allowed", 0o444);
+        t.file("k/product_serial", b"denied", 0o444);
+        let r = scan_in(&t.0, std::slice::from_ref(&t.0), &Limits::default());
+        assert_eq!(paths(&r, &t.0), ["k/product_serial_backup", "kernel/debug/sched/test", "kernel/slabx/test"]);
     }
 
     #[test]

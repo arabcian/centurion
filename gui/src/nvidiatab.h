@@ -3,6 +3,7 @@
 // Reads/applies the V/F curve, memory offset and VRAM lock through
 // nvcurve-root-helper; live stats via NVML (dlopen, only while visible).
 #include <QHash>
+#include <QElapsedTimer>
 #include <QList>
 #include <QJsonObject>
 #include <QPointF>
@@ -21,8 +22,9 @@ class QPushButton;
 class QSpinBox;
 class QTimer;
 class VfCurveWidget;
-class Nvml;
-class NvApiTemps;
+class QThread;
+class NvidiaStatusWorker;
+struct NvidiaStatusSample;
 
 class TrialBar;
 class NvidiaTab : public QWidget {
@@ -106,6 +108,8 @@ private:
     void deleteProfile();
     void pollStats();
     void syncPowerMizer();
+    void applyStats(quint64 generation, const NvidiaStatusSample &sample);
+    void finishVoltage(quint64 generation, quint64 token, unsigned clock);
     void startSensorStream();
     void stopSensorStream();
 
@@ -140,9 +144,14 @@ private:
     QList<QPushButton *> actionButtons_;
     QPushButton *readBtn_, *resetBtn_;
     QTimer *statsTimer_;
-    Nvml *nvml_ = nullptr;
-    NvApiTemps *temps_ = nullptr;   // opened with NVML, closed on hide
-    bool tempsTried_ = false, blackwell_ = false;
+    QThread *statusThread_ = nullptr;
+    NvidiaStatusWorker *statusWorker_ = nullptr;
+    quint64 statusGeneration_ = 0, voltageToken_ = 0;
+    bool statsPending_ = false, pmRefreshPending_ = false, pmQueryInFlight_ = false;
+    QString gpuUuid_;
+    unsigned clockMHz_ = 0;
+    double pendingVoltageMv_ = 0;
+    QElapsedTimer voltageStarted_;
     class QProcess *sensorStream_ = nullptr;  // root nvcurve-sensors (Blackwell hotspot/partitions)
     bool streamFailed_ = false;
     qint64 streamAt_ = 0;                      // last line received (ms since epoch)

@@ -16,6 +16,10 @@
 #include "vfcurvewidget.h"
 #include <QPointer>
 #include <QElapsedTimer>
+#include <QThread>
+#include <memory>
+#include <atomic>
+#include <utility>
 #include <QMenu>
 #include <QFormLayout>
 #include <QDoubleSpinBox>
@@ -279,6 +283,77 @@ private:
     bool clamshell_ = false;
 };
 
+// A single worker owns both driver sessions. All opens, queries and shutdowns
+// run off the GUI thread; the page only consumes immutable snapshots.
+struct NvidiaStatusSample {
+    bool available = false, tempsAvailable = false, blackwell = false, pmQueried = false, tempsQueried = false;
+    QString uuid;
+    unsigned clock = 0;
+    std::optional<unsigned> temp, power, memClock, state;
+    std::optional<Nvml::Usage> usage;
+    std::optional<unsigned long long> reasons;
+    std::optional<Nvml::PowerMizer> pm;
+    std::optional<int> hotspot, vram;
+};
+Q_DECLARE_METATYPE(NvidiaStatusSample)
+
+class NvidiaStatusWorker final : public QObject {
+    Q_OBJECT
+public:
+    void invalidate(quint64 generation) { wantedGeneration_.store(generation); }
+    void sample(quint64 generation, bool readPm, bool readTemps) {
+        if (generation != wantedGeneration_.load()) return;
+        NvidiaStatusSample s;
+        s.pmQueried = readPm;
+        if (!attempted_) { attempted_ = true; nvml_.reset(Nvml::open()); }
+        if (generation != wantedGeneration_.load()) return;
+        if (nvml_) {
+            s.available = true;
+            s.uuid = nvml_->uuid();
+            s.usage = nvml_->usage();
+            s.state = nvml_->state();
+            s.temp = nvml_->temp();
+            s.power = nvml_->powerMw();
+            s.clock = nvml_->clock(0).value_or(0);
+            s.memClock = nvml_->clock(2);
+            s.reasons = nvml_->eventReasons();
+            if (readPm) s.pm = nvml_->powerMizer();
+            if (generation != wantedGeneration_.load()) return;
+            if (!tempsTried_) {
+                tempsTried_ = true;
+                blackwell_ = nvml_->architecture().value_or(0) >= 10;
+                temps_.reset(NvApiTemps::open());
+            }
+            s.blackwell = blackwell_;
+            s.tempsAvailable = bool(temps_);
+            if (temps_ && readTemps) {
+                s.tempsQueried = true;
+                s.hotspot = temps_->hotspot(blackwell_);
+                s.vram = temps_->vram(blackwell_);
+            }
+        }
+        if (generation == wantedGeneration_.load()) Q_EMIT sampled(generation, s);
+    }
+    void voltageClock(quint64 generation, quint64 token) {
+        // Read the frequency *after* the voltage subprocess completes, as before.
+        if (generation != wantedGeneration_.load()) return;
+        Q_EMIT voltageClockReady(generation, token, nvml_ ? nvml_->clock(0).value_or(0) : 0);
+    }
+    void close() {
+        temps_.reset();
+        nvml_.reset();
+        attempted_ = tempsTried_ = blackwell_ = false;
+    }
+Q_SIGNALS:
+    void sampled(quint64 generation, NvidiaStatusSample sample);
+    void voltageClockReady(quint64 generation, quint64 token, unsigned clock);
+private:
+    std::atomic<quint64> wantedGeneration_{0};
+    std::unique_ptr<Nvml> nvml_;
+    std::unique_ptr<NvApiTemps> temps_;
+    bool attempted_ = false, tempsTried_ = false, blackwell_ = false;
+};
+
 static QString throttleText(unsigned long long m) {
     static const std::pair<unsigned long long, const char *> R[] = {
         {0x04, "power"}, {0x08, "HW slowdown"}, {0x20, "thermal"}, {0x40, "HW thermal"},
@@ -294,6 +369,23 @@ static QLabel *lbl(const QString &t, const char *color, bool bold = false) {
     auto *l = new QLabel(t);
     theme::setLiveSheet(l, [color, bold] { return QStringLiteral("color:%1;%2").arg(QString::fromLatin1(color), bold ? " font-weight:600;" : ""); });
     return l;
+}
+
+// Dedicated metric hues remain distinguishable even in monochrome/custom
+// palettes. Choose the light/dark shade against the current card surface.
+static QLabel *metricLabel(const QString &text, const char *light, const char *dark, bool bold = true) {
+    auto *label = new QLabel(text);
+    theme::setLiveSheet(label, [light, dark, bold] {
+        const QColor bg(theme::BG1);
+        QColor a(light), b(dark);
+        QColor color = theme::contrastRatio(a, bg) >= theme::contrastRatio(b, bg) ? a : b;
+        const QColor target = theme::contrastingTextColor(bg);
+        for (int n = 0; n < 10 && theme::contrastRatio(color, bg) < 4.5; ++n)
+            color = QColor((color.red()*4+target.red())/5, (color.green()*4+target.green())/5,
+                           (color.blue()*4+target.blue())/5);
+        return QStringLiteral("color:%1;%2").arg(color.name(), bold ? " font-weight:600;" : "");
+    });
+    return label;
 }
 
 /// Per-user GUI state (not a profile): the cap compensation the user measured.
@@ -333,12 +425,12 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     auto *sv = new QVBoxLayout(status);
     auto *stats = new QHBoxLayout;
     const bool experimental = theme::experimentalEnabled();
-    temp_ = lbl("Temp: -- °C", theme::ACCENT, true);
-    power_ = lbl("Power: -- W", theme::WARN, true);
-    clock_ = lbl("Clock: -- MHz", theme::INFO, true);
-    memClock_ = lbl("Mem Clock: -- MHz", theme::OK, true);
-    hotspot_ = lbl("Hotspot: -- °C", theme::DANGER, true);
-    vram_ = lbl("VRAM: -- °C", theme::PURPLE, true);
+    temp_ = metricLabel("Temp: -- °C", "#FFAE73", "#A64400");
+    power_ = metricLabel("Power: -- W", "#F3CF65", "#896200");
+    clock_ = metricLabel("Clock: -- MHz", "#83BFFF", "#145DA0");
+    memClock_ = metricLabel("Mem Clock: -- MHz", "#99DB7D", "#367226");
+    hotspot_ = metricLabel("Hotspot: -- °C", "#FF8794", "#AE233C");
+    vram_ = metricLabel("VRAM: -- °C", "#C5A4FF", "#7042AA");
     throttle_ = lbl("Limit: --", theme::FG_DIM);
     if (experimental) {
         const QFont numeric = QFontDatabase::systemFont(QFontDatabase::FixedFont);
@@ -349,9 +441,9 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
                           "power = at the power limit · thermal = temperature limit · — = boosting freely.\n"
                           "While undervolting: 'power' at the same clocks with less power means the UV works."));
     for (QLabel *l : {temp_, hotspot_, vram_, power_, clock_, memClock_, throttle_}) { stats->addWidget(l); stats->addSpacing(10); }
-    usage_ = lbl("GPU — · MEM —", theme::INFO, true);
+    usage_ = metricLabel("GPU — · MEM —", "#6CE0D2", "#006F65");
     usage_->setToolTip(tr("GPU busy time and memory read/write activity, in percent."));
-    state_ = lbl("P—", theme::ACCENT, true);
+    state_ = metricLabel("P—", "#F1A7D9", "#9B327A");
     stats->addWidget(usage_);
     stats->addSpacing(8);
     stats->addWidget(state_);
@@ -574,14 +666,16 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
             if (voltageJob_) {
                 auto *job = voltageJob_;
                 voltageJob_ = nullptr;
-                job->kill();
+                ++voltageToken_;
+                if (job->state() == QProcess::NotRunning) job->deleteLater();
+                else job->kill();
             }
             vf_->setLivePoints({});
             liveLabel_->clear();
             return;
         }
-        if (busy_ || !curveReadbackValid_ || !nvml_ || nvml_->uuid().isEmpty()
-            || nvml_->uuid().compare(readGpuDevice_.value("uuid").toString(), Qt::CaseInsensitive) != 0) {
+        if (busy_ || !curveReadbackValid_ || gpuUuid_.isEmpty()
+            || gpuUuid_.compare(readGpuDevice_.value("uuid").toString(), Qt::CaseInsensitive) != 0) {
             stopLive();
             liveLabel_->setText(tr("Read the curve and verify the GPU first."));
             return;
@@ -841,7 +935,11 @@ bool NvidiaTab::present() {
     return false;
 }
 
-NvidiaTab::~NvidiaTab() { stopSensorStream(); delete temps_; delete nvml_; }
+NvidiaTab::~NvidiaTab() {
+    stopLive();
+    stopSensorStream();
+    if (statusThread_) statusThread_->quit(); // worker/driver cleanup occurs on that thread
+}
 
 void NvidiaTab::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
@@ -862,12 +960,26 @@ void NvidiaTab::showEvent(QShowEvent *e) {
                 vf_->setPan(v[1].toDouble());
             }
         } else {
-            QTimer::singleShot(0, this, &NvidiaTab::readCurve);
+            QTimer::singleShot(0, this, [this] {
+                if (isVisible()) readCurve();
+                else firstShow_ = true;
+            });
         }
     }
     if (!qEnvironmentVariableIsEmpty("CENTURION_NVCURVE_FAKE")) return;
-    if (!nvml_) nvml_ = Nvml::open();
-    syncPowerMizer();
+    if (!statusWorker_) {
+        statusThread_ = new QThread;
+        statusWorker_ = new NvidiaStatusWorker;
+        statusWorker_->invalidate(statusGeneration_);
+        qRegisterMetaType<NvidiaStatusSample>();
+        statusWorker_->moveToThread(statusThread_);
+        connect(statusThread_, &QThread::finished, statusWorker_, &QObject::deleteLater);
+        connect(statusThread_, &QThread::finished, statusThread_, &QObject::deleteLater);
+        connect(statusWorker_, &NvidiaStatusWorker::sampled, this, &NvidiaTab::applyStats, Qt::QueuedConnection);
+        connect(statusWorker_, &NvidiaStatusWorker::voltageClockReady, this, &NvidiaTab::finishVoltage, Qt::QueuedConnection);
+        statusThread_->start();
+    }
+    pmRefreshPending_ = true;
     pollStats();
     statsTimer_->start();
 }
@@ -884,52 +996,88 @@ void NvidiaTab::hideEvent(QHideEvent *e) {
     stopSensorStream();
     streamFailed_ = false;
     streamAt_ = 0;
-    delete temps_;  // NvAPI_Unload, like NVML below
-    temps_ = nullptr;
-    tempsTried_ = false;
-    delete nvml_;  // release /dev/nvidia* so the dGPU can suspend
-    nvml_ = nullptr;
+    ++statusGeneration_;
+    statsPending_ = false;
+    pmQueryInFlight_ = false;
+    gpuUuid_.clear();
+    clockMHz_ = 0;
+    powerMizer_->clear();
+    powerMizer_->setEnabled(false);
+    temp_->setText("Temp: — °C"); power_->setText("Power: — W");
+    clock_->setText("Clock: — MHz"); memClock_->setText("Mem Clock: — MHz");
+    hotspot_->setText("Hotspot: — °C"); vram_->setText("VRAM: — °C");
+    throttle_->setText("Limit: —");
+    theme::setLiveSheet(throttle_, [] { return QStringLiteral("color:%1;").arg(theme::FG_DIM); });
+    // A quick hide/show queues close before the new generation's sample.
+    // Never wait for driver cleanup on the UI thread.
+    if (statusWorker_) {
+        auto *worker = statusWorker_;
+        worker->invalidate(statusGeneration_);
+        QMetaObject::invokeMethod(worker, [worker] { worker->close(); }, Qt::QueuedConnection);
+    }
 }
 
 void NvidiaTab::pollStats() {
-    if (!nvml_) {
+    if (!isVisible() || !statusWorker_ || statsPending_) return;
+    statsPending_ = true;
+    const auto generation = statusGeneration_;
+    const bool pm = std::exchange(pmRefreshPending_, false);
+    pmQueryInFlight_ = pm;
+    const bool temps = QDateTime::currentMSecsSinceEpoch() - streamAt_ >= 5000;
+    auto *worker = statusWorker_;
+    QMetaObject::invokeMethod(worker, [worker, generation, pm, temps] {
+        worker->sample(generation, pm, temps);
+    }, Qt::QueuedConnection);
+}
+
+void NvidiaTab::applyStats(quint64 generation, const NvidiaStatusSample &s) {
+    if (generation != statusGeneration_ || !isVisible()) return;
+    statsPending_ = false;
+    pmQueryInFlight_ = false;
+    gpuUuid_ = s.uuid;
+    if (!s.available) {
         for (QLabel *l : {temp_, power_, clock_, memClock_}) l->setToolTip(tr("NVML (libnvidia-ml.so.1) not available"));
-        return;
+    } else {
+        for (QLabel *l : {temp_, power_, clock_, memClock_}) l->setToolTip(QString());
     }
-    const auto usage = nvml_->usage();
-    const auto state = nvml_->state();
-    usage_->setText(usage ? QStringLiteral("GPU %1% · MEM %2%").arg(usage->gpu).arg(usage->memory)
-                          : QStringLiteral("GPU — · MEM —"));
-    state_->setText(state ? QStringLiteral("P%1").arg(*state) : QStringLiteral("P—"));
-    if (auto t = nvml_->temp()) temp_->setText(QStringLiteral("Temp: %1 °C").arg(*t));
-    if (auto p = nvml_->powerMw()) power_->setText(QStringLiteral("Power: %1 W").arg(*p / 1000.0, 0, 'f', 1));
+    usage_->setText(s.usage ? QStringLiteral("GPU %1% · MEM %2%").arg(s.usage->gpu).arg(s.usage->memory)
+                           : QStringLiteral("GPU — · MEM —"));
+    state_->setText(s.state ? QStringLiteral("P%1").arg(*s.state) : QStringLiteral("P—"));
+    temp_->setText(s.temp ? QStringLiteral("Temp: %1 °C").arg(*s.temp) : QStringLiteral("Temp: — °C"));
+    power_->setText(s.power ? QStringLiteral("Power: %1 W").arg(*s.power / 1000.0, 0, 'f', 1) : QStringLiteral("Power: — W"));
+    clockMHz_ = s.clock;
     updateClock();
-    if (auto m = nvml_->clock(2)) memClock_->setText(QStringLiteral("Mem Clock: %1 MHz").arg(*m));
-    if (auto r = nvml_->eventReasons()) {
-        const QString t = throttleText(*r);
-        const QString label = QStringLiteral("Limit: ") + (t.isEmpty() ? QStringLiteral("—") : t);
-        if (throttle_->text() != label) {
-            throttle_->setText(label);
-            theme::setLiveSheet(throttle_, [empty=t.isEmpty()] { return QStringLiteral("color:%1;").arg(empty ? theme::FG_DIM : theme::WARN); });
+    memClock_->setText(s.memClock ? QStringLiteral("Mem Clock: %1 MHz").arg(*s.memClock) : QStringLiteral("Mem Clock: — MHz"));
+    const QString t = s.reasons ? throttleText(*s.reasons) : QString();
+    const QString label = QStringLiteral("Limit: ") + (!s.reasons ? tr("N/A") : t.isEmpty() ? QStringLiteral("—") : t);
+    if (throttle_->text() != label) {
+        throttle_->setText(label);
+        theme::setLiveSheet(throttle_, [empty=t.isEmpty()] { return QStringLiteral("color:%1;").arg(empty ? theme::FG_DIM : theme::WARN); });
+    }
+    if (s.available && !s.tempsAvailable)
+        for (QLabel *l : {hotspot_, vram_})
+            l->setToolTip(tr("NvAPI unavailable for this user — `sudo nvcurve sensors` reads it as root"));
+    if (s.blackwell && !sensorStream_ && !streamFailed_) startSensorStream();
+    if (s.tempsQueried && QDateTime::currentMSecsSinceEpoch() - streamAt_ >= 5000) {
+        hotspot_->setText(s.hotspot ? QStringLiteral("Hotspot: %1 °C").arg(*s.hotspot) : QStringLiteral("Hotspot: — °C"));
+        vram_->setText(s.vram ? QStringLiteral("VRAM: %1 °C").arg(*s.vram) : QStringLiteral("VRAM: — °C"));
+    }
+    if (s.pmQueried) {
+        static const std::pair<unsigned, const char *> MODES[] = {
+            {2, "auto"}, {0, "adaptive"}, {1, "max"}, {3, "consistent"}};
+        static const char *const LABELS[] = {"Adaptive", "Prefer max performance", "Auto", "Prefer consistent"};
+        const QSignalBlocker b(powerMizer_);
+        powerMizer_->clear();
+        if (!s.pm) powerMizer_->addItem(QStringLiteral("n/a"));
+        else {
+            for (const auto &[id, key] : MODES)
+                if (s.pm->supported & (1u << id)) powerMizer_->addItem(QString::fromLatin1(LABELS[id]), QString::fromLatin1(key));
+            for (const auto &[id, key] : MODES)
+                if (id == s.pm->current) powerMizer_->setCurrentIndex(powerMizer_->findData(QString::fromLatin1(key)));
         }
+        powerMizer_->setEnabled(!pmRefreshPending_ && !busy_ && unlock::Manager::instance().unlocked() && powerMizer_->count() > 1);
     }
-    if (!tempsTried_) {
-        tempsTried_ = true;
-        temps_ = NvApiTemps::open();
-        blackwell_ = nvml_->architecture().value_or(0) >= 10;
-        if (!temps_)
-            for (QLabel *l : {hotspot_, vram_})
-                l->setToolTip(tr("NvAPI unavailable for this user — `sudo nvcurve sensors` reads it as root"));
-    }
-    // Blackwell: hotspot and partition temps are privileged register reads →
-    // the root stream supplies them; the user-mode reads cover the rest.
-    if (blackwell_ && !sensorStream_ && !streamFailed_) startSensorStream();
-    const bool streamFresh = QDateTime::currentMSecsSinceEpoch() - streamAt_ < 5000;
-    if (temps_ && !streamFresh) {
-        const auto h = temps_->hotspot(blackwell_), v = temps_->vram(blackwell_);
-        hotspot_->setText(h ? QStringLiteral("Hotspot: %1 °C").arg(*h) : QStringLiteral("Hotspot: — °C"));
-        vram_->setText(v ? QStringLiteral("VRAM: %1 °C").arg(*v) : QStringLiteral("VRAM: — °C"));
-    }
+    if (pmRefreshPending_) pollStats();
 }
 
 void NvidiaTab::startSensorStream() {
@@ -978,7 +1126,7 @@ void NvidiaTab::startSensorStream() {
     });
     connect(p, &QProcess::errorOccurred, p, [self, p](QProcess::ProcessError e) {
         if (e != QProcess::FailedToStart) return;
-        if (self) { if (self->sensorStream_ == p) self->sensorStream_ = nullptr; self->streamFailed_ = true; }
+        if (self && self->sensorStream_ == p) { self->sensorStream_ = nullptr; self->streamFailed_ = true; }
         p->deleteLater();
     });
     p->start();
@@ -994,19 +1142,9 @@ void NvidiaTab::stopSensorStream() {
 }
 
 void NvidiaTab::syncPowerMizer() {
-    if (!nvml_) return;
-    static const std::pair<unsigned, const char *> MODES[] = {
-        {2, "auto"}, {0, "adaptive"}, {1, "max"}, {3, "consistent"}};
-    static const char *const LABELS[] = {"Adaptive", "Prefer max performance", "Auto", "Prefer consistent"};
-    const auto pm = nvml_->powerMizer();
-    const QSignalBlocker b(powerMizer_);
-    powerMizer_->clear();
-    if (!pm) { powerMizer_->addItem(QStringLiteral("n/a")); powerMizer_->setEnabled(false); return; }
-    for (const auto &[id, key] : MODES)
-        if (pm->supported & (1u << id)) powerMizer_->addItem(QString::fromLatin1(LABELS[id]), QString::fromLatin1(key));
-    for (const auto &[id, key] : MODES)
-        if (id == pm->current) powerMizer_->setCurrentIndex(powerMizer_->findData(QString::fromLatin1(key)));
-    powerMizer_->setEnabled(!busy_ && unlock::Manager::instance().unlocked() && powerMizer_->count() > 1);
+    pmRefreshPending_ = true;
+    powerMizer_->setEnabled(false);
+    pollStats();
 }
 
 void NvidiaTab::log(const QString &s) {
@@ -1021,7 +1159,7 @@ void NvidiaTab::setBusy(bool b) {
     const bool canEdit = !b && unlock::Manager::instance().unlocked();
     for (QPushButton *p : std::as_const(actionButtons_))
         p->setEnabled(p->property("requiresUnlock").toBool() ? canEdit : !b);
-    powerMizer_->setEnabled(canEdit && powerMizer_->count() > 1);
+    powerMizer_->setEnabled(canEdit && !pmRefreshPending_ && !pmQueryInFlight_ && powerMizer_->count() > 1);
     vf_->setEnabled(canEdit);
     flattenSpin_->setEnabled(canEdit);
     coreSpin_->setEnabled(canEdit && !curveModified_);
@@ -1755,7 +1893,7 @@ void NvidiaTab::stopLive() {
 }
 
 void NvidiaTab::updateClock(bool probe) {
-    const unsigned clock = nvml_->clock(0).value_or(0);
+    const unsigned clock = clockMHz_;
     clock_->setText(clock ? QStringLiteral("Clock: %1 MHz").arg(clock) : QStringLiteral("Clock: — MHz"));
     if (!liveButton_->isChecked()) return;
     if (probe && clock && voltageFailures_ < 2 && !voltageTool().isEmpty()) {
@@ -1846,25 +1984,36 @@ void NvidiaTab::showCoverageHistory() {
 void NvidiaTab::readVoltage() {
     if (voltageJob_) return;
     auto *job = voltageJob_ = new QProcess(this);
+    const auto token = ++voltageToken_;
     consolelog::watch(voltageJob_);
     QElapsedTimer started;
     started.start();
-    auto finish = [this,job,started](bool ok) {
-        job->deleteLater();
-        if (job != voltageJob_) return;
-        voltageJob_ = nullptr;
-        if (!liveButton_->isChecked() || !nvml_) return;
+    auto finish = [this,job,started,token](bool ok) {
+        if (job != voltageJob_ || token != voltageToken_) { job->deleteLater(); return; }
+        if (!liveButton_->isChecked() || gpuUuid_.isEmpty() || !statusWorker_) {
+            voltageJob_ = nullptr; job->deleteLater(); return;
+        }
         const auto mv = vfshape::graphicsMillivolts(QString::fromLatin1(job->readAllStandardOutput()));
-        const auto mhz = nvml_->clock(0).value_or(0);
-        if (!ok || started.elapsed() > 1500 || !mv || !mhz) {
+        if (!ok || started.elapsed() > 1500 || !mv) {
+            voltageJob_ = nullptr;
+            job->deleteLater();
             ++voltageFailures_;
             updateClock(false);
             return;
         }
-        voltageFailures_ = 0;
-        clock_->setText(QStringLiteral("Clock: %1 MHz").arg(mhz));
-        vf_->setLivePoints({QPointF(*mv, mhz)});
-        liveLabel_->setText(tr("%1 MHz · measured %2 mV").arg(mhz).arg(*mv,0,'f',1));
+        pendingVoltageMv_ = *mv;
+        voltageStarted_ = started;
+        const auto generation = statusGeneration_;
+        auto *worker = statusWorker_;
+        QMetaObject::invokeMethod(worker, [worker, generation, token] {
+            worker->voltageClock(generation, token);
+        }, Qt::QueuedConnection);
+        // A driver query queued behind a slow sensor poll must not leave the
+        // voltage measurement pending forever. Ignore its eventual stale reply.
+        QTimer::singleShot(qMax(0, 1500 - int(started.elapsed())), this, [this, generation, token] {
+            if (generation == statusGeneration_ && token == voltageToken_ && voltageJob_)
+                finishVoltage(generation, token, 0);
+        });
     };
     connect(job, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus status) {
         finish(status == QProcess::NormalExit && !code);
@@ -1873,7 +2022,24 @@ void NvidiaTab::readVoltage() {
         if (e == QProcess::FailedToStart) finish(false);
     });
     QTimer::singleShot(1400, job, [job] { if (job->state() != QProcess::NotRunning) job->kill(); });
-    job->start(voltageTool(), {"-i",nvml_->uuid(),"-q","-d","VOLTAGE"});
+    job->start(voltageTool(), {"-i",gpuUuid_,"-q","-d","VOLTAGE"});
+}
+
+void NvidiaTab::finishVoltage(quint64 generation, quint64 token, unsigned mhz) {
+    if (generation != statusGeneration_ || token != voltageToken_ || !voltageJob_) return;
+    voltageJob_->deleteLater();
+    voltageJob_ = nullptr;
+    if (!liveButton_->isChecked()) return;
+    if (!mhz || voltageStarted_.elapsed() > 1500) {
+        ++voltageFailures_;
+        updateClock(false);
+        return;
+    }
+    voltageFailures_ = 0;
+    clockMHz_ = mhz;
+    clock_->setText(QStringLiteral("Clock: %1 MHz").arg(mhz));
+    vf_->setLivePoints({QPointF(pendingVoltageMv_, mhz)});
+    liveLabel_->setText(tr("%1 MHz · measured %2 mV").arg(mhz).arg(pendingVoltageMv_,0,'f',1));
 }
 
 QString NvidiaTab::voltageTool() const {
@@ -1883,7 +2049,7 @@ QString NvidiaTab::voltageTool() const {
 
 void NvidiaTab::probeClock() {
     if (clockJob_ || busy_ || !isVisible()) return;
-    if (!nvml_ || nvml_->uuid().isEmpty()) { probeResult_->setText(tr("GPU unavailable")); return; }
+    if (gpuUuid_.isEmpty()) { probeResult_->setText(tr("GPU unavailable")); return; }
     auto *job = clockJob_ = new QProcess(this);
     consolelog::watch(clockJob_);
     probeBtn_->setEnabled(false);
@@ -1910,7 +2076,7 @@ void NvidiaTab::probeClock() {
         if (e == QProcess::FailedToStart) finish(2);
     });
     QTimer::singleShot(10000, job, [job] { if (job->state() != QProcess::NotRunning) job->kill(); });
-    job->start(QCoreApplication::applicationFilePath(), {"--vf-clock-probe", nvml_->uuid()});
+    job->start(QCoreApplication::applicationFilePath(), {"--vf-clock-probe", gpuUuid_});
 }
 
 void NvidiaTab::shapeCurve(int mode) {
@@ -2075,3 +2241,5 @@ void NvidiaTab::compareCurves() {
     refresh();
     dlg.exec();
 }
+
+#include "nvidiatab.moc"

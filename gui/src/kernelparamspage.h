@@ -11,7 +11,7 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QTableView;
-class QSortFilterProxyModel;
+class KernelParamsProxy;
 class KernelParamsModel;
 class QPushButton;
 
@@ -29,13 +29,13 @@ private:
     QLabel *status_;
     QTableView *tree_;
     KernelParamsModel *model_;
-    QSortFilterProxyModel *proxy_;
+    KernelParamsProxy *proxy_;
     QString viewScope_;
     bool busy_ = false;
     quint64 lockGeneration_ = 0;
     QJsonArray captured_;
     QJsonObject capturedMeta_;
     QString capturedScope_, capturedAt_, capturedStatus_;
-    QPushButton *export_ = nullptr;
+    QPushButton *export_ = nullptr, *readButton_ = nullptr;
     void exportSnapshot();
 };

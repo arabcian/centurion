@@ -11,6 +11,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <chrono>
+#include <thread>
 
 namespace {
 const char *env(const char *name, const char *fallback) {
@@ -23,7 +25,11 @@ int gpu;
 }
 
 extern "C" {
-int nvmlInit_v2() { return std::getenv("CENTURION_FAKE_NVML_FAIL") ? 1 : 0; }
+int nvmlInit_v2() {
+    if (const auto *delay = std::getenv("CENTURION_FAKE_NVML_INIT_DELAY_MS"))
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(delay)));
+    return std::getenv("CENTURION_FAKE_NVML_FAIL") ? 1 : 0;
+}
 int nvmlShutdown() { return 0; }
 int nvmlDeviceGetHandleByPciBusId_v2(const char *, void **device) { *device = &gpu; return 0; }
 int nvmlDeviceGetHandleByIndex_v2(unsigned index, void **device) {

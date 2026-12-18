@@ -79,5 +79,25 @@ int main(int argc, char **argv) {
     CHECK(tree->topLevelItemCount() == 0);
     CHECK(capabilities.findChild<QLabel *>()->text().contains("Authentication cancelled"));
     CHECK(!copy->isEnabled());
+    QPushButton liveButton("Read live", &page);
+    CpuInventoryView live(CpuInventoryView::Kind::AdvancedLive, &page);
+    int liveReads = 0;
+    live.bindToggle(&liveButton, nullptr, "Hide live values", [&] { ++liveReads; });
+    liveButton.click();
+    live.setAdvancedFeature("shaper");
+    liveButton.click();
+    live.finishRead(QJsonDocument::fromJson(R"({"ok":true,"qualified":false,"live":{"shaper":[[-1,0,2],[3,4,5],[6,7,8],[9,10,11],[12,13,14]]}})").object());
+    CHECK(live.isHidden() && liveReads == 1);
+    auto *liveTree = live.findChild<QTreeWidget *>("advancedLiveTree");
+    CHECK(findRow(liveTree, "Minimum")->text(1) == "Cold: -1");
+    CHECK(findRow(liveTree, "Minimum")->text(2) == "Moderate: 0 · Hot: 2");
+    CHECK(findRow(liveTree, "Qualified write profile")->text(1) == "No");
+    liveButton.click();
+    CHECK(liveReads == 2);
+    live.setAdvancedFeature("ppt");
+    live.finishRead(QJsonDocument::fromJson(R"({"ok":true,"qualified":true,"live":{"ppt":80}})").object());
+    CHECK(findRow(liveTree, "Current value")->text(1) == "80 W");
+    liveButton.click();
+    CHECK(live.isHidden());
     return 0;
 }
