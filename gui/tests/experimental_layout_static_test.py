@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Source-only regression guards, NOT a substitute for Qt compilation or device QA."""
 from pathlib import Path
-import re
 ROOT = Path(__file__).resolve().parents[2]
 BASE = ROOT / 'gui/src'
 read = lambda name: (BASE / name).read_text()

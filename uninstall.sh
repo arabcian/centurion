@@ -32,6 +32,8 @@ fi
 rm -rf "$PREFIX/libexec/centurion"
 rm -f {/lib64,/usr/lib64,/lib,/usr/lib}/elogind/system-sleep/60-centurion-amdgpu {/usr/lib,/lib}/systemd/system-sleep/centurion-amdgpu
 rm -f {/lib64,/usr/lib64,/lib,/usr/lib}/elogind/system-sleep/40-centurion-sleep-log {/usr/lib,/lib}/systemd/system-sleep/centurion-sleep-log "$PREFIX/bin/centurion-display" "$PREFIX/bin/centurion-export"
+rm -f "$PREFIX/bin/centurion-cooltest" "$PREFIX/bin/centurion-gpustress" "$PREFIX/bin/centurion-cpustress" "$PREFIX/bin/centurion-safe-mode" \
+      /etc/logrotate.d/centurion "$PREFIX/share/metainfo/io.github.arabcian.centurion.metainfo.xml"
 rm -f "$PREFIX/bin/centurion" "$PREFIX/bin/centurion-health-collector" "$PREFIX/bin/nvcurve" "$PREFIX/bin/centurion-gamemode" "$PREFIX/bin/centurion-intel-uv" "$PREFIX/bin/centurion-autotune" "$PREFIX/bin/centurion-calibrate" "$PREFIX/bin/centurion-netguard" /etc/init.d/centurion-netguard "$UNITDIR/centurion-netguard.service" /etc/init.d/centurion-calibrate-boot "$UNITDIR/centurion-calibrate-boot.service" \
       /etc/init.d/centurion-tune /etc/init.d/centurion-intel-uv /etc/init.d/centurion-intel-uv-daemon /etc/init.d/centurion-boot-guard {/lib64,/usr/lib64,/lib,/usr/lib}/elogind/system-sleep/50-centurion-intel-uv \
       "$PREFIX/share/applications/centurion.desktop" \

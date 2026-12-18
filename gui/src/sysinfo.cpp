@@ -1,4 +1,5 @@
 #include "privileged.h"
+#include "consolelog.h"
 #include <QProcess>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -47,6 +48,7 @@ Opt dmi(const QString &f) { return rd(QStringLiteral("/sys/class/dmi/id/") + f);
 static QJsonObject machinePolicy() {
     static const auto policy = [] {
         QProcess proc;
+        consolelog::watch(&proc);
         proc.start(privileged::helperPath(QStringLiteral("legion-profile-helper")), QStringList{QStringLiteral("--machine-policy")});
         if (proc.waitForFinished(3000) && proc.exitStatus() == QProcess::NormalExit && proc.exitCode() == 0)
             return QJsonDocument::fromJson(proc.readAllStandardOutput()).object();

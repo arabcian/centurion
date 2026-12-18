@@ -1984,8 +1984,8 @@ void NvidiaTab::showCoverageHistory() {
 void NvidiaTab::readVoltage() {
     if (voltageJob_) return;
     auto *job = voltageJob_ = new QProcess(this);
-    const auto token = ++voltageToken_;
     consolelog::watch(voltageJob_);
+    const auto token = ++voltageToken_;
     QElapsedTimer started;
     started.start();
     auto finish = [this,job,started,token](bool ok) {

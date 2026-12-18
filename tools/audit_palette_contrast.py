@@ -10,7 +10,7 @@ NAMES = 'BG0 BG1 BG2 BG3 BG4 WELL BORDER BORDER_SOFT FG FG_DIM MUTED ACCENT ACCE
 def lum(color):
     c = [int(color[i:i+2], 16)/255 for i in (1, 3, 5)]
     c = [v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4 for v in c]
-    return sum(x*y for x,y in zip(c, (.2126,.7152,.0722)))
+    return sum(x*y for x,y in zip(c, (.2126,.7152,.0722), strict=True))
 
 def ratio(a,b):
     x,y = sorted((lum(a),lum(b)))

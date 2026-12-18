@@ -3,7 +3,6 @@
 These assert that important safety decisions remain wired in. They are NOT a
 substitute for cargo test or privileged / hardware integration tests.
 """
-import re
 import unittest
 from pathlib import Path
 

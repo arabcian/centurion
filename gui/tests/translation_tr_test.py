@@ -39,7 +39,7 @@ class TurkishCatalogueTest(unittest.TestCase):
     def test_all_optimization_help_translated_in_full(self):
         self.assertEqual(322, len(self.rows))
         texts = self.catalog['OptimizationBackend']
-        for key, group, name, original in self.rows:
+        for key, _group, _name, original in self.rows:
             with self.subTest(key=key):
                 self.assertIn(original, texts)
                 text = texts[original].findtext('translation') or ''
@@ -49,7 +49,7 @@ class TurkishCatalogueTest(unittest.TestCase):
 
     def test_all_optimization_setting_names(self):
         entries = self.catalog['OptimizationLabels']
-        for key, group, label, help_text in self.rows:
+        for key, _group, label, _help_text in self.rows:
             with self.subTest(key=key):
                 self.assertIn(label, entries)
                 self.assertTrue(entries[label].findtext('translation'))

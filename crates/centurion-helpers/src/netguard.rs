@@ -199,7 +199,7 @@ pub fn parse_nets(s: &str) -> Option<Vec<Net>> {
     }
 }
 
-/// Private, CGNAT, link-local, multicast, broadcast: the guard's "LAN exempt" set.
+/// Private, CGNAT, link-local, multicast, broadcast: not public addresses (blocklist and lookup checks; see guard_exempt).
 pub fn is_lan(ip: IpAddr) -> bool {
     match unmap(ip) {
         IpAddr::V4(v) => {
@@ -208,6 +208,12 @@ pub fn is_lan(ip: IpAddr) -> bool {
         }
         IpAddr::V6(v) => { let s = v.segments()[0]; s & 0xfe00 == 0xfc00 || s & 0xffc0 == 0xfe80 || s & 0xff00 == 0xff00 }
     }
+}
+
+/// What "allow LAN" lets a guarded program reach: is_lan without 100.64.0.0/10, because carrier-grade NAT
+/// puts other customers of the provider there (the same rule as the firewall's "lan").
+fn guard_exempt(ip: IpAddr) -> bool {
+    is_lan(ip) && !matches!(unmap(ip), IpAddr::V4(v) if v.octets()[0] == 100 && v.octets()[1] & 0xc0 == 64)
 }
 
 impl std::fmt::Display for Net {
@@ -724,7 +730,7 @@ fn nft_ruleset(cfg: &Config, log_blocked: bool) -> String {
         s += "\t\tct state != new accept\n";
         // With the connection log on, LAN flows must reach the daemon too; it applies the exemption itself.
         if cfg.allow_lan && !cfg.log_conns {
-            s += "\t\tip daddr { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 255.255.255.255 } accept\n";
+            s += "\t\tip daddr { 10.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 255.255.255.255 } accept\n";
             s += "\t\tip6 daddr { fc00::/7, fe80::/10, ff00::/8 } accept\n";
         }
         s += if cfg.guarding() { &guard_queue } else { &log_queue };
@@ -1106,7 +1112,7 @@ impl Guard {
     fn decide(&mut self, pkt: &[u8], hook: u8) -> bool {
         let Some(f) = parse_packet(pkt) else { return true };
         let inbound = hook == HOOK_LOCAL_IN;
-        let guarded = self.cfg.guarding() && !inbound && !(self.cfg.allow_lan && is_lan(f.dst));
+        let guarded = self.cfg.guarding() && !inbound && !(self.cfg.allow_lan && guard_exempt(f.dst));
         let peer = if inbound { f.src } else { f.dst };
         let log = self.cfg.log_conns && !peer.is_multicast() && peer != IpAddr::V4(Ipv4Addr::BROADCAST) && self.pending.len() < 1024;
         if !guarded && !log { return true; }
@@ -1198,7 +1204,7 @@ impl Guard {
         let Ok(socks) = dump_all(&self.diag) else { return };
         let mut n = 0;
         for s in socks.iter().filter(|s| s.dport != 0 && s.inode != 0 && s.state != 6 && !s.dst.is_loopback() && !s.src.is_loopback()) {
-            if self.cfg.allow_lan && is_lan(s.dst) { continue; }
+            if self.cfg.allow_lan && guard_exempt(s.dst) { continue; }
             let f = Flow { proto: s.proto, src: s.src, sport: s.sport, dst: s.dst, dport: s.dport, l4: 0 };
             if self.block(&f, &[], s).is_some() { n += 1; }
         }
@@ -2444,6 +2450,7 @@ mod tests {
         assert!(s.contains("elements = { 1.2.3.4 }") && s.contains("elements = { 2001:db8::/32 }")
                 && s.contains("queue num 19536\n") && !s.contains("bypass"));
         assert!(s.matches("queue num").count() == 1 && s.contains("192.168.0.0/16"));
+        assert!(!s.contains("100.64.0.0/10"), "carrier-grade NAT is not exempt from the guard");
         c.log_conns = true;  // both hooks queued, LAN exemption left to the daemon
         let s = nft_script(&c);
         assert!(s.matches("queue num").count() == 2 && !s.contains("192.168.0.0/16") && s.contains("iifname \"lo\" accept"));
@@ -2484,6 +2491,9 @@ mod tests {
     fn lan() {
         for a in ["192.168.1.9", "10.0.0.1", "100.64.3.1", "169.254.1.1", "224.0.0.251", "fe80::1", "fd00::5", "::ffff:172.16.0.1"] { assert!(is_lan(a.parse().unwrap()), "{a}"); }
         for a in ["8.8.8.8", "100.128.0.1", "172.32.0.1", "2001:db8::1"] { assert!(!is_lan(a.parse().unwrap()), "{a}"); }
+        // "allow LAN" in the guard: the local networks, not other customers behind carrier-grade NAT.
+        for a in ["192.168.1.9", "10.0.0.1", "169.254.1.1", "fe80::1", "::ffff:172.16.0.1"] { assert!(guard_exempt(a.parse().unwrap()), "{a}"); }
+        for a in ["100.64.3.1", "100.127.255.254", "::ffff:100.64.0.1", "8.8.8.8"] { assert!(!guard_exempt(a.parse().unwrap()), "{a}"); }
     }
 
     #[test]

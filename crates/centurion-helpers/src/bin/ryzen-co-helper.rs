@@ -6,7 +6,7 @@
 //!       Named scene requests return "unchanged": true if verified active offsets already match.
 //!   {"op": "trial_apply", "action": "set_coall" | "set_coper_batch", "params": {...}}
 //!       Returns a trial ID and boot-clock deadline on success.
-//!   {"op": "trial_keep" | "trial_revert" | "trial_status", "params": {"trial": ID}}
+//!   {"op": "trial_keep" | "trial_revert" | "trial_status", "params": {"trial": ID}}   trial_keep needs the unlocked window
 //!   Offsets below -35 require "allow_extreme": true in params.
 //!   {"op": "reset"}
 //!   {"op": "preview", "action": "set_coall", "params": {"value": -20}}

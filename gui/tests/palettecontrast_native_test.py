@@ -5,7 +5,9 @@ import re, subprocess, tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root/'src/theme.cpp').read_text().split('const Palette PALETTES[] = {',1)[1].split('\n};',1)[0]
 rows = re.findall(r'\{"([^"\n]+)",\s*"[^"\n]+",\s*\{([^}]+)\}\}',source)
-assert len(rows)==57 and len({x[0] for x in rows})==57
+# Every preset line must parse, and names stay unique (no fixed count to go stale when presets are added).
+entries=len(re.findall(r'^\s*\{"',source,re.M))
+assert entries and len(rows)==entries and len({x[0] for x in rows})==entries
 palettes=[]
 for name, raw in rows:
     colors=re.findall(r'#[0-9a-fA-F]{6}',raw)
@@ -55,9 +57,9 @@ int main() {
             }
         }
     }
-    std::cout<<"PASS: 57 real palettes; 400 custom palettes; impossible mixed surfaces; idempotence, minimum displacement and no input mutation\n";
+    std::cout<<"PASS: COUNT real palettes; 400 custom palettes; impossible mixed surfaces; idempotence, minimum displacement and no input mutation\n";
 }
-'''.replace('PRESETS',',\n'.join(palettes))
+'''.replace('PRESETS',',\n'.join(palettes)).replace('COUNT',str(len(palettes)))
 with tempfile.TemporaryDirectory() as tmp:
     src=Path(tmp)/'test.cpp'; src.write_text(code)
     for flags in [[],['-O2'],['-fsanitize=address,undefined','-fno-sanitize-recover=undefined','-fno-omit-frame-pointer','-no-pie']]:

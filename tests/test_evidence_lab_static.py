@@ -3,7 +3,6 @@ Real Rust/Qt fixture tests live in health.rs, health_diagnostics.rs and
  gui/tests/diagnostictools_test.cpp and require cargo + Qt6 on the build host.
 """
 from pathlib import Path
-import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]

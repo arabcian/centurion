@@ -291,7 +291,7 @@ protected:
             p.setPen(QPen(grid, 1, Qt::DashLine));
             p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y));
             p.setPen(muted);
-            p.drawText(QRectF(0, y - lineHeight / 2, left - 6, lineHeight), Qt::AlignRight | Qt::AlignVCenter, QString::number(t));
+            p.drawText(QRectF(0, y - lineHeight / 2.0, left - 6, lineHeight), Qt::AlignRight | Qt::AlignVCenter, QString::number(t));
         }
         p.setPen(QPen(QColor(theme::BORDER), 1));
         p.drawLine(plot.bottomLeft(), plot.bottomRight());

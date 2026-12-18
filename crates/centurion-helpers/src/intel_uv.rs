@@ -1076,7 +1076,6 @@ pub fn cstate_lower(raw: u64, limit: u64) -> Result<u64, String> {
     Ok((raw & !0xF) | limit)
 }
 
-/// MCHBAR power-limit copy with both enable bits (15, 47) cleared; refused when locked (bit 63).
 /// Whether a value read at MCHBAR+0x59A0 has the PACKAGE_RAPL_LIMIT shape before anything is
 /// written there: reserved bits 31:24 and 62:56 clear and a non-zero PL1 field. A wrong MCHBAR
 /// decode lands on some other register, which this rejects instead of overwriting it.
@@ -1085,6 +1084,7 @@ pub fn mmio_looks_like_pl(raw: u64) -> bool {
     raw & RESERVED == 0 && raw & 0x7FFF != 0
 }
 
+/// MCHBAR power-limit copy with both enable bits (15, 47) cleared; refused when locked (bit 63).
 pub fn mmio_disable(raw: u64) -> Result<u64, String> {
     if !mmio_looks_like_pl(raw) { return Err(format!("MCHBAR+0x59A0 reads {raw:#018x}, not a power-limit register — refused")); }
     if raw >> 63 == 1 { return Err("MCHBAR power-limit copy is locked until reset".into()); }
