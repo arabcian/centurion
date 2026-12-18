@@ -33889,6 +33889,10 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
             <translation>Kurulu health-reader bu sayfadan eski; Centurion yardımcılarını yeniden kurun.</translation>
         </message>
         <message>
+            <source>health-reader did not answer (not installed, not permitted or timed out).</source>
+            <translation>health-reader yanıt vermedi (kurulu değil, izin verilmedi ya da süre doldu).</translation>
+        </message>
+        <message>
             <source>This boot's kernel log could not be read</source>
             <translation>Bu açılışın çekirdek günlüğü okunamadı</translation>
         </message>

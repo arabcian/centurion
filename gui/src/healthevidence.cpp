@@ -62,6 +62,7 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
     layout->addLayout(row);
     status_ = new QLabel(tr("Scan once to check all components. Select a component to read its report."));
     status_->setWordWrap(true);
+    status_->setAlignment(Qt::AlignLeft | Qt::AlignTop);  // before a scan it is the only content: keep it under the button
     status_->setProperty("role", "muted");
     layout->addWidget(status_);
     focus_ = new QComboBox;

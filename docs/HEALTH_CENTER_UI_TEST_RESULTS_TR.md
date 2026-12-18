@@ -193,8 +193,19 @@ Olay defteri (taslak, inceleme, tam rapor, silme ve arşiv) ile açılış geçm
 
 Önceki sürüm (`ef01ba7`) tam derlenmedi. Kalabalık olay geçmişi profili ve gerçek oturum yok. Süre ve takılma ölçümü yapılmadı.
 
+## Düzeltmeler (sonraki commit)
+
+Kullanıcı onayıyla, bu raporun ardından gelen commit'te şunlar düzeltildi:
+
+1. `overviewrefresh`: test ızgarayı `scroll->widget()->findChild<QGridLayout *>()` ile buluyor. CTest artık 144/144 geçiyor.
+2. Ray grup başlıkları seçili dile göre büyütülüyor (`QLocale(i18n::effective()).toUpper`). Türkçede `GELİŞMİŞ` yazılıyor.
+3. "Not available" iletisinde her nedenin kendi noktası kaldırıldı. Çift nokta ve `.;` artık çıkmıyor.
+4. Yardımcı hiç yanıt vermediğinde rapor "eski yardımcı" yerine `health-reader yanıt vermedi (kurulu değil, izin verilmedi ya da süre doldu).` diyor. Türkçe çevirisi eklendi.
+5. Yedi belirti düğmesi iki sütunda kalıyor. Tek kalan son düğme aynı genişlikte ve ortalanmış.
+6. Bu açılış sekmesinde tarama öncesi metin düğmenin hemen altında duruyor.
+
+Düzeltme sonrası doğrulama: tam derleme, CTest 144/144, `translation_tr_test.py` geçti. Harness satırlarında 02–10 ve 14 aynı sonuçları verdi. Offscreen görüntülerde 2, 5 ve 6 kontrol edildi.
+
 ## Önerilen sonraki adımlar
 
-1. `gui/tests/hometab_test.cpp:202` içindeki ızgara aramasını yeni düzene göre güncelleyin, örneğin `page.findChild<QGridLayout *>()` kullanın. Kaynak değişikliği yasak olduğu için yapılmadı.
-2. P2 bulguları: Türkçe büyük harf, çift nokta, yanıltıcı "older helper" iletisi, 4+3 belirti ızgarası ve tarama öncesi hizalama.
-3. Gerçek Legion cihazında masaüstü oturumuyla 02–16 tekrarlanmalı. Özellikle 07, 11–14 ve 16, health-reader ve pkexec olmadan ilerlemiyor.
+1. Gerçek Legion cihazında masaüstü oturumuyla 02–16 tekrarlanmalı. Özellikle 07, 11–14 ve 16, health-reader ve pkexec olmadan ilerlemiyor.

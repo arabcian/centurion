@@ -1,5 +1,6 @@
 #include "insights.h"
 #include "healthtab.h"
+#include "i18n.h"
 #include "monitorstatus.h"
 #include "healthsampler.h"
 #include <climits>
@@ -73,6 +74,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLocale>
 #include <QPointer>
 #include <QProcess>
 #include <QPushButton>
@@ -297,13 +299,15 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     connect(navigation_, &QTreeWidget::itemExpanded, this, syncHeading);
     connect(navigation_, &QTreeWidget::itemCollapsed, this, syncHeading);
     auto addGroup = [this, syncHeading](const QString &label, bool expanded = false) {
-        auto *group = new QTreeWidgetItem(navigation_, {label.toUpper()});
+        // Locale-aware: Turkish "Gelişmiş" is "GELİŞMİŞ", not QString::toUpper's "GELIŞMIŞ".
+        const QString heading = QLocale(i18n::effective()).toUpper(label);
+        auto *group = new QTreeWidgetItem(navigation_, {heading});
         group->setFlags(group->flags() & ~Qt::ItemIsSelectable);
         QFont font = group->font(0);
         font.setBold(true);
         font.setPointSize(std::max(8, font.pointSize() - 1));
         group->setFont(0, font);
-        group->setData(0, Qt::UserRole + 1, label.toUpper());
+        group->setData(0, Qt::UserRole + 1, heading);
         group->setExpanded(expanded);
         syncHeading(group);
         return group;

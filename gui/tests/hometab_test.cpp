@@ -199,7 +199,7 @@ static void overviewTest() {
     auto *filter = page.findChild<QComboBox *>("healthAreaFilter");
     auto *scroll = page.findChild<QScrollArea *>();
     CHECK(filter && scroll && scroll->widget());
-    auto *grid = qobject_cast<QGridLayout *>(scroll->widget()->layout());
+    auto *grid = scroll->widget()->findChild<QGridLayout *>();
     CHECK(grid && grid->count() == 3);
     filter->setCurrentIndex(1);
     CHECK(grid->count() == 1 && page.cards().size() == 3);

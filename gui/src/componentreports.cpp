@@ -41,8 +41,10 @@ struct Kind { const char *kind; Level level; const char *name, *meaning, *action
 static int ledger(Report &r, const QJsonObject &scan, const char *component, const QList<Kind> &kinds,
                   const std::function<Level(const QJsonObject &, Level)> &levelOf = {}) {
     if (!scan.contains(QStringLiteral("components"))) {
+        // No reply at all (not installed, not permitted, timed out) is not an outdated helper.
         r.add(Level::Unknown, tr("The helper did not return this boot's component events"),
-              tr("The installed health-reader is older than this page; reinstall Centurion's helpers."));
+              scan.isEmpty() ? tr("health-reader did not answer (not installed, not permitted or timed out).")
+                             : tr("The installed health-reader is older than this page; reinstall Centurion's helpers."));
         return -1;
     }
     if (scan.contains(QStringLiteral("components_error"))) {

@@ -243,15 +243,19 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     hint->setWordWrap(true);
     hint->setProperty("tone", "muted");
     choices->addWidget(hint);
+    // Two buttons per row on a four-column grid (each spans two), so an odd last button sits centred.
     auto *grid = new QGridLayout;
+    for (int column = 0; column < 4; ++column) grid->setColumnStretch(column, 1);
+    const auto categories = advanceddiagnostics::triageCategories();
     int index = 0;
-    for (const auto &c : advanceddiagnostics::triageCategories()) {
+    for (const auto &c : categories) {
         auto *button = new QPushButton(QCoreApplication::translate("advanceddiagnostics", c.shortLabel));
         button->setToolTip(QCoreApplication::translate("advanceddiagnostics", c.label));
         button->setCursor(Qt::PointingHandCursor);
         button->setMinimumHeight(42);
         connect(button, &QPushButton::clicked, this, [this, key = c.key] { startTriage(key); });
-        grid->addWidget(button, index / 2, index % 2);
+        const bool lastAlone = index == categories.size() - 1 && index % 2 == 0;
+        grid->addWidget(button, index / 2, lastAlone ? 1 : (index % 2) * 2, 1, 2);
         ++index;
     }
     choices->addLayout(grid);
@@ -530,7 +534,13 @@ void AdvancedHealthPage::present(const QString &code, const QString &category, c
     // H01 counts faults per boot: the boots and their fault kinds are on Boot History.
     else if (code == QStringLiteral("H01")) showRelated({"page:boot", "page:monitor", "page:curves"});
     gpuQuery_->setEnabled(code == QStringLiteral("H16"));
-    message_->setText(failed.isEmpty() ? QString() : tr("Not available: %1. The report says Unknown where that data was needed.").arg(failed.join(QStringLiteral("; "))));
+    QStringList reasons;  // each without its own full stop: the list and the format add the punctuation
+    for (QString reason : failed) {
+        while (reason.endsWith(QLatin1Char('.'))) reason.chop(1);
+        reasons << reason;
+    }
+    const QString unavailable = reasons.join(QStringLiteral("; "));
+    message_->setText(failed.isEmpty() ? QString() : tr("Not available: %1. The report says Unknown where that data was needed.").arg(unavailable));
 }
 
 void AdvancedHealthPage::startTriage(const QString &category) {
