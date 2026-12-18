@@ -436,16 +436,24 @@ static Report pmConflicts(const Sources &src) {
 static Report adapterStability(const Sources &src) {
     diag::Report r = make(QStringLiteral("HC18"), tr("Adapter disconnects, USB-C Power Delivery contract changes and battery drain while on the adapter, side by side by day."));
     const QJsonObject bat = src.stores.value(QStringLiteral("battery")).toObject();
-    struct Day { int events = 0; int drains = 0; double wh = 0; double sec = 0; };
+    struct Day { int events = 0, drains = 0, pct = 0; double wh = 0, sec = 0; };
     QMap<QString, Day> days;
     for (const QJsonValue &v : bat.value(QStringLiteral("usb_power_events")).toArray())
         ++days[v.toObject().value(QStringLiteral("time")).toString().left(10)].events;
     for (const QJsonValue &v : bat.value(QStringLiteral("ac_drain")).toArray()) {
         const QJsonObject o = v.toObject();
-        Day &d = days[QDateTime::fromSecsSinceEpoch(o.value(QStringLiteral("t")).toInteger()).date().toString(Qt::ISODate)];
+        // BatteryPage stores epoch milliseconds, unlike the kernel log.
+        const auto start = o.value("t").toInteger();
+        const auto date = QDateTime::fromMSecsSinceEpoch(start).date();
+        const double wh = o.value("wh").toDouble();
+        const int pct = o.value("pct").toInt();
+        // Older versions also saved stretches with no measured decrease.
+        if (start <= 0 || !date.isValid() || (wh <= 0 && (pct <= 0 || pct > 100))) continue;
+        Day &d = days[date.toString(Qt::ISODate)];
         ++d.drains;
-        d.wh += o.value(QStringLiteral("wh")).toDouble();
-        d.sec += o.value(QStringLiteral("sec")).toDouble();
+        if (wh > 0) d.wh += wh;
+        if (pct > 0 && pct <= 100) d.pct += pct;
+        d.sec += o.value("sec").toDouble();
     }
     static const QRegularExpression ucsi(QStringLiteral(R"(ucsi|typec|USB-C|PD contract|power_supply.*(offline|disconnect))"), QRegularExpression::CaseInsensitiveOption);
     QMap<QString, int> kernelDays;
@@ -453,8 +461,9 @@ static Report adapterStability(const Sources &src) {
     for (auto it = kernelDays.cbegin(); it != kernelDays.cend(); ++it) days[it.key()];
     diag::Table t;
     t.title = tr("By day");
-    t.headers = {tr("Day"), tr("Port / contract changes"), tr("USB-C kernel messages"), tr("Drain on adapter"), tr("Energy drained")};
-    int both = 0;
+    t.headers = {tr("Day"), tr("Port / contract changes"), tr("USB-C kernel messages"), tr("Drain on adapter"),
+                 tr("Energy drained"), tr("Total charge drops")};
+    int both = 0, drainDays = 0;
     QStringList dayKeys = days.keys();
     std::reverse(dayKeys.begin(), dayKeys.end());
     for (const QString &day : dayKeys) {
@@ -462,8 +471,10 @@ static Report adapterStability(const Sources &src) {
         const int k = kernelDays.value(day);
         const bool together = (d.events || k) && d.drains;
         if (together) ++both;
+        if (d.drains) ++drainDays;
         t.add({day, QString::number(d.events), QString::number(k), d.drains ? diagsrc::duration(qint64(d.sec)) : QStringLiteral("—"),
-               d.drains ? fmt(d.wh, 1) + QStringLiteral(" Wh") : QStringLiteral("—")}, together ? Level::Review : Level::Info);
+               d.wh > 0 ? fmt(d.wh, 2) + QStringLiteral(" Wh") : QStringLiteral("—"),
+               d.pct > 0 ? QString::number(d.pct) + QLatin1Char('%') : QStringLiteral("—")}, d.drains ? Level::Review : Level::Info);
     }
     r.tables << t;
     // The contract now (Type-C class).
@@ -476,11 +487,13 @@ static Report adapterStability(const Sources &src) {
         if (!mode.isEmpty()) now << QStringLiteral("%1: %2 (%3)").arg(p, mode, role);
     }
     if (!now.isEmpty()) r.add(Level::Info, tr("USB-C power now"), now.join(QStringLiteral("; ")));
-    if (both) r.add(Level::Review, tr("On %1 day(s) adapter changes came with battery drain on the adapter").arg(both),
-                    tr("A weak or loosely seated adapter, or a PD contract below the laptop's need, drains the battery under load."),
-                    tr("Try the original adapter and cable; watch whether the contract changes under load."));
-    else if (days.isEmpty()) r.add(Level::Info, tr("No adapter event or drain on the adapter recorded"), tr("The Battery page records them while Centurion runs."));
-    else r.add(Level::Ok, tr("Adapter changes and drain on the adapter did not come together"));
+    if (drainDays) {
+        r.add(Level::Review, tr("Battery charge fell on %1 day(s) with the adapter online").arg(drainDays),
+              tr("Totals include observed drops only. The battery gauge and charge limits can affect readings. See Battery Use for times and scenes."));
+        if (both) r.add(Level::Info, tr("USB-C messages or adapter changes were recorded on %1 of those days").arg(both),
+                        tr("Events on the same day may be unrelated."));
+    } else if (days.isEmpty()) r.add(Level::Info, tr("No adapter event or drain on the adapter recorded"), tr("The Battery page records them while Centurion runs."));
+    else r.add(Level::Ok, tr("No battery drop recorded on the adapter."));
     return r;
 }
 

@@ -22,6 +22,7 @@
 #include "../src/dgpupage.h"
 #include "../src/dgpuusage.h"
 #include "../src/batterypage.h"
+#include "../src/healthcenter.h"
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <future>
@@ -1258,7 +1259,7 @@ struct BatteryHistoryTest {
             put("BAT0/energy_now", "59000000");
         });
         CHECK(page.data_["scenes"].toObject()["First"].toObject()["wh"] == 1);
-        CHECK(page.prevScene_ == "Second" && page.drain_.wh == 1);
+        CHECK(page.prevScene_ == "Second" && page.data_["ac_drain"].toArray().last().toObject()["wh"] == 1);
         const auto days = page.data_["ac_days"].toObject();
         CHECK(days.size() == 1 && days.begin().value().toObject()["full"].toDouble() >= 60);
 
@@ -1302,6 +1303,71 @@ struct BatteryHistoryTest {
         page.acWall_ -= 6000;
         sample();
         CHECK(page.data_["scenes"] == scenesBefore && page.drain_.sec == 0);
+
+        // Long_Life on AC: the firmware can keep reporting Not charging throughout
+        // a gaming session. Capture the first drop even if the timer fires early.
+        put("BAT0/status", "Not charging");
+        put("../centurion/scene.json", R"({"active":"Gaming"})");
+        auto reading = [&](QByteArray capacity, QByteArray energy) {
+            put("BAT0/capacity", capacity);
+            put("BAT0/energy_now", energy);
+            advance(59000);
+            sample();
+        };
+        auto records = [&] { return page.data_["ac_drain"].toArray(); };
+        reading("78", "77930000");
+        reading("78", "77930000");
+        CHECK(records() == drains);
+        reading("77", "76930000");
+        CHECK(records().size() == 2);
+        const auto firstLoss = records().last().toObject();
+        CHECK(firstLoss["pct"] == 1 && firstLoss["wh"] == 1 && firstLoss["scene"] == "Gaming");
+        until([&] { return !page.writer_.busy(); });
+        healthcenter::Sources duringGame;
+        duringGame.root = root.path();
+        duringGame.stores["battery"] = healthcenter::loadStore("battery");
+        CHECK(duringGame.stores["battery"].toObject()["ac_drain"].toArray() == records());
+        const auto report = healthcenter::report("HC18", duringGame);
+        CHECK(report.verdict() == diag::Level::Review && report.toText().contains("1%"));
+        reading("73", "72930000");
+        CHECK(records().size() == 2 && records().last().toObject()["pct"] == 5);
+        CHECK(records().last().toObject()["wh"] == 5 && records().last().toObject()["t"] == firstLoss["t"]);
+        CHECK(page.data_["scenes"] == scenesBefore);
+        reading("73", "72930000");
+        put("BAT0/status", "Charging");
+        reading("78", "77930000");
+        CHECK(records().size() == 2);
+
+        // No energy counter: keep percentage points without fabricating Wh.
+        put("BAT0/status", "Full");
+        reading("77", "");
+        CHECK(records().size() == 3 && records().last().toObject()["pct"] == 1);
+        CHECK(!records().last().toObject().contains("wh"));
+        reading("76", "");
+        CHECK(records().size() == 3 && records().last().toObject()["pct"] == 2);
+        page.refreshDrains();
+        CHECK(page.drains_->topLevelItem(0)->text(2) == "2%");
+        const auto beforeGap = records();
+        // Voltage sag alone must not create a new drop on a charge-only battery.
+        put("BAT0/charge_now", "5000000");
+        put("BAT0/voltage_now", "15000000");
+        reading("76", "");
+        put("BAT0/voltage_now", "14500000");
+        reading("76", "");
+        CHECK(records() == beforeGap);
+        put("AC/online", "0");
+        reading("75", "");
+        put("AC/online", "1");
+        reading("74", "");
+        CHECK(dir.rename("AC", "../adapter"));
+        reading("73", "");
+        CHECK(dir.rename("../adapter", "AC"));
+        reading("72", "71930000");
+        advance(601000);
+        reading("71", "70930000");
+        CHECK(records() == beforeGap);
+        reading("71", "70830000");
+        CHECK(records().size() == 4 && records().last().toObject()["wh"] == 0.1);
 
         // Late discovery, disappearance and a different canonical PCI path.
         CHECK(!page.usage_);

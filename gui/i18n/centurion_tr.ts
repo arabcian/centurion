@@ -35,8 +35,8 @@
         </message>
         <message>
             <location filename="work/gui/src/batterypage.cpp" line="113"/>
-            <source>Stretches on the charger while the battery still drained: the adapter could not carry the load (a heavy scene on a small brick). The advice counts the last %1 days.</source>
-            <translation>Pil şarjdayken boşalmaya devam ettiği aralıklar: adaptör yükü taşıyamadı (küçük bir adaptörde ağır bir sahne). Öneri son %1 günü sayar.</translation>
+            <source>Battery decreases between samples with the adapter online. Duration covers the sampling interval. The advice uses the last %1 days.</source>
+            <translation>Adaptör bağlıyken iki ölçüm arasında görülen pil düşüşleri. Süre, ölçümler arasındaki zamanı gösterir. Öneri son %1 günü kapsar.</translation>
         </message>
         <message>
             <location filename="work/gui/src/batterypage.cpp" line="270"/>
@@ -65,8 +65,8 @@
         </message>
         <message>
             <location filename="work/gui/src/batterypage.cpp" line="389"/>
-            <source>None: the battery never drained on the charger.</source>
-            <translation>Yok: pil şarjdayken hiç boşalmadı.</translation>
+            <source>No battery drop recorded on the adapter.</source>
+            <translation>Adaptör bağlıyken pil seviyesinde düşüş kaydedilmedi.</translation>
         </message>
         <message>
             <location filename="work/gui/src/batterypage.cpp" line="306"/>
@@ -39488,20 +39488,28 @@ Now: %2</source>
             <translation>Boşalan enerji</translation>
         </message>
         <message>
+            <source>Total charge drops</source>
+            <translation>Toplam şarj düşüşü</translation>
+        </message>
+        <message>
+            <source>Events on the same day may be unrelated.</source>
+            <translation>Aynı gün kaydedilen olaylar birbiriyle ilgisiz olabilir.</translation>
+        </message>
+        <message>
             <source>USB-C power now</source>
             <translation>Şu anki USB-C gücü</translation>
         </message>
         <message>
-            <source>On %1 day(s) adapter changes came with battery drain on the adapter</source>
-            <translation>%1 günde adaptör değişiklikleri adaptördeyken pil boşalmasıyla birlikte geldi</translation>
+            <source>Battery charge fell on %1 day(s) with the adapter online</source>
+            <translation>Adaptör bağlıyken %1 gün pil seviyesi düştü</translation>
         </message>
         <message>
-            <source>A weak or loosely seated adapter, or a PD contract below the laptop's need, drains the battery under load.</source>
-            <translation>Zayıf veya gevşek takılı bir adaptör ya da dizüstünün ihtiyacının altındaki bir PD sözleşmesi, yük altında pili boşaltır.</translation>
+            <source>Totals include observed drops only. The battery gauge and charge limits can affect readings. See Battery Use for times and scenes.</source>
+            <translation>Toplamlar yalnızca gözlenen düşüşleri içerir. Pil göstergesi ve şarj sınırları ölçümleri etkileyebilir. Saatleri ve sahneleri Pil Kullanımı sayfasında görebilirsiniz.</translation>
         </message>
         <message>
-            <source>Try the original adapter and cable; watch whether the contract changes under load.</source>
-            <translation>Orijinal adaptörü ve kabloyu deneyin; sözleşmenin yük altında değişip değişmediğini izleyin.</translation>
+            <source>USB-C messages or adapter changes were recorded on %1 of those days</source>
+            <translation>Bu günlerin %1 tanesinde USB-C iletileri veya adaptör değişiklikleri de kaydedildi</translation>
         </message>
         <message>
             <source>No adapter event or drain on the adapter recorded</source>
@@ -39512,8 +39520,8 @@ Now: %2</source>
             <translation>Pil sayfası bunları Centurion çalışırken kaydeder.</translation>
         </message>
         <message>
-            <source>Adapter changes and drain on the adapter did not come together</source>
-            <translation>Adaptör değişiklikleri ve adaptörde boşalma birlikte gelmedi</translation>
+            <source>No battery drop recorded on the adapter.</source>
+            <translation>Adaptör bağlıyken pil seviyesinde düşüş kaydedilmedi.</translation>
         </message>
         <message>
             <source>CPU temperature at the same package power, the oldest four weeks of the record against the newest two, beside the Cooling Test runs.</source>

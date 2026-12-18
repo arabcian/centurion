@@ -29,7 +29,8 @@ Decision decide(const Rules &rules, const std::optional<QSet<QString>> &processe
 // while plugged in. A known online charger therefore wins over any battery.
 // Optional attributes may be absent. An empty read indicates a busy EC.
 template <typename Read>
-std::optional<bool> onAc(const QStringList &entries, Read read, bool lenient = false) {
+std::optional<bool> onAc(const QStringList &entries, Read read, bool lenient = false, bool *confirmedOnline = nullptr) {
+    if (confirmedOnline) *confirmedOnline = false;
     bool charger = false, battery = false, discharging = false;
     bool supplyError = false, batteryError = false;
     for (const auto &name : entries) {
@@ -42,7 +43,10 @@ std::optional<bool> onAc(const QStringList &entries, Read read, bool lenient = f
         if (*type == QLatin1String("Mains") || *type == QLatin1String("USB")) {
             charger = true;
             const auto online = read(name + QStringLiteral("/online"));
-            if (online && *online == QLatin1String("1")) return true;
+            if (online && *online == QLatin1String("1")) {
+                if (confirmedOnline) *confirmedOnline = true;
+                return true;
+            }
             if (!online || *online != QLatin1String("0")) supplyError = true;
         } else if (*type == QLatin1String("Battery")) {
             const auto present = read(name + QStringLiteral("/present"));

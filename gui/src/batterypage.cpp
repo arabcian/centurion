@@ -45,7 +45,6 @@ static constexpr qint64 SUSPEND_SLACK_MS = 5000;      // wall clock ahead of the
 static constexpr int MAX_DAYS = 730;
 static constexpr int SAVE_EVERY = 10;                 // ticks
 static constexpr int FULL_PERCENT = 98;               // "at full charge" for the charger history
-static constexpr double MIN_DRAIN_SEC = 60;           // shorter drain stretches on the charger are noise
 static constexpr int MAX_DRAINS = 100;
 
 QString BatteryPage::file() {
@@ -148,8 +147,8 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
     root->addWidget(longLife_, 0, Qt::AlignLeft);
     drains_ = table({tr("Started"), tr("Length"), tr("Battery lost"), tr("Scene")});
     root->addWidget(drains_, 1);
-    root->addWidget(muted(tr("Stretches on the charger while the battery still drained: the adapter could not carry the load "
-                             "(a heavy scene on a small brick). The advice counts the last %1 days.").arg(batteryadvice::WINDOW_DAYS)));
+    root->addWidget(muted(tr("Battery decreases between samples with the adapter online. Duration covers the sampling interval. "
+                             "The advice uses the last %1 days.").arg(batteryadvice::WINDOW_DAYS)));
 
     usbEvents_ = table({tr("Observed"), tr("USB-C power"), tr("Battery")});
     usbEvents_->setMaximumHeight(145);
@@ -347,6 +346,7 @@ void BatteryPage::hideEvent(QHideEvent *e) {
 struct BatteryPage::HistorySample {
     sysinfo::BatteryState battery;
     std::optional<bool> ac;
+    bool confirmedOnline;
     QString scene;
     DgpuUsage::Counters gpu;
     qint64 wall, mono, suspend;
@@ -366,9 +366,10 @@ void BatteryPage::tick(bool startup) {
         if (sysinfo::sameAwakePeriod(offset, sysinfo::suspendOffsetNs())) {
             // Read the scene at acquisition, not when the job was queued.
             auto b = sysinfo::batteryState();
-            const auto ac = scenes::onAc(true);
+            bool confirmedOnline = false;
+            const auto ac = scenes::onAc(true, &confirmedOnline);
             QString scene;
-            if (b.present && b.status == QLatin1String("Discharging") && b.energyWh >= 0) {
+            if (b.present && (confirmedOnline || b.status == QLatin1String("Discharging"))) {
                 scene = scenes::activeScene();
                 if (scene.isEmpty()) scene = QStringLiteral("(no scene)");
             }
@@ -376,7 +377,7 @@ void BatteryPage::tick(bool startup) {
             // Reuse the PCI path only while it still refers to the same device.
             if (!sensorincarnation::same(QFile::encodeName(path).constData(), dev.identity))
                 path = DgpuPage::devicePath();
-            result = HistorySample{b, ac, scene, DgpuUsage::readCounters(path),
+            result = HistorySample{b, ac, confirmedOnline, scene, DgpuUsage::readCounters(path),
                                    QDateTime::currentMSecsSinceEpoch(), clock.elapsed(), offset};
         }
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, startup, result] {
@@ -393,12 +394,12 @@ void BatteryPage::tick(bool startup) {
 
 void BatteryPage::breakInterval() {
     prevValid_ = acValid_ = false;
-    closeDrain();
+    drain_ = {};
     if (usage_) usage_->breakInterval();
 }
 
 void BatteryPage::applyHistory(const HistorySample &sample, bool startup) {
-    const auto &[b, ac, scene, gpu, wall, mono, suspend] = sample;
+    const auto &[b, ac, confirmedOnline, scene, gpu, wall, mono, suspend] = sample;
     if (batterySource_ != b.source || !sysinfo::sameAwakePeriod(lastSuspend_, suspend))
         breakInterval();
     batterySource_ = b.source;
@@ -415,24 +416,14 @@ void BatteryPage::applyHistory(const HistorySample &sample, bool startup) {
 
     // Charger history: time on the charger and at full charge, and the stretches where the charger was plugged in
     // but the battery still drained. Same gap rule as the scene statistics: a suspend or a long pause ends a stretch.
-    // Only confirmed AC endpoints contribute. An unknown endpoint closes
-    // the confirmed prefix and cannot bridge two charging intervals.
+    // Keep the existing AC-time estimate. Drain requires explicit online
+    // readings at both ends, even if the time estimate used a fallback.
     const bool onAc = ac == true;
     const qint64 acDMono = mono - acMono_, acDWall = wall - acWall_;
     const bool steady = acValid_ && acDMono > 0 && acDMono <= MAX_GAP_MS && std::abs(acDWall - acDMono) < SUSPEND_SLACK_MS;
     if (onAc && steady) accountCharger(acDMono / 1000.0, b.capacity >= FULL_PERCENT);
-    const bool draining = onAc && b.present && b.status == QLatin1String("Discharging") && b.energyWh >= 0;
-    if (!draining || !steady) closeDrain();
-    if (draining) {
-        if (!drain_.open) {
-            drain_ = Drain{true, wall, 0, 0, b.energyWh, scene};
-        } else {
-            const double dWh = drain_.prevWh - b.energyWh;
-            if (dWh >= 0 && dWh < 50) drain_.wh += dWh;
-            drain_.sec += acDMono / 1000.0;
-            drain_.prevWh = b.energyWh;
-        }
-    }
+    if (confirmedOnline && b.present) trackDrain(sample, steady, acDMono);
+    else drain_ = {};
     acValid_ = onAc;
     acWall_ = wall;
     acMono_ = mono;
@@ -495,16 +486,44 @@ void BatteryPage::accountCharger(double sec, bool full) {
     ++dirty_;
 }
 
-void BatteryPage::closeDrain() {
-    if (!drain_.open) return;
-    drain_.open = false;
-    if (drain_.sec < MIN_DRAIN_SEC) return;
-    QJsonArray a = data_.value(QStringLiteral("ac_drain")).toArray();
-    a.append(QJsonObject{{"t", double(drain_.start)}, {"sec", std::round(drain_.sec)},
-                         {"wh", std::round(drain_.wh * 100) / 100}, {"scene", drain_.scene}});
-    while (a.size() > MAX_DRAINS) a.removeFirst();
-    data_[QStringLiteral("ac_drain")] = a;
-    save();
+void BatteryPage::trackDrain(const HistorySample &sample, bool steady, qint64 elapsedMs) {
+    // At a charge limit the EC may say "Not charging" for the whole game.
+    // Compare two confirmed online endpoints, independent of the status text.
+    const auto &b = sample.battery;
+    const int pct = b.capacity >= 0 && b.capacity <= 100 ? b.capacity : -1;
+    const double wh = !b.energyUsesLiveVoltage && std::isfinite(b.energyWh) ? b.energyWh : -1;
+    const int lostPct = pct >= 0 && drain_.prevPct >= 0 ? drain_.prevPct - pct : 0;
+    const double lostWh = wh >= 0 && drain_.prevWh >= 0 ? drain_.prevWh - wh : 0;
+    // Ignore counter resets, recharge and sub-resolution changes. A single
+    // interval is enough, even if the coarse one-minute timer fired early.
+    const bool loss = steady && drain_.open && lostPct >= 0 && lostPct < 50
+        && lostWh >= 0 && lostWh < 50 && (lostPct > 0 || std::round(lostWh * 1e6) >= 10000);
+    if (loss) {
+        auto rows = data_.value("ac_drain").toArray();
+        if (drain_.sec > 0) rows.removeLast();
+        drain_.sec += elapsedMs / 1000.0;
+        drain_.wh += lostWh;
+        drain_.pct += lostPct;
+        QJsonObject row{{"t", drain_.start}, {"sec", std::round(drain_.sec)}, {"scene", drain_.scene}};
+        if (drain_.wh >= 0.005) row["wh"] = std::round(drain_.wh * 100) / 100;
+        if (drain_.pct > 0) row["pct"] = drain_.pct;
+        rows.append(row);
+        while (rows.size() > MAX_DRAINS) rows.removeFirst();
+        data_["ac_drain"] = rows;
+        // HC18 reads the file even while the game is still running.
+        save();
+        if (isVisible()) refreshDrains();
+    }
+    // The scene at the start owns the preceding interval. Split at changes.
+    if (!loss || drain_.scene != sample.scene ||
+        QDateTime::fromMSecsSinceEpoch(drain_.start).date() != QDateTime::fromMSecsSinceEpoch(sample.wall).date()) {
+        drain_ = {};
+        drain_.open = wh >= 0 || pct >= 0;
+        drain_.start = sample.wall;
+        drain_.scene = sample.scene;
+    }
+    drain_.prevWh = wh;
+    drain_.prevPct = pct;
 }
 
 static batteryadvice::ChargeModes readChargeModes(const QString &file) {
@@ -643,17 +662,24 @@ void BatteryPage::refreshTables() {
     }
     healthChart_->setPoints(health, QStringLiteral(" %"));
 
+    refreshDrains();
+}
+
+void BatteryPage::refreshDrains() {
     drains_->clear();
     const QJsonArray dr = data_.value(QStringLiteral("ac_drain")).toArray();
     for (int i = dr.size() - 1; i >= 0; --i) {
         const QJsonObject o = dr.at(i).toObject();
-        drains_->addTopLevelItem(new QTreeWidgetItem({QDateTime::fromMSecsSinceEpoch(qint64(o.value(QStringLiteral("t")).toDouble())).toString(QStringLiteral("yyyy-MM-dd HH:mm")),
-                                                      sysinfo::formatMinutes(int(o.value(QStringLiteral("sec")).toDouble() / 60)),
-                                                      QStringLiteral("%1 Wh").arg(o.value(QStringLiteral("wh")).toDouble(), 0, 'f', 2),
-                                                      o.value(QStringLiteral("scene")).toString()}));
+        QStringList loss;
+        if (o["wh"].toDouble() > 0) loss << QStringLiteral("%1 Wh").arg(o["wh"].toDouble(), 0, 'f', 2);
+        if (o["pct"].toInt() > 0) loss << QStringLiteral("%1%").arg(o["pct"].toInt());
+        if (loss.isEmpty()) continue;
+        drains_->addTopLevelItem(new QTreeWidgetItem({
+            QDateTime::fromMSecsSinceEpoch(o["t"].toInteger()).toString(QStringLiteral("yyyy-MM-dd HH:mm")),
+            diagsrc::duration(o["sec"].toInteger()), loss.join(QStringLiteral(" · ")), o["scene"].toString()}));
     }
     if (!drains_->topLevelItemCount())
-        drains_->addTopLevelItem(new QTreeWidgetItem({tr("None: the battery never drained on the charger."), QString(), QString(), QString()}));
+        drains_->addTopLevelItem(new QTreeWidgetItem({tr("No battery drop recorded on the adapter."), QString(), QString(), QString()}));
 }
 
 // Charge mode is a direct firmware read, including after a successful write.

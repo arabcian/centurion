@@ -388,7 +388,7 @@ bool saveAuto(const Auto &a, QString *err) {
     return writeObject(autoFile(), {{"auto", a.enabled}, {"on_ac", a.onAc}, {"on_battery", a.onBattery}, {"paused", a.paused}, {"on_resume", a.onResume}, {"rules", rules}}, err);
 }
 
-std::optional<bool> onAc(bool lenient) {
+std::optional<bool> onAc(bool lenient, bool *confirmedOnline) {
 #ifdef CENTURION_HOME_TEST
     const QDir dir(sysinfo::testPower);
 #else
@@ -397,7 +397,7 @@ std::optional<bool> onAc(bool lenient) {
     const auto entries = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System, QDir::Name);
     return scenerules::onAc(entries, [&dir](const QString &name) {
         return pp::readText(dir.filePath(name));
-    }, lenient);
+    }, lenient, confirmedOnline);
 }
 
 static QString stateFile() {

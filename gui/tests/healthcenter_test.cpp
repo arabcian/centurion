@@ -608,6 +608,29 @@ int main(int argc, char **argv) {
     // HC10: a missing limit is saved as a language-neutral dash, not a translated word.
     CHECK(hc::limitsDiff(QJsonObject{}, QJsonObject{{"pl1", 45}}) == QStringList{QStringLiteral("pl1: — → 45")});
 
+    // HC18 uses BatteryPage's millisecond timestamps and works with a barrel
+    // adapter, even if there was no USB-C activity on the day of the drop.
+    {
+        hc::Sources s;
+        s.root = root;
+        s.now = now;
+        const QJsonObject old{{"t", now * 1000 - 150000}, {"sec", 60}, {"wh", 0.25}};
+        const QJsonObject percent{{"t", now * 1000 - 60000}, {"sec", 59}, {"pct", 5}};
+        s.stores["battery"] = QJsonObject{{"ac_drain", QJsonArray{old, percent}}};
+        const auto r = hc::report("HC18", s);
+        CHECK(r.tables.first().rows.size() == 1);
+        const auto row = r.tables.first().rows.first();
+        CHECK(row.first() == "2026-12-01" && row.contains("0.25 Wh") && row.contains("5%"));
+        CHECK(has(r, Level::Review, "Battery charge fell"));
+        s.kernel.append(line(now, bootA, 1, "info", "power", "USB-C PD contract"));
+        const auto together = hc::report("HC18", s);
+        CHECK(together.tables.first().rows.size() == 1 && has(together, Level::Info, "adapter changes"));
+        s.stores["battery"] = QJsonObject{{"ac_drain", QJsonArray{percent}}};
+        const auto onlyPct = hc::report("HC18", s);
+        CHECK(onlyPct.tables.first().rows.first().contains("5%"));
+        CHECK(!onlyPct.toText().contains("0.00 Wh"));
+    }
+
     // HC17: power-profiles-daemon beside Centurion is a lead (Info), TLP a finding (Review).
     {
         put(root, QStringLiteral("/proc/4242/comm"), "power-profiles-\n");

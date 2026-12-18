@@ -108,7 +108,8 @@ QStringList runningRuleProcesses();
 /// the battery scene for a moment while a scene was being applied.
 /// `lenient` = read errors count as "offline" again (the engine falls back to
 /// this only after the source has been unreadable for a long time).
-std::optional<bool> onAc(bool lenient = false);
+/// confirmedOnline excludes the fallback inferred from battery status alone.
+std::optional<bool> onAc(bool lenient = false, bool *confirmedOnline = nullptr);
 
 /// Shared with centurion-gamemode ($XDG_RUNTIME_DIR/centurion/scene.json):
 /// the active scene, whoever applied it, and the game-launch bookkeeping.

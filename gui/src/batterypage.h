@@ -9,10 +9,9 @@
 //   "capacity": [{"d", "full", "design", "cycles"}]   one entry per day the app ran
 //   "ac_days":  {"YYYY-MM-DD": {"ac", "full"}}       seconds on the charger, and of those at full charge
 //                                                    (kept for batteryadvice::KEEP_DAYS days)
-//   "ac_drain": [{"t", "sec", "wh", "scene"}]        stretches on the charger where the battery still drained:
-//                                                    the adapter could not carry the load (newest 100)
-// One sysfs read per minute (status); on battery a few more. Intervals that span a suspend are not
-// counted here (sleep drain is on the Sleep page). The advice rules are in batteryadvice.h.
+//   "ac_drain": newest 100 loss intervals on confirmed AC. t is localizable epoch ms,
+//               sec is sampled time, wh and pct (percentage points) are optional.
+// Minute samples exclude sleep (see the Sleep page). Advice rules live in batteryadvice.h.
 #include "sensorincarnation.h"
 #include "historywriter.h"
 #include <QElapsedTimer>
@@ -48,11 +47,12 @@ private:
 #ifdef CENTURION_HOME_TEST
     friend struct BatteryHistoryTest;
 #endif
-    // One stretch on the charger while the battery drained (ac_drain).
+    // An online baseline. Once sec > 0 the last ac_drain row tracks this run.
     struct Drain {
         bool open = false;
         qint64 start = 0;      // wall clock, ms
-        double sec = 0, wh = 0, prevWh = 0;
+        double sec = 0, wh = 0, prevWh = -1;
+        int pct = 0, prevPct = -1;
         QString scene;
     };
 
@@ -70,7 +70,8 @@ private:
     QTreeWidget *usbEvents_;
     void sampleCapacity(const sysinfo::BatteryState &battery);
     void accountCharger(double sec, bool full);
-    void closeDrain();
+    void trackDrain(const HistorySample &sample, bool steady, qint64 elapsedMs);
+    void refreshDrains();
     void setLongLife();
     void resetScenes();
     void save();

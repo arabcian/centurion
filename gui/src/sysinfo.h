@@ -120,6 +120,7 @@ struct BatteryState {
     double energyWh = -1, fullWh = -1, designWh = -1;
     int cycles = -1;
     std::optional<sensorincarnation::Identity> source{}; // direct reads, for interval accounting
+    bool energyUsesLiveVoltage = false; // Voltage sag alone can change the estimate.
     /// Minutes until empty (discharging) or full (charging) at the current rate; -1 = unknown.
     int minutesLeft() const;
 };

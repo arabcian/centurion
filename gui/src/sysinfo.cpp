@@ -626,13 +626,17 @@ static BatteryState batteryStateAt(const QString &p) {
     if (auto c = rdInt(p + "/cycle_count"); c && *c > 0) b.cycles = int(*c);
     const auto uv = rdInt(p + "/voltage_now");
     auto vmin = rdInt(p + "/voltage_min_design");
+    const bool liveVoltage = !vmin;
     if (!vmin) vmin = uv;
-    auto wh = [&](const char *e, const char *c, std::optional<long long> volt) -> double {
+    auto wh = [&](const char *e, const char *c, std::optional<long long> volt, bool *estimated = nullptr) -> double {
         if (auto x = rdInt(p + '/' + QLatin1String(e)); x && *x >= 0) return *x / 1e6;
-        if (auto x = rdInt(p + '/' + QLatin1String(c)); x && *x >= 0 && volt && *volt > 0) return *x / 1e6 * (*volt / 1e6);
+        if (auto x = rdInt(p + '/' + QLatin1String(c)); x && *x >= 0 && volt && *volt > 0) {
+            if (estimated) *estimated = liveVoltage;
+            return *x / 1e6 * (*volt / 1e6);
+        }
         return -1;
     };
-    b.energyWh = wh("energy_now", "charge_now", vmin);
+    b.energyWh = wh("energy_now", "charge_now", vmin, &b.energyUsesLiveVoltage);
     b.fullWh = wh("energy_full", "charge_full", vmin);
     b.designWh = wh("energy_full_design", "charge_full_design", vmin);
     if (auto pw = rdInt(p + "/power_now"); pw && *pw > 0) b.powerW = *pw / 1e6;
