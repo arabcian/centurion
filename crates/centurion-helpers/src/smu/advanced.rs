@@ -1,5 +1,5 @@
 //! Family-specific RSMU and MP1 operations. Protocol reference: brauliobo/zensmu
-//! aca7428, hw/profiles and ops/{co,shaper,pbo}. Never accept user opcodes.
+//! a634ccf, hw/profiles and ops/{co,shaper,pbo}. Never accept user opcodes.
 use super::*;
 use serde::{Deserialize,Serialize};
 
@@ -11,18 +11,6 @@ pub enum Setting { Shaper([[i8;3];5]), Igpu(i16), Fmax(u32),
 }
 
 fn mobile(name:&str)->bool { matches!(name,"stapm"|"fast"|"slow") }
-
-fn mobile_mailbox()->Result<DriverMb,String> {
-    let spec=host_spec()?;
-    if !matches!(spec.family,Family::Rembrandt|Family::Phoenix|Family::HawkPoint|
-        Family::StrixPoint|Family::KrackanPoint|Family::StrixHalo) {
-        return Err("No mobile DPTC profile on this CPU".into());
-    }
-    let mb=DriverMb::open(spec,DriverMailbox::Mp1)?;
-    if !matches!(mb.link,DriverLink::Atomic(_)) {return Err("Atomic MP1 required".into())}
-    mb.selftest()?;
-    Ok(mb)
-}
 
 // Family::FireRange covers CPUID 1Ah/44h shared with Granite Ridge.
 // A desktop command table must never be selected just by the PM buffer length.
@@ -48,19 +36,21 @@ fn supports(f:Family,name:&str,desktop:bool)->bool {
         "shaper"=>f==Family::FireRange,
         "igpu"=>true,
         "ppt"|"tdc"|"edc"|"tctl"|"fmax"|"scalar"|"factory"=>range,
-        "stapm"|"fast"|"slow"=>!range && f!=Family::Cezanne && !desktop,
+        "stapm"|"fast"|"slow"=>!desktop && !matches!(f,Family::FireRange|Family::Cezanne),
         _=>false,
     }
 }
 
-// The mobile chiplet SKUs use the same command table as Raphael/Granite
-// in ZenSMU 9e24849. Do not confuse APUs or desktop SKUs with these laptops.
+// CPUID alone cannot distinguish mobile chiplets from the desktop dies.
 fn mobile_chiplet(f:Family, brand:&str)->bool {
-    let prefix=match f {Family::DragonRange=>"7",Family::FireRange=>"9",_=>return false};
     brand.split_whitespace().any(|word| {
         let sku=word.strip_suffix("HX3D").or_else(||word.strip_suffix("HX"));
-        sku.is_some_and(|sku| sku.len()==4 && sku.starts_with(prefix)
-            && sku.bytes().all(|b|b.is_ascii_digit()))
+        sku.is_some_and(|id| id.len()==4 && id.bytes().all(|b|b.is_ascii_digit())
+            && match f {
+                Family::DragonRange => id.starts_with('7') || id.starts_with('8'),
+                Family::FireRange => id.starts_with('9'),
+                _=>false,
+            })
     })
 }
 fn host_mobile_chiplet(f:Family)->bool {
@@ -68,33 +58,49 @@ fn host_mobile_chiplet(f:Family)->bool {
     let brand=info.lines().find_map(|l|l.strip_prefix("model name")?.split_once(':').map(|p|p.1)).unwrap_or("");
     mobile_chiplet(f,brand)
 }
-fn fire_pm_version(desktop:bool,version:Option<u32>)->bool {
-    if desktop {matches!(version,Some(0x0062_0105|0x0062_0205))}
-    else {matches!(version,Some(0x0062_0105|0x0062_0205|0x0062_1101|0x0062_1102|0x0062_1201|0x0062_1202))}
-}
-fn platform_ready(f:Family)->bool {
-    let info=crate::pmtable::diagnostics();
-    if info["driver_codename"].as_u64()!=Some(driver_codename(f) as u64) ||
-        !info["pm_table_min_bytes"].is_number() {return false}
-    if f!=Family::FireRange {return true}
-    let desktop=granite();
-    (desktop || host_mobile_chiplet(f) || crate::machine::verified_firmware())
-        && fire_pm_version(desktop,crate::pmtable::read_version())
+fn hx_version(f: Family, version: u32) -> bool {
+    match f {
+        Family::DragonRange => matches!(version,0x0054_0108|0x0054_0208),
+        Family::FireRange => matches!(version,0x0062_0105|0x0062_0205|0x0062_1101|0x0062_1102|0x0062_1201|0x0062_1202),
+        _ => false,
+    }
 }
 
-fn mailbox(name:&str,writing:bool)->Result<DriverMb,String> {
+fn platform_ready(f:Family)->bool {
+    let info=crate::pmtable::diagnostics();
+    let id=driver_codename(f);
+    if info["driver_codename"].as_u64()!=Some(id as u64) ||
+        !info["pm_table_min_bytes"].is_number() {return false}
+    let Some(version)=crate::pmtable::read_version() else {return false};
+    if host_mobile_chiplet(f) {
+        return hx_version(f,version) && crate::pmtable::exact_layout(id,version);
+    }
+    f!=Family::FireRange || (granite() && matches!(version,0x0062_0105|0x0062_0205))
+        || (crate::machine::verified_firmware() && version==0x0062_1202)
+}
+
+// ZenSMU dragon_range_capabilities: PPT and Fast PPT are the same
+// control. Never replay a rejected operation on an alternate mailbox.
+fn dragon_power(name:&str)->Option<u32> {
+    match name {
+        "ppt"|"fast"=>Some(0x3e),
+        "stapm"=>Some(0x4f),
+        "slow"=>Some(0x5f),
+        _=>None,
+    }
+}
+
+fn mailbox(name:&str)->Result<DriverMb,String> {
     let spec=host_spec()?;
-    if !supports(spec.family,name,granite()) || !platform_ready(spec.family) {
+    let dragon=spec.family==Family::DragonRange;
+    if !supports(spec.family,name,granite()) || !platform_ready(spec.family)
+        || (dragon && mobile(name) && !host_mobile_chiplet(spec.family)) {
         return Err("No matching CPU, driver and PM layout for this operation".into())
     }
-    if mobile(name) {return mobile_mailbox()}
-    // Dragon Range PPT is MP1-only. Other PBO alternatives are selected only
-    // after an explicit unknown-command response (see pbo_command).
-    let kind=if writing && spec.family==Family::DragonRange && name=="ppt" {
-        DriverMailbox::Mp1
-    } else {DriverMailbox::Rsmu};
+    let use_mp1=mobile(name) || (dragon && name=="ppt");
+    let kind=if use_mp1 {DriverMailbox::Mp1} else {DriverMailbox::Rsmu};
     let mb=DriverMb::open(spec,kind)?;
-    if !matches!(mb.link,DriverLink::Atomic(_)) {return Err("Atomic ryzen_smu ioctl required".into())}
+    if !matches!(mb.link,DriverLink::Atomic(_)) {return Err("Atomic /dev/ryzen_smu ioctl required (ryzen_smu 0.3 or newer)".into())}
     mb.selftest()?;
     Ok(mb)
 }
@@ -103,29 +109,39 @@ pub fn inventory()->serde_json::Value {
     use serde_json::json;
     let Ok(spec)=host_spec() else {return json!({"supported":false})};
     let desktop=granite();
-    let ready=crate::machine::check().is_ok() && platform_ready(spec.family)
+    let hx=host_mobile_chiplet(spec.family);
+    let ready=crate::machine::check().is_ok() && kmod_usable() && platform_ready(spec.family)
         && std::path::Path::new("/dev/ryzen_smu").exists();
     let apu=integrated_display_present();
     let mut features=serde_json::Map::<String,serde_json::Value>::new();
     for name in ["shaper","igpu","ppt","tdc","edc","tctl","scalar","fmax","stapm","fast","slow"] {
-        let mapped=supports(spec.family,name,desktop) && (name!="igpu" || apu);
+        let mapped=supports(spec.family,name,desktop) && (name!="igpu" || apu)
+            && (spec.family!=Family::DragonRange || !mobile(name) || hx);
         features.insert(name.into(),json!({"mapped":mapped,"probe_allowed":ready && mapped,
-            "write_profile":ready && mapped && qualified_name(name),
-            "experimental_chiplet":ready && mapped && chiplet_trial(name)}));
+            "write_profile":ready && mapped && (hx || manual_profile(name)),
+            "experimental_chiplet":ready && mapped && hx}));
     }
     json!({"family":if desktop {"Granite Ridge"} else {spec.name},"cpuid":cpu_ids(),
         "driver":crate::pmtable::diagnostics(),"features":features,"atomic_node":std::path::Path::new("/dev/ryzen_smu").exists()})
 }
 
-fn command(mb:&DriverMb, selector:u32, arg:u32) -> Result<[u32;6],String> {
+fn transaction(mb:&DriverMb, selector:u32, arg:u32) -> Result<DriverTransaction,String> {
     let DriverLink::Atomic(dev) = &mb.link else { return Err("Atomic driver required".into()) };
     let _guard = lock_bounded(&mb.lock)?;
     let mut tx = DriverTransaction {kind: mb.mailbox as u32, selector, status:0,args:[arg,0,0,0,0,0]};
     if unsafe { libc::ioctl(dev.as_raw_fd(),SMU_TRANSACTION,&mut tx) } != 0 {
         return Err(io::Error::last_os_error().to_string());
     }
+    Ok(tx)
+}
+
+fn response(tx: DriverTransaction) -> Result<[u32;6],String> {
     if tx.status != RSP_OK { return Err(format!("SMU rejected operation ({:#x})",tx.status)); }
     Ok(tx.args)
+}
+
+fn command(mb:&DriverMb, selector:u32, arg:u32) -> Result<[u32;6],String> {
+    response(transaction(mb,selector,arg)?)
 }
 
 // ZenSMU's Raphael/Granite profile defines explicit MP1 alternatives.
@@ -137,23 +153,21 @@ fn pbo_mp1_alternative(name:&str)->Option<u32> {
         "tctl"=>Some(0x3f),"scalar"=>Some(0x2f),_=>None}
 }
 fn pbo_command(mb:&DriverMb,name:&str,opcode:u32,arg:u32)->Result<(),String> {
-    match command(mb,opcode,arg) {
-        Ok(_)=>Ok(()),
-        Err(error) if error=="SMU rejected operation (0xfe)"
-            && matches!(mb.mailbox,DriverMailbox::Rsmu)
-            && chiplet_trial(name) && pbo_mp1_alternative(name).is_some() => {
+    let tx=transaction(mb,opcode,arg)?;
+    if tx.status==0xfe && matches!(mb.mailbox,DriverMailbox::Rsmu) && chiplet_trial(name) {
+        if let Some(op)=pbo_mp1_alternative(name) {
             let alternate=DriverMb::open(host_spec()?,DriverMailbox::Mp1)?;
             if !matches!(alternate.link,DriverLink::Atomic(_)) {return Err("Atomic MP1 required".into())}
             alternate.selftest()?;
-            command(&alternate,pbo_mp1_alternative(name).unwrap(),arg).map(|_|())
-        },
-        Err(error)=>Err(error),
+            return command(&alternate,op,arg).map(|_|());
+        }
     }
+    response(tx).map(|_|())
 }
 
 // Fused values are informational. Never use them as a rollback target.
 pub fn factory_limits()->Result<serde_json::Value,String> {
-    let mb=mailbox("factory",false)?;
+    let mb=mailbox("factory")?;
     let read=|op|command(&mb,op,0).ok().map(|w|w[0]);
     let fused=|op|read(op).map(|v|if v>=1000 {v as f64/1000.0} else {v as f64})
         .filter(|v|(1.0..=600.0).contains(v));
@@ -204,16 +218,18 @@ pub(crate) fn is_apu_display(path:&str, vendor:&str, class:&str) -> bool {
 fn chiplet_trial(name:&str)->bool {
     let Ok(spec)=host_spec() else {return false};
     host_mobile_chiplet(spec.family) && supports(spec.family,name,false) && name!="factory"
+        && (name!="igpu" || integrated_display_present())
         && crate::machine::check().is_ok() && platform_ready(spec.family)
         && kmod_usable() && std::path::Path::new("/dev/ryzen_smu").exists()
 }
 
-pub fn mobile_pbo_profile()->bool {chiplet_trial("ppt")}
+
 
 fn qualified_name(name:&str)->bool {
-        if chiplet_trial(name) {return true}
-        if crate::machine::check().is_err() {return false}
+    chiplet_trial(name) || (crate::machine::check().is_ok() && manual_profile(name))
+}
 
+fn manual_profile(name:&str)->bool {
         let bios=std::fs::read_to_string("/sys/class/dmi/id/bios_version").unwrap_or_default();
         let fw=std::fs::read_to_string(format!("{KMOD_DIR}/version")).unwrap_or_default();
         let Some((family,model))=cpu_ids() else {return false};
@@ -239,13 +255,13 @@ impl Setting {
             Self::Fmax(v)=>(1000..=6500).contains(v),
             Self::Ppt(v)=>(10..=250).contains(v),
             Self::Tdc(v)|Self::Edc(v)=>(5..=400).contains(v),
-            Self::Tctl(v)=>(50..=95).contains(v),
+            Self::Tctl(v)=>(50..=105).contains(v),
             Self::Scalar(v)=>(1..=10).contains(v),
             Self::Stapm(v)|Self::Slow(v)|Self::Fast(v)=>(5..=200).contains(v),
         }
     }
     pub fn allowed(&self, baseline:&Self) -> bool {
-        if !self.valid() || !baseline.valid() {return false}
+        if !self.valid() || !baseline.valid() || matches!(self,Self::Tctl(96..)) {return false}
         match (self,baseline) {
             (Self::Shaper(a),Self::Shaper(b))=>a.iter().flatten().zip(b.iter().flatten())
                 .all(|(&v,&old)| v == old || ((-20..=0).contains(&v) && v.abs_diff(old)<=5)),
@@ -267,45 +283,57 @@ impl Setting {
     }
     fn allowed_for(&self,baseline:&Self,chiplet:bool)->bool {
         if !chiplet {return self.allowed(baseline)}
-        if !self.valid() || !baseline.valid() {return false}
+        if !self.valid() || !baseline.valid() || self.name()!=baseline.name() {return false}
         match (self,baseline) {
             (Self::Shaper(a),Self::Shaper(b))=>a.iter().flatten().zip(b.iter().flatten())
                 .all(|(&v,&old)| v==old || ((-35..=20).contains(&v) && v.abs_diff(old)<=5)),
-            (Self::Igpu(v),Self::Igpu(old))=>v.abs_diff(*old)<=5,
-            (Self::Fmax(v),Self::Fmax(old))=>v.abs_diff(*old)<=200,
-            (Self::Ppt(v),Self::Ppt(old))|(Self::Tdc(v),Self::Tdc(old))|
-            (Self::Edc(v),Self::Edc(old))|(Self::Tctl(v),Self::Tctl(old))=>
-                v.abs_diff(*old)<=5 && v.abs_diff(*old)*10<=*old,
-            (Self::Scalar(v),Self::Scalar(old))=>v.abs_diff(*old)<=1,
-            _=>false,
+            _=>matches!((self.scalar(),baseline.bounds(true)),(Some(v),Some((lo,hi))) if (lo..=hi).contains(&v)),
         }
     }
-    /// Exact scalar editor range derived from the same validator used by the helper.
+
+    // Send the same window to Qt that the privileged helper enforces.
     pub fn trial_bounds(&self)->Option<(i64,i64)> {
-        let chiplet=self.experimental_chiplet();
-        let value=self.scalar()?;
-        let candidate=|v:i64| match self {
-            Self::Igpu(_)=>Self::Igpu(v as i16),Self::Fmax(_)=>Self::Fmax(v as u32),
-            Self::Ppt(_)=>Self::Ppt(v as u32),Self::Tdc(_)=>Self::Tdc(v as u32),
-            Self::Edc(_)=>Self::Edc(v as u32),Self::Tctl(_)=>Self::Tctl(v as u32),
-            Self::Scalar(_)=>Self::Scalar(v as u32),Self::Stapm(_)=>Self::Stapm(v as u32),
-            Self::Fast(_)=>Self::Fast(v as u32),Self::Slow(_)=>Self::Slow(v as u32),
-            Self::Shaper(_)=>unreachable!(),
+        let hx=self.experimental_chiplet();
+        let (lo,hi)=self.bounds(hx)?;
+        if !hx {return Some((lo,hi))}
+        let dragon=host_spec().ok()?.family==Family::DragonRange;
+        self.related_window(lo,hi,dragon,|key|limit(key).ok().map(i64::from))
+    }
+    fn related_window(&self,lo:i64,hi:i64,dragon:bool,read:impl Fn(&str)->Option<i64>)->Option<(i64,i64)> {
+        let (min,max)=match self {
+            Self::Ppt(_) if dragon => (lo.max(read("PPT slow")?),hi),
+            Self::Fast(_) => (lo.max(read("PPT slow")?),hi),
+            Self::Slow(_) => (lo.max(read("STAPM")?),hi.min(read(if dragon {"PPT"} else {"PPT fast"})?)),
+            Self::Stapm(_) => (lo,hi.min(read("PPT slow")?)),
+            Self::Edc(_) => (lo.max(read("TDC")?),hi),
+            Self::Tdc(_) => (lo,hi.min(read("EDC")?)),
+            _=>(lo,hi),
         };
-        let mut min=value;
-        let mut max=value;
-        for n in (value-300).max(-30)..=value+300 {
-            if n<0 && !matches!(self,Self::Igpu(_)) {continue}
-            if candidate(n).allowed_for(self,chiplet) {min=min.min(n);max=max.max(n)}
-        }
-        Some((min,max))
+        (min<=max).then_some((min,max))
+    }
+    fn bounds(&self,hx:bool)->Option<(i64,i64)> {
+        let n=self.scalar()?;
+        let (floor,ceiling,step)=match self {
+            Self::Igpu(_)=>return Some(if hx {((n-5).max(-30),(n+5).min(20))}
+                else {((n-5).max(-15).min(n),(n+5).min(0).max(n))}),
+            Self::Fmax(_)=>(1000,6500,if hx {200} else {300}),
+            Self::Ppt(_)=>(10,250,5.min(n/10)),
+            Self::Fast(_)|Self::Slow(_)|Self::Stapm(_)=>(5,200,5.min(n/10)),
+            Self::Tdc(_)|Self::Edc(_)=>(5,400,5.min(n/10)),
+            // Some laptops ship a 100 C limit. Preserve it for rollback,
+            // never use a high factory value to authorize an increase.
+            Self::Tctl(_)=>(50,n.max(95),5.min(n/10)),
+            Self::Scalar(_)=>(1,10,1),
+            Self::Shaper(_)=>return None,
+        };
+        Some(((n-step).max(floor),if hx {(n+step).min(ceiling)} else {n}))
     }
     pub fn read(name:&str)->Result<Self,String> {
-        let mb=mailbox(name,false)?;
+        let mb=mailbox(name)?;
         let value=match name {
             "ppt"=>Self::Ppt(limit("PPT")?), "tdc"=>Self::Tdc(limit("TDC")?),
             "edc"=>Self::Edc(limit("EDC")?), "tctl"=>Self::Tctl(limit("THM")?),
-            "stapm"=>Self::Stapm(limit("STAPM")?), "fast"=>Self::Fast(limit("PPT fast")?),
+            "stapm"=>Self::Stapm(limit("STAPM")?), "fast"=>Self::Fast(limit(if host_spec()?.family==Family::DragonRange {"PPT"} else {"PPT fast"})?),
             "slow"=>Self::Slow(limit("PPT slow")?),
             "scalar"=>{
                 let scalar=f32::from_bits(command(&mb,0x6d,0)?[0]);
@@ -330,20 +358,15 @@ impl Setting {
         };
         if value.valid() {Ok(value)} else {Err("Invalid RSMU readback".into())}
     }
-    // Root-owned per-feature qualification, independent from support for ordinary CO.
+    // Runtime HX detection and manual profiles are independent of ordinary CO.
     pub fn qualified(&self)->bool {
         qualified_name(self.name())
     }
     pub fn check_related_limits(&self)->Result<(),String> {
-        let ok=match self {
-            Self::Fast(v)=>*v>=limit("PPT slow")?,
-            Self::Slow(v)=>*v>=limit("STAPM")? && *v<=limit("PPT fast")?,
-            Self::Stapm(v)=>*v<=limit("PPT slow")?,
-            Self::Edc(v)=>*v>=limit("TDC")?,
-            Self::Tdc(v)=>*v<=limit("EDC")?,
-            _=>true,
-        };
-        if ok {Ok(())} else {Err("Limit would cross another active limit".into())}
+        let Some(n)=self.scalar() else {return Ok(())};
+        let dragon=host_spec()?.family==Family::DragonRange && host_mobile_chiplet(Family::DragonRange);
+        self.related_window(n,n,dragon,|key|limit(key).ok().map(i64::from))
+            .map(|_|()).ok_or_else(||"Related limit missing or target crosses an active limit".into())
     }
     // After an interrupted row write, each row must be ours or the original.
     pub fn owns(&self,original:&Self,live:&Self)->bool {
@@ -375,7 +398,7 @@ impl Setting {
     }
     pub fn preflight_write(&self)->Result<(),String> {
         if !self.valid() || !self.qualified() {return Err("Invalid or unavailable advanced write".into())}
-        mailbox(self.name(),true).map(|_|())
+        mailbox(self.name()).map(|_|())
     }
     pub fn write(&self)->Result<(),String> {
         self.check_related_limits()?;
@@ -387,7 +410,14 @@ impl Setting {
     fn send(&self, restoring:bool)->Result<(),String> {
         if !self.valid() {return Err("Invalid advanced value".into());}
         if !restoring && !self.qualified() {return Err("Qualification missing".into())}
-        let mb=mailbox(self.name(),true)?;
+        let mb=mailbox(self.name())?;
+        if host_spec()?.family==Family::DragonRange {
+            if let Some(op)=dragon_power(self.name()) {
+                if !matches!(mb.mailbox,DriverMailbox::Mp1) {return Err("Dragon power requires MP1".into())}
+                let watts=self.scalar().ok_or("Missing power target")? as u32;
+                return command(&mb,op,watts*1000).map(|_|());
+            }
+        }
         let mut failure = None;
         match self {
             Self::Shaper(rows)=>for (i,&[a,b,c]) in rows.iter().enumerate() {
@@ -398,7 +428,7 @@ impl Setting {
                 }
             },
             Self::Igpu(v)=>{command(&mb,igpu_ops(host_spec()?.family).1,*v as u16 as u32)?;},
-            Self::Ppt(v)=>{pbo_command(&mb,"ppt",if matches!(mb.mailbox,DriverMailbox::Mp1) {0x3e} else {0x56},*v*1000)?;},
+            Self::Ppt(v)=>{pbo_command(&mb,"ppt",0x56,*v*1000)?;},
             Self::Tdc(v)=>{pbo_command(&mb,"tdc",0x57,*v*1000)?;},
             Self::Edc(v)=>{pbo_command(&mb,"edc",0x58,*v*1000)?;},
             Self::Tctl(v)=>{pbo_command(&mb,"tctl",0x59,*v)?;},
@@ -583,7 +613,7 @@ mod review_ada3751 {
                     assert_eq!(supports(f, n, desktop), range, "{f:?} {n}");
                 }
                 for n in ["stapm","fast","slow"] {
-                    assert_eq!(supports(f, n, desktop), !range && f != Cezanne && !desktop, "{f:?} {n}");
+                    assert_eq!(supports(f, n, desktop), !matches!(f,FireRange|Cezanne) && !desktop, "{f:?} {n}");
                 }
                 for n in ["", "co", "AM02", "raw", "ppt "] { assert!(!supports(f, n, desktop), "{f:?} {n:?}"); }
             }
@@ -616,10 +646,36 @@ mod range_unlock_tests {
         assert!(!mobile_chiplet(Family::FireRange,"AMD Ryzen 9 9950X3D"));
         assert!(!mobile_chiplet(Family::StrixPoint,"AMD Ryzen 9 9955HX3D"));
         for v in [0x0062_1101,0x0062_1102,0x0062_1201,0x0062_1202] {
-            assert!(fire_pm_version(false,Some(v)));
-            assert!(!fire_pm_version(true,Some(v)));
+            assert!(hx_version(Family::FireRange,v));
+            assert!(!hx_version(Family::DragonRange,v));
         }
-        assert!(!fire_pm_version(false,Some(0x0062_9999)));
+        assert!(!hx_version(Family::FireRange,0x0062_9999));
+    }
+    #[test]
+    fn dragon_power_window_respects_neighbours() {
+        let read=|name:&str|match name {"STAPM"=>Some(64),"PPT slow"=>Some(65),"PPT"=>Some(66),_=>None};
+        assert_eq!(Slow(65).related_window(60,70,true,read),Some((64,66)));
+        assert_eq!(Stapm(64).related_window(66,66,true,read),None);
+        assert_eq!(Ppt(66).related_window(61,71,true,read),Some((65,71)));
+        assert_eq!(Ppt(66).related_window(61,71,false,read),Some((61,71)));
+        assert_eq!(Slow(65).related_window(60,70,true,|_|None),None);
+    }
+    #[test]
+    fn dragon_power_uses_only_fl1_routes() {
+        assert!(mobile_chiplet(Family::DragonRange,"AMD Ryzen 9 8940HX"));
+        assert!(!mobile_chiplet(Family::DragonRange,"AMD Ryzen 9 7950X"));
+        assert!(hx_version(Family::DragonRange,0x0054_0208));
+        assert!(hx_version(Family::DragonRange,0x0054_0108));
+        assert!(!hx_version(Family::DragonRange,0x0054_0004));
+        for (name,op) in [("fast",0x3e),("ppt",0x3e),("slow",0x5f),("stapm",0x4f)] {
+            assert_eq!(dragon_power(name),Some(op));
+        }
+        assert_eq!(dragon_power("tdc"),None);
+        assert_eq!(Slow(65).bounds(true),Some((60,70)));
+        assert!(Stapm(55).allowed_for(&Stapm(50),true));
+        assert!(!Stapm(56).allowed_for(&Stapm(50),true));
+        assert_eq!(Tctl(100).bounds(true),Some((95,100)));
+        assert_eq!(Tctl(89).bounds(true),Some((84,94)));
     }
     #[test]
     fn mp1_alternatives_match_zensmu() {

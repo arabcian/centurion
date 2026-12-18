@@ -1,7 +1,7 @@
 # Advanced Ryzen trials
 
 The 5 × 3 editor stores a local draft. Read live replaces it. Mobile Ryzen
-7000 HX/HX3D (Dragon Range, CPUID 19h/61h) and 9000 HX/HX3D (Fire Range,
+7000/8000 HX/HX3D (Dragon Range, CPUID 19h/61h) and 9000 HX/HX3D (Fire Range,
 CPUID 1Ah/44h or 47h) now have an experimental native write candidate.
 It requires a supported Lenovo identity, matching driver codename, known
 version-specific PM layout, atomic ryzen_smu ioctls and successful live
@@ -11,7 +11,7 @@ for PBO limit baselines. A BIOS rejection remains a rejection.
 The iGPU check requires the AMD display function directly behind the
 internal 00:08.x bridge. A discrete card or eGPU does not count.
 
-Protocol reference: [ZenSMU aca7428](https://github.com/brauliobo/zensmu/tree/aca7428).
+Protocol reference: [ZenSMU a634ccfb310a36cdc338f2e00647e6e724a7965a](https://github.com/brauliobo/zensmu/tree/a634ccfb310a36cdc338f2e00647e6e724a7965a).
 These commands are experimental. The shared 0x994 table length does not
 establish sensor compatibility. Centurion keeps its version-specific Fire
 Range decoder. Do not interpret 0x5B4 using the 0x00620205 map.
@@ -29,10 +29,11 @@ alternative is tried only on an explicit RSMU unknown-command response
 (0xFE), never after timeout, I/O failure or ambiguous firmware status. Other CPUs keep
 the previous root-controlled /etc/centurion/verified-rsmu qualification.
 
-The bootstrap limits for the mobile chiplet profile are bidirectional:
-PPT, TDC, EDC and Tctl at most five units and 10% per trial; Fmax at most
-200 MHz; Scalar one whole step; iGPU CO and Shaper at most five points
-per cell, subject to absolute bounds. The UI derives scalar ranges from the
+The mobile profile supports bounded changes in both directions.
+PPT, STAPM, slow PPT, TDC, EDC and Tctl can change by at most five
+units and 10% per trial. Tctl increases stop at 95 °C. Factory limits
+up to 105 °C can be read and restored. Fmax can change by 200 MHz,
+Scalar by one whole step, and iGPU CO and Shaper by five points per cell. The UI derives scalar ranges from the
 helper validator. Unchanged values are not writes. The older manually
 qualified profile retains its previous reduction-only policy. PM baselines
 accept a one-f32-ULP representation error (the captured 108.0000076 A TDC)
@@ -41,9 +42,29 @@ they are not rollback targets.
 
 The PBO capability report additionally queries the fused APU slow limit,
 sustained TDP/TjMax, overclockable, EXPO and LN2 flags using ZenSMU
-9e24849's AM5 command table. Rejected or implausible values are unknown.
+a634ccf's AM5 command table. Rejected or implausible values are unknown.
 No PBO enable switch or additional slow-PPT write is invented when the
 mobile firmware's protocol/readback is unverified.
+
+## Using the HX controls
+
+Open **Ryzen Curve → Curve Shaper / PBO / DPTC**, select an item and click
+**Read live**. Check the displayed range, unlock hardware controls and use
+**Test for 30 s**. **Revert now** restores the original value. **Keep live
+setting** requires a successful verified trial, a fresh check of the live
+target and a matching unexpired journal. It does not write the BIOS.
+
+Dragon Range FL1 requires driver ID 20 and PM 0x00540108 (0x6BC bytes)
+or 0x00540208 (0x8D0 bytes). The fast PPT control has one entry because
+PPT and fast PPT share a register. STAPM, fast PPT and slow PPT use
+MP1 commands 0x4F, 0x3E and 0x5F with milliwatt payloads. Readback uses
+the PM limits at 0x00, 0x08 and 0x10. The helper checks STAPM ≤ slow PPT
+≤ fast PPT before a change. APU slow at 0x18 is informational. No time
+constant is written without a readable rollback value.
+
+Fire Range uses driver ID 23. Its 0x00621202 capture supports additional
+read-only power readings. It keeps the Zen 5 Curve Shaper and PBO routes.
+It never receives Dragon Range STAPM or slow PPT commands.
 
 ## Mobile and ACPI
 
@@ -91,7 +112,7 @@ Unknown firmware never inherits authorization from a similar BIOS string.
 | --- | --- |
 | Fire Range | Recognised mobile HX/HX3D family, PBO, Shaper and integrated GPU where present |
 | Granite Ridge | Selected 9000 desktop SKUs with CPUID 1Ah/44h and PM 00620105 or 00620205. Shaper, PBO and integrated GPU where present |
-| Dragon Range | PBO including MP1-only PPT writes, integrated GPU, no Shaper |
+| Dragon Range | PBO, MP1-only fast PPT, slow PPT and STAPM, integrated GPU, no Shaper |
 | Cezanne | Integrated GPU |
 | Rembrandt, Phoenix, Hawk Point, Strix Point, Krackan Point, Strix Halo | Family-specific integrated GPU commands and existing mobile limits |
 

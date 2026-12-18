@@ -34,8 +34,8 @@ int main(int argc, char **argv) {
         "ok":true,"bios":"TEST-01","boot_hold":null,
         "cpu":{"family":"Fire Range","readback_supported":true,"live_readback":false,"physical_slot_map_verified":false},
         "hardware_matrix":{"cpuid":[26,68],"features":{"ppt":{"mapped":true,"probe_allowed":true,"write_profile":false},"shaper":{"mapped":false}}},
-        "factory":{"fused_ppt_w":125,"fused_tdc_a":null,"scalar":1.5},
-        "pm":{"limits":[{"name":"PPT","unit":"W","limit":125,"value":0,"pct":0}]},
+        "factory":{"fused_ppt_w":125,"fused_tdc_a":null,"scalar":1.5,"overclockable":false,"tjmax_c":89,"tdp_w":55},
+        "live_pbo_write":"experimental_chiplet_trial_keep","pm":{"limits":[{"name":"PPT","unit":"W","limit":125,"value":0,"pct":0}]},
         "aod":{"mapped":true,"aml_hints":[{"table":"SSDT10","tag":"AOD_"}],"parameters":[{"name":"tCL","min":22,"max":62}]}
     })").object();
     capabilities.finishRead(reply);
@@ -45,10 +45,14 @@ int main(int argc, char **argv) {
     CHECK(findRow(tree, "BIOS version")->text(1) == "TEST-01");
     CHECK(findRow(tree, "CPUID family / model")->text(1) == "0x1a / 0x44");
     CHECK(findRow(tree, "PBO · PPT")->text(1) == "Mapped");
-    CHECK(findRow(tree, "PBO · PPT")->text(2).contains("Qualified write profile: No"));
+    CHECK(findRow(tree, "PBO · PPT")->text(2).contains("Write candidate: No"));
     CHECK(findRow(tree, "Curve Shaper")->text(2).contains("Not reported"));
     CHECK(findRow(tree, "PPT (package power)")->text(1) == "125 W");
     CHECK(findRow(tree, "TDC (sustained current)")->text(1) == "Not reported");
+    CHECK(findRow(tree, "Maximum junction temperature")->text(1) == "89 °C");
+    CHECK(findRow(tree, "Firmware reports overclockable")->text(1) == "No");
+    CHECK(findRow(tree, "EXPO active")->text(1) == "Not reported");
+    CHECK(findRow(tree, "Live PBO write")->text(1).contains("optional Keep"));
     CHECK(findRow(tree, "PPT")->text(1) == "0 W");
     CHECK(findRow(tree, "PPT")->text(2).contains("0 %"));
     CHECK(findRow(tree, "tCL")->text(1) == "22 – 62");
@@ -91,11 +95,13 @@ int main(int argc, char **argv) {
     auto *liveTree = live.findChild<QTreeWidget *>("advancedLiveTree");
     CHECK(findRow(liveTree, "Minimum")->text(1) == "Cold: -1");
     CHECK(findRow(liveTree, "Minimum")->text(2) == "Moderate: 0 · Hot: 2");
-    CHECK(findRow(liveTree, "Qualified write profile")->text(1) == "No");
+    CHECK(findRow(liveTree, "Write candidate")->text(1) == "No");
     liveButton.click();
     CHECK(liveReads == 2);
     live.setAdvancedFeature("ppt");
-    live.finishRead(QJsonDocument::fromJson(R"({"ok":true,"qualified":true,"live":{"ppt":80}})").object());
+    live.finishRead(QJsonDocument::fromJson(R"({"ok":true,"qualified":true,"experimental_chiplet":true,"trial_bounds":[75,85],"live":{"ppt":80}})").object());
+    CHECK(findRow(liveTree, "Experimental mobile profile")->text(1) == "Yes");
+    CHECK(findRow(liveTree, "Trial range")->text(1) == "75 W – 85 W");
     CHECK(findRow(liveTree, "Current value")->text(1) == "80 W");
     liveButton.click();
     CHECK(live.isHidden());

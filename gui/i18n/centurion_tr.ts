@@ -16072,6 +16072,26 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
             <source>Cannot read tune.json. Game settings were left unchanged.</source>
             <translation>tune.json okunamadı. Oyun ayarları değiştirilmedi.</translation>
         </message>
+        <message><source>Read live values, then test one change for 30 seconds. On supported Dragon Range and Fire Range laptops, you can keep a verified setting for this session. Changes are never applied automatically at boot.</source><translation>Önce canlı değerleri okuyun, ardından tek bir değişikliği 30 saniye deneyin. Desteklenen Dragon Range ve Fire Range dizüstülerde doğrulanan ayarı bu oturumda koruyabilirsiniz. Açılışta otomatik uygulanmaz.</translation></message>
+        <message><source>Keep live setting</source><translation>Ayarı koru</translation></message>
+        <message><source>%1 verified. Automatic rollback in %2 s.</source><translation>%1 doğrulandı. %2 saniye sonra önceki ayara dönülecek.</translation></message>
+        <message><source>Keep experimental setting</source><translation>Deneysel ayarı koru</translation></message>
+        <message><source>This stops the automatic rollback. The setting remains active until firmware resets it or you change it. Centurion will not apply it on boot. Keep it?</source><translation>Otomatik geri alma duracak. Siz değiştirene veya ürün yazılımı sıfırlayana kadar ayar etkin kalacak. Centurion açılışta bu ayarı uygulamayacak. Ayar korunsun mu?</translation></message>
+        <message><source>Live setting kept. Read live again before further changes.</source><translation>Ayar korundu. Yeni bir değişiklik için canlı değerleri tekrar okuyun.</translation></message>
+        <message><source>The selected value is already active. No trial started.</source><translation>Seçili değer zaten etkin. Deneme başlatılmadı.</translation></message>
+        <message><source>Change verified. Automatic rollback is armed.</source><translation>Değişiklik doğrulandı. Otomatik geri alma etkin.</translation></message>
+        <message><source>PBO · Fast PPT (W)</source><translation>PBO · Hızlı PPT (W)</translation></message>
+        <message><source>PBO · Scalar (×)</source><translation>PBO · Çarpan (×)</translation></message>
+        <message><source>Mobile DPTC · STAPM (W)</source><translation>Mobil DPTC · STAPM (W)</translation></message>
+        <message><source>Mobile DPTC · Fast PPT (W)</source><translation>Mobil DPTC · Hızlı PPT (W)</translation></message>
+        <message><source>Mobile DPTC · Slow PPT (W)</source><translation>Mobil DPTC · Yavaş PPT (W)</translation></message>
+        <message><source>Read CPU capabilities, PBO factory limits and power telemetry</source><translation>İşlemci özelliklerini, PBO fabrika sınırlarını ve güç verilerini oku</translation></message>
+        <message><source>Hide CPU capabilities, PBO factory limits and power telemetry</source><translation>İşlemci özelliklerini, PBO fabrika sınırlarını ve güç verilerini gizle</translation></message>
+        <message><source>Read ACPI AOD ranges</source><translation>ACPI AOD aralıklarını oku</translation></message>
+        <message><source>Hide ACPI AOD ranges</source><translation>ACPI AOD aralıklarını gizle</translation></message>
+        <message><source>Hide live values</source><translation>Canlı değerleri gizle</translation></message>
+        <message><source>Restoring original values…</source><translation>Önceki değerler geri yükleniyor…</translation></message>
+        <message><source>Starting temporary trial…</source><translation>Geçici deneme başlatılıyor…</translation></message>
     </context>
     <context>
         <name>SmartPage</name>
@@ -41433,5 +41453,125 @@ Now: %2</source>
             <source>Centurion samples PipeWire every five minutes while the window is open. Error increases are shown per node and may share the same cause.</source>
             <translation>Centurion pencere açıkken beş dakikada bir PipeWire örneği alır. Her düğümün hata artışı ayrı gösterilir ve artışların nedeni ortak olabilir.</translation>
         </message>
+    </context>
+    <context>
+        <name>CpuInventoryView</name>
+        <message><source>%1 headroom</source><translation>%1 kullanılabilir pay</translation></message>
+        <message><source>A successful read does not guarantee stability. Check the allowed range before testing.</source><translation>Başarılı okuma kararlılığı garanti etmez. Denemeden önce izin verilen aralığı kontrol edin.</translation></message>
+        <message><source>ACPI AOD discovery</source><translation>ACPI AOD keşfi</translation></message>
+        <message><source>ACPI AOD inventory</source><translation>ACPI AOD envanteri</translation></message>
+        <message><source>AML hint</source><translation>AML ipucu</translation></message>
+        <message><source>AML hints</source><translation>AML ipuçları</translation></message>
+        <message><source>AOD version</source><translation>AOD sürümü</translation></message>
+        <message><source>Actual PM table size</source><translation>Gerçek PM tablosu boyutu</translation></message>
+        <message><source>Advanced live read</source><translation>Gelişmiş canlı okuma</translation></message>
+        <message><source>Atomic driver device present</source><translation>Atomik sürücü aygıtı mevcut</translation></message>
+        <message><source>BIOS version</source><translation>BIOS sürümü</translation></message>
+        <message><source>Boot safety hold</source><translation>Açılış koruması</translation></message>
+        <message><source>CPU and firmware</source><translation>İşlemci ve ürün yazılımı</translation></message>
+        <message><source>CPU family</source><translation>İşlemci ailesi</translation></message>
+        <message><source>CPUID family / model</source><translation>CPUID ailesi / modeli</translation></message>
+        <message><source>Choices: %1</source><translation>Seçenekler: %1</translation></message>
+        <message><source>Cold: %1</source><translation>Soğuk: %1</translation></message>
+        <message><source>Copy raw JSON</source><translation>Ham JSON verilerini kopyala</translation></message>
+        <message><source>Could not read hardware information: %1</source><translation>Donanım bilgileri okunamadı: %1</translation></message>
+        <message><source>Current value</source><translation>Geçerli değer</translation></message>
+        <message><source>Curve Optimizer readback supported</source><translation>Curve Optimizer geri okuma desteği</translation></message>
+        <message><source>Curve Shaper frequency bands</source><translation>Curve Shaper frekans aralıkları</translation></message>
+        <message><source>Curve Shaper offsets</source><translation>Curve Shaper ofsetleri</translation></message>
+        <message><source>Curve Shaper read</source><translation>Curve Shaper okuma</translation></message>
+        <message><source>Curve Shaper temperature bands</source><translation>Curve Shaper sıcaklık aralıkları</translation></message>
+        <message><source>Curve Shaper write</source><translation>Curve Shaper yazma</translation></message>
+        <message><source>Details</source><translation>Ayrıntılar</translation></message>
+        <message><source>Driver codename ID</source><translation>Sürücü kod adı kimliği</translation></message>
+        <message><source>Driver version</source><translation>Sürücü sürümü</translation></message>
+        <message><source>EDC (peak current)</source><translation>EDC (tepe akım)</translation></message>
+        <message><source>EXPO active</source><translation>EXPO etkin</translation></message>
+        <message><source>Experimental mobile profile</source><translation>Deneysel mobil profil</translation></message>
+        <message><source>Experimental mobile trial with optional Keep</source><translation>Deneysel mobil deneme, ayar korunabilir</translation></message>
+        <message><source>Feature</source><translation>Özellik</translation></message>
+        <message><source>Feature inventory</source><translation>Özellik envanteri</translation></message>
+        <message><source>Firmware reports overclockable</source><translation>Ürün yazılımına göre hız aşırtma mümkün</translation></message>
+        <message><source>Firmware variable present</source><translation>Ürün yazılımı değişkeni mevcut</translation></message>
+        <message><source>Fused APU slow PPT</source><translation>APU fabrika yavaş PPT sınırı</translation></message>
+        <message><source>Hardware feature support</source><translation>Donanım özellik desteği</translation></message>
+        <message><source>Hardware profile</source><translation>Donanım profili</translation></message>
+        <message><source>High</source><translation>Yüksek</translation></message>
+        <message><source>Invalid helper reply</source><translation>Geçersiz yardımcı program yanıtı</translation></message>
+        <message><source>Item</source><translation>Öğe</translation></message>
+        <message><source>LN2 mode</source><translation>LN2 modu</translation></message>
+        <message><source>Limit: %1 · Usage: %2</source><translation>Sınır: %1 · Kullanım: %2</translation></message>
+        <message><source>Live PBO write</source><translation>Canlı PBO yazma</translation></message>
+        <message><source>Live offsets read in this report</source><translation>Bu raporda okunan canlı ofsetler</translation></message>
+        <message><source>Live settings</source><translation>Canlı ayarlar</translation></message>
+        <message><source>Low</source><translation>Düşük</translation></message>
+        <message><source>Mapped</source><translation>Eşlendi</translation></message>
+        <message><source>Maximum</source><translation>En yüksek</translation></message>
+        <message><source>Maximum boost frequency (Fmax)</source><translation>En yüksek hızlandırma frekansı (Fmax)</translation></message>
+        <message><source>Maximum junction temperature</source><translation>En yüksek bağlantı sıcaklığı</translation></message>
+        <message><source>Measurements</source><translation>Ölçümler</translation></message>
+        <message><source>Medium</source><translation>Orta</translation></message>
+        <message><source>Minimum</source><translation>En düşük</translation></message>
+        <message><source>Minimum PM table size</source><translation>En küçük PM tablosu boyutu</translation></message>
+        <message><source>Mobile DPTC limits</source><translation>Mobil DPTC sınırları</translation></message>
+        <message><source>Mobile DPTC · Fast PPT</source><translation>Mobil DPTC · Hızlı PPT</translation></message>
+        <message><source>Mobile DPTC · STAPM</source><translation>Mobil DPTC · STAPM</translation></message>
+        <message><source>Mobile DPTC · Slow PPT</source><translation>Mobil DPTC · Yavaş PPT</translation></message>
+        <message><source>Mobile trial candidates</source><translation>Denenebilen mobil ayarlar</translation></message>
+        <message><source>Moderate: %1 · Hot: %2</source><translation>Ilık: %1 · Sıcak: %2</translation></message>
+        <message><source>No</source><translation>Hayır</translation></message>
+        <message><source>No hold reported</source><translation>Engel bildirilmedi</translation></message>
+        <message><source>None reported</source><translation>Yok</translation></message>
+        <message><source>Not mapped</source><translation>Eşlenmedi</translation></message>
+        <message><source>Not reported</source><translation>Bildirilmedi</translation></message>
+        <message><source>Offsets</source><translation>Ofsetler</translation></message>
+        <message><source>PBO factory limits</source><translation>PBO fabrika sınırları</translation></message>
+        <message><source>PBO trial candidates</source><translation>Denenebilen PBO ayarları</translation></message>
+        <message><source>PBO · Maximum boost frequency (Fmax)</source><translation>PBO · En yüksek hızlandırma frekansı (Fmax)</translation></message>
+        <message><source>PBO · Scalar</source><translation>PBO · Çarpan</translation></message>
+        <message><source>PBO · Temperature limit (Tctl)</source><translation>PBO · Sıcaklık sınırı (Tctl)</translation></message>
+        <message><source>PM table version</source><translation>PM tablosu sürümü</translation></message>
+        <message><source>PPT (package power)</source><translation>PPT (paket gücü)</translation></message>
+        <message><source>Parameter ranges and current values</source><translation>Parametre aralıkları ve geçerli değerler</translation></message>
+        <message><source>Parameters</source><translation>Parametreler</translation></message>
+        <message><source>Physical slot mapping verified</source><translation>Fiziksel yuva eşlemesi doğrulandı</translation></message>
+        <message><source>Power, current and temperature telemetry</source><translation>Güç, akım ve sıcaklık verileri</translation></message>
+        <message><source>Probe allowed: %1 · Experimental mobile profile: %2 · Write candidate: %3</source><translation>Sorgu izni: %1 · Deneysel mobil profil: %2 · Yazma adayı: %3</translation></message>
+        <message><source>Qualified reduction trial only</source><translation>Yalnızca onaylı azaltma denemesi</translation></message>
+        <message><source>Qualified trial only</source><translation>Yalnızca onaylı deneme</translation></message>
+        <message><source>Range: %1 – %2</source><translation>Aralık: %1 – %2</translation></message>
+        <message><source>Read error</source><translation>Okuma hatası</translation></message>
+        <message><source>Read only</source><translation>Salt okunur</translation></message>
+        <message><source>Read only. No verified write profile for this firmware and feature.</source><translation>Salt okunur. Bu ürün yazılımı ve özellik için doğrulanmış yazma profili yok.</translation></message>
+        <message><source>Read-only</source><translation>Salt okunur</translation></message>
+        <message><source>Read-only ACPI inventory. Reported ranges are not recommended or verified stable settings.</source><translation>Salt okunur ACPI envanteri. Bildirilen aralıklar öneri değildir ve kararlılıkları doğrulanmamıştır.</translation></message>
+        <message><source>Read-only snapshot. Mapped features are not proof of write support; factory limits are not rollback values.</source><translation>Salt okunur görünüm. Eşlenen özellikler yazma desteğini kanıtlamaz. Geri alma işleminde fabrika sınırları kullanılmaz.</translation></message>
+        <message><source>Readable tables</source><translation>Okunabilen tablolar</translation></message>
+        <message><source>Readback note</source><translation>Geri okuma notu</translation></message>
+        <message><source>Readback verification</source><translation>Geri okuma doğrulaması</translation></message>
+        <message><source>Reading hardware information…</source><translation>Donanım bilgileri okunuyor…</translation></message>
+        <message><source>Recognized PM table layout</source><translation>Tanınan PM tablosu düzeni</translation></message>
+        <message><source>SMU driver and PM table</source><translation>SMU sürücüsü ve PM tablosu</translation></message>
+        <message><source>SMU version</source><translation>SMU sürümü</translation></message>
+        <message><source>Sample PM table layout</source><translation>Örnekteki PM tablosu düzeni</translation></message>
+        <message><source>Sample PM table version</source><translation>Örnekteki PM tablosu sürümü</translation></message>
+        <message><source>Scalar</source><translation>Çarpan</translation></message>
+        <message><source>See raw JSON</source><translation>Ham JSON verilerine bakın</translation></message>
+        <message><source>Skipped parameters</source><translation>Atlanan parametreler</translation></message>
+        <message><source>Step: %1</source><translation>Adım: %1</translation></message>
+        <message><source>Supported hardware profile</source><translation>Desteklenen donanım profili</translation></message>
+        <message><source>Sustained power (TDP)</source><translation>Sürekli güç (TDP)</translation></message>
+        <message><source>TDC (sustained current)</source><translation>TDC (sürekli akım)</translation></message>
+        <message><source>Table: %1</source><translation>Tablo: %1</translation></message>
+        <message><source>Trial policies</source><translation>Deneme kuralları</translation></message>
+        <message><source>Trial range</source><translation>Deneme aralığı</translation></message>
+        <message><source>Unavailable</source><translation>Kullanılamıyor</translation></message>
+        <message><source>Value</source><translation>Değer</translation></message>
+        <message><source>Verified variable mapping</source><translation>Doğrulanmış değişken eşlemesi</translation></message>
+        <message><source>Write candidate</source><translation>Yazma adayı</translation></message>
+        <message><source>Yes</source><translation>Evet</translation></message>
+        <message><source>bytes</source><translation>bayt</translation></message>
+        <message><source>iGPU Curve Optimizer write</source><translation>iGPU Curve Optimizer yazma</translation></message>
+        <message><source>points</source><translation>puan</translation></message>
     </context>
 </TS>

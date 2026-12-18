@@ -24,10 +24,22 @@ pub(super) struct Trial {
     baseline: Backup,
     #[serde(default)]
     target: Option<Setting>,
+    // Old and interrupted journals cannot be confirmed.
+    #[serde(default)]
+    verified_hx: bool,
     restored: Option<Value>,
 }
 
 impl Trial {
+    fn can_confirm_hx(&self, now: i64, guard: &Value) -> bool {
+        self.verified_hx && self.restored.is_none() && now < self.deadline_ms
+            && matches!(self.baseline, Backup::Advanced(_))
+            && guard["tripped"] != true
+            && guard["advanced_trial"]["id"] == self.id
+            && self.target.as_ref().is_some_and(|target|
+                guard["advanced_trial"]["feature"] == target.name())
+    }
+
     pub(super) fn expired(&self) -> Result<bool, String> {
         Ok(boot_ms()? >= self.deadline_ms)
     }
@@ -131,6 +143,16 @@ pub(super) fn advanced(params:&Map<String,Value>, apply:bool) -> Result<Value,St
         restore(&mut trial,&mut out)?;
     } else {
         out["ok"]=json!(true);
+        if target.experimental_chiplet() {
+            trial.verified_hx=true;
+            if let Err(error)=save(&trial) {
+                out["ok"]=json!(false);
+                out["error"]=json!(error);
+                restore(&mut trial,&mut out)?;
+                return Ok(out);
+            }
+        }
+        out["can_keep"]=json!(trial.verified_hx);
         out["verification"]=json!("verified");
         out["live"]=json!(target);
     }
@@ -146,6 +168,7 @@ fn start(baseline:Backup,target:Option<Setting>)->Result<Trial,String> {
         owner: caller()?,
         baseline,
         target,
+        verified_hx: false,
         restored: None,
     };
     let mut worker = Command::new("/proc/self/exe");
@@ -275,14 +298,21 @@ pub(super) fn control(op: &str, params: &Map<String, Value>) -> Result<Value, St
         return Ok(out);
     }
     if op == "trial_keep" {
-        if let Backup::Advanced(_) = &trial.baseline {
+        if let Backup::Advanced(original) = &trial.baseline {
             let target=trial.target.as_ref().ok_or("Missing advanced target")?;
-            if !target.experimental_chiplet() {return Err("This advanced trial must revert".into())}
+            if !trial.verified_hx || !target.experimental_chiplet() || !target.permits(original) {
+                return Err("This advanced trial must revert".into());
+            }
+            if centurion_helpers::calibration_hold().is_some() {return Err("Calibration active".into())}
             if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
                 return Err(error["error"].as_str().unwrap_or("Locked").to_owned());
             }
+            target.check_related_limits()?;
             target.verify()?;
-            if trial.expired()? {return Err("Trial expired; wait for rollback".into())}
+            let guard=centurion_helpers::bootguard::read();
+            if !trial.can_confirm_hx(boot_ms()?,&guard) {
+                return Err("Trial expired or advanced trial guard changed".into());
+            }
             centurion_helpers::bootguard::finish_advanced(&trial.id)?;
         }
         clear()?;
@@ -329,4 +359,34 @@ pub(super) fn worker(id: &OsStr, deadline: &OsStr) -> Result<(), String> {
         restore(&mut trial, &mut json!({}))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_confirm_the_verified_hx_trial_before_its_deadline() {
+        let mut trial: Trial=serde_json::from_value(json!({
+            "id":"one", "owner":42, "deadline_ms":30000,
+            "baseline":{"ppt":75}, "target":{"ppt":70}
+        })).unwrap();
+        let mut guard=json!({"advanced_trial":{"id":"one","feature":"ppt"}});
+        assert!(!trial.can_confirm_hx(100,&guard), "legacy or interrupted journal");
+        trial.verified_hx=true;
+        assert!(trial.can_confirm_hx(29999,&guard));
+        assert!(!trial.can_confirm_hx(30000,&guard));
+        assert!(!trial.can_confirm_hx(0,&json!({})));
+        guard["advanced_trial"]["feature"]=json!("tdc");
+        assert!(!trial.can_confirm_hx(0,&guard));
+        guard["advanced_trial"]["feature"]=json!("ppt");
+        guard["advanced_trial"]["id"]=json!("two");
+        assert!(!trial.can_confirm_hx(0,&guard));
+        guard["advanced_trial"]["id"]=json!("one");
+        guard["tripped"]=json!(true);
+        assert!(!trial.can_confirm_hx(0,&guard));
+        guard["tripped"]=json!(false);
+        trial.restored=Some(json!({"state":"original"}));
+        assert!(!trial.can_confirm_hx(0,&guard));
+    }
 }

@@ -19,7 +19,8 @@ ZenSMU (Braulio Oliveira)
   License: MIT
 
   Reference for the RSMU Curve Optimizer query table, signed offset encoding,
-  mailbox self-test, and defensive response validation.
+  mailbox self-test, defensive response validation, Dragon Range power
+  controls, PM readback and PBO status queries (a634ccf).
 
 Lenovo Legion Toolkit (LLT)
   https://github.com/LenovoLegionToolkit-Team/LenovoLegionToolkit

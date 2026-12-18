@@ -13,11 +13,12 @@ pub const DIR: &str = "/sys/kernel/ryzen_smu_drv";
 const MAX_TABLE_BYTES: usize = 4096;
 
 #[derive(Clone, Copy)]
-enum Metric { Ppt, Tdc, Edc, Thermal, Stapm, FastPpt, SlowPpt }
+enum Metric { ApuSlow, Ppt, Tdc, Edc, Thermal, Stapm, FastPpt, SlowPpt }
 
 impl Metric {
     fn description(self) -> (&'static str, &'static str, f32, f32) {
         match self {
+            Self::ApuSlow => ("APU slow", "W", 3.0, 250.0),
             Self::Ppt => ("PPT", "W", 10.0, 500.0),
             Self::Tdc => ("TDC", "A", 5.0, 400.0),
             Self::Edc => ("EDC", "A", 5.0, 600.0),
@@ -99,20 +100,58 @@ type Limit = (&'static str, &'static str, f32, f32);
 
 fn decode(layout: &Layout, raw: &[u8]) -> Option<Vec<Limit>> {
     if !(layout.min_bytes..=MAX_TABLE_BYTES).contains(&raw.len()) { return None; }
-    let read = |offset: usize| {
-        let bytes = raw.get(offset..offset + 4)?.try_into().ok()?;
-        Some(f32::from_le_bytes(bytes))
-    };
-    layout.fields.iter().map(|&(metric, offset)| {
-        let (name, unit, lo, hi) = metric.description();
-        let (limit, value) = (read(offset)?, read(offset + 4)?);
-        if !limit.is_finite() || !value.is_finite() || !(lo..=hi).contains(&limit)
-            || !(0.0..=limit * 1.6 + 5.0).contains(&value)
-        {
-            return None;
+    layout.fields.iter().map(|&(metric, offset)| decode_pair(raw, metric, offset)).collect()
+}
+
+fn decode_pair(raw: &[u8], metric: Metric, offset: usize) -> Option<Limit> {
+    let read = |i: usize| Some(f32::from_le_bytes(raw.get(i..i+4)?.try_into().ok()?));
+    let (name, unit, lo, hi) = metric.description();
+    let (limit, value) = (read(offset)?, read(offset + 4)?);
+    if !(lo..=hi).contains(&limit) || !(0.0..=limit * 1.6 + 5.0).contains(&value) {
+        return None;
+    }
+    Some((name, unit, limit, value))
+}
+
+// Dragon Range FL1 (ZenSMU a634ccf, ops/pm_table/layouts.rs) and the
+// captured 9955HX3D layout. The existing PPT at 0x08 is already Fast PPT.
+// Zero or absent optional pairs must not invalidate unrelated PBO readings.
+fn with_mobile_limits(layout: &Layout, raw: &[u8], id: u32, version: u32) -> Option<Vec<Limit>> {
+    let mut values = decode(layout, raw)?;
+    if matches!((id,version), (20,0x0054_0108 | 0x0054_0208) | (23,0x0062_1202))
+        && raw.len() == layout.min_bytes {
+        for (metric, offset) in [(Stapm,0), (SlowPpt,0x10), (Metric::ApuSlow,0x18)] {
+            values.extend(decode_pair(raw,metric,offset));
         }
-        Some((name, unit, limit, value))
-    }).collect()
+    }
+    Some(values)
+}
+
+// Firmware stores integer W/A/°C as f32, sometimes one representable
+// step away from the integer (e.g. 108.000007629 A in the 9955HX3D
+// capture). Accept at most one ULP; never round genuinely fractional
+// limits or use rounded presentation values as rollback baselines.
+fn integer_limit(value:f32)->Option<u32> {
+    if !value.is_finite() || !(0.0..=1000.0).contains(&value) {return None}
+    let rounded=value.round();
+    (value.to_bits().abs_diff(rounded.to_bits())<=1).then_some(rounded as u32)
+}
+
+pub(crate) fn exact_layout(id: u32, version: u32) -> bool {
+    let Some(layout) = layout_for(id, version) else { return false };
+    let Ok(raw) = fs::read(format!("{DIR}/pm_table_size")) else { return false };
+    size_matches(layout.min_bytes, &raw)
+}
+
+fn size_matches(expected: usize, raw: &[u8]) -> bool {
+    let bytes = match raw.try_into() {
+        Ok(v) => u64::from_le_bytes(v),
+        Err(_) => match raw.try_into() {
+            Ok(v) => u32::from_le_bytes(v) as u64,
+            Err(_) => return false,
+        },
+    };
+    bytes == expected as u64
 }
 
 pub(crate) fn read_version() -> Option<u32> {
@@ -142,16 +181,7 @@ pub(crate) fn diagnostics() -> Value {
     })
 }
 
-// Firmware stores integer W/A/°C as f32, sometimes one representable
-// step away from the integer (e.g. 108.000007629 A in the 9955HX3D
-// capture). Accept at most one ULP; never round genuinely fractional
-// limits or use rounded presentation values as rollback baselines.
-fn integer_limit(value:f32)->Option<u32> {
-    if !value.is_finite() || !(0.0..=1000.0).contains(&value) {return None}
-    let rounded=value.round();
-    (value.to_bits().abs_diff(rounded.to_bits())<=1).then_some(rounded as u32)
-}
-
+/// Never reconstruct a baseline from rounded presentation values.
 pub(crate) fn exact_limits() -> Option<Vec<(&'static str,u32)>> {
     let id=fs::read_to_string(format!("{DIR}/codename")).ok()?.trim().parse().ok()?;
     let version=read_version()?;
@@ -160,8 +190,8 @@ pub(crate) fn exact_limits() -> Option<Vec<(&'static str,u32)>> {
     File::open(format!("{DIR}/pm_table")).ok()?.take((MAX_TABLE_BYTES+1) as u64)
         .read_to_end(&mut raw).ok()?;
     if raw.len()!=layout.min_bytes || read_version()!=Some(version) {return None}
-    Some(decode(&layout,&raw)?.into_iter().filter_map(|(name,_,limit,_)|
-        integer_limit(limit).map(|integer|(name,integer))).collect())
+    Some(with_mobile_limits(&layout,&raw,id,version)?.into_iter().filter_map(|(name,_,limit,_)|
+        integer_limit(limit).map(|v| (name,v))).collect())
 }
 
 /// Clock fields only. Never copy the core sensor map between PM versions.
@@ -208,14 +238,14 @@ pub fn sample() -> Value {
     if codename == Some(23) && raw.len()!=layout.min_bytes {
         return json!({"error":"Unexpected Zen 5 table length","version":version_label,"bytes":raw.len()});
     }
-    let Some(values) = decode(&layout, &raw) else {
+    let Some(values) = with_mobile_limits(&layout, &raw, codename.unwrap_or_default(), version) else {
         return json!({"error": "PM table size or values do not match its layout", "version": version_label});
     };
     let round = |n: f32| (n * 10.0).round() / 10.0;
     let limits: Vec<_> = values.iter().map(|&(name, unit, limit, value)|
         json!({"name": name, "unit": unit, "limit": round(limit), "value": round(value),
                "pct": round(100.0 * value / limit)})).collect();
-    let mobile:Vec<_>=limits.iter().filter(|v| matches!(v["name"].as_str(),Some("STAPM"|"PPT fast"|"PPT slow")))
+    let mobile:Vec<_>=limits.iter().filter(|v| matches!(v["name"].as_str(),Some("STAPM"|"PPT fast"|"PPT slow"|"APU slow")))
         .map(|v|json!({"name":v["name"],"headroom_w":v["limit"].as_f64().zip(v["value"].as_f64()).map(|(max,used)|max-used)})).collect();
     json!({"version": version_label, "layout": layout.name, "limits": limits,"dptc":mobile})
 }
@@ -500,6 +530,36 @@ mod tests {
     }
 
     #[test]
+    fn hx_layout_needs_an_exact_size() {
+        assert!(size_matches(0x994,&0x994u64.to_le_bytes()));
+        assert!(size_matches(0x8d0,&0x8d0u32.to_le_bytes()));
+        assert!(!size_matches(0x994,&0x8d0u64.to_le_bytes()));
+        assert!(!size_matches(0x994,&[]));
+    }
+
+    #[test]
+    fn dragon_mobile_limits_are_optional_and_version_specific() {
+        for version in [0x0054_0108,0x0054_0208,0x0054_0104] {
+            let layout=layout_for(20,version).unwrap();
+            let mut v=vec![0.0;layout.min_bytes/4];
+            for &(metric,offset) in layout.fields {
+                v[offset/4]=match metric { Thermal=>89.0, _=>120.0 };
+            }
+            let read=|v:&[f32]| with_mobile_limits(&layout,&table(v),20,version).unwrap();
+            assert_eq!(read(&v).len(),4);
+            v[0]=55.0; v[4]=65.0; v[6]=85.0;
+            let d=read(&v);
+            if version==0x0054_0104 {assert_eq!(d.len(),4); continue}
+            assert_eq!(d[0].0,"PPT");
+            assert_eq!(d[4],("STAPM","W",55.0,0.0));
+            assert_eq!(d[5],("PPT slow","W",65.0,0.0));
+            assert_eq!(d[6],("APU slow","W",85.0,0.0));
+            v[0]=f32::NAN;
+            assert_eq!(read(&v).len(),6);
+        }
+    }
+
+    #[test]
     fn desktop_head() {
         let mut v = vec![0.0; 0x994 / 4];
         v[0x08 / 4] = 120.0; v[0x0c / 4] = 85.5;
@@ -551,7 +611,7 @@ mod trial_baseline_tests {
     #[test]
     fn fire_range_capture_has_usable_pbo_baselines() {
         let raw=include_bytes!("../tests/fixtures/pm_table_0x621202.bin");
-        let limits=decode(&layout_for(23,0x0062_1202).unwrap(),raw).unwrap();
+        let limits=with_mobile_limits(&layout_for(23,0x0062_1202).unwrap(),raw,23,0x0062_1202).unwrap();
         let exact=|name| limits.iter().find(|v|v.0==name).and_then(|v|integer_limit(v.2));
         assert_eq!(exact("PPT"),Some(75));
         assert_eq!(exact("TDC"),Some(108));

@@ -95,7 +95,7 @@ public:
             ? tr("Read-only snapshot. Mapped features are not proof of write support; factory limits are not rollback values.")
             : kind_ == Kind::AodRanges
                 ? tr("Read-only ACPI inventory. Reported ranges are not recommended or verified stable settings.")
-                : tr("Live hardware snapshot. A write candidate permits a trial only after validation; it does not guarantee stability."));
+                : tr("A successful read does not guarantee stability. Check the allowed range before testing."));
         if (kind_ == Kind::Capabilities) capabilities(reply);
         else if (kind_ == Kind::AodRanges) aodRanges(reply);
         else advancedLive(reply);
@@ -291,12 +291,14 @@ private:
         field(policy, shaper, "rows", tr("Curve Shaper frequency bands"));
         field(policy, shaper, "columns", tr("Curve Shaper temperature bands"));
         row(policy, tr("Curve Shaper read"), shaper.value("read") == QJsonValue("advanced_read")
-            ? tr("Advanced live read") : value(shaper.value("read")));
+            ? tr("Advanced live read") : shaper.value("read") == QJsonValue("unavailable") ? tr("Unavailable") : value(shaper.value("read")));
         for (const auto &pair : {qMakePair(tr("Curve Shaper write"), shaper.value("write")),
                                  qMakePair(tr("iGPU Curve Optimizer write"), reply.value("igpu_co")),
                                  qMakePair(tr("Live PBO write"), reply.value("live_pbo_write"))}) {
             const auto code = pair.second.toString();
-            row(policy, pair.first, code == "qualified_trial_only" ? tr("Qualified trial only") :
+            row(policy, pair.first, code == "unavailable" ? tr("Unavailable") :
+                code == "read_only" ? tr("Read only") :
+                code == "qualified_trial_only" ? tr("Qualified trial only") :
                 code == "qualified_reduction_trial_only" ? tr("Qualified reduction trial only") :
                 code == "experimental_chiplet_trial_keep" ? tr("Experimental mobile trial with optional Keep") : value(pair.second));
         }
@@ -349,6 +351,9 @@ private:
             else if (advancedFeature_ == "ppt" || advancedFeature_ == "stapm" ||
                      advancedFeature_ == "fast" || advancedFeature_ == "slow") unit = "W";
             row(summary, tr("Current value"), value(setting, unit));
+            const auto bounds = reply.value("trial_bounds").toArray();
+            if (qualified.toBool() && bounds.size() == 2)
+                row(summary, tr("Trial range"), value(bounds[0], unit) + " – " + value(bounds[1], unit));
         }
     }
 

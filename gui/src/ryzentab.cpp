@@ -67,6 +67,7 @@
 #include <QGridLayout>
 #include <QVBoxLayout>
 #include <climits>
+#include <ctime>
 #include <numeric>
 #include <utility>
 
@@ -347,7 +348,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     tabs->addTab(curveScroll, tr("Curve Optimizer"));
     auto *shaper = new QWidget;
     auto *shaperLayout = new QVBoxLayout(shaper);
-    auto *notice = new QLabel(tr("Read live values before testing. Supported Dragon Range and Fire Range laptops can adjust verified settings in either direction, test for 30 seconds, and explicitly keep the live setting. Other CPUs retain qualified reduction-only trials. No setting is saved for automatic application at boot."));
+    auto *notice = new QLabel(tr("Read live values, then test one change for 30 seconds. On supported Dragon Range and Fire Range laptops, you can keep a verified setting for this session. Changes are never applied automatically at boot."));
     notice->setWordWrap(true);
     shaperLayout->addWidget(notice);
     auto *features = new QComboBox;
@@ -362,6 +363,21 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     features->addItem(tr("Mobile DPTC · STAPM (W)"),"stapm");
     features->addItem(tr("Mobile DPTC · Fast PPT (W)"),"fast");
     features->addItem(tr("Mobile DPTC · Slow PPT (W)"),"slow");
+    // Driver IDs are a presentation hint only. The helper checks CPUID,
+    // the mobile SKU, PM layout, the selected mailbox and the actual device.
+    const auto driverId = pp::readText(QStringLiteral("/sys/kernel/ryzen_smu_drv/codename")).value_or(QString());
+    if (driverId == "20" || driverId == "23") {
+        // PPT already controls Fast PPT on Dragon Range.
+        features->removeItem(features->findData("fast"));
+        if (driverId == "20") {
+            features->removeItem(features->findData("shaper"));
+            features->setItemText(features->findData("ppt"), tr("PBO · Fast PPT (W)"));
+        } else {
+            features->removeItem(features->findData("stapm"));
+            features->removeItem(features->findData("slow"));
+        }
+        features->setCurrentIndex(features->findData("ppt"));
+    }
     auto *single = new QSpinBox;
     auto *matrix = new QWidget;
     QList<QSpinBox *> points;
@@ -401,8 +417,9 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     shaperLayout->addLayout(line);
     undoAdvanced->setEnabled(false);
     auto selectFeature = [=](int index) {
-        matrix->setVisible(index == 0);
-        single->setVisible(index != 0);
+        const bool isShaper = features->itemData(index).toString() == "shaper";
+        matrix->setVisible(isShaper);
+        single->setVisible(!isShaper);
         single->setRange(-30,6500);
         single->clear();
         single->setEnabled(false);
@@ -412,7 +429,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         keepAdvanced->hide();
     };
     connect(features,&QComboBox::currentIndexChanged,shaper,selectFeature);
-    selectFeature(0);
+    selectFeature(features->currentIndex());
     // The live readout is a collapsible snapshot, separate from trial/rollback feedback.
     auto *liveReport = new CpuInventoryView(CpuInventoryView::Kind::AdvancedLive, shaper);
     readAdvanced->setObjectName("readAdvancedLive");
@@ -448,8 +465,11 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         [=] { readInventory(capabilities, "curve_capabilities"); });
     aodRanges->bindToggle(aod, inspect, tr("Hide ACPI AOD ranges"),
         [=] { readInventory(aodRanges, "aod_inventory"); });
+    auto *countdown = new QTimer(shaper);
+    countdown->setInterval(250);
     auto revertAdvanced = [=,this](const QString &id) {
         if (id.isEmpty() || undoAdvanced->property("trial").toString() != id || !undoAdvanced->isEnabled()) return;
+        countdown->stop();
         undoAdvanced->setEnabled(false);
         keepAdvanced->setEnabled(false);
         report->show();
@@ -469,6 +489,19 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
                 }
             });
     };
+    connect(countdown,&QTimer::timeout,shaper,[=] {
+        timespec now{};
+        if (::clock_gettime(CLOCK_BOOTTIME, &now) != 0) return;
+        const qint64 remaining = undoAdvanced->property("deadline").toLongLong()
+            - (now.tv_sec * 1000LL + now.tv_nsec / 1000000);
+        if (remaining <= 0) {
+            countdown->stop();
+            revertAdvanced(undoAdvanced->property("trial").toString());
+        } else {
+            report->setPlainText(tr("%1 verified. Automatic rollback in %2 s.")
+                .arg(features->currentText()).arg((remaining + 999) / 1000));
+        }
+    });
     connect(undoAdvanced,&QPushButton::clicked,shaper,[=] { revertAdvanced(undoAdvanced->property("trial").toString()); });
     connect(keepAdvanced,&QPushButton::clicked,shaper,[=,this] {
         const auto id=undoAdvanced->property("trial").toString();
@@ -479,6 +512,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         // The modal dialog can outlive the trial; recheck the current ownership.
         if (undoAdvanced->property("trial").toString()!=id || !undoAdvanced->isEnabled()
             || !keepAdvanced->isEnabled()) return;
+        countdown->stop();
         keepAdvanced->setEnabled(false);
         undoAdvanced->setEnabled(false);
         privileged::run(helperPath(),QJsonObject{{"op","trial_keep"},{"params",QJsonObject{{"trial",id}}}},
@@ -533,7 +567,9 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         }
         privileged::run(helperPath(),QJsonObject{{"op",apply ? "advanced_trial" : "advanced_read"},{"params",params}},
             shaper,[=,this](const privileged::Result &r) {
-                if (apply) report->setPlainText(r.ok() ? QString::fromUtf8(QJsonDocument(r.json).toJson()) : r.message());
+                if (apply) report->setPlainText(!r.ok() ? r.message() :
+                    r.json.value("unchanged").toBool() ? tr("The selected value is already active. No trial started.") :
+                    tr("Change verified. Automatic rollback is armed."));
                 else liveReport->finishRead(r.json, r.ok() ? QString() : r.message());
                 const auto id=r.json.value("trial").toString();
                 if (apply && !id.isEmpty() && r.json.value("state").toString()!="original") {
@@ -542,9 +578,15 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
                     undoAdvanced->setProperty("trial",id);
                     undoAdvanced->setEnabled(true);
                     const bool canKeep = r.ok() && r.json.value("verification").toString()=="verified"
-                        && tryAdvanced->property("experimentalChiplet").toBool();
+                        && r.json.value("can_keep").toBool();
                     keepAdvanced->setVisible(canKeep);
                     keepAdvanced->setEnabled(canKeep);
+                    const auto deadline = r.json.value("deadline_ms").toInteger();
+                    if (r.ok() && deadline > 0) {
+                        undoAdvanced->setProperty("deadline", deadline);
+                        countdown->start();
+                    }
+                    // Also refresh the result if CLOCK_BOOTTIME was unavailable.
                     QTimer::singleShot(31000,shaper,[=] { revertAdvanced(id); });
                     return;
                 }
@@ -579,7 +621,6 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
                     single->setValue(value);
                     single->setEnabled(r.json.value("qualified").toBool());
                 }
-                tryAdvanced->setProperty("experimentalChiplet",r.json.value("experimental_chiplet").toBool());
                 tryAdvanced->setProperty("baseline",r.json.value("live").toVariant());
                 tryAdvanced->setEnabled(r.json.value("qualified").toBool());
             });
@@ -593,7 +634,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         connect(button, &QPushButton::toggled, shaper, [=](bool open) {
             if (open) readAdvanced->setChecked(false);
         });
-    connect(features, &QComboBox::currentIndexChanged, shaper, [=] { readAdvanced->setChecked(false); });
+    connect(features, &QComboBox::currentIndexChanged, shaper, [=] { readAdvanced->setChecked(false); report->hide(); });
     connect(tryAdvanced,&QPushButton::clicked,shaper,[=] {requestAdvanced(true);});
     auto *smu = new SmuTelemetryTab;
     tabs->addTab(smu, tr("SMU Telemetry"));

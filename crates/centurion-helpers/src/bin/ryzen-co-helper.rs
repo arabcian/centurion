@@ -361,12 +361,25 @@ fn run() -> Value {
         };
         let limits = pmtable::sample();
         let mobile: Vec<_> = limits["limits"].as_array().into_iter().flatten()
-            .filter(|v| matches!(v["name"].as_str(),Some("STAPM"|"PPT fast"|"PPT slow"))).collect();
+            .filter(|v| matches!(v["name"].as_str(),Some("STAPM"|"PPT fast"|"PPT slow"|"APU slow"))).collect();
+        let matrix=smu::advanced::inventory();
+        let features=&matrix["features"];
+        let policy=|name:&str| {
+            if features[name]["mapped"]!=true {"unavailable"}
+            else if features[name]["experimental_chiplet"]==true {"experimental_chiplet_trial_keep"}
+            else if features[name]["write_profile"]!=true {"read_only"}
+            else if name=="ppt" {"qualified_reduction_trial_only"}
+            else {"qualified_trial_only"}
+        };
+        let candidates=|names:&[&'static str]| names.iter().copied()
+            .filter(|name|features[*name]["mapped"]==true).collect::<Vec<_>>();
         return json!({"ok":true,"cpu":readback_status(),"bios":machine::info().bios.version,
-            "hardware_matrix":smu::advanced::inventory(),
+            "hardware_matrix":matrix,
             "factory":smu::advanced::factory_limits().unwrap_or_else(|error|json!({"error":error})),
-            "pm":limits,"mobile_limits":mobile,"mobile_trials":["stapm","fast","slow"],"curve_shaper":{"rows":5,"columns":3,"read":"advanced_read","write":"qualified_trial_only"},
-            "igpu_co":"qualified_trial_only","live_pbo_write":if smu::advanced::mobile_pbo_profile() {"experimental_chiplet_trial_keep"} else {"qualified_reduction_trial_only"},"pbo_trials":["ppt","tdc","edc","tctl","scalar","fmax"],"boot_hold":bootguard::should_skip(),
+            "pm":limits,"mobile_limits":mobile,"mobile_trials":candidates(&["stapm","fast","slow"]),
+            "curve_shaper":{"rows":5,"columns":3,"read":if features["shaper"]["mapped"]==true {"advanced_read"} else {"unavailable"},"write":policy("shaper")},
+            "igpu_co":policy("igpu"),"live_pbo_write":policy("ppt"),
+            "pbo_trials":candidates(&["ppt","tdc","edc","tctl","scalar","fmax"]),"boot_hold":bootguard::should_skip(),
             "aod":memory_spd::discover_aod()});
     }
     if op == "readback_status" { return readback_status(); }
