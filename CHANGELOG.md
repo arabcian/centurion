@@ -5,6 +5,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Hardware safety audit
+- Strix Halo per-core Curve Optimizer is off until the CCD1 argument is
+  verified on hardware (sources disagree); all-core is unchanged.
+- HX chiplet trials can no longer ratchet limits upward through repeated
+  keeps: raising stops at PPT 230 W, TDC 180 A, EDC 240 A and scalar 4x.
+  TDC/EDC never go below 10 A.
+- Strix Point PM tables use their own offsets (TDC 0x30, Tctl 0x40).
+- Hawk Point model 0x7C is recognised.
+- Intel: MCHBAR+0x59A0 is written only when it reads like a power-limit
+  register; turbo ratio writes need a verified model; Haswell/Broadwell
+  core limit reasons are read from 0x690.
+
 ### Setup wizard
 - Review backup schedules, power and resume scenes, game launch settings,
   desktop alerts and optional daily SMART checks before saving. Finish can

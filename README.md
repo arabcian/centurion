@@ -384,7 +384,7 @@ re-save your scenes. Details: [docs/AUTOTUNE.md](docs/AUTOTUNE.md).
 | GPU power limits, fan curve, GPU mode, instant boot, EC temps | `acpi_call` kernel module |
 | NVIDIA tab | proprietary NVIDIA driver (NvAPI / NVML are loaded at runtime) |
 | AMD GPU tab | `amdgpu` with `ppfeaturemask` bit `0x4000` for Overdrive |
-| Ryzen tab | `ryzen_smu` ≥ 0.1.9 for driver mailbox access (atomic ioctl since 0.3, sysfs on older drivers), or root write access to PCI config with kernel lockdown off. Live offset readback uses the driver. Cezanne, Rembrandt, Phoenix, Hawk Point, Dragon Range, Fire Range, Strix Halo: all-core + per-core; Strix Point, Krackan: all-core only |
+| Ryzen tab | `ryzen_smu` ≥ 0.1.9 for driver mailbox access (atomic ioctl since 0.3, sysfs on older drivers), or root write access to PCI config with kernel lockdown off. Live offset readback uses the driver. Cezanne, Rembrandt, Phoenix, Hawk Point, Dragon Range, Fire Range: all-core + per-core; Strix Point, Krackan, Strix Halo: all-core only |
 | live memory timings, extra CPU sensors *(optional)* | `ryzen_smu`, `zenpower` / `zenergy` |
 | BIOS memory timings | efivarfs (`/sys/firmware/efi/efivars`) |
 | Lighting tab without a password | membership in `wheel` / `sudo` (polkit) |

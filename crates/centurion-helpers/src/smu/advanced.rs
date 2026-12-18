@@ -215,6 +215,15 @@ pub(crate) fn is_apu_display(path:&str, vendor:&str, class:&str) -> bool {
         && parts[n-3].starts_with("pci0000:") && parts[n-2].len() == 12 && parts[n-2].starts_with("0000:00:08.")
 }
 
+// A kept trial becomes the next trial's baseline, so a live-relative window alone
+// would let repeated keeps ratchet a limit up to the absolute ceiling. Raising stops
+// at ZenSMU's soft limits (safety/bounds: PPT 230 W, TDC 180 A, EDC 240 A,
+// scalar 4x); a firmware value already above one is kept but never raised.
+fn soft_ceiling(s:&Setting)->i64 {
+    match s {Setting::Ppt(_)=>230, Setting::Tdc(_)=>180, Setting::Edc(_)=>240,
+        Setting::Scalar(_)=>4, _=>i64::MAX}
+}
+
 fn chiplet_trial(name:&str)->bool {
     let Ok(spec)=host_spec() else {return false};
     host_mobile_chiplet(spec.family) && supports(spec.family,name,false) && name!="factory"
@@ -254,7 +263,7 @@ impl Setting {
             Self::Igpu(v)=>(-30..=20).contains(v),
             Self::Fmax(v)=>(1000..=6500).contains(v),
             Self::Ppt(v)=>(10..=250).contains(v),
-            Self::Tdc(v)|Self::Edc(v)=>(5..=400).contains(v),
+            Self::Tdc(v)|Self::Edc(v)=>(10..=400).contains(v),
             Self::Tctl(v)=>(50..=105).contains(v),
             Self::Scalar(v)=>(1..=10).contains(v),
             Self::Stapm(v)|Self::Slow(v)|Self::Fast(v)=>(5..=200).contains(v),
@@ -319,14 +328,14 @@ impl Setting {
             Self::Fmax(_)=>(1000,6500,if hx {200} else {300}),
             Self::Ppt(_)=>(10,250,5.min(n/10)),
             Self::Fast(_)|Self::Slow(_)|Self::Stapm(_)=>(5,200,5.min(n/10)),
-            Self::Tdc(_)|Self::Edc(_)=>(5,400,5.min(n/10)),
+            Self::Tdc(_)|Self::Edc(_)=>(10,400,5.min(n/10)),
             // Some laptops ship a 100 C limit. Preserve it for rollback,
             // never use a high factory value to authorize an increase.
             Self::Tctl(_)=>(50,n.max(95),5.min(n/10)),
             Self::Scalar(_)=>(1,10,1),
             Self::Shaper(_)=>return None,
         };
-        Some(((n-step).max(floor),if hx {(n+step).min(ceiling)} else {n}))
+        Some(((n-step).max(floor),if hx {(n+step).min(ceiling).min(soft_ceiling(self).max(n))} else {n}))
     }
     pub fn read(name:&str)->Result<Self,String> {
         let mb=mailbox(name)?;
@@ -696,6 +705,15 @@ mod range_unlock_tests {
         assert!(!Tctl(96).allowed_for(&Tctl(95),true));
         assert!(!Tdc(103).allowed_for(&Edc(100),true));
         assert!(Igpu(5).allowed_for(&Igpu(0),true));
+        // Repeated keeps cannot ratchet past the soft ceilings.
+        assert_eq!(Ppt(228).bounds(true),Some((223,230)));
+        assert_eq!(Ppt(240).bounds(true),Some((235,240)));
+        assert!(!Ppt(231).allowed_for(&Ppt(230),true));
+        assert!(!Tdc(181).allowed_for(&Tdc(180),true));
+        assert!(!Edc(241).allowed_for(&Edc(240),true));
+        assert!(Scalar(4).allowed_for(&Scalar(3),true));
+        assert!(!Scalar(5).allowed_for(&Scalar(4),true));
+        assert!(!Tdc(9).valid() && Tdc(10).valid());
         assert!(!Igpu(6).allowed_for(&Igpu(0),true));
     }
 }

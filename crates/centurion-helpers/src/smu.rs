@@ -74,7 +74,8 @@ pub fn detect(family: u32, model: u32) -> Option<Family> {
         (0x19, 64) | (0x19, 68) => Rembrandt,
         (0x19, 97) => DragonRange,
         (0x19, 116) | (0x19, 120) => Phoenix,
-        (0x19, 117) => HawkPoint,
+        // 0x7C (124): Hawk Point variant, as in ryzen_smu smu.c and ZenSMU hw/identity.rs.
+        (0x19, 117) | (0x19, 124) => HawkPoint,
         (0x1A, 32) | (0x1A, 36) => StrixPoint,
         (0x1A, 68) | (0x1A, 71) => FireRange,
         (0x1A, 96) => KrackanPoint,
@@ -117,7 +118,9 @@ static SPECS: [Spec; 9] = [
     Spec { family: Family::DragonRange,  name: "Dragon Range",    mailbox: "RSMU", mbox: PSMU_RANGE,    op_all: 0x07, op_per: 0x06, per_core: true,  max_ccd: 2, co_min: -50, co_max: CO_MAX },
     Spec { family: Family::KrackanPoint, name: "Krackan Point",   mailbox: "MP1",  mbox: MP1_STRIX,     op_all: 0x4C, op_per: 0x4B, per_core: false, max_ccd: 1, co_min: -50, co_max: CO_MAX },
     Spec { family: Family::StrixPoint,   name: "Strix Point",     mailbox: "MP1",  mbox: MP1_STRIX,     op_all: 0x4C, op_per: 0x4B, per_core: false, max_ccd: 1, co_min: -50, co_max: CO_MAX },
-    Spec { family: Family::StrixHalo,    name: "Strix Halo",      mailbox: "MP1",  mbox: MP1_STRIX,     op_all: 0x4C, op_per: 0x4B, per_core: true,  max_ccd: 2, co_min: -50, co_max: CO_MAX },
+    // Per-core off: sources disagree on the CCD1 argument (ZenStates-Core ccd<<28,
+    // ZenSMU linear APU index<<20), so a per-core write could reach the wrong core.
+    Spec { family: Family::StrixHalo,    name: "Strix Halo",      mailbox: "MP1",  mbox: MP1_STRIX,     op_all: 0x4C, op_per: 0x4B, per_core: false, max_ccd: 2, co_min: -50, co_max: CO_MAX },
     Spec { family: Family::FireRange,    name: "Fire Range",      mailbox: "RSMU", mbox: PSMU_RANGE,    op_all: 0x07, op_per: 0x06, per_core: true,  max_ccd: 2, co_min: -50, co_max: CO_MAX },
 ];
 
@@ -742,13 +745,21 @@ mod tests {
     fn detection_matches_ryzenadj_cpuid() {
         use Family::*;
         for (f, m, want) in [(0x19, 80, Cezanne), (0x19, 64, Rembrandt), (0x19, 68, Rembrandt), (0x19, 97, DragonRange),
-                             (0x19, 116, Phoenix), (0x19, 120, Phoenix), (0x19, 117, HawkPoint), (0x1A, 32, StrixPoint),
+                             (0x19, 116, Phoenix), (0x19, 120, Phoenix), (0x19, 117, HawkPoint), (0x19, 124, HawkPoint), (0x1A, 32, StrixPoint),
                              (0x1A, 36, StrixPoint), (0x1A, 68, FireRange), (0x1A, 96, KrackanPoint), (0x1A, 112, StrixHalo)] {
             assert_eq!(detect(f, m), Some(want), "{f:#x}/{m}");
         }
         for (f, m) in [(0x17, 96), (0x17, 104), (0x17, 160), (0x19, 33), (0x1A, 0), (0x1B, 68)] {
             assert_eq!(detect(f, m), None, "{f:#x}/{m}");
         }
+    }
+
+    #[test]
+    fn strix_halo_per_core_stays_off_until_the_ccd_argument_is_verified() {
+        let halo = spec_for(Family::StrixHalo);
+        assert!(!halo.per_core);
+        assert!(halo.check_coper(1, 0, 0, -10).is_err());
+        assert!(halo.check_coall(-10).is_ok());
     }
 
     #[test]

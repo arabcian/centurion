@@ -41,6 +41,10 @@ const RAPHAEL_F8: &[(Metric, usize)] = &[(Ppt, 0x08), (Tdc, 0x20), (Edc, 0xf8), 
 const GRANITE: &[(Metric, usize)] = &[(Ppt, 0x08), (Tdc, 0x20), (Edc, 0xfc), (Thermal, 0x28)];
 const MOBILE: &[(Metric, usize)] = &[(Stapm, 0x00), (FastPpt, 0x08), (SlowPpt, 0x10),
                                     (Tdc, 0x20), (Edc, 0x30), (Thermal, 0x40)];
+// ZenSMU ops/pm_table/layouts.rs (citing RyzenAdj lib/api.c): 0x20..0x2C is unmapped
+// on Strix Point, VDD TDC sits at 0x30 (SoC TDC 0x38), Tctl at 0x40; no EDC pair.
+const STRIX_POINT: &[(Metric, usize)] = &[(Stapm, 0x00), (FastPpt, 0x08), (SlowPpt, 0x10),
+                                         (Tdc, 0x30), (Thermal, 0x40)];
 const STRIX_HALO: &[(Metric, usize)] = &[(Stapm, 0x00), (FastPpt, 0x08), (SlowPpt, 0x10),
                                         (Tdc, 0x30), (Thermal, 0x58)];
 
@@ -87,7 +91,7 @@ fn layout_for(codename: u32, version: u32) -> Option<Layout> {
         (11, 0x0045_0005) => (0xab0, MOBILE),
         (21 | 24, 0x004c_0006..=0x004c_0008) => (0x76c, MOBILE),
         (21 | 24, 0x004c_0009) => (0x778, MOBILE),
-        (22, 0x005d_0008..=0x005d_000b) => (0xd54, MOBILE),
+        (22, 0x005d_0008..=0x005d_000b) => (0xd54, STRIX_POINT),
         (26, 0x0064_0107..=0x0064_010c) => (0xdc0, STRIX_HALO),
         (26, 0x0064_0207..=0x0064_020c) => (0xe50, STRIX_HALO),
         _ => return None,
@@ -386,6 +390,22 @@ mod tests {
     use super::*;
 
     fn table(v: &[f32]) -> Vec<u8> { v.iter().flat_map(|x| x.to_le_bytes()).collect() }
+
+    #[test]
+    fn strix_point_uses_its_own_offsets() {
+        // 0x20..0x2C zeroed as on the Zen 5 APUs: the generic MOBILE layout would refuse the table.
+        let mut raw = vec![0u8; 0xd54];
+        for (offset, value) in [(0x00, 54.0f32), (0x04, 20.0), (0x08, 65.0), (0x0C, 21.0), (0x10, 60.0),
+                                (0x14, 20.5), (0x30, 80.0), (0x34, 30.0), (0x40, 95.0), (0x44, 60.0)] {
+            raw[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        let layout = layout_for(22, 0x005d_000b).unwrap();
+        assert!(decode(&Layout { fields: MOBILE, ..layout_for(22, 0x005d_000b).unwrap() }, &raw).is_none());
+        let limits = decode(&layout, &raw).unwrap();
+        assert!(limits.contains(&("TDC", "A", 80.0, 30.0)));
+        assert!(limits.contains(&("THM", "°C", 95.0, 60.0)));
+        assert!(!limits.iter().any(|l| l.0 == "EDC"));
+    }
 
     #[test]
     fn fire_range_snapshot_offsets() {

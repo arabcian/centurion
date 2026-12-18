@@ -54,6 +54,19 @@ pub const MSR_CONFIG_TDP_CONTROL: u64 = 0x64B;
 /// Frequency-limit reasons (SDM, client parts since Skylake): bits 15:0 are
 /// "limited now", bits 31:16 the matching sticky log (write 0 to clear).
 pub const MSR_CORE_PERF_LIMIT_REASONS: u64 = 0x64F;
+/// Haswell/Broadwell keep the core register at 0x690 (Linux msr-index.h
+/// MSR_CORE_PERF_LIMIT_REASONS, turbostat hsw/bdw); 0x64F is the Skylake+ one.
+pub const MSR_CORE_PERF_LIMIT_REASONS_HSW: u64 = 0x690;
+
+/// Core frequency-limit-reasons address for this model; None where it is not known,
+/// so the monitor neither reads nor clears an unverified register.
+pub fn core_perf_limit_reasons(model: u32) -> Option<u64> {
+    match model {
+        60 | 69 | 70 | 61 | 71 => Some(MSR_CORE_PERF_LIMIT_REASONS_HSW),
+        _ if uv_map_verified() => Some(MSR_CORE_PERF_LIMIT_REASONS),
+        _ => None,
+    }
+}
 pub const MSR_GRAPHICS_PERF_LIMIT_REASONS: u64 = 0x6B0;
 pub const MSR_RING_PERF_LIMIT_REASONS: u64 = 0x6B1;
 /// undervolt.py --force allows any positive offset; capped here (overvolting
@@ -1064,7 +1077,16 @@ pub fn cstate_lower(raw: u64, limit: u64) -> Result<u64, String> {
 }
 
 /// MCHBAR power-limit copy with both enable bits (15, 47) cleared; refused when locked (bit 63).
+/// Whether a value read at MCHBAR+0x59A0 has the PACKAGE_RAPL_LIMIT shape before anything is
+/// written there: reserved bits 31:24 and 62:56 clear and a non-zero PL1 field. A wrong MCHBAR
+/// decode lands on some other register, which this rejects instead of overwriting it.
+pub fn mmio_looks_like_pl(raw: u64) -> bool {
+    const RESERVED: u64 = (0xFF << 24) | (0x7F << 56);
+    raw & RESERVED == 0 && raw & 0x7FFF != 0
+}
+
 pub fn mmio_disable(raw: u64) -> Result<u64, String> {
+    if !mmio_looks_like_pl(raw) { return Err(format!("MCHBAR+0x59A0 reads {raw:#018x}, not a power-limit register — refused")); }
     if raw >> 63 == 1 { return Err("MCHBAR power-limit copy is locked until reset".into()); }
     Ok(raw & !(1u64 << 15) & !(1u64 << 47))
 }
@@ -1447,6 +1469,7 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
                     Ok(m) => {
                         let old = m.read64();
                         if old >> 63 == 1 { msg += "; MCHBAR copy is locked, left alone"; }
+                        else if !mmio_looks_like_pl(old) { msg += &format!("; MCHBAR+0x59A0 reads {old:#018x}, not a power-limit register — left alone"); }
                         else {
                             prior_mm = Some(old);
                             m.write64(mmio_val);
@@ -1504,6 +1527,9 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
     if let Some(cap) = p.turbo_ratio_max {
         let mut prior = None;
         let r = (|| {
+            // Byte-per-group layout of 0x1AD verified only on the client models of the voltage map
+            // (Xeon Phi packs core counts into it). On hybrid parts it holds the P-core ratios only.
+            if !uv_map_verified() { return Err("turbo ratio layout not verified for this CPU — nothing written".into()); }
             // PLATFORM_INFO bit 28: turbo ratio limits programmable (unlocked multiplier).
             let pi = msr.read(MSR_PLATFORM_INFO).map_err(|e| err_str(&e))?;
             if (pi >> 28) & 1 == 0 { return Err("turbo ratio limits are not programmable on this CPU".into()); }
@@ -1524,6 +1550,7 @@ fn apply_ex(p: &Profile, rollback: bool) -> Value {
     if !p.turbo_ratios.is_empty() {
         let mut prior = None;
         let r = (|| {
+            if !uv_map_verified() { return Err("turbo ratio layout not verified for this CPU — nothing written".into()); }
             let pi = msr.read(MSR_PLATFORM_INFO).map_err(|e| err_str(&e))?;
             if (pi >> 28) & 1 == 0 { return Err("turbo ratio limits are not programmable on this CPU".into()); }
             let cur = msr.read(MSR_TURBO_RATIO_LIMIT).map_err(|e| err_str(&e))?;
@@ -1756,8 +1783,10 @@ pub fn monitor_sample(msr: &Msr, clear_logs: bool) -> Value {
     // Raw low 32 bits per domain; the GUI decodes (status 15:0, log 31:16).
     // An unimplemented register simply does not appear in the object.
     let mut lim = Map::new();
-    for (name, addr) in [("core", MSR_CORE_PERF_LIMIT_REASONS), ("gpu", MSR_GRAPHICS_PERF_LIMIT_REASONS),
-                         ("ring", MSR_RING_PERF_LIMIT_REASONS)] {
+    let core = cpu_id_ref().and_then(|c| core_perf_limit_reasons(c.model));
+    for (name, addr) in [("core", core), ("gpu", Some(MSR_GRAPHICS_PERF_LIMIT_REASONS)),
+                         ("ring", Some(MSR_RING_PERF_LIMIT_REASONS))] {
+        let Some(addr) = addr else { continue };
         if let Ok(v) = msr.read(addr) {
             lim.insert(name.into(), json!(v & 0xFFFF_FFFF));
             if clear_logs { let _ = msr.write(addr, 0); }
@@ -2160,6 +2189,14 @@ mod tests {
     fn mmio_disable_bits() {
         assert_eq!(mmio_disable(0x0042_8168_00DD_8168), Ok(0x0042_0168_00DD_0168));
         assert!(mmio_disable(1 << 63).is_err());
+        // Only a PACKAGE_RAPL_LIMIT-shaped value is ever overwritten.
+        assert!(mmio_looks_like_pl(0x0042_8168_00DD_8168));
+        assert!(!mmio_looks_like_pl(0));
+        assert!(!mmio_looks_like_pl(0x0000_0000_FFFF_FFFF));
+        assert!(!mmio_looks_like_pl(0x0100_0000_0000_8168));
+        assert!(mmio_disable(0xDEAD_BEEF_DEAD_BEEF).is_err());
+        // Haswell/Broadwell core limit reasons live at 0x690, not 0x64F.
+        for m in [60, 69, 70, 61, 71] { assert_eq!(core_perf_limit_reasons(m), Some(0x690)); }
     }
 
     #[test]
