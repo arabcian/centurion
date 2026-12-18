@@ -1,8 +1,29 @@
 # Knob envanteri (kalibrasyon ve autotune)
 
+## 18 Aralık 2026 güncellemesi
+
+Toplam 322 ayar tanımı var. Bu sürümde eklenen 16 satırı elle seçebilirsiniz. Yerleşik profiller, kalibrasyon ve Autotune bu yeni değerleri seçmez. Aşağıdaki aralıklar Centurion’un kabul ettiği değerlerdir. Bir satırın kullanılabilirliği çekirdeğin sunduğu dosyalara ve aygıt kimliğinin doğrulanabilmesine bağlıdır.
+
+| Sayfa | Anahtar | Kapsam ve sınırlar |
+|---|---|---|
+| Optimize → Storage | `blk.nvme{1,2}.max_sectors_kb` | Disk başına tek istek boyutu. En az 4 KiB, en çok donanım sınırı veya 1.048.576 KiB. Mantıksal blok boyutuna hizalı olmalıdır. |
+| Optimize → Storage | `blk.nvme{1,2}.iostats` | Disk başına G/Ç sayaçlarını açar veya kapatır. İzleme sırasında açık tutun. |
+| Kernel Tuning | `vm.numa_stat` | NUMA tahsis sayaçları. Kapatmak sayaçları sıfırlar. Ayarı geri almak geçmiş sayımları geri getirmez. |
+| Kernel Tuning | `vm.min_slab_ratio`, `vm.min_unmapped_ratio` | Yerel geri kazanım eşikleri, %0–100. `zone_reclaim_mode=0` iken arayüz bu değerleri etkisiz olarak gösterir. |
+| Storage Tuning | `f2fs.fs{1,2}.gc_max_sleep_time` | Bölüm başına normal çöp toplama döngüsünün en uzun beklemesi, 1–600.000 ms. Alt sınırı Optimize → Storage içindeki aynı bölümden seçin. |
+| Network Tuning | `net.tx_queue_len` | Fiziksel ağ arayüzlerinin tümünde 16–16.384 paket. Kuyruk disiplininin kendi sınırı olabilir. |
+| Network Tuning | `net.dev_weight_rx_bias`, `net.dev_weight_tx_bias` | RPS ve gönderim işleme bütçeleri için ayrı ayrı 1–8 çarpanı. |
+| Network Tuning | `net.tcp_tso_rtt_log` | 0–31. Sıfır, TCP TSO boyutunun gidiş dönüş süresine göre ayarlanmasını kapatır. |
+| Network Tuning | `net.tcp_rcvbuf_low_rtt` | TCP alım tamponunun daha yavaş büyüdüğü gidiş dönüş süresi eşiği, 0–100.000 µs. |
+| Network Tuning | `net.tcp_pingpong_thresh`, `net.tcp_backlog_ack_defer` | İstek ve yanıt sınıflandırması için 1–255 alışveriş. Soket kuyruğunda toplu onay için 0 veya 1. |
+
+Genel `blk.max_sectors_kb` veya `blk.iostats` seçiliyse aynı özelliğin disk satırları atlanır. NVMe istek boyutunda donanım sınırını aşan veya blok boyutuna uymayan değerler yazılmadan reddedilir. F2FS alt ve üst sınırları birlikte denetlenir. Geri alma sırasında diğer sınırla çelişen tek bir değer geri yüklenmez. Bu durumda iki sınırı birlikte geri alın.
+
+Canlı değerin üzerinde bekleyin. F2FS üst sınırında okunabilen boş ve kirli segment sayıları, bekleyen discard komutları ve en kısa bekleme görünür. `vm.vfs_cache_pressure` satırında çekirdek paydayı sunuyorsa oran da görünür. Eksik sayaçlar sıfır olarak gösterilmez.
+
 ## 16 Aralık 2026 güncellemesi
 
-Güncel kaynakta 306 ayar tanımı var. Aşağıdaki eski envanter tarihsel bir özettir. Bir ayarın görünmesi donanım, çekirdek yapılandırması ve okuma yetkisine bağlıdır. Bu 15 satır elle seçilir. Yerleşik profiller değişmedi. Sayısal aralıklar Centurion sınırlarıdır.
+16 Aralık sürümünde 306 ayar tanımı vardı. Aşağıdaki eski envanter tarihsel bir özettir. Bir ayarın görünmesi donanım, çekirdek yapılandırması ve okuma yetkisine bağlıdır. Bu 15 satır elle seçilir. Yerleşik profiller değişmedi. Sayısal aralıklar Centurion sınırlarıdır.
 
 | Sayfa | Anahtar | Değer ve kapsam |
 |---|---|---|

@@ -2286,6 +2286,23 @@ void OptimizeTab::updateRow(Row &r, const QJsonObject &o) {
                                   : tr("Not present on this kernel/hardware");
     if (!bootExpected.isEmpty()) liveTip += tr("\nSaved for boot: %1").arg(bootExpected);
     if (bootDiffers) liveTip += tr("\nThe live value differs from the saved boot preset.");
+    if (r.available && o.value("zone_reclaim_off").toBool()) {
+        r.cur->setText(tr("%1 (inactive)").arg(r.current));
+        liveTip += QLatin1Char('\n') + tr("Local reclaim is off (zone_reclaim_mode = 0). This threshold has no effect.");
+    }
+    if (r.available && o.value("pressure_denom").isDouble() && !r.current.isEmpty())
+        liveTip += QLatin1Char('\n') + tr("VFS cache pressure ratio %1 / %2").arg(r.current).arg(o.value("pressure_denom").toInteger());
+    if (r.available && o.contains("gc_context")) {
+        const auto gc = o.value("gc_context").toObject();
+        const auto counter = [&](const char *key, const QString &label) {
+            const auto n = gc.value(QLatin1String(key));
+            if (n.isDouble()) liveTip += QLatin1Char('\n') + label.arg(n.toInteger());
+        };
+        counter("gc_min_sleep_time", tr("Minimum GC sleep (ms)  %1"));
+        counter("free_segments", tr("Free segments  %1"));
+        counter("dirty_segments", tr("Dirty segments  %1"));
+        counter("pending_discard", tr("Pending discard commands  %1"));
+    }
     r.cur->setToolTip(liveTip);
 
     // Keep a user edit; otherwise follow the live value. A spin box mid-edit

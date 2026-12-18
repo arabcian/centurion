@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Manual tuning
+- Added 16 optional controls across Optimize, Kernel, Storage and Network
+  Tuning. Built-in presets and automatic calibration remain unchanged.
+- NVMe request sizes respect the device ceiling and logical block alignment.
+  F2FS GC sleep bounds are checked together and rechecked before writes.
+- Live values show inactive NUMA reclaim thresholds. Hover for F2FS GC
+  counters or the VFS cache pressure ratio when the kernel provides them.
+- Expanded the tuning collector, Turkish translations and search index.
+
 ### Game Launch and Scenes
 - PRE and WRAP now keep a game scene active without a starred game preset.
   The helper tracks overlapping games without writing optimization values.

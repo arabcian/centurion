@@ -274,6 +274,8 @@ pub const KNOB_GAP: std::time::Duration = std::time::Duration::from_millis(2);
 /// on purpose (applied after it; built-in presets and autotune rely on that).
 pub const SHADOWS: &[(&str, Option<&str>, &[&str])] = &[
     ("irq.affinity", None, &["irq.nvme", "irq.network", "irq.nvidia"]),
+    ("blk.iostats", None, &["blk.nvme1.iostats", "blk.nvme2.iostats"]),
+    ("blk.max_sectors_kb", None, &["blk.nvme1.max_sectors_kb", "blk.nvme2.max_sectors_kb"]),
     ("blk.nomerges", None, &["blk.nvme1.nomerges", "blk.nvme2.nomerges"]),
     ("blk.wbt_lat_usec", None, &["blk.nvme1.wbt_lat_usec", "blk.nvme2.wbt_lat_usec"]),
     ("blk.scheduler", None, &["blk.nvme1.scheduler", "blk.nvme2.scheduler"]),
@@ -579,6 +581,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("f2fs.fs1.live.gc_min_sleep_time", "Storage", "F2FS 1 · Minimum GC sleep (ms)",
       "Throttle F2FS background garbage collector between passes. Only if exposed by this kernel. Only affects one live F2FS instance, sorted by sysfs identifier; do not combine with a conflicting global controller.",
       int(1, 600_000), NO, Target::F2fs("gc_min_sleep_time", 0)),
+    t("f2fs.fs1.gc_max_sleep_time", "Storage", "F2FS 1 · Maximum GC sleep (ms)",
+      "Upper bound for normal background garbage collection sleep on this partition. Longer waits can leave fewer free segments during bursts of writes. Keep this at least as high as the minimum GC sleep.",
+      int(1, 600_000), NO, Target::F2fs("gc_max_sleep_time", 0)),
     t("f2fs.fs1.readdir_ra", "Storage", "F2FS 1 · Directory read-ahead",
       "Read inode blocks ahead while listing this F2FS directory tree. This may speed up large directory scans at the cost of extra reads. Check the partition shown before applying.",
       Kind::Bool, NO, Target::F2fs("readdir_ra", 0)),
@@ -600,6 +605,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("f2fs.fs2.live.gc_min_sleep_time", "Storage", "F2FS 2 · Minimum GC sleep (ms)",
       "Throttle F2FS background garbage collector between passes. Only if exposed by this kernel. Only affects one live F2FS instance, sorted by sysfs identifier; do not combine with a conflicting global controller.",
       int(1, 600_000), NO, Target::F2fs("gc_min_sleep_time", 1)),
+    t("f2fs.fs2.gc_max_sleep_time", "Storage", "F2FS 2 · Maximum GC sleep (ms)",
+      "Upper bound for normal background garbage collection sleep on this partition. Longer waits can leave fewer free segments during bursts of writes. Keep this at least as high as the minimum GC sleep.",
+      int(1, 600_000), NO, Target::F2fs("gc_max_sleep_time", 1)),
     t("f2fs.fs2.readdir_ra", "Storage", "F2FS 2 · Directory read-ahead",
       "Read inode blocks ahead while listing this F2FS directory tree. This may speed up large directory scans at the cost of extra reads. Check the partition shown before applying.",
       Kind::Bool, NO, Target::F2fs("readdir_ra", 1)),
@@ -817,6 +825,15 @@ pub const TUNABLES: &[Tunable] = &[
     t("vm.laptop_mode", "Memory", "vm.laptop_mode",
       "Laptop mode batches disk writes: while it is non-zero the kernel delays writeback and flushes everything at once whenever a read has spun the disk up anyway (the value is how long, in seconds, dirty data may wait; 0 = off). Meant for spinning disks; on an SSD it only makes writeback bursty. Interacts with vm.dirty_writeback_centisecs and vm.dirty_expire_centisecs. This system has it at 2.",
       int(0, 600), NO, Target::File("/proc/sys/vm/laptop_mode")),
+    warn(t("vm.numa_stat", "Memory", "NUMA allocation statistics",
+      "Track memory allocations by NUMA node. Turning this off clears the counters and affects monitoring. Turning it back on only counts new events.",
+      Kind::Bool, NO, Target::File("/proc/sys/vm/numa_stat"))),
+    t("vm.min_slab_ratio", "Memory", "Reclaimable slab threshold (%)",
+      "Threshold for reclaimable slab pages during local NUMA reclaim. Lower values allow reclaim sooner. Has no effect with zone_reclaim_mode disabled.",
+      int(0, 100), NO, Target::File("/proc/sys/vm/min_slab_ratio")),
+    t("vm.min_unmapped_ratio", "Memory", "Unmapped page threshold (%)",
+      "Threshold for unmapped file pages during local NUMA reclaim. Lower values can increase local reclaim work. Has no effect with zone_reclaim_mode disabled.",
+      int(0, 100), NO, Target::File("/proc/sys/vm/min_unmapped_ratio")),
     t("vm.oom_kill_allocating_task", "Memory", "vm.oom_kill_allocating_task",
       "When memory runs out: 0 = the OOM killer scans every task and kills the one with the worst score, 1 = it kills the task that triggered the allocation without scanning. 1 is quicker on machines with very many tasks but can kill an innocent small process. Behaviour, not performance: never part of a calibration.",
       Kind::Bool, NO, Target::File("/proc/sys/vm/oom_kill_allocating_task")),
@@ -892,6 +909,27 @@ pub const TUNABLES: &[Tunable] = &[
     t("net.tcp_limit_output_bytes", "Network", "TCP output limit per socket (bytes)",
       "TCP Small Queues: how many bytes one TCP socket may have waiting in the qdisc and the device queue at once (stock 4194304 here). A lower limit keeps queues short, which cuts bufferbloat and latency for interactive traffic sharing the link; a higher one lets a single bulk transfer keep the link fuller. Only matters when a connection is fast enough to fill the limit.",
       int(4096, 1_073_741_824), NO, Target::File("/proc/sys/net/ipv4/tcp_limit_output_bytes")),
+    t("net.tx_queue_len", "Network", "Interface transmit queue (packets)",
+      "Set the transmit queue length on all physical network interfaces. A shorter queue may reduce waiting but drop packets during bursts. Some queue disciplines use their own limits.",
+      int(16, 16_384), NO, Target::NetIf("tx_queue_len")),
+    t("net.dev_weight_rx_bias", "Network", "Receive processing multiplier (RPS)",
+      "Multiply dev_weight for receive packet steering. A higher value lets RPS use more of the receive budget and can leave less time for other work.",
+      int(1, 8), NO, Target::File("/proc/sys/net/core/dev_weight_rx_bias")),
+    t("net.dev_weight_tx_bias", "Network", "Transmit processing multiplier",
+      "Multiply dev_weight for transmit softirq processing per CPU. Higher values allow larger batches but can delay other tasks.",
+      int(1, 8), NO, Target::File("/proc/sys/net/core/dev_weight_tx_bias")),
+    t("net.tcp_tso_rtt_log", "Network", "TCP TSO scaling by RTT",
+      "Adjust TCP segmentation batches on short round trips. Larger batches may save CPU at the cost of burstier traffic. Zero disables RTT-based sizing.",
+      int(0, 31), NO, Target::File("/proc/sys/net/ipv4/tcp_tso_rtt_log")),
+    t("net.tcp_rcvbuf_low_rtt", "Network", "TCP receive buffer RTT threshold (µs)",
+      "Below this round-trip time, TCP receive buffer auto-tuning grows buffers more slowly to limit cache pressure. Requires TCP receive buffer auto-tuning.",
+      int(0, 100_000), NO, Target::File("/proc/sys/net/ipv4/tcp_rcvbuf_low_rtt")),
+    t("net.tcp_pingpong_thresh", "Network", "TCP request/reply threshold",
+      "Number of exchanges before TCP treats a flow as request/reply traffic for delayed acknowledgements. Higher values postpone that classification. This does not affect UDP.",
+      int(1, 255), NO, Target::File("/proc/sys/net/ipv4/tcp_pingpong_thresh")),
+    t("net.tcp_backlog_ack_defer", "Network", "Batch TCP backlog acknowledgements",
+      "When an application drains the socket backlog, TCP can send one acknowledgement for the batch. This may reduce time spent in a socket call during bursts.",
+      Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_backlog_ack_defer")),
     t("net.tcp_moderate_rcvbuf", "Network", "TCP receive buffer auto-tuning",
       "Allow TCP to grow receive buffers up to the third tcp_rmem value as needed. Disabling this may reduce throughput on high-bandwidth, high-latency paths.",
       Kind::Bool, NO, Target::File("/proc/sys/net/ipv4/tcp_moderate_rcvbuf")),
@@ -1033,6 +1071,12 @@ pub const TUNABLES: &[Tunable] = &[
     t("blk.nvme1.rq_affinity", "Storage", "NVMe 1 · Completion affinity",
       "Applies only to NVMe slot 1 (sorted by controller serial/namespace). Overrides the global block row for this device. Check the displayed device model before saving presets.",
       int(0, 2), NO, Target::NvmeQueue("rq_affinity", 0)),
+    t("blk.nvme1.max_sectors_kb", "Storage", "NVMe 1 · Max request size (KiB)",
+      "Cap individual I/O requests on this NVMe queue. Smaller requests can reduce long transfers but increase CPU work. The drive limit and logical block alignment apply. Uncheck the global request size first.",
+      int(4, 1_048_576), NO, Target::NvmeQueue("max_sectors_kb", 0)),
+    t("blk.nvme1.iostats", "Storage", "NVMe 1 · I/O statistics",
+      "Count block I/O on this NVMe drive. Disabling accounting can leave disk monitoring tools with incomplete data. Uncheck global I/O statistics first.",
+      Kind::Bool, NO, Target::NvmeQueue("iostats", 0)),
     t("blk.nvme1.nomerges", "Storage", "NVMe 1 · Request merging",
       "0 allows full merging, 1 checks only the last merge candidate and 2 disables merging on this NVMe queue. Compare CPU cost and sequential throughput. Uncheck global nomerges first.",
       int(0, 2), NO, Target::NvmeQueue("nomerges", 0)),
@@ -1051,6 +1095,12 @@ pub const TUNABLES: &[Tunable] = &[
     t("blk.nvme2.rq_affinity", "Storage", "NVMe 2 · Completion affinity",
       "Applies only to NVMe slot 2 (sorted by controller serial/namespace). Overrides the global block row for this device. Check the displayed device model before saving presets.",
       int(0, 2), NO, Target::NvmeQueue("rq_affinity", 1)),
+    t("blk.nvme2.max_sectors_kb", "Storage", "NVMe 2 · Max request size (KiB)",
+      "Cap individual I/O requests on this NVMe queue. Smaller requests can reduce long transfers but increase CPU work. The drive limit and logical block alignment apply. Uncheck the global request size first.",
+      int(4, 1_048_576), NO, Target::NvmeQueue("max_sectors_kb", 1)),
+    t("blk.nvme2.iostats", "Storage", "NVMe 2 · I/O statistics",
+      "Count block I/O on this NVMe drive. Disabling accounting can leave disk monitoring tools with incomplete data. Uncheck global I/O statistics first.",
+      Kind::Bool, NO, Target::NvmeQueue("iostats", 1)),
     t("blk.nvme2.nomerges", "Storage", "NVMe 2 · Request merging",
       "0 allows full merging, 1 checks only the last merge candidate and 2 disables merging on this NVMe queue. Compare CPU cost and sequential throughput. Uncheck global nomerges first.",
       int(0, 2), NO, Target::NvmeQueue("nomerges", 1)),
@@ -2189,6 +2239,13 @@ pub fn user_switch(t: &Tunable) -> bool { matches!(t.target, Target::Rfkill(_)) 
 /// preset sets: the Optimizations tab leaves them out and the Health → System tools pages show them
 /// (network, storage and kernel tuning). Same keys, same presets, same apply/restore - only the page differs.
 pub const HOME_NETWORK: &[&str] = &[
+    "net.tx_queue_len",
+    "net.dev_weight_rx_bias",
+    "net.dev_weight_tx_bias",
+    "net.tcp_tso_rtt_log",
+    "net.tcp_rcvbuf_low_rtt",
+    "net.tcp_pingpong_thresh",
+    "net.tcp_backlog_ack_defer",
     "net.tcp_moderate_rcvbuf",
     "net.tcp_min_tso_segs",
     "net.tcp_tso_win_divisor",
@@ -2201,6 +2258,8 @@ pub const HOME_NETWORK: &[&str] = &[
     "net.tcp_pacing_ca_ratio", "net.tcp_ecn", "net.rmem_max", "net.wmem_max",
 ];
 pub const HOME_STORAGE: &[&str] = &[
+    "f2fs.fs1.gc_max_sleep_time",
+    "f2fs.fs2.gc_max_sleep_time",
     "f2fs.fs1.readdir_ra",
     "f2fs.fs1.gc_idle_interval",
     "f2fs.fs1.discard_idle_interval",
@@ -2212,6 +2271,9 @@ pub const HOME_STORAGE: &[&str] = &[
     "btrfs.discard_iops_limit", "btrfs.discard_kbps_limit", "btrfs.discard_max_size",
 ];
 pub const HOME_KERNEL: &[&str] = &[
+    "vm.numa_stat",
+    "vm.min_slab_ratio",
+    "vm.min_unmapped_ratio",
     "fs.inotify.max_queued_events",
     "fs.aio_max_nr",
     "thp.khp_alloc_sleep_ms", "thp.khp_max_ptes_shared", "mm.ksm_advisor", "mm.ksm_use_zero_pages", "mm.ksm_smart_scan",
@@ -3176,6 +3238,22 @@ fn storage_stamp_at(root: &Path, path: &Path, nvme: bool) -> Option<Value> {
     Some(json!({"path":real,"dev":first.dev(),"ino":first.ino(),"parent_dev":dir.dev(),"parent_ino":dir.ino(),"wwid":wwid}))
 }
 
+pub fn gc_peer(path: &Path, attr: &str) -> Result<u64, String> {
+    read_trimmed(&path.with_file_name(attr)).ok().and_then(|s| s.parse().ok())
+        .ok_or_else(|| format!("cannot verify F2FS {attr}"))
+}
+
+// A failed first write or an external edit must not invert the live pair.
+pub fn check_gc_write(t: &Tunable, path: &Path, value: &str) -> Result<(), String> {
+    let millis = || value.parse::<u64>().map_err(|_| "invalid F2FS sleep time");
+    let valid = match t.target {
+        Target::F2fs("gc_min_sleep_time", _) => millis()? <= gc_peer(path, "gc_max_sleep_time")?,
+        Target::F2fs("gc_max_sleep_time", _) => millis()? >= gc_peer(path, "gc_min_sleep_time")?,
+        _ => true,
+    };
+    if valid { Ok(()) } else { Err("F2FS GC sleep bounds changed before write".into()) }
+}
+
 /// Use the actual opened attribute descriptor for the write. Checking a path
 /// and then calling the normal writer would reopen it after a hotplug race.
 /// No truncate on open: the identity is checked before the first write.
@@ -3191,6 +3269,7 @@ pub fn write_scoped_storage(t: &Tunable, path: &Path, data: &str, expected: &Val
         || storage_stamp(t, path).as_ref() != Some(expected) {
         return Err("storage descriptor no longer matches the planned target".into());
     }
+    check_gc_write(t, path, data)?;
     if fd.write(data.as_bytes()).map_err(|e| e.to_string())? != data.len() { return Err("short sysfs write".into()); }
     if storage_stamp(t, path).as_ref() != Some(expected) { return Err("storage target changed during write; result unknown".into()); }
     Ok(())
@@ -3624,6 +3703,18 @@ pub fn validate(t: &Tunable, v: &Value) -> Result<String, String> {
     }
 }
 
+// The block layer can silently clamp a large request or round it down to
+// a logical block. Check the actual queue again when planning a saved preset.
+fn nvme_request_limits(file: &Path) -> Option<(i64, i64)> {
+    let positive = |attr: &str| read(&file.with_file_name(attr))?.parse::<i64>().ok().filter(|n| *n > 0);
+    let hw = positive("max_hw_sectors_kb")?;
+    let bytes = positive("logical_block_size")?;
+    if bytes < 512 || !(bytes as u64).is_power_of_two() { return None; }
+    let step = (bytes / 1024).max(1);
+    let ceiling = hw.min(1_048_576) / step * step;
+    (ceiling >= step.max(4)).then_some((step, ceiling))
+}
+
 /// The (file, bytes) writes for a validated value, computed against live sysfs.
 pub fn plan(t: &Tunable, value: &str) -> Result<Vec<(PathBuf, String)>, String> { plan_with(t, value, files(t)) }
 
@@ -3632,6 +3723,14 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
     if fs.is_empty() { return Err("not available on this kernel/hardware".into()); }
     let role = |v: &str| resolve_ccd(&ccx_groups(), v).ok_or_else(|| format!("'{v}' does not resolve to a CCD here"));
     let out = match t.target {
+        Target::NvmeQueue("max_sectors_kb", _) => {
+            let (step, ceiling) = nvme_request_limits(&fs[0]).ok_or("cannot verify NVMe queue limits")?;
+            let kib: i64 = value.parse().map_err(|_| "expected a request size in KiB")?;
+            if kib < 4 || kib > ceiling || kib % step != 0 {
+                return Err(format!("NVMe request must be a multiple of {step} KiB in {}..={ceiling} KiB", step.max(4)));
+            }
+            vec![(fs[0].clone(), kib.to_string())]
+        }
         Target::SchedFeature(n) => vec![(fs[0].clone(), if value == "1" { n.to_owned() } else { format!("NO_{n}") })],
         Target::MinFreq | Target::FloorFreq => fs.iter().map(|f| {
             let dir = f.parent().unwrap();
@@ -4129,6 +4228,17 @@ fn valid_draft_wwid(s: &str) -> bool {
     false
 }
 
+// Only report readable counters. A missing discard thread is not zero pending work.
+fn f2fs_gc_context(path: &Path) -> Value {
+    let mut counters = Map::new();
+    for attr in ["free_segments", "dirty_segments", "pending_discard", "gc_min_sleep_time"] {
+        if let Some(n) = read(&path.with_file_name(attr)).and_then(|s| s.parse::<u64>().ok()) {
+            counters.insert(attr.to_owned(), json!(n));
+        }
+    }
+    Value::Object(counters)
+}
+
 /// Tunable list for the GUI.
 pub fn describe() -> Value { describe_with(false) }
 
@@ -4142,6 +4252,7 @@ pub fn describe_with(light: bool) -> Value {
     let debugfs = debugfs_snapshot();
     // One /proc walk per describe, not one per IRQ row (the light poll runs every 4 s).
     let irqbalance = irqbalance_running();
+    let reclaim_off = read(Path::new("/proc/sys/vm/zone_reclaim_mode")).as_deref() == Some("0");
     let rows: Vec<Value> = TUNABLES.iter().filter(|t| vendor_ok(t)).map(|t| {
         if light && slow_to_read(t) { return json!({"key": t.key, "cached": true}); }
         let fs = files(t);
@@ -4161,12 +4272,23 @@ pub fn describe_with(light: bool) -> Value {
         if matches!(t.target, Target::NvmeQueue(..) | Target::F2fs(..) | Target::NvmeControllerLatency(..)) {
             row["base_label"] = json!(t.label);
         }
+        if matches!(t.key, "vm.min_slab_ratio" | "vm.min_unmapped_ratio") && reclaim_off {
+            row["zone_reclaim_off"] = json!(true);
+        }
+        if t.key == "vm.vfs_cache_pressure" {
+            if let Some(n) = read(Path::new("/proc/sys/vm/vfs_cache_pressure_denom")).and_then(|s| s.parse::<u32>().ok()).filter(|&n| n > 0) {
+                row["pressure_denom"] = json!(n);
+            }
+        }
         if bound_storage(t) {
             row["storage_bound"] = json!(true);
             let binding = fs.first().and_then(|p| storage_binding(t, p));
             if let Some((target, instance, stamp)) = binding {
                 let path = &fs[0];
                 row["label"] = json!(storage_label_at(t, path).unwrap_or_else(|| t.label.to_owned()));
+                if matches!(t.target, Target::F2fs("gc_max_sleep_time", _)) {
+                    row["gc_context"] = f2fs_gc_context(path);
+                }
                 if storage_stamp(t, path).as_ref() == Some(&stamp) {
                     row["storage_target"] = json!(target);
                     row["storage_instance"] = json!(instance);
@@ -4176,6 +4298,14 @@ pub fn describe_with(light: bool) -> Value {
                 }
             } else {
                 row["draft_identity"] = Value::Null;
+                row["available"] = json!(false);
+            }
+        }
+        if matches!(t.target, Target::NvmeQueue("max_sectors_kb", _)) {
+            if let Some((step, ceiling)) = fs.first().and_then(|p| nvme_request_limits(p)) {
+                row["min"] = json!(step.max(4));
+                row["max"] = json!(ceiling);
+            } else {
                 row["available"] = json!(false);
             }
         }
@@ -4291,6 +4421,11 @@ mod tests {
         std::fs::write(root.join("nvme1n1p4/readdir_ra"), "1").unwrap();
         let dirs = f2fs_instances(&root);
         assert_eq!(dirs, [root.join("nvme1n1p3"), root.join("nvme1n1p4")]);
+        let max_path = dirs[0].join("gc_max_sleep_time");
+        std::fs::write(dirs[0].join("dirty_segments"), "unavailable").unwrap();
+        assert_eq!(f2fs_gc_context(&max_path), json!({"free_segments": 100}));
+        std::fs::write(dirs[0].join("pending_discard"), "0").unwrap();
+        assert_eq!(f2fs_gc_context(&max_path)["pending_discard"], 0);
         assert!(!dirs[0].join("readdir_ra").exists());
         assert!(dirs[1].join("readdir_ra").is_file());
         assert!(find("f2fs.fs2.gc_idle").is_none());
@@ -4299,10 +4434,43 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
+    fn nvme_request_size_checks_the_live_queue_before_planning() {
+        let dir = std::env::temp_dir().join(format!("centurion-request-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = find("blk.nvme1.max_sectors_kb").unwrap();
+        let file = dir.join("max_sectors_kb");
+        let plan = |v| plan_with(t, v, vec![file.clone()]);
+        assert!(plan("128").is_err());
+        std::fs::write(dir.join("max_hw_sectors_kb"), "1024").unwrap();
+        std::fs::write(dir.join("logical_block_size"), "4096").unwrap();
+        assert_eq!(plan("1024").unwrap(), [(file.clone(), "1024".to_owned())]);
+        for bad in ["0", "5", "1028"] { assert!(plan(bad).is_err()); }
+        std::fs::write(dir.join("max_hw_sectors_kb"), "128").unwrap();
+        assert!(plan("1024").is_err());
+        std::fs::write(dir.join("logical_block_size"), "512").unwrap();
+        assert!(plan("125").is_ok());
+        std::fs::write(dir.join("logical_block_size"), "0").unwrap();
+        assert!(plan("128").is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn manual_rows_have_validated_limits_and_owners() {
         for (key, page, min, max) in [
             ("fs.inotify.max_queued_events", "kernel", 1024, 262144),
             ("fs.aio_max_nr", "kernel", 65536, 1048576),
+            ("vm.numa_stat", "kernel", 0, 1),
+            ("vm.min_slab_ratio", "kernel", 0, 100),
+            ("vm.min_unmapped_ratio", "kernel", 0, 100),
+            ("net.tx_queue_len", "network", 16, 16384),
+            ("net.dev_weight_rx_bias", "network", 1, 8),
+            ("net.dev_weight_tx_bias", "network", 1, 8),
+            ("net.tcp_tso_rtt_log", "network", 0, 31),
+            ("net.tcp_rcvbuf_low_rtt", "network", 0, 100000),
+            ("net.tcp_pingpong_thresh", "network", 1, 255),
+            ("net.tcp_backlog_ack_defer", "network", 0, 1),
+            ("f2fs.fs1.gc_max_sleep_time", "storage", 1, 600000),
+            ("f2fs.fs2.gc_max_sleep_time", "storage", 1, 600000),
             ("net.tcp_moderate_rcvbuf", "network", 0, 1),
             ("net.tcp_min_tso_segs", "network", 1, 64),
             ("net.tcp_tso_win_divisor", "network", 1, 64),
@@ -4314,7 +4482,7 @@ mod tests {
             }
         }
         for slot in 0..2 {
-            for attr in ["nomerges", "wbt_lat_usec"] {
+            for attr in ["nomerges", "wbt_lat_usec", "max_sectors_kb", "iostats"] {
                 let key = format!("blk.nvme{}.{attr}", slot + 1);
                 assert_eq!(home(&key), "");
                 assert!(matches!(find(&key).unwrap().target, Target::NvmeQueue(a, i) if a == attr && i == slot));
@@ -4325,7 +4493,7 @@ mod tests {
                 values.insert(global.clone(), json!(0));
                 assert_eq!(shadowed(&values), [(key.as_str(), global.as_str())]);
             }
-            for attr in ["gc_idle_interval", "discard_idle_interval", "readdir_ra"] {
+            for attr in ["gc_idle_interval", "discard_idle_interval", "readdir_ra", "gc_max_sleep_time"] {
                 let key = format!("f2fs.fs{}.{attr}", slot + 1);
                 assert_eq!(home(&key), "storage");
                 assert!(matches!(find(&key).unwrap().target, Target::F2fs(a, i) if a == attr && i == slot));

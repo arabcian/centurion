@@ -402,6 +402,34 @@ fn hardware_policy_overlap(values: &Map<String, Value>) -> Option<String> {
     None
 }
 
+// A preset can move both ends of a GC interval. Expand first when
+// raising the minimum above the old maximum. Keep all other table order.
+fn gc_sleep_order(values: &Map<String, Value>, resolve: impl Fn(&tune::Tunable) -> Vec<PathBuf>)
+    -> Result<Vec<&'static tune::Tunable>, String>
+{
+    let mut rows: Vec<_> = TUNABLES.iter().filter(|t| values.contains_key(t.key)).collect();
+    for slot in 0..2 {
+        let pos = |name| rows.iter().position(|t| matches!(t.target, tune::Target::F2fs(a, i) if i == slot && a == name));
+        let (lo, hi) = (pos("gc_min_sleep_time"), pos("gc_max_sleep_time"));
+        let Some(index) = lo.or(hi) else { continue };
+        let files = resolve(rows[index]);
+        let Some(path) = files.first() else { continue };
+        let live_max = tune::gc_peer(path, "gc_max_sleep_time")?;
+        let requested = |i: usize| -> Result<u64, String> {
+            let t = rows[i];
+            tune::validate(t, &values[t.key])?.parse().map_err(|_| format!("invalid {}", t.key))
+        };
+        let min = match lo { Some(i) => requested(i)?, None => tune::gc_peer(path, "gc_min_sleep_time")? };
+        let max = match hi { Some(i) => requested(i)?, None => live_max };
+        if min > max { return Err(format!("F2FS {}: minimum GC sleep {min} ms exceeds maximum {max} ms", slot + 1)); }
+        if let (Some(a), Some(b)) = (lo, hi) {
+            let max_first = min > live_max;
+            if (max_first && b > a) || (!max_first && a > b) { rows.swap(a, b); }
+        }
+    }
+    Ok(rows)
+}
+
 /// A replacing scene/preset must be completely valid before any earlier
 /// optimization is restored. Resolve planned sysfs writes without touching
 /// hardware and reject conflicts, invalid values and audit failures up front.
@@ -411,6 +439,9 @@ fn preflight_replace(values: &Map<String, Value>) -> Result<Vec<(String, PathBuf
         .filter(|(k, _)| !shadowed.iter().any(|(s, _)| *s == k.as_str()))
         .map(|(k, v)| (k.clone(), v.clone())).collect();
     let mut errors = Vec::new();
+    if let Err(error) = gc_sleep_order(&kept, tune::files) {
+        errors.push(json!({"key": "optimization_conflict", "ok": false, "error": error}));
+    }
     if let Some(conflict) = hardware_policy_overlap(&kept) {
         errors.push(json!({"key": "optimization_conflict", "ok": false, "error": conflict}));
     }
@@ -660,10 +691,14 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
     let mut recorded: std::collections::HashSet<PathBuf> = st.baseline.iter().map(|(_, p, _)| p.clone()).collect();
     // (result index, tunable, file, value it should hold): read back once all rows are written.
     let mut verify = Vec::new();
-    // Table order, not request order: pstate mode first, hot-plug last.
+    // Table order except for paired GC intervals: pstate first, hot-plug last.
+    let order = match gc_sleep_order(values, tune::files) {
+        Ok(order) => order,
+        Err(error) => return (vec![json!({"key": "optimization_conflict", "ok": false, "error": error})], false),
+    };
     let mut first = true;
-    for t in TUNABLES {
-        let Some(raw) = values.get(t.key) else { continue };
+    for t in order {
+        let raw = &values[t.key];
         if t.key == "net.wifi_power_save" && tune::wireless_pm_locked() {
             // controlled_by: the user turned the switch on themselves, so a scene must not report this row as partial.
             results.push(json!({"key": t.key, "ok": true, "controlled_by": "wireless_pm_lock", "skipped": "held off by the Wi-Fi/Bluetooth power-management master switch"}));
@@ -947,7 +982,17 @@ fn restore_receipts(items: &[(String, PathBuf, String)], evidence: &[RestoreEvid
 /// order (first-write order: pstate mode before governor/EPP).
 fn write_back(items: &[(String, PathBuf, String)], stamps: &StorageStamps) -> RestoreReport {
     let mut order: Vec<usize> = (0..items.len()).collect();
-    order.sort_by_key(|&i| (!tune::is_hotplug(&items[i].0), i));
+    // Returning to a non-overlapping GC interval may require the opposite
+    // order to apply. Delay a blocked end until its peer has been restored.
+    order.sort_by_cached_key(|&i| {
+        let (key, path, value) = &items[i];
+        let blocked = tune::find(key).is_some_and(|t| {
+            matches!(t.target, tune::Target::F2fs("gc_min_sleep_time" | "gc_max_sleep_time", _))
+                && stamps.get(path).is_some_and(|stamp| tune::storage_stamp(t, path).as_ref() == Some(stamp))
+                && tune::check_gc_write(t, path, value).is_err()
+        });
+        (!tune::is_hotplug(key), blocked, i)
+    });
     let mut errs = Vec::new();
     let mut evidence = vec![RestoreEvidence::Failed; items.len()];
     let mut hotplug_done = false;
@@ -2242,6 +2287,33 @@ pub(crate) fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gc_sleep_pairs_respect_live_limits_and_write_order() {
+        let dir = std::env::temp_dir().join(format!("centurion-gc-{}-{}", env!("CARGO_BIN_NAME"), std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("gc_min_sleep_time"), "30000").unwrap();
+        fs::write(dir.join("gc_max_sleep_time"), "60000").unwrap();
+        let lo = "f2fs.fs1.live.gc_min_sleep_time";
+        let hi = "f2fs.fs1.gc_max_sleep_time";
+        let order = |v: Value| gc_sleep_order(v.as_object().unwrap(), |t| {
+            if let tune::Target::F2fs(a, 0) = t.target { vec![dir.join(a)] } else { vec![] }
+        }).map(|rows| rows.iter().map(|t| t.key).collect::<Vec<_>>());
+        assert!(order(json!({(hi): 20000})).is_err());
+        assert!(order(json!({(lo): 70000})).is_err());
+        assert!(order(json!({(lo): 40000, (hi): 35000})).is_err());
+        assert_eq!(order(json!({(lo): 70000, (hi): 90000})).unwrap(), [hi, lo]);
+        assert_eq!(order(json!({(lo): 10000, (hi): 20000})).unwrap(), [lo, hi]);
+        assert_eq!(order(json!({(hi): "30000"})).unwrap(), [hi]);
+        let check = |key, attr: &str, value| tune::check_gc_write(tune::find(key).unwrap(), &dir.join(attr), value);
+        assert!(check(lo, "gc_min_sleep_time", "70000").is_err());
+        assert!(check(hi, "gc_max_sleep_time", "20000").is_err());
+        fs::write(dir.join("gc_min_sleep_time"), "10000").unwrap();
+        assert!(check(hi, "gc_max_sleep_time", "20000").is_ok());
+        fs::remove_file(dir.join("gc_min_sleep_time")).unwrap();
+        assert!(order(json!({(hi): 80000})).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn scene_only_game_preserves_previous_layer_and_counts_overlapping_launches() {
         let mut st = State { preset: Some("Desktop".into()), source: Some("manual".into()),

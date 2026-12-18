@@ -277,7 +277,8 @@ collect_tuning() {
         tsv path status value
         sample_fields /proc/sys/vm swappiness page-cluster vfs_cache_pressure vfs_cache_pressure_denom \
             dirty_bytes dirty_background_bytes dirty_ratio dirty_background_ratio dirty_writeback_centisecs \
-            dirty_expire_centisecs watermark_scale_factor compaction_proactiveness laptop_mode max_map_count
+            dirty_expire_centisecs watermark_scale_factor compaction_proactiveness laptop_mode max_map_count \
+            numa_stat zone_reclaim_mode min_slab_ratio min_unmapped_ratio
         sample_fields /proc/sys/fs aio-nr aio-max-nr inotify/max_queued_events inotify/max_user_instances inotify/max_user_watches
         sample_fields /proc/sys/kernel sched_autogroup_enabled sched_rr_timeslice_ms numa_balancing
         sample_fields /sys/kernel/mm transparent_hugepage/enabled transparent_hugepage/defrag \
@@ -285,8 +286,9 @@ collect_tuning() {
         sample_fields /sys/module/zswap/parameters enabled compressor max_pool_percent
         sample_fields /proc/pressure cpu io memory
         sample_fields /proc/sys/net/core default_qdisc netdev_max_backlog netdev_budget netdev_budget_usecs \
-            rmem_max wmem_max dev_weight gro_normal_batch busy_poll busy_read
+            rmem_max wmem_max dev_weight dev_weight_rx_bias dev_weight_tx_bias gro_normal_batch busy_poll busy_read
         sample_fields /proc/sys/net/ipv4 tcp_congestion_control tcp_available_congestion_control \
+            tcp_tso_rtt_log tcp_rcvbuf_low_rtt tcp_pingpong_thresh tcp_backlog_ack_defer \
             tcp_min_tso_segs tcp_tso_win_divisor tcp_moderate_rcvbuf tcp_rmem tcp_wmem tcp_autocorking \
             tcp_ecn tcp_limit_output_bytes tcp_slow_start_after_idle tcp_mtu_probing tcp_fastopen
         for d in /sys/block/zram[0-9]*; do
@@ -301,7 +303,7 @@ collect_tuning() {
         for d in /sys/block/{nvme*n*,sd*,vd*,mmcblk*}; do
             [[ -d $d/queue ]] || continue
             sample_fields "$d/queue" scheduler nomerges nr_requests read_ahead_kb rq_affinity \
-                wbt_lat_usec max_sectors_kb max_hw_sectors_kb iostats io_poll discard_max_bytes rotational
+                wbt_lat_usec max_sectors_kb max_hw_sectors_kb logical_block_size iostats io_poll discard_max_bytes rotational
             sample_fields "$d" stat
         done
         for d in /sys/class/net/*; do

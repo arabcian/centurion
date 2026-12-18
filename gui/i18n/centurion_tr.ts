@@ -12988,6 +12988,34 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     <context>
         <name>OptimizeTab</name>
         <message>
+            <source>%1 (inactive)</source>
+            <translation>%1 (etkisiz)</translation>
+        </message>
+        <message>
+            <source>Local reclaim is off (zone_reclaim_mode = 0). This threshold has no effect.</source>
+            <translation>Yerel geri kazanım kapalı (zone_reclaim_mode = 0). Bu eşik şu anda etkisiz.</translation>
+        </message>
+        <message>
+            <source>VFS cache pressure ratio %1 / %2</source>
+            <translation>VFS önbellek baskısı oranı %1 / %2</translation>
+        </message>
+        <message>
+            <source>Minimum GC sleep (ms)  %1</source>
+            <translation>En kısa GC beklemesi (ms)  %1</translation>
+        </message>
+        <message>
+            <source>Free segments  %1</source>
+            <translation>Boş segmentler  %1</translation>
+        </message>
+        <message>
+            <source>Dirty segments  %1</source>
+            <translation>Kirli segmentler  %1</translation>
+        </message>
+        <message>
+            <source>Pending discard commands  %1</source>
+            <translation>Bekleyen discard komutları  %1</translation>
+        </message>
+        <message>
             <source>Verify storage target</source>
             <translation>Depolama hedefini doğrula</translation>
         </message>
@@ -16072,6 +16100,58 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
     <context>
         <name>OptimizationBackend</name>
         <message>
+            <source>Cap individual I/O requests on this NVMe queue. Smaller requests can reduce long transfers but increase CPU work. The drive limit and logical block alignment apply. Uncheck the global request size first.</source>
+            <translation>Bu NVMe kuyruğunda tek bir G/Ç isteğinin boyutunu sınırlayın. Küçük istekler aktarım süresini kısaltabilir ancak işlemci yükünü artırabilir. Diskin üst sınırı ve mantıksal blok hizası geçerlidir. Önce genel istek boyutu seçimini kaldırın.</translation>
+        </message>
+        <message>
+            <source>Count block I/O on this NVMe drive. Disabling accounting can leave disk monitoring tools with incomplete data. Uncheck global I/O statistics first.</source>
+            <translation>Bu NVMe diskinin blok G/Ç işlemlerini sayar. Kapatırsanız disk izleme araçları eksik veri gösterebilir. Önce genel G/Ç istatistikleri seçimini kaldırın.</translation>
+        </message>
+        <message>
+            <source>Upper bound for normal background garbage collection sleep on this partition. Longer waits can leave fewer free segments during bursts of writes. Keep this at least as high as the minimum GC sleep.</source>
+            <translation>Bu bölümde arka plandaki normal çöp toplama döngüsünün en uzun bekleme süresidir. Uzun beklemeler yoğun yazma sırasında daha az boş segment bırakabilir. Değer en kısa GC beklemesinden küçük olamaz.</translation>
+        </message>
+        <message>
+            <source>Track memory allocations by NUMA node. Turning this off clears the counters and affects monitoring. Turning it back on only counts new events.</source>
+            <translation>Bellek tahsislerini NUMA düğümüne göre sayar. Kapatmak sayaçları sıfırlar ve izlemeyi etkiler. Yeniden açtığınızda yalnızca yeni olaylar sayılır.</translation>
+        </message>
+        <message>
+            <source>Threshold for reclaimable slab pages during local NUMA reclaim. Lower values allow reclaim sooner. Has no effect with zone_reclaim_mode disabled.</source>
+            <translation>Yerel NUMA bellek geri kazanımı sırasında geri alınabilir slab sayfalarının eşiğidir. Düşük değerler daha erken geri kazanıma izin verir. zone_reclaim_mode kapalıyken etkisizdir.</translation>
+        </message>
+        <message>
+            <source>Threshold for unmapped file pages during local NUMA reclaim. Lower values can increase local reclaim work. Has no effect with zone_reclaim_mode disabled.</source>
+            <translation>Yerel NUMA bellek geri kazanımında eşlenmemiş dosya sayfalarının eşiğidir. Düşük değerler geri kazanım iş yükünü artırabilir. zone_reclaim_mode kapalıyken etkisizdir.</translation>
+        </message>
+        <message>
+            <source>Set the transmit queue length on all physical network interfaces. A shorter queue may reduce waiting but drop packets during bursts. Some queue disciplines use their own limits.</source>
+            <translation>Tüm fiziksel ağ arayüzlerinde gönderim kuyruğunun uzunluğunu ayarlar. Kısa kuyruk beklemeyi azaltabilir ancak ani yükte paket kaybına yol açabilir. Bazı kuyruk disiplinleri kendi sınırlarını kullanır.</translation>
+        </message>
+        <message>
+            <source>Multiply dev_weight for receive packet steering. A higher value lets RPS use more of the receive budget and can leave less time for other work.</source>
+            <translation>Alınan paketleri işlemcilere dağıtan RPS için dev_weight değerini çarpar. Büyük bir çarpan RPS payını artırır ve diğer işlere daha az zaman bırakabilir.</translation>
+        </message>
+        <message>
+            <source>Multiply dev_weight for transmit softirq processing per CPU. Higher values allow larger batches but can delay other tasks.</source>
+            <translation>Her işlemcide gönderim softirq işlemleri için dev_weight değerini çarpar. Yüksek değerler daha büyük paket gruplarına izin verir ancak diğer işleri geciktirebilir.</translation>
+        </message>
+        <message>
+            <source>Adjust TCP segmentation batches on short round trips. Larger batches may save CPU at the cost of burstier traffic. Zero disables RTT-based sizing.</source>
+            <translation>Kısa gidiş dönüş sürelerinde TCP bölümleme gruplarını ayarlar. Büyük gruplar işlemci yükünü azaltabilir ancak trafiği daha dalgalı hale getirebilir. Sıfır, süreye göre boyutlandırmayı kapatır.</translation>
+        </message>
+        <message>
+            <source>Below this round-trip time, TCP receive buffer auto-tuning grows buffers more slowly to limit cache pressure. Requires TCP receive buffer auto-tuning.</source>
+            <translation>Gidiş dönüş süresi bu eşikten kısaysa TCP, önbellek baskısını azaltmak için alım tamponunu daha yavaş büyütür. TCP alım tamponunun otomatik ayarı açık olmalıdır.</translation>
+        </message>
+        <message>
+            <source>Number of exchanges before TCP treats a flow as request/reply traffic for delayed acknowledgements. Higher values postpone that classification. This does not affect UDP.</source>
+            <translation>TCP, gecikmeli onay kararında bağlantıyı istek ve yanıt trafiği olarak sınıflandırmadan önce bu kadar alışveriş bekler. Yüksek değerler sınıflandırmayı erteler. UDP etkilenmez.</translation>
+        </message>
+        <message>
+            <source>When an application drains the socket backlog, TCP can send one acknowledgement for the batch. This may reduce time spent in a socket call during bursts.</source>
+            <translation>Uygulama soket kuyruğunu boşaltırken TCP, paket grubu için tek bir onay gönderebilir. Ani yükte soket çağrısında geçen süre kısalabilir.</translation>
+        </message>
+        <message>
             <source>Read inode blocks ahead while listing this F2FS directory tree. This may speed up large directory scans at the cost of extra reads. Check the partition shown before applying.</source>
             <translation>Bu F2FS bölümünde dizin listelenirken inode bloklarını önceden okur. Büyük dizin taramaları hızlanabilir ancak gereksiz okuma da artabilir. Uygulamadan önce bölüm adını kontrol edin.</translation>
         </message>
@@ -17222,6 +17302,70 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
     </context>
     <context>
         <name>OptimizationLabels</name>
+        <message>
+            <source>NVMe 1 · Max request size (KiB)</source>
+            <translation>NVMe 1 · En büyük istek boyutu (KiB)</translation>
+        </message>
+        <message>
+            <source>NVMe 1 · I/O statistics</source>
+            <translation>NVMe 1 · G/Ç istatistikleri</translation>
+        </message>
+        <message>
+            <source>F2FS 1 · Maximum GC sleep (ms)</source>
+            <translation>F2FS 1 · En uzun GC beklemesi (ms)</translation>
+        </message>
+        <message>
+            <source>NVMe 2 · Max request size (KiB)</source>
+            <translation>NVMe 2 · En büyük istek boyutu (KiB)</translation>
+        </message>
+        <message>
+            <source>NVMe 2 · I/O statistics</source>
+            <translation>NVMe 2 · G/Ç istatistikleri</translation>
+        </message>
+        <message>
+            <source>F2FS 2 · Maximum GC sleep (ms)</source>
+            <translation>F2FS 2 · En uzun GC beklemesi (ms)</translation>
+        </message>
+        <message>
+            <source>NUMA allocation statistics</source>
+            <translation>NUMA bellek tahsis istatistikleri</translation>
+        </message>
+        <message>
+            <source>Reclaimable slab threshold (%)</source>
+            <translation>Geri kazanılabilir slab eşiği (%)</translation>
+        </message>
+        <message>
+            <source>Unmapped page threshold (%)</source>
+            <translation>Eşlenmemiş sayfa eşiği (%)</translation>
+        </message>
+        <message>
+            <source>Interface transmit queue (packets)</source>
+            <translation>Arayüz gönderim kuyruğu (paket)</translation>
+        </message>
+        <message>
+            <source>Receive processing multiplier (RPS)</source>
+            <translation>Alım işleme çarpanı (RPS)</translation>
+        </message>
+        <message>
+            <source>Transmit processing multiplier</source>
+            <translation>Gönderim işleme çarpanı</translation>
+        </message>
+        <message>
+            <source>TCP TSO scaling by RTT</source>
+            <translation>Gidiş dönüş süresine göre TCP TSO ölçekleme</translation>
+        </message>
+        <message>
+            <source>TCP receive buffer RTT threshold (µs)</source>
+            <translation>TCP alım tamponu RTT eşiği (µs)</translation>
+        </message>
+        <message>
+            <source>TCP request/reply threshold</source>
+            <translation>TCP istek ve yanıt eşiği</translation>
+        </message>
+        <message>
+            <source>Batch TCP backlog acknowledgements</source>
+            <translation>TCP kuyruğundaki onayları birleştir</translation>
+        </message>
         <message>
             <source>F2FS 1 · Directory read-ahead</source>
             <translation>F2FS 1 · Dizin ön okuması</translation>

@@ -30,7 +30,10 @@ class CollectorTest(unittest.TestCase):
                 self.assertNotRegex(field, rb'/(address|.*_key|serial|subsysnqn|wwid)$')
                 if status in (b'missing', b'unavailable'):
                     self.assertFalse(value)
-            for key in (b'fs/inotify/max_queued_events', b'fs/aio-max-nr', b'net/ipv4/tcp_tso_win_divisor'):
+            for key in (b'fs/inotify/max_queued_events', b'fs/aio-max-nr', b'net/ipv4/tcp_tso_win_divisor',
+                        b'vm/numa_stat', b'vm/zone_reclaim_mode', b'vm/min_slab_ratio', b'vm/min_unmapped_ratio',
+                        b'net/core/dev_weight_rx_bias', b'net/core/dev_weight_tx_bias', b'net/ipv4/tcp_tso_rtt_log',
+                        b'net/ipv4/tcp_rcvbuf_low_rtt', b'net/ipv4/tcp_pingpong_thresh', b'net/ipv4/tcp_backlog_ack_defer'):
                 self.assertIn(b'/proc/sys/' + key + b'\t', files['lpm-tuning/tuning.tsv'])
 
     def test_incompatible_modes(self):
