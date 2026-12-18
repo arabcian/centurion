@@ -143,6 +143,12 @@ class DashboardScroll final : public QScrollArea {
 public:
     std::function<void(int)> reflow;
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override {
+        // Firmware controls can appear after the first layout, without a resize.
+        if (watched == widget() && event->type() == QEvent::LayoutRequest && reflow)
+            reflow(viewport()->width());
+        return QScrollArea::eventFilter(watched, event);
+    }
     void resizeEvent(QResizeEvent *event) override {
         QScrollArea::resizeEvent(event);
         if (reflow) reflow(viewport()->width());
@@ -701,58 +707,41 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     status_->setWordWrap(true);
     status_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 
-    QGroupBox *dev = buildDeviceBox();  // hosts status_ when present
+    QGroupBox *dev = buildDeviceBox();
     QGroupBox *hardware = buildHardwareBox();
     QGroupBox *liveSensors = buildLiveBox();
     livePanel_ = liveSensors;
     const bool experimental = theme::experimentalEnabled();
     QList<QPair<QString,QWidget *>> panels;
-    QTabWidget *detailTabs=nullptr;
+    QTabWidget *detailTabs = nullptr;
     if (experimental) {
-        // One 2×2 grid with shared rows and equal columns, not two independent
-        // columns: every card edge (top, seam, bottom, centre gap) lines up by
-        // construction, whatever each card's content height is.
-        //   Power Profile │ Monitoring
-        //   Hardware & Firmware / Live Sensors │ Device
-        auto *plotPanel = new QGroupBox(tr("Monitoring"));
-        auto *chartLayout = new QVBoxLayout(plotPanel);
-        auto *range = new QComboBox;
-        range->setAccessibleName(tr("Monitoring time range"));
-        for (const int minutes : {1, 5, 15, 30, 60}) range->addItem(tr("%1 min").arg(minutes), minutes);
-        range->setCurrentIndex(std::max(0, range->findData(uiSettings.value(QStringLiteral("ui/home_plot_minutes"), 5).toInt())));
-        temperaturePlot_ = new experimentalui::TemperaturePlot(plotPanel, range);
-        temperaturePlot_->setRangeMinutes(range->currentData().toInt());
-        connect(range, &QComboBox::currentIndexChanged, this, [this, range](int) {
-            const int minutes = range->currentData().toInt();
-            temperaturePlot_->setRangeMinutes(minutes);
-            QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-                .setValue(QStringLiteral("ui/home_plot_minutes"), minutes);
-        });
-        chartLayout->addWidget(temperaturePlot_, 1);
-        auto *details = new QTabWidget;
-        detailTabs=details;
-        details->setObjectName(QStringLiteral("homeDetailTabs"));
-        details->setDocumentMode(true);
-        // The tab already names each page: no second title or frame inside it.
-        liveSensors->setTitle(QString());
+        // Live Sensors owns the first row. Only the lower cards can trade places.
+        liveSensors->setTitle(tr("Live Sensors"));
+        detailTabs = new QTabWidget;
+        detailTabs->setObjectName(QStringLiteral("homeDetailTabs"));
+        detailTabs->setDocumentMode(true);
+        if (dev) {
+            dev->setTitle(QString());
+            detailTabs->addTab(dev, tr("Device"));
+        }
         hardware->setTitle(QString());
-        details->addTab(hardware, tr("Hardware && Firmware"));  // left, shown first
-        details->addTab(liveSensors, tr("Live Sensors"));
-        details->setCurrentIndex(std::clamp(QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-                                        .value(QStringLiteral("ui/home_details"), 0).toInt(), 0, 1));
-        connect(details, &QTabWidget::currentChanged, this, [](int index) {
+        detailTabs->addTab(hardware, tr("Hardware && Firmware"));
+        // The old home_details index selected Hardware or Sensors, not Device.
+        if (dev && uiSettings.value(QStringLiteral("ui/home_device_hardware"), false).toBool())
+            detailTabs->setCurrentWidget(hardware);
+        connect(detailTabs, &QTabWidget::currentChanged, this, [detailTabs, hardware](int) {
             QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-                .setValue(QStringLiteral("ui/home_details"), index);
+                .setValue(QStringLiteral("ui/home_device_hardware"), detailTabs->currentWidget() == hardware);
         });
-        // A card like its neighbours; its tab bar stands where a title would.
         auto *detailCard = new QFrame;
         detailCard->setObjectName(QStringLiteral("homeDetailCard"));
         auto *detailLayout = new QVBoxLayout(detailCard);
         detailLayout->setContentsMargins(6, 4, 6, 6);
-        detailLayout->addWidget(details);
-
-        panels = {{QStringLiteral("power"),profileBox},{QStringLiteral("monitoring"),plotPanel},
-                  {QStringLiteral("hardware"),detailCard},{QStringLiteral("devices"),dev}};
+        detailLayout->setSpacing(0);
+        detailLayout->addWidget(detailTabs, 1);
+        // Profile and device feedback must stay visible on either tab.
+        if (dev) detailLayout->addWidget(status_);
+        panels = {{QStringLiteral("power"),profileBox},{QStringLiteral("devices"),detailCard}};
     } else {
         panels = {{QStringLiteral("hardware"),hardware},{QStringLiteral("monitoring"),liveSensors},
                   {QStringLiteral("power"),profileBox},{QStringLiteral("devices"),dev}};
@@ -762,12 +751,10 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         if (experimental) gridHost->setObjectName(QStringLiteral("homeWorkspace"));
         auto *cells = new QGridLayout(gridHost);
         cells->setContentsMargins(0,0,0,0); cells->setSpacing(experimental ? theme::GAP_S : 6);
-        int index = 0;
+        if (experimental) cells->addWidget(liveSensors, 0, 0, 1, 2);
         for (const auto &entry : panels) if (entry.second) {
-            // Every card grows: the rows share the height evenly (see arrange()), so the top cards
-            // stand as tall as the bottom ones instead of stopping at their content.
+            entry.second->setParent(gridHost);
             entry.second->setSizePolicy(QSizePolicy::Preferred,QSizePolicy::Expanding);
-            cells->addWidget(entry.second,index/2,index%2); ++index;
         }
         // Only a window too small for the content scrolls.
         auto *scroll = new DashboardScroll;
@@ -780,19 +767,12 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         QStringList defaultOrder;
         for (const auto &entry : panels) defaultOrder.append(entry.first);
         const QString orderKey = experimental ? QStringLiteral("home/experimentalPanelOrder") : QStringLiteral("home/classicPanelOrder");
-        const QString monitorKey = experimental ? QStringLiteral("home/showMonitoring") : QStringLiteral("home/classicShowMonitoring");
-        const QString hardwareKey = experimental ? QStringLiteral("home/showHardware") : QStringLiteral("home/classicShowHardware");
-        auto panelById = [&panels](const QString &id) -> QWidget * {
-            for (const auto &entry : panels) if (entry.first == id) return entry.second;
-            return nullptr;
-        };
         auto order = std::make_shared<QStringList>();
-        QSettings layoutPrefs(QSettings::IniFormat,QSettings::UserScope,QStringLiteral("centurion"),QStringLiteral("gui"));
-        for (const auto &id : layoutPrefs.value(orderKey,defaultOrder).toStringList())
+        for (const auto &id : uiSettings.value(orderKey,defaultOrder).toStringList())
             if (defaultOrder.contains(id) && !order->contains(id)) order->append(id);
         for (const auto &id : defaultOrder) if (!order->contains(id)) order->append(id);
         auto layoutState=std::make_shared<QPair<QList<QWidget *>,int>>();
-        auto arrange = [cells,panels,order,layoutState,experimental](int width) {
+        auto arrange = [cells,panels,order,layoutState,experimental,liveSensors](int width) {
             auto &[lastVisible,lastColumns]=*layoutState;
             QList<QWidget *> visible;
             for (const auto &id : *order) for (const auto &entry : panels)
@@ -800,52 +780,73 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             int required = 0;
             for (auto *w : visible) required = qMax(required,w->minimumSizeHint().width());
             const int columns = workspacefields::panelColumns(width,required,lastColumns,int(visible.size()));
+            // Hidden sensors must not leave an empty stretch row.
+            const int liveStretch = liveSensors->isHidden() ? 0 : 1;
+            if (experimental && cells->rowStretch(0) != liveStretch) cells->setRowStretch(0, liveStretch);
             if (visible==lastVisible && columns==lastColumns) return;
             lastVisible=visible; lastColumns=columns;
             for (const auto &entry : panels) if (entry.second) cells->removeWidget(entry.second);
-            for (int i=0; i<visible.size(); ++i)
-                cells->addWidget(visible[i],i/columns,i%columns,1,columns==2 && i==visible.size()-1 && i%2==0 ? 2:1);
+            const int firstRow = experimental ? 1 : 0;
+            const int rows = (int(visible.size()) + columns - 1) / columns;
+            for (int i = 0; i < visible.size(); ++i) {
+                const bool alone = columns == 1 || (i % 2 == 0 && i + 1 == visible.size());
+                cells->addWidget(visible[i], firstRow + i / columns, i % columns, 1, alone ? 2 : 1);
+            }
             cells->setColumnStretch(0,1); cells->setColumnStretch(1,columns==2?1:0);
-            const int rows = int(visible.size()+columns-1)/columns;
-            // Experimental: equal stretch on every row, so both rows are equally tall whenever the window
-            // leaves room for it; a row only grows past its share when its content needs more.
-            for (int i=0; i<5; ++i) cells->setRowStretch(i,experimental ? (i<rows?1:0) : (i==(visible.size()-1)/columns?1:0));
+            for (int i = 0; i < panels.size(); ++i)
+                cells->setRowStretch(firstRow + i, experimental ? (i < rows) : (i == rows - 1));
         };
-        // New children are hidden only by an explicit visibility choice, not because Home itself is hidden.
-        profileBox->show(); if (dev) dev->show();
-        auto panelChoice = [panelMenu,scroll,arrange](const QString &label,const QString &key,QWidget *panel) {
-            auto *action=panelMenu->addAction(label); action->setCheckable(true);
-            QSettings settings(QSettings::IniFormat,QSettings::UserScope,QStringLiteral("centurion"),QStringLiteral("gui"));
-            action->setChecked(settings.value(key,true).toBool()); panel->setVisible(action->isChecked());
-            QObject::connect(action,&QAction::toggled,panel,[panel,key,scroll,arrange](bool visible) {
-                panel->setVisible(visible);
-                QSettings s(QSettings::IniFormat,QSettings::UserScope,QStringLiteral("centurion"),QStringLiteral("gui")); s.setValue(key,visible);
+        for (const auto &entry : panels) if (entry.second) entry.second->show();
+        auto panelChoice = [panelMenu,scroll,arrange,&uiSettings](const QString &label, const QString &key, auto setVisible) {
+            auto *action = panelMenu->addAction(label);
+            action->setCheckable(true);
+            action->setChecked(uiSettings.value(key, true).toBool());
+            setVisible(action->isChecked());
+            QObject::connect(action, &QAction::toggled, panelMenu, [=](bool visible) {
+                setVisible(visible);
+                QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
+                    .setValue(key, visible);
                 arrange(scroll->viewport()->width());
             });
             return action;
         };
-        auto *monitorAction=panelChoice(experimental ? tr("Monitoring") : tr("Live"),monitorKey,panelById(QStringLiteral("monitoring")));
-        auto *hardwareAction=panelChoice(experimental ? tr("Hardware and sensors panel") : tr("Hardware information"),hardwareKey,panelById(QStringLiteral("hardware")));
-        QAction *hardwareDetail=nullptr, *sensorDetail=nullptr;
-        if (detailTabs) {
-            hardwareDetail=panelMenu->addAction(tr("Hardware & firmware detail"));
-            sensorDetail=panelMenu->addAction(tr("Live sensors detail"));
-            hardwareDetail->setCheckable(true); sensorDetail->setCheckable(true);
-            bool h=layoutPrefs.value(QStringLiteral("home/showHardwareDetail"),true).toBool();
-            bool l=layoutPrefs.value(QStringLiteral("home/showSensorDetail"),true).toBool();
-            if (!h && !l) h=l=true; // corrupt settings cannot strand an empty card
-            hardwareDetail->setChecked(h); sensorDetail->setChecked(l);
-            auto detailVisibility=[=] {
-                const bool hw=hardwareDetail->isChecked(), live=sensorDetail->isChecked();
-                detailTabs->setTabVisible(0,hw); detailTabs->setTabVisible(1,live);
-                hardwareDetail->setEnabled(live); sensorDetail->setEnabled(hw);
-                QSettings prefs(QSettings::IniFormat,QSettings::UserScope,QStringLiteral("centurion"),QStringLiteral("gui"));
-                prefs.setValue(QStringLiteral("home/showHardwareDetail"),hw); prefs.setValue(QStringLiteral("home/showSensorDetail"),live);
-                arrange(scroll->viewport()->width());
-            };
-            connect(hardwareDetail,&QAction::toggled,detailTabs,detailVisibility);
-            connect(sensorDetail,&QAction::toggled,detailTabs,detailVisibility);
-            detailVisibility();
+        auto *liveAction = panelChoice(experimental ? tr("Live Sensors") : tr("Live"),
+            experimental ? QStringLiteral("home/showLiveSensors") : QStringLiteral("home/classicShowMonitoring"),
+            [liveSensors](bool visible) { liveSensors->setVisible(visible); });
+        QAction *hardwareAction = nullptr;
+        if (!experimental) {
+            hardwareAction = panelChoice(tr("Hardware information"), QStringLiteral("home/classicShowHardware"),
+                [hardware](bool visible) { hardware->setVisible(visible); });
+        } else {
+            if (dev) {
+                hardwareAction = panelChoice(tr("Hardware && Firmware"), QStringLiteral("home/showHardwareDetail"),
+                    [detailTabs, hardware](bool visible) { detailTabs->setTabVisible(detailTabs->indexOf(hardware), visible); });
+            }
+            // Keep the historical chart available on demand, outside the dashboard.
+            panelMenu->addAction(tr("Monitoring"), this, [this, plotPanel = QPointer<QDialog>()]() mutable {
+                if (!plotPanel) {
+                    plotPanel = new QDialog(this);
+                    plotPanel->setWindowTitle(tr("Monitoring"));
+                    plotPanel->resize(680, 340);
+                    auto *chartLayout = new QVBoxLayout(plotPanel);
+                    QSettings prefs(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
+                    auto *range = new QComboBox;
+                    range->setAccessibleName(tr("Monitoring time range"));
+                    for (const int minutes : {1, 5, 15, 30, 60}) range->addItem(tr("%1 min").arg(minutes), minutes);
+                    range->setCurrentIndex(std::max(0, range->findData(prefs.value(QStringLiteral("ui/home_plot_minutes"), 5).toInt())));
+                    temperaturePlot_ = new experimentalui::TemperaturePlot(plotPanel, range);
+                    temperaturePlot_->setRangeMinutes(range->currentData().toInt());
+                    connect(range, &QComboBox::currentIndexChanged, this, [this, range](int) {
+                        const int minutes = range->currentData().toInt();
+                        temperaturePlot_->setRangeMinutes(minutes);
+                        QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
+                            .setValue(QStringLiteral("ui/home_plot_minutes"), minutes);
+                    });
+                    chartLayout->addWidget(temperaturePlot_, 1);
+                }
+                plotPanel->open();
+                refreshLive();
+            });
         }
         auto *reorder=panelMenu->addAction(tr("Reorder panels…"));
         connect(reorder,&QAction::triggered,this,[this,order,panels,scroll,arrange,orderKey,defaultOrder] {
@@ -853,7 +854,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             auto *v=new QVBoxLayout(&dialog); auto *list=new QListWidget; v->addWidget(list);
             for (const auto &id : *order) for (const auto &entry : panels) if (entry.first==id && entry.second) {
                 const auto *group=qobject_cast<QGroupBox *>(entry.second);
-                auto *item=new QListWidgetItem(group?group->title():tr("Hardware information"),list); item->setData(Qt::UserRole,id);
+                auto *item=new QListWidgetItem(group ? group->title() : tr("Device"),list); item->setData(Qt::UserRole,id);
             }
             auto *row=new QHBoxLayout; auto *up=new QPushButton(tr("Move up")); auto *down=new QPushButton(tr("Move down")); row->addWidget(up); row->addWidget(down); v->addLayout(row);
             auto move=[list](int delta) { const int i=list->currentRow(), j=i+delta; if(i<0||j<0||j>=list->count()) return; auto *item=list->takeItem(i); list->insertItem(j,item); list->setCurrentRow(j); };
@@ -870,9 +871,9 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         connect(reset,&QAction::triggered,this,[=] {
             *order=defaultOrder;
             QSettings s(QSettings::IniFormat,QSettings::UserScope,QStringLiteral("centurion"),QStringLiteral("gui")); s.remove(orderKey);
-            monitorAction->setChecked(true); hardwareAction->setChecked(true);
-            if (hardwareDetail) hardwareDetail->setChecked(true);
-            if (sensorDetail) sensorDetail->setChecked(true);
+            liveAction->setChecked(true);
+            if (hardwareAction) hardwareAction->setChecked(true);
+            if (detailTabs) detailTabs->setCurrentIndex(0);
             arrange(scroll->viewport()->width());
         });
         if (experimental) {  // beside Preferences: one header row instead of a row of its own
@@ -1018,7 +1019,8 @@ QGroupBox *HomeTab::buildLiveBox() {
     auto *box = new QGroupBox(tr("Live"));
     box->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     auto *outer = new QVBoxLayout(box);
-    outer->setContentsMargins(6, 2, 6, 4);
+    if (theme::experimentalEnabled()) outer->setContentsMargins(0, 0, 0, 0);
+    else outer->setContentsMargins(6, 2, 6, 4);
 #ifndef CENTURION_HOME_TEST
     auto *sceneStatus=new QLabel(box);
     sceneStatus->setTextFormat(Qt::PlainText);
@@ -2035,7 +2037,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
 
     if (row == 0) { delete box; return nullptr; }
     g->setRowStretch(row++, 1);
-    g->addWidget(status_, row++, 0, 1, 5);
+    if (!theme::experimentalEnabled()) g->addWidget(status_, row, 0, 1, 5);
     g->setColumnStretch(1, 1);
     refreshDevice();
     return box;

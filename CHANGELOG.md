@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Experimental Home
+- Live Sensors spans the top row. Power Profile and Device share the row
+  below and stack on narrower windows. Hardware & Firmware is now a tab
+  beside Device. Open the temperature chart from Dashboard panels → Monitoring.
+- Text-only sensor values align with neighbouring readings. Hiding Live
+  Sensors releases the whole row. Reset restores the default layout.
+
 ### Manual tuning
 - Added 16 optional controls across Optimize, Kernel, Storage and Network
   Tuning. Built-in presets and automatic calibration remain unchanged.

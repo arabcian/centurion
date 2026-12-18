@@ -29,6 +29,11 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QGroupBox>
+#include <QSettings>
+#include <QTabWidget>
+#include <QAction>
+#include <QListWidget>
+#include "../src/theme.h"
 #include <QLabel>
 #include <QSemaphore>
 #include <QTemporaryDir>
@@ -523,7 +528,9 @@ struct HomeTabTest {
         for (int i = 0; i < readings.size(); ++i) {
             auto *value = new QLabel(readings.at(i));
             values.append(value);
-            sparks.append(grid.add(new QLabel(QStringLiteral("Sensor %1").arg(i + 1)), value));
+            auto *caption = new QLabel(i == 7 ? QStringLiteral("CCD başına CPU güç ayarları") : QStringLiteral("Sensor %1").arg(i + 1));
+            caption->setWordWrap(true);
+            sparks.append(grid.add(caption, value));
             if (i != 7 && i != 8) for (double v : {40., 42., 45.}) sparks.last()->push(v);  // CCD, USB-C: text only
         }
         grid.show();
@@ -542,6 +549,9 @@ struct HomeTabTest {
             return out;
         };
         QSet<int> seen;
+        settled(1700, 900);
+        // A long caption that fits on one line must not push text-only values below their neighbours.
+        CHECK(values.at(7)->y() == values.at(8)->y() && values.at(8)->y() == values.at(9)->y());
         for (int width = 1700; width >= 330; width -= 7) {
             settled(width, 900);
             const auto r = rows();
@@ -598,6 +608,107 @@ struct HomeTabTest {
         CHECK(!sparks.first()->isHidden() && sparks.first()->values_.size() == 4);
         for (int i = 0; i < 70; ++i) sparks.first()->push(i);
         CHECK(sparks.first()->values_.size() == 60 && sparks.first()->values_.last() == 69.);
+    }
+    static void dashboard() {
+        QTemporaryDir prefs;
+        CHECK(prefs.isValid());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, prefs.path());
+        qputenv("CENTURION_UI", "experimental");
+        QSettings settings(QSettings::IniFormat, QSettings::UserScope, "centurion", "gui");
+        settings.setValue("home/experimentalPanelOrder", QStringList{"power", "monitoring", "hardware", "devices"});
+        settings.setValue("home/showMonitoring", false);
+        settings.setValue("ui/home_details", 1);
+        theme::load();
+        theme::apply(*qApp);
+        testCharge = [] { return QString(); };
+        HomeTab home;
+        home.livePhase_ = Phase::ReadingDevices;  // keep the fixture independent of worker results
+        auto *host = home.findChild<QWidget *>("homeWorkspace");
+        auto *details = home.findChild<QFrame *>("homeDetailCard");
+        auto *tabs = home.findChild<QTabWidget *>("homeDetailTabs");
+        auto *power = home.grid_->parentWidget();
+        auto *live = home.livePanel_;
+        CHECK(host && details && tabs && live && live->parentWidget() == host);
+        CHECK(tabs->count() == 2 && tabs->currentIndex() == 0);
+        CHECK(tabs->tabText(0) == HomeTab::tr("Device") && tabs->tabText(1) == HomeTab::tr("Hardware && Firmware"));
+        CHECK(!home.temperaturePlot_);
+        tabs->widget(1)->setMinimumWidth(390);  // also exercise stacking on hosts with little inventory
+        auto settle = [] { for (int i = 0; i < 8; ++i) QApplication::processEvents(); };
+        home.resize(1600, 960);
+        home.show();
+        home.live_->stop();
+        settle();
+        for (auto &sensor : home.liveRows_) {
+            sensor.value->setText("42");
+            sensor.value->show();
+            if (!sensor.unit.isEmpty()) sensor.spark->push(42.);
+        }
+        settle();
+        const auto wide = [&] {
+            CHECK(live->isVisible() && live->width() == host->width() && live->y() == 0);
+            CHECK(power->x() == 0 && power->y() > live->geometry().bottom());
+            CHECK(power->y() == details->y() && power->height() == details->height());
+            CHECK(std::abs(power->width() - details->width()) <= 1);
+            CHECK(details->geometry().right() == live->geometry().right());
+            CHECK(details->x() - power->geometry().right() == power->y() - live->geometry().bottom());
+        };
+        wide();
+        tabs->setCurrentIndex(1);
+        settle();
+        CHECK(home.status_->isVisible());
+        wide();
+        home.resize(660, 780);
+        settle();
+        CHECK(live->width() == host->width() && power->width() == live->width());
+        CHECK(details->width() == power->width() && details->y() > power->geometry().bottom());
+        home.resize(1599, 960);
+        settle();
+        wide();
+        const auto action = [&](const QString &name) -> QAction * {
+            for (auto *a : home.findChildren<QAction *>()) if (a->text() == name) return a;
+            return nullptr;
+        };
+        auto *sensors = action(HomeTab::tr("Live Sensors"));
+        auto *hardware = action(HomeTab::tr("Hardware && Firmware"));
+        auto *reset = action(HomeTab::tr("Reset dashboard layout"));
+        auto *monitor = action(HomeTab::tr("Monitoring"));
+        CHECK(sensors && hardware && reset && monitor);
+        sensors->trigger();
+        hardware->trigger();
+        settle();
+        CHECK(!live->isVisible() && power->y() == 0 && !tabs->isTabVisible(1));
+        reset->trigger();
+        settle();
+        CHECK(tabs->isTabVisible(1) && tabs->currentIndex() == 0);
+        wide();
+        auto *reorder = action(HomeTab::tr("Reorder panels…"));
+        CHECK(reorder);
+        QTimer::singleShot(0, &home, [&home] {
+            auto *dialog = home.findChild<QDialog *>("reorderDashboardPanels");
+            CHECK(dialog);
+            auto *list = dialog->findChild<QListWidget *>();
+            CHECK(list && list->count() == 2);
+            list->insertItem(0, list->takeItem(1));
+            dialog->accept();
+        });
+        reorder->trigger();
+        settle();
+        CHECK(details->x() == 0 && power->x() > 0 && live->width() == host->width());
+        reset->trigger();
+        settle();
+        wide();
+        monitor->trigger();
+        settle();
+        CHECK(home.temperaturePlot_ && home.temperaturePlot_->isVisible() && !host->isAncestorOf(home.temperaturePlot_));
+        home.temperaturePlot_->window()->close();
+        settle();
+        CHECK(!home.temperaturePlot_->isVisible());
+        auto *plot = home.temperaturePlot_;
+        monitor->trigger();
+        settle();
+        CHECK(home.temperaturePlot_ == plot && plot->isVisible());
+        plot->window()->close();
+        wide();
     }
     static void quickPanel() {
         QTemporaryDir root;
@@ -1726,7 +1837,8 @@ static void testDiscoveryLocks() {
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    if (app.arguments().contains("--drive-dialog")) historyDialogTest();
+    if (app.arguments().contains("--dashboard")) HomeTabTest::dashboard();
+    else if (app.arguments().contains("--drive-dialog")) historyDialogTest();
     else if (app.arguments().contains("--overview")) overviewTest();
     else if (app.arguments().contains("--sensor-batch")) SensorBatchTest::run();
     else if (app.arguments().contains("--sensor-clients")) SensorBatchTest::clients();

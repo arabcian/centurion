@@ -127,6 +127,9 @@ Sparkline *TileGrid::add(QLabel *caption, QLabel *value) {
     v->setSpacing(2);
     value->setProperty("role", "telemetryValue");
     value->setWordWrap(true);
+    auto valuePolicy = value->sizePolicy();
+    valuePolicy.setVerticalPolicy(QSizePolicy::Expanding);
+    value->setSizePolicy(valuePolicy);
     // Without a trace the reading gets the spare height: keep it under the caption.
     value->setAlignment(Qt::AlignLeading | Qt::AlignTop);
     value->setAccessibleDescription(caption->text());
