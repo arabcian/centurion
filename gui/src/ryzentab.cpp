@@ -23,6 +23,7 @@
 #include "theme.h"
 #include "experimentalui.h"
 #include "telemetryreadout.h"
+#include "cpuinventoryview.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -408,21 +409,42 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     };
     connect(features,&QComboBox::currentIndexChanged,shaper,selectFeature);
     selectFeature(0);
-    auto *inspect = new QPushButton(tr("Read CPU capabilities, PBO factory limits and power telemetry"));
+    // Keep live/trial/rollback feedback separate from read-only inventories.
     auto *report = new QPlainTextEdit;
     report->setReadOnly(true);
+    report->setMaximumHeight(160);
+    shaperLayout->addWidget(report);
+    report->hide();
+
+    auto *inspect = new QPushButton(tr("Read CPU capabilities, PBO factory limits and power telemetry"));
+    inspect->setObjectName("readCpuCapabilities");
+    auto *capabilities = new CpuInventoryView(CpuInventoryView::Kind::Capabilities, shaper);
     shaperLayout->addWidget(inspect);
-    shaperLayout->addWidget(report,1);
-    connect(inspect,&QPushButton::clicked,shaper,[shaper,inspect,report] {
-        inspect->setEnabled(false);
-        privileged::run(helperPath(),QJsonObject{{"op","curve_capabilities"}},shaper,[inspect,report](const privileged::Result &r) {
-            inspect->setEnabled(true);
-            report->setPlainText(r.ok() ? QString::fromUtf8(QJsonDocument(r.json).toJson()) : r.message());
-        });
-    });
+    shaperLayout->addWidget(capabilities, 1);
+
+    auto *aod = new QPushButton(tr("Read ACPI AOD ranges"));
+    aod->setObjectName("readAcpiAodRanges");
+    auto *aodRanges = new CpuInventoryView(CpuInventoryView::Kind::AodRanges, shaper);
+    shaperLayout->addWidget(aod);
+    shaperLayout->addWidget(aodRanges, 1);
+    shaperLayout->addStretch();
+
+    const auto readInventory = [](CpuInventoryView *panel, const QString &operation) {
+        privileged::run(helperPath(), QJsonObject{{"op", operation}}, panel,
+            [panel](const privileged::Result &r) {
+                // Results update the panel even if collapsed, but never reopen it.
+                panel->finishRead(r.json, r.ok() ? QString() : r.message());
+            });
+    };
+    capabilities->bindToggle(inspect, aod, tr("Hide CPU capabilities, PBO factory limits and power telemetry"),
+        [=] { readInventory(capabilities, "curve_capabilities"); });
+    aodRanges->bindToggle(aod, inspect, tr("Hide ACPI AOD ranges"),
+        [=] { readInventory(aodRanges, "aod_inventory"); });
     auto revertAdvanced = [=,this](const QString &id) {
         if (id.isEmpty() || undoAdvanced->property("trial").toString() != id || !undoAdvanced->isEnabled()) return;
         undoAdvanced->setEnabled(false);
+        report->show();
+        report->setPlainText(tr("Restoring original values…"));
         privileged::run(helperPath(), QJsonObject{{"op","trial_revert"},{"params",QJsonObject{{"trial",id}}}},
             shaper, [=,this](const privileged::Result &r) {
                 const bool verified = r.ok() && r.json.value("state").toString()=="original";
@@ -439,6 +461,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     };
     connect(undoAdvanced,&QPushButton::clicked,shaper,[=] { revertAdvanced(undoAdvanced->property("trial").toString()); });
     auto requestAdvanced = [=,this](bool apply) {
+        report->show();
         if (busy_ || privileged::coSearchActive() || trialActive()) { report->setPlainText(tr("Finish the active CO operation first.")); return; }
         if (apply && !unlock::Manager::instance().unlocked()) { report->setPlainText(tr("Unlock hardware controls first.")); return; }
         const auto key=features->currentData().toString();
@@ -456,6 +479,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         single->setEnabled(false);
         readAdvanced->setEnabled(false);
         tryAdvanced->setEnabled(false);
+        report->setPlainText(apply ? tr("Starting temporary trial…") : tr("Reading live values…"));
         privileged::run(helperPath(),QJsonObject{{"op",apply ? "advanced_trial" : "advanced_read"},{"params",params}},
             shaper,[=,this](const privileged::Result &r) {
                 report->setPlainText(r.ok() ? QString::fromUtf8(QJsonDocument(r.json).toJson()) : r.message());
@@ -502,16 +526,6 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     };
     connect(readAdvanced,&QPushButton::clicked,shaper,[=] {requestAdvanced(false);});
     connect(tryAdvanced,&QPushButton::clicked,shaper,[=] {requestAdvanced(true);});
-    auto *aod = new QPushButton(tr("Read ACPI AOD ranges"));
-    shaperLayout->addWidget(aod);
-    connect(aod,&QPushButton::clicked,shaper,[=] {
-        aod->setEnabled(false);
-        privileged::run(helperPath(),QJsonObject{{"op","aod_inventory"}},shaper,
-            [aod,report](const privileged::Result &r) {
-                aod->setEnabled(true);
-                report->setPlainText(r.ok() ? QString::fromUtf8(QJsonDocument(r.json).toJson()) : r.message());
-            });
-    });
     auto *smu = new SmuTelemetryTab;
     tabs->addTab(smu, tr("SMU Telemetry"));
     tabs->addTab(smu->rawView(), tr("Raw PM Table"));

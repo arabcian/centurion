@@ -57,7 +57,7 @@ set(CENTURION_GUI_SOURCES
     src/bootlogodialog.cpp src/bootlogodialog.h
     src/deviceinfodialog.cpp src/deviceinfodialog.h
     src/fwattrtab.cpp    src/fwattrtab.h
-    src/ryzentab.cpp     src/ryzentab.h
+    src/ryzentab.cpp     src/ryzentab.h src/cpuinventoryview.h
     src/smutelemetrytab.cpp src/smutelemetrytab.h src/telemetryreadout.h
     src/smulayout.cpp src/smulayout.h
     src/livetiles.cpp src/livetiles.h
@@ -654,6 +654,11 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME gpucurve-minimal-nvml COMMAND centurion-gpucurve-test --minimal)
     set_tests_properties(gpucurve-minimal-nvml PROPERTIES TIMEOUT 30 ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml-minimal")
+    add_executable(centurion-cpuinventory-test tests/cpuinventory_test.cpp)
+    target_link_libraries(centurion-cpuinventory-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-cpuinventory-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME cpuinventory COMMAND centurion-cpuinventory-test)
+    set_tests_properties(cpuinventory PROPERTIES TIMEOUT 15 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-cpustress-test tests/cpustress_test.cpp src/cpustress.cpp src/cpustress.h)
     target_link_libraries(centurion-cpustress-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-cpustress-test PRIVATE QT_NO_KEYWORDS)
