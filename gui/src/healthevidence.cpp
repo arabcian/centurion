@@ -14,13 +14,13 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QTabBar>
-#include <QTabWidget>
+#include <QStackedWidget>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 
 static QString samplePath() { return diagsrc::dataDir() + QStringLiteral("/aer-last-sample.json"); }
 
-// The sub-tabs, one per component, in the order a reader looks for a fault: CPU and memory, buses and disks,
+// Reports, one per component, in the order a reader looks for a fault: CPU and memory, buses and disks,
 // GPUs, then the devices around them. Each is one report (investigations::reportFor) over the same scan.
 struct Component { const char *code, *name; };
 static const Component COMPONENTS[] = {
@@ -47,50 +47,64 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
     } else {
         layout->setContentsMargins(8, 7, 8, 7);
     }
-    // One row of controls: Scan, then the incident focus that filters all five reports. The description is
-    // the status line until the first scan, then that scan's summary.
-    auto *focusRow = new QHBoxLayout;
-    scan_ = new QPushButton(tr("Scan"));
-    scan_->setToolTip(tr("One read-only scan of this boot's kernel log and device state, read once per component. Nothing runs in the background."));
-    focusRow->addWidget(scan_);
-    focusRow->addSpacing(8);
-    focusRow->addWidget(new QLabel(tr("Incident focus:")));
-    focus_ = new QComboBox;
-    focus_->setEditable(true);
-    focus_->setMinimumContentsLength(18);
-    focus_->setToolTip(tr("A CPU, PCI address, Xid code or any text. Every report below is filtered by it, so the same incident is "
-                          "read in each tool. Suggestions come from the last scan."));
-    focus_->lineEdit()->setPlaceholderText(tr("e.g. CPU 5, 01:00.0, Xid 79"));
-    focusRow->addWidget(focus_, 1);
-    auto *clearFocus = new QPushButton(tr("Clear focus"));
-    focusRow->addWidget(clearFocus);
-    layout->addLayout(focusRow);
-    status_ = new QLabel(tr("One read-only scan of this boot's kernel log and device state, read once per component. Press Scan; nothing runs in the background."));
+    auto *row = new QHBoxLayout;
+    scan_ = new QPushButton(tr("Scan this boot"));
+    row->addWidget(scan_);
+    component_ = new QComboBox;
+    component_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    component_->setMinimumContentsLength(12);
+    component_->setObjectName(QStringLiteral("healthComponent"));
+    component_->setAccessibleName(tr("Component report"));
+    row->addWidget(component_, 1);
+    nextFinding_ = new QPushButton(tr("Next finding"));
+    nextFinding_->hide();
+    row->addWidget(nextFinding_);
+    layout->addLayout(row);
+    status_ = new QLabel(tr("Scan once to check all components. Select a component to read its report."));
     status_->setWordWrap(true);
     status_->setProperty("role", "muted");
     layout->addWidget(status_);
-    tabs_ = new QTabWidget(this);
-    if (experimental) {
-        tabs_->setDocumentMode(true);
-        tabs_->tabBar()->setElideMode(Qt::ElideNone);
-    }
-    tabs_->setUsesScrollButtons(true);  // 13 components: scroll rather than squeeze the names
+    focus_ = new QComboBox;
+    focus_->setEditable(true);
+    focus_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    focus_->setMinimumContentsLength(12);
+    focus_->setInsertPolicy(QComboBox::NoInsert);
+    focus_->setAccessibleName(tr("Filter all reports"));
+    focus_->lineEdit()->setPlaceholderText(tr("Filter all reports by CPU, PCI address or error code…"));
+    focus_->lineEdit()->setClearButtonEnabled(true);
+    layout->addWidget(focus_);
+    reports_ = new QStackedWidget;
     for (const Component &c : COMPONENTS) {
         auto *view = new DiagReportView;
         view->setCompact(true);
         view->setMessage(tr("Press Scan to read this boot's evidence."));
         views_ << view;
-        // "&" would be a mnemonic ("Thermal & Power"): doubled to show it.
-        tabs_->addTab(view, QStringLiteral("%1 · %2").arg(QLatin1String(c.code), tr(c.name).replace(QLatin1Char('&'), QStringLiteral("&&"))));
+        reports_->addWidget(view);
+        component_->addItem(tr(c.name), QString::fromLatin1(c.code));
+        component_->setItemData(component_->count() - 1, QString::fromLatin1(c.code), Qt::ToolTipRole);
     }
-    layout->addWidget(tabs_, 1);
+    layout->addWidget(reports_, 1);
+    // Keep filters and export controls out of the way until there is evidence to inspect.
+    reports_->hide();
+    focus_->hide();
+    component_->hide();
+    layout->setAlignment(Qt::AlignTop);
+    connect(component_, &QComboBox::currentIndexChanged, reports_, &QStackedWidget::setCurrentIndex);
+    connect(nextFinding_, &QPushButton::clicked, this, [this] {
+        for (int step = 1; step <= component_->count(); ++step) {
+            const int i = (component_->currentIndex() + step) % component_->count();
+            if (views_.at(i)->report().verdict() >= diag::Level::Review) {
+                component_->setCurrentIndex(i);
+                break;
+            }
+        }
+    });
     connect(scan_, &QPushButton::clicked, this, [this] { collect(); });
     connect(focus_, &QComboBox::currentTextChanged, this, [this](const QString &t) {
         applyFocus();
         QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
             .setValue(QStringLiteral("health/evidenceFocus"), t.trimmed());
     });
-    connect(clearFocus, &QPushButton::clicked, this, [this] { focus_->setEditText(QString()); });
     focus_->setEditText(QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
                             .value(QStringLiteral("health/evidenceFocus")).toString());
 }
@@ -137,8 +151,21 @@ void HealthEvidencePage::display(const QJsonObject &r) {
         focus_->setEditText(keep);
     }
     applyFocus();
+    int first = -1, count = 0;
     for (int i = 0; i < views_.size(); ++i) {
-        const diag::Level l = views_[i]->report().verdict();
-        tabs_->setTabText(i, tabs_->tabText(i).section(QStringLiteral(" ●"), 0, 0) + (l >= diag::Level::Review ? QStringLiteral(" ●") : QString()));
+        const bool review = views_[i]->report().verdict() >= diag::Level::Review;
+        if (review) {
+            if (first < 0) first = i;
+            ++count;
+        }
+        const QString name = tr(COMPONENTS[i].name);
+        component_->setItemText(i, review ? tr("%1 · Review").arg(name) : name);
     }
+    if (first >= 0 && views_.at(component_->currentIndex())->report().verdict() < diag::Level::Review)
+        component_->setCurrentIndex(first);
+    layout()->setAlignment(Qt::Alignment());
+    component_->show();
+    focus_->show();
+    reports_->show();
+    nextFinding_->setVisible(count > 1);
 }

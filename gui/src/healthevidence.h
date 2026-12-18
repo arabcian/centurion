@@ -12,7 +12,7 @@ class DiagReportView;
 class QComboBox;
 class QLabel;
 class QPushButton;
-class QTabWidget;
+class QStackedWidget;
 
 class HealthEvidencePage : public QWidget {
     Q_OBJECT
@@ -24,7 +24,9 @@ private:
     void display(const QJsonObject &reply);
     void applyFocus();
     QComboBox *focus_ = nullptr;
-    QTabWidget *tabs_ = nullptr;
+    QStackedWidget *reports_ = nullptr;
+    QComboBox *component_ = nullptr;
+    QPushButton *nextFinding_ = nullptr;
     QPushButton *scan_ = nullptr;
     QLabel *status_ = nullptr;
     QList<DiagReportView *> views_;

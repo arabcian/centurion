@@ -32,8 +32,9 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMenu>
 #include <QScrollBar>
-#include <QStandardItemModel>
+#include <QScrollArea>
 #include <QSignalBlocker>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -170,68 +171,94 @@ void fetch(QObject *ctx, const QStringList &ops, std::function<void(QHash<QStrin
 AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     auto *v = new QVBoxLayout(this);
     v->setContentsMargins(8, 7, 8, 7);
-    auto *help = new QLabel(tr("Investigations read what Centurion already records (boot history, saved kernel logs, sleep log, CO Search records) and "
-                               "say what it means. Nothing runs until you press Run; no hardware setting is changed."));
-    help->setWordWrap(true);
-    help->setProperty("role", "muted");
-    v->addWidget(help);
     auto *top = new QHBoxLayout;
-    feature_ = new QComboBox;
-    for (const auto &[code, name] : features()) {
-        if (QLatin1String(code) == QLatin1String("H06")) {  // the everyday checks above, the rest under one heading
-            feature_->addItem(QStringLiteral("── ") + tr("More checks") + QStringLiteral(" ──"), QString());
-            if (auto *model = qobject_cast<QStandardItemModel *>(feature_->model()))
-                model->item(feature_->count() - 1)->setEnabled(false);
-        }
-        feature_->addItem(tr(name), QString::fromLatin1(code));
-    }
-    // Health Center checks, grouped as the Health Center layout groups them; saved presets last.
-    const auto heading = [this](const QString &text) {
-        feature_->addItem(QStringLiteral("── ") + text + QStringLiteral(" ──"), QString());
-        if (auto *model = qobject_cast<QStandardItemModel *>(feature_->model())) model->item(feature_->count() - 1)->setEnabled(false);
-    };
+    section_ = new QComboBox;
+    section_->setObjectName(QStringLiteral("healthCheckGroup"));
+    section_->setAccessibleName(tr("Check group"));
+    section_->addItem(tr("By symptom"), QStringLiteral("guided"));
+    section_->addItem(tr("Incident notebook"), QStringLiteral("notebook"));
+    section_->addItem(tr("Special checks"), QStringLiteral("special"));
     using HS = healthcenter::Section;
-    for (HS section : {HS::Incidents, HS::Diagnostics, HS::HardwareHealth, HS::PowerSleep, HS::History, HS::Maintenance}) {
-        heading(healthcenter::sectionName(section));
-        for (const healthcenter::Feature &f : healthcenter::features())
-            if (f.section == section) feature_->addItem(QCoreApplication::translate("healthcenter", f.name), QString::fromLatin1(f.code));
-    }
-    presetStart_ = feature_->count();
+    for (HS section : {HS::Incidents, HS::Diagnostics, HS::HardwareHealth, HS::PowerSleep, HS::History, HS::Maintenance})
+        section_->addItem(healthcenter::sectionName(section), QString::number(int(section)));
+    section_->addItem(tr("Presets"), QStringLiteral("presets"));
+    top->addWidget(section_);
+    feature_ = new QComboBox;
+    feature_->setObjectName(QStringLiteral("healthCheck"));
+    feature_->setAccessibleName(tr("Check"));
+    feature_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    feature_->setMinimumContentsLength(12);
     top->addWidget(feature_, 1);
     category_ = new QComboBox;
-    for (const advanceddiagnostics::TriageCategory &c : advanceddiagnostics::triageCategories())
-        category_->addItem(QCoreApplication::translate("advanceddiagnostics", c.label), c.key);
-    category_->setToolTip(tr("Investigation category (use System Overview to start guided triage)."));
+    category_->setAccessibleName(tr("Symptom"));
+    category_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    category_->setMinimumContentsLength(12);
+    for (const auto &c : advanceddiagnostics::triageCategories())
+        category_->addItem(QCoreApplication::translate("advanceddiagnostics", c.shortLabel), c.key);
     top->addWidget(category_, 1);
     scan_ = new QPushButton(tr("Run"));
     top->addWidget(scan_);
+    v->addLayout(top);
+    auto *actions = new QHBoxLayout;
     gpuQuery_ = new QPushButton(tr("Query ECC (wakes the GPU)"));
     gpuQuery_->setToolTip(tr("Runs nvidia-smi -q -d ECC,ROW_REMAPPER,PAGE_RETIREMENT. A sleeping dGPU is woken for it."));
-    top->addWidget(gpuQuery_);
+    actions->addWidget(gpuQuery_);
     hcAction_ = new QPushButton;
-    top->addWidget(hcAction_);
+    actions->addWidget(hcAction_);
     newPreset_ = new QPushButton(tr("Save preset…"));
     newPreset_->setToolTip(tr("Saves a set of read-only checks that run together with one click."));
-    top->addWidget(newPreset_);
+    actions->addWidget(newPreset_);
     deletePreset_ = new QPushButton(tr("Delete preset"));
-    top->addWidget(deletePreset_);
-    v->addLayout(top);
+    actions->addWidget(deletePreset_);
+    actions->addStretch();
+    v->addLayout(actions);
     message_ = new QLabel;
     message_->setWordWrap(true);
     message_->setProperty("role", "muted");
     v->addWidget(message_);
-    // After a triage: the pages and tools that fit the category, one click away.
-    related_ = new QWidget;
-    related_->setLayout(new QGridLayout);
-    related_->layout()->setContentsMargins(0, 0, 0, 0);
-    related_->setVisible(false);
-    v->addWidget(related_);
+    related_ = new QPushButton(tr("Where to look next"));
+    related_->setMenu(new QMenu(related_));
+    related_->hide();
+    actions->insertWidget(0, related_);
 
     stack_ = new QStackedWidget;
     view_ = new DiagReportView;
     view_->setCompact(true);  // snapshot, history and evidence tools behind one "More…" menu
     connect(view_, &DiagReportView::showBoots, this, &AdvancedHealthPage::showBoots);
     stack_->addWidget(view_);
+
+    auto *start = new QScrollArea;
+    start->setWidgetResizable(true);
+    start->setFrameShape(QFrame::NoFrame);
+    auto *panel = new QWidget;
+    auto *choices = new QVBoxLayout(panel);
+    choices->setSpacing(10);
+    auto *title = new QLabel(tr("What is happening?"));
+    auto font = title->font();
+    font.setBold(true);
+    font.setPointSize(font.pointSize() + 3);
+    title->setFont(font);
+    choices->addWidget(title);
+    auto *hint = new QLabel(tr("Select a symptom to check existing records. These checks leave settings unchanged and let a sleeping GPU stay asleep."));
+    hint->setWordWrap(true);
+    hint->setProperty("tone", "muted");
+    choices->addWidget(hint);
+    auto *grid = new QGridLayout;
+    int index = 0;
+    for (const auto &c : advanceddiagnostics::triageCategories()) {
+        auto *button = new QPushButton(QCoreApplication::translate("advanceddiagnostics", c.shortLabel));
+        button->setToolTip(QCoreApplication::translate("advanceddiagnostics", c.label));
+        button->setCursor(Qt::PointingHandCursor);
+        button->setMinimumHeight(42);
+        connect(button, &QPushButton::clicked, this, [this, key = c.key] { startTriage(key); });
+        grid->addWidget(button, index / 2, index % 2);
+        ++index;
+    }
+    choices->addLayout(grid);
+    choices->addStretch();
+    start->setWidget(panel);
+    symptoms_ = start;
+    stack_->addWidget(symptoms_);
     // H17: incidents on the left, what one means and its note on the right.
     incidentPage_ = new QWidget;
     auto *ih = new QVBoxLayout(incidentPage_);
@@ -287,24 +314,24 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     save_ = new QPushButton(tr("Save note"));
     saveRow->addWidget(save_);
     rv->addLayout(saveRow);
-    // Review marks (feature 48), and room in the note store (B7).
-    auto *reviewRow = new QHBoxLayout;
-    markReviewed_ = new QPushButton(tr("Mark selected reviewed"));
-    markReviewed_->setToolTip(tr("Marks the selected incidents reviewed. Their status, note and severity stay as they are."));
-    markFamily_ = new QPushButton(tr("Mark family reviewed"));
-    markFamily_->setToolTip(tr("Marks every listed incident of the selected incident's error family reviewed."));
-    reviewRow->addWidget(markReviewed_, 1);
-    reviewRow->addWidget(markFamily_, 1);
-    rv->addLayout(reviewRow);
     auto *storeRow = new QHBoxLayout;
     storeInfo_ = new QLabel;
+    storeInfo_->setWordWrap(true);
     storeInfo_->setProperty("role", "muted");
     storeRow->addWidget(storeInfo_, 1);
-    deleteNote_ = new QPushButton(tr("Delete note"));
-    archiveResolved_ = new QPushButton(tr("Archive resolved"));
-    archiveResolved_->setToolTip(tr("Moves the notes of resolved incidents to a separate archive file, freeing room in the note store."));
-    storeRow->addWidget(deleteNote_);
-    storeRow->addWidget(archiveResolved_);
+    auto *manage = new QPushButton(tr("Manage incidents"));
+    auto *menu = new QMenu(manage);
+    menu->setToolTipsVisible(true);
+    manage->setMenu(menu);
+    auto *review = menu->addAction(tr("Mark selected reviewed"));
+    review->setToolTip(tr("Marks the selected incidents reviewed. Their status, note and severity stay as they are."));
+    auto *family = menu->addAction(tr("Mark family reviewed"));
+    family->setToolTip(tr("Marks every listed incident of the selected incident's error family reviewed."));
+    menu->addSeparator();
+    auto *archive = menu->addAction(tr("Archive resolved"));
+    archive->setToolTip(tr("Moves the notes of resolved incidents to a separate archive file, freeing room in the note store."));
+    auto *remove = menu->addAction(tr("Delete note"));
+    storeRow->addWidget(manage);
     rv->addLayout(storeRow);
     split->addWidget(right);
     split->setStretchFactor(0, 3);
@@ -315,23 +342,40 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
     stack_->addWidget(incidentPage_);
     v->addWidget(stack_, 1);
 
+    connect(section_, &QComboBox::currentIndexChanged, this, [this] { populateChecks(); });
+    connect(category_, &QComboBox::currentIndexChanged, this, [this] {
+        if (feature_->currentData().toString() != QStringLiteral("H18")) return;
+        related_->hide();
+        message_->clear();
+        view_->setMessage(tr("Press Run to check the selected symptom."));
+    });
     connect(feature_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { updateMode(); });
     connect(scan_, &QPushButton::clicked, this, [this] { run(); });
     connect(gpuQuery_, &QPushButton::clicked, this, [this] { activeGpuQuery(); });
     connect(incidents_, &QTreeWidget::currentItemChanged, this, [this] { selectIncident(); });
     connect(incidentFilter_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { refreshIncidents(); });
     connect(save_, &QPushButton::clicked, this, [this] { saveNote(); });
-    connect(markReviewed_, &QPushButton::clicked, this, [this] { markReviewed(false); });
-    connect(markFamily_, &QPushButton::clicked, this, [this] { markReviewed(true); });
-    connect(deleteNote_, &QPushButton::clicked, this, [this] {
+    connect(review, &QAction::triggered, this, [this] { markReviewed(false); });
+    connect(family, &QAction::triggered, this, [this] { markReviewed(true); });
+    connect(remove, &QAction::triggered, this, [this] {
         QTreeWidgetItem *it = incidents_->currentItem();
-        if (!it) return;
+        if (!it || it->isHidden()) return;
         const QString key = it->data(0, Qt::UserRole).toString();
+        if (QMessageBox::question(this, tr("Delete note"), tr("Delete the selected incident note and its draft?"),
+                                  QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
         const QString err = advanceddiagnostics::deleteIncidentNote(key);
         message_->setText(err.isEmpty() ? tr("Note deleted.") : tr("Not deleted: %1").arg(err));
-        if (err.isEmpty()) { drafts_.remove(key); refreshIncidents(); }
+        if (err.isEmpty()) {
+            drafts_.remove(key);
+            // Do not let the pending list refresh stash the just-deleted text again.
+            if (loadedIncident_ == key) {
+                loadedIncident_.clear();
+                selectIncident();
+            }
+            refreshIncidents();
+        }
     });
-    connect(archiveResolved_, &QPushButton::clicked, this, [this] {
+    connect(archive, &QAction::triggered, this, [this] {
         int moved = 0;
         const QString err = advanceddiagnostics::archiveResolvedIncidents(&moved);
         message_->setText(!err.isEmpty() ? tr("Not archived: %1").arg(err)
@@ -344,40 +388,80 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
         const QString code = feature_->currentData().toString();
         if (!code.startsWith(QStringLiteral("PRESET:"))) return;
         const QString err = healthcenter::deletePreset(code.mid(7));
-        message_->setText(err.isEmpty() ? tr("Preset deleted.") : tr("Not deleted: %1").arg(err));
         if (err.isEmpty()) refreshPresets();
+        message_->setText(err.isEmpty() ? tr("Preset deleted.") : tr("Not deleted: %1").arg(err));
     });
     connect(incidentReportButton_, &QPushButton::clicked, this, &AdvancedHealthPage::openIncidentReport);
     connect(incidentSearch_, &QLineEdit::textChanged, this, &AdvancedHealthPage::filterIncidents);
     connect(note_, &QPlainTextEdit::textChanged, this, &AdvancedHealthPage::updateDraftInfo);
     connect(incidentStatus_, &QComboBox::currentIndexChanged, this, &AdvancedHealthPage::updateDraftInfo);
-    refreshPresets();
+    populateChecks();
+}
+
+void AdvancedHealthPage::populateChecks(const QString &preferred) {
+    const QSignalBlocker blocker(feature_);
+    const QString previous = feature_->currentData().toString();
+    if (!previous.isEmpty() && !previous.startsWith(QStringLiteral("PRESET:"))) presetSeed_ = previous;
+    feature_->clear();
+    const QString group = section_->currentData().toString();
+    if (group == QStringLiteral("presets")) {
+        for (const auto &p : healthcenter::presets())
+            feature_->addItem(p.name, QStringLiteral("PRESET:") + p.name);
+    } else if (group == QStringLiteral("guided") || group == QStringLiteral("notebook") || group == QStringLiteral("special")) {
+        for (const auto &[code, name] : features()) {
+            const QString id = QString::fromLatin1(code);
+            const QString kind = id == QStringLiteral("H18") ? QStringLiteral("guided")
+                               : id == QStringLiteral("H17") ? QStringLiteral("notebook") : QStringLiteral("special");
+            if (kind == group) feature_->addItem(tr(name), id);
+        }
+    } else {
+        for (const auto &f : healthcenter::features())
+            if (int(f.section) == group.toInt())
+                feature_->addItem(QCoreApplication::translate("healthcenter", f.name), QString::fromLatin1(f.code));
+    }
+    const int at = feature_->findData(preferred);
+    if (at >= 0) feature_->setCurrentIndex(at);
     updateMode();
+}
+
+// Keep late reports tied to the selection that requested them, including ECC and incident exports.
+void AdvancedHealthPage::setBusy(bool busy) {
+    busy_ = busy;
+    for (auto *box : {section_, feature_, category_}) box->setEnabled(!busy);
+    for (auto *button : {scan_, newPreset_, deletePreset_, hcAction_}) button->setEnabled(!busy);
 }
 
 void AdvancedHealthPage::updateMode() {
     const QString code = feature_->currentData().toString();
     const bool incidents = code == QStringLiteral("H17");
+    if (!incidents) ++incidentGeneration_;  // discard notebook responses after switching checks
     incidentReport_ = false;
-    stack_->setCurrentWidget(incidents ? incidentPage_ : static_cast<QWidget *>(view_));
+    const bool guided = code == QStringLiteral("H18");
+    feature_->setVisible(!guided && !incidents && !code.isEmpty());
+    feature_->setToolTip(feature_->currentText());
+    scan_->setVisible(!guided && !code.isEmpty());
+    newPreset_->setVisible(section_->currentData().toString() == QStringLiteral("presets"));
+    stack_->setCurrentWidget(guided ? symptoms_ : incidents ? incidentPage_ : static_cast<QWidget *>(view_));
     hcAction_->setVisible(code == QStringLiteral("HC45") || code == QStringLiteral("HC47"));
     hcAction_->setText(code == QStringLiteral("HC45") ? tr("Add maintenance…") : tr("Mark as checked"));
     hcAction_->setToolTip(code == QStringLiteral("HC45") ? tr("Records a fan cleaning, new thermal paste or a replaced part with its date.")
                                                          : tr("Keeps the current BIOS, kernel, drivers and settings; later changes are listed here."));
     deletePreset_->setVisible(code.startsWith(QStringLiteral("PRESET:")));
-    category_->setVisible(code == QStringLiteral("H18"));
+    category_->hide();
     gpuQuery_->setVisible(code == QStringLiteral("H16"));
     gpuQuery_->setEnabled(false);  // after the passive part has run
     related_->setVisible(false);
     scan_->setText(incidents ? tr("Reload") : tr("Run"));
     message_->clear();
     if (incidents) refreshIncidents();
-    else view_->setMessage(code == QStringLiteral("H18") ? tr("Use System Overview to start guided triage, or rerun the selected category.") : tr("Press Run to read the sources of this investigation."));
+    else if (!guided) view_->setMessage(code.isEmpty() ? tr("Save a preset to run several checks together.")
+                                                     : tr("Press Run to read the sources of this investigation."));
 }
 
 void AdvancedHealthPage::run() {
     if (busy_) return;
     const QString code = feature_->currentData().toString();
+    if (code.isEmpty()) return;
     if (code == QStringLiteral("H17")) {
         if (incidentReport_) {  // back from an incident's full report
             incidentReport_ = false;
@@ -397,14 +481,17 @@ void AdvancedHealthPage::run() {
         codes.clear();
         for (const healthcenter::Preset &p : healthcenter::presets())
             if (p.name == code.mid(7)) { codes = p.codes; label = p.name; }
-        if (codes.isEmpty()) { message_->setText(tr("This preset no longer exists.")); refreshPresets(); return; }
+        if (codes.isEmpty()) { refreshPresets(); message_->setText(tr("This preset no longer exists.")); return; }
     }
     QStringList ops;
     for (const QString &c : codes) for (const QString &op : investigations::opsFor(c)) if (!ops.contains(op)) ops << op;
-    busy_ = true;
-    scan_->setEnabled(false);
-    feature_->setEnabled(false);  // a late reply must not land under another investigation
-    category_->setEnabled(false);
+    setBusy(true);
+    if (code == QStringLiteral("H18")) {
+        category_->show();
+        scan_->show();
+        stack_->setCurrentWidget(view_);
+    }
+    related_->hide();
     view_->setMessage(tr("Reading…"));
     message_->setText(ops.isEmpty() ? QString() : tr("Reading %1 through health-reader (read-only)…").arg(ops.join(QStringLiteral(", "))));
     investigations::fetch(this, ops, [this, code, codes, label, preset](QHash<QString, QJsonObject> data, const QStringList &failed) {
@@ -436,10 +523,7 @@ void AdvancedHealthPage::run() {
 
 void AdvancedHealthPage::present(const QString &code, const QString &category, const QHash<QString, QJsonObject> &data,
                                  const QStringList &failed, const diag::Report &report) {
-    busy_ = false;
-    scan_->setEnabled(true);
-    feature_->setEnabled(true);
-    category_->setEnabled(true);
+    setBusy(false);
     lastEvidence_ = data.value(QStringLiteral("diagnostics"));
     view_->setReport(report);
     if (code == QStringLiteral("H18")) showRelated(toolcatalog::relatedFor(category));
@@ -450,36 +534,31 @@ void AdvancedHealthPage::present(const QString &code, const QString &category, c
 }
 
 void AdvancedHealthPage::startTriage(const QString &category) {
-    if (busy_) return;
-    const int f = feature_->findData(QStringLiteral("H18"));
+    if (busy_) {
+        message_->setText(tr("A check is still running. Choose the symptom again when it finishes."));
+        return;
+    }
     const int c = category_->findData(category);
-    if (f < 0 || c < 0) return;
-    feature_->setCurrentIndex(f);
+    if (c < 0) return;
+    section_->setCurrentIndex(section_->findData(QStringLiteral("guided")));
     category_->setCurrentIndex(c);
     run();
 }
 
 void AdvancedHealthPage::showRelated(const QStringList &targets) {
-    auto *row = static_cast<QGridLayout *>(related_->layout());
-    while (QLayoutItem *item = row->takeAt(0)) {
-        delete item->widget();
-        delete item;
-    }
-    auto *title = new QLabel(tr("Look next:"));
-    title->setProperty("role", "muted");
-    row->addWidget(title, 0, 0, 1, 3);
-    int links = 0;
+    auto *menu = related_->menu();
+    menu->clear();
     for (const QString &target : targets) {
-        const QString name = targetLabel_ ? targetLabel_(target) : QString();
-        if (name.isEmpty()) continue;  // not on this system (no dGPU, no battery …)
-        auto *b = new QPushButton(name);
-        b->setToolTip(target.startsWith(QLatin1String("tool:")) ? tr("Opens this System tool; it reads its sources when it opens.")
-                                                                : tr("Opens this Health page."));
-        connect(b, &QPushButton::clicked, this, [this, target] { Q_EMIT openTarget(target); });
-        row->addWidget(b, 1 + links / 3, links % 3);  // three a row: a narrow window does not grow
-        ++links;
+        QString name = targetLabel_ ? targetLabel_(target) : QString();
+        if (name.isEmpty()) continue;
+        if (target.startsWith(QLatin1String("tool:"))) {
+            const auto notes = toolcatalog::badges(toolcatalog::tool(target.mid(5)).flags);
+            if (!notes.isEmpty()) name += QStringLiteral(" · ") + notes.join(QStringLiteral(" · "));
+        }
+        menu->addAction(name.replace(QLatin1Char('&'), QStringLiteral("&&")), this,
+                        [this, target] { Q_EMIT openTarget(target); });
     }
-    related_->setVisible(links > 0);
+    related_->setVisible(!menu->isEmpty());
 }
 
 void AdvancedHealthPage::activeGpuQuery() {
@@ -487,17 +566,15 @@ void AdvancedHealthPage::activeGpuQuery() {
     QString exe = QStandardPaths::findExecutable(QStringLiteral("nvidia-smi"));
     if (exe.isEmpty()) exe = QStandardPaths::findExecutable(QStringLiteral("nvidia-smi"), {QStringLiteral("/opt/bin"), QStringLiteral("/usr/bin")});
     if (exe.isEmpty()) { message_->setText(tr("nvidia-smi is not installed.")); return; }
-    busy_ = true;
+    setBusy(true);
     gpuQuery_->setEnabled(false);
-    scan_->setEnabled(false);
     message_->setText(tr("Asking the driver (this wakes the GPU)…"));
     auto *p = new QProcess(this);
     consolelog::watch(p);
     p->setProcessChannelMode(QProcess::MergedChannels);
     QPointer<QProcess> guard(p);
     auto finish = [this, p](const QString &out, bool ok) {
-        busy_ = false;
-        scan_->setEnabled(true);
+        setBusy(false);
         gpuQuery_->setEnabled(true);
         view_->setReport(advanceddiagnostics::gpuMemory(lastEvidence_, advanceddiagnostics::nvidiaGpus(), ok ? out : QString()));
         message_->setText(ok ? QString() : tr("nvidia-smi failed or timed out; ECC state unknown."));
@@ -717,19 +794,7 @@ void AdvancedHealthPage::hcAction() {
 }
 
 void AdvancedHealthPage::refreshPresets() {
-    if (presetStart_ < 0) return;
-    const QString keep = feature_->currentData().toString();
-    const QSignalBlocker blocker(feature_);
-    while (feature_->count() > presetStart_) feature_->removeItem(feature_->count() - 1);
-    const QList<healthcenter::Preset> list = healthcenter::presets();
-    if (!list.isEmpty()) {
-        feature_->addItem(QStringLiteral("── ") + tr("Presets") + QStringLiteral(" ──"), QString());
-        if (auto *model = qobject_cast<QStandardItemModel *>(feature_->model())) model->item(feature_->count() - 1)->setEnabled(false);
-        for (const healthcenter::Preset &p : list) feature_->addItem(p.name, QStringLiteral("PRESET:") + p.name);
-    }
-    const int at = feature_->findData(keep);
-    feature_->setCurrentIndex(at >= 0 ? at : 0);
-    if (at < 0) updateMode();
+    populateChecks(feature_->currentData().toString());
 }
 
 void AdvancedHealthPage::newPreset() {
@@ -742,7 +807,7 @@ void AdvancedHealthPage::newPreset() {
     v->addWidget(name);
     v->addWidget(new QLabel(tr("Read-only checks to run together (at most 12):")));
     auto *list = new QListWidget;
-    const QString current = feature_->currentData().toString();
+    const QString current = presetSeed_;
     for (const QString &c : healthcenter::presetCandidates()) {
         auto *item = new QListWidgetItem(QStringLiteral("%1 · %2").arg(c, checkLabel(c)), list);
         item->setData(Qt::UserRole, c);
@@ -759,18 +824,17 @@ void AdvancedHealthPage::newPreset() {
     for (int i = 0; i < list->count(); ++i)
         if (list->item(i)->checkState() == Qt::Checked) p.codes << list->item(i)->data(Qt::UserRole).toString();
     const QString err = healthcenter::savePreset(p);
-    message_->setText(err.isEmpty() ? tr("Preset saved.") : tr("Not saved: %1").arg(err));
-    if (!err.isEmpty()) return;
-    refreshPresets();
-    const int at = feature_->findData(QStringLiteral("PRESET:") + p.name.simplified());
-    if (at >= 0) feature_->setCurrentIndex(at);
+    if (!err.isEmpty()) { message_->setText(tr("Not saved: %1").arg(err)); return; }
+    populateChecks(QStringLiteral("PRESET:") + p.name.simplified());
+    message_->setText(tr("Preset saved."));
 }
 
 void AdvancedHealthPage::openIncidentReport() {
     QTreeWidgetItem *it = incidents_->currentItem();
     if (!it || it->isHidden() || busy_) return;
     const QString key = it->data(0, Qt::UserRole).toString();
-    busy_ = true;
+    ++incidentGeneration_;
+    setBusy(true);
     incidentReportButton_->setEnabled(false);
     message_->setText(tr("Collecting the incident's records…"));
     const QJsonObject monitor = monitorstatus::toJson();
@@ -783,7 +847,7 @@ void AdvancedHealthPage::openIncidentReport() {
             if (l.key() == key) { report = healthcenter::incidentExport(l, src); found = true; }
         QMetaObject::invokeMethod(QCoreApplication::instance(), [self, report, found] {
             if (!self) return;
-            self->busy_ = false;
+            self->setBusy(false);
             self->incidentReportButton_->setEnabled(true);
             if (!found) { self->message_->setText(tr("The incident is no longer in the saved log.")); return; }
             self->stashIncidentDraft();

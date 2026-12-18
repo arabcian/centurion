@@ -98,6 +98,7 @@ QStringList pageKeywords(const QString &key) {
         {"overview", words("genel bakış|özet|summary|overview|durum|status")},
         {"monitor", words("xid|gsp|mce|aer|hata|error|olay|event|çökme|crash|uyarı|alert|nvidia|lockup|oom|donma|freeze")},
         {"diagnostics", words("boot|açılış|önyükleme|çökme|crash|kapanma|shutdown|donma|freeze|güncelleme sonrası|after update|xid|mce|aer|f2fs|ext4|btrfs|xfs|exfat|ntfs|dosya sistemi|file system|disk|depolama|storage|çekirdek|kernel|bellek|memory|usb|ses|audio|termal|thermal|acpi|sürücü|driver|kanıt|evidence|firmware|radyo|radio|wifi|triage|sorun|problem|regression|fault|incident|bulgu|finding")},
+        {"runtimehealth", words("runtime diagnostics|çalışma zamanı tanılama|canlı ölçüm|live measurements|örnek|sample|io|i/o|ssd|disk|scheduler|zamanlayıcı|irq|latency|gecikme|wakeups|kernel changes|çekirdek|usb|wifi|wi-fi|packet loss|paket kaybı|pipewire|xrun|audio|ses")},
         {"evidence", words("xid|mce|aer|f2fs|ext4|btrfs|xfs|exfat|ntfs|dosya sistemi|file system|disk|depolama|storage|çekirdek|kernel|bellek|memory|usb|ses|audio|termal|thermal|acpi|sürücü|driver|kanıt|evidence|firmware|radyo|radio|wifi")},
         {"investigations", words("triage|sorun|problem|h18|başla|start|regression|nvme|usb|uyku|sleep|çökme|crash|incident|not|ecc|gpu memory")},
         {"boot", words("boot|açılış|önyükleme|çökme|crash|kapanma|shutdown|donma|freeze|güncelleme sonrası|after update")},

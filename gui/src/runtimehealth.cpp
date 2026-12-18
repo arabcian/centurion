@@ -4,6 +4,9 @@
 #include "privileged.h"
 
 #include <QCheckBox>
+#include <QLabel>
+#include <QAction>
+#include <QMenu>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -588,61 +591,67 @@ public:
         auto *layout = new QVBoxLayout(this);
         auto *row = new QHBoxLayout;
         picker_ = new QComboBox;
+        picker_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        picker_->setMinimumContentsLength(12);
+        picker_->setAccessibleName(tr("Measurement"));
+        picker_->setObjectName(QStringLiteral("healthMeasurement"));
         picker_->addItems({tr("Storage and I/O"), tr("Scheduler and IRQs"), tr("Latency and wakeups"),
                            tr("Kernel changes"), tr("USB reliability"), tr("Wi-Fi link"), tr("PipeWire XRUNs")});
-        auto *sample = new QPushButton(tr("Sample"));
-        live_ = new QCheckBox(tr("Live"));
+        auto *sample = new QPushButton(tr("Measure now"));
+        live_ = new QCheckBox(tr("Every 5 s"));
         live_->setToolTip(tr("Sample every five seconds while the page is visible."));
         auto *timer = new QTimer(this);
         timer->setInterval(5000);
-        connect(live_, &QCheckBox::toggled, timer, [timer](bool enabled) {
-            if (enabled) timer->start();
+        connect(live_, &QCheckBox::toggled, this, [this, timer](bool enabled) {
+            if (enabled) { timer->start(); refresh(); }
             else timer->stop();
         });
         connect(timer, &QTimer::timeout, this, [this] {
             const auto page = picker_->currentIndex();
             if (isVisible() && page != 3 && page != 4) refresh();
         });
-        baseline_ = new QPushButton(tr("Save kernel baseline"));
-        ratio_ = new QPushButton(tr("Measure SSD writes"));
-        manualRatio_ = new QPushButton(tr("Enter SSD counters…"));
-        trace_ = new QPushButton;
-        probe_ = new QPushButton(tr("Measure Wi-Fi packet loss…"));
+        more_ = new QPushButton(tr("More actions"));
+        auto *menu = new QMenu(more_);
+        more_->setMenu(menu);
+        baseline_ = menu->addAction(tr("Save kernel baseline"));
+        ratio_ = menu->addAction(tr("Measure SSD writes"));
+        manualRatio_ = menu->addAction(tr("Enter SSD counters…"));
+        trace_ = menu->addAction(QString());
+        probe_ = menu->addAction(tr("Measure Wi-Fi packet loss…"));
         row->addWidget(picker_, 1);
         row->addWidget(sample);
         row->addWidget(live_);
-        row->addWidget(baseline_);
+        row->addWidget(more_);
         layout->addLayout(row);
-        auto *actions = new QHBoxLayout;
-        for (auto *button : {ratio_, manualRatio_, trace_, probe_}) actions->addWidget(button);
-        actions->addStretch();
-        layout->addLayout(actions);
+        hint_ = new QLabel;
+        hint_->setWordWrap(true);
+        hint_->setProperty("tone", "muted");
+        layout->addWidget(hint_);
         report_ = new QPlainTextEdit;
         report_->setReadOnly(true);
         report_->setMaximumBlockCount(2500);
         layout->addWidget(report_);
         connect(sample, &QPushButton::clicked, this, &RuntimeHealth::refresh);
         connect(picker_, &QComboBox::currentIndexChanged, this, [this](int page) {
-            baseline_->setVisible(page == 3);
+            // Changing topic cancels live collection and invalidates pending replies.
+            ++generation_;
+            live_->setChecked(false);
             updateActions(page);
             prior_ = {};
             commandCounters_.clear();
             clock_.invalidate();
-            refresh();
         });
-        connect(baseline_, &QPushButton::clicked, this, [this] {
+        connect(baseline_, &QAction::triggered, this, [this] {
             const auto error = diagsrc::saveJson(baselinePath(), {{"kernel", read("/proc/sys/kernel/osrelease", 256)},
                                                                  {"capabilities", capabilities()}});
             refresh();
             if (!error.isEmpty()) report_->appendPlainText(error);
         });
-        connect(ratio_, &QPushButton::clicked, this, &RuntimeHealth::measureSsd);
-        connect(manualRatio_, &QPushButton::clicked, this, &RuntimeHealth::writeAmplification);
-        connect(trace_, &QPushButton::clicked, this, &RuntimeHealth::takeTrace);
-        connect(probe_, &QPushButton::clicked, this, &RuntimeHealth::probeWifi);
+        connect(ratio_, &QAction::triggered, this, &RuntimeHealth::measureSsd);
+        connect(manualRatio_, &QAction::triggered, this, &RuntimeHealth::writeAmplification);
+        connect(trace_, &QAction::triggered, this, &RuntimeHealth::takeTrace);
+        connect(probe_, &QAction::triggered, this, &RuntimeHealth::probeWifi);
         updateActions(0);
-        baseline_->hide();
-        report_->setPlainText(tr("Select a report and press Sample. Capture repeated samples to see counter changes."));
     }
 
     ~RuntimeHealth() override {
@@ -665,6 +674,21 @@ private:
     }
 
     void updateActions(int page) {
+        const QStringList descriptions{
+            tr("Find busy drives and processes. Measure twice to see how much data changed."),
+            tr("Compare CPU load and interrupt activity across cores."),
+            tr("Check scheduling delays and wakeups while the system feels slow."),
+            tr("Compare kernel features with a saved baseline. Save one before changing kernels."),
+            tr("Review disconnects and previous USB power captures."),
+            tr("Check signal quality and retries. The packet loss test is a separate action."),
+            tr("Measure twice during playback to spot new PipeWire audio dropouts.")};
+        hint_->setText(descriptions.value(page));
+        picker_->setToolTip(picker_->currentText());
+        report_->setPlaceholderText(tr("Select Measure now to start."));
+        report_->setPlainText(measurements_.value(page));
+        live_->setVisible(page != 3 && page != 4);
+        more_->setVisible(page != 1 && page != 6);
+        baseline_->setVisible(page == 3);
         ratio_->setVisible(page == 0);
         manualRatio_->setVisible(page == 0);
         probe_->setVisible(page == 5);
@@ -920,6 +944,7 @@ private:
         if (page <= 2 || page == 4) {
             // Every /proc/<pid>, /proc/interrupts, the kernel configuration, /proc/kallsyms and the saved
             // kernel log are read on the thread pool: on the GUI thread they froze the window (every 5 s with Live).
+            if (report_->toPlainText().isEmpty()) report_->setPlaceholderText(tr("Measuring…"));
             const int id = generation_;
             QPointer<RuntimeHealth> self(this);
             QThreadPool::globalInstance()->start([self, page, id] {
@@ -974,7 +999,9 @@ private:
 
     QComboBox *picker_;
     QCheckBox *live_;
-    QPushButton *baseline_, *ratio_, *manualRatio_, *trace_, *probe_;
+    QPushButton *more_;
+    QLabel *hint_;
+    QAction *baseline_, *ratio_, *manualRatio_, *trace_, *probe_;
     QMap<int, QString> measurements_;
     QPlainTextEdit *report_;
     QElapsedTimer clock_;

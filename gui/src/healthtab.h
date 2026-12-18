@@ -180,8 +180,9 @@ private:
     int toolColumns_ = 0;
     int toolFeaturedColumns_ = 0;
     QString toolFilter_ = QStringLiteral("all");  // all, safe, changes, recent, pinned
-    QString toolAreaFilter_;  // empty: every area; an area name otherwise
-    QTreeWidgetItem *toolResults_ = nullptr; // the rail's "System tools" search results
+    int toolAreaFilter_ = -1;  // -1 or a stable toolcatalog::Area value
+    QPushButton *groupsButton_ = nullptr, *resetTools_ = nullptr;
+    QTreeWidgetItem *toolResults_ = nullptr; // diagnostic shortcuts and tool results
     QLineEdit *navSearch_ = nullptr;
     QToolButton *back_ = nullptr, *forward_ = nullptr;
     QStringList history_;

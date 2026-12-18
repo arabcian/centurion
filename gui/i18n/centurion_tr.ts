@@ -465,7 +465,7 @@ Silmek, kayıtların kapladığı EFI değişkenlerini serbest bırakır. Arşiv
         <message>
             <location filename="../src/bootpage.cpp" line="92"/>
             <source>Unclean only</source>
-            <translation>Yalnızca kirli olanlar</translation>
+            <translation>Beklenmedik kapanışlar</translation>
         </message>
         <message>
             <location filename="../src/bootpage.cpp" line="93"/>
@@ -724,7 +724,15 @@ Silmek, kayıtların kapladığı EFI değişkenlerini serbest bırakır. Arşiv
             <source>No classified observations in the retained log for these boots.</source>
             <translation>Bu açılışlar için saklanan günlükte sınıflandırılmış gözlem yok.</translation>
         </message>
-  </context>
+        <message>
+            <source>Recording options</source>
+            <translation>Kayıt seçenekleri</translation>
+        </message>
+        <message>
+            <source>Export</source>
+            <translation>Dışa aktar</translation>
+        </message>
+    </context>
     <context>
         <name>BootLogoDialog</name>
         <message>
@@ -2519,7 +2527,7 @@ Kernel uptime: %2
         </message>
         <message>
             <source>Capability Doctor</source>
-            <translation>Yetenek Doktoru</translation>
+            <translation>Özellik desteği</translation>
         </message>
         <message>
             <source>Incident Timeline…</source>
@@ -2881,6 +2889,50 @@ Kernel uptime: %2
         <message>
             <source>The kernel log buffer overflowed while it was being read; some events may be missing.</source>
             <translation>Kernel günlük arabelleği okunurken taştı; bazı olaylar eksik olabilir.</translation>
+        </message>
+        <message>
+            <source>Check a symptom, scan this boot, take live measurements or review earlier boots.</source>
+            <translation>Belirtiye göre kontrol yapın, bu açılışı tarayın, canlı ölçüm alın veya önceki açılışları inceleyin.</translation>
+        </message>
+        <message>
+            <source>Choose a category or search by symptom. Opening a tool may start a check.</source>
+            <translation>Bir kategori seçin veya belirtiye göre arayın. Bir aracı açtığınızda kontrol başlayabilir.</translation>
+        </message>
+        <message>
+            <source>Search by symptom, device or code, e.g. flicker, SSD, Xid 79</source>
+            <translation>Belirti, aygıt veya kod ara. Örneğin titreme, SSD, Xid 79</translation>
+        </message>
+        <message>
+            <source>Tool filter</source>
+            <translation>Araç filtresi</translation>
+        </message>
+        <message>
+            <source>Category</source>
+            <translation>Kategori</translation>
+        </message>
+        <message>
+            <source>Shortcuts</source>
+            <translation>Kısayollar</translation>
+        </message>
+        <message>
+            <source>Feature support</source>
+            <translation>Özellik desteği</translation>
+        </message>
+        <message>
+            <source>Change settings</source>
+            <translation>Ayarları değiştir</translation>
+        </message>
+        <message>
+            <source>Related tools</source>
+            <translation>İlgili araçlar</translation>
+        </message>
+        <message>
+            <source>Select the star beside a tool to add it to Favorites.</source>
+            <translation>Bir aracı favorilere eklemek için yanındaki yıldızı seçin.</translation>
+        </message>
+        <message>
+            <source>Tools you open will appear here.</source>
+            <translation>Açtığınız araçlar burada görünecek.</translation>
         </message>
     </context>
     <context>
@@ -7375,7 +7427,7 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
     </message>
         <message>
             <source>Diagnose a symptom…</source>
-            <translation>Bir belirtiyi teşhis et…</translation>
+            <translation>Belirtiye göre incele…</translation>
         </message>
         <message>
             <source>All areas</source>
@@ -7449,7 +7501,19 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
             <source>No archive has a matching verification record.</source>
             <translation>Hiçbir arşivin eşleşen doğrulama kaydı yok.</translation>
         </message>
-</context>
+        <message>
+            <source>Check details</source>
+            <translation>Kontrol ayrıntıları</translation>
+        </message>
+        <message>
+            <source>Health by area</source>
+            <translation>Bileşenlerin durumu</translation>
+        </message>
+        <message>
+            <source>Details for %1</source>
+            <translation>%1 ayrıntıları</translation>
+        </message>
+    </context>
     <context>
         <name>ReportPreview</name>
         <message>
@@ -23132,6 +23196,34 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
             <source>Reports filtered by the incident focus "%1".</source>
             <translation>Raporlar "%1" olay odağına göre süzüldü.</translation>
         </message>
+        <message>
+            <source>Scan this boot</source>
+            <translation>Bu açılışı tara</translation>
+        </message>
+        <message>
+            <source>Component report</source>
+            <translation>Bileşen raporu</translation>
+        </message>
+        <message>
+            <source>Next finding</source>
+            <translation>Sonraki bulgu</translation>
+        </message>
+        <message>
+            <source>Scan once to check all components. Select a component to read its report.</source>
+            <translation>Tüm bileşenler tek taramada kontrol edilir. Raporunu okumak için bir bileşen seçin.</translation>
+        </message>
+        <message>
+            <source>Filter all reports</source>
+            <translation>Tüm raporları filtrele</translation>
+        </message>
+        <message>
+            <source>Filter all reports by CPU, PCI address or error code…</source>
+            <translation>Tüm raporları işlemci, PCI adresi veya hata koduna göre filtrele…</translation>
+        </message>
+        <message>
+            <source>%1 · Review</source>
+            <translation>%1 · İncele</translation>
+        </message>
     </context>
     <context>
         <name>diag</name>
@@ -23633,7 +23725,7 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
         </message>
         <message>
             <source>Boot Regression Detective</source>
-            <translation>Açılış Regresyon Dedektifi</translation>
+            <translation>Açılışlar arasında kötüleşen sorunlar</translation>
         </message>
         <message>
             <source>Groups finished boots by the kernel, NVIDIA driver, BIOS and CPU microcode they ran, and checks whether a version change was followed by more unclean shutdowns or hardware faults.</source>
@@ -23765,7 +23857,7 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
         </message>
         <message>
             <source>NVMe Deep Health</source>
-            <translation>NVMe Derin Sağlık</translation>
+            <translation>Ayrıntılı NVMe kontrolü</translation>
         </message>
         <message>
             <source>The drive's own SMART / Health log and Error Information Log, read with nvme-cli (read-only admin commands; no self-test, format or reset).</source>
@@ -24029,7 +24121,7 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
         </message>
         <message>
             <source>USB Stability Watch</source>
-            <translation>USB Kararlılık İzleyicisi</translation>
+            <translation>USB bağlantı kararlılığı</translation>
         </message>
         <message>
             <source>USB enumeration failures, port shutdowns and host-controller faults from the saved kernel log, grouped by port.</source>
@@ -29306,15 +29398,15 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
         </message>
         <message>
             <source>Boot Regression Detective</source>
-            <translation>Açılış Regresyon Dedektifi</translation>
+            <translation>Açılışlar arasında kötüleşen sorunlar</translation>
         </message>
         <message>
             <source>NVMe Deep Health</source>
-            <translation>NVMe Derin Sağlık</translation>
+            <translation>Ayrıntılı NVMe kontrolü</translation>
         </message>
         <message>
             <source>USB Stability Watch</source>
-            <translation>USB Kararlılık İzleyicisi</translation>
+            <translation>USB bağlantı kararlılığı</translation>
         </message>
         <message>
             <source>Sleep / Resume Failure Matrix</source>
@@ -29661,6 +29753,58 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
         <message>
             <source>Back to incidents</source>
             <translation>Olaylara dön</translation>
+        </message>
+        <message>
+            <source>By symptom</source>
+            <translation>Belirtiye göre</translation>
+        </message>
+        <message>
+            <source>Check group</source>
+            <translation>Kontrol grubu</translation>
+        </message>
+        <message>
+            <source>Check</source>
+            <translation>Kontrol</translation>
+        </message>
+        <message>
+            <source>Symptom</source>
+            <translation>Belirti</translation>
+        </message>
+        <message>
+            <source>Special checks</source>
+            <translation>Özel kontroller</translation>
+        </message>
+        <message>
+            <source>What is happening?</source>
+            <translation>Hangi sorunu yaşıyorsunuz?</translation>
+        </message>
+        <message>
+            <source>Select a symptom to check existing records. These checks leave settings unchanged and let a sleeping GPU stay asleep.</source>
+            <translation>Bir belirti seçin. Centurion mevcut kayıtları inceler, ayarları değiştirmez ve uyuyan ekran kartını uyandırmaz.</translation>
+        </message>
+        <message>
+            <source>Press Run to check the selected symptom.</source>
+            <translation>Seçtiğiniz belirtiyi incelemek için Çalıştır’a basın.</translation>
+        </message>
+        <message>
+            <source>Where to look next</source>
+            <translation>Sonraki adımlar</translation>
+        </message>
+        <message>
+            <source>Manage incidents</source>
+            <translation>Olayları yönet</translation>
+        </message>
+        <message>
+            <source>Delete the selected incident note and its draft?</source>
+            <translation>Seçili olayın notu ve taslağı silinsin mi?</translation>
+        </message>
+        <message>
+            <source>Save a preset to run several checks together.</source>
+            <translation>Birden çok kontrolü birlikte çalıştırmak için bir ön ayar kaydedin.</translation>
+        </message>
+        <message>
+            <source>A check is still running. Choose the symptom again when it finishes.</source>
+            <translation>Bir kontrol sürüyor. Bittiğinde belirtiyi yeniden seçin.</translation>
         </message>
     </context>
     <context>
@@ -33701,6 +33845,38 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
             <source>The running boot's own evidence, per component: machine checks, kernel, memory, PCIe, storage, file systems, GPUs, thermal and power, USB, audio, radios, firmware and drivers.</source>
             <translation>Çalışan açılışın kendi kanıtları, bileşen bileşen: makine denetimleri, çekirdek, bellek, PCIe, depolama, dosya sistemleri, GPU'lar, sıcaklık ve güç, USB, ses, kablosuz, firmware ve sürücüler.</translation>
         </message>
+        <message>
+            <source>Guided checks</source>
+            <translation>Adım adım tanılama</translation>
+        </message>
+        <message>
+            <source>This boot</source>
+            <translation>Bu açılış</translation>
+        </message>
+        <message>
+            <source>Live measurements</source>
+            <translation>Canlı ölçümler</translation>
+        </message>
+        <message>
+            <source>Boot history</source>
+            <translation>Açılış geçmişi</translation>
+        </message>
+        <message>
+            <source>Choose a symptom or run a specific check using saved records.</source>
+            <translation>Bir belirti seçin veya mevcut kayıtlar üzerinde belirli bir kontrol çalıştırın.</translation>
+        </message>
+        <message>
+            <source>Scan this session for hardware and driver errors.</source>
+            <translation>Bu oturumu donanım ve sürücü hataları için tarayın.</translation>
+        </message>
+        <message>
+            <source>Measure disk activity, delays, USB, Wi-Fi and audio while a problem occurs.</source>
+            <translation>Sorun yaşanırken disk etkinliğini, gecikmeleri, USB, Wi-Fi ve ses verilerini ölçün.</translation>
+        </message>
+        <message>
+            <source>Review restarts, crashes and changes between boots.</source>
+            <translation>Yeniden başlatmaları, çökmeleri ve açılışlar arasındaki değişiklikleri inceleyin.</translation>
+        </message>
     </context>
     <context>
         <name>componentreports</name>
@@ -36538,7 +36714,7 @@ Etkin CPU eğrisi: </translation>
         </message>
         <message>
             <source>Save kernel baseline</source>
-            <translation>Çekirdek temelini kaydet</translation>
+            <translation>Çekirdek referansını kaydet</translation>
         </message>
         <message>
             <source>Measure SSD writes</source>
@@ -36734,7 +36910,59 @@ ICMP süzme de yanıtların eksik görünmesine yol açabilir.</translation>
             <source>PipeWire graph snapshot. ERR is each node’s cumulative error/XRUN counter.</source>
             <translation>PipeWire grafiği anlık görüntüsü. ERR, her düğümün birikimli hata/XRUN sayacıdır.</translation>
         </message>
-</context>
+        <message>
+            <source>Measurement</source>
+            <translation>Ölçüm</translation>
+        </message>
+        <message>
+            <source>Measure now</source>
+            <translation>Şimdi ölç</translation>
+        </message>
+        <message>
+            <source>Every 5 s</source>
+            <translation>Her 5 saniyede bir</translation>
+        </message>
+        <message>
+            <source>More actions</source>
+            <translation>Diğer işlemler</translation>
+        </message>
+        <message>
+            <source>Find busy drives and processes. Measure twice to see how much data changed.</source>
+            <translation>Yoğun çalışan diskleri ve işlemleri bulun. Veri miktarındaki değişimi görmek için iki ölçüm yapın.</translation>
+        </message>
+        <message>
+            <source>Compare CPU load and interrupt activity across cores.</source>
+            <translation>İşlemci çekirdeklerinin yüklerini ve kesme sayılarını karşılaştırın.</translation>
+        </message>
+        <message>
+            <source>Check scheduling delays and wakeups while the system feels slow.</source>
+            <translation>Sistem yavaşladığında zamanlama gecikmelerini ve uyandırmaları inceleyin.</translation>
+        </message>
+        <message>
+            <source>Compare kernel features with a saved baseline. Save one before changing kernels.</source>
+            <translation>Çekirdeği değiştirmeden önce bir referans kaydedin. Daha sonra özellikleri bu kayıtla karşılaştırın.</translation>
+        </message>
+        <message>
+            <source>Review disconnects and previous USB power captures.</source>
+            <translation>USB bağlantı kopmalarını ve önceki güç kayıtlarını inceleyin.</translation>
+        </message>
+        <message>
+            <source>Check signal quality and retries. The packet loss test is a separate action.</source>
+            <translation>Sinyal kalitesini ve yeniden iletimleri inceleyin. Paket kaybı testini ayrıca başlatabilirsiniz.</translation>
+        </message>
+        <message>
+            <source>Measure twice during playback to spot new PipeWire audio dropouts.</source>
+            <translation>Yeni PipeWire ses kesintilerini tespit etmek için ses çalarken iki ölçüm yapın.</translation>
+        </message>
+        <message>
+            <source>Select Measure now to start.</source>
+            <translation>Başlamak için Şimdi ölç’e basın.</translation>
+        </message>
+        <message>
+            <source>Measuring…</source>
+            <translation>Ölçülüyor…</translation>
+        </message>
+    </context>
     <context>
         <name>healthcenter</name>
         <message>

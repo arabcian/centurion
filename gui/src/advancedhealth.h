@@ -65,11 +65,15 @@ private:
     void saveNote();
     /// Health Center (features 45, 47, 54): the action of the selected check, and saved presets.
     void hcAction();
+    QString presetSeed_;
     void refreshPresets();
     void newPreset();
     /// Features 46 / 50: the selected incident as a report in the report view (with preview and masking on export).
     void openIncidentReport();
-    int presetStart_ = -1;
+    void setBusy(bool busy);
+    void populateChecks(const QString &preferred = {});
+    QComboBox *section_;
+    QWidget *symptoms_;
     bool incidentReport_ = false;
     QPushButton *hcAction_, *newPreset_, *deletePreset_, *incidentReportButton_;
     void updateStoreInfo(int used = -1);
@@ -77,7 +81,6 @@ private:
     quint64 incidentGeneration_ = 0;
     /// Marks the selected incidents (or the current incident's whole family) reviewed.
     void markReviewed(bool family);
-    QPushButton *markReviewed_, *markFamily_, *deleteNote_, *archiveResolved_;
     QLabel *storeInfo_;
     bool busy_ = false;
     QComboBox *feature_, *category_, *incidentStatus_, *incidentFilter_;
@@ -90,6 +93,6 @@ private:
     QTextBrowser *incidentInfo_;
     QPlainTextEdit *note_;
     QJsonObject lastEvidence_;
-    QWidget *related_ = nullptr;
+    QPushButton *related_ = nullptr;
     std::function<QString(const QString &)> targetLabel_;
 };

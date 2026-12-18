@@ -1,6 +1,6 @@
 # Health Center (HC01–HC55)
 
-Checks that relate what Centurion already records. They are listed under Health → Investigations, grouped into
+Checks that relate what Centurion already records. They are listed under Health → Diagnostics → Guided checks, grouped into
 Incidents, Diagnostics, Hardware Health, Power & Sleep, History and Maintenance. Checks read hardware state without
 changing settings or starting hardware tests. Session display probing is skipped unless every detected NVIDIA GPU is
 runtime-active. NVIDIA readings that require a vendor tool are outside Health Center's collection scope.
@@ -8,7 +8,21 @@ runtime-active. NVIDIA readings that require a vendor tool are outside Health Ce
 Code: `gui/src/healthcenter*.{h,cpp}` (reports, Qt Core only), `gui/src/healthsampler.{h,cpp}` (background samples),
 `gui/src/monitorstatus.{h,cpp}` (collection status). Tests: `gui/tests/healthcenter_test.cpp`.
 
-## Checks in Investigations
+## Finding a report
+
+| Where | When to use it |
+| --- | --- |
+| System Overview | Read the current status. Unreviewed warnings open with their recommended actions. Expand **Check details** for coverage, temperature and report export. |
+| Diagnostics → Guided checks | Pick a symptom for a read-only investigation. Use the group selector for the incident notebook, special checks, the six groups below or saved presets. |
+| Diagnostics → This boot | Scan once, then select a component or jump to the next finding. A shared filter applies to all 13 reports. |
+| Diagnostics → Live measurements | Pick a topic and choose **Measure now** or **Every 5 s** where available. **More actions** contains the optional traces, SSD counters, kernel baseline and packet loss probe. |
+| Diagnostics → Boot history | Review shutdowns, compare boots, inspect kernel logs and export results. Expand **Recording options** for recorder settings and pstore management. |
+| Events & Alerts | Inspect a logged event, its timeline and possible next steps. |
+| System Tools | Search or expand a category. Selecting the star saves a favorite without opening the tool. |
+
+The existing targets `page:investigations`, `page:evidence`, `page:runtimehealth` and `page:boot` address the four Diagnostics tabs. Previous favorites and the saved Health page keep their keys.
+
+## Check groups
 
 | Section | Codes |
 | --- | --- |
@@ -26,7 +40,7 @@ Code: `gui/src/healthcenter*.{h,cpp}` (reports, Qt Core only), `gui/src/healthsa
 - HC49 grouping: alerts after the first are collected for 5 minutes and sent as one; a higher level is sent at once.
 - HC50 incident report: "Open full report" in the notebook; Copy / Save uses the existing preview and masking.
 - HC54 presets: "Save preset…" stores up to 12 read-only checks that run together.
-- Overview shows one coverage line (HC05 / HC52).
+- System Overview → Check details shows coverage (HC05 / HC52).
 
 ## Local records
 

@@ -37,6 +37,7 @@
 #include <QTemporaryDir>
 #include <QTime>
 #include <QTimer>
+#include <QToolButton>
 #include <QPointer>
 #include <QThreadPool>
 #include <QVBoxLayout>
@@ -103,7 +104,16 @@ const char *levelColor(int level) {
 } // namespace
 
 OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
-    auto *outer = new QVBoxLayout(this);
+    // One scroll surface keeps both the actions and the findings reachable at large font sizes.
+    auto *root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 0, 0, 0);
+    scroll_ = new QScrollArea;
+    scroll_->setWidgetResizable(true);
+    scroll_->setFrameShape(QFrame::NoFrame);
+    root->addWidget(scroll_);
+    auto *content = new QWidget;
+    auto *outer = new QVBoxLayout(content);
+    outer->setAlignment(Qt::AlignTop);
     outer->setContentsMargins(8, 6, 8, 6);
     outer->setSpacing(6);
 
@@ -111,10 +121,11 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     // not a guarantee that every physical component has been tested.
     auto *hero = new QFrame;
     hero->setObjectName(QStringLiteral("healthHero"));
-    hero->setStyleSheet(QStringLiteral("QFrame#healthHero{background:%1;border:1px solid %2;border-radius:%3px}"
-                                       "QFrame#healthHero QLabel{border:none;background:transparent}")
-                        .arg(theme::experimentalEnabled() ? theme::BG1 : theme::BG2, theme::BORDER,
-                             theme::experimentalEnabled() ? QStringLiteral("10") : QStringLiteral("13")));
+    theme::setLiveSheet(hero, [] {
+        return QStringLiteral("QFrame#healthHero{background:%1;border:1px solid %2;border-radius:10px}"
+                              "QFrame#healthHero QLabel{border:none;background:transparent}")
+            .arg(theme::BG1, theme::BORDER);
+    });
     auto *heroLayout = new QVBoxLayout(hero);
     heroLayout->setContentsMargins(theme::experimentalEnabled() ? 13 : 18,
                                    theme::experimentalEnabled() ? 10 : 15,
@@ -127,7 +138,15 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     titleFont.setPointSize(titleFont.pointSize() + 5);
     titleFont.setBold(true);
     summary_->setFont(titleFont);
-    heroLayout->addWidget(summary_);
+    theme::bindPresentation(summary_, [this] {
+        summary_->setStyleSheet(QStringLiteral("color:%1").arg(stale_ ? theme::WARN : levelColor(worst_)));
+    });
+    auto *headline = new QHBoxLayout;
+    headline->addWidget(summary_, 1);
+    refreshButton_ = new QPushButton(tr("Check now"));
+    connect(refreshButton_, &QPushButton::clicked, this, &OverviewPage::refresh);
+    headline->addWidget(refreshButton_);
+    heroLayout->addLayout(headline);
     counts_ = new QLabel;
     counts_->setWordWrap(true);
     counts_->setProperty("tone", "dim");
@@ -139,12 +158,12 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     heroLayout->addWidget(status_);
     sensorStatus_ = new QLabel;
     sensorStatus_->setTextFormat(Qt::PlainText); sensorStatus_->setWordWrap(true); sensorStatus_->setProperty("tone", "muted");
-    heroLayout->addWidget(sensorStatus_);
+
     coverage_ = new QLabel;
     coverage_->setTextFormat(Qt::PlainText);
     coverage_->setWordWrap(true);
     coverage_->setProperty("tone", "muted");
-    heroLayout->addWidget(coverage_);
+
     sensorTimer_ = new QTimer(this);
     sensorTimer_->setInterval(1000);
     connect(sensorTimer_, &QTimer::timeout, this, [this] {
@@ -181,6 +200,23 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
         });
     });
 
+    auto *actions = new QHBoxLayout;
+    auto *details = new QToolButton;
+    details->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    details->setText(tr("Check details"));
+    details->setArrowType(Qt::RightArrow);
+    details->setCheckable(true);
+    details->setAutoRaise(true);
+    auto *extra = new QWidget;
+    auto *more = new QVBoxLayout(extra);
+    more->setContentsMargins(0, 0, 0, 0);
+    more->addWidget(sensorStatus_);
+    more->addWidget(coverage_);
+    extra->hide();
+    connect(details, &QToolButton::toggled, extra, [extra, details](bool open) {
+        extra->setVisible(open);
+        details->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+    });
     outer->addWidget(hero);
 
     // Keep every guided check accessible without pushing findings below the fold.
@@ -188,21 +224,27 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     auto *menu = new QMenu(triageButton);
     menu->setToolTipsVisible(true);
     for (const auto &c : advanceddiagnostics::triageCategories()) {
-        auto *action = menu->addAction(QCoreApplication::translate("advanceddiagnostics", c.label));
-        action->setToolTip(tr("%1\nRuns %2 (read-only) and shows what needs a look, then where to look next.")
-                           .arg(QCoreApplication::translate("advanceddiagnostics", c.shortLabel), c.checks.join(QStringLiteral(", "))));
+        auto *action = menu->addAction(QCoreApplication::translate("advanceddiagnostics", c.shortLabel));
+        action->setToolTip(QCoreApplication::translate("advanceddiagnostics", c.label));
         connect(action, &QAction::triggered, this, [this, key = c.key] { Q_EMIT triage(key); });
     }
     triageButton->setMenu(menu);
     triageButton->setToolTip(tr("Nothing is changed and a sleeping dGPU is not woken."));
 
+    actions->addWidget(triageButton);
+    actions->addStretch();
+    actions->addWidget(details);
+    heroLayout->addLayout(actions);
+    heroLayout->addWidget(extra);
+
     auto *recommend = advice_ = new QFrame;
     recommend->hide();
     recommend->setObjectName(QStringLiteral("healthAdvice"));
-    recommend->setStyleSheet(QStringLiteral("QFrame#healthAdvice{background:%1;border:1px solid %2;border-radius:%3px}"
-                                            "QFrame#healthAdvice QLabel{background:transparent;border:none}")
-                             .arg(theme::experimentalEnabled() ? theme::BG1 : theme::BG2, theme::BORDER,
-                                  theme::experimentalEnabled() ? QStringLiteral("10") : QStringLiteral("10")));
+    theme::setLiveSheet(recommend, [] {
+        return QStringLiteral("QFrame#healthAdvice{background:%1;border-left:3px solid %2;border-radius:6px}"
+                              "QFrame#healthAdvice QLabel{background:transparent;border:none}")
+            .arg(theme::BG2, theme::WARN);
+    });
     auto *adviceLayout = new QHBoxLayout(recommend);
     adviceLayout->setContentsMargins(14, 11, 14, 11);
     recommendation_ = new QLabel;
@@ -221,32 +263,28 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     areaFilter_->setObjectName(QStringLiteral("healthAreaFilter"));
     areaFilter_->addItems({tr("All areas"), tr("Needs review"), tr("Not checked"), tr("Reviewed")});
     connect(areaFilter_, &QComboBox::currentIndexChanged, this, [this] { rebuildCards(shown_); });
-    row->addWidget(areaFilter_);
+    auto *areas = new QLabel(tr("Health by area"));
+    auto sectionFont = areas->font();
+    sectionFont.setBold(true);
+    areas->setFont(sectionFont);
+    row->addWidget(areas);
     row->addStretch();
-    row->addWidget(triageButton);
-    refreshButton_ = new QPushButton(tr("Check now"));
-    connect(refreshButton_, &QPushButton::clicked, this, &OverviewPage::refresh);
-    row->addWidget(refreshButton_);
+    row->addWidget(areaFilter_);
     outer->addLayout(row);
     empty_ = new QLabel(tr("No areas match this filter."));
     empty_->hide();
     outer->addWidget(empty_);
-    scroll_ = new QScrollArea;
-    scroll_->setWidgetResizable(true);
-    scroll_->setFrameShape(QFrame::NoFrame);
-    auto *cards = new QWidget;
-    grid_ = new QGridLayout(cards);
-    grid_->setContentsMargins(0, 0, 5, 0);
-    grid_->setSpacing(10);
-    scroll_->setWidget(cards);
-    outer->addWidget(scroll_, 1);
+    grid_ = new QGridLayout;
+    grid_->setSpacing(8);
+    outer->addLayout(grid_);
+    scroll_->setWidget(content);
 
     auto *bottom = new QHBoxLayout;
     auto *hint = new QLabel(tr("Results reflect available logs and measurements, not a complete hardware test. "
                                "Details remain available for troubleshooting."));
     hint->setWordWrap(true);
     hint->setProperty("tone", "muted");
-    bottom->addWidget(hint, 1);
+    more->addWidget(hint);
     auto *bTools = new QPushButton(tr("Browse System Tools"));
     bTools->setToolTip(tr("Open the searchable tool directory without running any diagnostic."));
     connect(bTools, &QPushButton::clicked, this, [this] { Q_EMIT openPage(QStringLiteral("tools")); });
@@ -254,7 +292,8 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     auto *bReport = new QPushButton(tr("Diagnostic report…"));
     connect(bReport, &QPushButton::clicked, this, &OverviewPage::report);
     bottom->addWidget(bReport);
-    outer->addLayout(bottom);
+    bottom->addStretch();
+    more->addLayout(bottom);
 
     debounce_ = new QTimer(this);
     debounce_->setSingleShot(true);
@@ -289,7 +328,7 @@ void OverviewPage::resizeEvent(QResizeEvent *e) {
 
 void OverviewPage::layoutCards() {
     if (!scroll_ || cards_.isEmpty()) return;
-    const int columns = scroll_->viewport()->width() >= 650 ? 2 : 1;
+    const int columns = scroll_->viewport()->width() >= 760 ? 2 : 1;
     if (columns_ == columns) return;
     columns_ = columns;
     for (QFrame *card : cards_) grid_->removeWidget(card);
@@ -529,12 +568,14 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         const int level = c.value(QStringLiteral("level")).toInt(kNoData);
         auto *card = new QFrame;
         card->setObjectName(QStringLiteral("healthCard"));
-        card->setStyleSheet(QStringLiteral("QFrame#healthCard{background:%1;border:1px solid %2;border-radius:11px}"
-                                           "QFrame#healthCard QLabel{border:none;background:transparent}")
-                            .arg(theme::BG2, theme::BORDER));
+        theme::setLiveSheet(card, [] {
+            return QStringLiteral("QFrame#healthCard{background:%1;border:1px solid %2;border-radius:9px}"
+                                  "QFrame#healthCard QLabel{border:none;background:transparent}")
+                .arg(theme::BG2, theme::BORDER);
+        });
         auto *col = new QVBoxLayout(card);
-        col->setContentsMargins(14, 12, 14, 12);
-        col->setSpacing(9);
+        col->setContentsMargins(12, 8, 12, 8);
+        col->setSpacing(6);
         auto *head = new QHBoxLayout;
         auto *title = new QLabel(cardTitle(id));
         QFont titleFont = title->font();
@@ -546,14 +587,37 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         const bool acknowledged = c.value(QStringLiteral("acknowledged")).toBool();
         auto *tag = new QLabel(acknowledged && level > kOk ? tr("Reviewed · %1").arg(levelWord(level))
                               : acknowledged ? tr("Reviewed") : levelWord(level));
-        tag->setStyleSheet(QStringLiteral("color:%1;font-weight:600").arg(QString::fromLatin1(levelColor(level))));
+        theme::setLiveSheet(tag, [level] { return QStringLiteral("color:%1;font-weight:600").arg(levelColor(level)); });
+        tag->setWordWrap(true);
         head->addWidget(tag);
         col->addLayout(head);
+        auto *detail = new QWidget;
+        auto *detailLayout = new QVBoxLayout(detail);
+        detailLayout->setContentsMargins(0, 0, 0, 0);
+        col->addWidget(detail);
+        // Keep actionable findings open. The other rows still show their state in words.
+        if (acknowledged || level <= kOk) {
+            auto *toggle = new QToolButton;
+            toggle->setAutoRaise(true);
+            toggle->setCheckable(true);
+            toggle->setAccessibleName(tr("Details for %1").arg(cardTitle(id)));
+            toggle->setToolTip(toggle->accessibleName());
+            head->addWidget(toggle);
+            connect(toggle, &QToolButton::toggled, detail, [this, id, detail, toggle](bool open) {
+                if (open) expanded_.insert(id);
+                else expanded_.remove(id);
+                detail->setVisible(open);
+                toggle->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+            });
+            toggle->setArrowType(Qt::RightArrow);
+            detail->hide();
+            toggle->setChecked(expanded_.contains(id));
+        }
         auto *body = new QLabel(cardBody(c));
         body->setWordWrap(true);
         body->setTextFormat(Qt::PlainText);
         body->setProperty("tone", "dim");
-        col->addWidget(body);
+        detailLayout->addWidget(body);
         auto *buttons = new QHBoxLayout;
         buttons->addStretch(1);
         if (level > kOk && !acknowledged) {
@@ -565,7 +629,7 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         const QString target = targetFor(id);
         connect(show, &QPushButton::clicked, this, [this, target] { Q_EMIT openPage(target); });
         buttons->addWidget(show);
-        col->addLayout(buttons);
+        detailLayout->addLayout(buttons);
         cards_.append(card);
     }
     layoutCards();

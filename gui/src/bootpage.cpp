@@ -20,6 +20,7 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QMap>
+#include <QMenu>
 #include <QFile>
 #include <QFileInfo>
 #include <QFontDatabase>
@@ -89,8 +90,13 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     bClear_ = new QPushButton(tr("Archive and clear pstore…"));
     bClear_->setVisible(false);
     connect(bClear_, &QPushButton::clicked, this, &BootPage::clearPstore);
-    top->addWidget(bClear_);
-    top->addWidget(new QLabel(tr("Flight recorder:")));
+    auto *settings = new QPushButton(tr("Recording options"));
+    settings->setCheckable(true);
+    top->addWidget(settings);
+    auto *panel = new QWidget;
+    auto *options = new QHBoxLayout(panel);
+    options->setContentsMargins(0, 0, 0, 0);
+    options->addWidget(new QLabel(tr("Flight recorder:")));
     interval_ = new QComboBox;
     for (int sec : {5, 10, 30, 60})   // flight.rs CHOICES
         interval_->addItem(sec < 60 ? tr("every %1 s").arg(sec) : tr("every %1 min").arg(sec / 60), sec);
@@ -99,11 +105,16 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
                              "ring covers more time (up to 12 h at 1 min). Applies from the next sample."));
     interval_->setCurrentIndex(qMax(0, interval_->findData(flightInterval())));
     connect(interval_, &QComboBox::activated, this, &BootPage::setFlightInterval);
-    top->addWidget(interval_);
+    options->addWidget(interval_);
+    options->addStretch();
+    options->addWidget(bClear_);
+    panel->hide();
+    connect(settings, &QPushButton::toggled, panel, &QWidget::setVisible);
     auto *bRefresh = new QPushButton(tr("Refresh"));
     connect(bRefresh, &QPushButton::clicked, this, &BootPage::reload);
     top->addWidget(bRefresh);
     root->addLayout(top);
+    root->addWidget(panel);
 
     // Set when a finding about boots was clicked: which rows below are the ones it is about.
     highlightBar_ = new QFrame;
@@ -127,8 +138,9 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     filter_->addItem(tr("With kernel events"), QStringLiteral("events"));
     filter_->addItem(tr("With a CPU/GPU curve in effect"), QStringLiteral("curves"));
 
-    tools->addWidget(filter_);
-    tools->addStretch(1);
+    filter_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    filter_->setMinimumContentsLength(11);
+    tools->addWidget(filter_, 1);
     bKlog_ = new QPushButton(tr("Kernel log of this boot"));
     bKlog_->setToolTip(tr("Open the saved kernel log filtered to the selected boot."));
     connect(bKlog_, &QPushButton::clicked, this, [this] {
@@ -139,13 +151,12 @@ BootPage::BootPage(QWidget *parent) : QWidget(parent) {
     auto *compare = new QPushButton(tr("Compare boots…"));
     connect(compare, &QPushButton::clicked, this, &BootPage::compareSelectedBoots);
     tools->addWidget(compare);
-    auto *bCopy = new QPushButton(tr("Copy details"));
-    connect(bCopy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(detail_->toPlainText()); });
-    tools->addWidget(bCopy);
-    auto *bSave = new QPushButton(tr("Save report…"));
-    bSave->setToolTip(tr("Every recorded boot with its end, events and curves, plus the patterns below, as a text file (for a bug report or a forum post)."));
-    connect(bSave, &QPushButton::clicked, this, &BootPage::saveReport);
-    tools->addWidget(bSave);
+    auto *exportButton = new QPushButton(tr("Export"));
+    auto *menu = new QMenu(exportButton);
+    menu->addAction(tr("Copy details"), this, [this] { QApplication::clipboard()->setText(detail_->toPlainText()); });
+    menu->addAction(tr("Save report…"), this, &BootPage::saveReport);
+    exportButton->setMenu(menu);
+    tools->addWidget(exportButton);
     root->addLayout(tools);
 
     auto *split = new QSplitter(Qt::Vertical);

@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QWidget>
+#include <QSet>
 #include <memory>
 #include "sysinfo.h"
 
@@ -76,6 +77,7 @@ private:
 
     QScrollArea *scroll_ = nullptr;
     QList<QFrame *> cards_;
+    QSet<QString> expanded_;
     QString recommendedTarget_;
     QJsonArray latestCards_;
     QTimer *debounce_;
