@@ -95,7 +95,7 @@ public:
             ? tr("Read-only snapshot. Mapped features are not proof of write support; factory limits are not rollback values.")
             : kind_ == Kind::AodRanges
                 ? tr("Read-only ACPI inventory. Reported ranges are not recommended or verified stable settings.")
-                : tr("Live hardware snapshot. A qualified write profile permits a temporary trial, not guaranteed stability."));
+                : tr("Live hardware snapshot. A write candidate permits a trial only after validation; it does not guarantee stability."));
         if (kind_ == Kind::Capabilities) capabilities(reply);
         else if (kind_ == Kind::AodRanges) aodRanges(reply);
         else advancedLive(reply);
@@ -242,8 +242,8 @@ private:
             const auto m = f.value("mapped");
             row(features, featureName(it.key()),
                 m.isBool() ? (m.toBool() ? tr("Mapped") : tr("Not mapped")) : unavailable(),
-                tr("Probe allowed: %1 · Qualified write profile: %2")
-                    .arg(value(f.value("probe_allowed")), value(f.value("write_profile"))));
+                tr("Probe allowed: %1 · Experimental mobile profile: %2 · Write candidate: %3")
+                    .arg(value(f.value("probe_allowed")), value(f.value("experimental_chiplet")), value(f.value("write_profile"))));
         }
 
         auto *factory = section(tr("PBO factory limits"));
@@ -254,6 +254,12 @@ private:
         field(factory, defaults, "fused_edc_a", tr("EDC (peak current)"), "A");
         field(factory, defaults, "scalar", tr("Scalar"), "×");
         field(factory, defaults, "fmax_mhz", tr("Maximum boost frequency (Fmax)"), "MHz");
+        field(factory, defaults, "fused_apu_slow_w", tr("Fused APU slow PPT"), "W");
+        field(factory, defaults, "tdp_w", tr("Sustained power (TDP)"), "W");
+        field(factory, defaults, "tjmax_c", tr("Maximum junction temperature"), "°C");
+        field(factory, defaults, "overclockable", tr("Firmware reports overclockable"));
+        field(factory, defaults, "expo_active", tr("EXPO active"));
+        field(factory, defaults, "ln2_mode", tr("LN2 mode"));
 
         const auto pm = reply.value("pm").toObject();
         auto *power = section(tr("Power, current and temperature telemetry"));
@@ -291,7 +297,8 @@ private:
                                  qMakePair(tr("Live PBO write"), reply.value("live_pbo_write"))}) {
             const auto code = pair.second.toString();
             row(policy, pair.first, code == "qualified_trial_only" ? tr("Qualified trial only") :
-                code == "qualified_reduction_trial_only" ? tr("Qualified reduction trial only") : value(pair.second));
+                code == "qualified_reduction_trial_only" ? tr("Qualified reduction trial only") :
+                code == "experimental_chiplet_trial_keep" ? tr("Experimental mobile trial with optional Keep") : value(pair.second));
         }
         row(policy, tr("PBO trial candidates"), featureList(reply.value("pbo_trials")));
         row(policy, tr("Mobile trial candidates"), featureList(reply.value("mobile_trials")));
@@ -314,7 +321,8 @@ private:
         auto *summary = section(tr("Live settings"));
         row(summary, tr("Feature"), featureName(advancedFeature_));
         const auto qualified = reply.value("qualified");
-        row(summary, tr("Qualified write profile"), value(qualified),
+        row(summary, tr("Experimental mobile profile"), value(reply.value("experimental_chiplet")));
+        row(summary, tr("Write candidate"), value(qualified),
             qualified.isBool() && !qualified.toBool() ? tr("Read only. No verified write profile for this firmware and feature.") : QString());
         const auto setting = reply.value("live").toObject().value(advancedFeature_);
         if (advancedFeature_ == "shaper") {

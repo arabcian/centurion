@@ -347,8 +347,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     tabs->addTab(curveScroll, tr("Curve Optimizer"));
     auto *shaper = new QWidget;
     auto *shaperLayout = new QVBoxLayout(shaper);
-    auto *notice = new QLabel(tr("Read live values before testing. Only qualified firmware can run a 30-second trial. "
-                                 "Shaper and iGPU changes are limited to five points. Fmax can only be reduced by up to 300 MHz. Power, current and temperature reductions are limited to 5 units and 10%, Scalar to one step."));
+    auto *notice = new QLabel(tr("Read live values before testing. Supported Dragon Range and Fire Range laptops can adjust verified settings in either direction, test for 30 seconds, and explicitly keep the live setting. Other CPUs retain qualified reduction-only trials. No setting is saved for automatic application at boot."));
     notice->setWordWrap(true);
     shaperLayout->addWidget(notice);
     auto *features = new QComboBox;
@@ -394,8 +393,11 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     auto *line = new QHBoxLayout;
     auto *readAdvanced = new QPushButton(tr("Read live"));
     auto *tryAdvanced = new QPushButton(tr("Test for 30 s"));
+    auto *keepAdvanced = new QPushButton(tr("Keep live setting"));
+    keepAdvanced->setEnabled(false);
+    keepAdvanced->hide();
     auto *undoAdvanced = new QPushButton(tr("Revert now"));
-    for (auto *button : {readAdvanced,tryAdvanced,undoAdvanced}) line->addWidget(button);
+    for (auto *button : {readAdvanced,tryAdvanced,keepAdvanced,undoAdvanced}) line->addWidget(button);
     shaperLayout->addLayout(line);
     undoAdvanced->setEnabled(false);
     auto selectFeature = [=](int index) {
@@ -406,6 +408,8 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         single->setEnabled(false);
         tryAdvanced->setProperty("baseline",QVariant());
         tryAdvanced->setEnabled(false);
+        for (auto *point : points) point->setEnabled(false);
+        keepAdvanced->hide();
     };
     connect(features,&QComboBox::currentIndexChanged,shaper,selectFeature);
     selectFeature(0);
@@ -447,6 +451,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     auto revertAdvanced = [=,this](const QString &id) {
         if (id.isEmpty() || undoAdvanced->property("trial").toString() != id || !undoAdvanced->isEnabled()) return;
         undoAdvanced->setEnabled(false);
+        keepAdvanced->setEnabled(false);
         report->show();
         report->setPlainText(tr("Restoring original values…"));
         privileged::run(helperPath(), QJsonObject{{"op","trial_revert"},{"params",QJsonObject{{"trial",id}}}},
@@ -458,12 +463,42 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
                     advancedPending_=false;
                     operations::notifyChanged();
                     undoAdvanced->setProperty("trial",QString());
+                    keepAdvanced->hide();
                     features->setEnabled(true);
                     readAdvanced->setEnabled(true);
                 }
             });
     };
     connect(undoAdvanced,&QPushButton::clicked,shaper,[=] { revertAdvanced(undoAdvanced->property("trial").toString()); });
+    connect(keepAdvanced,&QPushButton::clicked,shaper,[=,this] {
+        const auto id=undoAdvanced->property("trial").toString();
+        if (id.isEmpty() || !undoAdvanced->isEnabled() || !keepAdvanced->isEnabled()) return;
+        if (QMessageBox::warning(shaper,tr("Keep experimental setting"),
+            tr("This stops the automatic rollback. The setting remains active until firmware resets it or you change it. Centurion will not apply it on boot. Keep it?"),
+            QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+        // The modal dialog can outlive the trial; recheck the current ownership.
+        if (undoAdvanced->property("trial").toString()!=id || !undoAdvanced->isEnabled()
+            || !keepAdvanced->isEnabled()) return;
+        keepAdvanced->setEnabled(false);
+        undoAdvanced->setEnabled(false);
+        privileged::run(helperPath(),QJsonObject{{"op","trial_keep"},{"params",QJsonObject{{"trial",id}}}},
+            shaper,[=,this](const privileged::Result &r) {
+                if (r.ok() && r.json.value("kept").toBool()) {
+                    advancedPending_=false;
+                    operations::notifyChanged();
+                    undoAdvanced->setProperty("trial",QString());
+                    keepAdvanced->hide();
+                    features->setEnabled(true);
+                    readAdvanced->setEnabled(true);
+                    report->setPlainText(tr("Live setting kept. Read live again before further changes."));
+                } else {
+                    report->setPlainText(r.message());
+                    undoAdvanced->setEnabled(true);
+                    // The scheduled UI revert might have elapsed during Keep.
+                    revertAdvanced(id);
+                }
+            });
+    });
     auto requestAdvanced = [=,this](bool apply) {
         const auto fail = [=](const QString &message) {
             if (apply) { report->show(); report->setPlainText(message); }
@@ -484,6 +519,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         }
         features->setEnabled(false);
         single->setEnabled(false);
+        for (auto *point : points) point->setEnabled(false);
         tryAdvanced->setEnabled(false);
         if (apply) {
             readAdvanced->setChecked(false);
@@ -505,6 +541,10 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
                     operations::notifyChanged();
                     undoAdvanced->setProperty("trial",id);
                     undoAdvanced->setEnabled(true);
+                    const bool canKeep = r.ok() && r.json.value("verification").toString()=="verified"
+                        && tryAdvanced->property("experimentalChiplet").toBool();
+                    keepAdvanced->setVisible(canKeep);
+                    keepAdvanced->setEnabled(canKeep);
                     QTimer::singleShot(31000,shaper,[=] { revertAdvanced(id); });
                     return;
                 }
@@ -521,21 +561,25 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
                         if (row.size() != 3) return;
                         for (const auto &point : row) if (!point.isDouble()) return;
                     }
-                    for (int i=0;i<15;++i)
-                        points[i]->setValue(rows.at(i/3).toArray().at(i%3).toInt());
+                    for (int i=0;i<15;++i) {
+                        const int v=rows.at(i/3).toArray().at(i%3).toInt();
+                        const bool mobile=r.json.value("experimental_chiplet").toBool();
+                        const int lo=mobile?-35:-20, hi=mobile?20:0;
+                        points[i]->setRange(qMin(v,qMax(lo,v-5)),qMax(v,qMin(hi,v+5)));
+                        points[i]->setValue(v);
+                        points[i]->setEnabled(r.json.value("qualified").toBool());
+                    }
                 } else {
                     if (!live.isDouble()) return;
                     const int value=live.toInt();
-                    if (key=="igpu") single->setRange(-30,20);
-                    else if (key=="fmax") single->setRange(qMax(1000,value-300),value);
-                    else if (key=="scalar") single->setRange(qMax(1,value-1),value);
-                    else {
-                        const int floor=key=="tctl"?50:(key=="ppt"?10:5);
-                        single->setRange(qMax(floor,value-qMin(5,value/10)),value);
-                    }
+                    const auto bounds=r.json.value("trial_bounds").toArray();
+                    if (bounds.size()!=2 || !bounds.at(0).isDouble() || !bounds.at(1).isDouble()
+                        || bounds.at(0).toInt()>value || bounds.at(1).toInt()<value) return;
+                    single->setRange(bounds.at(0).toInt(),bounds.at(1).toInt());
                     single->setValue(value);
                     single->setEnabled(r.json.value("qualified").toBool());
                 }
+                tryAdvanced->setProperty("experimentalChiplet",r.json.value("experimental_chiplet").toBool());
                 tryAdvanced->setProperty("baseline",r.json.value("live").toVariant());
                 tryAdvanced->setEnabled(r.json.value("qualified").toBool());
             });

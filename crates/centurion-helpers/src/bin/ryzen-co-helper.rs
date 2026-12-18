@@ -366,7 +366,7 @@ fn run() -> Value {
             "hardware_matrix":smu::advanced::inventory(),
             "factory":smu::advanced::factory_limits().unwrap_or_else(|error|json!({"error":error})),
             "pm":limits,"mobile_limits":mobile,"mobile_trials":["stapm","fast","slow"],"curve_shaper":{"rows":5,"columns":3,"read":"advanced_read","write":"qualified_trial_only"},
-            "igpu_co":"qualified_trial_only","live_pbo_write":"qualified_reduction_trial_only","pbo_trials":["ppt","tdc","edc","tctl","scalar","fmax"],"boot_hold":bootguard::should_skip(),
+            "igpu_co":"qualified_trial_only","live_pbo_write":if smu::advanced::mobile_pbo_profile() {"experimental_chiplet_trial_keep"} else {"qualified_reduction_trial_only"},"pbo_trials":["ppt","tdc","edc","tctl","scalar","fmax"],"boot_hold":bootguard::should_skip(),
             "aod":memory_spd::discover_aod()});
     }
     if op == "readback_status" { return readback_status(); }

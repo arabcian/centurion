@@ -53,16 +53,33 @@ fn supports(f:Family,name:&str,desktop:bool)->bool {
     }
 }
 
+// The mobile chiplet SKUs use the same command table as Raphael/Granite
+// in ZenSMU 9e24849. Do not confuse APUs or desktop SKUs with these laptops.
+fn mobile_chiplet(f:Family, brand:&str)->bool {
+    let prefix=match f {Family::DragonRange=>"7",Family::FireRange=>"9",_=>return false};
+    brand.split_whitespace().any(|word| {
+        let sku=word.strip_suffix("HX3D").or_else(||word.strip_suffix("HX"));
+        sku.is_some_and(|sku| sku.len()==4 && sku.starts_with(prefix)
+            && sku.bytes().all(|b|b.is_ascii_digit()))
+    })
+}
+fn host_mobile_chiplet(f:Family)->bool {
+    let info=crate::cpuinfo_head();
+    let brand=info.lines().find_map(|l|l.strip_prefix("model name")?.split_once(':').map(|p|p.1)).unwrap_or("");
+    mobile_chiplet(f,brand)
+}
+fn fire_pm_version(desktop:bool,version:Option<u32>)->bool {
+    if desktop {matches!(version,Some(0x0062_0105|0x0062_0205))}
+    else {matches!(version,Some(0x0062_0105|0x0062_0205|0x0062_1101|0x0062_1102|0x0062_1201|0x0062_1202))}
+}
 fn platform_ready(f:Family)->bool {
     let info=crate::pmtable::diagnostics();
     if info["driver_codename"].as_u64()!=Some(driver_codename(f) as u64) ||
         !info["pm_table_min_bytes"].is_number() {return false}
     if f!=Family::FireRange {return true}
-    if granite() {
-        matches!(crate::pmtable::read_version(),Some(0x0062_0105|0x0062_0205))
-    } else {
-        crate::machine::verified_firmware() && crate::pmtable::read_version()==Some(0x0062_1202)
-    }
+    let desktop=granite();
+    (desktop || host_mobile_chiplet(f) || crate::machine::verified_firmware())
+        && fire_pm_version(desktop,crate::pmtable::read_version())
 }
 
 fn mailbox(name:&str,writing:bool)->Result<DriverMb,String> {
@@ -71,7 +88,8 @@ fn mailbox(name:&str,writing:bool)->Result<DriverMb,String> {
         return Err("No matching CPU, driver and PM layout for this operation".into())
     }
     if mobile(name) {return mobile_mailbox()}
-    // Dragon Range PPT is MP1-only. Never replay a failed operation on another mailbox.
+    // Dragon Range PPT is MP1-only. Other PBO alternatives are selected only
+    // after an explicit unknown-command response (see pbo_command).
     let kind=if writing && spec.family==Family::DragonRange && name=="ppt" {
         DriverMailbox::Mp1
     } else {DriverMailbox::Rsmu};
@@ -92,7 +110,8 @@ pub fn inventory()->serde_json::Value {
     for name in ["shaper","igpu","ppt","tdc","edc","tctl","scalar","fmax","stapm","fast","slow"] {
         let mapped=supports(spec.family,name,desktop) && (name!="igpu" || apu);
         features.insert(name.into(),json!({"mapped":mapped,"probe_allowed":ready && mapped,
-            "write_profile":ready && mapped && qualified_name(name)}));
+            "write_profile":ready && mapped && qualified_name(name),
+            "experimental_chiplet":ready && mapped && chiplet_trial(name)}));
     }
     json!({"family":if desktop {"Granite Ridge"} else {spec.name},"cpuid":cpu_ids(),
         "driver":crate::pmtable::diagnostics(),"features":features,"atomic_node":std::path::Path::new("/dev/ryzen_smu").exists()})
@@ -109,6 +128,29 @@ fn command(mb:&DriverMb, selector:u32, arg:u32) -> Result<[u32;6],String> {
     Ok(tx.args)
 }
 
+// ZenSMU's Raphael/Granite profile defines explicit MP1 alternatives.
+// Retry only a definitive unknown-command response (0xFE), not a timeout,
+// I/O failure, prerequisite rejection or generic failure: that write may
+// have reached hardware. Dragon Range PPT remains MP1-first/only here.
+fn pbo_mp1_alternative(name:&str)->Option<u32> {
+    match name {"ppt"=>Some(0x3e),"tdc"=>Some(0x3c),"edc"=>Some(0x3d),
+        "tctl"=>Some(0x3f),"scalar"=>Some(0x2f),_=>None}
+}
+fn pbo_command(mb:&DriverMb,name:&str,opcode:u32,arg:u32)->Result<(),String> {
+    match command(mb,opcode,arg) {
+        Ok(_)=>Ok(()),
+        Err(error) if error=="SMU rejected operation (0xfe)"
+            && matches!(mb.mailbox,DriverMailbox::Rsmu)
+            && chiplet_trial(name) && pbo_mp1_alternative(name).is_some() => {
+            let alternate=DriverMb::open(host_spec()?,DriverMailbox::Mp1)?;
+            if !matches!(alternate.link,DriverLink::Atomic(_)) {return Err("Atomic MP1 required".into())}
+            alternate.selftest()?;
+            command(&alternate,pbo_mp1_alternative(name).unwrap(),arg).map(|_|())
+        },
+        Err(error)=>Err(error),
+    }
+}
+
 // Fused values are informational. Never use them as a rollback target.
 pub fn factory_limits()->Result<serde_json::Value,String> {
     let mb=mailbox("factory",false)?;
@@ -116,8 +158,18 @@ pub fn factory_limits()->Result<serde_json::Value,String> {
     let fused=|op|read(op).map(|v|if v>=1000 {v as f64/1000.0} else {v as f64})
         .filter(|v|(1.0..=600.0).contains(v));
     let scalar=read(0x6d).map(f32::from_bits).filter(|v|(1.0..=10.0).contains(v));
+    // Additional optional AM5 queries from ZenSMU ops/pbo.rs.
+    // A rejected query is unknown, not false or zero.
+    let flag=|op|read(op).and_then(|v|match v {0=>Some(false),1=>Some(true),_=>None});
+    let sustained=DriverMb::open(host_spec()?,DriverMailbox::Mp1).ok()
+        .filter(|m|matches!(m.link,DriverLink::Atomic(_)) && m.selftest().is_ok())
+        .and_then(|m|command(&m,0x23,0).ok()).map(|a|a[0]);
     Ok(serde_json::json!({"fused_ppt_w":fused(0xd9),"fused_tdc_a":fused(0xdb),
-        "fused_edc_a":fused(0xdc),"scalar":scalar,"fmax_mhz":read(0x6e).filter(|v|(1000..=6500).contains(v))}))
+        "fused_edc_a":fused(0xdc),"fused_apu_slow_w":fused(0xda),
+        "scalar":scalar,"fmax_mhz":read(0x6e).filter(|v|(1000..=6500).contains(v)),
+        "overclockable":flag(0x6f),"expo_active":flag(0x35),"ln2_mode":flag(0xdd),
+        "tdp_w":sustained.map(|v|(v>>16)&0xff).filter(|&v|v>0),
+        "tjmax_c":sustained.map(|v|v&0xff).filter(|v|(40..=115).contains(v))}))
 }
 
 fn limit(name:&str)->Result<u32,String> {
@@ -149,7 +201,19 @@ pub(crate) fn is_apu_display(path:&str, vendor:&str, class:&str) -> bool {
         && parts[n-3].starts_with("pci0000:") && parts[n-2].len() == 12 && parts[n-2].starts_with("0000:00:08.")
 }
 
+fn chiplet_trial(name:&str)->bool {
+    let Ok(spec)=host_spec() else {return false};
+    host_mobile_chiplet(spec.family) && supports(spec.family,name,false) && name!="factory"
+        && crate::machine::check().is_ok() && platform_ready(spec.family)
+        && kmod_usable() && std::path::Path::new("/dev/ryzen_smu").exists()
+}
+
+pub fn mobile_pbo_profile()->bool {chiplet_trial("ppt")}
+
 fn qualified_name(name:&str)->bool {
+        if chiplet_trial(name) {return true}
+        if crate::machine::check().is_err() {return false}
+
         let bios=std::fs::read_to_string("/sys/class/dmi/id/bios_version").unwrap_or_default();
         let fw=std::fs::read_to_string(format!("{KMOD_DIR}/version")).unwrap_or_default();
         let Some((family,model))=cpu_ids() else {return false};
@@ -194,6 +258,47 @@ impl Setting {
             (Self::Scalar(v),Self::Scalar(old))=>v<=old && old-v<=1,
             _=>false
         }
+    }
+    /// The two mobile chiplet families can take bounded adjustments in either
+    /// direction. All other families retain their conservative manual profile.
+    pub fn experimental_chiplet(&self)->bool {chiplet_trial(self.name())}
+    pub fn permits(&self, baseline:&Self)->bool {
+        self.allowed_for(baseline,self.experimental_chiplet())
+    }
+    fn allowed_for(&self,baseline:&Self,chiplet:bool)->bool {
+        if !chiplet {return self.allowed(baseline)}
+        if !self.valid() || !baseline.valid() {return false}
+        match (self,baseline) {
+            (Self::Shaper(a),Self::Shaper(b))=>a.iter().flatten().zip(b.iter().flatten())
+                .all(|(&v,&old)| v==old || ((-35..=20).contains(&v) && v.abs_diff(old)<=5)),
+            (Self::Igpu(v),Self::Igpu(old))=>v.abs_diff(*old)<=5,
+            (Self::Fmax(v),Self::Fmax(old))=>v.abs_diff(*old)<=200,
+            (Self::Ppt(v),Self::Ppt(old))|(Self::Tdc(v),Self::Tdc(old))|
+            (Self::Edc(v),Self::Edc(old))|(Self::Tctl(v),Self::Tctl(old))=>
+                v.abs_diff(*old)<=5 && v.abs_diff(*old)*10<=*old,
+            (Self::Scalar(v),Self::Scalar(old))=>v.abs_diff(*old)<=1,
+            _=>false,
+        }
+    }
+    /// Exact scalar editor range derived from the same validator used by the helper.
+    pub fn trial_bounds(&self)->Option<(i64,i64)> {
+        let chiplet=self.experimental_chiplet();
+        let value=self.scalar()?;
+        let candidate=|v:i64| match self {
+            Self::Igpu(_)=>Self::Igpu(v as i16),Self::Fmax(_)=>Self::Fmax(v as u32),
+            Self::Ppt(_)=>Self::Ppt(v as u32),Self::Tdc(_)=>Self::Tdc(v as u32),
+            Self::Edc(_)=>Self::Edc(v as u32),Self::Tctl(_)=>Self::Tctl(v as u32),
+            Self::Scalar(_)=>Self::Scalar(v as u32),Self::Stapm(_)=>Self::Stapm(v as u32),
+            Self::Fast(_)=>Self::Fast(v as u32),Self::Slow(_)=>Self::Slow(v as u32),
+            Self::Shaper(_)=>unreachable!(),
+        };
+        let mut min=value;
+        let mut max=value;
+        for n in (value-300).max(-30)..=value+300 {
+            if n<0 && !matches!(self,Self::Igpu(_)) {continue}
+            if candidate(n).allowed_for(self,chiplet) {min=min.min(n);max=max.max(n)}
+        }
+        Some((min,max))
     }
     pub fn read(name:&str)->Result<Self,String> {
         let mb=mailbox(name,false)?;
@@ -268,6 +373,10 @@ impl Setting {
             Self::Stapm(v)|Self::Fast(v)|Self::Slow(v)=>Some((*v).into()),
         }
     }
+    pub fn preflight_write(&self)->Result<(),String> {
+        if !self.valid() || !self.qualified() {return Err("Invalid or unavailable advanced write".into())}
+        mailbox(self.name(),true).map(|_|())
+    }
     pub fn write(&self)->Result<(),String> {
         self.check_related_limits()?;
         self.send(false)
@@ -289,11 +398,11 @@ impl Setting {
                 }
             },
             Self::Igpu(v)=>{command(&mb,igpu_ops(host_spec()?.family).1,*v as u16 as u32)?;},
-            Self::Ppt(v)=>{command(&mb,if matches!(mb.mailbox,DriverMailbox::Mp1) {0x3e} else {0x56},*v*1000)?;},
-            Self::Tdc(v)=>{command(&mb,0x57,*v*1000)?;},
-            Self::Edc(v)=>{command(&mb,0x58,*v*1000)?;},
-            Self::Tctl(v)=>{command(&mb,0x59,*v)?;},
-            Self::Scalar(v)=>{command(&mb,0x5b,*v*100)?;},
+            Self::Ppt(v)=>{pbo_command(&mb,"ppt",if matches!(mb.mailbox,DriverMailbox::Mp1) {0x3e} else {0x56},*v*1000)?;},
+            Self::Tdc(v)=>{pbo_command(&mb,"tdc",0x57,*v*1000)?;},
+            Self::Edc(v)=>{pbo_command(&mb,"edc",0x58,*v*1000)?;},
+            Self::Tctl(v)=>{pbo_command(&mb,"tctl",0x59,*v)?;},
+            Self::Scalar(v)=>{pbo_command(&mb,"scalar",0x5b,*v*100)?;},
             Self::Stapm(v)=>{command(&mb,0x14,*v*1000)?;},
             Self::Fast(v)=>{command(&mb,0x15,*v*1000)?;},
             Self::Slow(v)=>{command(&mb,0x16,*v*1000)?;},
@@ -492,5 +601,45 @@ mod review_ada3751 {
         assert!(!is_apu_display("/sys/devices/pci0000:00/0000:00:08.1/0000:c4:00.0/0000:c5:00.0", "0x1002", "0x030000"), "behind a bridge");
         assert!(!is_apu_display("/sys/devices/pci0000:00/0000:00:07.1/0000:c4:00.0", "0x1002", "0x030000"), "wrong bridge");
         assert!(!is_apu_display("", "0x1002", "0x030000"), "missing sysfs");
+    }
+}
+
+#[cfg(test)]
+mod range_unlock_tests {
+    use super::*;
+    use Setting::*;
+    #[test]
+    fn mobile_brand_and_layout_allowlist() {
+        assert!(mobile_chiplet(Family::DragonRange,"AMD Ryzen 9 7845HX with Radeon Graphics"));
+        assert!(mobile_chiplet(Family::FireRange,"AMD Ryzen 9 9955HX3D 16-Core Processor"));
+        assert!(mobile_chiplet(Family::FireRange,"AMD Ryzen 9 9850HX"));
+        assert!(!mobile_chiplet(Family::FireRange,"AMD Ryzen 9 9950X3D"));
+        assert!(!mobile_chiplet(Family::StrixPoint,"AMD Ryzen 9 9955HX3D"));
+        for v in [0x0062_1101,0x0062_1102,0x0062_1201,0x0062_1202] {
+            assert!(fire_pm_version(false,Some(v)));
+            assert!(!fire_pm_version(true,Some(v)));
+        }
+        assert!(!fire_pm_version(false,Some(0x0062_9999)));
+    }
+    #[test]
+    fn mp1_alternatives_match_zensmu() {
+        for (name,op) in [("ppt",0x3e),("tdc",0x3c),("edc",0x3d),("tctl",0x3f),("scalar",0x2f)] {
+            assert_eq!(pbo_mp1_alternative(name),Some(op));
+        }
+        for name in ["fmax","igpu","shaper","raw","slow"] {assert_eq!(pbo_mp1_alternative(name),None);}
+    }
+    #[test]
+    fn chiplet_bidirectional_bounded_changes() {
+        assert!(Ppt(105).allowed_for(&Ppt(100),true));
+        assert!(!Ppt(106).allowed_for(&Ppt(100),true));
+        assert!(!Ppt(105).allowed_for(&Ppt(100),false));
+        assert!(Scalar(2).allowed_for(&Scalar(1),true));
+        assert!(!Scalar(11).allowed_for(&Scalar(10),true));
+        assert!(Fmax(5700).allowed_for(&Fmax(5500),true));
+        assert!(!Fmax(5701).allowed_for(&Fmax(5500),true));
+        assert!(!Tctl(96).allowed_for(&Tctl(95),true));
+        assert!(!Tdc(103).allowed_for(&Edc(100),true));
+        assert!(Igpu(5).allowed_for(&Igpu(0),true));
+        assert!(!Igpu(6).allowed_for(&Igpu(0),true));
     }
 }

@@ -142,7 +142,16 @@ pub(crate) fn diagnostics() -> Value {
     })
 }
 
-/// Never reconstruct a baseline from rounded presentation values.
+// Firmware stores integer W/A/°C as f32, sometimes one representable
+// step away from the integer (e.g. 108.000007629 A in the 9955HX3D
+// capture). Accept at most one ULP; never round genuinely fractional
+// limits or use rounded presentation values as rollback baselines.
+fn integer_limit(value:f32)->Option<u32> {
+    if !value.is_finite() || !(0.0..=1000.0).contains(&value) {return None}
+    let rounded=value.round();
+    (value.to_bits().abs_diff(rounded.to_bits())<=1).then_some(rounded as u32)
+}
+
 pub(crate) fn exact_limits() -> Option<Vec<(&'static str,u32)>> {
     let id=fs::read_to_string(format!("{DIR}/codename")).ok()?.trim().parse().ok()?;
     let version=read_version()?;
@@ -152,7 +161,7 @@ pub(crate) fn exact_limits() -> Option<Vec<(&'static str,u32)>> {
         .read_to_end(&mut raw).ok()?;
     if raw.len()!=layout.min_bytes || read_version()!=Some(version) {return None}
     Some(decode(&layout,&raw)?.into_iter().filter_map(|(name,_,limit,_)|
-        (limit.fract()==0.0).then_some((name,limit as u32))).collect())
+        integer_limit(limit).map(|integer|(name,integer))).collect())
 }
 
 /// Clock fields only. Never copy the core sensor map between PM versions.
@@ -523,5 +532,30 @@ mod tests {
         let d = decode(&layout, &table(&v)).unwrap();
         assert_eq!(d.len(), 6);
         assert_eq!(d[5], ("THM", "°C", 100.0, 70.0));
+    }
+}
+
+
+#[cfg(test)]
+mod trial_baseline_tests {
+    use super::*;
+    #[test]
+    fn accepts_one_ulp_not_fractional_limits() {
+        assert_eq!(integer_limit(108.000_01),Some(108));
+        assert_eq!(integer_limit(f32::from_bits(108.0f32.to_bits()-1)),Some(108));
+        assert_eq!(integer_limit(f32::from_bits(108.0f32.to_bits()+2)),None);
+        assert_eq!(integer_limit(108.01),None);
+        assert_eq!(integer_limit(108.5),None);
+        assert_eq!(integer_limit(f32::NAN),None);
+    }
+    #[test]
+    fn fire_range_capture_has_usable_pbo_baselines() {
+        let raw=include_bytes!("../tests/fixtures/pm_table_0x621202.bin");
+        let limits=decode(&layout_for(23,0x0062_1202).unwrap(),raw).unwrap();
+        let exact=|name| limits.iter().find(|v|v.0==name).and_then(|v|integer_limit(v.2));
+        assert_eq!(exact("PPT"),Some(75));
+        assert_eq!(exact("TDC"),Some(108));
+        assert_eq!(exact("EDC"),Some(160));
+        assert_eq!(exact("THM"),Some(89));
     }
 }

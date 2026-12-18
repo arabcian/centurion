@@ -85,7 +85,8 @@ pub(super) fn advanced(params:&Map<String,Value>, apply:bool) -> Result<Value,St
         return Err("Unknown advanced feature".into());
     }
     let old=Setting::read(name)?;
-    if !apply {return Ok(json!({"ok":true,"live":old,"qualified":old.qualified()}))}
+    if !apply {return Ok(json!({"ok":true,"live":old,"qualified":old.qualified(),
+        "experimental_chiplet":old.experimental_chiplet(),"trial_bounds":old.trial_bounds()}))}
     if !old.qualified() {return Err("This CPU, SMU and BIOS have no validated write profile for this feature".into())}
     let expected:Setting=serde_json::from_value(params.get("expected").cloned().ok_or("Read live before applying")?)
         .map_err(|e| e.to_string())?;
@@ -94,7 +95,7 @@ pub(super) fn advanced(params:&Map<String,Value>, apply:bool) -> Result<Value,St
     }
     let target:Setting=serde_json::from_value(params.get("target").cloned().ok_or("Missing target")?)
         .map_err(|e| e.to_string())?;
-    if !target.allowed(&old) {return Err("Outside conservative trial limits".into())}
+    if !target.permits(&old) {return Err("Outside allowed trial limits".into())}
     if target==old {return Ok(json!({"ok":true,"unchanged":true,"live":old}))}
     if centurion_helpers::calibration_hold().is_some() {return Err("Calibration active".into())}
     old.verify()?;
@@ -102,6 +103,7 @@ pub(super) fn advanced(params:&Map<String,Value>, apply:bool) -> Result<Value,St
         return Err(error["error"].as_str().unwrap_or("Locked").to_owned());
     }
     target.check_related_limits()?;
+    target.preflight_write()?;
     if Setting::read(name)?!=old {
         return Ok(json!({"ok":false,"verification":"conflict","error":"Baseline changed before trial"}));
     }
@@ -273,7 +275,16 @@ pub(super) fn control(op: &str, params: &Map<String, Value>) -> Result<Value, St
         return Ok(out);
     }
     if op == "trial_keep" {
-        if !matches!(&trial.baseline,Backup::Cpu(_)) {return Err("Advanced trials always revert".into())}
+        if let Backup::Advanced(_) = &trial.baseline {
+            let target=trial.target.as_ref().ok_or("Missing advanced target")?;
+            if !target.experimental_chiplet() {return Err("This advanced trial must revert".into())}
+            if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
+                return Err(error["error"].as_str().unwrap_or("Locked").to_owned());
+            }
+            target.verify()?;
+            if trial.expired()? {return Err("Trial expired; wait for rollback".into())}
+            centurion_helpers::bootguard::finish_advanced(&trial.id)?;
+        }
         clear()?;
         return Ok(json!({"ok": true, "kept": true}));
     }
