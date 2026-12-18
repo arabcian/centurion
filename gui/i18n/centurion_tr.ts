@@ -6285,6 +6285,26 @@ Daemon çalışıyor olmalı; açmak conntrack bayt sayaçlarını da açar.</tr
             <translation>En çok trafik üreten programlar</translation>
         </message>
         <message>
+            <source>Data unit</source>
+            <translation>Veri birimi</translation>
+        </message>
+        <message>
+            <source>Binary byte units (1 KiB = 1024 B). Applies to data totals, not connection counts.</source>
+            <translation>İkili byte birimleri (1 KiB = 1024 B). Veri toplamlarına uygulanır, bağlantı sayılarına uygulanmaz.</translation>
+        </message>
+        <message>
+            <source>Sent (%1)</source>
+            <translation>Gönderilen (%1)</translation>
+        </message>
+        <message>
+            <source>Received (%1)</source>
+            <translation>Alınan (%1)</translation>
+        </message>
+        <message>
+            <source>Total (%1)</source>
+            <translation>Toplam (%1)</translation>
+        </message>
+        <message>
             <source>Sent (B)</source>
             <translation>Gönderilen (B)</translation>
         </message>

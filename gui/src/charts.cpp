@@ -193,7 +193,8 @@ void exportRows(QWidget *parent,const QString &header,const QList<QStringList> &
 
 LineChart::LineChart(QWidget *parent) : QWidget(parent) { setAccessibleName(QCoreApplication::translate("LineChart", "Line chart")); setMouseTracking(true); setFocusPolicy(Qt::StrongFocus); }
 
-void LineChart::setPoints(const QVector<Point> &points, const QString &yUnit) {
+void LineChart::setPoints(const QVector<Point> &points, const QString &yUnit, const QString &csvYColumn) {
+    csvYColumn_ = csvYColumn;
     const auto matchingIndex = [](const QVector<Point> &samples, const Point &target) {
         return uniqueIndex(samples, [&](const Point &p) { return p.x == target.x && p.label == target.label; });
     };
@@ -438,6 +439,7 @@ void LineChart::contextMenuEvent(QContextMenuEvent *e) {
     const auto firstVisible = begin_;
     const auto lastVisible = end_;
     const auto frozenUnit = unit_;
+    const auto frozenCsvYColumn = csvYColumn_;
     QMenu menu(this);
     auto *exportAction=menu.addAction(QCoreApplication::translate("LineChart", "Export plotted samples…"));
     auto *exportVisible=menu.addAction(QCoreApplication::translate("LineChart", "Export visible samples…"));
@@ -465,7 +467,7 @@ void LineChart::contextMenuEvent(QContextMenuEvent *e) {
     const qsizetype last = action == exportVisible ? lastVisible : frozen.size();
     const QString title = QCoreApplication::translate("LineChart", "Export plotted samples");
     // Export numeric samples only; labels can contain untrusted spreadsheet formula prefixes.
-    writeCsv(this, title, QStringLiteral("x,y,break_before"), last - first, [&](QTextStream &out, qsizetype i) {
+    writeCsv(this, title, QStringLiteral("x,%1,break_before").arg(frozenCsvYColumn), last - first, [&](QTextStream &out, qsizetype i) {
         const auto &pt = frozen.at(first + i);
         out << pt.x << ',' << pt.y << ',' << (pt.breakBefore ? 1 : 0) << '\n';
     });

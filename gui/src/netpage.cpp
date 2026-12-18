@@ -798,11 +798,35 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         range->addWidget(new QLabel(tr("Top programs"))); range->addWidget(topN); layout->addLayout(range);
         auto *program = new QComboBox; program->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
         layout->addWidget(program);
-        auto *metric = new QComboBox; metric->addItems({tr("Sent"), tr("Received"), tr("Total"), tr("Connections")}); layout->addWidget(metric);
+        auto *metrics = new QHBoxLayout;
+        auto *metric = new QComboBox; metric->addItems({tr("Sent"), tr("Received"), tr("Total"), tr("Connections")});
+        metrics->addWidget(metric, 1);
+        auto *unit = new QComboBox;
+        unit->setObjectName(QStringLiteral("dailyTrafficUnit"));
+        unit->addItem(QStringLiteral("B"), 1);
+        unit->addItem(QStringLiteral("KiB"), 1024);
+        unit->addItem(QStringLiteral("MiB"), 1024 * 1024);
+        unit->addItem(QStringLiteral("GiB"), 1024 * 1024 * 1024);
+        unit->setToolTip(tr("Binary byte units (1 KiB = 1024 B). Applies to data totals, not connection counts."));
+        const QString unitKey = workspace::key(theme::experimentalEnabled(), QStringLiteral("network/dailyTrafficUnit"));
+        const int savedUnit = unit->findText(workspace::settings().value(unitKey, QStringLiteral("B")).toString());
+        unit->setCurrentIndex(qMax(0, savedUnit));
+        auto *unitLabel = new QLabel(tr("Data unit"));
+        unitLabel->setBuddy(unit);
+        metrics->addWidget(unitLabel); metrics->addWidget(unit); layout->addLayout(metrics);
         auto *chart = new LineChart; layout->addWidget(chart, 1);
-        auto *table = makeTree({tr("Day"), tr("Sent (B)"), tr("Received (B)"), tr("Total (B)"), tr("Connections")}); layout->addWidget(table, 1);
+        auto *table = makeTree({tr("Day"), tr("Sent"), tr("Received"), tr("Total"), tr("Connections")}); layout->addWidget(table, 1);
         auto update = [=] {
             QVector<LineChart::Point> points; table->clear();
+            const QString symbol = unit->currentText();
+            const double divisor = unit->currentData().toDouble();
+            const bool connections = metric->currentIndex() == 3;
+            table->setHeaderLabels({tr("Day"), tr("Sent (%1)").arg(symbol), tr("Received (%1)").arg(symbol),
+                                    tr("Total (%1)").arg(symbol), tr("Connections")});
+            const auto counter = [](qint64 n, double scale) {
+                const QString prefix = n == std::numeric_limits<qint64>::max() ? QStringLiteral("≥") : QString();
+                return prefix + (scale == 1.0 ? QString::number(n) : QString::number(double(n) / scale, 'g', 12));
+            };
             QDate previousDate;
             const QString start = first->date().toString(Qt::ISODate), finish = last->date().toString(Qt::ISODate);
             const QStringList ranked = rankTraffic(captured, start, finish).mid(0, topN->value());
@@ -821,14 +845,20 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
                 const auto t = kind == 0 ? day.value(name) : sumTraffic(day, kind == 2 ? ranked : QStringList{});
                 const qint64 total = addTrafficCounter(t.tx, t.rx);
                 const qint64 value = metric->currentIndex() == 0 ? t.tx : metric->currentIndex() == 1 ? t.rx : metric->currentIndex() == 2 ? total : t.conns;
-                points.append({double(date.toJulianDay()), double(value), it.key(), previousDate.isValid() && previousDate.daysTo(date)>1});
+                points.append({double(date.toJulianDay()), double(value) / (connections ? 1.0 : divisor), it.key(),
+                               previousDate.isValid() && previousDate.daysTo(date)>1});
                 previousDate = date;
-                const auto counter = [](qint64 n) { return (n == std::numeric_limits<qint64>::max() ? QStringLiteral("≥") : QString()) + QString::number(n); };
-                auto *row = new SortItem({it.key(), counter(t.tx), counter(t.rx), counter(total), counter(t.conns)});
+                auto *row = new SortItem({it.key(), counter(t.tx, divisor), counter(t.rx, divisor),
+                                          counter(total, divisor), counter(t.conns, 1.0)});
                 row->setData(1, SortRole, t.tx); row->setData(2, SortRole, t.rx); row->setData(3, SortRole, total); row->setData(4, SortRole, t.conns);
+                // Retain exact stored counters even when the selected display unit is rounded.
+                row->setToolTip(1, counter(t.tx, 1.0) + QStringLiteral(" B"));
+                row->setToolTip(2, counter(t.rx, 1.0) + QStringLiteral(" B"));
+                row->setToolTip(3, counter(total, 1.0) + QStringLiteral(" B"));
                 table->addTopLevelItem(row);
             }
-            chart->setPoints(points, metric->currentIndex() == 3 ? QString() : QStringLiteral(" B"));
+            chart->setPoints(points, connections ? QString() : QStringLiteral(" ") + symbol,
+                             connections ? QStringLiteral("y_connections") : QStringLiteral("y_") + symbol);
         };
         auto rebuild = [=] {
             const QString selected = program->currentData().toString();
@@ -848,6 +878,13 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         connect(topN, &QSpinBox::valueChanged, &dlg, rebuild);
         connect(program, &QComboBox::currentIndexChanged, &dlg, update);
         connect(metric, &QComboBox::currentIndexChanged, &dlg, update);
+        connect(unit, &QComboBox::currentIndexChanged, &dlg, [=] {
+            workspace::settings().setValue(unitKey, unit->currentText());
+            const auto view = chart->viewRange();
+            update();
+            // Changing only presentation units leaves the sample dates and zoom unchanged.
+            chart->setViewRange(view.first, view.second);
+        });
         rebuild();
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close); layout->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject); update(); dlg.exec();

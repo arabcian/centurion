@@ -21,7 +21,9 @@ class LineChart : public QWidget {
 public:
     struct Point { double x; double y; QString label; bool breakBefore = false; };
     explicit LineChart(QWidget *parent = nullptr);
-    void setPoints(const QVector<Point> &points, const QString &yUnit);
+    // Optional CSV column name identifies a chart-specific display unit (default schema unchanged).
+    void setPoints(const QVector<Point> &points, const QString &yUnit,
+                   const QString &csvYColumn = QStringLiteral("y"));
     /// A view-only half-open sample range; invalid requests are clamped.
     void setViewRange(qsizetype begin, qsizetype end);
     QPair<qsizetype,qsizetype> viewRange() const { return {begin_,end_}; }
@@ -44,6 +46,7 @@ private:
     int hover_ = -1;
     qsizetype keyboardSample_ = -1;
     QString unit_;
+    QString csvYColumn_ = QStringLiteral("y");
     void updateAccessibleDescription();
 };
 
