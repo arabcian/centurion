@@ -13,6 +13,7 @@
 #include <QDialogButtonBox>
 #include <QComboBox>
 #include <QCheckBox>
+#include <QSignalBlocker>
 #include <QHeaderView>
 #include <QSet>
 #include <QDateTime>
@@ -162,11 +163,11 @@ SmartPage::SmartPage(QWidget *parent) : QWidget(parent) {
     top->addWidget(history);
     connect(history, &QPushButton::clicked, this, [this, history] { historyWorkspace(this, history); });
     v->addLayout(top);
-    auto *automatic = new QCheckBox(tr("Automatic daily SMART sampling"));
-    automatic->setChecked(smart::automaticSamplingEnabled());
-    automatic->setToolTip(tr("Opt in to an unattended daily check for authorized administrators. Drives may wake; no self-test is started. Checked hourly while Centurion is running."));
-    connect(automatic, &QCheckBox::toggled, this, &SmartWatch::setAutomaticSampling);
-    v->addWidget(automatic);
+    automatic_ = new QCheckBox(tr("Automatic daily SMART sampling"));
+    automatic_->setChecked(smart::automaticSamplingEnabled());
+    automatic_->setToolTip(tr("Opt in to an unattended daily check for authorized administrators. Drives may wake; no self-test is started. Checked hourly while Centurion is running."));
+    connect(automatic_, &QCheckBox::toggled, this, &SmartWatch::setAutomaticSampling);
+    v->addWidget(automatic_);
     status_ = new QLabel;
     status_->setProperty("role", "muted");
     status_->setTextFormat(Qt::PlainText);
@@ -218,6 +219,8 @@ SmartPage::SmartPage(QWidget *parent) : QWidget(parent) {
 
 void SmartPage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
+    const QSignalBlocker blocker(automatic_);
+    automatic_->setChecked(smart::automaticSamplingEnabled());
     if (!ran_) start();  // lazy: nothing runs until the page is opened
 }
 

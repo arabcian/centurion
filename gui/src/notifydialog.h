@@ -8,6 +8,7 @@ class NotifyDialog : public QDialog {
     Q_OBJECT
 public:
     explicit NotifyDialog(QWidget *parent = nullptr);
+    static QStringList categoryLabels();
 
 private:
     void save();

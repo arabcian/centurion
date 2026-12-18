@@ -978,12 +978,12 @@ QTreeView::item:hover:!selected, QTableView::item:hover:!selected { background: 
 QTreeView::item:selected, QListView::item:selected { border-radius: 4px; }
 
 /* Home: the detail card is a card like its neighbours; its tab bar stands where a title would. */
-QFrame#homeDetailCard { background: @PANEL_FACE; border: 1px solid @BORDER;
+QFrame[homeCard="true"] { background: @PANEL_FACE; border: 1px solid @BORDER;
     border-top-color: @LIT_EDGE; border-bottom-color: @PANEL_SHADOW; border-radius: @RADpx; }
-QTabWidget#homeDetailTabs::pane { border: 0; border-top: 1px solid @BORDER_SOFT; background: transparent; }
-QTabWidget#homeDetailTabs > QTabBar::tab { padding: 4px 10px; }
-QTabWidget#homeDetailTabs > QStackedWidget { background: transparent; }
-QTabWidget#homeDetailTabs > QStackedWidget > QGroupBox { border: 0; background: transparent; padding: @GAP_Spx @GAP_XSpx @GAP_XSpx @GAP_XSpx; }
+QTabWidget[homeCard="true"]::pane { border: 0; border-top: 1px solid @BORDER_SOFT; background: transparent; }
+QTabWidget[homeCard="true"] > QTabBar::tab { padding: 4px 10px; }
+QTabWidget[homeCard="true"] > QStackedWidget { background: transparent; }
+QTabWidget[homeCard="true"] > QStackedWidget > QGroupBox { border: 0; background: transparent; padding: @GAP_Spx @GAP_XSpx @GAP_XSpx @GAP_XSpx; }
 
 /* Health's page list speaks the main rail's language. */
 QTreeWidget#healthNav::item { border-left: 2px solid transparent; border-radius: 10px; margin: 1px 0; }

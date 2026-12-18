@@ -8,6 +8,7 @@
 #include <QStringList>
 #include <QWidget>
 
+class QCheckBox;
 class QLabel;
 class QTreeWidget;
 class QVBoxLayout;
@@ -26,6 +27,7 @@ private:
     void start();
     void render(const QJsonArray &disks, const QStringList &alerts, const QJsonObject &all);
 
+    QCheckBox *automatic_;
     QLabel *status_, *alert_;
     QTreeWidget *table_;
     QVBoxLayout *cardsLayout_ = nullptr;

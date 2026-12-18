@@ -1840,6 +1840,230 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
             <source>Skip setup</source>
             <translation>Kurulumu atla</translation>
         </message>
+        <message>
+            <source>Review detected features. Preferences are saved on Finish. Backup and capture buttons act immediately.</source>
+            <translation>Algılanan özellikleri gözden geçirin. Tercihleriniz Bitir ile kaydedilir. Yedekleme ve sahne kaydı düğmeleri hemen çalışır.</translation>
+        </message>
+        <message>
+            <source>Reactive lighting (LampArray)</source>
+            <translation>Tepkisel aydınlatma (LampArray)</translation>
+        </message>
+        <message>
+            <source>Firmware controls</source>
+            <translation>Ürün yazılımı denetimleri</translation>
+        </message>
+        <message>
+            <source>CPU tuning</source>
+            <translation>İşlemci ayarları</translation>
+        </message>
+        <message>
+            <source>These commands are for you to run. The wizard never enables services.</source>
+            <translation>Bu komutları kendiniz çalıştırabilirsiniz. Sihirbaz servisleri etkinleştirmez.</translation>
+        </message>
+        <message>
+            <source>%1 — %2</source>
+            <translation>%1 — %2</translation>
+        </message>
+        <message>
+            <source>On</source>
+            <translation>Açık</translation>
+        </message>
+        <message>
+            <source>Off</source>
+            <translation>Kapalı</translation>
+        </message>
+        <message>
+            <source>Backups</source>
+            <translation>Yedekler</translation>
+        </message>
+        <message>
+            <source>Save a copy now or schedule configuration backups while Centurion is running.</source>
+            <translation>Şimdi bir kopya kaydedin veya Centurion çalışırken düzenli yapılandırma yedeği alın.</translation>
+        </message>
+        <message>
+            <source>Configuration folder — %1</source>
+            <translation>Yapılandırma yedeği klasörü — %1</translation>
+        </message>
+        <message>
+            <source>Configuration backup interval (days)</source>
+            <translation>Yapılandırma yedeği aralığı (gün)</translation>
+        </message>
+        <message>
+            <source>Automatic copies to keep</source>
+            <translation>Saklanacak otomatik yedek sayısı</translation>
+        </message>
+        <message>
+            <source>System image reminder (days)</source>
+            <translation>Sistem imajı hatırlatıcısı (gün)</translation>
+        </message>
+        <message>
+            <source>Only older automatic copies are pruned. Image reminders never start a system backup.</source>
+            <translation>Yalnızca eski otomatik yedekler silinir. İmaj hatırlatıcıları sistem yedeklemesi başlatmaz.</translation>
+        </message>
+        <message>
+            <source>Backup interval (days) — %1</source>
+            <translation>Yedekleme aralığı (gün) — %1</translation>
+        </message>
+        <message>
+            <source>Automatic copies to keep — %1</source>
+            <translation>Saklanacak otomatik yedek sayısı — %1</translation>
+        </message>
+        <message>
+            <source>Image reminder (days) — %1</source>
+            <translation>İmaj hatırlatıcısı (gün) — %1</translation>
+        </message>
+        <message>
+            <source>%1 (missing)</source>
+            <translation>%1 (bulunamadı)</translation>
+        </message>
+        <message>
+            <source>Power and scenes</source>
+            <translation>Güç ve sahneler</translation>
+        </message>
+        <message>
+            <source>Capture saves the current power profile and readable firmware limits now. Use Scenes to include fans.</source>
+            <translation>Yakalama işlemi mevcut güç profilini ve okunabilen ürün yazılımı sınırlarını hemen kaydeder. Fan ayarlarını da eklemek için Sahneler sayfasını kullanın.</translation>
+        </message>
+        <message>
+            <source>Reapply the matching scene after waking from sleep</source>
+            <translation>Uykudan uyandığında güç kaynağına uygun sahneyi yeniden uygula</translation>
+        </message>
+        <message>
+            <source>The scene or shortcut changed. Reopen setup to reload it.</source>
+            <translation>Sahne veya kısayol değişti. Yeniden yüklemek için sihirbazı tekrar açın.</translation>
+        </message>
+        <message>
+            <source>Automatic scenes are paused. Resume them in Scenes when ready.</source>
+            <translation>Otomatik sahneler duraklatıldı. Hazır olduğunuzda Sahneler sayfasından devam ettirin.</translation>
+        </message>
+        <message>
+            <source>Enabling switching can apply the matching scene as soon as you finish.</source>
+            <translation>Otomatik geçişi açarsanız Bitir’e bastığınızda güç kaynağına uygun sahne hemen uygulanabilir.</translation>
+        </message>
+        <message>
+            <source>On AC power — %1</source>
+            <translation>Adaptöre bağlıyken — %1</translation>
+        </message>
+        <message>
+            <source>On battery — %1</source>
+            <translation>Pildeyken — %1</translation>
+        </message>
+        <message>
+            <source>Choose at least one available scene or turn off automatic switching.</source>
+            <translation>En az bir geçerli sahne seçin veya otomatik geçişi kapatın.</translation>
+        </message>
+        <message>
+            <source>Game launch</source>
+            <translation>Oyun başlatma</translation>
+        </message>
+        <message>
+            <source>Choose what happens when a game starts. Keep your current curve and preset settings.</source>
+            <translation>Oyun başladığında ne olacağını seçin. Mevcut eğri ve ön ayar tercihleriniz korunur.</translation>
+        </message>
+        <message>
+            <source>Detect games launched by Heroic and Bottles</source>
+            <translation>Heroic ve Bottles ile başlatılan oyunları algıla</translation>
+        </message>
+        <message>
+            <source>Choose a game preset in Optimizations → Use for games before using launch hooks.</source>
+            <translation>Başlatma komutlarını kullanmadan önce Optimizasyonlar → Oyunlar için kullan bölümünden bir oyun ön ayarı seçin.</translation>
+        </message>
+        <message>
+            <source>Game preset — %1</source>
+            <translation>Oyun ön ayarı — %1</translation>
+        </message>
+        <message>
+            <source>Game scene</source>
+            <translation>Oyun sahnesi</translation>
+        </message>
+        <message>
+            <source>Detection periodically checks your processes and runs the game hooks. Configure curve loading separately in Optimizations.</source>
+            <translation>Algılama açıkken Centurion işlemlerinizi düzenli olarak kontrol eder ve oyun komutlarını çalıştırır. Eğri yüklemeyi Optimizasyonlar sayfasından ayrıca ayarlayabilirsiniz.</translation>
+        </message>
+        <message>
+            <source>Game scene — %1</source>
+            <translation>Oyun sahnesi — %1</translation>
+        </message>
+        <message>
+            <source>The game scene is unavailable. Choose another scene.</source>
+            <translation>Oyun sahnesi kullanılamıyor. Başka bir sahne seçin.</translation>
+        </message>
+        <message>
+            <source>Steam launch options</source>
+            <translation>Steam başlatma seçenekleri</translation>
+        </message>
+        <message>
+            <source>Lutris pre-launch</source>
+            <translation>Lutris başlatma öncesi</translation>
+        </message>
+        <message>
+            <source>Lutris post-exit</source>
+            <translation>Lutris çıkış sonrası</translation>
+        </message>
+        <message>
+            <source>Copy these into the launcher if needed. Setup does not edit Steam or Lutris.</source>
+            <translation>Gerekirse bu komutları oyun başlatıcısına kopyalayın. Sihirbaz Steam veya Lutris ayarlarını değiştirmez.</translation>
+        </message>
+        <message>
+            <source>Health and notifications</source>
+            <translation>Sağlık ve bildirimler</translation>
+        </message>
+        <message>
+            <source>Choose which alerts reach the desktop. Hidden alerts remain in Centurion.</source>
+            <translation>Masaüstünde hangi uyarıların gösterileceğini seçin. Gizli uyarılar Centurion içinde görünmeye devam eder.</translation>
+        </message>
+        <message>
+            <source>Only critical hardware and driver alerts</source>
+            <translation>Yalnızca kritik donanım ve sürücü uyarılarını göster</translation>
+        </message>
+        <message>
+            <source>Hold alerts during games and send a summary afterwards</source>
+            <translation>Oyun sırasında uyarıları beklet ve oyun sonunda özet gönder</translation>
+        </message>
+        <message>
+            <source>Daily SMART drive checks</source>
+            <translation>Günlük SMART disk denetimleri</translation>
+        </message>
+        <message>
+            <source>Daily checks require unattended administrator access and may wake drives. They do not start a self-test.</source>
+            <translation>Günlük denetimler parolasız yönetici erişimi gerektirir ve diskleri uyandırabilir. Diskin kendi kendini sınamasını başlatmaz.</translation>
+        </message>
+        <message>
+            <source>Review and finish</source>
+            <translation>Gözden geçir ve bitir</translation>
+        </message>
+        <message>
+            <source>Finish saves the changes below. Use Back to edit them. Service commands still require a terminal.</source>
+            <translation>Bitir düğmesi aşağıdaki değişiklikleri kaydeder. Düzenlemek için Geri’ye basın. Servis komutlarını terminalde çalıştırmanız gerekir.</translation>
+        </message>
+        <message>
+            <source>Stay on the current page</source>
+            <translation>Geçerli sayfada kal</translation>
+        </message>
+        <message>
+            <source>Open after setup</source>
+            <translation>Kurulumdan sonra aç</translation>
+        </message>
+        <message>
+            <source>No pending changes.</source>
+            <translation>Bekleyen değişiklik yok.</translation>
+        </message>
+        <message>
+            <source>Could not finish. Earlier changes may have been saved. Remaining changes are listed below. %1</source>
+            <translation>Kurulum tamamlanamadı. Önceki değişiklikler kaydedilmiş olabilir. Kalan değişiklikler aşağıda listeleniyor. %1</translation>
+        </message>
+        <message>
+            <source>Back</source>
+            <translation>Geri</translation>
+        </message>
+        <message>
+            <source>Next</source>
+            <translation>İleri</translation>
+        </message>
+        <message>
+            <source>Finish</source>
+            <translation>Bitir</translation>
+        </message>
     </context>
     <context>
         <name>HealthTab</name>
@@ -4732,6 +4956,10 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
             <location filename="work/gui/src/lidwatch.cpp" line="88"/>
             <source>The lid has been closed for %1 min and the machine is still awake%2. Open it, or put it where it can breathe.</source>
             <translation>Kapak %1 dakikadır kapalı ve makine hâlâ uyanık%2. Açın ya da nefes alabileceği bir yere koyun.</translation>
+        </message>
+        <message>
+            <source>Set up backups, scenes, game launch and health alerts.</source>
+            <translation>Yedekleri, sahneleri, oyun başlatmayı ve sağlık uyarılarını ayarlayın.</translation>
         </message>
     </context>
     <context>
@@ -15839,6 +16067,10 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
         <message>
             <source>Fill</source>
             <translation>Doldur</translation>
+        </message>
+        <message>
+            <source>Cannot read tune.json. Game settings were left unchanged.</source>
+            <translation>tune.json okunamadı. Oyun ayarları değiştirilmedi.</translation>
         </message>
     </context>
     <context>

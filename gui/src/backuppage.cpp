@@ -43,6 +43,7 @@
 #include <QRegularExpression>
 #include <QPushButton>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QHash>
 #include <QSet>
 #include <QSaveFile>
@@ -915,6 +916,21 @@ void BackupPage::onLine(const QByteArray &line) {
 }
 
 // ── Centurion configuration ───────────────────────────────────────────────────────
+
+BackupPage::Schedule BackupPage::schedule() const {
+    return {autoDays_->value(), autoKeep_->value(), remindDays_->value()};
+}
+
+void BackupPage::setSchedule(Schedule schedule) {
+    const QSignalBlocker days(autoDays_), keep(autoKeep_), reminder(remindDays_);
+    autoDays_->setValue(schedule.days);
+    autoKeep_->setValue(schedule.keep);
+    remindDays_->setValue(schedule.reminder);
+    saveSettings();
+    updateAutoNote();
+}
+
+QString BackupPage::configurationFolder() const { return cfgDir_->text().trimmed(); }
 
 void BackupPage::configBackup() {
     saveSettings();

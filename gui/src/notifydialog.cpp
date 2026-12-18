@@ -16,18 +16,10 @@ NotifyDialog::NotifyDialog(QWidget *parent) : QDialog(parent) {
     about->setWordWrap(true);
     v->addWidget(about);
 
-    const char *const labels[] = {
-        QT_TR_NOOP("Hardware and driver errors (Health)"),
-        QT_TR_NOOP("Blocked connections (Network guard)"),
-        QT_TR_NOOP("Backup reminders and finished backups"),
-        QT_TR_NOOP("Curve guard (suspect or reset curves)"),
-        QT_TR_NOOP("Disk health (SMART)"),
-        QT_TR_NOOP("Lid closed while the machine stays awake"),
-        QT_TR_NOOP("Cooling test reminders"),
-    };
+    const QStringList labels = categoryLabels();
     const notifyprefs::Prefs p = notifyprefs::load();
     for (int i = 0; i < 7; ++i) {
-        categories_[i] = new QCheckBox(tr(labels[i]));
+        categories_[i] = new QCheckBox(labels.at(i));
         categories_[i]->setChecked(!p.off.contains(notifyprefs::ALL_CATEGORIES.at(i)));
         v->addWidget(categories_[i]);
     }
@@ -51,4 +43,16 @@ void NotifyDialog::save() {
     p.criticalOnly = criticalOnly_->isChecked();
     p.deferGame = deferGame_->isChecked();
     notifyprefs::save(p);
+}
+
+QStringList NotifyDialog::categoryLabels() {
+    return {
+        tr("Hardware and driver errors (Health)"),
+        tr("Blocked connections (Network guard)"),
+        tr("Backup reminders and finished backups"),
+        tr("Curve guard (suspect or reset curves)"),
+        tr("Disk health (SMART)"),
+        tr("Lid closed while the machine stays awake"),
+        tr("Cooling test reminders"),
+    };
 }

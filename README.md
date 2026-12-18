@@ -262,9 +262,12 @@ wlr-randr, brightnessctl, MangoHud) are used when they are installed.
 1. Log out and back in once (the polkit rules take effect).
 2. Start **Centurion** from the menu — it lives in the tray and
    starts at login. Missing tray → the window opens instead.
-3. The first time the window opens, a setup wizard shows what was found, the
-   commands for the [boot services](#boot-services), a first backup and a first
-   scene (all skippable; Home → *Setup wizard…* opens it again).
+3. The [setup wizard](docs/HANDBOOK.md#1-first-ten-minutes) checks hardware,
+   shows [boot service commands](#boot-services), and helps set up backups,
+   power and game scenes, MangoHud, SMART checks and notifications.
+   Review changes before **Finish**. Manual backups and scene captures run
+   immediately. Reopen it from Home → Hardware & Firmware → *Setup wizard…*
+   (Classic uses Home → Hardware).
 
 ## Quick start
 

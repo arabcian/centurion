@@ -270,7 +270,15 @@ CoolingPage::CoolingPage(QWidget *parent) : QWidget(parent) {
 }
 
 CoolingPage::~CoolingPage() {
-    if (proc_) { proc_->disconnect(this); proc_->kill(); proc_->waitForFinished(2000); }
+    // A pending status query can finish during child destruction, after the
+    // labels its callback updates have gone away. Include short jobs too.
+    for (auto *job : findChildren<QProcess *>(QString(), Qt::FindDirectChildrenOnly)) {
+        job->disconnect(this);
+        if (job->state() != QProcess::NotRunning) {
+            job->kill();
+            job->waitForFinished(2000);
+        }
+    }
 }
 
 void CoolingPage::showEvent(QShowEvent *e) {

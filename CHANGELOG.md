@@ -5,7 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Setup wizard
+- Review backup schedules, power and resume scenes, game launch settings,
+  desktop alerts and optional daily SMART checks before saving. Finish can
+  open a supported tuning or Health Center page. Reopening preserves existing
+  assignments, shortcuts, rules and paused automation.
+- Query systemd service state asynchronously. Commands remain copy-only.
+- Disconnect pending cooling status callbacks before closing the main window.
+
 ### Experimental Home
+- Align the Power Profile and Device tab strips, card padding and content
+  insets, and distribute the available height across the controls.
 - Live Sensors spans the top row. Power Profile and Device share the row
   below and stack on narrower windows. Hardware & Firmware is now a tab
   beside Device. Open the temperature chart from Dashboard panels → Monitoring.

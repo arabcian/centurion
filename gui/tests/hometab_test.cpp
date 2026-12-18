@@ -1,4 +1,15 @@
 #include "historybarrier.h"
+#include "../src/firstrunwizard.h"
+#include "../src/mainwindow.h"
+#include "../src/healthtab.h"
+#include "../src/backuppage.h"
+#include <QKeySequenceEdit>
+#include "../src/notifyprefs.h"
+#include "../src/optimizetab.h"
+#include "../src/launcherwatch.h"
+#include "../src/smartwatch.h"
+#include <QCheckBox>
+#include <QSpinBox>
 #include "../src/scenes.h"
 #include "../src/smartpage.h"
 #include "../src/overviewpage.h"
@@ -31,6 +42,7 @@
 #include <QGroupBox>
 #include <QSettings>
 #include <QTabWidget>
+#include <QTabBar>
 #include <QAction>
 #include <QListWidget>
 #include "../src/theme.h"
@@ -626,7 +638,10 @@ struct HomeTabTest {
         auto *host = home.findChild<QWidget *>("homeWorkspace");
         auto *details = home.findChild<QFrame *>("homeDetailCard");
         auto *tabs = home.findChild<QTabWidget *>("homeDetailTabs");
-        auto *power = home.grid_->parentWidget();
+        auto *power = home.findChild<QFrame *>("homePowerCard");
+        auto *powerTabs = home.findChild<QTabWidget *>("homePowerTabs");
+        CHECK(power && powerTabs && powerTabs->tabText(0) == HomeTab::tr("Power Profile"));
+        CHECK(powerTabs->currentWidget() == home.grid_->parentWidget());
         auto *live = home.livePanel_;
         CHECK(host && details && tabs && live && live->parentWidget() == host);
         CHECK(tabs->count() == 2 && tabs->currentIndex() == 0);
@@ -648,6 +663,13 @@ struct HomeTabTest {
             CHECK(live->isVisible() && live->width() == host->width() && live->y() == 0);
             CHECK(power->x() == 0 && power->y() > live->geometry().bottom());
             CHECK(power->y() == details->y() && power->height() == details->height());
+            auto header = [host](QTabWidget *t) { return t->tabBar()->mapTo(host, QPoint()).y(); };
+            CHECK(header(powerTabs) == header(tabs) && powerTabs->tabBar()->height() == tabs->tabBar()->height());
+            auto inset = [](QTabWidget *t, QWidget *card) {
+                auto *page = t->currentWidget();
+                return page->mapTo(card, page->layout()->contentsRect().topLeft());
+            };
+            CHECK(inset(powerTabs, power) == inset(tabs, details));
             CHECK(std::abs(power->width() - details->width()) <= 1);
             CHECK(details->geometry().right() == live->geometry().right());
             CHECK(details->x() - power->geometry().right() == power->y() - live->geometry().bottom());
@@ -688,6 +710,7 @@ struct HomeTabTest {
             CHECK(dialog);
             auto *list = dialog->findChild<QListWidget *>();
             CHECK(list && list->count() == 2);
+            CHECK(list->item(0)->text() == HomeTab::tr("Power Profile") && list->item(1)->text() == HomeTab::tr("Device"));
             list->insertItem(0, list->takeItem(1));
             dialog->accept();
         });
@@ -1835,9 +1858,152 @@ static void testDiscoveryLocks() {
     CHECK(status == std::future_status::ready);
 }
 
+static void setupWizardTest() {
+    QTemporaryDir root;
+    CHECK(root.isValid());
+    for (const char *var : {"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"})
+        CHECK(qputenv(var, root.path().toUtf8()));
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.path());
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, root.path());
+    qputenv("CENTURION_PGO_TRAIN", "1");
+    qputenv("CENTURION_UI", "experimental");
+    qputenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent-centurion-wizard");
+    sysinfo::testPower = root.path();
+    testCharge = [] { return QString(); };
+    theme::load();
+    theme::apply(*qApp);
+    auto write = [](const QString &path, const QByteArray &bytes) {
+        QFile f(path);
+        CHECK(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size());
+    };
+    const auto file = OptimizeTab::configFile();
+    const auto config = QByteArray(R"({"game_preset":"Test","undervolt_cpu":true,"field_ab":true,"extra":43})");
+    CHECK(QDir().mkpath(scenes::dir()));
+    write(file, config);
+    scenes::Scene scene;
+    scene.name = "Travel";
+    scene.platformProfile = "balanced";
+    CHECK(scenes::save(scene));
+    scenes::Auto initial;
+    initial.paused = true;
+    initial.rules.append({"game", "Travel", false});
+    CHECK(scenes::saveAuto(initial));
+    notifyprefs::save({{"heat","future"}, true, false});
+    MainWindow win;
+    const auto schedule = win.health()->backup()->schedule();
+    const auto open = [&] {
+        auto *wizard = new FirstRunWizard(&win);
+        wizard->setAttribute(Qt::WA_DeleteOnClose, false);
+        wizard->show();
+        CHECK(wizard->pageIds().size() == 7);
+        return wizard;
+    };
+    auto *w = open();
+    auto check = [&](const char *name) { auto *b = w->findChild<QCheckBox *>(name); CHECK(b); return b; };
+    auto combo = [&](const char *name) { auto *c = w->findChild<QComboBox *>(name); CHECK(c); return c; };
+    auto spin = [&](const char *name) { auto *s = w->findChild<QSpinBox *>(name); CHECK(s); return s; };
+    auto next = [&] { const auto page = w->currentId(); w->next(); CHECK(w->currentId() == page + 1); };
+    auto finish = [&] { w->button(QWizard::FinishButton)->click(); };
+    auto summary = [&] { return w->findChild<QLabel *>("setupSummary")->text(); };
+    next(); next();
+    spin("setupBackupDays")->setValue(3);
+    spin("setupKeep")->setValue(4);
+    next();
+    check("setupAuto")->setChecked(true);
+    w->next();
+    CHECK(w->currentId() == 3); // both targets empty
+    combo("setupBattery")->setCurrentIndex(1);
+    check("setupResume")->setChecked(true);
+    next();
+    combo("setupGameScene")->setCurrentIndex(1);
+    check("setupDetect")->setChecked(true);
+    next();
+    CHECK(!check("setupAlert_heat")->isChecked());
+    check("setupSmart")->setChecked(true);
+    check("setupDefer")->setChecked(true);
+    next();
+    CHECK(summary().contains("Travel") && summary().contains("SMART"));
+    w->back(); w->back();
+    CHECK(combo("setupGameScene")->currentData() == "Travel");
+    next(); next();
+    w->reject();
+    delete w;
+    CHECK(!win.scenes()->autoConfig().enabled && !smart::automaticSamplingEnabled());
+    CHECK(!notifyprefs::load().deferGame && win.health()->backup()->schedule().days == schedule.days);
+    CHECK(OptimizeTab::gameLaunch().scene.isEmpty() && !win.launchers()->enabled());
+
+    w = open();
+    next(); next();
+    spin("setupBackupDays")->setValue(3);
+    spin("setupKeep")->setValue(4);
+    spin("setupReminder")->setValue(0);
+    next();
+    check("setupAuto")->setChecked(true);
+    combo("setupBattery")->setCurrentIndex(1);
+    check("setupResume")->setChecked(true);
+    next();
+    combo("setupGameScene")->setCurrentIndex(1);
+    check("setupDetect")->setChecked(true);
+    next();
+    check("setupSmart")->setChecked(true);
+    check("setupDefer")->setChecked(true);
+    check("setupAlert_network")->setChecked(false);
+    next();
+    CHECK(combo("setupDestination")->findData("page:cooling") >= 0);
+    write(file, "{broken");
+    finish();
+    CHECK(w->isVisible() && !w->findChild<QLabel *>("setupError")->text().isEmpty());
+    CHECK(!win.scenes()->autoConfig().enabled);
+    QFile f(file);
+    CHECK(f.open(QIODevice::ReadOnly) && f.readAll() == "{broken");
+    f.close();
+    write(file, config);
+    finish();
+    CHECK(w->result() == QDialog::Accepted);
+    delete w;
+    const auto saved = scenes::loadAuto();
+    CHECK(saved.enabled && saved.onResume && saved.onBattery == "Travel" && saved.onAc.isEmpty());
+    CHECK(saved.paused && saved.rules == initial.rules);
+    const auto result = win.health()->backup()->schedule();
+    CHECK(result.days == 3 && result.keep == 4 && result.reminder == 0);
+    const auto prefs = notifyprefs::load();
+    CHECK(prefs.deferGame && prefs.criticalOnly && prefs.off.contains("network") && prefs.off.contains("future"));
+    CHECK(win.launchers()->enabled() && smart::automaticSamplingEnabled());
+    CHECK(f.open(QIODevice::ReadOnly));
+    const auto json = QJsonDocument::fromJson(f.readAll()).object();
+    CHECK(json["game_scene"] == "Travel" && json["extra"] == 43 && json["undervolt_cpu"] == true && json["field_ab"] == true);
+
+    w = open();
+    next(); next(); next();
+    CHECK(combo("setupBattery")->currentData() == "Travel" && check("setupResume")->isChecked());
+    next(); next(); next();
+    CHECK(summary() == FirstRunWizard::tr("No pending changes."));
+    finish();
+    CHECK(w->result() == QDialog::Accepted);
+    delete w;
+    scene.name = "Default";
+    scene.shortcut = "Ctrl+Alt+F9";
+    CHECK(scenes::save(scene));
+    w = open();
+    next(); next(); next();
+    CHECK(!w->findChild<QPushButton *>("setupCapture")->isEnabled());
+    CHECK(w->findChild<QKeySequenceEdit *>()->keySequence() == QKeySequence("Ctrl+Alt+F9"));
+    check("setupAuto")->setChecked(false);
+    next(); next(); next();
+    finish();
+    CHECK(w->result() == QDialog::Accepted);
+    delete w;
+    const auto disabled = scenes::loadAuto();
+    CHECK(!disabled.enabled && disabled.paused && disabled.rules == initial.rules);
+    CHECK(disabled.onBattery == "Travel" && disabled.onResume);
+    CHECK(scenes::load("Default")->shortcut == "Ctrl+Alt+F9");
+    QThreadPool::globalInstance()->waitForDone();
+}
+
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    if (app.arguments().contains("--dashboard")) HomeTabTest::dashboard();
+    if (app.arguments().contains("--setup-wizard")) setupWizardTest();
+    else if (app.arguments().contains("--dashboard")) HomeTabTest::dashboard();
     else if (app.arguments().contains("--drive-dialog")) historyDialogTest();
     else if (app.arguments().contains("--overview")) overviewTest();
     else if (app.arguments().contains("--sensor-batch")) SensorBatchTest::run();

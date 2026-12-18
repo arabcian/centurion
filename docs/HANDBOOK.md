@@ -16,16 +16,19 @@ A short, task-by-task guide. For what each feature is, see the
 
 1. Install ([README → Install](../README.md#install)), log out and in once.
 2. Start the app from the menu. It sits in the **tray**; closing the window hides it, *Quit* in the tray menu exits.
-3. The first time the window opens, the **setup wizard** walks through the rest; every step can be skipped, and Home → *Setup wizard…* opens it again:
+3. The first time the window opens, the **setup wizard** walks through the rest; every step can be skipped, and Home → Hardware & Firmware → *Setup wizard…* opens it again (Home → Hardware in Classic).
    - *Your machine* — model, support status, the interfaces found.
    - *Boot services* — tick the ones you want (`centurion-boot-guard` first — it protects the rest) and run the command it shows (root, so the wizard does not run it itself):
      ```sh
      rc-update add centurion-boot-guard boot        # OpenRC
      systemctl enable centurion-boot-guard          # systemd
      ```
-   - *First backup* — the Centurion configuration (same as Health → Backup → *Back up now*).
-   - *First scene* — *Capture current* saves the power profile and firmware limits as "Default", a restore point for the whole machine; optionally pick scenes for AC and battery. (The fan curve is captured from Scenes → *Capture current*.)
-   - *Extras* — a shortcut for that scene, the MangoHud line.
+   - *Backups* — **Back up the configuration now** immediately writes a copy in the folder shown. Set the interval, automatic copy count and system image reminder in days. A zero interval turns off the corresponding schedule. Only automatic copies are pruned.
+   - *Power and scenes* — **Capture current** immediately saves the power profile and readable firmware limits as “Default”. Use Scenes to include fan settings. Set a shortcut for Default, pick AC and battery scenes and optionally reapply after sleep. Enabling switching may apply the current source's scene at Finish. A pause stays in force.
+   - *Game launch* — choose a game scene, opt into Heroic/Bottles detection, copy commands for Steam or Lutris, or show the scene and profile in MangoHud when available. Select a game preset under Optimizations before using hooks. Curve settings are preserved.
+   - *Health and notifications* — choose desktop alerts, filter hardware errors by severity, or defer notifications until a game ends. Daily SMART checks are a separate opt-in. They require silent helper access and may wake disks.
+   - *Review and finish* — review pending changes, optionally choose a page to open, then press **Finish**. Use **Back** to edit. **Skip setup** discards pending edits and leaves manual backups and captured scenes in place. If a save fails, review the remaining changes and retry.
+
 4. Open **Home**, pick a power profile, look at the *Live* box to see sensors work.
 
 ## 2. The window and the tray

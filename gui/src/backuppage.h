@@ -39,6 +39,10 @@ public:
     bool operationActive() const { return !proc_.isNull(); }
     /// *Back up now* of the Centurion configuration box (first-run wizard too); result in jobFinished.
     void configBackup();
+    struct Schedule { int days, keep, reminder; };
+    Schedule schedule() const;
+    void setSchedule(Schedule schedule);
+    QString configurationFolder() const;
     /// Gentoo / Arch / NixOS: the distribution's configuration alone (system profile), in the configuration folder.
     void systemConfigBackup();
 

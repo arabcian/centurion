@@ -63,6 +63,9 @@ public:
     bool busy() const { return busy_ || autoRunning_; }
     bool tuningActive() const { return active_; }
     QString gamePreset() const;
+    struct GameLaunch { QString scene; bool detectLaunchers; };
+    static GameLaunch gameLaunch();
+    bool saveGameLaunch(const GameLaunch &before, const GameLaunch &after, QString *error);
     /// The root-owned approved copy of `name` exists and still holds `values`.
     static bool storeFresh(const QString &name, const QJsonObject &preset, bool *partial = nullptr);
 

@@ -1494,6 +1494,47 @@ QWidget *OptimizeTab::buildLaunchPage() {
     return scroll;
 }
 
+OptimizeTab::GameLaunch OptimizeTab::gameLaunch() {
+    const auto cfg = readJsonFile(configFile());
+    return {cfg.value("game_scene").toString(), cfg.value("detect_launchers").toBool()};
+}
+
+// Merge only the wizard's edits. Never replace a broken or unreadable tune.json
+// with an empty configuration, or change preset, undervolt or A/B preferences.
+bool OptimizeTab::saveGameLaunch(const GameLaunch &before, const GameLaunch &after, QString *error) {
+    QJsonObject cfg;
+    QFile file(configFile());
+    if (file.exists()) {
+        if (!file.open(QIODevice::ReadOnly)) { *error = file.errorString(); return false; }
+        const auto bytes = file.read(MAX_PRESET_BYTES + 1);
+        const auto doc = QJsonDocument::fromJson(bytes);
+        if (file.error() != QFile::NoError || bytes.size() > MAX_PRESET_BYTES || !doc.isObject()) {
+            *error = tr("Cannot read tune.json. Game settings were left unchanged.");
+            return false;
+        }
+        cfg = doc.object();
+    }
+    if (before.scene != after.scene) {
+        if (after.scene.isEmpty()) cfg.remove("game_scene");
+        else cfg["game_scene"] = after.scene;
+    }
+    if (before.detectLaunchers != after.detectLaunchers) {
+        if (after.detectLaunchers) cfg["detect_launchers"] = true;
+        else cfg.remove("detect_launchers");
+    }
+    if (!writeJsonFile(configFile(), cfg, error)) return false;
+    fillGameScenes();
+    updateLaunchPreview();
+    if (before.detectLaunchers != after.detectLaunchers) {
+        if (detectLaunchers_) {
+            const QSignalBlocker blocker(detectLaunchers_);
+            detectLaunchers_->setChecked(after.detectLaunchers);
+        }
+        Q_EMIT detectLaunchersChanged(after.detectLaunchers);
+    }
+    return true;
+}
+
 void OptimizeTab::fillGameScenes() {
     if (!gameScene_) return;
     const QString sel = readJsonFile(configFile()).value("game_scene").toString();

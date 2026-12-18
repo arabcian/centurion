@@ -281,7 +281,7 @@ static QPushButton *profileButton(const QString &label, const QString &profile) 
     // Rows grow a little into the card's height instead of leaving it empty.
     b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     b->setMinimumHeight(28);
-    b->setMaximumHeight(38);
+    b->setMaximumHeight(theme::experimentalEnabled() ? 56 : 38);
     theme::bindPresentation(b, [b, profile] {
         const QString accent = theme::profileAccent(profile);
         b->setIcon(profileDot(accent));
@@ -695,8 +695,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     navigationtargets::mark(profileBox, QStringLiteral("home.power"), QStringLiteral("Power Profile"), QStringLiteral("platform profile güç profili"));
     profileBox->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     grid_ = new QGridLayout(profileBox);
-    if (theme::experimentalEnabled()) grid_->setContentsMargins(0, 0, 0, 0);  // the card's padding is the inset
-    else grid_->setContentsMargins(6, 2, 6, 4);
+    grid_->setContentsMargins(6, 2, 6, 4);  // same inner inset as Device and Hardware
     grid_->setHorizontalSpacing(8);
     grid_->setVerticalSpacing(4);
 
@@ -717,9 +716,27 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     if (experimental) {
         // Live Sensors owns the first row. Only the lower cards can trade places.
         liveSensors->setTitle(tr("Live Sensors"));
-        detailTabs = new QTabWidget;
-        detailTabs->setObjectName(QStringLiteral("homeDetailTabs"));
-        detailTabs->setDocumentMode(true);
+        // Share the frame, tab strip and page insets so both headers and bodies
+        // line up as the theme, font scale or current device page changes.
+        auto makeCard = [](const QString &cardName, const QString &tabsName, QTabWidget *&tabs) {
+            auto *card = new QFrame;
+            card->setObjectName(cardName);
+            card->setProperty("homeCard", true);
+            auto *layout = new QVBoxLayout(card);
+            layout->setContentsMargins(6, 4, 6, 6);
+            layout->setSpacing(0);
+            tabs = new QTabWidget;
+            tabs->setObjectName(tabsName);
+            tabs->setProperty("homeCard", true);
+            tabs->setDocumentMode(true);
+            layout->addWidget(tabs, 1);
+            return card;
+        };
+        QTabWidget *powerTabs = nullptr;
+        auto *powerCard = makeCard(QStringLiteral("homePowerCard"), QStringLiteral("homePowerTabs"), powerTabs);
+        profileBox->setTitle({});
+        powerTabs->addTab(profileBox, tr("Power Profile"));
+        auto *detailCard = makeCard(QStringLiteral("homeDetailCard"), QStringLiteral("homeDetailTabs"), detailTabs);
         if (dev) {
             dev->setTitle(QString());
             detailTabs->addTab(dev, tr("Device"));
@@ -733,15 +750,9 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
                 .setValue(QStringLiteral("ui/home_device_hardware"), detailTabs->currentWidget() == hardware);
         });
-        auto *detailCard = new QFrame;
-        detailCard->setObjectName(QStringLiteral("homeDetailCard"));
-        auto *detailLayout = new QVBoxLayout(detailCard);
-        detailLayout->setContentsMargins(6, 4, 6, 6);
-        detailLayout->setSpacing(0);
-        detailLayout->addWidget(detailTabs, 1);
         // Profile and device feedback must stay visible on either tab.
-        if (dev) detailLayout->addWidget(status_);
-        panels = {{QStringLiteral("power"),profileBox},{QStringLiteral("devices"),detailCard}};
+        if (dev) detailCard->layout()->addWidget(status_);
+        panels = {{QStringLiteral("power"),powerCard},{QStringLiteral("devices"),detailCard}};
     } else {
         panels = {{QStringLiteral("hardware"),hardware},{QStringLiteral("monitoring"),liveSensors},
                   {QStringLiteral("power"),profileBox},{QStringLiteral("devices"),dev}};
@@ -854,7 +865,9 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             auto *v=new QVBoxLayout(&dialog); auto *list=new QListWidget; v->addWidget(list);
             for (const auto &id : *order) for (const auto &entry : panels) if (entry.first==id && entry.second) {
                 const auto *group=qobject_cast<QGroupBox *>(entry.second);
-                auto *item=new QListWidgetItem(group ? group->title() : tr("Device"),list); item->setData(Qt::UserRole,id);
+                const auto label = group ? group->title() : (id == QLatin1String("power") ? tr("Power Profile") : tr("Device"));
+                auto *item = new QListWidgetItem(label, list);
+                item->setData(Qt::UserRole, id);
             }
             auto *row=new QHBoxLayout; auto *up=new QPushButton(tr("Move up")); auto *down=new QPushButton(tr("Move down")); row->addWidget(up); row->addWidget(down); v->addLayout(row);
             auto move=[list](int delta) { const int i=list->currentRow(), j=i+delta; if(i<0||j<0||j>=list->count()) return; auto *item=list->takeItem(i); list->insertItem(j,item); list->setCurrentRow(j); };
@@ -938,7 +951,7 @@ QGroupBox *HomeTab::buildHardwareBox() {
         key->setWordWrap(false);  // "EC Firmware" / "GPU mode" broke over two lines
         auto *val = new QLabel(*v);
         val->setWordWrap(true);
-        g->addWidget(key, row, 0, Qt::AlignTop);
+        g->addWidget(key, row, 0, theme::experimentalEnabled() ? Qt::AlignVCenter : Qt::AlignTop);
         g->addWidget(val, row, 1);
         if (keyOut) *keyOut = key;
         if (valOut) *valOut = val;
@@ -967,7 +980,7 @@ QGroupBox *HomeTab::buildHardwareBox() {
                 h->addWidget(logo);
             }
             auto *wiz = new QPushButton(tr("Setup wizard…"));
-            wiz->setToolTip("The first-run wizard again: hardware found, boot services, first backup, first scene, extras.");
+            wiz->setToolTip(tr("Set up backups, scenes, game launch and health alerts."));
             connect(wiz, &QPushButton::clicked, this, &HomeTab::setupWizardRequested);
             h->addWidget(wiz);
             g->addWidget(w, row - 1, 1);
@@ -1002,7 +1015,7 @@ QGroupBox *HomeTab::buildHardwareBox() {
     add("BIOS", sysinfo::biosInfo());
     add(tr("EC Firmware"), sysinfo::dmiClean("ec_firmware_release"));
     g->setColumnStretch(1, 1);
-    g->setRowStretch(row, 1);
+    if (!theme::experimentalEnabled()) g->setRowStretch(row, 1);
 
     if (auto m = nvidiaProcModel()) {
         gpuHwValue_->setText(*m);
@@ -1628,6 +1641,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
             auto *note = muted(tr("Custom charge limit (%) and \"hold charge\": not offered by the loaded drivers. "
                                   "lenovo_wmi_other adds both when loaded with force_load_psy_ext=Y."));
             note->setWordWrap(true);
+            if (theme::experimentalEnabled()) note->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
             note->setToolTip(tr("The module skips its safety checks with this option and recommends blacklisting ideapad_laptop, "
                                 "which removes the camera power, Fn lock and USB charging switches on this page. "
                                 "Long_Life above already stops charging at about 80 %. Centurion does not change module options."));
@@ -2036,8 +2050,10 @@ QGroupBox *HomeTab::buildDeviceBox() {
     }
 
     if (row == 0) { delete box; return nullptr; }
-    g->setRowStretch(row++, 1);
-    if (!theme::experimentalEnabled()) g->addWidget(status_, row, 0, 1, 5);
+    if (!theme::experimentalEnabled()) {
+        g->setRowStretch(row++, 1);
+        g->addWidget(status_, row, 0, 1, 5);
+    }
     g->setColumnStretch(1, 1);
     refreshDevice();
     return box;
@@ -2433,6 +2449,7 @@ void HomeTab::rebuild() {
     buttons_.clear();
     description_ = nullptr;
     limiter_ = nullptr;
+    for (int row = 0; row < grid_->rowCount(); ++row) grid_->setRowStretch(row, 0);
     while (QLayoutItem *it = grid_->takeAt(0)) {
         if (QWidget *w = it->widget()) w->deleteLater();
         delete it;
@@ -2470,7 +2487,7 @@ void HomeTab::rebuild() {
                             "and the CPU package power with its sustained limit (PL1). Firmware Attributes tab: the values."));
     limiter_->setVisible(!limiterText_.isEmpty());
     grid_->addWidget(limiter_, i + 1, 0);
-    grid_->setRowStretch(i + 2, 1);
+    if (!theme::experimentalEnabled()) grid_->setRowStretch(i + 2, 1);
     updateDescription(current);
     if (!current) showStatus(tr("Could not read the current power profile."));
 }
