@@ -67,8 +67,8 @@ static QTreeWidget *table(const QStringList &head) {
 
 SleepPage::SleepPage(QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(8, 6, 8, 6);
-    root->setSpacing(6);
+    root->setContentsMargins(theme::spacing().pageMargins());
+    root->setSpacing(theme::spacing().row);
     auto *top = new QHBoxLayout;
     summary_ = new QLabel;
     summary_->setWordWrap(true);

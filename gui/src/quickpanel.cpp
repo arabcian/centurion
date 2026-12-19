@@ -59,8 +59,8 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     setAttribute(Qt::WA_DeleteOnClose, false);
     setWindowTitle(tr("Centurion Quick Settings"));
     auto *v = new QVBoxLayout(this);
-    v->setContentsMargins(theme::GAP_L, theme::GAP_L, theme::GAP_L, theme::GAP_L);
-    v->setSpacing(theme::GAP_M);
+    v->setContentsMargins(theme::spacing().large, theme::spacing().large, theme::spacing().large, theme::spacing().large);
+    v->setSpacing(theme::spacing().medium);
     setMinimumWidth(400);
 
     auto *header = new QHBoxLayout;
@@ -82,7 +82,7 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     auto *readings = new QHBoxLayout(strip);
     auto metric = [readings](const QString &name) {
         auto *cell = new QVBoxLayout;
-        cell->setSpacing(theme::GAP_XS);
+        cell->setSpacing(theme::spacing().xs);
         cell->addWidget(caption(name), 0, Qt::AlignCenter);
         auto *value = new QLabel(QStringLiteral("—"));
         value->setProperty("role", "telemetryValue");
@@ -104,7 +104,7 @@ QuickPanel::QuickPanel(MainWindow *win, std::function<bool()> claim, std::functi
     profileRow_ = new QWidget;
     auto *pr = new QGridLayout(profileRow_);
     pr->setContentsMargins(0, 0, 0, 0);
-    pr->setSpacing(theme::GAP_S);
+    pr->setSpacing(theme::spacing().small);
     pr->addWidget(caption(tr("Power Profile")), 0, 0, 1, 6);
     for (int i = 0; i < 6; ++i) pr->setColumnStretch(i, 1);
     v->addWidget(profileRow_);
@@ -205,7 +205,7 @@ void QuickPanel::popup(const QPoint &anchor) {
     } else {
         auto *screen = QGuiApplication::screenAt(anchor);
         const QRect area = (screen ? screen : QGuiApplication::primaryScreen())->availableGeometry();
-        const int gap = theme::GAP_S;
+        const int gap = theme::spacing().small;
         const int x = anchor.x() - width() / 2;
         int y = anchor.y() - height() - gap;
         if (y < area.top()) y = anchor.y() + gap;

@@ -114,8 +114,8 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     auto *content = new QWidget;
     auto *outer = new QVBoxLayout(content);
     outer->setAlignment(Qt::AlignTop);
-    outer->setContentsMargins(8, 6, 8, 6);
-    outer->setSpacing(6);
+    outer->setContentsMargins(theme::spacing().pageMargins());
+    outer->setSpacing(theme::spacing().row);
 
     // Prominent health verdict: explicitly describes logged/checked areas only,
     // not a guarantee that every physical component has been tested.
@@ -275,7 +275,7 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     empty_->hide();
     outer->addWidget(empty_);
     grid_ = new QGridLayout;
-    grid_->setSpacing(8);
+    grid_->setSpacing(theme::spacing().small);
     outer->addLayout(grid_);
     scroll_->setWidget(content);
 
@@ -575,7 +575,7 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         });
         auto *col = new QVBoxLayout(card);
         col->setContentsMargins(12, 8, 12, 8);
-        col->setSpacing(6);
+        col->setSpacing(theme::spacing().row);
         auto *head = new QHBoxLayout;
         auto *title = new QLabel(cardTitle(id));
         QFont titleFont = title->font();

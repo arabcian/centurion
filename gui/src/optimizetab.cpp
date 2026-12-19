@@ -391,9 +391,9 @@ public:
         groups(new QBoxLayout(QBoxLayout::LeftToRight, this)) {
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         groups->setContentsMargins(0, 0, 0, 0);
-        groups->setSpacing(theme::GAP_S);
-        first->setSpacing(theme::GAP_XS);
-        second->setSpacing(theme::GAP_XS);
+        groups->setSpacing(theme::spacing().small);
+        first->setSpacing(theme::spacing().xs);
+        second->setSpacing(theme::spacing().xs);
         groups->addLayout(first, 1);
         groups->addLayout(second);
     }
@@ -422,8 +422,8 @@ OptimizeTab::OptimizeTab(QWidget *parent) : QWidget(parent) {
 
 void OptimizeTab::buildUi() {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(8, 6, 8, 6);
-    root->setSpacing(6);
+    root->setContentsMargins(theme::spacing().pageMargins());
+    root->setSpacing(theme::spacing().row);
 
     // State banner: is anything changed right now, by whom, and the way back.
     auto *bannerFrame = new QFrame;
@@ -604,7 +604,7 @@ void OptimizeTab::buildUi() {
 
     // Autotune: pick a base, the helper profiles the hardware and fills the rows.
     auto *autoRow = new QHBoxLayout;
-    autoRow->setSpacing(6);
+    autoRow->setSpacing(theme::spacing().row);
     auto *autoLbl = new QLabel(QCoreApplication::translate("OptimizeTab", "Autotune for"));
     autoGoal_ = new QComboBox;
     autoGoal_->addItem(QCoreApplication::translate("OptimizeTab", "Power saving"), QStringLiteral("powersave"));
@@ -1103,7 +1103,7 @@ void OptimizeTab::buildUi() {
         workflowTabs->addTab(pbox->title());
         workflowTabs->addTab(tr("Autotune"));
         auto *workflowHeader = new QHBoxLayout;
-        workflowHeader->setSpacing(theme::GAP_M);
+        workflowHeader->setSpacing(theme::spacing().medium);
         workflowHeader->addWidget(workflowTabs);
         workflowHeader->addWidget(calLabel_, 1);
         root->addLayout(workflowHeader);
@@ -1111,11 +1111,11 @@ void OptimizeTab::buildUi() {
         auto *preset = new QWidget;
         auto *presetPage = new QVBoxLayout(preset);
         presetPage->setContentsMargins(0, 0, 0, 0);
-        presetPage->setSpacing(theme::GAP_XS);
+        presetPage->setSpacing(theme::spacing().xs);
         pbox->setTitle({});
         pbox->setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Fixed);
         pbox->setStyleSheet(QStringLiteral("QGroupBox#box_purple { padding: %1px %2px; }")
-                             .arg(theme::GAP_XS).arg(theme::GAP_S));
+                             .arg(theme::spacing().xs).arg(theme::spacing().small));
         pl->setContentsMargins(0, 0, 0, 0);
         pl->addWidget(preset, 0, 0);
 
@@ -1127,7 +1127,7 @@ void OptimizeTab::buildUi() {
         presetLine->second->addWidget(gameBtn_);
         presetLine->second->addWidget(bootBtn_);
         presetLine->second->addWidget(bootClear_);
-        presetLine->second->addSpacing(theme::GAP_M);
+        presetLine->second->addSpacing(theme::spacing().medium);
         presetLine->second->addWidget(bDel);
         presetPage->addWidget(presetLine);
         auto *presetInfo = new QHBoxLayout;
@@ -1137,8 +1137,8 @@ void OptimizeTab::buildUi() {
 
         auto *autoPage = new QWidget;
         auto *autoLayout = new QVBoxLayout(autoPage);
-        autoLayout->setContentsMargins(theme::GAP_XS, 0, theme::GAP_XS, 0);
-        autoLayout->setSpacing(theme::GAP_XS);
+        autoLayout->setContentsMargins(theme::spacing().xs, 0, theme::spacing().xs, 0);
+        autoLayout->setSpacing(theme::spacing().xs);
         pl->addWidget(autoPage, 0, 0);
         autoPage->hide();
         auto *mainActions = new AdaptiveActionRows;
@@ -1171,7 +1171,7 @@ void OptimizeTab::buildUi() {
             showAuto->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
         });
         // Keep the existing controls and their signal connections when switching tabs.
-        pl->setVerticalSpacing(theme::GAP_XS);
+        pl->setVerticalSpacing(theme::spacing().xs);
         connect(workflowTabs, &QTabBar::currentChanged, pbox, [preset, autoPage](int index) {
             preset->setVisible(index == 0);
             autoPage->setVisible(index == 1);
@@ -1266,7 +1266,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
 
     auto *runBox = box("Launch boost  (saved in the preset's \"run\" block)", "box_green");
     auto *g = new QGridLayout(runBox);
-    g->setHorizontalSpacing(10);
+    g->setHorizontalSpacing(theme::compactLayout() ? 6 : 10);
     g->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Nice")), 0, 0);
     nice_ = new QSpinBox;
     nice_->setRange(-20, 0);
@@ -1336,8 +1336,8 @@ QWidget *OptimizeTab::buildLaunchPage() {
     // Global (tune.json), not per preset: takes effect on the next game start.
     auto *uvBox = box(QStringLiteral("System at game start"), "box_purple");
     auto *ug = new QGridLayout(uvBox);
-    ug->setHorizontalSpacing(10);
-    ug->setVerticalSpacing(6);
+    ug->setHorizontalSpacing(theme::compactLayout() ? 6 : 10);
+    ug->setVerticalSpacing(theme::spacing().row);
     const QJsonObject cfg = readJsonFile(configFile());
     ug->addWidget(new QLabel(QCoreApplication::translate("OptimizeTab", "Scene")), 0, 0);
     gameScene_ = new QComboBox;
@@ -1436,7 +1436,7 @@ QWidget *OptimizeTab::buildLaunchPage() {
 
     auto *hooks = box("Lutris / Steam  (replaces lutris-game-tune-wrapper — no setuid)", "box_yellow");
     auto *hg = new QGridLayout(hooks);
-    hg->setHorizontalSpacing(8);
+    hg->setHorizontalSpacing(theme::spacing().small);
     auto line = [&](int r, const QString &label, QLineEdit *&edit) {
         hg->addWidget(new QLabel(label), r, 0);
         edit = new QLineEdit;
@@ -2031,7 +2031,7 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
         auto *page = new QWidget;
         auto *grid = new QGridLayout(page);
         grid->setContentsMargins(8, 8, 8, 8);
-        grid->setHorizontalSpacing(12);
+        grid->setHorizontalSpacing(theme::spacing().medium);
         grid->setVerticalSpacing(0);
         // The (still empty) page goes into the tab widget first and is filled in place, every
         // row widget created as its child. Built detached, each widget was matched against the
@@ -3888,7 +3888,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         scroll->setWidgetResizable(true);
         auto *page = new QWidget;
         auto *layout = new QVBoxLayout(page);
-        layout->setSpacing(6);
+        layout->setSpacing(theme::spacing().row);
         scroll->setWidget(page);
         tabs->addTab(scroll, title);
         return layout;

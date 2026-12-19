@@ -311,6 +311,13 @@ bool saveUiMode(bool experimental) {
 
 
 bool compactDensity() { return g_compact; }
+bool compactLayout() { return g_experimental && g_compact; }
+const Spacing &spacing() {
+    static constexpr Spacing regular{4, 6, 8, 12, 16};
+    static constexpr Spacing compact{3, 4, 5, 8, 12};
+    return compactLayout() ? compact : regular;
+}
+
 bool saveCompactDensity(bool compact) {
     auto s = settings(); s.setValue(QStringLiteral("ui/compact_density"), compact);
     s.sync(); return s.status() == QSettings::NoError;
@@ -365,9 +372,9 @@ static bool setTokens(const QString &id, const QStringList &colors) {
 
 void load() {
     g_typography = typographyPreference();
-    g_compact = settings().value(QStringLiteral("ui/compact_density"), false).toBool();
-    g_navColor = settings().value(QStringLiteral("ui/nav_icon_colors"), false).toBool();
     g_experimental = readExperimentalChoice();
+    g_compact = settings().value(QStringLiteral("ui/compact_density"), g_experimental).toBool();
+    g_navColor = settings().value(QStringLiteral("ui/nav_icon_colors"), false).toBool();
     const QString want = settings().value(QStringLiteral("theme")).toString();
     const auto colors = lookupPalette(want);
     if (!setTokens(want, colors))
@@ -836,7 +843,7 @@ QSplitter#expShellSplitter::handle { background: transparent; }
 QSplitter#expShellSplitter::handle:hover { background: @BORDER; }
 QToolButton#expDisclosure { background: transparent; color: @FG_DIM; text-align: left;
     border: 0; border-top: 1px solid @BORDER_SOFT; border-radius: 0;
-    font-weight: 700; font-size: 8pt; padding: 6px 4px; }
+    font-weight: 700; font-size: 8pt; padding: @GAP_ROWpx 4px; }
 QToolButton#expDisclosure:hover { color: @FG; background: @HILITE; }
 QTabWidget#intelWorkflows::pane { border-top: 1px solid @BORDER_SOFT; }
 QTabWidget#intelWorkflows QTabBar::tab { padding: 4px 12px; }
@@ -922,7 +929,7 @@ QGroupBox#box_grey::title { color: @FG; border-left-color: transparent; }
 /* A section inside a section is not another card: a divider and a small heading. */
 QGroupBox QGroupBox { background: transparent; border: 0; border-top: 1px solid @BORDER_SOFT;
     border-radius: 0; padding: @SUB_HEADpx 0 0 0; }
-QGroupBox QGroupBox::title { left: 0; top: 6px; color: @FG_DIM; border-left: 0; padding: 0; font-size: 8pt; }
+QGroupBox QGroupBox::title { left: 0; top: @SUB_TOPpx; color: @FG_DIM; border-left: 0; padding: 0; font-size: 8pt; }
 QLabel[role="title"] { color: @FG; font-size: 13pt; font-weight: 700; }
 QLabel[role="muted"] { color: @MUTED; font-size: 8pt; }
 
@@ -1015,18 +1022,20 @@ QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { backgro
     };
     const QColor highlight = isLight ? well : foreground;
     // Longest names first so @BG doesn't eat @BG0 etc.
-    // Experimental card head: the title 6 px below the edge, content one GAP_S below the title.
-    // Measured from the scaled section font, so a larger typography preference keeps the gap.
+    // Keep the title and its reserved space in sync, including larger user fonts.
     const auto lineHeight = [](int pt, bool bold) {
         QFont f = QApplication::font();
-        f.setPointSizeF(qMax(6.0, pt * double(g_typography.points) / FONT_PT));
+        f.setPointSize(qMax(6, qRound(pt * double(g_typography.points) / FONT_PT)));
         f.setBold(bold);
         return QFontMetrics(f).height();
     };
-    const int titleTop = GAP_XS;
+    const auto &gap = spacing();
+    const int titleTop = gap.xs;
+    const int subTop = gap.row;
     const std::pair<const char *, QString> toks[] = {
-        {"@HEAD_PAD", QString::number(titleTop + lineHeight(SECTION_PT, true) + GAP_XS)},
-        {"@SUB_HEAD", QString::number(titleTop + lineHeight(SMALL_PT, true) + GAP_S - 2)},
+        {"@HEAD_PAD", QString::number(titleTop + lineHeight(SECTION_PT, true) + gap.xs)},
+        {"@SUB_HEAD", QString::number(subTop + lineHeight(SMALL_PT, true) + gap.xs)},
+        {"@SUB_TOP", QString::number(subTop)}, {"@GAP_ROW", QString::number(gap.row)},
         {"@TITLE_TOP", QString::number(titleTop)},
         // Surface gradients and edges follow the active palette in both interface modes.
         {"@PANEL_FACE", gradient(mix(panel, highlight, isLight ? 0.34 : 0.035),
@@ -1041,8 +1050,8 @@ QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { backgro
         {"@WELL_FACE", gradient(isLight ? mix(WELL, BORDER, 0.20) : mix(WELL, "#000000", 0.14),
                                 isLight ? well.name() : mix(WELL, BG1, 0.28))},
         {"@CTRL_MIN", QString::number(CONTROL_H - 8)}, {"@CTRL_FLAT", QString::number(CONTROL_H - 2)},
-        {"@GAP_XS", QString::number(GAP_XS)}, {"@GAP_S", QString::number(GAP_S)}, {"@GAP_M", QString::number(GAP_M)},
-        {"@GAP_L", QString::number(GAP_L)}, {"@GAP_XL", QString::number(GAP_XL)},
+        {"@GAP_XS", QString::number(gap.xs)}, {"@GAP_S", QString::number(gap.small)}, {"@GAP_M", QString::number(gap.medium)},
+        {"@GAP_L", QString::number(gap.large)},
         {"@BORDER_SOFT", BORDER_SOFT}, {"@ACCENT_SOFT", ACCENT_SOFT}, {"@DANGER_SOFT", DANGER_SOFT},
         {"@DANGER_TINT", rgba(DANGER, 0.14)}, {"@DANGER_WASH", rgba(DANGER, 0.05)}, {"@ACCENT_TINT2", rgba(ACCENT, 0.10)},
         {"@ACCENT_LINE", rgba(ACCENT, 0.32)}, {"@ACCENT_EDGE", rgba(ACCENT, 0.22)}, {"@FOCUS_WELL", mix(WELL, ACCENT, 0.05)}, {"@ACCENT_TINT", rgba(ACCENT, 0.16)}, {"@ACCENT_DEEP", accent.darker(135).name()},
@@ -1064,10 +1073,20 @@ QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover { backgro
     for (const auto &[k, v] : toks) s.replace(QString::fromLatin1(k), v);
     if (g_compact) s += QStringLiteral(R"QSS(
 QPushButton { padding: 2px 6px; }
-QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { padding-top: 1px; padding-bottom: 1px; }
-QTabBar::tab { padding-top: 3px; padding-bottom: 3px; }
 QTreeView::item, QTableView::item { padding: 1px 3px; }
 QHeaderView::section { padding: 3px 5px; }
+)QSS");
+    if (compactLayout()) s += QStringLiteral(R"QSS(
+QTabBar::tab, QTabWidget[homeCard="true"] > QTabBar::tab, QTabWidget#intelWorkflows QTabBar::tab {
+    padding: 3px 8px; }
+QCheckBox, QRadioButton { spacing: 5px; }
+QListView::item { padding: 2px 5px; }
+QPlainTextEdit, QTextEdit { padding: 4px 5px; }
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, Int64SpinBox { padding-top: 2px; padding-bottom: 2px; }
+)QSS");
+    else if (g_compact) s += QStringLiteral(R"QSS(
+QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox { padding-top: 1px; padding-bottom: 1px; }
+QTabBar::tab { padding-top: 3px; padding-bottom: 3px; }
 )QSS");
     if (g_typography.points != FONT_PT) {
         // Scale every point-size token in the shared QSS, preserving relative hierarchy.
@@ -1093,8 +1112,10 @@ public:
         // Experimental cards: the style sheet's padding is the whole inset. Without this the
         // default child margin (9 px) was added on top of it, inside every card.
         if (g_experimental && w && (m == PM_LayoutLeftMargin || m == PM_LayoutTopMargin ||
-                                    m == PM_LayoutRightMargin || m == PM_LayoutBottomMargin) && w->inherits("QGroupBox"))
-            return 0;
+                                    m == PM_LayoutRightMargin || m == PM_LayoutBottomMargin)) {
+            if (w->inherits("QGroupBox")) return 0;
+            if (g_compact) return w->isWindow() ? spacing().medium : spacing().small;
+        }
         return QProxyStyle::pixelMetric(m, o, w);
     }
     // Used per widget pair when the layout has no spacing at all (the nested case).

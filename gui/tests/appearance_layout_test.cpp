@@ -10,6 +10,7 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QGroupBox>
 #include <QImage>
 #include <QLabel>
@@ -29,6 +30,8 @@ int main(int argc, char **argv) {
     QTemporaryDir tmp; CHECK(tmp.isValid());
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, tmp.path());
     qunsetenv("CENTURION_UI");
+    QHash<QString, QSize> regularCards;
+    QHash<QString, QFont> regularFonts;
     for (bool mode : {false,true}) for (bool compact : {false,true}) {
         CHECK(theme::saveUiMode(mode)); CHECK(theme::saveCompactDensity(compact));
         for (const auto &[id,name] : theme::themes()) {
@@ -42,6 +45,16 @@ int main(int argc, char **argv) {
             auto *chart=new LineChart; chart->setPoints({{0,5,QStringLiteral("A")},{1,40,QStringLiteral("B")},{2,8,QStringLiteral("C")}},QStringLiteral(" ms")); layout->addWidget(chart,1);
             for (const QSize size : {QSize(360,420),QSize(800,500)}) {
                 root.resize(size); root.show(); app.processEvents();
+                if (mode && !compact) {
+                    regularCards[id] = box->minimumSizeHint();
+                    regularFonts[id] = button->font();
+                } else if (mode) {
+                    CHECK(button->font() == regularFonts.value(id));
+                    CHECK(box->minimumSizeHint().height() < regularCards.value(id).height());
+                    CHECK(box->minimumSizeHint().width() <= regularCards.value(id).width());
+                    CHECK(button->height() >= button->fontMetrics().height());
+                    CHECK(edit->height() >= edit->fontMetrics().height());
+                }
                 CHECK(button->width()>=button->minimumSizeHint().width());
                 CHECK(combo->width()>=combo->minimumSizeHint().width());
                 CHECK(chart->width()>0 && chart->height()>0);
@@ -95,7 +108,13 @@ int main(int argc, char **argv) {
             return;
         }
         if (!dialog || !dialog->isVisible()) return;
-        dialog->selectFile(csvPath);
+        // A visible Qt file dialog can ignore selectFile() while the filename
+        // editor has focus. Enter the name explicitly and verify the destination.
+        dialog->setDirectory(tmp.path());
+        auto *name = dialog->findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
+        if (name) name->setText(QFileInfo(csvPath).fileName());
+        else dialog->selectFile(csvPath);
+        if (dialog->selectedFiles() != QStringList{csvPath}) return;
         static_cast<QDialog *>(dialog)->accept();
         if (!dialog->isVisible()) picker.stop();
     });

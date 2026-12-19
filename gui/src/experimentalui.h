@@ -253,8 +253,8 @@ public:
         const int labels = fm.horizontalAdvance(QStringLiteral("CPU  105°"))
                          + fm.horizontalAdvance(QStringLiteral("GPU  105°")) + 2 * 28;
         const QSize selector = rangeControl_ ? rangeControl_->sizeHint() : QSize(0, 0);
-        return {labels + theme::GAP_L + selector.width(),
-                std::max(116, selector.height() + 5 * fm.height() + theme::GAP_L)};
+        return {labels + theme::spacing().large + selector.width(),
+                std::max(116, selector.height() + 5 * fm.height() + theme::spacing().large)};
     }
     void append(std::optional<double> cpu, std::optional<double> gpu) {
         const qint64 now = clock_.elapsed();
@@ -273,7 +273,7 @@ protected:
         const int left = fontMetrics().horizontalAdvance(QStringLiteral("100")) + 12;
         const int lineHeight = fontMetrics().height() + 6;
         const int headerHeight = rangeControl_ ? std::max(lineHeight, rangeControl_->height()) : lineHeight;
-        const QRectF plot = QRectF(rect()).adjusted(left, headerHeight + theme::GAP_S, -12, -lineHeight);
+        const QRectF plot = QRectF(rect()).adjusted(left, headerHeight + theme::spacing().small, -12, -lineHeight);
         const qint64 now = clock_.elapsed(), rangeMs = qint64(rangeMinutes_) * 60000;
         const qint64 firstMs = now - rangeMs;
         if (plot.width() < 30 || plot.height() < 30) return;
@@ -283,7 +283,7 @@ protected:
         caption.setWeight(QFont::Normal);
         p.setFont(caption);
         // Keep grid labels one line apart even with enlarged typography.
-        const int labelGap = p.fontMetrics().height() + theme::GAP_XS;
+        const int labelGap = p.fontMetrics().height() + theme::spacing().xs;
         const int step = plot.height() >= 8 * labelGap ? 10 : (plot.height() >= 4 * labelGap ? 20 : 40);
         for (int t = step == 10 ? 30 : 40; t <= 100; t += step) {
             const double y = plot.bottom() - (t - 25.0) / 80.0 * plot.height();
@@ -305,7 +305,7 @@ protected:
             return;
         }
         // Legend, right-aligned on the caption line, with the live reading of each series.
-        qreal legendRight = rangeControl_ ? rangeControl_->x() - theme::GAP_L : plot.right();
+        qreal legendRight = rangeControl_ ? rangeControl_->x() - theme::spacing().large : plot.right();
         auto draw = [&](bool cpu, const QColor &color, const QString &name) {
             QPainterPath path;
             bool inSegment = false;
@@ -358,7 +358,7 @@ protected:
         caption.setLetterSpacing(QFont::AbsoluteSpacing, 0.8);
         p.setFont(caption);
         p.setPen(muted);
-        if (p.fontMetrics().horizontalAdvance(title) + theme::GAP_S <= legendRight)
+        if (p.fontMetrics().horizontalAdvance(title) + theme::spacing().small <= legendRight)
             p.drawText(QRectF(4, 0, legendRight - 4, headerHeight), Qt::AlignLeft | Qt::AlignVCenter, title);
     }
 private:

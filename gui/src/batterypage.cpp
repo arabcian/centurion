@@ -103,8 +103,8 @@ BatteryPage::BatteryPage(QWidget *parent) : QWidget(parent) {
         historyLoaded_ = true;
     }
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(8, 6, 8, 6);
-    root->setSpacing(6);
+    root->setContentsMargins(theme::spacing().pageMargins());
+    root->setSpacing(theme::spacing().row);
     historyWarning_ = muted(tr("Could not load battery.json. The original file is preserved. History changes will not be saved this session."));
     historyWarning_->setVisible(!historyLoaded_);
     root->addWidget(historyWarning_);

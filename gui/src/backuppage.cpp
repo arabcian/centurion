@@ -149,8 +149,8 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     QSettings st(settingsPath(), QSettings::IniFormat);
     st.beginGroup(QStringLiteral("backup"));
     auto *v = new QVBoxLayout(this);
-    v->setContentsMargins(8, 6, 8, 6);
-    v->setSpacing(6);
+    v->setContentsMargins(theme::spacing().pageMargins());
+    v->setSpacing(theme::spacing().row);
     auto action = [this](const QString &text, QBoxLayout *l, const char *objName = nullptr) {
         auto *b = new QPushButton(text);
         if (objName) b->setObjectName(QLatin1String(objName));
@@ -162,9 +162,9 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     // ── Centurion configuration ──
     auto *cb = new QGroupBox(tr("Centurion Configuration"));
     auto *cv = new QGridLayout(cb);
-    cv->setContentsMargins(8, 6, 8, 6);
-    cv->setHorizontalSpacing(theme::GAP_S);
-    cv->setVerticalSpacing(theme::GAP_XS);
+    cv->setContentsMargins(theme::spacing().pageMargins());
+    cv->setHorizontalSpacing(theme::spacing().small);
+    cv->setVerticalSpacing(theme::spacing().xs);
     cv->setColumnStretch(1, 1);
     cv->setAlignment(Qt::AlignTop);
     int configRow = 0;
@@ -268,7 +268,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     // ── System image ──
     auto *sb = new QGroupBox(tr("System Image (tar of /)"));
     auto *sv = new QVBoxLayout(sb);
-    sv->setContentsMargins(8, 6, 8, 6);
+    sv->setContentsMargins(theme::spacing().pageMargins());
     sv->setSpacing(4);
     sysDir_ = new QLineEdit(st.value(QStringLiteral("system_dir"), QStringLiteral("/")).toString());
     auto *fr = folderRow(tr("Folder"), sysDir_, this, tr("Folder for system images"));
@@ -482,7 +482,7 @@ BackupPage::BackupPage(QWidget *parent) : QWidget(parent) {
     log_->setMinimumHeight(fontMetrics().lineSpacing() * 4 + 12);
     log_->setMaximumHeight(fontMetrics().lineSpacing() * 12 + 24);
     if (experimental)
-        log_->setFixedHeight(fontMetrics().lineSpacing() * 3 + theme::GAP_S);
+        log_->setFixedHeight(fontMetrics().lineSpacing() * 3 + theme::spacing().small);
     v->addWidget(log_);
 
     for (QLineEdit *e : {cfgDir_, sysDir_})

@@ -34,10 +34,14 @@ int main(int argc, char **argv) {
     CHECK(theme::saveUiMode(true));
     theme::load();
     CHECK(theme::experimentalEnabled());
+    CHECK(theme::compactDensity() && theme::compactLayout());
+    const auto compactMargins = theme::spacing().pageMargins();
     CHECK(theme::saveUiMode(false));
     CHECK(theme::experimentalEnabled()); // pending choice isn't the running shell
     theme::load();
     CHECK(!theme::experimentalEnabled());
+    CHECK(!theme::compactDensity() && !theme::compactLayout());
+    CHECK(theme::spacing().pageMargins().left() > compactMargins.left());
     qputenv("CENTURION_UI", QByteArray("experimental"));
     theme::load();
     CHECK(theme::experimentalEnabled());
@@ -45,9 +49,12 @@ int main(int argc, char **argv) {
     theme::requestRestart();
     CHECK(!theme::restartRequested());
     theme::setRestartGuard({});
+    CHECK(theme::saveCompactDensity(false));
+    CHECK(theme::compactDensity()); // pending until the next load
+    theme::load(); CHECK(!theme::compactDensity() && !theme::compactLayout());
+    CHECK(theme::spacing().pageMargins().top() > compactMargins.top());
     CHECK(theme::saveCompactDensity(true));
-    CHECK(!theme::compactDensity());
-    theme::load(); CHECK(theme::compactDensity());
+    theme::load(); CHECK(theme::spacing().pageMargins() == compactMargins);
     CHECK(theme::saveCompactDensity(false)); theme::load(); CHECK(!theme::compactDensity());
     CHECK(theme::typographyPreference().points == theme::FONT_PT);
     CHECK(!theme::saveTypography({{}, {}, 100}));

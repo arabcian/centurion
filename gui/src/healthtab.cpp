@@ -369,7 +369,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     // until a tool is opened by the user).
     toolDirectory_ = new QWidget;
     auto *directoryLayout = new QVBoxLayout(toolDirectory_);
-    directoryLayout->setContentsMargins(10, 9, 10, 9);
+    directoryLayout->setContentsMargins(theme::compactLayout() ? theme::spacing().pageMargins() : QMargins(10, 9, 10, 9));
     directoryLayout->setSpacing(7);
     toolMode_ = new QStackedWidget;
     directoryLayout->addWidget(toolMode_, 1);
@@ -612,8 +612,8 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         navigateTo(QStringLiteral("page:") + target);
     });
     auto *root = new QVBoxLayout(monitor);
-    root->setContentsMargins(8, 6, 8, 6);
-    root->setSpacing(6);
+    root->setContentsMargins(theme::spacing().pageMargins());
+    root->setSpacing(theme::spacing().row);
 
     // The previous boot never closed (crash, hang, power cut): one band, dismissible per boot.
     band_ = new QFrame;
@@ -1402,7 +1402,9 @@ QWidget *HealthTab::toolButton(const Tool &t, bool featured, bool pinned) {
     card->setActivation([this, page] { openTool(page); });
 
     auto *row = new QHBoxLayout(card);
-    row->setContentsMargins(featured ? 12 : 10, featured ? 11 : 9, 9, featured ? 11 : 9);
+    const int inset = theme::compactLayout() ? 5 : 9;
+    const int pad = inset + (featured ? 2 : 0);
+    row->setContentsMargins(pad + 1, pad, inset, pad);
     row->setSpacing(7);
     auto *textArea = new QWidget;
     textArea->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -1480,7 +1482,7 @@ void HealthTab::rebuildToolCatalog() {
     catalog->setObjectName(QStringLiteral("healthToolCatalog"));
     auto *v = new QVBoxLayout(catalog);
     v->setContentsMargins(0, 3, 6, 7);
-    v->setSpacing(13);
+    v->setSpacing(theme::compactLayout() ? 8 : 13);
 
     auto heading = [this](const QString &text, const QString &hint) -> QWidget * {
         auto *w = new QWidget;
@@ -1581,7 +1583,7 @@ void HealthTab::rebuildToolCatalog() {
         auto *groupRow = new QWidget;
         auto *groupLayout = new QHBoxLayout(groupRow);
         groupLayout->setContentsMargins(0, 0, 6, 0);
-        groupLayout->setSpacing(6);
+        groupLayout->setSpacing(theme::spacing().row);
         const QString caption = QString(title).replace(QLatin1Char('&'), QStringLiteral("&&"));
         auto *group = new QPushButton(QStringLiteral("%1   %2")
                                       .arg(expanded ? QStringLiteral("▾") : QStringLiteral("▸"), caption));

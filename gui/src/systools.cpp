@@ -710,7 +710,7 @@ class ToolPage : public QWidget {
 public:
     explicit ToolPage(const Spec &s) : spec_(s) {
         auto *v = new QVBoxLayout(this);
-        v->setContentsMargins(8, 6, 8, 6);
+        v->setContentsMargins(theme::spacing().pageMargins());
         auto *top = new QHBoxLayout;
         auto *about = new QLabel(QCoreApplication::translate("systools", s.about));
         about->setWordWrap(true);
@@ -1096,7 +1096,7 @@ class DiagToolPage : public QWidget {
 public:
     DiagToolPage(const QString &code, const QList<QStringList> &cmds, const QString &about) : code_(code), cmds_(cmds) {
         auto *v = new QVBoxLayout(this);
-        v->setContentsMargins(8, 6, 8, 6);
+        v->setContentsMargins(theme::spacing().pageMargins());
         auto *top = new QHBoxLayout;
         auto *a = new QLabel(about);
         a->setWordWrap(true);

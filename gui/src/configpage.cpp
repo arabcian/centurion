@@ -220,7 +220,7 @@ QString ConfigPage::diff(const QString &before, const QString &after) {
 
 ConfigPage::ConfigPage(QWidget *parent) : QWidget(parent) {
     auto *v = new QVBoxLayout(this);
-    v->setContentsMargins(8, 6, 8, 6);
+    v->setContentsMargins(theme::spacing().pageMargins());
     auto *about = new QLabel(tr("System configuration files, edited here and saved with the administrator password. Every save is "
                                 "checked first, shows what changes, and keeps the previous version (the last 10) for Restore."));
     about->setWordWrap(true);

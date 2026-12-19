@@ -28,9 +28,14 @@ inline const char *BG0 = "#151c26", *BG1 = "#1f2834", *BG2 = "#252f3c", *BG3 = "
     *OK = "#90c491", *WARN = "#e3c072", *DANGER = "#eb9793", *DANGER_SOFT = "#8c4a48",
     *INFO = "#84b4d8", *PURPLE = "#bba3e0";
 inline constexpr int FONT_PT = 9, RADIUS = 14;
-/// Experimental layout scale, on a 4 px grid: margins and gaps in the Experimental
-/// shell and pages use these names, not literals. Classic keeps its own values.
-inline constexpr int GAP_XS = 4, GAP_S = 8, GAP_M = 12, GAP_L = 16, GAP_XL = 24;
+/// Logical pixels shared by the stylesheet, widget layouts and reflow calculations.
+/// Density is fixed at startup. Changing palettes never changes these measurements.
+struct Spacing {
+    int xs, row, small, medium, large;
+    QMargins pageMargins() const { return {small, row, small, row}; }
+};
+const Spacing &spacing();
+bool compactLayout();
 /// Experimental control height: buttons, line edits, combos and spin boxes on one row line up.
 inline constexpr int CONTROL_H = 24;
 /// Experimental type scale (points at the default 9 pt; the typography preference scales all four).

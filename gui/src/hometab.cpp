@@ -316,7 +316,7 @@ static QPushButton *profileButton(const QString &label, const QString &profile) 
 
 HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler()) {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(8, 6, 8, 6);
+    root->setContentsMargins(theme::spacing().pageMargins());
     root->setSpacing(5);
 
     // Header
@@ -561,7 +561,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         preferences = new QWidget;
         preferencesRow = new QFormLayout(preferences);
         preferencesRow->setContentsMargins(3, 3, 3, 3);
-        preferencesRow->setSpacing(6);
+        preferencesRow->setSpacing(theme::spacing().row);
         preferencesRow->addRow(themeLabel, themeBox);
         preferencesRow->addRow(customTheme);
         preferencesRow->addRow(themeGallery);
@@ -695,9 +695,9 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     navigationtargets::mark(profileBox, QStringLiteral("home.power"), QStringLiteral("Power Profile"), QStringLiteral("platform profile güç profili"));
     profileBox->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     grid_ = new QGridLayout(profileBox);
-    grid_->setContentsMargins(6, 2, 6, 4);  // same inner inset as Device and Hardware
-    grid_->setHorizontalSpacing(8);
-    grid_->setVerticalSpacing(4);
+    grid_->setContentsMargins(theme::spacing().row, 2, theme::spacing().row, theme::spacing().xs);  // same inner inset as Device and Hardware
+    grid_->setHorizontalSpacing(theme::spacing().small);
+    grid_->setVerticalSpacing(theme::spacing().xs);
 
     // One line, fixed height, elided: messages never push the boxes around.
     status_ = muted(QString());
@@ -723,7 +723,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
             card->setObjectName(cardName);
             card->setProperty("homeCard", true);
             auto *layout = new QVBoxLayout(card);
-            layout->setContentsMargins(6, 4, 6, 6);
+            layout->setContentsMargins(theme::spacing().row, theme::spacing().xs, theme::spacing().row, theme::spacing().row);
             layout->setSpacing(0);
             tabs = new QTabWidget;
             tabs->setObjectName(tabsName);
@@ -761,7 +761,7 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
         auto *gridHost = new QWidget;
         if (experimental) gridHost->setObjectName(QStringLiteral("homeWorkspace"));
         auto *cells = new QGridLayout(gridHost);
-        cells->setContentsMargins(0,0,0,0); cells->setSpacing(experimental ? theme::GAP_S : 6);
+        cells->setContentsMargins(0,0,0,0); cells->setSpacing(experimental ? theme::spacing().small : 6);
         if (experimental) cells->addWidget(liveSensors, 0, 0, 1, 2);
         for (const auto &entry : panels) if (entry.second) {
             entry.second->setParent(gridHost);
@@ -940,9 +940,9 @@ QGroupBox *HomeTab::buildHardwareBox() {
     auto *box = new QGroupBox(tr("Hardware"));
     box->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     auto *g = new QGridLayout(box);
-    g->setContentsMargins(6, 2, 6, 4);
-    g->setHorizontalSpacing(10);
-    g->setVerticalSpacing(6);
+    g->setContentsMargins(theme::spacing().row, 2, theme::spacing().row, theme::spacing().xs);
+    g->setHorizontalSpacing(theme::compactLayout() ? 6 : 10);
+    g->setVerticalSpacing(theme::spacing().row);
 
     int row = 0;
     auto add = [&](const QString &k, const std::optional<QString> &v, QLabel **keyOut = nullptr, QLabel **valOut = nullptr) {
@@ -1033,7 +1033,7 @@ QGroupBox *HomeTab::buildLiveBox() {
     box->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     auto *outer = new QVBoxLayout(box);
     if (theme::experimentalEnabled()) outer->setContentsMargins(0, 0, 0, 0);
-    else outer->setContentsMargins(6, 2, 6, 4);
+    else outer->setContentsMargins(theme::spacing().row, 2, theme::spacing().row, theme::spacing().xs);
 #ifndef CENTURION_HOME_TEST
     auto *sceneStatus=new QLabel(box);
     sceneStatus->setTextFormat(Qt::PlainText);
@@ -1552,9 +1552,9 @@ QGroupBox *HomeTab::buildDeviceBox() {
 
     auto *box = new QGroupBox(tr("Device"));
     auto *g = new QGridLayout(box);
-    g->setContentsMargins(6, 2, 6, 4);
-    g->setHorizontalSpacing(8);
-    g->setVerticalSpacing(4);
+    g->setContentsMargins(theme::spacing().row, 2, theme::spacing().row, theme::spacing().xs);
+    g->setHorizontalSpacing(theme::spacing().small);
+    g->setVerticalSpacing(theme::spacing().xs);
     int row = 0;
     // Row labels never wrap: a wrapped "Battery charge" made column 0 jump in width.
     auto label = [](const QString &t) { QLabel *l = muted(t); l->setWordWrap(false); return l; };
@@ -1782,7 +1782,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
         const QList<QPair<QString, QString>> spec{
             {"fn_lock", tr("Fn lock")}, {"camera_power", tr("Camera")}, {"usb_charging", tr("USB charging when off")}};
         auto *h = new QHBoxLayout;
-        h->setSpacing(8);
+        h->setSpacing(theme::spacing().small);
         // IdeaPad-style keyboards: the EC bit means "F1–F12 primary" there, the opposite of Fn lock.
         fnLockInverted_ = sysinfo::fnLockInverted();
         for (const auto &[key, label] : spec) {
@@ -1838,7 +1838,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
             autoBox->setToolTip("Hand the fan back to the EC (writes 0). The EC resumes its own curve only when\n"
                                 "every fan is on Auto; while another fan is manual this one keeps its last speed.");
             auto *set = new QPushButton(tr("Set"));
-            set->setFixedWidth(46);
+            set->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
             auto *rpm = muted(QString());
             const QString key = f;
             auto apply = [this, key, edit] {
@@ -1962,7 +1962,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
         });
         }
         auto *mh = new QHBoxLayout;
-        mh->setSpacing(6);
+        mh->setSpacing(theme::spacing().row);
         mh->addWidget(maxBannerText_);
         mh->addStretch(1);
         if (curveBtn) mh->addWidget(curveBtn);
@@ -1996,8 +1996,8 @@ QGroupBox *HomeTab::buildDeviceBox() {
         auto *wrap = new QWidget;
         auto *wl = new QGridLayout(wrap);
         wl->setContentsMargins(0, 0, 0, 0);
-        wl->setHorizontalSpacing(12);
-        wl->setVerticalSpacing(4);
+        wl->setHorizontalSpacing(theme::spacing().medium);
+        wl->setVerticalSpacing(theme::spacing().xs);
         auto *wLabel = label(tr("Firmware"));
         wrap->hide(); wLabel->hide();
         g->addWidget(wLabel, row, 0);
