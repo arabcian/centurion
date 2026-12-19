@@ -64,6 +64,7 @@ telemetry::Tick testClock{10000};
 std::function<PresentationReading(PresentationMetric)> testReader;
 }
 std::function<QString()> testCharge;
+QString testFanHwmon;
 std::function<QHash<QString, int>()> testFirmware;
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, #x); std::abort(); } } while (false)
 
@@ -634,6 +635,13 @@ struct HomeTabTest {
         theme::load();
         theme::apply(*qApp);
         testCharge = [] { return QString(); };
+        // Use the real Device grid with a three-fan fixture, even on non-Legion hosts.
+        testFanHwmon = prefs.path();
+        for (const auto *name : {"fan1_target", "fan2_target", "fan4_target", "pwm1_enable"}) {
+            QFile file(prefs.filePath(QString::fromLatin1(name)));
+            CHECK(file.open(QIODevice::WriteOnly));
+            file.write("0");
+        }
         HomeTab home;
         home.livePhase_ = Phase::ReadingDevices;  // keep the fixture independent of worker results
         auto *host = home.findChild<QWidget *>("homeWorkspace");
@@ -676,6 +684,46 @@ struct HomeTabTest {
             CHECK(details->x() - power->geometry().right() == power->y() - live->geometry().bottom());
         };
         wide();
+        CHECK(home.fans_.size() == 3 && home.fullSpeed_ && home.maxAllBtn_);
+        // Just above the two-column cutoff, switch modes without issuing any hardware command.
+        const int required = std::max(power->minimumSizeHint().width(), details->minimumSizeHint().width());
+        home.resize(home.width() - host->width() + 2 * required + 20, 960);
+        settle();
+        wide();
+        auto checkModes = [&] {
+            const auto powerRect = power->geometry(), deviceRect = details->geometry();
+            const auto deviceMinimum = details->minimumSizeHint();
+            const auto actionRect = home.maxAllBtn_->parentWidget()->geometry();
+            const auto turboRect = home.fullSpeed_->geometry();
+            auto check = [&](bool on, bool ec, QPushButton *action, const QString &rpm) {
+                for (const auto &fan : home.fans_) fan.rpm->setText(rpm);
+                home.setMaxMode(on, ec);
+                settle();
+                CHECK(details->minimumSizeHint() == deviceMinimum);
+                CHECK(power->geometry() == powerRect && details->geometry() == deviceRect);
+                CHECK(home.fullSpeed_->geometry() == turboRect);
+                CHECK(home.maxAllBtn_->isVisible() == !on);
+                CHECK(home.maxBannerBtn_->isVisible() == (on && !ec));
+                CHECK(home.fullSpeedOffBtn_->isVisible() == (on && ec));
+                CHECK(action->parentWidget()->geometry() == actionRect);
+                CHECK(action->size() == actionRect.size() && action->width() >= action->minimumSizeHint().width());
+                CHECK(action->height() <= std::max({home.maxAllBtn_->sizeHint().height(),
+                    home.maxBannerBtn_->sizeHint().height(), home.fullSpeedOffBtn_->sizeHint().height()}));
+                CHECK(home.maxBannerText_->toolTip().isEmpty() == !on);
+                CHECK(home.maxBannerText_->accessibleName().isEmpty() == !on);
+                CHECK(!home.maxBannerText_->geometry().intersects(actionRect));
+            };
+            check(true, false, home.maxBannerBtn_, "6500 RPM");
+            check(true, true, home.fullSpeedOffBtn_, "10000 RPM");
+            check(false, false, home.maxAllBtn_, "0 RPM");
+        };
+        checkModes();
+        home.resize(1440, 810);
+        settle();
+        wide();
+        checkModes();
+        home.resize(1600, 960);
+        settle();
         tabs->setCurrentIndex(1);
         settle();
         CHECK(home.status_->isVisible());
@@ -684,6 +732,10 @@ struct HomeTabTest {
         settle();
         CHECK(live->width() == host->width() && power->width() == live->width());
         CHECK(details->width() == power->width() && details->y() > power->geometry().bottom());
+        tabs->setCurrentIndex(0);
+        settle();
+        checkModes();
+        tabs->setCurrentIndex(1);
         home.resize(1599, 960);
         settle();
         wide();

@@ -73,6 +73,8 @@
 #include <QFontComboBox>
 #include <QFontDatabase>
 #include <QSpinBox>
+#include <QStackedWidget>
+#include <QTextDocumentFragment>
 #include <functional>
 #include <QTabWidget>
 #include <QRegularExpression>
@@ -139,6 +141,33 @@ protected:
         option->features |= QStyleOptionViewItem::HasDecoration;
     }
 };
+// This single-line notice gets the space left between Turbo and the actions.
+// Its text must never participate in the dashboard's two-column breakpoint.
+class FanModeLabel final : public QLabel {
+public:
+    FanModeLabel() {
+        setTextFormat(Qt::RichText);
+        setWordWrap(false);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    }
+protected:
+    void paintEvent(QPaintEvent *event) override {
+        if (contentsRect().width() >= sizeHint().width()) {
+            QLabel::paintEvent(event);
+            return;
+        }
+        QPainter painter(this);
+        painter.setPen(QColor(theme::WARN));
+        // Keep just the mode title if the explanation would be cut short.
+        const auto title = accessibleName().section(QStringLiteral(" — "), 0, 0);
+        auto bold = font();
+        bold.setBold(true);
+        painter.setFont(bold);
+        if (painter.fontMetrics().horizontalAdvance(title) <= contentsRect().width())
+            painter.drawText(contentsRect(), Qt::AlignLeading | Qt::AlignVCenter | Qt::TextSingleLine, title);
+    }
+};
+
 class DashboardScroll final : public QScrollArea {
 public:
     std::function<void(int)> reflow;
@@ -1548,7 +1577,12 @@ QGroupBox *HomeTab::buildDeviceBox() {
     if (!bat.isEmpty()) chargeFile_ = bat + "/charge_types";
     ideapadDir_ = findDir("/sys/bus/platform/drivers/ideapad_acpi", [](const QString &p) {
         return QFileInfo(p).fileName().startsWith("VPC"); });
+#ifdef CENTURION_HOME_TEST
+    extern QString testFanHwmon;
+    fanHwmon_ = testFanHwmon;
+#else
     fanHwmon_ = findDir("/sys/class/hwmon", [](const QString &p) { return rdText(p + "/name") == "lenovo_wmi_other"; });
+#endif
 
     auto *box = new QGroupBox(tr("Device"));
     auto *g = new QGridLayout(box);
@@ -1570,6 +1604,10 @@ QGroupBox *HomeTab::buildDeviceBox() {
             const auto bits = rdText(base + QStringLiteral("/capabilities/sw")).section(QLatin1Char(' '), -1).toULongLong(&ok, 16);
             if (rdText(base + QStringLiteral("/name")) != QLatin1String("Ideapad extra buttons") || !ok || !(bits & (1ULL << 9))) continue;
             cameraSwitch_ = new QLabel(tr("Unknown"));
+            // A hardware notification must not move the fan controls in this column.
+            const auto metrics = cameraSwitch_->fontMetrics();
+            cameraSwitch_->setMinimumWidth(std::max({metrics.horizontalAdvance(tr("Unknown")),
+                metrics.horizontalAdvance(tr("Camera blocked")), metrics.horizontalAdvance(tr("Camera unblocked"))}));
             cameraSwitch_->setToolTip(tr("The status appears after Linux reports a physical switch change."));
             cameraNotify_ = new QCheckBox(tr("Notify on change"));
             QSettings settings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
@@ -1840,6 +1878,9 @@ QGroupBox *HomeTab::buildDeviceBox() {
             auto *set = new QPushButton(tr("Set"));
             set->setFixedWidth(46);
             auto *rpm = muted(QString());
+            // Keep a single line even while the first reading is pending or the fans spin up.
+            rpm->setWordWrap(false);
+            rpm->setMinimumWidth(rpm->fontMetrics().horizontalAdvance(QStringLiteral("00000 RPM")));
             const QString key = f;
             auto apply = [this, key, edit] {
                 if (!edit->hasAcceptableInput()) { showStatus(tr("Enter an RPM value first"), 4000); return; }
@@ -1934,16 +1975,16 @@ QGroupBox *HomeTab::buildDeviceBox() {
         }
     }
     if (!fans_.isEmpty()) {
-        // Max / Full Speed state lives in the button row below: a status label and
-        // a Disable button swap in for "Max all fans" (same row, no layout change).
-        maxBannerText_ = new QLabel;
-        maxBannerText_->setTextFormat(Qt::RichText);
-        maxBannerText_->hide();
-        maxBannerBtn_ = new QPushButton(tr("Disable max fans"));
-        maxBannerBtn_->setObjectName("btnAccent");
-        maxBannerBtn_->setToolTip("Return every fan to Auto (the EC only resumes its curve when all targets are 0).");
-        connect(maxBannerBtn_, &QPushButton::clicked, this, &HomeTab::exitMaxMode);
-        maxBannerBtn_->hide();
+        maxBannerText_ = new FanModeLabel;
+        auto disableButton = [this](const QString &caption) {
+            auto *button = new QPushButton(caption);
+            button->setObjectName("btnAccent");
+            button->setToolTip("Return every fan to Auto (the EC only resumes its curve when all targets are 0).");
+            connect(button, &QPushButton::clicked, this, &HomeTab::exitMaxMode);
+            return button;
+        };
+        maxBannerBtn_ = disableButton(tr("Disable max fans"));
+        fullSpeedOffBtn_ = disableButton(tr("Disable full speed"));
 
         // Entry point: one click puts every fan at max (and so into the mode above).
         maxAllBtn_ = new QPushButton(tr("Max all fans"));
@@ -1963,11 +2004,15 @@ QGroupBox *HomeTab::buildDeviceBox() {
         }
         auto *mh = new QHBoxLayout;
         mh->setSpacing(6);
-        mh->addWidget(maxBannerText_);
-        mh->addStretch(1);
+        mh->addWidget(maxBannerText_, 1);
         if (curveBtn) mh->addWidget(curveBtn);
-        mh->addWidget(maxAllBtn_);
-        mh->addWidget(maxBannerBtn_);
+        // Reserve the largest translated action, including the accent font, in every mode.
+        fanActions_ = new QStackedWidget;
+        fanActions_->addWidget(maxAllBtn_);
+        fanActions_->addWidget(maxBannerBtn_);
+        fanActions_->addWidget(fullSpeedOffBtn_);
+        fanActions_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        mh->addWidget(fanActions_);
         connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this] {
             refreshFanLock();
         });
@@ -2222,26 +2267,30 @@ void HomeTab::applyDevice(const DeviceSnap &snap) {
 
 void HomeTab::setMaxMode(bool on, bool ecFullSpeed) {
     maxMode_ = on;
-    if (!maxBannerBtn_) return;
-    maxBannerText_->setVisible(on);
-    maxBannerBtn_->setVisible(on);
+    if (!fanActions_) return;
     maxModeEcFullSpeed_ = ecFullSpeed;
     refreshFanLock();
-    if (maxAllBtn_) {
-        maxAllBtn_->setVisible(!on);
-    }
+    auto *disable = ecFullSpeed ? fullSpeedOffBtn_ : maxBannerBtn_;
+    fanActions_->setCurrentWidget(on ? disable : maxAllBtn_);
+    QString message;
     if (on) {
-        maxBannerText_->setText(ecFullSpeed
+        message = ecFullSpeed
             ? tr("<span style='color:%1'><b>EC Full Speed on</b> — all fans at maximum</span>").arg(theme::WARN)
-            : tr("<span style='color:%1'><b>Max fans on</b> — all fans at maximum</span>").arg(theme::WARN));
-        maxBannerBtn_->setText(ecFullSpeed ? tr("Disable full speed") : tr("Disable max fans"));
+            : tr("<span style='color:%1'><b>Max fans on</b> — all fans at maximum</span>").arg(theme::WARN);
+    }
+    if (maxBannerText_->text() != message) {
+        maxBannerText_->setText(message);
+        maxBannerText_->setToolTip(message);
+        maxBannerText_->setAccessibleName(QTextDocumentFragment::fromHtml(message).toPlainText());
+        if (on) disable->setAccessibleDescription(maxBannerText_->accessibleName());
     }
     if (fullSpeed_) fullSpeed_->setEnabled(!on || ecFullSpeed);
 }
 
 void HomeTab::refreshFanLock() {
     const bool unlocked = unlock::Manager::instance().unlocked();
-    if (maxBannerBtn_) maxBannerBtn_->setEnabled(unlocked || maxModeEcFullSpeed_);
+    if (maxBannerBtn_) maxBannerBtn_->setEnabled(unlocked);
+    if (fullSpeedOffBtn_) fullSpeedOffBtn_->setEnabled(unlocked || maxModeEcFullSpeed_);
     if (maxAllBtn_) maxAllBtn_->setEnabled(unlocked);
     const bool editable = unlocked && !maxMode_;
     for (const FanRow &f : std::as_const(fans_)) {

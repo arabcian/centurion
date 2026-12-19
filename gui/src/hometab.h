@@ -21,6 +21,7 @@ class QLabel;
 class QProcess;
 class QPushButton;
 class QSpinBox;
+class QStackedWidget;
 class QTimer;
 
 class SceneEngine;
@@ -255,7 +256,9 @@ private:
     // "Max fans" mode: every fan at its maximum (or EC Full Speed on). The per-fan
     // controls are greyed out behind a banner; one button returns all to Auto.
     QLabel *maxBannerText_ = nullptr;
+    QStackedWidget *fanActions_ = nullptr;
     QPushButton *maxBannerBtn_ = nullptr;
+    QPushButton *fullSpeedOffBtn_ = nullptr;
     QPushButton *maxAllBtn_ = nullptr;
     void refreshFanLock();
     bool maxMode_ = false;
