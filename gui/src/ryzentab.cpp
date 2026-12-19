@@ -396,10 +396,8 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
 
     const bool experimental = theme::experimentalEnabled();
     auto *profBox = box("Profile", "box_purple");
+    // Keep profile management available on every tab, including the monitoring views.
     outer->insertWidget(0,profBox);
-    connect(tabs,&QTabWidget::currentChanged,profBox,[=] {
-        profBox->setVisible(tabs->currentWidget()!=smu && tabs->currentWidget()!=raw);
-    });
     auto *pl = new QHBoxLayout(profBox);
     profileCombo_ = new QComboBox;
     profileCombo_->setToolTip(tr("✓ Saved profile"));
