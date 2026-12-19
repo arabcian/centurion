@@ -48,11 +48,13 @@ private:
     friend struct BatteryHistoryTest;
 #endif
     // An online baseline. Once sec > 0 the last ac_drain row tracks this run.
+    // One uninterrupted stretch on a confirmed charger (same battery, scene, day, awake, same channels).
+    // Net losses are measured from its start, so several sub-threshold steps add up.
     struct Drain {
-        bool open = false;
+        bool open = false, recorded = false;
         qint64 start = 0;      // wall clock, ms
-        double sec = 0, wh = 0, prevWh = -1;
-        int pct = 0, prevPct = -1;
+        double sec = 0, wh = 0, prevWh = -1, baseWh = -1;
+        int pct = 0, prevPct = -1, basePct = -1;
         QString scene;
     };
 

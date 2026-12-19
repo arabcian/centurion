@@ -572,10 +572,13 @@ fn cmd_reset_all(a: &Args) {
         return;
     }
     require_root();
-    let (done, errs) = ops::reset_everything(a.gpu());
-    for d in &done { println!("✓ {d}"); }
-    for e in &errs { eprintln!("✗ {e}"); }
-    if !errs.is_empty() { exit(1); }
+    let r = ops::reset_everything(a.gpu());
+    for d in &r.done { println!("✓ {d}"); }
+    for (k, v) in &r.components {
+        if v != "verified" && v != "unchanged" { eprintln!("· {k}: {}", v.as_str().unwrap_or("?")); }
+    }
+    for e in &r.errs { eprintln!("✗ {e}"); }
+    if !r.ok() { exit(1); }
 }
 
 /// Mirror the root helper's plausible field bounds without replacing its

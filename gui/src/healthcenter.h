@@ -51,6 +51,9 @@ struct Sources {
     QJsonObject flight, flightPrev;       // flight.ring, flight-prev.ring
     QList<QJsonObject> sleeps;            // sleep.log, oldest first
     QJsonObject stores;                   // Centurion's own records by name (see store())
+    /// Read state of a store loaded from disk: "missing", "invalid" or "valid". A store a test or caller
+    /// put into `stores` without an entry here counts as valid.
+    QHash<QString, QString> storeState;
     QJsonObject current;                  // configSnapshot() now
     QJsonObject notes;                    // incident-notes.json "items"
     QHash<QString, QString> commands;     // optional command outputs ("pw-top", "kscreen-doctor", "systemctl:<unit>")
@@ -62,6 +65,8 @@ struct Sources {
 /// keep: smart (smart.json), battery (battery.json), cooling (cooling.json), dgpu (dgpu.json).
 QString storePath(const QString &name);
 QJsonObject loadStore(const QString &name);
+/// Like loadStore, and tells a missing file ("missing") from an unreadable or corrupt one ("invalid").
+QJsonObject loadStore(const QString &name, QString *state);
 /// Atomic, owner-only. Empty = saved, else the reason. Refuses to replace an unreadable existing store.
 QString saveStore(const QString &name, const QJsonObject &o);
 

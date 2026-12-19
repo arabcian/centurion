@@ -629,6 +629,24 @@ int main(int argc, char **argv) {
         const auto onlyPct = hc::report("HC18", s);
         CHECK(onlyPct.tables.first().rows.first().contains("5%"));
         CHECK(!onlyPct.toText().contains("0.00 Wh"));
+
+        // Review 98a6bee, finding 18: the same USB-C record with a missing, a corrupt, a valid empty and a
+        // real-drop battery.json. Only the last two may give a verdict; the first two are never green.
+        hc::Sources u;
+        u.root = root;
+        u.now = now;
+        u.kernel.append(line(now, bootA, 1, "info", "power", "USB-C PD contract"));
+        auto verdict = [&](const QString &state, const QJsonObject &store) {
+            u.stores["battery"] = store;
+            u.storeState["battery"] = state;
+            return hc::report("HC18", u);
+        };
+        const auto missing = verdict("missing", {});
+        CHECK(!has(missing, Level::Ok, "No battery drop") && has(missing, Level::Info, "Not enough data"));
+        const auto corrupt = verdict("invalid", {});
+        CHECK(!has(corrupt, Level::Ok, "No battery drop") && has(corrupt, Level::Unknown, "could not be read"));
+        CHECK(has(verdict("valid", {}), Level::Ok, "No battery drop"));
+        CHECK(has(verdict("valid", QJsonObject{{"ac_drain", QJsonArray{percent}}}), Level::Review, "Battery charge fell"));
     }
 
     // HC17: power-profiles-daemon beside Centurion is a lead (Info), TLP a finding (Review).

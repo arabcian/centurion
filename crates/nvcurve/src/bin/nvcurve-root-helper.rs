@@ -205,14 +205,28 @@ fn op_apply_named_profile(p: &Obj) -> OpResult {
     Ok(msg)
 }
 
+thread_local! {
+    /// Per-component reset outcome, merged into the reply by `run` (the GUI clears only the settings
+    /// whose release was verified).
+    static COMPONENTS: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+}
+
+fn report_result(r: ops::ResetReport) -> OpResult {
+    COMPONENTS.with(|c| *c.borrow_mut() = Some(Value::Object(r.components.clone())));
+    let mut msg = r.done.join("; ");
+    if !r.ok() { return Err(format!("{}{}{}", msg, if msg.is_empty() { "" } else { "\n" }, r.errs.join("; "))); }
+    if msg.is_empty() { msg = "Already at stock.".into(); }
+    Ok(msg)
+}
+
 fn op_reset_gpu_curve(p: &Obj) -> OpResult {
-    let msg = if p.get("origin").and_then(Value::as_str) == Some("trial") {
-        ops::reset_trial_verified(0)?
+    let result = if p.get("origin").and_then(Value::as_str) == Some("trial") {
+        report_result(ops::reset_trial_verified(0))
     } else {
-        ops::reset_gpu_curve_verified(0)?
+        ops::reset_gpu_curve_verified(0)
     };
     refresh_result(RESET_RESULT, p);
-    Ok(msg)
+    result
 }
 
 fn op_set_vram_memlock(p: &Obj) -> OpResult {
@@ -248,12 +262,9 @@ fn op_reset_gpu_clocklock(_: &Obj) -> OpResult {
 }
 
 fn op_reset_all(p: &Obj) -> OpResult {
-    let (done, errs) = ops::reset_everything(0);
+    let report = ops::reset_everything(0);
     refresh_result(RESET_RESULT, p);
-    let mut msg = done.join("\n");
-    if !errs.is_empty() { return Err(format!("{}{}{}", msg, if msg.is_empty() { "" } else { "\n" }, errs.join("; "))); }
-    if msg.is_empty() { msg = "Already at stock.".into(); }
-    Ok(msg)
+    report_result(report)
 }
 
 fn op_set_powermizer(p: &Obj) -> OpResult {
@@ -432,7 +443,10 @@ fn run() -> Value {
             return json!({"ok": false, "calibrating": true, "error": format!("calibration (pid {pid}) started while waiting for GPU lock")});
         }
     }
-    match handler(obj) {
+    COMPONENTS.with(|c| *c.borrow_mut() = None);
+    let result = handler(obj);
+    let components = COMPONENTS.with(|c| c.borrow_mut().take());
+    let mut reply = match result {
         Ok(m) => {
             // Curve journal (Health → Curve stability): which curve is in effect from now on.
             match op {
@@ -450,7 +464,9 @@ fn run() -> Value {
             json!({"ok": true, "message": m})
         }
         Err(e) => json!({"ok": false, "error": e}),
-    }
+    };
+    if let Some(c) = components { reply["components"] = c; }
+    reply
 }
 
 fn main() {

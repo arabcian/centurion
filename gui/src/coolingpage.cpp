@@ -35,6 +35,8 @@
 static constexpr int FAN_WAIT_S = 5;
 static constexpr int FAN_SPIN_S = 30;
 static constexpr int FAN_TICK_MS = 2000;
+// After the maximum is requested, the hardware must report every target at maximum within this time.
+static constexpr int FAN_CONFIRM_S = 10;
 
 static QString toolPath() {
     const QString p = QStandardPaths::findExecutable(QStringLiteral("centurion-cooltest"));
@@ -128,17 +130,21 @@ QString CoolingPage::verdictText(const QJsonObject &a, double limitC) {
 QString CoolingPage::fanMaxText(const QJsonObject &r, bool *warn) {
     if (warn) *warn = false;
     if (!r.value(QStringLiteral("ok")).toBool()) return r.value(QStringLiteral("error")).toString(tr("The fan test failed."));
+    // Peaks and drops are keyed by fan identity; fans are numbered in identity order.
+    const QJsonObject peaks = r.value(QStringLiteral("peaks")).toObject();
+    const QStringList ids = peaks.keys();
     QStringList rpm;
-    for (const QJsonValue &v : r.value(QStringLiteral("peaks")).toArray()) rpm << tr("%1 rpm").arg(qRound(v.toDouble()));
+    for (const QString &id : ids) rpm << tr("%1 rpm").arg(qRound(peaks.value(id).toDouble()));
     const QString head = tr("Peak speed at maximum: %1.").arg(rpm.join(QStringLiteral(" · ")));
     if (r.value(QStringLiteral("baseline")).toBool())
         return head + QLatin1Char(' ') + tr("Saved as the baseline for these firmware settings. Run the test again after cleaning to compare.");
     if (warn) *warn = r.value(QStringLiteral("warn")).toBool();
     const double limit = r.value(QStringLiteral("warn_pct")).toDouble(8);
-    const QJsonArray drops = r.value(QStringLiteral("drops_pct")).toArray();
+    const QJsonObject drops = r.value(QStringLiteral("drops_pct")).toObject();
     QStringList low;
-    for (int i = 0; i < drops.size(); ++i)
-        if (drops.at(i).toDouble() >= limit) low << tr("fan %1 peaks %2 % under its baseline").arg(i + 1).arg(qRound(drops.at(i).toDouble()));
+    for (int i = 0; i < ids.size(); ++i)
+        if (drops.value(ids.at(i)).toDouble() >= limit)
+            low << tr("fan %1 peaks %2 % under its baseline").arg(i + 1).arg(qRound(drops.value(ids.at(i)).toDouble()));
     if (low.isEmpty()) return head + QLatin1Char(' ') + tr("No fan peaks more than %1 % under its baseline.").arg(qRound(limit));
     return head + QLatin1Char(' ')
            + tr("Weaker than the baseline: %1. Dust in that fan or a blocked air path is the usual cause: clean the vents and the fan, then repeat the test.")
@@ -531,48 +537,82 @@ void CoolingPage::fanMaxStart() {
             tr("All fans will run at maximum speed for %1 seconds, so they will be loud. Afterwards they go back to their Home-tab setting. "
                "The peak speed of each fan is compared with its baseline.").arg(FAN_SPIN_S)) != QMessageBox::Yes)
         return;
+    fanTesting_ = true;  // blocks a second start while the context key is read
+    operations::notifyChanged();
+    verdict_->setVisible(false);
+    setRunning(true);
+    // The result belongs to the settings the test starts under; the tool refuses it if they change.
+    tool({QStringLiteral("status")}, [this](const QJsonObject &s) {
+        fanKey_ = s.value(QStringLiteral("key")).toString();
+        if (fanKey_.isEmpty()) {
+            fanTesting_ = false;
+            operations::notifyChanged();
+            setRunning(false);
+            showVerdict(tr("The current settings could not be read; the fan test was not started."), theme::WARN);
+            return;
+        }
+        fanBegin();
+    });
+}
+
+void CoolingPage::fanBegin() {
     fanPrev_ = fans_.targets();
     fanPrevMax_ = fans_.maxMode();
     fanPeaks_.clear();
-    fanTesting_ = true;
-    operations::notifyChanged();
+    fanFailure_.clear();
+    fanConfirmedAt_ = -1;
     fanMaxed_ = false;
     fanReading_ = false;
-    verdict_->setVisible(false);
-    setRunning(true);
     bar_->setRange(0, FAN_WAIT_S + FAN_SPIN_S);
     fanClock_.start();
     fanTimer_->start();
     fanTick();
 }
 
-// Every FAN_TICK_MS: the fans are read (the reading is the tool's, as the user); after FAN_WAIT_S the fans go
-// to maximum; the peaks are the highest readings from then on, until FAN_WAIT_S + FAN_SPIN_S.
+// Every FAN_TICK_MS: the fans are read (the reading is the tool's, as the user); after FAN_WAIT_S the fans are
+// asked to go to maximum. Peaks count only once the targets read back at maximum, for FAN_SPIN_S from then on.
+// A refused request or no confirmation within FAN_CONFIRM_S ends the test without a reference.
 void CoolingPage::fanTick() {
     const int el = int(fanClock_.elapsed() / 1000);
-    bar_->setValue(el);
-    bar_->setFormat(tr("%1 / %2 s").arg(el).arg(FAN_WAIT_S + FAN_SPIN_S));
-    if (el >= FAN_WAIT_S + FAN_SPIN_S) { fanStop(false); return; }
+    const int end = fanConfirmedAt_ >= 0 ? fanConfirmedAt_ + FAN_SPIN_S : FAN_WAIT_S + FAN_SPIN_S;
+    bar_->setRange(0, end);
+    bar_->setValue(qMin(el, end));
+    bar_->setFormat(tr("%1 / %2 s").arg(el).arg(end));
+    if (fanConfirmedAt_ >= 0 && el >= end) { fanStop(false); return; }
     if (el >= FAN_WAIT_S && !fanMaxed_) {
         fanMaxed_ = true;
-        if (!fanPrevMax_) fans_.allMax();  // Home's own path: the same writes as "Max all fans"
+        // Home's own path: the same writes as "Max all fans".
+        if (!fanPrevMax_ && !(fans_.allMax && fans_.allMax())) {
+            fanFailure_ = tr("The fans could not be set to maximum (the fan controls are locked or the request was refused). No reference was stored.");
+            fanStop(false);
+            return;
+        }
+    }
+    if (fanMaxed_ && fanConfirmedAt_ < 0) {
+        if (!fans_.busy() && fans_.allAtMax && fans_.allAtMax()) fanConfirmedAt_ = el;
+        else if (el >= FAN_WAIT_S + FAN_CONFIRM_S) {
+            fanFailure_ = tr("The fans did not reach their maximum target within %1 s (a write was delayed or refused). No reference was stored.").arg(FAN_CONFIRM_S);
+            fanStop(false);
+            return;
+        }
     }
     if (fanReading_) return;
     fanReading_ = true;
-    tool({QStringLiteral("fans")}, [this, el](const QJsonObject &o) {
+    const bool counts = fanConfirmedAt_ >= 0;  // a reading requested before the confirmation never counts
+    tool({QStringLiteral("fans")}, [this, counts](const QJsonObject &o) {
         fanReading_ = false;
         const QJsonArray a = o.value(QStringLiteral("fans")).toArray();
         if (!fanTesting_ || a.isEmpty()) return;
         QStringList rpm;
-        for (int i = 0; i < a.size(); ++i) {
-            const double v = a.at(i).toDouble();
-            rpm << QString::number(qRound(v));
-            if (el < FAN_WAIT_S) continue;
-            if (fanPeaks_.size() <= i) fanPeaks_.resize(i + 1);
-            fanPeaks_[i] = qMax(fanPeaks_[i], v);
+        for (const QJsonValue &v : a) {
+            const QJsonObject f = v.toObject();
+            const QString id = f.value(QStringLiteral("id")).toString();
+            const double r = f.value(QStringLiteral("rpm")).toDouble();
+            rpm << QString::number(qRound(r));
+            if (counts && !id.isEmpty()) fanPeaks_[id] = qMax(fanPeaks_.value(id), r);
         }
         const QString list = rpm.join(QStringLiteral(" · "));
-        live_->setText(el < FAN_WAIT_S ? tr("Fans before the test: %1 rpm").arg(list) : tr("Fans at maximum: %1 rpm").arg(list));
+        live_->setText(!counts ? tr("Fans before the test: %1 rpm").arg(list) : tr("Fans at maximum: %1 rpm").arg(list));
     });
 }
 
@@ -600,10 +640,12 @@ void CoolingPage::fanStop(bool aborted) {
             else show(tr("The fan test was stopped."), theme::WARN);
             return;
         }
+        if (!fanFailure_.isEmpty()) { show(fanFailure_, theme::WARN); return; }
         if (fanPeaks_.isEmpty()) { show(tr("No fan speed was read during the test."), theme::WARN); return; }
-        QStringList peaks;
-        for (double v : fanPeaks_) peaks << QString::number(qRound(v));
-        tool({QStringLiteral("fanmax"), QStringLiteral("--peaks"), peaks.join(QLatin1Char(','))}, [show](const QJsonObject &o) {
+        QJsonObject peaks;
+        for (auto it = fanPeaks_.cbegin(); it != fanPeaks_.cend(); ++it) peaks.insert(it.key(), qRound(it.value()));
+        tool({QStringLiteral("fanmax"), QStringLiteral("--key"), fanKey_, QStringLiteral("--peaks-json"),
+              QString::fromUtf8(QJsonDocument(peaks).toJson(QJsonDocument::Compact))}, [show](const QJsonObject &o) {
             bool warn = false;
             const QString text = fanMaxText(o, &warn);
             show(text, !o.value(QStringLiteral("ok")).toBool() ? theme::WARN : warn ? theme::DANGER : theme::OK);

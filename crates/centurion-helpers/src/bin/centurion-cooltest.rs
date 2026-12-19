@@ -5,9 +5,11 @@
 //!   centurion-cooltest run [--seconds N]    JSON lines: {"phase", ...} progress, then {"ok", "run", "assessment"}
 //!   centurion-cooltest baseline             make the newest clean run of the current settings the baseline
 //!   centurion-cooltest forget               drop every stored run and fan-test result of the current settings
-//!   centurion-cooltest fans                 {"ok", "fans": [rpm per fan]} - a read of the fans now
-//!   centurion-cooltest fanmax --peaks A,B   the fan test's peak rpm per fan: the first one under the current
-//!                                           settings is the baseline, later ones are compared with it
+//!   centurion-cooltest fans                 {"ok", "fans": [{"id", "rpm"}]} - a read of the fans now
+//!   centurion-cooltest fanmax --key K --peaks-json '{"id": rpm, ...}'
+//!                                           the fan test's peak rpm per fan identity; K is the context key
+//!                                           from `status` when the test started (a different key now: nothing
+//!                                           is stored). The first test under a key is its baseline.
 //!
 //! `run` loads every CPU thread with a fixed, light-weight floating-point loop (about four minutes by
 //! default), samples die temperature, fans and clock every 2 s, and stores the steady-state result.
@@ -16,7 +18,7 @@
 //! has the root rights for it; this tool only reads the fans and judges the peaks it is given.
 //! How runs are compared (firmware settings, pinned die, noise): see the `cooling` module.
 
-use centurion_helpers::cooling::{self as cool, Context, Sample};
+use centurion_helpers::cooling::{self as cool, Context, Fan, LoadEnd, LoadProbe, Sample};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -57,7 +59,11 @@ fn burn(stop: &AtomicBool) {
 fn status() -> Value {
     let ctx = cool::capture_context();
     let key = ctx.key();
-    let runs = cool::load_runs(&cool::store_path());
+    let runs = match cool::load_runs(&cool::store_path()) {
+        Ok(r) => r,
+        Err(e) => return json!({"ok": false, "store_error": true, "error": format!("the cooling history cannot be read: {e}"),
+                                "context": ctx.to_json(), "key": key, "limit_c": ctx.limit_c()}),
+    };
     let mine: Vec<&Value> = runs.iter().filter(|r| r["key"] == key.as_str()).collect();
     // Runs under other settings are kept but never compared; listed so they do not look lost.
     let now_ctx = ctx.to_json();
@@ -69,7 +75,7 @@ fn status() -> Value {
     let mut v = json!({
         "ok": true, "context": ctx.to_json(), "key": key, "limit_c": ctx.limit_c(),
         "has_sensor": centurion_helpers::bench::cpu_temp_c().is_some(),
-        "fans": cool::fans_rpm().len(),
+        "fans": cool::fans().len(),
         "baseline": cool::baseline_for(&runs, &key), "runs": mine, "others": others, "total_runs": runs.len(),
     });
     if let Some((last, a)) = cool::latest_assessment(&runs, &key, ctx.limit_c()) {
@@ -87,8 +93,13 @@ fn run(seconds: u64) -> Value {
         return json!({"ok": false, "error": "no CPU temperature sensor found (k10temp / zenpower / coretemp)"});
     }
     let ctx: Context = cool::capture_context();
+    let key = ctx.key();
     let limit = ctx.limit_c();
     let abort_at = ctx.abort_c();
+    // Refuse before the load when the history cannot be written over safely.
+    if let Err(e) = cool::load_runs(&cool::store_path()) {
+        return json!({"ok": false, "error": format!("the cooling history cannot be read, so no test was started: {e}")});
+    }
 
     // Low priority: the desktop stays usable while every thread is busy.
     unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 10); }
@@ -97,31 +108,45 @@ fn run(seconds: u64) -> Value {
 
     emit(&json!({"phase": "cooldown", "total": COOLDOWN_MAX.as_secs()}));
     let (start, _) = centurion_helpers::bench::thermal_gate(COOLDOWN_TARGET_C, COOLDOWN_MAX);
-    let start_temp = start.or_else(centurion_helpers::bench::cpu_temp_c).unwrap_or(0.0);
+    // A valid starting temperature is required: without it the warm-start check compares against 0 °C.
+    let Some(start_temp) = start.or_else(centurion_helpers::bench::cpu_temp_c) else {
+        return json!({"ok": false, "error": "the CPU temperature sensor stopped answering before the load; no test was run"});
+    };
 
-    let stop = AtomicBool::new(false);
-    let mut samples: Vec<Sample> = Vec::new();
-    let mut aborted: Option<f64> = None;
-    std::thread::scope(|s| {
-        for _ in 0..ctx.threads { s.spawn(|| burn(&stop)); }
-        let t0 = Instant::now();
-        let total = Duration::from_secs(seconds);
-        while t0.elapsed() < total {
-            std::thread::sleep(SAMPLE_EVERY);
-            let t = t0.elapsed().as_secs_f64();
-            let Some(temp) = centurion_helpers::bench::cpu_temp_c() else { continue };
-            let fans = cool::fans_rpm();
-            let fan = fans.iter().copied().reduce(f64::max);
-            let mhz = cool::avg_mhz();
-            samples.push(Sample { t, temp, fan, fans, mhz });
-            emit(&json!({"phase": "load", "elapsed": t, "total": seconds, "temp": temp, "fan": fan, "mhz": mhz, "start_temp": start_temp}));
-            if temp >= abort_at { aborted = Some(temp); break; }
+    struct Live { t0: Instant, start_temp: f64, seconds: u64 }
+    impl LoadProbe for Live {
+        fn elapsed(&self) -> f64 { self.t0.elapsed().as_secs_f64() }
+        fn wait(&mut self) { std::thread::sleep(SAMPLE_EVERY); }
+        fn temp(&mut self) -> Option<f64> { centurion_helpers::bench::cpu_temp_c() }
+        fn fans(&mut self) -> Vec<Fan> { cool::fans() }
+        fn mhz(&mut self) -> Option<f64> { cool::avg_mhz() }
+        fn key(&mut self) -> String { cool::capture_context().key() }
+        fn progress(&mut self, s: &Sample) {
+            emit(&json!({"phase": "load", "elapsed": s.t, "total": self.seconds, "temp": s.temp, "fan": s.fan, "mhz": s.mhz,
+                         "start_temp": self.start_temp}));
         }
-        stop.store(true, Ordering::Relaxed);
+    }
+    let stop = AtomicBool::new(false);
+    let (samples, end) = std::thread::scope(|s| {
+        for _ in 0..ctx.threads { s.spawn(|| burn(&stop)); }
+        let mut probe = Live { t0: Instant::now(), start_temp, seconds };
+        let out = cool::sample_load(&mut probe, seconds as f64, abort_at, &key);
+        stop.store(true, Ordering::Relaxed);  // the scope joins the load threads before returning
+        out
     });
 
-    if let Some(t) = aborted {
-        return json!({"ok": false, "error": format!("stopped for safety: the CPU reached {t:.0} °C (the limit for this test is {abort_at:.0} °C, firmware target {limit:.0} °C)")});
+    match end {
+        LoadEnd::Completed => {}
+        LoadEnd::TooHot(t) => return json!({"ok": false, "error": format!("stopped for safety: the CPU reached {t:.0} °C (the limit for this test is {abort_at:.0} °C, firmware target {limit:.0} °C)")}),
+        LoadEnd::SensorLost(t) => return json!({"ok": false, "error": format!("the CPU temperature sensor stopped answering after {t:.0} s; the load was stopped and nothing was stored")}),
+        LoadEnd::ContextChanged(_, _) => {
+            let diff = cool::context_diff(&ctx.to_json(), &cool::capture_context().to_json());
+            return json!({"ok": false, "context_changed": diff,
+                          "error": "the power source, power profile or a firmware limit changed during the test; the result is not comparable and was not stored"});
+        }
+    }
+    if !cool::coverage_ok(&samples, seconds as f64, SAMPLE_EVERY.as_secs_f64()) {
+        return json!({"ok": false, "error": "too few temperature samples covered the test; nothing was stored"});
     }
     let Some(m) = cool::summarise(&samples, start_temp) else {
         return json!({"ok": false, "error": "no temperature samples were collected"});
@@ -130,26 +155,39 @@ fn run(seconds: u64) -> Value {
     let noisy = busy >= NOISY_BUSY_CPUS;
 
     let path = cool::store_path();
-    let mut runs = cool::load_runs(&path);
+    let _lock = match cool::lock_store(&path) { Ok(l) => l, Err(e) => return json!({"ok": false, "error": e}) };
+    // The settings are checked once more right before the result is stored.
+    if cool::capture_context().key() != key {
+        return json!({"ok": false, "error": "the settings changed at the end of the test; the result is not comparable and was not stored"});
+    }
+    let mut runs = match cool::load_runs(&path) {
+        Ok(r) => r,
+        Err(e) => return json!({"ok": false, "error": format!("the test finished but the cooling history cannot be read, so it was not overwritten: {e}")}),
+    };
     let mut r = cool::run_json(now_epoch(), &ctx, &m, noisy, seconds);
     r["other_busy_cpus"] = json!((busy * 10.0).round() / 10.0);
     r["fans"] = json!(cool::fan_means(cool::steady_window(&samples)));
     r["limit_secs"] = json!((cool::secs_at_limit(&samples, limit) * 10.0).round() / 10.0);
-    cool::add_run(&mut runs, r.clone());
+    let stored = match cool::add_run(&mut runs, r) {
+        Ok(stored) => stored,
+        Err(e) => return json!({"ok": false, "error": e}),
+    };
     if let Err(e) = cool::save_runs(&path, &runs) {
         return json!({"ok": false, "error": format!("the test finished but its result could not be saved: {e}")});
     }
-    let stored = runs.last().cloned().unwrap_or(r);
     let mut out = json!({"ok": true, "run": stored, "limit_c": limit});
-    if let Some((_, a)) = cool::latest_assessment(&runs, &ctx.key(), limit) { out["assessment"] = cool::assessment_json(&a); }
+    if let Some((_, a)) = cool::latest_assessment(&runs, &key, limit) { out["assessment"] = cool::assessment_json(&a); }
     out
 }
 
 fn edit_store(f: impl FnOnce(&mut Vec<Value>, &str) -> Result<(), String>) -> Value {
     let key = cool::capture_context().key();
     let path = cool::store_path();
-    let mut runs = cool::load_runs(&path);
-    match f(&mut runs, &key).and_then(|_| cool::save_runs(&path, &runs)) {
+    let result = cool::lock_store(&path).and_then(|_lock| {
+        let mut runs = cool::load_runs(&path)?;
+        f(&mut runs, &key).and_then(|_| cool::save_runs(&path, &runs))
+    });
+    match result {
         Ok(()) => json!({"ok": true}),
         Err(e) => json!({"ok": false, "error": e}),
     }
@@ -158,39 +196,58 @@ fn edit_store(f: impl FnOnce(&mut Vec<Value>, &str) -> Result<(), String>) -> Va
 fn forget() -> Value {
     let key = cool::capture_context().key();
     let (path, fan_path) = (cool::store_path(), cool::fanmax_path());
-    let mut runs = cool::load_runs(&path);
-    cool::forget(&mut runs, &key);
-    let mut peaks = cool::load_fanmax(&fan_path);
-    if let Some(o) = peaks.as_object_mut() { o.remove(&key); }
-    match cool::save_runs(&path, &runs).and_then(|_| cool::save_fanmax(&fan_path, &peaks)) {
+    let result = cool::lock_store(&path).and_then(|_lock| {
+        let mut runs = cool::load_runs(&path)?;
+        let mut peaks = cool::load_fanmax(&fan_path)?;
+        cool::forget(&mut runs, &key);
+        if let Some(o) = peaks.as_object_mut() { o.remove(&key); }
+        cool::save_runs(&path, &runs).and_then(|_| cool::save_fanmax(&fan_path, &peaks))
+    });
+    match result {
         Ok(()) => json!({"ok": true}),
         Err(e) => json!({"ok": false, "error": e}),
     }
 }
 
-fn fans() -> Value { json!({"ok": true, "fans": cool::fans_rpm()}) }
+fn fans() -> Value {
+    json!({"ok": true, "fans": cool::fans().into_iter().map(|f| json!({"id": f.id, "rpm": f.rpm})).collect::<Vec<_>>()})
+}
 
-/// The fan test's peaks against the baseline of the current settings (the first test under them becomes it).
+/// The fan test's peaks against the baseline of the settings the test started under (the first test under
+/// them becomes it). Peaks are keyed by fan identity (see `fans`).
 fn fanmax(args: &[String]) -> Value {
-    let peaks: Result<Vec<f64>, _> = args.iter().position(|a| a == "--peaks")
-        .and_then(|i| args.get(i + 1))
-        .map_or(Err(()), |s| s.split(',').map(|p| p.trim().parse::<f64>().map_err(|_| ())).collect());
-    let Ok(peaks) = peaks else { return json!({"ok": false, "error": "usage: fanmax --peaks RPM[,RPM...]"}) };
+    let arg = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
+    let usage = json!({"ok": false, "error": "usage: fanmax --key KEY --peaks-json '{\"fan id\": rpm, ...}'"});
+    let (Some(key), Some(raw)) = (arg("--key"), arg("--peaks-json")) else { return usage };
+    let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(raw) else { return usage };
+    let peaks: Option<std::collections::BTreeMap<String, f64>> = obj.iter().map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect();
+    let Some(peaks) = peaks else { return usage };
     if peaks.is_empty() { return json!({"ok": false, "error": "no fan speeds were measured"}); }
-    let key = cool::capture_context().key();
     let path = cool::fanmax_path();
-    let mut store = cool::load_fanmax(&path);
-    let Some(base) = cool::fan_peak_baseline(&store, &key) else {
-        store[&key] = json!({"t": now_epoch(), "peaks": peaks});
-        return match cool::save_fanmax(&path, &store) {
-            Ok(()) => json!({"ok": true, "baseline": true, "peaks": peaks}),
-            Err(e) => json!({"ok": false, "error": e}),
-        };
+    let _lock = match cool::lock_store(&path) { Ok(l) => l, Err(e) => return json!({"ok": false, "error": e}) };
+    if cool::capture_context().key() != *key {
+        return json!({"ok": false, "error": "the power source, power profile or a firmware limit changed during the fan test; nothing was stored"});
+    }
+    let mut store = match cool::load_fanmax(&path) {
+        Ok(s) => s,
+        Err(e) => return json!({"ok": false, "error": format!("the fan test history cannot be read, so it was not overwritten: {e}")}),
+    };
+    let base = match cool::fan_peak_baseline(&store, key) {
+        cool::PeakBaseline::Fans(b) => b,
+        // No baseline, or one from before fans had identities (which number was which fan is unknown):
+        // this test becomes the baseline and nothing is compared.
+        b => {
+            store[key.as_str()] = json!({"t": now_epoch(), "peaks": peaks});
+            return match cool::save_fanmax(&path, &store) {
+                Ok(()) => json!({"ok": true, "baseline": true, "replaced_legacy": b == cool::PeakBaseline::Legacy, "peaks": peaks}),
+                Err(e) => json!({"ok": false, "error": e}),
+            };
+        }
     };
     match cool::check_fan_peaks(&base, &peaks) {
         Some(c) => json!({"ok": true, "baseline": false, "peaks": peaks, "base_peaks": base, "drops_pct": c.drops_pct, "warn": c.warn,
                           "warn_pct": cool::FAN_PEAK_WARN_PCT}),
-        None => json!({"ok": false, "error": "the number of fans differs from the baseline; press \"Forget results for these settings\" to start over"}),
+        None => json!({"ok": false, "error": "the fans differ from the baseline; press \"Forget results for these settings\" to start over"}),
     }
 }
 
@@ -213,7 +270,7 @@ fn main() {
         Some("fans") => fans(),
         Some("fanmax") => fanmax(&args),
         _ => {
-            eprintln!("usage: centurion-cooltest status | run [--seconds N] | baseline | forget | fans | fanmax --peaks RPM[,RPM...]");
+            eprintln!("usage: centurion-cooltest status | run [--seconds N] | baseline | forget | fans | fanmax --key KEY --peaks-json JSON");
             std::process::exit(2);
         }
     };

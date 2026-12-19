@@ -1369,6 +1369,32 @@ struct BatteryHistoryTest {
         reading("71", "70830000");
         CHECK(records().size() == 4 && records().last().toObject()["wh"] == 0.1);
 
+        // Review 98a6bee, finding 16: sub-threshold steps add up from the start of the stretch.
+        auto stretch = [&](const char *scene, QByteArray capacity, QByteArray energy) {
+            put("../centurion/scene.json", QByteArray("{\"active\":\"") + scene + "\"}");
+            reading(capacity, energy);  // same values, new scene: a fresh stretch, no loss
+        };
+        stretch("Small", "71", "70830000");
+        for (int i = 1; i <= 10; ++i) reading("71", QByteArray::number(70830000 - 9000 * i));
+        CHECK(records().size() == 5 && records().last().toObject()["wh"] == 0.09 && records().last().toObject()["scene"] == "Small");
+        stretch("Control", "71", "70740000");
+        for (int i = 1; i <= 10; ++i) reading("71", QByteArray::number(70740000 - 10000 * i));
+        CHECK(records().size() == 6 && records().last().toObject()["wh"] == 0.1);
+        // Oscillation around a level is noise, not a loss.
+        stretch("Noise", "71", "70640000");
+        for (int i = 1; i <= 10; ++i) reading("71", QByteArray::number(i % 2 ? 70645000 : 70640000));
+        CHECK(records().size() == 6);
+        // Finding 17: a percent drop the energy counter contradicts is suspect until the next reading confirms it.
+        stretch("Mixed", "80", "60000000");
+        reading("79", "60001000");
+        CHECK(records().size() == 6);
+        reading("79", "59990000");
+        CHECK(records().size() == 7 && records().last().toObject()["pct"] == 1);
+        stretch("Rebound", "80", "60000000");
+        reading("79", "60000000");
+        reading("80", "60000000");
+        CHECK(records().size() == 7);
+
         // Late discovery, disappearance and a different canonical PCI path.
         CHECK(!page.usage_);
         for (const auto *name : {"gpu0", "gpu1"}) {

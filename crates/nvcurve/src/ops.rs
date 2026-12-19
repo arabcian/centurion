@@ -191,91 +191,160 @@ pub fn reset_gpu_curve_verified(gpu_index: usize) -> Result<String, String> {
     }
 }
 
-/// What a profile changes besides the curve and the core cap, put back: the NVML memory offset (P0, what
-/// profiles set), the VRAM clock lock and the power limit (to NVML's default). Every step is attempted;
-/// returns (done, errors). PowerMizer and the other P-states are not a profile's doing and stay.
-fn reset_profile_extras(idx: u32) -> (Vec<String>, Vec<String>) {
-    let (mut done, mut errs) = (Vec::new(), Vec::new());
-    match limits::get_clock_offsets(idx).mem_offset_mhz {
-        Some(0) => {}
-        Some(cur) => match limits::set_clock_offsets(None, Some(0), idx) {
-            Ok(()) => match limits::get_clock_offsets(idx).mem_offset_mhz {
-                Some(0) => done.push(format!("memory offset {cur:+} MHz → 0")),
-                now => errs.push(format!("memory offset read-back {now:?} after reset, expected 0")),
-            },
-            Err(e) => errs.push(format!("memory offset: {e}")),
+/// Hardware steps of the stock resets. A trait so the order and the per-step classification can be
+/// tested without a GPU; `Nv` is the only production implementation.
+pub trait ResetHw {
+    fn identity(&self) -> Result<(), String>;
+    fn curve(&self) -> Result<String, String>;
+    fn mem_offset(&self) -> Option<i32>;
+    fn set_mem_offset_zero(&self) -> Result<(), String>;
+    fn all_clock_offsets(&self) -> Result<Vec<String>, String>;
+    fn release_mem_lock(&self) -> Result<(), String>;
+    /// (current, default) in W.
+    fn power_limit(&self) -> Result<(u32, Option<u32>), String>;
+    fn set_power_limit(&self, watts: u32) -> Result<(), String>;
+    fn power_mizer(&self) -> Result<limits::PowerMizer, String>;
+    fn set_power_mizer_auto(&self) -> Result<(), String>;
+}
+
+struct Nv(usize);
+impl ResetHw for Nv {
+    fn identity(&self) -> Result<(), String> { gpu::require_single_profile_target(self.0) }
+    fn curve(&self) -> Result<String, String> { reset_gpu_curve_verified(self.0) }
+    fn mem_offset(&self) -> Option<i32> { limits::get_clock_offsets(self.0 as u32).mem_offset_mhz }
+    fn set_mem_offset_zero(&self) -> Result<(), String> { limits::set_clock_offsets(None, Some(0), self.0 as u32) }
+    fn all_clock_offsets(&self) -> Result<Vec<String>, String> { limits::reset_all_clock_offsets(self.0 as u32) }
+    fn release_mem_lock(&self) -> Result<(), String> { limits::reset_mem_locked_clocks(self.0 as u32) }
+    fn power_limit(&self) -> Result<(u32, Option<u32>), String> {
+        let pl = limits::try_power_limit(self.0 as u32)?;
+        Ok((pl.power_limit_w.ok_or("power limit missing")?, pl.default_power_limit_w))
+    }
+    fn set_power_limit(&self, watts: u32) -> Result<(), String> { limits::set_power_limit(watts, self.0 as u32) }
+    fn power_mizer(&self) -> Result<limits::PowerMizer, String> { limits::get_power_mizer(self.0 as u32) }
+    fn set_power_mizer_auto(&self) -> Result<(), String> { limits::set_power_mizer(self.0 as u32, "auto") }
+}
+
+fn unsupported(e: &str) -> bool { e.contains("Not Supported") || e.contains("not found") }
+
+/// Outcome of a stock reset. `components` maps each step to one of
+/// verified | unchanged | unsupported | unreadable | failed | skipped, so the GUI can tell a released
+/// lock from one that is still active and never shows full success for an unverified step.
+#[derive(Debug, Default)]
+pub struct ResetReport {
+    pub done: Vec<String>,
+    pub errs: Vec<String>,
+    pub components: Map<String, Value>,
+}
+impl ResetReport {
+    fn set(&mut self, key: &str, status: &str) { self.components.insert(key.into(), json!(status)); }
+    pub fn ok(&self) -> bool { self.errs.is_empty() }
+}
+
+fn reset_mem_lock(hw: &dyn ResetHw, r: &mut ResetReport) {
+    match hw.release_mem_lock() {
+        Ok(()) => { r.done.push("memory clock lock released".into()); r.set("mem_lock", "verified"); }
+        Err(e) if unsupported(&e) => r.set("mem_lock", "unsupported"),
+        Err(e) => { r.errs.push(format!("memory clock lock: {e}")); r.set("mem_lock", "failed"); }
+    }
+}
+
+fn reset_power_limit(hw: &dyn ResetHw, r: &mut ResetReport) {
+    match hw.power_limit() {
+        Err(e) if unsupported(&e) => r.set("power_limit", "unsupported"),
+        Err(e) => { r.errs.push(format!("power limit could not be read: {e}")); r.set("power_limit", "unreadable"); }
+        Ok((_, None)) => { r.errs.push("default power limit could not be read; not reset".into()); r.set("power_limit", "unreadable"); }
+        Ok((cur, Some(def))) if cur == def => r.set("power_limit", "unchanged"),
+        Ok((cur, Some(def))) => match hw.set_power_limit(def).and_then(|()| hw.power_limit()) {
+            Ok((now, _)) if now == def => { r.done.push(format!("power limit {cur} W → {def} W (default)")); r.set("power_limit", "verified"); }
+            Ok((now, _)) => { r.errs.push(format!("power limit read-back {now} W after reset, expected {def} W")); r.set("power_limit", "failed"); }
+            Err(e) => { r.errs.push(format!("power limit: {e}")); r.set("power_limit", "failed"); }
         },
-        None => errs.push("memory offset could not be read; not reset".into()),
     }
-    match limits::reset_mem_locked_clocks(idx) {
-        Ok(()) => done.push("memory clock lock released".into()),
-        Err(e) if e.contains("Not Supported") || e.contains("not found") => {}
-        Err(e) => errs.push(format!("memory clock lock: {e}")),
+}
+
+/// What a profile changes besides the curve and the core cap, put back: the NVML memory offset (P0, what
+/// profiles set), the VRAM clock lock and the power limit (to NVML's default). Every step is attempted.
+/// PowerMizer and the other P-states are not a profile's doing and stay.
+fn reset_profile_extras(hw: &dyn ResetHw, r: &mut ResetReport) {
+    match hw.mem_offset() {
+        Some(0) => r.set("mem_offset", "unchanged"),
+        Some(cur) => match hw.set_mem_offset_zero() {
+            Ok(()) => match hw.mem_offset() {
+                Some(0) => { r.done.push(format!("memory offset {cur:+} MHz → 0")); r.set("mem_offset", "verified"); }
+                now => { r.errs.push(format!("memory offset read-back {now:?} after reset, expected 0")); r.set("mem_offset", "failed"); }
+            },
+            Err(e) => { r.errs.push(format!("memory offset: {e}")); r.set("mem_offset", "failed"); }
+        },
+        None => { r.errs.push("memory offset could not be read; not reset".into()); r.set("mem_offset", "unreadable"); }
     }
-    let pl = limits::get_power_limit(idx);
-    if let (Some(cur), Some(def)) = (pl.power_limit_w, pl.default_power_limit_w) {
-        if cur != def {
-            match limits::set_power_limit(def, idx) {
-                Ok(()) => done.push(format!("power limit {cur} W → {def} W (default)")),
-                Err(e) => errs.push(format!("power limit: {e}")),
-            }
-        }
-    }
-    (done, errs)
+    reset_mem_lock(hw, r);
+    reset_power_limit(hw, r);
 }
 
 /// End of a trial apply ("reverts to stock in N s"): the curve and core cap (`reset_gpu_curve_verified`)
 /// AND what the profile set around them. The extras are attempted even if the curve reset failed.
-pub fn reset_trial_verified(gpu_index: usize) -> Result<String, String> {
-    gpu::require_single_profile_target(gpu_index)?;
-    let curve = reset_gpu_curve_verified(gpu_index);
-    let (done, mut errs) = reset_profile_extras(gpu_index as u32);
-    let mut msg = match &curve { Ok(m) => m.clone(), Err(e) => { errs.insert(0, e.clone()); String::new() } };
-    for d in done { msg.push_str("; "); msg.push_str(&d); }
-    if errs.is_empty() { Ok(msg) } else { Err(errs.join("; ")) }
+pub fn reset_trial_with(hw: &dyn ResetHw) -> ResetReport {
+    let mut r = ResetReport::default();
+    if let Err(e) = hw.identity() {
+        r.errs.push(e);
+        for k in ["curve", "mem_offset", "mem_lock", "power_limit"] { r.set(k, "skipped"); }
+        return r;
+    }
+    match hw.curve() {
+        Ok(m) => { r.done.push(m); r.set("curve", "verified"); }
+        Err(e) => { r.errs.push(e); r.set("curve", "failed"); }
+    }
+    reset_profile_extras(hw, &mut r);
+    r
 }
 
-/// Everything back to stock, in the order LACT's reset uses too: curve
-/// offsets (every point, both domains), NVML offsets in every P-state, core
-/// and memory clock locks, power limit, PowerMizer → Auto. Each step is
-/// attempted even if an earlier one fails; returns (done, errors).
-pub fn reset_everything(gpu_index: usize) -> (Vec<String>, Vec<String>) {
-    let (mut done, mut errs) = (Vec::new(), Vec::new());
-    let idx = gpu_index as u32;
-    match reset_gpu_curve_verified(gpu_index) {
-        Ok(msg) => done.push(msg),
-        Err(e) => { errs.push(format!("V/F reset: {e}")); return (done, errs); }
+pub fn reset_trial_verified(gpu_index: usize) -> ResetReport { reset_trial_with(&Nv(gpu_index)) }
+
+/// Everything back to stock, in the order LACT's reset uses too: curve offsets (every point, both
+/// domains), NVML offsets in every P-state, core and memory clock locks, power limit, PowerMizer → Auto.
+/// The device identity is checked first and nothing is written when it is ambiguous. A failed V/F
+/// reset aborts before any NVML change (the driver may be in a bad state); the steps not run are
+/// reported as skipped. After the curve, each NVML step is attempted even if an earlier one fails.
+pub fn reset_everything_with(hw: &dyn ResetHw) -> ResetReport {
+    const NVML_STEPS: [&str; 4] = ["clock_offsets", "mem_lock", "power_limit", "power_mizer"];
+    let mut r = ResetReport::default();
+    if let Err(e) = hw.identity() {
+        r.errs.push(format!("device identity: {e}"));
+        r.set("curve", "skipped");
+        for k in NVML_STEPS { r.set(k, "skipped"); }
+        return r;
     }
-    match limits::reset_all_clock_offsets(idx) {
-        Ok(v) if v.is_empty() => done.push("NVML clock offsets already 0 in every P-state".into()),
-        Ok(v) => done.extend(v),
-        Err(e) => errs.push(format!("clock offsets: {e}")),
-    }
-    match limits::reset_mem_locked_clocks(idx) {
-        Ok(()) => done.push("memory clock lock released".into()),
-        // "not supported" on a GPU without locks is not a failed reset
-        Err(e) if e.contains("Not Supported") || e.contains("not found") => {}
-        Err(e) => errs.push(format!("memory clock lock: {e}")),
-    }
-    let pl = limits::get_power_limit(idx);
-    if let (Some(cur), Some(def)) = (pl.power_limit_w, pl.default_power_limit_w) {
-        if cur != def {
-            match limits::set_power_limit(def, idx) {
-                Ok(()) => done.push(format!("power limit {cur} W → {def} W (default)")),
-                Err(e) => errs.push(format!("power limit: {e}")),
-            }
+    match hw.curve() {
+        Ok(msg) => { r.done.push(msg); r.set("curve", "verified"); }
+        Err(e) => {
+            r.errs.push(format!("V/F reset: {e}; clock offsets, VRAM lock, power limit and PowerMizer were not touched"));
+            r.set("curve", "failed");
+            for k in NVML_STEPS { r.set(k, "skipped"); }
+            return r;
         }
     }
-    if let Ok(pm) = limits::get_power_mizer(idx) {
-        if pm.current != "auto" && pm.supported.contains(&"auto") {
-            match limits::set_power_mizer(idx, "auto") {
-                Ok(()) => done.push(format!("PowerMizer {} → auto", pm.current)),
-                Err(e) => errs.push(format!("PowerMizer: {e}")),
-            }
-        }
+    match hw.all_clock_offsets() {
+        Ok(v) if v.is_empty() => { r.done.push("NVML clock offsets already 0 in every P-state".into()); r.set("clock_offsets", "unchanged"); }
+        Ok(v) => { r.done.extend(v); r.set("clock_offsets", "verified"); }
+        Err(e) if unsupported(&e) => r.set("clock_offsets", "unsupported"),
+        Err(e) => { r.errs.push(format!("clock offsets: {e}")); r.set("clock_offsets", "failed"); }
     }
-    (done, errs)
+    reset_mem_lock(hw, &mut r);
+    reset_power_limit(hw, &mut r);
+    match hw.power_mizer() {
+        Err(e) if unsupported(&e) => r.set("power_mizer", "unsupported"),
+        Err(e) => { r.errs.push(format!("PowerMizer could not be read: {e}")); r.set("power_mizer", "unreadable"); }
+        Ok(pm) if pm.current == "auto" => r.set("power_mizer", "unchanged"),
+        Ok(pm) if !pm.supported.contains(&"auto") => r.set("power_mizer", "unsupported"),
+        Ok(pm) => match hw.set_power_mizer_auto() {
+            Ok(()) => { r.done.push(format!("PowerMizer {} → auto", pm.current)); r.set("power_mizer", "verified"); }
+            Err(e) => { r.errs.push(format!("PowerMizer: {e}")); r.set("power_mizer", "failed"); }
+        },
+    }
+    r
 }
+
+pub fn reset_everything(gpu_index: usize) -> ResetReport { reset_everything_with(&Nv(gpu_index)) }
 
 // ── Persistent config (/etc/nvcurve/config.json) as a raw JSON object ──────
 // Edited as a raw object so keys this version doesn't know are preserved.
@@ -353,4 +422,89 @@ pub fn clear_default_references(name: &str) -> Result<bool, String> {
         persistent_save(PERSISTENT_CONFIG_FILE, &m).map_err(|e| format!("cannot write {PERSISTENT_CONFIG_FILE}: {e}"))?;
     }
     Ok(changed)
+}
+
+#[cfg(test)]
+mod reset_tests {
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    struct Fake {
+        identity: Option<String>, curve: Option<String>, offsets: Option<String>,
+        mem: Cell<Option<i32>>, lock: Option<String>, power: RefCell<Result<(u32, Option<u32>), String>>,
+        pm: Option<String>, writes: RefCell<Vec<&'static str>>,
+    }
+    impl ResetHw for Fake {
+        fn identity(&self) -> Result<(), String> { self.identity.clone().map_or(Ok(()), Err) }
+        fn curve(&self) -> Result<String, String> { self.writes.borrow_mut().push("curve"); self.curve.clone().map_or(Ok("curve reset".into()), Err) }
+        fn mem_offset(&self) -> Option<i32> { self.mem.get() }
+        fn set_mem_offset_zero(&self) -> Result<(), String> { self.writes.borrow_mut().push("mem"); self.mem.set(Some(0)); Ok(()) }
+        fn all_clock_offsets(&self) -> Result<Vec<String>, String> { self.writes.borrow_mut().push("offsets"); self.offsets.clone().map_or(Ok(vec![]), Err) }
+        fn release_mem_lock(&self) -> Result<(), String> { self.writes.borrow_mut().push("lock"); self.lock.clone().map_or(Ok(()), Err) }
+        fn power_limit(&self) -> Result<(u32, Option<u32>), String> { self.power.borrow().clone() }
+        fn set_power_limit(&self, w: u32) -> Result<(), String> { self.writes.borrow_mut().push("power"); *self.power.borrow_mut() = Ok((w, Some(w))); Ok(()) }
+        fn power_mizer(&self) -> Result<limits::PowerMizer, String> {
+            self.pm.clone().map_or(Ok(limits::PowerMizer { current: "auto", supported: vec!["auto"] }), Err)
+        }
+        fn set_power_mizer_auto(&self) -> Result<(), String> { self.writes.borrow_mut().push("pm"); Ok(()) }
+    }
+    fn fake() -> Fake {
+        Fake { identity: None, curve: None, offsets: None, mem: Cell::new(Some(0)), lock: None,
+               power: RefCell::new(Ok((200, Some(200)))), pm: None, writes: RefCell::new(vec![]) }
+    }
+    fn status<'a>(r: &'a ResetReport, k: &str) -> &'a str { r.components[k].as_str().unwrap() }
+
+    #[test]
+    fn curve_failure_is_reported_with_the_skipped_steps() {
+        // Reset All still aborts before NVML after a failed V/F reset, but says what it skipped.
+        let f = Fake { curve: Some("curve readback mismatch".into()), ..fake() };
+        let r = reset_everything_with(&f);
+        assert!(!r.ok());
+        assert_eq!(status(&r, "curve"), "failed");
+        for k in ["clock_offsets", "mem_lock", "power_limit", "power_mizer"] { assert_eq!(status(&r, k), "skipped"); }
+        assert_eq!(*f.writes.borrow(), vec!["curve"]);
+        // The trial reset puts the profile extras back even then (its documented contract).
+        let r = reset_trial_with(&f);
+        assert_eq!(status(&r, "mem_lock"), "verified");
+    }
+
+    #[test]
+    fn three_distinct_outcomes() {
+        // transient NVML read error: never full success
+        let f = Fake { power: RefCell::new(Err("NVML_ERROR_GPU_IS_LOST".into())), ..fake() };
+        let r = reset_everything_with(&f);
+        assert!(!r.ok()); assert_eq!(status(&r, "power_limit"), "unreadable");
+        // unsupported feature: not an error
+        let f = Fake { pm: Some("power_mizer: Not Supported".into()), ..fake() };
+        let r = reset_everything_with(&f);
+        assert!(r.ok()); assert_eq!(status(&r, "power_mizer"), "unsupported");
+        // PowerMizer query error is reported
+        let f = Fake { pm: Some("NVML_ERROR_UNKNOWN".into()), ..fake() };
+        assert!(!reset_everything_with(&f).ok());
+    }
+
+    #[test]
+    fn ambiguous_identity_writes_nothing() {
+        let f = Fake { identity: Some("two GPUs".into()), ..fake() };
+        let r = reset_everything_with(&f);
+        assert!(!r.ok());
+        assert!(f.writes.borrow().is_empty());
+        assert_eq!(status(&r, "mem_lock"), "skipped");
+        assert!(f.writes.borrow().is_empty());
+        assert!(!reset_trial_with(&f).ok());
+        assert!(f.writes.borrow().is_empty());
+    }
+
+    #[test]
+    fn trial_reports_released_lock_and_verifies_power() {
+        let f = Fake { mem: Cell::new(Some(500)), power: RefCell::new(Ok((150, Some(175)))), ..fake() };
+        let r = reset_trial_with(&f);
+        assert!(r.ok(), "{:?}", r.errs);
+        assert_eq!(status(&r, "mem_lock"), "verified");
+        assert_eq!(status(&r, "mem_offset"), "verified");
+        assert_eq!(status(&r, "power_limit"), "verified");
+        let f = Fake { lock: Some("NVML_ERROR_NO_PERMISSION".into()), ..fake() };
+        let r = reset_trial_with(&f);
+        assert_eq!(status(&r, "mem_lock"), "failed");
+    }
 }

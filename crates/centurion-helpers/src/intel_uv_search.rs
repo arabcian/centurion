@@ -25,7 +25,11 @@ pub const STATE_FILE: &str = "/var/lib/centurion/intel-uv-search.json";
 pub const MARGIN_MV: f64 = 10.0;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Search { pub step: f64, pub floor: f64, pub seconds: u64, pub good: f64, pub testing: Option<f64>, pub failed: Option<f64>, pub boot: String }
+pub struct Search {
+    pub step: f64, pub floor: f64, pub seconds: u64, pub good: f64, pub testing: Option<f64>, pub failed: Option<f64>, pub boot: String,
+    /// A return to `good` that could not be verified: the next run restores it before anything else.
+    pub recovery: Option<f64>,
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Next { Test(f64), Done(String) }
@@ -36,7 +40,7 @@ impl Search {
         let lo = crate::intel_uv::uv_floor_mv();
         if !(lo..=-5.0).contains(&floor) { return Err(format!("floor must be {lo}..-5 mV on this CPU")); }
         if !(5..=600).contains(&seconds) { return Err("seconds per core must be 5..600".into()); }
-        Ok(Search { step, floor, seconds, good: 0.0, testing: None, failed: None, boot: String::new() })
+        Ok(Search { step, floor, seconds, good: 0.0, testing: None, failed: None, boot: String::new(), recovery: None })
     }
 
     /// What to do now. A test still marked in the state belongs either to an earlier boot (the
@@ -66,7 +70,7 @@ impl Search {
 
     pub fn to_json(&self) -> Value {
         json!({"step": self.step, "floor": self.floor, "seconds": self.seconds, "good": self.good,
-               "testing": self.testing, "failed": self.failed, "boot": self.boot})
+               "testing": self.testing, "failed": self.failed, "boot": self.boot, "recovery": self.recovery})
     }
 
     pub fn from_json(v: &Value) -> Option<Search> {
@@ -79,6 +83,7 @@ impl Search {
         };
         s.testing = offset("testing")?;
         s.failed = offset("failed")?;
+        s.recovery = offset("recovery")?;
         s.boot = v["boot"].as_str()?.to_owned();
         Some(s)
     }
@@ -108,10 +113,23 @@ fn core_cache(mv: f64, others: &[(&'static str, u64, f64)]) -> Profile {
 /// Current offsets of the planes the search does not touch (non-zero ones only).
 fn other_planes() -> Result<Vec<(&'static str, u64, f64)>, String> {
     let msr = intel_uv::Msr::open(true).map_err(|e| format!("/dev/cpu/0/msr: {e}"))?;
+    let planes: Vec<(&'static str, u64)> = intel_uv::cpu_planes().filter(|p| p.0 != "core" && p.0 != "cache").map(|p| (p.0, p.1)).collect();
+    other_planes_from(&planes, |idx| msr.mailbox(intel_uv::uv_read_cmd(idx)).map_err(|e| e.to_string()))
+}
+
+/// Every write of the search rewrites all planes (`apply_ex` puts a plane the profile leaves out back to
+/// 0 mV), so each one must have a verified starting value: a read error or a non-zero mailbox status is
+/// not "0 mV" and stops the search before anything is written.
+fn other_planes_from(planes: &[(&'static str, u64)], mut read: impl FnMut(u64) -> Result<u64, String>)
+    -> Result<Vec<(&'static str, u64, f64)>, String> {
     let mut v = Vec::new();
-    for &(k, idx, _) in intel_uv::cpu_planes().filter(|p| p.0 != "core" && p.0 != "cache") {
-        let r = msr.mailbox(intel_uv::uv_read_cmd(idx)).map_err(|e| format!("{k}: {e}"))?;
-        if intel_uv::mb_status(r) == 0 && intel_uv::decode_mv(r) != 0.0 { v.push((k, idx, intel_uv::decode_mv(r))); }
+    for &(k, idx) in planes {
+        let r = read(idx).map_err(|e| format!("{k}: {e}"))?;
+        if intel_uv::mb_status(r) != 0 {
+            return Err(format!("{k}: the current offset cannot be read (mailbox status {:#04x}); it would be reset to 0 mV", intel_uv::mb_status(r)));
+        }
+        let mv = intel_uv::decode_mv(r);
+        if mv != 0.0 { v.push((k, idx, mv)); }
     }
     Ok(v)
 }
@@ -123,9 +141,10 @@ fn apply_cc(mv: f64, others: &[(&'static str, u64, f64)], what: &str) -> Value {
     out
 }
 
-/// Whether a mailbox read response carries the offset `mv` (the quantisation step is ~0.98 mV).
+/// Whether a mailbox read response carries exactly the tick `mv` is written as (the step is ~0.98 mV, so a
+/// tolerance in mV would also accept a neighbouring tick).
 fn offset_matches(resp: u64, mv: f64) -> bool {
-    intel_uv::mb_status(resp) == 0 && (intel_uv::decode_mv(resp) - mv).abs() <= 1.0
+    intel_uv::mb_status(resp) == 0 && intel_uv::mv_to_ticks(mv).is_ok_and(|t| intel_uv::offset_ticks(resp) == t)
 }
 
 /// The candidate must still be in force after the stress run: the service, the GUI or another tool
@@ -141,19 +160,96 @@ fn candidate_active(mv: f64) -> Result<(), String> {
     Ok(())
 }
 
-/// Kernel-log sequence number now (events after it are this step's).
-fn klog_seq() -> Result<u64, String> {
-    let s = crate::health::scan(0);
-    s["last_seq"].as_u64().filter(|_| s["ok"] == true).ok_or_else(|| s["error"].as_str().unwrap_or("kernel log unreadable").to_owned())
+/// Most kernel-log pages read for one cursor or one step (each page is at most health::MAX_EVENTS events).
+const KLOG_PAGE_BUDGET: usize = 1000;
+
+fn scan_error(s: &Value) -> String { s["error"].as_str().unwrap_or("kernel log unreadable").to_owned() }
+
+/// Kernel-log sequence number at the end of the log now (events after it are this step's). Every page
+/// is read: `scan` returns one page at a time. Records lost before this point are history, not this step's.
+fn klog_end(mut scan: impl FnMut(u64) -> Value) -> Result<u64, String> {
+    let mut cursor = 0;
+    for _ in 0..KLOG_PAGE_BUDGET {
+        let s = scan(cursor);
+        if s["ok"] != true { return Err(scan_error(&s)); }
+        let last = s["last_seq"].as_u64().ok_or("kernel log cursor missing")?;
+        if s["more"] != true { return Ok(last); }
+        if last <= cursor && cursor != 0 { return Err("kernel log cursor did not advance".into()); }
+        cursor = last;
+    }
+    Err("kernel log too long to reach its end".into())
 }
 
-/// Machine checks / lockups logged after `since`; Err when the log could not be read.
-fn bad_events(since: u64) -> Result<Vec<String>, String> {
-    let s = crate::health::scan(since);
-    if s["ok"] != true { return Err(s["error"].as_str().unwrap_or("kernel log unreadable").to_owned()); }
-    Ok(s["events"].as_array().into_iter().flatten()
-        .filter(|e| matches!(e["kind"].as_str(), Some("mce" | "lockup" | "oops")))
-        .map(|e| e["title"].as_str().unwrap_or("").to_owned()).collect())
+fn klog_seq() -> Result<u64, String> { klog_end(crate::health::scan) }
+
+/// Machine checks / lockups logged after `since`, over every page. Err (= not verified, never a pass)
+/// when the log cannot be read, records after `since` were lost or overwritten, the cursor stops
+/// advancing or the page budget runs out.
+fn bad_events_in(since: u64, mut scan: impl FnMut(u64) -> Value) -> Result<Vec<String>, String> {
+    let (mut cursor, mut bad) = (since, Vec::new());
+    for _ in 0..KLOG_PAGE_BUDGET {
+        let s = scan(cursor);
+        if s["ok"] != true { return Err(scan_error(&s)); }
+        if s["lost"].as_u64().unwrap_or(0) > 0 { return Err(format!("{} kernel log records were lost during the step", s["lost"])); }
+        if s["overrun"] == true { return Err("the kernel log overran during the step".into()); }
+        bad.extend(s["events"].as_array().into_iter().flatten()
+            .filter(|e| matches!(e["kind"].as_str(), Some("mce" | "lockup" | "oops")))
+            .map(|e| e["title"].as_str().unwrap_or("").to_owned()));
+        let last = s["last_seq"].as_u64().ok_or("kernel log cursor missing")?;
+        if s["more"] != true { return Ok(bad); }
+        if last <= cursor { return Err("kernel log cursor did not advance".into()); }
+        cursor = last;
+    }
+    Err("kernel log page budget exhausted during the step".into())
+}
+
+fn bad_events(since: u64) -> Result<Vec<String>, String> { bad_events_in(since, crate::health::scan) }
+
+/// Result of putting the last good offset back after a step.
+#[derive(Debug, PartialEq)]
+enum Restore {
+    /// Written and read back.
+    Done,
+    /// Another writer replaced the candidate meanwhile: its value is left alone, nothing was written.
+    NotOwner(String),
+}
+
+/// Puts `good` back, but only while the candidate `cand` is still the active value (the search still
+/// owns the setting), and reads it back. Err: written but not verified, or not written.
+fn restore_with(cand: f64, good: f64, mut active: impl FnMut(f64) -> Result<(), String>,
+                mut apply: impl FnMut(f64) -> Value) -> Result<Restore, String> {
+    if let Err(e) = active(cand) { return Ok(Restore::NotOwner(e)); }
+    let out = apply(good);
+    if out["ok"] != true { return Err(format!("the return to {good} mV failed: {out}")); }
+    active(good).map_err(|e| format!("the return to {good} mV could not be verified: {e}"))?;
+    Ok(Restore::Done)
+}
+
+/// Back to the last good value after a step that gave no verdict. Prints the outcome; on an unverified
+/// return the state keeps a recovery marker and the exit code is 1.
+fn back_to_good(s: &mut Search, cand: f64, others: &[(&'static str, u64, f64)], why: &str) -> i32 {
+    s.testing = None;
+    let good = s.good;
+    match restore_with(cand, good, candidate_active, |mv| apply_cc(mv, others, "back")) {
+        Ok(Restore::Done) => {
+            s.recovery = None;
+            if let Err(e) = save(s) { eprintln!("state: {e}"); }
+            println!("{why}; back to {good} mV (verified).");
+            0
+        }
+        Ok(Restore::NotOwner(e)) => {
+            s.recovery = None;
+            if let Err(e) = save(s) { eprintln!("state: {e}"); }
+            eprintln!("{why}; the offset was changed by another writer ({e}) and was left as it is.");
+            1
+        }
+        Err(e) => {
+            s.recovery = Some(good);
+            if let Err(e) = save(s) { eprintln!("state: {e}"); }
+            eprintln!("{why}; {e}. The next 'uvsearch' run restores {good} mV first.");
+            1
+        }
+    }
 }
 
 /// (pass, what to print) for one step: a pass needs a clean exit *and* a kernel log that was read.
@@ -222,6 +318,16 @@ pub fn run(fresh: Option<Search>, stop: &AtomicBool) -> i32 {
         (None, Some(s)) => s,
         (None, None) => { eprintln!("no search in progress — start one with: centurion-intel-uv uvsearch start"); return 2; }
     };
+    if let Some(good) = s.recovery {
+        let out = apply_cc(good, &others, "recover");
+        if out["ok"] != true || candidate_active(good).is_err() {
+            eprintln!("the earlier return to {good} mV is still unverified and could not be completed: {out}");
+            return 1;
+        }
+        s.recovery = None;
+        if let Err(e) = save(&s) { eprintln!("state: {e}"); return 1; }
+        println!("restored {good} mV from an earlier interrupted step.");
+    }
     loop {
         match s.next(&boot) {
             Next::Done(why) => {
@@ -230,6 +336,7 @@ pub fn run(fresh: Option<Search>, stop: &AtomicBool) -> i32 {
                 println!("search finished: {why}. Last passing offset {} mV; applying {r} mV (+{MARGIN_MV} mV margin) to core and cache.", s.good);
                 let out = apply_cc(r, &others, "result");
                 if out["ok"] != true { eprintln!("apply failed: {out}"); return 1; }
+                if let Err(e) = candidate_active(r) { eprintln!("the result was written but could not be verified: {e}"); return 1; }
                 println!("Test it in normal use (idle, suspend/resume), then store it in the Intel tab (Apply at boot & resume).");
                 return 0;
             }
@@ -242,37 +349,41 @@ pub fn run(fresh: Option<Search>, stop: &AtomicBool) -> i32 {
                 s.boot = boot.clone();
                 if let Err(e) = save(&s) { eprintln!("state not saved, stopping: {e}"); return 1; }
                 println!("testing {mv} mV ({} s per core)…", s.seconds);
+                // The window starts at the end of the log right before the write: a machine check
+                // caused by the write itself belongs to this step. Checked at the start, so a
+                // failure here is counted against the step (verdict).
+                let seq = klog_seq();
                 let out = apply_cc(mv, &others, "test");
                 if out["ok"] != true {
+                    // apply_atomic rolled back (or reports "unknown"): verify the last good value is in force.
                     eprintln!("could not apply {mv} mV: {out}");
                     s.testing = None;
+                    if candidate_active(s.good).is_err() {
+                        s.recovery = Some(s.good);
+                        eprintln!("the offset after the failed write is not the last good {} mV; the next run restores it first", s.good);
+                    }
                     let _ = save(&s);
-                    let _ = apply_cc(s.good, &others, "back");
                     return 1;
                 }
-                // Checked at the start, so a failure here is counted against the step (verdict).
-                let seq = klog_seq();
                 let code = stress(s.seconds, stop);
                 let events = seq.and_then(bad_events);
                 // Before any verdict: if another writer changed the offset, this result is not about `mv`.
                 if code != 4 && code != 3 {
                     if let Err(e) = candidate_active(mv) {
-                        eprintln!("the offset under test was changed during the stress run ({e}) — step discarded, search stopped");
+                        // Another writer owns the setting now: its value is not overwritten.
+                        eprintln!("the offset under test was changed during the stress run ({e}) — step discarded, search stopped, offset left as it is");
                         s.testing = None;
                         let _ = save(&s);
-                        let _ = apply_cc(s.good, &others, "back");
                         return 1;
                     }
                 }
                 match code {
                     4 => {  // stopped (Ctrl-C / signal): no verdict, back to the last good value
-                        s.testing = None;
-                        let _ = save(&s);
-                        let _ = apply_cc(s.good, &others, "back");
-                        println!("stopped; back to {} mV. Run 'uvsearch' again to continue.", s.good);
-                        return 4;
+                        let rc = back_to_good(&mut s, mv, &others, "stopped");
+                        if rc == 0 { println!("Run 'uvsearch' again to continue."); return 4; }
+                        return rc;
                     }
-                    3 => { eprintln!("centurion-cpustress could not run"); s.testing = None; let _ = save(&s); let _ = apply_cc(s.good, &others, "back"); return 1; }
+                    3 => { return back_to_good(&mut s, mv, &others, "centurion-cpustress could not run").max(1); }
                     _ => {}
                 }
                 let (pass, what) = verdict(code, events);
@@ -334,6 +445,96 @@ mod tests {
         assert!(offset_matches(resp(-50.0), -50.0));
         assert!(!offset_matches(resp(-30.0), -50.0));   // someone else wrote -30 mV during the run
         assert!(!offset_matches(resp(-50.0) | (1 << 32), -50.0));  // non-zero mailbox status
+    }
+
+    // ── regression tests (review 98a6bee, findings 09–12) ──
+
+    #[test]
+    fn neighbouring_ticks_are_not_the_candidate() {
+        // -50 mV is written as -51 ticks; -52 and -50 ticks are other offsets.
+        let raw = |t: i64| ((t & 0x7FF) as u64) << 21;
+        assert_eq!(intel_uv::mv_to_ticks(-50.0), Ok(-51));
+        assert!(offset_matches(raw(-51), -50.0));
+        assert!(!offset_matches(raw(-52), -50.0));
+        assert!(!offset_matches(raw(-50), -50.0));
+        assert!(!offset_matches(raw(-51) | (0x01 << 32), -50.0));
+    }
+
+    fn page(events: &[&str], last: u64, more: bool) -> Value {
+        json!({"ok": true, "events": events.iter().map(|k| json!({"kind": k, "title": k})).collect::<Vec<_>>(),
+               "last_seq": last, "more": more, "lost": 0, "overrun": false})
+    }
+
+    #[test]
+    fn a_machine_check_on_the_second_page_fails_the_step() {
+        // 300 unrelated classified events fill the first page; the MCE is the 301st.
+        let first: Vec<&str> = vec!["usb"; 300];
+        let mut pages = vec![page(&first, 1300, true), page(&["mce"], 1301, false)].into_iter();
+        let bad = bad_events_in(1000, |_| pages.next().unwrap()).unwrap();
+        assert!(!verdict(0, Ok(bad)).0);
+    }
+
+    #[test]
+    fn the_window_starts_at_the_end_of_the_log() {
+        // An old MCE before the start is history: draining to the end skips it, and its loss does not count.
+        let mut seen = vec![];
+        let mut pages = vec![page(&["mce"], 500, true), json!({"ok": true, "events": [], "last_seq": 900, "more": false, "lost": 7, "overrun": true})].into_iter();
+        let end = klog_end(|c| { seen.push(c); pages.next().unwrap() }).unwrap();
+        assert_eq!((end, seen), (900, vec![0, 500]));
+        let clean = bad_events_in(end, |_| page(&[], 950, false)).unwrap();
+        assert!(verdict(0, Ok(clean)).0);
+    }
+
+    #[test]
+    fn lost_records_or_an_overrun_in_the_step_are_never_a_pass() {
+        let lost = json!({"ok": true, "events": [], "last_seq": 990, "more": false, "lost": 3, "overrun": false});
+        assert!(!verdict(0, bad_events_in(900, |_| lost.clone())).0);
+        let epipe = json!({"ok": true, "events": [], "last_seq": 990, "more": false, "lost": 0, "overrun": true});
+        assert!(!verdict(0, bad_events_in(900, |_| epipe.clone())).0);
+        // A cursor that does not advance and an endless log stop as "not verified".
+        assert!(bad_events_in(900, |_| page(&[], 900, true)).is_err());
+        let mut n = 900;
+        assert!(bad_events_in(900, |_| { n += 1; page(&[], n, true) }).is_err());
+    }
+
+    #[test]
+    fn a_refused_return_is_reported_not_claimed() {
+        // Return write refused: an error, never "back to good".
+        let r = restore_with(-60.0, -50.0, |_| Ok(()), |_| json!({"ok": false, "error": "EIO"}));
+        assert!(r.is_err());
+        // Written but the readback is another value.
+        let mut reads = 0;
+        let r = restore_with(-60.0, -50.0, |_| { reads += 1; if reads == 1 { Ok(()) } else { Err("reads -48".into()) } }, |_| json!({"ok": true}));
+        assert!(r.is_err());
+        // Another writer took over: nothing is written.
+        let mut writes = 0;
+        let r = restore_with(-60.0, -50.0, |_| Err("core reads -30".into()), |_| { writes += 1; json!({"ok": true}) });
+        assert!(matches!(r, Ok(Restore::NotOwner(_))));
+        assert_eq!(writes, 0);
+        assert_eq!(restore_with(-60.0, -50.0, |_| Ok(()), |_| json!({"ok": true})), Ok(Restore::Done));
+    }
+
+    #[test]
+    fn an_unreadable_plane_stops_the_search_instead_of_being_zeroed() {
+        let planes = [("gpu", 1u64), ("uncore", 3u64)];
+        let raw = |t: i64| ((t & 0x7FF) as u64) << 21;
+        // Non-zero mailbox status on a supported plane: refused, nothing would be written as 0 mV.
+        assert!(other_planes_from(&planes, |idx| Ok(if idx == 3 { 0x01 << 32 } else { raw(-20) })).is_err());
+        assert!(other_planes_from(&planes, |_| Err("EIO".into())).is_err());
+        // A valid zero is a verified value: normal flow, and a non-zero plane is kept.
+        let v = other_planes_from(&planes, |idx| Ok(if idx == 1 { raw(-20) } else { 0 })).unwrap();
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].0, "gpu");
+    }
+
+    #[test]
+    fn recovery_marker_round_trips() {
+        let mut s = Search::new(5.0, -100.0, 20).unwrap();
+        s.good = -40.0; s.recovery = Some(-40.0); s.boot = "b".into();
+        assert_eq!(Search::from_json(&s.to_json()).unwrap().recovery, Some(-40.0));
+        let mut old = s.to_json();
+        old.as_object_mut().unwrap().remove("recovery");  // state files written before the marker existed
+        assert_eq!(Search::from_json(&old).unwrap().recovery, None);
     }
 
     #[test]

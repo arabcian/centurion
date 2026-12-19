@@ -12,6 +12,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QMessageBox>
+#include <QTimer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -43,7 +45,7 @@ static QLabel *banner(CoolingPage &p) {
     return nullptr;
 }
 
-static const char *STATUS_WARN = R"({"ok":true,"has_sensor":true,"fans":1,"limit_c":85.0,
+static const char *STATUS_WARN = R"({"ok":true,"key":"k1","has_sensor":true,"fans":1,"limit_c":85.0,
  "context":{"profile":"custom","power":"ac","limits":{"ppt_pl1_spl":80,"ppt_pl2_sppt":110,"ppt_pl3_fppt":120,"cpu_temp":85},"threads":32},
  "baseline":{"t":1700000000,"secs":240,"steady_temp":84.5,"fan_rpm":4800.0,"mhz":4300.0,"start_temp":45.0,"noisy":false,"baseline":true},
  "runs":[{"t":1700000000,"secs":240,"steady_temp":84.5,"fan_rpm":4800.0,"mhz":4300.0,"start_temp":45.0,"noisy":false,"baseline":true},
@@ -77,12 +79,12 @@ int main(int argc, char **argv) {
 
         // Fan max test: the peaks against their baseline.
         bool warn = false;
-        const QString peaks = CoolingPage::fanMaxText(obj(R"({"ok":true,"baseline":false,"peaks":[3600,3900],"base_peaks":[4000,4000],"drops_pct":[10.0,2.5],"warn":true,"warn_pct":8.0})"), &warn);
+        const QString peaks = CoolingPage::fanMaxText(obj(R"({"ok":true,"baseline":false,"peaks":{"a":3600,"b":3900},"base_peaks":{"a":4000,"b":4000},"drops_pct":{"a":10.0,"b":2.5},"warn":true,"warn_pct":8.0})"), &warn);
         CHECK(warn);
         CHECK(peaks.contains(QStringLiteral("3600 rpm")) && peaks.contains(QStringLiteral("fan 1 peaks 10 % under")) && !peaks.contains(QStringLiteral("fan 2 peaks")));
-        const QString calm = CoolingPage::fanMaxText(obj(R"({"ok":true,"baseline":false,"peaks":[3900],"drops_pct":[2.5],"warn":false,"warn_pct":8.0})"), &warn);
+        const QString calm = CoolingPage::fanMaxText(obj(R"({"ok":true,"baseline":false,"peaks":{"a":3900},"drops_pct":{"a":2.5},"warn":false,"warn_pct":8.0})"), &warn);
         CHECK(!warn && calm.contains(QStringLiteral("No fan peaks more than 8 %")));
-        const QString first = CoolingPage::fanMaxText(obj(R"({"ok":true,"baseline":true,"peaks":[4000,3900]})"), &warn);
+        const QString first = CoolingPage::fanMaxText(obj(R"({"ok":true,"baseline":true,"peaks":{"a":4000,"b":3900}})"), &warn);
         CHECK(!warn && first.contains(QStringLiteral("baseline")));
         CHECK(CoolingPage::fanMaxText(obj(R"({"ok":false,"error":"no fans"})"), &warn).contains(QStringLiteral("no fans")));
     }
@@ -114,7 +116,9 @@ int main(int argc, char **argv) {
             "      echo '{\"phase\":\"load\",\"elapsed\":60.0,\"total\":240,\"temp\":81.0,\"fan\":4100.0,\"mhz\":4100.0}'\n"
             "      sleep 1\n"
             "      echo '{\"ok\":false,\"error\":\"stopped for safety: test\"}' ; exit 1 ;;\n"
-            " forget|baseline) echo '{\"ok\":true}' ;;\nesac\n";
+            " forget|baseline) echo '{\"ok\":true}' ;;\n"
+            " fans) echo '{\"ok\":true,\"fans\":[{\"id\":\"a\",\"rpm\":2000}]}' ;;\n"
+            " fanmax) echo \"$@\" >> \"$(dirname \"$0\")/fanmax.log\"; echo '{\"ok\":true,\"baseline\":true,\"peaks\":{\"a\":2000}}' ;;\nesac\n";
         f.write(s);
         f.setPermissions(f.permissions() | QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther);
     }
@@ -150,6 +154,53 @@ int main(int argc, char **argv) {
         CHECK(waitFor([&] { return run->isEnabled(); }));
         CHECK(!cancel->isVisible());
         CHECK(waitFor([&] { QLabel *x = banner(page); return x && x->text().contains(QStringLiteral("stopped for safety")); }));
+    }
+
+    // ── fan max test (finding 08): no reference unless every fan is confirmed at maximum ──
+    {
+        const QString log = dir.filePath(QStringLiteral("fanmax.log"));
+        struct Fake { bool grant = true, reach = false, requested = false; } fake;
+        FanControls fc{
+            [] { return QList<QPair<QString, int>>{{QStringLiteral("fan1_target"), 0}}; },
+            [&] { return fake.requested && fake.reach; },
+            [] { return false; },
+            [&] { if (!fake.grant) return false; fake.requested = true; return true; },
+            [&] { return fake.requested && fake.reach; },
+            [&] { fake.requested = false; },
+            [](const QString &, int) {},
+        };
+        CoolingPage fanPage;
+        fanPage.show();
+        fanPage.setFanControls(fc);
+        QPushButton *fanBtn = nullptr;
+        for (QPushButton *p : fanPage.findChildren<QPushButton *>()) if (p->text() == QStringLiteral("Fan max test…")) fanBtn = p;
+        CHECK(fanBtn && waitFor([&] { return fanBtn->isEnabled(); }));
+        auto runFanTest = [&](int ms) {
+            QTimer::singleShot(300, [] {
+                if (auto *m = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) m->button(QMessageBox::Yes)->click();
+            });
+            fanBtn->click();
+            return waitFor([&] { return !fanPage.operationActive() && fanBtn->isEnabled(); }, ms);
+        };
+        if (fanBtn) {
+            // Locked GUI: the maximum request is refused.
+            fake = {}; fake.grant = false;
+            CHECK(runFanTest(20000));
+            CHECK(waitFor([&] { QLabel *x = banner(fanPage); return x && x->text().contains(QStringLiteral("could not be set to maximum")); }));
+            CHECK(!QFile::exists(log));
+            // Delayed or refused write: the targets never read back at maximum.
+            fake = {};
+            CHECK(runFanTest(30000));
+            CHECK(waitFor([&] { QLabel *x = banner(fanPage); return x && x->text().contains(QStringLiteral("did not reach")); }));
+            CHECK(!QFile::exists(log));
+            // Confirmed: the peaks go to the tool with the key the test started under.
+            fake = {}; fake.reach = true;
+            CHECK(runFanTest(60000));
+            QFile f(log);
+            CHECK(f.open(QIODevice::ReadOnly));
+            const QByteArray args = f.readAll();
+            CHECK(args.contains("--key k1") && args.contains("--peaks-json {\"a\":2000}"));
+        }
     }
     return failures ? 1 : 0;
 }

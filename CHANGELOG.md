@@ -5,6 +5,29 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Review of experimental@98a6bee
+- Trial apply: unticking "Trial apply" during a trial reverts (only Keep keeps); one decision per trial;
+  the Intel/NVIDIA countdown runs on CLOCK_BOOTTIME, so a frozen GUI or a suspend reverts on the next tick.
+- A stale trial revert can no longer reset a newer apply; a failed or cancelled reset keeps the trial's
+  revert. The scene engine skips GPU / Intel steps while a trial runs instead of ending it.
+- NVIDIA: trial and Reset All replies report each component; a verified VRAM-lock release clears the
+  lock boxes. Reset All no longer shows success for an unreadable power limit or PowerMizer.
+- Cooling test: stops at once when the temperature sensor disappears, needs a valid start temperature
+  and full sample coverage, and stores nothing when power source, profile or limits change. Fans are
+  keyed by hwmon device path; the fan max test stores a reference only after every fan reads back at
+  maximum. History files that cannot be read are never overwritten; writers share a lock; a full store
+  refuses a run instead of dropping it.
+- Intel undervolt search: reads every kernel-log page and treats lost records as "not verified"; the
+  window starts before the write; exact tick comparison; returns to the last good value are verified
+  (unverified ones are restored first on the next run); another writer's value is left alone; an
+  unreadable voltage plane stops the search instead of being reset to 0 mV.
+- Scenes: an automatic request waiting for the scene lock is re-evaluated (pause, manual pick, target)
+  and given up after 30 s; a source change blocked by a CO search or game recovery is applied
+  afterwards; the flap hold applies to every automatic trigger.
+- Battery: drops on the adapter add up over a stretch; a percent drop the energy counter contradicts
+  needs a second reading. HC18 reports a missing or damaged battery.json instead of a green result.
+- Autotune: a run whose power profile changed meanwhile is kept only as a marked audit entry.
+
 ### Hardware safety audit
 - Strix Halo per-core Curve Optimizer is off until the CCD1 argument is
   verified on hardware (sources disagree); all-core is unchanged.

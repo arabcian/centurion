@@ -789,6 +789,7 @@ bool SceneEngine::setPaused(bool on, QString *err) {
     a.paused = on;
     if (!saveAuto(a, err)) return false;
     auto_ = a;
+    if (on) sourcePending_ = false;
     ++ruleObservationEpoch_;
     ruleProcesses_.reset();
     ruleGameProcesses_.reset();
@@ -1132,7 +1133,7 @@ void SceneEngine::resumePass() {
 }
 
 void SceneEngine::retunePoll() {
-    const bool busy = startupPending_ || candidate_ || deferred_ || calDeferred_ || sawGameScene_ || gameGoneReads_ > 0 || uevFd_ < 0;
+    const bool busy = startupPending_ || candidate_ || deferred_ || calDeferred_ || sawGameScene_ || gameGoneReads_ > 0 || uevFd_ < 0 || sourcePending_;
     const int want = busy ? POWER_POLL_MS : IDLE_POLL_MS;
     powerTimer_->setTimerType(busy ? Qt::CoarseTimer : Qt::VeryCoarseTimer);
     if (powerTimer_->interval() != want || !powerTimer_->isActive()) powerTimer_->start(want);
@@ -1229,6 +1230,7 @@ void SceneEngine::pollPower(bool timerTick) {
     }
     // Safety net for the event-driven suspend detector, on a tick that runs anyway.
     if (timerTick && resumeNotifier_ && resumeNotifier_->isEnabled()) resumeTick();
+    if (timerTick) catchUpSource();
     auto now = onAc();
     if (!now) {
         // Unreadable (EC busy) or no supplies: keep the last known source. If it stays unreadable for a long
@@ -1258,10 +1260,31 @@ void SceneEngine::pollPower(bool timerTick) {
     commitPowerChange(*now);
 }
 
+// A source change blocked by a CO search or a game-scene recovery: once the block is gone, read the source
+// again and apply its scene once (applyForSource keeps pause, a running game and a queued manual pick).
+void SceneEngine::catchUpSource() {
+    if (!sourcePending_ || privileged::coSearchActive() || orphanPruneActive_ || busy_) return;
+    sourcePending_ = false;
+    if (!auto_.enabled || auto_.paused) return;
+    if (const auto now = onAc()) {
+        if (now != ac_) { ac_ = now; candidate_.reset(); debounce_->stop(); Q_EMIT powerSourceChanged(*ac_); }
+    }
+    if (ac_) applyForSource(*ac_, QStringLiteral("power source changed while blocked"));
+}
+
+void SceneEngine::runQueued() {
+    if (pending_.isEmpty()) return;
+    const QString n = std::exchange(pending_, QString());
+    const auto trigger = std::exchange(pendingTrigger_, QString());
+    if (!std::exchange(pendingAuto_, false)) apply(n, trigger);
+    else if (auto_.enabled && !auto_.paused && ac_) applyForSource(*ac_, QStringLiteral("queued power source change"));
+}
+
 void SceneEngine::commitPowerChange(bool onAc) {
     ac_ = onAc;
     Q_EMIT powerSourceChanged(onAc);
-    if (privileged::coSearchActive() || !auto_.enabled) return;
+    if (!auto_.enabled) return;
+    if (privileged::coSearchActive()) { if (!auto_.paused) { sourcePending_ = true; retunePoll(); } return; }
     // Paused: nothing is switched, so there is nothing to hold or to report either
     // (the flap breaker used to announce "staying on the battery scene" while paused).
     if (auto_.paused) { deferred_ = false; return; }
@@ -1344,6 +1367,7 @@ void SceneEngine::recoverGameScene(const QString &generation, bool orphan) {
         orphanPruneActive_ = false;
         recoveryDelay_.start();
         operations::notifyChanged();
+        QTimer::singleShot(0, this, &SceneEngine::catchUpSource);
         if (!ok || !detail.isEmpty())
             Q_EMIT finished(QString(), ok, {detail.isEmpty() ? QStringLiteral("Deferred scene recovery could not run") : detail});
         if (!pending_.isEmpty() && !pendingAuto_)
@@ -1359,8 +1383,16 @@ void SceneEngine::recoverGameScene(const QString &generation, bool orphan) {
 }
 
 void SceneEngine::applyForSource(bool onAc, const QString &why, const QString &expectedGeneration) {
-    if (privileged::coSearchActive()) return;
-    if (loginAfterCalibration_ || orphanPruneActive_) return;
+    // A CO search or a game-scene recovery blocks the switch, but the source change must not be lost:
+    // `ac_` already holds the new source, so a later read would see no change. Catch up once the block ends.
+    if (privileged::coSearchActive() || orphanPruneActive_) {
+        if (expectedGeneration.isNull() && auto_.enabled && !auto_.paused) { sourcePending_ = true; retunePoll(); }
+        return;
+    }
+    if (loginAfterCalibration_) return;
+    // One target for every automatic trigger (source change, resume, calibration end, resume of scenes...):
+    // while the flap breaker holds, the AC scene is not applied.
+    if (onAc && flapHold_) onAc = false;
     if (sceneplan::sourceAction(auto_.paused,false,false,true,false,false)==sceneplan::SourceAction::Paused) { deferred_ = false; return; }
     if (sceneplan::sourceAction(false,calibrationHold(),false,true,false,false)==sceneplan::SourceAction::CalibrationDeferred) {
         if (!expectedGeneration.isNull()) return;
@@ -1785,15 +1817,36 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             }
             const bool automatic = std::exchange(nextAuto_, false);
             const QString trigger = std::exchange(nextTrigger_, QString());
+            if (!lockWait_.isValid()) lockWait_.start();
             busy_ = true;
             QTimer::singleShot(250, this, [this, s, expectedGeneration, automatic, trigger] {
                 busy_ = false;
+                if (lockWait_.hasExpired(LOCK_WAIT_MAX_MS)) {
+                    // Another writer keeps the lock: give up instead of keeping the page busy forever.
+                    lockWait_.invalidate();
+                    operations::notifyChanged();
+                    if (expectedGeneration.isNull())
+                        Q_EMIT finished(s.name, false, {tr("Scene '%1' not applied: another scene writer kept the lock for %2 s").arg(s.name).arg(LOCK_WAIT_MAX_MS / 1000)});
+                    runQueued();
+                    return;
+                }
+                if (automatic) {
+                    // Never replay the stale copy: a manual pick made meanwhile wins, and the current policy
+                    // (pause, target for the source, flap hold, a game) is evaluated again.
+                    if (!pending_.isEmpty() && !pendingAuto_) { lockWait_.invalidate(); runQueued(); return; }
+                    if (!auto_.enabled || auto_.paused || !ac_) { lockWait_.invalidate(); operations::notifyChanged(); runQueued(); return; }
+                    applyForSource(*ac_, QStringLiteral("retry after the scene lock"), expectedGeneration);
+                    if (!busy_) lockWait_.invalidate();
+                    operations::notifyChanged();
+                    return;
+                }
                 nextAuto_ = automatic;
                 nextTrigger_ = trigger;
                 start(s, expectedGeneration);
             });
             return;
         }
+        lockWait_.invalidate();
         if (writeLock->fd >= 0) ownsScene = beginScene(id, previous, expectedGeneration, oldGeneration);
         if (ownsScene) transactionLock_ = std::move(writeLock);
     }
@@ -1818,6 +1871,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     priorScene_ = previous;
     current_ = s.name;
     autoApply_ = std::exchange(nextAuto_, false);
+    if (!autoApply_) sourcePending_ = false;  // a manual pick is not overwritten by an older automatic request
     trigger_ = std::exchange(nextTrigger_, QString());
     if (trigger_.isEmpty()) trigger_ = QStringLiteral("manual");
     approveSteps_ = !autoApply_ && (trigger_ == QLatin1String("manual") || trigger_ == QLatin1String("tray"));
@@ -1993,6 +2047,11 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             });
         } else if (has(PlanStep::CpuIntel)) {
             addStep("CPU undervolt", [this, c = s.cpu](Done done) {
+                if (win_->intel() && win_->intel()->trialActive()) {
+                    stepDisposition_ = QStringLiteral("skipped");
+                    done(true, tr("skipped (an Intel trial apply is still running)"));
+                    return;
+                }
                 if (c.kind == Choice::Reset) { helper("intel-uv-helper", {{"op", "reset"}, {"hold", true}}, [done](bool ok, const QString &m) { done(ok, ok ? "reset (0 mV)" : m); }, {}, trackedCpuLease_); return; }
                 applyCpuProfile(c.name, true, done, trackedCpuLease_);
             });
@@ -2038,6 +2097,13 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                 if (win_->nvidia() && win_->nvidia()->busy()) {
                     stepDisposition_ = QStringLiteral("skipped");
                     done(true, tr("skipped (the NVIDIA tab is busy)"));
+                    return;
+                }
+                // A running trial keeps its revert; writing over it would leave either the trial's
+                // curve or a reset of this scene's curve behind. Keep or revert the trial first.
+                if (win_->nvidia() && win_->nvidia()->trialActive()) {
+                    stepDisposition_ = QStringLiteral("skipped");
+                    done(true, tr("skipped (a GPU trial apply is still running)"));
                     return;
                 }
                 if (c.kind == Choice::Profile) {
@@ -2513,6 +2579,7 @@ void SceneEngine::gpuDeferredFire() {
     if (!reason.isEmpty()) { report(true, tr("skipped (%1)").arg(reason)); return; }
     win_->ensureNvidiaTab();
     if (win_->nvidia() && win_->nvidia()->busy()) { report(true, tr("skipped (the NVIDIA tab is still busy after waiting)")); return; }
+    if (win_->nvidia() && win_->nvidia()->trialActive()) { report(true, tr("skipped (a GPU trial apply is still running)")); return; }
     ++deferredInFlight_;
     Q_EMIT transactionState(id, scene, QStringLiteral("GPU curve"), QStringLiteral("deferred_running"), {});
     helper("nvcurve-root-helper", QJsonObject{{"op", "apply_named_profile"}, {"name", name}},

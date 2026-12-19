@@ -2711,22 +2711,18 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     // its context is another profile, the history is about the live one.
     // `"record": false` (the GUI's Explore… on a result it already has): read, but leave no second
     // history entry and no second "seen" verdict for the same state.
+    // The live profile changed while this request decided: the result is for the profile it started in.
+    // Checked before anything is stored: such a run must not feed the next decision.
+    let drift = profile_drift(&p, crate::calctx::current_profile);
     if p.target_profile.is_none() {
         let entry = history_entry(goal, &p, w, &out);
         let path = crate::overview::state_dir().join("autotune-history.jsonl");
         if let Some(prev) = history_last(&path, goal) { out["diff_vs_last"] = Value::Array(diff_vs_last(&prev, &entry)); }
         if opts["record"] != false {
-            history_push(&path, &entry);
-            if out["seen"].as_object().is_some_and(|m| !m.is_empty()) && seen_all.is_object() {
-                seen_all[goal.key()] = out["seen"].clone();
-                // Replaced whole (tmp + rename), like the history: a torn write left a file that did not
-                // parse, and every goal's hysteresis was lost with it.
-                write_replace(&seen_path, seen_all.to_string().as_bytes());
-            }
+            persist_run(&path, &seen_path, goal, entry, &out["seen"], &mut seen_all, drift.is_none());
         }
     }
-    // The live profile changed while this request decided: the result is for the profile it started in.
-    if let Some((decided, live)) = profile_drift(&p, crate::calctx::current_profile) {
+    if let Some((decided, live)) = drift {
         out["context_changed"] = json!({"decided_for": decided, "live_now": live});
         out["application_advice"]["revalidate"] = json!(true);
         if let Some(n) = out["notes"].as_array_mut() {
@@ -2821,7 +2817,22 @@ const HISTORY_PER_GOAL: usize = 20;
 
 fn history_last(path: &std::path::Path, goal: Goal) -> Option<Value> {
     std::fs::read_to_string(path).ok()?.lines().rev()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| v["goal"] == goal.key())
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| v["goal"] == goal.key() && v["invalid"].is_null())
+}
+
+/// Stores a finished run. A run whose context changed while it decided (`valid` false) stays in the
+/// history for the audit trail, marked `"invalid": "context_changed"`, but it is never the previous run
+/// a later decision is compared with and it never updates the "seen" hysteresis.
+fn persist_run(history: &std::path::Path, seen_path: &std::path::Path, goal: Goal, mut entry: Value, seen: &Value,
+               seen_all: &mut Value, valid: bool) {
+    if !valid { entry["invalid"] = json!("context_changed"); }
+    history_push(history, &entry);
+    if valid && seen.as_object().is_some_and(|m| !m.is_empty()) && seen_all.is_object() {
+        seen_all[goal.key()] = seen.clone();
+        // Replaced whole (tmp + rename), like the history: a torn write left a file that did not
+        // parse, and every goal's hysteresis was lost with it.
+        write_replace(seen_path, seen_all.to_string().as_bytes());
+    }
 }
 
 /// Appends `entry`, keeping the last [`HISTORY_PER_GOAL`] runs per goal. Best effort.
@@ -4497,5 +4508,37 @@ mod perf_bench {
             let _ = std::fs::remove_dir_all(&dir);
             std::env::remove_var("XDG_CACHE_HOME");
         }
+    }
+}
+
+#[cfg(test)]
+mod persist_tests {
+    use super::*;
+
+    /// Review 98a6bee, finding 19: started under profile A, finished under B.
+    #[test]
+    fn a_run_whose_context_changed_does_not_feed_the_next_decision() {
+        let dir = std::env::temp_dir().join(format!("autotune-persist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (hist, seen_path) = (dir.join("autotune-history.jsonl"), dir.join("autotune-seen.json"));
+        let entry = |v: i64| json!({"t": v, "goal": Goal::Gaming.key(), "values": {"x": v}});
+        let mut seen_all = json!({});
+        // A steady run is recorded normally.
+        persist_run(&hist, &seen_path, Goal::Gaming, entry(1), &json!({"k": true}), &mut seen_all, true);
+        let seen_before = std::fs::read_to_string(&seen_path).unwrap();
+        assert_eq!(history_last(&hist, Goal::Gaming).unwrap()["t"], 1);
+        // The profile changed during the decision: audit line only.
+        persist_run(&hist, &seen_path, Goal::Gaming, entry(2), &json!({"k": false}), &mut seen_all, false);
+        assert_eq!(std::fs::read_to_string(&seen_path).unwrap(), seen_before);
+        assert_eq!(seen_all[Goal::Gaming.key()]["k"], true);
+        assert_eq!(history_last(&hist, Goal::Gaming).unwrap()["t"], 1);
+        let text = std::fs::read_to_string(&hist).unwrap();
+        assert!(text.lines().any(|l| l.contains("\"invalid\":\"context_changed\"")));
+        // The next steady run is compared with the last valid one and recorded.
+        persist_run(&hist, &seen_path, Goal::Gaming, entry(3), &json!({"k": false}), &mut seen_all, true);
+        assert_eq!(history_last(&hist, Goal::Gaming).unwrap()["t"], 3);
+        assert_eq!(seen_all[Goal::Gaming.key()]["k"], false);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

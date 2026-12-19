@@ -19,6 +19,7 @@
 #include <QElapsedTimer>
 #include <QJsonObject>
 #include <QList>
+#include <QMap>
 #include <QPair>
 #include <QWidget>
 #include <functional>
@@ -49,7 +50,11 @@ bool reminderDue(qint64 lastClean, qint64 lastReminder, qint64 now, int days);
 struct FanControls {
     std::function<QList<QPair<QString, int>>()> targets;  // fan key and its target (0 = Auto)
     std::function<bool()> maxMode, busy;
-    std::function<void()> allMax, allAuto;
+    /// Requests every fan at maximum; false when the request was refused (locked controls, no fans).
+    std::function<bool()> allMax;
+    /// Every fan's target, read back from the hardware, is its maximum.
+    std::function<bool()> allAtMax;
+    std::function<void()> allAuto;
     std::function<void(const QString &, int)> setTarget;
 };
 
@@ -100,6 +105,10 @@ private:
     QElapsedTimer fanClock_;
     bool fanRestoring_ = false;
     bool fanTesting_ = false, fanMaxed_ = false, fanPrevMax_ = false, fanReading_ = false;
+    int fanConfirmedAt_ = -1;             // elapsed s when maximum was confirmed by readback (-1: not yet)
+    QString fanKey_;                      // context key when the fan test started
+    QString fanFailure_;                  // why no reference may be stored
     QList<QPair<QString, int>> fanPrev_;  // fan key and its target before the test (0 = Auto)
-    QList<double> fanPeaks_;              // highest reading of each fan while at maximum
+    QMap<QString, double> fanPeaks_;      // highest reading of each fan (by identity) while confirmed at maximum
+    void fanBegin();
 };

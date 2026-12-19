@@ -24,6 +24,9 @@ public:
     void showManagedResult(const QString &text, bool ok);
     /// The tab applied or reset something else meanwhile: the trial is over (no revert).
     void cancel();
+    /// Monotonic milliseconds including suspend (CLOCK_BOOTTIME). Tests replace it with a fake clock.
+    static void setClockForTest(std::function<qint64()> clock);
+    static qint64 nowMs();
 
 private:
     void finish(bool keep);
@@ -34,8 +37,8 @@ private:
     QLabel *text_;
     QPushButton *keep_, *revert_;
     QTimer *timer_;
-    int left_ = 0;
-    qint64 deadlineMs_ = 0;
+    int left_ = 0;  // fallback countdown when CLOCK_BOOTTIME is unavailable
+    qint64 deadlineMs_ = 0;  // both modes: CLOCK_BOOTTIME, so a stalled GUI or a suspend cannot stretch the trial
     std::function<void(Decision)> decide_;
     std::function<void()> revertFn_;
 };

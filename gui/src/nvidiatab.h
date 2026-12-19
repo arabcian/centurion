@@ -27,6 +27,9 @@ class NvidiaStatusWorker;
 struct NvidiaStatusSample;
 
 class TrialBar;
+/// Helper reply of a reset: was the VRAM clock lock verifiably released (or absent)?
+bool nvidiaLockReleased(const QJsonObject &reply);
+
 class NvidiaTab : public QWidget {
     Q_OBJECT
     friend struct NvidiaTabTestAccess;  // gui/tests/gpucurve_test.cpp
@@ -39,6 +42,7 @@ public:
     QStringList profileNames() const;
     QString defaultProfileName() const;
     bool busy() const { return busy_; }
+    bool trialActive() const;
     /// Tray quick-apply: apply a saved profile by name (no JSON rewrite).
     void applyNamedProfile(const QString &name);
     void resetCurve();
@@ -178,6 +182,9 @@ private:
     void touchFlatten(int i) { if (flatFrom_ >= 0 && i >= flatFrom_) flatFrom_ = -1; }
     bool flattenPending() const { return flatFrom_ >= 0 && flatFrom_ < base_.size(); }
     TrialBar *trial_ = nullptr;  // "Trial apply": auto-revert unless kept
-    void revertTrial();
+    void startTrial();
+    void revertTrial(quint64 id);
+    quint64 trialId_ = 0;  // revert responsibility: bumped by every confirmed write
+    void clearReleasedLocks(const QJsonObject &reply);
     void resetCurveImpl(bool fromTrial);
 };

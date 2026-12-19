@@ -19,21 +19,23 @@ pub struct PowerLimit {
     pub max_power_limit_w: Option<u32>,
 }
 
+/// Like `get_power_limit`, but a failed NVML read is an error instead of empty fields (resets must
+/// tell "could not read" apart from "already at default").
+pub fn try_power_limit(gpu_index: u32) -> Result<PowerLimit, String> {
+    let n = nvml::ready()?;
+    let h = n.handle(gpu_index)?;
+    let limit = n.power_limit_mw(h)?;
+    let (lo, hi) = n.power_limit_constraints_mw(h)?;
+    Ok(PowerLimit {
+        power_limit_w: Some(limit / 1000),
+        min_power_limit_w: Some(lo / 1000),
+        max_power_limit_w: Some(hi / 1000),
+        default_power_limit_w: n.default_power_limit_mw(h).ok().map(|v| v / 1000),
+    })
+}
+
 pub fn get_power_limit(gpu_index: u32) -> PowerLimit {
-    let mut out = PowerLimit::default();
-    let r = (|| -> Result<(), String> {
-        let n = nvml::ready()?;
-        let h = n.handle(gpu_index)?;
-        let limit = n.power_limit_mw(h)?;
-        let (lo, hi) = n.power_limit_constraints_mw(h)?;
-        out.power_limit_w = Some(limit / 1000);
-        out.min_power_limit_w = Some(lo / 1000);
-        out.max_power_limit_w = Some(hi / 1000);
-        out.default_power_limit_w = n.default_power_limit_mw(h).ok().map(|v| v / 1000);
-        Ok(())
-    })();
-    if let Err(e) = r { warn!("get_power_limit: {e}"); }
-    out
+    try_power_limit(gpu_index).unwrap_or_else(|e| { warn!("get_power_limit: {e}"); PowerLimit::default() })
 }
 
 const NVIDIA_SMI: &[&str] = &["/usr/bin/nvidia-smi", "/opt/bin/nvidia-smi", "/usr/sbin/nvidia-smi"];

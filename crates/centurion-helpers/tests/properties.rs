@@ -266,7 +266,7 @@ proptest! {
         for (i, (op, c, temp, noisy)) in ops.into_iter().enumerate() {
             let c = &contexts[c];
             match op {
-                0 | 1 => add_run(&mut runs, run_json(i as i64, c, &Metrics { start_temp: 45.0, steady_temp: temp, max_temp: temp + 1.0, fan_rpm: None, mhz: None, fan_spread: None }, noisy, 240)),
+                0 | 1 => add_run(&mut runs, run_json(i as i64, c, &Metrics { start_temp: 45.0, steady_temp: temp, max_temp: temp + 1.0, fan_rpm: None, mhz: None, fan_spread: None }, noisy, 240)).map(|_| ()).unwrap_or(()),
                 _ if i % 2 == 0 => { promote_latest(&mut runs, &c.key()); }
                 _ => forget(&mut runs, &c.key()),
             }

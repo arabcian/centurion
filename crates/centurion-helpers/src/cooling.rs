@@ -53,6 +53,11 @@ const WATCH_SPLIT_PTS: f64 = 15.0;
 /// A fan whose peak speed in the fan test is this far (percent) under its baseline peak is a warning.
 pub const FAN_PEAK_WARN_PCT: f64 = 8.0;
 
+/// One fan reading. `id` is the hwmon device's stable sysfs path plus the channel, so a fan that drops
+/// out of one sample does not shift the others onto its slot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fan { pub id: String, pub rpm: f64 }
+
 /// One reading during the load.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sample {
@@ -60,8 +65,8 @@ pub struct Sample {
     pub temp: f64,
     /// Fastest fan.
     pub fan: Option<f64>,
-    /// Every fan, in `fans_rpm` order.
-    pub fans: Vec<f64>,
+    /// Every fan that answered this time.
+    pub fans: Vec<Fan>,
     pub mhz: Option<f64>,
 }
 
@@ -84,11 +89,12 @@ fn mean(it: impl Iterator<Item = f64>) -> Option<f64> {
     (n > 0).then(|| s / n as f64)
 }
 
-/// Mean speed of each fan over the samples (fan order as `fans_rpm`).
-pub fn fan_means<'a>(samples: impl IntoIterator<Item = &'a Sample>) -> Vec<f64> {
-    let samples: Vec<&Sample> = samples.into_iter().collect();
-    let n = samples.iter().map(|s| s.fans.len()).max().unwrap_or(0);
-    (0..n).filter_map(|i| mean(samples.iter().filter_map(|s| s.fans.get(i).copied()))).collect()
+/// Mean speed of each fan over the samples, by fan identity. A fan missing from a sample is left out
+/// of that sample's mean instead of being replaced by the next fan.
+pub fn fan_means<'a>(samples: impl IntoIterator<Item = &'a Sample>) -> BTreeMap<String, f64> {
+    let mut acc: BTreeMap<String, (f64, usize)> = BTreeMap::new();
+    for s in samples { for f in &s.fans { let e = acc.entry(f.id.clone()).or_default(); e.0 += f.rpm; e.1 += 1; } }
+    acc.into_iter().map(|(id, (sum, n))| (id, sum / n as f64)).collect()
 }
 
 /// (fastest - slowest) / fastest, in percent. None with fewer than two fans or when none reaches
@@ -116,7 +122,7 @@ pub fn summarise(samples: &[Sample], start_temp: f64) -> Option<Metrics> {
         steady_temp: mean(steady.iter().map(|s| s.temp))?,
         max_temp: samples.iter().map(|s| s.temp).fold(f64::MIN, f64::max),
         fan_rpm: mean(steady.iter().filter_map(|s| s.fan)),
-        fan_spread: fan_spread(&fan_means(steady.iter().copied())),
+        fan_spread: fan_spread(&fan_means(steady.iter().copied()).into_values().collect::<Vec<_>>()),
         mhz: mean(steady.iter().filter_map(|s| s.mhz)),
     })
 }
@@ -125,6 +131,58 @@ pub fn summarise(samples: &[Sample], start_temp: f64) -> Option<Metrics> {
 /// firmware was likely holding the clock back. Sample spacing is taken from the timestamps (last sample: none).
 pub fn secs_at_limit(samples: &[Sample], limit_c: f64) -> f64 {
     samples.windows(2).filter(|w| w[0].temp >= limit_c - PINNED_MARGIN_C).map(|w| (w[1].t - w[0].t).max(0.0)).sum()
+}
+
+/// What the load loop reads and how it waits (the binary reads sysfs; tests script it).
+pub trait LoadProbe {
+    /// Seconds since the load started.
+    fn elapsed(&self) -> f64;
+    fn wait(&mut self);
+    fn temp(&mut self) -> Option<f64>;
+    fn fans(&mut self) -> Vec<Fan>;
+    fn mhz(&mut self) -> Option<f64>;
+    /// The context key now (power source, profile, firmware limits).
+    fn key(&mut self) -> String;
+    fn progress(&mut self, _s: &Sample) {}
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LoadEnd {
+    Completed,
+    /// The die reached the safety limit.
+    TooHot(f64),
+    /// The temperature sensor stopped answering: the load is stopped at once.
+    SensorLost(f64),
+    /// Power source, profile or a firmware limit changed during the load: (then, now).
+    ContextChanged(String, String),
+}
+
+/// Samples the running load until `seconds` have passed or something ends it early. The caller stops
+/// the load threads as soon as this returns.
+pub fn sample_load(p: &mut dyn LoadProbe, seconds: f64, abort_at: f64, key: &str) -> (Vec<Sample>, LoadEnd) {
+    let mut samples = Vec::new();
+    while p.elapsed() < seconds {
+        p.wait();
+        let t = p.elapsed();
+        let Some(temp) = p.temp() else { return (samples, LoadEnd::SensorLost(t)) };
+        let now = p.key();
+        if now != key { return (samples, LoadEnd::ContextChanged(key.to_owned(), now)); }
+        let fans = p.fans();
+        let fan = fans.iter().map(|f| f.rpm).reduce(f64::max);
+        let s = Sample { t, temp, fan, fans, mhz: p.mhz() };
+        p.progress(&s);
+        samples.push(s);
+        if temp >= abort_at { return (samples, LoadEnd::TooHot(temp)); }
+    }
+    (samples, LoadEnd::Completed)
+}
+
+/// A run is only summarised when its samples cover the test: at least 90 % of the requested duration
+/// and of the expected sample count (one per `every_s`).
+pub fn coverage_ok(samples: &[Sample], seconds: f64, every_s: f64) -> bool {
+    let (Some(first), Some(last)) = (samples.first(), samples.last()) else { return false };
+    let expected = (seconds / every_s).floor().max(1.0);
+    last.t >= seconds * 0.9 && samples.len() as f64 >= expected * 0.9 && last.t > first.t
 }
 
 /// Everything a run's meaning depends on.
@@ -256,15 +314,32 @@ pub fn baseline_for<'a>(runs: &'a [Value], key: &str) -> Option<&'a Value> {
     runs.iter().find(|r| r["key"] == key && is_baseline(r))
 }
 
-/// Appends a run. A clean run under a key that has no baseline becomes it. The list is capped at
-/// `MAX_RUNS`, oldest first, but a baseline is never the one dropped.
-pub fn add_run(runs: &mut Vec<Value>, mut run: Value) {
+/// Appends a run and returns it as stored (with its `id`). A clean run under a key that has no baseline
+/// becomes it.
+///
+/// Retention: at most `MAX_RUNS` runs. To make room the oldest run that is not a baseline is dropped;
+/// baselines and the new run are never dropped. When every stored run is a baseline the new run is not
+/// stored at all and an error says so (forget the results of old settings to make room).
+pub fn add_run(runs: &mut Vec<Value>, mut run: Value) -> Result<Value, String> {
     let key = run["key"].as_str().unwrap_or_default().to_owned();
+    if run["id"].as_str().map_or(true, str::is_empty) { run["id"] = json!(new_run_id(&run)); }
     if usable(&run) && baseline_for(runs, &key).is_none() { run["baseline"] = json!(true); }
-    runs.push(run);
-    while runs.len() > MAX_RUNS {
-        match runs.iter().position(|r| !is_baseline(r)) { Some(i) => { runs.remove(i); } None => break }
+    while runs.len() >= MAX_RUNS {
+        match runs.iter().position(|r| !is_baseline(r)) {
+            Some(i) => { runs.remove(i); }
+            None => return Err(format!("the result was not saved: all {MAX_RUNS} stored runs are baselines of other settings; \
+                                        forget the results of settings you no longer use")),
+        }
     }
+    runs.push(run.clone());
+    Ok(run)
+}
+
+fn new_run_id(run: &Value) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos());
+    format!("{}-{}-{nanos:09}-{}", run["t"].as_i64().unwrap_or(0), std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed))
 }
 
 /// Makes the newest clean run of `key` its baseline (after cleaning the fans, say). False when it has none.
@@ -308,19 +383,30 @@ pub fn capture_context() -> Context {
     }
 }
 
-/// Every fan the hwmon tree reports, in a stable order (chip name, index).
-pub fn fans_rpm() -> Vec<f64> {
-    let mut v: Vec<(String, u32, f64)> = Vec::new();
-    for e in std::fs::read_dir("/sys/class/hwmon").into_iter().flatten().flatten() {
+/// Every fan the hwmon tree reports, sorted by identity. The identity is the hwmon parent device's
+/// resolved sysfs path (stable across boots, unlike hwmonN, and distinct for two chips with the same
+/// name) plus the channel. A chip without a device link is identified by name and hwmon entry.
+pub fn fans() -> Vec<Fan> { fans_in(Path::new("/sys/class/hwmon")) }
+
+pub fn fans_in(root: &Path) -> Vec<Fan> {
+    let mut v: Vec<Fan> = Vec::new();
+    for e in std::fs::read_dir(root).into_iter().flatten().flatten() {
         let d = e.path();
         let name = read_trim(&d.join("name")).unwrap_or_default();
+        let device = std::fs::canonicalize(d.join("device")).ok().map(|p| p.display().to_string())
+            .unwrap_or_else(|| format!("{name}@{}", e.file_name().to_string_lossy()));
         for i in 1..=8u32 {
-            if let Some(rpm) = read_trim(&d.join(format!("fan{i}_input"))).and_then(|s| s.parse::<f64>().ok()) { v.push((name.clone(), i, rpm)); }
+            if let Some(rpm) = read_trim(&d.join(format!("fan{i}_input"))).and_then(|s| s.parse::<f64>().ok()) {
+                v.push(Fan { id: format!("{device}#{name}/fan{i}"), rpm });
+            }
         }
     }
-    v.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
-    v.into_iter().map(|x| x.2).collect()
+    v.sort_by(|a, b| a.id.cmp(&b.id));
+    v
 }
+
+/// Fan speeds in `fans` order (for counts and the fastest fan).
+pub fn fans_rpm() -> Vec<f64> { fans().into_iter().map(|f| f.rpm).collect() }
 
 /// Mean current clock over the online CPUs, MHz.
 pub fn avg_mhz() -> Option<f64> {
@@ -338,37 +424,92 @@ fn state_dir() -> PathBuf {
 
 pub fn store_path() -> PathBuf { state_dir().join("cooling.json") }
 
-/// Fan-test baselines: `{key: {"t": epoch, "peaks": [peak rpm per fan]}}`, one entry per firmware context.
+/// Fan-test baselines: `{key: {"t": epoch, "peaks": {fan id: peak rpm}}}`, one entry per firmware context.
 pub fn fanmax_path() -> PathBuf { state_dir().join("fanmax.json") }
 
-/// Peak speeds of the fans under `key` (None when the fan test has no baseline for it).
-pub fn fan_peak_baseline(store: &Value, key: &str) -> Option<Vec<f64>> {
-    Some(store[key]["peaks"].as_array()?.iter().filter_map(Value::as_f64).collect())
+/// Fan-test baseline of `key`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PeakBaseline {
+    None,
+    /// Stored before fans had identities: which number belongs to which fan is unknown.
+    Legacy,
+    Fans(BTreeMap<String, f64>),
 }
 
-/// Compares fan peaks with their baseline, fan by fan. `drops_pct` is how far each peak sits below its
-/// baseline (negative = faster). None when the fan counts differ or no baseline fan reaches `MIN_FAN_RPM`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PeakCheck { pub drops_pct: Vec<f64>, pub warn: bool }
+pub fn fan_peak_baseline(store: &Value, key: &str) -> PeakBaseline {
+    match &store[key]["peaks"] {
+        Value::Object(m) => PeakBaseline::Fans(m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect()),
+        Value::Array(_) => PeakBaseline::Legacy,
+        _ => PeakBaseline::None,
+    }
+}
 
-pub fn check_fan_peaks(base: &[f64], now: &[f64]) -> Option<PeakCheck> {
-    if base.len() != now.len() || !base.iter().any(|b| *b >= MIN_FAN_RPM) { return None; }
-    let drops_pct: Vec<f64> = base.iter().zip(now).map(|(b, n)| if *b >= MIN_FAN_RPM { (b - n) / b * 100.0 } else { 0.0 }).collect();
-    let warn = drops_pct.iter().any(|d| *d >= FAN_PEAK_WARN_PCT);
+/// Compares fan peaks with their baseline, fan by fan (by identity). `drops_pct` is how far each peak
+/// sits below its baseline (negative = faster). None when the set of fans differs or no baseline fan
+/// reaches `MIN_FAN_RPM`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PeakCheck { pub drops_pct: BTreeMap<String, f64>, pub warn: bool }
+
+pub fn check_fan_peaks(base: &BTreeMap<String, f64>, now: &BTreeMap<String, f64>) -> Option<PeakCheck> {
+    if base.keys().ne(now.keys()) || !base.values().any(|b| *b >= MIN_FAN_RPM) { return None; }
+    let drops_pct: BTreeMap<String, f64> = base.iter()
+        .map(|(id, b)| (id.clone(), if *b >= MIN_FAN_RPM { (b - now[id]) / b * 100.0 } else { 0.0 })).collect();
+    let warn = drops_pct.values().any(|d| *d >= FAN_PEAK_WARN_PCT);
     Some(PeakCheck { drops_pct, warn })
 }
 
-/// The stored runs (empty when there is no readable store).
-pub fn load_runs(path: &Path) -> Vec<Value> {
-    match std::fs::metadata(path) { Ok(m) if m.len() < (4 << 20) => {} _ => return Vec::new() }
-    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).map(|v| runs(&v)).unwrap_or_default()
+/// Largest store file read (and written over).
+pub const MAX_STORE_BYTES: u64 = 4 << 20;
+
+/// Reads a JSON store. A missing file is an empty store; a file that cannot be read, is too large or is
+/// not valid JSON is an error, so a writer never replaces it with a fresh store.
+fn load_store(path: &Path) -> Result<Option<Value>, String> {
+    let md = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    if md.len() > MAX_STORE_BYTES { return Err(format!("{} is larger than {MAX_STORE_BYTES} bytes; it was left as it is", path.display())); }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str::<Value>(&text).map(Some)
+        .map_err(|e| format!("{} is not valid JSON ({e}); it was left as it is", path.display()))
+}
+
+/// The stored runs. Missing store: none. Unreadable, oversized, invalid or unknown format: an error.
+pub fn load_runs(path: &Path) -> Result<Vec<Value>, String> {
+    let Some(v) = load_store(path)? else { return Ok(Vec::new()) };
+    if v["version"] != 1 || !v["runs"].is_array() {
+        return Err(format!("{} has an unknown format; it was left as it is", path.display()));
+    }
+    Ok(runs(&v))
+}
+
+/// Holds the store lock (one per state directory) until dropped: read, change and atomic save of
+/// cooling.json and fanmax.json happen under it, so two writers cannot lose each other's update.
+pub struct StoreLock(#[allow(dead_code)] std::fs::File);
+
+pub fn lock_store(store: &Path) -> Result<StoreLock, String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::io::AsRawFd;
+    let dir = store.parent().ok_or("bad store path")?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(".cooling.lock");
+    let f = std::fs::OpenOptions::new().read(true).write(true).create(true).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX) } != 0 {
+        return Err(format!("{}: {}", path.display(), std::io::Error::last_os_error()));
+    }
+    Ok(StoreLock(f))
 }
 
 /// Writes a store file in one step (temp file + rename), so a reader never sees half of it.
 fn write_atomic(path: &Path, v: &Value) -> Result<(), String> {
     let dir = path.parent().ok_or("bad store path")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let tmp = dir.join(format!(".{}.{}", path.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let tmp = dir.join(format!(".{}.{}.{}", path.file_name().unwrap_or_default().to_string_lossy(), std::process::id(),
+                               SEQ.fetch_add(1, Ordering::Relaxed)));
     std::fs::write(&tmp, serde_json::to_vec(v).map_err(|e| e.to_string())?)
         .and_then(|_| std::fs::rename(&tmp, path))
         .map_err(|e| { let _ = std::fs::remove_file(&tmp); format!("{}: {e}", path.display()) })
@@ -378,9 +519,13 @@ pub fn save_runs(path: &Path, runs: &[Value]) -> Result<(), String> {
     write_atomic(path, &json!({"version": 1, "runs": runs}))
 }
 
-/// The fan-test store (empty when there is none or it is unreadable).
-pub fn load_fanmax(path: &Path) -> Value {
-    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}))
+/// The fan-test store: empty when there is none; an error when it cannot be read or is not an object.
+pub fn load_fanmax(path: &Path) -> Result<Value, String> {
+    match load_store(path)? {
+        None => Ok(json!({})),
+        Some(v) if v.is_object() => Ok(v),
+        Some(_) => Err(format!("{} has an unknown format; it was left as it is", path.display())),
+    }
 }
 
 pub fn save_fanmax(path: &Path, store: &Value) -> Result<(), String> { write_atomic(path, store) }
@@ -412,6 +557,8 @@ mod tests {
     fn m(start: f64, temp: f64, fan: Option<f64>, mhz: Option<f64>) -> Metrics {
         Metrics { start_temp: start, steady_temp: temp, max_temp: temp + 1.0, fan_rpm: fan, fan_spread: None, mhz }
     }
+    fn fan(id: &str, rpm: f64) -> Fan { Fan { id: id.into(), rpm } }
+    fn peaks(v: &[(&str, f64)]) -> BTreeMap<String, f64> { v.iter().map(|(k, r)| (k.to_string(), *r)).collect() }
     fn ctx(limit: Option<i64>) -> Context {
         let mut limits = BTreeMap::new();
         limits.insert("ppt_pl1_spl".to_owned(), 80);
@@ -422,7 +569,7 @@ mod tests {
     #[test]
     fn steady_window_is_the_end_of_the_run() {
         // 0..240 s: 60 °C for the first 150 s, then 80 °C.
-        let s: Vec<Sample> = (0..=120).map(|i| { let t = i as f64 * 2.0; Sample { t, temp: if t < 150.0 { 60.0 } else { 80.0 }, fan: Some(3000.0), fans: vec![3000.0], mhz: None } }).collect();
+        let s: Vec<Sample> = (0..=120).map(|i| { let t = i as f64 * 2.0; Sample { t, temp: if t < 150.0 { 60.0 } else { 80.0 }, fan: Some(3000.0), fans: vec![fan("a", 3000.0)], mhz: None } }).collect();
         let r = summarise(&s, 45.0).unwrap();
         assert_eq!(r.steady_temp, 80.0);
         assert_eq!(r.max_temp, 80.0);
@@ -501,9 +648,10 @@ mod tests {
 
     #[test]
     fn per_fan_means_come_from_the_steady_window() {
-        let s = |t: f64, fans: Vec<f64>| Sample { t, temp: 80.0, fan: fans.iter().copied().reduce(f64::max), fans, mhz: None };
+        let s = |t: f64, fans: Vec<f64>| Sample { t, temp: 80.0, fan: fans.iter().copied().reduce(f64::max),
+            fans: fans.iter().enumerate().map(|(i, r)| fan(&format!("f{i}"), *r)).collect(), mhz: None };
         let samples = vec![s(0.0, vec![3000.0, 2000.0]), s(2.0, vec![3200.0, 2200.0])];
-        assert_eq!(fan_means(&samples), vec![3100.0, 2100.0]);
+        assert_eq!(fan_means(&samples), peaks(&[("f0", 3100.0), ("f1", 2100.0)]));
         // Two samples: the steady window is the last one only.
         let r = summarise(&samples, 45.0).unwrap();
         assert!((r.fan_spread.unwrap() - 31.25).abs() < 1e-9);
@@ -529,29 +677,34 @@ mod tests {
 
     #[test]
     fn fan_peaks_eight_percent_under_the_baseline_warn() {
-        let c = check_fan_peaks(&[4000.0, 4000.0], &[3600.0, 3900.0]).unwrap();
+        let c = check_fan_peaks(&peaks(&[("a", 4000.0), ("b", 4000.0)]), &peaks(&[("a", 3600.0), ("b", 3900.0)])).unwrap();
         assert!(c.warn);
-        assert!((c.drops_pct[0] - 10.0).abs() < 1e-9 && (c.drops_pct[1] - 2.5).abs() < 1e-9);
-        assert!(!check_fan_peaks(&[4000.0], &[3800.0]).unwrap().warn); // 5 %
-        assert!(check_fan_peaks(&[4000.0], &[4000.0, 4000.0]).is_none()); // fan count changed
-        assert!(check_fan_peaks(&[300.0], &[200.0]).is_none()); // nothing comparable
+        assert!((c.drops_pct["a"] - 10.0).abs() < 1e-9 && (c.drops_pct["b"] - 2.5).abs() < 1e-9);
+        assert!(!check_fan_peaks(&peaks(&[("a", 4000.0)]), &peaks(&[("a", 3800.0)])).unwrap().warn); // 5 %
+        assert!(check_fan_peaks(&peaks(&[("a", 4000.0)]), &peaks(&[("a", 4000.0), ("b", 4000.0)])).is_none()); // fan set changed
+        assert!(check_fan_peaks(&peaks(&[("a", 4000.0)]), &peaks(&[("b", 4000.0)])).is_none()); // another fan
+        assert!(check_fan_peaks(&peaks(&[("a", 300.0)]), &peaks(&[("a", 200.0)])).is_none()); // nothing comparable
     }
 
     #[test]
     fn fan_peak_baseline_is_kept_per_key() {
-        let store = json!({"ctx-a": {"t": 1, "peaks": [4000.0, 3900.0]}});
-        assert_eq!(fan_peak_baseline(&store, "ctx-a"), Some(vec![4000.0, 3900.0]));
-        assert_eq!(fan_peak_baseline(&store, "ctx-b"), None);
+        let store = json!({"ctx-a": {"t": 1, "peaks": {"a": 4000.0, "b": 3900.0}}, "old": {"t": 1, "peaks": [4000.0]}});
+        assert_eq!(fan_peak_baseline(&store, "ctx-a"), PeakBaseline::Fans(peaks(&[("a", 4000.0), ("b", 3900.0)])));
+        assert_eq!(fan_peak_baseline(&store, "ctx-b"), PeakBaseline::None);
+        // Index-only peaks from before fan identities are never compared.
+        assert_eq!(fan_peak_baseline(&store, "old"), PeakBaseline::Legacy);
     }
 
     #[test]
     fn fan_test_store_round_trip() {
         let dir = std::env::temp_dir().join(format!("fanmax-test-{}", std::process::id()));
         let file = dir.join("nested/fanmax.json");
-        assert!(load_fanmax(&file).as_object().unwrap().is_empty());
-        let store = json!({"ctx-a": {"t": 5, "peaks": [4000.0, 3900.0]}});
+        assert!(load_fanmax(&file).unwrap().as_object().unwrap().is_empty());
+        let store = json!({"ctx-a": {"t": 5, "peaks": {"a": 4000.0}}});
         save_fanmax(&file, &store).unwrap();
-        assert_eq!(fan_peak_baseline(&load_fanmax(&file), "ctx-a"), Some(vec![4000.0, 3900.0]));
+        assert_eq!(fan_peak_baseline(&load_fanmax(&file).unwrap(), "ctx-a"), PeakBaseline::Fans(peaks(&[("a", 4000.0)])));
+        std::fs::write(&file, b"{\"ctx-a\": ").unwrap();
+        assert!(load_fanmax(&file).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -567,10 +720,10 @@ mod tests {
         let c = ctx(Some(95));
         let mut runs = Vec::new();
         let good = |t: i64, temp: f64, noisy: bool| run_json(t, &c, &m(45.0, temp, Some(3000.0), Some(4000.0)), noisy, 240);
-        add_run(&mut runs, good(1, 90.0, true));  // noisy: never a baseline
+        add_run(&mut runs, good(1, 90.0, true)).unwrap();  // noisy: never a baseline
         assert!(baseline_for(&runs, &c.key()).is_none());
-        add_run(&mut runs, good(2, 80.0, false)); // first clean run
-        add_run(&mut runs, good(3, 85.0, false));
+        add_run(&mut runs, good(2, 80.0, false)).unwrap(); // first clean run
+        add_run(&mut runs, good(3, 85.0, false)).unwrap();
         assert_eq!(baseline_for(&runs, &c.key()).unwrap()["t"], 2);
         assert!(promote_latest(&mut runs, &c.key()));
         assert_eq!(baseline_for(&runs, &c.key()).unwrap()["t"], 3);
@@ -578,7 +731,7 @@ mod tests {
         // Another firmware setting has its own baseline.
         let mut other = c.clone();
         other.limits.insert("ppt_pl1_spl".into(), 120);
-        add_run(&mut runs, run_json(4, &other, &m(45.0, 90.0, None, None), false, 240));
+        add_run(&mut runs, run_json(4, &other, &m(45.0, 90.0, None, None), false, 240)).unwrap();
         assert_eq!(baseline_for(&runs, &other.key()).unwrap()["t"], 4);
         assert_eq!(baseline_for(&runs, &c.key()).unwrap()["t"], 3);
         forget(&mut runs, &c.key());
@@ -600,7 +753,7 @@ mod tests {
     fn store_cap_keeps_the_baseline() {
         let c = ctx(Some(95));
         let mut runs = Vec::new();
-        for t in 0..(MAX_RUNS as i64 + 20) { add_run(&mut runs, run_json(t, &c, &m(45.0, 80.0, None, None), false, 240)); }
+        for t in 0..(MAX_RUNS as i64 + 20) { add_run(&mut runs, run_json(t, &c, &m(45.0, 80.0, None, None), false, 240)).unwrap(); }
         assert_eq!(runs.len(), MAX_RUNS);
         assert_eq!(baseline_for(&runs, &c.key()).unwrap()["t"], 0);
     }
@@ -611,11 +764,11 @@ mod tests {
         let file = dir.join("nested/cooling.json");
         let c = ctx(Some(95));
         let mut runs = Vec::new();
-        add_run(&mut runs, run_json(1, &c, &m(45.0, 78.0, Some(3200.0), Some(4200.0)), false, 240));
+        add_run(&mut runs, run_json(1, &c, &m(45.0, 78.0, Some(3200.0), Some(4200.0)), false, 240)).unwrap();
         assert!(latest_assessment(&runs, &c.key(), 95.0).is_none()); // only the baseline so far
-        add_run(&mut runs, run_json(2, &c, &m(45.0, 88.0, Some(3900.0), Some(4000.0)), false, 240));
+        add_run(&mut runs, run_json(2, &c, &m(45.0, 88.0, Some(3900.0), Some(4000.0)), false, 240)).unwrap();
         save_runs(&file, &runs).unwrap();
-        let back = load_runs(&file);
+        let back = load_runs(&file).unwrap();
         assert_eq!(back, runs);
         let (last, a) = latest_assessment(&back, &c.key(), 95.0).unwrap();
         assert_eq!(last["t"], 2);
@@ -625,9 +778,133 @@ mod tests {
         let (_, a) = latest_assessment(&different, &c.key(), 95.0).unwrap();
         assert_eq!(a.level, Level::Inconclusive);
         assert_eq!(a.reasons[0].0, "duration_mismatch");
-        assert!(load_runs(&dir.join("missing.json")).is_empty());
+        assert!(load_runs(&dir.join("missing.json")).unwrap().is_empty());
         std::fs::write(&file, b"{not json").unwrap();
-        assert!(load_runs(&file).is_empty());
+        assert!(load_runs(&file).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── regression tests (review 98a6bee, findings 07 and 20–23) ──
+
+    struct Script { t: f64, temps: Vec<Option<f64>>, keys: Vec<String>, fans: Vec<Vec<Fan>>, i: usize }
+    impl LoadProbe for Script {
+        fn elapsed(&self) -> f64 { self.t }
+        fn wait(&mut self) { self.t += 2.0; self.i += 1; }
+        fn temp(&mut self) -> Option<f64> { self.temps.get(self.i - 1).copied().flatten() }
+        fn fans(&mut self) -> Vec<Fan> { self.fans.get(self.i - 1).cloned().unwrap_or_default() }
+        fn mhz(&mut self) -> Option<f64> { Some(4000.0) }
+        fn key(&mut self) -> String { self.keys.get(self.i - 1).cloned().unwrap_or_else(|| "k".into()) }
+    }
+    fn script(temps: Vec<Option<f64>>) -> Script { Script { t: 0.0, temps, keys: vec![], fans: vec![], i: 0 } }
+
+    #[test]
+    fn sensor_loss_stops_the_load_and_nothing_is_summarised() {
+        // 71 °C once, then the sensor is gone: the loop ends on the next sample instead of loading on.
+        let mut p = script(vec![Some(71.0)]);
+        let (samples, end) = sample_load(&mut p, 240.0, 100.0, "k");
+        assert_eq!(end, LoadEnd::SensorLost(4.0));
+        assert_eq!(samples.len(), 1);
+        assert!(p.t <= 4.0);
+        assert!(!coverage_ok(&samples, 240.0, 2.0));
+        // A full run covers the test.
+        let mut p = script(vec![Some(70.0); 120]);
+        let (samples, end) = sample_load(&mut p, 240.0, 100.0, "k");
+        assert_eq!(end, LoadEnd::Completed);
+        assert!(coverage_ok(&samples, 240.0, 2.0));
+    }
+
+    #[test]
+    fn a_context_change_during_the_load_ends_it() {
+        let mut p = script(vec![Some(70.0); 120]);
+        p.keys = vec!["k".into(), "k".into(), "k-battery".into(), "k".into()];
+        let (_, end) = sample_load(&mut p, 240.0, 100.0, "k");
+        assert_eq!(end, LoadEnd::ContextChanged("k".into(), "k-battery".into()));
+    }
+
+    #[test]
+    fn a_fan_dropping_out_does_not_shift_the_others() {
+        let at = |t: f64, fans: Vec<Fan>| Sample { t, temp: 80.0, fan: None, fans, mhz: None };
+        let samples = vec![at(0.0, vec![fan("a", 2000.0), fan("b", 5000.0)]), at(2.0, vec![fan("b", 5000.0)]),
+                           at(4.0, vec![fan("a", 2000.0), fan("b", 5000.0)])];
+        assert_eq!(fan_means(&samples), peaks(&[("a", 2000.0), ("b", 5000.0)]));
+    }
+
+    #[test]
+    fn two_hwmon_chips_with_the_same_name_keep_apart() {
+        let root = std::env::temp_dir().join(format!("hwmon-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (h, dev, rpm) in [("hwmon3", "devA", "2000"), ("hwmon7", "devB", "5000")] {
+            let d = root.join(h);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::create_dir_all(root.join(dev)).unwrap();
+            std::os::unix::fs::symlink(root.join(dev), d.join("device")).unwrap();
+            std::fs::write(d.join("name"), "legion_hwmon\n").unwrap();
+            std::fs::write(d.join("fan1_input"), rpm).unwrap();
+        }
+        let f = fans_in(&root);
+        assert_eq!(f.len(), 2);
+        assert_ne!(f[0].id, f[1].id);
+        assert!(f.iter().any(|x| x.id.contains("devA") && x.rpm == 2000.0));
+        assert!(f.iter().any(|x| x.id.contains("devB") && x.rpm == 5000.0));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_full_store_never_drops_the_new_run_or_returns_an_old_one() {
+        let mut runs = Vec::new();
+        let mk = |i: usize| { let mut c = ctx(Some(95)); c.limits.insert("ppt_pl1_spl".into(), i as i64); c };
+        for i in 0..MAX_RUNS { add_run(&mut runs, run_json(i as i64, &mk(i), &m(45.0, 80.0, None, None), false, 240)).unwrap(); }
+        assert!(runs.iter().all(is_baseline));
+        // Repeat of key 0: not storable without dropping a baseline -> refused, the store is unchanged.
+        let before = runs.clone();
+        let err = add_run(&mut runs, run_json(100, &mk(0), &m(45.0, 81.0, None, None), false, 240)).unwrap_err();
+        assert!(err.contains("not saved"));
+        assert_eq!(runs, before);
+        // A new key: the same, no 61st entry.
+        assert!(add_run(&mut runs, run_json(101, &mk(999), &m(45.0, 81.0, None, None), false, 240)).is_err());
+        assert_eq!(runs.len(), MAX_RUNS);
+        // With room, the stored run is returned by its id, not runs.last() of something else.
+        runs.remove(5);
+        let stored = add_run(&mut runs, run_json(102, &mk(0), &m(45.0, 82.0, None, None), false, 240)).unwrap();
+        assert_eq!(stored["t"], 102);
+        assert!(runs.iter().any(|r| r["id"] == stored["id"]));
+    }
+
+    #[test]
+    fn unreadable_history_is_never_overwritten() {
+        let dir = std::env::temp_dir().join(format!("cooling-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("cooling.json");
+        for bad in [&b"{\"version\":1,\"runs\":[{\"t\":1"[..], b"{\"version\":2,\"runs\":[]}", b"[]"] {
+            std::fs::write(&file, bad).unwrap();
+            assert!(load_runs(&file).is_err());
+        }
+        let big = vec![b' '; (MAX_STORE_BYTES + 1) as usize];
+        std::fs::write(&file, &big).unwrap();
+        assert!(load_runs(&file).is_err());
+        assert_eq!(std::fs::metadata(&file).unwrap().len(), MAX_STORE_BYTES + 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_writers_under_the_lock_keep_both_updates() {
+        let dir = std::env::temp_dir().join(format!("cooling-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("cooling.json");
+        let writers: Vec<_> = (0..2).map(|w| {
+            let file = file.clone();
+            std::thread::spawn(move || for i in 0..10 {
+                let _l = lock_store(&file).unwrap();
+                let mut runs = load_runs(&file).unwrap();
+                let mut c = ctx(Some(95)); c.limits.insert("ppt_pl1_spl".into(), w);
+                add_run(&mut runs, run_json(i, &c, &m(45.0, 80.0, None, None), false, 240)).unwrap();
+                std::thread::yield_now();
+                save_runs(&file, &runs).unwrap();
+            })
+        }).collect();
+        for w in writers { w.join().unwrap(); }
+        assert_eq!(load_runs(&file).unwrap().len(), 20);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

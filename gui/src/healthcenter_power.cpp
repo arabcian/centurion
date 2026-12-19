@@ -492,6 +492,13 @@ static Report adapterStability(const Sources &src) {
               tr("Totals include observed drops only. The battery gauge and charge limits can affect readings. See Battery Use for times and scenes."));
         if (both) r.add(Level::Info, tr("USB-C messages or adapter changes were recorded on %1 of those days").arg(both),
                         tr("Events on the same day may be unrelated."));
+    } else if (const QString state = src.storeState.value(QStringLiteral("battery"), QStringLiteral("valid")); state == QLatin1String("invalid")) {
+        // USB-C kernel messages alone say nothing about the battery: without a readable history there is no verdict.
+        r.add(Level::Unknown, tr("The battery history (battery.json) could not be read"),
+              tr("The file is damaged or unreadable, so drops on the adapter cannot be checked. USB-C events above are listed on their own."));
+    } else if (state == QLatin1String("missing")) {
+        r.add(Level::Info, tr("Not enough data: no battery history yet"),
+              tr("The Battery page records drops on the adapter while Centurion runs. USB-C events above are listed on their own."));
     } else if (days.isEmpty()) r.add(Level::Info, tr("No adapter event or drain on the adapter recorded"), tr("The Battery page records them while Centurion runs."));
     else r.add(Level::Ok, tr("No battery drop recorded on the adapter."));
     return r;

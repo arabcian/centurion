@@ -34,6 +34,7 @@ public:
     /// Load + apply in one step (tray / game mode).
     bool applyNamedProfile(const QString &name);
     void applyReset();
+    bool trialActive() const;
 
 protected:
     void showEvent(QShowEvent *e) override;
@@ -142,5 +143,6 @@ private:
     bool monStreamFailed_ = false;         // helper predates monitor_stream → per-sample polling
     bool monStreamGotSample_ = false;
     TrialBar *trial_ = nullptr;
-    void revertTrial();  // "Trial apply": auto-revert unless kept
+    void revertTrial(quint64 id);  // "Trial apply": auto-revert unless kept
+    quint64 trialId_ = 0;  // revert responsibility: bumped by every confirmed write
 };

@@ -13,6 +13,20 @@
 
 static constexpr int TRIAL_SECONDS = 30;
 
+static std::function<qint64()> &clockOverride() {
+    static std::function<qint64()> f;
+    return f;
+}
+
+void TrialBar::setClockForTest(std::function<qint64()> clock) { clockOverride() = std::move(clock); }
+
+qint64 TrialBar::nowMs() {
+    if (clockOverride()) return clockOverride()();
+    timespec now{};
+    if (::clock_gettime(CLOCK_BOOTTIME, &now) != 0) return -1;
+    return qint64(now.tv_sec) * 1000 + now.tv_nsec / 1000000;
+}
+
 static QSettings guiIni() {
     return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"),
                      QSettings::IniFormat);
@@ -30,8 +44,8 @@ TrialBar::TrialBar(const QString &key, Mode mode, QWidget *parent) : QFrame(pare
     on_->setChecked(guiIni().value(key_, false).toBool());
     connect(on_, &QCheckBox::toggled, this, [this](bool value) {
         guiIni().setValue(key_, value);
-        if (!value && decide_) finish(false);
-        else if (!value) cancel();
+        // Unticking during a trial is not a Keep: only the Keep button keeps the tested setting.
+        if (!value && running()) finish(false);
     });
     h->addWidget(on_);
     text_ = new QLabel;
@@ -54,6 +68,9 @@ bool TrialBar::running() const { return timer_->isActive(); }
 void TrialBar::offer(std::function<void()> revert) {
     if (!wanted()) return;
     revertFn_ = std::move(revert);
+    const qint64 now = nowMs();
+    // Without a clock the old per-tick countdown is the only option; it still ends the trial.
+    deadlineMs_ = now < 0 ? -1 : now + TRIAL_SECONDS * 1000;
     left_ = TRIAL_SECONDS;
     theme::setLiveSheet(text_, [] { return QStringLiteral("color:%1;font-weight:700;").arg(theme::WARN); });
     text_->setText(tr("Testing — back to stock in %1 s unless you keep it.").arg(left_));
@@ -81,16 +98,20 @@ void TrialBar::showManagedResult(const QString &text, bool ok) {
 
 void TrialBar::updateCountdown() {
     if (!decide_) {
-        if (--left_ <= 0) { finish(false); return; }
-        text_->setText(tr("Testing — back to stock in %1 s unless you keep it.").arg(left_));
+        // Measured against the deadline, not counted per tick: a frozen GUI or a suspend that skips
+        // ticks reverts on the first tick afterwards instead of extending the trial.
+        const qint64 now = deadlineMs_ < 0 ? -1 : nowMs();
+        const qint64 remaining = now < 0 ? qint64(--left_) * 1000 : deadlineMs_ - now;
+        if (remaining <= 0) { finish(false); return; }
+        text_->setText(tr("Testing — back to stock in %1 s unless you keep it.").arg((remaining + 999) / 1000));
         return;
     }
-    timespec now{};
-    if (::clock_gettime(CLOCK_BOOTTIME, &now) != 0) {
+    const qint64 now = nowMs();
+    if (now < 0) {
         text_->setText(tr("Trial active. The helper will restore the previous curve at expiry."));
         return;
     }
-    const qint64 remaining = deadlineMs_ - (qint64(now.tv_sec) * 1000 + now.tv_nsec / 1000000);
+    const qint64 remaining = deadlineMs_ - now;
     if (remaining <= 0) {
         auto decide = std::exchange(decide_, {});
         endCountdown();
@@ -117,6 +138,7 @@ void TrialBar::cancel() {
 }
 
 void TrialBar::finish(bool keep) {
+    if (!running()) return;  // one decision per trial: Keep, Revert, untick and expiry cannot both run
     auto decide = std::exchange(decide_, {});
     auto fn = std::exchange(revertFn_, {});
     endCountdown();

@@ -2279,10 +2279,11 @@ QList<HomeTab::FanInfo> HomeTab::fanInfo() const {
     return out;
 }
 
-void HomeTab::setAllFansMax() {
-    if (!unlock::Manager::instance().unlocked()) return;
+bool HomeTab::setAllFansMax() {
+    if (!unlock::Manager::instance().unlocked() || fans_.isEmpty()) return false;
     for (const FanRow &f : std::as_const(fans_)) setDevice(f.key, QString::number(f.max));
     setMaxMode(true, false);
+    return true;
 }
 
 void HomeTab::setFanTarget(const QString &key, int rpm) {

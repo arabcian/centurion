@@ -135,7 +135,10 @@ class Invariants(unittest.TestCase):
         self.assertIn('pub fn reset_vf_offsets_verified(',s)
         self.assertIn('vfcurve::verify_readback(&zero, &now)',s)
         self.assertIn('ops::reset_vf_offsets_verified(a.gpu(), domain)',src('crates/nvcurve/src/bin/nvcurve.rs'))
-        self.assertIn('Err(e) => { errs.push(format!("V/F reset: {e}")); return (done, errs); }',s)
+        reset_all=s.split('pub fn reset_everything_with(',1)[1].split('\n}\n',1)[0]
+        curve_err=reset_all.split('Err(e) => {',1)[1].split('}\n    }',1)[0]
+        self.assertIn('format!("V/F reset: {e}',curve_err); self.assertIn('return r;',curve_err)
+        self.assertLess(reset_all.index('hw.curve()'),reset_all.index('hw.all_clock_offsets()'))
         self.assertIn('ops::reset_gpu_curve_verified(0)',root)
 
     def test_gui_profile_offset_parsing(self):

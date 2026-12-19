@@ -284,7 +284,13 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
             },
             [home] { return home->fansMaxMode(); },
             [home] { return home->fanBusy(); },
-            [home] { home->setAllFansMax(); },
+            [home] { return home->setAllFansMax(); },
+            [home] {
+                const auto fans = home->fanInfo();
+                if (fans.isEmpty()) return false;
+                for (const HomeTab::FanInfo &f : fans) if (f.max <= 0 || f.target < f.max) return false;
+                return true;
+            },
             [home] { home->setAllFansAuto(); },
             [home](const QString &key, int rpm) { home->setFanTarget(key, rpm); },
         });
@@ -318,8 +324,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(&pp::Watcher::instance(), &pp::Watcher::changed, this, &MainWindow::updateOverlay);
     connect(qApp, &QCoreApplication::aboutToQuit, this, [] { if (const QString f = mangohud::overlayFile(); !f.isEmpty()) QFile::remove(f); });
     updateOverlay();
-    // End GUI-owned stock rollback timers when a scene replaces their curves.
-    // Ryzen writes are serialized with the helper-owned trial.
+    // This engine skips the GPU / Intel steps while a trial runs, so its own scenes never end a trial.
+    // A scene applied outside the GUI (centurion-gamemode) has already written: end the GUI-owned
+    // rollback timers so their revert does not undo it. Ryzen writes are serialized with the helper-owned trial.
     auto endTrials = [this](const QString &name) {
         const auto s = scenes::load(name);
         if (!s) return;
@@ -327,7 +334,6 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
         if (s->gpu.kind != scenes::Choice::Unchanged) cancelIn(nvidia_);
         if (s->cpu.kind != scenes::Choice::Unchanged) cancelIn(intel_);
     };
-    connect(scenes_, &SceneEngine::started, this, endTrials);
     connect(scenes_, &SceneEngine::activeSceneChanged, this, [endTrials](const QString &n, bool) { endTrials(n); });
 
     // Heroic / Bottles game detection (opt-in; no timer while off).

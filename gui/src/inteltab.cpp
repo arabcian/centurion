@@ -1323,7 +1323,6 @@ void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObjec
     if (busy_) { log(tr("Previous operation still running, please wait."), "err"); return; }
     const QString op = req.value("op").toString();
     if (op != "status") log(tr("Sending '%1' via pkexec…").arg(op), "cmd");
-    if (op == QLatin1String("reset")) trial_->cancel();
     setBusy(true);
     privileged::run(helperPath(), req, this, [this, op, then](const privileged::Result &r) {
         setBusy(false);
@@ -1340,7 +1339,10 @@ void IntelTab::runOp(const QJsonObject &req, std::function<void(const QJsonObjec
         if (op == "status") { if (!r.ok()) log(r.message(), "err"); showStatus(j); }
         else if (r.ok()) log(j.value("message").toString(tr("%1 done.").arg(op)), "ok");
         else log(r.message().isEmpty() ? tr("%1 failed").arg(op) : tr("%1 failed: %2").arg(op, r.message()), "err");
-        if (r.ok() && op == QLatin1String("apply")) trial_->offer([this] { revertTrial(); });
+        // Only a confirmed write takes over (or ends) the revert responsibility; a cancelled password
+        // prompt or a failed reset keeps the running trial and its revert.
+        if (r.ok() && op == QLatin1String("reset")) { ++trialId_; trial_->cancel(); }
+        if (r.ok() && op == QLatin1String("apply")) { const quint64 id = ++trialId_; trial_->offer([this, id] { revertTrial(id); }); }
         if (then) then(j);
     }, PKEXEC_TIMEOUT_MS);
 }
@@ -1548,8 +1550,11 @@ void IntelTab::showStatus(const QJsonObject &s) {
 
 // ── public (tray / game mode) ───────────────────────────────────────────────
 
-void IntelTab::revertTrial() {
-    if (busy_) { QTimer::singleShot(1500, this, &IntelTab::revertTrial); return; }
+bool IntelTab::trialActive() const { return trial_ && trial_->running(); }
+
+void IntelTab::revertTrial(quint64 id) {
+    if (id != trialId_) { log(tr("Trial revert dropped: a newer write replaced that trial."), "cmd"); return; }
+    if (busy_) { QTimer::singleShot(1500, this, [this, id] { revertTrial(id); }); return; }
     log(tr("Trial over: voltage offsets back to 0 mV."), "cmd");
     applyReset();
 }

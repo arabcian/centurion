@@ -136,6 +136,13 @@ QString storePath(const QString &name) {
 
 QJsonObject loadStore(const QString &name) { return diagsrc::loadJson(storePath(name), 8 << 20); }
 
+QJsonObject loadStore(const QString &name, QString *state) {
+    bool missing = false, valid = false;
+    const QJsonObject o = diagsrc::loadJson(storePath(name), 8 << 20, &missing, &valid);
+    if (state) *state = missing ? QStringLiteral("missing") : valid ? QStringLiteral("valid") : QStringLiteral("invalid");
+    return o;
+}
+
 QString saveStore(const QString &name, const QJsonObject &o) {
     const QString path = storePath(name);
     bool missing = false, valid = false;
@@ -896,8 +903,11 @@ Sources sourcesFromSystem(const QString &code, const QHash<QString, QJsonObject>
     s.sleeps = advanceddiagnostics::sleepInputsFromSystem().sleeps;
     for (const char *name : {"incident-snapshots", "stable-reference", "last-check", "pressure-ring", "rss-history", "fs-usage", "thermal-trend",
                              "power-limits", "aer-history", "driver-bindings", "sleep-diffs", "maintenance", "smart", "battery", "cooling", "dgpu",
-                             "backup-verify"})
-        s.stores.insert(QLatin1String(name), loadStore(QLatin1String(name)));
+                             "backup-verify"}) {
+        QString state;
+        s.stores.insert(QLatin1String(name), loadStore(QLatin1String(name), &state));
+        s.storeState.insert(QLatin1String(name), state);
+    }
     if (code.isEmpty() || code == QStringLiteral("HC01"))
         s.stores.insert(QStringLiteral("system-profiles"), diagsrc::loadJson(QStringLiteral("/var/lib/centurion/health-profiles.json"), 1 << 20));
     static const QSet<QString> pressureReports{"HC05", "HC20", "HC22", "HC25", "HC33", "HC34", "HC52"};
