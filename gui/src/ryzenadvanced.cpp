@@ -462,6 +462,9 @@ void RyzenAdvanced::readPage() {
                  status_->setText(ok                ? std::exchange(afterRead_, QString())
                                   : error.isEmpty() ? tr("Read failed or power mode changed. Refresh live values.")
                                                     : error);
+             } else if (!queued_) {
+                 // Do not leave "Reading…" behind when no newer read replaces this one.
+                 status_->setText(tr("Read failed or power mode changed. Refresh live values."));
              }
              refresh();
              if (std::exchange(queued_, false)) readPage();

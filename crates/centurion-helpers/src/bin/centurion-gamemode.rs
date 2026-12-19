@@ -1475,6 +1475,8 @@ fn apply_ryzen(path: &Path, requested: &str) -> Result<String, String> {
     }
     if offsets.is_none() && advanced.is_none() {return Err("profile contains no offsets".into())}
     let helper = format!("{HELPER_DIR}/ryzen-co-helper");
+    // Like the GUI scene step: an advanced failure must not hide that the offsets were written.
+    let applied = if offsets.is_some() { "CPU offsets applied. " } else { "" };
     if let Some(request) = offsets {
         let v = pkexec_helper(&helper, &request)?;
         for r in v["results"].as_array().into_iter().flatten().filter(|r| r["ok"] != true) {
@@ -1487,7 +1489,7 @@ fn apply_ryzen(path: &Path, requested: &str) -> Result<String, String> {
     if let Some(saved) = advanced {
         let mode = calctx::current_profile().unwrap_or_default();
         if !calctx::advanced_mode(requested,Some(&mode)) {
-            return Err("Advanced settings skipped: unknown or mismatched power mode".into());
+            return Err(format!("{applied}Advanced settings skipped: unknown or mismatched power mode"));
         }
         let target = ryzen_advanced_targets(&mode, saved);
         if target == json!({}) {
@@ -1495,8 +1497,10 @@ fn apply_ryzen(path: &Path, requested: &str) -> Result<String, String> {
         }
         let filtered = &target != saved;
         let v = pkexec_helper_wait(&helper, &json!({"op":"advanced_preset","scene":true,
-            "params":{"mode":mode,"target":target}}),true)?;
-        if v["ok"] != true {return Err(v["error"].as_str().unwrap_or("Advanced settings failed").into())}
+            "params":{"mode":mode,"target":target}}),true).map_err(|e| format!("{applied}{e}"))?;
+        if v["ok"] != true {
+            return Err(format!("{applied}{}", v["error"].as_str().unwrap_or("Advanced settings failed")));
+        }
         return Ok(if filtered { " (advanced settings verified, firmware limits skipped in Custom)" }
                   else { " (advanced settings verified)" }.into());
     }

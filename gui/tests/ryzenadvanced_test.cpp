@@ -255,6 +255,12 @@ int main(int argc, char **argv) {
     read->click();
     answer(malformed);
     CHECK(!test->isEnabled() && !point->isEnabled() && editor->targets() == saved);
+    // A read discarded after a mode change on a hidden page must not leave "Reading…" behind.
+    read->click();
+    host.hide();
+    editor->setMode("custom");
+    answer(shaper);
+    for (auto *l : host.findChildren<QLabel *>()) CHECK(!l->text().startsWith("Reading live values"));
     QWidget dragon;
     auto *outer = new QVBoxLayout(&dragon);
     auto *pages = new QTabWidget;
