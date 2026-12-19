@@ -5,6 +5,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### NVIDIA driver options
+- Apply writes only the options changed in the dialog, each checked against the value read from
+  Centurion's file; every other option stays as it is, and a file changed meanwhile is refused.
+- Apply is offered only while something changed, and lists each change (old → new) before writing,
+  with No as the default answer. Enter in a field no longer applies, reloads or closes the dialog.
+- Options discovered from the installed driver without reviewed limits are read-only until
+  "Allow editing unreviewed options" is ticked; unticking it discards their unsaved changes.
+
 ### Page refresh on navigation
 - Reopening remembered Ryzen subpages refreshes the active limits or curve, including after
   same-mode scene writes. Pending refreshes wait for busy operations and preserve selected targets.

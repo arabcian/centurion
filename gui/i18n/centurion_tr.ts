@@ -33905,6 +33905,12 @@ Yeni bir eğriyi denerken ekran bozulursa veya oyun donarsa sürenin dolmasını
             <source>not set (%1–%2)</source>
             <translation>ayarlanmamış (%1–%2)</translation>
         </message>
+        <message><source>Allow editing unreviewed options</source><translation>İncelenmemiş seçeneklerin düzenlenmesine izin ver</translation></message>
+        <message><source>Options found in the installed driver that Centurion has no reviewed limits for stay read-only unless this is ticked. Unticking it discards their unsaved changes.</source><translation>Kurulu sürücüde bulunan ve Centurion’un incelenmiş sınırları olmayan seçenekler, bu işaretlenmedikçe salt okunur kalır. İşaret kaldırılırsa bu seçeneklerdeki kaydedilmemiş değişiklikler geri alınır.</translation></message>
+        <message><source>not set</source><translation>ayarlanmadı</translation></message>
+        <message><source>Write these changes for the next boot?</source><translation>Sonraki açılış için bu değişiklikler yazılsın mı?</translation></message>
+        <message><source>Only these options change in Centurion’s file; every other option stays as it is:</source><translation>Centurion dosyasında yalnızca şu seçenekler değişecek; diğer tüm seçenekler olduğu gibi kalır:</translation></message>
+        <message><source>Changed %1 option(s); Centurion’s file now sets %2. Reboot (and rebuild the initramfs if it carries nvidia) to apply.</source><translation>%1 seçenek değiştirildi; Centurion dosyası artık %2 seçenek ayarlıyor. Uygulamak için yeniden başlatın (initramfs nvidia içeriyorsa yeniden oluşturun).</translation></message>
 </context>
 <context><name>DiagnosticHistory</name>
 <message><source>Matching filters: %1 snapshots and %2 saved events.</source><translation>Filtrelerle eşleşen %1 anlık görüntü ve %2 kayıtlı olay.</translation></message>

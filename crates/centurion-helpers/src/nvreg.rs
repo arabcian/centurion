@@ -348,6 +348,29 @@ pub(crate) fn testing_set(key: &str, expected: &Value, values: &Value) -> Result
     Ok(())
 }
 
+/// Writes only the options the user changed in the Driver options dialog. `changes` maps an option
+/// name to {"from": the value the dialog read from Centurion's file, "to": the new value}
+/// ("" = not set). Every other option in Centurion's file is kept. Nothing is written when a
+/// `from` no longer matches the file (it changed after the dialog read it).
+pub fn set_changes(changes: &Map<String, Value>) -> Result<usize, String> {
+    set(&merge_changes(owned_options(), changes)?)
+}
+
+fn merge_changes(mut saved: Map<String, Value>, changes: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+    if changes.is_empty() { return Err("no changed option; file unchanged".into()); }
+    for (key, change) in changes {
+        let (Some(from), Some(to)) = (change["from"].as_str(), change["to"].as_str()) else {
+            return Err(format!("{key}: expected the old and the new value; file unchanged"));
+        };
+        if saved.get(key).and_then(Value::as_str).unwrap_or("") != from {
+            return Err(format!("{key}: Centurion's file changed after it was read; file unchanged. Refresh before applying."));
+        }
+        let to = to.trim();
+        if to.is_empty() { saved.remove(key); } else { saved.insert(key.clone(), json!(to)); }
+    }
+    Ok(saved)
+}
+
 /// Rewrites Centurion's file from `values` (name -> value; null or absent = not set).
 pub fn set(values: &Map<String, Value>) -> Result<usize, String> {
     let mut lines: Vec<(&str, Vec<String>)> = vec![("nvidia", vec![]), ("nvidia_drm", vec![])];
@@ -485,6 +508,24 @@ mod tests {
         assert!(validate(find("NVreg_TemporaryFilePath").unwrap(), "/var/../etc").is_err());
         assert_eq!(validate(find("modeset").unwrap(), "Y").unwrap(), "1");
     }
+    #[test]
+    fn changes_touch_only_the_named_options() {
+        let saved: Map<String, Value> = serde_json::from_str(r#"{"NVreg_EnableMSI":"1","modeset":"1","NVreg_Test":"7"}"#).unwrap();
+        let changes: Map<String, Value> = serde_json::from_str(
+            r#"{"NVreg_EnableMSI":{"from":"1","to":""},"NVreg_EnableResizableBar":{"from":"","to":" 1 "}}"#).unwrap();
+        let merged = merge_changes(saved.clone(), &changes).unwrap();
+        assert_eq!(merged, serde_json::from_str::<Map<String, Value>>(
+            r#"{"modeset":"1","NVreg_Test":"7","NVreg_EnableResizableBar":"1"}"#).unwrap());
+        // The file changed after the dialog read it: nothing is merged.
+        let stale: Map<String, Value> = serde_json::from_str(r#"{"modeset":{"from":"0","to":"1"}}"#).unwrap();
+        assert!(merge_changes(saved.clone(), &stale).unwrap_err().contains("changed after it was read"));
+        let added_elsewhere: Map<String, Value> = serde_json::from_str(r#"{"NVreg_Other":{"from":"","to":"1"},"NVreg_Test":{"from":"","to":"1"}}"#).unwrap();
+        assert!(merge_changes(saved.clone(), &added_elsewhere).is_err());
+        for bad in [r#"{}"#, r#"{"modeset":"0"}"#, r#"{"modeset":{"to":"0"}}"#, r#"{"modeset":{"from":"1","to":0}}"#] {
+            assert!(merge_changes(saved.clone(), &serde_json::from_str(bad).unwrap()).is_err(), "{bad}");
+        }
+    }
+
     #[test]
     fn saved_file_is_reduced_to_managed_options() {
         let m = parse_saved("# x\noptions nvidia NVreg_DynamicPowerManagement=0x02 NVreg_Bogus=1 NVreg_EnableMSI=7\n\

@@ -485,12 +485,13 @@ pub fn handle(req: &Value) -> Value {
         "sysfs_set" => from(sysfs_set(s("key"), s("value"))),
         "testing_write" => crate::testing_knobs::apply(req),
         // NVIDIA modprobe options persist and change driver behaviour: password, never a silent grant.
-        "nvreg_set" => match req.get("values").and_then(Value::as_object) {
-            Some(v) => match crate::helper_lock("nvreg-options").and_then(|_lock| crate::nvreg::set(v)) {
-                Ok(n) => json!({"ok": true, "written": n, "file": crate::nvreg::CENTURION_FILE}),
+        // Only the options the user changed, each checked against the value the dialog read.
+        "nvreg_set" => match req.get("changes").and_then(Value::as_object) {
+            Some(c) => match crate::helper_lock("nvreg-options").and_then(|_lock| crate::nvreg::set_changes(c)) {
+                Ok(n) => json!({"ok": true, "written": n, "changed": c.len(), "file": crate::nvreg::CENTURION_FILE}),
                 Err(e) => fail(e),
             },
-            None => fail("values must be an object"),
+            None => fail("changes must be an object"),
         },
         "config_write" => match (conf(s("id")), req.get("content").and_then(Value::as_str)) {
             (Some(c), Some(text)) => {

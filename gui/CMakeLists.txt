@@ -507,6 +507,13 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-blacklistmodel-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME blacklistmodel COMMAND centurion-blacklistmodel-test)
     set_tests_properties(blacklistmodel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(centurion-nvregdialog-test tests/nvregdialog_test.cpp src/nvregdialog.cpp src/nvregdialog.h
+        src/theme.cpp src/theme.h src/consolelog.cpp src/consolelog.h)
+    target_link_libraries(centurion-nvregdialog-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-nvregdialog-test PRIVATE QT_NO_KEYWORDS
+        CENTURION_HELPER_DIR="/nonexistent-centurion-test")
+    add_test(NAME nvregdialog COMMAND centurion-nvregdialog-test)
+    set_tests_properties(nvregdialog PROPERTIES TIMEOUT 60 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(centurion-combopopupdefer-test tests/combopopupdefer_test.cpp src/combopopupdefer.h)
     target_link_libraries(centurion-combopopupdefer-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-combopopupdefer-test PRIVATE QT_NO_KEYWORDS)
