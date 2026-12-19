@@ -151,7 +151,7 @@ bool ppdIsTuned(const QVariant &profiles) {
 AmdGpuTab::AmdGpuTab(QWidget *parent) : QWidget(parent) {
     cards_ = cards();
     auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(theme::spacing().pageMargins());
+    outer->setContentsMargins(8, 6, 8, 6);
     outer->setSpacing(5);
 
     auto *top = new QHBoxLayout;

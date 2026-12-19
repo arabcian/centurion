@@ -367,8 +367,8 @@ static QString reportText(const Report &r) {
 
 DgpuPage::DgpuPage(QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(theme::spacing().pageMargins());
-    root->setSpacing(theme::spacing().row);
+    root->setContentsMargins(8, 6, 8, 6);
+    root->setSpacing(6);
 
     auto *top = new QHBoxLayout;
     verdict_ = new QLabel(QStringLiteral("…"));

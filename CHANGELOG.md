@@ -5,14 +5,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
-### Compact Experimental interface
-- The default window now opens at 1280 × 680 logical pixels. The previous 1480 × 720
-  default migrates once. Other saved sizes and maximized windows are preserved.
-- A single-line header and smaller margins between cards, rows and tabs leave more
-  space for readings. Font sizes and desktop scaling stay unchanged.
-- Compact controls is on by default in Experimental. Existing choices are respected.
-  Turn it off in Preferences and restart for the roomier layout.
-
 ### NVIDIA driver options
 - Apply writes only the options changed in the dialog, each checked against the value read from
   Centurion's file; every other option stays as it is, and a file changed meanwhile is refused.

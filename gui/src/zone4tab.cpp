@@ -26,14 +26,14 @@ static QString storePath() {
 
 Zone4Tab::Zone4Tab(LightingAccess &access, QWidget *parent) : QWidget(parent), access_(access) {
     auto *v = new QVBoxLayout(this);
-    v->setContentsMargins(theme::spacing().pageMargins());
+    v->setContentsMargins(8, 6, 8, 6);
     v->setSpacing(5);
 
     auto *box = new QGroupBox(tr("Keyboard Backlight (4 Zones)"));
     auto *g = new QGridLayout(box);
     g->setContentsMargins(10, 6, 10, 8);
-    g->setHorizontalSpacing(theme::compactLayout() ? 6 : 10);
-    g->setVerticalSpacing(theme::spacing().row);
+    g->setHorizontalSpacing(10);
+    g->setVerticalSpacing(6);
     auto muted = [](const QString &t) {
         auto *l = new QLabel(t);
         l->setProperty("tone", "muted");
@@ -75,7 +75,7 @@ Zone4Tab::Zone4Tab(LightingAccess &access, QWidget *parent) : QWidget(parent), a
 
     zonesLabel_ = muted("Zone colours");
     zonesLayout_=new QGridLayout;
-    zonesLayout_->setSpacing(theme::spacing().row);
+    zonesLayout_->setSpacing(6);
     for (int i = 0; i < 4; ++i) {
         zone_[i] = new QPushButton;
         zone_[i]->setMinimumSize(fontMetrics().horizontalAdvance(QStringLiteral("#FFFFFF"))+18,fontMetrics().height()+20);

@@ -113,7 +113,7 @@ void Sparkline::paintEvent(QPaintEvent *) {
 TileGrid::TileGrid(QWidget *parent) : QWidget(parent), rows_(new QVBoxLayout(this)) {
     setObjectName(QStringLiteral("liveTiles"));  // the style sheet sizes these readings
     rows_->setContentsMargins(0, 0, 0, 0);
-    rows_->setSpacing(theme::spacing().small);
+    rows_->setSpacing(theme::GAP_S);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 }
 
@@ -123,7 +123,7 @@ Sparkline *TileGrid::add(QLabel *caption, QLabel *value) {
     // Ignored: the row, not the text, decides the width, so every tile in a row is equally wide.
     frame->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Expanding);
     auto *v = new QVBoxLayout(frame);
-    v->setContentsMargins(theme::spacing().small, theme::spacing().xs, theme::spacing().small, theme::spacing().xs);
+    v->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
     v->setSpacing(2);
     value->setProperty("role", "telemetryValue");
     value->setWordWrap(true);
@@ -182,7 +182,7 @@ void TileGrid::reflow() {
     QList<QFrame *> visible;
     for (const Tile &t : std::as_const(tiles_)) if (!t.value->isHidden()) visible.append(t.frame);
     const int minWidth = std::max(152, fontMetrics().horizontalAdvance(QLatin1Char('M')) * 15)
-                       + 2 * theme::spacing().small;
+                       + 2 * theme::GAP_S;
     const int gap = rows_->spacing();
     // At most five a row: wider tiles keep two-value readings on one line.
     const int fit = std::clamp((width() + gap) / (minWidth + gap), 1, 5);

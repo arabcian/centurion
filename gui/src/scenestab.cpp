@@ -168,12 +168,12 @@ SceneTabState::SceneTabState(SceneEngine *engine) : QObject(engine), engine_(eng
 
 ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(win->scenes()), state_(state) {
     auto *root = new QHBoxLayout(this);
-    root->setContentsMargins(theme::spacing().pageMargins());
-    root->setSpacing(theme::compactLayout() ? 6 : 10);
+    root->setContentsMargins(8, 6, 8, 6);
+    root->setSpacing(10);
 
     // ── left: scene list ──
     auto *left = new QVBoxLayout;
-    left->setSpacing(theme::spacing().row);
+    left->setSpacing(6);
     auto *listBox = new QGroupBox(tr("Scenes"));
     auto *ll = new QVBoxLayout(listBox);
     sceneSearch_ = new QLineEdit;
@@ -281,12 +281,12 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
 
     // ── right: editor + automatic switching ──
     auto *right = new QVBoxLayout;
-    right->setSpacing(theme::spacing().row);
+    right->setSpacing(6);
 
     editor_ = new QGroupBox(tr("Scene"));
     auto *g = new QGridLayout(editor_);
-    g->setHorizontalSpacing(theme::compactLayout() ? 6 : 10);
-    g->setVerticalSpacing(theme::spacing().row);
+    g->setHorizontalSpacing(10);
+    g->setVerticalSpacing(6);
     g->setColumnStretch(1, 1);
     int row = 0;
     auto addRow = [&](const QString &label, QWidget *w, const QString &tip) {
@@ -861,8 +861,8 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
 
     auto *autoBox = new QGroupBox(tr("Automatic Switching"));
     auto *ag = new QGridLayout(autoBox);
-    ag->setHorizontalSpacing(theme::compactLayout() ? 6 : 10);
-    ag->setVerticalSpacing(theme::spacing().row);
+    ag->setHorizontalSpacing(10);
+    ag->setVerticalSpacing(6);
     ag->setColumnStretch(1, 1);
     ag->setColumnStretch(3, 1);
     auto_ = new QCheckBox(tr("Switch scenes with the power source"));

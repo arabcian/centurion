@@ -42,8 +42,8 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
     auto *layout = new QVBoxLayout(this);
     const bool experimental = theme::experimentalEnabled();
     if (experimental) {
-        layout->setContentsMargins(theme::spacing().small, theme::spacing().xs, theme::spacing().small, theme::spacing().xs);
-        layout->setSpacing(theme::spacing().xs);
+        layout->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
+        layout->setSpacing(theme::GAP_XS);
     } else {
         layout->setContentsMargins(8, 7, 8, 7);
     }

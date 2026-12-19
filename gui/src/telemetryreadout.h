@@ -13,7 +13,7 @@ inline QLabel *addReading(QHBoxLayout *row, const QString &caption, const QStrin
     card->setObjectName(QStringLiteral("telemetryReading"));
     card->setToolTip(tooltip);
     auto *layout = new QVBoxLayout(card);
-    layout->setContentsMargins(theme::spacing().small, theme::spacing().xs, theme::spacing().small, theme::spacing().xs);
+    layout->setContentsMargins(theme::GAP_S, theme::GAP_XS, theme::GAP_S, theme::GAP_XS);
     layout->setSpacing(1);
 
     auto *label = new QLabel(caption);

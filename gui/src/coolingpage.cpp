@@ -153,8 +153,8 @@ QString CoolingPage::fanMaxText(const QJsonObject &r, bool *warn) {
 
 CoolingPage::CoolingPage(QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(theme::spacing().pageMargins());
-    root->setSpacing(theme::spacing().row);
+    root->setContentsMargins(8, 6, 8, 6);
+    root->setSpacing(6);
 
     root->addWidget(muted(tr("Puts a fixed load on every CPU thread for a few minutes and records the temperature, fan speed and clock. "
                              "The first clean run becomes the baseline; later runs are compared with it, so dust in the fans or dried-out thermal paste "

@@ -299,8 +299,8 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
     stack_->addWidget(lockedView);  // 0
     stack_->addWidget(content);     // 1
     auto *v = new QVBoxLayout(content);
-    v->setContentsMargins(theme::spacing().pageMargins());
-    v->setSpacing(theme::spacing().row);
+    v->setContentsMargins(8, 6, 8, 6);
+    v->setSpacing(6);
 
     auto *top = new QHBoxLayout;
     status_ = new QLabel(QStringLiteral("…"));

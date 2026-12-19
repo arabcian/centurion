@@ -92,14 +92,15 @@
 // glibc keeps heap freed by the window's tabs, dialogs and previews mapped;
 // once it is back in the tray, hand that memory to the kernel.
 static void trimHeap() { ::malloc_trim(0); }
-static constexpr QSize regularWindow(1480, 720);
-static constexpr QSize compactWindow(1280, 680);
+/// Height of the four boxes at the foot of the experimental rail (lock, operations, favorites, hide labels).
+static constexpr int RAIL_BOX_HEIGHT = 32;
 
 MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     setWindowTitle("Centurion");
     setWindowIcon(appIcon(128));
-    const QSize preferred = !theme::experimentalEnabled() ? QSize(1080, 700)
-                          : theme::compactLayout() ? compactWindow : regularWindow;
+    // A compact, independent shell in experimental mode. The old shell remains
+    // completely intact under Classic; the device pages are exactly the same.
+    const QSize preferred(theme::experimentalEnabled() ? 1480 : 1080, theme::experimentalEnabled() ? 720 : 700);
     const QScreen *screen = QApplication::primaryScreen();
     resize(screen ? preferred.boundedTo(screen->availableGeometry().size() - QSize(24, 48)) : preferred);
     setMinimumSize(620, 420);
@@ -384,14 +385,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     tabs_->tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(tabs_->tabBar(), &QWidget::customContextMenuRequested, this, [this] { showNavigationPreferences(); });
     QSettings windowSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
-    const bool restored = restoreGeometry(windowSettings.value(QStringLiteral("ui/window_geometry")).toByteArray());
-    // Adopt the smaller startup size once for the old default. Keep custom sizes,
-    // window state and position, including a later manual resize back to 1480×720.
-    if (theme::compactLayout() && !windowSettings.contains(QStringLiteral("ui/compact_geometry_v1"))) {
-        if (restored && !isMaximized() && !isFullScreen() && size() == regularWindow)
-            resize(compactWindow);
-        windowSettings.setValue(QStringLiteral("ui/compact_geometry_v1"), true);
-    }
+    restoreGeometry(windowSettings.value(QStringLiteral("ui/window_geometry")).toByteArray());
     if (expRail_) setExperimentalCollapsed(expUserToggled_ ? expCollapsed_ : width() < 1010);
     connect(&operations::events(), &operations::Events::changed, this, &MainWindow::sampleOperations);
     connect(&operations::events(), &operations::Events::helperChanged, this, &MainWindow::operationHistoryChanged);
@@ -514,7 +508,6 @@ void MainWindow::arrangeTabs() {
 // widget instances: QTabWidget stays as the page stack (with its bar hidden),
 // and the rail only selects pages that were actually created by hardware gates.
 void MainWindow::installExperimentalShell() {
-    const auto &gap = theme::spacing();
     auto *shell = new QWidget(this);
     shell->setObjectName(QStringLiteral("expShell"));
     auto *shellLayout = new QHBoxLayout(shell);
@@ -529,12 +522,12 @@ void MainWindow::installExperimentalShell() {
     expRail_ = new QFrame(expSplitter_);
     expRail_->setObjectName(QStringLiteral("expRail"));
     auto *rail = new QVBoxLayout(expRail_);
-    rail->setContentsMargins(gap.small, gap.small, gap.small, gap.small);
-    rail->setSpacing(gap.xs);
+    rail->setContentsMargins(theme::GAP_S, theme::GAP_S, theme::GAP_S, theme::GAP_S);
+    rail->setSpacing(theme::GAP_XS);
     auto *brand = new QWidget;
     auto *brandRow = new QHBoxLayout(brand);
-    brandRow->setContentsMargins(gap.xs, gap.xs, 0, gap.small);
-    brandRow->setSpacing(gap.small);
+    brandRow->setContentsMargins(theme::GAP_XS, theme::GAP_XS, 0, theme::GAP_S);
+    brandRow->setSpacing(theme::GAP_S);
     auto *brandIcon = new QLabel;
     brandIcon->setObjectName(QStringLiteral("expBrandIcon"));
     brandIcon->setPixmap(appIcon(64).pixmap(26, 26));
@@ -565,7 +558,7 @@ void MainWindow::installExperimentalShell() {
     auto *nav = new QWidget;
     nav->setObjectName(QStringLiteral("expNavHost"));
     expNavLayout_ = new QVBoxLayout(nav);
-    expNavLayout_->setContentsMargins(0, gap.xs, 0, 0);
+    expNavLayout_->setContentsMargins(0, theme::GAP_XS, 0, 0);
     expNavLayout_->setSpacing(2);
     navScroll->setWidget(nav);
     rail->addWidget(navScroll, 1);
@@ -583,6 +576,9 @@ void MainWindow::installExperimentalShell() {
     expOperations_->setAccessibleName(tr("Active operations"));
     expOperations_->setToolTip(tr("Active operations") + QStringLiteral(" · Ctrl+Shift+O"));
     connect(expOperations_, &QPushButton::clicked, this, &MainWindow::showOperations);
+    expToggle_->setFixedHeight(RAIL_BOX_HEIGHT);
+    expOperations_->setFixedHeight(RAIL_BOX_HEIGHT);
+    lockButton_->setFixedHeight(RAIL_BOX_HEIGHT);
     lockButton_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     rail->addWidget(lockButton_);
     rail->addWidget(expOperations_);
@@ -592,6 +588,7 @@ void MainWindow::installExperimentalShell() {
     connect(collapseShortcut, &QShortcut::activated, expToggle_, &QPushButton::click);
     expFavorites_ = new QPushButton;
     expFavorites_->setObjectName(QStringLiteral("expRailAction"));
+    expFavorites_->setFixedHeight(RAIL_BOX_HEIGHT);
     expFavorites_->setAccessibleName(tr("Navigation favorites and startup page"));
     expFavorites_->setToolTip(tr("Navigation favorites and startup page") + QStringLiteral(" · Ctrl+Shift+F"));
     connect(expFavorites_, &QPushButton::clicked, this, &MainWindow::showNavigationPreferences);
@@ -606,19 +603,18 @@ void MainWindow::installExperimentalShell() {
     auto *top = new QFrame;
     top->setObjectName(QStringLiteral("expTopbar"));
     auto *topRow = new QHBoxLayout(top);
-    topRow->setContentsMargins(gap.large, gap.xs, gap.medium, gap.xs);
-    topRow->setSpacing(gap.small);
+    topRow->setContentsMargins(theme::GAP_L, theme::GAP_XS, theme::GAP_M, theme::GAP_XS);
+    topRow->setSpacing(theme::GAP_S);
     auto *titles = new QVBoxLayout;
     titles->setSpacing(0);
     expPath_ = new QLabel;
     expPath_->setObjectName(QStringLiteral("expTopPath"));
     expTitle_ = new QLabel;
     expTitle_->setObjectName(QStringLiteral("expTopTitle"));
-    if (!theme::compactLayout()) titles->addWidget(expPath_);
+    titles->addWidget(expPath_);
     // The title, then one muted line on what the page is for (clips first on a narrow window).
     auto *titleRow = new QHBoxLayout;
-    titleRow->setSpacing(gap.medium);
-    if (theme::compactLayout()) titleRow->addWidget(expPath_);
+    titleRow->setSpacing(theme::GAP_M);
     titleRow->addWidget(expTitle_);
     expHint_ = new QLabel;
     expHint_->setObjectName(QStringLiteral("expTopHint"));
@@ -658,8 +654,8 @@ void MainWindow::installExperimentalShell() {
     find->setMaximumWidth(292);
     find->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     auto *findRow = new QHBoxLayout(find);
-    findRow->setContentsMargins(gap.small, 0, gap.xs, 0);
-    findRow->setSpacing(gap.small);
+    findRow->setContentsMargins(theme::GAP_S, 0, theme::GAP_XS, 0);
+    findRow->setSpacing(theme::GAP_S);
     auto *findIcon = new QLabel;
     theme::bindPresentation(findIcon, [findIcon] { findIcon->setPixmap(experimentalui::searchIcon(theme::MUTED).pixmap(14, 14)); });
     auto *findText = new QLabel(tr("Jump to a page or a control"));
@@ -685,7 +681,7 @@ void MainWindow::installExperimentalShell() {
     // A gutter around every page, so content never touches the rail or the window edge.
     auto *pageHost = new QWidget;
     auto *pageLayout = new QVBoxLayout(pageHost);
-    pageLayout->setContentsMargins(gap.xs, gap.xs, gap.xs, gap.xs);
+    pageLayout->setContentsMargins(theme::GAP_XS, theme::GAP_XS, theme::GAP_XS, theme::GAP_XS);  // pages add their own 8 px
     pageLayout->addWidget(tabs_);
     column->addWidget(pageHost, 1);
     expSplitter_->addWidget(content);
@@ -778,6 +774,7 @@ void MainWindow::rebuildExperimentalNavigation() {
         button->setEnabled(tabs_->isTabEnabled(i));
         button->setCursor(Qt::PointingHandCursor);
         button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        button->setMinimumHeight(std::max(32, button->fontMetrics().height() + theme::GAP_S));
         button->setAccessibleName(label);
         QWidget *page = tabs_->widget(i);
         connect(button, &QPushButton::clicked, this, [this, page] {
@@ -815,9 +812,7 @@ void MainWindow::setExperimentalCollapsed(bool collapsed) {
     lockButton_->style()->unpolish(lockButton_);
     lockButton_->style()->polish(lockButton_);
     const QSize iconSize = collapsed ? QSize(24, 24) : QSize(20, 20);
-    const int railHeight = (collapsed ? 36 : 32) - (theme::compactLayout() ? 4 : 0);
-    const int boxHeight = std::max(railHeight, lockButton_->fontMetrics().height() + theme::spacing().small);
-    lockButton_->setFixedHeight(boxHeight);
+    lockButton_->setFixedHeight(collapsed ? 36 : RAIL_BOX_HEIGHT);
     lockButton_->setIconSize(collapsed ? iconSize : QSize(22, 22));
     expToggle_->setText(collapsed ? QString() : tr("Hide labels"));
     expToggle_->setAccessibleName(collapsed ? tr("Expand navigation") : tr("Hide labels"));
@@ -827,14 +822,14 @@ void MainWindow::setExperimentalCollapsed(bool collapsed) {
     expOperations_->setIcon(experimentalui::navigationIcon(QStringLiteral("Operations")));
     expFavorites_->setIcon(experimentalui::navigationIcon(QStringLiteral("Favorites")));
     for (QPushButton *box : {expToggle_, expOperations_, expFavorites_}) {
-        box->setFixedHeight(boxHeight);
+        box->setFixedHeight(collapsed ? 36 : RAIL_BOX_HEIGHT);
         box->setIconSize(iconSize);
         box->setProperty("collapsed", collapsed);
         box->style()->unpolish(box);
         box->style()->polish(box);
     }
     for (auto *button : std::as_const(expNavButtons_)) {
-        button->setMinimumHeight(std::max(railHeight, button->fontMetrics().height() + theme::spacing().small));
+        button->setMinimumHeight(std::max(collapsed ? 36 : 32, button->fontMetrics().height() + theme::GAP_S));
         button->setIconSize(iconSize);
         button->setText(collapsed ? QString() : button->property("navLabel").toString());
         button->setProperty("collapsed", collapsed);
@@ -974,7 +969,7 @@ void MainWindow::syncExperimentalNavigation() {
         id == QLatin1String("Ryzen Curve") || id == QLatin1String("Intel Undervolt") ||
         id == QLatin1String("NVIDIA Curve") || id == QLatin1String("AMD GPU") ||
         id == QLatin1String("Firmware") ? tr("TUNING") : tr("WORKSPACE");
-    expPath_->setText(theme::compactLayout() ? group + QStringLiteral("  /") : QStringLiteral("CENTURION  /  ") + group);
+    expPath_->setText(QStringLiteral("CENTURION  /  ") + group);
     static const QHash<QString, const char *> hints{
         {QStringLiteral("Home"), QT_TR_NOOP("Power profile, device switches, fans and live sensors")},
         {QStringLiteral("Health"), QT_TR_NOOP("Diagnostics, logs, sleep, network protection and backups")},
@@ -988,7 +983,6 @@ void MainWindow::syncExperimentalNavigation() {
         {QStringLiteral("Lighting"), QT_TR_NOOP("Keyboard RGB effects, colours and brightness")}};
     const char *hint = hints.value(id);
     expHint_->setText(hint ? tr(hint) : QString());
-    expHint_->setToolTip(expHint_->text());
     for (auto *button : std::as_const(expNavButtons_))
         button->setChecked(button->property("pageId").toString() == id);
 }

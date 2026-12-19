@@ -375,12 +375,12 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     scroll->setWidget(page);
     auto *root = new QVBoxLayout(page);
     root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(theme::spacing().medium);
+    root->setSpacing(theme::GAP_M);
 
     // ── status, rotation and off ──
     auto *head = new QGroupBox(tr("Live lighting"), page);
     auto *headRow = new QHBoxLayout(head);
-    headRow->setSpacing(theme::spacing().medium);
+    headRow->setSpacing(theme::GAP_M);
     headRow->addWidget(statusLine(head), 1);
     auto *rotate = new QCheckBox(tr("Rotate colors"), head);
     rotate->setObjectName(QStringLiteral("rotateColors"));
@@ -405,7 +405,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
 
     // ── the gallery: sound effects beside screen effects, five to a row (Resource Reactive has its own section) ──
     auto *galleries = new QHBoxLayout;
-    galleries->setSpacing(theme::spacing().medium);
+    galleries->setSpacing(theme::GAP_M);
     QList<QPair<QToolButton *, Mode>> tiles;
     QGroupBox *soundBox = nullptr, *screenBox = nullptr;
     for (const bool sound : {true, false}) {
@@ -413,7 +413,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
         box->setObjectName(sound ? QStringLiteral("soundEffects") : QStringLiteral("screenEffects"));
         (sound ? soundBox : screenBox) = box;
         auto *grid = new QGridLayout(box);
-        grid->setSpacing(theme::spacing().small);
+        grid->setSpacing(theme::GAP_S);
         theme::setLiveSheet(box, [] {
             return QStringLiteral(
                        "QToolButton#effectTile{background:%1;border:1px solid %2;border-radius:8px;padding:4px 6px;color:%3}"
@@ -457,7 +457,7 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     // ── where screen effects show (LampArray keyboards report each lamp's key, so the rear strip is known) ──
     auto *area = new QGroupBox(tr("Screen effect area"), page);
     auto *areaRow = new QHBoxLayout(area);
-    areaRow->setSpacing(theme::spacing().medium);
+    areaRow->setSpacing(theme::GAP_M);
     auto *areaChoice = new QComboBox(area);
     areaChoice->setObjectName(QStringLiteral("liveArea"));
     areaChoice->addItem(tr("Whole keyboard"), QStringLiteral("all"));
@@ -560,7 +560,7 @@ QWidget *ReactiveLighting::resourcePage(QWidget *parent) {
     auto *header = new QWidget(parent);
     auto *row = new QHBoxLayout(header);
     row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(theme::spacing().medium);
+    row->setSpacing(theme::GAP_M);
     // The accent marks the action open to take: starting. Stopping is an ordinary button.
     auto *start = new QPushButton(header), *stop = new QPushButton(tr("Stop"), header);
     start->setObjectName(QStringLiteral("btnAccent"));

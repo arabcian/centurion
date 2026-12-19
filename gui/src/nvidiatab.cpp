@@ -418,7 +418,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(workspace);
     trial_ = new TrialBar(QStringLiteral("nvidia/trial"));
     root->addWidget(trial_);
-    root->setContentsMargins(theme::spacing().pageMargins());
+    root->setContentsMargins(8, 6, 8, 6);
     root->setSpacing(5);
 
     // Status + profiles
@@ -639,7 +639,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     layers->addWidget(bTransactions); cv->addLayout(layers);
     // Compact zoom/pan bar (wheel = zoom at cursor, Shift+wheel = pan, +/−/0 keys).
     auto *gb = new QHBoxLayout;
-    gb->setSpacing(theme::spacing().row);
+    gb->setSpacing(6);
     auto mini = [](int lo, int hi, int w) {
         auto *sl = new QSlider(Qt::Horizontal);
         sl->setObjectName("miniSlider");
@@ -883,12 +883,12 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     auto *curveActions = ch2;
     if (experimental) {
         curveActions = new QHBoxLayout;
-        curveActions->setSpacing(theme::spacing().xs);
+        curveActions->setSpacing(theme::GAP_XS);
         curveActions->addStretch();
         cvl->addLayout(curveActions);
     }
     for (auto *button : {readBtn_, bValidate, bApply}) curveActions->addWidget(button);
-    if (experimental) curveActions->addSpacing(theme::spacing().small);
+    if (experimental) curveActions->addSpacing(theme::GAP_S);
     curveActions->addWidget(resetBtn_);
     curveActions->addWidget(bResetAll);
 
@@ -911,7 +911,7 @@ NvidiaTab::NvidiaTab(QWidget *parent) : QWidget(parent) {
     log_->setReadOnly(true);
     log_->setMinimumHeight(log_->fontMetrics().lineSpacing() * 3 + 8);
     log_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    if (theme::experimentalEnabled()) log_->setMaximumHeight(log_->minimumHeight() + theme::spacing().small);
+    if (theme::experimentalEnabled()) log_->setMaximumHeight(log_->minimumHeight() + theme::GAP_S);
     log_->setMaximumBlockCount(1000);
     if (theme::experimentalEnabled()) {
         root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  Driver output"), log_));

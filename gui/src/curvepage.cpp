@@ -110,8 +110,8 @@ static QString pretty(const QString &state) {
 
 CurvePage::CurvePage(QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(theme::spacing().pageMargins());
-    root->setSpacing(theme::spacing().row);
+    root->setContentsMargins(8, 6, 8, 6);
+    root->setSpacing(6);
     auto *intro = new QLabel(tr("Each curve the tabs, scenes or game hooks applied, against the kernel errors logged while it was in effect "
         "(Monitor page's saved log). GPU curve ↔ NVIDIA Xid / GSP / D3cold; CPU curve ↔ machine checks and lockups. "
         "A curve that collects errors much faster than stock is the first thing to back off."));

@@ -375,8 +375,8 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     advanced_->setMode(watcher.current().value_or(QString()));
     connect(&watcher,&pp::Watcher::changed,advanced_,&RyzenAdvanced::setMode);
     connect(advanced_,&RyzenAdvanced::activityChanged,this,[]{operations::notifyChanged();});
-    root->setContentsMargins(theme::spacing().pageMargins());
-    root->setSpacing(theme::spacing().row);
+    root->setContentsMargins(8, 6, 8, 6);
+    root->setSpacing(6);
 
     if (!mismatch.isEmpty()) {
         QStringList d;
@@ -390,6 +390,9 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         l->addWidget(t);
         root->addWidget(b);
     }
+
+    // Reset clears both all-core and per-core offsets, so it belongs to Global.
+    constexpr int APPLY_W = 132;
 
     const bool experimental = theme::experimentalEnabled();
     auto *profBox = box("Profile", "box_purple");
@@ -481,7 +484,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     al->addWidget(previewAll);
     auto *bAll = new QPushButton(tr("Apply All-Core"));
     bAll->setObjectName("btnAccent");
-    bAll->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    bAll->setFixedWidth(APPLY_W);
     connect(bAll, &QPushButton::clicked, this, [this] { applyAllCore(); });
     al->addWidget(bAll);
     if (experimental) {
@@ -525,10 +528,10 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
 
     auto *monitorBox = box(tr("Live telemetry"), "box_blue");
     auto *monitor = new QVBoxLayout(monitorBox);
-    monitor->setContentsMargins(theme::spacing().xs, 0, theme::spacing().xs, theme::spacing().xs);
-    monitor->setSpacing(theme::spacing().xs);
+    monitor->setContentsMargins(theme::GAP_XS, 0, theme::GAP_XS, theme::GAP_XS);
+    monitor->setSpacing(theme::GAP_XS);
     auto *readings = new QHBoxLayout;
-    readings->setSpacing(theme::spacing().small);
+    readings->setSpacing(theme::GAP_S);
     tctl_ = telemetryui::addReading(readings, QStringLiteral("Tctl"));
     boost_ = telemetryui::addReading(readings, tr("Boost"));
     peakClock_ = telemetryui::addReading(readings, tr("Peak clock"),
@@ -537,7 +540,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         tr("Requires VID + power."));
 
     auto *monitorActions = new QVBoxLayout;
-    monitorActions->setSpacing(theme::spacing().xs);
+    monitorActions->setSpacing(theme::GAP_XS);
     msrOn_ = new QCheckBox(tr("VID + power"));
     msrOn_->setToolTip("Per-core VID (MSR 0xC0010293) and RAPL core/package energy (MSR 0xC001029A/B), the same\n"
                        "registers CoreFreq reads, through the stock msr driver: one root helper per session\n"
@@ -555,7 +558,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     connect(recordButton_, &QPushButton::clicked, this, &RyzenTab::toggleRecording);
     monitorActions->addWidget(recordButton_);
     auto *limits = new QHBoxLayout;
-    limits->setSpacing(theme::spacing().small);
+    limits->setSpacing(theme::GAP_S);
     limitReadings_ = {
         {QStringLiteral("PPT"), telemetryui::addReading(limits, QStringLiteral("PPT"))},
         {QStringLiteral("TDC"), telemetryui::addReading(limits, QStringLiteral("TDC"))},
@@ -564,11 +567,11 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     };
     for (auto *reading : std::as_const(limitReadings_)) reading->setTextFormat(Qt::RichText);
     auto *telemetryCards = new QVBoxLayout;
-    telemetryCards->setSpacing(theme::spacing().xs);
+    telemetryCards->setSpacing(theme::GAP_XS);
     telemetryCards->addLayout(readings);
     telemetryCards->addLayout(limits);
     auto *monitorRow = new QHBoxLayout;
-    monitorRow->setSpacing(theme::spacing().small);
+    monitorRow->setSpacing(theme::GAP_S);
     monitorRow->addLayout(telemetryCards, 1);
     monitorActions->addStretch();
     monitorRow->addLayout(monitorActions);
@@ -588,7 +591,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     bClear->setToolTip("Empty every per-core field and untick Disable (nothing is sent)");
     auto *bCores = new QPushButton(tr("Apply Per-Core"));
     bCores->setObjectName("btnAccent");
-    bCores->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    bCores->setFixedWidth(APPLY_W);
     connect(bClear, &QPushButton::clicked, this, &RyzenTab::clearCores);
     connect(bCores, &QPushButton::clicked, this, [this] { applyPerCore(); });
     auto *previewCores = new QPushButton(tr("Preview"));
@@ -628,7 +631,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
 
     const char *const accents[] = {theme::OK, theme::ACCENT, theme::PURPLE, theme::INFO};
     auto *cards = new QHBoxLayout;
-    cards->setSpacing(theme::spacing().small);
+    cards->setSpacing(8);
     slots_.reserve(ccdCount_ * SLOTS_PER_CCD);
     for (int ccd = 0; ccd < ccdCount_; ++ccd) {
         const char *accent = accents[ccd % 4];
@@ -645,8 +648,8 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
             theme::setLiveSheet(card, [accent] { return QStringLiteral("#ccdCard { background: %1; border: 1px solid %2; border-top: 2px solid %3; border-radius: 6px; }")
                                     .arg(theme::BG2, theme::BORDER_SOFT, accent); });
         auto *g = new QGridLayout(card);
-        g->setContentsMargins(theme::spacing().pageMargins());
-        g->setHorizontalSpacing(theme::compactLayout() ? 7 : 14);
+        g->setContentsMargins(8, 6, 8, 6);
+        g->setHorizontalSpacing(14);
         g->setVerticalSpacing(1);
 
         // Row 0: title + quick fill
@@ -654,7 +657,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         ccdTitles_[ccd] = title;
         theme::setLiveSheet(title, [accent] { return QStringLiteral("color:%1; font-weight:700; font-size:11pt; background:transparent;").arg(accent); });
         auto *fillBar = new QHBoxLayout;
-        fillBar->setSpacing(theme::spacing().row);
+        fillBar->setSpacing(6);
         auto *fill = new QLineEdit;
         fill->setPlaceholderText(QStringLiteral("%1 … %2").arg(CO_MIN).arg(CO_MAX));
         fill->setFixedWidth(84);
@@ -680,7 +683,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         power->setToolTip(tr("Sum of the available core power readings for this CCD."));
         ccdPowers_[ccd] = power;
         auto *ccdReadings = new QHBoxLayout;
-        ccdReadings->setSpacing(theme::spacing().small);
+        ccdReadings->setSpacing(theme::GAP_S);
         ccdReadings->addStretch();
         ccdReadings->addWidget(temp);
         ccdReadings->addWidget(power);
@@ -1272,7 +1275,7 @@ void RyzenTab::fitOffsetRow() {
     if (!offsetRow_) return;
     const int rowWidth = offsetRow_->itemAt(0)->minimumSize().width()
                        + offsetRow_->itemAt(1)->minimumSize().width() + offsetRow_->spacing();
-    const int chromeWidth = 2 * theme::spacing().small + style()->pixelMetric(QStyle::PM_ScrollBarExtent) + 4;
+    const int chromeWidth = 2 * theme::GAP_S + style()->pixelMetric(QStyle::PM_ScrollBarExtent) + 4;
     offsetRow_->setDirection(width() - chromeWidth >= rowWidth ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
 }
 

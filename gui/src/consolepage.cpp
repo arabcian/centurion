@@ -51,7 +51,7 @@ static QTextCharFormat formatOf(const consolelog::Line &line) {
 
 ConsolePage::ConsolePage(QWidget *parent) : QWidget(parent) {
     auto *v = new QVBoxLayout(this);
-    v->setContentsMargins(theme::spacing().pageMargins());
+    v->setContentsMargins(8, 6, 8, 6);
     auto *hint = new QLabel(tr("Every program Centurion starts in this session — the request it is given, what it prints "
                                "and how it ends — and Centurion's own messages, as a terminal would show them. Kept in "
                                "memory only (the last %1 lines); PINs and passphrases are hidden.")

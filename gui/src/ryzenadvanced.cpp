@@ -2,7 +2,6 @@
 #include "cpuinventoryview.h"
 #include "platformprofile.h"
 #include "pagerefresh.h"
-#include "theme.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QGridLayout>
@@ -85,8 +84,8 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
         combo_->addItem(tr("Curve Shaper"), "shaper");
         auto *panel = new QWidget;
         auto *grid = new QGridLayout(panel);
-        grid->setHorizontalSpacing(theme::spacing().medium);
-        grid->setVerticalSpacing(theme::spacing().small);
+        grid->setHorizontalSpacing(12);
+        grid->setVerticalSpacing(8);
         Field f{new QCheckBox(tr("Include Curve Shaper")), {}, {}, label()};
         grid->addWidget(f.use, 0, 0, 1, 3);
         grid->addWidget(f.range, 0, 3, 1, 4, Qt::AlignRight);
@@ -113,8 +112,8 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
     }
     auto scalarGrid = [](QWidget *panel) {
         auto *grid = new QGridLayout(panel);
-        grid->setHorizontalSpacing(theme::compactLayout() ? 8 : 14);
-        grid->setVerticalSpacing(theme::spacing().small);
+        grid->setHorizontalSpacing(14);
+        grid->setVerticalSpacing(8);
         grid->setColumnStretch(0, 2);
         grid->setColumnStretch(1, 1);
         grid->setColumnStretch(2, 1);
@@ -192,7 +191,7 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
 
     footer_ = new QWidget;
     auto *actions = new QVBoxLayout(footer_);
-    actions->setContentsMargins(theme::spacing().small, 0, theme::spacing().small, theme::spacing().row);
+    actions->setContentsMargins(8, 0, 8, 6);
     modeNote_ = label(customHint());
     modeNote_->setObjectName("ryzenCustomPolicy");
     modeNote_->setWordWrap(true);

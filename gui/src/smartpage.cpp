@@ -150,7 +150,7 @@ void historyWorkspace(QWidget *owner, QPushButton *open) {
 
 SmartPage::SmartPage(QWidget *parent) : QWidget(parent) {
     auto *v = new QVBoxLayout(this);
-    v->setContentsMargins(theme::spacing().pageMargins());
+    v->setContentsMargins(8, 6, 8, 6);
     auto *top = new QHBoxLayout;
     auto *about = new QLabel(tr("Storage health · Device status, temperature and drive wear. Run a check to update the readings."));
     about->setWordWrap(true);

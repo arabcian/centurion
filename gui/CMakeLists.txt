@@ -664,7 +664,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME gpucurve-minimal-nvml COMMAND centurion-gpucurve-test --minimal)
     set_tests_properties(gpucurve-minimal-nvml PROPERTIES TIMEOUT 30 ENVIRONMENT
         "QT_QPA_PLATFORM=offscreen;LD_LIBRARY_PATH=${CMAKE_CURRENT_BINARY_DIR}/fake-nvml-minimal")
-    add_executable(centurion-ryzenadvanced-test tests/ryzenadvanced_test.cpp src/ryzenadvanced.cpp src/ryzenadvanced.h src/theme.cpp src/theme.h)
+    add_executable(centurion-ryzenadvanced-test tests/ryzenadvanced_test.cpp src/ryzenadvanced.cpp src/ryzenadvanced.h)
     target_link_libraries(centurion-ryzenadvanced-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-ryzenadvanced-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME ryzenadvanced COMMAND centurion-ryzenadvanced-test)

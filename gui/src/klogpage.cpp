@@ -92,7 +92,7 @@ static QString guiIniPath() {
 
 KlogPage::KlogPage(QWidget *parent) : QWidget(parent) {
     auto *v = new QVBoxLayout(this);
-    v->setContentsMargins(theme::spacing().pageMargins());
+    v->setContentsMargins(8, 6, 8, 6);
 
     auto *top = new QHBoxLayout;
     auto *about = new QLabel(tr("Kernel messages of level warning or worse, plus the hardware faults Centurion recognises "

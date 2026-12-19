@@ -235,8 +235,8 @@ static QString category(const QString &n) {
 
 FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
     auto *lay = new QVBoxLayout(this);
-    lay->setContentsMargins(theme::spacing().pageMargins());
-    lay->setSpacing(theme::spacing().row);
+    lay->setContentsMargins(8, 6, 8, 6);
+    lay->setSpacing(6);
 
     banner_ = new QLabel;
     banner_->setWordWrap(true);
@@ -520,14 +520,14 @@ void FwattrTab::rebuild() {
         auto *page = new QWidget;
         auto *pl = new QVBoxLayout(page);
         pl->setContentsMargins(2, 4, 2, 2);
-        pl->setSpacing(theme::spacing().row);
+        pl->setSpacing(6);
         for (const QString &group : {QStringLiteral("CPU"), QStringLiteral("GPU"), QStringLiteral("Other")}) {
             QList<FwAttr> items;
             for (const FwAttr &a : *it) if (category(a.name) == group) items.append(a);
             if (items.isEmpty()) continue;
             auto *box = new QGroupBox(group);
             auto *g = new QGridLayout(box);
-            g->setHorizontalSpacing(theme::spacing().small);
+            g->setHorizontalSpacing(8);
             g->setVerticalSpacing(2);
             g->setColumnStretch(1, 1);
             int r = 0;

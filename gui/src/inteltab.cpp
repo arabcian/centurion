@@ -101,8 +101,8 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     auto *root = new QVBoxLayout(this);
     trial_ = new TrialBar(QStringLiteral("intel/trial"));
     root->addWidget(trial_);
-    root->setContentsMargins(theme::spacing().pageMargins());
-    root->setSpacing(theme::spacing().row);
+    root->setContentsMargins(8, 6, 8, 6);
+    root->setSpacing(6);
 
     // ── top: profile + global ──
     auto *top = new QHBoxLayout;
@@ -186,8 +186,8 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
     auto *mid = new QHBoxLayout;
     mid->setSpacing(5);
     auto *left = new QVBoxLayout, *right = new QVBoxLayout;
-    left->setSpacing(theme::spacing().row);
-    right->setSpacing(theme::spacing().row);
+    left->setSpacing(6);
+    right->setSpacing(6);
 
     // ── voltage ──
     auto *vBox = box("Voltage offsets  (OC mailbox, MSR 0x150)", "box_yellow");
@@ -711,8 +711,8 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
             scroll->setWidgetResizable(true);
             auto *page = new QWidget;
             auto *grid = new QGridLayout(page);
-            grid->setContentsMargins(theme::spacing().xs, theme::spacing().small, theme::spacing().xs, theme::spacing().small);
-            grid->setHorizontalSpacing(theme::spacing().small);
+            grid->setContentsMargins(theme::GAP_XS, theme::GAP_S, theme::GAP_XS, theme::GAP_S);
+            grid->setHorizontalSpacing(8);
             grid->setVerticalSpacing(8);
             grid->setColumnStretch(0, 1);
             grid->setColumnStretch(1, 1);

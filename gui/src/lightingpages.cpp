@@ -95,9 +95,9 @@ LightingPages::LightingPages(QWidget *parent) : QWidget(parent) {
     setObjectName(QStringLiteral("lightingPages"));
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(theme::spacing().medium);
+    root->setSpacing(theme::GAP_M);
     bar_ = new QHBoxLayout;
-    bar_->setSpacing(theme::spacing().small);
+    bar_->setSpacing(theme::GAP_S);
     root->addLayout(bar_);
     stack_ = new QStackedWidget(this);
     root->addWidget(stack_, 1);

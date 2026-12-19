@@ -49,6 +49,7 @@ const auto hiddenKey = QStringLiteral("ryzen/smu_telemetry/hidden_groups");
 const auto collapsedKey = QStringLiteral("ryzen/smu_telemetry/collapsed_groups");
 const auto legacyHiddenKey = QStringLiteral("smu_telemetry/hidden");
 const auto legacyFoldedKey = QStringLiteral("smu_telemetry/folded");
+constexpr int gap = 8;
 constexpr int fontPx = 13;
 constexpr int rowHeight = 24;
 constexpr int slotsPerTable = 8;
@@ -264,10 +265,9 @@ QLabel *mutedLabel(const QString &text) {
 SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
     setObjectName(QStringLiteral("smuTelemetry"));
     theme::setLiveSheet(this, smuSheet);
-    const int gap = theme::spacing().small;
 
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(theme::spacing().pageMargins());
+    root->setContentsMargins(gap, 6, gap, 6);
     root->setSpacing(gap);
 
     auto *heading = new QHBoxLayout;
@@ -283,7 +283,7 @@ SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
     auto *menuAction = new QWidgetAction(menu);
     auto *menuContent = new QWidget;
     auto *options = new QVBoxLayout(menuContent);
-    options->setContentsMargins(theme::spacing().pageMargins());
+    options->setContentsMargins(8, 6, 8, 6);
     options->setSpacing(2);
     menuAction->setDefaultWidget(menuContent);
     menu->addAction(menuAction);
@@ -564,7 +564,7 @@ SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
     theme::setLiveSheet(rawView_, smuSheet);
     rawView_->installEventFilter(this);
     auto *rawLayout = new QVBoxLayout(rawView_);
-    rawLayout->setContentsMargins(theme::spacing().pageMargins());
+    rawLayout->setContentsMargins(gap, 6, gap, 6);
     rawLayout->setSpacing(gap);
     auto *rawHeading = new QHBoxLayout;
     auto *rawTitle = new QLabel(tr("Raw PM Table"));
@@ -599,7 +599,7 @@ SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
     raw_->setItemDelegate(new GroupEdgeDelegate(raw_));
     raw_->setToolTip(tr("Little-endian 32-bit words. Float32 shows the same bits interpreted as a float."));
     rawGroupWidth_ = QFontMetrics(numberFont()).horizontalAdvance(QStringLiteral("613 0x990 0xffffffff -3.40282347e+38"))
-                     + 6 * 8;  // fixed cell padding in smuSheet, independent of card spacing
+                     + 6 * gap;
     rawLayout->addWidget(raw_, 1);
 
     // The widest card sets the content width; a narrower window scrolls
@@ -661,7 +661,6 @@ void SmuTelemetryTab::resizeEvent(QResizeEvent *event) {
 }
 
 void SmuTelemetryTab::reflow() {
-    const int gap = cardRows_->spacing();
     // Plan for the width left beside a scroll bar, so a scroll bar appearing
     // or not never changes the plan.
     const int width = std::max(scroll_->width() - style()->pixelMetric(QStyle::PM_ScrollBarExtent),

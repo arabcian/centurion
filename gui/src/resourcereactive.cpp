@@ -702,12 +702,12 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     sources_.watch(page);
     auto *root = new QVBoxLayout(page);
     root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(theme::spacing().medium);
+    root->setSpacing(theme::GAP_M);
 
     // ── top: start / stop, response and background ──
     auto *top = new QGroupBox(tr("Resource Reactive"), page);
     auto *topRow = new QHBoxLayout(top);
-    topRow->setSpacing(theme::spacing().medium);
+    topRow->setSpacing(theme::GAP_M);
     topRow->addWidget(header, 1);
     auto *responseLabel = new QLabel(tr("Response"), top);
     responseLabel->setProperty("role", "muted");
@@ -739,7 +739,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
         if (color.isValid()) setBackground(color.rgb());
     });
     for (QWidget *w : std::initializer_list<QWidget *>{responseLabel, instant, smooth}) topRow->addWidget(w);
-    topRow->addSpacing(theme::spacing().medium);
+    topRow->addSpacing(theme::GAP_M);
     topRow->addWidget(backgroundLabel);
     topRow->addWidget(background);
     connect(instant, &QPushButton::clicked, this, [this] { setSmooth(false); });
@@ -748,12 +748,12 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
 
     // ── body: indicators | keyboard ──
     auto *body = new QHBoxLayout;
-    body->setSpacing(theme::spacing().medium);
+    body->setSpacing(theme::GAP_M);
     auto *left = new QGroupBox(tr("Indicators"), page);
     left->setObjectName(QStringLiteral("rrIndicators"));
     left->setFixedWidth(400);
     auto *leftLayout = new QVBoxLayout(left);
-    leftLayout->setSpacing(theme::spacing().small);
+    leftLayout->setSpacing(theme::GAP_S);
     auto *add = new QPushButton(tr("Add source…"), left);
     add->setObjectName(QStringLiteral("rrAdd"));
     auto *addMenu = new QMenu(add);
@@ -767,7 +767,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     cards->setObjectName(QStringLiteral("rrCards"));
     auto *cardList = new QVBoxLayout(cards);
     cardList->setContentsMargins(0, 0, 4, 0);
-    cardList->setSpacing(theme::spacing().small);
+    cardList->setSpacing(theme::GAP_S);
     theme::setLiveSheet(cards, cardSheet);
     scroll->setWidget(cards);
     leftLayout->addWidget(scroll, 1);
@@ -779,7 +779,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
 
     auto *right = new QGroupBox(tr("Keys"), page);
     auto *rightLayout = new QVBoxLayout(right);
-    rightLayout->setSpacing(theme::spacing().small);
+    rightLayout->setSpacing(theme::GAP_S);
     auto *editing = new QLabel(right);
     editing->setObjectName(QStringLiteral("rrEditing"));
     editing->setTextFormat(Qt::RichText);
@@ -791,7 +791,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
                               "choose keys."));
     rightLayout->addWidget(canvas, 1);
     auto *tools = new QHBoxLayout;
-    tools->setSpacing(theme::spacing().xs);
+    tools->setSpacing(theme::GAP_XS);
     QList<QPushButton *> groupButtons;
     for (const auto &[name, test] : keyGroups()) {
         auto *button = new QPushButton(name, right);
@@ -814,7 +814,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
         const int target = selected_;
         update([target](Config &c) { c.indicators[target].keys.clear(); });
     });
-    tools->addSpacing(theme::spacing().medium);
+    tools->addSpacing(theme::GAP_M);
     auto *zoomOut = new QToolButton(right), *zoomIn = new QToolButton(right), *fit = new QToolButton(right);
     zoomOut->setText(QStringLiteral("−"));
     zoomIn->setText(QStringLiteral("+"));
@@ -898,7 +898,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
                 card->setProperty("indicator", id);
                 auto *grid = new QGridLayout(card);
                 grid->setContentsMargins(10, 8, 8, 8);
-                grid->setHorizontalSpacing(theme::spacing().small);
+                grid->setHorizontalSpacing(theme::GAP_S);
                 grid->setVerticalSpacing(6);
                 auto *chip = new QLabel(card);
                 chip->setFixedSize(12, 12);

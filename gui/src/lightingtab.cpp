@@ -395,7 +395,7 @@ protected:
         QStackedWidget::resizeEvent(event);
         const int minimumWidth = keyboard_->minimumSizeHint().width()
                                + effects_->widget()->minimumSizeHint().width()
-                               + splitter_->handleWidth() + theme::spacing().medium;
+                               + splitter_->handleWidth() + theme::GAP_M;
         if (width() < minimumWidth && currentWidget() == splitter_) {
             wideSizes_ = splitter_->sizes();
             tabs_->addTab(keyboard_, keyboard_->title());
@@ -476,8 +476,8 @@ void LightingTab::restorePage() { pages_->restore(); }
 
 void LightingTab::buildUi() {
     auto *root = new QVBoxLayout(this);
-    root->setContentsMargins(theme::spacing().pageMargins());
-    root->setSpacing(theme::spacing().row);
+    root->setContentsMargins(8, 6, 8, 6);
+    root->setSpacing(6);
 
     auto *bannerFrame = new QFrame;
     bannerFrame->setObjectName("lightBanner");
@@ -530,7 +530,7 @@ void LightingTab::buildUi() {
     editorPage->setObjectName(QStringLiteral("profileEditorPage"));
     auto *editor = new QVBoxLayout(editorPage);
     editor->setContentsMargins(0, 0, 0, 0);
-    editor->setSpacing(theme::spacing().row);
+    editor->setSpacing(6);
     pages_->addPage(editorPage, QStringLiteral("profiles"), tr("Profile editor"),
                     tr("Effects stored in the keyboard's six profiles"));
 
@@ -617,7 +617,7 @@ void LightingTab::buildUi() {
 
     editor_ = new QGroupBox(tr("Effect"));
     auto *eg = new QGridLayout(editor_);
-    eg->setVerticalSpacing(theme::spacing().xs);
+    eg->setVerticalSpacing(4);
     eg->setColumnStretch(1, 1);
     int row = 0;
     auto addRow = [&](const QString &label, QWidget *w, QWidget **host) {
