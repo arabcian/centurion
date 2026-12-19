@@ -420,6 +420,13 @@ OptimizeTab::OptimizeTab(QWidget *parent) : QWidget(parent) {
     refresh();
 }
 
+OptimizeTab::~OptimizeTab() {
+    // QProcess can emit finished while QWidget deletes its children, after our
+    // row and status maps are gone. Stop UI callbacks before member destruction.
+    for (auto *process : findChildren<QProcess *>(Qt::FindDirectChildrenOnly))
+        process->disconnect(this);
+}
+
 void OptimizeTab::buildUi() {
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(theme::spacing().pageMargins());

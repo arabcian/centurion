@@ -34,6 +34,7 @@ class OptimizeTab : public QWidget {
     Q_OBJECT
 public:
     explicit OptimizeTab(QWidget *parent = nullptr);
+    ~OptimizeTab() override;
 
     /// Built-in and user presets, as shown in the combo (tray menu).
     QStringList presetNames() const;
