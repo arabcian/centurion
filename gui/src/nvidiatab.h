@@ -168,6 +168,7 @@ private:
     QVector<qint64> pointVoltages_;
     QString readGpuName_;
     QJsonObject readGpuDevice_;
+    QJsonObject lastReadDraft_;
     bool curveReadbackValid_ = false;
     QVector<int> readFreq_;          // MHz each GPU point actually ran at in the last read
     int coreOffset_ = 0;

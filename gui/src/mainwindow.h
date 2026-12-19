@@ -136,7 +136,7 @@ private:
     LightingTab *lighting_ = nullptr;
     ReactiveLighting *reactiveLighting_ = nullptr;
     LightingAccess *lightingAccess_ = nullptr;
-    SceneEngine *scenes_;
+    SceneEngine *scenes_ = nullptr;
     GlobalShortcuts *shortcuts_;
     HealthTab *health_;
     LauncherWatch *launchers_ = nullptr;

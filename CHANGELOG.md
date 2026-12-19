@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Page refresh on navigation
+- Reopening remembered Ryzen subpages refreshes the active limits or curve, including after
+  same-mode scene writes. Pending refreshes wait for busy operations and preserve selected targets.
+- Wi-Fi hardware and nearby networks, configuration live columns and incident notebooks refresh
+  on actual visibility. The Health tool catalog updates when shown again.
+- Intel status and clean NVIDIA curve editors refresh on re-entry. NVIDIA skips automatic curve
+  reads for sleeping or ambiguous devices. Firmware rescans retain the selected group and
+  in-range pending targets, including WMI drafts when readback succeeds.
+
 ### Ryzen profiles and power modes
 - Curve Shaper and iGPU Curve Optimizer share a selector with one live read per selection.
   PBO and mobile DPTC limits appear together with live values, targets and allowed ranges.

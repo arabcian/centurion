@@ -1,4 +1,5 @@
 #include "../src/operationclaims.h"
+#include "../src/pagerefresh.h"
 #include "../src/ryzenadvanced.h"
 #include <QApplication>
 #include <QCheckBox>
@@ -8,6 +9,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QTabWidget>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -33,6 +35,32 @@ static QJsonObject row(const QString &key, int n) {
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
+    // Parent stack navigation must emit the same refresh as direct page navigation.
+    {
+        QStackedWidget parent;
+        auto *other = new QWidget;
+        auto *remembered = new QWidget;
+        parent.addWidget(other);
+        parent.addWidget(remembered);
+        int refreshes = 0;
+        auto *activation = new PageRefresh(remembered, &parent, [&] { ++refreshes; });
+        parent.show();
+        app.processEvents();
+        CHECK(refreshes == 0);
+        parent.setCurrentWidget(remembered);
+        activation->request();
+        activation->request();
+        app.processEvents();
+        CHECK(refreshes == 1);
+        parent.setCurrentWidget(other);
+        parent.setCurrentWidget(remembered);
+        parent.setCurrentWidget(other);
+        app.processEvents();
+        CHECK(refreshes == 1);
+        parent.setCurrentWidget(remembered);
+        app.processEvents();
+        CHECK(refreshes == 2);
+    }
     CHECK(!RyzenAdvanced::allowed("custom", "balanced"));
     CHECK(RyzenAdvanced::allowed("", "custom"));
     CHECK(RyzenAdvanced::allowed("custom", "custom"));
@@ -60,25 +88,29 @@ int main(int argc, char **argv) {
     tabs->addTab(new QWidget, "CO");
     QList<QJsonObject> calls;
     RyzenAdvanced::Reply pending;
+    bool busy = false;
+    QString actualMode = "balanced";
     auto *editor = new RyzenAdvanced(
         tabs, layout, "23",
         [&](QJsonObject req, RyzenAdvanced::Reply reply) {
             calls << req;
             pending = reply;
         },
-        [] { return false; }, [] { return quint64(42); });
+        [&] { return busy; }, [] { return quint64(42); }, [&] { return actualMode; });
     auto answer = [&](QJsonObject data) {
+        app.processEvents(); // activation requests are coalesced after navigation
         auto cb = std::exchange(pending, {});
         cb(data, {});
         app.processEvents();
     };
     auto feature = [&] { return calls.last().value("params").toObject().value("feature").toString(); };
-    editor->setMode("balanced");
+    actualMode = "balanced"; editor->setMode(actualMode);
     host.resize(850, 540);
     host.show();
     app.processEvents();
     CHECK(calls.isEmpty());
     tabs->setCurrentIndex(1);
+    app.processEvents();
     CHECK(calls.size() == 1 && feature() == "shaper");
     auto *combo = host.findChild<QComboBox *>("advancedCurve");
     CHECK(combo && combo->count() == 2);
@@ -95,11 +127,13 @@ int main(int argc, char **argv) {
     CHECK(!editor->includeOffsets());
     combo->setCurrentIndex(1);
     Q_EMIT combo->activated(1);
+    app.processEvents();
     CHECK(calls.size() == 2 && feature() == "igpu");
     answer(row("igpu", -2));
     CHECK(host.findChild<QSpinBox *>("igpu0")->value() == -2);
     CHECK(calls.size() == 2);
     tabs->setCurrentIndex(2);
+    app.processEvents();
     CHECK(calls.size() == 3 && feature() == "limits");
     QJsonObject limits{{"ok", true},
                        {"mode", "balanced"},
@@ -148,7 +182,7 @@ int main(int argc, char **argv) {
     answer({{"ok", true}, {"state", "original"}});
     CHECK(!editor->active() && feature() == "limits");
     answer(limits);
-    editor->setMode("custom");
+    actualMode = "custom"; editor->setMode(actualMode);
     auto custom = limits;
     custom["mode"] = "custom";
     auto rows = custom["rows"].toObject();
@@ -180,8 +214,8 @@ int main(int argc, char **argv) {
     CHECK((params["target"].toObject() == QJsonObject{{"tdc", 79}}));
     CHECK((params["expected"].toObject() == QJsonObject{{"tdc", 80}}));
     // Switching away and back invalidates a pending trial even when the name matches.
-    editor->setMode("balanced");
-    editor->setMode("custom");
+    actualMode = "balanced"; editor->setMode(actualMode);
+    actualMode = "custom"; editor->setMode(actualMode);
     answer({{"ok", true},
             {"verification", "verified"},
             {"trial", "stale"},
@@ -210,8 +244,9 @@ int main(int argc, char **argv) {
     tabs->setCurrentIndex(2);
     answer(custom);
     editor->load(saved, false);
-    editor->setMode("balanced");
-    editor->setMode("custom");
+    actualMode = "balanced"; editor->setMode(actualMode);
+    app.processEvents(); // let the obsolete request start before changing mode
+    actualMode = "custom"; editor->setMode(actualMode);
     answer(limits);
     CHECK(!ppt->isEnabled());
     answer(custom);
@@ -219,7 +254,7 @@ int main(int argc, char **argv) {
     CHECK(editor->includeOffsets() && editor->targets().isEmpty());
     editor->load(saved, true);
     CHECK(editor->includeOffsets() && editor->targets() == saved);
-    editor->setMode("balanced");
+    actualMode = "balanced"; editor->setMode(actualMode);
     answer(limits);
     CHECK(!note->isVisible());
     CHECK(!test->isEnabled()); // Shaper still needs a fresh snapshot in this mode.
@@ -258,9 +293,41 @@ int main(int argc, char **argv) {
     // A read discarded after a mode change on a hidden page must not leave "Reading…" behind.
     read->click();
     host.hide();
-    editor->setMode("custom");
+    actualMode = "custom"; editor->setMode(actualMode);
     answer(shaper);
     for (auto *l : host.findChildren<QLabel *>()) CHECK(!l->text().startsWith("Reading live values"));
+    // Reopening with a remembered limits tab must repopulate without a tab change.
+    tabs->setCurrentIndex(2);
+    const int hiddenCount = calls.size();
+    app.processEvents();
+    CHECK(calls.size() == hiddenCount);
+    host.show();
+    app.processEvents();
+    CHECK(calls.size() == hiddenCount + 1 && feature() == "limits");
+    answer(custom);
+    CHECK(!ppt->isEnabled());
+    host.hide();
+    // Simulate a change without a watcher notification, as with a delayed Fn+Q event.
+    actualMode = "balanced";
+    const int beforeReturn = calls.size();
+    busy = true;
+    host.show();
+    app.processEvents();
+    CHECK(calls.size() == beforeReturn && !test->isEnabled());
+    busy = false;
+    editor->retryPending();
+    app.processEvents();
+    CHECK(calls.size() == beforeReturn + 1 && feature() == "limits");
+    answer(limits);
+    CHECK(ppt->isEnabled() && ppt->value() == 88 && editor->targets() == saved);
+    CHECK(calls.size() == beforeReturn + 1);
+    const int beforeScene = calls.size();
+    editor->contextChanged();
+    editor->contextChanged();
+    app.processEvents();
+    CHECK(calls.size() == beforeScene + 1 && feature() == "limits");
+    answer(limits);
+    host.hide();
     QWidget dragon;
     auto *outer = new QVBoxLayout(&dragon);
     auto *pages = new QTabWidget;
@@ -276,6 +343,7 @@ int main(int argc, char **argv) {
     mobile->setMode("balanced");
     dragon.show();
     pages->setCurrentIndex(1);
+    app.processEvents();
     CHECK(feature() == "igpu" && dragon.findChild<QComboBox *>("advancedCurve")->count() == 1);
     answer(row("igpu", 0));
     pages->setCurrentIndex(2);

@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "platformprofile.h"
 #include "presetstorage.h"
 #include "consolelog.h"
 #include "unlock.h"
@@ -966,6 +967,25 @@ void NvidiaTab::showEvent(QShowEvent *e) {
             });
         }
     }
+    else if (qEnvironmentVariableIsEmpty("CENTURION_NVCURVE_FAKE")) {
+        // Refresh only an untouched editor, and never wake a sleeping card on re-entry.
+        QTimer::singleShot(0, this, [this] {
+            if (!isVisible() || busy_ || trialActive() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
+            refreshProfiles();
+            if (lastReadDraft_.isEmpty() || draftProfileData() != lastReadDraft_) return;
+            const QDir pci(QStringLiteral("/sys/bus/pci/devices"));
+            int cards = 0;
+            bool awake = false;
+            for (const QString &name : pci.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {
+                const QString path = pci.filePath(name);
+                if (pp::readText(path + "/vendor").value_or(QString()) != "0x10de" ||
+                    !pp::readText(path + "/class").value_or(QString()).startsWith("0x03")) continue;
+                ++cards;
+                awake = pp::readText(path + "/power/runtime_status").value_or(QString()) == "active";
+            }
+            if (cards == 1 && awake) readCurve();
+        });
+    }
     if (!qEnvironmentVariableIsEmpty("CENTURION_NVCURVE_FAKE")) return;
     if (!statusWorker_) {
         statusThread_ = new QThread;
@@ -1317,6 +1337,7 @@ void NvidiaTab::takeGpuPoints(const QJsonArray &pts, bool keepOffsets) {
     vf_->setPoints({});  // force re-fit for the new base
     resetGraphToLastRead();
     vf_->fitAxes();
+    lastReadDraft_ = draftProfileData();
 }
 
 // ── model ───────────────────────────────────────────────────────────────────

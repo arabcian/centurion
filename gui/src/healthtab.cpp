@@ -1,5 +1,6 @@
 #include "insights.h"
 #include "healthtab.h"
+#include "pagerefresh.h"
 #include "i18n.h"
 #include "monitorstatus.h"
 #include "healthsampler.h"
@@ -466,6 +467,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     toolScroll_->setWidgetResizable(true);
     toolScroll_->setFrameShape(QFrame::NoFrame);
     toolScroll_->viewport()->installEventFilter(this);  // the number of columns follows the width
+    new PageRefresh(toolScroll_->viewport(), this, [this] { rebuildToolCatalog(); });
     catalogLayout->addWidget(toolScroll_, 1);
     toolMode_->addWidget(catalogView);
 
@@ -566,8 +568,6 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
                 if (it.key() == toolDirectory_ && !replaying_ && toolMode_->currentIndex() != 0)
                     toolMode_->setCurrentIndex(0);
                 pages_->setCurrentWidget(it.key());
-                if (it.key() == toolDirectory_ && toolMode_->currentIndex() == 0)
-                    rebuildToolCatalog();  // refresh recorded indicators after returning from Health
                 const QString key = it.key() == diagnostics_ ? diagnostics_->currentKey()
                                                              : item->data(0, Qt::UserRole).toString();
                 updateRelated(key);
@@ -1363,8 +1363,9 @@ void HealthTab::openTool(QWidget *page) {
 }
 
 void HealthTab::showToolCatalog() {
+    const bool alreadyVisible = toolScroll_->isVisible();
     toolMode_->setCurrentIndex(0);
-    rebuildToolCatalog();
+    if (alreadyVisible) rebuildToolCatalog();
     record(QStringLiteral("page:tools"));
 }
 
@@ -1460,8 +1461,7 @@ void HealthTab::rebuildToolCatalog() {
     if (catalogTimer_) catalogTimer_->stop();
     // Build cards only for visible groups. Hidden (another page, a
     // tool, the window in the tray), the catalog is marked stale and built when it is shown (eventFilter).
-    if (!toolScroll_->isVisible()) { toolCatalogStale_ = true; return; }
-    toolCatalogStale_ = false;
+    if (!toolScroll_->isVisible()) return;
     const QString query = toolSearch_->text().trimmed();
     const bool browsing = query.isEmpty() && toolAreaFilter_ < 0 && toolFilter_ == QLatin1String("all");
     const QStringList collapsed = collapsedToolGroups();
@@ -1650,8 +1650,6 @@ bool HealthTab::eventFilter(QObject *watched, QEvent *event) {
             }
         }
     }
-    if (toolScroll_ && watched == toolScroll_->viewport() && event->type() == QEvent::Show && toolCatalogStale_)
-        rebuildToolCatalog();
     if (toolScroll_ && watched == toolScroll_->viewport() && event->type() == QEvent::Resize &&
         (std::clamp(std::max(toolScroll_->viewport()->width(), 300) / 480, 1, 2) != toolColumns_ ||
          std::clamp(std::max(toolScroll_->viewport()->width(), 300) / 390, 1, 3) != toolFeaturedColumns_))

@@ -1,3 +1,4 @@
+#include "pagerefresh.h"
 #include "netpage.h"
 #include "blacklistmodel.h"
 #include "blocklog.h"
@@ -748,9 +749,11 @@ NetPage::NetPage(BlockLog *blockLog, QWidget *parent) : QWidget(parent), blockLo
         if (wifiPages_->currentIndex() == 1) refreshWifiHw();
         if (wifiPages_->currentIndex() == 2) refreshWifiNets();
     });
-    connect(wifiPages_, &QTabWidget::currentChanged, this, [this](int i) {
-        if (i == 1) refreshWifiHw();
-        if (i == 2) refreshWifiNets();
+    new PageRefresh(pwh, this, [this] {
+        if (unlock::Manager::instance().unlocked()) refreshWifiHw();
+    });
+    new PageRefresh(pwn, this, [this] {
+        if (unlock::Manager::instance().unlocked()) refreshWifiNets();
     });
     connect(wifiRescan_, &QPushButton::clicked, this, &NetPage::rescanWifi);
     connect(bWifiNets, &QPushButton::clicked, this, &NetPage::refreshWifiNets);
@@ -1212,7 +1215,6 @@ void NetPage::poll() {
     if (!unlock::Manager::instance().unlocked()) { timer_->stop(); wifiTimer_->stop(); return; }
     if (isVisible() && tabs_->currentIndex() == wifiTab_) {
         refreshWifi();
-        if (wifiPages_->currentIndex() == 2) refreshWifiNets();
         wifiTimer_->start();
     } else {
         wifiTimer_->stop();

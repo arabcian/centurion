@@ -13,6 +13,7 @@ class QTabWidget;
 class QTimer;
 class QVBoxLayout;
 class QWidget;
+class PageRefresh;
 
 // Two views, one set of explicitly selected profile targets. Live snapshots
 // are never profile data and a refresh must never overwrite a loaded target.
@@ -22,7 +23,7 @@ public:
     using Reply = std::function<void(QJsonObject, QString)>;
     using Run = std::function<void(QJsonObject, Reply)>;
     RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString &driver, Run run, std::function<bool()> busy,
-                  std::function<quint64()> session);
+                  std::function<quint64()> session, std::function<QString()> readMode = {});
     static bool allowed(const QString &requested, const QString &actual);
     static bool keyAllowed(const QString &mode, const QString &key);
     static bool knownTargets(const QJsonObject &saved);
@@ -34,6 +35,8 @@ public:
     bool includeOffsets() const;
     bool active() const { return applying_ || !id_.isEmpty(); }
     void profileApplied(const QString &message);
+    void contextChanged();
+    void retryPending();
 Q_SIGNALS:
     void activityChanged();
 
@@ -54,6 +57,7 @@ private:
     void decide(bool keep);
     QString page() const;
     void invalidate();
+    bool updateMode(const QString &mode);
     QTabWidget *tabs_;
     QWidget *curves_, *limits_, *footer_;
     QComboBox *combo_;
@@ -66,8 +70,10 @@ private:
     Run run_;
     std::function<bool()> busy_;
     std::function<quint64()> session_;
+    std::function<QString()> readMode_;
+    PageRefresh *activation_ = nullptr;
     QString mode_, id_, trialMode_, afterRead_, keepFailure_;
-    bool reading_ = false, queued_ = false, applying_ = false, canKeep_ = false;
+    bool reading_ = false, queued_ = false, pendingBusy_ = false, applying_ = false, canKeep_ = false;
     quint64 revision_ = 0, trialRevision_ = 0;
     qint64 deadline_ = 0;
 };

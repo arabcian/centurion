@@ -316,6 +316,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     });
     // MangoHud overlay line: kept in a file the overlay's `exec=cat` reads (see mangohud.h).
     connect(scenes_, &SceneEngine::finished, this, &MainWindow::updateOverlay);
+    // The same mode can have new firmware/PBO values after scene application.
+    if (ryzen_) connect(scenes_, &SceneEngine::finished, ryzen_, &RyzenTab::refreshAdvanced, Qt::QueuedConnection);
+    if (ryzen_) connect(scenes_, &SceneEngine::activeSceneChanged, ryzen_, &RyzenTab::refreshAdvanced, Qt::QueuedConnection);
     connect(scenes_, &SceneEngine::finished, this, [this](const QString &, bool ok, const QStringList &log) {
         if (!ok && privileged::coSearchActive() && log.contains(privileged::coSearchUnavailable()))
             statusBar()->showMessage(privileged::coSearchUnavailable(), 5000);

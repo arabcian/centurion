@@ -138,7 +138,7 @@ private:
     QPushButton *limRun_ = nullptr;
     int limSamples_ = 0;
     bool clearLogsNext_ = false;
-    bool busy_ = false, readOnce_ = false, monInFlight_ = false;
+    bool busy_ = false, monInFlight_ = false;
     class QProcess *monStream_ = nullptr;  // parented to qApp (root child: exits on stdin EOF)
     bool monStreamFailed_ = false;         // helper predates monitor_stream → per-sample polling
     bool monStreamGotSample_ = false;

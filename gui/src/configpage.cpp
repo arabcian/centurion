@@ -1,3 +1,4 @@
+#include "pagerefresh.h"
 #include "configpage.h"
 
 #include "sysadmin.h"
@@ -293,6 +294,16 @@ ConfigPage::ConfigPage(QWidget *parent) : QWidget(parent) {
         if (tabs_->widget(i) == tableBox_) textToTable();
     });
     load();
+    new PageRefresh(tableBox_, this, [this] { fillLive(); });
+    new PageRefresh(this, this, [this] {
+        // Only follow an external file change when the editor is clean.
+        bool ok = false;
+        const auto latest = readText(QLatin1String(file().path), &ok);
+        if (!ok || latest == disk_ || text_->toPlainText() != disk_ || !save_->isEnabled()) return;
+        auto *page = tabs_->currentWidget();
+        load();
+        if (tabs_->isTabEnabled(tabs_->indexOf(page))) tabs_->setCurrentWidget(page);
+    });
 }
 
 const ConfigPage::File &ConfigPage::file() const { return files()[std::clamp(files_->currentIndex(), 0, fileCount() - 1)]; }

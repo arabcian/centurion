@@ -457,6 +457,8 @@ void FwattrTab::setBusy(bool b) {
     tabs_->setEnabled(canEdit);
     applyAll_->setEnabled(canEdit);
     rescan_->setEnabled(!b && !wmiReading_);
+    if (!b && !wmiReading_ && entryRefreshPending_ && isVisible())
+        QTimer::singleShot(0, this, &FwattrTab::refreshOnEntry);
 }
 
 void FwattrTab::refreshLockState() {
@@ -467,9 +469,10 @@ void FwattrTab::refreshLockState() {
     w.check();
     const auto profile = w.current();
     const bool locked = profile && *profile != QLatin1String("custom");
-    if (locked == locked_) return;
-    locked_ = locked;
-    setBusy(busy_);
+    if (locked != locked_) {
+        locked_ = locked;
+        setBusy(busy_);
+    }
     if (locked) {
         QString label = *profile;
         label.replace('-', ' ');
@@ -486,6 +489,8 @@ void FwattrTab::refreshLockState() {
 
 void FwattrTab::rebuild() {
     if (busy_ || wmiReading_) return;
+    entryWmiDrafts_.clear();
+    const QString selectedTab = tabs_->tabText(tabs_->currentIndex());
     ++rowsRevision_;
     while (tabs_->count()) { QWidget *w = tabs_->widget(0); navigationtargets::forget(w); tabs_->removeTab(0); w->deleteLater(); }
     rows_.clear();
@@ -631,6 +636,8 @@ void FwattrTab::rebuild() {
         scroll->setWidget(page);
         tabs_->addTab(scroll, it.key());
     }
+    for (int i = 0; i < tabs_->count(); ++i)
+        if (tabs_->tabText(i) == selectedTab) { tabs_->setCurrentIndex(i); break; }
     setBusy(false);
     // WMI rows are read through pkexec + acpi_call: only once the tab is
     // actually shown. The constructor runs at login with the app hidden in the
@@ -645,7 +652,28 @@ void FwattrTab::showEvent(QShowEvent *e) {
     // Scenes, profile changes and other tools rewrite these values while the tab is not looking, so every
     // (re)open starts with a full rescan: sysfs attributes are re-read by rebuild(), which also queues the
     // WMI read. rebuild() is a no-op while an apply is running; the stale flag still catches the WMI read then.
+    refreshOnEntry();
+}
+
+void FwattrTab::refreshOnEntry() {
+    if (!isVisible()) return;
+    if (busy_ || wmiReading_) { entryRefreshPending_ = true; return; }
+    entryRefreshPending_ = false;
+    refreshLockState();
+    // Explicit Rescan still rebuilds from scratch. On navigation preserve drafts by
+    // hardware identity and refresh their baselines independently.
+    QMap<QString, int> drafts = entryWmiDrafts_;
+    for (const Row &r : std::as_const(rows_))
+        if (!r.info.readOnly && (!r.info.viaWmi() || r.wmiKnown) && r.spin->value() != r.info.current)
+            drafts.insert(r.info.device + '/' + r.info.name, r.spin->value());
     rebuild();
+    for (Row &r : rows_) {
+        const auto key = r.info.device + '/' + r.info.name;
+        if (!drafts.contains(key)) continue;
+        if (r.info.viaWmi()) entryWmiDrafts_[key] = drafts[key];
+        else if (drafts[key] >= r.spin->minimum() && drafts[key] <= r.spin->maximum())
+            r.spin->setValue(drafts[key]);
+    }
     if (wmiStale_) readWmi();
 }
 
@@ -861,8 +889,12 @@ void FwattrTab::readWmi() {
             if (!row.info.viaWmi()) continue;
             const QJsonObject o = vals.value(row.info.wmiKey).toObject();
             const bool have = wmiReady_ && o.value("value").isDouble();
+            const bool wasKnown = row.wmiKnown;
             row.wmiKnown = have;
             if (have) {
+                const auto key = row.info.device + '/' + row.info.name;
+                const int draft = entryWmiDrafts_.contains(key) ? entryWmiDrafts_.take(key)
+                    : row.spin->value() != row.info.current && wasKnown ? row.spin->value() : 0;
                 const int v = o.value("value").toInt();
                 row.info.current = v;
                 row.info.capturedAt = QDateTime::currentDateTime().toString(Qt::ISODate);
@@ -874,7 +906,7 @@ void FwattrTab::readWmi() {
                     row.spin->setRange(lo, hi);
                     if (row.slider) row.slider->setRange(lo, hi);
                 }
-                row.spin->setValue(v);
+                row.spin->setValue(draft >= row.spin->minimum() && draft <= row.spin->maximum() ? draft : v);
             }
             row.spin->setEnabled(have);
             if (row.slider) row.slider->setEnabled(have);

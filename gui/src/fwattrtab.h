@@ -69,6 +69,9 @@ private:
     QTimer *statusTimer_;
     bool locked_ = false, busy_ = false, wmiReady_ = false;
     bool wmiReading_ = false;
+    bool entryRefreshPending_ = false;
+    QMap<QString, int> entryWmiDrafts_;
+    void refreshOnEntry();
     bool powerSourcesPending_ = false;
     quint64 rowsRevision_ = 0;
     bool wmiStale_ = true;  // WMI rows not read since the last rebuild/apply

@@ -1,6 +1,7 @@
 #include "ryzenadvanced.h"
 #include "cpuinventoryview.h"
 #include "platformprofile.h"
+#include "pagerefresh.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QGridLayout>
@@ -67,8 +68,9 @@ QList<int> unpack(const QString &key, const QJsonValue &value) {
 } // namespace
 
 RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString &driver, Run run,
-                             std::function<bool()> busy, std::function<quint64()> session)
-    : QObject(tabs), tabs_(tabs), run_(std::move(run)), busy_(std::move(busy)), session_(std::move(session)) {
+                             std::function<bool()> busy, std::function<quint64()> session, std::function<QString()> readMode)
+    : QObject(tabs), tabs_(tabs), run_(std::move(run)), busy_(std::move(busy)), session_(std::move(session)),
+      readMode_(std::move(readMode)) {
     auto *body = new QWidget;
     auto *layout = new QVBoxLayout(body);
     combo_ = new QComboBox;
@@ -244,10 +246,15 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
     connect(keep_, &QPushButton::clicked, this, [this] { decide(true); });
     connect(undo_, &QPushButton::clicked, this, [this] { decide(false); });
     connect(combo_, &QComboBox::currentIndexChanged, stack, &QStackedWidget::setCurrentIndex);
-    connect(combo_, &QComboBox::activated, this, &RyzenAdvanced::readPage);
+    activation_ = new PageRefresh(tabs_, this, [this] { readPage(); }, [this] {
+        // Returning from another main page may follow writes even in the same mode.
+        // Do not disturb an active trial or its rollback timer.
+        if (!active()) { invalidate(); refresh(); }
+    });
+    connect(combo_, &QComboBox::activated, this, [this] { activation_->request(); });
     connect(tabs_, &QTabWidget::currentChanged, this, [this] {
         refresh();
-        if (!page().isEmpty()) readPage();
+        if (!page().isEmpty()) activation_->request();
     });
     refresh();
 }
@@ -261,7 +268,7 @@ void RyzenAdvanced::addField(const QString &key, Field f) {
     f.use->setObjectName("include_" + key);
     fields_.insert(key, f);
     connect(f.use, &QCheckBox::toggled, this, [this, key](bool on) {
-        if (active() || reading_ || !keyAllowed(mode_, key)) return;
+        if (active() || reading_ || pendingBusy_ || !keyAllowed(mode_, key)) return;
         if (on)
             selected_[key] = valueOf(fields_[key].edits);
         else
@@ -274,7 +281,7 @@ void RyzenAdvanced::addField(const QString &key, Field f) {
         edit->setAlignment(Qt::AlignCenter);
         edit->setKeyboardTracking(false);
         connect(edit, &QSpinBox::valueChanged, this, [this, key] {
-            if (active() || reading_ || !keyAllowed(mode_, key)) return;
+            if (active() || reading_ || pendingBusy_ || !keyAllowed(mode_, key)) return;
             selected_[key] = valueOf(fields_[key].edits);
             refresh();
         });
@@ -315,9 +322,9 @@ void RyzenAdvanced::render(const QString &key) {
         edit->setSpecialValueText(target.isEmpty() ? QStringLiteral("—") : QString());
         edit->setRange(inside ? lo : v, inside ? hi : v);
         edit->setValue(v);
-        edit->setEnabled(inside && !active() && !reading_);
+        edit->setEnabled(inside && !active() && !reading_ && !pendingBusy_);
     }
-    f.use->setEnabled(!active() && !reading_ && permitted && (checked || f.valid));
+    f.use->setEnabled(!active() && !reading_ && !pendingBusy_ && permitted && (checked || f.valid));
     f.use->setToolTip(firmware ? customHint() : QString());
     f.range->setText(firmware         ? tr("FW Attributes")
                      : live.isEmpty() ? tr("Unavailable")
@@ -352,7 +359,7 @@ void RyzenAdvanced::refresh() {
     clear_->setEnabled(!active() && !selected_.isEmpty());
     offsets_->setEnabled(!active() && !selected_.isEmpty());
     test_->setVisible(editing && id_.isEmpty());
-    test_->setEnabled(knownMode && !reading_ && !active() && !effective.isEmpty() && missing.isEmpty());
+    test_->setEnabled(knownMode && !reading_ && !pendingBusy_ && !active() && !effective.isEmpty() && missing.isEmpty());
     const bool keep = !id_.isEmpty() && canKeep_ && mode_ == trialMode_;
     keep_->setVisible(keep);
     approve_->setVisible(keep);
@@ -409,37 +416,61 @@ QString RyzenAdvanced::customHint() {
 }
 
 void RyzenAdvanced::profileApplied(const QString &message) {
-    if (active() || selected_.isEmpty()) return;
+    if (active()) return;
     invalidate();
     refresh();
     if (!page().isEmpty() && tabs_->isVisible()) {
         afterRead_ = message;
-        readPage();
+        activation_->request();
     }
 }
 
-void RyzenAdvanced::setMode(const QString &mode) {
-    if (mode == mode_) return;
+bool RyzenAdvanced::updateMode(const QString &mode) {
+    if (mode == mode_) return false;
     mode_ = mode;
     // A switch invalidates the trial snapshot even if Fn+Q cycles back.
     canKeep_ = false;
     afterRead_.clear();
     invalidate();
     refresh();
-    if (tabs_->isVisible() && !page().isEmpty() && !active()) readPage();
+    return true;
+}
+
+void RyzenAdvanced::setMode(const QString &mode) {
+    if (updateMode(mode) && !active()) activation_->request();
+}
+
+void RyzenAdvanced::contextChanged() {
+    if (readMode_) updateMode(readMode_());
+    if (active()) return;
+    invalidate();
+    refresh();
+    activation_->request();
+}
+
+void RyzenAdvanced::retryPending() {
+    if (pendingBusy_ && !busy_() && !active() && tabs_->isVisible()) activation_->request();
 }
 
 void RyzenAdvanced::readPage() {
+    if (!tabs_->isVisible()) return;
+    if (readMode_) updateMode(readMode_());
     const QString key = page();
-    if (key.isEmpty() || active()) return;
+    if (key.isEmpty()) { pendingBusy_ = false; return; }
+    if (active()) return;
     if (reading_) {
         queued_ = true;
         return;
     }
     if (busy_()) {
+        for (auto it = fields_.begin(); it != fields_.end(); ++it)
+            if (key == "limits" ? !curve(it.key()) : it.key() == key) it->snapshot = {};
+        pendingBusy_ = true;
         status_->setText(tr("Finish the active CO operation first."));
+        refresh();
         return;
     }
+    pendingBusy_ = false;
     const auto revision = revision_;
     reading_ = true;
     const auto matches = [key](const QString &k) { return key == "limits" ? !curve(k) : k == key; };
@@ -450,7 +481,7 @@ void RyzenAdvanced::readPage() {
     run_({{"op", "advanced_read"}, {"params", QJsonObject{{"feature", key}}}},
          [this, key, matches, revision](const QJsonObject &reply, const QString &error) {
              reading_ = false;
-             if (revision == revision_ && key == page()) {
+             if (tabs_->isVisible() && revision == revision_ && key == page() && !queued_) {
                  const bool ok =
                      error.isEmpty() && reply.value("ok").toBool() && reply.value("mode").toString() == mode_;
                  if (ok) {
@@ -466,8 +497,9 @@ void RyzenAdvanced::readPage() {
                  // Do not leave "Reading…" behind when no newer read replaces this one.
                  status_->setText(tr("Read failed or power mode changed. Refresh live values."));
              }
-             refresh();
-             if (std::exchange(queued_, false)) readPage();
+             // Dispatch a queued read before re-enabling controls based on the previous result.
+             if (std::exchange(queued_, false) && tabs_->isVisible() && !page().isEmpty()) readPage();
+             else refresh();
          });
 }
 

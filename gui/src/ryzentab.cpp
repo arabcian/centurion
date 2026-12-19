@@ -361,8 +361,14 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         privileged::runUntilExit(helperPath(),request,advanced_,[reply](const privileged::Result &r) {
             reply(r.json,r.ok() ? QString() : r.message());
         },120000);
-    },[this]{return busy_ || trial_->running() || privileged::coSearchActive();},
-        []{return unlock::Manager::instance().writeSession();});
+    },[this]{
+        auto *main = qobject_cast<MainWindow *>(window());
+        return busy_ || trial_->running() || privileged::coSearchActive() ||
+            (main && main->scenes() && main->scenes()->busy());
+    },
+        []{return unlock::Manager::instance().writeSession();},
+        []{return pp::currentProfile(pp::Watcher::instance().handler()).value_or(QString());});
+    connect(&operations::events(), &operations::Events::changed, advanced_, &RyzenAdvanced::retryPending, Qt::QueuedConnection);
     auto &watcher=pp::Watcher::instance();
     advanced_->setMode(watcher.current().value_or(QString()));
     connect(&watcher,&pp::Watcher::changed,advanced_,&RyzenAdvanced::setMode);
@@ -1290,6 +1296,8 @@ void RyzenTab::changeEvent(QEvent *e) {
         }, Qt::QueuedConnection);
     }
 }
+
+void RyzenTab::refreshAdvanced() { advanced_->contextChanged(); }
 
 void RyzenTab::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);

@@ -175,7 +175,6 @@ private:
     QPushButton *toolPin_ = nullptr;
     QScrollArea *toolScroll_ = nullptr;
     QWidget *toolCatalog_ = nullptr;
-    bool toolCatalogStale_ = true;  // asked to rebuild while hidden: rebuilt when shown
     QTimer *catalogTimer_ = nullptr;
     int toolColumns_ = 0;
     int toolFeaturedColumns_ = 0;

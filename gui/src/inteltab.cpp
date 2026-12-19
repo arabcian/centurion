@@ -823,8 +823,10 @@ IntelTab::IntelTab(QWidget *parent) : QWidget(parent) {
 
 void IntelTab::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
-    // First visit reads the CPU once (one pkexec round trip; silent for wheel via the polkit rule).
-    if (!readOnce_ && !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) { readOnce_ = true; readStatus(); }
+    // Refresh the separate live status columns after returning from a scene.
+    QTimer::singleShot(0, this, [this] {
+        if (isVisible() && !busy_ && !trialActive() && !qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) readStatus();
+    });
     if (monOn_->isChecked()) startMonitor();
 }
 

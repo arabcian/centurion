@@ -1,3 +1,4 @@
+#include "pagerefresh.h"
 #include "advancedhealth.h"
 #include "consolelog.h"
 
@@ -344,6 +345,7 @@ AdvancedHealthPage::AdvancedHealthPage(QWidget *parent) : QWidget(parent) {
                                                        QStringLiteral("health/incidents/splitter")));
     ih->addWidget(split, 1);
     stack_->addWidget(incidentPage_);
+    new PageRefresh(incidentPage_, this, [this] { refreshIncidents(); });
     v->addWidget(stack_, 1);
 
     connect(section_, &QComboBox::currentIndexChanged, this, [this] { populateChecks(); });
@@ -457,8 +459,7 @@ void AdvancedHealthPage::updateMode() {
     related_->setVisible(false);
     scan_->setText(incidents ? tr("Reload") : tr("Run"));
     message_->clear();
-    if (incidents) refreshIncidents();
-    else if (!guided) view_->setMessage(code.isEmpty() ? tr("Save a preset to run several checks together.")
+    if (!incidents && !guided) view_->setMessage(code.isEmpty() ? tr("Save a preset to run several checks together.")
                                                      : tr("Press Run to read the sources of this investigation."));
 }
 
@@ -471,6 +472,7 @@ void AdvancedHealthPage::run() {
             incidentReport_ = false;
             stack_->setCurrentWidget(incidentPage_);
             scan_->setText(tr("Reload"));
+            return; // visibility observer reloads the notebook
         }
         refreshIncidents();
         return;

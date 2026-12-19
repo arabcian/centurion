@@ -55,6 +55,7 @@ public:
     ~RyzenTab() override;
     bool operationActive() const { return busy_; }
     bool trialActive() const;
+    void refreshAdvanced();
 
     QStringList savedProfileNames() const;
     /// Load + apply in one step (tray). All-core then per-core, chained.
