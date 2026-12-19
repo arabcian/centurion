@@ -169,6 +169,7 @@ private:
     QString readGpuName_;
     QJsonObject readGpuDevice_;
     QJsonObject lastReadDraft_;
+    QString pciDevicesDir_ = QStringLiteral("/sys/bus/pci/devices");
     bool curveReadbackValid_ = false;
     QVector<int> readFreq_;          // MHz each GPU point actually ran at in the last read
     int coreOffset_ = 0;

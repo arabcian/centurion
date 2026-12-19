@@ -973,7 +973,7 @@ void NvidiaTab::showEvent(QShowEvent *e) {
             if (!isVisible() || busy_ || trialActive() || qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN")) return;
             refreshProfiles();
             if (lastReadDraft_.isEmpty() || draftProfileData() != lastReadDraft_) return;
-            const QDir pci(QStringLiteral("/sys/bus/pci/devices"));
+            const QDir pci(pciDevicesDir_);
             int cards = 0;
             bool awake = false;
             for (const QString &name : pci.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System)) {

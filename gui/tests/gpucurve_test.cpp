@@ -36,6 +36,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QToolTip>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -74,6 +75,7 @@ void runUntilExit(const QString &h, const QJsonObject &payload, QObject *ctx, Ca
 struct NvidiaTabTestAccess {
     NvidiaTab &t;
     void skipFirstRead() { t.firstShow_ = false; }
+    void pciDevices(const QString &path) { t.pciDevicesDir_ = path; }
     void load(const QJsonArray &points, const QString &uuid) {
         t.takeGpuPoints(points, true);
         t.readGpuDevice_ = QJsonObject{{QStringLiteral("uuid"), uuid}};
@@ -735,6 +737,12 @@ int main(int argc, char **argv) {
     auto *tab = new NvidiaTab(&window);
     NvidiaTabTestAccess a{*tab};
     a.skipFirstRead();
+    // Reopening the tab must never depend on the host's GPU or runtime power state.
+    a.pciDevices(dir + "/pci");
+    CHECK(QDir(dir).mkpath("pci/card0/power"));
+    write("pci/card0/vendor", "0x10de\n");
+    write("pci/card0/class", "0x030000\n");
+    write("pci/card0/power/runtime_status", "suspended\n");
     // Fixed system locations only; Gentoo's nvidia-drivers installs nvidia-smi in /opt/bin.
     if (!a.tools().contains(QStringLiteral("/usr/bin/nvidia-smi")) || !a.tools().contains(QStringLiteral("/opt/bin/nvidia-smi"))) return 93;
     for (const auto &path : a.tools()) if (!path.startsWith('/')) return 94;
@@ -758,7 +766,21 @@ int main(int argc, char **argv) {
     a.load(readback(), QString::fromLatin1(UUID));
     if (int rc = voltage(*tab, a)) return rc;
     if (int rc = probe(*tab, a)) return rc;
+    const auto reads = [] {
+        return std::count_if(helperCalls.cbegin(), helperCalls.cend(), [](const QJsonObject &call) {
+            return call.value("op") == QStringLiteral("read_gpu_curve");
+        });
+    };
+    CHECK(reads() == 0);  // both reopens above had a suspended card
     if (int rc = shaping(window, a)) return rc;
+    a.load(readback(), QString::fromLatin1(UUID));
+    write("pci/card0/power/runtime_status", "active\n");
+    tab->hide();
+    tab->show();
+    a.stopTimer();
+    CHECK(waitFor([&] { return reads() == 1; }, 2000));
+    CHECK(pendingOp == QStringLiteral("read_gpu_curve"));
+    reply({{"ok", false}});  // no real helper output file in this fixture
     if (int rc = widget()) return rc;
     return EXIT_SUCCESS;
 }
