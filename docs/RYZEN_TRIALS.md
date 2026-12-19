@@ -1,6 +1,6 @@
 # Advanced Ryzen trials
 
-The 5 × 3 editor stores a local draft. Read live replaces it. Mobile Ryzen
+The 5 × 3 editor shows live values beside the profile targets. Mobile Ryzen
 7000/8000 HX/HX3D (Dragon Range, CPUID 19h/61h) and 9000 HX/HX3D (Fire Range,
 CPUID 1Ah/44h or 47h) now have an experimental native write candidate.
 It requires a supported Lenovo identity, matching driver codename, known
@@ -48,11 +48,33 @@ mobile firmware's protocol/readback is unverified.
 
 ## Using the HX controls
 
-Open **Ryzen Curve → Curve Shaper / PBO / DPTC**, select an item and click
-**Read live**. Check the displayed range, unlock hardware controls and use
-**Test for 30 s**. **Revert now** restores the original value. **Keep live
-setting** requires a successful verified trial, a fresh check of the live
-target and a matching unexpired journal. It does not write the BIOS.
+1. Select a fixed power mode such as Quiet, Balanced or Performance.
+   **Curve Shaper / iGPU** reads the selected curve once on entry and on each
+   combo selection. **PBO / DPTC** reads all mapped limits in a single helper
+   request. A failed field stays unavailable. Refresh with **Read live**.
+2. Edit a target or tick its box. Selected values survive refreshes and page
+   switches. Uncheck a row to use the live value again. **Clear selection**
+   removes all advanced targets from the editor without writing hardware.
+3. **Save** stores the checked targets from both pages in the existing Ryzen
+   profile. Enable **Save CPU offsets too** for a mixed profile. A profile with
+   only advanced settings never resets the regular CPU offsets. **Load** only
+   changes the editor. After loading, visit each selected page or curve for a
+   live snapshot before testing. Older CO-only profiles still work.
+4. Unlock and use **Test selected for 30 s**. Review the entire group, including
+   targets from the other page. **Revert now** restores the attempted writes in
+   reverse order. **Keep live setting** alone keeps the current session's changes.
+   To authorize replay, tick **Approve for presets in this mode** before Keep.
+   This requires verified HX support for every target. Test again after changing
+   the set of targets, their values or the power mode. Saving alone grants no
+   permission and creates no boot preset.
+5. Pick the saved profile in the scene's **CPU curve (Ryzen)** field. Scenes,
+   tray and game hooks use the same approval. The helper rechecks the effective
+   mode, the live limits and each target before writing. A scene with no power
+   selection inherits the current mode. Custom scenes skip the advanced group
+   even if a mode switch failed. An unknown or unexpected mode also blocks it.
+   CPU CO offsets in the same profile are independent and can still apply.
+   Skipping the group sends no reset command. Firmware may retain a previously
+   kept setting until it is changed or the machine is restarted.
 
 Dragon Range FL1 requires driver ID 20 and PM 0x00540108 (0x6BC bytes)
 or 0x00540208 (0x8D0 bytes). The fast PPT control has one entry because
@@ -142,5 +164,5 @@ hardware clients and commands started by a scene cannot be rolled back atomicall
   unlock expiration, unsupported/locked operation, driver disappearance,
   concurrent tuner conflict, expired Keep, and reboot. Do not test large
   voltage/frequency/current increases; use controlled monitoring.
-- Check UI errors and timer behavior on failed or expired Keep. Reboot must
-  not auto-apply any kept advanced settings.
+- Check UI errors and timer behavior on failed or expired Keep. After reboot, only an explicitly
+  approved profile in an eligible scene may replay the advanced settings.

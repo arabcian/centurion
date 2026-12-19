@@ -162,7 +162,7 @@ private:
     QString loadedName_;          // profile last loaded or saved, and the grid state it gave (namedProfile)
     QJsonObject loadedState_;
     QPlainTextEdit *log_ = nullptr;
-    bool advancedPending_ = false;
+    class RyzenAdvanced *advanced_ = nullptr;
     bool busy_ = false, profilesReady_ = true;
     TrialBar *trial_ = nullptr;
     void trialControl(const QString &op, const QString &id);

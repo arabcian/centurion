@@ -30,6 +30,7 @@
 #include "diagsources.h"
 #include "privileged.h"
 #include "ryzentab.h"
+#include "ryzenadvanced.h"
 #include "sysinfo.h"
 #include "userhelper.h"
 #include <algorithm>
@@ -1561,7 +1562,7 @@ void SceneEngine::helper(const QString &name, const QJsonObject &req, Done done,
 /// editor (unsaved values there stay as they are). Aggressive Ryzen offsets
 /// require confirmation before a manual scene approval.
 /// `fromScene`: Intel only -- the profile is recorded for centurion-intel-uv-daemon (see intel_uv_daemon).
-void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done, std::uint64_t cpuLease) {
+void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done, std::uint64_t cpuLease, const QString &requestedMode) {
     if (!cpuLease && privileged::coSearchActive()) { done(false, privileged::coSearchUnavailable()); return; }
     // From the tray the user picked the profile: approve its values. From a scene: as the scene's apply does.
     const bool approve = fromScene ? approveSteps_ : true;
@@ -1579,7 +1580,34 @@ void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done
             entries.append(QJsonObject{{"ccd", ccd}, {"ccx", 0}, {"core", slot}, {"coper", o.value("coper").toInt()}});
         }
         const QJsonValue coall = d.value("coall");
-        if (!coall.isDouble() && entries.isEmpty()) { done(false, "profile '" + name + "' has no offsets"); return; }
+        const bool hasOffsets = coall.isDouble() || !entries.isEmpty();
+        const auto advanced = d.value("advanced").toObject();
+        if (d.contains("advanced") && advanced.isEmpty()) { done(false,tr("Invalid advanced settings.")); return; }
+        if (!hasOffsets && advanced.isEmpty()) { done(false, "profile '" + name + "' has no offsets"); return; }
+        // Keep ordinary CO independent of advanced settings, including in Custom.
+        const auto afterOffsets = [this,done,name,advanced,requestedMode,cpuLease,hasOffsets,fromScene](bool ok,const QString &error) {
+            if (!ok) { done(false,error); return; }
+            const auto title = "'" + name + "'";
+            if (advanced.isEmpty()) { done(true,title); return; }
+            const auto mode = pp::currentProfile(pp::primaryHandler()).value_or(QString());
+            if (!RyzenAdvanced::allowed(requestedMode,mode)) {
+                // Custom deliberately owns these controls. This is not a partial scene
+                // and must not suppress its deferred GPU profile.
+                const bool custom = requestedMode=="custom" || (requestedMode.isEmpty() && mode=="custom");
+                if (fromScene && !custom) stepDisposition_ = QStringLiteral("skipped");
+                else if (fromScene && !hasOffsets) stepDisposition_ = QStringLiteral("not_needed");
+                done(true,title + tr(" — advanced settings skipped in Custom, unknown or mismatched mode"));
+                return;
+            }
+            // A manual scene apply must never grant approval for experimental values.
+            helper("ryzen-co-helper", {{"op","advanced_preset"},{"approve",false},
+                   {"params",QJsonObject{{"mode",mode},{"target",advanced}}}},
+                   [done,title,hasOffsets](bool applied,const QString &reason) {
+                       done(applied,applied ? title + tr(" — advanced settings verified")
+                           : (hasOffsets ? tr("CPU offsets applied. ") : QString()) + reason);
+                   },{},cpuLease);
+        };
+        if (!hasOffsets) { afterOffsets(true,{}); return; }
         const bool allCore = entries.isEmpty();
         int mostNegative = allCore ? coall.toInt() : 0;
         for (const auto &entry : entries)
@@ -1596,7 +1624,7 @@ void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done
         // An automatic call can replay only these exact, explicitly approved values.
         if (extreme) params["allow_extreme"] = true;
         helper("ryzen-co-helper", {{"op", allCore ? "set_coall" : "set_coper_batch"}, {"approve", approve}, {"params", params}},
-               [done, name](bool ok, const QString &m) { done(ok, ok ? "'" + name + "'" : m); }, {}, cpuLease);
+               afterOffsets, {}, cpuLease);
         return;
     }
     if (win_->intel()) {
@@ -1644,7 +1672,9 @@ QList<QStringList> SceneEngine::orderedPreview(const Scene &s) const {
             QStringList values; for(auto it=s.firmware.constBegin();it!=s.firmware.constEnd();++it) values<<QStringLiteral("%1 = %2").arg(it.key()).arg(it.value());
             row={tr("Firmware limits"),unknown,values.join(QStringLiteral("; ")),custom};break;
         }
-        case PlanStep::CpuRyzen: row={tr("CPU curve"),unknown,choice(s.cpu),QString()};break;
+        case PlanStep::CpuRyzen: row={tr("CPU curve"),unknown,choice(s.cpu),
+            s.cpu.kind==Choice::Reset ? QString() : RyzenAdvanced::allowed({},after)
+                ? tr("Advanced targets require approval in this mode") : tr("Advanced targets skipped")};break;
         case PlanStep::CpuIntel: row={tr("CPU undervolt"),unknown,choice(s.cpu),QString()};break;
         case PlanStep::CpuUnsupported: row={tr("CPU tuning"),unknown,choice(s.cpu),tr("Unsupported backend; skipped")};break;
         case PlanStep::Gpu: row={tr("GPU curve"),unknown,choice(s.gpu),s.gpu.kind==Choice::Profile?tr("Deferred profile after scene completion; GPU must be usable"):tr("GPU must be usable; reset is immediate after any CPU gap")};break;
@@ -2041,9 +2071,9 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
     // 3. CPU curve: Ryzen Curve Optimizer or Intel undervolt, by vendor.
     if (has(PlanStep::CpuRyzen) || has(PlanStep::CpuIntel) || has(PlanStep::CpuUnsupported)) {
         if (has(PlanStep::CpuRyzen)) {
-            addStep("CPU curve", [this, c = s.cpu](Done done) {
+            addStep("CPU curve", [this, c = s.cpu, mode = s.platformProfile](Done done) {
                 if (c.kind == Choice::Reset) { helper("ryzen-co-helper", {{"op", "reset"}}, [done](bool ok, const QString &m) { done(ok, ok ? "reset (0)" : m); }, {}, trackedCpuLease_); return; }
-                applyCpuProfile(c.name, true, done, trackedCpuLease_);
+                applyCpuProfile(c.name, true, done, trackedCpuLease_, mode);
             });
         } else if (has(PlanStep::CpuIntel)) {
             addStep("CPU undervolt", [this, c = s.cpu](Done done) {

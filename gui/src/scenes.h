@@ -173,7 +173,7 @@ public:
     std::optional<bool> powerSource() const { return ac_; }
     /// Applies a saved CPU profile from its file (no tab editor, no dialogs); `done(ok, message)`.
     void applyCpuProfile(const QString &name, bool fromScene, std::function<void(bool ok, const QString &msg)> done,
-                         std::uint64_t cpuLease = 0);
+                         std::uint64_t cpuLease = 0, const QString &requestedMode = {});
 
 Q_SIGNALS:
     void started(const QString &name);

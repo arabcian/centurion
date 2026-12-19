@@ -1179,7 +1179,7 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
                 (tune::Vendor::Intel, Ok(n)) => apply_intel(&config_dir().join(format!("intel-uv-profiles/{n}.json")), true).map(|_| format!("\"{n}\"")),
                 (tune::Vendor::Amd, Err(())) => pkexec_helper(&format!("{HELPER_DIR}/ryzen-co-helper"), &json!({"op": "reset"}))
                     .and_then(|v| if v["ok"] == true { Ok("reset (0)".into()) } else { Err(v["error"].as_str().unwrap_or("failed").into()) }),
-                (tune::Vendor::Amd, Ok(n)) => apply_ryzen(&ryzen_profiles_dir().join(format!("{n}.json"))).map(|_| format!("\"{n}\"")),
+                (tune::Vendor::Amd, Ok(n)) => apply_ryzen(&ryzen_profiles_dir().join(format!("{n}.json")), s["platform_profile"].as_str().unwrap_or("")).map(|note| format!("\"{n}\"{note}")),
                 _ => Err("no CPU curve backend for this CPU".into()),
             };
             line("CPU curve", r);
@@ -1451,17 +1451,36 @@ fn ryzen_profile_request(p: &Value, name: &str, ccds: usize) -> Option<Value> {
     Some(json!({"op": op, "scene": true, "params": params}))
 }
 
-fn apply_ryzen(path: &Path) -> Result<(), String> {
+fn apply_ryzen(path: &Path, requested: &str) -> Result<String, String> {
     let p = read_json(path).ok_or_else(|| format!("cannot read {}", path.display()))?;
     let name = path.file_stem().and_then(|n| n.to_str()).ok_or("invalid Ryzen profile name")?;
-    let request = ryzen_profile_request(&p, name, tune::ccd_count()).ok_or("profile contains no offsets")?;
-    let v = pkexec_helper(&format!("{HELPER_DIR}/ryzen-co-helper"), &request)?;
-    for r in v["results"].as_array().into_iter().flatten().filter(|r| r["ok"] != true) {
-        log!("  CCD{}/S{}: {}", r["ccd"], r["core"], r["message"].as_str().unwrap_or("failed"));
+    let offsets = ryzen_profile_request(&p, name, tune::ccd_count());
+    let advanced = p.get("advanced");
+    if advanced.is_some_and(|v| !v.as_object().is_some_and(|o| !o.is_empty())) {
+        return Err("Invalid advanced settings".into());
     }
-    if v["ok"] == true { Ok(()) } else {
-        Err(v["error"].as_str().or(v["message"].as_str()).unwrap_or("failed").to_owned())
+    if offsets.is_none() && advanced.is_none() {return Err("profile contains no offsets".into())}
+    let helper = format!("{HELPER_DIR}/ryzen-co-helper");
+    if let Some(request) = offsets {
+        let v = pkexec_helper(&helper, &request)?;
+        for r in v["results"].as_array().into_iter().flatten().filter(|r| r["ok"] != true) {
+            log!("  CCD{}/S{}: {}", r["ccd"], r["core"], r["message"].as_str().unwrap_or("failed"));
+        }
+        if v["ok"] != true {
+            return Err(v["error"].as_str().or(v["message"].as_str()).unwrap_or("failed").to_owned());
+        }
     }
+    if let Some(target) = advanced {
+        let mode = current_platform_profile();
+        if !centurion_helpers::calctx::advanced_mode(requested,mode.as_deref()) {
+            return Ok(" (advanced settings skipped: Custom, unknown or mismatched mode)".into());
+        }
+        let v = pkexec_helper_wait(&helper, &json!({"op":"advanced_preset","scene":true,
+            "params":{"mode":mode,"target":target}}),true)?;
+        if v["ok"] != true {return Err(v["error"].as_str().unwrap_or("Advanced settings failed").into())}
+        return Ok(" (advanced settings verified)".into());
+    }
+    Ok(String::new())
 }
 
 /// Intel undervolt profile (Intel Undervolt tab format) → intel-uv-helper.
@@ -1505,7 +1524,7 @@ fn undervolt(forced: bool) -> bool {
     } else if want_cpu && tune::cpu_vendor() != tune::Vendor::Amd {
         log!("centurion-gamemode: undervolt CPU skipped — no CPU undervolt backend for this vendor");
     } else if want_cpu {
-        if ryzen.is_file() { let r = ryzen.clone(); steps.push(("CPU", Box::new(move || apply_ryzen(&r)))); }
+        if ryzen.is_file() { let r = ryzen.clone(); steps.push(("CPU", Box::new(move || apply_ryzen(&r, "").map(|note| { if !note.is_empty() { log!("CPU{note}"); } })))); }
         else { log!("centurion-gamemode: undervolt CPU skipped — no Ryzen profile \"{UNDERVOLT_PROFILE}\" ({})", ryzen.display()); }
     }
     if want_gpu && !nvidia_usable() {

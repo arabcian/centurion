@@ -12,7 +12,10 @@ use std::process::{Command, Stdio};
 use centurion_helpers::smu::advanced::Setting;
 #[derive(Deserialize,Serialize)]
 #[serde(untagged)]
-enum Backup { Cpu(Baseline), Advanced(Setting) }
+enum Backup { Cpu(Baseline), Advanced(Setting), Group(preset::Plan) }
+
+#[path = "preset.rs"]
+pub(super) mod preset;
 
 const SECONDS: i64 = 30;
 
@@ -33,11 +36,13 @@ pub(super) struct Trial {
 impl Trial {
     fn can_confirm_hx(&self, now: i64, guard: &Value) -> bool {
         self.verified_hx && self.restored.is_none() && now < self.deadline_ms
-            && matches!(self.baseline, Backup::Advanced(_))
+            && matches!(self.baseline, Backup::Advanced(_) | Backup::Group(_))
             && guard["tripped"] != true
             && guard["advanced_trial"]["id"] == self.id
-            && self.target.as_ref().is_some_and(|target|
-                guard["advanced_trial"]["feature"] == target.name())
+            && match &self.baseline {
+                Backup::Group(_) => guard["advanced_trial"]["feature"] == "preset",
+                _ => self.target.as_ref().is_some_and(|t| guard["advanced_trial"]["feature"] == t.name()),
+            }
     }
 
     pub(super) fn expired(&self) -> Result<bool, String> {
@@ -88,77 +93,6 @@ pub(super) fn arm(baseline: Baseline) -> Result<Trial, String> {
     start(Backup::Cpu(baseline),None)
 }
 
-pub(super) fn advanced(params:&Map<String,Value>, apply:bool) -> Result<Value,String> {
-    let _lock=helper_lock(CO_LOCK)?;
-    let name=params.get("feature").and_then(Value::as_str).ok_or("Missing feature")?;
-    if centurion_helpers::calibration_hold().is_some() {return Err("Calibration active".into())}
-    if apply { before_write(false)?; }
-    if !matches!(name,"shaper"|"igpu"|"fmax"|"ppt"|"tdc"|"edc"|"scalar"|"tctl"|"stapm"|"fast"|"slow") {
-        return Err("Unknown advanced feature".into());
-    }
-    let old=Setting::read(name)?;
-    if !apply {return Ok(json!({"ok":true,"live":old,"qualified":old.qualified(),
-        "experimental_chiplet":old.experimental_chiplet(),"trial_bounds":old.trial_bounds()}))}
-    if !old.qualified() {return Err("This CPU, SMU and BIOS have no validated write profile for this feature".into())}
-    let expected:Setting=serde_json::from_value(params.get("expected").cloned().ok_or("Read live before applying")?)
-        .map_err(|e| e.to_string())?;
-    if expected!=old {
-        return Ok(json!({"ok":false,"verification":"conflict","error":"Live settings changed. Read them again."}));
-    }
-    let target:Setting=serde_json::from_value(params.get("target").cloned().ok_or("Missing target")?)
-        .map_err(|e| e.to_string())?;
-    if !target.permits(&old) {return Err("Outside allowed trial limits".into())}
-    if target==old {return Ok(json!({"ok":true,"unchanged":true,"live":old}))}
-    if centurion_helpers::calibration_hold().is_some() {return Err("Calibration active".into())}
-    old.verify()?;
-    if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
-        return Err(error["error"].as_str().unwrap_or("Locked").to_owned());
-    }
-    target.check_related_limits()?;
-    target.preflight_write()?;
-    if Setting::read(name)?!=old {
-        return Ok(json!({"ok":false,"verification":"conflict","error":"Baseline changed before trial"}));
-    }
-    let mut trial=start(Backup::Advanced(old),Some(target.clone()))?;
-    if let Err(error)=centurion_helpers::bootguard::begin_advanced(&trial.id,name) {
-        clear()?;
-        return Err(error);
-    }
-    let mut out=json!({"ok":false,"trial":trial.id,"deadline_ms":trial.deadline_ms});
-    let result=if trial.expired().unwrap_or(true) {Err("Trial expired before write".into())}
-        else {
-            let Backup::Advanced(ref original)=trial.baseline else {unreachable!()};
-            target.write().and_then(|_|target.verify_against(original))
-        };
-    if result.is_err() || trial.expired().unwrap_or(true) {
-        let reason=result.err().unwrap_or_else(||"Trial expired".into());
-        out["verification"]=json!(match reason.as_str() {
-            "conflict" | "mismatch" | "clamped" => reason.as_str(),
-            _ => "unavailable"
-        });
-        if reason=="clamped" {
-            out["classification_basis"]=json!("stable intermediate value on three reads; firmware cause inferred");
-        }
-        out["error"]=json!(reason);
-        restore(&mut trial,&mut out)?;
-    } else {
-        out["ok"]=json!(true);
-        if target.experimental_chiplet() {
-            trial.verified_hx=true;
-            if let Err(error)=save(&trial) {
-                out["ok"]=json!(false);
-                out["error"]=json!(error);
-                restore(&mut trial,&mut out)?;
-                return Ok(out);
-            }
-        }
-        out["can_keep"]=json!(trial.verified_hx);
-        out["verification"]=json!("verified");
-        out["live"]=json!(target);
-    }
-    Ok(out)
-}
-
 fn start(baseline:Backup,target:Option<Setting>)->Result<Trial,String> {
     let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid")
         .map_err(|e| format!("Cannot generate trial ID: {e}"))?;
@@ -191,6 +125,7 @@ fn start(baseline:Backup,target:Option<Setting>)->Result<Trial,String> {
 pub(super) fn restore(trial: &mut Trial, out: &mut Value) -> Result<(), String> {
     let mut rollback = json!({});
     match &trial.baseline {
+        Backup::Group(plan) => rollback = plan.rollback(),
         Backup::Advanced(advanced) => rollback = restore_advanced(advanced, trial.target.as_ref()),
         Backup::Cpu(baseline) => {
         match Smu::open() {
@@ -201,7 +136,7 @@ pub(super) fn restore(trial: &mut Trial, out: &mut Value) -> Result<(), String> 
     update_after_failure(&rollback);
         }
     }
-    if matches!(trial.baseline,Backup::Advanced(_)) && rollback["rollback_verification"]=="verified" {
+    if !matches!(trial.baseline,Backup::Cpu(_)) && rollback["rollback_verification"]=="verified" {
         if let Err(error)=centurion_helpers::bootguard::finish_advanced(&trial.id) {
             rollback=json!({"state":"unknown","rollback_verification":"guard_pending","rollback_detail":error});
         }
@@ -298,23 +233,16 @@ pub(super) fn control(op: &str, params: &Map<String, Value>) -> Result<Value, St
         return Ok(out);
     }
     if op == "trial_keep" {
-        if let Backup::Advanced(original) = &trial.baseline {
-            let target=trial.target.as_ref().ok_or("Missing advanced target")?;
-            if !trial.verified_hx || !target.experimental_chiplet() || !target.permits(original) {
-                return Err("This advanced trial must revert".into());
-            }
-            if centurion_helpers::calibration_hold().is_some() {return Err("Calibration active".into())}
+        if matches!(trial.baseline, Backup::Group(_)) {
             if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
                 return Err(error["error"].as_str().unwrap_or("Locked").to_owned());
             }
-            target.check_related_limits()?;
-            target.verify()?;
-            let guard=centurion_helpers::bootguard::read();
-            if !trial.can_confirm_hx(boot_ms()?,&guard) {
-                return Err("Trial expired or advanced trial guard changed".into());
-            }
-            centurion_helpers::bootguard::finish_advanced(&trial.id)?;
-        } else if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
+            preset::finish(&trial, params.get("approve_preset")==Some(&Value::Bool(true)))?;
+            return Ok(json!({"ok":true,"kept":true}));
+        }
+        // Legacy trials have no power-mode binding. They may only revert.
+        if matches!(trial.baseline, Backup::Advanced(_)) {return Err("Revert the previous advanced trial first".into())}
+        if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
             // Keep cancels the automatic rollback: the same unlocked window as the write (the trial ID is world-readable).
             return Err(error["error"].as_str().unwrap_or("Locked").to_owned());
         }

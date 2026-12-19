@@ -8507,6 +8507,7 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <source>No usable boot history. Inspect the recorded sessions.</source>
             <translation>Kullanılabilir açılış geçmişi yok. Kayıtlı oturumları inceleyin.</translation>
         </message>
+        <message><source>Custom skips Curve Shaper, iGPU, PBO and DPTC. CPU offsets still apply.</source><translation>Özel (Custom) modda Curve Shaper, iGPU, PBO ve DPTC atlanır. CPU ofsetleri uygulanır.</translation></message>
     </context>
     <context>
         <name>SleepPage</name>
@@ -16092,6 +16093,7 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
         <message><source>Hide live values</source><translation>Canlı değerleri gizle</translation></message>
         <message><source>Restoring original values…</source><translation>Önceki değerler geri yükleniyor…</translation></message>
         <message><source>Starting temporary trial…</source><translation>Geçici deneme başlatılıyor…</translation></message>
+        <message><source>Invalid advanced settings.</source><translation>Gelişmiş ayarlar geçersiz.</translation></message>
     </context>
     <context>
         <name>SmartPage</name>
@@ -32389,6 +32391,12 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>omitted from the approved preset</source>
             <translation>onaylı ön ayara alınmadı</translation>
         </message>
+        <message><source> — advanced settings skipped in Custom, unknown or mismatched mode</source><translation> — güç modu Özel (Custom), belirsiz veya istenenden farklı olduğu için gelişmiş ayarlar atlandı</translation></message>
+        <message><source> — advanced settings verified</source><translation> — gelişmiş ayarlar doğrulandı</translation></message>
+        <message><source>Advanced targets require approval in this mode</source><translation>Gelişmiş hedefler bu mod için onay gerektirir</translation></message>
+        <message><source>Advanced targets skipped</source><translation>Gelişmiş hedefler atlanır</translation></message>
+        <message><source>CPU offsets applied. </source><translation>CPU ofsetleri uygulandı. </translation></message>
+        <message><source>Invalid advanced settings.</source><translation>Gelişmiş ayarlar geçersiz.</translation></message>
     </context>
 <context>
     <name>FirewallDiff</name>
@@ -41581,5 +41589,76 @@ Now: %2</source>
         <message><source>bytes</source><translation>bayt</translation></message>
         <message><source>iGPU Curve Optimizer write</source><translation>iGPU Curve Optimizer yazma</translation></message>
         <message><source>points</source><translation>puan</translation></message>
+    </context>
+    <context>
+        <name>RyzenAdvanced</name>
+        <message><source>%1 to %2</source><translation>%1 – %2</translation></message>
+        <message><source>%1 · Selected settings: %2</source><translation>%1 · Seçilen ayarlar: %2</translation></message>
+        <message><source>Allowed range</source><translation>İzin verilen aralık</translation></message>
+        <message><source>Approve for presets in this mode</source><translation>Bu modda profiller için onayla</translation></message>
+        <message><source>Approved for this mode. Save the profile to use it in scenes.</source><translation>Bu mod için onaylandı. Sahnelerde kullanmak için profili kaydedin.</translation></message>
+        <message><source>CPU capabilities and factory limits</source><translation>İşlemci özellikleri ve fabrika sınırları</translation></message>
+        <message><source>Check a setting or edit a target to include it in the profile.</source><translation>Profile eklemek için bir ayarı işaretleyin veya hedefini değiştirin.</translation></message>
+        <message><source>Clear selection</source><translation>Seçimi temizle</translation></message>
+        <message><source>Cold</source><translation>Soğuk</translation></message>
+        <message><source>Could not keep settings. %1</source><translation>Ayarlar korunamadı. %1</translation></message>
+        <message><source>Curve Shaper</source><translation>Curve Shaper</translation></message>
+        <message><source>Curve Shaper / iGPU</source><translation>Curve Shaper / iGPU</translation></message>
+        <message><source>EDC (A)</source><translation>EDC (A)</translation></message>
+        <message><source>Fast PPT (W)</source><translation>Hızlı PPT (W)</translation></message>
+        <message><source>Finish the active CO operation first.</source><translation>Önce devam eden CO işlemini tamamlayın.</translation></message>
+        <message><source>Fmax (MHz)</source><translation>Fmax (MHz)</translation></message>
+        <message><source>Hide ACPI AOD ranges</source><translation>ACPI AOD aralıklarını gizle</translation></message>
+        <message><source>Hide CPU capabilities</source><translation>İşlemci özelliklerini gizle</translation></message>
+        <message><source>High</source><translation>Yüksek</translation></message>
+        <message><source>Hot</source><translation>Sıcak</translation></message>
+        <message><source>Include Curve Shaper</source><translation>Curve Shaper’ı profile ekle</translation></message>
+        <message><source>Include in profile</source><translation>Profile ekle</translation></message>
+        <message><source>Keep experimental setting</source><translation>Deneysel ayarı koru</translation></message>
+        <message><source>Keep live setting</source><translation>Ayarı koru</translation></message>
+        <message><source>Kept for this session.</source><translation>Bu oturum için korundu.</translation></message>
+        <message><source>Live</source><translation>Canlı</translation></message>
+        <message><source>Low</source><translation>Düşük</translation></message>
+        <message><source>Maximum</source><translation>En yüksek</translation></message>
+        <message><source>Medium</source><translation>Orta</translation></message>
+        <message><source>Minimum</source><translation>En düşük</translation></message>
+        <message><source>Moderate</source><translation>Ilık</translation></message>
+        <message><source>Original values restored and verified.</source><translation>Önceki değerler geri yüklendi ve doğrulandı.</translation></message>
+        <message><source>PBO / DPTC</source><translation>PBO / DPTC</translation></message>
+        <message><source>PPT (W)</source><translation>PPT (W)</translation></message>
+        <message><source>Power, current and boost limits</source><translation>Güç, akım ve hız artırma sınırları</translation></message>
+        <message><source>Read ACPI AOD ranges</source><translation>ACPI AOD aralıklarını oku</translation></message>
+        <message><source>Read failed or power mode changed. Refresh live values.</source><translation>Okuma başarısız oldu veya güç modu değişti. Canlı değerleri yenileyin.</translation></message>
+        <message><source>Read live</source><translation>Canlı değerleri oku</translation></message>
+        <message><source>Read only</source><translation>Salt okunur</translation></message>
+        <message><source>Read only. Advanced settings are skipped in Custom or unknown power modes.</source><translation>Salt okunur. Özel (Custom) modda veya güç modu bilinmiyorsa gelişmiş ayarlar atlanır.</translation></message>
+        <message><source>Read or review these targets before testing: %1</source><translation>Denemeden önce şu hedefleri okuyun veya kontrol edin: %1</translation></message>
+        <message><source>Reading live values…</source><translation>Canlı değerler okunuyor…</translation></message>
+        <message><source>Restoring original values…</source><translation>Önceki değerler geri yükleniyor…</translation></message>
+        <message><source>Revert now</source><translation>Şimdi geri al</translation></message>
+        <message><source>STAPM (W)</source><translation>STAPM (W)</translation></message>
+        <message><source>Save CPU offsets too</source><translation>CPU ofsetlerini de kaydet</translation></message>
+        <message><source>Scalar (×)</source><translation>Scalar (×)</translation></message>
+        <message><source>Slow PPT (W)</source><translation>Yavaş PPT (W)</translation></message>
+        <message><source>Starting temporary trial…</source><translation>Geçici deneme başlatılıyor…</translation></message>
+        <message><source>Stop automatic rollback and keep these settings for this session?</source><translation>Otomatik geri alma durdurulsun ve ayarlar bu oturum için korunsun mu?</translation></message>
+        <message><source>Stop rollback and allow profiles and scenes to reuse these exact settings in %1?</source><translation>Geri alma durdurulsun ve profil ve sahnelerin %1 modunda bu değerleri yeniden kullanmasına izin verilsin mi?</translation></message>
+        <message><source>TDC (A)</source><translation>TDC (A)</translation></message>
+        <message><source>Target</source><translation>Hedef</translation></message>
+        <message><source>Tctl (°C)</source><translation>Tctl (°C)</translation></message>
+        <message><source>Temporary hardware change</source><translation>Geçici donanım değişikliği</translation></message>
+        <message><source>Test selected for 30 s</source><translation>Seçilenleri 30 sn dene</translation></message>
+        <message><source>Test these targets in %1? An unstable setting can freeze the computer before rollback.</source><translation>Hedefler %1 modunda denensin mi? Kararsız bir ayar, geri alma işlemi başlamadan bilgisayarı dondurabilir.</translation></message>
+        <message><source>Trial unverified. Read live again.</source><translation>Deneme doğrulanamadı. Canlı değerleri yeniden okuyun.</translation></message>
+        <message><source>Unavailable</source><translation>Kullanılamıyor</translation></message>
+        <message><source>Uncheck to reset</source><translation>Sıfırlamak için işareti kaldırın</translation></message>
+        <message><source>Unlock hardware controls first.</source><translation>Önce donanım denetimlerinin kilidini açın.</translation></message>
+        <message><source>Unverified. %1</source><translation>Doğrulanamadı. %1</translation></message>
+        <message><source>Up to ±5 per cell</source><translation>Hücre başına en fazla ±5</translation></message>
+        <message><source>Verified. Automatic rollback in %1 s.</source><translation>Doğrulandı. %1 sn sonra otomatik olarak geri alınacak.</translation></message>
+        <message><source>Verified. Automatic rollback is armed.</source><translation>Doğrulandı. Otomatik geri alma etkin.</translation></message>
+        <message><source>Verifying targets…</source><translation>Hedefler doğrulanıyor…</translation></message>
+        <message><source>iGPU Curve Optimizer</source><translation>iGPU Curve Optimizer</translation></message>
+        <message><source>iGPU offset</source><translation>iGPU ofseti</translation></message>
     </context>
 </TS>

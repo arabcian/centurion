@@ -1,0 +1,220 @@
+#include "../src/ryzenadvanced.h"
+#include "../src/operationclaims.h"
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QJsonArray>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTabWidget>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <cstdio>
+#include <utility>
+
+#define CHECK(c)                                                                                                       \
+    do {                                                                                                               \
+        if (!(c)) {                                                                                                    \
+            std::fprintf(stderr, "FAIL %d: %s\n", __LINE__, #c);                                                       \
+            return 1;                                                                                                  \
+        }                                                                                                              \
+    } while (false)
+
+static QJsonObject row(const QString &key, int n) {
+    return {{"ok", true},
+            {"mode", "balanced"},
+            {"qualified", true},
+            {"experimental_chiplet", true},
+            {"live", QJsonObject{{key, n}}},
+            {"trial_bounds", QJsonArray{n - 5, n + 5}}};
+}
+
+int main(int argc, char **argv) {
+    QApplication app(argc, argv);
+    CHECK(!RyzenAdvanced::allowed("custom", "balanced"));
+    CHECK(!RyzenAdvanced::allowed("", "custom"));
+    CHECK(!RyzenAdvanced::allowed("", ""));
+    CHECK(!RyzenAdvanced::allowed("", "other"));
+    CHECK(!RyzenAdvanced::allowed("performance", "balanced"));
+    CHECK(RyzenAdvanced::allowed("", "quiet"));
+    CHECK(RyzenAdvanced::allowed("balanced", "balanced"));
+    auto claims = operations::classify("ryzen-co-helper", "advanced_preset");
+    CHECK(claims.claims.size() == 1 && claims.claims.front().access == operations::Access::Write);
+    QWidget host;
+    auto *layout = new QVBoxLayout(&host);
+    auto *tabs = new QTabWidget;
+    layout->addWidget(tabs);
+    tabs->addTab(new QWidget, "CO");
+    QList<QJsonObject> calls;
+    RyzenAdvanced::Reply pending;
+    auto *editor = new RyzenAdvanced(
+        tabs, layout, "23",
+        [&](QJsonObject req, RyzenAdvanced::Reply reply) {
+            calls << req;
+            pending = reply;
+        },
+        [] { return false; }, [] { return quint64(42); });
+    auto answer = [&](QJsonObject data) {
+        auto cb = std::exchange(pending, {});
+        cb(data, {});
+        app.processEvents();
+    };
+    auto feature = [&] { return calls.last().value("params").toObject().value("feature").toString(); };
+    editor->setMode("balanced");
+    host.resize(850, 540);
+    host.show();
+    app.processEvents();
+    CHECK(calls.isEmpty());
+    tabs->setCurrentIndex(1);
+    CHECK(calls.size() == 1 && feature() == "shaper");
+    auto *combo = host.findChild<QComboBox *>("advancedCurve");
+    CHECK(combo && combo->count() == 2);
+    QJsonArray matrix;
+    for (int i = 0; i < 5; ++i)
+        matrix.append(QJsonArray{-1, -2, -3});
+    auto shaper = row("shaper", 0);
+    shaper["live"] = QJsonObject{{"shaper", matrix}};
+    answer(shaper);
+    auto *point = host.findChild<QSpinBox *>("shaper14");
+    CHECK(point && point->isEnabled() && point->value() == -3);
+    CHECK(editor->targets().isEmpty());
+    point->setValue(-4);
+    CHECK(editor->targets()["shaper"].toArray()[4].toArray()[2].toInt() == -4);
+    CHECK(!editor->includeOffsets());
+    combo->setCurrentIndex(1);
+    Q_EMIT combo->activated(1);
+    CHECK(calls.size() == 2 && feature() == "igpu");
+    answer(row("igpu", -2));
+    CHECK(host.findChild<QSpinBox *>("igpu0")->value() == -2);
+    CHECK(calls.size() == 2);
+    tabs->setCurrentIndex(2);
+    CHECK(calls.size() == 3 && feature() == "limits");
+    QJsonObject limits{{"ok", true},
+                       {"mode", "balanced"},
+                       {"rows", QJsonObject{{"ppt", row("ppt", 90)},
+                                            {"tdc", row("tdc", 80)},
+                                            {"edc", row("edc", 100)},
+                                            {"scalar", QJsonObject{{"ok", false}, {"error", "unsupported"}}}}}};
+    answer(limits);
+    auto *ppt = host.findChild<QSpinBox *>("ppt0");
+    CHECK(!host.findChild<QSpinBox *>("stapm0"));
+    CHECK(ppt->isEnabled() && ppt->value() == 90);
+    CHECK(host.findChild<QSpinBox *>("tdc0")->value() == 80 && host.findChild<QSpinBox *>("edc0")->value() == 100);
+    CHECK(!host.findChild<QSpinBox *>("scalar0")->isEnabled());
+    ppt->setValue(88);
+    const auto saved = editor->targets();
+    CHECK(saved.size() == 2 && saved["ppt"] == 88);
+    auto *read = host.findChild<QPushButton *>("readAdvancedLive");
+    read->click();
+    CHECK(calls.size() == 4);
+    answer(limits);
+    CHECK(ppt->value() == 88 && editor->targets() == saved);
+    auto *test = host.findChild<QPushButton *>("btnAccent");
+    CHECK(test->isEnabled());
+    QTimer::singleShot(0, [] {
+        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        if (box) box->button(QMessageBox::Yes)->click();
+    });
+    test->click();
+    CHECK(calls.size() == 5 && calls.last()["op"] == "advanced_trial");
+    CHECK(calls.last()["params"].toObject()["target"].toObject() == saved);
+    CHECK(calls.last()["params"].toObject()["expected"].toObject()["ppt"] == 90);
+    CHECK(editor->active());
+    answer({{"ok", true},
+            {"verification", "verified"},
+            {"trial", "abc"},
+            {"can_keep", true},
+            {"deadline_ms", 0},
+            {"live", saved}});
+    CHECK(!ppt->isEnabled());
+    for (auto *b : host.findChildren<QPushButton *>())
+        if (b->text() == "Revert now") b->click();
+    CHECK(calls.last()["op"] == "trial_revert");
+    answer({{"ok", true}, {"state", "original"}});
+    CHECK(!editor->active() && feature() == "limits");
+    answer(limits);
+    editor->setMode("custom");
+    auto custom = limits;
+    custom["mode"] = "custom";
+    answer(custom);
+    CHECK(!test->isEnabled() && !ppt->isEnabled() && editor->targets() == saved);
+    editor->setMode("balanced");
+    editor->setMode("custom");
+    answer(limits);
+    CHECK(!ppt->isEnabled());
+    answer(custom);
+    editor->load({}, false);
+    CHECK(editor->includeOffsets() && editor->targets().isEmpty());
+    editor->load(saved, true);
+    CHECK(editor->includeOffsets() && editor->targets() == saved);
+    editor->setMode("balanced");
+    answer(limits);
+    CHECK(!test->isEnabled()); // Shaper still needs a fresh snapshot in this mode.
+    tabs->setCurrentIndex(1);
+    answer(row("igpu", -2));
+    combo->setCurrentIndex(0);
+    Q_EMIT combo->activated(0);
+    answer(shaper);
+    CHECK(test->isEnabled() && point->value() == -4);
+    // A separate, explicit opt-in is necessary to let scenes replay the group.
+    const auto confirm = [] {
+        QTimer::singleShot(0, [] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (box) box->button(QMessageBox::Yes)->click();
+        });
+    };
+    confirm();
+    test->click();
+    CHECK(calls.last()["op"] == "advanced_trial");
+    answer({{"ok", true},
+            {"verification", "verified"},
+            {"trial", "two"},
+            {"can_keep", true},
+            {"deadline_ms", qint64(9000000000000LL)},
+            {"live", saved}});
+    auto *approve = host.findChild<QCheckBox *>("approveAdvanced");
+    CHECK(approve && !approve->isChecked() && approve->isVisible());
+    approve->click();
+    confirm();
+    host.findChild<QPushButton *>("keepAdvanced")->click();
+    CHECK(calls.last()["op"] == "trial_keep");
+    CHECK(calls.last()["params"].toObject()["approve_preset"] == true);
+    CHECK(calls.last()["params"].toObject()["trial"] == "two");
+    answer({{"ok", true}, {"kept", true}});
+    CHECK(!editor->active() && feature() == "shaper");
+    answer(shaper);
+    auto malformed = shaper;
+    malformed["live"] = QJsonObject{{"shaper", QJsonArray{1, 2}}};
+    read->click();
+    answer(malformed);
+    CHECK(!test->isEnabled() && !point->isEnabled() && editor->targets() == saved);
+    QWidget dragon;
+    auto *outer = new QVBoxLayout(&dragon);
+    auto *pages = new QTabWidget;
+    outer->addWidget(pages);
+    pages->addTab(new QWidget, "CO");
+    auto *mobile = new RyzenAdvanced(
+        pages, outer, "20",
+        [&](QJsonObject req, RyzenAdvanced::Reply reply) {
+            calls << req;
+            pending = reply;
+        },
+        [] { return false; }, [] { return quint64(42); });
+    mobile->setMode("balanced");
+    dragon.show();
+    pages->setCurrentIndex(1);
+    CHECK(feature() == "igpu" && dragon.findChild<QComboBox *>("advancedCurve")->count() == 1);
+    answer(row("igpu", 0));
+    pages->setCurrentIndex(2);
+    auto powerRows = limits["rows"].toObject();
+    powerRows["stapm"] = row("stapm", 60);
+    powerRows["slow"] = row("slow", 70);
+    limits["rows"] = powerRows;
+    answer(limits);
+    CHECK(dragon.findChild<QSpinBox *>("stapm0")->value() == 60);
+    CHECK(dragon.findChild<QSpinBox *>("slow0")->value() == 70);
+    CHECK(!dragon.findChild<QSpinBox *>("fast0"));
+    CHECK(dragon.findChild<QSpinBox *>("ppt0")->value() == 90);
+    return 0;
+}

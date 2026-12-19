@@ -1,0 +1,526 @@
+#include "ryzenadvanced.h"
+#include "cpuinventoryview.h"
+#include "platformprofile.h"
+#include <QCheckBox>
+#include <QComboBox>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QMessageBox>
+#include <QScrollArea>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QStackedWidget>
+#include <QTabWidget>
+#include <QTimer>
+#include <ctime>
+#include <utility>
+
+namespace {
+bool fixedMode(const QString &mode) { return mode != "custom" && pp::VALID_PROFILES.contains(mode); }
+bool curve(const QString &key) { return key == "igpu" || key == "shaper"; }
+qint64 bootMs() {
+    timespec t{};
+    return clock_gettime(CLOCK_BOOTTIME, &t) == 0 ? t.tv_sec * 1000LL + t.tv_nsec / 1000000 : -1;
+}
+QLabel *label(const QString &text = {}) {
+    auto *l = new QLabel(text);
+    l->setTextFormat(Qt::PlainText);
+    return l;
+}
+QWidget *scroll(QWidget *body) {
+    auto *s = new QScrollArea;
+    s->setWidgetResizable(true);
+    s->setFrameShape(QFrame::NoFrame);
+    s->setWidget(body);
+    return s;
+}
+QJsonValue valueOf(const QList<QSpinBox *> &edits) {
+    if (edits.size() == 1) return edits.first()->value();
+    QJsonArray rows;
+    for (int i = 0; i < 15; i += 3)
+        rows.append(QJsonArray{edits[i]->value(), edits[i + 1]->value(), edits[i + 2]->value()});
+    return rows;
+}
+QList<int> unpack(const QString &key, const QJsonValue &value) {
+    constexpr int invalid = 100000;
+    if (key != "shaper") {
+        const int n = value.toInt(invalid);
+        if (n < -30 || n > 6500) return {};
+        return {n};
+    }
+    const auto rows = value.toArray();
+    if (rows.size() != 5) return {};
+    QList<int> out;
+    for (const auto &v : rows) {
+        const auto row = v.toArray();
+        if (row.size() != 3) return {};
+        for (const auto &cell : row) {
+            const int n = cell.toInt(invalid);
+            if (n < -50 || n > 30) return {};
+            out << n;
+        }
+    }
+    return out;
+}
+} // namespace
+
+RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString &driver, Run run,
+                             std::function<bool()> busy, std::function<quint64()> session)
+    : QObject(tabs), tabs_(tabs), run_(std::move(run)), busy_(std::move(busy)), session_(std::move(session)) {
+    auto *body = new QWidget;
+    auto *layout = new QVBoxLayout(body);
+    combo_ = new QComboBox;
+    combo_->setObjectName("advancedCurve");
+    layout->addWidget(combo_);
+    auto *stack = new QStackedWidget;
+    layout->addWidget(stack);
+    const QStringList bands{tr("Minimum"), tr("Low"), tr("Medium"), tr("High"), tr("Maximum")};
+    const QStringList temperatures{tr("Cold"), tr("Moderate"), tr("Hot")};
+    if (driver != "20") {
+        combo_->addItem(tr("Curve Shaper"), "shaper");
+        auto *panel = new QWidget;
+        auto *grid = new QGridLayout(panel);
+        grid->setHorizontalSpacing(12);
+        grid->setVerticalSpacing(8);
+        Field f{new QCheckBox(tr("Include Curve Shaper")), {}, {}, label()};
+        grid->addWidget(f.use, 0, 0, 1, 3);
+        grid->addWidget(f.range, 0, 3, 1, 4, Qt::AlignRight);
+        for (int j = 0; j < 3; ++j) {
+            grid->addWidget(label(temperatures[j]), 1, 1 + 2 * j, 1, 2, Qt::AlignCenter);
+            grid->addWidget(label(tr("Live")), 2, 1 + 2 * j, Qt::AlignCenter);
+            grid->addWidget(label(tr("Target")), 2, 2 + 2 * j, Qt::AlignCenter);
+            grid->setColumnStretch(1 + 2 * j, 1);
+            grid->setColumnStretch(2 + 2 * j, 2);
+        }
+        for (int i = 0; i < 5; ++i) {
+            grid->addWidget(label(bands[i]), 3 + i, 0);
+            for (int j = 0; j < 3; ++j) {
+                auto *edit = new QSpinBox;
+                edit->setAccessibleName(bands[i] + " / " + temperatures[j]);
+                f.edits << edit;
+                f.live << label();
+                grid->addWidget(f.live.last(), 3 + i, 1 + 2 * j, Qt::AlignCenter);
+                grid->addWidget(edit, 3 + i, 2 + 2 * j);
+            }
+        }
+        addField("shaper", f);
+        stack->addWidget(panel);
+    }
+    auto scalarGrid = [](QWidget *panel) {
+        auto *grid = new QGridLayout(panel);
+        grid->setHorizontalSpacing(14);
+        grid->setVerticalSpacing(8);
+        grid->setColumnStretch(0, 2);
+        grid->setColumnStretch(1, 1);
+        grid->setColumnStretch(2, 1);
+        grid->setColumnStretch(3, 1);
+        const QStringList headers{tr("Include in profile"), tr("Live"), tr("Target"), tr("Allowed range")};
+        for (int i = 0; i < 4; ++i) {
+            auto *header = label(headers[i]);
+            header->setProperty("role", "value");
+            if (i) header->setAlignment(Qt::AlignCenter);
+            grid->addWidget(header, 0, i);
+        }
+        return grid;
+    };
+    auto scalar = [this](QGridLayout *grid, const QString &key, const QString &name) {
+        auto *edit = new QSpinBox;
+        edit->setAccessibleName(name);
+        Field f{new QCheckBox(name), {edit}, {label()}, label()};
+        f.live.first()->setAlignment(Qt::AlignCenter);
+        f.range->setAlignment(Qt::AlignCenter);
+        int i = grid->rowCount();
+        grid->addWidget(f.use, i, 0);
+        grid->addWidget(f.live.first(), i, 1);
+        grid->addWidget(edit, i, 2);
+        grid->addWidget(f.range, i, 3);
+        addField(key, f);
+    };
+    combo_->addItem(tr("iGPU Curve Optimizer"), "igpu");
+    auto *gpu = new QWidget;
+    auto *gpuGrid = scalarGrid(gpu);
+    scalar(gpuGrid, "igpu", tr("iGPU offset"));
+    gpuGrid->setRowStretch(2, 1);
+    stack->addWidget(gpu);
+    layout->addStretch();
+    curves_ = scroll(body);
+    tabs_->addTab(curves_, tr("Curve Shaper / iGPU"));
+
+    auto *limitsBody = new QWidget;
+    auto *power = new QVBoxLayout(limitsBody);
+    auto *panel = new QGroupBox(tr("Power, current and boost limits"));
+    auto *grid = scalarGrid(panel);
+    scalar(grid, "ppt", driver == "20" ? tr("Fast PPT (W)") : tr("PPT (W)"));
+    if (driver != "23") {
+        scalar(grid, "stapm", tr("STAPM (W)"));
+        if (driver != "20") scalar(grid, "fast", tr("Fast PPT (W)"));
+        scalar(grid, "slow", tr("Slow PPT (W)"));
+    }
+    scalar(grid, "tdc", tr("TDC (A)"));
+    scalar(grid, "edc", tr("EDC (A)"));
+    scalar(grid, "tctl", tr("Tctl (°C)"));
+    scalar(grid, "fmax", tr("Fmax (MHz)"));
+    scalar(grid, "scalar", tr("Scalar (×)"));
+    power->addWidget(panel);
+    auto *tools = new QHBoxLayout;
+    auto *inspect = new QPushButton(tr("CPU capabilities and factory limits"));
+    auto *aod = new QPushButton(tr("Read ACPI AOD ranges"));
+    inspect->setObjectName("readCpuCapabilities");
+    aod->setObjectName("readAcpiAodRanges");
+    tools->addWidget(inspect);
+    tools->addWidget(aod);
+    power->addLayout(tools);
+    auto inventory = [this, power](CpuInventoryView::Kind kind, QPushButton *button, QPushButton *other,
+                                   const QString &title, const QString &op) {
+        auto *view = new CpuInventoryView(kind);
+        view->setMinimumHeight(240);
+        power->addWidget(view);
+        view->bindToggle(button, other, title, [this, view, op] {
+            run_({{"op", op}}, [view](const QJsonObject &r, const QString &error) { view->finishRead(r, error); });
+        });
+    };
+    inventory(CpuInventoryView::Kind::Capabilities, inspect, aod, tr("Hide CPU capabilities"), "curve_capabilities");
+    inventory(CpuInventoryView::Kind::AodRanges, aod, inspect, tr("Hide ACPI AOD ranges"), "aod_inventory");
+    power->addStretch();
+    limits_ = scroll(limitsBody);
+    tabs_->addTab(limits_, tr("PBO / DPTC"));
+
+    footer_ = new QWidget;
+    auto *actions = new QVBoxLayout(footer_);
+    actions->setContentsMargins(8, 0, 8, 6);
+    auto *line = new QHBoxLayout;
+    summary_ = label();
+    summary_->setWordWrap(true);
+    line->addWidget(summary_, 1);
+    offsets_ = new QCheckBox(tr("Save CPU offsets too"));
+    clear_ = new QPushButton(tr("Clear selection"));
+    line->addWidget(offsets_);
+    line->addWidget(clear_);
+    actions->addLayout(line);
+    status_ = label();
+    status_->setWordWrap(true);
+    actions->addWidget(status_);
+    auto *buttons = new QHBoxLayout;
+    read_ = new QPushButton(tr("Read live"));
+    read_->setObjectName("readAdvancedLive");
+    test_ = new QPushButton(tr("Test selected for 30 s"));
+    test_->setObjectName("btnAccent");
+    approve_ = new QCheckBox(tr("Approve for presets in this mode"));
+    keep_ = new QPushButton(tr("Keep live setting"));
+    keep_->setObjectName("keepAdvanced");
+    approve_->setObjectName("approveAdvanced");
+    undo_ = new QPushButton(tr("Revert now"));
+    buttons->addWidget(read_);
+    buttons->addStretch();
+    buttons->addWidget(test_);
+    buttons->addWidget(approve_);
+    buttons->addWidget(keep_);
+    buttons->addWidget(undo_);
+    actions->addLayout(buttons);
+    outer->addWidget(footer_);
+    timer_ = new QTimer(this);
+    timer_->setInterval(250);
+    connect(timer_, &QTimer::timeout, this, [this] {
+        const auto now = bootMs();
+        if (now < 0 || now >= deadline_) {
+            decide(false);
+            return;
+        }
+        status_->setText(tr("Verified. Automatic rollback in %1 s.").arg((deadline_ - now + 999) / 1000));
+    });
+    connect(clear_, &QPushButton::clicked, this, [this] { load({}, offsets_->isChecked()); });
+    connect(read_, &QPushButton::clicked, this, &RyzenAdvanced::readPage);
+    connect(test_, &QPushButton::clicked, this, &RyzenAdvanced::startTrial);
+    connect(keep_, &QPushButton::clicked, this, [this] { decide(true); });
+    connect(undo_, &QPushButton::clicked, this, [this] { decide(false); });
+    connect(combo_, &QComboBox::currentIndexChanged, stack, &QStackedWidget::setCurrentIndex);
+    connect(combo_, &QComboBox::activated, this, &RyzenAdvanced::readPage);
+    connect(tabs_, &QTabWidget::currentChanged, this, [this] {
+        refresh();
+        if (!page().isEmpty()) readPage();
+    });
+    refresh();
+}
+
+QString RyzenAdvanced::page() const {
+    if (tabs_->currentWidget() == limits_) return "limits";
+    return tabs_->currentWidget() == curves_ ? combo_->currentData().toString() : QString();
+}
+
+void RyzenAdvanced::addField(const QString &key, Field f) {
+    f.use->setObjectName("include_" + key);
+    fields_.insert(key, f);
+    connect(f.use, &QCheckBox::toggled, this, [this, key](bool on) {
+        if (on)
+            selected_[key] = valueOf(fields_[key].edits);
+        else
+            selected_.remove(key);
+        refresh();
+    });
+    int i = 0;
+    for (auto *edit : f.edits) {
+        edit->setObjectName(key + QString::number(i++));
+        edit->setAlignment(Qt::AlignCenter);
+        edit->setKeyboardTracking(false);
+        connect(edit, &QSpinBox::valueChanged, this, [this, key] {
+            selected_[key] = valueOf(fields_[key].edits);
+            refresh();
+        });
+    }
+}
+
+void RyzenAdvanced::render(const QString &key) {
+    auto &f = fields_[key];
+    const bool checked = selected_.contains(key);
+    const QSignalBlocker block(f.use);
+    f.use->setChecked(checked);
+    const auto &s = f.snapshot;
+    auto live = unpack(key, s.value("live").toObject().value(key));
+    const auto target = checked ? unpack(key, selected_.value(key)) : live;
+    const bool matrix = key == "shaper";
+    const bool hx = s.value("experimental_chiplet").toBool();
+    const auto bounds = s.value("trial_bounds").toArray();
+    int lo = bounds.at(0).toInt(100000), hi = bounds.at(1).toInt(-100000);
+    const bool writable = s.value("qualified").toBool() && !live.isEmpty() &&
+                          (matrix || (lo >= -30 && hi <= 6500 && lo <= live.first() && hi >= live.first()));
+    f.valid = writable && !target.isEmpty();
+    for (int i = 0; i < f.edits.size(); ++i) {
+        auto *edit = f.edits[i];
+        const QSignalBlocker guard(edit);
+        const int n = live.value(i);
+        if (matrix) {
+            lo = qMin(n, qMax(hx ? -35 : -20, n - 5));
+            hi = qMax(n, qMin(hx ? 20 : 0, n + 5));
+        }
+        f.live[i]->setText(live.isEmpty() ? QStringLiteral("—") : QString::number(n));
+        const int v = target.value(i);
+        const bool inside = writable && !target.isEmpty() && v >= lo && v <= hi;
+        f.valid &= inside;
+        edit->setVisible(!target.isEmpty());
+        edit->setRange(inside ? lo : v, inside ? hi : v);
+        edit->setValue(v);
+        edit->setEnabled(inside && fixedMode(mode_) && !active() && !reading_);
+    }
+    f.use->setEnabled(!active() && !reading_ && fixedMode(mode_) && (checked || f.valid));
+    f.range->setText(live.isEmpty() ? tr("Unavailable")
+                     : !writable    ? tr("Read only")
+                     : !f.valid     ? tr("Uncheck to reset")
+                     : matrix       ? tr("Up to ±5 per cell")
+                                    : tr("%1 to %2").arg(lo).arg(hi));
+    f.range->setToolTip(s.value("error").toString());
+}
+
+void RyzenAdvanced::refresh() {
+    const bool allowed = fixedMode(mode_);
+    const auto names = [this](const QStringList &keys) {
+        QStringList out;
+        for (const auto &key : keys)
+            out << (key == "shaper" ? tr("Curve Shaper") : fields_.contains(key) ? fields_[key].use->text() : key);
+        return out.join(", ");
+    };
+    QStringList missing;
+    for (const auto &key : fields_.keys())
+        render(key);
+    for (const auto &key : selected_.keys())
+        if (!fields_.contains(key) || !fields_[key].valid) missing << key;
+    const bool editing = !page().isEmpty();
+    footer_->setVisible(editing || active() || (tabs_->currentIndex() == 0 && !selected_.isEmpty()));
+    read_->setVisible(editing && !active());
+    status_->setVisible(editing || active());
+    combo_->setEnabled(!active());
+    read_->setEnabled(!reading_ && !active() && !page().isEmpty());
+    clear_->setEnabled(!active() && !selected_.isEmpty());
+    offsets_->setEnabled(!active() && !selected_.isEmpty());
+    test_->setVisible(editing && id_.isEmpty());
+    test_->setEnabled(allowed && !reading_ && !active() && !selected_.isEmpty() && missing.isEmpty());
+    const bool keep = !id_.isEmpty() && canKeep_ && mode_ == trialMode_;
+    keep_->setVisible(keep);
+    approve_->setVisible(keep);
+    undo_->setVisible(!id_.isEmpty());
+    for (QWidget *w : QList<QWidget *>{keep_, approve_, undo_})
+        w->setEnabled(!applying_);
+    summary_->setText(!allowed ? tr("Read only. Advanced settings are skipped in Custom or unknown power modes.")
+                      : selected_.isEmpty() ? tr("Check a setting or edit a target to include it in the profile.")
+                      : !missing.isEmpty()  ? tr("Read or review these targets before testing: %1").arg(names(missing))
+                                            : tr("%1 · Selected settings: %2").arg(mode_, names(selected_.keys())));
+}
+
+void RyzenAdvanced::load(const QJsonObject &values, bool offsets) {
+    selected_ = values;
+    offsets_->setChecked(offsets);
+    refresh();
+}
+bool RyzenAdvanced::includeOffsets() const { return selected_.isEmpty() || offsets_->isChecked(); }
+
+void RyzenAdvanced::invalidate() {
+    ++revision_;
+    for (auto &f : fields_)
+        f.snapshot = {};
+}
+bool RyzenAdvanced::allowed(const QString &requested, const QString &actual) {
+    return fixedMode(actual) && (requested.isEmpty() || requested == actual);
+}
+
+void RyzenAdvanced::profileApplied(const QString &message) {
+    if (active() || selected_.isEmpty()) return;
+    invalidate();
+    refresh();
+    if (!page().isEmpty() && tabs_->isVisible()) {
+        afterRead_ = message;
+        readPage();
+    }
+}
+
+void RyzenAdvanced::setMode(const QString &mode) {
+    if (mode == mode_) return;
+    mode_ = mode;
+    invalidate();
+    refresh();
+    if (tabs_->isVisible() && !page().isEmpty() && !active()) readPage();
+}
+
+void RyzenAdvanced::readPage() {
+    const QString key = page();
+    if (key.isEmpty() || active()) return;
+    if (reading_) {
+        queued_ = true;
+        return;
+    }
+    if (busy_()) {
+        status_->setText(tr("Finish the active CO operation first."));
+        return;
+    }
+    const auto revision = revision_;
+    reading_ = true;
+    const auto matches = [key](const QString &k) { return key == "limits" ? !curve(k) : k == key; };
+    for (auto it = fields_.begin(); it != fields_.end(); ++it)
+        if (matches(it.key())) it->snapshot = {};
+    status_->setText(tr("Reading live values…"));
+    refresh();
+    run_({{"op", "advanced_read"}, {"params", QJsonObject{{"feature", key}}}},
+         [this, key, matches, revision](const QJsonObject &reply, const QString &error) {
+             reading_ = false;
+             if (revision == revision_ && key == page()) {
+                 const bool ok =
+                     error.isEmpty() && reply.value("ok").toBool() && reply.value("mode").toString() == mode_;
+                 if (ok) {
+                     const auto rows = reply.value("rows").toObject();
+                     for (auto it = fields_.begin(); it != fields_.end(); ++it)
+                         if (matches(it.key()))
+                             it->snapshot = key == "limits" ? rows.value(it.key()).toObject() : reply;
+                 }
+                 status_->setText(ok                ? std::exchange(afterRead_, QString())
+                                  : error.isEmpty() ? tr("Read failed or power mode changed. Refresh live values.")
+                                                    : error);
+             }
+             refresh();
+             if (std::exchange(queued_, false)) readPage();
+         });
+}
+
+void RyzenAdvanced::startTrial() {
+    if (active() || reading_ || !test_->isEnabled()) return;
+    if (busy_()) {
+        status_->setText(tr("Finish the active CO operation first."));
+        return;
+    }
+    const auto session = session_();
+    if (!session) {
+        status_->setText(tr("Unlock hardware controls first."));
+        return;
+    }
+    const auto targets = selected_;
+    const auto mode = mode_;
+    QJsonObject expected;
+    for (const auto &key : targets.keys())
+        expected[key] = fields_[key].snapshot.value("live").toObject().value(key);
+    if (QMessageBox::warning(
+            tabs_, tr("Temporary hardware change"),
+            tr("Test these targets in %1? An unstable setting can freeze the computer before rollback.").arg(mode) +
+                "\n\n" + QString::fromUtf8(QJsonDocument(targets).toJson(QJsonDocument::Compact)),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+        return;
+    if (session != session_() || busy_() || !test_->isEnabled() || mode != mode_ || targets != selected_) return;
+    trialMode_ = mode;
+    afterRead_.clear();
+    keepFailure_.clear();
+    applying_ = true;
+    approve_->setChecked(false);
+    status_->setText(tr("Starting temporary trial…"));
+    refresh();
+    Q_EMIT activityChanged();
+    run_({{"op", "advanced_trial"},
+          {"params", QJsonObject{{"mode", mode}, {"expected", expected}, {"target", targets}}}},
+         [this](const QJsonObject &r, const QString &error) {
+             applying_ = false;
+             const bool ok =
+                 error.isEmpty() && r.value("ok").toBool() && r.value("verification").toString() == "verified";
+             id_ = r.value("state").toString() == "original" ? QString() : r.value("trial").toString();
+             deadline_ = r.value("deadline_ms").toInteger();
+             canKeep_ = ok && r.value("can_keep").toBool() && !id_.isEmpty();
+             if (ok && !id_.isEmpty()) {
+                 status_->setText(tr("Verified. Automatic rollback is armed."));
+                 const auto values = r.value("live").toObject();
+                 for (const auto &key : values.keys())
+                     fields_[key].snapshot["live"] = QJsonObject{{key, values.value(key)}};
+                 timer_->start();
+             } else {
+                 invalidate();
+                 status_->setText(error.isEmpty() ? tr("Trial unverified. Read live again.") : error);
+             }
+             refresh();
+             Q_EMIT activityChanged();
+         });
+}
+
+void RyzenAdvanced::decide(bool keep) {
+    if (id_.isEmpty() || applying_) return;
+    const auto id = id_;
+    const bool approve = keep && approve_->isChecked();
+    if (keep) {
+        const auto session = session_();
+        if (!session) {
+            status_->setText(tr("Unlock hardware controls first."));
+            return;
+        }
+        if (QMessageBox::warning(
+                tabs_, tr("Keep experimental setting"),
+                approve ? tr("Stop rollback and allow profiles and scenes to reuse these exact settings in %1?")
+                              .arg(trialMode_)
+                        : tr("Stop automatic rollback and keep these settings for this session?"),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
+            return;
+        if (id != id_ || applying_ || !canKeep_ || mode_ != trialMode_ || session != session_()) return;
+    }
+    timer_->stop();
+    applying_ = true;
+    status_->setText(keep ? tr("Verifying targets…") : tr("Restoring original values…"));
+    refresh();
+    run_({{"op", keep ? "trial_keep" : "trial_revert"},
+          {"params", QJsonObject{{"trial", id}, {"approve_preset", approve}}}},
+         [this, keep, approve, id](const QJsonObject &r, const QString &error) {
+             if (id_ != id) return;
+             applying_ = canKeep_ = false;
+             const bool ok = error.isEmpty() && r.value("ok").toBool() &&
+                             (keep ? r.value("kept").toBool() : r.value("state").toString() == "original");
+             if (ok) id_.clear();
+             invalidate();
+             status_->setText(!ok       ? tr("Unverified. %1").arg(error)
+                              : !keep   ? tr("Original values restored and verified.")
+                              : approve ? tr("Approved for this mode. Save the profile to use it in scenes.")
+                                        : tr("Kept for this session."));
+             refresh();
+             Q_EMIT activityChanged();
+             if (keep && !ok) {
+                 keepFailure_ = error;
+                 decide(false);
+             } else if (ok && !page().isEmpty()) {
+                 afterRead_ = status_->text();
+                 if (!keepFailure_.isEmpty()) {
+                     afterRead_ = tr("Could not keep settings. %1").arg(keepFailure_) + " " + afterRead_;
+                     keepFailure_.clear();
+                 }
+                 readPage();
+             }
+         });
+}

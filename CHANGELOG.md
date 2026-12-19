@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Ryzen profiles and power modes
+- Curve Shaper and iGPU Curve Optimizer share a selector with one live read per selection.
+  PBO and mobile DPTC limits appear together with live values, targets and allowed ranges.
+- Ryzen profiles can include a tested group of advanced settings with or without CPU offsets.
+  Scenes and game hooks skip the group in Custom mode. Replay requires explicit approval for
+  the same targets and effective power mode. See [Ryzen trials](docs/RYZEN_TRIALS.md).
+
 ### Review of experimental@98a6bee
 - Trial apply: unticking "Trial apply" during a trial reverts (only Keep keeps); one decision per trial;
   the Intel/NVIDIA countdown runs on CLOCK_BOOTTIME, so a frozen GUI or a suspend reverts on the next tick.

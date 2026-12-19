@@ -332,6 +332,20 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         cpu_ = new QComboBox;
         addRow(win_->ryzen() ? "CPU curve (Ryzen)" : "CPU undervolt (Intel)", cpu_,
                "A profile saved in the CPU tab. Reset sets every offset back to 0.");
+        if (win_->ryzen()) {
+            auto *note = muted(tr("Custom skips Curve Shaper, iGPU, PBO and DPTC. CPU offsets still apply."));
+            note->setWordWrap(true);
+            g->addWidget(note,row++,1,1,3);
+            const auto update = [this,note] {
+                const auto selected = profile_->currentData().toString();
+                note->setVisible(decode(cpu_->currentData().toString()).kind == scenes::Choice::Profile
+                    && (selected.isEmpty() ? pp::Watcher::instance().current().value_or(QString()) : selected) == "custom");
+            };
+            connect(cpu_,&QComboBox::currentIndexChanged,this,update);
+            connect(profile_,&QComboBox::currentIndexChanged,this,update);
+            connect(&pp::Watcher::instance(),&pp::Watcher::changed,this,update);
+            update();
+        }
     }
     // Always laid out, shown only while there is an NVIDIA tab: the dGPU can
     // come back after start-up ("Bring NVIDIA back"), and the row with it.

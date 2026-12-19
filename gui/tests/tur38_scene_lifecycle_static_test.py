@@ -15,7 +15,12 @@ assert 'releaseCpuLease();' not in restore
 assert 'if (!alive) return;' in restore
 assert 'outcome == QStringLiteral("returned_unverified")' in restore
 assert 'if (!done || !cpuLease || operationActive()' in sc
-assert 'applyCpuProfile(c.name, true, done, trackedCpuLease_)' in sc
+assert 'applyCpuProfile(c.name, true, done, trackedCpuLease_)' in sc  # Intel
+assert 'applyCpuProfile(c.name, true, done, trackedCpuLease_, mode)' in sc  # Ryzen
+advanced = sc.split('const auto afterOffsets =',1)[1].split('if (!hasOffsets) { afterOffsets',1)[0]
+assert advanced.index('!RyzenAdvanced::allowed(requestedMode,mode)') < advanced.index('"advanced_preset"')
+assert 'QStringLiteral("not_needed")' in advanced and '{"approve",false}' in advanced
+assert '},{},cpuLease);' in advanced
 assert '}, {}, trackedCpuLease_);' in sc
 assert 'auto tracked = std::exchange(trackedDone_, {});' in sc
 finish=sc.split('void SceneEngine::finish()',1)[1].split('void SceneEngine::gpuDeferredFire()',1)[0]
@@ -27,7 +32,8 @@ assert 'generation!=transactionId_' in completion  # stale transaction ignored
 assert 'ok_ &= ok;' in completion
 assert '&SceneEngine::next' in completion
 assert 'steps_.clear()' not in completion and 'rollback' not in completion
-assert 'if (unknown) incomplete_ = true;' in sc
+unknown = sc.split('if (unknown) {',1)[1].split('}',1)[0]
+assert 'incomplete_ = true;' in unknown and 'stepDisposition_ = QStringLiteral("partial");' in unknown
 assert 'eff.isEmpty() || eff == p' not in sc
 assert 'r.json.value("effective").toString(old)' not in sc
 assert 'privileged::run(' not in sc

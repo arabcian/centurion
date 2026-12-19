@@ -1,0 +1,69 @@
+#pragma once
+#include <QJsonObject>
+#include <QMap>
+#include <QObject>
+#include <functional>
+
+class QCheckBox;
+class QComboBox;
+class QLabel;
+class QPushButton;
+class QSpinBox;
+class QTabWidget;
+class QTimer;
+class QVBoxLayout;
+class QWidget;
+
+// Two views, one set of explicitly selected profile targets. Live snapshots
+// are never profile data and a refresh must never overwrite a loaded target.
+class RyzenAdvanced final : public QObject {
+    Q_OBJECT
+public:
+    using Reply = std::function<void(QJsonObject, QString)>;
+    using Run = std::function<void(QJsonObject, Reply)>;
+    RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString &driver, Run run, std::function<bool()> busy,
+                  std::function<quint64()> session);
+    static bool allowed(const QString &requested, const QString &actual);
+    void setMode(const QString &mode);
+    void load(const QJsonObject &values, bool offsets);
+    QJsonObject targets() const { return selected_; }
+    bool includeOffsets() const;
+    bool active() const { return applying_ || !id_.isEmpty(); }
+    void profileApplied(const QString &message);
+Q_SIGNALS:
+    void activityChanged();
+
+private:
+    struct Field {
+        QCheckBox *use;
+        QList<QSpinBox *> edits;
+        QList<QLabel *> live;
+        QLabel *range;
+        QJsonObject snapshot{};
+        bool valid = false;
+    };
+    void addField(const QString &key, Field field);
+    void render(const QString &key);
+    void refresh();
+    void readPage();
+    void startTrial();
+    void decide(bool keep);
+    QString page() const;
+    void invalidate();
+    QTabWidget *tabs_;
+    QWidget *curves_, *limits_, *footer_;
+    QComboBox *combo_;
+    QCheckBox *offsets_, *approve_;
+    QPushButton *read_, *test_, *keep_, *undo_, *clear_;
+    QLabel *status_, *summary_;
+    QTimer *timer_;
+    QMap<QString, Field> fields_;
+    QJsonObject selected_;
+    Run run_;
+    std::function<bool()> busy_;
+    std::function<quint64()> session_;
+    QString mode_, id_, trialMode_, afterRead_, keepFailure_;
+    bool reading_ = false, queued_ = false, applying_ = false, canKeep_ = false;
+    quint64 revision_ = 0;
+    qint64 deadline_ = 0;
+};

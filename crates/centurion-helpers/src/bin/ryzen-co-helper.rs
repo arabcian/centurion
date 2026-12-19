@@ -339,13 +339,12 @@ fn run() -> Value {
         Some(Value::Object(m)) => m,
         _ => return json!({"ok": false, "error": "params must be a JSON object"}),
     };
-    if matches!(op,"advanced_read"|"advanced_trial") {
-        if op=="advanced_trial" {
-            if let Some(r)=unlock::refuse(&Value::Null) {return r}
+    if matches!(op,"advanced_read"|"advanced_trial"|"advanced_preset") {
+        if op!="advanced_read" {
             if let Some(error)=bootguard::should_skip() {return json!({"ok":false,"error":error})}
         }
         if let Some(r)=refuse_during_calibration() {return r}
-        return trial::advanced(params,op=="advanced_trial").unwrap_or_else(|error|json!({"ok":false,"error":error}));
+        return trial::preset::run(params,op).unwrap_or_else(|error|json!({"ok":false,"error":error}));
     }
     if op == "aod_inventory" {
         let _guard=match calctx::hardware_lock() {

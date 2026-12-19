@@ -82,6 +82,14 @@ pub fn profile_node() -> Option<String> {
     v.into_iter().next().map(|x| x.2)
 }
 
+/// A named mode must have actually settled. An unchanged scene inherits the
+/// effective mode. Custom, unknown and missing readbacks never grant writes.
+pub fn advanced_mode(requested: &str, actual: Option<&str>) -> bool {
+    matches!(actual, Some("low-power" | "cool" | "quiet" | "balanced" |
+        "balanced-performance" | "performance" | "max-power"))
+        && (requested.is_empty() || actual == Some(requested))
+}
+
 pub fn current_profile() -> Option<String> {
     let p = match profile_node() {
         Some(n) => PathBuf::from(format!("/sys/class/platform-profile/{n}/profile")),
