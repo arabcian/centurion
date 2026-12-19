@@ -346,10 +346,6 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     curveScroll->setWidgetResizable(true);
     curveScroll->setWidget(curveControls_);
     tabs->addTab(curveScroll, tr("Curve Optimizer"));
-    auto *smu = new SmuTelemetryTab;
-    tabs->addTab(smu, tr("SMU Telemetry"));
-    auto *raw = smu->rawView();
-    tabs->addTab(raw, tr("Raw PM Table"));
 
     // The Curve Optimizer monitor runs only while its own page is shown, not behind SMU Telemetry.
     connect(tabs, &QTabWidget::currentChanged, this, [this] { QTimer::singleShot(0, this, &RyzenTab::updateCurveMonitor); });
@@ -368,6 +364,12 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     },
         []{return unlock::Manager::instance().writeSession();},
         []{return pp::currentProfile(pp::Watcher::instance().handler()).value_or(QString());});
+    // RyzenAdvanced inserts Curve Shaper / iGPU and PBO / DPTC after Curve Optimizer.
+    // Keep the monitoring pages at the end.
+    auto *smu = new SmuTelemetryTab;
+    tabs->addTab(smu, tr("SMU Telemetry"));
+    auto *raw = smu->rawView();
+    tabs->addTab(raw, tr("Raw PM Table"));
     connect(&operations::events(), &operations::Events::changed, advanced_, &RyzenAdvanced::retryPending, Qt::QueuedConnection);
     auto &watcher=pp::Watcher::instance();
     advanced_->setMode(watcher.current().value_or(QString()));
