@@ -9,8 +9,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Curve Shaper and iGPU Curve Optimizer share a selector with one live read per selection.
   PBO and mobile DPTC limits appear together with live values, targets and allowed ranges.
 - Ryzen profiles can include a tested group of advanced settings with or without CPU offsets.
-  Scenes and game hooks skip the group in Custom mode. Replay requires explicit approval for
-  the same targets and effective power mode. See [Ryzen trials](docs/RYZEN_TRIALS.md).
+  Custom supports TDC, EDC, Curve Shaper, iGPU CO, Fmax and Scalar on qualified hardware.
+  Tctl and the power limits remain grey in Custom. Scenes and game hooks preserve them in
+  the profile and skip them during application. Approval covers only the active targets in
+  that mode. See [Ryzen trials](docs/RYZEN_TRIALS.md).
 
 ### Review of experimental@98a6bee
 - Trial apply: unticking "Trial apply" during a trial reverts (only Keep keeps); one decision per trial;

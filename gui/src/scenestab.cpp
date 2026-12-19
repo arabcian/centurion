@@ -24,6 +24,7 @@
 #include "nvidiatab.h"
 #include "optimizetab.h"
 #include "ryzentab.h"
+#include "ryzenadvanced.h"
 #include "shortcuts.h"
 #include "theme.h"
 #include "experimentalui.h"
@@ -333,7 +334,7 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
         addRow(win_->ryzen() ? "CPU curve (Ryzen)" : "CPU undervolt (Intel)", cpu_,
                "A profile saved in the CPU tab. Reset sets every offset back to 0.");
         if (win_->ryzen()) {
-            auto *note = muted(tr("Custom skips Curve Shaper, iGPU, PBO and DPTC. CPU offsets still apply."));
+            auto *note = muted(RyzenAdvanced::customHint());
             note->setWordWrap(true);
             g->addWidget(note,row++,1,1,3);
             const auto update = [this,note] {

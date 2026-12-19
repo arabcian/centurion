@@ -8507,7 +8507,6 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
             <source>No usable boot history. Inspect the recorded sessions.</source>
             <translation>Kullanılabilir açılış geçmişi yok. Kayıtlı oturumları inceleyin.</translation>
         </message>
-        <message><source>Custom skips Curve Shaper, iGPU, PBO and DPTC. CPU offsets still apply.</source><translation>Özel (Custom) modda Curve Shaper, iGPU, PBO ve DPTC atlanır. CPU ofsetleri uygulanır.</translation></message>
     </context>
     <context>
         <name>SleepPage</name>
@@ -32391,12 +32390,13 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
             <source>omitted from the approved preset</source>
             <translation>onaylı ön ayara alınmadı</translation>
         </message>
-        <message><source> — advanced settings skipped in Custom, unknown or mismatched mode</source><translation> — güç modu Özel (Custom), belirsiz veya istenenden farklı olduğu için gelişmiş ayarlar atlandı</translation></message>
         <message><source> — advanced settings verified</source><translation> — gelişmiş ayarlar doğrulandı</translation></message>
         <message><source>Advanced targets require approval in this mode</source><translation>Gelişmiş hedefler bu mod için onay gerektirir</translation></message>
         <message><source>Advanced targets skipped</source><translation>Gelişmiş hedefler atlanır</translation></message>
         <message><source>CPU offsets applied. </source><translation>CPU ofsetleri uygulandı. </translation></message>
         <message><source>Invalid advanced settings.</source><translation>Gelişmiş ayarlar geçersiz.</translation></message>
+        <message><source> — advanced settings skipped because the power mode is unknown or did not switch</source><translation> — güç modu belirlenemediği veya istenen moda geçilemediği için gelişmiş ayarlar atlandı</translation></message>
+        <message><source> — Custom leaves power and temperature limits to FW Attributes</source><translation> — Özel (Custom) modda güç ve sıcaklık sınırlarını FW Attributes yönetir</translation></message>
     </context>
 <context>
     <name>FirewallDiff</name>
@@ -41631,7 +41631,6 @@ Now: %2</source>
         <message><source>Read failed or power mode changed. Refresh live values.</source><translation>Okuma başarısız oldu veya güç modu değişti. Canlı değerleri yenileyin.</translation></message>
         <message><source>Read live</source><translation>Canlı değerleri oku</translation></message>
         <message><source>Read only</source><translation>Salt okunur</translation></message>
-        <message><source>Read only. Advanced settings are skipped in Custom or unknown power modes.</source><translation>Salt okunur. Özel (Custom) modda veya güç modu bilinmiyorsa gelişmiş ayarlar atlanır.</translation></message>
         <message><source>Read or review these targets before testing: %1</source><translation>Denemeden önce şu hedefleri okuyun veya kontrol edin: %1</translation></message>
         <message><source>Reading live values…</source><translation>Canlı değerler okunuyor…</translation></message>
         <message><source>Restoring original values…</source><translation>Önceki değerler geri yükleniyor…</translation></message>
@@ -41660,5 +41659,11 @@ Now: %2</source>
         <message><source>Verifying targets…</source><translation>Hedefler doğrulanıyor…</translation></message>
         <message><source>iGPU Curve Optimizer</source><translation>iGPU Curve Optimizer</translation></message>
         <message><source>iGPU offset</source><translation>iGPU ofseti</translation></message>
+        <message><source>Power mode changed. Automatic rollback in %1 s.</source><translation>Güç modu değişti. Ayarlar %1 sn sonra otomatik olarak geri alınacak.</translation></message>
+        <message><source>Power mode changed. Automatic rollback is armed.</source><translation>Güç modu değişti. Otomatik geri alma etkin.</translation></message>
+        <message><source>Custom allows CPU CO, Curve Shaper, iGPU CO, TDC, EDC, Fmax and Scalar where supported. Set power and temperature limits in FW Attributes. Tctl, PPT, STAPM and fast/slow PPT stay saved but are skipped. Test and approve advanced targets separately in each mode.</source><translation>Özel (Custom) modda donanım destekliyorsa CPU CO, Curve Shaper, iGPU CO, TDC, EDC, Fmax ve Scalar kullanılabilir. Güç ve sıcaklık sınırlarını FW Attributes bölümünden ayarlayın. Tctl, PPT, STAPM ve hızlı/yavaş PPT profilde saklanır, bu modda uygulanmaz. Gelişmiş ayarları her mod için ayrı deneyip onaylayın.</translation></message>
+        <message><source>FW Attributes</source><translation>FW Attributes</translation></message>
+        <message><source>Read only. The active power mode could not be verified.</source><translation>Salt okunur. Etkin güç modu doğrulanamadı.</translation></message>
+        <message><source>All selected targets are managed by firmware in Custom.</source><translation>Seçilen hedeflerin tümünü Özel (Custom) modda sistem yazılımı yönetir.</translation></message>
     </context>
 </TS>

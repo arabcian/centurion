@@ -16,7 +16,9 @@
 #include <utility>
 
 namespace {
-bool fixedMode(const QString &mode) { return mode != "custom" && pp::VALID_PROFILES.contains(mode); }
+// Same two groups as calctx::advanced_key_allowed in the privileged helper.
+const QStringList sharedKeys{"tdc", "edc", "shaper", "igpu", "fmax", "scalar"};
+const QStringList firmwareKeys{"tctl", "ppt", "fast", "slow", "stapm"};
 bool curve(const QString &key) { return key == "igpu" || key == "shaper"; }
 qint64 bootMs() {
     timespec t{};
@@ -188,6 +190,11 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
     footer_ = new QWidget;
     auto *actions = new QVBoxLayout(footer_);
     actions->setContentsMargins(8, 0, 8, 6);
+    modeNote_ = label(customHint());
+    modeNote_->setObjectName("ryzenCustomPolicy");
+    modeNote_->setWordWrap(true);
+    modeNote_->setProperty("tone", "dim");
+    actions->addWidget(modeNote_);
     auto *line = new QHBoxLayout;
     summary_ = label();
     summary_->setWordWrap(true);
@@ -226,7 +233,10 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
             decide(false);
             return;
         }
-        status_->setText(tr("Verified. Automatic rollback in %1 s.").arg((deadline_ - now + 999) / 1000));
+        const auto remaining = (deadline_ - now + 999) / 1000;
+        status_->setText((revision_ != trialRevision_)
+                             ? tr("Power mode changed. Automatic rollback in %1 s.").arg(remaining)
+                             : tr("Verified. Automatic rollback in %1 s.").arg(remaining));
     });
     connect(clear_, &QPushButton::clicked, this, [this] { load({}, offsets_->isChecked()); });
     connect(read_, &QPushButton::clicked, this, &RyzenAdvanced::readPage);
@@ -251,6 +261,7 @@ void RyzenAdvanced::addField(const QString &key, Field f) {
     f.use->setObjectName("include_" + key);
     fields_.insert(key, f);
     connect(f.use, &QCheckBox::toggled, this, [this, key](bool on) {
+        if (active() || reading_ || !keyAllowed(mode_, key)) return;
         if (on)
             selected_[key] = valueOf(fields_[key].edits);
         else
@@ -263,6 +274,7 @@ void RyzenAdvanced::addField(const QString &key, Field f) {
         edit->setAlignment(Qt::AlignCenter);
         edit->setKeyboardTracking(false);
         connect(edit, &QSpinBox::valueChanged, this, [this, key] {
+            if (active() || reading_ || !keyAllowed(mode_, key)) return;
             selected_[key] = valueOf(fields_[key].edits);
             refresh();
         });
@@ -272,6 +284,8 @@ void RyzenAdvanced::addField(const QString &key, Field f) {
 void RyzenAdvanced::render(const QString &key) {
     auto &f = fields_[key];
     const bool checked = selected_.contains(key);
+    const bool permitted = keyAllowed(mode_, key);
+    const bool firmware = mode_ == "custom" && firmwareKeys.contains(key);
     const QSignalBlocker block(f.use);
     f.use->setChecked(checked);
     const auto &s = f.snapshot;
@@ -281,7 +295,7 @@ void RyzenAdvanced::render(const QString &key) {
     const bool hx = s.value("experimental_chiplet").toBool();
     const auto bounds = s.value("trial_bounds").toArray();
     int lo = bounds.at(0).toInt(100000), hi = bounds.at(1).toInt(-100000);
-    const bool writable = s.value("qualified").toBool() && !live.isEmpty() &&
+    const bool writable = permitted && s.value("ok").toBool() && s.value("qualified").toBool() && !live.isEmpty() &&
                           (matrix || (lo >= -30 && hi <= 6500 && lo <= live.first() && hi >= live.first()));
     f.valid = writable && !target.isEmpty();
     for (int i = 0; i < f.edits.size(); ++i) {
@@ -296,22 +310,28 @@ void RyzenAdvanced::render(const QString &key) {
         const int v = target.value(i);
         const bool inside = writable && !target.isEmpty() && v >= lo && v <= hi;
         f.valid &= inside;
-        edit->setVisible(!target.isEmpty());
+        // Leave the disabled control in place even if no live Tctl was reported.
+        edit->setVisible(firmware || !target.isEmpty());
+        edit->setSpecialValueText(target.isEmpty() ? QStringLiteral("—") : QString());
         edit->setRange(inside ? lo : v, inside ? hi : v);
         edit->setValue(v);
-        edit->setEnabled(inside && fixedMode(mode_) && !active() && !reading_);
+        edit->setEnabled(inside && !active() && !reading_);
     }
-    f.use->setEnabled(!active() && !reading_ && fixedMode(mode_) && (checked || f.valid));
-    f.range->setText(live.isEmpty() ? tr("Unavailable")
-                     : !writable    ? tr("Read only")
-                     : !f.valid     ? tr("Uncheck to reset")
-                     : matrix       ? tr("Up to ±5 per cell")
-                                    : tr("%1 to %2").arg(lo).arg(hi));
+    f.use->setEnabled(!active() && !reading_ && permitted && (checked || f.valid));
+    f.use->setToolTip(firmware ? customHint() : QString());
+    f.range->setText(firmware         ? tr("FW Attributes")
+                     : live.isEmpty() ? tr("Unavailable")
+                     : !writable      ? tr("Read only")
+                     : !f.valid       ? tr("Uncheck to reset")
+                     : matrix         ? tr("Up to ±5 per cell")
+                                      : tr("%1 to %2").arg(lo).arg(hi));
     f.range->setToolTip(s.value("error").toString());
 }
 
 void RyzenAdvanced::refresh() {
-    const bool allowed = fixedMode(mode_);
+    const bool knownMode = allowed({}, mode_);
+    const auto effective = forMode(mode_, selected_);
+    modeNote_->setVisible(mode_ == "custom");
     const auto names = [this](const QStringList &keys) {
         QStringList out;
         for (const auto &key : keys)
@@ -321,7 +341,7 @@ void RyzenAdvanced::refresh() {
     QStringList missing;
     for (const auto &key : fields_.keys())
         render(key);
-    for (const auto &key : selected_.keys())
+    for (const auto &key : effective.keys())
         if (!fields_.contains(key) || !fields_[key].valid) missing << key;
     const bool editing = !page().isEmpty();
     footer_->setVisible(editing || active() || (tabs_->currentIndex() == 0 && !selected_.isEmpty()));
@@ -332,17 +352,19 @@ void RyzenAdvanced::refresh() {
     clear_->setEnabled(!active() && !selected_.isEmpty());
     offsets_->setEnabled(!active() && !selected_.isEmpty());
     test_->setVisible(editing && id_.isEmpty());
-    test_->setEnabled(allowed && !reading_ && !active() && !selected_.isEmpty() && missing.isEmpty());
+    test_->setEnabled(knownMode && !reading_ && !active() && !effective.isEmpty() && missing.isEmpty());
     const bool keep = !id_.isEmpty() && canKeep_ && mode_ == trialMode_;
     keep_->setVisible(keep);
     approve_->setVisible(keep);
     undo_->setVisible(!id_.isEmpty());
     for (QWidget *w : QList<QWidget *>{keep_, approve_, undo_})
         w->setEnabled(!applying_);
-    summary_->setText(!allowed ? tr("Read only. Advanced settings are skipped in Custom or unknown power modes.")
+    summary_->setText(!knownMode ? tr("Read only. The active power mode could not be verified.")
+                      : !selected_.isEmpty() && effective.isEmpty()
+                          ? tr("All selected targets are managed by firmware in Custom.")
                       : selected_.isEmpty() ? tr("Check a setting or edit a target to include it in the profile.")
                       : !missing.isEmpty()  ? tr("Read or review these targets before testing: %1").arg(names(missing))
-                                            : tr("%1 · Selected settings: %2").arg(mode_, names(selected_.keys())));
+                                            : tr("%1 · Selected settings: %2").arg(mode_, names(effective.keys())));
 }
 
 void RyzenAdvanced::load(const QJsonObject &values, bool offsets) {
@@ -358,7 +380,32 @@ void RyzenAdvanced::invalidate() {
         f.snapshot = {};
 }
 bool RyzenAdvanced::allowed(const QString &requested, const QString &actual) {
-    return fixedMode(actual) && (requested.isEmpty() || requested == actual);
+    return pp::VALID_PROFILES.contains(actual) && (requested.isEmpty() || requested == actual);
+}
+
+bool RyzenAdvanced::keyAllowed(const QString &mode, const QString &key) {
+    return allowed({}, mode) && (sharedKeys.contains(key) || (mode != "custom" && firmwareKeys.contains(key)));
+}
+
+bool RyzenAdvanced::knownTargets(const QJsonObject &saved) {
+    for (auto it = saved.constBegin(); it != saved.constEnd(); ++it)
+        if (!sharedKeys.contains(it.key()) && !firmwareKeys.contains(it.key())) return false;
+    return true;
+}
+
+QJsonObject RyzenAdvanced::forMode(const QString &mode, const QJsonObject &saved) {
+    // Preserve the full profile for Save and subsequent power-mode changes.
+    QJsonObject out;
+    for (auto it = saved.constBegin(); it != saved.constEnd(); ++it)
+        if (keyAllowed(mode, it.key())) out.insert(it.key(), it.value());
+    return out;
+}
+
+QString RyzenAdvanced::customHint() {
+    return tr("Custom allows CPU CO, Curve Shaper, iGPU CO, TDC, EDC, Fmax and Scalar where supported. "
+              "Set power and temperature limits in FW Attributes. Tctl, PPT, STAPM and fast/slow PPT stay saved but "
+              "are skipped. "
+              "Test and approve advanced targets separately in each mode.");
 }
 
 void RyzenAdvanced::profileApplied(const QString &message) {
@@ -374,6 +421,9 @@ void RyzenAdvanced::profileApplied(const QString &message) {
 void RyzenAdvanced::setMode(const QString &mode) {
     if (mode == mode_) return;
     mode_ = mode;
+    // A switch invalidates the trial snapshot even if Fn+Q cycles back.
+    canKeep_ = false;
+    afterRead_.clear();
     invalidate();
     refresh();
     if (tabs_->isVisible() && !page().isEmpty() && !active()) readPage();
@@ -429,8 +479,10 @@ void RyzenAdvanced::startTrial() {
         status_->setText(tr("Unlock hardware controls first."));
         return;
     }
-    const auto targets = selected_;
     const auto mode = mode_;
+    const auto targets = forMode(mode, selected_);
+    if (targets.isEmpty()) return;
+    const auto revision = revision_;
     QJsonObject expected;
     for (const auto &key : targets.keys())
         expected[key] = fields_[key].snapshot.value("live").toObject().value(key);
@@ -440,8 +492,11 @@ void RyzenAdvanced::startTrial() {
                 "\n\n" + QString::fromUtf8(QJsonDocument(targets).toJson(QJsonDocument::Compact)),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
-    if (session != session_() || busy_() || !test_->isEnabled() || mode != mode_ || targets != selected_) return;
+    if (session != session_() || busy_() || !test_->isEnabled() || mode != mode_ || revision != revision_ ||
+        targets != forMode(mode_, selected_))
+        return;
     trialMode_ = mode;
+    trialRevision_ = revision;
     afterRead_.clear();
     keepFailure_.clear();
     applying_ = true;
@@ -457,12 +512,19 @@ void RyzenAdvanced::startTrial() {
                  error.isEmpty() && r.value("ok").toBool() && r.value("verification").toString() == "verified";
              id_ = r.value("state").toString() == "original" ? QString() : r.value("trial").toString();
              deadline_ = r.value("deadline_ms").toInteger();
-             canKeep_ = ok && r.value("can_keep").toBool() && !id_.isEmpty();
+             const bool sameMode = mode_ == trialMode_ && revision_ == trialRevision_;
+             canKeep_ = ok && sameMode && r.value("can_keep").toBool() && !id_.isEmpty();
              if (ok && !id_.isEmpty()) {
-                 status_->setText(tr("Verified. Automatic rollback is armed."));
-                 const auto values = r.value("live").toObject();
-                 for (const auto &key : values.keys())
-                     fields_[key].snapshot["live"] = QJsonObject{{key, values.value(key)}};
+                 status_->setText(sameMode ? tr("Verified. Automatic rollback is armed.")
+                                           : tr("Power mode changed. Automatic rollback is armed."));
+                 // The helper may return after Fn+Q. Never show the old mode's
+                 // verified result as the current mode's live reading.
+                 if (sameMode) {
+                     const auto values = r.value("live").toObject();
+                     for (const auto &key : values.keys())
+                         if (fields_.contains(key) && keyAllowed(mode_, key))
+                             fields_[key].snapshot["live"] = QJsonObject{{key, values.value(key)}};
+                 }
                  timer_->start();
              } else {
                  invalidate();

@@ -1182,7 +1182,8 @@ bool RyzenTab::loadProfile() {
     const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &pe);
     if (!doc.isObject()) { QMessageBox::critical(this, tr("Load Error"), pe.error ? pe.errorString() : tr("Profile file is not a JSON object.")); return false; }
     const QJsonObject d = doc.object();
-    if (d.contains("advanced") && !d.value("advanced").isObject()) {
+    if (d.contains("advanced") && (d.value("advanced").toObject().isEmpty()
+        || !RyzenAdvanced::knownTargets(d.value("advanced").toObject()))) {
         QMessageBox::critical(this,tr("Load Error"),tr("Invalid advanced settings."));
         return false;
     }

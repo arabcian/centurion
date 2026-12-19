@@ -1582,7 +1582,7 @@ void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done
         const QJsonValue coall = d.value("coall");
         const bool hasOffsets = coall.isDouble() || !entries.isEmpty();
         const auto advanced = d.value("advanced").toObject();
-        if (d.contains("advanced") && advanced.isEmpty()) { done(false,tr("Invalid advanced settings.")); return; }
+        if (d.contains("advanced") && (advanced.isEmpty() || !RyzenAdvanced::knownTargets(advanced))) { done(false,tr("Invalid advanced settings.")); return; }
         if (!hasOffsets && advanced.isEmpty()) { done(false, "profile '" + name + "' has no offsets"); return; }
         // Keep ordinary CO independent of advanced settings, including in Custom.
         const auto afterOffsets = [this,done,name,advanced,requestedMode,cpuLease,hasOffsets,fromScene](bool ok,const QString &error) {
@@ -1591,20 +1591,25 @@ void SceneEngine::applyCpuProfile(const QString &name, bool fromScene, Done done
             if (advanced.isEmpty()) { done(true,title); return; }
             const auto mode = pp::currentProfile(pp::primaryHandler()).value_or(QString());
             if (!RyzenAdvanced::allowed(requestedMode,mode)) {
-                // Custom deliberately owns these controls. This is not a partial scene
-                // and must not suppress its deferred GPU profile.
-                const bool custom = requestedMode=="custom" || (requestedMode.isEmpty() && mode=="custom");
-                if (fromScene && !custom) stepDisposition_ = QStringLiteral("skipped");
-                else if (fromScene && !hasOffsets) stepDisposition_ = QStringLiteral("not_needed");
-                done(true,title + tr(" — advanced settings skipped in Custom, unknown or mismatched mode"));
+                if (fromScene) stepDisposition_ = QStringLiteral("skipped");
+                done(true,title + tr(" — advanced settings skipped because the power mode is unknown or did not switch"));
                 return;
             }
-            // A manual scene apply must never grant approval for experimental values.
+            const auto targets = RyzenAdvanced::forMode(mode, advanced);
+            const QString note = targets.size() == advanced.size() ? QString()
+                : tr(" — Custom leaves power and temperature limits to FW Attributes");
+            if (targets.isEmpty()) {
+                // Intentional omission must not mark the scene partial or block the GPU step.
+                if (fromScene && !hasOffsets) stepDisposition_ = QStringLiteral("not_needed");
+                done(true,title + note);
+                return;
+            }
+            // Only the user-confirmed trial can authorize this exact subset for this mode.
             helper("ryzen-co-helper", {{"op","advanced_preset"},{"approve",false},
-                   {"params",QJsonObject{{"mode",mode},{"target",advanced}}}},
-                   [done,title,hasOffsets](bool applied,const QString &reason) {
-                       done(applied,applied ? title + tr(" — advanced settings verified")
-                           : (hasOffsets ? tr("CPU offsets applied. ") : QString()) + reason);
+                   {"params",QJsonObject{{"mode",mode},{"target",targets}}}},
+                   [done,title,hasOffsets,note](bool applied,const QString &reason) {
+                       done(applied,applied ? title + tr(" — advanced settings verified") + note
+                           : (hasOffsets ? tr("CPU offsets applied. ") : QString()) + reason + note);
                    },{},cpuLease);
         };
         if (!hasOffsets) { afterOffsets(true,{}); return; }
@@ -1673,7 +1678,7 @@ QList<QStringList> SceneEngine::orderedPreview(const Scene &s) const {
             row={tr("Firmware limits"),unknown,values.join(QStringLiteral("; ")),custom};break;
         }
         case PlanStep::CpuRyzen: row={tr("CPU curve"),unknown,choice(s.cpu),
-            s.cpu.kind==Choice::Reset ? QString() : RyzenAdvanced::allowed({},after)
+            s.cpu.kind==Choice::Reset ? QString() : after=="custom" ? RyzenAdvanced::customHint() : RyzenAdvanced::allowed({},after)
                 ? tr("Advanced targets require approval in this mode") : tr("Advanced targets skipped")};break;
         case PlanStep::CpuIntel: row={tr("CPU undervolt"),unknown,choice(s.cpu),QString()};break;
         case PlanStep::CpuUnsupported: row={tr("CPU tuning"),unknown,choice(s.cpu),tr("Unsupported backend; skipped")};break;

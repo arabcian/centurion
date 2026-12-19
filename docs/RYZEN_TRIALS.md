@@ -48,7 +48,7 @@ mobile firmware's protocol/readback is unverified.
 
 ## Using the HX controls
 
-1. Select a fixed power mode such as Quiet, Balanced or Performance.
+1. Select the power mode you want to use, including Custom.
    **Curve Shaper / iGPU** reads the selected curve once on entry and on each
    combo selection. **PBO / DPTC** reads all mapped limits in a single helper
    request. A failed field stays unavailable. Refresh with **Read live**.
@@ -70,11 +70,28 @@ mobile firmware's protocol/readback is unverified.
 5. Pick the saved profile in the scene's **CPU curve (Ryzen)** field. Scenes,
    tray and game hooks use the same approval. The helper rechecks the effective
    mode, the live limits and each target before writing. A scene with no power
-   selection inherits the current mode. Custom scenes skip the advanced group
-   even if a mode switch failed. An unknown or unexpected mode also blocks it.
-   CPU CO offsets in the same profile are independent and can still apply.
-   Skipping the group sends no reset command. Firmware may retain a previously
-   kept setting until it is changed or the machine is restarted.
+   selection inherits the current mode. Unknown modes and failed mode switches
+   block advanced writes. Ordinary CPU CO remains independent.
+
+### Which settings apply?
+
+| Profile targets | Custom | Other recognised power modes |
+| --- | --- | --- |
+| CPU CO (all-core or per-core) | Usual CO rules | Usual CO rules |
+| Curve Shaper, iGPU CO, TDC, EDC, Fmax, Scalar | Eligible | Eligible |
+| Tctl, PPT, STAPM, fast PPT, slow PPT | Read only in Ryzen. Use FW Attributes where supported. | Eligible |
+
+Eligibility still requires a supported processor, firmware, live readback and
+valid ranges. The table concerns runtime controls. It does not change next-boot
+BIOS settings. In Custom the grey rows retain their saved targets. **Save**
+preserves those values for other modes. **Clear selection** removes the whole
+advanced selection, including grey rows. The confirmation, trial, approval and
+scene apply use only the eligible subset. For example, a profile with TDC and
+Tctl tests and applies only TDC in Custom. Changing its Tctl value does not
+change the Custom approval. A Balanced approval cannot authorize Custom.
+If no advanced targets remain, the scene continues without an advanced write
+or an extra approval. Skipping a value sends no reset command. The firmware
+may retain an earlier setting until changed or restarted.
 
 Dragon Range FL1 requires driver ID 20 and PM 0x00540108 (0x6BC bytes)
 or 0x00540208 (0x8D0 bytes). The fast PPT control has one entry because

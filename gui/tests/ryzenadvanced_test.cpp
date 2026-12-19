@@ -1,9 +1,10 @@
-#include "../src/ryzenadvanced.h"
 #include "../src/operationclaims.h"
+#include "../src/ryzenadvanced.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QJsonArray>
+#include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
@@ -33,7 +34,18 @@ static QJsonObject row(const QString &key, int n) {
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     CHECK(!RyzenAdvanced::allowed("custom", "balanced"));
-    CHECK(!RyzenAdvanced::allowed("", "custom"));
+    CHECK(RyzenAdvanced::allowed("", "custom"));
+    CHECK(RyzenAdvanced::allowed("custom", "custom"));
+    CHECK(!RyzenAdvanced::allowed("balanced", "custom"));
+    CHECK(!RyzenAdvanced::knownTargets({{"unknown", 1}}));
+    const QJsonObject shared{{"tdc", 80},  {"edc", 90},   {"shaper", QJsonArray{}},
+                             {"igpu", -2}, {"scalar", 2}, {"fmax", 5100}};
+    auto all = shared;
+    for (const auto *key : {"tctl", "ppt", "stapm", "fast", "slow"}) all[key] = 80;
+    CHECK(RyzenAdvanced::knownTargets(all));
+    CHECK(RyzenAdvanced::forMode("custom", all) == shared);
+    CHECK(RyzenAdvanced::forMode("balanced", all) == all);
+    CHECK(RyzenAdvanced::forMode("", all).isEmpty());
     CHECK(!RyzenAdvanced::allowed("", ""));
     CHECK(!RyzenAdvanced::allowed("", "other"));
     CHECK(!RyzenAdvanced::allowed("performance", "balanced"));
@@ -71,8 +83,7 @@ int main(int argc, char **argv) {
     auto *combo = host.findChild<QComboBox *>("advancedCurve");
     CHECK(combo && combo->count() == 2);
     QJsonArray matrix;
-    for (int i = 0; i < 5; ++i)
-        matrix.append(QJsonArray{-1, -2, -3});
+    for (int i = 0; i < 5; ++i) matrix.append(QJsonArray{-1, -2, -3});
     auto shaper = row("shaper", 0);
     shaper["live"] = QJsonObject{{"shaper", matrix}};
     answer(shaper);
@@ -112,10 +123,13 @@ int main(int argc, char **argv) {
     CHECK(ppt->value() == 88 && editor->targets() == saved);
     auto *test = host.findChild<QPushButton *>("btnAccent");
     CHECK(test->isEnabled());
-    QTimer::singleShot(0, [] {
-        auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-        if (box) box->button(QMessageBox::Yes)->click();
-    });
+    const auto confirm = [] {
+        QTimer::singleShot(0, [] {
+            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            if (box) box->button(QMessageBox::Yes)->click();
+        });
+    };
+    confirm();
     test->click();
     CHECK(calls.size() == 5 && calls.last()["op"] == "advanced_trial");
     CHECK(calls.last()["params"].toObject()["target"].toObject() == saved);
@@ -137,8 +151,65 @@ int main(int argc, char **argv) {
     editor->setMode("custom");
     auto custom = limits;
     custom["mode"] = "custom";
+    auto rows = custom["rows"].toObject();
+    rows["scalar"] = row("scalar", 2);
+    rows["fmax"] = row("fmax", 5100);
+    custom["rows"] = rows;
     answer(custom);
     CHECK(!test->isEnabled() && !ppt->isEnabled() && editor->targets() == saved);
+    auto *note = host.findChild<QLabel *>("ryzenCustomPolicy");
+    CHECK(note && note->isVisible() && note->text().contains("FW Attributes"));
+    auto *tctl = host.findChild<QSpinBox *>("tctl0");
+    CHECK(tctl && !tctl->isHidden() && !tctl->isEnabled() && tctl->text() == "—");
+    rows["tctl"] = row("tctl", 90);
+    custom["rows"] = rows;
+    read->click();
+    answer(custom);
+    CHECK(!tctl->isEnabled() && tctl->value() == 90);
+    CHECK(!host.findChild<QCheckBox *>("include_tctl")->isEnabled());
+    for (const auto *key : {"tdc0", "edc0", "scalar0", "fmax0"}) CHECK(host.findChild<QSpinBox *>(key)->isEnabled());
+    editor->load({{"tctl", 88}, {"ppt", 85}}, false);
+    CHECK(!test->isEnabled() && !editor->includeOffsets());
+    const QJsonObject mixed{{"tctl", 88}, {"ppt", 85}, {"tdc", 79}};
+    editor->load(mixed, false);
+    CHECK(test->isEnabled() && !tctl->isEnabled() && tctl->value() == 88);
+    confirm();
+    test->click();
+    const auto params = calls.last()["params"].toObject();
+    CHECK(calls.last()["op"] == "advanced_trial" && params["mode"] == "custom");
+    CHECK((params["target"].toObject() == QJsonObject{{"tdc", 79}}));
+    CHECK((params["expected"].toObject() == QJsonObject{{"tdc", 80}}));
+    // Switching away and back invalidates a pending trial even when the name matches.
+    editor->setMode("balanced");
+    editor->setMode("custom");
+    answer({{"ok", true},
+            {"verification", "verified"},
+            {"trial", "stale"},
+            {"can_keep", true},
+            {"deadline_ms", qint64(9000000000000LL)},
+            {"live", params["target"]}});
+    CHECK(editor->active() && host.findChild<QPushButton *>("keepAdvanced")->isHidden());
+    for (auto *b : host.findChildren<QPushButton *>())
+        if (b->text() == "Revert now") b->click();
+    CHECK(calls.last()["op"] == "trial_revert");
+    answer({{"ok", true}, {"state", "original"}});
+    CHECK(!editor->active() && editor->targets() == mixed);
+    answer(custom);
+    tabs->setCurrentIndex(1);
+    auto customGpu = row("igpu", -2);
+    customGpu["mode"] = "custom";
+    answer(customGpu);
+    CHECK(host.findChild<QSpinBox *>("igpu0")->isEnabled());
+    combo->setCurrentIndex(0);
+    Q_EMIT combo->activated(0);
+    auto customShaper = shaper;
+    customShaper["mode"] = "custom";
+    answer(customShaper);
+    CHECK(point->isEnabled() && note->isVisible());
+    combo->setCurrentIndex(1);
+    tabs->setCurrentIndex(2);
+    answer(custom);
+    editor->load(saved, false);
     editor->setMode("balanced");
     editor->setMode("custom");
     answer(limits);
@@ -150,6 +221,7 @@ int main(int argc, char **argv) {
     CHECK(editor->includeOffsets() && editor->targets() == saved);
     editor->setMode("balanced");
     answer(limits);
+    CHECK(!note->isVisible());
     CHECK(!test->isEnabled()); // Shaper still needs a fresh snapshot in this mode.
     tabs->setCurrentIndex(1);
     answer(row("igpu", -2));
@@ -158,12 +230,6 @@ int main(int argc, char **argv) {
     answer(shaper);
     CHECK(test->isEnabled() && point->value() == -4);
     // A separate, explicit opt-in is necessary to let scenes replay the group.
-    const auto confirm = [] {
-        QTimer::singleShot(0, [] {
-            auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
-            if (box) box->button(QMessageBox::Yes)->click();
-        });
-    };
     confirm();
     test->click();
     CHECK(calls.last()["op"] == "advanced_trial");

@@ -83,11 +83,26 @@ pub fn profile_node() -> Option<String> {
 }
 
 /// A named mode must have actually settled. An unchanged scene inherits the
-/// effective mode. Custom, unknown and missing readbacks never grant writes.
+/// effective mode. This checks mode identity only. Each target must also
+/// pass advanced_key_allowed, including an inherited Custom mode.
 pub fn advanced_mode(requested: &str, actual: Option<&str>) -> bool {
     matches!(actual, Some("low-power" | "cool" | "quiet" | "balanced" |
-        "balanced-performance" | "performance" | "max-power"))
+        "balanced-performance" | "performance" | "max-power" | "custom"))
         && (requested.is_empty() || actual == Some(requested))
+}
+
+// Keep in sync with RyzenAdvanced::keyAllowed. New SMU controls need
+// explicit review before being made available in Custom.
+const SHARED_KEYS: &[&str] = &["tdc", "edc", "shaper", "igpu", "fmax", "scalar"];
+const FIRMWARE_KEYS: &[&str] = &["tctl", "ppt", "fast", "slow", "stapm"];
+
+pub fn advanced_key_known(key: &str) -> bool {
+    SHARED_KEYS.contains(&key) || FIRMWARE_KEYS.contains(&key)
+}
+
+pub fn advanced_key_allowed(mode: &str, key: &str) -> bool {
+    advanced_mode(mode, Some(mode))
+        && (SHARED_KEYS.contains(&key) || (mode != "custom" && FIRMWARE_KEYS.contains(&key)))
 }
 
 pub fn current_profile() -> Option<String> {

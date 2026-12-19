@@ -24,7 +24,7 @@ pub(super) struct Plan {
 
 fn check_mode(mode: &str) -> Result<(), String> {
     if mode.is_empty() || !calctx::advanced_mode(mode, calctx::current_profile().as_deref()) {
-        return Err("Advanced settings require the same non-Custom power mode".into());
+        return Err("Advanced settings require the requested power mode to be active".into());
     }
     if calibration_hold().is_some() {
         return Err("Calibration active".into());
@@ -32,21 +32,16 @@ fn check_mode(mode: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn check_key(mode: &str, key: &str) -> Result<(), String> {
+    if calctx::advanced_key_allowed(mode, key) {
+        Ok(())
+    } else {
+        Err(format!("{key}: not writable in power mode {mode}"))
+    }
+}
+
 fn read_one(name: &str) -> Result<Value, String> {
-    if !matches!(
-        name,
-        "shaper"
-            | "igpu"
-            | "fmax"
-            | "ppt"
-            | "tdc"
-            | "edc"
-            | "scalar"
-            | "tctl"
-            | "stapm"
-            | "fast"
-            | "slow"
-    ) {
+    if !calctx::advanced_key_known(name) {
         return Err("Unknown advanced feature".into());
     }
     let old = Setting::read(name)?;
@@ -118,6 +113,7 @@ impl Plan {
     fn verify(&self) -> Result<(), String> {
         check_mode(&self.mode)?;
         for c in &self.changes {
+            check_key(&self.mode, c.target.name())?;
             if !c.target.experimental_chiplet() || !c.target.permits(&c.old) {
                 return Err("Only verified HX settings can be kept".into());
             }
@@ -189,6 +185,7 @@ fn apply(trial: &mut Trial, replay: bool) -> Result<(), String> {
         let target = change.target.clone();
         let old = change.old.clone();
         let mode = plan.mode.clone();
+        check_key(&mode, target.name())?;
         if Setting::read(key)? != old {
             return Err(format!("{key}: baseline changed"));
         }
@@ -247,6 +244,11 @@ pub(crate) fn run(params: &Map<String, Value>, op: &str) -> Result<Value, String
         .ok_or("Read the active power mode first")?;
     check_mode(mode)?;
     let targets = decode(params.get("target").ok_or("Missing target")?)?;
+    // Clients filter profiles first. Never silently narrow a direct request
+    // or approve a different set than the one that was tested.
+    for target in &targets {
+        check_key(mode, target.name())?;
+    }
     let mut plan = Plan {
         mode: mode.into(),
         changes: Vec::new(),
@@ -345,8 +347,8 @@ fn check_pairs(v: &Value) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
-    fn mode_must_be_known_fixed_and_settled() {
-        for actual in [None, Some(""), Some("custom"), Some("unrecognised")] {
+    fn mode_must_be_known_and_settled() {
+        for actual in [None, Some(""), Some("unrecognised")] {
             assert!(!calctx::advanced_mode("", actual));
         }
         for mode in [
@@ -364,6 +366,22 @@ mod tests {
             assert!(!calctx::advanced_mode(mode, Some("custom")));
         }
         assert!(!calctx::advanced_mode("performance", Some("quiet")));
+        assert!(calctx::advanced_mode("", Some("custom")));
+        assert!(calctx::advanced_mode("custom", Some("custom")));
+    }
+    #[test]
+    fn custom_keys_are_explicit_even_for_direct_requests() {
+        for key in ["tdc", "edc", "shaper", "igpu", "fmax", "scalar"] {
+            assert!(check_key("custom", key).is_ok());
+            assert!(check_key("balanced", key).is_ok());
+            assert!(check_key("", key).is_err());
+            assert!(check_key("unknown", key).is_err());
+        }
+        for key in ["tctl", "ppt", "fast", "slow", "stapm"] {
+            assert!(check_key("custom", key).is_err());
+            assert!(check_key("quiet", key).is_ok());
+        }
+        assert!(check_key("custom", "new_knob").is_err());
     }
     #[test]
     fn only_typed_targets_and_consistent_pairs() {
@@ -449,6 +467,11 @@ mod tests {
     fn approval_is_exact_and_mode_bound() {
         let target = json!({"igpu":-1,"ppt":70});
         let digest = unlock::payload_digest(&approval("balanced", &target, true));
+        let shared = json!({"igpu":-1,"tdc":75});
+        assert_ne!(
+            unlock::payload_digest(&approval("balanced", &shared, true)),
+            unlock::payload_digest(&approval("custom", &shared, false))
+        );
         assert_eq!(
             digest,
             unlock::payload_digest(&approval("balanced", &target, false))

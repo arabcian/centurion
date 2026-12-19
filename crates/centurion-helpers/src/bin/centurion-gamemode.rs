@@ -52,6 +52,7 @@ macro_rules! log {
 }
 
 use centurion_helpers::{lighting, tune};
+use centurion_helpers::calctx;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::os::unix::process::CommandExt;
@@ -1451,13 +1452,26 @@ fn ryzen_profile_request(p: &Value, name: &str, ccds: usize) -> Option<Value> {
     Some(json!({"op": op, "scene": true, "params": params}))
 }
 
+// Filter only the request copy. A mixed profile still carries its fixed-mode
+// limits when the same file is used after a power-mode change.
+fn ryzen_advanced_targets(mode: &str, saved: &Value) -> Value {
+    let mut target = saved.clone();
+    if let Some(values) = target.as_object_mut() {
+        values.retain(|key, _| calctx::advanced_key_allowed(mode, key));
+    }
+    target
+}
+
 fn apply_ryzen(path: &Path, requested: &str) -> Result<String, String> {
     let p = read_json(path).ok_or_else(|| format!("cannot read {}", path.display()))?;
     let name = path.file_stem().and_then(|n| n.to_str()).ok_or("invalid Ryzen profile name")?;
     let offsets = ryzen_profile_request(&p, name, tune::ccd_count());
     let advanced = p.get("advanced");
-    if advanced.is_some_and(|v| !v.as_object().is_some_and(|o| !o.is_empty())) {
-        return Err("Invalid advanced settings".into());
+    if let Some(saved) = advanced {
+        let values = saved.as_object().ok_or("Invalid advanced settings")?;
+        if values.is_empty() || values.keys().any(|key| !calctx::advanced_key_known(key)) {
+            return Err("Invalid advanced settings".into());
+        }
     }
     if offsets.is_none() && advanced.is_none() {return Err("profile contains no offsets".into())}
     let helper = format!("{HELPER_DIR}/ryzen-co-helper");
@@ -1470,15 +1484,21 @@ fn apply_ryzen(path: &Path, requested: &str) -> Result<String, String> {
             return Err(v["error"].as_str().or(v["message"].as_str()).unwrap_or("failed").to_owned());
         }
     }
-    if let Some(target) = advanced {
-        let mode = current_platform_profile();
-        if !centurion_helpers::calctx::advanced_mode(requested,mode.as_deref()) {
-            return Ok(" (advanced settings skipped: Custom, unknown or mismatched mode)".into());
+    if let Some(saved) = advanced {
+        let mode = calctx::current_profile().unwrap_or_default();
+        if !calctx::advanced_mode(requested,Some(&mode)) {
+            return Err("Advanced settings skipped: unknown or mismatched power mode".into());
         }
+        let target = ryzen_advanced_targets(&mode, saved);
+        if target == json!({}) {
+            return Ok(" (Custom: firmware manages the selected power and temperature limits)".into());
+        }
+        let filtered = &target != saved;
         let v = pkexec_helper_wait(&helper, &json!({"op":"advanced_preset","scene":true,
             "params":{"mode":mode,"target":target}}),true)?;
         if v["ok"] != true {return Err(v["error"].as_str().unwrap_or("Advanced settings failed").into())}
-        return Ok(" (advanced settings verified)".into());
+        return Ok(if filtered { " (advanced settings verified, firmware limits skipped in Custom)" }
+                  else { " (advanced settings verified)" }.into());
     }
     Ok(String::new())
 }
@@ -2238,6 +2258,16 @@ mod tests {
         let child = super::spawn_game(&["/bin/sleep".into(), "2".into()]).unwrap();
         super::request_stop(libc::SIGTERM);
         assert_eq!(super::wait_for_game(child), 1);
+    }
+
+    #[test]
+    fn custom_ryzen_profiles_keep_only_eligible_targets() {
+        let mixed = json!({"tdc":80,"edc":110,"tctl":90,"ppt":75,"stapm":55,"igpu":-1});
+        let target = ryzen_advanced_targets("custom",&mixed);
+        assert_eq!(target,json!({"tdc":80,"edc":110,"igpu":-1}));
+        assert_eq!(ryzen_advanced_targets("balanced",&mixed),mixed);
+        assert_eq!(ryzen_advanced_targets("custom",&json!({"tctl":90,"slow":60,"fast":80})),json!({}));
+        assert!(!calctx::advanced_key_known("bad"));
     }
 
     #[test]

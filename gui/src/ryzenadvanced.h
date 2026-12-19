@@ -24,6 +24,10 @@ public:
     RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString &driver, Run run, std::function<bool()> busy,
                   std::function<quint64()> session);
     static bool allowed(const QString &requested, const QString &actual);
+    static bool keyAllowed(const QString &mode, const QString &key);
+    static bool knownTargets(const QJsonObject &saved);
+    static QJsonObject forMode(const QString &mode, const QJsonObject &saved);
+    static QString customHint();
     void setMode(const QString &mode);
     void load(const QJsonObject &values, bool offsets);
     QJsonObject targets() const { return selected_; }
@@ -55,7 +59,7 @@ private:
     QComboBox *combo_;
     QCheckBox *offsets_, *approve_;
     QPushButton *read_, *test_, *keep_, *undo_, *clear_;
-    QLabel *status_, *summary_;
+    QLabel *status_, *summary_, *modeNote_;
     QTimer *timer_;
     QMap<QString, Field> fields_;
     QJsonObject selected_;
@@ -64,6 +68,6 @@ private:
     std::function<quint64()> session_;
     QString mode_, id_, trialMode_, afterRead_, keepFailure_;
     bool reading_ = false, queued_ = false, applying_ = false, canKeep_ = false;
-    quint64 revision_ = 0;
+    quint64 revision_ = 0, trialRevision_ = 0;
     qint64 deadline_ = 0;
 };
