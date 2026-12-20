@@ -15,6 +15,7 @@ const OPS: &str = "/sys/kernel/sched_ext/root/ops";
 const SEQ: &str = "/sys/kernel/sched_ext/enable_seq";
 const RECORD: &str = "/run/centurion/scx-owned.json";
 const RECOVERY: &str = "/run/centurion/scx-recovery.json";
+const LOADER_RECORD: &str = "/run/centurion/scx-loader-owned.json";
 fn recovery_pending() -> bool {
     !matches!(std::fs::symlink_metadata(RECOVERY),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
 }
@@ -834,23 +835,62 @@ impl Engine for Live {
         }
     }
 }
+/// Proof that the loader scheduler attached right now is the instance a
+/// verified Centurion transition started: same loader connection (unique bus
+/// names are never reused), same spec and an unchanged kernel enable_seq, so
+/// no other start, switch or mode change happened since.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LoaderOwned {
+    spec: Spec,
+    owner: String,
+    seq: u64,
+}
+fn loader_receipt(actual: &Observed) -> Option<LoaderOwned> {
+    let l = actual.loader.as_ref()?;
+    (actual.spec.backend == Backend::Loader && actual.spec.name != "none").then(|| LoaderOwned {
+        spec: actual.spec.clone(),
+        owner: l.owner.clone(),
+        seq: actual.kernel.seq,
+    })
+}
+fn loader_record() -> Option<LoaderOwned> {
+    let s = crate::read_root_file(LOADER_RECORD, 8192)?;
+    serde_json::from_str(&s).ok()
+}
+fn centurion_owned(at: &Observed, receipt: Option<&LoaderOwned>) -> bool {
+    at.owned.is_some()
+        || receipt.is_some_and(|r| {
+            at.loader.as_ref().is_some_and(|l| l.owner == r.owner)
+                && at.spec == r.spec
+                && at.kernel.seq == r.seq
+                && at.spec.name != "none"
+        })
+}
+fn restorable(at: &Observed, original: &str, receipt: Option<&LoaderOwned>) -> bool {
+    centurion_owned(at, receipt)
+        && Spec::decode(original).is_ok_and(|s| s.name == "none" && s.backend == at.spec.backend)
+}
 fn verified(old: &Observed, target: &Spec, actual: &Observed) -> bool {
     actual.spec == *target
         && actual.loader == old.loader
         && old.kernel.seq.checked_add(u64::from(target.name != "none")) == Some(actual.kernel.seq)
 }
-fn transition(e: &impl Engine, target: &Spec) -> Result<(), String> {
+/// `Ok(Some(actual))` is a verified change; `Ok(None)` means the target was
+/// already in place and nothing was commanded.
+fn transition(e: &impl Engine, target: &Spec) -> Result<Option<Observed>, String> {
     let old = e.observe()?;
     e.preflight(&old, target)?;
     if old.spec == *target {
-        return Ok(());
+        return Ok(None);
     }
     let command = e.change(&old, target);
-    if command.is_ok()
-        && e.wait(target, &old.loader)
-            .is_ok_and(|o| verified(&old, target, &o))
-    {
-        return Ok(());
+    if command.is_ok() {
+        if let Ok(actual) = e.wait(target, &old.loader) {
+            if verified(&old, target, &actual) {
+                return Ok(Some(actual));
+            }
+        }
     }
     // Do not overwrite a third-party scheduler, or issue another DBus
     // command after an ambiguous transport error (it may still be in flight).
@@ -947,6 +987,18 @@ pub fn write(value: &str) -> Result<(), String> {
         Spec::decode(value)?
     };
     let result = transition(&Live, &target);
+    // Ownership proof for a later scene unwind. Only a verified change of ours
+    // creates it; a stale one can never match a newer enable_seq. A failed
+    // receipt write only loses the unwind (fail-closed), not the transition.
+    if let Ok(Some(actual)) = &result {
+        let saved = loader_receipt(actual).is_some_and(|r| {
+            serde_json::to_vec(&r).is_ok_and(|b| crate::write_root_file(LOADER_RECORD, &b).is_ok())
+        });
+        if !saved {
+            let _ = std::fs::remove_file(LOADER_RECORD);
+        }
+    }
+    let result = result.map(|_| ());
     if recovery_pending()
         && (result.is_ok()
             || result.as_ref().is_err_and(|e| {
@@ -1032,11 +1084,12 @@ pub fn fair_key(k: &str) -> bool {
         || k.starts_with("kernel.infinity_")
         || k == "launch.slice_us"
 }
-/// A direct owned scheduler may be unwound to a recorded disabled baseline.
+/// A Centurion-owned scheduler (direct process record, or a loader receipt
+/// from our own verified start) may be unwound to a recorded disabled baseline.
 pub fn can_restore_disabled(original: &str) -> bool {
     if recovery_pending() { return false; }
     let Ok(at) = observe() else { return false; };
-    at.owned.is_some() && Spec::decode(original).is_ok_and(|s| s.name == "none" && s.backend == at.spec.backend)
+    restorable(&at, original, loader_record().as_ref())
 }
 
 pub fn active() -> bool {
@@ -1262,5 +1315,63 @@ mod tests {
         assert!(!unique_owner("org.scx.Loader"));
         assert_eq!(known_ops("lavd_1.2"), Some("lavd"));
         assert!(known_ops("chaos_1").is_none());
+    }
+    #[test]
+    fn loader_receipt_only_from_a_verified_change_to_a_running_scheduler() {
+        let f = fake(Backend::Loader);
+        let target = spec(Backend::Loader, "bpfland", "gaming");
+        let actual = transition(&f, &target).unwrap().expect("verified change");
+        let r = loader_receipt(&actual).unwrap();
+        assert_eq!((r.spec, r.owner.as_str(), r.seq), (target.clone(), ":1.7", 8));
+        // Already in place: nothing commanded, so no new ownership claim.
+        assert!(transition(&f, &target).unwrap().is_none());
+        // Stopping or a direct backend never yields a loader receipt.
+        let stopped = transition(&f, &Spec::none(Backend::Loader)).unwrap().unwrap();
+        assert!(loader_receipt(&stopped).is_none());
+        let d = fake(Backend::Direct);
+        let actual = transition(&d, &spec(Backend::Direct, "bpfland", "gaming")).unwrap().unwrap();
+        assert!(loader_receipt(&actual).is_none());
+        // Failed / foreign outcome: no Ok(Some), hence no receipt.
+        let f = fake(Backend::Loader);
+        f.fail.set(true);
+        f.foreign.set(true);
+        assert!(transition(&f, &target).is_err());
+    }
+    #[test]
+    fn scene_unwind_requires_centurion_ownership_of_loader_scheduler() {
+        let none = Spec::none(Backend::Loader).encode();
+        let at = obs(spec(Backend::Loader, "lavd", "gaming"), 9);
+        let ours = loader_receipt(&at).unwrap();
+        assert!(restorable(&at, &none, Some(&ours)));
+        // "none" from an old/plain baseline is not an encoded disabled spec.
+        assert!(!restorable(&at, "none", Some(&ours)));
+        // Started outside Centurion (scxctl, loader default): no receipt.
+        assert!(!restorable(&at, &none, None));
+        // Restarted/switched since ours: enable_seq moved on.
+        let mut moved = at.clone();
+        moved.kernel.seq = 10;
+        assert!(!restorable(&moved, &none, Some(&ours)));
+        // Same scheduler, different mode from someone else.
+        let mut mode = obs(spec(Backend::Loader, "lavd", "powersave"), 9);
+        assert!(!restorable(&mode, &none, Some(&ours)));
+        mode.spec.mode = "gaming".into();
+        assert!(restorable(&mode, &none, Some(&ours)));
+        // Loader daemon restarted: new unique bus name.
+        let mut other = at.clone();
+        other.loader = Some(Loader { owner: ":1.99".into() });
+        assert!(!restorable(&other, &none, Some(&ours)));
+        // Original was an active scheduler, or of the other backend.
+        assert!(!restorable(&at, &spec(Backend::Loader, "rusty", "auto").encode(), Some(&ours)));
+        assert!(!restorable(&at, &Spec::none(Backend::Direct).encode(), Some(&ours)));
+        // A receipt never vouches for a disabled or direct observation.
+        let off = obs(Spec::none(Backend::Loader), 9);
+        let fake_receipt = LoaderOwned { spec: off.spec.clone(), owner: ":1.7".into(), seq: 9 };
+        assert!(!restorable(&off, &none, Some(&fake_receipt)));
+        let direct = obs(spec(Backend::Direct, "lavd", "gaming"), 9);
+        assert!(!restorable(&direct, &Spec::none(Backend::Direct).encode(), Some(&ours)));
+        // Direct ownership keeps its existing process-identity proof.
+        let mut owned = direct.clone();
+        owned.owned = Some(Owned { spec: direct.spec.clone(), pid: 4242, start: 1, seq: 9, exe: "/usr/bin/scx_lavd".into() });
+        assert!(restorable(&owned, &Spec::none(Backend::Direct).encode(), None));
     }
 }
