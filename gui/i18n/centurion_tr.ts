@@ -2068,6 +2068,14 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
     <context>
         <name>HealthTab</name>
         <message>
+            <source>Recently used</source>
+            <translation>Son kullanılanlar</translation>
+        </message>
+        <message>
+            <source>The tools you opened last, newest first.</source>
+            <translation>En son açtığınız araçlar, en yenisi önce.</translation>
+        </message>
+        <message>
             <source>What went wrong: every boot and its faults, this boot's evidence, and checks that compare boots and versions.</source>
             <translation>Neyin ters gittiği: her açılış ve hataları, bu açılışın kanıtları ve açılışları ile sürümleri karşılaştıran denetimler.</translation>
         </message>

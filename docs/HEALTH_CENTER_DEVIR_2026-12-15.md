@@ -25,7 +25,8 @@
 | `df27bbe`, `ac52a5b` | 12-18, 12-19 | HC18: adaptördeyken pil düşüşleri, tarih düzeltmesi, eksik ve bozuk `battery.json` ayrımı. |
 | `98a6bee` | 12-18 | Health Center komutları Konsol'da izleniyor. |
 | `b8673b5` | 12-20 | HC18 pil geçmişi iletilerinin Türkçe çevirisi. |
-| bu sürüm | 12-20 | `centurion-health-collector` HC10 güç limiti değişikliklerini ve HC34 PipeWire hata sayaçlarını da kaydediyor. |
+| `e3ff59e` | 12-20 | `centurion-health-collector` HC10 güç limiti değişikliklerini ve HC34 PipeWire hata sayaçlarını da kaydediyor. |
+| bu sürüm | 12-20 | HC27 çalışma süresi hatası, örnekleyici kayıtlarının testleri, 1 MiB çıktı sınırı testi, son kullanılan araçların sırası. |
 
 ### Bu güncellemede doğrulananlar
 
@@ -103,7 +104,7 @@ Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kara
 | 17 Çakışmalar | systemd/OpenRC servis durumu | `53f4a2f` |
 | 20 / 33 / 26 / 1 | Basınç, IRQ, platform profili ve dosya sistemi örnekleri boot guard'da; pencere kapalıyken de sürüyor; basınç altı saat | `53f4a2f` |
 | 23 Sızıntı şüphesi | `centurion-health-collector` pencere kapalıyken de örnekliyor | `54b9ea3` |
-| 34 / 10 Pencere kapalıyken kayıt | Toplayıcı PipeWire hata sayaçlarını ve güç limiti değişikliklerini de beş dakikada bir kaydediyor; pencereyle kilitli ortak kayıt, aynı PipeWire grafiği için en çok 4,5 dakikada bir örnek | 12-20 (bu sürüm) |
+| 34 / 10 Pencere kapalıyken kayıt | Toplayıcı PipeWire hata sayaçlarını ve güç limiti değişikliklerini de beş dakikada bir kaydediyor; pencereyle kilitli ortak kayıt, aynı PipeWire grafiği için en çok 4,5 dakikada bir örnek | `e3ff59e` |
 | 39 / 41 Soğutma ve termal direnç | Etiketli bir hwmon ortam/giriş sensörü varsa eşli örneklerle düzeltme | `53f4a2f` |
 | 18 Adaptör kararlılığı | Adaptördeyken pil düşüşleri USB-C olayı olmadan da raporlanıyor | `df27bbe`, `ac52a5b` |
 | 18 Çeviri | Eksik ve bozuk `battery.json` iletilerinin 4 Türkçe çevirisi | `b8673b5` |
@@ -121,15 +122,17 @@ Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kara
 [HEALTH_CENTER_UI_TEST_RESULTS_TR.md](HEALTH_CENTER_UI_TEST_RESULTS_TR.md) (18 Aralık, `5d52f93`, offscreen ve taklit kaynaklarla) ve [review-ecfc8ec/RAPOR.md](../review-ecfc8ec/RAPOR.md):
 
 - **Engelli satırlar:** 07 (Bu açılış), 11 (ön ayarlar, HC45/HC47), 12 (olay defteri), 13 (açılış geçmişi), 14 (ayrıcalıklı ek işlemler), 15 (gerçek oturum ve HiDPI), 16 (eski sürümle karşılaştırma). Hepsi health-reader, pkexec veya gerçek oturum istiyor.
-- **Karar bekleyen:** Sistem araçları kataloğunda seçili kategori yeniden başlatmada "Tüm kategoriler"e dönüyor (10). Kabul ölçütündeki "korunur" kalıcılık anlamına geliyorsa düzeltilmeli.
+- **Karar bekleyen:**
+  - Sistem araçları kataloğunda seçili kategori yeniden başlatmada "Tüm kategoriler"e dönüyor (10). Kabul ölçütündeki "korunur" kalıcılık anlamına geliyorsa düzeltilmeli.
+  - Saat geri alındığında geleceğe tarihli eski AER girişleri, 30'dan fazla açılış birikince temizlikte ilk silinenler oluyor. Bu davranış artık bir testle sabitlendi; değişmesi isteniyorsa önce bir karar gerekli.
 - **Gözlemler:**
-  - Son kullanılan araçlar kullanım sırasına göre değil, kategori sırasına göre listeleniyor (10).
   - Eski sonuç yalnız Sistem özeti başlığında işaretleniyor, kartlarda belirtilmiyor (03).
-  - Belirti raporunun geç gelen yanıtı denenmedi (06).
-- **Örnekleyici:**
-  - `healthsampler.cpp` içindeki disk, AER ve sürücü bağlama yolları için test yapısı yok.
-  - Saat geri alındığında, geleceğe tarihli eski AER girişleri temizlikte silinebilir; temizlik yalnız 30'dan fazla giriş olduğunda çalışıyor.
-- **Sağlık ölçümleri:** 1 MiB stdout sınırı kodda var. Büyük çıktı üreten bir araçla bellek kullanımı ölçülmedi.
+  - Belirti raporunun geç gelen yanıtı denenmedi (06); taklit bir health-reader gerekiyor.
+- **20 Aralık'ta kapatılanlar:**
+  - **Son kullanılan araçlar:** artık kategoriye göre değil, en yenisi önce ve kendi başlığıyla listeleniyor. 12-18 harness'inin bir kopyasıyla offscreen doğrulandı: değişiklikle 20/20, değişiklik olmadan sıra ve başlık kontrolleri başarısız.
+  - **Örnekleyici:** disk, AER ve sürücü bağlama kayıtları `sampleFilesystems()`, `sampleAer()` ve `sampleDriverBindings()` işlevlerine taşındı ve fikstürle test ediliyor (altı saat kuralı, boş örnek, saat geri alma, bozuk kayıt, 30/20 açılış sınırı).
+  - **HC27 hatası:** Bu testler sırasında bulundu. Rapor bu açılışın çalışma süresini `/proc/uptime`'tan tek sayı gibi okuyordu; dosyada iki sayı olduğu için okuma başarısız oluyor ve süre 0 sayılıyordu. Bu açılışın düzeltilmiş hata oranı saatte 10 kat yüksek çıkıyor, bağlantı yanlışlıkla "önceki açılışlardan kötü" görünebiliyordu. Düzeltildi ve testle korunuyor.
+  - **1 MiB çıktı sınırı:** 32 MiB çıktı üreten sahte bir araçla çıktı 1 MiB'de kesiliyor ve bellek artışı yaklaşık 5 MiB kalıyor; sınır kaldırılınca yaklaşık 98 MiB.
 
 ## 6. Health Center dışında açık olanlar
 
@@ -153,7 +156,7 @@ Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kara
 
 1. Bölüm 3'teki donanım doğrulaması. Önce `gui/tests/live/` ile dGPU'nun uyanmadığı, sonra HC13/HC43/HC18 ve gerçek oturumda HC30/HC34.
 2. Arayüz testinde Engelli kalan satırlar (07, 11–16) gerçek cihazda.
-3. Katalog kategorisinin kalıcılığı kararı.
-4. Örnekleyicinin disk, AER ve sürücü yolları için test yapısı.
+3. Katalog kategorisinin kalıcılığı ve geleceğe tarihli AER girişleri için karar.
+4. Belirti raporunun geç yanıtı için taklit health-reader ile test.
 
 Yeni çeviri metinleri `gui/i18n/centurion_tr.ts` içine ilgili bağlamda eklenmeli. `lupdate` (`/usr/lib/qt6/bin/lupdate`) asıl dosyada çalıştırılmamalı; sonucu geçici bir kopyada kontrol edilmeli.

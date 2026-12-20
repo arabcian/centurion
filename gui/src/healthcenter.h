@@ -122,6 +122,14 @@ bool sampleProcesses(const QString &boot, qint64 now, const QString &root = {});
 QJsonArray fsSample(const QString &root = {});
 /// PCI and USB devices with their driver: {bus, addr, id, cls, driver}.
 QJsonArray driverBindings(const QString &root = {});
+/// fs-usage: adds a fsSample() ({t, fs}, the newest 240) when the newest sample is six hours old, from another clock
+/// (later than now) or empty. An empty fsSample() is not saved. False when nothing was written.
+bool sampleFilesystems(qint64 now, const QString &root = {});
+/// aer-history: this boot's aerCounts() with its running time ({t, up, devices}), one entry per boot. Beyond 30 boots,
+/// this boot and the 29 newest others with a valid time (0 < t <= now) are kept. False when nothing was written.
+bool sampleAer(const QString &boot, qint64 now, const QString &root = {});
+/// driver-bindings: this boot's driverBindings() ({boot, t, devices}), refreshed while it runs; the newest 20 boots.
+bool sampleDriverBindings(const QString &boot, qint64 now, const QString &root = {});
 /// What the firmware, the platform profile and the drivers report as power limits now (no dGPU wake-up).
 QJsonObject powerLimitsSample(const QString &root = {});
 /// Feature 10: keeps the last powerLimitsSample() in power-limits and adds {t, boot, what} for each change (the newest

@@ -574,8 +574,10 @@ static Report pcieHistory(const Sources &src) {
     // The running boot now (also when the sampler has not saved it yet).
     const QJsonObject now = aerCounts(src.root);
     if (!now.isEmpty()) {
-        const double up = num(src.root, QStringLiteral("/proc/uptime"));
-        boots.insert(src.currentBoot, QJsonObject{{"t", src.now}, {"up", std::isfinite(up) ? up / 3600 : 0}, {"devices", now}});
+        // /proc/uptime holds two numbers (running and idle seconds): the first is the running time.
+        bool ok = false;
+        const double up = rd(src.root, QStringLiteral("/proc/uptime"), 100).section(QLatin1Char(' '), 0, 0).toDouble(&ok);
+        boots.insert(src.currentBoot, QJsonObject{{"t", src.now}, {"up", ok ? up / 3600 : 0}, {"devices", now}});
     }
     struct Dev { QString id; QList<QPair<QString, double>> rates; double uncorrected = 0; };
     QMap<QString, Dev> devs;

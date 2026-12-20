@@ -18,6 +18,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <functional>
 #include <atomic>
 #include <utility>
 #include <cmath>
@@ -530,6 +531,64 @@ QJsonArray driverBindings(const QString &root) {
                                {"driver", drivers.join(QLatin1Char(','))}});
     }
     return out;
+}
+
+bool sampleFilesystems(qint64 now, const QString &root) {
+    QJsonObject fs = loadStore(QStringLiteral("fs-usage"));
+    const auto samples = fs.value(QStringLiteral("samples")).toArray();
+    const auto last = samples.isEmpty() ? QJsonObject{} : samples.last().toObject();
+    const auto t = last.value(QStringLiteral("t")).toInteger();
+    if (t > 0 && t <= now && now - t < 6 * 3600 - 60 && !last.value(QStringLiteral("fs")).toArray().isEmpty()) return false;
+    const auto devices = fsSample(root);
+    if (devices.isEmpty()) return false;
+    appendBounded(fs, QStringLiteral("samples"), QJsonObject{{"t", now}, {"fs", devices}}, 240);
+    fs.insert(QStringLiteral("schema"), 1);
+    return saveStore(QStringLiteral("fs-usage"), fs).isEmpty();
+}
+
+bool sampleAer(const QString &boot, qint64 now, const QString &root) {
+    const QJsonObject aer = aerCounts(root);
+    if (boot.isEmpty() || aer.isEmpty()) return false;
+    QJsonObject store = loadStore(QStringLiteral("aer-history"));
+    QJsonObject boots = store.value(QStringLiteral("boots")).toObject();
+    const double up = rd(root, QStringLiteral("/proc/uptime"), 100).section(QLatin1Char(' '), 0, 0).toDouble() / 3600;
+    boots.insert(boot, QJsonObject{{"t", now}, {"up", up}, {"devices", aer}});
+    if (boots.size() > 30) {
+        // Bound work even on oversized histories. Keep the current boot
+        // independently of clock changes or bogus future timestamps.
+        QList<QPair<qint64, QString>> previous;
+        for (auto it = boots.constBegin(); it != boots.constEnd(); ++it) {
+            if (it.key() == boot) continue;
+            const auto at = it.value().toObject().value(QStringLiteral("t")).toInteger();
+            if (at > 0 && at <= now) previous.append(qMakePair(at, it.key()));
+        }
+        const auto keep = std::min<qsizetype>(29, previous.size());
+        std::partial_sort(previous.begin(), previous.begin() + keep, previous.end(), std::greater<>());
+        QJsonObject newest{{boot, boots.value(boot)}};
+        for (qsizetype i = 0; i < keep; ++i) {
+            const auto &key = previous.at(i).second;
+            newest.insert(key, boots.value(key));
+        }
+        boots = std::move(newest);
+    }
+    store.insert(QStringLiteral("boots"), boots);
+    store.insert(QStringLiteral("schema"), 1);
+    return saveStore(QStringLiteral("aer-history"), store).isEmpty();
+}
+
+bool sampleDriverBindings(const QString &boot, qint64 now, const QString &root) {
+    if (boot.isEmpty()) return false;
+    QJsonObject store = loadStore(QStringLiteral("driver-bindings"));
+    const auto saved = store.value(QStringLiteral("boots")).toArray();
+    QJsonArray boots;
+    for (qsizetype i = saved.size(); i > 0 && boots.size() < 19; --i) {
+        const auto row = saved.at(i - 1);
+        if (row.toObject().value(QStringLiteral("boot")).toString() != boot) boots.prepend(row);
+    }
+    boots.append(QJsonObject{{"boot", boot}, {"t", now}, {"devices", driverBindings(root)}});
+    store.insert(QStringLiteral("boots"), boots);
+    store.insert(QStringLiteral("schema"), 1);
+    return saveStore(QStringLiteral("driver-bindings"), store).isEmpty();
 }
 
 bool hwmonSafe(const QString &root, const QString &base) {

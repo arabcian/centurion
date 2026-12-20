@@ -1561,7 +1561,20 @@ void HealthTab::rebuildToolCatalog() {
     }
 
     int shown = 0;
+    // Recent: the tools in the order they were opened, newest first, instead of by area.
+    const bool recentOrder = toolFilter_ == QLatin1String("recent");
+    if (recentOrder) {
+        QList<const Tool *> list;
+        for (const Tool *t : byKeys(recent))
+            if (matchesFilter(*t)) list << t;
+        if (!list.isEmpty()) {
+            shown = int(list.size());
+            v->addWidget(heading(tr("Recently used"), tr("The tools you opened last, newest first.")));
+            v->addWidget(cardsGrid(list, toolColumns_, false));
+        }
+    }
     for (const toolcatalog::Area area : toolcatalog::areas()) {
+        if (recentOrder) break;
         QList<const Tool *> list;
         for (const Tool &t : std::as_const(tools_))
             if (toolcatalog::tool(t.key).area == area && matchesFilter(t)) list << &t;

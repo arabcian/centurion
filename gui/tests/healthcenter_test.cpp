@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -59,6 +60,19 @@ int main(int argc, char **argv) {
     qputenv("XDG_DATA_HOME", tmp.path().toUtf8());
     qputenv("XDG_STATE_HOME", tmp.path().toUtf8());
     QCoreApplication app(argc, argv);
+    // A tool's output is kept up to 1 MiB and the rest is read and dropped: 32 MiB of output must not be held
+    // (measured first, while the process's peak memory is still low).
+    {
+        const QString big = tmp.path() + QStringLiteral("/big-output");
+        put(QString(), big, "#!/bin/sh\nhead -c 33554432 /dev/zero | tr '\\0' x\n");
+        CHECK(QFile::setPermissions(big, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        rusage before{}, after{};
+        ::getrusage(RUSAGE_SELF, &before);
+        const QString out = hc::command(big, {}, 20000);
+        ::getrusage(RUSAGE_SELF, &after);
+        CHECK(out.size() == (1 << 20) && out.count(QLatin1Char('x')) == out.size());
+        CHECK(after.ru_maxrss - before.ru_maxrss < 16 * 1024);  // KiB: the whole output would need about 96 MiB
+    }
     const QString root = tmp.path() + QStringLiteral("/root");
     const qint64 now = QDateTime(QDate(2026, 12, 1), QTime(12, 0)).toSecsSinceEpoch();
     const QString bootA = QStringLiteral("aaaaaaaa-1111-2222-3333-444444444444"), bootB = QStringLiteral("bbbbbbbb-1111-2222-3333-444444444444");
@@ -753,6 +767,79 @@ int main(int argc, char **argv) {
         qunsetenv("PIPEWIRE_RUNTIME_DIR");
         ::close(fd);
         QFile::remove(path);
+    }
+
+    // Sampler records (healthsampler work()): file systems, AER per boot, driver bindings per boot.
+    {
+        const QString sys = tmp.path() + QStringLiteral("/sampler");
+        // File systems: a sample every six hours; an empty sample is not saved; another clock's sample is replaced.
+        put(sys, QStringLiteral("/proc/self/mounts"), "tmpfs /run tmpfs rw 0 0\n");
+        const QString fsPath = hc::storePath(QStringLiteral("fs-usage"));
+        QFile::remove(fsPath);
+        const auto fsCount = [] { return hc::loadStore(QStringLiteral("fs-usage")).value(QStringLiteral("samples")).toArray().size(); };
+        CHECK(!hc::sampleFilesystems(now, sys) && !QFile::exists(fsPath));     // only tmpfs: nothing to record
+        put(sys, QStringLiteral("/proc/self/mounts"), "/dev/fake / ext4 rw 0 0\n/dev/fake /again ext4 rw 0 0\ntmpfs /run tmpfs rw 0 0\n");
+        CHECK(hc::sampleFilesystems(now, sys) && fsCount() == 1);
+        const QJsonArray fsRows = hc::loadStore(QStringLiteral("fs-usage")).value(QStringLiteral("samples")).toArray().first().toObject().value(QStringLiteral("fs")).toArray();
+        CHECK(fsRows.size() == 1 && fsRows.first().toObject().value(QStringLiteral("mount")).toString() == QStringLiteral("/"));
+        CHECK(!hc::sampleFilesystems(now + 3600, sys) && fsCount() == 1);
+        CHECK(hc::sampleFilesystems(now + 6 * 3600, sys) && fsCount() == 2);
+        CHECK(hc::sampleFilesystems(now + 100, sys) && fsCount() == 3);         // the newest sample is from a later clock
+        put(QString(), fsPath, "{ not json");
+        CHECK(!hc::sampleFilesystems(now + 30 * 3600, sys));
+        QFile::remove(fsPath);
+
+        // AER: this boot with its running time; beyond 30 boots, this one and the 29 newest with a valid time.
+        const QString dev = QStringLiteral("/sys/bus/pci/devices/0000:01:00.0");
+        put(sys, QStringLiteral("/proc/uptime"), "7200.00 100.00\n");
+        CHECK(!hc::sampleAer(bootA, now, sys));                                  // no AER counters
+        put(sys, dev + QStringLiteral("/aer_dev_correctable"), "RxErr 5\nTOTAL_ERR_COR 5\n");
+        put(sys, dev + QStringLiteral("/vendor"), "0x10de\n");
+        put(sys, dev + QStringLiteral("/device"), "0x2860\n");
+        CHECK(!hc::sampleAer(QString(), now, sys));
+        QJsonObject old;
+        for (int i = 1; i <= 31; ++i) old.insert(QStringLiteral("boot%1").arg(i, 2, 10, QLatin1Char('0')), QJsonObject{{"t", now - 10000 + i}, {"up", 1}});
+        old.insert(QStringLiteral("future"), QJsonObject{{"t", now + 1000}, {"up", 1}});
+        CHECK(hc::saveStore(QStringLiteral("aer-history"), QJsonObject{{"boots", old}}).isEmpty());
+        CHECK(hc::sampleAer(bootA, now, sys));
+        const QJsonObject aerBoots = hc::loadStore(QStringLiteral("aer-history")).value(QStringLiteral("boots")).toObject();
+        const QJsonObject mine = aerBoots.value(bootA).toObject();
+        CHECK(aerBoots.size() == 30 && !aerBoots.contains(QStringLiteral("boot01")) && !aerBoots.contains(QStringLiteral("boot02"))
+              && aerBoots.contains(QStringLiteral("boot03")) && !aerBoots.contains(QStringLiteral("future")));
+        CHECK(qAbs(mine.value(QStringLiteral("up")).toDouble() - 2.0) < 1e-9);
+        CHECK(mine.value(QStringLiteral("devices")).toObject().value(QStringLiteral("0000:01:00.0")).toObject().value(QStringLiteral("cor")).toDouble() == 5);
+
+        // HC27: the running time of this boot comes from /proc/uptime ("seconds idle"): 5 corrected errors in 2 h.
+        hc::Sources a = empty;
+        a.root = sys;
+        a.stores.insert(QStringLiteral("aer-history"), QJsonObject{{"boots", QJsonObject{
+            {QStringLiteral("boot03"), QJsonObject{{"t", now - 9000}, {"up", 2.0}, {"devices", QJsonObject{{"0000:01:00.0", QJsonObject{{"cor", 4.0}, {"id", "10de:2860"}}}}}}}}}});
+        const diag::Report aerReport = hc::report(QStringLiteral("HC27"), a);
+        CHECK(!aerReport.tables.isEmpty() && !aerReport.tables.first().rows.isEmpty());
+        CHECK(aerReport.tables.first().rows.first().at(2) == QStringLiteral("2.50"));
+        CHECK(!has(aerReport, Level::Review, QStringLiteral("more than in earlier boots")));
+        QFile::remove(hc::storePath(QStringLiteral("aer-history")));
+
+        // Driver bindings: one entry per boot, refreshed while it runs, the newest 20 boots.
+        const QString gpu = QStringLiteral("/sys/bus/pci/devices/0000:01:00.0");
+        put(sys, gpu + QStringLiteral("/class"), "0x030000\n");
+        put(sys, QStringLiteral("/sys/bus/pci/drivers/nvidia/.keep"), "");
+        CHECK(QFile::link(sys + QStringLiteral("/sys/bus/pci/drivers/nvidia"), sys + gpu + QStringLiteral("/driver")));
+        QJsonArray older;
+        for (int i = 0; i < 25; ++i) older.append(QJsonObject{{"boot", QStringLiteral("old%1").arg(i)}, {"t", now - 100000 + i}});
+        CHECK(hc::saveStore(QStringLiteral("driver-bindings"), QJsonObject{{"boots", older}}).isEmpty());
+        CHECK(!hc::sampleDriverBindings(QString(), now, sys));
+        CHECK(hc::sampleDriverBindings(bootA, now, sys) && hc::sampleDriverBindings(bootA, now + 3600, sys));
+        const QJsonArray bindings = hc::loadStore(QStringLiteral("driver-bindings")).value(QStringLiteral("boots")).toArray();
+        const QJsonObject current = bindings.last().toObject();
+        CHECK(bindings.size() == 20 && bindings.first().toObject().value(QStringLiteral("boot")).toString() == QStringLiteral("old6"));
+        CHECK(current.value(QStringLiteral("boot")).toString() == bootA && current.value(QStringLiteral("t")).toInteger() == now + 3600);
+        bool nvidia = false;
+        for (const QJsonValue &v : current.value(QStringLiteral("devices")).toArray())
+            nvidia = nvidia || (v.toObject().value(QStringLiteral("addr")).toString() == QStringLiteral("0000:01:00.0")
+                                && v.toObject().value(QStringLiteral("driver")).toString() == QStringLiteral("nvidia"));
+        CHECK(nvidia);
+        QFile::remove(hc::storePath(QStringLiteral("driver-bindings")));
     }
 
     qInfo() << "healthcenter: all checks passed";

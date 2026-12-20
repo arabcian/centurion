@@ -142,6 +142,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   the shared hardware hold after a verified automatic rollback.
 
 ### Fixed
+- Health Center PCIe reliability (HC27): this boot's running time is read from the first number in `/proc/uptime`. It
+  was taken as zero, so this boot's corrected errors per hour were ten times too high and a link could be reported as
+  worse than in earlier boots.
 - Build: `machine::policy()` compiles again; Curve Search no longer needs a Qt newer than 6.4; clippy is clean.
 - A Ryzen trial hold no longer blocks recovery: fan auto / Full Speed, stock CO reset, NVIDIA and dGPU
   resets and the AOD / boot logo restores always run. An unverified advanced trial no longer refuses `reset`.
@@ -185,6 +188,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Diagnostic report: the SMU firmware version is no longer masked as an IPv4 address (`version` is reported as `v4.98.23.71`).
 
 ### Changed
+- System Tools: **Recent** lists the tools in the order they were opened, newest first, under its own heading instead
+  of by category.
 - Live lighting: the saved effect (Resource Reactive or any live effect) resumes at launch without unlocking keyboard
   lighting first. Only the stream is authorized, through the same pkexec action (`lighting-helper stream --layout`, no
   start handshake: a launch restore has no lighting session), so a `wheel` / `sudo` administrator at the machine sees no
