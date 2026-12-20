@@ -50,8 +50,10 @@ const SOFT_UNSAFE_COST: f64 = -0.25;
 /// The benchmarks "see" a knob when one of its effects (value x objective this goal weighs)
 /// clears a Bonferroni-corrected evidence z: Φ⁻¹(1 − SEEN_ALPHA / (2m)), m = values x weighted objectives - a
 /// 4-value knob has 16 chances to cross a fixed 2 sd by noise. Below it a measured "no effect" is
-/// the benchmark's blindness, not knowledge: the rule's estimate stays.
-const SEEN_ALPHA: f64 = 0.05;
+/// the benchmark's blindness, not knowledge: the rule's estimate stays. 3 %, not 5 %: the shrinkage-adjusted
+/// z (`model::Joint::eval_seen_obj`) called up to 7 % of no-effect knobs seen at 5 % on the realistic simulation
+/// (docs/AT-A3_SEEN_TESHIS_2026-12-20_TR.md); 3 % keeps it under 5 % there and on a held-out machine.
+const SEEN_ALPHA: f64 = 0.03;
 /// A knob seen last time stays seen down to SEEN_HYST below the threshold (no flicker between runs).
 const SEEN_HYST: f64 = 0.3;
 /// Head start of a change in effect in the joint pass (`model::favour_incumbent`): it does not pay
@@ -1196,8 +1198,11 @@ pub fn seen_z(j: &model::Joint, key: &str) -> (f64, usize) {
 
 /// Bonferroni-corrected threshold for `m` tests: Φ⁻¹(1 − SEEN_ALPHA / (2m)) (Šidák's exact
 /// Φ⁻¹(1 − (1 − (1 − α)^(1/m))/2) is within 0.01 of it for every m used here).
-pub fn seen_enter(m: usize) -> f64 {
-    let target = 1.0 - SEEN_ALPHA / (2.0 * m.max(1) as f64);
+pub fn seen_enter(m: usize) -> f64 { seen_enter_at(m, SEEN_ALPHA) }
+
+/// The same threshold at another family-wise `alpha` (the simulations compare with the old 5 %).
+pub fn seen_enter_at(m: usize, alpha: f64) -> f64 {
+    let target = 1.0 - alpha / (2.0 * m.max(1) as f64);
     let (mut lo, mut hi) = (0.0, 10.0);
     for _ in 0..80 { let mid = 0.5 * (lo + hi); if model::norm_cdf(mid) < target { lo = mid } else { hi = mid } }
     0.5 * (lo + hi)
@@ -3581,8 +3586,9 @@ mod tests {
 
     #[test]
     fn seen_threshold_is_corrected_and_hysteretic() {
-        assert!((seen_enter(1) - 1.96).abs() < 0.01, "one test: the plain two-sided 5 %");
-        assert!((seen_enter(16) - 2.95).abs() < 0.01, "4 values x 4 objectives");
+        assert!((seen_enter_at(1, 0.05) - 1.96).abs() < 0.01, "one test: the plain two-sided 5 %");
+        assert!((seen_enter_at(16, 0.05) - 2.95).abs() < 0.01, "4 values x 4 objectives");
+        assert!((seen_enter(1) - 2.17).abs() < 0.01, "one test at SEEN_ALPHA (3 %)");
         assert!(seen_enter(4) > 2.4 && seen_enter(4) < seen_enter(8));
         let enter = 2.0;
         // A knob whose z swings between 2.1 and 1.9 keeps the state it had.

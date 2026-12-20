@@ -412,7 +412,7 @@ fn seen_rates(sc: &Scenario, seeds: &[u64]) -> SeenRates {
                     }
                 }
             }
-            let old=f64::from(n>0 && z>=centurion_helpers::autotune::seen_enter(n));
+            let old=f64::from(n>0 && z>=centurion_helpers::autotune::seen_enter_at(n,0.05)); // the old method at its own 5 %
             if nulls.contains(&fct.key) { f += seen; old_f += old; fn_ += 1.0; continue; }
             let strong = fct.values.iter().any(|v| {
                 let a = [(fct.key.clone(), v.clone())];

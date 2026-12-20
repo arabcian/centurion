@@ -49,3 +49,17 @@ Gerçek kaliteyi yükselten yeni bir seen yöntemi bulunmadı; yanlış pozitifl
 ölçütü geçirmeye ayarlanmış bir sabittir (aşırı uyum riski). Kod değiştirilmedi; baseline yeniden yazılmadı.
 Karar seçenekleri (ayrı onay): (a) SEEN_ALPHA 0,05 → 0,03; (b) `sim_regression` cover toleransını false_seen gibi
 "bir aralık adımı"na genişletmek (ölçüt değişikliği); (c) ölçüt güvenilirliği için daha çok tohum/senaryo.
+
+## 5. Uygulanan karar: (a) SEEN_ALPHA = 0,03
+
+Kullanıcı onayıyla uygulandı. `seen_test_rates`'in "eski yöntem" kıyası `seen_enter_at(n, 0.05)` ile eski α'da sabit tutuldu
+(çıta sessizce düşmesin diye). Release ölçümü:
+
+| Test | Sonuç |
+|---|---|
+| `seen_test_rates` | GEÇTİ: senaryo 7 realistic false 0,024, tespit 0,811 → 0,906; senaryo 19 false 0,024, tespit 0,797 → 0,841; noise 0,007 / 0,000 |
+| `sim_regression` | BAŞARISIZ yalnız cover: 0,833 vs 0,917; false_seen 0,024 (tolerans içinde), regret tolerans içinde |
+| `optimism_sim_regression`, `loso_against_loo` | GEÇTİ |
+| lib 728, calibrate bin 66 birim testi | GEÇTİ |
+
+Açık: senaryo 19 tespiti %90 altında; `sim_regression` cover (seçenek b); ölçüt güvenilirliği (seçenek c).
