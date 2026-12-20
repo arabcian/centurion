@@ -199,6 +199,15 @@ static void overviewTest() {
     CHECK(scans == 2 && helpers == 2 && page.cards() == cards);
     std::exchange(reply, {})({{"ok", false}, {"error", "fixture"}});
     CHECK(page.cards() == cards);
+    // HC-UI-03: a failed reading keeps the previous cards, and each of them says so; a good one clears it.
+    const auto staleNotes = [&page] {
+        int n = 0;
+        auto *g = page.findChild<QScrollArea *>()->widget()->findChild<QGridLayout *>();
+        for (int i = 0; g && i < g->count(); ++i)
+            if (auto *l = g->itemAt(i)->widget()->findChild<QLabel *>("healthCardStale"); l && l->text().contains(" · ")) ++n;
+        return n;
+    };
+    CHECK(staleNotes() == 1);
     auto respond = [&](QJsonArray data) {
         page.refresh();
         until([&] { return bool(reply); });
@@ -215,6 +224,7 @@ static void overviewTest() {
     cards.append(QJsonObject{{"id", "sleep"}, {"level", 2}, {"dgpu_errors", 1}});
     respond(cards);
     CHECK(page.worst() == 2 && page.cards().at(1).toObject()["level"] == -1);
+    CHECK(staleNotes() == 0);
     auto *filter = page.findChild<QComboBox *>("healthAreaFilter");
     auto *scroll = page.findChild<QScrollArea *>();
     CHECK(filter && scroll && scroll->widget());

@@ -21,6 +21,7 @@
 #include <QList>
 #include <QMap>
 #include <QPair>
+#include <QSet>
 #include <QWidget>
 #include <functional>
 
@@ -105,10 +106,13 @@ private:
     QElapsedTimer fanClock_;
     bool fanRestoring_ = false;
     bool fanTesting_ = false, fanMaxed_ = false, fanPrevMax_ = false, fanReading_ = false;
+    quint64 fanRun_ = 0; // invalidate asynchronous replies on stop/restart
     int fanConfirmedAt_ = -1;             // elapsed s when maximum was confirmed by readback (-1: not yet)
     QString fanKey_;                      // context key when the fan test started
     QString fanFailure_;                  // why no reference may be stored
     QList<QPair<QString, int>> fanPrev_;  // fan key and its target before the test (0 = Auto)
+    int fanExpectedCount_ = 0;
+    QSet<QString> fanExpectedIds_;
     QMap<QString, double> fanPeaks_;      // highest reading of each fan (by identity) while confirmed at maximum
     void fanBegin();
 };

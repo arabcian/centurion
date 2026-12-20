@@ -126,7 +126,7 @@ pub(super) fn restore(trial: &mut Trial, out: &mut Value) -> Result<(), String> 
     let mut rollback = json!({});
     match &trial.baseline {
         Backup::Group(plan) => rollback = plan.rollback(),
-        Backup::Advanced(advanced) => rollback = restore_advanced(advanced, trial.target.as_ref()),
+        Backup::Advanced(advanced) => rollback = restore_advanced(advanced, trial.target.as_ref(), None),
         Backup::Cpu(baseline) => {
         match Smu::open() {
         Ok(mut smu) => baseline.restore(&mut smu, &mut rollback),
@@ -154,20 +154,67 @@ pub(super) fn restore(trial: &mut Trial, out: &mut Value) -> Result<(), String> 
 }
 
 /// Restores the advanced baseline only while the live value is still ours
-/// (baseline, target or a partial / clamped step between them). Another
-/// writer's value is reported as a conflict instead of being overwritten.
-fn restore_advanced(advanced: &Setting, target: Option<&Setting>) -> Value {
-    if let (Some(target), Ok(live)) = (target, Setting::read(advanced.name())) {
-        if &live == advanced && advanced.verify().is_ok() {
-            return json!({"state":"original","rollback_verification":"verified","rollback_detail":null});
+/// (baseline, target or a partial / clamped step between them). Never write
+/// without a readable value and a known target establishing trial ownership.
+fn restore_advanced(advanced: &Setting, target: Option<&Setting>, mode: Option<&str>) -> Value {
+    let policy = || {
+        let mode = mode.ok_or("Legacy trial has no recorded power mode")?;
+        use centurion_helpers::calctx;
+        if !calctx::advanced_mode(mode, calctx::current_profile().as_deref())
+            || !calctx::advanced_key_allowed(mode, advanced.name()) {
+            return Err("Power mode no longer matches the trial".into());
         }
-        if !live.between(advanced, target) {
-            return json!({"state":"unknown","rollback_verification":"conflict",
-                "rollback_detail":"Live value changed outside this trial; it was not overwritten"});
-        }
+        advanced.check_related_limits()
+    };
+    if let Err(error) = policy() {
+        return json!({"state":"unknown","rollback_verification":"conflict","rollback_detail":error});
     }
-    let sent = advanced.restore();
-    let check = advanced.verify();
+    restore_advanced_with(
+        advanced, target,
+        || Setting::read(advanced.name()),
+        || { policy()?; advanced.restore() },
+        || { policy()?; advanced.verify() },
+        |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
+    )
+}
+
+fn restore_advanced_with(
+    advanced: &Setting, target: Option<&Setting>,
+    mut read: impl FnMut() -> Result<Setting, String>,
+    mut restore: impl FnMut() -> Result<(), String>,
+    mut verify: impl FnMut() -> Result<(), String>,
+    mut wait: impl FnMut(u64),
+) -> Value {
+    let mut live = read();
+    for ms in [50, 100] {
+        if live.is_ok() { break; }
+        wait(ms);
+        live = read();
+    }
+    let live = match live {
+        Ok(value) => value,
+        Err(error) => return json!({"state":"unknown","rollback_verification":"unavailable",
+            "rollback_detail":format!("Live value unreadable after three attempts; no rollback write: {error}")}),
+    };
+    if &live == advanced {
+        // A value already at baseline needs no write. If verification fails,
+        // keep the recovery journal rather than overwriting a possible change.
+        return match verify() {
+            Ok(()) => json!({"state":"original","rollback_verification":"verified","rollback_detail":null}),
+            Err(error) => json!({"state":"unknown","rollback_verification":"failed",
+                "rollback_detail":format!("Baseline could not be verified; no rollback write: {error}")}),
+        };
+    }
+    let Some(target) = target else {
+        return json!({"state":"unknown","rollback_verification":"conflict",
+            "rollback_detail":"Trial target missing; live value ownership unknown; no rollback write"});
+    };
+    if !live.between(advanced, target) {
+        return json!({"state":"unknown","rollback_verification":"conflict",
+            "rollback_detail":"Live value changed outside this trial; it was not overwritten"});
+    }
+    let sent = restore();
+    let check = verify();
     json!({"state":if check.is_ok() {"original"} else {"unknown"},
         "rollback_verification":if check.is_ok() {"verified"} else {"failed"},
         "rollback_detail":check.err().or(sent.err())})
@@ -237,10 +284,11 @@ pub(super) fn control(op: &str, params: &Map<String, Value>) -> Result<Value, St
             if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
                 return Err(error["error"].as_str().unwrap_or("Locked").to_owned());
             }
-            preset::finish(&trial, params.get("approve_preset")==Some(&Value::Bool(true)))?;
-            return Ok(json!({"ok":true,"kept":true}));
+            let approve = params.get("approve_preset")==Some(&Value::Bool(true));
+            let warning = preset::finish(&trial, approve)?;
+            return Ok(json!({"ok":true,"kept":true,"approved":approve && warning.is_none(),"approval_warning":warning}));
         }
-        // Legacy trials have no power-mode binding. They may only revert.
+        // Legacy trials have no power-mode binding. Keep is forbidden; rollback also fails closed until reboot.
         if matches!(trial.baseline, Backup::Advanced(_)) {return Err("Revert the previous advanced trial first".into())}
         if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
             // Keep cancels the automatic rollback: the same unlocked window as the write (the trial ID is world-readable).
@@ -295,6 +343,95 @@ pub(super) fn worker(id: &OsStr, deadline: &OsStr) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    // Injectable I/O makes the rollback policy testable without SMU hardware.
+    fn simulate_advanced(
+        reads: Vec<Result<Setting, String>>, target: Option<Setting>,
+        verification: Result<(), String>, write_result: Result<(), String>,
+    ) -> (Value, usize, usize, Vec<u64>) {
+        let mut reads = reads.into_iter();
+        let mut writes = 0;
+        let mut checks = 0;
+        let mut waits = Vec::new();
+        let result = restore_advanced_with(
+            &Setting::Ppt(75), target.as_ref(),
+            || reads.next().expect("unexpected read"),
+            || { writes += 1; write_result.clone() },
+            || { checks += 1; verification.clone() },
+            |ms| waits.push(ms),
+        );
+        (result, writes, checks, waits)
+    }
+
+    #[test]
+    fn legacy_trial_without_power_mode_fails_closed() {
+        // No recorded mode: refused before any read or write (no SMU access in this test).
+        let r = restore_advanced(&Setting::Ppt(75), Some(&Setting::Ppt(70)), None);
+        assert_eq!(r["state"], "unknown");
+        assert_eq!(r["rollback_verification"], "conflict");
+        assert_eq!(r["rollback_detail"], "Legacy trial has no recorded power mode");
+    }
+
+    #[test]
+    fn rollback_unreadable_never_writes() {
+        let (r, writes, checks, waits) = simulate_advanced(
+            vec![Err("offline".into()); 3], Some(Setting::Ppt(70)), Ok(()), Ok(()));
+        assert_eq!(r["state"], "unknown");
+        assert_eq!(r["rollback_verification"], "unavailable");
+        assert_eq!((writes, checks, waits), (0, 0, vec![50, 100]));
+    }
+
+    #[test]
+    fn rollback_transient_read_failure_recovers_owned_value() {
+        let (r, writes, checks, waits) = simulate_advanced(
+            vec![Err("busy".into()), Ok(Setting::Ppt(72))], Some(Setting::Ppt(70)), Ok(()), Ok(()));
+        assert_eq!(r["state"], "original");
+        assert_eq!((writes, checks, waits), (1, 1, vec![50]));
+    }
+
+    #[test]
+    fn rollback_external_change_never_writes() {
+        let (r, writes, checks, _) = simulate_advanced(
+            vec![Ok(Setting::Ppt(80))], Some(Setting::Ppt(70)), Ok(()), Ok(()));
+        assert_eq!(r["rollback_verification"], "conflict");
+        assert_eq!((writes, checks), (0, 0));
+    }
+
+    #[test]
+    fn rollback_missing_legacy_target_never_overwrites() {
+        let (r, writes, checks, _) = simulate_advanced(
+            vec![Ok(Setting::Ppt(70))], None, Ok(()), Ok(()));
+        assert_eq!(r["rollback_verification"], "conflict");
+        assert_eq!((writes, checks), (0, 0));
+    }
+
+    #[test]
+    fn rollback_already_at_baseline_only_verifies() {
+        for target in [None, Some(Setting::Ppt(70))] {
+            let (r, writes, checks, _) = simulate_advanced(
+                vec![Ok(Setting::Ppt(75))], target, Ok(()), Ok(()));
+            assert_eq!(r["rollback_verification"], "verified");
+            assert_eq!((writes, checks), (0, 1));
+        }
+    }
+
+    #[test]
+    fn rollback_baseline_verification_failure_never_writes() {
+        let (r, writes, checks, _) = simulate_advanced(
+            vec![Ok(Setting::Ppt(75))], Some(Setting::Ppt(70)), Err("conflict".into()), Ok(()));
+        assert_eq!(r["state"], "unknown");
+        assert_eq!((writes, checks), (0, 1));
+    }
+
+    #[test]
+    fn rollback_failed_readback_remains_pending() {
+        let (r, writes, checks, _) = simulate_advanced(
+            vec![Ok(Setting::Ppt(70))], Some(Setting::Ppt(70)), Err("mismatch".into()), Err("write failed".into()));
+        assert_eq!(r["state"], "unknown");
+        assert_eq!(r["rollback_verification"], "failed");
+        assert_eq!((writes, checks), (1, 1));
+    }
 
     #[test]
     fn only_confirm_the_verified_hx_trial_before_its_deadline() {

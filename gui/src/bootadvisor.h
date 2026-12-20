@@ -37,4 +37,5 @@ private:
     QList<Item> items_;
     QLabel *cmdline_ = nullptr;
     QPlainTextEdit *cmdOut_ = nullptr;
+    bool primed_ = false;  // suggested defaults are set once; later refreshes keep the user's choices
 };

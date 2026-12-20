@@ -149,15 +149,26 @@ fn offset_matches(resp: u64, mv: f64) -> bool {
 
 /// The candidate must still be in force after the stress run: the service, the GUI or another tool
 /// may have written another offset meanwhile, and then the verdict says nothing about `mv`.
-fn candidate_active(mv: f64) -> Result<(), String> {
-    let msr = intel_uv::Msr::open(true).map_err(|e| format!("/dev/cpu/0/msr: {e}"))?;
+#[derive(Debug, PartialEq)]
+enum OwnershipError { Different(String), Unreadable(String) }
+impl std::fmt::Display for OwnershipError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self { Self::Different(e) | Self::Unreadable(e) => f.write_str(e) }
+    }
+}
+fn candidate_active(mv: f64) -> Result<(), OwnershipError> {
+    let msr = intel_uv::Msr::open(true).map_err(|e| OwnershipError::Unreadable(format!("/dev/cpu/0/msr: {e}")))?;
+    let mut mismatch = None;
     for (name, idx) in [("core", 0u64), ("cache", 2u64)] {
-        let r = msr.mailbox(intel_uv::uv_read_cmd(idx)).map_err(|e| format!("{name}: {e}"))?;
+        let r = msr.mailbox(intel_uv::uv_read_cmd(idx)).map_err(|e| OwnershipError::Unreadable(format!("{name}: {e}")))?;
+        if intel_uv::mb_status(r) != 0 {
+            return Err(OwnershipError::Unreadable(format!("{name}: mailbox status {:#04x}", intel_uv::mb_status(r))));
+        }
         if !offset_matches(r, mv) {
-            return Err(format!("{name} reads {:.2} mV (status {:#04x}), not the {mv} mV under test", intel_uv::decode_mv(r), intel_uv::mb_status(r)));
+            mismatch = Some(format!("{name} reads {:.2} mV, not the {mv} mV under test", intel_uv::decode_mv(r)));
         }
     }
-    Ok(())
+    mismatch.map_or(Ok(()), |e| Err(OwnershipError::Different(e)))
 }
 
 /// Most kernel-log pages read for one cursor or one step (each page is at most health::MAX_EVENTS events).
@@ -216,9 +227,13 @@ enum Restore {
 
 /// Puts `good` back, but only while the candidate `cand` is still the active value (the search still
 /// owns the setting), and reads it back. Err: written but not verified, or not written.
-fn restore_with(cand: f64, good: f64, mut active: impl FnMut(f64) -> Result<(), String>,
+fn restore_with(cand: f64, good: f64, mut active: impl FnMut(f64) -> Result<(), OwnershipError>,
                 mut apply: impl FnMut(f64) -> Value) -> Result<Restore, String> {
-    if let Err(e) = active(cand) { return Ok(Restore::NotOwner(e)); }
+    match active(cand) {
+        Ok(()) => {},
+        Err(OwnershipError::Different(e)) => return Ok(Restore::NotOwner(e)),
+        Err(OwnershipError::Unreadable(e)) => return Err(e),
+    }
     let out = apply(good);
     if out["ok"] != true { return Err(format!("the return to {good} mV failed: {out}")); }
     active(good).map_err(|e| format!("the return to {good} mV could not be verified: {e}"))?;
@@ -228,25 +243,27 @@ fn restore_with(cand: f64, good: f64, mut active: impl FnMut(f64) -> Result<(), 
 /// Back to the last good value after a step that gave no verdict. Prints the outcome; on an unverified
 /// return the state keeps a recovery marker and the exit code is 1.
 fn back_to_good(s: &mut Search, cand: f64, others: &[(&'static str, u64, f64)], why: &str) -> i32 {
-    s.testing = None;
     let good = s.good;
     match restore_with(cand, good, candidate_active, |mv| apply_cc(mv, others, "back")) {
         Ok(Restore::Done) => {
+            s.testing = None;
             s.recovery = None;
             if let Err(e) = save(s) { eprintln!("state: {e}"); }
             println!("{why}; back to {good} mV (verified).");
             0
         }
         Ok(Restore::NotOwner(e)) => {
+            s.testing = None;
             s.recovery = None;
             if let Err(e) = save(s) { eprintln!("state: {e}"); }
             eprintln!("{why}; the offset was changed by another writer ({e}) and was left as it is.");
             1
         }
         Err(e) => {
+            s.testing = Some(cand);
             s.recovery = Some(good);
             if let Err(e) = save(s) { eprintln!("state: {e}"); }
-            eprintln!("{why}; {e}. The next 'uvsearch' run restores {good} mV first.");
+            eprintln!("{why}; {e}. The next 'uvsearch' run checks ownership before recovery to {good} mV.");
             1
         }
     }
@@ -314,16 +331,22 @@ pub fn run(fresh: Option<Search>, stop: &AtomicBool) -> i32 {
         println!("kept as they are: {}", others.iter().map(|o| format!("{} {:.1} mV", o.0, o.2)).collect::<Vec<_>>().join(", "));
     }
     let mut s = match (fresh, load()) {
+        (Some(_), Some(s)) if s.recovery.is_some() => { eprintln!("Recover the previous search before starting a new one"); return 1; }
         (Some(f), _) => f,
         (None, Some(s)) => s,
         (None, None) => { eprintln!("no search in progress — start one with: centurion-intel-uv uvsearch start"); return 2; }
     };
     if let Some(good) = s.recovery {
-        let out = apply_cc(good, &others, "recover");
-        if out["ok"] != true || candidate_active(good).is_err() {
-            eprintln!("the earlier return to {good} mV is still unverified and could not be completed: {out}");
-            return 1;
+        if candidate_active(good).is_err() {
+            let Some(cand) = s.testing.filter(|_| s.boot == boot) else {
+                eprintln!("Recovery has no same-boot candidate; no offset written"); return 1;
+            };
+            match restore_with(cand, good, candidate_active, |mv| apply_cc(mv, &others, "recover")) {
+                Ok(Restore::Done) => {},
+                other => { eprintln!("Recovery not verified; no further writes: {other:?}"); return 1; }
+            }
         }
+        s.testing = None;
         s.recovery = None;
         if let Err(e) = save(&s) { eprintln!("state: {e}"); return 1; }
         println!("restored {good} mV from an earlier interrupted step.");
@@ -357,11 +380,10 @@ pub fn run(fresh: Option<Search>, stop: &AtomicBool) -> i32 {
                 if out["ok"] != true {
                     // apply_atomic rolled back (or reports "unknown"): verify the last good value is in force.
                     eprintln!("could not apply {mv} mV: {out}");
-                    s.testing = None;
                     if candidate_active(s.good).is_err() {
                         s.recovery = Some(s.good);
-                        eprintln!("the offset after the failed write is not the last good {} mV; the next run restores it first", s.good);
-                    }
+                        eprintln!("the offset after the failed write is not the last good {} mV; the next run checks ownership first", s.good);
+                    } else { s.testing = None; }
                     let _ = save(&s);
                     return 1;
                 }
@@ -370,9 +392,12 @@ pub fn run(fresh: Option<Search>, stop: &AtomicBool) -> i32 {
                 // Before any verdict: if another writer changed the offset, this result is not about `mv`.
                 if code != 4 && code != 3 {
                     if let Err(e) = candidate_active(mv) {
-                        // Another writer owns the setting now: its value is not overwritten.
-                        eprintln!("the offset under test was changed during the stress run ({e}) — step discarded, search stopped, offset left as it is");
-                        s.testing = None;
+                        // A changed or unreadable offset cannot provide a valid verdict.
+                        eprintln!("the offset under test could not be confirmed ({e}) — step discarded, search stopped, no rollback write");
+                        match e {
+                            OwnershipError::Different(_) => s.testing = None,
+                            OwnershipError::Unreadable(_) => s.recovery = Some(s.good),
+                        }
                         let _ = save(&s);
                         return 1;
                     }
@@ -504,14 +529,31 @@ mod tests {
         assert!(r.is_err());
         // Written but the readback is another value.
         let mut reads = 0;
-        let r = restore_with(-60.0, -50.0, |_| { reads += 1; if reads == 1 { Ok(()) } else { Err("reads -48".into()) } }, |_| json!({"ok": true}));
+        let r = restore_with(-60.0, -50.0, |_| { reads += 1; if reads == 1 { Ok(()) } else { Err(OwnershipError::Different("reads -48".into())) } }, |_| json!({"ok": true}));
         assert!(r.is_err());
         // Another writer took over: nothing is written.
         let mut writes = 0;
-        let r = restore_with(-60.0, -50.0, |_| Err("core reads -30".into()), |_| { writes += 1; json!({"ok": true}) });
+        let r = restore_with(-60.0, -50.0, |_| Err(OwnershipError::Different("core reads -30".into())), |_| { writes += 1; json!({"ok": true}) });
         assert!(matches!(r, Ok(Restore::NotOwner(_))));
         assert_eq!(writes, 0);
         assert_eq!(restore_with(-60.0, -50.0, |_| Ok(()), |_| json!({"ok": true})), Ok(Restore::Done));
+    }
+
+    #[test]
+    fn an_unreadable_offset_is_not_taken_as_another_writer() {
+        // MSR EIO or a mailbox error before the return: ownership is unknown, so nothing is written
+        // and the result is an error (recovery kept), never NotOwner (which would clear the marker).
+        let mut writes = 0;
+        let r = restore_with(-60.0, -50.0, |_| Err(OwnershipError::Unreadable("core: mailbox status 0x01".into())), |_| { writes += 1; json!({"ok": true}) });
+        assert!(r.is_err());
+        assert_eq!(writes, 0);
+        // Written, but the readback cannot be read: not verified.
+        let mut reads = 0;
+        let r = restore_with(-60.0, -50.0, |_| { reads += 1; if reads == 1 { Ok(()) } else { Err(OwnershipError::Unreadable("cache: EIO".into())) } }, |_| json!({"ok": true}));
+        assert!(r.is_err());
+        // The good value is already in force (an outside writer put it back): not ours, left as it is.
+        let r = restore_with(-60.0, -50.0, |mv| if mv == -50.0 { Ok(()) } else { Err(OwnershipError::Different("core reads -50.00 mV".into())) }, |_| panic!("no write"));
+        assert!(matches!(r, Ok(Restore::NotOwner(_))));
     }
 
     #[test]

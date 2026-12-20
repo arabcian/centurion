@@ -50,7 +50,7 @@ In the build environment:
 On a Gentoo installation with Qt6 and the full Centurion build dependencies:
 
 ```bash
-cmake -S gui -B build/gui -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake -S gui -B build/gui -DCMAKE_BUILD_TYPE=Release -DCENTURION_BUILD_TESTS=ON
 cmake --build build/gui -j"$(nproc)"
 ctest --test-dir build/gui --output-on-failure
 ```

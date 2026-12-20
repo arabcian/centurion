@@ -326,7 +326,7 @@ pub fn reset_everything_with(hw: &dyn ResetHw) -> ResetReport {
     match hw.all_clock_offsets() {
         Ok(v) if v.is_empty() => { r.done.push("NVML clock offsets already 0 in every P-state".into()); r.set("clock_offsets", "unchanged"); }
         Ok(v) => { r.done.extend(v); r.set("clock_offsets", "verified"); }
-        Err(e) if unsupported(&e) => r.set("clock_offsets", "unsupported"),
+        Err(e) if e == "NVML clock offsets Not Supported" => r.set("clock_offsets", "unsupported"),
         Err(e) => { r.errs.push(format!("clock offsets: {e}")); r.set("clock_offsets", "failed"); }
     }
     reset_mem_lock(hw, &mut r);
@@ -481,6 +481,20 @@ mod reset_tests {
         // PowerMizer query error is reported
         let f = Fake { pm: Some("NVML_ERROR_UNKNOWN".into()), ..fake() };
         assert!(!reset_everything_with(&f).ok());
+    }
+
+    #[test]
+    fn partial_clock_offset_reset_is_never_unsupported() {
+        // Only the dedicated "nothing could be inspected" result counts as unsupported.
+        let f = Fake { offsets: Some("NVML clock offsets Not Supported".into()), ..fake() };
+        let r = reset_everything_with(&f);
+        assert!(r.ok()); assert_eq!(status(&r, "clock_offsets"), "unsupported");
+        // A mixed result whose text mentions an unsupported P-state is still a failure.
+        let f = Fake { offsets: Some("incomplete NVML reset: P0 memory: read-back 400 MHz; P2 core: NVML error 3: Not Supported; completed: none".into()), ..fake() };
+        let r = reset_everything_with(&f);
+        assert!(!r.ok()); assert_eq!(status(&r, "clock_offsets"), "failed");
+        let f = Fake { offsets: Some("incomplete NVML reset: cannot enumerate all memory/graphics P-states: not found; completed: none".into()), ..fake() };
+        assert_eq!(status(&reset_everything_with(&f), "clock_offsets"), "failed");
     }
 
     #[test]

@@ -5,6 +5,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Independent preset verification (AT-C4)
+- Verify exact approved snapshots under the shared detached calibration supervisor and run-ID-scoped graceful stop; fixed four-block ABBA without automatic Apply.
+- Add read-only verification history JSON, per-objective paired confidence intervals, prediction comparison and run-linked result details; preserve legacy mean/SE and existing authorization checks.
+- Recovery/Polkit and measurements on physical hardware remain acceptance tests.
+
+### Calibration diagnostics (AT-C2)
+- Add read-only `centurion-calibrate --show --json` and `--list --json`, with versioned phase statistics, posterior intervals, coverage, progress and recent history.
+- Optimizations includes an asynchronous Calibration tab, LOSO/LOO coverage bars, paginated effect forest plot, interactions, quality/verify history and live plan. Unknown or migrated evidence remains explicit.
+- Full historical snapshot viewer is retained; no calibration or settings write is started by the report.
+
+### sched_ext lifecycle (experimental)
+- Configure scheduler and named mode as one journalled change; restore the previous scheduler and mode.
+- Prefer the root-owned scx_loader service and verify kernel state/ops/enable_seq; never fall back on an ambiguous bus failure.
+- Direct execution is limited to trusted scheduler binaries and reviewed flags; stop only an identified Centurion-owned process using a pidfd.
+- Refuse mixed SCX and fair-class tuning, skip fair-class calibration under SCX, report kernel scheduler errors. Live hardware acceptance remains pending.
+
 ### NVIDIA driver options
 - Apply writes only the options changed in the dialog, each checked against the value read from
   Centurion's file; every other option stays as it is, and a file changed meanwhile is refused.

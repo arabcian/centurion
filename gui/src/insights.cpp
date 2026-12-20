@@ -202,8 +202,15 @@ QStringList capabilities() {
            Insights::tr("dGPU power state, driver initialization and MUX; intentionally do not wake sleeping GPU"));
     report(Insights::tr("CPU frequency controls"), QFile::exists("/sys/devices/system/cpu/cpufreq/policy0/scaling_governor"),
            Insights::tr("cpufreq policy0"), Insights::tr("cpufreq scaling driver and kernel configuration"));
-    report(Insights::tr("PCIe AER counters"), QDir("/sys/bus/pci/devices").exists(),
-           Insights::tr("PCI sysfs"), Insights::tr("CONFIG_PCIEAER and device support; errors may still require kernel log access"));
+    // Counters exist only where the kernel enabled AER for a device: look for one counter file, not just PCI sysfs.
+    const bool aer = [] {
+        const QDir pci(QStringLiteral("/sys/bus/pci/devices"));
+        for (const QString &dev : pci.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::System))
+            if (QFile::exists(pci.filePath(dev) + QStringLiteral("/aer_dev_correctable"))) return true;
+        return false;
+    }();
+    report(Insights::tr("PCIe AER counters"), aer,
+           Insights::tr("PCI sysfs (aer_dev_correctable)"), Insights::tr("CONFIG_PCIEAER and device support; errors may still require kernel log access"));
     report(Insights::tr("Flight recorder"), QFile::exists("/var/lib/centurion/flight.ring"),
            QStringLiteral("/var/lib/centurion/flight.ring"), Insights::tr("enable the centurion boot service and check state-directory permissions"));
     for (const QString &program : {QStringLiteral("centurion-cpustress"), QStringLiteral("centurion-cooltest"), QStringLiteral("ryzen-co-helper")}) {

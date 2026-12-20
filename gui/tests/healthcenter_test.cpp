@@ -18,8 +18,10 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -71,7 +73,9 @@ int main(int argc, char **argv) {
         const QString out = hc::command(big, {}, 20000);
         ::getrusage(RUSAGE_SELF, &after);
         CHECK(out.size() == (1 << 20) && out.count(QLatin1Char('x')) == out.size());
+#ifndef __SANITIZE_ADDRESS__  // ASan's quarantine keeps the freed read chunks resident: the peak says nothing there
         CHECK(after.ru_maxrss - before.ru_maxrss < 16 * 1024);  // KiB: the whole output would need about 96 MiB
+#endif
     }
     const QString root = tmp.path() + QStringLiteral("/root");
     const qint64 now = QDateTime(QDate(2026, 12, 1), QTime(12, 0)).toSecsSinceEpoch();
@@ -421,6 +425,31 @@ int main(int argc, char **argv) {
         CHECK(has(r, Level::Unknown, QStringLiteral("No readable kernel log")));
     }
 
+    // HC-11: a journal this user cannot read is not a clean one. Only a readable journal and a quiet
+    // kernel log give "No out-of-memory kill"; otherwise the report says what could not be checked.
+    {
+        hc::Sources s = empty;
+        s.kernel << line(now - 100, bootA, 0, QStringLiteral("info"), QStringLiteral("kernel"), QString(), QStringLiteral("usb 1-1: new device"));
+        const auto oom = [&](const QString &access) {
+            if (access.isNull()) s.commands.remove(QStringLiteral("oom-journal-access"));
+            else s.commands.insert(QStringLiteral("oom-journal-access"), access);
+            return hc::report(QStringLiteral("HC21"), s);
+        };
+        diag::Report r = oom(QStringLiteral("yes"));
+        CHECK(has(r, Level::Ok, QStringLiteral("No out-of-memory kill")) && !has(r, Level::Unknown, QStringLiteral("could not be checked")) && r.verdict() == Level::Ok);
+        r = oom(QStringLiteral("no-permission"));
+        CHECK(!has(r, Level::Ok, QStringLiteral("No out-of-memory kill")) && has(r, Level::Unknown, QStringLiteral("systemd-journal, adm or wheel")) && r.verdict() == Level::Unknown);
+        r = oom(QStringLiteral("no-journalctl"));
+        CHECK(!has(r, Level::Ok, QStringLiteral("No out-of-memory kill")) && has(r, Level::Unknown, QStringLiteral("journalctl is not installed")));
+        r = oom(QString());
+        CHECK(!has(r, Level::Ok, QStringLiteral("No out-of-memory kill")) && has(r, Level::Unknown, QStringLiteral("could not be checked")));
+        // A kill found in the kernel log still counts when the journal is hidden.
+        s.kernel << line(now - 50, bootA, 0, QStringLiteral("error"), QStringLiteral("kernel"), QString(),
+                         QStringLiteral("Out of memory: Killed process 4242 (firefox) total-vm:9000kB, anon-rss:2048000kB, file-rss:0kB"));
+        r = oom(QStringLiteral("no-permission"));
+        CHECK(has(r, Level::Review, QStringLiteral("whole system ran out of memory 1 time")) && has(r, Level::Unknown, QStringLiteral("could not be checked")));
+    }
+
     // Feature 13: a driver lost and a link that trained down after sleep.
     {
         const QJsonObject before{{"pci", QJsonObject{{"0000:01:00.0", QJsonObject{{"driver", "nvidia"}, {"link", "16.0 GT/s PCIe x8"}, {"id", "10de:28e0"}}},
@@ -566,6 +595,68 @@ int main(int argc, char **argv) {
         CHECK(!hc::addMaintenance(QStringLiteral("fans"), QStringLiteral("yesterday"), QString()).isEmpty());
     }
 
+    // WK-IO: each way a store can be unreadable, on its own. Missing reads "missing" and is created;
+    // a valid empty object is accepted; 1-2 corrupt bytes, a non-object, a file over 8 MiB, a
+    // symlink (even to a valid record), a directory and a FIFO read "invalid" and are never
+    // overwritten: neither by saveStore nor by a sampler that writes through it. (A file that
+    // changes while it is read also reads "invalid" (readRecord's before/after stat), but no
+    // fixture can time that race.)
+    {
+        const QString name = QStringLiteral("wk-io");
+        const QString path = hc::storePath(name);
+        const auto state = [&] { QString st; hc::loadStore(name, &st); return st; };
+        QFile::remove(path);
+        CHECK(state() == QStringLiteral("missing"));
+        CHECK(hc::saveStore(name, QJsonObject{{"a", 1}}).isEmpty());
+        CHECK(state() == QStringLiteral("valid") && hc::loadStore(name).value(QStringLiteral("a")).toInt() == 1);
+        put(QString(), path, "{}");
+        CHECK(state() == QStringLiteral("valid") && hc::loadStore(name).isEmpty());
+        CHECK(hc::saveStore(name, QJsonObject{{"a", 2}}).isEmpty());
+        // A wrong schema is still a readable object: kept as valid, its fields read as empty.
+        put(QString(), path, R"({"samples": 5, "schema": "x"})");
+        CHECK(state() == QStringLiteral("valid") && hc::loadStore(name).value(QStringLiteral("samples")).toArray().isEmpty());
+        const QString target = tmp.path() + QStringLiteral("/wk-io-target.json");
+        put(QString(), target, R"({"a": 3})");
+        const auto unchanged = [&](const char *what, const std::function<bool()> &make) {
+            QFile::remove(path);
+            QDir(path).removeRecursively();
+            if (!make()) { std::fprintf(stderr, "wk-io %s: fixture not made\n", what); return false; }
+            const QFileInfo before(path);
+            QByteArray bytes;
+            if (before.isFile() && !before.isSymLink()) { QFile f(path); if (f.open(QIODevice::ReadOnly)) bytes = f.readAll(); }
+            const bool invalid = state() == QStringLiteral("invalid");
+            const bool refused = !hc::saveStore(name, QJsonObject{{"a", 9}}).isEmpty();
+            const QFileInfo after(path);
+            bool same = after.exists() && after.isSymLink() == before.isSymLink() && after.isDir() == before.isDir();
+            if (same && before.isFile() && !before.isSymLink()) { QFile f(path); same = f.open(QIODevice::ReadOnly) && f.readAll() == bytes; }
+            if (!invalid || !refused || !same) std::fprintf(stderr, "wk-io %s: invalid=%d refused=%d same=%d\n", what, invalid, refused, same);
+            return invalid && refused && same;
+        };
+        CHECK(unchanged("one byte", [&] { put(QString(), path, "{"); return true; }));
+        CHECK(unchanged("two bytes", [&] { put(QString(), path, "{\""); return true; }));
+        CHECK(unchanged("array", [&] { put(QString(), path, "[1, 2]"); return true; }));
+        CHECK(unchanged("oversize", [&] { QFile f(path); return f.open(QIODevice::WriteOnly) && f.resize((8 << 20) + 1); }));
+        CHECK(unchanged("symlink", [&] { return QFile::link(target, path); }));
+        CHECK(unchanged("directory", [&] { return QDir().mkpath(path); }));
+        CHECK(unchanged("fifo", [&] { return ::mkfifo(QFile::encodeName(path).constData(), 0600) == 0; }));
+        {  // the symlink's target is not written through either
+            QFile f(target);
+            CHECK(f.open(QIODevice::ReadOnly) && f.readAll() == QByteArray(R"({"a": 3})"));
+        }
+        // A sampler that writes through saveStore leaves a corrupt history byte for byte.
+        const QString rss = hc::storePath(QStringLiteral("rss-history"));
+        const QByteArray old = [&] { QFile f(rss); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); }();
+        put(QString(), rss, "{\"samp");
+        CHECK(!hc::sampleProcesses(QStringLiteral("wkioboot"), now + 999999, root));
+        {
+            QFile f(rss);
+            CHECK(f.open(QIODevice::ReadOnly) && f.readAll() == QByteArray("{\"samp"));
+        }
+        if (old.isEmpty()) QFile::remove(rss); else put(QString(), rss, old);
+        QFile::remove(path);
+        QDir(path).removeRecursively();
+    }
+
     // Scan findings: one boot under its 8-digit (older health.log lines) and its full form is one boot.
     {
         hc::Sources m = empty;
@@ -682,6 +773,46 @@ int main(int argc, char **argv) {
         CHECK(has(r, Level::Review, QStringLiteral("auto-cpufreq")));
         QFile::remove(root + QStringLiteral("/run/tlp/last_pwr"));
         QFile::remove(root + QStringLiteral("/proc/4242/comm"));
+    }
+    // HC-10: HC39 and HC41 say when they compare CPU temperatures without the room temperature, and use
+    // the room temperature where the record has it (HC39 used to drop the ambient sums of each period).
+    {
+        const auto trend = [](bool withAmbient) {
+            QJsonObject days;
+            const QDate first(2026, 11, 2);  // a Monday: 28 days are four whole ISO weeks
+            for (int i = 0; i < 28; ++i) {
+                const double cpu = i < 14 ? 70 : 80;  // 10 °C warmer at the same power in the newest two weeks
+                QJsonObject bin{{"n", 10}, {"c", cpu * 10}, {"rn", 20}, {"r", 3.0 * 20}};
+                if (withAmbient) {  // ... because the room was 10 °C warmer: above ambient nothing changed
+                    bin.insert(QStringLiteral("an"), 10); bin.insert(QStringLiteral("a"), 40.0 * 10);
+                    bin.insert(QStringLiteral("arn"), 20); bin.insert(QStringLiteral("ar"), 1.5 * 20);
+                }
+                days.insert(first.addDays(i).toString(Qt::ISODate), QJsonObject{{"20", bin}});
+            }
+            return QJsonObject{{"days", days}};
+        };
+        const auto findingDetail = [](const diag::Report &r, Level l) {
+            for (const diag::Finding &f : r.findings) if (f.level == l) return f.detail;
+            return QStringLiteral("<none>");
+        };
+        hc::Sources t = empty;
+        t.stores["thermal-trend"] = trend(false);
+        diag::Report r39 = hc::report(QStringLiteral("HC39"), t);
+        CHECK(has(r39, Level::Review, QStringLiteral("10.0 °C warmer")) && findingDetail(r39, Level::Review).contains(QStringLiteral("warmer room")));
+        CHECK(!r39.tables.isEmpty() && r39.tables.first().rows.size() == 1 && r39.tables.first().rows.first().at(5) == QStringLiteral("CPU temperature"));
+        CHECK(r39.limits.size() == 1 && r39.limits.first().contains(QStringLiteral("Ambient adjustment")));
+        diag::Report r41 = hc::report(QStringLiteral("HC41"), t);
+        CHECK(has(r41, Level::Ok, QStringLiteral("steady")) && findingDetail(r41, Level::Ok).contains(QStringLiteral("not above ambient")));
+        CHECK(r41.limits.size() == 1);
+
+        t.stores["thermal-trend"] = trend(true);
+        r39 = hc::report(QStringLiteral("HC39"), t);
+        CHECK(has(r39, Level::Ok, QStringLiteral("did not rise")) && findingDetail(r39, Level::Ok).isEmpty() && r39.count(Level::Review) == 0);
+        CHECK(r39.tables.first().rows.size() == 1 && r39.tables.first().rows.first().at(5) == QStringLiteral("Above ambient"));
+        CHECK(r39.limits.isEmpty());
+        r41 = hc::report(QStringLiteral("HC41"), t);
+        CHECK(has(r41, Level::Ok, QStringLiteral("steady")) && findingDetail(r41, Level::Ok).isEmpty() && r41.limits.isEmpty());
+        CHECK(r41.tables.first().title == QStringLiteral("Weekly temperature above ambient per watt") && r41.tables.first().rows.size() == 4);
     }
     // HC28: an MCE event and the kernel line it was made from are one error.
     {

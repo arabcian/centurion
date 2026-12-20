@@ -1,6 +1,7 @@
 #include "../src/operationclaims.h"
 #include "../src/pagerefresh.h"
 #include "../src/ryzenadvanced.h"
+#include "../src/ryzenverification.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -35,6 +36,23 @@ static QJsonObject row(const QString &key, int n) {
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
+    {
+        using ryzenverification::describe;
+        const QJsonArray rows{QJsonObject{{"ccd", 0}, {"slot", 3}, {"requested", -30}, {"observed", -25}}};
+        const auto clamp = describe({{"verification", "mismatch"}, {"verification_class", "clamped"},
+                                     {"possible_clamp", true}, {"verification_rows", rows}}, false);
+        CHECK(clamp.tone == "err");
+        CHECK(clamp.summary.contains("not confirmed"));
+        CHECK(clamp.samples.size() == 1 && clamp.samples[0].contains("requested -30, observed -25"));
+        CHECK(describe({{"verification", "conflict"}, {"possible_clamp", true}}, false).summary.contains("conflict"));
+        CHECK(!describe({{"verification", "conflict"}, {"possible_clamp", true}}, false).summary.contains("clamping"));
+        CHECK(describe({{"verification", "unavailable"}}, true).tone != "ok");
+        CHECK(describe({}, true).tone != "ok");
+        CHECK(describe({{"verification", "verified"}}, false).tone != "ok");
+        CHECK(describe({{"verification", "verified"}}, true).tone == "ok");
+        CHECK(describe({{"verification_rows", QJsonArray{QJsonObject{{"ccd", 0}}}}}, false).samples.isEmpty());
+    }
+
     // Parent stack navigation must emit the same refresh as direct page navigation.
     {
         QStackedWidget parent;

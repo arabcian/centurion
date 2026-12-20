@@ -47,7 +47,7 @@ const WATCH_FAN_PCT: f64 = 15.0;
 /// A die this close to its target is "pinned" by the firmware limit.
 const PINNED_MARGIN_C: f64 = 2.0;
 /// Below this a fan reading is not a speed worth comparing.
-const MIN_FAN_RPM: f64 = 500.0;
+pub const MIN_FAN_RPM: f64 = 500.0;
 /// Fans further apart than this many points (spread = (fastest - slowest) / fastest) than in the baseline: a watch item.
 const WATCH_SPLIT_PTS: f64 = 15.0;
 /// A fan whose peak speed in the fan test is this far (percent) under its baseline peak is a warning.
@@ -445,15 +445,15 @@ pub fn fan_peak_baseline(store: &Value, key: &str) -> PeakBaseline {
 }
 
 /// Compares fan peaks with their baseline, fan by fan (by identity). `drops_pct` is how far each peak
-/// sits below its baseline (negative = faster). None when the set of fans differs or no baseline fan
+/// sits below its baseline (negative = faster). None when the set of fans differs or any baseline fan never
 /// reaches `MIN_FAN_RPM`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeakCheck { pub drops_pct: BTreeMap<String, f64>, pub warn: bool }
 
 pub fn check_fan_peaks(base: &BTreeMap<String, f64>, now: &BTreeMap<String, f64>) -> Option<PeakCheck> {
-    if base.keys().ne(now.keys()) || !base.values().any(|b| *b >= MIN_FAN_RPM) { return None; }
+    if base.keys().ne(now.keys()) || base.is_empty() || !base.values().all(|b| b.is_finite() && *b >= MIN_FAN_RPM) || !now.values().all(|b| b.is_finite() && *b >= 0.0) { return None; }
     let drops_pct: BTreeMap<String, f64> = base.iter()
-        .map(|(id, b)| (id.clone(), if *b >= MIN_FAN_RPM { (b - now[id]) / b * 100.0 } else { 0.0 })).collect();
+        .map(|(id, b)| (id.clone(), (b - now[id]) / b * 100.0)).collect();
     let warn = drops_pct.values().any(|d| *d >= FAN_PEAK_WARN_PCT);
     Some(PeakCheck { drops_pct, warn })
 }
@@ -684,6 +684,21 @@ mod tests {
         assert!(check_fan_peaks(&peaks(&[("a", 4000.0)]), &peaks(&[("a", 4000.0), ("b", 4000.0)])).is_none()); // fan set changed
         assert!(check_fan_peaks(&peaks(&[("a", 4000.0)]), &peaks(&[("b", 4000.0)])).is_none()); // another fan
         assert!(check_fan_peaks(&peaks(&[("a", 300.0)]), &peaks(&[("a", 200.0)])).is_none()); // nothing comparable
+    }
+
+    #[test]
+    fn fan_peaks_need_every_baseline_fan_at_reference_speed() {
+        // A baseline fan that never reached a valid speed makes the whole baseline unusable.
+        assert!(check_fan_peaks(&peaks(&[("a", 4000.0), ("b", 0.0)]), &peaks(&[("a", 4000.0), ("b", 4000.0)])).is_none());
+        assert!(check_fan_peaks(&peaks(&[("a", 4000.0), ("b", f64::NAN)]), &peaks(&[("a", 4000.0), ("b", 4000.0)])).is_none());
+        assert!(check_fan_peaks(&peaks(&[]), &peaks(&[])).is_none());
+        // Against a valid reference, 0 rpm now is a real 100 % drop, not "nothing comparable".
+        let c = check_fan_peaks(&peaks(&[("a", 4000.0), ("b", 4000.0)]), &peaks(&[("a", 4100.0), ("b", 0.0)])).unwrap();
+        assert!(c.warn);
+        assert!((c.drops_pct["a"] + 2.5).abs() < 1e-9 && (c.drops_pct["b"] - 100.0).abs() < 1e-9);
+        // An invalid current reading is not compared.
+        assert!(check_fan_peaks(&peaks(&[("a", 4000.0)]), &peaks(&[("a", -1.0)])).is_none());
+        assert!(check_fan_peaks(&peaks(&[("a", 4000.0)]), &peaks(&[("a", f64::NAN)])).is_none());
     }
 
     #[test]

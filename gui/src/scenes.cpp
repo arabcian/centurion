@@ -1231,11 +1231,11 @@ void SceneEngine::pollPower(bool timerTick) {
     }
     // Safety net for the event-driven suspend detector, on a tick that runs anyway.
     if (timerTick && resumeNotifier_ && resumeNotifier_->isEnabled()) resumeTick();
-    if (timerTick) catchUpSource();
     auto now = onAc();
     if (!now) {
         // Unreadable (EC busy) or no supplies: keep the last known source. If it stays unreadable for a long
         // time the attribute is probably broken for good -- then read errors count as "offline" again.
+        if (sourcePending_) { candidate_.reset(); debounce_->stop(); return; }
         if (!unknownClock_.isValid()) unknownClock_.start();
         else if (unknownClock_.elapsed() > UNKNOWN_LENIENT_MS) now = onAc(true);
         if (!now) return;
@@ -1248,7 +1248,7 @@ void SceneEngine::pollPower(bool timerTick) {
         if (std::exchange(startupPending_, false)) startupApply();
         return;
     }
-    if (*now == *ac_) { candidate_.reset(); debounce_->stop(); return; }
+    if (*now == *ac_ && !sourcePending_) { candidate_.reset(); debounce_->stop(); return; }
     // Debounce by time: the new state must hold continuously for `need` ms.
     const int need = *now ? DEBOUNCE_TO_AC_MS : DEBOUNCE_TO_BATTERY_MS;
     if (candidate_ != now) { candidate_ = now; candidateClock_.start(); debounce_->start(need); return; }
@@ -1258,6 +1258,8 @@ void SceneEngine::pollPower(bool timerTick) {
     }
     candidate_.reset();
     debounce_->stop();
+    if (*now == *ac_) { catchUpSource(); return; }
+    if (!privileged::coSearchActive() && !orphanPruneActive_ && !busy_) sourcePending_ = false;
     commitPowerChange(*now);
 }
 
@@ -1265,12 +1267,13 @@ void SceneEngine::pollPower(bool timerTick) {
 // again and apply its scene once (applyForSource keeps pause, a running game and a queued manual pick).
 void SceneEngine::catchUpSource() {
     if (!sourcePending_ || privileged::coSearchActive() || orphanPruneActive_ || busy_) return;
+    if (!auto_.enabled || auto_.paused) { sourcePending_ = false; return; }
+    // Only the normal poll/debounce path may complete the catch-up.
+    const auto now = onAc();
+    if (!now || now != ac_ || !candidateClock_.isValid()
+        || candidateClock_.elapsed() < (*now ? DEBOUNCE_TO_AC_MS : DEBOUNCE_TO_BATTERY_MS)) return;
     sourcePending_ = false;
-    if (!auto_.enabled || auto_.paused) return;
-    if (const auto now = onAc()) {
-        if (now != ac_) { ac_ = now; candidate_.reset(); debounce_->stop(); Q_EMIT powerSourceChanged(*ac_); }
-    }
-    if (ac_) applyForSource(*ac_, QStringLiteral("power source changed while blocked"));
+    applyForSource(*now, QStringLiteral("power source changed while blocked"));
 }
 
 void SceneEngine::runQueued() {
@@ -1285,7 +1288,6 @@ void SceneEngine::commitPowerChange(bool onAc) {
     ac_ = onAc;
     Q_EMIT powerSourceChanged(onAc);
     if (!auto_.enabled) return;
-    if (privileged::coSearchActive()) { if (!auto_.paused) { sourcePending_ = true; retunePoll(); } return; }
     // Paused: nothing is switched, so there is nothing to hold or to report either
     // (the flap breaker used to announce "staying on the battery scene" while paused).
     if (auto_.paused) { deferred_ = false; return; }
@@ -1368,7 +1370,7 @@ void SceneEngine::recoverGameScene(const QString &generation, bool orphan) {
         orphanPruneActive_ = false;
         recoveryDelay_.start();
         operations::notifyChanged();
-        QTimer::singleShot(0, this, &SceneEngine::catchUpSource);
+        QTimer::singleShot(0, this, [this] { pollPower(false); });
         if (!ok || !detail.isEmpty())
             Q_EMIT finished(QString(), ok, {detail.isEmpty() ? QStringLiteral("Deferred scene recovery could not run") : detail});
         if (!pending_.isEmpty() && !pendingAuto_)

@@ -107,3 +107,18 @@ private:
     qsizetype begin_=0,end_=0;
     QString selected_;
 };
+
+/// One posterior interval per value; a zero-centred axis gives a common scale.
+/// Callers paginate and supply only finite, ordered estimates.
+class ForestChart : public QWidget {
+public:
+    struct Estimate { QString label; double mean; double lo; double hi; };
+    explicit ForestChart(QWidget *parent = nullptr);
+    void setEstimates(const QVector<Estimate> &rows,double sharedScale=0.0);
+protected:
+    void paintEvent(QPaintEvent *) override;
+    QSize minimumSizeHint() const override;
+private:
+    QVector<Estimate> rows_;
+    double scale_=1.0;
+};

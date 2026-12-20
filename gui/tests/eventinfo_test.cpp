@@ -41,6 +41,17 @@ int main(int argc, char **argv) {
 
     // Storage and PCIe: the device.
     CHECK(anyContains(explain(classifyLine(QStringLiteral("nvme nvme1: I/O 12 QID 3 timeout, aborting"))).facts, "nvme1"));
+
+    // F2FS: the same lines health.rs classifies as f2fs/critical, and the same routine lines it ignores.
+    for (const char *line : {"F2FS-fs (nvme0n1p3): checkpoint failed, I/O error", "F2FS-fs (dm-0): invalid blkaddr: 1234, type: 0",
+                             "F2FS-fs (nvme0n1p3): corruption detected in node"}) {
+        const QJsonObject f = classifyLine(QString::fromLatin1(line));
+        CHECK(f.value(QStringLiteral("kind")).toString() == QStringLiteral("f2fs"));
+        CHECK(f.value(QStringLiteral("level")).toString() == QStringLiteral("critical"));
+    }
+    for (const char *line : {"F2FS-fs (nvme0n1p3): mounted with checkpoint version = 4", "F2FS-fs (nvme0n1p3): background GC started",
+                             "F2FS-fs (nvme0n1p3): error_policy=remount-ro"})
+        CHECK(classifyLine(QString::fromLatin1(line)).isEmpty());
     // The device that erred is the one after "from", not the root port that reported it.
     CHECK(anyContains(explain(classifyLine(QStringLiteral("pcieport 0000:00:1c.0: AER: Corrected error message received from 0000:02:00.0"))).facts, "0000:02:00.0"));
     CHECK(anyContains(explain(classifyLine(QStringLiteral("pcieport 0000:00:1c.0: AER: Corrected error received: 0000:00:1c.0"))).facts, "0000:00:1c.0"));

@@ -108,6 +108,7 @@ inline constexpr Entry entries[] = {
     {"f2fs.fs2.discard_idle_interval", "Storage", "F2FS 2 · Idle time before discard (s)", "storage"},
     {"zram.2_mem_limit_bytes", "Memory", "zram 2 · RAM limit (bytes)", ""},
     {"sched.ext", "Scheduler", "sched_ext scheduler", ""},
+    {"sched.ext_mode", "Scheduler", "sched_ext mode", ""},
     {"kernel.split_lock_mitigate", "Scheduler", "split_lock_mitigate", ""},
     {"kernel.watchdog", "Scheduler", "kernel.watchdog", ""},
     {"kernel.nmi_watchdog", "Scheduler", "NMI watchdog (hard-lockup detector)", ""},

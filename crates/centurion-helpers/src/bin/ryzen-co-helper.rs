@@ -213,6 +213,8 @@ fn apply(
     } else {curve::read_settled()};
     let verification = write.verify(before.as_ref(), &after);
     verification.report(&mut out);
+    // Preserve the sampled post-write comparison even when failure triggers rollback.
+    out["verification_rows"] = json!(write.verification_rows(before.as_ref(), &after));
     // A changing readback may belong to another writer. Never claim a proven
     // clamp without a firmware limit, or overwrite an external curve blindly.
     let changed = matches!((&first, &after), (Ok(a), Ok(b)) if a != b);

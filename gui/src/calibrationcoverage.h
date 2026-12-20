@@ -11,6 +11,17 @@
 #include <cmath>
 
 namespace calibrationcoverage {
+// The read-only viewer supports these two on-disk formats. Version 11 changes
+// power-objective semantics, not the row layout. Version 10 remains historical
+// raw evidence; do not interpret its power counts as current solver coverage.
+inline constexpr int firstSignatureVersion = 10;
+inline constexpr int latestSignatureVersion = 11;
+inline bool supportedSignature(const QJsonObject &sig) {
+    const auto version = sig.value("version");
+    return version.isDouble() &&
+        (version.toDouble() == firstSignatureVersion || version.toDouble() == latestSignatureVersion) &&
+        sig.value("rows").isArray() && sig.value("fingerprint").isObject();
+}
 struct Group {
     QStringList fields;
     qsizetype rows = 0;

@@ -42,13 +42,13 @@ keep a benchmark that cannot see a knob from voting on it:
 
 - **Seen or not.** A knob counts as *seen* when at least one of its values moves
   one of the objectives this goal weighs in the joint model by a Bonferroni-corrected z: with m
-  such effects (values x weighted objectives), z ≥ Φ⁻¹(1 − α/(2m)), α = 0.05 (1.96 for one
-  effect, 2.95 for a 4-value knob over 4 objectives; a fixed 2 sd gave noise 16 chances).
+  such effects (values x weighted objectives), z ≥ Φ⁻¹(1 − α/(2m)), α = 0.03 (2.17 for one
+  effect, 3.11 for a 4-value knob over 4 objectives; a fixed 2 sd gave noise 16 chances).
   Judged per objective, not on the weighted utility: a measured trade-off - latency up,
   throughput down - can sum to nothing and is still measured, not blindness. A knob seen
   in the goal's previous run stays seen down to 0.3 below the threshold (hysteresis, so the
   verdict does not flicker between runs; kept in `autotune-seen.json` beside the history).
-  On the B1 simulator this cut false "seen" among no-effect knobs from 7 % to 2 % for 2
+  On the historical B1 simulator (α = 0.05) this cut false "seen" among no-effect knobs from 7 % to 2 % for 2
   points of detection. Only
   then do measured effects replace the rule's estimates (in proportion to the
   evidence, as before). For a knob the benchmarks do not see, "measured: no
@@ -1192,3 +1192,118 @@ under crash/permission failure. Do not enable experimental flags merely
 because their code is present. `cargo test --workspace --locked`, `cargo clippy
 --workspace --all-targets --locked -- -D warnings`, the Qt6 build and the Python
 tests pass on this branch; that is not a hardware validation.
+
+
+### Read-only calibration diagnostics (AT-C2)
+
+Use `centurion-calibrate --show --json` for the machine signature analysis,
+or `centurion-calibrate --list --json` for the same proposed measurements as
+`--list` (including options such as `--only`, `--phase`, `--depth`, and
+`--budget`). Neither command starts a calibration, takes the write lock,
+installs a signature, changes settings, or requires administrator privileges.
+The existing text commands remain unchanged. The JSON output is a single object
+with integer `schema: 1` and `kind: "calibration_report"` or `"calibration_plan"`.
+Do not use the report to authorize writes.
+
+- `signature_status`: `current`, `missing`, `backup`, `damaged` or
+  `other_hardware`. A backup or incompatible/empty record is not a fresh
+  measurement; migration flags and masked legacy battery rows are reported.
+- Report `phases[]`: phase name, raw design rows/session counts, counts of finite
+  objectives, latest timestamp and selected power source. `model` is null when
+  no fit exists. Its objective records contain fitted observation count,
+  `loo_r2`, `loo_rmse`, `cover90`, `loso_r2`, `loso_cover90`,
+  `variance_scale` and its square root (`sd_multiplier`). Coverage is a fraction,
+  and unavailable statistics are null or absent, not zero.
+- `effects[]` gives setting, reference, value, phase-reference posterior
+  estimates in model log-ratio units (positive is better). The four objective
+  slots are latency, throughput, power, memory. An estimate is
+  `{mean,sd,lo90,hi90}` using the actual model posterior variance and
+  mean ± 1.64485362695 SD; null means no objective fit. These are neither
+  observed FPS changes nor ABBA confidence intervals. `seen_z`,
+  `seen_threshold`, `seen_tests` and `seen` use the shrinkage-adjusted
+  seen test for the phase at the reference, without goal-specific context
+  or historical hysteresis. Hard and soft unsafe flags are separate.
+  `effect_total` makes the per-phase 2,000 value display cap explicit.
+- `progress` in a report is descriptive for **historically observed model
+  factors**, not proof of complete coverage of today's available settings.
+  The plan contains live eligible values, excluded reasons, per-phase planned
+  stages, estimated cost, actual coverage, strategy and budget; unbounded
+  budget is null. Its estimates are not guaranteed runtime.
+- `interactions` reports up to eight credible pairs and eight triples per
+  phase (where modelled) with equal objective weights at phase reference.
+  `unsafe_sets`, `soft_unsafe`, environment weight distribution, recent
+  quality (including parasites and baseline shifts), verify and prediction
+  history are included. `baselines` is the reference-run history per session
+  and phase (`t`, `sess`, `phase`, `cx`, `src`, and `m`: metric name →
+  `[median, robust_sd]`, robust SD null when unknown), shown in the
+  Calibration tab's Baseline drift charts next to each session's quality
+  `noise`. Histories preserve their total counts and return
+  the latest 100 records with selected fields. Historical weighted effects
+  without a posterior interval are separate and capped at 2,000.
+- The Optimizations → Calibration tab loads these reports asynchronously
+  using the installed unprivileged CLI. It presents actual fitted statistics,
+  LOSO/LOO coverage bars, a paginated forest plot and recent quality,
+  interaction and verification details, plus a separately requested live
+  plan. Unknown values are explicitly marked. The original Calibration
+  Data snapshot viewer remains available for complete stored records and
+  offline format 10/11 snapshots. No automatic calibration is started.
+
+
+### Managed preset verification (AT-C4)
+
+The Calibration menu offers **Verify saved preset…** and **Verification
+results…**. A high-risk autotune Apply may also offer verification. In either
+case the preset must have an exact approved root-owned record (no omitted
+values). The authorization request is limited to the preset name, reviewed
+values and goal/weight criteria. The admin helper checks the approved record
+and snapshots its values and criteria under the run ID before registering the
+detached supervisor. The worker never follows a modified user preset or rereads
+a replacement approved file. Only predefined goals and finite bounded known
+weights are accepted; there are no free-form arguments.
+
+The GUI-managed worker uses four fixed ABBA blocks in the main idle phase,
+with no IO, scene change or fan lock; unsupported settings cannot pass. It
+shares C3's exclusive start/stop, child ownership, journal and recovery rules.
+The displayed block and phase are observations of a root receipt, not proof
+of restoration. Closing the GUI after launch registration does not request
+cancellation. A run-ID-scoped Stop requests SIGINT and waits for restoration;
+a retained journal blocks a new run. A completed negative/no-credible-gain
+measurement is not an authorized Apply. The GUI never automatically applies
+the verified settings; a separate Apply rechecks the existing exact receipt,
+boot, context and baseline authorization. No storage/device workload support
+or relaxation of the old authorization rules is introduced.
+
+`centurion-calibrate --verify-history --json` is a separate unprivileged
+read-only command (schema 1, kind `verification_history`, `signature_status`,
+`reason`, `generated_at`, `verify` with `total` and `records`). It does not
+fit models, start benchmarks or write the signature. The same historical
+records appear in `--show --json`. New verification records contain:
+- `run_id` for a managed run (null for CLI); the UI matches this ID, not just
+  the latest timestamp or preset name. If the run has no measurement record,
+  it shows that explicitly.
+- `objective_intervals` (latency, throughput, power, memory and IO-prefixed
+  objectives when present for explicit CLI IO). Each finite paired estimate
+  has `mean`, `se`, `blocks`, `ci: [lower, upper]`, and `level`. The GUI's
+  fixed-size run uses a nominal per-objective 95% Student-t confidence
+  interval, with no claim of simultaneous coverage over every objective.
+  Legacy sequential CLI runs use the same per-look alpha correction as
+  their decision rule. Missing or fewer than two complete paired blocks
+  yield null. These are model utility/log-ratio units, not FPS; a partial
+  objective estimate is not proof of a complete verification.
+- `prediction_check` with `state` (`as_predicted`, `surprise`, or
+  `incomparable`), calibrated/total changes, main phase, predicted value,
+  posterior SD, measured gain and combined SD. Comparison requires full,
+  restored, same-reference and fully modelled measurement. No prediction
+  is null. A surprise means the measured gain lies outside ±2 combined SD,
+  not a hypothesis about causality.
+- Previous `objectives` (mean / SE), `ci95`, `decision_ci`, `complete`,
+  `passed`, context, coverage and restoration fields remain readable and
+  the root authorization schema stays at version 3. The weighted decision
+  interval is distinct from each objective interval. Old records with mean
+  and SE only do not gain retroactively constructed intervals. The signature
+  retains the latest 20 verification records as before.
+
+Real hardware acceptance remains open: verify Polkit, launch and reopen,
+actual SIGINT restore/readback, AC/battery and failure recovery, including
+the previously pending C3 acceptance. Synthetic process and Qt fixtures do
+not authorize real hardware acceptance.

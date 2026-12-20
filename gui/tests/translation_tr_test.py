@@ -37,7 +37,7 @@ class TurkishCatalogueTest(unittest.TestCase):
         cls.catalog = catalogue()
 
     def test_all_optimization_help_translated_in_full(self):
-        self.assertEqual(322, len(self.rows))
+        self.assertEqual(323, len(self.rows))
         texts = self.catalog['OptimizationBackend']
         for key, _group, _name, original in self.rows:
             with self.subTest(key=key):
@@ -67,6 +67,19 @@ class TurkishCatalogueTest(unittest.TestCase):
         self.assertEqual(len(self.rows), markers.count('QT_TRANSLATE_NOOP("OptimizationLabels",'))
         self.assertIn('src/optimization_translation_sources.cpp',
                       (GUI / 'CMakeLists.txt').read_text())
+
+    def test_calibration_report_labels(self):
+        source=(GUI / 'src/calibrationreportpage.cpp').read_text()
+        texts=set(re.findall(r'\btr\(' + STR + r'\)', source))
+        self.assertGreater(len(texts), 80)
+        self.assertTrue(texts.issubset(self.catalog['CalibrationReportPage']))
+        for label in ('Calibration', 'Verify saved preset…', 'Verification results…',
+                      'Stop active calibration / verification…', 'Verifying %1: ABBA block %2/%3 · %4',
+                      'Verification completed: %1 — see Verification results; no preset applied.'):
+            self.assertIn(label, self.catalog['OptimizeTab'])
+        for label in ('Refresh verification history', 'SURPRISE — outside predicted interval',
+                      'No measurement record for run %1 yet. Older records are historical; refresh after the run ends.'):
+            self.assertIn(label, self.catalog['CalibrationReportPage'])
 
     def test_translations_nonempty_and_qt_placeholders(self):
         for context, messages in self.catalog.items():

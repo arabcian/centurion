@@ -49,6 +49,19 @@ const DRIFT_SD: f64 = 0.06;
 const OU_TAU: f64 = 150.0;
 /// Risk aversion of decisions: gain must exceed the margin by this many posterior sds.
 pub const RISK_Z: f64 = 0.5;
+/// Conservative extra risk, in posterior SD units, from independent, held-out
+/// confirmation errors (prediction minus observation, divided by total check SD).
+/// Winsorise outliers, require sustained optimism, and shrink the lower confidence
+/// estimate; never loosen the ordinary decision margin or add more than 0.50 SD.
+pub fn optimism_penalty(errors: &[f64]) -> Option<f64> {
+    let z: Vec<f64> = errors.iter().copied().filter(|x| x.is_finite()).map(|x| x.clamp(-3.0, 3.0)).collect();
+    if z.len() < 6 { return None; }
+    let n = z.len() as f64;
+    let mean = z.iter().sum::<f64>() / n;
+    let se = (z.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt();
+    let lower = mean - 2.0 * se;
+    (mean > 0.5 && lower > 0.0).then(|| (lower * n / (n + 6.0)).min(0.50))
+}
 /// Steps (values) per knob that the coefficient keys can address.
 const MAX_STEPS: usize = 60;
 /// Rows one fit uses at most (highest weight first): the Cholesky factor is O(n^3).
@@ -60,6 +73,7 @@ const NC: usize = 5;
 /// the die temperature: a run that starts 8 °C warmer than its neighbours reads a few percent worse
 /// whatever its knobs do. Wide on purpose: the data decide how much of it is real.
 const TEMP_SD: f64 = 0.01;
+const BUDGET_SD: f64 = 0.10; // log-objective prior per unit of centered power budget
 /// Version of the model code: part of every kept fit's key (`input_hash`), with the constants above.
 /// Bump it whenever a change alters what a fit of the same rows is - the kernel, the nuisance terms,
 /// the outlier reweighting, the `var_scale` formula, the screening - so fits kept by an older build
@@ -70,7 +84,7 @@ const TEMP_SD: f64 = 0.01;
 /// 5 = shared immutable feature/kernel matrices and optional progressive validation.
 /// 6 = rows of signature format 11 (power objective of one power source only; older battery
 ///     idle/load power objectives masked): fits kept from older inputs are not read back.
-pub const MODEL_VERSION: u32 = 6;
+pub const MODEL_VERSION: u32 = 7;
 /// Sessions the leave-one-session-out check leaves out in turn (the newest; bounds its cost).
 const LOSO_SESSIONS: usize = 8;
 
@@ -388,7 +402,7 @@ impl Hyper {
 /// session (0..1), wall-clock time (s), weight, the measured value and the start-temperature
 /// deviation `tc` (°C from the session's typical start, same heat state; 0 = unknown).
 #[derive(Clone, Debug)]
-pub struct Obs { pub x: PCfg, pub sess: usize, pub pos: f64, pub t: f64, pub w: f64, pub y: f64, pub tc: f64 }
+pub struct Obs { pub x: PCfg, pub sess: usize, pub pos: f64, pub t: f64, pub w: f64, pub y: f64, pub tc: f64, pub budget: f64 }
 
 #[derive(Clone, Debug)]
 pub struct Fit {
@@ -790,19 +804,19 @@ pub fn refit(space: Arc<Space>, obs: &[Obs], meta: &FitMeta) -> Option<Fit> {
 /// immutable observation design. The global cache holds at most one phase's
 /// packed lower triangles (at most 37 MiB); no response or fit-specific data is cached.
 struct KernelParts { kc: Vec<Option<Vec<f64>>>, kn: Vec<f64>, ko: Vec<f64>, kt: Vec<f64>, temp: bool }
-type KernelShape = (PCfg, usize, u64, u64, u64);
+type KernelShape = (PCfg, usize, u64, u64, u64, u64);
 struct KernelCache {
     space: std::sync::Weak<Space>, shape: Vec<KernelShape>, parts: Arc<KernelParts>,
 }
 
 fn kernel_shape(obs: &[Obs]) -> Vec<KernelShape> {
-    obs.iter().map(|o| (o.x.clone(), o.sess, o.pos.to_bits(), o.t.to_bits(), o.tc.to_bits())).collect()
+    obs.iter().map(|o| (o.x.clone(), o.sess, o.pos.to_bits(), o.t.to_bits(), o.tc.to_bits(), o.budget.to_bits())).collect()
 }
 
 /// `shape == kernel_shape(obs)` without building (cloning) the observations' shape.
 fn same_shape(shape: &[KernelShape], obs: &[Obs]) -> bool {
-    shape.len() == obs.len() && shape.iter().zip(obs).all(|((x, sess, pos, t, tc), o)| {
-        *sess == o.sess && *pos == o.pos.to_bits() && *t == o.t.to_bits() && *tc == o.tc.to_bits() && *x == o.x
+    shape.len() == obs.len() && shape.iter().zip(obs).all(|((x, sess, pos, t, tc, budget), o)| {
+        *sess == o.sess && *pos == o.pos.to_bits() && *t == o.t.to_bits() && *tc == o.tc.to_bits() && *budget == o.budget.to_bits() && *x == o.x
     })
 }
 
@@ -896,6 +910,9 @@ fn fit_core(space: Arc<Space>, obs: &[Obs], init: Option<Hyper>, passes: usize, 
             let row = &mut row[..=i];
             for (a, (x, y)) in row.iter_mut().zip(kn[lo..hi].iter().zip(&ko[lo..hi])) { *a = d2 * x + o2 * y; }
             if temp { for (a, b) in row.iter_mut().zip(&kt[lo..hi]) { *a += t2 * b; } }
+            // Separate rank-one nuisance covariance. No extra packed matrix and no
+            // budget term in predictions of knob effects at the reference state.
+            if obs[i].budget != 0.0 { for (j, a) in row.iter_mut().enumerate() { *a += BUDGET_SD*BUDGET_SD*obs[i].budget*obs[j].budget; } }
             for c in 0..NC { if let Some(m) = &kc[c] { if s[c] != 0.0 { for (a, b) in row.iter_mut().zip(&m[lo..hi]) { *a += s[c] * b; } } } }
             row[i] += h.sigma * h.sigma / w[i];
         });
@@ -1164,7 +1181,7 @@ impl Fit {
 // ── phases, per-objective fits, joint prediction ─────────────────────────────
 
 #[derive(Clone, Debug, Default)]
-pub struct Row { pub cfg: Cfg, pub y: [f64; 4], pub w: f64, pub sess: u64, pub pos: f64, pub t: f64, pub tc: f64 }
+pub struct Row { pub cfg: Cfg, pub y: [f64; 4], pub w: f64, pub sess: u64, pub pos: f64, pub t: f64, pub tc: f64, pub budget: f64 }
 
 /// Screening hyperparameters per objective (latency, throughput, power, footprint; None = none kept
 /// or the objective was not measured).
@@ -1241,8 +1258,9 @@ impl PhaseSet {
             let y = yv(r);
             if y.is_nan() { return None; }
             let tc = if r.tc.is_finite() { r.tc.clamp(-25.0, 25.0) } else { 0.0 };
+            let budget = if r.budget.is_finite(){r.budget.clamp(-2.0,2.0)}else{0.0};
             let w = r.w * factor.get(&r.sess).copied().unwrap_or(1.0);
-            Some(Obs { x: self.space.parse(&r.cfg, true)?, sess: *session_index.get(&r.sess)?, pos: r.pos, t: r.t, w, y, tc })
+            Some(Obs { x: self.space.parse(&r.cfg, true)?, sess: *session_index.get(&r.sess)?, pos: r.pos, t: r.t, w, y, tc, budget })
         }).collect()
     }
     /// One objective on its own (rows that did not measure it are left out).
@@ -1323,7 +1341,7 @@ pub fn input_hash(factors: &[Factor], rows: &[Row], inits: &[Option<Hyper>]) -> 
 /// What a fit depends on besides its input: the model code's version and its fixed constants.
 fn model_stamp() -> Vec<u8> {
     let mut v: Vec<u8> = MODEL_VERSION.to_le_bytes().to_vec();
-    for x in [DRIFT_SD, OU_TAU, TEMP_SD, RISK_Z] { v.extend_from_slice(&x.to_bits().to_le_bytes()); }
+    for x in [DRIFT_SD, OU_TAU, TEMP_SD, BUDGET_SD, RISK_Z] { v.extend_from_slice(&x.to_bits().to_le_bytes()); }
     v.extend_from_slice(&(fit_row_cap() as u32).to_le_bytes());
     v.push(feature_flag("CENTURION_GP_COARSE") as u8);
     v.push(feature_flag("CENTURION_FIT_CORESET") as u8);
@@ -1339,7 +1357,7 @@ fn input_hash_at(stamp: &[u8], factors: &[Factor], rows: &[Row], inits: &[Option
     for r in rows {
         for (k, v) in &r.cfg { put(k.as_bytes()); put(v.as_bytes()); }
         let mut n: Vec<u8> = Vec::with_capacity(72);
-        for x in r.y.iter().chain([r.w, r.pos, r.t, r.tc].iter()) { n.extend_from_slice(&x.to_bits().to_le_bytes()); }
+        for x in r.y.iter().chain([r.w, r.pos, r.t, r.tc, r.budget].iter()) { n.extend_from_slice(&x.to_bits().to_le_bytes()); }
         n.extend_from_slice(&r.sess.to_le_bytes());
         put(&n);
     }
@@ -1622,6 +1640,31 @@ impl Joint {
         }
         any.then_some((mu, var))
     }
+    /// Evidence-only contrast with bounded correction for shrinkage. Under the
+    /// Gaussian model posterior precision = prior precision + data precision.
+    /// For a scalar contrast the likelihood estimate is mu/information, with
+    /// variance V/information, where information = 1 - V_raw/V_prior.
+    /// Keep calibration of the variance and limit the correction to at most 2x
+    /// in variance/mean (no unbounded extrapolation with weak observations).
+    /// Predictions, risk checks and the normal posterior remain unchanged.
+    pub fn eval_seen_obj(&self, a: &[(String,String)], b: &[(String,String)], o:usize)->Option<(f64,f64)>{
+        let (mut mu,mut var,mut any)=(0.0,0.0,false);
+        for w in 0..4 {
+            let Some(m)=self.model(w) else{continue;};
+            if m.wts[o]==0.0{continue;}
+            let Some(fit)=m.fits[o].as_deref() else{continue;};
+            let f=sub(&self.feats(a,w),&self.feats(b,w));
+            let post=fit.var(&f);
+            let prior=fit.prior(&f,&f)*fit.var_scale;
+            let info=if prior.is_finite() && prior>0.0 && post.is_finite() && post>=0.0 {
+                (1.0-post/prior).clamp(0.5,1.0)
+            }else{1.0};
+            mu+=fit.mean(&f)/info;
+            var+=post/info;
+            any=true;
+        }
+        any.then_some((mu,var))
+    }
     fn pair_strength(&self) -> HashMap<(String, String), f64> {
         let mut out = HashMap::new();
         for w in 0..4 { if let Some(m) = self.model(w) { for (k, s) in m.pair_strength() { *out.entry(k).or_insert(0.0) += s; } } }
@@ -1813,6 +1856,31 @@ impl<'a> Problem<'a> {
             let Some(w) = worst else { break };
             sel[w.0] = 0;
             dropped.push(w);
+        }
+        dropped
+    }
+    /// Additional, one-way guard for selections subject to historical optimism.
+    /// Run after the ordinary prune/unsafe repair. A zero extra risk is an exact
+    /// no-op, and a removal that creates a known unsafe configuration is refused.
+    /// The caller exempts independently justified rule choices.
+    pub fn prune_optimism(&self, sel: &mut [usize], margin: f64, extra: impl Fn(usize, usize) -> f64) -> Vec<(usize, f64, f64)> {
+        let mut dropped = Vec::new();
+        loop {
+            let worst = self.marginals(sel).into_iter().filter_map(|(i, m, sd)| {
+                let penalty = extra(i, sel[i]);
+                // Do not let whole-optimum history veto a marginal with >=90%
+                // posterior probability of a positive cost-adjusted effect.
+                if !penalty.is_finite() || penalty <= 0.0 || sd <= 0.0 || m >= 1.28 * sd { return None; }
+                let lower = m - (RISK_Z + penalty) * sd;
+                if lower >= margin || !lower.is_finite() { return None; }
+                let mut trial = sel.to_vec();
+                trial[i] = 0;
+                if self.violates(&self.cfg(&trial)) { return None; }
+                Some((i, m, sd, lower))
+            }).min_by(|a, b| a.3.total_cmp(&b.3));
+            let Some((i, m, sd, _)) = worst else { break };
+            sel[i] = 0;
+            dropped.push((i, m, sd));
         }
         dropped
     }
@@ -2051,6 +2119,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn optimism_requires_independent_consistent_errors_and_is_bounded() {
+        assert!(optimism_penalty(&[2.0; 5]).is_none());
+        assert!(optimism_penalty(&[-2.0; 20]).is_none());
+        assert!(optimism_penalty(&[-1.0, 1.0, -1.0, 1.0, -1.0, 1.0]).is_none());
+        assert!(optimism_penalty(&[0.0, 0.0, 0.0, 0.0, 0.0, 1000.0]).is_none());
+        assert!(optimism_penalty(&[1.0, 1.0, f64::NAN, 1.0, 1.0, 1.0]).is_none());
+        assert_eq!(optimism_penalty(&[2.0; 20]), Some(0.50));
+        assert!((optimism_penalty(&[0.6; 6]).unwrap() - 0.3).abs() < 1e-12);
+    }
+
+    #[test]
+    fn optimism_prune_is_one_way_and_protects_strong_or_exempt_choices() {
+        let fs = vec![fac("vm.a", "0", &["1"])];
+        let mut rng = Rng::new(14);
+        let mut d = design(&fs, 28, &mut rng, &Mix::lean(), &[]);
+        for _ in 0..10 { d.push(Vec::new()); }
+        let rows = rows_of(&d, |cf| if cf.is_empty() { 0.0 } else { 0.08 }, &mut rng, 0.02);
+        let j = joint_of(PhaseSet::build(fs, rows).unwrap().fit([1.0, 0.0, 0.0, 0.0]).unwrap());
+        let (mu, var) = j.eval_diff(&[c("vm.a", "1")], &[]);
+        let sd = var.sqrt();
+        assert!(sd > 0.0);
+        // Controlled borderline net marginal: use candidate cost to place it at 1.1 SD.
+        let mk = |z: f64| Problem::new(&j, vec!["vm.a".into()], vec![vec![("0".into(), 0.0), ("1".into(), z * sd - mu)]], vec![], RISK_Z, 0.55 * sd, vec![]);
+        let p = mk(1.1);
+        let mut sel = vec![1];
+        assert!(p.prune(&mut sel, RISK_Z, p.margin).is_empty());
+        assert!(p.prune_optimism(&mut sel, p.margin, |_, _| 0.0).is_empty());
+        assert_eq!(sel, vec![1]);
+        assert_eq!(p.prune_optimism(&mut sel, p.margin, |_, _| 0.5).len(), 1);
+        assert_eq!(sel, vec![0]);
+        let strong = mk(2.0);
+        let mut sel = vec![1];
+        assert!(strong.prune_optimism(&mut sel, 1.4 * sd, |_, _| 0.5).is_empty());
+        assert_eq!(sel, vec![1]);
+    }
+
+    #[test]
     fn cache_evicts_by_bytes_and_preserves_an_existing_entry() {
         let mut shard = CacheShard::default();
         let limit = 256;
@@ -2072,7 +2177,7 @@ mod tests {
         // All values are artificial; never touches hardware or privileged helpers.
         let s = Arc::new(Space::new(vec![Factor { key: "test.k".into(), reference: "0".into(), values: vec!["1".into()] }], None, 1));
         let x = s.parse(&[("test.k".into(), "1".into())], true).unwrap();
-        let mut v = (0..6).map(|i| Obs { x: x.clone(), sess: i / 3, pos: i as f64 / 6.0, t: i as f64, w: 1.0, y: 0.0, tc: 0.0 }).collect::<Vec<_>>();
+        let mut v = (0..6).map(|i| Obs { x: x.clone(), sess: i / 3, pos: i as f64 / 6.0, t: i as f64, w: 1.0, y: 0.0, tc: 0.0, budget: 0.0 }).collect::<Vec<_>>();
         // The cache itself is opt-in and process-global (other tests may replace its entry), so the
         // test checks its key: what may hit it (a changed response) and what must miss (session, temperature).
         let key0 = kernel_shape(&v);
@@ -2096,7 +2201,7 @@ mod tests {
         let s = space();
         let x1 = s.parse(&[("test.k".into(), "1".into())], true).unwrap();
         let x2 = s.parse(&[("test.k".into(), "2".into())], true).unwrap();
-        let v: Vec<Obs> = (0..8).map(|i| Obs { x: x1.clone(), sess: i / 4, pos: i as f64 / 8.0, t: i as f64, w: 1.0, y: i as f64, tc: 0.0 }).collect();
+        let v: Vec<Obs> = (0..8).map(|i| Obs { x: x1.clone(), sess: i / 4, pos: i as f64 / 8.0, t: i as f64, w: 1.0, y: i as f64, tc: 0.0, budget: 0.0 }).collect();
         // Flag off: nothing is kept.
         assert!(!Arc::ptr_eq(&kernel_parts_in(&s, &v, None), &kernel_parts_in(&s, &v, None)));
         let cache = std::sync::Mutex::new(None);
@@ -2105,8 +2210,8 @@ mod tests {
         same[3].y = -1.0; same[3].w = 9.0;  // response and weight are not part of the kernels
         assert!(same_shape(&kernel_shape(&v), &same));
         assert!(Arc::ptr_eq(&a, &kernel_parts_in(&s, &same, Some(&cache))));
-        let changes: [fn(&mut Obs, &PCfg); 5] = [|o, x2| o.x = x2.clone(), |o, _| o.sess += 1, |o, _| o.pos = -0.0,
-                                                 |o, _| o.t += 1e-9, |o, _| o.tc = 1.0];
+        let changes: [fn(&mut Obs, &PCfg); 6] = [|o, x2| o.x = x2.clone(), |o, _| o.sess += 1, |o, _| o.pos = -0.0,
+                                                 |o, _| o.t += 1e-9, |o, _| o.tc = 1.0, |o,_|o.budget=0.5];
         for (k, change) in changes.iter().enumerate() {
             let mut other = v.clone();
             change(&mut other[k], &x2);
@@ -2187,7 +2292,7 @@ mod tests {
         let a: Vec<f64> = (0..n * n).map(|_| rng.unit() - 0.5).collect();
         let kf: Vec<f64> = (0..n * n).map(|ij| { let (i, j) = (ij / n, ij % n); (0..n).map(|q| a[i * n + q] * a[j * n + q]).sum::<f64>() + if i == j { 1.0 } else { 0.0 } }).collect();
         let y: Vec<f64> = (0..n).map(|_| rng.unit() - 0.5).collect();
-        let obs: Vec<Obs> = (0..n).map(|i| Obs { x: PCfg::default(), sess: i / 3, pos: 0.5, t: i as f64, w: 1.0, y: y[i], tc: 0.0 }).collect();
+        let obs: Vec<Obs> = (0..n).map(|i| Obs { x: PCfg::default(), sess: i / 3, pos: 0.5, t: i as f64, w: 1.0, y: y[i], tc: 0.0, budget: 0.0 }).collect();
         let mut l = kf.clone();
         assert!(chol(&mut l, n));
         let mut alpha = y.clone();
@@ -2309,7 +2414,7 @@ mod tests {
     fn rows_of(design: &[Cfg], truth: impl Fn(&Cfg) -> f64, rng: &mut Rng, sd: f64) -> Vec<Row> {
         design.iter().enumerate().map(|(i, cfg)| Row {
             cfg: cfg.clone(), y: [truth(cfg) + ((rng.unit() + rng.unit() + rng.unit()) - 1.5) * sd, f64::NAN, f64::NAN, f64::NAN],
-            w: 1.0, sess: 1, pos: i as f64 / design.len() as f64, t: i as f64 * 5.0, tc: 0.0 }).collect()
+            w: 1.0, sess: 1, pos: i as f64 / design.len() as f64, t: i as f64 * 5.0, tc: 0.0, budget: 0.0 }).collect()
     }
     fn joint_of(m: Model) -> Joint { Joint::new(Some(m), None, None, 0.5) }
 
@@ -2372,12 +2477,12 @@ mod tests {
     fn kept_fit_key_carries_the_model_version_and_constants() {
         let factors = vec![fac("vm.a", "0", &["1"])];
         let rows: Vec<Row> = (0..8).map(|i| Row { cfg: if i % 2 == 0 { vec![c("vm.a", "1")] } else { Vec::new() }, y: [0.01 * i as f64, f64::NAN, f64::NAN, f64::NAN],
-                                                  w: 1.0, sess: 1, pos: 0.1 * i as f64, t: i as f64, tc: 0.0 }).collect();
+                                                  w: 1.0, sess: 1, pos: 0.1 * i as f64, t: i as f64, tc: 0.0, budget: 0.0 }).collect();
         let now = input_hash(&factors, &rows, &[None]);
         assert_eq!(now, input_hash_at(&model_stamp(), &factors, &rows, &[None]));
         let mut older = model_stamp(); older[..4].copy_from_slice(&(MODEL_VERSION - 1).to_le_bytes());
         assert_ne!(now, input_hash_at(&older, &factors, &rows, &[None]), "another model version");
-        for at in 0..4 {
+        for at in 0..5 {
             let mut st = model_stamp();
             let o = 4 + 8 * at;
             let x = f64::from_bits(u64::from_le_bytes(st[o..o + 8].try_into().unwrap()));
@@ -2387,6 +2492,31 @@ mod tests {
         // Before the stamp a fit of the old code read back under the new one.
         let no_stamp = input_hash_at(&[], &factors, &rows, &[None]);
         assert_ne!(now, no_stamp);
+    }
+
+    #[test]
+    fn observed_budget_reduces_confounded_knob_bias() {
+        let fs=vec![fac("vm.a","0",&["1"])];
+        let rows:Vec<Row>=(0..60).map(|i|{
+            let on=i%2==1;
+            let budget=(if on{0.5}else{0.0})+(i/2%10) as f64*0.05;
+            let y=if on{0.04}else{0.0};
+            Row {cfg:if on{vec![c("vm.a","1")]}else{vec![]},y:[y-0.12*budget,f64::NAN,f64::NAN,f64::NAN],
+                w:1.0,sess:1,pos:i as f64/60.0,t:i as f64*5.0,tc:0.0,budget}
+        }).collect();
+        let space=Arc::new(Space::new(fs.clone(),None,1));
+        let set=PhaseSet{space:space.clone(),rows:rows.clone(),screen:[None;4]};
+        let estimate=|set:&PhaseSet| {
+            let f=fit(space.clone(),&set.obs(Some(0)),Some(Hyper::START),1).unwrap();
+            f.mean(&Func::of(space.parse(&[c("vm.a","1")],false).unwrap()))
+                - f.mean(&Func::of(space.parse(&[],false).unwrap()))
+        };
+        let corrected=estimate(&set);
+        let mut absent=set;for row in &mut absent.rows{row.budget=0.0;}
+        let naive=estimate(&absent);
+        eprintln!("budget bias: corrected={:.5}, naive={:.5}",(corrected-0.04).abs(),(naive-0.04).abs());
+        assert!((corrected-0.04).abs()<(naive-0.04).abs(),"corrected={corrected}, naive={naive}");
+        assert_ne!(input_hash(&fs,&rows,&[None]),input_hash(&fs,&absent.rows,&[None]));
     }
 
     /// Heredity follows what a knob does to each objective: a knob that trades latency for throughput
@@ -2404,7 +2534,7 @@ mod tests {
             let mut n = || ((rng.unit() + rng.unit() + rng.unit()) - 1.5) * 0.02;
             let lat = if on("vm.trade") { 0.10 } else { 0.0 } + if on("vm.lat") { 0.10 } else { 0.0 } + n();
             let thr = if on("vm.trade") { -0.10 } else { 0.0 } + n();
-            Row { cfg: cf.clone(), y: [lat, thr, f64::NAN, f64::NAN], w: 1.0, sess: 1, pos: i as f64 / d.len() as f64, t: i as f64 * 5.0, tc: 0.0 }
+            Row { cfg: cf.clone(), y: [lat, thr, f64::NAN, f64::NAN], w: 1.0, sess: 1, pos: i as f64 / d.len() as f64, t: i as f64 * 5.0, tc: 0.0, budget: 0.0 }
         }).collect();
         let set = PhaseSet::build(fs.clone(), rows.clone()).unwrap();
         let h = &set.space.heredity;
@@ -2651,7 +2781,7 @@ mod tests {
             let on = |k: &str| c.iter().any(|(x, _)| x == k);
             let mut n = || (rng.unit() - 0.5) * 0.02;
             Row { cfg: c.clone(), y: [if on("cpu.a") { 0.10 } else { 0.0 } + n(), if on("cpu.a") { -0.10 } else { 0.0 } + if on("ctx.heat") { -0.05 } else { 0.0 } + n(), f64::NAN, f64::NAN],
-                  w: 1.0, sess: 1, pos: i as f64 / d.len() as f64, t: i as f64 * 7.0, tc: 0.0 }
+                  w: 1.0, sess: 1, pos: i as f64 / d.len() as f64, t: i as f64 * 7.0, tc: 0.0, budget: 0.0 }
         }).collect();
         let m = PhaseSet::build(fs, rows).unwrap().fit([1.0, 1.0, 0.0, 0.0]).unwrap();
         let mut j = joint_of(m);
@@ -2660,6 +2790,12 @@ mod tests {
         let (mu, var) = j.eval_diff(&a, &[]);
         let (ml, vl) = j.eval_diff_obj(&a, &[], 0).unwrap();
         assert!(mu.abs() < 2.0 * var.sqrt() && ml > 5.0 * vl.sqrt(), "{mu} {var} {ml} {vl}");
+        let (em,ev)=j.eval_seen_obj(&a,&[],0).unwrap();
+        assert!(em>=ml && em<=2.0*ml+1e-12 && ev>=vl && ev<=2.0*vl+1e-12);
+        assert!((em/ml-ev/vl).abs()<1e-9, "coherent mean and variance correction");
+        assert_eq!(j.eval_diff_obj(&a,&[],0),Some((ml,vl)), "posterior unchanged");
+        assert!(j.eval_seen_obj(&a,&[],2).is_none(), "missing objective stays missing");
+        assert_eq!(j.eval_seen_obj(&a,&a,0),Some((0.0,0.0)));
         j.ctxs = vec![(0.5, Vec::new()), (0.5, vec![c("ctx.heat", "hot")])];
         let keys = vec!["cpu.a".to_string(), "cpu.b".to_string()];
         let cands = vec![vec![("0".to_string(), 0.0), ("1".to_string(), -0.02)]; 2];
@@ -2681,7 +2817,7 @@ mod tests {
             let on = |k: &str| c.iter().any(|(x, _)| x == k);
             let mut n = || (rng.unit() - 0.5) * 0.02;
             Row { cfg: c.clone(), y: [if on("cpu.a") { 0.10 } else { 0.0 } + if on("cpu.b") && on("ctx.heat") { -0.04 } else { 0.0 } + n(), n(), f64::NAN, f64::NAN],
-                  w: 1.0, sess: 1, pos: i as f64 / d.len() as f64, t: i as f64 * 7.0, tc: 0.0 }
+                  w: 1.0, sess: 1, pos: i as f64 / d.len() as f64, t: i as f64 * 7.0, tc: 0.0, budget: 0.0 }
         }).collect();
         let m = PhaseSet::build(fs, rows).unwrap().fit([1.0, 1.0, 0.0, 0.0]).unwrap();
         let mut j = joint_of(m);
@@ -2780,7 +2916,7 @@ mod tests {
         let obs: Vec<Obs> = (0..600).map(|i| Obs {
             x: if i % 3 == 0 { PCfg::default() } else { PCfg(vec![(0, vec![(0, 1.0)])]) },
             sess: i % 8, pos: i as f64 / 600.0, t: i as f64,
-            w: 1.0 + (i % 7) as f64 / 10.0, y: 0.01 * i as f64, tc: 0.0,
+            w: 1.0 + (i % 7) as f64 / 10.0, y: 0.01 * i as f64, tc: 0.0, budget: 0.0,
         }).collect();
         let first = coarse_observations(&obs, 80);
         let second = coarse_observations(&obs, 80);
@@ -2805,7 +2941,7 @@ mod tests {
             let mut rng = Rng::new(9);
             let d = design(&factors, n, &mut rng, &mix, &[]);
             let rows: Vec<Row> = d.iter().enumerate().map(|(i, c)| Row { cfg: c.clone(), y: [rng.unit() * 0.1, rng.unit() * 0.1, f64::NAN, 0.0], w: 1.0,
-                sess: (i / 200) as u64, pos: (i % 200) as f64 / 200.0, t: i as f64 * 6.0, tc: 0.0 }).collect();
+                sess: (i / 200) as u64, pos: (i % 200) as f64 / 200.0, t: i as f64 * 6.0, tc: 0.0, budget: 0.0 }).collect();
             let t = std::time::Instant::now();
             let ps = PhaseSet::build(factors.clone(), rows).unwrap();
             let t1 = t.elapsed();

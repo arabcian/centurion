@@ -137,7 +137,11 @@ a machine freeze, kernel failure or loss of driver access. Never run competing
 tuners during a trial. Rollback restores only values that are still the
 baseline, the trial target or a partial or clamped step between them. A value
 another tool changed is reported as a conflict and left in place. Unreadable
-settings still trigger best-effort recovery. There is no atomic
+settings are retried twice (50 ms and 100 ms delays); if still unreadable,
+no rollback write is performed. Legacy trials without a target can only
+verify an already-restored baseline. Unverified rollback retains the journal
+and boot guard for manual retry or restart. CPU stock CO reset stays available.
+There is no atomic
 compare-and-swap against external writers.
 
 Use simulated devices for regression testing. Test stale snapshots, partial
@@ -170,6 +174,10 @@ startup window. Recovery never replays a previous boot's SMU parameters.
 
 Three stable intermediate observations indicate a possible clamp. A changing
 readback or an independent writer can be ambiguous without firmware attribution.
+The CO operation log distinguishes command acknowledgement from verified readback,
+shows requested and sampled per-slot offsets before any rollback, and labels
+possible firmware clamping as an inference, not a confirmed cause. Unknown or
+conflicting readback is never shown as verified. Rollback results remain separate.
 Scene writers share the per-user scene lease through publication. Individual
 hardware operations still take their own locks. External programs, unrelated
 hardware clients and commands started by a scene cannot be rolled back atomically.

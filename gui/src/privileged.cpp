@@ -62,6 +62,7 @@ bool coSearchBlocks(const QString &helper, const QJsonObject &request) {
     }
     if (helper == QLatin1String("sysadmin-config-helper"))
         return op == QLatin1String("module") || op == QLatin1String("testing_write");
+    if (helper == QLatin1String("tune-admin-helper") && (op == QLatin1String("calibrate_now") || op == QLatin1String("verify_now"))) return true;
     if (helper == QLatin1String("tune-helper") || helper == QLatin1String("tune-profile-helper")) {
         if (op == QLatin1String("apply") || op == QLatin1String("restore_keys")) {
             QStringList keys = request.value("values").toObject().keys();

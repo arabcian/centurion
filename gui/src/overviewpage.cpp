@@ -415,6 +415,7 @@ void OverviewPage::onReply(const QJsonObject &r) {
         summary_->setStyleSheet(QStringLiteral("color:%1").arg(theme::WARN));
         if (checkedAt_.isEmpty()) counts_->clear();
         advice_->hide();
+        if (!shown_.isEmpty() && !cardsStale_) rebuildCards(shown_);  // each card says it was not updated
         return;
     }
     checkedAt_ = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm"));
@@ -472,7 +473,7 @@ void OverviewPage::updateCards() {
         worst_ = std::max(worst_, seen ? int(kOk) : level);
         cards.append(card);
     }
-    if (cards != shown_) {
+    if (cards != shown_ || cardsStale_ != stale_) {
         shown_ = cards;
         rebuildCards(cards);
     }
@@ -544,6 +545,7 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
     }
     cards_.clear();
     columns_ = 0;
+    cardsStale_ = stale_;
     QList<QJsonObject> sorted;
     for (const QJsonValue &v : cards) {
         const auto card = v.toObject();
@@ -591,6 +593,14 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         tag->setWordWrap(true);
         head->addWidget(tag);
         col->addLayout(head);
+        if (stale_ && !checkedAt_.isEmpty()) {
+            // The last reading failed: the summary says so, and so does every card, open or closed.
+            auto *old = new QLabel(tr("Not updated · result from %1").arg(checkedAt_));
+            old->setObjectName(QStringLiteral("healthCardStale"));
+            old->setWordWrap(true);
+            theme::setLiveSheet(old, [] { return QStringLiteral("color:%1").arg(theme::WARN); });
+            col->addWidget(old);
+        }
         auto *detail = new QWidget;
         auto *detailLayout = new QVBoxLayout(detail);
         detailLayout->setContentsMargins(0, 0, 0, 0);

@@ -863,3 +863,55 @@ void DayBars::contextMenuEvent(QContextMenuEvent *e) {
                 kind = snapshot.at(dayIndex).kinds.cbegin();
         });
 }
+
+ForestChart::ForestChart(QWidget *parent) : QWidget(parent) {
+    setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Minimum);
+}
+void ForestChart::setEstimates(const QVector<Estimate> &rows,double sharedScale) {
+    rows_.clear();
+    for(const auto &r:rows) {
+        if(std::isfinite(r.mean) && std::isfinite(r.lo) && std::isfinite(r.hi) && r.lo<=r.mean && r.mean<=r.hi)
+            rows_.push_back(r);
+        if(rows_.size()>=20) break; // bounded painting, page navigation is outside the widget
+    }
+    scale_=std::isfinite(sharedScale)&&sharedScale>0.0?sharedScale:0.0;
+    QStringList description;
+    for(const auto &r:rows_){
+        scale_=std::max({scale_,std::abs(r.lo),std::abs(r.hi)});
+        description<<QStringLiteral("%1: %2 [%3, %4]").arg(r.label,QString::number(r.mean,'g',5),QString::number(r.lo,'g',5),QString::number(r.hi,'g',5));
+    }
+    if(scale_==0.0)scale_=1.0;
+    setAccessibleDescription(description.join(QStringLiteral("; ")));
+    setMinimumHeight(minimumSizeHint().height());
+    updateGeometry(); update();
+}
+QSize ForestChart::minimumSizeHint() const {
+    return {280, std::max(72,int(rows_.size())*barRowHeight(fontMetrics())+30)};
+}
+void ForestChart::paintEvent(QPaintEvent *) {
+    QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
+    const auto fm=fontMetrics();
+    const int rowH=barRowHeight(fm), textW=std::max(80,width()/2-16);
+    const double left=textW+12,right=width()-12,center=(left+right)/2;
+    if(rows_.isEmpty() || right<=left) return;
+    const double scale=scale_;
+    const auto x=[&](double v){return center+(v/scale)*(right-left)/2.0;};
+    p.setPen(QPen(palette().color(QPalette::Mid),1,Qt::DashLine));
+    p.drawLine(QPointF(center,2),QPointF(center,rows_.size()*rowH));
+    int i=0;
+    for(const auto &r:rows_) {
+        const double y=i*rowH+rowH/2.0;
+        p.setPen(palette().color(QPalette::Text));
+        p.drawText(QRectF(4,i*rowH,textW-4,rowH),Qt::AlignVCenter,fm.elidedText(r.label,Qt::ElideRight,textW-4));
+        p.setPen(QPen(palette().color(QPalette::Text),1.5));
+        p.drawLine(QPointF(x(r.lo),y),QPointF(x(r.hi),y));
+        for(double v:{r.lo,r.hi})p.drawLine(QPointF(x(v),y-3),QPointF(x(v),y+3));
+        p.setBrush(palette().color(QPalette::Highlight)); p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(x(r.mean),y),3.5,3.5); ++i;
+    }
+    p.setPen(palette().color(QPalette::Text));
+    const int top=rows_.size()*rowH+2;
+    p.drawText(QRectF(left,top,(right-left)/2,24),Qt::AlignLeft|Qt::AlignVCenter,QString::number(-scale,'g',3));
+    p.drawText(QRectF(center-20,top,40,24),Qt::AlignCenter,QStringLiteral("0"));
+    p.drawText(QRectF(center,top,(right-left)/2,24),Qt::AlignRight|Qt::AlignVCenter,QString::number(scale,'g',3));
+}

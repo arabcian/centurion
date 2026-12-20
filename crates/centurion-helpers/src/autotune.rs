@@ -48,10 +48,12 @@ pub const MARGIN: f64 = 0.03;
 /// largest field-stability charge: a warning sign under artificial pressure, not a crash.
 const SOFT_UNSAFE_COST: f64 = -0.25;
 /// The benchmarks "see" a knob when one of its effects (value x objective this goal weighs)
-/// clears a Bonferroni-corrected z: Φ⁻¹(1 − SEEN_ALPHA / (2m)), m = values x weighted objectives - a
+/// clears a Bonferroni-corrected evidence z: Φ⁻¹(1 − SEEN_ALPHA / (2m)), m = values x weighted objectives - a
 /// 4-value knob has 16 chances to cross a fixed 2 sd by noise. Below it a measured "no effect" is
-/// the benchmark's blindness, not knowledge: the rule's estimate stays.
-const SEEN_ALPHA: f64 = 0.05;
+/// the benchmark's blindness, not knowledge: the rule's estimate stays. 3 %, not 5 %: the shrinkage-adjusted
+/// z (`model::Joint::eval_seen_obj`) called up to 7 % of no-effect knobs seen at 5 % on the realistic simulation
+/// (docs/AT-A3_SEEN_TESHIS_2026-12-20_TR.md); 3 % keeps it under 5 % there and on a held-out machine.
+const SEEN_ALPHA: f64 = 0.03;
 /// A knob seen last time stays seen down to SEEN_HYST below the threshold (no flicker between runs).
 const SEEN_HYST: f64 = 0.3;
 /// Head start of a change in effect in the joint pass (`model::favour_incumbent`): it does not pay
@@ -780,6 +782,9 @@ impl Profile {
         for k in LIVE_KEYS {
             if let Some(v) = tune::find(k).and_then(tune::current) { current.insert((*k).to_owned(), v); }
         }
+        if crate::scx::active() {
+            current.insert("sched.ext".into(), crate::scx::current().filter(|s| s != "none").unwrap_or_else(|| "unknown".into()));
+        }
         let mglru_ttl_step_ms = if current.contains_key(tune::MGLRU_MIN_TTL) { tune::mglru_ttl_step_ms() } else { 1000 };
         Profile {
             vendor: tune::cpu_vendor(),
@@ -945,6 +950,7 @@ impl Profile {
 /// Rows read live for rules that depend on the current state, for repairs
 /// ([`audit`] on live values) and to skip writes that change nothing.
 pub const LIVE_KEYS: &[&str] = &[
+    "sched.ext",
     "vm.min_free_kbytes", "cpu.ccd_park", "kernel.sched_schedstats", "wq.affinity_scope", "mm.lru_gen",
     "pm.nvme_latency_us", "mm.ksm_run", "cpu.smt", "thp.enabled", "thp.defrag", "thp.khp_max_ptes_none",
     "thp.khp_pages_to_scan", "thp.khp_scan_sleep_ms", "thp.mthp_16k", "thp.mthp_32k", "thp.mthp_64k",
@@ -1174,7 +1180,7 @@ impl<'a> Rules<'a> {
 
 fn round2(x: f64) -> f64 { (x * 100.0).round() / 100.0 }
 
-/// Largest |effect| / posterior sd of `key` over its values and the objectives this goal weighs,
+/// Largest shrinkage-adjusted evidence z of `key` over its values and the objectives this goal weighs,
 /// and how many such effects were tested. Judged per objective, not on the weighted utility: a knob
 /// that trades latency against throughput (or package power against clock) can sum to ~0 utility
 /// while every one of its effects is measured to a fraction of a percent - that is a measured
@@ -1185,7 +1191,7 @@ pub fn seen_z(j: &model::Joint, key: &str) -> (f64, usize) {
     for val in j.values(key) {
         let a = [(key.to_owned(), val.clone())];
         for &o in &weighed {
-            if let Some((mu, var)) = j.eval_diff_obj(&a, &[], o).filter(|(mu, v)| mu.is_finite() && v.is_finite() && *v > 0.0) {
+            if let Some((mu, var)) = j.eval_seen_obj(&a, &[], o).filter(|(mu, v)| mu.is_finite() && v.is_finite() && *v > 0.0) {
                 m += 1;
                 z = z.max(mu.abs() / var.sqrt());
             }
@@ -1196,8 +1202,11 @@ pub fn seen_z(j: &model::Joint, key: &str) -> (f64, usize) {
 
 /// Bonferroni-corrected threshold for `m` tests: Φ⁻¹(1 − SEEN_ALPHA / (2m)) (Šidák's exact
 /// Φ⁻¹(1 − (1 − (1 − α)^(1/m))/2) is within 0.01 of it for every m used here).
-pub fn seen_enter(m: usize) -> f64 {
-    let target = 1.0 - SEEN_ALPHA / (2.0 * m.max(1) as f64);
+pub fn seen_enter(m: usize) -> f64 { seen_enter_at(m, SEEN_ALPHA) }
+
+/// The same threshold at another family-wise `alpha` (the simulations compare with the old 5 %).
+pub fn seen_enter_at(m: usize, alpha: f64) -> f64 {
+    let target = 1.0 - alpha / (2.0 * m.max(1) as f64);
     let (mut lo, mut hi) = (0.0, 10.0);
     for _ in 0..80 { let mid = 0.5 * (lo + hi); if model::norm_cdf(mid) < target { lo = mid } else { hi = mid } }
     0.5 * (lo + hi)
@@ -1304,6 +1313,11 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
     joint_pass(&mut r);
     r.src = "audit";
     repair_live(&mut r);
+    if p.cur("sched.ext").is_some_and(|s|s!="none") {
+        r.out.retain(|d| !crate::scx::fair_key(d.key));
+        r.scores.retain(|k,_| !crate::scx::fair_key(k));
+        r.notes.push("sched_ext active: fair-class scheduler tuning omitted.".into());
+    }
     let mut notes = std::mem::take(&mut r.notes);
     let seen: BTreeMap<String, bool> = r.seen.borrow().iter().map(|(k, v)| (k.clone(), v.0)).collect();
     if !seen.is_empty() {
@@ -1556,8 +1570,30 @@ fn joint_pass(r: &mut Rules) {
     let mut rng = model::Rng::new(0x5EED);
     let mut sel = prob.optimize(&start, &mut rng, 8);
     if prob.score(&sel, 0.0) < prob.score(&start, 0.0) - 1e-9 { sel = start.clone(); }
-    let dropped = prob.prune(&mut sel, model::RISK_Z, MARGIN);
+    let mut dropped = prob.prune(&mut sel, model::RISK_Z, MARGIN);
     let reverted = revert_unsafe(&prob, &mut sel, &start);
+    // Historical checks use phase utilities, not the joint preset's marginal
+    // gains. Treat sustained optimism as bounded *extra risk*, not a literal
+    // subtraction from every predicted effect. No extra risk for a rule's value.
+    let penalties = calib::Phase::ALL.map(|phase| {
+        joint.model(phase.idx()).and_then(|_| cal.predcheck_penalty(phase, r.g.key()))
+    });
+    let extra: Vec<f64> = keys.iter().map(|k| penalties.iter().enumerate().filter_map(|(i, p)| {
+        joint.model(i).filter(|m| m.space.has(k)).and_then(|_| p.map(|(z, _)| z))
+    }).fold(0.0f64, f64::max)).collect();
+    let mut optimism_dropped = BTreeSet::new();
+    if extra.iter().any(|&z| z > 0.0) {
+        let corrected = prob.prune_optimism(&mut sel, MARGIN, |i, _| {
+            // Even an alternative selected on a rule-governed key must not
+            // make this extra guard undo the independently justified choice.
+            if ruled[i] { 0.0 } else { extra[i] }
+        });
+        optimism_dropped.extend(corrected.iter().map(|d| d.0));
+        let evidence = calib::Phase::ALL.into_iter().zip(penalties).filter_map(|(phase, p)|
+            p.map(|(z, n)| format!("{} +{z:.2} sd ({n} sessions)", phase.name()))).collect::<Vec<_>>().join(", ");
+        r.notes.push(format!("Historical optimism guard: {evidence}; {} measurement-selected change(s) dropped by the extra confidence margin. Raw predictions are unchanged.", corrected.len()));
+        dropped.extend(corrected);
+    }
     if reverted > 0 { r.notes.push(format!("Joint model: {reverted} change(s) went back to the per-knob choice: with the settings held fixed they formed a combination found unsafe.")); }
     let cfg0 = prob.cfg(&start);
     let marg = prob.marginals(&sel);
@@ -1570,6 +1606,10 @@ fn joint_pass(r: &mut Rules) {
             let (m, v) = joint.eval_diff(&[(key.clone(), cands[i][start[i]].0.clone())], &[]);
             format!("Joint model: {} = {} measured {:+.3} (±{:.3}) against the reference on this machine - worse with confidence, so the rule's choice goes back to the reference.",
                     key, cands[i][start[i]].0, m, v.max(0.0).sqrt())
+        } else if sel[i] == 0 && optimism_dropped.contains(&i) {
+            let d = dropped.iter().find(|d| d.0 == i);
+            format!("Historical optimism guard: a candidate for {} adds {:+.3} (±{:.3}) in context, but does not clear the extra +{:.2} sd confidence margin; back to the reference.",
+                    key, d.map_or(0.0, |d| d.1), d.map_or(0.0, |d| d.2), extra[i])
         } else if sel[i] == 0 {
             let d = dropped.iter().find(|d| d.0 == i);
             format!("Joint model: {} = {} looked good alone but next to the other chosen settings it adds {:+.3} (±{:.3}); back to the reference.",
@@ -2486,6 +2526,8 @@ pub fn audit(values: &Map<String, Value>, ctx: &AuditCtx) -> Vec<Issue> {
     let mut out = Vec::new();
     let mut add = |key: &str, reject: bool, msg: String, fix: Option<Value>| out.push(Issue { key: key.into(), reject, msg, fix });
 
+    if let Some(error)=crate::scx::conflict(values,false){add("sched.ext",true,error,None);}
+
     // 0 = the byte form is not in use (the system runs dirty_ratio / dirty_background_ratio): not a limit.
     let bg = n("vm.dirty_background_bytes").filter(|v| *v != 0);
     let d = n("vm.dirty_bytes").filter(|v| *v != 0);
@@ -3129,6 +3171,29 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn active_or_unknown_sched_ext_drops_fair_class_tuning() {
+        assert!(LIVE_KEYS.contains(&"sched.ext"));
+        let fair = |v: &Value| v["preset"]["values"].as_object().unwrap().keys().filter(|k| crate::scx::fair_key(k)).count();
+        for goal in Goal::ALL {
+            // Disabled: fair-class tuning stays possible (the live map has no sched.ext entry then).
+            let disabled = autotune_with(goal, &legion());
+            assert!(disabled["preset"]["values"].get("sched.ext").is_none(), "{goal:?}: SCX is never chosen automatically");
+            // Active, recovery / unknown scheduler: no fair-class key, no SCX suggestion, and the plan passes the conflict check.
+            for state in ["scx_lavd", "unknown"] {
+                let mut p = legion();
+                p.current.insert("sched.ext".into(), state.into());
+                let v = autotune_with(goal, &p);
+                let values = v["preset"]["values"].as_object().unwrap();
+                assert_eq!(fair(&v), 0, "{goal:?}/{state}");
+                assert!(values.get("sched.ext").is_none(), "{goal:?}/{state}");
+                assert!(crate::scx::conflict(values, true).is_none(), "{goal:?}/{state}");
+                assert!(v.to_string().contains("sched_ext active: fair-class scheduler tuning omitted."), "{goal:?}/{state}");
+            }
+        }
+        assert!(fair(&autotune_with(Goal::Gaming, &legion())) > 0, "the fixture must have fair-class decisions to drop");
+    }
+
     pub(super) fn legion() -> Profile {
         Profile {
             vendor: tune::Vendor::Amd, model: "AMD Ryzen 9 9955HX3D 16-Core Processor".into(), logical: 32, cores: 16, smt_active: true,
@@ -3548,8 +3613,9 @@ mod tests {
 
     #[test]
     fn seen_threshold_is_corrected_and_hysteretic() {
-        assert!((seen_enter(1) - 1.96).abs() < 0.01, "one test: the plain two-sided 5 %");
-        assert!((seen_enter(16) - 2.95).abs() < 0.01, "4 values x 4 objectives");
+        assert!((seen_enter_at(1, 0.05) - 1.96).abs() < 0.01, "one test: the plain two-sided 5 %");
+        assert!((seen_enter_at(16, 0.05) - 2.95).abs() < 0.01, "4 values x 4 objectives");
+        assert!((seen_enter(1) - 2.17).abs() < 0.01, "one test at SEEN_ALPHA (3 %)");
         assert!(seen_enter(4) > 2.4 && seen_enter(4) < seen_enter(8));
         let enter = 2.0;
         // A knob whose z swings between 2.1 and 1.9 keeps the state it had.

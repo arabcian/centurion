@@ -147,7 +147,7 @@ fn event_weight(kind: &str, level: &str) -> f64 {
         // Curve Optimizer / undervolt / GPU curve: they must not fall through to the critical rule.
         ("nvme" | "fs" | "igpu" | "wifi" | "thermal" | "oom" | "oops", _) => 0.0,
         (_, "critical") => 2.0,
-        ("amdgpu", "error") => 1.0,
+        ("amdgpu" | "sched_ext", "error") => 1.0,
         _ => 0.0,
     }
 }

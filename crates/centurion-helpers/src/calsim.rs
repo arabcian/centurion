@@ -4,7 +4,7 @@
 //! objectives (latency, throughput, power, memory), pair interactions, dose-response ladders with
 //! a peak, and "blind" effects the benchmarks cannot see. Runs are observed through session
 //! offsets, OU drift, Student-t (ν = 3) noise with 2 % outliers, a start temperature that rises
-//! with the design order, an unobserved power-budget state and a periodic parasite.
+//! with the design order, an observed power-budget state and a periodic parasite.
 //!
 //! The design and the decisions go through the production code: `model::initial_design`,
 //! `PhaseSet` fits, `analyse` (doubt-driven picks, per-goal optima) and autotune's `seen_in`.
@@ -32,7 +32,7 @@ pub struct Noise {
     /// Effect of the start temperature (0 cool .. 1 hot, rises with the design order) per objective;
     /// the temperature itself is recorded in the row (`tc`), as the real runner does.
     pub temp: [f64; 4],
-    /// Unobserved power-budget exhaustion: effect on throughput and power when the budget is spent;
+    /// Power-budget exhaustion: effect on throughput and power when the budget is spent;
     /// it drains with every run and refills at a reference run (PL1 tau / STAPM-like).
     pub budget: f64,
     /// Periodic parasite: every `period` runs, two runs lose `amp` on latency and throughput.
@@ -225,8 +225,9 @@ impl<'a> Bench<'a> {
             if outlier { v += 6.0 * nz.sd[o] * if self.rng.unit() < 0.5 { 1.0 } else { -1.0 }; }
             if self.sc.measured[o] { y[o] = v; }
         }
+        let budget = 1.0 - self.budget; // observed exhaustion before this probe
         self.budget = if cfg.is_empty() { 1.0 } else { self.budget * 0.85 };
-        self.rows.push(model::Row { cfg: cfg.clone(), y, w: 1.0, sess: self.sess, pos: (self.in_sess as f64 / per as f64).min(1.0), t: self.n as f64 * 6.0, tc });
+        self.rows.push(model::Row { cfg: cfg.clone(), y, w: 1.0, sess: self.sess, pos: (self.in_sess as f64 / per as f64).min(1.0), t: self.n as f64 * 6.0, tc, budget });
         self.n += 1;
         self.in_sess += 1;
     }
@@ -234,7 +235,15 @@ impl<'a> Bench<'a> {
 
 /// Fits of the rows so far (the production path).
 fn fit(fs: &[Factor], rows: &[model::Row]) -> Option<(PhaseSet, [Option<Arc<model::Fit>>; 4])> {
-    let ps = PhaseSet::build(fs.to_vec(), rows.to_vec())?;
+    // The runner records the power budget relative to its session's median (rows_on), not raw.
+    let mut rows = rows.to_vec();
+    let sessions: std::collections::BTreeSet<u64> = rows.iter().map(|r| r.sess).collect();
+    for s in sessions {
+        let mut v: Vec<f64> = rows.iter().filter(|r| r.sess == s).map(|r| r.budget).collect();
+        let m = calib::median(&mut v).unwrap_or(0.0);
+        for r in rows.iter_mut().filter(|r| r.sess == s) { r.budget -= m; }
+    }
+    let ps = PhaseSet::build(fs.to_vec(), rows)?;
     let fits = std::array::from_fn(|o| ps.fit_obj(o, None, 1));
     Some((ps, fits))
 }
@@ -324,6 +333,10 @@ fn sim_regression() {
     // of another machine's libm flips such a borderline verdict.
     let step: std::collections::HashMap<&str, f64> = scenarios.iter()
         .map(|(sc, seeds)| (sc.name, 1.0 / (sc.null_keys().len() * seeds.len()).max(1) as f64)).collect();
+    // The same for cover90: one optimum's interval per goal and seed (12 here), so one interval moves it by
+    // 1/12, more than TOL; a second one still fails.
+    let cover_step: std::collections::HashMap<&str, f64> = scenarios.iter()
+        .map(|(sc, seeds)| (sc.name, 1.0 / (Goal::ALL.len() * seeds.len()).max(1) as f64)).collect();
     eprintln!("{:<10} {:<10} {:>8} {:>8} {:>8} {:>8}", "scenario", "goal", "wrong", "regret", "cover90", "false seen");
     for (sc, seeds) in &scenarios {
         let m = evaluate(sc, seeds);
@@ -345,12 +358,16 @@ fn sim_regression() {
             let (a, b) = (v.as_array().cloned().unwrap_or_else(|| vec![v.clone()]), base[sc][k].as_array().cloned().unwrap_or_else(|| vec![base[sc][k].clone()]));
             for (i, (x, y)) in a.iter().zip(&b).enumerate() {
                 let (x, y) = (x.as_f64().unwrap_or(f64::NAN), y.as_f64().unwrap_or(f64::NAN));
-                let tol = if k == "false_seen" { TOL.max(step[sc.as_str()] + 1e-3) /* metrics are rounded to 3 decimals */ } else { TOL };
+                let tol = match k.as_str() {
+                    "false_seen" => TOL.max(step[sc.as_str()] + 1e-3), // metrics are rounded to 3 decimals
+                    "cover" => TOL.max(cover_step[sc.as_str()] + 1e-3),
+                    _ => TOL,
+                };
                 if !((x - y).abs() <= tol || x.is_nan() && y.is_nan()) { bad.push(format!("{sc}.{k}[{i}]: {x:.3} vs baseline {y:.3}")); }
             }
         }
     }
-    assert!(bad.is_empty(), "decision quality moved beyond ±{TOL} (false_seen: one null knob) (CENTURION_SIM_BASELINE=write to accept):\n{}", bad.join("\n"));
+    assert!(bad.is_empty(), "decision quality moved beyond ±{TOL} (false_seen: one null knob; cover: one interval) (CENTURION_SIM_BASELINE=write to accept):\n{}", bad.join("\n"));
 }
 
 #[test]
@@ -380,38 +397,57 @@ fn scenarios_are_well_formed() {
 
 /// "Seen" verdicts against the truth: the share of no-effect knobs called seen, and the share of
 /// knobs with a visible effect of >= 3 posterior sd (one value alone, one objective) called seen.
-fn seen_rates(sc: &Scenario, seeds: &[u64]) -> (f64, f64) {
+#[derive(Debug)]
+struct SeenRates { false_seen: f64, detect: f64, old_false: f64, old_detect: f64 }
+
+fn seen_rates(sc: &Scenario, seeds: &[u64]) -> SeenRates {
     let nulls = sc.null_keys();
-    let (mut f, mut fn_, mut d, mut dn) = (0.0, 0.0, 0.0, 0.0);
+    let (mut f, mut old_f, mut fn_, mut d, mut old_d, mut dn) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     for &seed in seeds {
-        let Some((_, ps, fits)) = calibrate(sc, seed) else { continue };
-        let Some(model) = Model::new(ps.space.clone(), fits.clone(), [1.0; 4]) else { continue };
+        let (_, ps, fits) = calibrate(sc, seed).expect("simulation calibration failed");
+        let model = Model::new(ps.space.clone(), fits.clone(), [1.0; 4]).expect("simulation model failed");
         let j = Joint::new(None, Some(model), None, 1.0);
         for fct in &sc.factors {
             let seen = f64::from(centurion_helpers::autotune::seen_in(&j, &fct.key));
-            if nulls.contains(&fct.key) { f += seen; fn_ += 1.0; continue; }
+            // Same fits, same posterior-defined strong cohort, same multiplicity.
+            // Compare with the old posterior z without refitting or shifting truth.
+            let (mut z, mut n) = (0.0f64, 0usize);
+            for v in &fct.values {
+                let a = [(fct.key.clone(), v.clone())];
+                for o in 0..4 {
+                    if let Some((mu,var))=j.eval_diff_obj(&a,&[],o).filter(|(m,v)|m.is_finite()&&v.is_finite()&&*v>0.0){
+                        z=z.max(mu.abs()/var.sqrt());n+=1;
+                    }
+                }
+            }
+            let old=f64::from(n>0 && z>=centurion_helpers::autotune::seen_enter_at(n,0.05)); // the old method at its own 5 %
+            if nulls.contains(&fct.key) { f += seen; old_f += old; fn_ += 1.0; continue; }
             let strong = fct.values.iter().any(|v| {
                 let a = [(fct.key.clone(), v.clone())];
                 let truth = sc.visible(&a.to_vec());
                 (0..4).any(|o| j.eval_diff_obj(&a, &[], o).is_some_and(|(_, var)| var > 0.0 && truth[o].abs() >= 3.0 * var.sqrt()))
             });
-            if strong { d += seen; dn += 1.0; }
+            if strong { d += seen; old_d += old; dn += 1.0; }
         }
     }
-    (if fn_ > 0.0 { f / fn_ } else { f64::NAN }, if dn > 0.0 { d / dn } else { f64::NAN })
+    let frac=|x:f64,n:f64|if n>0.0{x/n}else{f64::NAN};
+    SeenRates{false_seen:frac(f,fn_),detect:frac(d,dn),old_false:frac(old_f,fn_),old_detect:frac(old_d,dn)}
 }
 
-/// A3: <= 5 % false "seen" (pure noise and among real effects). Detection of 3-sd effects is held
-/// at its measured level (0.79): the roadmap's 90 % is not reached with any threshold - the misses
-/// are effects the fit shrinks (true -0.086, posterior -0.035 ± 0.021), not a too strict test.
+/// A3: retain the <=5% false-seen guard and the original strong-effect cohort.
+/// The separate machines (19, and 43 held out while SEEN_ALPHA was chosen) are generalization guards,
+/// not tuned acceptance sets.
 #[test]
 #[ignore]
 fn seen_test_rates() {
-    let (noise_false, _) = seen_rates(&Scenario::noise(7), &[1, 2, 3]);
-    let (real_false, detect) = seen_rates(&Scenario::realistic(7), &[1, 2, 3]);
-    eprintln!("false seen: pure noise {noise_false:.3}, realistic {real_false:.3} | 3-sd effects seen {detect:.3}");
-    assert!(noise_false <= 0.05 && real_false <= 0.05, "false seen: noise {noise_false:.3}, realistic {real_false:.3}");
-    assert!(detect >= 0.75, "only {detect:.3} of the 3-sd effects seen");
+    for (scenario,seeds,target) in [(7u64,[1u64,2,3],Some(0.90)),(19,[4,5,6],None),(43,[10,11,12],None)] {
+        let noise=seen_rates(&Scenario::noise(scenario),&seeds);
+        let real=seen_rates(&Scenario::realistic(scenario),&seeds);
+        eprintln!("scenario {scenario}: noise false {:.3} -> {:.3}; realistic false {:.3} -> {:.3}; detection {:.3} -> {:.3}",noise.old_false,noise.false_seen,real.old_false,real.false_seen,real.old_detect,real.detect);
+        assert!(noise.false_seen<=0.05 && real.false_seen<=0.05,"{noise:?} {real:?}");
+        assert!(real.detect>=real.old_detect,"detection regressed: {real:?}");
+        if let Some(target)=target{assert!(real.detect>=target,"{real:?}");}
+    }
 }
 
 /// B2: row-wise leave-one-out against leave-one-session-out on a machine with large session
@@ -432,6 +468,10 @@ fn loso_against_loo() {
 /// One goal's decision from the fits, as autotune's joint pass takes it (`Problem`: optimise, then
 /// prune what does not clear the margin with confidence), with the incumbent's head start.
 fn decide_like_autotune(sc: &Scenario, ps: &PhaseSet, fits: &[Option<Arc<model::Fit>>; 4], g: Goal, incumbent: &Cfg, delta: f64, rng: &mut Rng) -> Cfg {
+    decide_with_optimism(sc, ps, fits, g, incumbent, delta, rng, 0.0)
+}
+
+fn decide_with_optimism(sc: &Scenario, ps: &PhaseSet, fits: &[Option<Arc<model::Fit>>; 4], g: Goal, incumbent: &Cfg, delta: f64, rng: &mut Rng, extra: f64) -> Cfg {
     let Some(m) = Model::new(ps.space.clone(), fits.clone(), goal_wts(g, Phase::Load)) else { return Vec::new() };
     let j = Joint::new(None, Some(m), None, 1.0);
     let keys: Vec<String> = sc.factors.iter().map(|f| f.key.clone()).collect();
@@ -443,7 +483,45 @@ fn decide_like_autotune(sc: &Scenario, ps: &PhaseSet, fits: &[Option<Arc<model::
     let p = Problem::new(&j, keys, cands, Vec::new(), model::RISK_Z, MARGIN, Vec::new());
     let mut sel = p.optimize(&vec![0; sc.factors.len()], rng, 8);
     p.prune(&mut sel, model::RISK_Z, MARGIN);
+    p.prune_optimism(&mut sel, MARGIN, |_, _| extra);
     p.cfg(&sel)
+}
+
+/// Stress the decision path at the largest allowed correction (deliberately
+/// sustained optimism from independent synthetic checks). The same fits and
+/// RNG are used for both decisions, including unseen machine/seed combinations.
+/// Net regret includes the simulator's unobservable power cost.
+#[test]
+#[ignore]
+fn optimism_sim_regression() {
+    let extra = model::optimism_penalty(&[2.0; 20]).unwrap();
+    assert_eq!(extra, 0.50);
+    let mut removed_nonpositive = 0;
+    for (sc, seeds) in [(Scenario::classic(), [100,101,102]), (Scenario::realistic(7), [1,2,3]), (Scenario::realistic(19), [4,5,6])] {
+        let mut regret = [[0.0; 2]; 4];
+        let mut removed = [[0usize; 2]; 4];
+        for seed in seeds {
+            let (_, ps, fits) = calibrate(&sc, seed).unwrap();
+            for (i, g) in Goal::ALL.into_iter().enumerate() {
+                let opt = sc.optimum(g);
+                let a = decide_with_optimism(&sc, &ps, &fits, g, &vec![], 0.0, &mut Rng::new(seed), 0.0);
+                let b = decide_with_optimism(&sc, &ps, &fits, g, &vec![], 0.0, &mut Rng::new(seed), extra);
+                regret[i][0] += (sc.net(g, &opt) - sc.net(g, &a)) / 3.0;
+                regret[i][1] += (sc.net(g, &opt) - sc.net(g, &b)) / 3.0;
+                for kv in a.iter().filter(|kv| !b.contains(kv)) {
+                    let mut off = a.clone();
+                    off.retain(|v| v != kv);
+                    removed[i][usize::from(sc.net(g, &a) > sc.net(g, &off))] += 1;
+                }
+            }
+        }
+        for (i, g) in Goal::ALL.into_iter().enumerate() {
+            eprintln!("{} {} regret {:.4} -> {:.4}; removed true nonpositive/positive: {:?}", sc.name, g.key(), regret[i][0], regret[i][1], removed[i]);
+            assert!(regret[i][1] <= regret[i][0] + TOL, "excess regret: {} {}", sc.name, g.key());
+            removed_nonpositive += removed[i][0];
+        }
+    }
+    assert!(removed_nonpositive > 0, "guard must eliminate at least one nonpositive choice");
 }
 
 /// B4: ten consecutive sessions on the same machine, a decision after each from session 2 on:
@@ -487,4 +565,40 @@ fn incumbent_head_start_steadies_decisions() {
     eprintln!("10 sessions x 3 seeds: flips {f0} -> {f1} with the head start; mean regret {r0:.4} -> {r1:.4}");
     assert!(f1 < f0, "fewer flips: {f0} -> {f1}");
     assert!(r1 <= r0 + 0.01, "regret not worse by more than 1 %: {r0:.4} -> {r1:.4}");
+}
+
+/// A3 diagnosis: every value x objective effect of every knob, with the posterior and the
+/// shrinkage-adjusted evidence, to compare seen rules offline (scripts/seen_rules.py). CENTURION_SEEN_DUMP=<path>.
+#[test]
+#[ignore]
+fn seen_dump() {
+    use std::io::Write;
+    let path = std::env::var("CENTURION_SEEN_DUMP").expect("CENTURION_SEEN_DUMP");
+    let mut out = std::fs::File::create(path).unwrap();
+    let mut runs: Vec<(String, Scenario, Vec<u64>)> = vec![("classic".into(), Scenario::classic(), vec![100, 101, 102])];
+    for s in [7u64, 19, 43] {
+        let seeds: Vec<u64> = match s { 7 => vec![1, 2, 3], 19 => vec![4, 5, 6], _ => vec![10, 11, 12] };
+        runs.push((format!("realistic{s}"), Scenario::realistic(s), seeds.clone()));
+        runs.push((format!("noise{s}"), Scenario::noise(s), seeds));
+    }
+    for (name, sc, seeds) in &runs {
+        let nulls = sc.null_keys();
+        for &seed in seeds {
+            let Some((_, ps, fits)) = calibrate(sc, seed) else { writeln!(out, "{}", json!({"run": name, "seed": seed, "failed": true})).unwrap(); continue };
+            let Some(model) = Model::new(ps.space.clone(), fits.clone(), [1.0; 4]) else { continue };
+            let j = Joint::new(None, Some(model), None, 1.0);
+            for fct in &sc.factors {
+                for v in &fct.values {
+                    let a = [(fct.key.clone(), v.clone())];
+                    let truth = sc.visible(&a.to_vec());
+                    for (o, t) in truth.iter().enumerate() {
+                        let old = j.eval_diff_obj(&a, &[], o);
+                        let new = j.eval_seen_obj(&a, &[], o);
+                        writeln!(out, "{}", json!({"run": name, "seed": seed, "key": fct.key, "val": v, "o": o, "null": nulls.contains(&fct.key),
+                            "truth": t, "old": old.map(|(m, v)| [m, v]), "new": new.map(|(m, v)| [m, v])})).unwrap();
+                    }
+                }
+            }
+        }
+    }
 }

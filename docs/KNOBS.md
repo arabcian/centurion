@@ -40,7 +40,7 @@ Genel `blk.nomerges` ve `blk.wbt_lat_usec` satırları seçilirse karşılık ge
 
 **F2FS profil geçişi.** Eski sıralama `features` gibi genel dizinleri de sayıyordu. Yeni sıralama `free_segments` sunan bağlı örnekleri dizin adına göre sıralar. Eski `f2fs.fs{1,2}.{gc_idle,iostat_enable,min_gc_sleep_time}` ayarları yanlış bölüme yazılmaması için atlanır. İlgili profilleri açın, bölüm adını doğrulayın ve gerekiyorsa `f2fs.fs{1,2}.live.{gc_idle,iostat_enable,gc_min_sleep_time}` satırlarını yeniden seçip kaydedin. Bağlı bölümler veya sıraları değişirse profili yeniden kontrol edin.
 
-**Veri toplama.** `bash lpm-collect.sh --tuning-only -o DIR` var olan dizine `lpm-tuning.tar.gz` yazar. Farklı ölçümler için farklı dizin kullanın. Normal toplama da aynı üç ayar dosyasını içerir. `missing` ve `unavailable` değerlerini sıfır kabul etmeyin. Sayaçları aynı açılıştaki iki ölçümün farkıyla yorumlayın. Paylaşmadan önce arşivi gözden geçirin. Tam toplama, özellikle isteğe bağlı ACPI tabloları, cihaza özgü bilgi içerebilir.
+**Veri toplama.** `bash lpm-collect.sh --tuning-only -o DIR` var olan dizine `lpm-tuning.tar.gz` yazar. Farklı ölçümler için farklı dizin kullanın. Normal toplama da aynı üç ayar dosyasını içerir. `missing` ve `unavailable` değerlerini sıfır kabul etmeyin. Sayaçları aynı açılıştaki iki ölçümün farkıyla yorumlayın. Paylaşmadan önce arşivi gözden geçirin. Tam toplama, özellikle root ile alınan ham ACPI (BIOS) tabloları, cihaza özgü bilgi içerebilir.
 
 ---
 

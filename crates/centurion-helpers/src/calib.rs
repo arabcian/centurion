@@ -452,7 +452,7 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("mm.ksm_run", "no effect without mergeable memory"),
     ("vm.max_map_count", "a limit, not a cost"), ("vm.dirty_ratio", "tested as vm.dirty"), ("vm.dirty_background_ratio", "vm.dirty"),
     ("vm.dirty_bytes", "vm.dirty"), ("vm.dirty_background_bytes", "vm.dirty"),
-    ("sched.ext", "needs a userspace scheduler"), ("kernel.watchdog", "never disabled"), ("kernel.sched_schedstats", "debug counters"),
+    ("sched.ext", "manual userspace scheduler transition"), ("sched.ext_mode", "manual userspace scheduler mode"), ("kernel.watchdog", "never disabled"), ("kernel.sched_schedstats", "debug counters"),
     ("kernel.cfs_bandwidth_slice_us", "only with CPU quotas"), ("kernel.sched_util_clamp_min_rt_default", "RT tasks only"),
     ("wq.cpumask", "topology (structural)"), ("irq.affinity", "topology (structural)"),
     ("vm.dirty_writeback_centisecs", "periodic flush every 5-15 s: longer than a run, unmeasurable"),
@@ -664,7 +664,7 @@ pub struct Group { pub reference: String, pub values: BTreeMap<String, Slot> }
 /// A pre-heated run carries the pseudo-knob ("ctx.heat", "hot") in its configuration.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Row { pub phase: Phase, pub sess: u64, pub pos: f64, pub t: u64, pub kernel: String, pub cfg: Cfg, pub y: [f64; 4], pub w: f64, pub bv: u8,
-                 pub src: PowerSrc, pub cx: String, pub tc: f64, pub field: bool }
+                 pub src: PowerSrc, pub cx: String, pub tc: f64, pub budget: Option<f64>, pub field: bool }
 
 /// One phase's model: its space and rows, and one fit per objective (latency, throughput, power, memory).
 pub struct PhaseFit { pub set: PhaseSet, pub fits: [Option<Arc<Fit>>; 4] }
@@ -784,6 +784,7 @@ impl serde::Serialize for RowView<'_> {
         let r = self.0;
         let tc = r.tc.is_finite() && r.tc != 0.0;
         let mut m = s.serialize_map(None)?;
+        if let Some(b)=r.budget.filter(|b|b.is_finite()){m.serialize_entry("budget",&b)?;}
         m.serialize_entry("bv", &r.bv)?;
         m.serialize_entry("c", &CfgView(&r.cfg))?;
         if !r.cx.is_empty() { m.serialize_entry("cx", &r.cx)?; }
@@ -1249,7 +1250,7 @@ impl Calibration {
             let mut y = r.y;
             if let Some(s) = src { if r.src != s { y[2] = f64::NAN; } }
             if y.iter().all(|v| v.is_nan()) { continue; }
-            out.push(model::Row { cfg, y, w, sess: r.sess, pos: r.pos, t: r.t as f64, tc: if r.tc.is_finite() { r.tc } else { 0.0 } });
+            out.push(model::Row { cfg, y, w, sess: r.sess, pos: r.pos, t: r.t as f64, tc: if r.tc.is_finite() { r.tc } else { 0.0 }, budget: r.budget.unwrap_or(0.0) });
         }
         for (key, gs) in &self.keys {
             if matches!(phase, Phase::Io | Phase::Dev) || io_key(key) || dev_key(key) { continue; }
@@ -1260,7 +1261,7 @@ impl Calibration {
                 let Some(m) = self.agg(slot, phase) else { continue };
                 let nan = |x: Option<f64>| x.unwrap_or(f64::NAN);
                 out.push(model::Row { cfg: vec![(key.clone(), value.clone())], y: [nan(m.lat), nan(m.thr), nan(m.pwr), nan(m.mem)],
-                                      w: (m.n * 0.5).clamp(0.05, 3.0), sess: 0, pos: 0.5, t: 0.0, tc: 0.0 });
+                                      w: (m.n * 0.5).clamp(0.05, 3.0), sess: 0, pos: 0.5, t: 0.0, tc: 0.0, budget: 0.0 });
             }
         }
         out
@@ -1802,6 +1803,7 @@ impl Calibration {
             o["y"] = Value::Array(r.y.iter().map(|&v| num(v)).collect());
             if !r.cx.is_empty() { o["cx"] = json!(r.cx); }
             if r.tc.is_finite() && r.tc != 0.0 { o["tc"] = json!((r.tc * 10.0).round() / 10.0); }
+            if let Some(b)=r.budget.filter(|b|b.is_finite()){o["budget"]=json!(b);}
             if r.field { o["fd"] = json!(true); }
             o
         }).collect();
@@ -1877,7 +1879,7 @@ impl Calibration {
                               bv: r["bv"].as_u64().unwrap_or(1) as u8,
                               src: r["ps"].as_str().and_then(PowerSrc::parse).unwrap_or(legacy_src),
                               cx: r["cx"].as_str().unwrap_or("").into(), tc: r["tc"].as_f64().unwrap_or(f64::NAN),
-                              field: r["fd"].as_bool().unwrap_or(false) });
+                              budget: r["budget"].as_f64().filter(|v|v.is_finite()), field: r["fd"].as_bool().unwrap_or(false) });
         }
         for (k, x) in v["contexts"].as_object().into_iter().flatten() { if x.is_object() { c.contexts.insert(k.clone(), x.clone()); } }
         for (ph, m) in v["ctx_ref"].as_object().into_iter().flatten() {
@@ -2143,6 +2145,33 @@ impl Calibration {
         let se = (z.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt();
         (mean < -0.5 && mean + 2.0 * se < 0.0).then_some((mean, z.len()))
     }
+    /// Additional risk for a matching goal/phase/context, not a correction to the
+    /// stored measurements. Use only independent design confirmations: verify may
+    /// use custom weights/presets. Legacy checks without a session or surviving
+    /// context rows are diagnostic only, not actionable.
+    pub fn predcheck_penalty(&self, phase: Phase, goal: &str) -> Option<(f64, usize)> {
+        let target = self.target_cx.borrow();
+        let cx = target.as_deref()?;
+        let mut by = BTreeMap::<u64, f64>::new();
+        let active = self.active_bv(phase);
+        let kernel = major_minor(&self.kernel);
+        for c in self.predcheck.iter().rev() {
+            if c["src"].as_str() != Some("confirm") || c["phase"].as_str() != Some(phase.name()) || c["goal"].as_str() != Some(goal) { continue; }
+            let (Some(sess), Some(mu), Some(sd), Some(obs)) = (c["sess"].as_u64(), c["mu"].as_f64(), c["sd"].as_f64(), c["obs"].as_f64()) else { continue; };
+            if by.contains_key(&sess) || sd <= 0.0 { continue; }
+            if !self.env.is_empty() && self.sess_env.get(&sess).map(String::as_str) != Some(self.env.as_str()) { continue; }
+            let z = (mu - obs) / sd;
+            if !z.is_finite() { continue; }
+            let mut rows = self.rows.iter().filter(|r| r.sess == sess && r.phase == phase && !r.field);
+            // Do not borrow evidence from a different power/firmware context.
+            let matches = |r: &Row| r.cx == cx && r.bv == active && (kernel.is_empty() || major_minor(&r.kernel) == kernel);
+            if !rows.next().is_some_and(matches) || !rows.all(matches) { continue; }
+            by.insert(sess, z);
+            if by.len() == 20 { break; }
+        }
+        let z: Vec<f64> = by.values().copied().collect();
+        model::optimism_penalty(&z).map(|p| (p, z.len()))
+    }
     /// Notes the quality record of a finished design session (the last `KEEP_QUALITY` are kept).
     pub fn note_quality(&mut self, q: Value) {
         self.quality.push(q);
@@ -2359,7 +2388,7 @@ mod tests {
     fn format_10_battery_power_scores_are_masked_when_read() {
         use super::*;
         let row = |phase: Phase, src: PowerSrc, y: [f64; 4]| Row { phase, sess: 1, pos: 0.5, t: 10, kernel: "7.2".into(), cfg: vec![("vm.a".into(), "1".into())], y, w: 1.0,
-                                                               bv: BENCH_VERSION, src, cx: String::new(), tc: f64::NAN, field: false };
+                                                               bv: BENCH_VERSION, src, cx: String::new(), tc: f64::NAN, budget: None, field: false };
         let mut c = Calibration { rows: vec![row(Phase::Idle, PowerSrc::Battery, [0.1, 0.2, 0.3, f64::NAN]), row(Phase::Idle, PowerSrc::Rapl, [0.1, 0.2, 0.3, f64::NAN]),
                       row(Phase::Load, PowerSrc::Battery, [f64::NAN, f64::NAN, 0.22, f64::NAN]), row(Phase::Load, PowerSrc::Rapl, [f64::NAN, f64::NAN, 0.22, f64::NAN]),
                       row(Phase::Dev, PowerSrc::Battery, [f64::NAN, f64::NAN, 0.05, f64::NAN]), row(Phase::Load, PowerSrc::Rapl, [0.1, 0.1, 0.22, 0.0])], ..Default::default() };
@@ -2774,7 +2803,7 @@ mod tests {
             c.rows.push(Row { phase: phases[i % 4], sess: (i / 50) as u64, pos: i as f64 / 7.0, t: (i as u64 * 37) % 1000, kernel: if i % 3 == 0 { "6.18".into() } else { String::new() },
                 cfg: vec![("vm.a".into(), format!("{}{long}", i % 5))], y: [0.01 * i as f64, f64::NAN, f64::INFINITY, -0.5],
                 w: 1.0 / (1 + i % 3) as f64, bv: BENCH_VERSION, src: if i % 2 == 0 { PowerSrc::Rapl } else { PowerSrc::Battery },
-                cx: if i % 4 == 1 { cx.clone() } else { String::new() }, tc: [f64::NAN, 0.0, 41.27, 63.0][i % 4], field: i % 11 == 0 });
+                cx: if i % 4 == 1 { cx.clone() } else { String::new() }, tc: [f64::NAN, 0.0, 41.27, 63.0][i % 4], budget: (i % 3 == 0).then_some(0.2), field: i % 11 == 0 });
         }
         c
     }
@@ -2787,6 +2816,17 @@ mod tests {
             assert_eq!(String::from_utf8(body.clone()).unwrap(), String::from_utf8(serde_json::to_vec(&c.to_json()).unwrap()).unwrap());
             assert_eq!(c.file_body().unwrap(), body);
         }
+    }
+
+    #[test]
+    fn optional_budget_round_trips_and_legacy_remains_missing() {
+        let mut c=Calibration::default();
+        c.rows.push(Row{budget:Some(-0.237), ..Default::default()});
+        c.rows.push(Row{..Default::default()});
+        let v=c.to_json();
+        assert_eq!(Calibration::from_json(&v).rows[0].budget,Some(-0.237));
+        assert_eq!(Calibration::from_json(&v).rows[1].budget,None);
+        assert!(v["rows"][1].get("budget").is_none());
     }
 
     #[test]
@@ -2828,7 +2868,7 @@ mod tests {
             let cfg = cfgs[i % cfgs.len()].clone();
             let (y, src, cx, tc) = f(i, &cfg);
             Row { phase, sess: 100 + (i / per) as u64, pos: (i % per) as f64 / per as f64, t: i as u64 * 7, kernel: String::new(), cfg, y, w: 1.0,
-                  bv: BENCH_VERSION, src, cx, tc, field: false }
+                  bv: BENCH_VERSION, src, cx, tc, budget: None, field: false }
         }).collect()
     }
     fn kv(k: &str, v: &str) -> (String, String) { (k.into(), v.into()) }
@@ -3084,6 +3124,79 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// WK-IO: every way the signature can be unreadable, each on its own. Each one falls back to a
+    /// usable backup, and reads as Damaged (never Missing, which would start a new signature) when
+    /// the backup is absent, damaged or of other hardware. A missing file reads as Missing (or as
+    /// the old file), and a valid empty object is accepted. (Root only, as above.)
+    #[test]
+    fn load_handles_each_unreadable_case_on_its_own() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        if unsafe { libc::geteuid() } != 0 { return; }
+        let d = std::env::temp_dir().join(format!("centurion-sig-io-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let ps = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let me = Fingerprint { product: "Legion".into(), cpu: "X3D".into(), ram_mib: 32000, bios: String::new() };
+        let mut good = Calibration::new(me.clone());
+        good.refs.insert("vm.a".into(), "1".into());
+        let (o, b, other) = (d.join("old.json"), d.join("s.json.bak"), d.join("other.json"));
+        std::fs::write(&other, good.to_json().to_string()).unwrap();
+
+        // ENOENT: nothing, then only the old file name.
+        let missing = d.join("none.json");
+        assert!(matches!(Calibration::load_checked_at(&ps(&missing), &ps(&o), &ps(&b), &me), Loaded::Missing));
+        std::fs::write(&o, good.to_json().to_string()).unwrap();
+        assert!(matches!(Calibration::load_checked_at(&ps(&missing), &ps(&o), &ps(&b), &me), Loaded::Ok(x) if x.refs.contains_key("vm.a")));
+        std::fs::remove_file(&o).unwrap();
+        // A valid empty object is a signature, not damage.
+        let empty = d.join("empty.json");
+        std::fs::write(&empty, "{}").unwrap();
+        assert!(matches!(Calibration::load_checked_at(&ps(&empty), &ps(&o), &ps(&b), &me), Loaded::Ok(_)));
+
+        let notdir = d.join("plain");
+        std::fs::write(&notdir, "x").unwrap();
+        type Make = Box<dyn Fn(&std::path::Path)>;
+        let cases: Vec<(&str, Make)> = vec![
+            ("one byte", Box::new(|p| std::fs::write(p, "{").unwrap())),
+            ("two bytes", Box::new(|p| std::fs::write(p, "{\"").unwrap())),
+            ("empty file", Box::new(|p| std::fs::write(p, "").unwrap())),
+            ("not an object", Box::new(|p| std::fs::write(p, "[1, 2]").unwrap())),
+            ("not utf-8", Box::new(|p| std::fs::write(p, b"{\"a\": \"\xff\xfe\"}").unwrap())),
+            ("oversize", Box::new(|p| { let f = std::fs::File::create(p).unwrap(); f.set_len(MAX_FILE + 1).unwrap(); })),
+            ("not root's", Box::new(|p| { std::fs::write(p, "{}").unwrap(); std::os::unix::fs::chown(p, Some(1000), None).unwrap(); })),
+            ("world writable", Box::new(|p| { std::fs::write(p, "{}").unwrap(); std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o666)).unwrap(); })),
+            ("symlink", Box::new({ let other = other.clone(); move |p| symlink(&other, p).unwrap() })),
+            ("fifo", Box::new(|p| { let c = std::ffi::CString::new(p.to_string_lossy().into_owned()).unwrap(); assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0); })),
+        ];
+        let mut n = 0;
+        for (name, make) in &cases {
+            n += 1;
+            let f = d.join(format!("case{n}.json"));
+            make(&f);
+            let load = || Calibration::load_checked_at(&ps(&f), &ps(&o), &ps(&b), &me);
+            std::fs::write(&b, good.to_json().to_string()).unwrap();
+            match load() {
+                Loaded::FromBackup(x, why) => assert!(x.refs.contains_key("vm.a") && why.contains(&format!("case{n}.json")), "{name}: {why}"),
+                _ => panic!("{name}: an unreadable file must fall back to the backup"),
+            }
+            std::fs::remove_file(&b).unwrap();
+            assert!(matches!(load(), Loaded::Damaged(_)), "{name}: no backup");
+            std::fs::write(&b, "{").unwrap();
+            assert!(matches!(load(), Loaded::Damaged(_)), "{name}: damaged backup");
+            std::fs::write(&b, Calibration::new(Fingerprint { product: "ThinkPad".into(), ..me.clone() }).to_json().to_string()).unwrap();
+            assert!(matches!(load(), Loaded::Damaged(_)), "{name}: other hardware's backup");
+            std::fs::remove_file(&b).unwrap();
+        }
+        // A lookup error other than ENOENT (ENOTDIR here; EACCES takes the same branch, but root
+        // cannot be refused): damage, not a missing signature.
+        let below = notdir.join("s.json");
+        std::fs::write(&b, good.to_json().to_string()).unwrap();
+        assert!(matches!(Calibration::load_checked_at(&ps(&below), &ps(&o), &ps(&b), &me), Loaded::FromBackup(..)));
+        std::fs::remove_file(&b).unwrap();
+        assert!(matches!(Calibration::load_checked_at(&ps(&below), &ps(&o), &ps(&b), &me), Loaded::Damaged(_)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_moved_reference_recodes_rows_instead_of_dropping_them() {
         let mut c = Calibration::default();
@@ -3191,6 +3304,38 @@ mod tests {
         // The session id survives the file.
         assert_eq!(Calibration::from_json(&c.to_json()).predcheck_optimism(50).map(|x| x.1), Some(8));
     }
+    #[test]
+    fn optimism_guard_uses_only_matching_distinct_confirmation_sessions() {
+        let mut c = Calibration { kernel: "7.2".into(), env: "current".into(), ..Default::default() };
+        for sess in 1..=10 { c.sess_env.insert(sess, c.env.clone()); }
+        c.set_target_cx(Some("ac".into()));
+        let row = |sess, cx: &str, kernel: &str| Row { phase: Phase::Load, sess, cx: cx.into(), kernel: kernel.into(), bv: BENCH_VERSION, ..Default::default() };
+        for sess in 1..=5 {
+            c.rows.push(row(sess, "ac", "7.2"));
+            // Duplicate goal checks must count once.
+            for _ in 0..4 { c.note_predcheck_in(sess, "confirm", "load", "gaming", 0.05, 0.01, 0.03); }
+        }
+        c.rows.push(row(6, "battery", "7.2"));
+        c.note_predcheck_in(6, "confirm", "load", "gaming", 0.05, 0.01, 0.03);
+        c.rows.push(row(7, "ac", "7.1"));
+        c.note_predcheck_in(7, "confirm", "load", "gaming", 0.05, 0.01, 0.03);
+        c.rows.push(row(8, "ac", "7.2"));
+        c.note_predcheck_in(8, "verify", "load", "gaming", 0.05, 0.01, 0.03);
+        c.note_predcheck_in(8, "confirm", "load", "desktop", 0.05, 0.01, 0.03);
+        c.note_predcheck_in(9, "confirm", "load", "gaming", 0.05, 0.01, 0.03); // no matching rows
+        assert!(c.predcheck_penalty(Phase::Load, "gaming").is_none());
+        c.rows.push(row(10, "ac", "7.2"));
+        c.note_predcheck_in(10, "confirm", "load", "gaming", 0.05, 0.01, 0.03);
+        c.sess_env.insert(10, "other".into());
+        assert!(c.predcheck_penalty(Phase::Load, "gaming").is_none());
+        c.sess_env.insert(10, c.env.clone());
+        assert_eq!(c.predcheck_penalty(Phase::Load, "gaming"), Some((0.50, 6)));
+        assert!(c.predcheck_penalty(Phase::Idle, "gaming").is_none());
+        assert!(c.predcheck_penalty(Phase::Load, "desktop").is_none());
+        c.set_target_cx(Some("battery".into()));
+        assert!(c.predcheck_penalty(Phase::Load, "gaming").is_none());
+    }
+
     #[test]
     fn device_phase_adds_whole_machine_power() {
         let mut c = Calibration::default();

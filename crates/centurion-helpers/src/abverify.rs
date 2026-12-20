@@ -31,7 +31,7 @@ pub fn baseline(values: &Map<String, Value>) -> Result<Value, String> {
 /// records are display-only. Integer JSON fields must actually be integers.
 pub fn candidate(v: &Value, name: &str, values: &Map<String, Value>, boot: &str, now: u64) -> bool {
     if boot.is_empty() || v["verification_v"].as_u64() != Some(VERSION) || v["preset"].as_str() != Some(name)
-        || v["boot_id"].as_str() != Some(boot) || v["verified_values"].as_object() != Some(values)
+        || v["boot_id"].as_str() != Some(boot) || !v["verified_values"].as_object().is_some_and(|v| tune::same_preset_values(v, values))
         || v["restore_confirmed"] != true || v["coverage_confirmed"] != true || v["context_confirmed"] != true
         || !v["ended_early"].is_null() || v["paired"] != true || v["complete"] != true || v["passed"] != true
         || v["oom_kills"]["boot"].as_u64() != Some(0) || v["oom_kills"]["preset"].as_u64() != Some(0)
@@ -53,7 +53,7 @@ pub fn authorize(name: &str, values: &Map<String, Value>) -> Result<(), String> 
     let records = sig["verify"].as_array().ok_or("verification records unavailable")?;
     // Only the latest matching preset/value receipt can grant permission. A
     // newer failed measurement must not be bypassed by an older positive one.
-    let record = records.iter().rev().find(|v| v["preset"].as_str() == Some(name) && v["verified_values"].as_object() == Some(values))
+    let record = records.iter().rev().find(|v| v["preset"].as_str() == Some(name) && v["verified_values"].as_object().is_some_and(|v| tune::same_preset_values(v, values)))
         .ok_or("no exact verification receipt")?;
     if !candidate(record, name, values, &boot, now) { return Err("latest verification is incomplete, expired or invalid".into()); }
     let current = crate::calctx::capture(None);

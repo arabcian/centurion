@@ -289,6 +289,55 @@ int main(int argc, char **argv) {
         readLog();
         CHECK(rows(QStringLiteral("c")) == (QList<int>{7}));
     }
+    {   // WK-NET: a line that starts exactly LOG_TAIL bytes before the end is kept; one byte earlier it is cut.
+        const auto tailOf = [&](const QString &exe, qsizetype size) {  // whole lines, exactly `size` bytes
+            QByteArray tail;
+            int i = 0;
+            while (tail.size() + 3 * record(exe, i).size() < size) tail += record(exe, i++);
+            QByteArray last = record(exe, i);
+            const qsizetype pad = size - tail.size() - last.size();
+            last.replace("www.example.org", QByteArray("www.example.org").append(QByteArray(pad, 'x')));
+            CHECK(last.size() == size - tail.size());
+            return std::pair{tail + last, i + 1};
+        };
+        for (const qsizetype shift : {qsizetype(0), qsizetype(1)}) {
+            writeLog(QByteArray(), false);  // emptied: the next read starts over from 0
+            readLog();
+            const auto [tail, count] = tailOf(QStringLiteral("d"), (512 << 10) + shift);
+            writeLog(record(QStringLiteral("h"), 1) + record(QStringLiteral("h"), 2) + tail, false);
+            readLog();
+            QList<int> want;
+            for (int i = count - 1; i >= shift; --i) want << i;
+            CHECK(rows(QStringLiteral("d")) == want);
+        }
+    }
+    {   // WK-NET: records of one second keep their arrival order across reads and after another column's sort.
+        // (Arrival is a separate 64-bit counter, not ts * 1e6 + seq % 1000000 as before b7a868c.)
+        writeLog(QByteArray(), false);
+        readLog();
+        const auto sameSecond = [&](int i) {
+            QJsonObject o = QJsonDocument::fromJson(record(QStringLiteral("s"), i)).object();
+            o[QStringLiteral("ts")] = 1765700000;
+            o[QStringLiteral("exe")] = QStringLiteral("/usr/bin/s%1").arg(i);
+            return QJsonDocument(o).toJson(QJsonDocument::Compact) + '\n';
+        };
+        QByteArray first;
+        for (int i = 0; i < 5; ++i) first += sameSecond(i);
+        writeLog(first, false);
+        readLog();
+        QByteArray second;
+        for (int i = 5; i < 10; ++i) second += sameSecond(i);
+        writeLog(second, true);
+        readLog();
+        const QList<int> newestFirst{9, 8, 7, 6, 5, 4, 3, 2, 1, 0};
+        CHECK(rows(QStringLiteral("s")) == newestFirst);
+        logTree->sortItems(2, Qt::AscendingOrder);
+        logTree->sortItems(0, Qt::DescendingOrder);
+        CHECK(rows(QStringLiteral("s")) == newestFirst);
+        logTree->sortItems(0, Qt::AscendingOrder);
+        CHECK(rows(QStringLiteral("s")) == (QList<int>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
+        logTree->sortItems(0, Qt::DescendingOrder);
+    }
     tabs->setCurrentIndex(0);
     QFile::remove(logPath);
     QFile::remove(logPath + QStringLiteral(".1"));

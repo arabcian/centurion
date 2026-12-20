@@ -95,6 +95,11 @@ pub fn classify(msg: &str) -> Option<Value> {
     }
     let has = |s: &str| msg.contains(s);
     let ev = |kind: &str, level: &str, title: &str| Some(json!({"kind": kind, "level": level, "title": title, "text": clip(msg)}));
+    // Kernel prints this error form only for SCX error exits; normal detach
+    // says "unregistered" and does not count as an instability event.
+    if msg.starts_with("sched_ext: BPF scheduler \"") && msg.contains("\" disabled (") {
+        return ev("sched_ext", "error", "sched_ext scheduler disabled by kernel");
+    }
     if has("NVRM") && (has("heartbeat timed out") || has("GSP Timeout") || has("_kgspIsHeartbeatTimedOut")) {
         return ev("gsp", "critical", "NVIDIA GSP firmware timeout");
     }
@@ -405,6 +410,13 @@ pub fn scan(since: u64) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sched_ext_error_not_normal_detach() {
+        let e=classify("sched_ext: BPF scheduler \"lavd_1.0\" disabled (runnable task stall)").unwrap();
+        assert_eq!(e["kind"],"sched_ext");
+        assert_eq!(e["level"],"error");
+        assert!(classify("sched_ext: BPF scheduler \"lavd_1.0\" unregistered").is_none());
+    }
     #[test]
     fn aer_sysfs_format_and_unknowns() {
         // As the kernel prints it: "%s %llu" per error, then "TOTAL_%s %llu".

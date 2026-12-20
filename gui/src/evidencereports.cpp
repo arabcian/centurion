@@ -589,11 +589,9 @@ Report radioLedger(const QJsonObject &scan, const QList<diagsrc::LogLine> &histo
         else ++g.other;
     };
     const QString boot = scan.value(QStringLiteral("boot_id")).toString().left(8);
-    QSet<QString> nowTexts;
     for (const QJsonValue &v : scan.value(QStringLiteral("radio_events")).toArray()) {
         const QJsonObject e = v.toObject();
         const QString text = e.value(QStringLiteral("text")).toString();
-        nowTexts.insert(text);
         const QString kind = e.value(QStringLiteral("kind")).toString();
         QString dev = text.section(QLatin1Char(' '), 0, 1).remove(QLatin1Char(':'));
         if (kind == QStringLiteral("bluetooth")) {

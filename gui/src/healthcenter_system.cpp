@@ -18,7 +18,11 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <cstring>
+#include <grp.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
 
 namespace healthcenter {
 
@@ -28,7 +32,9 @@ using diag::Level;
 
 // ── Commands ────────────────────────────────────────────────────────────────────────────────────────
 
-QString command(const QString &program, const QStringList &args, int timeoutMs) {
+struct CommandResult { QString output; bool ok = false; bool truncated = false; };
+static CommandResult runCommand(const QString &program, const QStringList &args, int timeoutMs) {
+    bool truncated = false;
     const QString executable = QStandardPaths::findExecutable(program);
     if (executable.isEmpty()) return {};
     QByteArray output;
@@ -39,6 +45,7 @@ QString command(const QString &program, const QStringList &args, int timeoutMs) 
     const auto drain = [&] {
         constexpr qsizetype cap = 1 << 20;
         const auto chunk = p.readAllStandardOutput();
+        truncated |= chunk.size() > cap - output.size();
         output.append(chunk.constData(), std::min(chunk.size(), cap - output.size()));
     };
     QObject::connect(&p, &QProcess::readyReadStandardOutput, &p, drain);
@@ -51,7 +58,11 @@ QString command(const QString &program, const QStringList &args, int timeoutMs) 
     }
     if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) return {};
     drain();
-    return QString::fromUtf8(output);
+    return {QString::fromUtf8(output), true, truncated};
+}
+
+QString command(const QString &program, const QStringList &args, int timeoutMs) {
+    return runCommand(program, args, timeoutMs).output;
 }
 
 static const QStringList &serviceUnits() {
@@ -95,6 +106,23 @@ static QString recentEarlyoomLog(const QString &root) {
     return {};
 }
 
+/// Whether journalctl can show this user the system journal: without it, systemd-oomd and earlyoom
+/// entries are hidden while journalctl still succeeds with no output.
+static QString journalAccess() {
+    if (QStandardPaths::findExecutable(QStringLiteral("journalctl")).isEmpty()) return QStringLiteral("no-journalctl");
+    if (::geteuid() == 0) return QStringLiteral("yes");
+    const int n = ::getgroups(0, nullptr);
+    std::vector<gid_t> ids(std::max(n, 0) + 1);
+    const int got = ::getgroups(n, ids.data());
+    ids.resize(std::max(got, 0));
+    ids.push_back(::getegid());
+    for (const gid_t id : ids)
+        if (const struct group *g = ::getgrgid(id))
+            for (const char *name : {"systemd-journal", "adm", "wheel"})
+                if (std::strcmp(g->gr_name, name) == 0) return QStringLiteral("yes");
+    return QStringLiteral("no-permission");
+}
+
 void readCommands(const QString &code, Sources &s) {
     const bool all = code.isEmpty();
     if (all || code == QStringLiteral("HC30")) {
@@ -114,10 +142,13 @@ void readCommands(const QString &code, Sources &s) {
             s.commands.insert(QStringLiteral("power-openrc"), command(QStringLiteral("rc-status"), {QStringLiteral("-s"), QStringLiteral("-C")}));
     }
     if (all || code == QStringLiteral("HC21")) {
-        s.commands.insert(QStringLiteral("oom-journal"), command(QStringLiteral("journalctl"),
+        const auto journal = runCommand(QStringLiteral("journalctl"),
             {QStringLiteral("--quiet"), QStringLiteral("--no-pager"), QStringLiteral("-o"), QStringLiteral("json"),
-             QStringLiteral("-n"), QStringLiteral("200"), QStringLiteral("-t"), QStringLiteral("systemd-oomd"), QStringLiteral("-t"), QStringLiteral("earlyoom")}));
+             QStringLiteral("-n"), QStringLiteral("200"), QStringLiteral("-t"), QStringLiteral("systemd-oomd"), QStringLiteral("-t"), QStringLiteral("earlyoom")}, 3000);
+        s.commands.insert(QStringLiteral("oom-journal"), journal.output);
         s.commands.insert(QStringLiteral("oom-earlyoom"), recentEarlyoomLog(s.root));
+        const auto access = journalAccess();
+        s.commands.insert(QStringLiteral("oom-journal-access"), access == QStringLiteral("yes") && (!journal.ok || journal.truncated) ? QStringLiteral("read-failed") : access);
     }
     if ((all || code == QStringLiteral("HC36")) && systemd)
         for (const QString &u : serviceUnits())
@@ -322,10 +353,18 @@ static Report oomScope(const Sources &src) {
     if (cgroup) r.add(Level::Info, tr("%1 kill(s) were a cgroup reaching its own limit").arg(cgroup),
                       tr("The rest of the system had memory; a container, a systemd unit or a browser sandbox has a limit set."));
     if (userspace) r.add(Level::Review, tr("%1 memory pressure action(s) by userspace OOM managers").arg(userspace));
+    // Unreadable is not healthy: without the system journal no userspace kill can be ruled out.
+    const QString access = src.commands.value(QStringLiteral("oom-journal-access"));
+    const bool journalRead = access == QStringLiteral("yes");
+    if (!journalRead)
+        r.add(Level::Unknown, tr("Userspace OOM managers could not be checked"),
+              access == QStringLiteral("no-journalctl") ? tr("journalctl is not installed: systemd-oomd and earlyoom journal entries are not read.")
+              : access == QStringLiteral("no-permission") ? tr("This user cannot read the system journal (not root and not in the systemd-journal, adm or wheel group): systemd-oomd and earlyoom entries are hidden.")
+              : tr("The journal was not read."));
     if (!system && !cgroup) {
         if (events) r.add(Level::Unknown, tr("%1 OOM event(s), but their kernel lines are not saved").arg(events));
         else if (src.kernel.isEmpty()) r.add(Level::Unknown, tr("No readable kernel log for the OOM check"));
-        else if (!userspace) r.add(Level::Ok, tr("No out-of-memory kill in the saved kernel log"));
+        else if (!userspace && journalRead) r.add(Level::Ok, tr("No out-of-memory kill in the saved kernel log"));
     }
     r.limits << tr("Userspace coverage is limited to recent readable journal entries and earlyoom log messages.");
     return r;
