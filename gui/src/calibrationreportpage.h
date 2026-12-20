@@ -13,6 +13,7 @@ class QTableWidget;
 class QTabWidget;
 class ForestChart;
 class BarChart;
+class LineChart;
 
 /// Fits run in the unprivileged CLI. The page never starts calibration or applies settings.
 class CalibrationReportPage final : public QWidget {
@@ -28,6 +29,7 @@ private:
     void displayReport(const QJsonObject &report);
     void displayPlan(const QJsonObject &report);
     void displayEffects();
+    void displayBaselines();
     QString number(const QJsonValue &v,bool percent=false) const;
     QString value(const QJsonValue &v) const;
     QString state(const QJsonValue &v) const;
@@ -45,7 +47,9 @@ private:
     bool historyFresh_=false;
     QTableWidget *models_=nullptr,*effects_=nullptr,*interactions_=nullptr,*quality_=nullptr,*verify_=nullptr,*pred_=nullptr,*planRows_=nullptr;
     QPlainTextEdit *overview_=nullptr,*qualityDetail_=nullptr,*verifyDetail_=nullptr,*predDetail_=nullptr,*planSummary_=nullptr;
-    QComboBox *phase_=nullptr,*objective_=nullptr;
+    QComboBox *phase_=nullptr,*objective_=nullptr,*baselinePhase_=nullptr,*baselineMetric_=nullptr,*noiseObjective_=nullptr;
+    QTableWidget *baselines_=nullptr;
+    LineChart *baselineChart_=nullptr,*noiseChart_=nullptr;
     QLineEdit *filter_=nullptr;
     ForestChart *forest_=nullptr;
     BarChart *coverage_=nullptr;

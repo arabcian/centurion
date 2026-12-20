@@ -41740,28 +41740,39 @@ Now: %2</source>
     </context>
     <context>
         <name>CalibrationReportPage</name>
+        <message><source>%1 · session %2 · median %3 ± %4</source><translation>%1 · oturum %2 · medyan %3 ± %4</translation></message>
+        <message><source>%1 · session %2 · noise %3%</source><translation>%1 · oturum %2 · gürültü %3%</translation></message>
         <message><source>As predicted</source><translation>Tahminle uyumlu</translation></message>
+        <message><source>Baseline drift</source><translation>Taban çizgisi kayması</translation></message>
         <message><source>CI lower</source><translation>GA alt sınırı</translation></message>
         <message><source>CI upper</source><translation>GA üst sınırı</translation></message>
         <message><source>Complete blocks</source><translation>Tamamlanan bloklar</translation></message>
         <message><source>Confidence level</source><translation>Güven düzeyi</translation></message>
+        <message><source>Context</source><translation>Bağlam</translation></message>
         <message><source>Coverage: %1 · Context: %2 · Restored: %3</source><translation>Kapsama: %1 · Bağlam: %2 · Geri yüklendi: %3</translation></message>
         <message><source>Decision interval</source><translation>Karar aralığı</translation></message>
         <message><source>Decision interval: %1 (weighted objective; separate from per-objective intervals)</source><translation>Karar aralığı: %1 (ağırlıklı hedef; hedef başına aralıklardan ayrı)</translation></message>
         <message><source>Early termination: %1</source><translation>Erken sonlandırma: %1</translation></message>
         <message><source>Historical measurements only: a completed test is not an Apply authorization. Intervals are in model utility units, not FPS.</source><translation>Yalnızca geçmiş ölçümler: testin tamamlanması uygulama yetkisi değildir. Aralıklar FPS değil, model fayda birimi cinsindendir.</translation></message>
         <message><source>Incomplete or unknown</source><translation>Eksik veya bilinmiyor</translation></message>
+        <message><source>Median</source><translation>Medyan</translation></message>
         <message><source>Model comparison: %1</source><translation>Model karşılaştırması: %1</translation></message>
         <message><source>Modelled: %1/%2 settings · Predicted: %3 · Measured: %4 · Combined SD: %5</source><translation>Modellenen: %1/%2 ayar · Tahmin: %3 · Ölçüm: %4 · Birleşik SS: %5</translation></message>
         <message><source>No measurement record for run %1 yet. Older records are historical; refresh after the run ends.</source><translation>%1 çalışmasının henüz ölçüm kaydı yok. Eski kayıtlar geçmişe aittir; çalışma bitince yenileyin.</translation></message>
         <message><source>No verification measurements recorded.</source><translation>Kayıtlı doğrulama ölçümü yok.</translation></message>
         <message><source>Not passed</source><translation>Geçemedi</translation></message>
+        <message><source>Power source</source><translation>Güç kaynağı</translation></message>
         <message><source>Reading verification history…</source><translation>Doğrulama geçmişi okunuyor…</translation></message>
         <message><source>Recorded result: %1</source><translation>Kayıtlı sonuç: %1</translation></message>
+        <message><source>Reference median</source><translation>Referans medyanı</translation></message>
+        <message><source>Reference-run median per session in the metric's own unit, with its robust SD; and each session's relative run noise. Historical sessions only; a gap is a session without that value.</source><translation>Oturum başına referans koşu medyanı (metriğin kendi biriminde) ve dayanıklı SS'si; ayrıca her oturumun göreli koşu gürültüsü. Yalnızca geçmiş oturumlar; boşluk, o değeri olmayan bir oturumdur.</translation></message>
         <message><source>Refresh verification history</source><translation>Doğrulama geçmişini yenile</translation></message>
         <message><source>Reported pass (historical)</source><translation>Geçti olarak raporlandı (geçmiş)</translation></message>
+        <message><source>Robust SD</source><translation>Dayanıklı SS</translation></message>
         <message><source>Run ID: %1</source><translation>Çalışma kimliği: %1</translation></message>
+        <message><source>Run noise</source><translation>Koşu gürültüsü</translation></message>
         <message><source>SURPRISE — outside predicted interval</source><translation>SÜRPRİZ — tahmin edilen aralığın dışında</translation></message>
+        <message><source>Shift recorded</source><translation>Kayma kaydedildi</translation></message>
         <message><source>Skipped settings: %1 · OOM counts: %2</source><translation>Atlanan ayarlar: %1 · Bellek yetersizliği olayları: %2</translation></message>
         <message><source>Standard error</source><translation>Standart hata</translation></message>
         <message><source>Time</source><translation>Zaman</translation></message>

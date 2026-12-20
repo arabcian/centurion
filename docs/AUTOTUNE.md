@@ -1233,7 +1233,11 @@ Do not use the report to authorize writes.
   phase (where modelled) with equal objective weights at phase reference.
   `unsafe_sets`, `soft_unsafe`, environment weight distribution, recent
   quality (including parasites and baseline shifts), verify and prediction
-  history are included. Histories preserve their total counts and return
+  history are included. `baselines` is the reference-run history per session
+  and phase (`t`, `sess`, `phase`, `cx`, `src`, and `m`: metric name →
+  `[median, robust_sd]`, robust SD null when unknown), shown in the
+  Calibration tab's Baseline drift charts next to each session's quality
+  `noise`. Histories preserve their total counts and return
   the latest 100 records with selected fields. Historical weighted effects
   without a posterior interval are separate and capped at 2,000.
 - The Optimizations → Calibration tab loads these reports asynchronously

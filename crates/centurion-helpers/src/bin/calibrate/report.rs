@@ -165,6 +165,7 @@ pub(super) fn show_data(c: &Calibration, status: &str, reason: Option<&str>) -> 
            "phases":Phase::ALL.map(|ph|phase_report(c,ph)), "unsafe_sets":c.unsafe_sets,"soft_unsafe":c.soft_unsafe,
            "environment":{"sessions":c.sess_env.len(),"environments":c.envs.len(),"spread":c.env_spread().iter().map(|(w,n)|json!({"weight":w,"rows":n})).collect::<Vec<_>>()},
            "quality":recent(&c.quality,&["t","sess","phase","strategy","runs","refs","noise","weak","dropped","refused","ended_early","parasites","baseline_shift","preflight_retries","preflight_skips","restore_s","overrun_s"]),
+           "baselines":recent(&c.baselines,&["t","sess","phase","cx","src","m"]),
            "verify":verify_history(c),
            "predcheck":recent(&c.predcheck,&["t","sess","src","phase","goal","mu","sd","obs"]),
            "predcheck_summary":c.predcheck_summary(50).map(|(n,cov,pit)|json!({"n":n,"within_two_sd":cov,"pit":pit})),
@@ -303,6 +304,13 @@ mod tests {
         assert_eq!(r["quality"]["total"], 120);
         assert_eq!(r["quality"]["records"][0]["sess"], 20);
         assert_eq!(r["quality"]["records"][99]["parasites"]["cpu"], 2);
+        c.baselines = (0..130).map(|i| json!({"t":1000+i,"sess":i,"phase":"idle","src":"rapl","m":{"lat":[1.5,0.02]},"extra":1})).collect();
+        let r = show_data(&c, "current", None);
+        assert_eq!(r["baselines"]["total"], 130);
+        assert_eq!(r["baselines"]["records"].as_array().unwrap().len(), HISTORY_LIMIT);
+        assert_eq!(r["baselines"]["records"][0]["sess"], 30);
+        assert_eq!(r["baselines"]["records"][99]["m"]["lat"], json!([1.5, 0.02]));
+        assert!(r["baselines"]["records"][0].get("extra").is_none());
         let items = vec![Item {
             key: "vm.swappiness".into(),
             phase: Phase::Idle,

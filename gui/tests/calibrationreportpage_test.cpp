@@ -1,6 +1,7 @@
 #include "../src/calibrationreportpage.h"
 #include "../src/calibrationreportmodel.h"
 #include <QApplication>
+#include <QComboBox>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
@@ -34,6 +35,24 @@ int main(int argc,char **argv){
     QJsonObject phase{{"phase","idle"},{"rows",3500},{"sessions",12},{"effect_total",effects.size()},{"effects",effects},
         {"model",QJsonObject{{"objectives",QJsonArray{QJsonObject{{"objective","latency"},{"available",true},{"nobs",1100},{"loo_r2",0.7},{"cover90",0.9},{"loso_r2",0.4},{"loso_cover90",0.8},{"sd_multiplier",1.2}}}}}}};
     QJsonObject report{{"schema",1},{"kind","calibration_report"},{"signature_status","current"},{"rows",3500},{"phases",QJsonArray{phase}}};
+    // C6 baseline drift: out-of-order sessions, a missing robust SD, an invalid time and another phase.
+    const QJsonArray baselines{
+        QJsonObject{{"t",1767300000},{"sess",2},{"phase","idle"},{"src","rapl"},{"m",QJsonObject{{"wake_p99",QJsonArray{42.0,QJsonValue()}},{"idle_w",QJsonArray{3.1,0.2}}}}},
+        QJsonObject{{"t",1767200000},{"sess",1},{"phase","idle"},{"src","rapl"},{"m",QJsonObject{{"wake_p99",QJsonArray{40.0,1.5}}}}},
+        QJsonObject{{"t",0},{"sess",3},{"phase","idle"},{"m",QJsonObject{{"wake_p99",QJsonArray{99.0,1.0}}}}},
+        QJsonObject{{"t",1767400000},{"sess",4},{"phase","load"},{"m",QJsonObject{{"pkg_w",QJsonArray{25.0,1.0}}}}}};
+    const QJsonArray quality{
+        QJsonObject{{"t",1767200000},{"sess",1},{"phase","idle"},{"noise",QJsonArray{0.012,QJsonValue(),0.03,QJsonValue()}}},
+        QJsonObject{{"t",1767300000},{"sess",2},{"phase","idle"},{"noise",QJsonArray{0.02}},{"baseline_shift",QJsonArray{QJsonObject{{"rel",0.1}}}}}};
+    CHECK((calibrationreport::baselineMetrics(baselines,"idle")==QStringList{"idle_w","wake_p99"}));
+    const auto series=calibrationreport::baselineSeries(baselines,"idle","wake_p99");
+    CHECK(series.size()==2&&series[0].session==1&&series[1].median==42.0&&series[0].sd==1.5&&!series[1].sd);
+    CHECK(calibrationreport::shiftRecorded(quality,2,"idle")==true&&calibrationreport::shiftRecorded(quality,1,"idle")==false);
+    CHECK(!calibrationreport::shiftRecorded(quality,4,"load"));
+    CHECK(calibrationreport::noiseSeries(quality,"idle",0).size()==2&&calibrationreport::noiseSeries(quality,"idle",2).size()==1);
+    CHECK(calibrationreport::noiseSeries(quality,"idle",4).isEmpty());
+    report["baselines"]=QJsonObject{{"total",4},{"records",baselines}};
+    report["quality"]=QJsonObject{{"total",2},{"records",quality}};
     const auto blob=QJsonDocument(report).toJson(QJsonDocument::Compact);
     CHECK(calibrationreport::parse(blob,false));CHECK(!calibrationreport::parse(blob,true));
     CHECK(calibrationreport::effects(effects,0,"knob_1499").size()==1);
@@ -51,6 +70,16 @@ int main(int argc,char **argv){
     CHECK(until([&]{return models->rowCount()==1;}));
     CHECK(rows->rowCount()==16);CHECK(models->item(0,5)->text()=="0.4");
     CHECK(models->item(0,6)->text()=="80%");
+    auto *drift=page->findChild<QTableWidget*>("calibrationBaselineTable");
+    auto *metric=page->findChild<QComboBox*>("calibrationBaselineMetric");
+    auto *driftPhase=page->findChild<QComboBox*>("calibrationBaselinePhase");
+    CHECK(drift&&metric&&driftPhase);
+    CHECK(metric->count()==2&&metric->currentText()=="idle_w"&&drift->rowCount()==1);
+    metric->setCurrentText("wake_p99");
+    CHECK(drift->rowCount()==2&&drift->item(0,1)->text()=="1"&&drift->item(0,3)->text()=="1.5");
+    CHECK(drift->item(1,3)->text()=="Unknown"&&drift->item(1,6)->text()=="Yes"&&drift->item(0,6)->text()=="No");
+    driftPhase->setCurrentText("load");
+    CHECK(metric->count()==1&&drift->rowCount()==1&&drift->item(0,6)->text()=="Unknown");
     // Missing phase data, with legacy mean but no fabricated confidence interval.
     report["phases"]=QJsonArray{QJsonObject{{"phase","idle"},{"effects",QJsonArray{}},{"model",QJsonValue()}}};
     report["legacy_effects"]=QJsonArray{QJsonObject{{"key","vm.swappiness"},{"value","10"},{"reference","60"},{"phase","idle"},{"objectives",QJsonArray{0.12,QJsonValue(),QJsonValue(),QJsonValue()}}}};

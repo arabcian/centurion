@@ -3,7 +3,9 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QStringList>
 #include <QVector>
+#include <algorithm>
 #include <cmath>
 #include <optional>
 
@@ -75,6 +77,65 @@ inline QVector<Effect> effects(const QJsonArray &rows,int objective,const QStrin
         const auto e=interval(objectives.at(objective)); if(!e)continue;
         out.push_back({key,ref,value,*e,row.value("seen"),row.value("seen_z"),row.value("seen_threshold"),row.value("unsafe"),row.value("soft_unsafe")});
     }
+    return out;
+}
+// Baseline drift (C6): reference-run medians and robust SDs per session and phase, oldest first.
+// A record without a valid time or a finite median is left out; a missing SD stays missing.
+struct BaselinePoint { qint64 t; QJsonValue session; double median; std::optional<double> sd; QJsonValue src,cx; };
+inline bool validTime(const QJsonValue &t) { return t.isDouble()&&t.toDouble()>0&&t.toDouble()<253402300800.0; }
+inline std::optional<double> baselineMedian(const QJsonValue &m) {
+    const auto a=m.toArray();
+    if(a.isEmpty()||!a.at(0).isDouble()||!std::isfinite(a.at(0).toDouble()))return std::nullopt;
+    return a.at(0).toDouble();
+}
+inline QStringList baselineMetrics(const QJsonArray &records,const QString &phase) {
+    QStringList out;
+    for(const auto &v:records) {
+        const auto o=v.toObject();
+        if(o.value("phase").toString()!=phase||!validTime(o.value("t")))continue;
+        const auto m=o.value("m").toObject();
+        for(auto it=m.begin();it!=m.end();++it)if(baselineMedian(it.value())&&!out.contains(it.key()))out<<it.key();
+    }
+    out.sort();
+    return out;
+}
+inline QVector<BaselinePoint> baselineSeries(const QJsonArray &records,const QString &phase,const QString &metric) {
+    QVector<BaselinePoint> out;
+    for(const auto &v:records) {
+        const auto o=v.toObject();
+        if(o.value("phase").toString()!=phase||!validTime(o.value("t")))continue;
+        const auto x=o.value("m").toObject().value(metric);
+        const auto median=baselineMedian(x);if(!median)continue;
+        const auto sd=x.toArray().size()>1?x.toArray().at(1):QJsonValue();
+        out.push_back({o.value("t").toInteger(),o.value("sess"),*median,
+                       sd.isDouble()&&std::isfinite(sd.toDouble())&&sd.toDouble()>=0?std::optional(sd.toDouble()):std::nullopt,
+                       o.value("src"),o.value("cx")});
+    }
+    std::stable_sort(out.begin(),out.end(),[](const auto &a,const auto &b){return a.t<b.t;});
+    return out;
+}
+// Whether the session's quality record flagged a baseline shift: nullopt when no quality record exists.
+inline std::optional<bool> shiftRecorded(const QJsonArray &quality,const QJsonValue &session,const QString &phase) {
+    std::optional<bool> out;
+    for(const auto &v:quality) {
+        const auto o=v.toObject();
+        if(o.value("sess")!=session||o.value("phase").toString()!=phase)continue;
+        out=o.value("baseline_shift").isArray()&&!o.value("baseline_shift").toArray().isEmpty();
+    }
+    return out;
+}
+// Per-session relative run noise of one objective (quality "noise": latency, throughput, power, memory).
+struct NoisePoint { qint64 t; QJsonValue session; double noise; };
+inline QVector<NoisePoint> noiseSeries(const QJsonArray &quality,const QString &phase,int objective) {
+    QVector<NoisePoint> out;
+    if(objective<0||objective>=4)return out;
+    for(const auto &v:quality) {
+        const auto o=v.toObject();const auto n=o.value("noise").toArray();
+        if(o.value("phase").toString()!=phase||!validTime(o.value("t"))||objective>=n.size())continue;
+        const auto x=n.at(objective);
+        if(x.isDouble()&&std::isfinite(x.toDouble())&&x.toDouble()>=0)out.push_back({o.value("t").toInteger(),o.value("sess"),x.toDouble()});
+    }
+    std::stable_sort(out.begin(),out.end(),[](const auto &a,const auto &b){return a.t<b.t;});
     return out;
 }
 } // namespace calibrationreport

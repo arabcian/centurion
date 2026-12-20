@@ -14,6 +14,7 @@
 #include <QProcess>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTimer>
@@ -90,6 +91,24 @@ CalibrationReportPage::CalibrationReportPage(QWidget *parent,QString program):QW
     page(tabs,tr("Quality history"),layout);
     quality_=table({tr("Session"),tr("Phase"),tr("Runs"),tr("Reference runs"),tr("Weak"),tr("Dropped"),tr("Refused"),tr("Ended early")});layout->addWidget(quality_,2);
     qualityDetail_=readOnly();layout->addWidget(qualityDetail_,1);
+
+    page(tabs,tr("Baseline drift"),layout);
+    hint=new QLabel(tr("Reference-run median per session in the metric's own unit, with its robust SD; and each session's relative run noise. Historical sessions only; a gap is a session without that value."));hint->setWordWrap(true);layout->addWidget(hint);
+    auto *drift=new QHBoxLayout;layout->addLayout(drift);
+    baselinePhase_=new QComboBox;baselinePhase_->setObjectName("calibrationBaselinePhase");
+    for(const auto &s:{QStringLiteral("idle"),QStringLiteral("load"),QStringLiteral("io"),QStringLiteral("dev")})baselinePhase_->addItem(s);
+    baselineMetric_=new QComboBox;baselineMetric_->setObjectName("calibrationBaselineMetric");
+    noiseObjective_=new QComboBox;noiseObjective_->addItems({tr("Latency"),tr("Throughput"),tr("Power"),tr("Memory")});
+    drift->addWidget(baselinePhase_);drift->addWidget(baselineMetric_,1);drift->addWidget(noiseObjective_,1);
+    auto *charts=new QHBoxLayout;layout->addLayout(charts,2);
+    baselineChart_=new LineChart;baselineChart_->setObjectName("calibrationBaselineChart");baselineChart_->setAccessibleName(tr("Reference median"));
+    noiseChart_=new LineChart;noiseChart_->setObjectName("calibrationNoiseChart");noiseChart_->setAccessibleName(tr("Run noise"));
+    charts->addWidget(baselineChart_,1);charts->addWidget(noiseChart_,1);
+    baselines_=table({tr("Time"),tr("Session"),tr("Median"),tr("Robust SD"),tr("Power source"),tr("Context"),tr("Shift recorded")});
+    baselines_->setObjectName("calibrationBaselineTable");layout->addWidget(baselines_,1);
+    connect(baselinePhase_,&QComboBox::currentIndexChanged,this,[this]{baselineMetric_->clear();displayBaselines();});
+    connect(baselineMetric_,&QComboBox::currentIndexChanged,this,[this]{displayBaselines();});
+    connect(noiseObjective_,&QComboBox::currentIndexChanged,this,[this]{displayBaselines();});
     verifyPage_=page(tabs,tr("Verify history"),layout);
     hint=new QLabel(tr("Historical measurements only: a completed test is not an Apply authorization. Intervals are in model utility units, not FPS."));hint->setWordWrap(true);layout->addWidget(hint);
     verifyRefresh_=new QPushButton(tr("Refresh verification history"));layout->addWidget(verifyRefresh_,0,Qt::AlignLeft);
@@ -237,6 +256,7 @@ void CalibrationReportPage::displayReport(const QJsonObject &r){
         detail->setPlainText(tr("Showing %1 of %2 recorded entries.").arg(records.size()).arg(value(data.value("total"))));
     };
     fillHistory(quality_,qualityDetail_,r.value("quality").toObject(),{"sess","phase","runs","refs","weak","dropped","refused","ended_early"});
+    baselineMetric_->clear();displayBaselines();
     if(r.value("verify").isObject()){
         displayVerifyHistory(r.value("verify").toObject());
         setStatus(false,signatureState(r),true);
@@ -340,6 +360,30 @@ void CalibrationReportPage::displayEffects(){
     double scale=0.0;
     for(const auto &r:rows)scale=std::max({scale,std::abs(r.estimate.lo),std::abs(r.estimate.hi)});
     forest_->setEstimates(estimates,scale);
+}
+void CalibrationReportPage::displayBaselines(){
+    const auto records=report_.value("baselines").toObject().value("records").toArray();
+    const auto quality=report_.value("quality").toObject().value("records").toArray();
+    const auto phase=baselinePhase_->currentText();
+    if(baselineMetric_->count()==0){
+        const QSignalBlocker block(baselineMetric_);
+        baselineMetric_->addItems(calibrationreport::baselineMetrics(records,phase));
+    }
+    const auto metric=baselineMetric_->currentText();
+    const auto date=[](qint64 t){return QDateTime::fromSecsSinceEpoch(t).toString(Qt::ISODate);};
+    baselines_->setRowCount(0);
+    QVector<LineChart::Point> medians,noise;
+    for(const auto &p:calibrationreport::baselineSeries(records,phase,metric)){
+        const auto sd=p.sd?QString::number(*p.sd,'g',5):tr("Unknown");
+        medians.push_back({double(p.t),p.median,tr("%1 · session %2 · median %3 ± %4").arg(date(p.t),value(p.session),QString::number(p.median,'g',5),sd)});
+        const auto shift=calibrationreport::shiftRecorded(quality,p.session,phase);
+        append(baselines_,{date(p.t),value(p.session),QString::number(p.median,'g',5),sd,value(p.src),value(p.cx),shift?state(*shift):tr("Unknown")});
+    }
+    for(const auto &p:calibrationreport::noiseSeries(quality,phase,noiseObjective_->currentIndex()))
+        noise.push_back({double(p.t),100.0*p.noise,tr("%1 · session %2 · noise %3%").arg(date(p.t),value(p.session),QString::number(100.0*p.noise,'g',3))});
+    baselines_->resizeColumnsToContents();
+    baselineChart_->setPoints(medians,QString(),QStringLiteral("median"));
+    noiseChart_->setPoints(noise,QStringLiteral("%"),QStringLiteral("noise_percent"));
 }
 void CalibrationReportPage::displayPlan(const QJsonObject &r){
     QStringList lines{signatureState(r),tr("Depth: %1; budget (seconds): %2").arg(value(r.value("depth")),value(r.value("budget_seconds")))};
