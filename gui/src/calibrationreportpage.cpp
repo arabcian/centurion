@@ -1,4 +1,5 @@
 #include "calibrationreportpage.h"
+#include "consolelog.h"
 #include "calibrationreportmodel.h"
 #include "charts.h"
 #include "simulationguard.h"
@@ -181,7 +182,9 @@ void CalibrationReportPage::request(bool plan,bool history){
     setStatus(plan,history?tr("Reading verification history…"):plan?tr("Reading plan…"):tr("Fitting calibration models in background…"),history);
     // The process outlives the widget if it is being destroyed. Its connections
     // to this page are automatically disconnected and its finished handler reaps it.
-    auto *p=new QProcess(QCoreApplication::instance());process_=p;
+    auto *p=new QProcess(QCoreApplication::instance());
+    consolelog::watch(p);
+    process_=p;
     auto bytes=std::make_shared<QByteArray>();
     auto oversized=std::make_shared<bool>(false), timedOut=std::make_shared<bool>(false), finished=std::make_shared<bool>(false);
     const auto drain=[=]{

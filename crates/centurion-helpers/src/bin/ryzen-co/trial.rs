@@ -126,7 +126,7 @@ pub(super) fn restore(trial: &mut Trial, out: &mut Value) -> Result<(), String> 
     let mut rollback = json!({});
     match &trial.baseline {
         Backup::Group(plan) => rollback = plan.rollback(),
-        Backup::Advanced(advanced) => rollback = restore_advanced(advanced, trial.target.as_ref()),
+        Backup::Advanced(advanced) => rollback = restore_advanced(advanced, trial.target.as_ref(), None),
         Backup::Cpu(baseline) => {
         match Smu::open() {
         Ok(mut smu) => baseline.restore(&mut smu, &mut rollback),
@@ -156,12 +156,24 @@ pub(super) fn restore(trial: &mut Trial, out: &mut Value) -> Result<(), String> 
 /// Restores the advanced baseline only while the live value is still ours
 /// (baseline, target or a partial / clamped step between them). Never write
 /// without a readable value and a known target establishing trial ownership.
-fn restore_advanced(advanced: &Setting, target: Option<&Setting>) -> Value {
+fn restore_advanced(advanced: &Setting, target: Option<&Setting>, mode: Option<&str>) -> Value {
+    let policy = || {
+        let mode = mode.ok_or("Legacy trial has no recorded power mode")?;
+        use centurion_helpers::calctx;
+        if !calctx::advanced_mode(mode, calctx::current_profile().as_deref())
+            || !calctx::advanced_key_allowed(mode, advanced.name()) {
+            return Err("Power mode no longer matches the trial".into());
+        }
+        advanced.check_related_limits()
+    };
+    if let Err(error) = policy() {
+        return json!({"state":"unknown","rollback_verification":"conflict","rollback_detail":error});
+    }
     restore_advanced_with(
         advanced, target,
         || Setting::read(advanced.name()),
-        || advanced.restore(),
-        || advanced.verify(),
+        || { policy()?; advanced.restore() },
+        || { policy()?; advanced.verify() },
         |ms| std::thread::sleep(std::time::Duration::from_millis(ms)),
     )
 }
@@ -272,10 +284,11 @@ pub(super) fn control(op: &str, params: &Map<String, Value>) -> Result<Value, St
             if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
                 return Err(error["error"].as_str().unwrap_or("Locked").to_owned());
             }
-            preset::finish(&trial, params.get("approve_preset")==Some(&Value::Bool(true)))?;
-            return Ok(json!({"ok":true,"kept":true}));
+            let approve = params.get("approve_preset")==Some(&Value::Bool(true));
+            let warning = preset::finish(&trial, approve)?;
+            return Ok(json!({"ok":true,"kept":true,"approved":approve && warning.is_none(),"approval_warning":warning}));
         }
-        // Legacy trials have no power-mode binding. They may only revert.
+        // Legacy trials have no power-mode binding. Keep is forbidden; rollback also fails closed until reboot.
         if matches!(trial.baseline, Backup::Advanced(_)) {return Err("Revert the previous advanced trial first".into())}
         if let Some(error)=centurion_helpers::unlock::refuse(&Value::Null) {
             // Keep cancels the automatic rollback: the same unlocked window as the write (the trial ID is world-readable).

@@ -88,7 +88,7 @@ fn verify_options(req: &Value) -> Result<(&str, &str, &Value), String> {
 }
 fn verify_snapshot_body(id: &str, req: &Value, approved: &Value) -> Result<Value, String> {
     let (name, goal, weights) = verify_options(req)?;
-    if approved["values"] != req["expected_values"] {
+    if !approved["values"].as_object().zip(req["expected_values"].as_object()).is_some_and(|(a,b)| crate::tune::same_preset_values(a,b)) {
         return Err("approved preset changed or has omitted values; review and approve the exact preset first".into());
     }
     Ok(json!({"run_id":id, "preset":name, "goal":goal, "weights":weights, "values":approved["values"]}))

@@ -126,7 +126,7 @@ pub fn historical_prediction(history: &[Value], context: &Value, launch: u64) ->
             || record["verification_v"].as_u64() != Some(crate::abverify::VERSION)
             || record["restore_confirmed"] != true || record["boot_id"] != context["boot"]
             || record["measured_context"] != context["platform"]
-            || record["verified_values"].as_object() != Some(preset) { return None; }
+            || !record["verified_values"].as_object().is_some_and(|v| v == preset || crate::tune::same_preset_values(v, preset)) { return None; }
         if record["baseline"].as_object() != Some(baseline) { return None; }
         let predicted = record["predicted"].as_array().filter(|v| v.len() == 3)?;
         let changes = predicted[0].as_u64()?;

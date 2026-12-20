@@ -184,11 +184,14 @@ pub fn reset_all_clock_offsets(gpu_index: u32) -> Result<Vec<String>, String> {
     let h = n.handle(gpu_index)?;
     let mut done = Vec::new();
     let mut errors = Vec::new();
+    let mut inspected = false;
+    let unsupported = |e: &str| e.starts_with("NVML error 3:") || e == "NVML error code: 3" || e.ends_with(" not found in libnvidia-ml");
     if n.has("nvmlDeviceGetClockOffsets") {
         // A failed P-state enumeration cannot be treated as "only P0": doing
         // so claimed a full reset while leaving P2/P3 offsets untouched.
         let states = match n.supported_pstates(h) {
-            Ok(states) => states,
+            Ok(states) if !states.is_empty() => states,
+            Ok(_) => { errors.push("no supported P-states returned".into()); Vec::new() },
             Err(e) => {
                 errors.push(format!("cannot enumerate all memory/graphics P-states: {e}"));
                 Vec::new() // still attempt every legacy reset below
@@ -198,6 +201,7 @@ pub fn reset_all_clock_offsets(gpu_index: u32) -> Result<Vec<String>, String> {
             for (kind, name) in [(CLOCK_GRAPHICS, "core"), (CLOCK_MEM, "memory")] {
                 match n.get_clock_offset(h, kind, p) {
                     Ok(i) if i.offset_mhz != 0 => {
+                        inspected = true;
                         match n.set_clock_offset(h, kind, p, 0) {
                             Ok(()) => match n.get_clock_offset(h, kind, p) {
                                 Ok(after) if after.offset_mhz == 0 =>
@@ -208,7 +212,8 @@ pub fn reset_all_clock_offsets(gpu_index: u32) -> Result<Vec<String>, String> {
                             Err(e) => errors.push(format!("P{p} {name}: reset failed: {e}")),
                         }
                     }
-                    Ok(_) => {},
+                    Ok(_) => { inspected = true; },
+                    Err(e) if unsupported(&e) => {},
                     Err(e) => errors.push(format!("P{p} {name}: cannot inspect offset: {e}")),
                 }
             }
@@ -216,7 +221,9 @@ pub fn reset_all_clock_offsets(gpu_index: u32) -> Result<Vec<String>, String> {
     }
     // Legacy per-domain APIs are optional. If they can read an active offset,
     // however, a failed write or failed read-back must never be reported as OK.
-    if let Ok(old) = n.gpc_clk_vf_offset(h) {
+    match n.gpc_clk_vf_offset(h) {
+        Ok(old) => {
+        inspected = true;
         if old != 0 {
             match n.set_gpc_clk_vf_offset(h, 0) {
                 Ok(()) => match n.gpc_clk_vf_offset(h) {
@@ -227,8 +234,13 @@ pub fn reset_all_clock_offsets(gpu_index: u32) -> Result<Vec<String>, String> {
                 Err(e) => errors.push(format!("legacy core reset failed: {e}")),
             }
         }
+        },
+        Err(e) if unsupported(&e) => {},
+        Err(e) => errors.push(format!("legacy core offset unreadable: {e}")),
     }
-    if let Ok(old) = n.mem_clk_vf_offset(h) {
+    match n.mem_clk_vf_offset(h) {
+        Ok(old) => {
+        inspected = true;
         if old != 0 {
             match n.set_mem_clk_vf_offset(h, 0) {
                 Ok(()) => match n.mem_clk_vf_offset(h) {
@@ -239,8 +251,12 @@ pub fn reset_all_clock_offsets(gpu_index: u32) -> Result<Vec<String>, String> {
                 Err(e) => errors.push(format!("legacy memory reset failed: {e}")),
             }
         }
+        },
+        Err(e) if unsupported(&e) => {},
+        Err(e) => errors.push(format!("legacy memory offset unreadable: {e}")),
     }
-    if errors.is_empty() { Ok(done) }
+    if errors.is_empty() && !inspected { Err("NVML clock offsets Not Supported".into()) }
+    else if errors.is_empty() { Ok(done) }
     else {
         Err(format!("incomplete NVML reset: {}; completed: {}",
             errors.join("; "), if done.is_empty() { "none".into() } else { done.join(", ") }))

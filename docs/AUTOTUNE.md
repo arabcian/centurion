@@ -42,13 +42,13 @@ keep a benchmark that cannot see a knob from voting on it:
 
 - **Seen or not.** A knob counts as *seen* when at least one of its values moves
   one of the objectives this goal weighs in the joint model by a Bonferroni-corrected z: with m
-  such effects (values x weighted objectives), z ≥ Φ⁻¹(1 − α/(2m)), α = 0.05 (1.96 for one
-  effect, 2.95 for a 4-value knob over 4 objectives; a fixed 2 sd gave noise 16 chances).
+  such effects (values x weighted objectives), z ≥ Φ⁻¹(1 − α/(2m)), α = 0.03 (2.17 for one
+  effect, 3.11 for a 4-value knob over 4 objectives; a fixed 2 sd gave noise 16 chances).
   Judged per objective, not on the weighted utility: a measured trade-off - latency up,
   throughput down - can sum to nothing and is still measured, not blindness. A knob seen
   in the goal's previous run stays seen down to 0.3 below the threshold (hysteresis, so the
   verdict does not flicker between runs; kept in `autotune-seen.json` beside the history).
-  On the B1 simulator this cut false "seen" among no-effect knobs from 7 % to 2 % for 2
+  On the historical B1 simulator (α = 0.05) this cut false "seen" among no-effect knobs from 7 % to 2 % for 2
   points of detection. Only
   then do measured effects replace the rule's estimates (in proportion to the
   evidence, as before). For a knob the benchmarks do not see, "measured: no

@@ -537,14 +537,21 @@ void CoolingPage::fanMaxStart() {
             tr("All fans will run at maximum speed for %1 seconds, so they will be loud. Afterwards they go back to their Home-tab setting. "
                "The peak speed of each fan is compared with its baseline.").arg(FAN_SPIN_S)) != QMessageBox::Yes)
         return;
+    const auto run = ++fanRun_;
+    fanMaxed_ = false;
     fanTesting_ = true;  // blocks a second start while the context key is read
     operations::notifyChanged();
     verdict_->setVisible(false);
     setRunning(true);
     // The result belongs to the settings the test starts under; the tool refuses it if they change.
-    tool({QStringLiteral("status")}, [this](const QJsonObject &s) {
+    tool({QStringLiteral("status")}, [this, run](const QJsonObject &s) {
+        if (!fanTesting_ || run != fanRun_) return;
         fanKey_ = s.value(QStringLiteral("key")).toString();
-        if (fanKey_.isEmpty()) {
+        fanExpectedCount_ = s.value(QStringLiteral("fans")).toInt();
+        fanExpectedIds_.clear();
+        for (const auto &v : s.value(QStringLiteral("fan_ids")).toArray())
+            if (!v.toString().isEmpty()) fanExpectedIds_.insert(v.toString());
+        if (fanKey_.isEmpty() || fanExpectedCount_ <= 0) {
             fanTesting_ = false;
             operations::notifyChanged();
             setRunning(false);
@@ -573,7 +580,12 @@ void CoolingPage::fanBegin() {
 // asked to go to maximum. Peaks count only once the targets read back at maximum, for FAN_SPIN_S from then on.
 // A refused request or no confirmation within FAN_CONFIRM_S ends the test without a reference.
 void CoolingPage::fanTick() {
+    if (!fanTesting_) return;
     const int el = int(fanClock_.elapsed() / 1000);
+    if (fanConfirmedAt_ >= 0 && (!fans_.allAtMax || !fans_.allAtMax())) {
+        fanFailure_ = tr("Maximum fan target was lost. No reference was stored.");
+        fanStop(false); return;
+    }
     const int end = fanConfirmedAt_ >= 0 ? fanConfirmedAt_ + FAN_SPIN_S : FAN_WAIT_S + FAN_SPIN_S;
     bar_->setRange(0, end);
     bar_->setValue(qMin(el, end));
@@ -599,24 +611,35 @@ void CoolingPage::fanTick() {
     if (fanReading_) return;
     fanReading_ = true;
     const bool counts = fanConfirmedAt_ >= 0;  // a reading requested before the confirmation never counts
-    tool({QStringLiteral("fans")}, [this, counts](const QJsonObject &o) {
+    tool({QStringLiteral("fans")}, [this, counts, run = fanRun_](const QJsonObject &o) {
+        if (!fanTesting_ || run != fanRun_) return;
         fanReading_ = false;
         const QJsonArray a = o.value(QStringLiteral("fans")).toArray();
-        if (!fanTesting_ || a.isEmpty()) return;
         QStringList rpm;
+        QSet<QString> ids;
         for (const QJsonValue &v : a) {
             const QJsonObject f = v.toObject();
             const QString id = f.value(QStringLiteral("id")).toString();
+            if (id.isEmpty() || !f.value(QStringLiteral("rpm")).isDouble()) continue;
             const double r = f.value(QStringLiteral("rpm")).toDouble();
+            if (r < 0) continue;
+            ids.insert(id);
             rpm << QString::number(qRound(r));
             if (counts && !id.isEmpty()) fanPeaks_[id] = qMax(fanPeaks_.value(id), r);
         }
+        if (ids.size() != fanExpectedCount_ || (!fanExpectedIds_.isEmpty() && ids != fanExpectedIds_)) {
+            fanFailure_ = tr("The fan sensors changed or could not be read. No reference was stored.");
+            fanStop(false);
+            return;
+        }
+        if (fanExpectedIds_.isEmpty()) fanExpectedIds_ = ids;
         const QString list = rpm.join(QStringLiteral(" · "));
         live_->setText(!counts ? tr("Fans before the test: %1 rpm").arg(list) : tr("Fans at maximum: %1 rpm").arg(list));
     });
 }
 
 void CoolingPage::fanStop(bool aborted) {
+    ++fanRun_;
     fanTimer_->stop();
     fanTesting_ = false;
     fanRestoring_ = true;
@@ -629,11 +652,12 @@ void CoolingPage::fanStop(bool aborted) {
         operations::notifyChanged();
         setRunning(false);
         // Shows the text after the status refresh, which would otherwise hide the banner again.
-        auto show = [this, restored](const QString &text, const char *color) {
+        auto show = [this, restored, run = fanRun_](const QString &text, const char *color) {
+            if (run != fanRun_) return;
             const QString full = restored ? text
                 : tr("The fans could not be confirmed back as they were before the test: set them on the Home tab.") + "\n\n" + text;
             const char *tone = restored ? color : theme::WARN;
-            tool({QStringLiteral("status")}, [this, full, tone](const QJsonObject &s) { fillStatus(s); showVerdict(full, tone); });
+            tool({QStringLiteral("status")}, [this, full, tone, run](const QJsonObject &s) { if (run == fanRun_) { fillStatus(s); showVerdict(full, tone); } });
         };
         if (aborted) {
             if (restored) show(tr("The fan test was stopped. The fans are back as they were."), theme::INFO);
@@ -641,7 +665,7 @@ void CoolingPage::fanStop(bool aborted) {
             return;
         }
         if (!fanFailure_.isEmpty()) { show(fanFailure_, theme::WARN); return; }
-        if (fanPeaks_.isEmpty()) { show(tr("No fan speed was read during the test."), theme::WARN); return; }
+        if (fanPeaks_.size() != fanExpectedCount_) { show(tr("No fan speed was read during the test."), theme::WARN); return; }
         QJsonObject peaks;
         for (auto it = fanPeaks_.cbegin(); it != fanPeaks_.cend(); ++it) peaks.insert(it.key(), qRound(it.value()));
         tool({QStringLiteral("fanmax"), QStringLiteral("--key"), fanKey_, QStringLiteral("--peaks-json"),

@@ -326,7 +326,7 @@ pub fn reset_everything_with(hw: &dyn ResetHw) -> ResetReport {
     match hw.all_clock_offsets() {
         Ok(v) if v.is_empty() => { r.done.push("NVML clock offsets already 0 in every P-state".into()); r.set("clock_offsets", "unchanged"); }
         Ok(v) => { r.done.extend(v); r.set("clock_offsets", "verified"); }
-        Err(e) if unsupported(&e) => r.set("clock_offsets", "unsupported"),
+        Err(e) if e == "NVML clock offsets Not Supported" => r.set("clock_offsets", "unsupported"),
         Err(e) => { r.errs.push(format!("clock offsets: {e}")); r.set("clock_offsets", "failed"); }
     }
     reset_mem_lock(hw, &mut r);

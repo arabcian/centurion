@@ -947,6 +947,14 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
     <context>
         <name>CoolingPage</name>
         <message>
+            <source>The fan sensors changed or could not be read. No reference was stored.</source>
+            <translation>Fan sensörleri değişti veya okunamadı. Referans kaydedilmedi.</translation>
+        </message>
+        <message>
+            <source>Maximum fan target was lost. No reference was stored.</source>
+            <translation>Azami fan hedefi kayboldu. Referans kaydedilmedi.</translation>
+        </message>
+        <message>
             <source>other settings, not compared: %1</source>
             <translation>başka ayarlar, karşılaştırılmadı: %1</translation>
         </message>
@@ -42844,6 +42852,10 @@ Now: %2</source>
     </context>
     <context>
         <name>RyzenAdvanced</name>
+        <message>
+            <source>Kept for this session, but scene approval failed: %1</source>
+            <translation>Bu oturum için korundu ancak sahne onayı başarısız oldu: %1</translation>
+        </message>
         <message><source>%1 to %2</source><translation>%1 – %2</translation></message>
         <message><source>%1 · Selected settings: %2</source><translation>%1 · Seçilen ayarlar: %2</translation></message>
         <message><source>Allowed range</source><translation>İzin verilen aralık</translation></message>

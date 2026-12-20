@@ -72,10 +72,11 @@ fn status() -> Value {
         r["differs"] = json!(cool::context_diff(&r["ctx"], &now_ctx));
         r
     }).collect();
+    let fans = cool::fans();
     let mut v = json!({
         "ok": true, "context": ctx.to_json(), "key": key, "limit_c": ctx.limit_c(),
         "has_sensor": centurion_helpers::bench::cpu_temp_c().is_some(),
-        "fans": cool::fans().len(),
+        "fans": fans.len(), "fan_ids": fans.iter().map(|f| &f.id).collect::<Vec<_>>(),
         "baseline": cool::baseline_for(&runs, &key), "runs": mine, "others": others, "total_runs": runs.len(),
     });
     if let Some((last, a)) = cool::latest_assessment(&runs, &key, ctx.limit_c()) {
@@ -237,6 +238,9 @@ fn fanmax(args: &[String]) -> Value {
         // No baseline, or one from before fans had identities (which number was which fan is unknown):
         // this test becomes the baseline and nothing is compared.
         b => {
+            if peaks.values().any(|v| !v.is_finite() || *v < cool::MIN_FAN_RPM) {
+                return json!({"ok":false,"error":"One or more fans could not be measured at a valid reference speed; no baseline stored"});
+            }
             store[key.as_str()] = json!({"t": now_epoch(), "peaks": peaks});
             return match cool::save_fanmax(&path, &store) {
                 Ok(()) => json!({"ok": true, "baseline": true, "replaced_legacy": b == cool::PeakBaseline::Legacy, "peaks": peaks}),
@@ -247,7 +251,7 @@ fn fanmax(args: &[String]) -> Value {
     match cool::check_fan_peaks(&base, &peaks) {
         Some(c) => json!({"ok": true, "baseline": false, "peaks": peaks, "base_peaks": base, "drops_pct": c.drops_pct, "warn": c.warn,
                           "warn_pct": cool::FAN_PEAK_WARN_PCT}),
-        None => json!({"ok": false, "error": "the fans differ from the baseline; press \"Forget results for these settings\" to start over"}),
+        None => json!({"ok": false, "error": "the fans differ from the baseline or a reference speed could not be measured; press \"Forget results for these settings\" to start over"}),
     }
 }
 

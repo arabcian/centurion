@@ -124,7 +124,7 @@ impl Plan {
     }
 
     pub(super) fn rollback(&self) -> Value {
-        self.rollback_with(|c| restore_advanced(&c.old, Some(&c.target)))
+        self.rollback_with(|c| restore_advanced(&c.old, Some(&c.target), Some(&self.mode)))
     }
 
     fn rollback_with(&self, mut revert: impl FnMut(&Change) -> Value) -> Value {
@@ -146,7 +146,7 @@ impl Plan {
     }
 }
 
-pub(super) fn finish(trial: &Trial, approve: bool) -> Result<(), String> {
+pub(super) fn finish(trial: &Trial, approve: bool) -> Result<Option<String>, String> {
     let Backup::Group(plan) = &trial.baseline else {
         return Err("Missing advanced plan".into());
     };
@@ -158,16 +158,20 @@ pub(super) fn finish(trial: &Trial, approve: bool) -> Result<(), String> {
     if !trial.can_confirm_hx(boot_ms()?, &guard) {
         return Err("Trial expired or guard changed".into());
     }
+    // The approval request is bound to this trial's verified target set in memory.
+    // Do not publish a new persistent permission until the trial is closed.
+    let pending = approve.then(|| approval(&plan.mode, &plan.targets(), true));
     if approve {
-        unlock::require(&approval(&plan.mode, &plan.targets(), true))
-            .map_err(|e| e["error"].as_str().unwrap_or("Locked").to_owned())?;
+        unlock::require(&Value::Null).map_err(|e| e["error"].as_str().unwrap_or("Locked").to_owned())?;
     }
     check_mode(&plan.mode)?;
     if trial.expired()? {
         return Err("Trial expired".into());
     }
     bootguard::finish_advanced(&trial.id)?;
-    clear()
+    clear()?;
+    Ok(pending.and_then(|req| unlock::require(&req).err())
+        .map(|e| e["error"].as_str().unwrap_or("Scene approval failed").to_owned()))
 }
 
 fn apply(trial: &mut Trial, replay: bool) -> Result<(), String> {
@@ -217,7 +221,7 @@ fn apply(trial: &mut Trial, replay: bool) -> Result<(), String> {
         return Err("Trial expired".into());
     }
     if replay {
-        finish(trial, false)
+        finish(trial, false).map(|_| ())
     } else {
         save(trial)
     }

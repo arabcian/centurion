@@ -4281,8 +4281,29 @@ pub fn describe_with(light: bool) -> Value {
     Value::Object(m)
 }
 
+/// Compare the exact key set using declared types. No live device reads or writes.
+pub fn same_preset_values(a: &Map<String, Value>, b: &Map<String, Value>) -> bool {
+    fn normalized(k: &str, v: &Value) -> Option<String> {
+        let t = find(k)?;
+        let s = match v {
+            Value::String(s) => s.trim().to_owned(),
+            Value::Number(n) => n.to_string(),
+            Value::Bool(b) if t.kind == Kind::Bool => if *b { "1".into() } else { "0".into() },
+            _ => return None,
+        };
+        match t.kind {
+            Kind::Int { min, max } => s.parse::<i64>().ok().filter(|n| (min..=max).contains(n)).map(|n| n.to_string()),
+            Kind::Bool => bool_norm(&s).map(str::to_owned),
+            Kind::Choice => v.as_str().map(|_| s),
+        }
+    }
+    a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| {
+        normalized(k, v).zip(normalized(k, w)).is_some_and(|(x, y)| x == y)
+    }))
+}
+
 /// Known keys with values that validate against *this* machine; knobs this machine lacks are not stored.
-#[allow(clippy::type_complexity)] // as in tune-helper, where it came from
+#[allow(clippy::type_complexity)]
 pub fn clean_values(values: &Map<String, Value>) -> Result<(Map<String, Value>, Vec<Value>), Vec<Value>> {
     let mut clean = Map::new();
     let mut rejected = Vec::new();

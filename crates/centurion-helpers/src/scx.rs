@@ -1032,6 +1032,13 @@ pub fn fair_key(k: &str) -> bool {
         || k.starts_with("kernel.infinity_")
         || k == "launch.slice_us"
 }
+/// A direct owned scheduler may be unwound to a recorded disabled baseline.
+pub fn can_restore_disabled(original: &str) -> bool {
+    if recovery_pending() { return false; }
+    let Ok(at) = observe() else { return false; };
+    at.owned.is_some() && Spec::decode(original).is_ok_and(|s| s.name == "none" && s.backend == at.spec.backend)
+}
+
 pub fn active() -> bool {
     recovery_pending() || (Path::new(STATE).exists() && read(STATE).as_deref() != Some("disabled"))
 }

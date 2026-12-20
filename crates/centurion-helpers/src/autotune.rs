@@ -782,6 +782,9 @@ impl Profile {
         for k in LIVE_KEYS {
             if let Some(v) = tune::find(k).and_then(tune::current) { current.insert((*k).to_owned(), v); }
         }
+        if crate::scx::active() {
+            current.insert("sched.ext".into(), crate::scx::current().filter(|s| s != "none").unwrap_or_else(|| "unknown".into()));
+        }
         let mglru_ttl_step_ms = if current.contains_key(tune::MGLRU_MIN_TTL) { tune::mglru_ttl_step_ms() } else { 1000 };
         Profile {
             vendor: tune::cpu_vendor(),
@@ -947,6 +950,7 @@ impl Profile {
 /// Rows read live for rules that depend on the current state, for repairs
 /// ([`audit`] on live values) and to skip writes that change nothing.
 pub const LIVE_KEYS: &[&str] = &[
+    "sched.ext",
     "vm.min_free_kbytes", "cpu.ccd_park", "kernel.sched_schedstats", "wq.affinity_scope", "mm.lru_gen",
     "pm.nvme_latency_us", "mm.ksm_run", "cpu.smt", "thp.enabled", "thp.defrag", "thp.khp_max_ptes_none",
     "thp.khp_pages_to_scan", "thp.khp_scan_sleep_ms", "thp.mthp_16k", "thp.mthp_32k", "thp.mthp_64k",

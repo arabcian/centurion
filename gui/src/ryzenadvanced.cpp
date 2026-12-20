@@ -604,6 +604,7 @@ void RyzenAdvanced::decide(bool keep) {
              invalidate();
              status_->setText(!ok       ? tr("Unverified. %1").arg(error)
                               : !keep   ? tr("Original values restored and verified.")
+                              : approve && !r.value("approved").toBool() ? tr("Kept for this session, but scene approval failed: %1").arg(r.value("approval_warning").toString())
                               : approve ? tr("Approved for this mode. Save the profile to use it in scenes.")
                                         : tr("Kept for this session."));
              refresh();

@@ -32,7 +32,9 @@ using diag::Level;
 
 // ── Commands ────────────────────────────────────────────────────────────────────────────────────────
 
-QString command(const QString &program, const QStringList &args, int timeoutMs) {
+struct CommandResult { QString output; bool ok = false; bool truncated = false; };
+static CommandResult runCommand(const QString &program, const QStringList &args, int timeoutMs) {
+    bool truncated = false;
     const QString executable = QStandardPaths::findExecutable(program);
     if (executable.isEmpty()) return {};
     QByteArray output;
@@ -43,6 +45,7 @@ QString command(const QString &program, const QStringList &args, int timeoutMs) 
     const auto drain = [&] {
         constexpr qsizetype cap = 1 << 20;
         const auto chunk = p.readAllStandardOutput();
+        truncated |= chunk.size() > cap - output.size();
         output.append(chunk.constData(), std::min(chunk.size(), cap - output.size()));
     };
     QObject::connect(&p, &QProcess::readyReadStandardOutput, &p, drain);
@@ -55,7 +58,11 @@ QString command(const QString &program, const QStringList &args, int timeoutMs) 
     }
     if (p.exitStatus() != QProcess::NormalExit || p.exitCode() != 0) return {};
     drain();
-    return QString::fromUtf8(output);
+    return {QString::fromUtf8(output), true, truncated};
+}
+
+QString command(const QString &program, const QStringList &args, int timeoutMs) {
+    return runCommand(program, args, timeoutMs).output;
 }
 
 static const QStringList &serviceUnits() {
@@ -135,11 +142,13 @@ void readCommands(const QString &code, Sources &s) {
             s.commands.insert(QStringLiteral("power-openrc"), command(QStringLiteral("rc-status"), {QStringLiteral("-s"), QStringLiteral("-C")}));
     }
     if (all || code == QStringLiteral("HC21")) {
-        s.commands.insert(QStringLiteral("oom-journal"), command(QStringLiteral("journalctl"),
+        const auto journal = runCommand(QStringLiteral("journalctl"),
             {QStringLiteral("--quiet"), QStringLiteral("--no-pager"), QStringLiteral("-o"), QStringLiteral("json"),
-             QStringLiteral("-n"), QStringLiteral("200"), QStringLiteral("-t"), QStringLiteral("systemd-oomd"), QStringLiteral("-t"), QStringLiteral("earlyoom")}));
+             QStringLiteral("-n"), QStringLiteral("200"), QStringLiteral("-t"), QStringLiteral("systemd-oomd"), QStringLiteral("-t"), QStringLiteral("earlyoom")}, 3000);
+        s.commands.insert(QStringLiteral("oom-journal"), journal.output);
         s.commands.insert(QStringLiteral("oom-earlyoom"), recentEarlyoomLog(s.root));
-        s.commands.insert(QStringLiteral("oom-journal-access"), journalAccess());
+        const auto access = journalAccess();
+        s.commands.insert(QStringLiteral("oom-journal-access"), access == QStringLiteral("yes") && (!journal.ok || journal.truncated) ? QStringLiteral("read-failed") : access);
     }
     if ((all || code == QStringLiteral("HC36")) && systemd)
         for (const QString &u : serviceUnits())

@@ -47,7 +47,7 @@ const WATCH_FAN_PCT: f64 = 15.0;
 /// A die this close to its target is "pinned" by the firmware limit.
 const PINNED_MARGIN_C: f64 = 2.0;
 /// Below this a fan reading is not a speed worth comparing.
-const MIN_FAN_RPM: f64 = 500.0;
+pub const MIN_FAN_RPM: f64 = 500.0;
 /// Fans further apart than this many points (spread = (fastest - slowest) / fastest) than in the baseline: a watch item.
 const WATCH_SPLIT_PTS: f64 = 15.0;
 /// A fan whose peak speed in the fan test is this far (percent) under its baseline peak is a warning.
@@ -445,15 +445,15 @@ pub fn fan_peak_baseline(store: &Value, key: &str) -> PeakBaseline {
 }
 
 /// Compares fan peaks with their baseline, fan by fan (by identity). `drops_pct` is how far each peak
-/// sits below its baseline (negative = faster). None when the set of fans differs or no baseline fan
+/// sits below its baseline (negative = faster). None when the set of fans differs or any baseline fan never
 /// reaches `MIN_FAN_RPM`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeakCheck { pub drops_pct: BTreeMap<String, f64>, pub warn: bool }
 
 pub fn check_fan_peaks(base: &BTreeMap<String, f64>, now: &BTreeMap<String, f64>) -> Option<PeakCheck> {
-    if base.keys().ne(now.keys()) || !base.values().any(|b| *b >= MIN_FAN_RPM) { return None; }
+    if base.keys().ne(now.keys()) || base.is_empty() || !base.values().all(|b| b.is_finite() && *b >= MIN_FAN_RPM) || !now.values().all(|b| b.is_finite() && *b >= 0.0) { return None; }
     let drops_pct: BTreeMap<String, f64> = base.iter()
-        .map(|(id, b)| (id.clone(), if *b >= MIN_FAN_RPM { (b - now[id]) / b * 100.0 } else { 0.0 })).collect();
+        .map(|(id, b)| (id.clone(), (b - now[id]) / b * 100.0)).collect();
     let warn = drops_pct.values().any(|d| *d >= FAN_PEAK_WARN_PCT);
     Some(PeakCheck { drops_pct, warn })
 }

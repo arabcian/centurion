@@ -480,7 +480,7 @@ if(CENTURION_BUILD_TESTS)
     add_test(NAME appearance-layout COMMAND centurion-appearance-layout-test)
     set_tests_properties(appearance-layout PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     add_executable(centurion-calibrationreportpage-test tests/calibrationreportpage_test.cpp
-        src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationreportmodel.h
+        src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationreportmodel.h src/consolelog.cpp src/consolelog.h
         src/charts.cpp src/charts.h src/theme.cpp src/theme.h)
     target_link_libraries(centurion-calibrationreportpage-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-calibrationreportpage-test PRIVATE QT_NO_KEYWORDS)

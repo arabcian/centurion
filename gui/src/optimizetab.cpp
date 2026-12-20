@@ -3901,12 +3901,30 @@ void OptimizeTab::stopCalibrationNow() {
         }, privileged::FIRMWARE_TIMEOUT_MS);
 }
 
+static bool sameVerificationValues(const QJsonObject &a, const QJsonObject &b) {
+    if (a.size() != b.size()) return false;
+    for (auto it = a.begin(); it != a.end(); ++it) {
+        if (!b.contains(it.key())) return false;
+        const auto x = it.value(), y = b.value(it.key());
+        if (x == y) continue;
+        if ((x.isBool() && y.isString() && y.toString() == (x.toBool() ? "1" : "0"))
+            || (y.isBool() && x.isString() && x.toString() == (y.toBool() ? "1" : "0"))) continue;
+        const auto number = x.isDouble() ? x : y;
+        const auto str = x.isDouble() ? y : x;
+        if (!number.isDouble() || !str.isString()) return false;
+        bool ok = false;
+        const auto integer = str.toString().toLongLong(&ok);
+        if (!ok || QJsonValue(integer) != number) return false;
+    }
+    return true;
+}
+
 void OptimizeTab::verifyPresetNow() {
     if (calRequest_ || busy_ || autoRunning_) return;
     QStringList names;
     for (const auto &name : presetNames()) {
         const auto p = presetObject(name);
-        if (storeFresh(name, p) && readJsonFile(storeFile(name)).value("values") == p.value("values")
+        if (storeFresh(name, p) && sameVerificationValues(readJsonFile(storeFile(name)).value("values").toObject(), p.value("values").toObject())
             && !p.value("values").toObject().isEmpty()) names << name;
     }
     if (names.isEmpty()) {
@@ -3933,7 +3951,7 @@ void OptimizeTab::startPresetVerification(const QString &name,const QJsonObject 
     if (job.active && !job.stale) { refreshCalibrationStatus(); return; }
     if (privileged::coSearchActive()) { showStatus(privileged::coSearchUnavailable(),theme::WARN); return; }
     if (!validPresetName(name) || values.isEmpty() || !storeFresh(name,presetObject(name)) ||
-        readJsonFile(storeFile(name)).value("values").toObject()!=values) {
+        !sameVerificationValues(readJsonFile(storeFile(name)).value("values").toObject(), values)) {
         QMessageBox::warning(this,tr("Verify saved preset"),tr("Save and approve an exact preset without omitted values before verifying it."));
         return;
     }
@@ -4492,7 +4510,7 @@ static bool verifiedAutotunePreset(const QString &name, const QJsonObject &value
     for (int i = records.size() - 1; i >= 0; --i) {
         const QJsonObject v = records.at(i).toObject();
         if (v.value(QStringLiteral("preset")).toString() != name ||
-            v.value(QStringLiteral("verified_values")).toObject() != values) continue;
+            !sameVerificationValues(v.value(QStringLiteral("verified_values")).toObject(), values)) continue;
         if (v.value(QStringLiteral("verification_v")).toDouble(-1) != 3. ||
             !v.value("coverage_confirmed").toBool() || !v.value("context_confirmed").toBool() ||
             diagsrc::bootId().isEmpty() || v.value("boot_id").toString() != diagsrc::bootId() ||

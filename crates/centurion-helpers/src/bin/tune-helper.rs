@@ -1342,7 +1342,10 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
             Ok(v) => v, Err(error) => return json!({"ok":false,"applied":false,"error":error}),
         };
         let values = &combined;
-        if let Some(error) = centurion_helpers::scx::conflict(values, centurion_helpers::scx::active()) {
+        let unwind_scx = replace && scene_apply && !values.contains_key("sched.ext")
+            && values.keys().any(|k| centurion_helpers::scx::fair_key(k))
+            && st.baseline.iter().any(|(k, _, orig)| k == "sched.ext" && centurion_helpers::scx::can_restore_disabled(orig));
+        if let Some(error) = centurion_helpers::scx::conflict(values, centurion_helpers::scx::active() && !unwind_scx) {
             return json!({"ok":false,"applied":false,"error":error});
         }
         let mut restored = Value::Null;
@@ -1361,6 +1364,13 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
                         if let Err(error)=tune::validate(t,raw).and_then(|v|tune::plan(t,&v)) {
                             return json!({"ok":false,"applied":false,"error":error});
                         }
+                    }
+                }
+                if unwind_scx {
+                    let restored = restore_entries(st, Some(&["sched.ext".into()]));
+                    if !obsolete_restore_ok(&restored) || centurion_helpers::scx::active()
+                        || centurion_helpers::scx::current().as_deref() != Some("none") {
+                        return json!({"ok":false,"applied":false,"error":"scheduler restore not verified","restored":restored});
                     }
                 }
                 return apply_scene_values(st, values, preset.clone(), restore_obsolete,
