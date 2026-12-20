@@ -287,6 +287,7 @@ impl Journal {
 
 /// Knob group -> writes for one value.
 fn apply(j: &mut Journal, key: &str, value: &str, rate: u64, ram: u64) -> Result<(), String> {
+    if centurion_helpers::scx::fair_key(key) && centurion_helpers::scx::active(){return Err("fair-class calibration unavailable while sched_ext is active".into());}
     match key {
         "vm.dirty" => {
             let w: f64 = value.parse().map_err(|_| "bad window")?;
@@ -619,7 +620,12 @@ fn plan(rounds: usize, scale: f64, ram: u64, only: &Option<Vec<String>>, phase: 
     let mut keys: Vec<(String, &'static str)> = vec![("vm.dirty".into(), "Memory"), ("thp".into(), "Memory")];
     if tune::slice_supported() { keys.push((centurion_helpers::autotune::SLICE_KEY.into(), "Scheduler")); }
     else { skipped.push((centurion_helpers::autotune::SLICE_KEY.into(), "slice request needs EEVDF on 6.12+ (not sched_ext / Project C)".into())); }
+    let scx_active = centurion_helpers::scx::active();
     for t in tune::TUNABLES {
+        if scx_active && centurion_helpers::scx::fair_key(t.key) {
+            skipped.push((t.key.into(), "sched_ext active: fair-class scheduler knob excluded".into()));
+            continue;
+        }
         // These hardware-targeted controls are manual: the calibration runner must not
         // churn disk firmware latency, garbage collection, zram limits or IRQ routing.
         // Even --only KEY cannot override this safety policy.
@@ -3354,7 +3360,7 @@ fn field_import(cal: &mut Calibration, files: &[String], game: Option<String>) -
 // ── whole-preset A/B check ───────────────────────────────────────────────────
 
 /// Settings a verification never writes: CPUs offlined, driver switches, firmware limits, radios.
-const NOT_IN_VERIFY: &[&str] = &["cpu.smt", "cpu.ccd_park", "cpu.pstate_status", "cpu.intel_pstate_status", "sched.ext", "irq.affinity", "wq.cpumask",
+const NOT_IN_VERIFY: &[&str] = &["cpu.smt", "cpu.ccd_park", "cpu.pstate_status", "cpu.intel_pstate_status", "sched.ext", "sched.ext_mode", "irq.affinity", "wq.cpumask",
     "rf.wlan", "rf.bluetooth", "rf.wwan", "pm.mem_sleep", "cpu.rapl_pl1", "cpu.rapl_pl2", "cpu.tcc_offset", "net.wol"];
 
 /// `--verify PRESET`: the whole preset against the boot state, ABBA-interleaved (drift cancels),

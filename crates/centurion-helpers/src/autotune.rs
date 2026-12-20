@@ -1304,6 +1304,11 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
     joint_pass(&mut r);
     r.src = "audit";
     repair_live(&mut r);
+    if p.cur("sched.ext").is_some_and(|s|s!="none") {
+        r.out.retain(|d| !crate::scx::fair_key(d.key));
+        r.scores.retain(|k,_| !crate::scx::fair_key(k));
+        r.notes.push("sched_ext active: fair-class scheduler tuning omitted.".into());
+    }
     let mut notes = std::mem::take(&mut r.notes);
     let seen: BTreeMap<String, bool> = r.seen.borrow().iter().map(|(k, v)| (k.clone(), v.0)).collect();
     if !seen.is_empty() {
@@ -2511,6 +2516,8 @@ pub fn audit(values: &Map<String, Value>, ctx: &AuditCtx) -> Vec<Issue> {
     let s = |k: &str| values.get(k).map(vstr);
     let mut out = Vec::new();
     let mut add = |key: &str, reject: bool, msg: String, fix: Option<Value>| out.push(Issue { key: key.into(), reject, msg, fix });
+
+    if let Some(error)=crate::scx::conflict(values,false){add("sched.ext",true,error,None);}
 
     // 0 = the byte form is not in use (the system runs dirty_ratio / dirty_background_ratio): not a limit.
     let bg = n("vm.dirty_background_bytes").filter(|v| *v != 0);

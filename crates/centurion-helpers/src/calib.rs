@@ -452,7 +452,7 @@ pub const EXCLUDED: &[(&str, &str)] = &[
     ("mm.ksm_run", "no effect without mergeable memory"),
     ("vm.max_map_count", "a limit, not a cost"), ("vm.dirty_ratio", "tested as vm.dirty"), ("vm.dirty_background_ratio", "vm.dirty"),
     ("vm.dirty_bytes", "vm.dirty"), ("vm.dirty_background_bytes", "vm.dirty"),
-    ("sched.ext", "needs a userspace scheduler"), ("kernel.watchdog", "never disabled"), ("kernel.sched_schedstats", "debug counters"),
+    ("sched.ext", "manual userspace scheduler transition"), ("sched.ext_mode", "manual userspace scheduler mode"), ("kernel.watchdog", "never disabled"), ("kernel.sched_schedstats", "debug counters"),
     ("kernel.cfs_bandwidth_slice_us", "only with CPU quotas"), ("kernel.sched_util_clamp_min_rt_default", "RT tasks only"),
     ("wq.cpumask", "topology (structural)"), ("irq.affinity", "topology (structural)"),
     ("vm.dirty_writeback_centisecs", "periodic flush every 5-15 s: longer than a run, unmeasurable"),

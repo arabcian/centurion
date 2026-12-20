@@ -16797,8 +16797,12 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
             <translation>Büyük sayfa (veya başka yüksek dereceli) tahsisi başarısız olunca çekirdek bölgenin parçalanma indeksini 0–1000 arasında hesaplar: 0'a yakınsa gerçek boş bellek eksikliği, 1000'e yakınsa yeterli bellek vardır ama parçalıdır. Bu eşiğin altında (varsayılan 500) geri kazanım, üstünde birleştirme yapılır. Daha düşük = birleştirme daha erken denenir; yalnızca taşınması gereken bellek yüzünden sayfa cache'i atılmaz. Daha yüksek = önce geri kazanım, daha az sayfa taşıma duraklaması. Yalnızca THP kullanılırken ve bellek parçalanmışken önemlidir: centurion-calibrate'in yük aşaması tam olarak bunu oluşturur ve bu satır orada ölçülür.</translation>
         </message>
         <message>
-            <source>Runs a sched_ext BPF scheduler (kernel 6.12+ with CONFIG_SCHED_CLASS_EXT, plus the scx schedulers installed) in place of the kernel's EEVDF while the setting is active; restoring stops it and EEVDF takes over again instantly. lavd = latency-criticality aware, built for gaming and interactive loads (frame pacing, input latency) and aware of big/little and X3D core differences; bpfland = prioritises interactive tasks, good general desktop choice; rusty/flash/cosmos/p2dq are more specialised. Best used as a game-mode setting. A buggy scheduler cannot hang the system: the kernel's watchdog ejects it and falls back to EEVDF. Only scx_* binaries that are root-owned in system directories are ever started.</source>
-            <translation>Ayar etkinken çekirdeğin EEVDF zamanlayıcısının yerine sched_ext BPF zamanlayıcısı çalıştırır (çekirdek 6.12+, CONFIG_SCHED_CLASS_EXT ve kurulu scx zamanlayıcıları gerekir); geri yükleme onu durdurur, EEVDF anında kontrolü devralır. lavd = oyun/etkileşimli yükler için gecikme kritikliği farkındalıklı; kare süresi/giriş gecikmesini ve big/little ile X3D çekirdek farklarını dikkate alır. bpfland = etkileşimli görevleri önceler, genel masaüstüne uygundur; rusty/flash/cosmos/p2dq daha özel amaçlıdır. En iyi oyun modu ayarı olarak kullanılır. Hatalı zamanlayıcı sistemi kilitleyemez: çekirdek watchdog onu çıkarır ve EEVDF'ye döner. Yalnızca sistem dizinlerinde root sahipliğindeki scx_* ikilileri başlatılır.</translation>
+            <source>Select an allowlisted sched_ext scheduler. Centurion verifies kernel attachment and restores the previous scheduler and mode. External or ambiguous owners are left unchanged. none returns to the kernel fair scheduler.</source>
+            <translation>İzin listesindeki bir sched_ext zamanlayıcısını seçin. Centurion çekirdek bağlantısını doğrular ve önceki zamanlayıcı ile modu geri yükler. Sahibi harici veya belirsiz olan zamanlayıcılar değiştirilmez. none, çekirdeğin adil zamanlayıcısına döner.</translation>
+        </message>
+        <message>
+            <source>Select a configured scheduler mode. Scheduler and mode are applied and restored together; unsupported modes and untrusted arguments are refused.</source>
+            <translation>Yapılandırılmış zamanlayıcı modunu seçin. Zamanlayıcı ve mod birlikte uygulanır ve geri yüklenir; desteklenmeyen modlar ve güvenilmeyen argümanlar reddedilir.</translation>
         </message>
         <message>
             <source>The kernel detects unaligned atomic (split-lock) memory accesses and can throttle the offending core by roughly 1000x as a security/fairness mitigation. Some older x86 code compiled without alignment guarantees - a handful of Windows games under Wine/Proton, and some emulators - trigger this and get catastrophically slow for a moment. 0 disables the throttle (detection/logging still happens, it just does not slow the core down); safe to leave at 0 on a gaming system unless this machine also runs untrusted code from other users.</source>
@@ -18034,6 +18038,10 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
         <message>
             <source>sched_ext scheduler</source>
             <translation>sched_ext zamanlayıcısı</translation>
+        </message>
+        <message>
+            <source>sched_ext mode</source>
+            <translation>sched_ext modu</translation>
         </message>
         <message>
             <source>split_lock_mitigate</source>

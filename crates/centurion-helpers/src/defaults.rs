@@ -56,7 +56,11 @@ pub fn capture() -> Result<Value, String> {
         return Ok(json!({"captured": false, "reason": "keeping the clean snapshot of this kernel"}));
     }
     let mut values = Map::new();
+    let scx_active = crate::scx::active();
+    let scx_known = crate::scx::baseline().is_some();
     for t in tune::TUNABLES {
+        if !scx_known && matches!(t.key,"sched.ext"|"sched.ext_mode"){continue;}
+        if scx_active && crate::scx::fair_key(t.key) { continue; }
         if tune::best_effort(t) || tune::user_switch(t) || tune::bound_storage(t) || !tune::vendor_ok(t) { continue; }
         // Only what can be written back: "mixed" (per-file values differ) and a byte-form dirty limit of 0
         // (the system runs the ratio form) are states, not values. Stored, they made every return to the

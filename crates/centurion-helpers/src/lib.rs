@@ -45,6 +45,7 @@ pub mod calctx;
 pub mod caljob;
 pub mod cooling;
 pub mod stability;
+pub mod scx;
 pub mod field;
 pub mod firewall;
 pub mod flight;

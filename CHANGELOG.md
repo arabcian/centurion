@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### sched_ext lifecycle (experimental)
+- Configure scheduler and named mode as one journalled change; restore the previous scheduler and mode.
+- Prefer the root-owned scx_loader service and verify kernel state/ops/enable_seq; never fall back on an ambiguous bus failure.
+- Direct execution is limited to trusted scheduler binaries and reviewed flags; stop only an identified Centurion-owned process using a pidfd.
+- Refuse mixed SCX and fair-class tuning, skip fair-class calibration under SCX, report kernel scheduler errors. Live hardware acceptance remains pending.
+
 ### NVIDIA driver options
 - Apply writes only the options changed in the dialog, each checked against the value read from
   Centurion's file; every other option stays as it is, and a file changed meanwhile is refused.

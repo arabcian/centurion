@@ -187,6 +187,8 @@ pub enum Target {
     PcieLinkCap(usize),
     /// sched_ext BPF scheduler: starts / stops an scx_* binary (value = its name or "none").
     SchedExt,
+    /// Mode of the scheduler; shares the scheduler transaction and original.
+    SchedExtMode,
     /// The first of these files that exists (a knob that moved between
     /// kernel versions, e.g. sched_itmt_enabled: /proc/sys -> debugfs in 6.14).
     AnyFile(&'static [&'static str]),
@@ -622,8 +624,11 @@ pub const TUNABLES: &[Tunable] = &[
       int(0, 274_877_906_944), NO, Target::ZramMemLimit(1)),
     // ── Scheduler ─────────────────────────────────────────────────────────
     warn(t("sched.ext", "Scheduler", "sched_ext scheduler",
-      "Runs a sched_ext BPF scheduler (kernel 6.12+ with CONFIG_SCHED_CLASS_EXT, plus the scx schedulers installed) in place of the kernel's EEVDF while the setting is active; restoring stops it and EEVDF takes over again instantly. lavd = latency-criticality aware, built for gaming and interactive loads (frame pacing, input latency) and aware of big/little and X3D core differences; bpfland = prioritises interactive tasks, good general desktop choice; rusty/flash/cosmos/p2dq are more specialised. Best used as a game-mode setting. A buggy scheduler cannot hang the system: the kernel's watchdog ejects it and falls back to EEVDF. Only scx_* binaries that are root-owned in system directories are ever started.",
+      "Select an allowlisted sched_ext scheduler. Centurion verifies kernel attachment and restores the previous scheduler and mode. External or ambiguous owners are left unchanged. none returns to the kernel fair scheduler.",
       Kind::Choice, Options::Special, Target::SchedExt)),
+    warn(t("sched.ext_mode", "Scheduler", "sched_ext mode",
+      "Select a configured scheduler mode. Scheduler and mode are applied and restored together; unsupported modes and untrusted arguments are refused.",
+      Kind::Choice, Options::Fixed(crate::scx::MODES), Target::SchedExtMode)),
     t("kernel.split_lock_mitigate", "Scheduler", "split_lock_mitigate",
       "The kernel detects unaligned atomic (split-lock) memory accesses and can throttle the offending core by roughly 1000x as a security/fairness mitigation. Some older x86 code compiled without alignment guarantees - a handful of Windows games under Wine/Proton, and some emulators - trigger this and get catastrophically slow for a moment. 0 disables the throttle (detection/logging still happens, it just does not slow the core down); safe to leave at 0 on a gaming system unless this machine also runs untrusted code from other users.", int(0, 1), NO,
       Target::File("/proc/sys/kernel/split_lock_mitigate")),
@@ -1875,7 +1880,7 @@ pub fn slice_supported() -> bool {
     let mut it = rel.split(|c: char| !c.is_ascii_digit()).filter_map(|x| x.parse::<u32>().ok());
     let ver = (it.next().unwrap_or(0), it.next().unwrap_or(0));
     ver >= (6, 12) && !Path::new("/proc/sys/kernel/yield_type").exists()
-        && read(Path::new(SCX_STATE)).map_or(true, |s| s != "enabled")
+        && !crate::scx::active()
 }
 
 // ── zram recompression ──────────────────────────────────────────────────
@@ -2686,50 +2691,6 @@ pub fn row_label(t: &Tunable) -> String {
     t.label.to_owned()
 }
 
-// sched_ext: only these scheduler binaries are ever started, and only from
-// root-owned system directories (checked on the whole path).
-const SCX_NAMES: &[&str] = &["lavd", "bpfland", "rusty", "flash", "cosmos", "p2dq", "tickless", "layered"];
-const SCX_DIRS: &[&str] = &["/usr/bin", "/usr/sbin", "/usr/local/bin", "/usr/local/sbin", "/bin", "/sbin"];
-const SCX_STATE: &str = "/sys/kernel/sched_ext/state";
-
-fn scx_bin(name: &str) -> Option<PathBuf> {
-    if !SCX_NAMES.contains(&name) { return None; }
-    SCX_DIRS.iter().map(|d| Path::new(d).join(format!("scx_{name}"))).find(|p| crate::trusted_path(p))
-}
-
-fn scx_available() -> Vec<&'static str> {
-    if !Path::new(SCX_STATE).is_file() { return vec![]; }
-    SCX_NAMES.iter().copied().filter(|n| scx_bin(n).is_some()).collect()
-}
-
-/// Name of the running scheduler ("none" when EEVDF is in charge).
-fn scx_current() -> Option<String> {
-    let st = read(Path::new(SCX_STATE))?;
-    if st != "enabled" { return Some("none".into()); }
-    let ops = read(Path::new("/sys/kernel/sched_ext/root/ops")).unwrap_or_default();
-    // ops is the BPF scheduler's own name ("lavd", "bpfland"…), sometimes with a suffix.
-    Some(SCX_NAMES.iter().find(|n| ops == **n || ops.starts_with(&format!("{n}_"))).map_or(ops.clone(), |n| (*n).to_string()))
-}
-
-/// PIDs of running processes whose executable is one of our scx binaries.
-fn scx_pids() -> Vec<i32> {
-    let bins: Vec<PathBuf> = SCX_NAMES.iter().filter_map(|n| scx_bin(n)).filter_map(|p| std::fs::canonicalize(p).ok()).collect();
-    std::fs::read_dir("/proc").into_iter().flatten().flatten()
-        .filter_map(|e| e.file_name().to_str()?.parse::<i32>().ok())
-        .filter(|pid| std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|x| bins.contains(&x)))
-        .collect()
-}
-
-fn scx_wait(enabled: bool, secs: u64) -> bool {
-    let want = if enabled { "enabled" } else { "disabled" };
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(secs);
-    while std::time::Instant::now() < end {
-        if read(Path::new(SCX_STATE)).as_deref() == Some(want) { return true; }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    false
-}
-
 /// Game mode's "soft" CCD park: a preset's `cpu.ccd_park` becomes IRQ / workqueue routing onto that CCD
 /// (nothing is hot-unplugged). Returns the CCD role. Shared by centurion-gamemode and tune-profile-helper, so the
 /// helper can do it on the values it takes from the approved store.
@@ -2739,30 +2700,6 @@ pub fn soft_park_values(vals: &mut Map<String, Value>) -> Option<String> {
     vals.remove("cpu.ccd_park");
     for k in ["irq.affinity", "wq.cpumask"] { vals.entry(k).or_insert_with(|| json!(role)); }
     Some(role)
-}
-
-fn scx_stop() -> Result<(), String> {
-    for pid in scx_pids() { unsafe { libc::kill(pid, libc::SIGINT); } }  // scx tools detach cleanly on SIGINT
-    if scx_wait(false, 3) || read(Path::new(SCX_STATE)).as_deref() != Some("enabled") { return Ok(()); }
-    for pid in scx_pids() { unsafe { libc::kill(pid, libc::SIGKILL); } }
-    if scx_wait(false, 3) { Ok(()) } else { Err("sched_ext scheduler did not stop".into()) }
-}
-
-fn scx_set(data: &str) -> Result<(), String> {
-    if scx_current().as_deref() == Some(data) { return Ok(()); }
-    scx_stop()?;
-    if data == "none" { return Ok(()); }
-    let bin = scx_bin(data).ok_or_else(|| format!("scx_{data} not installed in a system directory"))?;
-    use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
-    // Detached: its own session, no inherited pipes, so it outlives this
-    // helper and pkexec. Restore (or game-mode release) stops it again.
-    let mut cmd = Command::new(&bin);
-    cmd.env_clear().env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin").current_dir("/")
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    unsafe { cmd.pre_exec(|| { libc::setsid(); Ok(()) }); }
-    cmd.spawn().map_err(|e| format!("scx_{data}: {e}"))?;
-    if scx_wait(true, 5) { Ok(()) } else { let _ = scx_stop(); Err(format!("scx_{data} did not attach within 5 s")) }
 }
 
 // ── PCIe per-link ASPM ───────────────────────────────────────────────────
@@ -3283,7 +3220,8 @@ pub fn write_value(t: &Tunable, f: &Path, data: &str) -> Result<(), String> {
         Target::EthWol => wol_set(f, data),
         Target::EthEee => eee_set(f, data),
         Target::DiskApm(_) => apm_set(f, data),
-        Target::SchedExt => scx_set(data),
+        Target::SchedExt | Target::SchedExtMode if f == Path::new(crate::scx::STATE) => crate::scx::write(data),
+        Target::SchedExt | Target::SchedExtMode => Err("invalid scheduler transaction target".into()),
         Target::SchedFeature(n) => {
             if data != n && data.strip_prefix("NO_") != Some(n) { return Err(format!("{data}: not a state of {n}")); }
             write_checked(f, data)
@@ -3388,7 +3326,7 @@ pub fn files(t: &Tunable) -> Vec<PathBuf> {
         Target::EthEee => eth_ifaces().into_iter().filter(|p| eee_get(p).is_some()).collect(),
         Target::PciAspm => pci_aspm_files(),
         Target::PcieLinkCap(slot) => pcie_cap_files(slot),
-        Target::SchedExt => if scx_available().is_empty() { vec![] } else { vec![PathBuf::from(SCX_STATE)] },
+        Target::SchedExt | Target::SchedExtMode => if crate::scx::available().is_empty() && !crate::scx::active() { vec![] } else { vec![PathBuf::from(crate::scx::STATE)] },
         Target::CcdPark => {
             // Stays available while a CCD is parked, so "none" can bring it back.
             let parked = online_cpus().len() < present_cpus().len();
@@ -3427,8 +3365,8 @@ pub fn options(t: &Tunable) -> Vec<(String, String)> {
         }
         (Options::ListAt(f), _) => same(read(Path::new(f)).map(|s| s.split_whitespace().map(str::to_owned).collect()).unwrap_or_default()),
         (Options::Special, Target::SchedExt) => {
-            let mut v = vec![("none".to_string(), "none (kernel EEVDF)".to_string())];
-            v.extend(scx_available().into_iter().map(|n| (n.to_string(), format!("scx_{n}"))));
+            let mut v = vec![("none".to_string(), "none (kernel fair scheduler)".to_string())];
+            v.extend(crate::scx::available().into_iter().map(|n| (n.to_string(), format!("scx_{n}"))));
             v
         }
         (Options::Special, Target::File(p)) if p.ends_with("default_qdisc") => {
@@ -3642,7 +3580,8 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
             if !off.is_empty() && hybrid().is_some_and(|h| h.ecores == off) { return Some("ecore".into()); }
             return Some(if off.is_empty() { "none".into() } else { format!("offline {}", fmt_cpu_list(&off)) });
         }
-        Target::SchedExt => return scx_current(),
+        Target::SchedExt => return crate::scx::current(),
+        Target::SchedExtMode => return crate::scx::current_mode(),
         Target::DiskApm(_) => return fs.first().and_then(|f| apm_get(f)),
         Target::WifiPowerSave | Target::EthWol | Target::EthEee => {
             let get = |f: &PathBuf| match t.target { Target::EthWol => wol_get(f), Target::EthEee => eee_get(f), _ => wifi_get(f) };
@@ -3685,6 +3624,10 @@ pub fn validate(t: &Tunable, v: &Value) -> Result<String, String> {
     };
     if s.is_empty() || s.len() > 64 || !s.bytes().all(|b| b.is_ascii_alphanumeric() || b"_+-.".contains(&b)) {
         return Err(format!("'{s}' has an unexpected shape"));
+    }
+    if matches!(t.target, Target::SchedExt) {
+        let (name, _) = crate::scx::request(&s)?;
+        return if name == "none" || crate::scx::binary(name).is_some() { Ok(s) } else { Err("scheduler binary unavailable".into()) };
     }
     match t.kind {
         Kind::Int { min, max } => {
@@ -3795,7 +3738,11 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
             if n > max { return Err(format!("{n} is above this port's {max} steps below its highest speed")); }
             vec![(fs[0].clone(), n.to_string())]
         }
-        Target::SchedExt => vec![(fs[0].clone(), value.to_owned())],
+        Target::SchedExt => vec![(fs[0].clone(), crate::scx::plan(value)?)],
+        Target::SchedExtMode => {
+            let name=crate::scx::current().filter(|n|n!="none").ok_or("active scheduler required")?;
+            vec![(fs[0].clone(), crate::scx::plan(&format!("{name}.{value}"))?)]
+        },
         Target::WifiPowerSave | Target::EthWol | Target::EthEee => fs.into_iter().map(|f| (f, value.to_owned())).collect(),
         Target::RaplWatts(_) => {
             let w: i64 = value.parse().map_err(|_| format!("'{value}' is not a wattage"))?;
@@ -3838,7 +3785,7 @@ pub fn baseline_value(t: &Tunable, f: &Path) -> Option<String> {
         Target::EthWol => return wol_get(f),
         Target::EthEee => return eee_get(f),
         Target::DiskApm(_) => return apm_get(f),
-        Target::SchedExt => return scx_current(),
+        Target::SchedExt | Target::SchedExtMode => return crate::scx::baseline(),
         // cur_state follows the link's live speed, so the "original" would be a cap at whatever speed
         // it idled at: restoring means no cap.
         Target::PcieLinkCap(_) => return Some("0".into()),
@@ -3860,6 +3807,7 @@ pub fn same_value(t: &Tunable, orig: &str, data: &str) -> bool {
         return epp_mode(orig) == epp_mode(data);
     }
     match t.target {
+        Target::SchedExt | Target::SchedExtMode => crate::scx::same(orig, data),
         Target::WqCpumask => parse_cpumask(orig) == parse_cpumask(data),
         Target::Irq | Target::DeviceIrq(_) => cpu_list(orig) == cpu_list(data),
         Target::NetQueueMask(_) => parse_cpumask(orig) == parse_cpumask(data),
@@ -4317,6 +4265,7 @@ pub fn describe_with(light: bool) -> Value {
     }).collect();
     let mut m = Map::new();
     m.insert("ok".into(), json!(true));
+    m.insert("sched_ext_health".into(), crate::scx::health());
     m.insert("tunables".into(), Value::Array(rows));
     m.insert("topology".into(), describe_topology());
     m.insert("vendor".into(), json!(cpu_vendor().as_str()));
@@ -4710,8 +4659,8 @@ mod tests {
         assert!(wifi_ifname(Path::new("/sys/class/net/a/b")).is_none());
         assert!(wifi_ifname(Path::new("/sys/class/net/averyveryverylongname")).is_none());
         assert!(wifi_ifname(Path::new("/etc/passwd")).is_none());
-        assert!(scx_bin("sh").is_none());           // not an allowlisted scheduler
-        assert!(scx_bin("../../bin/sh").is_none());
+        assert!(crate::scx::binary("sh").is_none());           // not an allowlisted scheduler
+        assert!(crate::scx::binary("../../bin/sh").is_none());
         assert!(wifi_set(Path::new("/sys/class/net/wlan0"), "2").is_err());
         assert!(ata_disk_name_ok("sda") && ata_disk_name_ok("sdaa") && !ata_disk_name_ok("sda1") && !ata_disk_name_ok("nvme0n1"));
         assert_eq!(apm_dev(Path::new("/sys/devices/pci0000:00/0000:00:17.0/ata1/host0/target0:0:0/0:0:0:0/block/sda/dev")).as_deref(), Some("sda"));

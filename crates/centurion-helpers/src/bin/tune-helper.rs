@@ -427,6 +427,10 @@ fn gc_sleep_order(values: &Map<String, Value>, resolve: impl Fn(&tune::Tunable) 
             if (max_first && b > a) || (!max_first && a > b) { rows.swap(a, b); }
         }
     }
+    // Disabling SCX must precede fair-class writes in the same transaction.
+    if values.get("sched.ext").and_then(Value::as_str)==Some("none") {
+        if let Some(i)=rows.iter().position(|t|t.key=="sched.ext"){let row=rows.remove(i);rows.insert(0,row);}
+    }
     Ok(rows)
 }
 
@@ -663,6 +667,13 @@ fn apply_values(st: &mut State, values: &Map<String, Value>, game: bool) -> (Vec
 
 fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
                         replacement: Option<&ReplaceSnapshot>, approved_storage: &StorageStamps) -> (Vec<Value>, bool) {
+    let combined = match centurion_helpers::scx::combine(values, centurion_helpers::scx::current().as_deref()) {
+        Ok(v) => v, Err(error) => return (vec![json!({"key":"sched.ext","ok":false,"error":error})], false),
+    };
+    let values = &combined;
+    if let Some(error) = centurion_helpers::scx::conflict(values, centurion_helpers::scx::active()) {
+        return (vec![json!({"key":"sched.ext","ok":false,"error":error})], false);
+    }
     // A global row wins over the narrower rows it covers (tune::SHADOWS): those are left out, not
     // the whole preset - scenes filled at boot defaults carry both.
     let mut results = Vec::new();
@@ -699,6 +710,11 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
     let mut first = true;
     for t in order {
         let raw = &values[t.key];
+        if centurion_helpers::scx::fair_key(t.key) && centurion_helpers::scx::active() {
+            results.push(json!({"key":t.key,"ok":false,"error":"fair-class setting refused while sched_ext is active or unknown"}));
+            all_ok = false;
+            continue;
+        }
         if t.key == "net.wifi_power_save" && tune::wireless_pm_locked() {
             // controlled_by: the user turned the switch on themselves, so a scene must not report this row as partial.
             results.push(json!({"key": t.key, "ok": true, "controlled_by": "wireless_pm_lock", "skipped": "held off by the Wi-Fi/Bluetooth power-management master switch"}));
@@ -938,12 +954,12 @@ fn apply_values_checked(st: &mut State, values: &Map<String, Value>, game: bool,
             let Some(live) = live else {
                 let n = results[*i]["readback_missing"].as_u64().unwrap_or(0);
                 results[*i]["readback_missing"] = json!(n + 1);
-                if tune::scoped_storage(t) || replacement.is_some() { all_ok = false; results[*i]["ok"] = json!(false); }
+                if tune::scoped_storage(t) || t.key=="sched.ext" || replacement.is_some() { all_ok = false; results[*i]["ok"] = json!(false); }
                 continue;
             };
             if !tune::same_value(t, &live, data) {
                 bad.entry(*i).or_default().push(format!("{}: set {data}, reads {live}", f.display()));
-                if tune::scoped_storage(t) || replacement.is_some() { all_ok = false; results[*i]["ok"] = json!(false); }
+                if tune::scoped_storage(t) || t.key=="sched.ext" || replacement.is_some() { all_ok = false; results[*i]["ok"] = json!(false); }
             } else {
                 let n = results[*i]["readback_matched"].as_u64().unwrap_or(0);
                 results[*i]["readback_matched"] = json!(n + 1);
@@ -1129,7 +1145,10 @@ impl State {
 /// Writes saved originals back (all of them, or only the knobs in `only`).
 fn restore_entries(st: &mut State, only: Option<&[String]>) -> Value {
     let selected = |k: &str| only.map_or(true, |o| o.iter().any(|x| x == k));
-    let idx: Vec<usize> = (0..st.baseline.len()).filter(|&i| selected(&st.baseline[i].0)).collect();
+    let idx: Vec<usize> = (0..st.baseline.len()).filter(|&i| {
+        let key=&st.baseline[i].0;
+        selected(key) || (key=="sched.ext" && selected("sched.ext_mode"))
+    }).collect();
     let items: Vec<(String, PathBuf, String)> = idx.iter().map(|&i| st.baseline[i].clone()).collect();
     // Entries whose original could not be written back stay in the baseline:
     // dropping them would lose the only record of the original value while the
@@ -1319,6 +1338,13 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
             let Some(name) = preset.as_deref() else { return json!({"ok":false,"applied":false,"error":"verified Apply requires a named preset"}); };
             if let Err(e) = abverify::authorize(name, values) { return json!({"ok":false,"applied":false,"error":e}); }
         }
+        let combined = match centurion_helpers::scx::combine(values, centurion_helpers::scx::current().as_deref()) {
+            Ok(v) => v, Err(error) => return json!({"ok":false,"applied":false,"error":error}),
+        };
+        let values = &combined;
+        if let Some(error) = centurion_helpers::scx::conflict(values, centurion_helpers::scx::active()) {
+            return json!({"ok":false,"applied":false,"error":error});
+        }
         let mut restored = Value::Null;
         let mut before = None;
         let mut saved = ReplaceSnapshot::default();
@@ -1329,6 +1355,14 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
                     "error": format!("game mode is active ({} session(s)); tuning left unchanged", st.refcount())});
             }
             if scene_apply {
+                if let Some(raw)=values.get("sched.ext") {
+                    let t=tune::find("sched.ext").expect("scheduler tunable");
+                    if !tune::files(t).is_empty() {
+                        if let Err(error)=tune::validate(t,raw).and_then(|v|tune::plan(t,&v)) {
+                            return json!({"ok":false,"applied":false,"error":error});
+                        }
+                    }
+                }
                 return apply_scene_values(st, values, preset.clone(), restore_obsolete,
                     |st, values| apply_values_checked(st, values, false, None, &approved_storage));
             }
@@ -2294,6 +2328,12 @@ pub(crate) fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disabling_scx_precedes_fair_class_settings() {
+        let v=json!({"sched.ext":"none","sched.base_slice_ns":"1000000"});
+        let order=gc_sleep_order(v.as_object().unwrap(), |_|vec![]).unwrap();
+        assert_eq!(order.first().unwrap().key,"sched.ext");
+    }
     #[test]
     fn gc_sleep_pairs_respect_live_limits_and_write_order() {
         let dir = std::env::temp_dir().join(format!("centurion-gc-{}-{}", env!("CARGO_BIN_NAME"), std::process::id()));
