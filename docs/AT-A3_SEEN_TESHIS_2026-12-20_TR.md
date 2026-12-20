@@ -71,3 +71,9 @@ Baseline yeniden yazılmadı; iki aralık kaybı hâlâ başarısız sayılır. 
 (realistic cover 0,833, false_seen 0,024, gaming regret 0,111; classic değişmedi).
 
 Kalan açık: senaryo 19 tespiti 0,841 (< %90); ölçüt güvenilirliği için daha çok tohum/senaryo (seçenek c).
+
+## 7. Uygulanan karar: (c) holdout 43 kalıcı koruma
+
+`seen_test_rates` artık 7, 19 ve 43 makinelerini ölçer (43 yalnız koruma: false ≤ %5, tespit ≥ eski). Release: GEÇTİ —
+43: noise false 0,000, realistic false 0,028, tespit 0,782 → 0,818. Test süresi ~118 s (release).
+Kalan açık: senaryo 19 tespiti 0,841 (< %90 hedef).

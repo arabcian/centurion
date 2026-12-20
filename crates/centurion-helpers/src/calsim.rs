@@ -435,11 +435,12 @@ fn seen_rates(sc: &Scenario, seeds: &[u64]) -> SeenRates {
 }
 
 /// A3: retain the <=5% false-seen guard and the original strong-effect cohort.
-/// The separate machine is a generalization guard, not a tuned acceptance set.
+/// The separate machines (19, and 43 held out while SEEN_ALPHA was chosen) are generalization guards,
+/// not tuned acceptance sets.
 #[test]
 #[ignore]
 fn seen_test_rates() {
-    for (scenario,seeds,target) in [(7u64,[1u64,2,3],Some(0.90)),(19,[4,5,6],None)] {
+    for (scenario,seeds,target) in [(7u64,[1u64,2,3],Some(0.90)),(19,[4,5,6],None),(43,[10,11,12],None)] {
         let noise=seen_rates(&Scenario::noise(scenario),&seeds);
         let real=seen_rates(&Scenario::realistic(scenario),&seeds);
         eprintln!("scenario {scenario}: noise false {:.3} -> {:.3}; realistic false {:.3} -> {:.3}; detection {:.3} -> {:.3}",noise.old_false,noise.false_seen,real.old_false,real.false_seen,real.old_detect,real.detect);
