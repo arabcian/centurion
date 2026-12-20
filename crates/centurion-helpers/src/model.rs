@@ -49,6 +49,19 @@ const DRIFT_SD: f64 = 0.06;
 const OU_TAU: f64 = 150.0;
 /// Risk aversion of decisions: gain must exceed the margin by this many posterior sds.
 pub const RISK_Z: f64 = 0.5;
+/// Conservative extra risk, in posterior SD units, from independent, held-out
+/// confirmation errors (prediction minus observation, divided by total check SD).
+/// Winsorise outliers, require sustained optimism, and shrink the lower confidence
+/// estimate; never loosen the ordinary decision margin or add more than 0.50 SD.
+pub fn optimism_penalty(errors: &[f64]) -> Option<f64> {
+    let z: Vec<f64> = errors.iter().copied().filter(|x| x.is_finite()).map(|x| x.clamp(-3.0, 3.0)).collect();
+    if z.len() < 6 { return None; }
+    let n = z.len() as f64;
+    let mean = z.iter().sum::<f64>() / n;
+    let se = (z.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt();
+    let lower = mean - 2.0 * se;
+    (mean > 0.5 && lower > 0.0).then(|| (lower * n / (n + 6.0)).min(0.50))
+}
 /// Steps (values) per knob that the coefficient keys can address.
 const MAX_STEPS: usize = 60;
 /// Rows one fit uses at most (highest weight first): the Cholesky factor is O(n^3).
@@ -1846,6 +1859,31 @@ impl<'a> Problem<'a> {
         }
         dropped
     }
+    /// Additional, one-way guard for selections subject to historical optimism.
+    /// Run after the ordinary prune/unsafe repair. A zero extra risk is an exact
+    /// no-op, and a removal that creates a known unsafe configuration is refused.
+    /// The caller exempts independently justified rule choices.
+    pub fn prune_optimism(&self, sel: &mut [usize], margin: f64, extra: impl Fn(usize, usize) -> f64) -> Vec<(usize, f64, f64)> {
+        let mut dropped = Vec::new();
+        loop {
+            let worst = self.marginals(sel).into_iter().filter_map(|(i, m, sd)| {
+                let penalty = extra(i, sel[i]);
+                // Do not let whole-optimum history veto a marginal with >=90%
+                // posterior probability of a positive cost-adjusted effect.
+                if !penalty.is_finite() || penalty <= 0.0 || sd <= 0.0 || m >= 1.28 * sd { return None; }
+                let lower = m - (RISK_Z + penalty) * sd;
+                if lower >= margin || !lower.is_finite() { return None; }
+                let mut trial = sel.to_vec();
+                trial[i] = 0;
+                if self.violates(&self.cfg(&trial)) { return None; }
+                Some((i, m, sd, lower))
+            }).min_by(|a, b| a.3.total_cmp(&b.3));
+            let Some((i, m, sd, _)) = worst else { break };
+            sel[i] = 0;
+            dropped.push((i, m, sd));
+        }
+        dropped
+    }
     // ── which experiment next ──
     /// The decisions still in doubt (single-phase joint only): for every knob, the
     /// contrast "change it / leave it", its posterior and the probability that the decision is wrong.
@@ -2079,6 +2117,43 @@ pub fn initial_design(factors: &[Factor], n: usize, rng: &mut Rng) -> Vec<Cfg> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optimism_requires_independent_consistent_errors_and_is_bounded() {
+        assert!(optimism_penalty(&[2.0; 5]).is_none());
+        assert!(optimism_penalty(&[-2.0; 20]).is_none());
+        assert!(optimism_penalty(&[-1.0, 1.0, -1.0, 1.0, -1.0, 1.0]).is_none());
+        assert!(optimism_penalty(&[0.0, 0.0, 0.0, 0.0, 0.0, 1000.0]).is_none());
+        assert!(optimism_penalty(&[1.0, 1.0, f64::NAN, 1.0, 1.0, 1.0]).is_none());
+        assert_eq!(optimism_penalty(&[2.0; 20]), Some(0.50));
+        assert!((optimism_penalty(&[0.6; 6]).unwrap() - 0.3).abs() < 1e-12);
+    }
+
+    #[test]
+    fn optimism_prune_is_one_way_and_protects_strong_or_exempt_choices() {
+        let fs = vec![fac("vm.a", "0", &["1"])];
+        let mut rng = Rng::new(14);
+        let mut d = design(&fs, 28, &mut rng, &Mix::lean(), &[]);
+        for _ in 0..10 { d.push(Vec::new()); }
+        let rows = rows_of(&d, |cf| if cf.is_empty() { 0.0 } else { 0.08 }, &mut rng, 0.02);
+        let j = joint_of(PhaseSet::build(fs, rows).unwrap().fit([1.0, 0.0, 0.0, 0.0]).unwrap());
+        let (mu, var) = j.eval_diff(&[c("vm.a", "1")], &[]);
+        let sd = var.sqrt();
+        assert!(sd > 0.0);
+        // Controlled borderline net marginal: use candidate cost to place it at 1.1 SD.
+        let mk = |z: f64| Problem::new(&j, vec!["vm.a".into()], vec![vec![("0".into(), 0.0), ("1".into(), z * sd - mu)]], vec![], RISK_Z, 0.55 * sd, vec![]);
+        let p = mk(1.1);
+        let mut sel = vec![1];
+        assert!(p.prune(&mut sel, RISK_Z, p.margin).is_empty());
+        assert!(p.prune_optimism(&mut sel, p.margin, |_, _| 0.0).is_empty());
+        assert_eq!(sel, vec![1]);
+        assert_eq!(p.prune_optimism(&mut sel, p.margin, |_, _| 0.5).len(), 1);
+        assert_eq!(sel, vec![0]);
+        let strong = mk(2.0);
+        let mut sel = vec![1];
+        assert!(strong.prune_optimism(&mut sel, 1.4 * sd, |_, _| 0.5).is_empty());
+        assert_eq!(sel, vec![1]);
+    }
 
     #[test]
     fn cache_evicts_by_bytes_and_preserves_an_existing_entry() {

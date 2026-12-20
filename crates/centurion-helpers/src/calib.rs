@@ -2145,6 +2145,33 @@ impl Calibration {
         let se = (z.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt();
         (mean < -0.5 && mean + 2.0 * se < 0.0).then_some((mean, z.len()))
     }
+    /// Additional risk for a matching goal/phase/context, not a correction to the
+    /// stored measurements. Use only independent design confirmations: verify may
+    /// use custom weights/presets. Legacy checks without a session or surviving
+    /// context rows are diagnostic only, not actionable.
+    pub fn predcheck_penalty(&self, phase: Phase, goal: &str) -> Option<(f64, usize)> {
+        let target = self.target_cx.borrow();
+        let cx = target.as_deref()?;
+        let mut by = BTreeMap::<u64, f64>::new();
+        let active = self.active_bv(phase);
+        let kernel = major_minor(&self.kernel);
+        for c in self.predcheck.iter().rev() {
+            if c["src"].as_str() != Some("confirm") || c["phase"].as_str() != Some(phase.name()) || c["goal"].as_str() != Some(goal) { continue; }
+            let (Some(sess), Some(mu), Some(sd), Some(obs)) = (c["sess"].as_u64(), c["mu"].as_f64(), c["sd"].as_f64(), c["obs"].as_f64()) else { continue; };
+            if by.contains_key(&sess) || sd <= 0.0 { continue; }
+            if !self.env.is_empty() && self.sess_env.get(&sess).map(String::as_str) != Some(self.env.as_str()) { continue; }
+            let z = (mu - obs) / sd;
+            if !z.is_finite() { continue; }
+            let mut rows = self.rows.iter().filter(|r| r.sess == sess && r.phase == phase && !r.field);
+            // Do not borrow evidence from a different power/firmware context.
+            let matches = |r: &Row| r.cx == cx && r.bv == active && (kernel.is_empty() || major_minor(&r.kernel) == kernel);
+            if !rows.next().is_some_and(&matches) || !rows.all(matches) { continue; }
+            by.insert(sess, z);
+            if by.len() == 20 { break; }
+        }
+        let z: Vec<f64> = by.values().copied().collect();
+        model::optimism_penalty(&z).map(|p| (p, z.len()))
+    }
     /// Notes the quality record of a finished design session (the last `KEEP_QUALITY` are kept).
     pub fn note_quality(&mut self, q: Value) {
         self.quality.push(q);
@@ -3204,6 +3231,40 @@ mod tests {
         // The session id survives the file.
         assert_eq!(Calibration::from_json(&c.to_json()).predcheck_optimism(50).map(|x| x.1), Some(8));
     }
+    #[test]
+    fn optimism_guard_uses_only_matching_distinct_confirmation_sessions() {
+        let mut c = Calibration::default();
+        c.kernel = "7.2".into();
+        c.env = "current".into();
+        for sess in 1..=10 { c.sess_env.insert(sess, c.env.clone()); }
+        c.set_target_cx(Some("ac".into()));
+        let row = |sess, cx: &str, kernel: &str| Row { phase: Phase::Load, sess, cx: cx.into(), kernel: kernel.into(), bv: BENCH_VERSION, ..Default::default() };
+        for sess in 1..=5 {
+            c.rows.push(row(sess, "ac", "7.2"));
+            // Duplicate goal checks must count once.
+            for _ in 0..4 { c.note_predcheck_in(sess, "confirm", "load", "gaming", 0.05, 0.01, 0.03); }
+        }
+        c.rows.push(row(6, "battery", "7.2"));
+        c.note_predcheck_in(6, "confirm", "load", "gaming", 0.05, 0.01, 0.03);
+        c.rows.push(row(7, "ac", "7.1"));
+        c.note_predcheck_in(7, "confirm", "load", "gaming", 0.05, 0.01, 0.03);
+        c.rows.push(row(8, "ac", "7.2"));
+        c.note_predcheck_in(8, "verify", "load", "gaming", 0.05, 0.01, 0.03);
+        c.note_predcheck_in(8, "confirm", "load", "desktop", 0.05, 0.01, 0.03);
+        c.note_predcheck_in(9, "confirm", "load", "gaming", 0.05, 0.01, 0.03); // no matching rows
+        assert!(c.predcheck_penalty(Phase::Load, "gaming").is_none());
+        c.rows.push(row(10, "ac", "7.2"));
+        c.note_predcheck_in(10, "confirm", "load", "gaming", 0.05, 0.01, 0.03);
+        c.sess_env.insert(10, "other".into());
+        assert!(c.predcheck_penalty(Phase::Load, "gaming").is_none());
+        c.sess_env.insert(10, c.env.clone());
+        assert_eq!(c.predcheck_penalty(Phase::Load, "gaming"), Some((0.50, 6)));
+        assert!(c.predcheck_penalty(Phase::Idle, "gaming").is_none());
+        assert!(c.predcheck_penalty(Phase::Load, "desktop").is_none());
+        c.set_target_cx(Some("battery".into()));
+        assert!(c.predcheck_penalty(Phase::Load, "gaming").is_none());
+    }
+
     #[test]
     fn device_phase_adds_whole_machine_power() {
         let mut c = Calibration::default();

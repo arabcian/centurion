@@ -40,8 +40,20 @@ nereden başlanacağı, nelere dikkat edileceği ve hangi kararın beklendiği v
 - **diff_vs_last ✅** geçmiş kaydına `newest` (en yeni satırın zamanı): satır tavanındaki signature'da satır sayısı değişmediği için
   yeni veri "rule" diye etiketleniyordu.
 - **İyimser tahmin teşhisi ✅** `Calibration::predcheck_optimism` ("kazananın laneti" açık bulgusu için): oturum × faz başına
-  ortalama z; ≥ 6 grup, ortalama < −0.5 ve 0'ın 2 se altında ise `--show` ve autotune notu. Yalnız teşhis: tahminler düzeltilmiyor
-  (büzme, simülatörde `sim_regression` ile ölçülmeden eklenmemeli).
+  ortalama z; ≥ 6 grup, ortalama < −0.5 ve 0'ın 2 se altında ise `--show` ve autotune notu.
+  **AT-OPTIMISM (2026-12-20): geçmişe dayalı temkinli karar koruması.** Aynı hedef/faz/bağlam ve aktif benchmark
+  sürümünde, uyumlu çekirdek ve aynı ortam imzasında doğrulanmış son 20 ayrı tasarım oturumunun en az altısı kullanılır.
+  Verify özel ağırlıklar kullanabildiğinden karar cezasına girmez; teşhis geçmişinde kalır. Ham tahminler ve
+  gözlemler değiştirilmez. Standartlaştırılmış artıklar ±3 ile sınırlandırılır; ortalama >0.5 ve ortalama−2SE >0
+  ise alt sınır örnek sayısıyla küçültülür, en fazla +0.50 SD ek risk uygulanır. Yalnız düşük güvenli
+  (net etki <1.28 SD) ölçüm kaynaklı ortak-model adayları elenir; kural tercihleri, mevcut güvenlik ve temel
+  karar marjı korunur. Eski/kayıp bağlamlı kayıtlar ve tek-knob legacy yolunda ek risk yoktur.
+  Yeni test: `cargo test --release -p centurion-helpers --bin centurion-calibrate optimism_sim_regression -- --ignored --nocapture`.
+  İzole güncel model/phase-fit/simülatör testinde azami ceza ile klasik Gaming regret 0.1200 → 0.1100
+  (1 faydasız seçim elendi); diğer klasik ve iki gerçekçi senaryonun dört hedefinde regret değişmedi.
+  İlk daha agresif +0.75 SD prototip Desktop regret'i kötüleştirdi ve reddedildi. Tam crate/GUI derlemesi,
+  gerçek cihazda zaman içinde türeyen doğrulama geçmişi, özel ağırlıkların ve faz karışımının etkisi ayrıca test edilmeli.
+  Bu bir istatistiksel karar korumasıdır; her knob için gerçek yanlılığın düzeltildiği iddiası değildir.
 - **Yapılmadı, bilinmeli:** (1) `verify_main`'de `rn.run(..)?` hata verince tamamlanmış ABBA blokları raporlanmadan çıkılıyor
   (donanımsız test edilemediği için dokunulmadı; döngüden `break` yeterli). (2) `docs/AUTOTUNE.md` "forced idle koşusu %10 sayılır"
   ve "uyarı sıcaklığındaki IO koşusu %30 sayılır" diyor, kod ikisini de atıyor (`Runner::run`); açılıştaki stderr notu da %10 diyor.
@@ -88,6 +100,7 @@ nereden başlanacağı, nelere dikkat edileceği ve hangi kararın beklendiği v
   etkiler (ör. gerçek −0.086, posterior −0.035 ± 0.021). Model tarafı (heredity / screening / prior ölçeği) incelemesi gerekir.
   Ölçüm: `cargo test --release -p centurion-helpers --bin centurion-calibrate seen_test_rates -- --ignored --nocapture`.
 - **Kazananın laneti:** simülatörde gaming optimumunun tahmini kazancı bazen %90 aralığının dışında, iyimser.
+  AT-OPTIMISM karar koruması eklendi (yukarıda); ham tahmin aralığının donanımda yeniden kalibrasyon kanıtı hâlâ açık.
 - **Kör maliyet:** desktop/gaming regret'inin büyük kısmı benchmark'ın göremediği güç maliyetinden (simülatörde `blind`).
 - **Eski GUI** yeni JSON'la çalışır ama `notes` dizisini göstermez (yeni GUI aynı yamada).
 - **Doğrulanmayanlar:** GUI'nin tamamı derlenmedi (yalnızca değişen dosyalar + testler); hiçbir şey gerçek Legion'da çalışmadı;

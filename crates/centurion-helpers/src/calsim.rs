@@ -451,6 +451,10 @@ fn loso_against_loo() {
 /// One goal's decision from the fits, as autotune's joint pass takes it (`Problem`: optimise, then
 /// prune what does not clear the margin with confidence), with the incumbent's head start.
 fn decide_like_autotune(sc: &Scenario, ps: &PhaseSet, fits: &[Option<Arc<model::Fit>>; 4], g: Goal, incumbent: &Cfg, delta: f64, rng: &mut Rng) -> Cfg {
+    decide_with_optimism(sc, ps, fits, g, incumbent, delta, rng, 0.0)
+}
+
+fn decide_with_optimism(sc: &Scenario, ps: &PhaseSet, fits: &[Option<Arc<model::Fit>>; 4], g: Goal, incumbent: &Cfg, delta: f64, rng: &mut Rng, extra: f64) -> Cfg {
     let Some(m) = Model::new(ps.space.clone(), fits.clone(), goal_wts(g, Phase::Load)) else { return Vec::new() };
     let j = Joint::new(None, Some(m), None, 1.0);
     let keys: Vec<String> = sc.factors.iter().map(|f| f.key.clone()).collect();
@@ -462,7 +466,45 @@ fn decide_like_autotune(sc: &Scenario, ps: &PhaseSet, fits: &[Option<Arc<model::
     let p = Problem::new(&j, keys, cands, Vec::new(), model::RISK_Z, MARGIN, Vec::new());
     let mut sel = p.optimize(&vec![0; sc.factors.len()], rng, 8);
     p.prune(&mut sel, model::RISK_Z, MARGIN);
+    p.prune_optimism(&mut sel, MARGIN, |_, _| extra);
     p.cfg(&sel)
+}
+
+/// Stress the decision path at the largest allowed correction (deliberately
+/// sustained optimism from independent synthetic checks). The same fits and
+/// RNG are used for both decisions, including unseen machine/seed combinations.
+/// Net regret includes the simulator's unobservable power cost.
+#[test]
+#[ignore]
+fn optimism_sim_regression() {
+    let extra = model::optimism_penalty(&[2.0; 20]).unwrap();
+    assert_eq!(extra, 0.50);
+    let mut removed_nonpositive = 0;
+    for (sc, seeds) in [(Scenario::classic(), [100,101,102]), (Scenario::realistic(7), [1,2,3]), (Scenario::realistic(19), [4,5,6])] {
+        let mut regret = [[0.0; 2]; 4];
+        let mut removed = [[0usize; 2]; 4];
+        for seed in seeds {
+            let (_, ps, fits) = calibrate(&sc, seed).unwrap();
+            for (i, g) in Goal::ALL.into_iter().enumerate() {
+                let opt = sc.optimum(g);
+                let a = decide_with_optimism(&sc, &ps, &fits, g, &vec![], 0.0, &mut Rng::new(seed), 0.0);
+                let b = decide_with_optimism(&sc, &ps, &fits, g, &vec![], 0.0, &mut Rng::new(seed), extra);
+                regret[i][0] += (sc.net(g, &opt) - sc.net(g, &a)) / 3.0;
+                regret[i][1] += (sc.net(g, &opt) - sc.net(g, &b)) / 3.0;
+                for kv in a.iter().filter(|kv| !b.contains(kv)) {
+                    let mut off = a.clone();
+                    off.retain(|v| v != kv);
+                    removed[i][usize::from(sc.net(g, &a) > sc.net(g, &off))] += 1;
+                }
+            }
+        }
+        for (i, g) in Goal::ALL.into_iter().enumerate() {
+            eprintln!("{} {} regret {:.4} -> {:.4}; removed true nonpositive/positive: {:?}", sc.name, g.key(), regret[i][0], regret[i][1], removed[i]);
+            assert!(regret[i][1] <= regret[i][0] + TOL, "excess regret: {} {}", sc.name, g.key());
+            removed_nonpositive += removed[i][0];
+        }
+    }
+    assert!(removed_nonpositive > 0, "guard must eliminate at least one nonpositive choice");
 }
 
 /// B4: ten consecutive sessions on the same machine, a decision after each from session 2 on:

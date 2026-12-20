@@ -1556,8 +1556,30 @@ fn joint_pass(r: &mut Rules) {
     let mut rng = model::Rng::new(0x5EED);
     let mut sel = prob.optimize(&start, &mut rng, 8);
     if prob.score(&sel, 0.0) < prob.score(&start, 0.0) - 1e-9 { sel = start.clone(); }
-    let dropped = prob.prune(&mut sel, model::RISK_Z, MARGIN);
+    let mut dropped = prob.prune(&mut sel, model::RISK_Z, MARGIN);
     let reverted = revert_unsafe(&prob, &mut sel, &start);
+    // Historical checks use phase utilities, not the joint preset's marginal
+    // gains. Treat sustained optimism as bounded *extra risk*, not a literal
+    // subtraction from every predicted effect. No extra risk for a rule's value.
+    let penalties = calib::Phase::ALL.map(|phase| {
+        joint.model(phase.idx()).and_then(|_| cal.predcheck_penalty(phase, r.g.key()))
+    });
+    let extra: Vec<f64> = keys.iter().map(|k| penalties.iter().enumerate().filter_map(|(i, p)| {
+        joint.model(i).filter(|m| m.space.has(k)).and_then(|_| p.map(|(z, _)| z))
+    }).fold(0.0f64, f64::max)).collect();
+    let mut optimism_dropped = BTreeSet::new();
+    if extra.iter().any(|&z| z > 0.0) {
+        let corrected = prob.prune_optimism(&mut sel, MARGIN, |i, _| {
+            // Even an alternative selected on a rule-governed key must not
+            // make this extra guard undo the independently justified choice.
+            if ruled[i] { 0.0 } else { extra[i] }
+        });
+        optimism_dropped.extend(corrected.iter().map(|d| d.0));
+        let evidence = calib::Phase::ALL.into_iter().zip(penalties).filter_map(|(phase, p)|
+            p.map(|(z, n)| format!("{} +{z:.2} sd ({n} sessions)", phase.name()))).collect::<Vec<_>>().join(", ");
+        r.notes.push(format!("Historical optimism guard: {evidence}; {} measurement-selected change(s) dropped by the extra confidence margin. Raw predictions are unchanged.", corrected.len()));
+        dropped.extend(corrected);
+    }
     if reverted > 0 { r.notes.push(format!("Joint model: {reverted} change(s) went back to the per-knob choice: with the settings held fixed they formed a combination found unsafe.")); }
     let cfg0 = prob.cfg(&start);
     let marg = prob.marginals(&sel);
@@ -1570,6 +1592,10 @@ fn joint_pass(r: &mut Rules) {
             let (m, v) = joint.eval_diff(&[(key.clone(), cands[i][start[i]].0.clone())], &[]);
             format!("Joint model: {} = {} measured {:+.3} (±{:.3}) against the reference on this machine - worse with confidence, so the rule's choice goes back to the reference.",
                     key, cands[i][start[i]].0, m, v.max(0.0).sqrt())
+        } else if sel[i] == 0 && optimism_dropped.contains(&i) {
+            let d = dropped.iter().find(|d| d.0 == i);
+            format!("Historical optimism guard: a candidate for {} adds {:+.3} (±{:.3}) in context, but does not clear the extra +{:.2} sd confidence margin; back to the reference.",
+                    key, d.map_or(0.0, |d| d.1), d.map_or(0.0, |d| d.2), extra[i])
         } else if sel[i] == 0 {
             let d = dropped.iter().find(|d| d.0 == i);
             format!("Joint model: {} = {} looked good alone but next to the other chosen settings it adds {:+.3} (±{:.3}); back to the reference.",
