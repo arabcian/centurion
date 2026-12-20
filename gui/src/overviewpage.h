@@ -66,6 +66,7 @@ private:
     int columns_ = 0;
     QString checkedAt_;
     bool stale_ = false, kernelAvailable_ = false;
+    bool cardsStale_ = false;  // the cards on screen were built while stale_ (each one carries the note)
     QLabel *sensorStatus_ = nullptr;
     QLabel *coverage_ = nullptr;  // Health Center features 5 and 47
     QTimer *sensorTimer_ = nullptr;
