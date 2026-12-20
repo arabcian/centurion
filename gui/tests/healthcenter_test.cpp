@@ -425,6 +425,31 @@ int main(int argc, char **argv) {
         CHECK(has(r, Level::Unknown, QStringLiteral("No readable kernel log")));
     }
 
+    // HC-11: a journal this user cannot read is not a clean one. Only a readable journal and a quiet
+    // kernel log give "No out-of-memory kill"; otherwise the report says what could not be checked.
+    {
+        hc::Sources s = empty;
+        s.kernel << line(now - 100, bootA, 0, QStringLiteral("info"), QStringLiteral("kernel"), QString(), QStringLiteral("usb 1-1: new device"));
+        const auto oom = [&](const QString &access) {
+            if (access.isNull()) s.commands.remove(QStringLiteral("oom-journal-access"));
+            else s.commands.insert(QStringLiteral("oom-journal-access"), access);
+            return hc::report(QStringLiteral("HC21"), s);
+        };
+        diag::Report r = oom(QStringLiteral("yes"));
+        CHECK(has(r, Level::Ok, QStringLiteral("No out-of-memory kill")) && !has(r, Level::Unknown, QStringLiteral("could not be checked")) && r.verdict() == Level::Ok);
+        r = oom(QStringLiteral("no-permission"));
+        CHECK(!has(r, Level::Ok, QStringLiteral("No out-of-memory kill")) && has(r, Level::Unknown, QStringLiteral("systemd-journal, adm or wheel")) && r.verdict() == Level::Unknown);
+        r = oom(QStringLiteral("no-journalctl"));
+        CHECK(!has(r, Level::Ok, QStringLiteral("No out-of-memory kill")) && has(r, Level::Unknown, QStringLiteral("journalctl is not installed")));
+        r = oom(QString());
+        CHECK(!has(r, Level::Ok, QStringLiteral("No out-of-memory kill")) && has(r, Level::Unknown, QStringLiteral("could not be checked")));
+        // A kill found in the kernel log still counts when the journal is hidden.
+        s.kernel << line(now - 50, bootA, 0, QStringLiteral("error"), QStringLiteral("kernel"), QString(),
+                         QStringLiteral("Out of memory: Killed process 4242 (firefox) total-vm:9000kB, anon-rss:2048000kB, file-rss:0kB"));
+        r = oom(QStringLiteral("no-permission"));
+        CHECK(has(r, Level::Review, QStringLiteral("whole system ran out of memory 1 time")) && has(r, Level::Unknown, QStringLiteral("could not be checked")));
+    }
+
     // Feature 13: a driver lost and a link that trained down after sleep.
     {
         const QJsonObject before{{"pci", QJsonObject{{"0000:01:00.0", QJsonObject{{"driver", "nvidia"}, {"link", "16.0 GT/s PCIe x8"}, {"id", "10de:28e0"}}},
