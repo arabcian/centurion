@@ -3233,9 +3233,7 @@ mod tests {
     }
     #[test]
     fn optimism_guard_uses_only_matching_distinct_confirmation_sessions() {
-        let mut c = Calibration::default();
-        c.kernel = "7.2".into();
-        c.env = "current".into();
+        let mut c = Calibration { kernel: "7.2".into(), env: "current".into(), ..Default::default() };
         for sess in 1..=10 { c.sess_env.insert(sess, c.env.clone()); }
         c.set_target_cx(Some("ac".into()));
         let row = |sess, cx: &str, kernel: &str| Row { phase: Phase::Load, sess, cx: cx.into(), kernel: kernel.into(), bv: BENCH_VERSION, ..Default::default() };

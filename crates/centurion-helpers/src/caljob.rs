@@ -164,10 +164,9 @@ pub fn supervise(id: &str) -> Result<i32, String> {
     if !valid_id(id) { return Err("invalid supervisor run id".into()); }
     let mut s = {
         let _lock = crate::helper_lock(COMMAND_LOCK)?;
-        let s = read(STATUS).filter(|s| matches_id(s, id) && s["state"] == "starting"
+        read(STATUS).filter(|s| matches_id(s, id) && s["state"] == "starting"
             && identity(s).is_some_and(|(pid, start)| pid == std::process::id() as i32 && crate::proc_start_time(pid) == Some(start)))
-            .ok_or("no matching supervisor receipt")?;
-        s
+            .ok_or("no matching supervisor receipt")?
     };
     let (sessions, budget) = params(&s)?;
     unsafe {

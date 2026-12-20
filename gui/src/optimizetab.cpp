@@ -1009,13 +1009,13 @@ void OptimizeTab::buildUi() {
         });
         connect(buttons,&QDialogButtonBox::rejected,&dlg,&QDialog::reject); layout->addWidget(buttons); dlg.exec();
     };
-    auto *calMenu=new QMenu(calData);
-    calMenu->addAction(tr("Inspect Live Signature"),this,[viewCalibration] { viewCalibration(QStringLiteral("/var/lib/centurion/signature.json"),true); });
-    calMenu->addAction(tr("Inspect External Snapshot…"),this,[this,viewCalibration] {
+    auto *calDataMenu=new QMenu(calData);
+    calDataMenu->addAction(tr("Inspect Live Signature"),this,[viewCalibration] { viewCalibration(QStringLiteral("/var/lib/centurion/signature.json"),true); });
+    calDataMenu->addAction(tr("Inspect External Snapshot…"),this,[this,viewCalibration] {
         const auto path=QFileDialog::getOpenFileName(this,tr("Inspect External Snapshot"),QDir::homePath(),tr("JSON files (*.json)"));
         if(!path.isEmpty()) viewCalibration(path,false);
     });
-    calData->setMenu(calMenu);
+    calData->setMenu(calDataMenu);
 
     auto *presetDiff = new QPushButton(tr("Compare Presets…"));
     connect(presetDiff, &QPushButton::clicked, this, [this] {

@@ -94,7 +94,7 @@ fn pm_limits(v:&Value) -> BTreeMap<String,f64> {
         let name=v["name"].as_str()?;
         if !matches!(name,"PPT"|"STAPM"|"PPT fast"|"PPT slow"|"TDC"|"EDC"|"THM"){return None;}
         let pct=v["pct"].as_f64()?;
-        (pct.is_finite() && pct>=0.0 && pct<=1000.0).then(||(name.to_owned(),pct))
+        (pct.is_finite() && (0.0..=1000.0).contains(&pct)).then(||(name.to_owned(),pct))
     }).collect()
 }
 pub struct Snapshot { online: bool, clock: Option<ClockSample>, freq: Counters, idle_time: Counters,
@@ -102,6 +102,9 @@ pub struct Snapshot { online: bool, clock: Option<ClockSample>, freq: Counters, 
 pub struct Monitor { root: PathBuf, cpus: Vec<PathBuf>, clock: Clock, freq: Vec<(String,PathBuf)>,
     idle_time: Vec<(String,PathBuf)>, idle_usage: Vec<(String,PathBuf)>,
     throttle: Vec<(String,PathBuf)>, rapl: Rapl, pm: bool }
+impl Default for Monitor {
+    fn default() -> Self { Self::new() }
+}
 impl Monitor {
     pub fn new()->Self { Self::from_dirs(Path::new("/sys/devices/system/cpu"),Path::new("/sys/class/powercap"),Path::new("/dev/cpu"),true) }
     pub fn disabled()->Self { Self::from_dirs(Path::new("/nonexistent"),Path::new("/nonexistent"),Path::new("/nonexistent"),false) }
@@ -197,6 +200,9 @@ pub const BUDGET_MAX_WAIT_S: u64=10;
 pub struct BudgetMeter {
     rapl: Rapl, previous: Option<(Vec<u64>,std::time::Instant)>, ewma:Ewma,
     limit:Option<(f64,f64)>, hardware:bool, stapm_seen:bool, source:&'static str,
+}
+impl Default for BudgetMeter {
+    fn default() -> Self { Self::new() }
 }
 impl BudgetMeter {
     pub fn new()->Self {
