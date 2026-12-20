@@ -132,7 +132,11 @@ a machine freeze, kernel failure or loss of driver access. Never run competing
 tuners during a trial. Rollback restores only values that are still the
 baseline, the trial target or a partial or clamped step between them. A value
 another tool changed is reported as a conflict and left in place. Unreadable
-settings still trigger best-effort recovery. There is no atomic
+settings are retried twice (50 ms and 100 ms delays); if still unreadable,
+no rollback write is performed. Legacy trials without a target can only
+verify an already-restored baseline. Unverified rollback retains the journal
+and boot guard for manual retry or restart. CPU stock CO reset stays available.
+There is no atomic
 compare-and-swap against external writers.
 
 Use simulated devices for regression testing. Test stale snapshots, partial
