@@ -217,11 +217,28 @@ pub(crate) fn is_apu_display(path:&str, vendor:&str, class:&str) -> bool {
 
 // A kept trial becomes the next trial's baseline, so a live-relative window alone
 // would let repeated keeps ratchet a limit up to the absolute ceiling. Raising stops
-// at ZenSMU's soft limits (safety/bounds: PPT 230 W, TDC 180 A, EDC 240 A,
-// scalar 4x); a firmware value already above one is kept but never raised.
+// at ZenSMU's soft limits (safety/bounds: PPT 230 W, TDC 180 A, EDC 240 A);
+// a firmware value already above one is kept but never raised. Scalar has its own
+// fixed 1-7 window in bounds_at().
 fn soft_ceiling(s:&Setting)->i64 {
-    match s {Setting::Ppt(_)=>230, Setting::Tdc(_)=>180, Setting::Edc(_)=>240,
-        Setting::Scalar(_)=>4, _=>i64::MAX}
+    match s {Setting::Ppt(_)=>230, Setting::Tdc(_)=>180, Setting::Edc(_)=>240, _=>i64::MAX}
+}
+
+/// AMD's largest Max CPU Boost Clock Override on Zen 4 and Zen 5.
+const BOOST_OVERRIDE_MHZ:i64=200;
+
+/// Highest Fmax the SMU accepts: the stock boost clock plus the largest boost
+/// override. The live Fmax already holds the BIOS override (PBO on: stock 5450
+/// + 200 = 5650), so live + 200 would overshoot. amd_pstate_max_freq is the
+/// stock clock without the override; the highest CPU is taken. None if no CPU
+/// reports a clock.
+fn fmax_ceiling()->Option<i64> {
+    let khz=(0..).map_while(|c| std::path::Path::new(&format!("/sys/devices/system/cpu/cpu{c}")).exists()
+        .then(|| crate::tune::cpu_max_khz(c))).max()?;
+    stock_ceiling(khz)
+}
+fn stock_ceiling(khz:u64)->Option<i64> {
+    (1_000_000..=6_500_000).contains(&khz).then(|| (khz/1000) as i64+BOOST_OVERRIDE_MHZ)
 }
 
 fn chiplet_trial(name:&str)->bool {
@@ -321,14 +338,27 @@ impl Setting {
         (min<=max).then_some((min,max))
     }
     fn bounds(&self,hx:bool)->Option<(i64,i64)> {
+        let ceiling=if hx && matches!(self,Self::Fmax(_)) {fmax_ceiling()} else {None};
+        self.bounds_at(hx,ceiling)
+    }
+    /// `fmax_ceiling`: the highest Fmax the SMU accepts, if known (see fmax_ceiling()).
+    fn bounds_at(&self,hx:bool,fmax_ceiling:Option<i64>)->Option<(i64,i64)> {
         let n=self.scalar()?;
+        // Mobile chiplets: power and current limits move up to 40 units per trial.
+        let power=if hx {40} else {5.min(n/10)};
         let (floor,ceiling,step)=match self {
             Self::Igpu(_)=>return Some(if hx {((n-5).max(-30),(n+5).min(20))}
                 else {((n-5).max(-15).min(n),(n+5).min(0).max(n))}),
-            Self::Fmax(_)=>(1000,6500,if hx {200} else {300}),
-            Self::Ppt(_)=>(10,250,5.min(n/10)),
-            Self::Fast(_)|Self::Slow(_)|Self::Stapm(_)=>(5,200,5.min(n/10)),
-            Self::Tdc(_)|Self::Edc(_)=>(10,400,5.min(n/10)),
+            // An unknown ceiling allows no increase. A live value above the
+            // ceiling can be kept or lowered, never raised.
+            Self::Fmax(_) if hx=>return Some(((n-200).max(1000),(n+200).min(6500).min(fmax_ceiling.unwrap_or(n).max(n)))),
+            // Fixed windows; a live value outside one can be kept, never pushed further out.
+            Self::Tctl(_) if hx=>return Some((79.min(n),100.max(n))),
+            Self::Scalar(_) if hx=>return Some((1,7.max(n))),
+            Self::Fmax(_)=>(1000,6500,300),
+            Self::Ppt(_)=>(10,250,power),
+            Self::Fast(_)|Self::Slow(_)|Self::Stapm(_)=>(5,200,power),
+            Self::Tdc(_)|Self::Edc(_)=>(10,400,power),
             // Some laptops ship a 100 C limit. Preserve it for rollback,
             // never use a high factory value to authorize an increase.
             Self::Tctl(_)=>(50,n.max(95),5.min(n/10)),
@@ -680,11 +710,12 @@ mod range_unlock_tests {
             assert_eq!(dragon_power(name),Some(op));
         }
         assert_eq!(dragon_power("tdc"),None);
-        assert_eq!(Slow(65).bounds(true),Some((60,70)));
-        assert!(Stapm(55).allowed_for(&Stapm(50),true));
-        assert!(!Stapm(56).allowed_for(&Stapm(50),true));
-        assert_eq!(Tctl(100).bounds(true),Some((95,100)));
-        assert_eq!(Tctl(89).bounds(true),Some((84,94)));
+        assert_eq!(Slow(65).bounds(true),Some((25,105)));
+        assert!(Stapm(90).allowed_for(&Stapm(50),true));
+        assert!(!Stapm(91).allowed_for(&Stapm(50),true));
+        assert_eq!(Tctl(100).bounds(true),Some((79,100)));
+        assert_eq!(Tctl(89).bounds(true),Some((79,100)));
+        assert_eq!(Tctl(105).bounds(true),Some((79,105)), "a factory 105 C can be kept, never raised");
     }
     #[test]
     fn mp1_alternatives_match_zensmu() {
@@ -695,25 +726,47 @@ mod range_unlock_tests {
     }
     #[test]
     fn chiplet_bidirectional_bounded_changes() {
-        assert!(Ppt(105).allowed_for(&Ppt(100),true));
-        assert!(!Ppt(106).allowed_for(&Ppt(100),true));
+        assert!(Ppt(140).allowed_for(&Ppt(100),true));
+        assert!(Ppt(60).allowed_for(&Ppt(100),true));
+        assert!(!Ppt(141).allowed_for(&Ppt(100),true));
+        assert!(!Ppt(59).allowed_for(&Ppt(100),true));
         assert!(!Ppt(105).allowed_for(&Ppt(100),false));
-        assert!(Scalar(2).allowed_for(&Scalar(1),true));
+        assert_eq!(Tdc(108).bounds(true),Some((68,148)));
+        assert_eq!(Edc(160).bounds(true),Some((120,200)));
+        assert!(Scalar(7).allowed_for(&Scalar(1),true));
+        assert!(!Scalar(8).allowed_for(&Scalar(7),true));
         assert!(!Scalar(11).allowed_for(&Scalar(10),true));
-        assert!(Fmax(5700).allowed_for(&Fmax(5500),true));
-        assert!(!Fmax(5701).allowed_for(&Fmax(5500),true));
-        assert!(!Tctl(96).allowed_for(&Tctl(95),true));
+        assert!(Tctl(100).allowed_for(&Tctl(79),true));
+        assert!(!Tctl(101).allowed_for(&Tctl(95),true));
+        assert!(!Tctl(78).allowed_for(&Tctl(89),true));
         assert!(!Tdc(103).allowed_for(&Edc(100),true));
         assert!(Igpu(5).allowed_for(&Igpu(0),true));
         // Repeated keeps cannot ratchet past the soft ceilings.
-        assert_eq!(Ppt(228).bounds(true),Some((223,230)));
-        assert_eq!(Ppt(240).bounds(true),Some((235,240)));
+        assert_eq!(Ppt(228).bounds(true),Some((188,230)));
+        assert_eq!(Ppt(240).bounds(true),Some((200,240)));
         assert!(!Ppt(231).allowed_for(&Ppt(230),true));
         assert!(!Tdc(181).allowed_for(&Tdc(180),true));
         assert!(!Edc(241).allowed_for(&Edc(240),true));
-        assert!(Scalar(4).allowed_for(&Scalar(3),true));
-        assert!(!Scalar(5).allowed_for(&Scalar(4),true));
         assert!(!Tdc(9).valid() && Tdc(10).valid());
         assert!(!Igpu(6).allowed_for(&Igpu(0),true));
+    }
+    #[test]
+    fn fmax_window_stops_at_the_boost_override_ceiling() {
+        // amd_pstate_max_freq 5450 MHz: stock 5450 + 200 override = 5650.
+        let ceiling=stock_ceiling(5_450_000);
+        assert_eq!(ceiling,Some(5650));
+        // PBO on in the BIOS: live 5650 already holds the override.
+        assert_eq!(Fmax(5650).bounds_at(true,ceiling),Some((5450,5650)));
+        // PBO off: the full +200 is still free.
+        assert_eq!(Fmax(5450).bounds_at(true,ceiling),Some((5250,5650)));
+        assert_eq!(Fmax(5550).bounds_at(true,ceiling),Some((5350,5650)));
+        // Above the ceiling (wrong clock source): keep or lower, never raise.
+        assert_eq!(Fmax(5700).bounds_at(true,ceiling),Some((5500,5700)));
+        // Unknown ceiling: no increase.
+        assert_eq!(Fmax(5650).bounds_at(true,None),Some((5450,5650)));
+        assert_eq!(stock_ceiling(0),None);
+        assert_eq!(stock_ceiling(999_999),None);
+        // The non-HX profile keeps its reduction-only 300 MHz step.
+        assert_eq!(Fmax(5000).bounds_at(false,ceiling),Some((4700,5000)));
     }
 }

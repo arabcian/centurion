@@ -41624,10 +41624,10 @@ Now: %2</source>
         <name>RyzenAdvanced</name>
         <message><source>%1 to %2</source><translation>%1 – %2</translation></message>
         <message><source>%1 · Selected settings: %2</source><translation>%1 · Seçilen ayarlar: %2</translation></message>
-        <message><source>Allowed range</source><translation>İzin verilen aralık</translation></message>
         <message><source>Approve for presets in this mode</source><translation>Bu modda profiller için onayla</translation></message>
         <message><source>Approved for this mode. Save the profile to use it in scenes.</source><translation>Bu mod için onaylandı. Sahnelerde kullanmak için profili kaydedin.</translation></message>
         <message><source>CPU capabilities and factory limits</source><translation>İşlemci özellikleri ve fabrika sınırları</translation></message>
+        <message><source>Centurion's window for one trial, set around the live value. It is not a firmware limit and not a verified stable range.</source><translation>Centurion'un tek bir deneme için canlı değerin çevresinde belirlediği pencere. Ürün yazılımı sınırı değildir, doğrulanmış kararlı bir aralık da değildir.</translation></message>
         <message><source>Check a setting or edit a target to include it in the profile.</source><translation>Profile eklemek için bir ayarı işaretleyin veya hedefini değiştirin.</translation></message>
         <message><source>Clear selection</source><translation>Seçimi temizle</translation></message>
         <message><source>Cold</source><translation>Soğuk</translation></message>
@@ -41678,6 +41678,7 @@ Now: %2</source>
         <message><source>Temporary hardware change</source><translation>Geçici donanım değişikliği</translation></message>
         <message><source>Test selected for 30 s</source><translation>Seçilenleri 30 sn dene</translation></message>
         <message><source>Test these targets in %1? An unstable setting can freeze the computer before rollback.</source><translation>Hedefler %1 modunda denensin mi? Kararsız bir ayar, geri alma işlemi başlamadan bilgisayarı dondurabilir.</translation></message>
+        <message><source>Trial range</source><translation>Deneme aralığı</translation></message>
         <message><source>Trial unverified. Read live again.</source><translation>Deneme doğrulanamadı. Canlı değerleri yeniden okuyun.</translation></message>
         <message><source>Unavailable</source><translation>Kullanılamıyor</translation></message>
         <message><source>Uncheck to reset</source><translation>Sıfırlamak için işareti kaldırın</translation></message>

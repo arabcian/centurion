@@ -118,11 +118,14 @@ RyzenAdvanced::RyzenAdvanced(QTabWidget *tabs, QVBoxLayout *outer, const QString
         grid->setColumnStretch(1, 1);
         grid->setColumnStretch(2, 1);
         grid->setColumnStretch(3, 1);
-        const QStringList headers{tr("Include in profile"), tr("Live"), tr("Target"), tr("Allowed range")};
+        const QStringList headers{tr("Include in profile"), tr("Live"), tr("Target"), tr("Trial range")};
         for (int i = 0; i < 4; ++i) {
             auto *header = label(headers[i]);
             header->setProperty("role", "value");
             if (i) header->setAlignment(Qt::AlignCenter);
+            if (i == 3)
+                header->setToolTip(tr("Centurion's window for one trial, set around the live value. "
+                                      "It is not a firmware limit and not a verified stable range."));
             grid->addWidget(header, 0, i);
         }
         return grid;
