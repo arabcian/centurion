@@ -2165,7 +2165,7 @@ impl Calibration {
             let mut rows = self.rows.iter().filter(|r| r.sess == sess && r.phase == phase && !r.field);
             // Do not borrow evidence from a different power/firmware context.
             let matches = |r: &Row| r.cx == cx && r.bv == active && (kernel.is_empty() || major_minor(&r.kernel) == kernel);
-            if !rows.next().is_some_and(&matches) || !rows.all(matches) { continue; }
+            if !rows.next().is_some_and(matches) || !rows.all(matches) { continue; }
             by.insert(sess, z);
             if by.len() == 20 { break; }
         }
