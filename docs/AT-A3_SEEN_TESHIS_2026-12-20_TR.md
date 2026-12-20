@@ -63,3 +63,11 @@ Kullanıcı onayıyla uygulandı. `seen_test_rates`'in "eski yöntem" kıyası `
 | lib 728, calibrate bin 66 birim testi | GEÇTİ |
 
 Açık: senaryo 19 tespiti %90 altında; `sim_regression` cover (seçenek b); ölçüt güvenilirliği (seçenek c).
+
+## 6. Uygulanan karar: (b) cover toleransı bir aralık adımı
+
+Kullanıcı onayıyla `sim_regression` cover toleransı max(0,03; 1/(hedef × tohum) + 0,001) yapıldı (12 aralıkta 0,084).
+Baseline yeniden yazılmadı; iki aralık kaybı hâlâ başarısız sayılır. Release: `sim_regression` GEÇTİ
+(realistic cover 0,833, false_seen 0,024, gaming regret 0,111; classic değişmedi).
+
+Kalan açık: senaryo 19 tespiti 0,841 (< %90); ölçüt güvenilirliği için daha çok tohum/senaryo (seçenek c).
