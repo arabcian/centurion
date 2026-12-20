@@ -1,5 +1,7 @@
 # Centurion experimental — 1. tur devir tablosu (20 Aralık 2026)
 
+> **Güncel devir (Tur 2, 20 Aralık 2026):** Önce [EXPERIMENTAL_HANDOFF_2026-12-20_TUR2_TR.md](EXPERIMENTAL_HANDOFF_2026-12-20_TUR2_TR.md) dosyasını oku. Son kod SHA'sı [657b412](https://github.com/arabcian/centurion/commit/657b4122f3878ff220f626d679c058d1471fc916). AT-E1, AT-C2 devamı ve AT-C4 kod/fixture uygulandı; gerçek donanım kabulü açık. AT-C5 yeni geliştirme onayı bekliyor; uzun sim_regression başarısızlığı ve GUI CI kabul borcu yeni raporda ayrıntılı. Aşağıdaki 1. tur devir metni ve 321 satırlık başlangıç envanteri tarihsel kaynak olarak korunmaktadır.
+
 **Kod devri SHA:** [da4514e](https://github.com/arabcian/centurion/commit/da4514e34b602422ecfc5835575087f17e4063ea) ([experimental](https://github.com/arabcian/centurion/tree/experimental)). İlk doküman taramasının tabanı [4620235](https://github.com/arabcian/centurion/commit/462023500bf3be286665630a1b5bd5ff296e6e70). Devralan model önce uzak dalın güncel SHA'sını doğrulasın; ilerlediyse delta'yı okusun. Yerel kopya gerideydi; güncel kaynağı esas al. Bu dosyayı içeren commit yalnızca devirdir.
 
 ## Kullanıcının çalışma talimatı
