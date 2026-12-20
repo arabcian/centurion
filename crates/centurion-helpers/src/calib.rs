@@ -664,7 +664,7 @@ pub struct Group { pub reference: String, pub values: BTreeMap<String, Slot> }
 /// A pre-heated run carries the pseudo-knob ("ctx.heat", "hot") in its configuration.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Row { pub phase: Phase, pub sess: u64, pub pos: f64, pub t: u64, pub kernel: String, pub cfg: Cfg, pub y: [f64; 4], pub w: f64, pub bv: u8,
-                 pub src: PowerSrc, pub cx: String, pub tc: f64, pub field: bool }
+                 pub src: PowerSrc, pub cx: String, pub tc: f64, pub budget: Option<f64>, pub field: bool }
 
 /// One phase's model: its space and rows, and one fit per objective (latency, throughput, power, memory).
 pub struct PhaseFit { pub set: PhaseSet, pub fits: [Option<Arc<Fit>>; 4] }
@@ -784,6 +784,7 @@ impl serde::Serialize for RowView<'_> {
         let r = self.0;
         let tc = r.tc.is_finite() && r.tc != 0.0;
         let mut m = s.serialize_map(None)?;
+        if let Some(b)=r.budget.filter(|b|b.is_finite()){m.serialize_entry("budget",&b)?;}
         m.serialize_entry("bv", &r.bv)?;
         m.serialize_entry("c", &CfgView(&r.cfg))?;
         if !r.cx.is_empty() { m.serialize_entry("cx", &r.cx)?; }
@@ -1249,7 +1250,7 @@ impl Calibration {
             let mut y = r.y;
             if let Some(s) = src { if r.src != s { y[2] = f64::NAN; } }
             if y.iter().all(|v| v.is_nan()) { continue; }
-            out.push(model::Row { cfg, y, w, sess: r.sess, pos: r.pos, t: r.t as f64, tc: if r.tc.is_finite() { r.tc } else { 0.0 } });
+            out.push(model::Row { cfg, y, w, sess: r.sess, pos: r.pos, t: r.t as f64, tc: if r.tc.is_finite() { r.tc } else { 0.0 }, budget: r.budget.unwrap_or(0.0) });
         }
         for (key, gs) in &self.keys {
             if matches!(phase, Phase::Io | Phase::Dev) || io_key(key) || dev_key(key) { continue; }
@@ -1260,7 +1261,7 @@ impl Calibration {
                 let Some(m) = self.agg(slot, phase) else { continue };
                 let nan = |x: Option<f64>| x.unwrap_or(f64::NAN);
                 out.push(model::Row { cfg: vec![(key.clone(), value.clone())], y: [nan(m.lat), nan(m.thr), nan(m.pwr), nan(m.mem)],
-                                      w: (m.n * 0.5).clamp(0.05, 3.0), sess: 0, pos: 0.5, t: 0.0, tc: 0.0 });
+                                      w: (m.n * 0.5).clamp(0.05, 3.0), sess: 0, pos: 0.5, t: 0.0, tc: 0.0, budget: 0.0 });
             }
         }
         out
@@ -1802,6 +1803,7 @@ impl Calibration {
             o["y"] = Value::Array(r.y.iter().map(|&v| num(v)).collect());
             if !r.cx.is_empty() { o["cx"] = json!(r.cx); }
             if r.tc.is_finite() && r.tc != 0.0 { o["tc"] = json!((r.tc * 10.0).round() / 10.0); }
+            if let Some(b)=r.budget.filter(|b|b.is_finite()){o["budget"]=json!(b);}
             if r.field { o["fd"] = json!(true); }
             o
         }).collect();
@@ -1877,7 +1879,7 @@ impl Calibration {
                               bv: r["bv"].as_u64().unwrap_or(1) as u8,
                               src: r["ps"].as_str().and_then(PowerSrc::parse).unwrap_or(legacy_src),
                               cx: r["cx"].as_str().unwrap_or("").into(), tc: r["tc"].as_f64().unwrap_or(f64::NAN),
-                              field: r["fd"].as_bool().unwrap_or(false) });
+                              budget: r["budget"].as_f64().filter(|v|v.is_finite()), field: r["fd"].as_bool().unwrap_or(false) });
         }
         for (k, x) in v["contexts"].as_object().into_iter().flatten() { if x.is_object() { c.contexts.insert(k.clone(), x.clone()); } }
         for (ph, m) in v["ctx_ref"].as_object().into_iter().flatten() {
@@ -2359,7 +2361,7 @@ mod tests {
     fn format_10_battery_power_scores_are_masked_when_read() {
         use super::*;
         let row = |phase: Phase, src: PowerSrc, y: [f64; 4]| Row { phase, sess: 1, pos: 0.5, t: 10, kernel: "7.2".into(), cfg: vec![("vm.a".into(), "1".into())], y, w: 1.0,
-                                                               bv: BENCH_VERSION, src, cx: String::new(), tc: f64::NAN, field: false };
+                                                               bv: BENCH_VERSION, src, cx: String::new(), tc: f64::NAN, budget: None, field: false };
         let mut c = Calibration { rows: vec![row(Phase::Idle, PowerSrc::Battery, [0.1, 0.2, 0.3, f64::NAN]), row(Phase::Idle, PowerSrc::Rapl, [0.1, 0.2, 0.3, f64::NAN]),
                       row(Phase::Load, PowerSrc::Battery, [f64::NAN, f64::NAN, 0.22, f64::NAN]), row(Phase::Load, PowerSrc::Rapl, [f64::NAN, f64::NAN, 0.22, f64::NAN]),
                       row(Phase::Dev, PowerSrc::Battery, [f64::NAN, f64::NAN, 0.05, f64::NAN]), row(Phase::Load, PowerSrc::Rapl, [0.1, 0.1, 0.22, 0.0])], ..Default::default() };
@@ -2774,7 +2776,7 @@ mod tests {
             c.rows.push(Row { phase: phases[i % 4], sess: (i / 50) as u64, pos: i as f64 / 7.0, t: (i as u64 * 37) % 1000, kernel: if i % 3 == 0 { "6.18".into() } else { String::new() },
                 cfg: vec![("vm.a".into(), format!("{}{long}", i % 5))], y: [0.01 * i as f64, f64::NAN, f64::INFINITY, -0.5],
                 w: 1.0 / (1 + i % 3) as f64, bv: BENCH_VERSION, src: if i % 2 == 0 { PowerSrc::Rapl } else { PowerSrc::Battery },
-                cx: if i % 4 == 1 { cx.clone() } else { String::new() }, tc: [f64::NAN, 0.0, 41.27, 63.0][i % 4], field: i % 11 == 0 });
+                cx: if i % 4 == 1 { cx.clone() } else { String::new() }, tc: [f64::NAN, 0.0, 41.27, 63.0][i % 4], budget: (i % 3 == 0).then_some(0.2), field: i % 11 == 0 });
         }
         c
     }
@@ -2787,6 +2789,17 @@ mod tests {
             assert_eq!(String::from_utf8(body.clone()).unwrap(), String::from_utf8(serde_json::to_vec(&c.to_json()).unwrap()).unwrap());
             assert_eq!(c.file_body().unwrap(), body);
         }
+    }
+
+    #[test]
+    fn optional_budget_round_trips_and_legacy_remains_missing() {
+        let mut c=Calibration::default();
+        c.rows.push(Row{budget:Some(-0.237), ..Default::default()});
+        c.rows.push(Row{..Default::default()});
+        let v=c.to_json();
+        assert_eq!(Calibration::from_json(&v).rows[0].budget,Some(-0.237));
+        assert_eq!(Calibration::from_json(&v).rows[1].budget,None);
+        assert!(v["rows"][1].get("budget").is_none());
     }
 
     #[test]
@@ -2828,7 +2841,7 @@ mod tests {
             let cfg = cfgs[i % cfgs.len()].clone();
             let (y, src, cx, tc) = f(i, &cfg);
             Row { phase, sess: 100 + (i / per) as u64, pos: (i % per) as f64 / per as f64, t: i as u64 * 7, kernel: String::new(), cfg, y, w: 1.0,
-                  bv: BENCH_VERSION, src, cx, tc, field: false }
+                  bv: BENCH_VERSION, src, cx, tc, budget: None, field: false }
         }).collect()
     }
     fn kv(k: &str, v: &str) -> (String, String) { (k.into(), v.into()) }

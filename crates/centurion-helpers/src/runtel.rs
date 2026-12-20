@@ -173,9 +173,85 @@ impl History{
     pub fn report(&self)->Value{json!({"total":self.total,"limited":self.capped,"low_clock_confidence":self.low,"samples":self.records})}
     pub fn clear(&mut self){*self=Self::default();}
 }
+
+/// Estimate the preceding package-power budget, not the power of the candidate
+/// probe itself. AMD's STAPM reading is already firmware-averaged; otherwise
+/// use a time-weighted EWMA of RAPL package power divided by the long-term cap.
+/// A missing/reset counter invalidates the estimate rather than implying idle.
+#[derive(Default)]
+pub struct Ewma { value: Option<f64> }
+impl Ewma {
+    pub fn update(&mut self, ratio: Option<f64>, elapsed: f64, tau: f64)->Option<f64>{
+        self.value=match ratio.filter(|v|v.is_finite() && *v>=0.0 && *v<=20.0) {
+            Some(v) if elapsed.is_finite() && elapsed>0.0 && tau.is_finite() && tau>0.0 => {
+                let a=1.0-(-elapsed/tau).exp();
+                Some(self.value.map_or(v,|old|old+a*(v-old)))
+            }
+            _=>None
+        };
+        self.value
+    }
+}
+pub const BUDGET_GATE: f64=0.90;
+pub const BUDGET_MAX_WAIT_S: u64=10;
+pub struct BudgetMeter {
+    rapl: Rapl, previous: Option<(Vec<u64>,std::time::Instant)>, ewma:Ewma,
+    limit:Option<(f64,f64)>, hardware:bool, stapm_seen:bool, source:&'static str,
+}
+impl BudgetMeter {
+    pub fn new()->Self {
+        let rapl=Rapl::from_dir(Path::new("/sys/class/powercap"));
+        Self{rapl,previous:None,ewma:Ewma::default(),limit:None,hardware:true,stapm_seen:false,source:"unavailable"}
+    }
+    pub fn disabled()->Self {Self{rapl:Rapl::from_dir(Path::new("/nonexistent")),previous:None,ewma:Ewma::default(),limit:None,hardware:false,stapm_seen:false,source:"unavailable"}}
+    pub fn sample(&mut self)->Option<f64>{
+        if !self.hardware{return None;}
+        let at=std::time::Instant::now();
+        let now=self.rapl.read();
+        let limits=self.rapl.long_term_budget();
+        if limits!=self.limit {self.ewma=Ewma::default();self.previous=None;self.limit=limits;}
+        let short=self.previous.as_ref().is_some_and(|(_,t)|at.duration_since(*t).as_secs_f64()<0.20) && now.is_some();
+        let ratio=self.previous.as_ref().zip(now.as_ref()).zip(limits).and_then(|(((prev,t),cur),(watts,tau))|{
+            let elapsed=at.duration_since(*t).as_secs_f64();
+            let j=self.rapl.joules(prev,cur)?;
+            (elapsed>0.0 && elapsed<=tau*4.0).then_some((j/elapsed/watts,elapsed,tau))
+        });
+        let ewma=if short{self.ewma.value}else{
+            self.previous=now.map(|v|(v,at));
+            if let Some((r,dt,tau))=ratio{self.ewma.update(Some(r),dt,tau)}else{self.ewma.update(None,1.0,1.0)}
+        };
+        let pm=crate::pmtable::sample();
+        let stapm=pm_limits(&pm).get("STAPM").copied().map(|p|p/100.0);
+        self.stapm_seen |= stapm.is_some();
+        let value=if self.stapm_seen {stapm}else{ewma};
+        self.source=if value.is_none(){"unavailable"}else if self.stapm_seen{"stapm"}else{"rapl_long_term_ewma"};
+        value
+    }
+    pub fn source(&self)->&'static str{self.source}
+    /// Do not extend the existing thermal gate without bound. Missing data
+    /// bypasses the extra gate; Stop is honored at each poll.
+    pub fn cool(&mut self, stopped:impl Fn()->bool)->(Option<f64>,f64){
+        let t=std::time::Instant::now();
+        let mut ratio=self.sample();
+        while ratio.is_some_and(|v|v>=BUDGET_GATE) && t.elapsed()<std::time::Duration::from_secs(BUDGET_MAX_WAIT_S) && !stopped(){
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            ratio=self.sample();
+        }
+        (ratio,t.elapsed().as_secs_f64())
+    }
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]fn ewma_time_constant_and_missing(){
+        let mut e=Ewma::default();
+        assert_eq!(e.update(Some(1.0),1.0,60.0),Some(1.0));
+        let v=e.update(Some(0.0),60.0,60.0).unwrap();
+        assert!((v-(-1.0f64).exp()).abs()<1e-9);
+        assert_eq!(e.update(None,1.0,60.0),None);
+        assert_eq!(e.update(Some(0.5),1.0,60.0),Some(0.5));
+    }
     #[test]fn missing_reset_and_delta(){
         let a=BTreeMap::from([("cpu0".into(),5)]);
         assert_eq!(delta(&a,&BTreeMap::from([("cpu0".into(),9)])),Some(4));
@@ -211,6 +287,12 @@ mod tests{
         let power=root.join("power/intel-rapl:0"); fs::create_dir_all(&power).unwrap();
         fs::write(power.join("name"),"package-0").unwrap();fs::write(power.join("energy_uj"),"9000000").unwrap();
         fs::write(power.join("max_energy_range_uj"),"10000000").unwrap();
+        fs::write(power.join("constraint_0_name"),"long_term").unwrap();
+        fs::write(power.join("constraint_0_power_limit_uw"),"45000000").unwrap();
+        fs::write(power.join("constraint_0_time_window_us"),"28000000").unwrap();
+        let rapl=Rapl::from_dir(&root.join("power"));assert_eq!(rapl.long_term_budget(),Some((45.0,28.0)));
+        fs::write(power.join("enabled"),"0").unwrap();assert_eq!(rapl.long_term_budget(),None);
+        fs::write(power.join("enabled"),"1").unwrap();
         let m=Monitor::from_dirs(&root,&root.join("power"),&root.join("dev"),false);let a=m.snapshot();
         fs::write(st.join("usage"),"14").unwrap();fs::write(st.join("time"),"300").unwrap();
         fs::write(power.join("energy_uj"),"1000000").unwrap();

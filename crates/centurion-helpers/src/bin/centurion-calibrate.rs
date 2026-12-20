@@ -875,7 +875,7 @@ impl Depth {
 
 /// One executed design point (empty cfg = reference run): wall-clock time, evidence weight, die
 /// temperature at its start and whether it ran heat-soaked (cfg holds ("ctx.heat", "hot")).
-struct Run { cfg: Cfg, s: Sample, order: usize, t: u64, w: f64, temp: Option<f64>, full: bool }
+struct Run { cfg: Cfg, s: Sample, order: usize, t: u64, w: f64, temp: Option<f64>, budget: Option<f64>, full: bool }
 
 fn is_hot(cfg: &[(String, String)]) -> bool { cfg.iter().any(|(k, v)| k == "ctx.heat" && v == "hot") }
 
@@ -980,6 +980,8 @@ fn rows_on(scale: &Scale, runs: &[Run], phase: Phase, sess: u64, kernel: &str, n
     // Start temperature relative to the session's typical start in the same heat state.
     let typical = |hot: bool| { let mut v: Vec<f64> = runs.iter().filter(|r| is_hot(&r.cfg) == hot).filter_map(|r| r.temp).collect(); calib::median(&mut v) };
     let (t_cool, t_hot) = (typical(false), typical(true));
+    let typical_budget = |hot: bool| { let mut v:Vec<f64>=runs.iter().filter(|r|is_hot(&r.cfg)==hot).filter_map(|r|r.budget).collect();calib::median(&mut v) };
+    let (b_cool,b_hot)=(typical_budget(false),typical_budget(true));
     let row_src = if phase == Phase::Dev { calib::PowerSrc::Battery } else { meta.src };
     runs.iter().map(|r| {
         let mut complete = [true; 4];
@@ -1007,7 +1009,7 @@ fn rows_on(scale: &Scale, runs: &[Run], phase: Phase, sess: u64, kernel: &str, n
         }
         let tc = match (r.temp, if is_hot(&r.cfg) { t_hot } else { t_cool }) { (Some(t), Some(m)) => t - m, _ => f64::NAN };
         Row { phase, sess, pos: (r.order as f64 / n_total.max(runs.len()) as f64).min(1.0), t: r.t, kernel: kernel.into(), cfg: r.cfg.clone(), y, w: r.w,
-              bv: calib::bench_version(phase), src: row_src, cx: meta.cx.clone(), tc, field: false }
+              bv: calib::bench_version(phase), src: row_src, cx: meta.cx.clone(), tc, budget: if matches!(phase,Phase::Idle|Phase::Load){r.budget.zip(if is_hot(&r.cfg){b_hot}else{b_cool}).map(|(v,b)|v-b)}else{None}, field: false }
     }).collect()
 }
 
@@ -1039,7 +1041,7 @@ fn baseline(runs: &[Run], phase: Phase, sess: u64, meta: &Meta) -> Value {
 }
 
 /// A finished run: sample, OOM kill, evidence weight (a busy machine counts less), time, start temperature.
-struct Done { s: Sample, oom: bool, w: f64, t: u64, temp: Option<f64> }
+struct Done { s: Sample, oom: bool, w: f64, t: u64, temp: Option<f64>, budget: Option<f64> }
 
 struct Runner<'a> { j: Journal, c: &'a Ctx, rate: u64, ram: u64, ballast: Option<Ballast>, restarts: u32, runs: usize, t0: Instant, busy: usize,
                     /// Settings every run starts from (a run that changes the same key overrides them).
@@ -1060,6 +1062,7 @@ struct Runner<'a> { j: Journal, c: &'a Ctx, rate: u64, ram: u64, ballast: Option
                     /// and runs disturbed by outside activity, per kind ("irq", "disk", "net", "gpu").
                     irq_ref: [Vec<f64>; 4], parasites: BTreeMap<&'static str, usize>,
                     runtel: centurion_helpers::runtel::Monitor,
+                    budget_meter: centurion_helpers::runtel::BudgetMeter,
                     run_history: [centurion_helpers::runtel::History; 4],
                     /// Bytes the storage suite wrote per day as older versions recorded them in the signature,
                     /// and the write ledger every storage run reserves in before it starts (None in tests: not saved).
@@ -1104,6 +1107,7 @@ impl Runner<'_> {
         Runner { j: Journal::default(), c, rate, ram, ballast: None, restarts: 0, runs: 0, t0: Instant::now(), busy: 0, base: Vec::new(),
                  cool: [None; 4], last_hot: None, disp0: None, disp_off: 0, gate_s: 0.0, forced: 0, disk_hot: 0, slc: 0, irq_ref: Default::default(), parasites: BTreeMap::new(),
                  runtel: if cfg!(test) { centurion_helpers::runtel::Monitor::disabled() } else { centurion_helpers::runtel::Monitor::new() }, run_history: Default::default(),
+                 budget_meter: if cfg!(test) { centurion_helpers::runtel::BudgetMeter::disabled() } else { centurion_helpers::runtel::BudgetMeter::new() },
                  io_legacy: BTreeMap::new(), io: if cfg!(test) { calib::IoLedger::default() } else { calib::IoLedger::load(calib::IO_LEDGER) },
                  io_path: (!cfg!(test)).then_some(calib::IO_LEDGER), io_runs: 0,
                  ac0: centurion_helpers::power::on_ac_settled(), power_lost: false, power_waits: 0, unwritable: Vec::new(), dropped: 0, braked: Vec::new(), preflight_retries: 0, preflight_skips: 0, preflight_secs: 0.0, shifted: false, barren: 0, soak_s: 0.0,
@@ -1278,7 +1282,17 @@ impl Runner<'_> {
                 return Ok(None);
             }
         }
+        // Sample before thermal conditioning so elapsed cooling contributes to the EWMA.
+        let _ = self.budget_meter.sample();
         let temp = self.conditions(phase, is_hot(cfg));
+        let (budget, budget_wait_s) = if matches!(phase,Phase::Idle|Phase::Load) && !is_hot(cfg) {
+            self.budget_meter.cool(|| STOP.load(Ordering::SeqCst))
+        } else { (self.budget_meter.sample(),0.0) };
+        let budget_source=self.budget_meter.source();
+        self.gate_s += budget_wait_s;
+        let temp = if budget_wait_s>=0.25 && matches!(phase,Phase::Idle|Phase::Load) {bench::cpu_temp_c()} else {temp};
+        // Stop during an extra wait must not start a new benchmark.
+        if STOP.load(Ordering::SeqCst) { self.restore_settled()?;return Err("interrupted".into()); }
         // The thermal gate is a measurement stabilizer, not a hard safety interlock.
         // Storage is different: never start a new intensive IO run at the drive's
         // warning temperature, even when the bounded cool-down gate timed out.
@@ -1317,6 +1331,10 @@ impl Runner<'_> {
                                           Phase::Io => (run_io(self.c), bench::Oom::None), Phase::Dev => (run_dev(self.c), bench::Oom::None) };
         let mut tele = self.runtel.finish(tele0, tele_t.elapsed().as_secs_f64());
         let measured_at = now();
+        let _ = self.budget_meter.sample();
+        tele["budget_start"] = json!(budget);
+        tele["budget_source"] = json!(budget_source);
+        tele["budget_wait_s"] = json!(budget_wait_s);
         tele["t"] = json!(measured_at);
         tele["run"] = json!(self.runs);
         tele["reference"] = json!(cfg.is_empty());
@@ -1391,7 +1409,8 @@ impl Runner<'_> {
             if self.forced <= 2 || self.forced % 10 == 0 { eprintln!("\nthe firmware forced {forced} CPU(s) idle during the run (ACPI processor aggregator): run counted at 10 % ({} such run(s)) - check the power adapter and the firmware power limits", self.forced); }
         }
         // Package/thermal limits can confound the CPU results; keep missing data neutral.
-        w *= telemetry_weight;
+        // Avoid double-penalizing the same power limitation as the A1 telemetry.
+        w *= telemetry_weight.min(if budget.is_some_and(|v|v>=centurion_helpers::runtel::BUDGET_GATE) && !is_hot(cfg) && matches!(phase,Phase::Idle|Phase::Load) {0.5} else {1.0});
         // The drive reached its warning temperature: it may have throttled mid-suite.
         if let Some((t, lim)) = disk_hot {
             self.disk_hot += 1;
@@ -1429,7 +1448,7 @@ impl Runner<'_> {
         }
         // An OOM counter that could not be read: no measurement can say it ran without a kill.
         if oom_seen == bench::Oom::Unknown { self.dropped += 1; return Ok(None); }
-        match r { Ok(s) => Ok(Some(Done { s, oom, w, t: measured_at, temp })), Err(e) => { eprintln!("\n{e}"); self.dropped += 1; Ok(None) } }
+        match r { Ok(s) => Ok(Some(Done { s, oom, w, t: measured_at, temp, budget })), Err(e) => { eprintln!("\n{e}"); self.dropped += 1; Ok(None) } }
     }
     /// Thermal conditions before a run. Hot: heat soak (every CPU busy; a top-up when the previous run
     /// was hot as well). Cool: wait until the die is back near the phase's cool start or has stopped
@@ -1863,9 +1882,9 @@ impl Design<'_> {
         let b = if full { self.bs } else { Benches { cpu_mem: false, settle: self.bs.io || self.bs.cpu_mem || self.bs.settle, ..self.bs } };
         let done = rn.run(self.phase, b, cfg, if full { "" } else { "(fast probe)" });
         match self.kept_on_error(cal, rn, done)? {
-            Some(Done { s, oom: false, w, t: tt, temp }) => {
+            Some(Done { s, oom: false, w, t: tt, temp, budget }) => {
                 self.clock.record(full, is_hot(cfg), t.elapsed().as_secs_f64());
-                let order = self.runs.len(); self.runs.push(Run { cfg: cfg.clone(), s, order, t: tt, w, temp, full });
+                let order = self.runs.len(); self.runs.push(Run { cfg: cfg.clone(), s, order, t: tt, w, temp, budget, full });
             }
             Some(Done { oom: true, .. }) => {
                 let start = self.oom_left.min(6);
@@ -1912,7 +1931,7 @@ impl Design<'_> {
     }
     /// Measured runs from outside the design's own list (the OOM search's halves): ordinary runs.
     fn keep_runs(&mut self, kept: Vec<(Cfg, Done)>) {
-        for (cfg, Done { s, w, t, temp, .. }) in kept { let order = self.runs.len(); self.runs.push(Run { cfg, s, order, t, w, temp, full: true }); }
+        for (cfg, Done { s, w, t, temp, budget, .. }) in kept { let order = self.runs.len(); self.runs.push(Run { cfg, s, order, t, w, temp, budget, full: true }); }
     }
     /// Runs that still fit in the phase's time (measured cost per run, not the estimate).
     fn left(&self) -> usize {
@@ -2369,6 +2388,7 @@ fn quality_line(q: &Value) -> String {
             if let Some(ratio) = last["clock_ratio"].as_f64() { s.push_str(&format!("; last clock/reference {ratio:.2}x")); }
             else if let Some(khz) = last["endpoint_khz"].as_f64() { s.push_str(&format!("; last endpoint clock {:.0} MHz (low confidence)",khz/1000.0)); }
             if let Some(w) = last["package_w"].as_f64() { s.push_str(&format!("; last package {w:.1} W")); }
+            if let Some(b) = last["budget_start"].as_f64() {s.push_str(&format!("; start budget {:.0}% ({})",b*100.0,last["budget_source"].as_str().unwrap_or("?")));}
         }
     }
     if q["ended_early"] == true { s.push_str("; ended early: the power source did not come back"); }
@@ -3405,10 +3425,10 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
                     eprintln!("\nOOM kill during a {} run ({} phase): run not kept{}", if side == 1 { "preset" } else { "boot-state" }, ph.name(),
                               if side == 1 { " - the verification cannot pass" } else { "" });
                 }
-                if let Some(Done { s, oom: false, w, t, temp }) = done {
+                if let Some(Done { s, oom: false, w, t, temp, budget }) = done {
                     let e = runs.entry(ph.idx()).or_default();
                     let order = e.len();
-                    e.push(Run { cfg: c.clone(), s, order, t, w, temp, full: true });
+                    e.push(Run { cfg: c.clone(), s, order, t, w, temp, budget, full: true });
                     tags.entry(ph.idx()).or_default().push((r, pos));
                 }
             }
@@ -3850,7 +3870,7 @@ mod tests {
     fn verification_coverage_rejects_partial_and_different_metrics() {
         let sample: Sample = Metric::ALL.into_iter().map(|m| (m, 1.0)).collect();
         let mut runs = BTreeMap::new();
-        runs.insert(Phase::Idle.idx(), (0..12).map(|i| Run { cfg: Vec::new(), s: sample.clone(), order: i, t: i as u64, w: 1.0, temp: None, full: true }).collect::<Vec<_>>());
+        runs.insert(Phase::Idle.idx(), (0..12).map(|i| Run { cfg: Vec::new(), s: sample.clone(), order: i, t: i as u64, w: 1.0, temp: None, budget: None, full: true }).collect::<Vec<_>>());
         assert!(verification_coverage(&runs, &[Phase::Idle], Weights::for_goal(Goal::Desktop), 3));
         runs.get_mut(&Phase::Idle.idx()).unwrap()[0].s.remove(&Metric::CpuSingle);
         assert!(!verification_coverage(&runs, &[Phase::Idle], Weights::for_goal(Goal::Desktop), 3));
@@ -3860,7 +3880,7 @@ mod tests {
     #[test]
     fn early_shift_runs_at_the_second_reference_only() {
         let s = |v: f64| -> Sample { [(Metric::CpuSingle, v)].into_iter().collect() };
-        let r = |cfg: Cfg, v: f64, i: usize| Run { cfg, s: s(v), order: i, t: i as u64, w: 1.0, temp: None, full: true };
+        let r = |cfg: Cfg, v: f64, i: usize| Run { cfg, s: s(v), order: i, t: i as u64, w: 1.0, temp: None, budget: None, full: true };
         let mut cal = Calibration::default();
         for (i, v) in [100.0, 101.0, 99.5, 100.5].into_iter().enumerate() {
             cal.note_baseline(baseline(&[r(Vec::new(), v, 0), r(Vec::new(), v, 1)], Phase::Idle, i as u64, &meta()));
@@ -3886,8 +3906,8 @@ mod tests {
     fn h01_battery_power_objective_takes_only_battery_readings() {
         // LOAD, 3 full references at 50 W package power, a candidate at 40 W, only PkgW measured.
         let pk = |w: f64| -> Sample { [(Metric::PkgW, w)].into_iter().collect() };
-        let mut runs: Vec<Run> = (0..3).map(|i| Run { cfg: Vec::new(), s: pk(50.0), order: i, t: i as u64, w: 1.0, temp: None, full: true }).collect();
-        runs.push(Run { cfg: vec![("vm.a".into(), "1".into())], s: pk(40.0), order: 3, t: 3, w: 1.0, temp: None, full: true });
+        let mut runs: Vec<Run> = (0..3).map(|i| Run { cfg: Vec::new(), s: pk(50.0), order: i, t: i as u64, w: 1.0, temp: None, budget: None, full: true }).collect();
+        runs.push(Run { cfg: vec![("vm.a".into(), "1".into())], s: pk(40.0), order: 3, t: 3, w: 1.0, temp: None, budget: None, full: true });
         let bat = Meta { src: calib::PowerSrc::Battery, ..meta() };
         let rows = compute_rows(&runs, Phase::Load, 1, "", 4, &bat);
         assert!(rows.iter().all(|r| r.src == calib::PowerSrc::Battery && r.y[2].is_nan()), "package power is no battery observation: {:?}", rows[3].y);
@@ -3899,14 +3919,14 @@ mod tests {
         assert!((rapl[3].y[2] - (50.0f64 / 40.0).ln()).abs() < 1e-6, "{:?}", rapl[3].y);
         // IDLE on battery: idle power constant, game-loop power moves - the battery score stays put.
         let idle = |w: f64, g: f64| -> Sample { [(Metric::IdleW, w), (Metric::GameW, g), (Metric::CpuSingle, 100.0)].into_iter().collect() };
-        let mut runs: Vec<Run> = (0..3).map(|i| Run { cfg: Vec::new(), s: idle(10.0, 30.0), order: i, t: i as u64, w: 1.0, temp: None, full: true }).collect();
-        runs.push(Run { cfg: vec![("vm.a".into(), "1".into())], s: idle(10.0, 20.0), order: 3, t: 3, w: 1.0, temp: None, full: true });
+        let mut runs: Vec<Run> = (0..3).map(|i| Run { cfg: Vec::new(), s: idle(10.0, 30.0), order: i, t: i as u64, w: 1.0, temp: None, budget: None, full: true }).collect();
+        runs.push(Run { cfg: vec![("vm.a".into(), "1".into())], s: idle(10.0, 20.0), order: 3, t: 3, w: 1.0, temp: None, budget: None, full: true });
         let rows = compute_rows(&runs, Phase::Idle, 1, "", 4, &bat);
         assert!(rows[3].y[2].abs() < 1e-12, "battery score moved with the package's game-loop power: {:?}", rows[3].y);
         assert!(compute_rows(&runs, Phase::Idle, 1, "", 4, &meta())[3].y[2] > 0.05, "on RAPL the game-loop power counts");
         // DEV stays battery idle power.
         let dev: Vec<Run> = (0..4).map(|i| Run { cfg: if i == 3 { vec![("pm.pci_runtime".into(), "auto".into())] } else { Vec::new() }, s: [(Metric::IdleW, if i == 3 { 9.0 } else { 10.0 })].into_iter().collect(),
-                                                 order: i, t: i as u64, w: 1.0, temp: None, full: true }).collect();
+                                                 order: i, t: i as u64, w: 1.0, temp: None, budget: None, full: true }).collect();
         assert!(compute_rows(&dev, Phase::Dev, 1, "", 4, &meta())[3].y[2] > 0.05);
     }
     #[test]
@@ -3917,7 +3937,7 @@ mod tests {
         assert_eq!(oom, bench::Oom::Killed);
         // A kill in a run that measured goes to the halving search; in a run thrown away (forced idle,
         // power source change, interference: Ok(None)) or one ending in an error it is an uncertain event.
-        let killed = Ok(Some(Done { s: Sample::new(), oom: true, w: 1.0, t: 0, temp: None }));
+        let killed = Ok(Some(Done { s: Sample::new(), oom: true, w: 1.0, t: 0, temp: None, budget: None }));
         assert!(!uncertain_oom(&killed, bench::Oom::Killed));
         assert!(uncertain_oom(&Ok(None), bench::Oom::Killed), "forced idle / AC loss / interference");
         assert!(uncertain_oom(&Err("the charger was unplugged".into()), bench::Oom::Killed));
@@ -3964,7 +3984,7 @@ mod tests {
         let full = |w: f64| -> Sample { [(Metric::IdleW, w), (Metric::CpuSingle, 100.0), (Metric::AllocMs, 5.0)].into_iter().collect() };
         let fast = |w: f64| -> Sample { [(Metric::IdleW, w), (Metric::CpuSingle, 100.0)].into_iter().collect() };
         let runs: Vec<Run> = (0..8).map(|i| { let f = i % 2 == 0 || i < 3; Run { cfg: if i >= 3 { vec![("vm.a".into(), "1".into())] } else { Vec::new() },
-            s: if f { full(10.0) } else { fast(10.0) }, order: i, t: i as u64, w: 1.0, temp: None, full: f } }).collect();
+            s: if f { full(10.0) } else { fast(10.0) }, order: i, t: i as u64, w: 1.0, temp: None, budget: None, full: f } }).collect();
         let rows = compute_rows(&runs, Phase::Idle, 1, "", 8, &meta());
         for (r, run) in rows.iter().zip(&runs) {
             if !run.full { assert!(r.y[0].is_nan() && r.y[1].is_nan() && r.y[3].is_nan(), "a fast run's other objectives are another suite's"); }
@@ -3976,10 +3996,10 @@ mod tests {
     fn rows_carry_source_context_and_start_temperature() {
         let s = |w: f64| -> Sample { [(Metric::IdleW, w), (Metric::CpuSingle, 100.0)].into_iter().collect() };
         let hot = vec![("ctx.heat".to_owned(), "hot".to_owned())];
-        let mut runs: Vec<Run> = (0..4).map(|i| Run { cfg: Vec::new(), s: s(10.0), order: i, t: i as u64, w: 1.0, temp: Some(50.0 + i as f64), full: true }).collect();
-        runs.push(Run { cfg: hot.clone(), s: s(12.0), order: 4, t: 9, w: 1.0, temp: Some(88.0), full: true });
-        runs.push(Run { cfg: hot.clone(), s: s(12.0), order: 5, t: 10, w: 1.0, temp: Some(92.0), full: true });
-        runs.push(Run { cfg: vec![("cpu.k".into(), "1".into())], s: s(10.0), order: 6, t: 11, w: 1.0, temp: None, full: true });
+        let mut runs: Vec<Run> = (0..4).map(|i| Run { cfg: Vec::new(), s: s(10.0), order: i, t: i as u64, w: 1.0, temp: Some(50.0 + i as f64), budget: None, full: true }).collect();
+        runs.push(Run { cfg: hot.clone(), s: s(12.0), order: 4, t: 9, w: 1.0, temp: Some(88.0), budget: None, full: true });
+        runs.push(Run { cfg: hot.clone(), s: s(12.0), order: 5, t: 10, w: 1.0, temp: Some(92.0), budget: None, full: true });
+        runs.push(Run { cfg: vec![("cpu.k".into(), "1".into())], s: s(10.0), order: 6, t: 11, w: 1.0, temp: None, budget: None, full: true });
         let m = Meta { src: calib::PowerSrc::Battery, cx: "c1".into(), sd: Default::default() };
         let rows = compute_rows(&runs, Phase::Idle, 3, "7.2", 7, &m);
         assert!(rows.iter().all(|r| r.src == calib::PowerSrc::Battery && r.cx == "c1"));
@@ -4004,7 +4024,7 @@ mod tests {
         let mut run = |c: &Cfg| -> Result<Option<Done>, String> {
             seen.push(c.clone());
             let oom = c.contains(&kv("vm.a")) && c.contains(&kv("vm.b"));
-            Ok(Some(Done { s: [(Metric::WakeP99Us, 100.0)].into_iter().collect(), oom, w: 1.0, t: 1, temp: None }))
+            Ok(Some(Done { s: [(Metric::WakeP99Us, 100.0)].into_iter().collect(), oom, w: 1.0, t: 1, temp: None, budget: None }))
         };
         let (mut cal, mut left, mut kept, mut tries) = (Calibration::default(), 6usize, Vec::new(), 0usize);
         oom_cull(&mut cal, &mut run, Phase::Load, &cfg, &mut left, &BTreeMap::new(), "", &mut kept, &mut tries).unwrap();
@@ -4032,7 +4052,7 @@ mod tests {
         let rows: Vec<model::Row> = d.iter().enumerate().map(|(i, c)| {
             let on = |k: &str| c.iter().any(|(x, _)| x == k);
             let y = if on("cpu.a") { if on("ctx.heat") { -0.06 } else { 0.06 } } else { 0.0 } + if on("ctx.heat") { -0.03 } else { 0.0 } + (rng.unit() - 0.5) * 0.03;
-            model::Row { cfg: c.clone(), y: [y, y, f64::NAN, f64::NAN], w: 1.0, sess: 1, pos: i as f64 / d.len() as f64, t: i as f64 * 6.0, tc: 0.0 }
+            model::Row { cfg: c.clone(), y: [y, y, f64::NAN, f64::NAN], w: 1.0, sess: 1, pos: i as f64 / d.len() as f64, t: i as f64 * 6.0, tc: 0.0, budget: 0.0 }
         }).collect();
         let ps = PhaseSet::build(all.clone(), rows).unwrap();
         let fits = std::array::from_fn(|o| ps.fit_obj(o, None, 1));
@@ -4150,7 +4170,7 @@ mod tests {
         assert_eq!(union_benches(Phase::Io, &[]), Benches { io: true, ..Default::default() });
     }
 
-    fn run(cfg: Cfg, s: &[(Metric, f64)]) -> Run { Run { cfg, s: s.iter().copied().collect(), order: 0, t: 0, w: 1.0, temp: None, full: true } }
+    fn run(cfg: Cfg, s: &[(Metric, f64)]) -> Run { Run { cfg, s: s.iter().copied().collect(), order: 0, t: 0, w: 1.0, temp: None, budget: None, full: true } }
 
     /// The probes' slice request is not a file the journal restores: every run starts from the reference
     /// (no request) again, and only a run that tries the knob sets it.
@@ -4291,9 +4311,9 @@ mod tests {
         // power model but must not invent latency, throughput or memory evidence.
         let s = |watts: f64| -> Sample { [(Metric::IdleW, watts), (Metric::WakeP99Us, 100.0)].into_iter().collect() };
         let mut v: Vec<Run> = (0..3).map(|i| Run { cfg: Vec::new(), s: s(10.0), order: i, t: i as u64,
-            w: 1.0, temp: None, full: true }).collect();
+            w: 1.0, temp: None, budget: None, full: true }).collect();
         v.push(Run { cfg: vec![("cpu.k".into(), "1".into())], s: s(9.0), order: 3,
-            t: 3, w: 1.0, temp: None, full: false });
+            t: 3, w: 1.0, temp: None, budget: None, full: false });
         let rows = compute_rows(&v, Phase::Idle, 1, "kernel", 4, &meta());
         assert_eq!(rows.len(), 4);
         assert!(rows[3].y[0].is_nan() && rows[3].y[1].is_nan() && rows[3].y[3].is_nan(), "{:?}", rows[3].y);
@@ -4412,7 +4432,7 @@ mod tests {
         assert!(u < MARGIN && 0.7 * 5.5 * dp + 0.3 * 5.5 * dp - 0.7 * 1.5 * dw > 0.08, "{u}");
         // Another probe of the same scenario adds nothing to a change that moves the whole scenario.
         let drop = |r: &Run| Run { cfg: r.cfg.clone(), s: r.s.iter().filter(|(m, _)| !matches!(m, Metric::FrameMedUs | Metric::GameJitterUs)).map(|(m, v)| (*m, *v)).collect(),
-                                   order: r.order, t: r.t, w: r.w, temp: r.temp, full: r.full };
+                                   order: r.order, t: r.t, w: r.w, temp: r.temp, budget: r.budget, full: r.full };
         let fewer: Vec<Run> = runs.iter().map(drop).collect();
         let y2 = compute_rows(&fewer, Phase::Idle, 1, "", 10, &meta()).last().unwrap().y;
         assert!((0..3).all(|o| (y[o] - y2[o]).abs() < 1e-9) && y2[3].is_nan(), "{y:?} vs {y2:?}");
@@ -4520,7 +4540,7 @@ mod tests {
         // Training: 10 full runs, the heap metric in 8 of them (80 %: in the vocabulary).
         let c = vec![("vm.a".to_string(), "1".to_string())];
         let mk = |cfg: Cfg, i: usize, alloc: bool| Run { cfg, s: { let mut s: Sample = [(Metric::FrameMedUs, 100.0), (Metric::CpuSingle, 100.0)].into_iter().collect(); if alloc { s.insert(Metric::AllocMs, 5.0); } s },
-                                                    order: i, t: i as u64, w: 1.0, temp: None, full: true };
+                                                    order: i, t: i as u64, w: 1.0, temp: None, budget: None, full: true };
         let mut runs: Vec<Run> = (0..10).map(|i| mk(if i % 2 == 1 { c.clone() } else { Vec::new() }, i, i < 8)).collect();
         let scale = row_scale(&runs, Phase::Idle, &meta());
         assert!(scale.base.contains_key(&Metric::AllocMs));
@@ -4842,7 +4862,7 @@ mod sim {
             runs.push((c, y));
             if i % 6 == 5 { let y = noisy(&Vec::new(), rng, sd) + at(&runs); runs.push((Vec::new(), y)); }
         }
-        let rows = |runs: &[(Cfg, f64)]| -> Vec<model::Row> { runs.iter().enumerate().map(|(i, (c, y))| model::Row { cfg: c.clone(), y: [*y, f64::NAN, f64::NAN, f64::NAN], w: 1.0, sess: 1, pos: i as f64 / budget as f64, t: i as f64 * 6.0, tc: 0.0 }).collect() };
+        let rows = |runs: &[(Cfg, f64)]| -> Vec<model::Row> { runs.iter().enumerate().map(|(i, (c, y))| model::Row { cfg: c.clone(), y: [*y, f64::NAN, f64::NAN, f64::NAN], w: 1.0, sess: 1, pos: i as f64 / budget as f64, t: i as f64 * 6.0, tc: 0.0, budget: 0.0 }).collect() };
         let an_of = |runs: &[(Cfg, f64)], want: usize, rng: &mut Rng| -> Option<Analysis> {
             let ps = PhaseSet::build(fs.to_vec(), rows(runs))?;
             let fits = std::array::from_fn(|o| ps.fit_obj(o, None, 1));
@@ -5051,9 +5071,9 @@ mod sim {
     #[test]
     fn rows_from_runs_are_signed_clipped_and_robust() {
         let s = |wake: f64, bw: f64, w: f64| -> Sample { [(Metric::WakeP99Us, wake), (Metric::MemBwGbs, bw), (Metric::PkgW, w)].into_iter().collect() };
-        let mut runs: Vec<Run> = (0..3).map(|i| Run { cfg: Vec::new(), s: s(100.0, 50.0, 10.0), order: i, t: 100 + i as u64, w: 1.0, temp: None, full: true }).collect();
-        runs.push(Run { cfg: vec![("k".into(), "1".into())], s: s(80.0, 55.0, 9.0), order: 3, t: 110, w: 1.0, temp: None, full: true });     // all better
-        runs.push(Run { cfg: vec![("k".into(), "2".into())], s: s(100.0, 500.0, 10.0), order: 4, t: 120, w: 0.4, temp: None, full: true });  // absurd outlier on bandwidth, busy machine
+        let mut runs: Vec<Run> = (0..3).map(|i| Run { cfg: Vec::new(), s: s(100.0, 50.0, 10.0), order: i, t: 100 + i as u64, w: 1.0, temp: None, budget: None, full: true }).collect();
+        runs.push(Run { cfg: vec![("k".into(), "1".into())], s: s(80.0, 55.0, 9.0), order: 3, t: 110, w: 1.0, temp: None, budget: None, full: true });     // all better
+        runs.push(Run { cfg: vec![("k".into(), "2".into())], s: s(100.0, 500.0, 10.0), order: 4, t: 120, w: 0.4, temp: None, budget: None, full: true });  // absurd outlier on bandwidth, busy machine
         let rows = compute_rows(&runs, Phase::Load, 7, "7.0", 10, &meta());
         assert_eq!(rows.len(), 5);
         let ok = &rows[3];

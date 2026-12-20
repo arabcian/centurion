@@ -4,7 +4,7 @@
 //! objectives (latency, throughput, power, memory), pair interactions, dose-response ladders with
 //! a peak, and "blind" effects the benchmarks cannot see. Runs are observed through session
 //! offsets, OU drift, Student-t (ν = 3) noise with 2 % outliers, a start temperature that rises
-//! with the design order, an unobserved power-budget state and a periodic parasite.
+//! with the design order, an observed power-budget state and a periodic parasite.
 //!
 //! The design and the decisions go through the production code: `model::initial_design`,
 //! `PhaseSet` fits, `analyse` (doubt-driven picks, per-goal optima) and autotune's `seen_in`.
@@ -32,7 +32,7 @@ pub struct Noise {
     /// Effect of the start temperature (0 cool .. 1 hot, rises with the design order) per objective;
     /// the temperature itself is recorded in the row (`tc`), as the real runner does.
     pub temp: [f64; 4],
-    /// Unobserved power-budget exhaustion: effect on throughput and power when the budget is spent;
+    /// Power-budget exhaustion: effect on throughput and power when the budget is spent;
     /// it drains with every run and refills at a reference run (PL1 tau / STAPM-like).
     pub budget: f64,
     /// Periodic parasite: every `period` runs, two runs lose `amp` on latency and throughput.
@@ -225,8 +225,9 @@ impl<'a> Bench<'a> {
             if outlier { v += 6.0 * nz.sd[o] * if self.rng.unit() < 0.5 { 1.0 } else { -1.0 }; }
             if self.sc.measured[o] { y[o] = v; }
         }
+        let budget = 1.0 - self.budget; // observed exhaustion before this probe
         self.budget = if cfg.is_empty() { 1.0 } else { self.budget * 0.85 };
-        self.rows.push(model::Row { cfg: cfg.clone(), y, w: 1.0, sess: self.sess, pos: (self.in_sess as f64 / per as f64).min(1.0), t: self.n as f64 * 6.0, tc });
+        self.rows.push(model::Row { cfg: cfg.clone(), y, w: 1.0, sess: self.sess, pos: (self.in_sess as f64 / per as f64).min(1.0), t: self.n as f64 * 6.0, tc, budget });
         self.n += 1;
         self.in_sess += 1;
     }

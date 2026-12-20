@@ -687,6 +687,26 @@ impl Rapl {
             (p, range)
         }).collect() }
     }
+    /// Aggregate package long-term constraints; use the largest time window
+    /// for a conservative decay on multi-package hosts. No package is skipped.
+    pub(crate) fn long_term_budget(&self) -> Option<(f64,f64)> {
+        if self.zones.is_empty(){return None;}
+        let mut watts=0.0f64; let mut tau=0.0f64;
+        for (p,_) in &self.zones {
+            if std::fs::read_to_string(p.join("enabled")).is_ok_and(|v|v.trim()=="0"){return None;}
+            let mut found=None;
+            for i in 0..16 {
+                let name=std::fs::read_to_string(p.join(format!("constraint_{i}_name"))).unwrap_or_default();
+                if name.trim()!="long_term"{continue;}
+                let w=std::fs::read_to_string(p.join(format!("constraint_{i}_power_limit_uw"))).ok()?.trim().parse::<u64>().ok()? as f64/1e6;
+                let t=std::fs::read_to_string(p.join(format!("constraint_{i}_time_window_us"))).ok().and_then(|s|s.trim().parse::<u64>().ok()).filter(|v|*v>0).map_or(60.0,|v|v as f64/1e6);
+                if !(0.1..=2000.0).contains(&w){return None;}
+                found=Some((w,t.clamp(1.0,600.0)));break;
+            }
+            let (w,t)=found?; watts+=w; tau=tau.max(t);
+        }
+        Some((watts,tau))
+    }
     pub(crate) fn read(&self) -> Option<Vec<u64>> {
         if self.zones.is_empty() { return None; }
         self.zones.iter().map(|(p, _)| std::fs::read_to_string(p.join("energy_uj")).ok()?.trim().parse().ok()).collect()
