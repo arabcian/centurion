@@ -355,10 +355,20 @@ QJsonObject classifyLine(const QString &m) {
     if (has("amdgpu") && ((has("ring") && has("timeout")) || has("GPU reset begin"))) return ev("amdgpu", "error", QStringLiteral("AMD GPU hang"));
     if (m.startsWith(QLatin1String("nvme nvme")) && (has("timeout") || has("resetting") || has("controller is down")))
         return ev("nvme", "error", has("controller is down") ? QStringLiteral("NVMe controller is down") : QStringLiteral("NVMe timeout"));
+    // F2FS before the other file systems, as in health.rs classify: only explicit integrity, checkpoint
+    // or I/O failures; routine GC, mount and checkpoint chatter is not a fault.
+    const QString lower = m.toLower();
+    if (lower.contains(QLatin1String("f2fs-fs")) || lower.startsWith(QLatin1String("f2fs:"))) {
+        for (const char *token : {"error:", " error ", "i/o error", "i/o failure", "corrupt", "checkpoint failed",
+                                  "checkpoint error", "cp_error = 1", "cp_error=1", "invalid node", "invalid blkaddr",
+                                  "metadata error", "failed to write checkpoint", "failed to update checkpoint",
+                                  "filesystem has been shutdown"})
+            if (lower.contains(QLatin1String(token)))
+                return ev("f2fs", "critical", QStringLiteral("F2FS integrity / checkpoint / I/O failure"));
+    }
     // Only the kernel's own error reports: "BTRFS info … scrub finished with 0 errors" is not one.
     // The same file systems and wording as health.rs is_fs_error.
     auto starts = [&m](const char *s) { return m.startsWith(QLatin1String(s)); };
-    const QString lower = m.toLower();
     if (has("EXT4-fs error") || starts("EXT2-fs error") || starts("EXT3-fs error") || (starts("EXT4-fs") && has("Remounting filesystem read-only"))
         || starts("Aborting journal on device") || (starts("JBD2:") && has("IO error"))
         || starts("BTRFS error") || starts("BTRFS critical") || starts("BTRFS: error") || (starts("BTRFS warning") && has("csum failed"))
