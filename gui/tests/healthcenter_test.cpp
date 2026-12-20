@@ -749,6 +749,46 @@ int main(int argc, char **argv) {
         QFile::remove(root + QStringLiteral("/run/tlp/last_pwr"));
         QFile::remove(root + QStringLiteral("/proc/4242/comm"));
     }
+    // HC-10: HC39 and HC41 say when they compare CPU temperatures without the room temperature, and use
+    // the room temperature where the record has it (HC39 used to drop the ambient sums of each period).
+    {
+        const auto trend = [](bool withAmbient) {
+            QJsonObject days;
+            const QDate first(2026, 11, 2);  // a Monday: 28 days are four whole ISO weeks
+            for (int i = 0; i < 28; ++i) {
+                const double cpu = i < 14 ? 70 : 80;  // 10 °C warmer at the same power in the newest two weeks
+                QJsonObject bin{{"n", 10}, {"c", cpu * 10}, {"rn", 20}, {"r", 3.0 * 20}};
+                if (withAmbient) {  // ... because the room was 10 °C warmer: above ambient nothing changed
+                    bin.insert(QStringLiteral("an"), 10); bin.insert(QStringLiteral("a"), 40.0 * 10);
+                    bin.insert(QStringLiteral("arn"), 20); bin.insert(QStringLiteral("ar"), 1.5 * 20);
+                }
+                days.insert(first.addDays(i).toString(Qt::ISODate), QJsonObject{{"20", bin}});
+            }
+            return QJsonObject{{"days", days}};
+        };
+        const auto findingDetail = [](const diag::Report &r, Level l) {
+            for (const diag::Finding &f : r.findings) if (f.level == l) return f.detail;
+            return QStringLiteral("<none>");
+        };
+        hc::Sources t = empty;
+        t.stores["thermal-trend"] = trend(false);
+        diag::Report r39 = hc::report(QStringLiteral("HC39"), t);
+        CHECK(has(r39, Level::Review, QStringLiteral("10.0 °C warmer")) && findingDetail(r39, Level::Review).contains(QStringLiteral("warmer room")));
+        CHECK(!r39.tables.isEmpty() && r39.tables.first().rows.size() == 1 && r39.tables.first().rows.first().at(5) == QStringLiteral("CPU temperature"));
+        CHECK(r39.limits.size() == 1 && r39.limits.first().contains(QStringLiteral("Ambient adjustment")));
+        diag::Report r41 = hc::report(QStringLiteral("HC41"), t);
+        CHECK(has(r41, Level::Ok, QStringLiteral("steady")) && findingDetail(r41, Level::Ok).contains(QStringLiteral("not above ambient")));
+        CHECK(r41.limits.size() == 1);
+
+        t.stores["thermal-trend"] = trend(true);
+        r39 = hc::report(QStringLiteral("HC39"), t);
+        CHECK(has(r39, Level::Ok, QStringLiteral("did not rise")) && findingDetail(r39, Level::Ok).isEmpty() && r39.count(Level::Review) == 0);
+        CHECK(r39.tables.first().rows.size() == 1 && r39.tables.first().rows.first().at(5) == QStringLiteral("Above ambient"));
+        CHECK(r39.limits.isEmpty());
+        r41 = hc::report(QStringLiteral("HC41"), t);
+        CHECK(has(r41, Level::Ok, QStringLiteral("steady")) && findingDetail(r41, Level::Ok).isEmpty() && r41.limits.isEmpty());
+        CHECK(r41.tables.first().title == QStringLiteral("Weekly temperature above ambient per watt") && r41.tables.first().rows.size() == 4);
+    }
     // HC28: an MCE event and the kernel line it was made from are one error.
     {
         hc::Sources m = empty;

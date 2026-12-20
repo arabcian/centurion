@@ -524,6 +524,8 @@ static QMap<int, BinStats> binsBetween(const QJsonObject &days, const QString &f
             s.n += x.value(QStringLiteral("n")).toInt();
             s.r += x.value(QStringLiteral("r")).toDouble();
             s.rn += x.value(QStringLiteral("rn")).toInt();
+            s.a += x.value(QStringLiteral("a")).toDouble();
+            s.an += x.value(QStringLiteral("an")).toInt();
         }
     }
     return out;
@@ -534,6 +536,7 @@ static Report coolingTrend(const Sources &src) {
     const QJsonObject days = src.stores.value(QStringLiteral("thermal-trend")).toObject().value(QStringLiteral("days")).toObject();
     QStringList keys = days.keys();
     std::sort(keys.begin(), keys.end());
+    bool absolute = false;  // a row compared CPU temperatures without the room temperature
     if (keys.size() < 14) {
         r.add(Level::Unknown, tr("Not enough history yet (%1 day(s), 14 needed)").arg(keys.size()), tr("The trend is folded from the flight recorder every hour while Centurion runs."));
     } else {
@@ -552,15 +555,17 @@ static Report coolingTrend(const Sources &src) {
             const double then = (ambient ? older.a : older.c) / nOld, now = (ambient ? newer.a : newer.c) / nNew;
             const double d = now - then;
             if (it.key() >= 10) worst = std::max(worst, d);
+            absolute = absolute || !ambient;
             t.add({QStringLiteral("%1–%2 W").arg(it.key()).arg(it.key() + 5), fmt(then, 1), fmt(now, 1), (d >= 0 ? QStringLiteral("+") : QString()) + fmt(d, 1),
                    QStringLiteral("%1 / %2").arg(nOld).arg(nNew), ambient ? tr("Above ambient") : tr("CPU temperature")}, d >= 5 ? Level::Review : Level::Info);
         }
         r.tables << t;
         if (t.rows.isEmpty()) r.add(Level::Unknown, tr("No power range has enough samples in both periods"));
         else if (worst >= 5) r.add(Level::Review, tr("At the same power the CPU runs %1 °C warmer than at the start of the record").arg(fmt(worst, 1)),
-                                   tr("Where ambient samples are missing, a warmer room can explain part of the increase."),
+                                   absolute ? tr("Where ambient samples are missing, a warmer room can explain part of the increase.") : QString(),
                                    tr("Run the Cooling Test to confirm under a controlled load."));
-        else r.add(Level::Ok, tr("Temperatures at the same power did not rise"));
+        else r.add(Level::Ok, tr("Temperatures at the same power did not rise"),
+                   absolute ? tr("Where ambient samples are missing, a cooler room can hide part of an increase.") : QString());
     }
     const QJsonArray runs = src.stores.value(QStringLiteral("cooling")).toObject().value(QStringLiteral("runs")).toArray();
     diag::Table c;
@@ -573,7 +578,7 @@ static Report coolingTrend(const Sources &src) {
                o.value(QStringLiteral("baseline")).toBool() ? tr("yes") : QString()});
     }
     r.tables << c;
-    r.limits << tr("Ambient adjustment needs at least 60 paired samples in both periods. Other rows use the CPU temperature.");
+    if (absolute) r.limits << tr("Ambient adjustment needs at least 60 paired samples in both periods. Other rows use the CPU temperature.");
     return r;
 }
 
@@ -612,10 +617,11 @@ static Report thermalResistance(const Sources &src) {
     if (pts.size() >= 4 && linearFit(pts, &slope, &icpt)) {
         const double first = icpt + slope * pts.first().first, last = icpt + slope * pts.last().first;
         const double rel = first > 0 ? (last - first) / first : 0;
+        const QString basis = ambient ? QString() : tr("Measured from the CPU temperature, not above ambient: a change in room temperature shows here too.");
         if (rel > 0.10) r.add(Level::Review, tr("Thermal resistance rose %1 % over %2 weeks").arg(fmt(rel * 100, 0)).arg(pts.size()),
-                              tr("More degrees per watt means heat leaves the CPU less easily: dust, a fan, or the paste."),
+                              tr("More degrees per watt means heat leaves the CPU less easily: dust, a fan, or the paste.") + (basis.isEmpty() ? QString() : QLatin1Char(' ') + basis),
                               tr("Clean the vents and run the Cooling Test."));
-        else r.add(Level::Ok, tr("Thermal resistance is steady (%1 % over %2 weeks)").arg(fmt(rel * 100, 0)).arg(pts.size()));
+        else r.add(Level::Ok, tr("Thermal resistance is steady (%1 % over %2 weeks)").arg(fmt(rel * 100, 0)).arg(pts.size()), basis);
     } else r.add(Level::Unknown, tr("Not enough comparable weeks yet (%1, 4 needed with 100 samples above 10 W)").arg(pts.size()));
     if (!ambient) r.limits << tr("The ratio uses CPU temperature until four weeks have enough paired ambient readings.");
     return r;
