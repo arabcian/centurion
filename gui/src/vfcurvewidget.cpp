@@ -303,11 +303,11 @@ void VfCurveWidget::paintBackground(QPainter &p) {
         p.drawText(QRectF(0, py - 7, r.left() - 4, 14), Qt::AlignRight | Qt::AlignVCenter, QString::number(y, 'f', 0));
     }
     p.setPen(C(theme::WARN));
-    p.drawText(QRectF(r.left(), r.bottom() + 16, r.width(), 14), Qt::AlignHCenter, QStringLiteral("Voltage (mV)"));
+    p.drawText(QRectF(r.left(), r.bottom() + 16, r.width(), 14), Qt::AlignHCenter, tr("Voltage (mV)"));
     p.save();
     p.translate(10, r.center().y());
     p.rotate(-90);
-    p.drawText(QRectF(-60, -8, 120, 14), Qt::AlignCenter, QStringLiteral("Frequency (MHz)"));
+    p.drawText(QRectF(-60, -8, 120, 14), Qt::AlignCenter, tr("Frequency (MHz)"));
     p.restore();
     p.setPen(QPen(C(theme::BORDER), 1));
     p.drawRect(r);
@@ -324,7 +324,7 @@ void VfCurveWidget::paintBackground(QPainter &p) {
 
     if (pts_.isEmpty()) {
         p.setPen(C(theme::MUTED));
-        p.drawText(r, Qt::AlignCenter, QStringLiteral("No curve loaded — press “Read Current Curve”."));
+        p.drawText(r, Qt::AlignCenter, tr("No curve loaded — press “Read Current Curve”."));
         return;
     }
     p.setClipRect(r.adjusted(-6, -6, 6, 6));

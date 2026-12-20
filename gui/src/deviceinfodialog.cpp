@@ -13,7 +13,7 @@
 #include <QVBoxLayout>
 
 DeviceInfoDialog::DeviceInfoDialog(const QString &helper, QWidget *parent) : QDialog(parent), helper_(helper) {
-    setWindowTitle("Device Information");
+    setWindowTitle(tr("Device Information"));
     setAttribute(Qt::WA_DeleteOnClose);
     resize(700, 620);
     auto *v = new QVBoxLayout(this);
@@ -36,7 +36,7 @@ DeviceInfoDialog::DeviceInfoDialog(const QString &helper, QWidget *parent) : QDi
     auto *h = new QHBoxLayout;
     auto *reload = new QPushButton(tr("Reload"));
     auto *copy = new QPushButton(tr("Copy report"));
-    copy->setToolTip("Copy the text — e.g. to attach to a bug report for a model other than the developer's.");
+    copy->setToolTip(tr("Copy the text — e.g. to attach to a bug report for a model other than the developer's."));
     auto *close = new QPushButton(tr("Close"));
     h->addWidget(reload);
     h->addWidget(copy);
@@ -50,7 +50,7 @@ DeviceInfoDialog::DeviceInfoDialog(const QString &helper, QWidget *parent) : QDi
 }
 
 void DeviceInfoDialog::load() {
-    status_->setText(QStringLiteral("<span style='color:%1'>Reading…</span>").arg(theme::MUTED));
+    status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::MUTED, tr("Reading…").toHtmlEscaped()));
     privileged::run(helper_, QJsonObject{{"machine", "report"}}, this, [this](const privileged::Result &r) {
         if (!r.ok()) {
             status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::DANGER, r.message().toHtmlEscaped()));
