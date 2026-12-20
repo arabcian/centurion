@@ -69,7 +69,7 @@ set(CENTURION_GUI_SOURCES
     src/inteltab.cpp     src/inteltab.h
     src/vfcurvewidget.cpp src/vfcurvewidget.h
     src/nvidiatab.cpp    src/nvidiatab.h src/curvejournal.h src/curveplan.h
-    src/optimizetab.cpp  src/optimizetab.h src/autotunehistory.h src/tuningsemantic.h src/frametimepair.h
+    src/optimizetab.cpp  src/optimizetab.h src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationreportmodel.h src/autotunehistory.h src/tuningsemantic.h src/frametimepair.h
     src/optimization_translation_sources.cpp
     src/autotunereport.cpp src/autotunereport.h
     src/insights.cpp src/insights.h
@@ -479,6 +479,13 @@ if(CENTURION_BUILD_TESTS)
     target_compile_definitions(centurion-appearance-layout-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME appearance-layout COMMAND centurion-appearance-layout-test)
     set_tests_properties(appearance-layout PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+    add_executable(centurion-calibrationreportpage-test tests/calibrationreportpage_test.cpp
+        src/calibrationreportpage.cpp src/calibrationreportpage.h src/calibrationreportmodel.h
+        src/charts.cpp src/charts.h src/theme.cpp src/theme.h)
+    target_link_libraries(centurion-calibrationreportpage-test PRIVATE Qt6::Widgets)
+    target_compile_definitions(centurion-calibrationreportpage-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME calibration-report-page COMMAND centurion-calibrationreportpage-test)
+    set_tests_properties(calibration-report-page PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
     add_executable(centurion-workspacestate-test tests/workspacestate_test.cpp)
     target_link_libraries(centurion-workspacestate-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-workspacestate-test PRIVATE QT_NO_KEYWORDS)

@@ -68,6 +68,13 @@ class TurkishCatalogueTest(unittest.TestCase):
         self.assertIn('src/optimization_translation_sources.cpp',
                       (GUI / 'CMakeLists.txt').read_text())
 
+    def test_calibration_report_labels(self):
+        source=(GUI / 'src/calibrationreportpage.cpp').read_text()
+        texts=set(re.findall(r'\btr\(' + STR + r'\)', source))
+        self.assertGreater(len(texts), 80)
+        self.assertTrue(texts.issubset(self.catalog['CalibrationReportPage']))
+        self.assertIn('Calibration', self.catalog['OptimizeTab'])
+
     def test_translations_nonempty_and_qt_placeholders(self):
         for context, messages in self.catalog.items():
             for source, message in messages.items():

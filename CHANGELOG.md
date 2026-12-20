@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Calibration diagnostics (AT-C2)
+- Add read-only `centurion-calibrate --show --json` and `--list --json`, with versioned phase statistics, posterior intervals, coverage, progress and recent history.
+- Optimizations includes an asynchronous Calibration tab, LOSO/LOO coverage bars, paginated effect forest plot, interactions, quality/verify history and live plan. Unknown or migrated evidence remains explicit.
+- Full historical snapshot viewer is retained; no calibration or settings write is started by the report.
+
 ### sched_ext lifecycle (experimental)
 - Configure scheduler and named mode as one journalled change; restore the previous scheduler and mode.
 - Prefer the root-owned scx_loader service and verify kernel state/ops/enable_seq; never fall back on an ambiguous bus failure.

@@ -1,0 +1,76 @@
+#include "../src/calibrationreportpage.h"
+#include "../src/calibrationreportmodel.h"
+#include <QApplication>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QTemporaryDir>
+#include <QThread>
+#include <cstdio>
+#include <functional>
+#define CHECK(x) do {if(!(x)){std::fprintf(stderr,"Failed: %s\n",#x);return 1;}}while(false)
+static bool write(const QString &path,const QByteArray &bytes){
+    QFile f(path);return f.open(QIODevice::WriteOnly)&&f.write(bytes)==bytes.size();
+}
+static bool until(const std::function<bool()> &check,int ms=5000){
+    QElapsedTimer t;t.start();
+    while(t.elapsed()<ms){QCoreApplication::processEvents();if(check())return true;QThread::msleep(5);}
+    return false;
+}
+int main(int argc,char **argv){
+    QApplication app(argc,argv);
+    CHECK(!calibrationreport::parse("{}",false));
+    CHECK(!calibrationreport::parse(QByteArray(calibrationreport::maxBytes+1,' '),false));
+    CHECK(!calibrationreport::interval(QJsonObject{{"mean",0.3},{"lo90",0.4},{"hi90",0.8},{"sd",0.1}}));
+    CHECK(!calibrationreport::interval(QJsonObject{{"mean",0.3},{"lo90",0.1},{"hi90",0.8},{"sd",-0.1}}));
+    QJsonArray effects;
+    const auto estimate=QJsonObject{{"mean",0.05},{"lo90",-0.01},{"hi90",0.11},{"sd",0.036}};
+    for(int i=0;i<1500;++i)effects.append(QJsonObject{{"key",QString("knob_%1").arg(i)},{"reference","60"},{"value","10"},
+        {"objectives",QJsonArray{estimate,QJsonValue(),QJsonValue(),QJsonValue()}},{"seen",true},{"seen_z",2.8},{"seen_threshold",2.4},{"unsafe",false},{"soft_unsafe",false}});
+    QJsonObject phase{{"phase","idle"},{"rows",3500},{"sessions",12},{"effect_total",effects.size()},{"effects",effects},
+        {"model",QJsonObject{{"objectives",QJsonArray{QJsonObject{{"objective","latency"},{"available",true},{"nobs",1100},{"loo_r2",0.7},{"cover90",0.9},{"loso_r2",0.4},{"loso_cover90",0.8},{"sd_multiplier",1.2}}}}}}};
+    QJsonObject report{{"schema",1},{"kind","calibration_report"},{"signature_status","current"},{"rows",3500},{"phases",QJsonArray{phase}}};
+    const auto blob=QJsonDocument(report).toJson(QJsonDocument::Compact);
+    CHECK(calibrationreport::parse(blob,false));CHECK(!calibrationreport::parse(blob,true));
+    CHECK(calibrationreport::effects(effects,0,"knob_1499").size()==1);
+    CHECK(calibrationreport::effects(effects,1,{}).isEmpty());
+    QTemporaryDir tmp;CHECK(tmp.isValid());
+    const auto json=tmp.filePath("report.json"),program=tmp.filePath("helper");
+    CHECK(write(json,blob));
+    CHECK(write(program,"#!/bin/sh\n[ \"$1 $2\" = '--show --json' ] || exit 2\nexec cat '"+json.toUtf8()+"'\n"));
+    CHECK(QFile::setPermissions(program,QFileDevice::ReadOwner|QFileDevice::WriteOwner|QFileDevice::ExeOwner));
+    QElapsedTimer timer;timer.start();
+    auto *page=new CalibrationReportPage(nullptr,program);page->resize(1050,700);page->show();
+    CHECK(timer.elapsed()<1000); // asynchronous initial display, not the fitter's CPU duration
+    auto *models=page->findChild<QTableWidget*>("calibrationModelTable");
+    auto *rows=page->findChild<QTableWidget*>("calibrationEffectsTable");CHECK(models&&rows);
+    CHECK(until([&]{return models->rowCount()==1;}));
+    CHECK(rows->rowCount()==16);CHECK(models->item(0,5)->text()=="0.4");
+    CHECK(models->item(0,6)->text()=="80%");
+    // Missing phase data, with legacy mean but no fabricated confidence interval.
+    report["phases"]=QJsonArray{QJsonObject{{"phase","idle"},{"effects",QJsonArray{}},{"model",QJsonValue()}}};
+    report["legacy_effects"]=QJsonArray{QJsonObject{{"key","vm.swappiness"},{"value","10"},{"reference","60"},{"phase","idle"},{"objectives",QJsonArray{0.12,QJsonValue(),QJsonValue(),QJsonValue()}}}};
+    CHECK(write(json,QJsonDocument(report).toJson()));
+    QPushButton *refresh=nullptr;for(auto *b:page->findChildren<QPushButton*>())if(b->text()=="Refresh model")refresh=b;
+    CHECK(refresh);refresh->click();
+    CHECK(until([&]{return rows->rowCount()==1&&rows->item(0,0)->text()=="vm.swappiness";}));
+    CHECK(rows->item(0,4)->text()=="Unknown");
+    const auto plan=QJsonObject{{"schema",1},{"kind","calibration_plan"},{"signature_status","missing"},{"phases",QJsonArray{}},
+        {"items",QJsonArray{QJsonObject{{"phase","idle"},{"key","vm.swappiness"},{"reference","60"},{"values",QJsonArray{"10"}},{"estimated_seconds",12},{"coverage",0}}}},{"skipped",QJsonArray{}}};
+    CHECK(write(json,QJsonDocument(plan).toJson()));
+    CHECK(write(program,"#!/bin/sh\n[ \"$1 $2\" = '--list --json' ] || exit 2\nexec cat '"+json.toUtf8()+"'\n"));
+    QPushButton *planButton=nullptr;for(auto *b:page->findChildren<QPushButton*>())if(b->text()=="Inspect current plan")planButton=b;
+    CHECK(planButton);planButton->click();
+    auto *status=page->findChild<QLabel*>("calibrationReportStatus");
+    CHECK(until([&]{return status&&status->text().contains("Plan: No signature yet");}));
+    CHECK(rows->rowCount()==1); // model/plan are independent
+    // Destroy with a running request; no synchronous wait on a hung fitter.
+    CHECK(write(program,"#!/bin/sh\nexec sleep 10\n"));refresh->click();
+    QCoreApplication::processEvents();timer.restart();delete page;CHECK(timer.elapsed()<1000);
+    until([]{return false;},75);
+    std::puts("PASS: schema, invalid intervals, 3500-row report, 1500 paginated effects, old estimate and process teardown");
+    return 0;
+}

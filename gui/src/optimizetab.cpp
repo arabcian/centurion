@@ -8,6 +8,7 @@
 #include "tuningsemantic.h"
 #include "draftidentity.h"
 #include "calibrationcoverage.h"
+#include "calibrationreportpage.h"
 #include "calibrationmath.h"
 #include "abverify.h"
 #include "insights.h"
@@ -1982,6 +1983,11 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
         uncheckedDrafts.insert(r.key, editorValue(r));
     const QJsonObject run = collectRun();
     const int tabIndex = groups_->currentIndex();
+    QWidget *calibrationPage=nullptr;
+    bool calibrationSelected=false;
+    for(int i=0;i<groups_->count();++i)if(groups_->widget(i)->property("calibrationReportTab").toBool()){
+        calibrationPage=groups_->widget(i);calibrationSelected=(i==tabIndex);groups_->removeTab(i);break;
+    }
     while (groups_->count()) { QWidget *w = groups_->widget(0); groups_->removeTab(0); w->deleteLater(); }
     rows_.clear();
     nice_ = nullptr; affinity_ = nullptr; autogroup_ = nullptr; preciseTimers_ = nullptr; topoLabel_ = nullptr;
@@ -2250,6 +2256,11 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
     }
     groups_->addTab(buildLaunchPage(), tr("Game Launch"));
     groups_->addTab(new LazyWidget([] { return new BootAdvisor; }), tr("Boot Options"));  // built on first open
+    if(!calibrationPage){
+        calibrationPage=new LazyWidget([]{return new CalibrationReportPage;});
+        calibrationPage->setProperty("calibrationReportTab",true);
+    }
+    groups_->addTab(calibrationPage,tr("Calibration"));
     if (settingSearchModel_) {
         QStringList entries;
         for (const Row &r : rows_) if (!r.label.isEmpty() && r.home.isEmpty())
@@ -2259,7 +2270,8 @@ void OptimizeTab::buildRows(const QJsonArray &rows) {
         entries.sort(Qt::CaseInsensitive);
         settingSearchModel_->setStringList(entries);
     }
-    if (tabIndex >= 0 && tabIndex < groups_->count()) groups_->setCurrentIndex(tabIndex);
+    if(calibrationSelected)groups_->setCurrentWidget(calibrationPage);
+    else if (tabIndex >= 0 && tabIndex < groups_->count()) groups_->setCurrentIndex(tabIndex);
     // Dev aids for screenshots (like CENTURION_TAB): CENTURION_OPT_SUBTAB=N, CENTURION_OPT_LOAD=<preset>.
     if (qEnvironmentVariableIsSet("CENTURION_OPT_SUBTAB")) groups_->setCurrentIndex(qEnvironmentVariableIntValue("CENTURION_OPT_SUBTAB"));
     if (const QString n = qEnvironmentVariable("CENTURION_OPT_LOAD"); !n.isEmpty() && values.isEmpty())

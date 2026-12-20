@@ -7,8 +7,8 @@
 //!                           [--strict]          end the session cleanly when its first reference runs leave the history
 //!                      [--only KEY|@thp|@mem|@cpu|@sched|@io,..] [--sessions N] [--thorough] [--dir PATH] [--seed N] [--no-confirm]
 //!   sudo centurion-calibrate --oat [...]        legacy: one knob at a time (ref, every candidate, ref)
-//!   centurion-calibrate --list                  the plan: keys, values, depth, estimated time, coverage
-//!   centurion-calibrate --show                  the signature (weighted estimates per value, interactions)
+//!   centurion-calibrate --list [--json]         the plan: keys, values, depth, estimated time, coverage
+//!   centurion-calibrate --show [--json]         the signature (weighted estimates per value, interactions)
 //!   sudo centurion-calibrate --restore          put back what an interrupted run changed
 //!   sudo centurion-calibrate --restore --drop   same, and give up originals that cannot be written back
 //!   sudo centurion-calibrate --scene NAME [...] measure in a scene's power context (profile, limits, fan)
@@ -78,6 +78,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+#[path = "calibrate/report.rs"]
+mod report;
 
 const JOURNAL: &str = "/run/centurion/calibrate.json";
 /// Exit status of a session that ended because its power source went away (EX_TEMPFAIL).
@@ -2652,6 +2655,9 @@ fn main() {
     }
     let flag = |f: &str| args.iter().any(|a| a == f);
     let opt = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
+    if flag("--json") && flag("--show") == flag("--list") {
+        die("--json requires exactly one read-only command: --show or --list");
+    }
     if flag("--status") {
         let mut status: Value = serde_json::from_str(&boot_status()).ok().filter(Value::is_object)
             .unwrap_or_else(|| json!({"state": "none"}));
@@ -2671,7 +2677,15 @@ fn main() {
     // What is on disk decides what a session may do with the file: another machine's signature is set
     // aside, a damaged one too (continuing from its backup when that is this machine's) - before, a
     // damaged file read as "other hardware" and the calibration silently started from nothing.
-    let (mut cal, prior) = match calib::Calibration::load_checked() {
+    let loaded = calib::Calibration::load_checked();
+    let (signature_status, signature_reason) = report::signature_state(&loaded);
+    if flag("--show") && flag("--json") {
+        let empty=Calibration::default();
+        let c=match &loaded {calib::Loaded::Ok(c)|calib::Loaded::FromBackup(c,_)=>c,_=>&empty};
+        println!("{}",report::show_data(c,signature_status,signature_reason));
+        return;
+    }
+    let (mut cal, prior) = match loaded {
         calib::Loaded::Ok(c) => (c, Prior::Kept),
         calib::Loaded::Missing => (Calibration::new(calib::Fingerprint::current()), Prior::Kept),
         calib::Loaded::OtherHardware => (Calibration::new(calib::Fingerprint::current()), Prior::SetAside("other")),
@@ -2714,6 +2728,10 @@ fn main() {
     // Short sessions without an explicit depth build on each other (see Stage).
     let progressive = depth_opt.is_none() && dp.name == "lean";
     if flag("--list") {
+        if flag("--json") {
+            println!("{}",report::plan_data(&cal,&items,&skipped,scale,budget,&dp,progressive,flag("--oat"),&dir,&disk,signature_status));
+            return;
+        }
         for i in &items {
             println!("  {:<5} {:<30} ref {:<20} try {:<40} ~{:>4.0} s  measured {}x", i.phase.name(),
                      i.key, i.reference, i.values.join(","), i.secs, cal.coverage(&i.key, i.phase));

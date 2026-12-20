@@ -1192,3 +1192,54 @@ under crash/permission failure. Do not enable experimental flags merely
 because their code is present. `cargo test --workspace --locked`, `cargo clippy
 --workspace --all-targets --locked -- -D warnings`, the Qt6 build and the Python
 tests pass on this branch; that is not a hardware validation.
+
+
+### Read-only calibration diagnostics (AT-C2)
+
+Use `centurion-calibrate --show --json` for the machine signature analysis,
+or `centurion-calibrate --list --json` for the same proposed measurements as
+`--list` (including options such as `--only`, `--phase`, `--depth`, and
+`--budget`). Neither command starts a calibration, takes the write lock,
+installs a signature, changes settings, or requires administrator privileges.
+The existing text commands remain unchanged. The JSON output is a single object
+with integer `schema: 1` and `kind: "calibration_report"` or `"calibration_plan"`.
+Do not use the report to authorize writes.
+
+- `signature_status`: `current`, `missing`, `backup`, `damaged` or
+  `other_hardware`. A backup or incompatible/empty record is not a fresh
+  measurement; migration flags and masked legacy battery rows are reported.
+- Report `phases[]`: phase name, raw design rows/session counts, counts of finite
+  objectives, latest timestamp and selected power source. `model` is null when
+  no fit exists. Its objective records contain fitted observation count,
+  `loo_r2`, `loo_rmse`, `cover90`, `loso_r2`, `loso_cover90`,
+  `variance_scale` and its square root (`sd_multiplier`). Coverage is a fraction,
+  and unavailable statistics are null or absent, not zero.
+- `effects[]` gives setting, reference, value, phase-reference posterior
+  estimates in model log-ratio units (positive is better). The four objective
+  slots are latency, throughput, power, memory. An estimate is
+  `{mean,sd,lo90,hi90}` using the actual model posterior variance and
+  mean ± 1.64485362695 SD; null means no objective fit. These are neither
+  observed FPS changes nor ABBA confidence intervals. `seen_z`,
+  `seen_threshold`, `seen_tests` and `seen` use the shrinkage-adjusted
+  seen test for the phase at the reference, without goal-specific context
+  or historical hysteresis. Hard and soft unsafe flags are separate.
+  `effect_total` makes the per-phase 2,000 value display cap explicit.
+- `progress` in a report is descriptive for **historically observed model
+  factors**, not proof of complete coverage of today's available settings.
+  The plan contains live eligible values, excluded reasons, per-phase planned
+  stages, estimated cost, actual coverage, strategy and budget; unbounded
+  budget is null. Its estimates are not guaranteed runtime.
+- `interactions` reports up to eight credible pairs and eight triples per
+  phase (where modelled) with equal objective weights at phase reference.
+  `unsafe_sets`, `soft_unsafe`, environment weight distribution, recent
+  quality (including parasites and baseline shifts), verify and prediction
+  history are included. Histories preserve their total counts and return
+  the latest 100 records with selected fields. Historical weighted effects
+  without a posterior interval are separate and capped at 2,000.
+- The Optimizations → Calibration tab loads these reports asynchronously
+  using the installed unprivileged CLI. It presents actual fitted statistics,
+  LOSO/LOO coverage bars, a paginated forest plot and recent quality,
+  interaction and verification details, plus a separately requested live
+  plan. Unknown values are explicitly marked. The original Calibration
+  Data snapshot viewer remains available for complete stored records and
+  offline format 10/11 snapshots. No automatic calibration is started.

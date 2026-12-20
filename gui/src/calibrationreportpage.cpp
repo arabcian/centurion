@@ -1,0 +1,276 @@
+#include "calibrationreportpage.h"
+#include "calibrationreportmodel.h"
+#include "charts.h"
+#include "simulationguard.h"
+#include <QDateTime>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QFileInfo>
+#include <QHeaderView>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPlainTextEdit>
+#include <QProcess>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QTabWidget>
+#include <QTableWidget>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <algorithm>
+#include <memory>
+
+namespace {
+QTableWidget *table(const QStringList &columns,QWidget *parent=nullptr) {
+    auto *t=new QTableWidget(0,columns.size(),parent);
+    t->setHorizontalHeaderLabels(columns);
+    t->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    t->setSelectionBehavior(QAbstractItemView::SelectRows);
+    t->setSelectionMode(QAbstractItemView::SingleSelection);
+    t->verticalHeader()->hide();
+    t->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    t->horizontalHeader()->setStretchLastSection(true);
+    return t;
+}
+void append(QTableWidget *table,const QStringList &cells) {
+    const int row=table->rowCount();table->insertRow(row);
+    for(int c=0;c<cells.size();++c)table->setItem(row,c,new QTableWidgetItem(cells[c]));
+}
+QPlainTextEdit *readOnly(QWidget *p=nullptr) {
+    auto *edit=new QPlainTextEdit(p);edit->setReadOnly(true);return edit;
+}
+QWidget *page(QTabWidget *tabs,const QString &title,QVBoxLayout *&layout) {
+    auto *p=new QWidget(tabs);layout=new QVBoxLayout(p);tabs->addTab(p,title);return p;
+}
+QString compact(const QJsonValue &v) {
+    if(v.isObject())return QString::fromUtf8(QJsonDocument(v.toObject()).toJson(QJsonDocument::Indented)).trimmed();
+    if(v.isArray())return QString::fromUtf8(QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact));
+    return v.toVariant().toString();
+}
+}
+CalibrationReportPage::CalibrationReportPage(QWidget *parent,QString program):QWidget(parent),program_(std::move(program)) {
+    auto *root=new QVBoxLayout(this);
+    auto *bar=new QHBoxLayout;root->addLayout(bar);
+    refresh_=new QPushButton(tr("Refresh model"));bar->addWidget(refresh_);
+    planButton_=new QPushButton(tr("Inspect current plan"));bar->addWidget(planButton_);
+    status_=new QLabel(tr("Preparing read-only report…"));status_->setObjectName("calibrationReportStatus");status_->setWordWrap(true);bar->addWidget(status_,1);
+    auto *tabs=new QTabWidget;root->addWidget(tabs,1);
+    QVBoxLayout *layout=nullptr;
+    page(tabs,tr("Model quality"),layout);
+    auto *hint=new QLabel(tr("Historical calibration, phase reference context; LOO leaves out a run, LOSO leaves out an entire session. Missing values are not zero."));hint->setWordWrap(true);layout->addWidget(hint);
+    models_=table({tr("Phase"),tr("Objective"),tr("Fitted rows"),tr("LOO R²"),tr("LOO 90% coverage"),tr("LOSO R²"),tr("LOSO 90% coverage"),tr("Uncertainty ×")});
+    models_->setObjectName("calibrationModelTable");
+    layout->addWidget(models_,2);overview_=readOnly();layout->addWidget(overview_,1);
+
+    page(tabs,tr("LOSO coverage"),layout);
+    hint=new QLabel(tr("Observed LOO and LOSO 90% interval coverage; nominal coverage is 90%. Unavailable results are omitted."));hint->setWordWrap(true);layout->addWidget(hint);
+    coverage_=new BarChart;auto *coverageScroll=new QScrollArea;coverageScroll->setWidgetResizable(true);coverageScroll->setWidget(coverage_);layout->addWidget(coverageScroll,1);
+
+    page(tabs,tr("Effects"),layout);
+    hint=new QLabel(tr("Posterior 90% intervals in model log-ratio units (+ is better); not ABBA confidence intervals. Seen is a phase-reference diagnostic without goal-specific hysteresis."));hint->setWordWrap(true);layout->addWidget(hint);
+    auto *filters=new QHBoxLayout;layout->addLayout(filters);
+    phase_=new QComboBox;for(const auto &s:{QStringLiteral("idle"),QStringLiteral("load"),QStringLiteral("io"),QStringLiteral("dev")})phase_->addItem(s);
+    objective_=new QComboBox;objective_->addItems({tr("Latency"),tr("Throughput"),tr("Power"),tr("Memory")});
+    filter_=new QLineEdit;filter_->setPlaceholderText(tr("Filter setting or value"));filter_->setClearButtonEnabled(true);
+    filters->addWidget(phase_);filters->addWidget(objective_);filters->addWidget(filter_,1);
+    previous_=new QPushButton(tr("Previous"));next_=new QPushButton(tr("Next"));pageLabel_=new QLabel;filters->addWidget(previous_);filters->addWidget(pageLabel_);filters->addWidget(next_);
+    forest_=new ForestChart;forest_->setAccessibleName(tr("Effects"));auto *scroll=new QScrollArea;scroll->setWidgetResizable(true);scroll->setWidget(forest_);layout->addWidget(scroll,2);
+    effects_=table({tr("Setting"),tr("Reference"),tr("Value"),tr("Mean"),tr("90% lower"),tr("90% upper"),tr("Seen"),tr("Seen z / threshold"),tr("Safety")});
+    effects_->setObjectName("calibrationEffectsTable");layout->addWidget(effects_,1);
+    const auto reset=[this]{page_=0;displayEffects();};
+    connect(phase_,&QComboBox::currentIndexChanged,this,reset);connect(objective_,&QComboBox::currentIndexChanged,this,reset);connect(filter_,&QLineEdit::textChanged,this,reset);
+    connect(previous_,&QPushButton::clicked,this,[this]{if(page_>0)--page_;displayEffects();});
+    connect(next_,&QPushButton::clicked,this,[this]{++page_;displayEffects();});
+
+    page(tabs,tr("Interactions"),layout);
+    hint=new QLabel(tr("Strongest modelled pair and triple effects; equal objective weights at the phase reference."));hint->setWordWrap(true);layout->addWidget(hint);
+    interactions_=table({tr("Phase"),tr("Combination"),tr("Type"),tr("Mean"),tr("90% lower"),tr("90% upper")});layout->addWidget(interactions_,1);
+
+    page(tabs,tr("Quality history"),layout);
+    quality_=table({tr("Session"),tr("Phase"),tr("Runs"),tr("Reference runs"),tr("Weak"),tr("Dropped"),tr("Refused"),tr("Ended early")});layout->addWidget(quality_,2);
+    qualityDetail_=readOnly();layout->addWidget(qualityDetail_,1);
+    page(tabs,tr("Verify history"),layout);
+    verify_=table({tr("Preset"),tr("Goal"),tr("Phase"),tr("Rounds"),tr("Gain / SE"),tr("95% interval"),tr("Complete"),tr("Restored"),tr("Passed")});layout->addWidget(verify_,2);
+    verifyDetail_=readOnly();layout->addWidget(verifyDetail_,1);
+    page(tabs,tr("Prediction checks"),layout);
+    pred_=table({tr("Session"),tr("Source"),tr("Phase"),tr("Goal"),tr("Predicted"),tr("SD"),tr("Observed")});layout->addWidget(pred_,2);
+    predDetail_=readOnly();layout->addWidget(predDetail_,1);
+    for(const auto &[t,detail]:{std::pair{quality_,qualityDetail_},std::pair{verify_,verifyDetail_},std::pair{pred_,predDetail_}}){
+        connect(t,&QTableWidget::itemSelectionChanged,this,[t,detail]{
+            if(const auto *item=t->item(t->currentRow(),0))detail->setPlainText(item->data(Qt::UserRole).toString());
+        });
+    }
+    page(tabs,tr("Current plan"),layout);
+    planSummary_=readOnly();layout->addWidget(planSummary_,1);
+    planRows_=table({tr("Phase"),tr("Setting"),tr("Reference"),tr("Values"),tr("Estimated seconds"),tr("Coverage / reason")});layout->addWidget(planRows_,2);
+    connect(refresh_,&QPushButton::clicked,this,[this]{request(false);});
+    connect(planButton_,&QPushButton::clicked,this,[this,tabs]{tabs->setCurrentIndex(tabs->count()-1);request(true);});
+    displayEffects();
+    QTimer::singleShot(0,this,[this]{request(false);});
+}
+CalibrationReportPage::~CalibrationReportPage(){
+    if(process_&&process_->state()!=QProcess::NotRunning)process_->kill();
+}
+QString CalibrationReportPage::number(const QJsonValue &v,bool percent)const{
+    if(!v.isDouble()||!std::isfinite(v.toDouble()))return tr("Unknown");
+    return QString::number(v.toDouble()*(percent?100.0:1.0),'g',5)+(percent?QStringLiteral("%"):QString());
+}
+QString CalibrationReportPage::value(const QJsonValue &v)const{
+    return v.isUndefined()||v.isNull()?tr("Unknown"):v.isBool()?state(v):v.isDouble()?number(v):compact(v);
+}
+QString CalibrationReportPage::state(const QJsonValue &v)const{
+    return v.isBool()?(v.toBool()?tr("Yes"):tr("No")):tr("Unknown");
+}
+QString CalibrationReportPage::signatureState(const QJsonObject &r)const{
+    const auto s=r.value("signature_status").toString();
+    if(s=="current")return tr("Current machine signature");
+    if(s=="backup")return tr("Recovered backup — primary signature damaged");
+    if(s=="missing")return tr("No signature yet");
+    if(s=="other_hardware")return tr("Signature belongs to different hardware");
+    if(s=="damaged")return tr("Signature damaged or unreadable");
+    return tr("Unknown signature status");
+}
+void CalibrationReportPage::setStatus(bool plan,const QString &s){
+    (plan?planState_:modelState_)=s;
+    QStringList parts;
+    if(!modelState_.isEmpty())parts<<tr("Model: %1").arg(modelState_);
+    if(!planState_.isEmpty())parts<<tr("Plan: %1").arg(planState_);
+    status_->setText(parts.join(QStringLiteral(" · ")));
+}
+void CalibrationReportPage::request(bool plan){
+    if(process_)return;
+    if(simulationguard::active.load()){setStatus(plan,tr("Live calibration reports are disabled in simulation."));return;}
+    if(!QFileInfo(program_).isExecutable()){setStatus(plan,tr("Calibration helper not installed or executable."));return;}
+    refresh_->setEnabled(false);planButton_->setEnabled(false);
+    setStatus(plan,plan?tr("Reading plan…"):tr("Fitting calibration models in background…"));
+    // The process outlives the widget if it is being destroyed. Its connections
+    // to this page are automatically disconnected and its finished handler reaps it.
+    auto *p=new QProcess(QCoreApplication::instance());process_=p;
+    auto bytes=std::make_shared<QByteArray>();
+    auto oversized=std::make_shared<bool>(false), timedOut=std::make_shared<bool>(false), finished=std::make_shared<bool>(false);
+    const auto drain=[=]{
+        auto chunk=p->readAllStandardOutput();
+        if(*oversized)return;
+        if(chunk.size()>calibrationreport::maxBytes-bytes->size()){*oversized=true;bytes->clear();p->kill();return;}
+        bytes->append(chunk);
+    };
+    connect(p,&QProcess::readyReadStandardOutput,p,drain);
+    connect(p,&QProcess::readyReadStandardError,p,[p]{p->readAllStandardError();});
+    const auto done=[=,this](bool ok){
+        if(*finished)return;
+        *finished=true;drain();process_.clear();
+        refresh_->setEnabled(true);planButton_->setEnabled(true);
+        const auto r=ok&&!*oversized&&!*timedOut?calibrationreport::parse(*bytes,plan):std::nullopt;
+        if(!r){setStatus(plan,*timedOut?tr("Report timed out; previous results, if any, are stale."):tr("Report unavailable or invalid; previous results, if any, are stale."));return;}
+        setStatus(plan,signatureState(*r));
+        if(plan)displayPlan(*r);else displayReport(*r);
+    };
+    connect(p,&QProcess::finished,this,[done](int code,QProcess::ExitStatus st){done(code==0&&st==QProcess::NormalExit);});
+    connect(p,&QProcess::errorOccurred,this,[done](QProcess::ProcessError e){if(e==QProcess::FailedToStart)done(false);});
+    connect(p,&QProcess::finished,p,&QObject::deleteLater);
+    connect(p,&QProcess::errorOccurred,p,[p](QProcess::ProcessError e){if(e==QProcess::FailedToStart)p->deleteLater();});
+    QTimer::singleShot(180000,p,[p,timedOut]{if(p->state()!=QProcess::NotRunning){*timedOut=true;p->kill();}});
+    p->start(program_,{plan?QStringLiteral("--list"):QStringLiteral("--show"),QStringLiteral("--json")});
+}
+void CalibrationReportPage::displayReport(const QJsonObject &r){
+    report_=r;models_->setRowCount(0);interactions_->setRowCount(0);
+    QStringList lines{signatureState(r),tr("Design rows: %1").arg(value(r.value("rows")))};
+    QVector<BarChart::Bar> bars;
+    if(r.value("generated_at").isDouble())lines<<tr("Report generated: %1").arg(QDateTime::fromSecsSinceEpoch(r.value("generated_at").toInteger()).toString(Qt::ISODate));
+    if(r.value("reason").isString())lines<<r.value("reason").toString();
+    if(r.value("migrated").toBool())lines<<tr("Some older benchmark evidence was discarded during migration.");
+    if(r.value("masked_battery_power_rows").toDouble()>0)lines<<tr("Legacy battery power rows excluded: %1").arg(value(r.value("masked_battery_power_rows")));
+    for(const auto &v:r.value("phases").toArray()){
+        const auto p=v.toObject();const auto name=p.value("phase").toString(),src=value(p.value("power_source"));
+        const auto pr=p.value("progress").toObject();
+        lines<<tr("%1: %2 rows, %3 sessions; power source: %4").arg(name,value(p.value("rows")),value(p.value("sessions")),src);
+        if(!pr.isEmpty())lines<<tr("Historical observed factors: %1 — %2").arg(value(pr.value("stage")),value(pr.value("line")));
+        const auto m=p.value("model").toObject();
+        if(m.isEmpty())append(models_,{name,tr("No fitted model"),tr("Unknown"),tr("Unknown"),tr("Unknown"),tr("Unknown"),tr("Unknown"),tr("Unknown")});
+        for(const auto &o:m.value("objectives").toArray()){
+            const auto f=o.toObject();append(models_,{name,value(f.value("objective")),number(f.value("nobs")),number(f.value("loo_r2")),
+              number(f.value("cover90"),true),number(f.value("loso_r2")),number(f.value("loso_cover90"),true),number(f.value("sd_multiplier"))});
+            for(const auto &[k,label]:{std::pair{"cover90",QStringLiteral("LOO")},std::pair{"loso_cover90",QStringLiteral("LOSO")}}){
+                const auto cv=f.value(k);if(cv.isDouble()&&cv.toDouble()>=0&&cv.toDouble()<=1)bars.push_back({QStringLiteral("%1 · %2 · %3").arg(name,value(f.value("objective")),label),100.0*cv.toDouble(),number(cv,true)});
+            }
+        }
+        for(const auto &v:p.value("interactions").toArray()){
+            const auto i=v.toObject();const auto e=calibrationreport::interval(i.value("estimate"));if(!e)continue;
+            append(interactions_,{name,value(i.value("label")),value(i.value("kind")),QString::number(e->mean,'g',5),QString::number(e->lo,'g',5),QString::number(e->hi,'g',5)});
+        }
+        const auto shown=p.value("effects").toArray().size();
+        if(p.value("effect_total").toDouble()>shown)lines<<tr("%1: showing %2 of %3 effect values.").arg(name,QString::number(shown),value(p.value("effect_total")));
+    }
+    coverage_->setBars(bars);
+    lines<<tr("Environment distribution: %1").arg(value(r.value("environment")));
+    lines<<tr("Unsafe combinations: %1").arg(value(r.value("unsafe_sets")));
+    lines<<tr("Soft-unsafe combinations: %1").arg(value(r.value("soft_unsafe")));
+    if(!r.value("legacy_effects").toArray().isEmpty())lines<<tr("Weighted historical effects (without posterior intervals): %1").arg(r.value("legacy_effects").toArray().size());
+    overview_->setPlainText(lines.join('\n'));
+    auto fillHistory=[this](QTableWidget *t,QPlainTextEdit *detail,const QJsonObject &data,const QStringList &keys){
+        t->setRowCount(0);detail->clear();
+        const auto records=data.value("records").toArray();
+        for(const auto &v:records){
+            const auto o=v.toObject();QStringList cells;for(const auto &key:keys)cells<<value(o.value(key));append(t,cells);
+            if(auto *item=t->item(t->rowCount()-1,0))item->setData(Qt::UserRole,compact(v));
+        }
+        // Every refill uses items' immutable detail data; no stale capture.
+        detail->setPlainText(tr("Showing %1 of %2 recorded entries.").arg(records.size()).arg(value(data.value("total"))));
+    };
+    fillHistory(quality_,qualityDetail_,r.value("quality").toObject(),{"sess","phase","runs","refs","weak","dropped","refused","ended_early"});
+    fillHistory(verify_,verifyDetail_,r.value("verify").toObject(),{"preset","goal","phase","rounds","gain","ci95","complete","restore_confirmed","passed"});
+    fillHistory(pred_,predDetail_,r.value("predcheck").toObject(),{"sess","src","phase","goal","mu","sd","obs"});
+    predDetail_->appendPlainText(tr("Recent prediction summary: %1").arg(value(r.value("predcheck_summary"))));
+    page_=0;displayEffects();
+}
+void CalibrationReportPage::displayEffects(){
+    effects_->setRowCount(0);
+    QJsonObject phase;
+    for(const auto &v:report_.value("phases").toArray())if(v.toObject().value("phase").toString()==phase_->currentText()){phase=v.toObject();break;}
+    const auto rows=calibrationreport::effects(phase.value("effects").toArray(),objective_->currentIndex(),filter_->text().trimmed());
+    QJsonArray legacy;
+    if(rows.isEmpty())for(const auto &v:report_.value("legacy_effects").toArray()){
+        const auto o=v.toObject();const auto a=o.value("objectives").toArray();
+        if(o.value("phase").toString()!=phase_->currentText()||objective_->currentIndex()>=a.size()||objective_->currentIndex()<0||!a.at(objective_->currentIndex()).isDouble())continue;
+        if(!QStringLiteral("%1 %2 %3").arg(value(o.value("key")),value(o.value("reference")),value(o.value("value"))).contains(filter_->text().trimmed(),Qt::CaseInsensitive))continue;
+        legacy.append(o);
+    }
+    const auto count=rows.isEmpty()?legacy.size():rows.size();
+    const qsizetype pages=std::max(qsizetype(1),(count+calibrationreport::pageSize-1)/calibrationreport::pageSize);
+    page_=std::clamp(page_,qsizetype(0),pages-1);
+    previous_->setEnabled(page_>0);next_->setEnabled(page_+1<pages);
+    pageLabel_->setText(tr("%1 / %2 (%3 values)").arg(page_+1).arg(pages).arg(count));
+    if(!legacy.isEmpty()){
+        pageLabel_->setText(pageLabel_->text()+QStringLiteral(" · ")+tr("Historical estimates only"));
+        for(qsizetype i=page_*calibrationreport::pageSize;i<std::min(count,(page_+1)*calibrationreport::pageSize);++i){
+            const auto o=legacy.at(i).toObject();
+            append(effects_,{value(o.value("key")),value(o.value("reference")),value(o.value("value")),number(o.value("objectives").toArray().at(objective_->currentIndex())),
+                tr("Unknown"),tr("Unknown"),tr("Unknown"),tr("Unknown"),o.value("unsafe").toBool()?tr("Unsafe"):tr("Unknown")});
+        }
+    }
+    QVector<ForestChart::Estimate> estimates;
+    for(qsizetype i=page_*calibrationreport::pageSize;i<std::min(rows.size(),(page_+1)*calibrationreport::pageSize);++i){
+        const auto &r=rows.at(i);const auto &e=r.estimate;
+        estimates.push_back({QStringLiteral("%1: %2 → %3").arg(r.key,r.reference,r.value),e.mean,e.lo,e.hi});
+        append(effects_,{r.key,r.reference,r.value,QString::number(e.mean,'g',5),QString::number(e.lo,'g',5),QString::number(e.hi,'g',5),state(r.seen),
+          QStringLiteral("%1 / %2").arg(number(r.z),number(r.threshold)),r.unsafe.toBool()?tr("Unsafe"):r.softUnsafe.toBool()?tr("Soft-unsafe"):r.unsafe.isBool()&&r.softUnsafe.isBool()?tr("No known unsafe combination"):tr("Unknown")});
+    }
+    double scale=0.0;
+    for(const auto &r:rows)scale=std::max({scale,std::abs(r.estimate.lo),std::abs(r.estimate.hi)});
+    forest_->setEstimates(estimates,scale);
+}
+void CalibrationReportPage::displayPlan(const QJsonObject &r){
+    QStringList lines{signatureState(r),tr("Depth: %1; budget (seconds): %2").arg(value(r.value("depth")),value(r.value("budget_seconds")))};
+    for(const auto &p:r.value("phases").toArray()){
+        const auto phase=p.toObject();lines<<tr("%1: %2 — %3").arg(value(phase.value("phase")),value(phase.value("strategy")),value(phase.value("progress").toObject().value("line")));
+    }
+    lines<<tr("Storage: %1").arg(value(r.value("storage")));
+    planSummary_->setPlainText(lines.join('\n'));planRows_->setRowCount(0);
+    for(const auto &v:r.value("items").toArray()){
+        const auto i=v.toObject();append(planRows_,{value(i.value("phase")),value(i.value("key")),value(i.value("reference")),value(i.value("values")),number(i.value("estimated_seconds")),value(i.value("coverage"))});
+    }
+    for(const auto &v:r.value("skipped").toArray()){
+        const auto i=v.toObject();append(planRows_,{tr("Skipped"),value(i.value("key")),QString(),QString(),QString(),value(i.value("reason"))});
+    }
+}

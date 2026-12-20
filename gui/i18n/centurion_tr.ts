@@ -13223,6 +13223,7 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message><source>Calibration</source><translation>Kalibrasyon</translation></message>
         <message>
             <source>%1 (inactive)</source>
             <translation>%1 (etkisiz)</translation>
@@ -41703,5 +41704,111 @@ Now: %2</source>
         <message><source>FW Attributes</source><translation>FW Attributes</translation></message>
         <message><source>Read only. The active power mode could not be verified.</source><translation>Salt okunur. Etkin güç modu doğrulanamadı.</translation></message>
         <message><source>All selected targets are managed by firmware in Custom.</source><translation>Seçilen hedeflerin tümünü Özel (Custom) modda sistem yazılımı yönetir.</translation></message>
+    </context>
+    <context>
+        <name>CalibrationReportPage</name>
+        <message><source>%1 / %2 (%3 values)</source><translation>%1 / %2 (%3 değer)</translation></message>
+        <message><source>%1: %2 rows, %3 sessions; power source: %4</source><translation>%1: %2 satır, %3 oturum; güç kaynağı: %4</translation></message>
+        <message><source>%1: %2 — %3</source><translation>%1: %2 — %3</translation></message>
+        <message><source>%1: showing %2 of %3 effect values.</source><translation>%1: %3 etki değerinden %2 tanesi gösteriliyor.</translation></message>
+        <message><source>90% lower</source><translation>yüzde 90 alt sınır</translation></message>
+        <message><source>90% upper</source><translation>yüzde 90 üst sınır</translation></message>
+        <message><source>95% interval</source><translation>yüzde 95 aralık</translation></message>
+        <message><source>Calibration helper not installed or executable.</source><translation>Kalibrasyon yardımcı programı kurulu değil veya çalıştırılamıyor.</translation></message>
+        <message><source>Combination</source><translation>Kombinasyon</translation></message>
+        <message><source>Complete</source><translation>Tamamlandı</translation></message>
+        <message><source>Coverage / reason</source><translation>Kapsam / neden</translation></message>
+        <message><source>Current machine signature</source><translation>Bu makinenin kalibrasyon imzası</translation></message>
+        <message><source>Current plan</source><translation>Güncel plan</translation></message>
+        <message><source>Depth: %1; budget (seconds): %2</source><translation>Derinlik: %1; bütçe (saniye): %2</translation></message>
+        <message><source>Design rows: %1</source><translation>Deney satırı: %1</translation></message>
+        <message><source>Dropped</source><translation>Atılan</translation></message>
+        <message><source>Effects</source><translation>Etkiler</translation></message>
+        <message><source>Ended early</source><translation>Erken sonlandı</translation></message>
+        <message><source>Environment distribution: %1</source><translation>Ortam dağılımı: %1</translation></message>
+        <message><source>Estimated seconds</source><translation>Tahmini saniye</translation></message>
+        <message><source>Filter setting or value</source><translation>Ayarı veya değeri filtrele</translation></message>
+        <message><source>Fitted rows</source><translation>Modele giren satırlar</translation></message>
+        <message><source>Fitting calibration models in background…</source><translation>Kalibrasyon modelleri arka planda hesaplanıyor…</translation></message>
+        <message><source>Gain / SE</source><translation>Kazanç / standart hata</translation></message>
+        <message><source>Goal</source><translation>Hedef</translation></message>
+        <message><source>Historical calibration, phase reference context; LOO leaves out a run, LOSO leaves out an entire session. Missing values are not zero.</source><translation>Geçmiş kalibrasyon, fazın referans bağlamı; LOO bir koşuyu, LOSO bir oturumun tamamını dışarıda bırakır. Eksik değerler sıfır değildir.</translation></message>
+        <message><source>Historical estimates only</source><translation>Yalnızca geçmiş tahminler</translation></message>
+        <message><source>Historical observed factors: %1 — %2</source><translation>Geçmişte gözlenen faktörler: %1 — %2</translation></message>
+        <message><source>Inspect current plan</source><translation>Güncel planı incele</translation></message>
+        <message><source>Interactions</source><translation>Etkileşimler</translation></message>
+        <message><source>LOO 90% coverage</source><translation>LOO yüzde 90 kapsama</translation></message>
+        <message><source>LOO R²</source><translation>LOO R²</translation></message>
+        <message><source>LOSO 90% coverage</source><translation>LOSO yüzde 90 kapsama</translation></message>
+        <message><source>LOSO R²</source><translation>LOSO R²</translation></message>
+        <message><source>LOSO coverage</source><translation>LOSO kapsama</translation></message>
+        <message><source>Latency</source><translation>Gecikme</translation></message>
+        <message><source>Legacy battery power rows excluded: %1</source><translation>Eski pil gücü satırlarından dışlanan: %1</translation></message>
+        <message><source>Live calibration reports are disabled in simulation.</source><translation>Canlı kalibrasyon raporları simülasyonda devre dışıdır.</translation></message>
+        <message><source>Mean</source><translation>Ortalama</translation></message>
+        <message><source>Memory</source><translation>Bellek</translation></message>
+        <message><source>Model quality</source><translation>Model kalitesi</translation></message>
+        <message><source>Model: %1</source><translation>Model: %1</translation></message>
+        <message><source>Next</source><translation>Sonraki</translation></message>
+        <message><source>No</source><translation>Hayır</translation></message>
+        <message><source>No fitted model</source><translation>Uyarlanmış model yok</translation></message>
+        <message><source>No known unsafe combination</source><translation>Bilinen güvensiz kombinasyon yok</translation></message>
+        <message><source>No signature yet</source><translation>Henüz kalibrasyon imzası yok</translation></message>
+        <message><source>Objective</source><translation>Ölçüt</translation></message>
+        <message><source>Observed</source><translation>Gözlenen</translation></message>
+        <message><source>Observed LOO and LOSO 90% interval coverage; nominal coverage is 90%. Unavailable results are omitted.</source><translation>Gözlenen LOO ve LOSO yüzde 90 aralık kapsaması; nominal kapsama yüzde 90'dır. Kullanılamayan sonuçlar gösterilmez.</translation></message>
+        <message><source>Passed</source><translation>Geçti</translation></message>
+        <message><source>Phase</source><translation>Faz</translation></message>
+        <message><source>Plan: %1</source><translation>Plan: %1</translation></message>
+        <message><source>Posterior 90% intervals in model log-ratio units (+ is better); not ABBA confidence intervals. Seen is a phase-reference diagnostic without goal-specific hysteresis.</source><translation>Modelin logaritmik oran biriminde yüzde 90 posterior aralıkları (+ daha iyi); ABBA güven aralıkları değildir. Görülebilirlik, hedefe özgü histerezis içermeyen faz referansı tanısıdır.</translation></message>
+        <message><source>Power</source><translation>Güç</translation></message>
+        <message><source>Predicted</source><translation>Tahmin</translation></message>
+        <message><source>Prediction checks</source><translation>Tahmin kontrolleri</translation></message>
+        <message><source>Preparing read-only report…</source><translation>Salt okunur rapor hazırlanıyor…</translation></message>
+        <message><source>Preset</source><translation>Ön ayar</translation></message>
+        <message><source>Previous</source><translation>Önceki</translation></message>
+        <message><source>Quality history</source><translation>Kalite geçmişi</translation></message>
+        <message><source>Reading plan…</source><translation>Plan okunuyor…</translation></message>
+        <message><source>Recent prediction summary: %1</source><translation>Son tahminlerin özeti: %1</translation></message>
+        <message><source>Recovered backup — primary signature damaged</source><translation>Yedek kullanılıyor — ana imza hasarlı</translation></message>
+        <message><source>Reference</source><translation>Referans</translation></message>
+        <message><source>Reference runs</source><translation>Referans koşuları</translation></message>
+        <message><source>Refresh model</source><translation>Modeli yenile</translation></message>
+        <message><source>Refused</source><translation>Reddedilen</translation></message>
+        <message><source>Report generated: %1</source><translation>Rapor oluşturma zamanı: %1</translation></message>
+        <message><source>Report timed out; previous results, if any, are stale.</source><translation>Rapor zaman aşımına uğradı; varsa önceki sonuçlar güncel değildir.</translation></message>
+        <message><source>Report unavailable or invalid; previous results, if any, are stale.</source><translation>Rapor kullanılamıyor veya geçersiz; varsa önceki sonuçlar güncel değildir.</translation></message>
+        <message><source>Restored</source><translation>Geri yüklendi</translation></message>
+        <message><source>Rounds</source><translation>Turlar</translation></message>
+        <message><source>Runs</source><translation>Koşular</translation></message>
+        <message><source>SD</source><translation>Standart sapma</translation></message>
+        <message><source>Safety</source><translation>Güvenlik</translation></message>
+        <message><source>Seen</source><translation>Görülebilir</translation></message>
+        <message><source>Seen z / threshold</source><translation>Görülebilirlik z / eşik</translation></message>
+        <message><source>Session</source><translation>Oturum</translation></message>
+        <message><source>Setting</source><translation>Ayar</translation></message>
+        <message><source>Showing %1 of %2 recorded entries.</source><translation>%2 kayıttan %1 tanesi gösteriliyor.</translation></message>
+        <message><source>Signature belongs to different hardware</source><translation>İmza farklı donanıma ait</translation></message>
+        <message><source>Signature damaged or unreadable</source><translation>İmza hasarlı veya okunamıyor</translation></message>
+        <message><source>Skipped</source><translation>Atlandı</translation></message>
+        <message><source>Soft-unsafe</source><translation>Koşullu güvensiz</translation></message>
+        <message><source>Soft-unsafe combinations: %1</source><translation>Koşullu güvensiz kombinasyonlar: %1</translation></message>
+        <message><source>Some older benchmark evidence was discarded during migration.</source><translation>Geçiş sırasında eski benchmark kanıtlarının bir bölümü dışlandı.</translation></message>
+        <message><source>Source</source><translation>Kaynak</translation></message>
+        <message><source>Storage: %1</source><translation>Depolama: %1</translation></message>
+        <message><source>Strongest modelled pair and triple effects; equal objective weights at the phase reference.</source><translation>Modellenen en güçlü ikili ve üçlü etkiler; faz referansında eşit ölçüt ağırlıkları.</translation></message>
+        <message><source>Throughput</source><translation>İş hacmi</translation></message>
+        <message><source>Type</source><translation>Tür</translation></message>
+        <message><source>Uncertainty ×</source><translation>Belirsizlik ×</translation></message>
+        <message><source>Unknown</source><translation>Bilinmiyor</translation></message>
+        <message><source>Unknown signature status</source><translation>İmza durumu bilinmiyor</translation></message>
+        <message><source>Unsafe</source><translation>Güvensiz</translation></message>
+        <message><source>Unsafe combinations: %1</source><translation>Güvensiz kombinasyonlar: %1</translation></message>
+        <message><source>Value</source><translation>Değer</translation></message>
+        <message><source>Values</source><translation>Değerler</translation></message>
+        <message><source>Verify history</source><translation>Doğrulama geçmişi</translation></message>
+        <message><source>Weak</source><translation>Zayıf</translation></message>
+        <message><source>Weighted historical effects (without posterior intervals): %1</source><translation>Ağırlıklı geçmiş etkiler (posterior aralık yok): %1</translation></message>
+        <message><source>Yes</source><translation>Evet</translation></message>
     </context>
 </TS>
