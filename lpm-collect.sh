@@ -12,27 +12,24 @@ case ${1:-} in
 esac
 
 OUTDIR=.
-RAW_ACPI=0
 GPU_ACTIVE=0
 TUNING_ONLY=0
 usage() {
     cat <<'EOF'
-Usage: lpm-collect.sh [-o DIR] [--tuning-only] [--raw-acpi] [--gpu-active]
+Usage: lpm-collect.sh [-o DIR] [--tuning-only] [--gpu-active]
   lpm-collect.sh --monitor [--interval SECONDS]   Record hardware history until Ctrl-C
   lpm-collect.sh --share [-o DIR]                 Export shareable capabilities only
 Collects kernel, firmware and D-Bus interface discovery data.
   -o DIR        Output directory (default: current directory)
   --tuning-only Collect only tuning settings, memory, I/O and network counters
-  --raw-acpi    Include DSDT and SSDT AML for offline inspection (requires root)
   --gpu-active  Query NVIDIA directly, which can wake the GPU
-Run as root for additional readable firmware data and already-exposed MSRs.
+Run as root to also dump the raw ACPI (BIOS) tables, dmidecode and already-exposed MSRs.
 EOF
 }
 while (( $# )); do
     case $1 in
         -o) [[ -n ${2:-} ]] || { usage >&2; exit 2; }; OUTDIR=$2; shift ;;
         --tuning-only) TUNING_ONLY=1 ;;
-        --raw-acpi) RAW_ACPI=1 ;;
         --gpu-active) GPU_ACTIVE=1 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -40,8 +37,8 @@ while (( $# )); do
     shift
 done
 
-if (( TUNING_ONLY && (RAW_ACPI || GPU_ACTIVE) )); then
-    echo "--tuning-only excludes --raw-acpi and --gpu-active" >&2
+if (( TUNING_ONLY && GPU_ACTIVE )); then
+    echo "--tuning-only excludes --gpu-active" >&2
     exit 2
 fi
 
@@ -370,10 +367,6 @@ INFO
 
 ROOT=0; [[ $EUID -eq 0 ]] && ROOT=1
 [[ -d $OUTDIR ]] || { echo "Output directory does not exist: $OUTDIR" >&2; exit 2; }
-if (( RAW_ACPI && !ROOT )); then
-    echo "--raw-acpi requires root" >&2
-    exit 2
-fi
 if (( TUNING_ONLY )); then
     NAME=lpm-tuning
 else
@@ -419,6 +412,7 @@ hid-report-descriptors.tsv  HID report layouts exported by the kernel, as hex.
 dbus-interfaces.txt  Introspection replies for known session and system objects.
 driver-interfaces.txt  Module versions, aliases and parameter descriptions.
 acpi-tables.tsv    Loaded ACPI table names and sizes.
+acpi/              Raw ACPI (BIOS) tables, all of them, when collected as root.
 collection.txt     Interface scan counts and the record limit.
 
 The TSV fields are tab-separated. Backslashes and embedded newlines, tabs and
@@ -634,21 +628,19 @@ tree /sys/class/dmi/id 1 > "$D/dmi.txt"
     (( ROOT )) && for n in /dev/nvme[0-9]; do [[ -e $n ]] && run nvme id-ctrl "$n" -H; done
 } > "$D/storage.txt"
 
-# AML tables are useful for mapping firmware methods offline. Restrict the
-# raw archive to AML tables and bound each read.
-if (( RAW_ACPI )); then
-    for t in /sys/firmware/acpi/tables/{DSDT,SSDT*} /sys/firmware/acpi/tables/dynamic/SSDT*; do
-        [[ -f $t && -r $t ]] || continue
-        name=${t##*/}
-        [[ $t != */dynamic/* ]] || name="dynamic-$name"
-        out="$D/acpi/$name.dat"
-        if ! timeout 3 head -c 4194305 -- "$t" > "$out" || (( $(stat -c %s -- "$out") > 4194304 )); then
-            rm -f -- "$out"
-            printf 'acpi_skipped=%s\n' "$t" >> "$D/collection.txt"
-        fi
-    done
-fi
+# ── root-only raw firmware ─────────────────────────────────────────────────
+# Every ACPI table the BIOS loaded, for mapping firmware methods offline.
 if (( ROOT )); then
+    if have acpidump; then
+        (cd "$D/acpi" && acpidump -b >/dev/null 2>&1)
+    else
+        for t in /sys/firmware/acpi/tables/* /sys/firmware/acpi/tables/dynamic/*; do
+            [[ -f $t && -r $t ]] || continue
+            name=$(basename "$t" | tr 'A-Z' 'a-z')
+            [[ $t != */dynamic/* ]] || name="dynamic-$name"
+            cat -- "$t" > "$D/acpi/$name.dat"
+        done
+    fi
     run dmidecode > "$D/dmidecode.txt"
 else
     echo "(not root)" > "$D/dmidecode.txt"

@@ -37,9 +37,8 @@ class CollectorTest(unittest.TestCase):
                 self.assertIn(b'/proc/sys/' + key + b'\t', files['lpm-tuning/tuning.tsv'])
 
     def test_incompatible_modes(self):
-        for flag in ('--gpu-active', '--raw-acpi'):
-            result = subprocess.run(['bash', SCRIPT, '--tuning-only', flag], capture_output=True)
-            self.assertEqual(result.returncode, 2)
+        result = subprocess.run(['bash', SCRIPT, '--tuning-only', '--gpu-active'], capture_output=True)
+        self.assertEqual(result.returncode, 2)
 
     def test_privacy_filters(self):
         source = SCRIPT.read_text()
