@@ -641,6 +641,8 @@ if (( ROOT )); then
             cat -- "$t" > "$D/acpi/$name.dat"
         done
     fi
+    # MSDM / SLIC carry the Windows product key: never put them in an archive meant for sharing.
+    rm -f -- "$D"/acpi/[mM][sS][dD][mM]*.dat "$D"/acpi/[sS][lL][iI][cC]*.dat
     run dmidecode > "$D/dmidecode.txt"
 else
     echo "(not root)" > "$D/dmidecode.txt"

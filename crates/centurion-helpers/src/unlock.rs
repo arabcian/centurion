@@ -10,8 +10,9 @@
 //!     Stored as a salted, iterated SHA-256 in PIN_FILE (root, 0600): unprivileged code never sees it.
 //!   * "unlock" (tune-profile-helper) checks it and records the process that ran pkexec — the GUI — with its
 //!     start time in UNLOCK_FILE. That record is the grant: it lasts until the GUI exits or locks.
-//!   * `require` (the gated helpers) accepts a request only if a process on its parent chain is the recorded
-//!     one. Another program cannot borrow the grant: it is not a descendant of the unlocked GUI.
+//!   * `require` (the gated helpers) accepts a request only if the process that ran pkexec is the recorded
+//!     one. Another program cannot borrow the grant, not even one the GUI started (a tool found on the
+//!     user's PATH could be anyone's).
 //!   * Window closed: the GUI calls "lock" with "scenes": true. The grant then covers only requests marked
 //!     "scene": true (the GUI's scene engine keeps working from the tray); anything typed needs the PIN again.
 //!   * Wrong PINs: from the 5th failure on, each further try waits 1, 2, 4 … minutes; after MAX_FAILURES the PIN
@@ -44,8 +45,6 @@ const ROUNDS: u32 = 20_000;
 const FREE_FAILURES: u32 = 4;
 /// Wrong PINs in a row after which the PIN is disabled (10 of 10 000 PINs: a 0.1 % chance to guess).
 pub const MAX_FAILURES: u32 = 10;
-/// How far up the parent chain the unlocked GUI may be (GUI → pkexec'd helper is 1; GUI → script → helper 2 …).
-const MAX_DEPTH: usize = 8;
 
 fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) }
 
@@ -132,22 +131,12 @@ fn proc_ruid(pid: i32) -> Option<u32> {
     s.lines().find_map(|l| l.strip_prefix("Uid:"))?.split_whitespace().next()?.parse().ok()
 }
 
-fn proc_ppid(pid: i32) -> Option<i32> {
-    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    s[s.rfind(')')? + 1..].split_whitespace().nth(1)?.parse().ok()
-}
-
 fn grant() -> Option<Value> { read_private(UNLOCK_FILE) }
 
-/// True if the recorded process (pid + start time) is `pid` or one of its first MAX_DEPTH ancestors.
+/// True if the recorded process (pid + start time) is `pid` itself: the process that ran pkexec must be the
+/// unlocked GUI. Its children (tools it starts, some found on the user's PATH) do not inherit the grant.
 fn on_chain(pid: i32, granted: i32, start: u64) -> bool {
-    let mut p = pid;
-    for _ in 0..=MAX_DEPTH {
-        if p <= 1 { return false; }
-        if p == granted { return crate::proc_start_time(p) == Some(start); }
-        match proc_ppid(p) { Some(n) => p = n, None => return false }
-    }
-    false
+    pid > 1 && pid == granted && crate::proc_start_time(pid) == Some(start)
 }
 
 fn locked_reply(why: &str) -> Value {
@@ -428,7 +417,8 @@ mod tests {
         let start = crate::proc_start_time(me).unwrap();
         assert!(on_chain(me, me, start));
         assert!(!on_chain(me, me, start + 1));
+        // A descendant of the unlocked process is not the unlocked process.
         let parent = unsafe { libc::getppid() };
-        if let Some(ps) = crate::proc_start_time(parent) { assert!(on_chain(me, parent, ps)); }
+        if let Some(ps) = crate::proc_start_time(parent) { assert!(!on_chain(me, parent, ps)); }
     }
 }

@@ -62,6 +62,7 @@
 #include <cstdio>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/prctl.h>
 
 static constexpr int TRAY_RETRY_MS = 400, TRAY_MAX_RETRIES = 15;
 // The panel can appear after login. Alert delivery is independent of icon availability.
@@ -354,6 +355,9 @@ protected:
 };
 
 int main(int argc, char **argv) {
+    // The unlocked window holds the PIN grant (unlock.rs): other programs of the same user must not attach to it
+    // (ptrace) or read its memory, and no core dump may keep what was typed.
+    ::prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
     // Internal launcher entry, never fall through to a live GUI on failure.
     for (int i=1; i<argc; ++i) if (std::strcmp(argv[i], "--simulate-shell") == 0) {
         if (argc != 2 || !simulationguard::enter()) {

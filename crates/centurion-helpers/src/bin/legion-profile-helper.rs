@@ -402,11 +402,15 @@ fn run() -> Value {
         || obj.get("fan_table").and_then(Value::as_str).is_some_and(|o| o != "get")
         || obj.get("wmae_toggle").and_then(Value::as_str) == Some("set");
     // Cooling and firmware switches need the unlocked GUI (centurion_helpers::unlock): the fan table, a fan
-    // target, the firmware toggles. The platform profile, battery charge mode, Fn lock, camera, USB charging,
-    // keyboard backlight and fan full speed do not.
+    // target, the firmware toggles, and turning the camera back on (a privacy switch: another program must not
+    // undo it). The platform profile, battery charge mode, Fn lock, camera off, USB charging, keyboard backlight
+    // and fan full speed do not.
+    let camera_on = obj.get("device").and_then(Value::as_str) == Some("camera_power")
+        && obj.get("value").and_then(Value::as_str) != Some("0");
     let gated = obj.get("fan_table").and_then(Value::as_str).is_some_and(|o| o != "get")
         || obj.get("wmae_toggle").and_then(Value::as_str) == Some("set")
-        || obj.get("device").and_then(Value::as_str).is_some_and(|d| fan_index(d).is_some());
+        || obj.get("device").and_then(Value::as_str).is_some_and(|d| fan_index(d).is_some())
+        || camera_on;
     if gated { if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; } }
     if writes { if let Some(r) = centurion_helpers::refuse_during_calibration() { return r; } }
     // Handing the fans back to the EC (or Full Speed) is never held by a CO trial.

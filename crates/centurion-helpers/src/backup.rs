@@ -683,12 +683,21 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
     let mut guard = Partial(&partial, false);
     let mut snap = Partial(&snar_part, false);
     let _ = fs::remove_file(&snar_part);  // a leftover from a crashed run would make this a wrong increment
-    if let Some(t) = &tip { fs::copy(&t.snar, &snar_part).map_err(|e| format!("{}: {e}", t.snar.display()))?; }
+    // The folder may be the user's: the snapshot is created here once (no symlink followed) and from then on
+    // reached only through this descriptor, never by name, so a link planted later cannot redirect root's writes.
+    let mut snap_file = fs::OpenOptions::new().read(true).write(true).create_new(true).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&snar_part)
+        .map_err(|e| format!("{}: {e}", snar_part.display()))?;
+    if let Some(t) = &tip {
+        let mut from = open_root_snar(&t.snar).map_err(|e| format!("{}: {e}", t.snar.display()))?;
+        std::io::copy(&mut from, &mut snap_file).map_err(|e| format!("{}: {e}", t.snar.display()))?;
+    }
 
     let mut tc = command(&tar, low);
     tc.current_dir("/").args(["--acls", "--xattrs", "--xattrs-include=*", "--ignore-failed-read"]);
-    // GNU tar's snapshot: absent = a full dump (and it is written); present = only what changed since it.
-    tc.arg(format!("--listed-incremental={}", snar_part.display()));
+    // GNU tar's snapshot: empty = a full dump (and it is written); a snapshot = only what changed since it.
+    // tar opens it through this process's descriptor (it rewrites the file in place).
+    tc.arg(format!("--listed-incremental=/proc/{}/fd/{}", std::process::id(), snap_file.as_raw_fd()));
     for e in &excludes { tc.arg(format!("--exclude={e}")); }
     tc.args(["-cvpf", "-", "/"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let pipe = format!("{} {}{}", comp_path.display(), comp_args.join(" "), match &enc {
@@ -749,7 +758,9 @@ fn system_backup_inner(req: &Value) -> Result<Value, String> {
     guard.1 = true;
     fsync_dir(&dest);
     // The snapshot lists the system's paths and times: as private as the image (0600 root).
-    let _ = fs::set_permissions(&snar_part, fs::Permissions::from_mode(0o600));
+    let _ = snap_file.set_permissions(fs::Permissions::from_mode(0o600));
+    let _ = snap_file.sync_all();
+    drop(snap_file);
     fs::rename(&snar_part, &snar_fin)
         .map_err(|e| format!("{name} was kept, but its snapshot could not be: {e} — the next increment will be a full image"))?;
     snap.1 = true;
@@ -820,6 +831,17 @@ fn snar_of(archive: &Path) -> PathBuf {
     // FNV-1a of the folder: stable across runs (unlike std's hasher), and the name alone keeps it readable.
     let h = dir.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
     PathBuf::from(format!("{PRIVATE_SNAR}/{h:016x}-{name}.snar"))
+}
+
+/// A snapshot to continue from: a regular root-owned file, opened without following a symlink (the folder may be
+/// the user's, and root copies what it reads into the new snapshot).
+fn open_root_snar(path: &Path) -> std::io::Result<File> {
+    let f = fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(path)?;
+    let m = f.metadata()?;
+    if !m.is_file() || (is_root() && m.uid() != 0) {
+        return Err(std::io::Error::other("not a root-owned snapshot file"));
+    }
+    Ok(f)
 }
 
 fn sidecar(archive: &Path) -> String { format!("{}.info.json", archive.display()) }
@@ -2055,6 +2077,20 @@ mod tests {
         assert!(restored_boot_file("tune-boot.json", &b(json!({"values": 5}))).is_err());
         // Every other file passes through as it is.
         assert_eq!(restored_boot_file("netguard.json", b"{}").unwrap(), b"{}");
+    }
+
+    #[test]
+    fn snapshot_to_continue_is_never_a_symlink() {
+        let dir = std::env::temp_dir().join(format!("centurion-snar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("real.snar");
+        fs::write(&real, b"GNU tar-1.35-2\n").unwrap();
+        std::os::unix::fs::symlink(&real, dir.join("link.snar")).unwrap();
+        assert!(open_root_snar(&dir.join("link.snar")).is_err());
+        assert!(open_root_snar(&dir).is_err());
+        assert_eq!(open_root_snar(&real).is_ok(), !is_root() || fs::metadata(&real).unwrap().uid() == 0);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
