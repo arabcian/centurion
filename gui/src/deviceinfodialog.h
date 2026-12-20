@@ -17,4 +17,5 @@ private:
     QString helper_;
     QPlainTextEdit *text_;
     QLabel *status_;
+    quint64 generation_ = 0;  // only the newest Reload's reply is shown
 };

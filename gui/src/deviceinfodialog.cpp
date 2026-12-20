@@ -51,7 +51,9 @@ DeviceInfoDialog::DeviceInfoDialog(const QString &helper, QWidget *parent) : QDi
 
 void DeviceInfoDialog::load() {
     status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::MUTED, tr("Reading…").toHtmlEscaped()));
-    privileged::run(helper_, QJsonObject{{"machine", "report"}}, this, [this](const privileged::Result &r) {
+    const quint64 generation = ++generation_;
+    privileged::run(helper_, QJsonObject{{"machine", "report"}}, this, [this, generation](const privileged::Result &r) {
+        if (generation != generation_) return;
         if (!r.ok()) {
             status_->setText(QStringLiteral("<span style='color:%1'>%2</span>").arg(theme::DANGER, r.message().toHtmlEscaped()));
             return;
