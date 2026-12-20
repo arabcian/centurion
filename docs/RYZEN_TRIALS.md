@@ -169,6 +169,10 @@ startup window. Recovery never replays a previous boot's SMU parameters.
 
 Three stable intermediate observations indicate a possible clamp. A changing
 readback or an independent writer can be ambiguous without firmware attribution.
+The CO operation log distinguishes command acknowledgement from verified readback,
+shows requested and sampled per-slot offsets before any rollback, and labels
+possible firmware clamping as an inference, not a confirmed cause. Unknown or
+conflicting readback is never shown as verified. Rollback results remain separate.
 Scene writers share the per-user scene lease through publication. Individual
 hardware operations still take their own locks. External programs, unrelated
 hardware clients and commands started by a scene cannot be rolled back atomically.

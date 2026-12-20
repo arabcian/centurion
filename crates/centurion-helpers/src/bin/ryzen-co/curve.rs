@@ -184,6 +184,20 @@ impl CurveWrite {
         }
     }
 
+    /// Sampled values before any rollback; never describe them as the final state.
+    pub(super) fn verification_rows(&self, before: Option<&CurveOffsets>, after: &Result<CurveOffsets, String>) -> Vec<Value> {
+        let Ok(after) = after else { return Vec::new(); };
+        let reference = before.unwrap_or(after);
+        if reference.cores.len() != after.cores.len() ||
+            !reference.cores.iter().zip(&after.cores).all(|(a,b)| (a.ccd,a.slot)==(b.ccd,b.slot)) {
+            return Vec::new();
+        }
+        reference.cores.iter().zip(&after.cores).map(|(old, live)| json!({
+            "ccd":live.ccd, "slot":live.slot,
+            "requested":self.expected_offset(old), "observed":live.coper,
+        })).collect()
+    }
+
     pub(super) fn verify(&self, before: Option<&CurveOffsets>, after: &Result<CurveOffsets, String>) -> Verification {
         compare(before, after, |core| self.expected_offset(core))
     }
@@ -307,6 +321,28 @@ mod tests {
     fn snapshot(values: &[i16]) -> CurveOffsets {
         let cores = [1, 3, 6].into_iter().zip(values).map(|(slot, &coper)| CoreOffset { ccd: 0, slot, coper }).collect();
         CurveOffsets { coall: values.first().copied().filter(|value| values.iter().all(|v| v == value)), cores }
+    }
+
+    #[test]
+    fn verification_rows_use_physical_slots_and_preserve_unrequested_cores() {
+        let old = snapshot(&[-16, -12, -7]);
+        let after = Ok(snapshot(&[-16, -25, -7]));
+        let write = CurveWrite::PerCore { entries: vec![(0, 0, 3, -30)], reset_first: false };
+        let rows = write.verification_rows(Some(&old), &after);
+        assert_eq!(rows[1], json!({"ccd":0,"slot":3,"requested":-30,"observed":-25}));
+        assert_eq!(rows[0]["requested"], -16);
+        assert_eq!(rows[2]["observed"], -7);
+    }
+
+    #[test]
+    fn verification_rows_do_not_pair_changed_topology_or_unreadable_values() {
+        let old = snapshot(&[-16, -12, -7]);
+        let write = CurveWrite::All(-20);
+        assert!(write.verification_rows(Some(&old), &Err("offline".into())).is_empty());
+        assert!(write.verification_rows(Some(&old), &Ok(snapshot(&[-20]))).is_empty());
+        let rows = write.verification_rows(None, &Ok(snapshot(&[-19, -20, -20])));
+        assert_eq!(rows[0]["requested"], -20);
+        assert_eq!(rows[0]["observed"], -19);
     }
 
     #[test]

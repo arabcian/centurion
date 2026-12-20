@@ -24,6 +24,7 @@
 #include "experimentalui.h"
 #include "telemetryreadout.h"
 #include "ryzenadvanced.h"
+#include "ryzenverification.h"
 
 #include <QButtonGroup>
 #include <QCheckBox>
@@ -989,7 +990,7 @@ bool RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function
     QJsonObject request{{"op", preview ? QStringLiteral("preview") : timed ? QStringLiteral("trial_apply") : op}, {"params", writeParams}};
     if (preview || timed) request["action"] = op;
     privileged::runUntilExit(helperPath(), request, this,
-        [this, then, op, preview, timed](const privileged::Result &r) {
+        [this, then, op, preview, timed, writeParams](const privileged::Result &r) {
             setBusy(false);
             if (preview) {
                 if (!r.ok()) {
@@ -1018,14 +1019,19 @@ bool RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function
                 return;
             }
             if (!r.reached) { log(r.error, "err"); return; }
-            const QString verification = r.json.value("verification").toString();
-            const QString detail = r.json.value("verification_detail").toString();
-            if (verification == QLatin1String("verified")) log(tr("Live CO values verified."), "ok");
-            else if (verification == QLatin1String("mismatch")) log(tr("Live CO values did not match: %1").arg(detail), "err");
-            else if (verification == QLatin1String("unavailable") || r.ok()) {
-                if (r.ok()) log(tr("The SMU acknowledged the write."), "cmd");
-                log(detail.isEmpty() ? tr("Live CO readback unavailable.")
-                                     : tr("Live CO readback unavailable: %1").arg(detail), "cmd");
+            const auto verification = ryzenverification::describe(r.json, r.ok());
+            log(verification.summary, verification.tone);
+            if (!verification.samples.isEmpty()) {
+                log(tr("Post-write readback (before any rollback):"), "cmd");
+                for (const auto &sample : verification.samples) log(sample, "cmd");
+            } else if (op == QLatin1String("set_coall") || op == QLatin1String("reset")) {
+                log(tr("Requested all-core offset: %1").arg(op == QLatin1String("reset") ? 0 : writeParams.value("value").toInt()), "cmd");
+            } else if (op == QLatin1String("set_coper_batch")) {
+                for (const auto &entry : writeParams.value("entries").toArray()) {
+                    const auto core = entry.toObject();
+                    log(tr("CCD%1/S%2: requested %3").arg(core.value("ccd").toInt())
+                        .arg(core.value("core").toInt()).arg(core.value("coper").toInt()), "cmd");
+                }
             }
             if (!r.ok()) log(tr("Operation failed: %1").arg(r.message().isEmpty() ? tr("see per-core results below") : r.message()), "err");
             if (r.ok() && op == QLatin1String("reset")) trial_->cancel();
@@ -1048,9 +1054,9 @@ bool RyzenTab::runOp(const QString &op, const QJsonObject &params, std::function
             const QJsonArray results = r.json.value("results").toArray();
             for (const auto &v : results) {
                 const QJsonObject o = v.toObject();
-                log(tr("CCD%1/S%2 -> offset %3 (%4)").arg(o.value("ccd").toInt()).arg(o.value("core").toInt())
+                log(tr("Command CCD%1/S%2 -> offset %3 (%4)").arg(o.value("ccd").toInt()).arg(o.value("core").toInt())
                         .arg(o.value("coper").toInt()).arg(o.value("message").toString()),
-                    o.value("ok").toBool() ? "ok" : "err");
+                    o.value("ok").toBool() ? "cmd" : "err");
             }
             if (results.isEmpty() && r.json.contains("message")) log(r.json.value("message").toString());
             reportRollback(r.json);
