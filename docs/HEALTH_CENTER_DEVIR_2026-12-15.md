@@ -51,6 +51,8 @@
   - 18 Aralık'ta `5d52f93` Health arayüzünü yeniden düzenledi. Güncel yerleşim: **Sistem özeti**, dört sekmeli **Tanılama** (Adım adım tanılama, Bu açılış, Canlı ölçümler, Açılış geçmişi), **Olaylar ve uyarılar** ve aranabilir **Sistem araçları** kataloğu.
   - HC raporları Tanılama → Adım adım tanılama altında, altı grupta duruyor. Ayrıntılar [HEALTH_CENTER_FEATURES.md](HEALTH_CENTER_FEATURES.md) içinde.
 - **`origin/codex/verify-calibration-handover`:** Bu dalın `774103c` ve `a0e2ebc` commit'leri (CI'ı yalnız Autotune işiyle değiştiriyorlar) kullanıcı kararıyla `experimental`'a alınmadı.
+- **Sistem araçları kategorisi (20 Aralık):** Seçili kategori yeniden başlatmada "Tüm kategoriler"e dönmeye devam ediyor; kalıcı yapılmayacak (arayüz testi satır 10).
+- **Geleceğe tarihli AER girişleri (20 Aralık):** Saat geri alındıktan sonra geleceğe tarihli görünen eski girişler, 30'dan fazla açılış birikince temizlikte ilk silinmeye devam ediyor. Davranış `healthcenter_test` ile sabit.
 
 ## 3. Öncelik 1 — gerçek donanımda doğrulanacaklar
 
@@ -122,9 +124,7 @@ Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kara
 [HEALTH_CENTER_UI_TEST_RESULTS_TR.md](HEALTH_CENTER_UI_TEST_RESULTS_TR.md) (18 Aralık, `5d52f93`, offscreen ve taklit kaynaklarla) ve [review-ecfc8ec/RAPOR.md](../review-ecfc8ec/RAPOR.md):
 
 - **Engelli satırlar:** 07 (Bu açılış), 11 (ön ayarlar, HC45/HC47), 12 (olay defteri), 13 (açılış geçmişi), 14 (ayrıcalıklı ek işlemler), 15 (gerçek oturum ve HiDPI), 16 (eski sürümle karşılaştırma). Hepsi health-reader, pkexec veya gerçek oturum istiyor.
-- **Karar bekleyen:**
-  - Sistem araçları kataloğunda seçili kategori yeniden başlatmada "Tüm kategoriler"e dönüyor (10). Kabul ölçütündeki "korunur" kalıcılık anlamına geliyorsa düzeltilmeli.
-  - Saat geri alındığında geleceğe tarihli eski AER girişleri, 30'dan fazla açılış birikince temizlikte ilk silinenler oluyor. Bu davranış artık bir testle sabitlendi; değişmesi isteniyorsa önce bir karar gerekli.
+- **Karara bağlananlar:** Katalog kategorisinin sıfırlanması ve geleceğe tarihli AER girişlerinin silinmesi olduğu gibi kalıyor (bölüm 2).
 - **Gözlemler:**
   - Eski sonuç yalnız Sistem özeti başlığında işaretleniyor, kartlarda belirtilmiyor (03).
   - Belirti raporunun geç gelen yanıtı denenmedi (06); taklit bir health-reader gerekiyor.
@@ -156,7 +156,6 @@ Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kara
 
 1. Bölüm 3'teki donanım doğrulaması. Önce `gui/tests/live/` ile dGPU'nun uyanmadığı, sonra HC13/HC43/HC18 ve gerçek oturumda HC30/HC34.
 2. Arayüz testinde Engelli kalan satırlar (07, 11–16) gerçek cihazda.
-3. Katalog kategorisinin kalıcılığı ve geleceğe tarihli AER girişleri için karar.
-4. Belirti raporunun geç yanıtı için taklit health-reader ile test.
+3. Belirti raporunun geç yanıtı için taklit health-reader ile test.
 
 Yeni çeviri metinleri `gui/i18n/centurion_tr.ts` içine ilgili bağlamda eklenmeli. `lupdate` (`/usr/lib/qt6/bin/lupdate`) asıl dosyada çalıştırılmamalı; sonucu geçici bir kopyada kontrol edilmeli.
