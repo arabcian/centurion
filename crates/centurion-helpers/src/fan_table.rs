@@ -11,8 +11,8 @@
 //!   * every write is read back through method 5, and a mismatch restores the old table.
 //!
 //! Per-fan RPM/temperature steps (LENOVO_FAN_TABLE_DATA) are parsed from the DSDT
-//!
-//! when the firmware stores them as static buffers; the curve works without them.
+//! when the firmware stores them as static buffers, and the set the firmware serves now is
+//! picked by its live RPMs; the curve works without them.
 //!
 //! Verified on Legion Pro 7 16AFR10H (SMCN19WW/SMCN20WW): the EC keeps the table across
 //! reboots, AC changes and profile switches, and follows it in Custom mode (AC only).
@@ -217,14 +217,29 @@ fn write_checked(before: &[u8], levels: &[u8], mut set: impl FnMut(&[u8]) -> Res
     Ok(levels.to_vec())
 }
 
+fn u16at(b: &[u8], o: usize) -> u16 { u16::from_le_bytes([b[o], b[o + 1]]) }
+fn u32at(b: &[u8], o: usize) -> u32 { u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) }
+
+/// LENOVO_FAN_TABLE_DATA, the WMI data block the DSDT rows below belong to.
+const FAN_DATA_GUID: &str = "87FB2A6D-D802-48E7-9208-4576C5F5C8D8";
+
+/// One Custom-mode row: (fan, sensor, rpm[10], temp[10]).
+type FanRow = (u16, u32, Vec<u16>, Vec<u16>);
+
 /// Custom-mode (0xFF) rows of LENOVO_FAN_TABLE_DATA if the DSDT holds them as static
 /// buffers: {u8 mode, u8 0, u16 fan, u32 10, u16 rpm[10], u32 sensor, u32 10, u16 temp[10]}.
+/// The firmware can hold several sets and pick one at run time (16AFR10H: by GPU type, NVS
+/// GPTY 7 / 9 / other, which differ in the level-9 RPM); the live block chooses among them.
 pub fn fan_data() -> Result<Vec<Value>, String> {
     let aml = fs::read(DSDT).map_err(|e| format!("{DSDT}: {e}"))?;
-    let u16at = |b: &[u8], o: usize| u16::from_le_bytes([b[o], b[o + 1]]);
-    let u32at = |b: &[u8], o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
-    let mut out: Vec<Value> = Vec::new();
-    let mut seen: Vec<(u16, u32)> = Vec::new();
+    let out = pick_rows(dsdt_rows(&aml), &live_rpm());
+    if out.is_empty() { return Err("no static fan table data in the DSDT (RPM/°C columns unavailable)".into()); }
+    Ok(out)
+}
+
+/// Every sane Custom-mode row in the DSDT, in table order, without exact repeats.
+fn dsdt_rows(aml: &[u8]) -> Vec<FanRow> {
+    let mut out: Vec<FanRow> = Vec::new();
     for i in 0..(aml.len() + 1).saturating_sub(56) {
         let b = &aml[i..i + 56];
         if b[0] != 0xFF || b[1] != 0 || u32at(b, 4) != 10 || u32at(b, 32) != 10 { continue; }
@@ -234,13 +249,45 @@ pub fn fan_data() -> Result<Vec<Value>, String> {
         let sane = (1..=16).contains(&fid) && sensor < 64
             && rpm.iter().all(|&r| (300..=12000).contains(&r)) && rpm.windows(2).all(|w| w[0] <= w[1])
             && temp.iter().all(|&t| (10..=127).contains(&t)) && temp.windows(2).all(|w| w[0] <= w[1]);
-        if !sane || seen.contains(&(fid, sensor)) { continue; }
-        seen.push((fid, sensor));
-        out.push(json!({"fan": fid, "sensor": sensor, "rpm": rpm, "temp": temp}));
+        let row = (fid, sensor, rpm, temp);
+        if sane && !out.contains(&row) { out.push(row); }
+    }
+    out
+}
+
+/// One row per (fan, sensor): the one whose RPMs the firmware serves now, else the first
+/// in the DSDT (no live data, or none matches).
+fn pick_rows(rows: Vec<FanRow>, live: &[(u16, u32, Vec<u16>)]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut seen: Vec<(u16, u32)> = Vec::new();
+    for (fid, sensor, ..) in &rows {
+        if seen.contains(&(*fid, *sensor)) { continue; }
+        seen.push((*fid, *sensor));
+        let same = |r: &&FanRow| r.0 == *fid && r.1 == *sensor;
+        let served = live.iter().find(|l| l.0 == *fid && l.1 == *sensor).map(|l| &l.2);
+        let row = served.and_then(|rpm| rows.iter().filter(same).find(|r| &r.2 == rpm))
+            .or_else(|| rows.iter().find(same)).expect("seen from rows");
+        out.push(json!({"fan": row.0, "sensor": row.1, "rpm": row.2, "temp": row.3}));
     }
     out.sort_by_key(|v| v["fan"].as_u64());
-    if out.is_empty() { return Err("no static fan table data in the DSDT (RPM/°C columns unavailable)".into()); }
-    Ok(out)
+    out
+}
+
+/// (fan, sensor, rpm[10]) of the Custom-mode rows the firmware serves now, one acpi_call per
+/// instance of LENOVO_FAN_TABLE_DATA. acpi_call cuts the reply near byte 42: past the sensor
+/// (bytes 28..31), short of the temperatures, which come from the DSDT row these RPMs pick.
+/// The block is flagged expensive (enable through WCxx before a query); the 16AFR10H tables
+/// define no WCxx, so an expensive block is read on that verified firmware only.
+fn live_rpm() -> Vec<(u16, u32, Vec<u16>)> {
+    let Ok(n) = wmi_node(FAN_DATA_GUID) else { return Vec::new() };
+    if n.expensive && !crate::machine::verified_firmware() { return Vec::new(); }
+    let path = format!("{}.WQ{}", n.dev, n.oid);
+    (0..n.instances.min(32)).filter_map(|i| live_row(&parse_bytes(&acpi_read(&format!("{path} 0x{i:x}")).ok()?))).collect()
+}
+
+fn live_row(b: &[u8]) -> Option<(u16, u32, Vec<u16>)> {
+    if b.len() < 32 || b[0] != 0xFF || b[1] != 0 || u32at(b, 4) != 10 { return None; }
+    Some((u16at(b, 2), u32at(b, 28), (0..10).map(|k| u16at(b, 8 + 2 * k)).collect()))
 }
 
 pub fn handle(op: &str, levels: Option<&Value>) -> Value {
@@ -279,6 +326,50 @@ pub fn handle(op: &str, levels: Option<&Value>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A Custom-mode row as the 16AFR10H DSDT stores it (WQA3 buffer layout).
+    fn row(fan: u16, sensor: u32, rpm: [u16; 10], temp: [u16; 10]) -> Vec<u8> {
+        let mut b = vec![0xFF, 0];
+        b.extend(fan.to_le_bytes());
+        b.extend(10u32.to_le_bytes());
+        for r in rpm { b.extend(r.to_le_bytes()); }
+        b.extend(sensor.to_le_bytes());
+        b.extend(10u32.to_le_bytes());
+        for t in temp { b.extend(t.to_le_bytes()); }
+        b.extend([0u8; 16]);  // the buffer's tail
+        b
+    }
+
+    #[test]
+    fn served_rpm_picks_the_gpu_type_set() {
+        // 16AFR10H WQA3: GPTY 7 and GPTY 9 differ in the level-9 RPM of fans 1 and 2.
+        const T1: [u16; 10] = [38, 41, 44, 47, 127, 127, 127, 127, 127, 127];
+        const T2: [u16; 10] = [54, 54, 54, 54, 57, 61, 64, 67, 72, 77];
+        let g7 = [1700, 1800, 1900, 2200, 2400, 2800, 3300, 3700, 4000, 5200];
+        let g9 = [1700, 1800, 1900, 2200, 2400, 2800, 3300, 3700, 4400, 5200];
+        let f2 = [1700, 1800, 1900, 2100, 2400, 2700, 3400, 3800, 4200, 5400];
+        let mut aml = vec![0x5B, 0x80];
+        for r in [row(1, 1, g7, T1), row(2, 5, f2, T2), row(1, 1, g9, T1), row(1, 1, g7, T1)] { aml.extend(r); }
+        let rows = dsdt_rows(&aml);
+        assert_eq!(rows.len(), 3, "an exact repeat (the Default case) is one row");
+        let first = pick_rows(rows.clone(), &[]);
+        assert_eq!(first[0]["rpm"][8], 4000);
+        assert_eq!(first[1]["fan"], 2);
+        let live = [(1u16, 1u32, g9.to_vec())];
+        let served = pick_rows(rows.clone(), &live);
+        assert_eq!(served.len(), 2);
+        assert_eq!(served[0]["rpm"][8], 4400);
+        assert_eq!(served[0]["temp"][0], 38);
+        // Live RPMs that match no DSDT row change nothing.
+        assert_eq!(pick_rows(rows, &[(1, 1, vec![1; 10])])[0]["rpm"][8], 4000);
+        // The live reply is cut near byte 42; the head is enough.
+        let head = &row(1, 1, g9, T1)[..42];
+        assert_eq!(live_row(head), Some((1, 1, g9.to_vec())));
+        assert_eq!(live_row(&head[..30]), None);
+        let mut other = head.to_vec();
+        other[0] = 0x01;
+        assert_eq!(live_row(&other), None, "only Custom-mode rows");
+    }
+
     #[test]
     fn lost_reply_restores_and_verifies() {
         let mut writes = Vec::new();
