@@ -16,6 +16,7 @@
 #include <QWidget>
 #include <functional>
 
+class QAction;
 class QEvent;
 class QCheckBox;
 class QComboBox;
@@ -201,6 +202,8 @@ private:
     void showAutotuneReport(const QJsonObject &d, const QStringList &notLoaded, bool exploreOnly = false);
     /// "Calibrate at next boot…": schedules centurion-calibrate sessions for the next boot (tune-helper calibrate_on_boot).
     void scheduleBootCalibration();
+    void startCalibrationNow();
+    void stopCalibrationNow();
     /// Status line of a scheduled / running / finished boot calibration (world-readable files, no helper call).
     void refreshCalibrationStatus();
     void fillAutotuneContexts();
@@ -252,7 +255,10 @@ private:
     QLabel *uvInfo_ = nullptr;
     QComboBox *gameScene_ = nullptr;   // scene the first game switches to (tune.json "game_scene")
     QComboBox *autoCtx_ = nullptr;     // power profile autotune decides for (a scene's, or the live one)
-    QLabel *calLabel_ = nullptr;       // boot calibration status
+    QLabel *calLabel_ = nullptr;       // immediate / boot calibration status
+    QAction *calNowAction_ = nullptr;
+    QAction *calStopAction_ = nullptr;
+    bool calRequest_ = false;
     QCheckBox *detectLaunchers_ = nullptr;  // tune.json "detect_launchers": Heroic / Bottles game detection
     QCheckBox *fieldAb_ = nullptr;     // tune.json "field_ab": A/B comparison of the game preset in real games
     void fillGameScenes();

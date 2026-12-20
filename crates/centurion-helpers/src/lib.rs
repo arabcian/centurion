@@ -42,6 +42,7 @@ pub mod iorate;
 pub mod defaults;
 pub mod calib;
 pub mod calctx;
+pub mod caljob;
 pub mod cooling;
 pub mod stability;
 pub mod field;

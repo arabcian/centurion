@@ -2481,10 +2481,17 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
                   ctx.disk.as_deref().unwrap_or("the drive"));
     }
     let phases = without_io(split_adaptive(items, ctx, budget, cal), io_ok);
-    if phases.is_empty() { eprintln!("nothing to design: fewer than two testable knobs"); return Ok(true); }
+    if phases.is_empty() {
+        let why = "nothing to design: fewer than two testable knobs";
+        if centurion_helpers::caljob::managed_child() { return Err(why.into()); }
+        eprintln!("{why}"); return Ok(true);
+    }
     let mut rn = Runner::new(ctx, rate, ram);
     rn.io_legacy = cal.io_days.clone();
+    let mut phase_errors = Vec::new();
     for (ph, its, secs) in &phases {
+        if STOP.load(Ordering::SeqCst) { break; }
+        centurion_helpers::caljob::phase(ph.name());
         let pdp = if progressive {
             let p = progress(cal, *ph, &phase_factors(its));
             eprintln!("\n{}: progressive stage {:?} - {}\n  log: {}", ph.name(), p.stage(), p.stage().what(), p.line());
@@ -2493,9 +2500,14 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
             if surprising { eprintln!("{}: {:.0} % of the recent confirmations were SURPRISES: this session chases doubt first", ph.name(), sr.unwrap_or(0.0) * 100.0); }
             Depth::progressive(p.stage(), its.len(), p.polish, surprising)
         } else { *dp };
-        if let Err(e) = design_phase(cal, &mut rn, *ph, its, *secs, &pdp, kernel, seed, explicit_seed, confirm, &refs) { eprintln!("\n{e}"); if STOP.load(Ordering::SeqCst) || rn.power_lost || rn.shifted || !rn.j.entries.is_empty() { break; } }
+        if let Err(e) = design_phase(cal, &mut rn, *ph, its, *secs, &pdp, kernel, seed, explicit_seed, confirm, &refs) {
+            eprintln!("\n{e}");
+            phase_errors.push(format!("{}: {e}", ph.name()));
+            if STOP.load(Ordering::SeqCst) || rn.power_lost || rn.shifted || !rn.j.entries.is_empty() { break; }
+        }
     }
     // Keeps the in-flight record when a value could not be put back (it is still in effect).
+    centurion_helpers::caljob::phase("restoring");
     let restore_error = rn.restore_settled().err();
     if let Some(b) = rn.ballast.take() { b.stop(); }
     if let Some(e) = restore_error { return Err(e); }
@@ -2525,6 +2537,9 @@ fn design_main(cal: &mut Calibration, items: &[Item], ctx: &Ctx, rate: u64, ram:
     println!("signature: {} design run(s) stored. `centurion-calibrate --show` for effects and interactions; run again to add evidence.", cal.rows.len());
     println!("autotune decides all calibrated knobs jointly from it on its next run (GUI Autotune or centurion-autotune <goal>).");
     if rn.power_lost { println!("the session ended early: its power source went away (the measured runs are kept)"); }
+    if centurion_helpers::caljob::managed_child() && !rn.power_lost && !STOP.load(Ordering::SeqCst) && !phase_errors.is_empty() {
+        return Err(format!("calibration phase incomplete: {}", phase_errors.join("; ")));
+    }
     Ok(!rn.power_lost)
 }
 
@@ -2612,12 +2627,29 @@ fn main() {
         let n = |i: usize, d: u64| args.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
         bench::ballast_main(n(1, 0) as usize, n(2, 1) as usize, n(3, 1024), n(4, 0) == 1);
     }
+    // A managed Stop can arrive during initialization, before the normal
+    // signal setup; install handlers before any hardware change.
+    if centurion_helpers::caljob::managed_child() {
+        unsafe {
+            libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
+            libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
+        }
+    }
     centurion_helpers::init();
+    if centurion_helpers::caljob::managed_child() && STOP.load(Ordering::SeqCst) { std::process::exit(centurion_helpers::caljob::INTERRUPTED); }
+    if args.first().map(String::as_str) == Some("--managed-supervisor") {
+        if args.len() != 2 { die("invalid supervisor request"); }
+        match centurion_helpers::caljob::supervise(&args[1]) {
+            Ok(code) => std::process::exit(code),
+            Err(e) => die(&e),
+        }
+    }
     let flag = |f: &str| args.iter().any(|a| a == f);
     let opt = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
     if flag("--status") {
         let mut status: Value = serde_json::from_str(&boot_status()).ok().filter(Value::is_object)
             .unwrap_or_else(|| json!({"state": "none"}));
+        status["immediate"] = centurion_helpers::caljob::status();
         status["masked_battery_power_rows"] = json!(Calibration::load().map_or(0, |c| c.masked_battery_power_rows));
         println!("{status}");
         return;
@@ -2778,6 +2810,7 @@ fn main() {
     // a scene's power context if asked, the fan held at full speed on AC, the battery reading's cadence.
     // Before the teardown exists: die() skips destructors, and a failure after this point must not
     // leave the hold, the fan lock or a scene's power context behind.
+    if centurion_helpers::caljob::managed_child() && STOP.load(Ordering::SeqCst) { std::process::exit(centurion_helpers::caljob::INTERRUPTED); }
     let exe = std::env::current_exe().unwrap_or_else(|_| die("cannot find own executable"));
     let mut td = Teardown { hold: take_hold("calibrating"), ..Teardown::default() };
     centurion_helpers::stability::record_calibration(true);
@@ -2785,7 +2818,9 @@ fn main() {
     let scene = opt("--scene");
     if let Some(sc) = &scene {
         // Boot run: the power part stored root-side when the calibration was scheduled.
-        let v = if flag("--boot-scene") {
+        let v = if centurion_helpers::caljob::managed_child() {
+            centurion_helpers::caljob::scene(sc)
+        } else if flag("--boot-scene") {
             centurion_helpers::read_root_file(BOOT_TAKEN, centurion_helpers::calctx::BOOT_FLAG_MAX)
                 .and_then(|s| serde_json::from_str::<Value>(&s).ok())
                 .filter(|t| t["scene"].as_str() == Some(sc.as_str()) && t["scene_power"].is_object())
@@ -2890,6 +2925,7 @@ fn main() {
         let mut power_ok = true;
         for i in 0..n {
             if STOP.load(Ordering::SeqCst) { break; }
+            centurion_helpers::caljob::session(i + 1);
             if n > 1 { eprintln!("\n══ session {} of {n} ══", i + 1); }
             power_ok = match design_main(&mut cal, &items, &ctx, rate, ram, &kernel, budget, &dp, progressive, seed.wrapping_add(i * 0x9E37), explicit_seed, !flag("--no-confirm")) {
                 Ok(ok) => ok,
@@ -2900,8 +2936,10 @@ fn main() {
         centurion_helpers::autotune::evidence_taint(&ev0);
         // EX_TEMPFAIL: the boot calibration takes it as "try again once the machine is back on AC".
         // The teardown runs first (process::exit skips destructors).
+        centurion_helpers::caljob::phase("restoring");
         drop(td); ensure_recovery_clear();
         if !power_ok { std::process::exit(EXIT_POWER); }
+        if centurion_helpers::caljob::managed_child() && STOP.load(Ordering::SeqCst) { std::process::exit(centurion_helpers::caljob::INTERRUPTED); }
         return;
     }
     // Budget: least-measured first until the time is used.
