@@ -34,6 +34,33 @@ inline std::optional<QJsonObject> parse(const QByteArray &bytes, bool plan) {
     }
     return o;
 }
+struct PairedInterval { double mean,se,lo,hi,level; int blocks; };
+inline std::optional<PairedInterval> pairedInterval(const QJsonValue &v) {
+    const auto o=v.toObject();
+    for(const char *k:{"mean","se","blocks","level"})
+        if(!o.value(k).isDouble() || !std::isfinite(o.value(k).toDouble()))return {};
+    const auto ci=o.value("ci").toArray();
+    if(ci.size()!=2 || !ci[0].isDouble() || !ci[1].isDouble() ||
+       !std::isfinite(ci[0].toDouble()) || !std::isfinite(ci[1].toDouble()))return {};
+    const double n=o.value("blocks").toDouble();
+    if(n<2 || n>12 || n!=std::trunc(n))return {};
+    PairedInterval x{o.value("mean").toDouble(),o.value("se").toDouble(),ci[0].toDouble(),ci[1].toDouble(),o.value("level").toDouble(),int(n)};
+    if(x.se<0 || x.lo>x.mean || x.hi<x.mean || x.level<0.95-1e-9 || x.level>=1)return {};
+    return x;
+}
+inline std::optional<QJsonObject> parseHistory(const QByteArray &bytes) {
+    if(bytes.size()>maxBytes)return {};
+    QJsonParseError error;
+    const auto doc=QJsonDocument::fromJson(bytes,&error);
+    if(error.error!=QJsonParseError::NoError || !doc.isObject())return {};
+    const auto o=doc.object(), h=o.value("verify").toObject();
+    const auto rows=h.value("records").toArray();
+    if(o.value("schema").toDouble()!=1 || o.value("kind").toString()!="verification_history" ||
+       !o.value("signature_status").isString() || !h.value("records").isArray() || rows.size()>100 ||
+       !h.value("total").isDouble() || h.value("total").toDouble()<rows.size())return {};
+    for(const auto &r:rows)if(!r.isObject())return {};
+    return o;
+}
 struct Effect { QString key,reference,value; Estimate estimate; QJsonValue seen,z,threshold,unsafe,softUnsafe; };
 inline QVector<Effect> effects(const QJsonArray &rows,int objective,const QString &query) {
     QVector<Effect> out;

@@ -204,6 +204,9 @@ private:
     void scheduleBootCalibration();
     void startCalibrationNow();
     void stopCalibrationNow();
+    void verifyPresetNow();
+    void startPresetVerification(const QString &name, const QJsonObject &values, const QJsonObject &criteria);
+    void showVerificationHistory();
     /// Status line of a scheduled / running / finished boot calibration (world-readable files, no helper call).
     void refreshCalibrationStatus();
     void fillAutotuneContexts();
@@ -258,6 +261,7 @@ private:
     QLabel *calLabel_ = nullptr;       // immediate / boot calibration status
     QAction *calNowAction_ = nullptr;
     QAction *calStopAction_ = nullptr;
+    QAction *verifyNowAction_ = nullptr;
     bool calRequest_ = false;
     QCheckBox *detectLaunchers_ = nullptr;  // tune.json "detect_launchers": Heroic / Bottles game detection
     QCheckBox *fieldAb_ = nullptr;     // tune.json "field_ab": A/B comparison of the game preset in real games

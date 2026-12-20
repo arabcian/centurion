@@ -73,7 +73,13 @@ class TurkishCatalogueTest(unittest.TestCase):
         texts=set(re.findall(r'\btr\(' + STR + r'\)', source))
         self.assertGreater(len(texts), 80)
         self.assertTrue(texts.issubset(self.catalog['CalibrationReportPage']))
-        self.assertIn('Calibration', self.catalog['OptimizeTab'])
+        for label in ('Calibration', 'Verify saved preset…', 'Verification results…',
+                      'Stop active calibration / verification…', 'Verifying %1: ABBA block %2/%3 · %4',
+                      'Verification completed: %1 — see Verification results; no preset applied.'):
+            self.assertIn(label, self.catalog['OptimizeTab'])
+        for label in ('Refresh verification history', 'SURPRISE — outside predicted interval',
+                      'No measurement record for run %1 yet. Older records are historical; refresh after the run ends.'):
+            self.assertIn(label, self.catalog['CalibrationReportPage'])
 
     def test_translations_nonempty_and_qt_placeholders(self):
         for context, messages in self.catalog.items():

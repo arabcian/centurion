@@ -13223,6 +13223,39 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message><source>Start independent calibration or verification, view results, stop safely, or schedule calibration for the next boot.</source><translation>Bağımsız kalibrasyonu veya doğrulamayı başlatın, sonuçları görün, güvenle durdurun ya da sonraki açılış için kalibrasyon planlayın.</translation></message>
+        <message><source>Approved preset</source><translation>Onaylı ön ayar</translation></message>
+        <message><source>Verify saved preset</source><translation>Kayıtlı ön ayarı doğrula</translation></message>
+        <message><source>Verify saved preset…</source><translation>Kayıtlı ön ayarı doğrula…</translation></message>
+        <message><source>Verification results…</source><translation>Doğrulama sonuçları…</translation></message>
+        <message><source>Stop active calibration / verification…</source><translation>Etkin kalibrasyonu / doğrulamayı durdur…</translation></message>
+        <message><source>Stop verification</source><translation>Doğrulamayı durdur</translation></message>
+        <message><source>Save and approve an exact preset without omitted values before verifying it.</source><translation>Doğrulamadan önce eksik değer içermeyen ön ayarı kaydedip onaylayın.</translation></message>
+        <message><source>The preset has invalid or missing verification criteria.</source><translation>Ön ayarın doğrulama ölçütleri eksik veya geçersiz.</translation></message>
+        <message><source>Verification status is stale — check recovery before restarting.</source><translation>Doğrulama durumu güncel değil — yeniden başlatmadan önce kurtarma durumunu kontrol edin.</translation></message>
+        <message><source>Stopping verification safely… waiting for restoration.</source><translation>Doğrulama güvenli biçimde durduruluyor… geri yükleme bekleniyor.</translation></message>
+        <message><source>Verifying %1: restoring / saving results</source><translation>%1 doğrulanıyor: geri yükleme / sonuçlar kaydediliyor</translation></message>
+        <message><source>Verifying %1: ABBA block %2/%3 · %4</source><translation>%1 doğrulanıyor: ABBA bloğu %2/%3 · %4</translation></message>
+        <message><source>Verification completed: %1 — see Verification results; no preset applied.</source><translation>Doğrulama tamamlandı: %1 — Doğrulama sonuçlarına bakın; ön ayar uygulanmadı.</translation></message>
+        <message><source>Verification stopped: %1 — recovery journals clear.</source><translation>Doğrulama durduruldu: %1 — kurtarma günlükleri temiz.</translation></message>
+        <message><source>Verification needs recovery: sudo centurion-calibrate --restore</source><translation>Doğrulama kurtarma gerektiriyor: sudo centurion-calibrate --restore</translation></message>
+        <message><source>Verification failed or incomplete: %1 — see status and results.</source><translation>Doğrulama başarısız veya eksik: %1 — durum ve sonuçlara bakın.</translation></message>
+        <message><source>Verification launch registered — monitor progress and results.</source><translation>Doğrulama başlatma isteği kaydedildi — ilerlemeyi ve sonuçları izleyin.</translation></message>
+        <message><source>Verification: %1</source><translation>Doğrulama: %1</translation></message>
+        <message><source>Verify %1 for %2 with four fixed ABBA blocks against the boot settings? Restore active Optimizations presets first. Unsupported settings cannot pass verification. This temporarily changes settings and may take several minutes. Closing Centurion does not stop the test. Use Stop active calibration / verification to request restoration. The result is saved; nothing is automatically applied.</source><translation>%1 ön ayarı %2 hedefi için açılış ayarlarına karşı dört sabit ABBA bloğuyla doğrulansın mı? Önce etkin Optimizasyon ön ayarlarını geri yükleyin. Desteklenmeyen ayarlar doğrulamayı geçemez. Bu işlem ayarları geçici olarak değiştirir ve birkaç dakika sürebilir. Centurion’u kapatmak testi durdurmaz. Geri yükleme istemek için Etkin kalibrasyonu / doğrulamayı durdur seçeneğini kullanın. Sonuç kaydedilir; hiçbir şey otomatik uygulanmaz.</translation></message>
+        <message><source>Calibrate now…</source><translation>Şimdi kalibre et…</translation></message>
+        <message><source>Calibrate Now</source><translation>Şimdi kalibre et</translation></message>
+        <message><source>Calibration…</source><translation>Kalibrasyon…</translation></message>
+        <message><source>Idle</source><translation>Boşta</translation></message>
+        <message><source>Storage</source><translation>Depolama</translation></message>
+        <message><source>Devices</source><translation>Aygıtlar</translation></message>
+        <message><source>Preparing</source><translation>Hazırlanıyor</translation></message>
+        <message><source>Restoring / saving</source><translation>Geri yükleme / kaydetme</translation></message>
+        <message><source>Stop calibration</source><translation>Kalibrasyonu durdur</translation></message>
+        <message><source>Request a graceful stop? Wait for restoration to finish; completed measurements are retained. Do not force-kill the calibration.</source><translation>Güvenli durdurma istensin mi? Geri yüklemenin tamamlanmasını bekleyin; tamamlanmış ölçümler korunur. Kalibrasyonu zorla sonlandırmayın.</translation></message>
+        <message><source>Stop requested — waiting for restoration.</source><translation>Durdurma istendi — geri yükleme bekleniyor.</translation></message>
+        <message><source>Calibration stop: %1</source><translation>Kalibrasyonu durdurma: %1</translation></message>
+        <message><source>Start independent calibration now, stop it safely, or schedule it for the next boot.</source><translation>Bağımsız kalibrasyonu şimdi başlatın, güvenle durdurun veya sonraki açılışa planlayın.</translation></message>
         <message><source>Calibration</source><translation>Kalibrasyon</translation></message>
         <message>
             <source>%1 (inactive)</source>
@@ -41707,6 +41740,33 @@ Now: %2</source>
     </context>
     <context>
         <name>CalibrationReportPage</name>
+        <message><source>As predicted</source><translation>Tahminle uyumlu</translation></message>
+        <message><source>CI lower</source><translation>GA alt sınırı</translation></message>
+        <message><source>CI upper</source><translation>GA üst sınırı</translation></message>
+        <message><source>Complete blocks</source><translation>Tamamlanan bloklar</translation></message>
+        <message><source>Confidence level</source><translation>Güven düzeyi</translation></message>
+        <message><source>Coverage: %1 · Context: %2 · Restored: %3</source><translation>Kapsama: %1 · Bağlam: %2 · Geri yüklendi: %3</translation></message>
+        <message><source>Decision interval</source><translation>Karar aralığı</translation></message>
+        <message><source>Decision interval: %1 (weighted objective; separate from per-objective intervals)</source><translation>Karar aralığı: %1 (ağırlıklı hedef; hedef başına aralıklardan ayrı)</translation></message>
+        <message><source>Early termination: %1</source><translation>Erken sonlandırma: %1</translation></message>
+        <message><source>Historical measurements only: a completed test is not an Apply authorization. Intervals are in model utility units, not FPS.</source><translation>Yalnızca geçmiş ölçümler: testin tamamlanması uygulama yetkisi değildir. Aralıklar FPS değil, model fayda birimi cinsindendir.</translation></message>
+        <message><source>Incomplete or unknown</source><translation>Eksik veya bilinmiyor</translation></message>
+        <message><source>Model comparison: %1</source><translation>Model karşılaştırması: %1</translation></message>
+        <message><source>Modelled: %1/%2 settings · Predicted: %3 · Measured: %4 · Combined SD: %5</source><translation>Modellenen: %1/%2 ayar · Tahmin: %3 · Ölçüm: %4 · Birleşik SS: %5</translation></message>
+        <message><source>No measurement record for run %1 yet. Older records are historical; refresh after the run ends.</source><translation>%1 çalışmasının henüz ölçüm kaydı yok. Eski kayıtlar geçmişe aittir; çalışma bitince yenileyin.</translation></message>
+        <message><source>No verification measurements recorded.</source><translation>Kayıtlı doğrulama ölçümü yok.</translation></message>
+        <message><source>Not passed</source><translation>Geçemedi</translation></message>
+        <message><source>Reading verification history…</source><translation>Doğrulama geçmişi okunuyor…</translation></message>
+        <message><source>Recorded result: %1</source><translation>Kayıtlı sonuç: %1</translation></message>
+        <message><source>Refresh verification history</source><translation>Doğrulama geçmişini yenile</translation></message>
+        <message><source>Reported pass (historical)</source><translation>Geçti olarak raporlandı (geçmiş)</translation></message>
+        <message><source>Run ID: %1</source><translation>Çalışma kimliği: %1</translation></message>
+        <message><source>SURPRISE — outside predicted interval</source><translation>SÜRPRİZ — tahmin edilen aralığın dışında</translation></message>
+        <message><source>Skipped settings: %1 · OOM counts: %2</source><translation>Atlanan ayarlar: %1 · Bellek yetersizliği olayları: %2</translation></message>
+        <message><source>Standard error</source><translation>Standart hata</translation></message>
+        <message><source>Time</source><translation>Zaman</translation></message>
+        <message><source>Unavailable or not comparable</source><translation>Mevcut değil veya karşılaştırılamıyor</translation></message>
+        <message><source>Verification: %1</source><translation>Doğrulama: %1</translation></message>
         <message><source>%1 / %2 (%3 values)</source><translation>%1 / %2 (%3 değer)</translation></message>
         <message><source>%1: %2 rows, %3 sessions; power source: %4</source><translation>%1: %2 satır, %3 oturum; güç kaynağı: %4</translation></message>
         <message><source>%1: %2 — %3</source><translation>%1: %2 — %3</translation></message>

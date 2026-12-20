@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QPushButton>
+#include <QPlainTextEdit>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QThread>
@@ -67,6 +68,39 @@ int main(int argc,char **argv){
     auto *status=page->findChild<QLabel*>("calibrationReportStatus");
     CHECK(until([&]{return status&&status->text().contains("Plan: No signature yet");}));
     CHECK(rows->rowCount()==1); // model/plan are independent
+    // Dedicated lightweight history request (not a model refit, no root command).
+    const QString runId="0123456789abcdef0123456789abcdef";
+    auto ci=QJsonObject{{"mean",0.05},{"se",0.01},{"ci",QJsonArray{0.01,0.09}},{"blocks",4},{"level",0.95}};
+    CHECK(calibrationreport::pairedInterval(ci));
+    auto invalid=ci;invalid["ci"]=QJsonArray{0.07,0.09};CHECK(!calibrationreport::pairedInterval(invalid));
+    invalid=ci;invalid["blocks"]=1;CHECK(!calibrationreport::pairedInterval(invalid));
+    const auto history=QJsonObject{{"schema",1},{"kind","verification_history"},{"signature_status","current"},
+        {"verify",QJsonObject{{"total",2},{"records",QJsonArray{
+            QJsonObject{{"preset","old"},{"objectives",QJsonObject{{"latency",QJsonArray{0.04,0.02}}}} },
+            QJsonObject{{"preset","new"},{"run_id",runId},{"rounds",4},{"complete",true},{"passed",false},
+                {"coverage_confirmed",true},{"context_confirmed",true},{"restore_confirmed",true},
+                {"objective_intervals",QJsonObject{{"latency",ci},{"power",QJsonValue()}}},
+                {"prediction_check",QJsonObject{{"state","surprise"},{"modelled",2},{"changes",2}}}}
+        }}}}};
+    CHECK(calibrationreport::parseHistory(QJsonDocument(history).toJson()));
+    CHECK(!calibrationreport::parseHistory(blob));
+    CHECK(write(json,QJsonDocument(history).toJson()));
+    CHECK(write(program,"#!/bin/sh\n[ \"$1 $2\" = '--verify-history --json' ] || exit 2\nexec cat '"+json.toUtf8()+"'\n"));
+    auto *verify=page->findChild<QTableWidget*>("calibrationVerifyTable");
+    auto *objectives=page->findChild<QTableWidget*>("calibrationVerifyObjectives");
+    auto *result=page->findChild<QPlainTextEdit*>("calibrationVerifyResult");
+    CHECK(verify&&objectives&&result);
+    page->showVerifyHistory(runId);
+    CHECK(until([&]{return verify->rowCount()==2&&objectives->rowCount()==2&&result->toPlainText().contains("SURPRISE");}));
+    CHECK(objectives->item(0,3)->text()=="0.01");CHECK(objectives->item(0,5)->text()=="95%");
+    CHECK(objectives->item(1,3)->text()=="Unknown");
+    CHECK(result->toPlainText().contains("Not passed"));
+    verify->selectRow(0);
+    CHECK(until([&]{return objectives->rowCount()==1&&objectives->item(0,1)->text()=="0.04";}));
+    CHECK(objectives->item(0,3)->text()=="Unknown"); // no retrospective CI invented
+    page->showVerifyHistory("0123456789abcdef0123456789abcdee");
+    CHECK(until([&]{return result->toPlainText().contains("No measurement record for run");}));
+    CHECK(objectives->rowCount()==0);
     // Destroy with a running request; no synchronous wait on a hung fitter.
     CHECK(write(program,"#!/bin/sh\nexec sleep 10\n"));refresh->click();
     QCoreApplication::processEvents();timer.restart();delete page;CHECK(timer.elapsed()<1000);

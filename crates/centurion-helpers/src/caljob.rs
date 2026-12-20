@@ -9,6 +9,9 @@ const STATUS: &str = "/run/centurion/calibrate-now.json";
 const CANCEL: &str = "/run/centurion/calibrate-now-stop.json";
 const PROGRESS: &str = "/run/centurion/calibrate-now-progress.json";
 const SCENE: &str = "/run/centurion/calibrate-now-scene.json";
+const VERIFY: &str = "/run/centurion/verify-now-preset.json";
+const PRESET_MAX: u64 = 256 * 1024;
+const VERIFY_ROUNDS: u64 = 4;
 const COMMAND_LOCK: &str = "calibrate-now-command";
 const MAX: u64 = 8192;
 pub const INTERRUPTED: i32 = 130;
@@ -61,6 +64,48 @@ pub fn scene(scene: &str) -> Result<Value, String> {
     let id = std::env::var("CENTURION_CALIBRATE_RUN_ID").map_err(|_| "missing managed run id")?;
     scene_snapshot(&id, scene)
 }
+// A managed verification accepts only a named, approved preset snapshot.
+/// The caller supplies the exact values it reviewed and goal/weight criteria,
+/// not a file path, command line, or arbitrary tuning values.
+fn preset_name(v: &Value) -> Result<&str, String> {
+    v.as_str().filter(|s| !s.is_empty() && s.len() <= 64 && !s.starts_with(['.', '-'])
+        && !s.contains("..") && s.bytes().all(|c| c.is_ascii_alphanumeric() || b" _-.".contains(&c)))
+        .ok_or_else(|| "invalid verification preset name".into())
+}
+fn verify_options(req: &Value) -> Result<(&str, &str, &Value), String> {
+    let name = preset_name(&req["preset"])?;
+    let goal = req["goal"].as_str().filter(|s| crate::autotune::Goal::ALL.iter().any(|g| g.key() == *s))
+        .ok_or("invalid verification goal")?;
+    let weights = &req["weights"];
+    if !weights.as_object().is_some_and(|o| o.iter().all(|(k, v)| crate::autotune::Weights::KEYS.contains(&k.as_str())
+        && v.as_f64().is_some_and(|n| n.is_finite() && (0.0..=3.0).contains(&n)))) {
+        return Err("invalid verification weights".into());
+    }
+    if !req["expected_values"].as_object().is_some_and(|o| !o.is_empty()) {
+        return Err("verification requires the reviewed preset values".into());
+    }
+    Ok((name, goal, weights))
+}
+fn verify_snapshot_body(id: &str, req: &Value, approved: &Value) -> Result<Value, String> {
+    let (name, goal, weights) = verify_options(req)?;
+    if approved["values"] != req["expected_values"] {
+        return Err("approved preset changed or has omitted values; review and approve the exact preset first".into());
+    }
+    Ok(json!({"run_id":id, "preset":name, "goal":goal, "weights":weights, "values":approved["values"]}))
+}
+fn read_verify_snapshot(id: &str, name: &str) -> Result<Value, String> {
+    crate::read_root_file(VERIFY, PRESET_MAX + MAX)
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .filter(|s| matches_id(s, id) && s["preset"].as_str() == Some(name) && s["values"].is_object())
+        .ok_or_else(|| "authorized verification preset snapshot unavailable".into())
+}
+pub fn run_id() -> Option<String> {
+    std::env::var("CENTURION_CALIBRATE_RUN_ID").ok().filter(|id| valid_id(id))
+}
+pub fn verification_preset(name: &str) -> Result<Value, String> {
+    let id = run_id().ok_or("missing managed run id")?;
+    read_verify_snapshot(&id, name)
+}
 fn matches_id(v: &Value, id: &str) -> bool { valid_id(id) && v["run_id"].as_str() == Some(id) }
 fn cancelled(id: &str) -> bool { read(CANCEL).is_some_and(|v| matches_id(&v, id)) }
 fn recovery_pending() -> bool {
@@ -77,9 +122,16 @@ fn command() -> Command {
 /// see its own PID/start receipt before it is allowed to start the real child.
 /// No background hardware writes can happen if the receipt could not be stored.
 pub fn start(req: &Value) -> Result<Value, String> {
+    launch(req, false)
+}
+pub fn start_verify(req: &Value) -> Result<Value, String> {
+    launch(req, true)
+}
+fn launch(req: &Value, verify: bool) -> Result<Value, String> {
     root()?;
-    let (sessions, budget) = params(req)?;
-    let scene = scene_name(req)?;
+    let (sessions, budget) = if verify { (VERIFY_ROUNDS, 0) } else { params(req)? };
+    let scene = if verify { None } else { scene_name(req)? };
+    let options = if verify { Some(verify_options(req)?) } else { None };
     let _lock = crate::helper_lock(COMMAND_LOCK)?;
     if read(STATUS).is_some_and(|s| live(&s)) || crate::calibration_hold().is_some() {
         return Err("a calibration is already active".into());
@@ -96,6 +148,13 @@ pub fn start(req: &Value) -> Result<Value, String> {
         if body.len() as u64 > crate::calctx::BOOT_FLAG_MAX { return Err("scene power context too large".into()); }
         crate::write_root_file(SCENE, body.as_bytes())?;
     }
+    if let Some((name, _, _)) = options {
+        let approved: Value = crate::read_root_file(&format!("/etc/centurion/presets/{name}.json"), PRESET_MAX)
+            .and_then(|s| serde_json::from_str(&s).ok()).ok_or("approved preset missing or unreadable")?;
+        let body = verify_snapshot_body(&id, req, &approved)?.to_string();
+        if body.len() as u64 > PRESET_MAX + MAX { return Err("verification snapshot too large".into()); }
+        crate::write_root_file(VERIFY, body.as_bytes())?;
+    }
     let mut cmd = command();
     cmd.args(["--managed-supervisor", &id]).stdout(Stdio::null()).stderr(Stdio::null());
     // No GUI/pkexec pipes or controlling terminal survive the launch.
@@ -104,6 +163,11 @@ pub fn start(req: &Value) -> Result<Value, String> {
     let pid = child.id() as i32;
     let receipt = crate::proc_start_time(pid).ok_or_else(|| "supervisor exited before registration".to_owned()).and_then(|start| {
         let mut s = json!({"version":1, "run_id":id, "state":"starting", "pid":pid, "start":start, "sessions":sessions, "budget":budget, "scene":scene, "session":0, "phase":"preparing"});
+        if let Some((name, goal, _)) = options {
+            s["kind"] = json!("verify");
+            s["preset"] = json!(name);
+            s["goal"] = json!(goal);
+        }
         write_status(&mut s)?;
         Ok(s)
     });
@@ -148,7 +212,9 @@ fn finish(s: &mut Value, code: Option<i32>, detail: &str) -> i32 {
     }
     let (state, message) = managed_result(code, recovery_pending());
     s["state"] = json!(state);
-    s["message"] = json!(message);
+    s["message"] = json!(if s["kind"] == "verify" && state == "done" {
+        "Verification measurement completed and recovery journals are clear; inspect history for the result. No preset was applied."
+    } else { message });
     s["exit_code"] = json!(code);
     if matches!(state, "failed" | "recovery_required") && !detail.is_empty() { s["detail"] = json!(detail); }
     if let Err(e) = write_status(s) { eprintln!("calibration receipt: {e}"); return 1; }
@@ -168,7 +234,8 @@ pub fn supervise(id: &str) -> Result<i32, String> {
             && identity(s).is_some_and(|(pid, start)| pid == std::process::id() as i32 && crate::proc_start_time(pid) == Some(start)))
             .ok_or("no matching supervisor receipt")?
     };
-    let (sessions, budget) = params(&s)?;
+    let verify = s["kind"] == "verify";
+    let (sessions, budget) = if verify { (VERIFY_ROUNDS, 0) } else { params(&s)? };
     unsafe {
         libc::signal(libc::SIGINT, signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGTERM, signal as *const () as libc::sighandler_t);
@@ -179,8 +246,20 @@ pub fn supervise(id: &str) -> Result<i32, String> {
     }
     if !crate::trusted_path(Path::new(EXE)) { return Ok(finish(&mut s, Some(1), "Calibration executable is missing or unsafe.")); }
     let mut cmd = command();
-    cmd.args(["--sessions", &sessions.to_string(), "--budget", &budget.to_string()])
-        .env("CENTURION_CALIBRATE_RUN_ID", id).stdout(Stdio::null()).stderr(Stdio::piped());
+    cmd.env("CENTURION_CALIBRATE_RUN_ID", id).stdout(Stdio::null()).stderr(Stdio::piped());
+    if verify {
+        let name = preset_name(&s["preset"])?;
+        let snapshot = match read_verify_snapshot(id, name) {
+            Ok(v) => v, Err(e) => return Ok(finish(&mut s, Some(1), &e)),
+        };
+        // Fixed number of rounds: per-objective 95% intervals without optional
+        // stopping. A negative result is a completed measurement, not a pass.
+        cmd.args(["--verify", name, "--rounds", &VERIFY_ROUNDS.to_string(), "--no-fan-lock",
+            "--goal", snapshot["goal"].as_str().ok_or("missing verification goal")?,
+            "--verify-weights", &snapshot["weights"].to_string()]);
+    } else {
+        cmd.args(["--sessions", &sessions.to_string(), "--budget", &budget.to_string()]);
+    }
     if let Some(scene) = scene_name(&s)? {
         if let Err(e) = scene_snapshot(id, scene) { return Ok(finish(&mut s, Some(1), &e)); }
         cmd.args(["--scene", scene]);
@@ -252,7 +331,7 @@ pub fn supervise(id: &str) -> Result<i32, String> {
     }
 }
 
-pub fn managed_child() -> bool { std::env::var("CENTURION_CALIBRATE_RUN_ID").ok().is_some_and(|id| valid_id(&id)) }
+pub fn managed_child() -> bool { run_id().is_some() }
 pub fn session(n: u64) { SESSION.store(n, Ordering::SeqCst); phase("preparing"); }
 pub fn phase(name: &str) {
     let Ok(id) = std::env::var("CENTURION_CALIBRATE_RUN_ID") else { return };
@@ -263,6 +342,32 @@ pub fn phase(name: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn verification_snapshot_only_accepts_exact_approved_values_and_bounded_metadata() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let approved=json!({"values":{"vm.swappiness":"10"}});
+        let req=json!({"preset":"Gaming 1","goal":"gaming","weights":{"latency":1.0},"expected_values":approved["values"]});
+        let snapshot=verify_snapshot_body(id,&req,&approved).unwrap();
+        assert_eq!(snapshot["values"], approved["values"]);
+        assert!(matches_id(&snapshot,id));
+        let mut edited=approved.clone();edited["values"]["vm.swappiness"]=json!("20");
+        assert!(verify_snapshot_body(id,&req,&edited).is_err());
+        for bad in ["--restore","../evil",".foo","abc..def","test/other",""] {
+            let mut r=req.clone();r["preset"]=json!(bad);
+            assert!(verify_options(&r).is_err());
+        }
+        for bad in [json!("all"),json!("--restore"),json!(5),Value::Null] {
+            let mut r=req.clone();r["goal"]=bad;
+            assert!(verify_options(&r).is_err());
+        }
+        for bad in [json!({"--restore":1}),json!({"latency":4}),json!({"latency":-1}),json!({"latency":"1"}),Value::Null] {
+            let mut r=req.clone();r["weights"]=bad;
+            assert!(verify_options(&r).is_err());
+        }
+        let mut r=req.clone();r["expected_values"]=json!({});
+        assert!(verify_options(&r).is_err());
+        assert!(!matches_id(&snapshot,"0123456789abcdef0123456789abcdee"));
+    }
     #[test]
     fn managed_requests_are_bounded_and_run_scoped() {
         assert_eq!(params(&json!({"sessions":4,"budget":60})), Ok((4,60)));

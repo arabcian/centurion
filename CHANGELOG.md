@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Independent preset verification (AT-C4)
+- Verify exact approved snapshots under the shared detached calibration supervisor and run-ID-scoped graceful stop; fixed four-block ABBA without automatic Apply.
+- Add read-only verification history JSON, per-objective paired confidence intervals, prediction comparison and run-linked result details; preserve legacy mean/SE and existing authorization checks.
+- Recovery/Polkit and measurements on physical hardware remain acceptance tests.
+
 ### Calibration diagnostics (AT-C2)
 - Add read-only `centurion-calibrate --show --json` and `--list --json`, with versioned phase statistics, posterior intervals, coverage, progress and recent history.
 - Optimizations includes an asynchronous Calibration tab, LOSO/LOO coverage bars, paginated effect forest plot, interactions, quality/verify history and live plan. Unknown or migrated evidence remains explicit.

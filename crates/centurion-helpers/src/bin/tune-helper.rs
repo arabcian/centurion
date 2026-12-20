@@ -125,7 +125,7 @@ fn admin_role() -> bool { env!("CARGO_BIN_NAME") == "tune-admin-helper" }
 /// administrator password every time); root callers without pkexec (centurion-calibrate, the boot service) still
 /// reach them through tune-helper. The preset store (preset_save/preset_delete) goes through tune-helper like
 /// every other new value: password-free in polkit, refused unless the window was unlocked with the PIN.
-const ADMIN_OPS: &[&str] = &["set_boot", "calibrate_on_boot", "calibrate_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set"];
+const ADMIN_OPS: &[&str] = &["set_boot", "calibrate_on_boot", "calibrate_now", "verify_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set"];
 
 /// The unlock PIN's own ops (centurion_helpers::unlock), served by every role.
 const UNLOCK_OPS: &[&str] = &["pin_status", "unlock", "lock"];
@@ -2289,8 +2289,12 @@ fn run() -> Value {
             Err(e) => json!({"ok": false, "error": e}),
         },
         "preset_delete" => op_preset_delete(&req),
-        "calibrate_now" | "calibrate_stop" => {
-            let result = if op == "calibrate_now" { centurion_helpers::caljob::start(&req) } else { centurion_helpers::caljob::stop(&req) };
+        "calibrate_now" | "verify_now" | "calibrate_stop" => {
+            let result = match op {
+                "calibrate_now" => centurion_helpers::caljob::start(&req),
+                "verify_now" => centurion_helpers::caljob::start_verify(&req),
+                _ => centurion_helpers::caljob::stop(&req),
+            };
             match result {
                 Ok(status) => json!({"ok": true, "calibration": status}),
                 Err(e) => json!({"ok": false, "error": e}),
@@ -2521,7 +2525,7 @@ mod tests {
     }
     #[test]
     fn boot_ops_need_the_password_and_the_preset_store_the_pin() {
-        for op in ["set_boot", "calibrate_on_boot", "calibrate_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set"] {
+        for op in ["set_boot", "calibrate_on_boot", "calibrate_now", "verify_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set"] {
             assert!(ADMIN_OPS.contains(&op), "{op} must need the administrator password (tune-admin-helper)");
         }
         for op in ["preset_save", "preset_delete"] {
@@ -2530,7 +2534,7 @@ mod tests {
     }
     #[test]
     fn profile_role_cannot_take_values() {
-        for op in ["apply", "set_boot", "wakeup_set", "set_wireless_pm_lock", "guard_reset", "preset_save", "preset_delete", "calibrate_on_boot", "calibrate_now", "calibrate_stop", "pstore_clear", "flight_interval"] {
+        for op in ["apply", "set_boot", "wakeup_set", "set_wireless_pm_lock", "guard_reset", "preset_save", "preset_delete", "calibrate_on_boot", "calibrate_now", "verify_now", "calibrate_stop", "pstore_clear", "flight_interval"] {
             assert!(!PROFILE_OPS.contains(&op), "{op} must stay tune-helper only");
         }
     }

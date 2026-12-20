@@ -9,6 +9,7 @@
 //!   sudo centurion-calibrate --oat [...]        legacy: one knob at a time (ref, every candidate, ref)
 //!   centurion-calibrate --list [--json]         the plan: keys, values, depth, estimated time, coverage
 //!   centurion-calibrate --show [--json]         the signature (weighted estimates per value, interactions)
+//!   centurion-calibrate --verify-history --json  read-only ABBA history without model fitting
 //!   sudo centurion-calibrate --restore          put back what an interrupted run changed
 //!   sudo centurion-calibrate --restore --drop   same, and give up originals that cannot be written back
 //!   sudo centurion-calibrate --scene NAME [...] measure in a scene's power context (profile, limits, fan)
@@ -2655,9 +2656,10 @@ fn main() {
     }
     let flag = |f: &str| args.iter().any(|a| a == f);
     let opt = |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).cloned();
-    if flag("--json") && flag("--show") == flag("--list") {
-        die("--json requires exactly one read-only command: --show or --list");
+    if flag("--json") && ["--show", "--list", "--verify-history"].iter().filter(|f| flag(f)).count() != 1 {
+        die("--json requires exactly one read-only command: --show, --list or --verify-history");
     }
+    if flag("--verify-history") && !flag("--json") { die("--verify-history requires --json"); }
     if flag("--status") {
         let mut status: Value = serde_json::from_str(&boot_status()).ok().filter(Value::is_object)
             .unwrap_or_else(|| json!({"state": "none"}));
@@ -2668,7 +2670,7 @@ fn main() {
     }
     // The signature must be loaded AFTER acquiring the lock, not before. Read-only
     // commands and the boot supervisor never hold a lock across a child run.
-    let _lock = if flag("--show") || flag("--list") || (!flag("--restore") && ["--boot-run", "--schedule-boot", "--cancel-boot"].iter().any(|f| flag(f))) {
+    let _lock = if flag("--show") || flag("--list") || flag("--verify-history") || (!flag("--restore") && ["--boot-run", "--schedule-boot", "--cancel-boot"].iter().any(|f| flag(f))) {
         None
     } else {
         if unsafe { libc::geteuid() } != 0 { die("needs root (sudo centurion-calibrate)"); }
@@ -2679,10 +2681,12 @@ fn main() {
     // damaged file read as "other hardware" and the calibration silently started from nothing.
     let loaded = calib::Calibration::load_checked();
     let (signature_status, signature_reason) = report::signature_state(&loaded);
-    if flag("--show") && flag("--json") {
+    if flag("--verify-history") || (flag("--show") && flag("--json")) {
         let empty=Calibration::default();
         let c=match &loaded {calib::Loaded::Ok(c)|calib::Loaded::FromBackup(c,_)=>c,_=>&empty};
-        println!("{}",report::show_data(c,signature_status,signature_reason));
+        let data = if flag("--verify-history") { report::verify_data(c,signature_status,signature_reason) }
+                   else { report::show_data(c,signature_status,signature_reason) };
+        println!("{data}");
         return;
     }
     let (mut cal, prior) = match loaded {
@@ -2930,8 +2934,15 @@ fn main() {
         let r = verify_main(&mut cal, &ctx, &name, rounds_max.unwrap_or(4), flag("--io"), opt("--goal"), &verify_weights, rate, ram, &kernel,
                             phase == "load", flag("--sequential"), flag("--require-improvement"));
         centurion_helpers::autotune::evidence_taint(&ev0);
+        centurion_helpers::caljob::phase("restoring");
         drop(td); // restore fan, power context and calibration hold before failing
         ensure_recovery_clear();
+        if centurion_helpers::caljob::managed_child() && STOP.load(Ordering::SeqCst) {
+            // A saved partial result is retained; a save error is NOT a clean stop.
+            if r.is_ok() || r.as_ref().is_err_and(|e| e.starts_with("interrupted (")) {
+                std::process::exit(centurion_helpers::caljob::INTERRUPTED);
+            }
+        }
         if let Err(e) = r { die(&format!("--verify: {e}")); }
         return;
     }
@@ -3390,9 +3401,18 @@ const NOT_IN_VERIFY: &[&str] = &["cpu.smt", "cpu.ccd_park", "cpu.pstate_status",
 fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with_io: bool, goal: Option<String>, overrides: &Value, rate: u64, ram: u64, kernel: &str,
                load: bool, sequential: bool, require_improvement: bool) -> Result<(), String> {
     if name.is_empty() || name.len() > 64 || !name.chars().all(|c| c.is_ascii_alphanumeric() || " _-.".contains(c)) || name.starts_with('.') { return Err(format!("invalid preset name '{name}'")); }
-    let text = centurion_helpers::read_root_file(&format!("/etc/centurion/presets/{name}.json"), 256 * 1024)
-        .ok_or_else(|| format!("preset \"{name}\" is not in the approved store (/etc/centurion/presets): save it in the GUI first"))?;
-    let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let v: Value = if centurion_helpers::caljob::managed_child() {
+        let snapshot = centurion_helpers::caljob::verification_preset(name)?;
+        if goal.as_deref() != snapshot["goal"].as_str() || overrides != &snapshot["weights"]
+            || rounds != 4 || with_io || load || sequential || require_improvement {
+            return Err("managed verification options differ from the authorized snapshot".into());
+        }
+        snapshot
+    } else {
+        let text = centurion_helpers::read_root_file(&format!("/etc/centurion/presets/{name}.json"), 256 * 1024)
+            .ok_or_else(|| format!("preset \"{name}\" is not in the approved store (/etc/centurion/presets): save it in the GUI first"))?;
+        serde_json::from_str(&text).map_err(|e| e.to_string())?
+    };
     let preset_values = v["values"].as_object().ok_or_else(|| "preset has no values object".to_string())?;
     let mut cfg: Cfg = Vec::new();
     let mut skipped = Vec::new();
@@ -3471,12 +3491,14 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     // the kill is evidence - it used to vanish without a word, and the preset could still pass.
     let mut ooms = [0usize; 2];
     'r: for r in 0..rounds {
+        centurion_helpers::caljob::session((r + 1) as u64);
         let order: [&Cfg; 4] = if r % 2 == 0 { [&none, &cfg, &cfg, &none] } else { [&cfg, &none, &none, &cfg] };
         for (pos, c) in order.into_iter().enumerate() {
             for ph in &phases {
                 // Interrupted is interrupted wherever the key press lands: between runs it used to leave
                 // `ended` empty, and a verification stopped there could be recorded as passed.
                 if STOP.load(Ordering::SeqCst) { ended = Some("interrupted".into()); break 'r; }
+                centurion_helpers::caljob::phase(ph.name());
                 let done = match rn.run(*ph, bs, c, "(verify)") {
                     Ok(d) => d,
                     Err(e) => { eprintln!("\nverify ended early: {e}"); ended = Some(e); break 'r; }
@@ -3504,6 +3526,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
             if d.len() == r + 1 && seq_decided(&d, looks) { decided_at = Some(r + 1); eprintln!("\ndecided after {} ABBA block(s): stopping", r + 1); break; }
         }
     }
+    centurion_helpers::caljob::phase("restoring");
     let restore_errors = rn.j.restore();
     for e in &restore_errors { eprintln!("\nrestore: {e}"); }
     if !restore_errors.is_empty() { ended = Some("verification restoration incomplete".into()); }
@@ -3520,6 +3543,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
         && verification_baseline.is_some() && verification_baseline == centurion_helpers::abverify::baseline(preset_values).ok();
     eprintln!();
     let mut objectives = serde_json::Map::new();
+    let mut objective_intervals = serde_json::Map::new();
     let mut stored = false;
     let names = ["latency", "throughput", "power", "memory"];
     // Every kept run of every phase as (round, position, is B, goal utility of the phase, objectives).
@@ -3540,9 +3564,10 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
         // Per objective: one B-A difference per ABBA block (drift inside the block cancels).
         for (o, name) in names.iter().enumerate() {
             let d = block_diffs(vr.iter().filter(|x| x.y[o].is_finite()).map(|x| (x.round, x.b, x.y[o])));
-            if let Some(st) = paired_stats(&d) {
-                objectives.insert(format!("{}{}", if ph == Phase::Io { "io " } else { "" }, name), json!([round3(st.mean), round3(st.se)]));
-            }
+            let key = format!("{}{}", if ph == Phase::Io { "io " } else { "" }, name);
+            let stats = paired_stats(&d);
+            if let Some(st) = &stats { objectives.insert(key.clone(), json!([round3(st.mean), round3(st.se)])); }
+            objective_intervals.insert(key, paired_interval(stats.as_ref(), if sequential { SEQ_ALPHA / looks as f64 } else { 0.05 }));
         }
         // The runs join the design log when every change is a knob the model calibrates from the same reference.
         if coverage_confirmed && context_confirmed && ended.is_none() && oom_events == 0 && skipped.is_empty() && ph == Phase::Idle && drifted.is_empty() && cfg.iter().all(|(k, _)| cal.refs.contains_key(k) && calib::phases_for(k, tune::find(k).map_or("", |t| t.group)).iter().any(|p| p.0 == Phase::Idle)) {
@@ -3581,20 +3606,25 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     let main_gain = paired_stats(&block_diffs(tagged[0].iter().map(|r| (r.round, r.b, r.u))));
     let full = blocks == decided_at.unwrap_or(rounds) && tagged.len() == phases.len();
     let complete = full && coverage_confirmed && context_confirmed && skipped.is_empty() && blocks >= 3 && ended.is_none() && oom_events == 0;
+    let mut prediction_check = Value::Null;
     if let (Some((k, mu, sd)), Some(observed)) = (pred, main_gain) {
         let uncertainty = observed.se.hypot(sd);
-        let agree = (observed.mean - mu).abs() <= 2.0 * uncertainty;
+        let comparison = verification_prediction(complete, restore_errors.is_empty(), &drifted, k, cfg.len(), mu, sd, &observed, main);
+        let comparable = comparison["state"] != "incomparable";
+        let agree = comparison["state"] == "as_predicted";
         // Into the model's quality history only when it compares like with like (`predcheck_eligible`);
         // the report line stays either way.
-        let eligible = predcheck_eligible(complete, restore_errors.is_empty(), &drifted, k, cfg.len());
-        if eligible { cal.note_predcheck_in(sess, "verify", main.name(), goal.key(), mu, uncertainty, observed.mean); }
+        if comparable { cal.note_predcheck_in(sess, "verify", main.name(), goal.key(), mu, uncertainty, observed.mean); }
+        prediction_check = comparison;
         println!("  model predicted  {mu:+.3} ± {sd:.3} for its {k} calibrated change(s) of {} in {} -> {}{}",
-                 cfg.len(), main.name(), if agree { "as predicted" } else { "outside the predicted interval" },
-                 if eligible { "" } else { " (not kept as a prediction check: incomplete, another reference or changes the model does not hold)" });
+                 cfg.len(), main.name(), if !comparable { "not comparable" } else if agree { "as predicted" } else { "outside the predicted interval" },
+                 if comparable { "" } else { " (not kept as a prediction check: incomplete, another reference or changes the model does not hold)" });
     }
     if stored { println!("  the runs joined the design log (every change is a calibrated knob)"); }
     else if !drifted.is_empty() { println!("  the runs stay out of the design log: {} differ(s) from the calibration's reference now", drifted.join(", ")); }
     cal.verify.push(json!({"t": now(), "preset": name, "goal": goal.key(), "changes": cfg.len(), "rounds": blocks, "paired": true, "objectives": objectives,
+                           "objective_intervals": objective_intervals, "prediction_check": prediction_check,
+                           "run_id": centurion_helpers::caljob::run_id(),
                            "gain": [round3(um), round3(use_)], "ci95": gain.as_ref().map(|g| json!([round3(g.lo), round3(g.hi)])),
                            "phase": main.name(), "verification_v": centurion_helpers::abverify::VERSION, "weight_overrides": overrides, "weights": weights.to_json(), "verified_values": preset_values,
                            "coverage_confirmed": coverage_confirmed, "context_confirmed": context_confirmed,
@@ -3614,6 +3644,9 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
     if !cfg!(test) { cal.save()?; cal.keep_system_fits(); }
     // Fail closed, as before: a verification that could not run to its end is not a pass.
     if let Some(e) = ended { return Err(format!("{e} ({blocks} complete ABBA block(s) reported above and kept)")); }
+    if centurion_helpers::caljob::managed_child() && !complete {
+        return Err(format!("verification incomplete: {blocks} complete ABBA block(s), coverage {coverage_confirmed}, context {context_confirmed}, {} skipped, {oom_events} OOM event(s); partial history retained", skipped.len()));
+    }
     if require_improvement && !(complete && verification_passes(blocks, &skipped, lo, oom_events)) {
         return Err(format!("ABBA did not verify a positive improvement (metric coverage {coverage_confirmed}, context {context_confirmed}): {blocks} blocks, decision CI [{lo:+.4}, {hi:+.4}], {} skipped, {oom_events} OOM event(s)", skipped.len()));
     }
@@ -3629,6 +3662,20 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
 /// the measurement always covers all of them). A negative result that meets all this is kept.
 fn predcheck_eligible(complete: bool, restored: bool, drifted: &[String], modelled: usize, changes: usize) -> bool {
     complete && restored && drifted.is_empty() && modelled == changes && changes > 0
+}
+
+/// Prediction comparison uses only compatible complete measurements, unlike
+/// the descriptive objective intervals which can show partial evidence.
+#[allow(clippy::too_many_arguments)]
+fn verification_prediction(complete: bool, restored: bool, drifted: &[String], modelled: usize, changes: usize,
+                           mu: f64, sd: f64, observed: &Paired, phase: Phase) -> Value {
+    let combined = observed.se.hypot(sd);
+    let comparable = predcheck_eligible(complete, restored, drifted, modelled, changes)
+        && mu.is_finite() && sd.is_finite() && sd >= 0.0 && combined.is_finite()
+        && observed.mean.is_finite() && observed.se.is_finite() && observed.se >= 0.0;
+    let state = if !comparable { "incomparable" } else if (observed.mean - mu).abs() <= 2.0 * combined { "as_predicted" } else { "surprise" };
+    json!({"state":state,"modelled":modelled,"changes":changes,"predicted":mu,"posterior_sd":sd,
+        "measured":observed.mean,"combined_sd":combined,"phase":phase.name()})
 }
 
 /// `oom_events`: OOM kills on either side and uncertain OOM observations (`Runner::oom_uncertain`).
@@ -3739,11 +3786,21 @@ fn block_diffs(xs: impl Iterator<Item = (usize, bool, f64)>) -> Vec<f64> {
 struct Paired { mean: f64, se: f64, lo: f64, hi: f64, n: usize }
 fn paired_stats(d: &[f64]) -> Option<Paired> {
     let n = d.len();
-    if n < 2 { return None; }
+    if n < 2 || d.iter().any(|v| !v.is_finite()) { return None; }
     let mean = d.iter().sum::<f64>() / n as f64;
     let se = (d.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1) as f64).sqrt() / (n as f64).sqrt();
     let h = t975(n - 1) * se;
-    Some(Paired { mean, se, lo: mean - h, hi: mean + h, n })
+    [mean, se, mean - h, mean + h].iter().all(|v| v.is_finite()).then_some(Paired { mean, se, lo: mean - h, hi: mean + h, n })
+}
+
+/// Descriptive per-objective interval, not the weighted Apply decision.
+/// Sequential CLI runs use the per-look alpha correction; managed GUI runs
+/// are fixed-size. No interval is synthesized for an unmeasured objective.
+fn paired_interval(p: Option<&Paired>, alpha: f64) -> Value {
+    let Some(p) = p else { return Value::Null };
+    let h = t_crit(p.n - 1, alpha) * p.se;
+    if !h.is_finite() || !(p.mean - h).is_finite() || !(p.mean + h).is_finite() { return Value::Null; }
+    json!({"mean":p.mean, "se":p.se, "blocks":p.n, "ci":[p.mean-h,p.mean+h], "level":1.0-alpha})
 }
 
 /// Two-sided 95 % quantile of Student's t with `df` degrees of freedom.
@@ -3939,6 +3996,33 @@ mod tests {
         assert!(!verification_coverage(&runs, &[Phase::Idle, Phase::Io], Weights::for_goal(Goal::Desktop), 3));
     }
     fn meta() -> Meta { Meta { src: calib::PowerSrc::Rapl, cx: String::new(), sd: Default::default() } }
+    #[test]
+    fn verification_prediction_requires_matching_complete_evidence() {
+        let p=paired_stats(&[0.02,0.04,0.06,0.08]).unwrap();
+        let compare=|complete,restored,modelled,mu,sd|verification_prediction(complete,restored,&[],modelled,2,mu,sd,&p,Phase::Idle);
+        assert_eq!(compare(true,true,2,0.05,0.01)["state"],"as_predicted");
+        assert_eq!(compare(true,true,2,0.25,0.01)["state"],"surprise");
+        assert_eq!(compare(false,true,2,0.25,0.01)["state"],"incomparable");
+        assert_eq!(compare(true,false,2,0.25,0.01)["state"],"incomparable");
+        assert_eq!(compare(true,true,1,0.25,0.01)["state"],"incomparable");
+        assert_eq!(compare(true,true,2,f64::NAN,0.01)["state"],"incomparable");
+        assert_eq!(verification_prediction(true,true,&["vm.swappiness".into()],2,2,0.05,0.01,&p,Phase::Idle)["state"],"incomparable");
+    }
+    #[test]
+    fn objective_paired_intervals_are_finite_and_corrected() {
+        let p = paired_stats(&[0.02, 0.04, 0.06, 0.08]).unwrap();
+        assert!((p.mean - 0.05).abs() < 1e-12);
+        let nominal = paired_interval(Some(&p), 0.05);
+        let corrected = paired_interval(Some(&p), 0.025);
+        assert_eq!(nominal["blocks"], 4);
+        assert_eq!(nominal["level"], 0.95);
+        assert!((nominal["ci"][0].as_f64().unwrap() - p.lo).abs() < 1e-4);
+        assert!(corrected["ci"][0].as_f64().unwrap() < nominal["ci"][0].as_f64().unwrap());
+        assert!(corrected["ci"][1].as_f64().unwrap() > nominal["ci"][1].as_f64().unwrap());
+        assert!(paired_interval(paired_stats(&[0.05]).as_ref(), 0.05).is_null());
+        assert!(paired_stats(&[0.1, f64::NAN]).is_none());
+        assert!(paired_stats(&[f64::MAX, f64::MAX]).is_none());
+    }
     #[test]
     fn early_shift_runs_at_the_second_reference_only() {
         let s = |v: f64| -> Sample { [(Metric::CpuSingle, v)].into_iter().collect() };

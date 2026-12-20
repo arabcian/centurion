@@ -55,7 +55,7 @@ CalibrationReportPage::CalibrationReportPage(QWidget *parent,QString program):QW
     refresh_=new QPushButton(tr("Refresh model"));bar->addWidget(refresh_);
     planButton_=new QPushButton(tr("Inspect current plan"));bar->addWidget(planButton_);
     status_=new QLabel(tr("Preparing read-only report…"));status_->setObjectName("calibrationReportStatus");status_->setWordWrap(true);bar->addWidget(status_,1);
-    auto *tabs=new QTabWidget;root->addWidget(tabs,1);
+    auto *tabs=new QTabWidget;tabs_=tabs;root->addWidget(tabs,1);
     QVBoxLayout *layout=nullptr;
     page(tabs,tr("Model quality"),layout);
     auto *hint=new QLabel(tr("Historical calibration, phase reference context; LOO leaves out a run, LOSO leaves out an entire session. Missing values are not zero."));hint->setWordWrap(true);layout->addWidget(hint);
@@ -90,13 +90,23 @@ CalibrationReportPage::CalibrationReportPage(QWidget *parent,QString program):QW
     page(tabs,tr("Quality history"),layout);
     quality_=table({tr("Session"),tr("Phase"),tr("Runs"),tr("Reference runs"),tr("Weak"),tr("Dropped"),tr("Refused"),tr("Ended early")});layout->addWidget(quality_,2);
     qualityDetail_=readOnly();layout->addWidget(qualityDetail_,1);
-    page(tabs,tr("Verify history"),layout);
-    verify_=table({tr("Preset"),tr("Goal"),tr("Phase"),tr("Rounds"),tr("Gain / SE"),tr("95% interval"),tr("Complete"),tr("Restored"),tr("Passed")});layout->addWidget(verify_,2);
-    verifyDetail_=readOnly();layout->addWidget(verifyDetail_,1);
+    verifyPage_=page(tabs,tr("Verify history"),layout);
+    hint=new QLabel(tr("Historical measurements only: a completed test is not an Apply authorization. Intervals are in model utility units, not FPS."));hint->setWordWrap(true);layout->addWidget(hint);
+    verifyRefresh_=new QPushButton(tr("Refresh verification history"));layout->addWidget(verifyRefresh_,0,Qt::AlignLeft);
+    verify_=table({tr("Time"),tr("Preset"),tr("Goal"),tr("Phase"),tr("Rounds"),tr("Gain / SE"),tr("Decision interval"),tr("Complete"),tr("Restored"),tr("Passed")});
+    verify_->setObjectName("calibrationVerifyTable");layout->addWidget(verify_,2);
+    verifyDetail_=readOnly();verifyDetail_->setObjectName("calibrationVerifyResult");layout->addWidget(verifyDetail_,1);
+    verifyObjectives_=table({tr("Objective"),tr("Mean"),tr("Standard error"),tr("CI lower"),tr("CI upper"),tr("Confidence level"),tr("Complete blocks")});
+    verifyObjectives_->setObjectName("calibrationVerifyObjectives");layout->addWidget(verifyObjectives_,1);
+    connect(verifyRefresh_,&QPushButton::clicked,this,[this]{request(false,true);});
+    connect(verify_,&QTableWidget::itemSelectionChanged,this,[this]{
+        const auto row=verify_->currentRow();
+        displayVerifyResult(row>=0 && row<verifyRecords_.size()?verifyRecords_.at(row).toObject():QJsonObject{});
+    });
     page(tabs,tr("Prediction checks"),layout);
     pred_=table({tr("Session"),tr("Source"),tr("Phase"),tr("Goal"),tr("Predicted"),tr("SD"),tr("Observed")});layout->addWidget(pred_,2);
     predDetail_=readOnly();layout->addWidget(predDetail_,1);
-    for(const auto &[t,detail]:{std::pair{quality_,qualityDetail_},std::pair{verify_,verifyDetail_},std::pair{pred_,predDetail_}}){
+    for(const auto &[t,detail]:{std::pair{quality_,qualityDetail_},std::pair{pred_,predDetail_}}){
         connect(t,&QTableWidget::itemSelectionChanged,this,[t,detail]{
             if(const auto *item=t->item(t->currentRow(),0))detail->setPlainText(item->data(Qt::UserRole).toString());
         });
@@ -131,19 +141,25 @@ QString CalibrationReportPage::signatureState(const QJsonObject &r)const{
     if(s=="damaged")return tr("Signature damaged or unreadable");
     return tr("Unknown signature status");
 }
-void CalibrationReportPage::setStatus(bool plan,const QString &s){
-    (plan?planState_:modelState_)=s;
+void CalibrationReportPage::setStatus(bool plan,const QString &s,bool history){
+    (history?historyState_:(plan?planState_:modelState_))=s;
     QStringList parts;
     if(!modelState_.isEmpty())parts<<tr("Model: %1").arg(modelState_);
     if(!planState_.isEmpty())parts<<tr("Plan: %1").arg(planState_);
+    if(!historyState_.isEmpty())parts<<tr("Verification: %1").arg(historyState_);
     status_->setText(parts.join(QStringLiteral(" · ")));
 }
-void CalibrationReportPage::request(bool plan){
-    if(process_)return;
-    if(simulationguard::active.load()){setStatus(plan,tr("Live calibration reports are disabled in simulation."));return;}
-    if(!QFileInfo(program_).isExecutable()){setStatus(plan,tr("Calibration helper not installed or executable."));return;}
-    refresh_->setEnabled(false);planButton_->setEnabled(false);
-    setStatus(plan,plan?tr("Reading plan…"):tr("Fitting calibration models in background…"));
+void CalibrationReportPage::showVerifyHistory(const QString &runId){
+    requestedRun_=runId;
+    tabs_->setCurrentWidget(verifyPage_);
+    request(false,true);
+}
+void CalibrationReportPage::request(bool plan,bool history){
+    if(process_){if(history)pendingHistory_=true;return;}
+    if(simulationguard::active.load()){setStatus(plan,tr("Live calibration reports are disabled in simulation."),history);return;}
+    if(!QFileInfo(program_).isExecutable()){setStatus(plan,tr("Calibration helper not installed or executable."),history);return;}
+    refresh_->setEnabled(false);planButton_->setEnabled(false);verifyRefresh_->setEnabled(false);
+    setStatus(plan,history?tr("Reading verification history…"):plan?tr("Reading plan…"):tr("Fitting calibration models in background…"),history);
     // The process outlives the widget if it is being destroyed. Its connections
     // to this page are automatically disconnected and its finished handler reaps it.
     auto *p=new QProcess(QCoreApplication::instance());process_=p;
@@ -160,18 +176,20 @@ void CalibrationReportPage::request(bool plan){
     const auto done=[=,this](bool ok){
         if(*finished)return;
         *finished=true;drain();process_.clear();
-        refresh_->setEnabled(true);planButton_->setEnabled(true);
-        const auto r=ok&&!*oversized&&!*timedOut?calibrationreport::parse(*bytes,plan):std::nullopt;
-        if(!r){setStatus(plan,*timedOut?tr("Report timed out; previous results, if any, are stale."):tr("Report unavailable or invalid; previous results, if any, are stale."));return;}
-        setStatus(plan,signatureState(*r));
-        if(plan)displayPlan(*r);else displayReport(*r);
+        refresh_->setEnabled(true);planButton_->setEnabled(true);verifyRefresh_->setEnabled(true);
+        if(pendingHistory_){pendingHistory_=false;QTimer::singleShot(0,this,[this]{request(false,true);});}
+        const auto r=ok&&!*oversized&&!*timedOut?(history?calibrationreport::parseHistory(*bytes):calibrationreport::parse(*bytes,plan)):std::nullopt;
+        if(!r){setStatus(plan,*timedOut?tr("Report timed out; previous results, if any, are stale."):tr("Report unavailable or invalid; previous results, if any, are stale."),history);return;}
+        setStatus(plan,signatureState(*r),history);
+        if(history){historyFresh_=true;displayVerifyHistory(r->value("verify").toObject());}
+        else if(plan)displayPlan(*r);else displayReport(*r);
     };
     connect(p,&QProcess::finished,this,[done](int code,QProcess::ExitStatus st){done(code==0&&st==QProcess::NormalExit);});
     connect(p,&QProcess::errorOccurred,this,[done](QProcess::ProcessError e){if(e==QProcess::FailedToStart)done(false);});
     connect(p,&QProcess::finished,p,&QObject::deleteLater);
     connect(p,&QProcess::errorOccurred,p,[p](QProcess::ProcessError e){if(e==QProcess::FailedToStart)p->deleteLater();});
     QTimer::singleShot(180000,p,[p,timedOut]{if(p->state()!=QProcess::NotRunning){*timedOut=true;p->kill();}});
-    p->start(program_,{plan?QStringLiteral("--list"):QStringLiteral("--show"),QStringLiteral("--json")});
+    p->start(program_,{history?QStringLiteral("--verify-history"):plan?QStringLiteral("--list"):QStringLiteral("--show"),QStringLiteral("--json")});
 }
 void CalibrationReportPage::displayReport(const QJsonObject &r){
     report_=r;models_->setRowCount(0);interactions_->setRowCount(0);
@@ -219,10 +237,73 @@ void CalibrationReportPage::displayReport(const QJsonObject &r){
         detail->setPlainText(tr("Showing %1 of %2 recorded entries.").arg(records.size()).arg(value(data.value("total"))));
     };
     fillHistory(quality_,qualityDetail_,r.value("quality").toObject(),{"sess","phase","runs","refs","weak","dropped","refused","ended_early"});
-    fillHistory(verify_,verifyDetail_,r.value("verify").toObject(),{"preset","goal","phase","rounds","gain","ci95","complete","restore_confirmed","passed"});
+    if(r.value("verify").isObject()){
+        displayVerifyHistory(r.value("verify").toObject());
+        setStatus(false,signatureState(r),true);
+    } else if(!historyFresh_)displayVerifyHistory({});
     fillHistory(pred_,predDetail_,r.value("predcheck").toObject(),{"sess","src","phase","goal","mu","sd","obs"});
     predDetail_->appendPlainText(tr("Recent prediction summary: %1").arg(value(r.value("predcheck_summary"))));
     page_=0;displayEffects();
+}
+void CalibrationReportPage::displayVerifyHistory(const QJsonObject &data){
+    verify_->clearSelection();verify_->setRowCount(0);verifyRecords_=data.value("records").toArray();
+    for(const auto &v:verifyRecords_){
+        const auto o=v.toObject();
+        const auto time=o.value("t");
+        const auto date=time.isDouble()&&time.toDouble()>0&&time.toDouble()<253402300800.0
+            ?QDateTime::fromSecsSinceEpoch(time.toInteger()).toString(Qt::ISODate):tr("Unknown");
+        QStringList cells{date};
+        for(const char *key:{"preset","goal","phase","rounds","gain","decision_ci","complete","restore_confirmed","passed"})cells<<value(o.value(key));
+        append(verify_,cells);
+    }
+    int selected=-1;
+    if(requestedRun_.isEmpty()) selected=verify_->rowCount()-1;
+    else for(int i=verify_->rowCount()-1;i>=0;--i)if(verifyRecords_.at(i).toObject().value("run_id").toString()==requestedRun_){selected=i;break;}
+    if(selected>=0){verify_->selectRow(selected);displayVerifyResult(verifyRecords_.at(selected).toObject());}
+    else {
+        displayVerifyResult({});
+        verifyDetail_->setPlainText(requestedRun_.isEmpty()?tr("No verification measurements recorded."):
+            tr("No measurement record for run %1 yet. Older records are historical; refresh after the run ends.").arg(requestedRun_));
+    }
+}
+void CalibrationReportPage::displayVerifyResult(const QJsonObject &r){
+    verifyObjectives_->setRowCount(0);verifyDetail_->clear();
+    if(r.isEmpty())return;
+    const bool complete=r.value("complete").toBool() && r.value("restore_confirmed").toBool() &&
+        r.value("coverage_confirmed").toBool() && r.value("context_confirmed").toBool();
+    QStringList lines{tr("Recorded result: %1").arg(complete && r.value("passed").isBool()?
+        (r.value("passed").toBool()?tr("Reported pass (historical)"):tr("Not passed")):tr("Incomplete or unknown")),
+        tr("Coverage: %1 · Context: %2 · Restored: %3").arg(state(r.value("coverage_confirmed")),state(r.value("context_confirmed")),state(r.value("restore_confirmed"))),
+        tr("Decision interval: %1 (weighted objective; separate from per-objective intervals)").arg(value(r.value("decision_ci"))),
+        tr("Run ID: %1").arg(value(r.value("run_id"))),
+        tr("Skipped settings: %1 · OOM counts: %2").arg(value(r.value("skipped")),value(r.value("oom_kills"))),
+        tr("Early termination: %1").arg(value(r.value("ended_early")))};
+    const auto prediction=r.value("prediction_check").toObject();
+    const auto status=prediction.value("state").toString();
+    QString predictionText=tr("Unavailable or not comparable");
+    if(status=="as_predicted")predictionText=tr("As predicted");
+    else if(status=="surprise")predictionText=tr("SURPRISE — outside predicted interval");
+    lines<<tr("Model comparison: %1").arg(predictionText);
+    if(!prediction.isEmpty())lines<<tr("Modelled: %1/%2 settings · Predicted: %3 · Measured: %4 · Combined SD: %5")
+        .arg(value(prediction.value("modelled")),value(prediction.value("changes")),value(prediction.value("predicted")),
+             value(prediction.value("measured")),value(prediction.value("combined_sd")));
+    verifyDetail_->setPlainText(lines.join('\n'));
+    const auto intervals=r.value("objective_intervals").toObject(),legacy=r.value("objectives").toObject();
+    QStringList keys=intervals.keys();keys.append(legacy.keys());keys.removeDuplicates();keys.sort();
+    for(const auto &key:keys){
+        const auto x=calibrationreport::pairedInterval(intervals.value(key));
+        QStringList cells{key};
+        if(x)cells<<QString::number(x->mean,'g',6)<<QString::number(x->se,'g',6)
+            <<QString::number(x->lo,'g',6)<<QString::number(x->hi,'g',6)<<QString::number(x->level*100,'g',5)+"%"<<QString::number(x->blocks);
+        else {
+            // Old signatures carry mean / SE only, not sufficient to reconstruct a CI.
+            const auto old=legacy.value(key).toArray();
+            const bool valid=old.size()==2&&old[0].isDouble()&&old[1].isDouble()&&old[1].toDouble()>=0;
+            cells<<(valid?number(old[0]):tr("Unknown"))<<(valid?number(old[1]):tr("Unknown"));
+            for(int i=0;i<4;++i)cells<<tr("Unknown");
+        }
+        append(verifyObjectives_,cells);
+    }
 }
 void CalibrationReportPage::displayEffects(){
     effects_->setRowCount(0);

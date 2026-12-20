@@ -1243,3 +1243,63 @@ Do not use the report to authorize writes.
   plan. Unknown values are explicitly marked. The original Calibration
   Data snapshot viewer remains available for complete stored records and
   offline format 10/11 snapshots. No automatic calibration is started.
+
+
+### Managed preset verification (AT-C4)
+
+The Calibration menu offers **Verify saved preset…** and **Verification
+results…**. A high-risk autotune Apply may also offer verification. In either
+case the preset must have an exact approved root-owned record (no omitted
+values). The authorization request is limited to the preset name, reviewed
+values and goal/weight criteria. The admin helper checks the approved record
+and snapshots its values and criteria under the run ID before registering the
+detached supervisor. The worker never follows a modified user preset or rereads
+a replacement approved file. Only predefined goals and finite bounded known
+weights are accepted; there are no free-form arguments.
+
+The GUI-managed worker uses four fixed ABBA blocks in the main idle phase,
+with no IO, scene change or fan lock; unsupported settings cannot pass. It
+shares C3's exclusive start/stop, child ownership, journal and recovery rules.
+The displayed block and phase are observations of a root receipt, not proof
+of restoration. Closing the GUI after launch registration does not request
+cancellation. A run-ID-scoped Stop requests SIGINT and waits for restoration;
+a retained journal blocks a new run. A completed negative/no-credible-gain
+measurement is not an authorized Apply. The GUI never automatically applies
+the verified settings; a separate Apply rechecks the existing exact receipt,
+boot, context and baseline authorization. No storage/device workload support
+or relaxation of the old authorization rules is introduced.
+
+`centurion-calibrate --verify-history --json` is a separate unprivileged
+read-only command (schema 1, kind `verification_history`, `signature_status`,
+`reason`, `generated_at`, `verify` with `total` and `records`). It does not
+fit models, start benchmarks or write the signature. The same historical
+records appear in `--show --json`. New verification records contain:
+- `run_id` for a managed run (null for CLI); the UI matches this ID, not just
+  the latest timestamp or preset name. If the run has no measurement record,
+  it shows that explicitly.
+- `objective_intervals` (latency, throughput, power, memory and IO-prefixed
+  objectives when present for explicit CLI IO). Each finite paired estimate
+  has `mean`, `se`, `blocks`, `ci: [lower, upper]`, and `level`. The GUI's
+  fixed-size run uses a nominal per-objective 95% Student-t confidence
+  interval, with no claim of simultaneous coverage over every objective.
+  Legacy sequential CLI runs use the same per-look alpha correction as
+  their decision rule. Missing or fewer than two complete paired blocks
+  yield null. These are model utility/log-ratio units, not FPS; a partial
+  objective estimate is not proof of a complete verification.
+- `prediction_check` with `state` (`as_predicted`, `surprise`, or
+  `incomparable`), calibrated/total changes, main phase, predicted value,
+  posterior SD, measured gain and combined SD. Comparison requires full,
+  restored, same-reference and fully modelled measurement. No prediction
+  is null. A surprise means the measured gain lies outside ±2 combined SD,
+  not a hypothesis about causality.
+- Previous `objectives` (mean / SE), `ci95`, `decision_ci`, `complete`,
+  `passed`, context, coverage and restoration fields remain readable and
+  the root authorization schema stays at version 3. The weighted decision
+  interval is distinct from each objective interval. Old records with mean
+  and SE only do not gain retroactively constructed intervals. The signature
+  retains the latest 20 verification records as before.
+
+Real hardware acceptance remains open: verify Polkit, launch and reopen,
+actual SIGINT restore/readback, AC/battery and failure recovery, including
+the previously pending C3 acceptance. Synthetic process and Qt fixtures do
+not authorize real hardware acceptance.

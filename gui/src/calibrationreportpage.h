@@ -1,5 +1,6 @@
 #pragma once
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QPointer>
 #include <QWidget>
 class QComboBox;
@@ -9,6 +10,7 @@ class QPlainTextEdit;
 class QProcess;
 class QPushButton;
 class QTableWidget;
+class QTabWidget;
 class ForestChart;
 class BarChart;
 
@@ -18,8 +20,11 @@ class CalibrationReportPage final : public QWidget {
 public:
     explicit CalibrationReportPage(QWidget *parent=nullptr,QString program=QStringLiteral("/usr/bin/centurion-calibrate"));
     ~CalibrationReportPage() override;
+    void showVerifyHistory(const QString &runId={});
 private:
-    void request(bool plan);
+    void request(bool plan,bool history=false);
+    void displayVerifyHistory(const QJsonObject &history);
+    void displayVerifyResult(const QJsonObject &record);
     void displayReport(const QJsonObject &report);
     void displayPlan(const QJsonObject &report);
     void displayEffects();
@@ -27,11 +32,17 @@ private:
     QString value(const QJsonValue &v) const;
     QString state(const QJsonValue &v) const;
     QString signatureState(const QJsonObject &r) const;
-    QString program_,modelState_,planState_;
-    void setStatus(bool plan,const QString &status);
+    QString program_,modelState_,planState_,historyState_,requestedRun_;
+    void setStatus(bool plan,const QString &status,bool history=false);
     QPointer<QProcess> process_;
     QLabel *status_=nullptr,*pageLabel_=nullptr;
-    QPushButton *refresh_=nullptr,*planButton_=nullptr,*previous_=nullptr,*next_=nullptr;
+    QPushButton *refresh_=nullptr,*planButton_=nullptr,*previous_=nullptr,*next_=nullptr,*verifyRefresh_=nullptr;
+    QTabWidget *tabs_=nullptr;
+    QWidget *verifyPage_=nullptr;
+    QTableWidget *verifyObjectives_=nullptr;
+    QJsonArray verifyRecords_;
+    bool pendingHistory_=false;
+    bool historyFresh_=false;
     QTableWidget *models_=nullptr,*effects_=nullptr,*interactions_=nullptr,*quality_=nullptr,*verify_=nullptr,*pred_=nullptr,*planRows_=nullptr;
     QPlainTextEdit *overview_=nullptr,*qualityDetail_=nullptr,*verifyDetail_=nullptr,*predDetail_=nullptr,*planSummary_=nullptr;
     QComboBox *phase_=nullptr,*objective_=nullptr;

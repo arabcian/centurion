@@ -57,7 +57,6 @@
 #include <QDialogButtonBox>
 #include <QEvent>
 #include <QDateTime>
-#include <QProgressDialog>
 #include <QProgressBar>
 #include <QHeaderView>
 #include <QTableWidget>
@@ -138,7 +137,7 @@ static QString helperForOp(const QString &op) {
     static const QStringList profileOps{"snapshot", "apply_preset", "release", "prune", "restore", "restore_keys", "restore_defaults", "boost", "isolate_join", "tool"};
     // What root applies at every boot and the unlock PIN go through tune-admin-helper: the administrator password
     // every time (crates/centurion-helpers/src/bin/tune-helper.rs ADMIN_OPS). The preset store needs the unlocked window.
-    static const QStringList adminOps{"set_boot", "calibrate_on_boot", "calibrate_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set"};
+    static const QStringList adminOps{"set_boot", "calibrate_on_boot", "calibrate_now", "verify_now", "calibrate_stop", "wakeup_set", "set_wireless_pm_lock", "pin_set"};
     if (adminOps.contains(op)) return privileged::helperPath(QStringLiteral("tune-admin-helper"));
     return privileged::helperPath(profileOps.contains(op) ? QStringLiteral("tune-profile-helper") : QStringLiteral("tune-helper"));
 }
@@ -659,12 +658,14 @@ void OptimizeTab::buildUi() {
     auto *calBtn = new QPushButton(tr("Calibration…"));
     auto *calMenu = new QMenu(calBtn);
     calNowAction_ = calMenu->addAction(tr("Calibrate now…"), this, &OptimizeTab::startCalibrationNow);
-    calStopAction_ = calMenu->addAction(tr("Stop active calibration…"), this, &OptimizeTab::stopCalibrationNow);
+    verifyNowAction_ = calMenu->addAction(tr("Verify saved preset…"), this, &OptimizeTab::verifyPresetNow);
+    calMenu->addAction(tr("Verification results…"), this, &OptimizeTab::showVerificationHistory);
+    calStopAction_ = calMenu->addAction(tr("Stop active calibration / verification…"), this, &OptimizeTab::stopCalibrationNow);
     calStopAction_->setEnabled(false);
     calMenu->addSeparator();
     calMenu->addAction(tr("Calibrate at next boot…"), this, &OptimizeTab::scheduleBootCalibration);
     calBtn->setMenu(calMenu);
-    calBtn->setToolTip(tr("Start independent calibration now, stop it safely, or schedule it for the next boot."));
+    calBtn->setToolTip(tr("Start independent calibration or verification, view results, stop safely, or schedule calibration for the next boot."));
     auto *fieldBtn = new QPushButton(QCoreApplication::translate("OptimizeTab", "Import game CSV…"));
     fieldBtn->setToolTip(QCoreApplication::translate("OptimizeTab", "Import FLM or MangoHud frame-time logs from your own recorded game sessions. "
         "This does not modify hardware settings; matching A/B game sessions are needed before they affect the model."));
@@ -3790,6 +3791,7 @@ void OptimizeTab::refreshCalibrationStatus() {
     if (!calLabel_) return;
     const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
     if (calNowAction_) calNowAction_->setEnabled(!calRequest_ && (!job.active || job.stale));
+    if (verifyNowAction_) verifyNowAction_->setEnabled(!calRequest_ && (!job.active || job.stale));
     if (calStopAction_) calStopAction_->setEnabled(!calRequest_ && job.active && (job.state != "stopping" || job.stale));
     calLabel_->setToolTip({});
     if (job.valid && job.active) {
@@ -3800,6 +3802,13 @@ void OptimizeTab::refreshCalibrationStatus() {
         else if (job.phase == "dev") phase = tr("Devices");
         else if (job.phase == "restoring") phase = tr("Restoring / saving");
         else phase = tr("Preparing");
+        if (job.verify) {
+            if (job.stale) calLabel_->setText(tr("Verification status is stale — check recovery before restarting."));
+            else if (job.state == "stopping") calLabel_->setText(tr("Stopping verification safely… waiting for restoration."));
+            else if (job.phase == "restoring") calLabel_->setText(tr("Verifying %1: restoring / saving results").arg(job.preset));
+            else calLabel_->setText(tr("Verifying %1: ABBA block %2/%3 · %4").arg(job.preset).arg(std::max(1,job.session)).arg(job.sessions).arg(phase));
+            return;
+        }
         if (job.stale) calLabel_->setText(tr("Calibration status is stale — check recovery; start/stop rechecks the active run."));
         else if (job.state == "stopping") calLabel_->setText(tr("Stopping calibration safely… waiting for restoration."));
         else if (job.session == 0) calLabel_->setText(tr("Calibration: preparing session 1 of %1").arg(job.sessions));
@@ -3810,7 +3819,14 @@ void OptimizeTab::refreshCalibrationStatus() {
     const QJsonObject flag = readJsonFile(QStringLiteral("/var/lib/centurion/calibrate-on-boot.json"));
     const QString state = st.value("state").toString();
     QString t;
-    if (job.valid && (job.state == "recovery_required" || job.state == "failed")) {
+    if (job.valid && job.verify && !job.active &&
+        (job.state == "recovery_required" || job.state == "failed" || (state != "running" && state != "waiting"))) {
+        if (job.state == "done") t = tr("Verification completed: %1 — see Verification results; no preset applied.").arg(job.preset);
+        else if (job.state == "stopped") t = tr("Verification stopped: %1 — recovery journals clear.").arg(job.preset);
+        else if (job.state == "recovery_required") t = tr("Verification needs recovery: sudo centurion-calibrate --restore");
+        else t = tr("Verification failed or incomplete: %1 — see status and results.").arg(job.preset);
+        calLabel_->setToolTip((job.message + (job.detail.isEmpty() ? QString() : QStringLiteral("\n") + job.detail)).toHtmlEscaped());
+    } else if (job.valid && (job.state == "recovery_required" || job.state == "failed")) {
         t = job.state == "recovery_required" ? tr("Calibration needs recovery: sudo centurion-calibrate --restore") : tr("Calibration failed — see status details.");
         calLabel_->setToolTip((job.message + (job.detail.isEmpty() ? QString() : QStringLiteral("\n") + job.detail)).toHtmlEscaped());
     } else if (state == QLatin1String("waiting")) t = tr("boot calibration: %1").arg(st.value("why").toString());
@@ -3873,7 +3889,8 @@ void OptimizeTab::stopCalibrationNow() {
     if (calRequest_) return;
     const auto job = calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")), QDateTime::currentSecsSinceEpoch());
     if (!job.active || !job.valid) { refreshCalibrationStatus(); return; }
-    if (QMessageBox::question(this, tr("Stop calibration"), tr("Request a graceful stop? Wait for restoration to finish; completed measurements are retained. Do not force-kill the calibration.")) != QMessageBox::Yes) return;
+    if (QMessageBox::question(this, job.verify ? tr("Stop verification") : tr("Stop calibration"),
+        tr("Request a graceful stop? Wait for restoration to finish; completed measurements are retained. Do not force-kill the calibration.")) != QMessageBox::Yes) return;
     calRequest_ = true;
     refreshCalibrationStatus();
     privileged::run(helperForOp(QStringLiteral("calibrate_stop")), QJsonObject{{"op", "calibrate_stop"}, {"run_id", job.id}}, this,
@@ -3882,6 +3899,79 @@ void OptimizeTab::stopCalibrationNow() {
             showStatus(r.ok() ? tr("Stop requested — waiting for restoration.") : tr("Calibration stop: %1").arg(r.message()), r.ok() ? theme::OK : theme::DANGER, 12000);
             refreshCalibrationStatus();
         }, privileged::FIRMWARE_TIMEOUT_MS);
+}
+
+void OptimizeTab::verifyPresetNow() {
+    if (calRequest_ || busy_ || autoRunning_) return;
+    QStringList names;
+    for (const auto &name : presetNames()) {
+        const auto p = presetObject(name);
+        if (storeFresh(name, p) && readJsonFile(storeFile(name)).value("values") == p.value("values")
+            && !p.value("values").toObject().isEmpty()) names << name;
+    }
+    if (names.isEmpty()) {
+        QMessageBox::information(this, tr("Verify saved preset"),
+            tr("Save and approve an exact preset without omitted values before verifying it."));
+        return;
+    }
+    bool ok=false;
+    const auto name=QInputDialog::getItem(this,tr("Verify saved preset"),tr("Approved preset"),names,
+        std::max(0,int(names.indexOf(loadedPreset_))),false,&ok);
+    if (!ok) return;
+    const auto p=presetObject(name);
+    auto criteria=p.value("autotune").toObject();
+    if (criteria.isEmpty()) criteria=QJsonObject{{"goal",autoGoal_->currentData().toString()},{"weights",QJsonObject{}}};
+    startPresetVerification(name,p.value("values").toObject(),criteria);
+}
+
+void OptimizeTab::startPresetVerification(const QString &name,const QJsonObject &values,const QJsonObject &criteria) {
+    if (calRequest_ || busy_ || autoRunning_ || optimizationHelperActive()) {
+        QMessageBox::warning(this,tr("Optimization operation"),tr("An optimization helper is still running. Wait for its process to exit before retrying."));
+        return;
+    }
+    const auto job=calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")),QDateTime::currentSecsSinceEpoch());
+    if (job.active && !job.stale) { refreshCalibrationStatus(); return; }
+    if (privileged::coSearchActive()) { showStatus(privileged::coSearchUnavailable(),theme::WARN); return; }
+    if (!validPresetName(name) || values.isEmpty() || !storeFresh(name,presetObject(name)) ||
+        readJsonFile(storeFile(name)).value("values").toObject()!=values) {
+        QMessageBox::warning(this,tr("Verify saved preset"),tr("Save and approve an exact preset without omitted values before verifying it."));
+        return;
+    }
+    const auto goal=criteria.value("goal").toString();
+    if (!QStringList{"gaming","desktop","throughput","powersave"}.contains(goal) || !criteria.value("weights").isObject()) {
+        QMessageBox::warning(this,tr("Verify saved preset"),tr("The preset has invalid or missing verification criteria."));
+        return;
+    }
+    QMessageBox confirm(QMessageBox::Warning,tr("Verify saved preset"),
+        tr("Verify %1 for %2 with four fixed ABBA blocks against the boot settings? Restore active Optimizations presets first. "
+           "Unsupported settings cannot pass verification. This temporarily changes settings and may take several minutes. "
+           "Closing Centurion does not stop the test. Use Stop active calibration / verification to request restoration. "
+           "The result is saved; nothing is automatically applied.").arg(name,goal),
+        QMessageBox::Yes|QMessageBox::No,this);
+    confirm.setTextFormat(Qt::PlainText);confirm.setDefaultButton(QMessageBox::No);
+    if (confirm.exec()!=QMessageBox::Yes) return;
+    calRequest_=true;refreshCalibrationStatus();
+    const QJsonObject req{{"op","verify_now"},{"preset",name},{"expected_values",values},{"goal",goal},{"weights",criteria.value("weights")}};
+    privileged::run(helperForOp(QStringLiteral("verify_now")),req,this,[this](const privileged::Result &r){
+        calRequest_=false;
+        showStatus(r.ok()?tr("Verification launch registered — monitor progress and results."):tr("Verification: %1").arg(r.message()),
+            r.ok()?theme::OK:theme::DANGER,12000);
+        refreshCalibrationStatus();
+    },privileged::FIRMWARE_TIMEOUT_MS);
+}
+
+void OptimizeTab::showVerificationHistory() {
+    for (int i=0;groups_ && i<groups_->count();++i) {
+        auto *tab=groups_->widget(i);
+        if (!tab->property("calibrationReportTab").toBool()) continue;
+        groups_->setCurrentIndex(i);
+        if (auto *lazy=dynamic_cast<LazyWidget*>(tab))
+            if (auto *report=qobject_cast<CalibrationReportPage*>(lazy->content())) {
+                const auto job=calibrationjob::parse(readJsonFile(QStringLiteral("/run/centurion/calibrate-now.json")),QDateTime::currentSecsSinceEpoch());
+                report->showVerifyHistory(job.valid && job.verify?job.id:QString());
+            }
+        return;
+    }
 }
 
 void OptimizeTab::scheduleBootCalibration() {
@@ -4486,69 +4576,7 @@ void OptimizeTab::applySelected(const QString &home) {
         question->deleteLater();
         if (clicked == anyway) { applyValues(values, loadedPreset_, false, false, instances); return; }
         if (clicked != verify) return;
-        if (busy_ || optimizationHelperActive()) {
-            QMessageBox::warning(this,tr("Optimization operation"),tr("An optimization helper is still running. Wait for its process to exit before retrying.")); return;
-        }
-        const QString pkexec = pkexecPath();
-        if (!QFileInfo(CALIBRATE).isExecutable() || pkexec.isEmpty()) {
-            QMessageBox::critical(this, tr("ABBA verification"), tr("centurion-calibrate or pkexec is not installed."));
-            return;
-        }
-        // Never interpolate a preset name in a shell command. pkexec executes
-        // the fixed privileged tool with a fixed argv. Fail closed.
-        // Not parented to this tab (see importFieldData). There is no cancel button: the root
-        // process cannot be signalled from here; it stops and restores on its own.
-        auto *proc = new QProcess;
-        consolelog::watch(proc);
-        connect(proc, &QProcess::finished, proc, &QObject::deleteLater);
-        auto *progress = new QProgressDialog(tr("Verifying preset using up to four ABBA blocks… This takes several minutes and cannot be cancelled from here."),
-            QString(), 0, 0, this);
-        progress->setCancelButton(nullptr);
-        progress->setWindowModality(Qt::WindowModal);
-        progress->setAutoClose(false);
-        progress->setAutoReset(false);
-        progress->setMinimumDuration(0);
-        setBusy(true);
-        connect(proc, &QProcess::finished, this,
-            [this, proc, progress, values, instances, criteria, name = loadedPreset_](int exitCode, QProcess::ExitStatus st) {
-                const QString tail = QString::fromUtf8(proc->readAllStandardError()).right(650);
-                progress->close();
-                progress->deleteLater();
-                setBusy(false);
-                if (st != QProcess::NormalExit || exitCode != 0 || !verifiedAutotunePreset(name, values, criteria)) {
-                    QMessageBox::warning(this, tr("ABBA verification failed"),
-                        tr("The preset was not applied. Check the results and restore journaled settings if needed:\n"
-                           "sudo centurion-calibrate --restore\n\n%1").arg(tail));
-                    return;
-                }
-                QMessageBox::information(this, tr("ABBA verification passed"),
-                    tr("At least three paired ABBA blocks showed a positive, corrected confidence interval. "
-                       "Only the verified preset values will be applied."));
-                applyValues(values, name, true, false, instances);
-            });
-        connect(proc, &QProcess::errorOccurred, this, [this, proc, progress](QProcess::ProcessError err) {
-            if (err != QProcess::FailedToStart) return;
-            progress->close();
-            progress->deleteLater();
-            setBusy(false);
-            QMessageBox::critical(this, tr("ABBA verification"),
-                tr("Failed to start pkexec. Nothing has been applied: %1").arg(proc->errorString()));
-            proc->deleteLater();
-        });
-        if (privileged::coSearchActive()) {
-            setBusy(false);
-            progress->deleteLater();
-            proc->deleteLater();
-            showStatus(privileged::coSearchUnavailable(), theme::WARN);
-            return;
-        }
-        proc->start(pkexec,
-            QStringList{CALIBRATE, QStringLiteral("--verify"), loadedPreset_,
-                        QStringLiteral("--goal"), criteria.value(QStringLiteral("goal")).toString(),
-                        QStringLiteral("--verify-weights"), QString::fromUtf8(QJsonDocument(criteria.value(QStringLiteral("weights")).toObject()).toJson(QJsonDocument::Compact)),
-                        QStringLiteral("--rounds"), QStringLiteral("4"),
-                        QStringLiteral("--sequential"), QStringLiteral("--no-fan-lock"), QStringLiteral("--require-improvement")});
-        progress->show();
+        startPresetVerification(loadedPreset_, values, criteria);
         return;
     }
     applyValues(values, loadedPreset_, autoPreset && highRisk, false, instances);

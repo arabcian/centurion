@@ -18,5 +18,13 @@ int main() {
     o["run_id"] = id; o["session"] = 5; CHECK(!parse(o,101).valid);
     o["session"] = 2; o["version"] = 2; CHECK(!parse(o,101).valid);
     CHECK(!parse({},101).valid);
+    o["version"]=1; o["kind"]="verify";o["preset"]="Gaming test";o["goal"]="gaming";o["state"]="running";
+    s=parse(o,101); CHECK(s.valid && s.verify && s.preset=="Gaming test" && s.session==2 && s.sessions==4);
+    o["state"]="stopping"; CHECK(parse(o,101).verify && parse(o,101).active);
+    o["state"]="done"; CHECK(parse(o,101).valid && !parse(o,101).active);
+    o["state"]="recovery_required"; CHECK(parse(o,101).valid && !parse(o,101).active);
+    o["preset"]="--restore"; CHECK(!parse(o,101).valid);
+    o["preset"]="Gaming test";o["sessions"]=3;CHECK(!parse(o,101).valid);
+    o["sessions"]=4;o["goal"]="invalid";CHECK(!parse(o,101).valid);
     return 0;
 }
