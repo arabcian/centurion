@@ -235,7 +235,15 @@ impl<'a> Bench<'a> {
 
 /// Fits of the rows so far (the production path).
 fn fit(fs: &[Factor], rows: &[model::Row]) -> Option<(PhaseSet, [Option<Arc<model::Fit>>; 4])> {
-    let ps = PhaseSet::build(fs.to_vec(), rows.to_vec())?;
+    // The runner records the power budget relative to its session's median (rows_on), not raw.
+    let mut rows = rows.to_vec();
+    let sessions: std::collections::BTreeSet<u64> = rows.iter().map(|r| r.sess).collect();
+    for s in sessions {
+        let mut v: Vec<f64> = rows.iter().filter(|r| r.sess == s).map(|r| r.budget).collect();
+        let m = calib::median(&mut v).unwrap_or(0.0);
+        for r in rows.iter_mut().filter(|r| r.sess == s) { r.budget -= m; }
+    }
+    let ps = PhaseSet::build(fs.to_vec(), rows)?;
     let fits = std::array::from_fn(|o| ps.fit_obj(o, None, 1));
     Some((ps, fits))
 }
