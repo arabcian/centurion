@@ -72,15 +72,52 @@ pub struct WmiNode {
     pub dev: String,          // ACPI device that owns the block, short form (\_SB.GZFD)
     pub oid: String,          // the block's two-character object id
     pub instances: u32,       // instance_count (data blocks; 1 when the bus does not say)
-    pub expensive: bool,      // needs a WCxx enable call before it may be queried
+    pub expensive: bool,      // flagged expensive: switched on through WCxx before a query, if the firmware has one
+}
+
+impl WmiNode {
+    /// An expensive block wants WCxx(1) before a query. Firmware that names no WCxx has
+    /// nothing to switch on and the query is the whole protocol, as in the kernel's wmi.c
+    /// (the 16AFR10H flags WQA3, WQA6, WQA9 and WQAD expensive and defines no WC method).
+    pub fn queryable(&self) -> bool { !self.expensive || !needs_enable(&self.oid) }
 }
 
 /// ACPI path of a data block's query method: device + "WQ" + object_id. Refused
-/// for "expensive" blocks, which must be switched on through WCxx first.
+/// for an expensive block whose WCxx exists (or may exist: unreadable tables).
 pub fn wmi_query_path(guid: &str) -> Result<(String, u32), String> {
     let n = wmi_node(guid)?;
-    if n.expensive { return Err("the WMI data block is flagged expensive; not queried".into()); }
+    if !n.queryable() { return Err("the WMI data block is flagged expensive and the firmware may define its WC method; not queried".into()); }
     Ok((format!("{}.WQ{}", n.dev, n.oid), n.instances))
+}
+
+const ACPI_TABLES: &str = "/sys/firmware/acpi/tables";
+
+/// Whether any loaded ACPI table may hold a WC<oid> method. The tables are read once; a DSDT or
+/// SSDT that cannot be read counts as "it may".
+fn needs_enable(oid: &str) -> bool {
+    static NAMES: std::sync::OnceLock<Option<Vec<[u8; 2]>>> = std::sync::OnceLock::new();
+    let Some(names) = NAMES.get_or_init(|| {
+        let mut tables = vec![fs::read(DSDT).ok()?];
+        for dir in [ACPI_TABLES.to_owned(), format!("{ACPI_TABLES}/dynamic")] {
+            for e in fs::read_dir(&dir).into_iter().flatten().filter_map(Result::ok) {
+                if e.file_name().to_string_lossy().starts_with("SSDT") { tables.push(fs::read(e.path()).ok()?); }
+            }
+        }
+        Some(wc_names(&tables))
+    }) else { return true };
+    oid.as_bytes().try_into().map_or(true, |id: [u8; 2]| names.contains(&id))
+}
+
+/// The xx of every "WCxx" name segment in the tables' bytes.
+fn wc_names(tables: &[Vec<u8>]) -> Vec<[u8; 2]> {
+    let mut out: Vec<[u8; 2]> = Vec::new();
+    for w in tables.iter().flat_map(|t| t.windows(4)) {
+        let id = [w[2], w[3]];
+        if &w[..2] == b"WC" && id.iter().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || *b == b'_') && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
 }
 
 // CPU OC object IDs are only meaningful on the independently pinned BIOS.
@@ -90,7 +127,7 @@ pub(crate) fn has_wmi_object(path: &str) -> bool {
     fs::read_dir(WMI_DEVICES).into_iter().flatten().filter_map(Result::ok).filter(|entry| {
         let name = entry.file_name().to_string_lossy().to_ascii_uppercase();
         name.len() == 36 && wmi_node(&name).is_ok_and(|n| n.dev == dev && n.oid == oid
-            && (if method.starts_with("WQ") { !n.expensive && n.instances>=3 } else { n.instances>0 }))
+            && (if method.starts_with("WQ") { n.queryable() && n.instances>=3 } else { n.instances>0 }))
     }).take(2).count()==1
 }
 
@@ -276,13 +313,9 @@ fn pick_rows(rows: Vec<FanRow>, live: &[(u16, u32, Vec<u16>)]) -> Vec<Value> {
 /// (fan, sensor, rpm[10]) of the Custom-mode rows the firmware serves now, one acpi_call per
 /// instance of LENOVO_FAN_TABLE_DATA. acpi_call cuts the reply near byte 42: past the sensor
 /// (bytes 28..31), short of the temperatures, which come from the DSDT row these RPMs pick.
-/// The block is flagged expensive (enable through WCxx before a query); the 16AFR10H tables
-/// define no WCxx, so an expensive block is read on that verified firmware only.
 fn live_rpm() -> Vec<(u16, u32, Vec<u16>)> {
-    let Ok(n) = wmi_node(FAN_DATA_GUID) else { return Vec::new() };
-    if n.expensive && !crate::machine::verified_firmware() { return Vec::new(); }
-    let path = format!("{}.WQ{}", n.dev, n.oid);
-    (0..n.instances.min(32)).filter_map(|i| live_row(&parse_bytes(&acpi_read(&format!("{path} 0x{i:x}")).ok()?))).collect()
+    let Ok((path, instances)) = wmi_query_path(FAN_DATA_GUID) else { return Vec::new() };
+    (0..instances.min(32)).filter_map(|i| live_row(&parse_bytes(&acpi_read(&format!("{path} 0x{i:x}")).ok()?))).collect()
 }
 
 fn live_row(b: &[u8]) -> Option<(u16, u32, Vec<u16>)> {
@@ -337,6 +370,14 @@ mod tests {
         for t in temp { b.extend(t.to_le_bytes()); }
         b.extend([0u8; 16]);  // the buffer's tail
         b
+    }
+
+    #[test]
+    fn wc_methods_found_in_table_bytes() {
+        // 16AFR10H: ssdt10 names WCNS (not a WMI enable method), no table names WCA*.
+        let t = vec![b"\x14\x0bWCNS\x00 junk WCa6 WC".to_vec(), b"..\x14\x08WCA9\x01..WCA9".to_vec()];
+        assert_eq!(wc_names(&t), vec![*b"NS", *b"A9"]);
+        assert!(wc_names(&[b"WQA6 WMAA".to_vec()]).is_empty());
     }
 
     #[test]
