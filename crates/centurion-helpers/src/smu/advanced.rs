@@ -224,21 +224,50 @@ fn soft_ceiling(s:&Setting)->i64 {
     match s {Setting::Ppt(_)=>230, Setting::Tdc(_)=>180, Setting::Edc(_)=>240, _=>i64::MAX}
 }
 
-/// AMD's largest Max CPU Boost Clock Override on Zen 4 and Zen 5.
+/// AMD's largest Max CPU Boost Clock Override on Zen 4 and Zen 5 (the AOD
+/// "Set CCLK Fmax" range on the 16AFR10H ends at +200).
 const BOOST_OVERRIDE_MHZ:i64=200;
+const FMAX_BOOT_FILE:&str="/var/lib/centurion/fmax-boot.json";
 
-/// Highest Fmax the SMU accepts: the stock boost clock plus the largest boost
-/// override. The live Fmax already holds the BIOS override (PBO on: stock 5450
-/// + 200 = 5650), so live + 200 would overshoot. amd_pstate_max_freq is the
-/// stock clock without the override; the highest CPU is taken. None if no CPU
-/// reports a clock.
+/// Highest Fmax the SMU accepts: stock + 200. The Fmax the SMU starts with
+/// already holds the BIOS override (PBO on: 5450 + 200 = 5650), so
+/// stock = boot Fmax - override. None (no increase) when either is unknown.
 fn fmax_ceiling()->Option<i64> {
-    let khz=(0..).map_while(|c| std::path::Path::new(&format!("/sys/devices/system/cpu/cpu{c}")).exists()
-        .then(|| crate::tune::cpu_max_khz(c))).max()?;
-    stock_ceiling(khz)
+    fmax_from(fmax_boot()?,boost_override())
 }
-fn stock_ceiling(khz:u64)->Option<i64> {
-    (1_000_000..=6_500_000).contains(&khz).then(|| (khz/1000) as i64+BOOST_OVERRIDE_MHZ)
+fn fmax_from(boot:i64,boost:Option<i64>)->Option<i64> {
+    // A negative or larger-than-possible override does not fit this model.
+    let boost=boost.filter(|b|(0..=BOOST_OVERRIDE_MHZ).contains(b))?;
+    let stock=boot-boost;
+    (1000..=6500).contains(&stock).then_some(stock+BOOST_OVERRIDE_MHZ)
+}
+
+/// Fmax as the SMU started this boot, recorded on the first call of the boot.
+/// send() calls it before every Fmax write, so a kept lower Fmax cannot pull
+/// the ceiling down.
+fn fmax_boot()->Option<i64> {
+    let boot=crate::bootguard::boot_id();
+    if boot.is_empty() {return None}
+    let saved=crate::read_root_file(FMAX_BOOT_FILE,256)
+        .and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok());
+    if let Some(v)=saved.filter(|v|v["boot_id"]==boot.as_str()) {return v["fmax_mhz"].as_i64()}
+    let Ok(Setting::Fmax(live))=Setting::read("fmax") else {return None};
+    crate::secure_dir("/var/lib/centurion").ok()?;
+    crate::write_root_file(FMAX_BOOT_FILE,serde_json::json!({"boot_id":boot,"fmax_mhz":live}).to_string().as_bytes()).ok()?;
+    Some(live.into())
+}
+
+/// BIOS Fmax override in MHz: the Lenovo boost override (WQA6 1, ignored
+/// while BIOS OC mode is off) plus the AMD AOD CCLK Fmax offset. The Lenovo
+/// value is the stored one; a change waits for the next boot, so it is
+/// wrong until the reboot. None if either cannot be read.
+fn boost_override()->Option<i64> {
+    let fw=crate::legion_wmi::fw_oc_status();
+    let lenovo=match fw["bios_oc_mode"].as_u64()? {
+        0=>0,
+        _=>fw["tunes"]["boost_mhz"]["value"].as_i64()?,
+    };
+    Some(lenovo+crate::aod_inventory::cclk_fmax_offset()?)
 }
 
 fn chiplet_trial(name:&str)->bool {
@@ -449,6 +478,8 @@ impl Setting {
     fn send(&self, restoring:bool)->Result<(),String> {
         if !self.valid() {return Err("Invalid advanced value".into());}
         if !restoring && !self.qualified() {return Err("Qualification missing".into())}
+        // Record the boot Fmax before Centurion changes it (see fmax_ceiling).
+        if matches!(self,Self::Fmax(_)) {let _=fmax_boot();}
         let mb=mailbox(self.name())?;
         if host_spec()?.family==Family::DragonRange {
             if let Some(op)=dragon_power(self.name()) {
@@ -752,20 +783,26 @@ mod range_unlock_tests {
     }
     #[test]
     fn fmax_window_stops_at_the_boost_override_ceiling() {
-        // amd_pstate_max_freq 5450 MHz: stock 5450 + 200 override = 5650.
-        let ceiling=stock_ceiling(5_450_000);
+        // 16AFR10H, PBO on: boot Fmax 5650, Lenovo boost override 200, AOD offset 0.
+        let ceiling=fmax_from(5650,Some(200));
         assert_eq!(ceiling,Some(5650));
+        // BIOS OC off: no override, stock 5450 has the full +200.
+        assert_eq!(fmax_from(5450,Some(0)),Some(5650));
+        assert_eq!(fmax_from(5600,Some(150)),Some(5650));
+        // Unknown or implausible override: no ceiling, so no increase.
+        assert_eq!(fmax_from(5650,None),None);
+        assert_eq!(fmax_from(5650,Some(-100)),None);
+        assert_eq!(fmax_from(5650,Some(225)),None);
+        assert_eq!(fmax_from(1100,Some(200)),None);
         // PBO on in the BIOS: live 5650 already holds the override.
         assert_eq!(Fmax(5650).bounds_at(true,ceiling),Some((5450,5650)));
-        // PBO off: the full +200 is still free.
+        // A kept lower Fmax can return to the ceiling.
         assert_eq!(Fmax(5450).bounds_at(true,ceiling),Some((5250,5650)));
         assert_eq!(Fmax(5550).bounds_at(true,ceiling),Some((5350,5650)));
-        // Above the ceiling (wrong clock source): keep or lower, never raise.
+        // Above the ceiling: keep or lower, never raise.
         assert_eq!(Fmax(5700).bounds_at(true,ceiling),Some((5500,5700)));
         // Unknown ceiling: no increase.
         assert_eq!(Fmax(5650).bounds_at(true,None),Some((5450,5650)));
-        assert_eq!(stock_ceiling(0),None);
-        assert_eq!(stock_ceiling(999_999),None);
         // The non-HX profile keeps its reduction-only 300 MHz step.
         assert_eq!(Fmax(5000).bounds_at(false,ceiling),Some((4700,5000)));
     }

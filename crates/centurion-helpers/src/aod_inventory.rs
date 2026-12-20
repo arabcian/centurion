@@ -56,15 +56,31 @@ fn bounds(method:u32, raw:&[u8])->Option<Value> {
     match (method,words.as_slice()) {
         (6,[_,cur,min,max,step,..]) if min<=max =>
             Some(json!({"current":cur,"min":min,"max":max,"step":step})),
+        // Offsets such as CCLK Fmax (-1000..200) are signed 32-bit values.
+        (6,[_,cur,min,max,step,..]) if (*min as i32)<=(*max as i32) =>
+            Some(json!({"current":*cur as i32,"min":*min as i32,"max":*max as i32,"step":step})),
         (4,[_,cur,n,values @ ..]) if *n<=128 && *n as usize<=values.len() =>
             Some(json!({"current":cur,"choices":&values[..*n as usize]})),
         _=>None
     }
 }
 
+fn open()->Result<File,String> {
+    OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW|libc::O_CLOEXEC)
+        .open("/dev/ryzen_smu").map_err(|e|e.to_string())
+}
+
+/// AOD "Set CCLK Fmax": the BIOS's signed Fmax offset in MHz (-1000..200 on
+/// the 16AFR10H). None if AOD or the parameter cannot be read.
+pub fn cclk_fmax_offset()->Option<i64> {
+    let raw=query(&open().ok()?,6,0x0002_0036)?;
+    let v=bounds(6,&raw)?;
+    let (cur,min,max)=(v["current"].as_i64()?,v["min"].as_i64()?,v["max"].as_i64()?);
+    (min..=max).contains(&cur).then_some(cur)
+}
+
 pub fn read()->Result<Value,String> {
-    let dev=OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW|libc::O_CLOEXEC)
-        .open("/dev/ryzen_smu").map_err(|e|e.to_string())?;
+    let dev=open()?;
     let start=Instant::now();
     let version=query(&dev,1,0).and_then(|b|b.try_into().ok()).map(u64::from_le_bytes)
         .ok_or("AOD version unavailable (requires ryzen_smu AOD ioctl)")?;
@@ -100,5 +116,16 @@ mod tests {
         let mut b=[0;12]; b[8]=2;
         assert!(bounds(4,&b).is_none());
         assert_eq!(bounds(6,&[0;20]).unwrap()["step"],0);
+    }
+    #[test]
+    fn signed_ranges() {
+        // \AOD.AM06 0x20036 on the 16AFR10H: CCLK Fmax offset 0 in -1000..200, step 25.
+        let raw=[0x36,0,2,0, 0,0,0,0, 0x18,0xfc,0xff,0xff, 0xc8,0,0,0, 0x19,0,0,0];
+        assert_eq!(bounds(6,&raw).unwrap(),json!({"current":0,"min":-1000,"max":200,"step":25}));
+        let mut neg=raw; neg[4..8].copy_from_slice(&(-200i32).to_le_bytes());
+        assert_eq!(bounds(6,&neg).unwrap()["current"],-200);
+        // Unsigned ranges stay unsigned.
+        let open=[5,0,1,0, 0,0,0,0, 0,0,0,0, 0xff,0xff,0xff,0xff, 1,0,0,0];
+        assert_eq!(bounds(6,&open).unwrap()["max"],4294967295u32);
     }
 }
