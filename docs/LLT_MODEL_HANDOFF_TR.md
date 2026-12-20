@@ -13,7 +13,7 @@ Testler Claude’a bırakıldı. Bu katalog fiziksel cihaz doğrulaması içerme
 
 | Öncelik | İşlem | Beklenen |
 |---|---|---|
-| P0 | `cargo test --workspace` ve GUI için `cmake -S gui -B build/gui -DBUILD_TESTING=ON`, `cmake --build build/gui -j2`, `ctest --test-dir build/gui --output-on-failure` | Hata ve atlamaları komut, SHA ve günlükle kaydet. CI seçeneklerini de kontrol et. |
+| P0 | `cargo test --workspace` ve GUI için `cmake -S gui -B build/gui -DCENTURION_BUILD_TESTS=ON`, `cmake --build build/gui -j2`, `ctest --test-dir build/gui --output-on-failure` | Hata ve atlamaları komut, SHA ve günlükle kaydet. CI seçeneklerini de kontrol et. |
 | P0 | DMI fixture ile her kayıt için MT, küçük harfli 10 karakter MTM, boş alanlar, hatalı uzunluk, yabancı üretici ve çelişen aile dene | 4/10 karakter eşleşmesi, yanlış üretici reddi, çelişkide yazma kapalı. 83RU yalnız başına BIOS/OC izni vermemeli. |
 | P0 | WMI blokları olmayan ek modeller ve yalnız tipten tanınan oyun cihazları | Sabit ACPI adresine geri dönüş olmamalı. Desteklenmeyen panel ve RGB komutlarını gönderme. |
 | P1 | `legion-profile-helper --machine-policy` ile Home → Device info karşılaştır | 82N6 Gen 6 RGB engeli, 83Q8 Gen 11 panel kısıtı, 82K2 ters Fn Lock, 83JE normal Fn Lock. Eski yardımcıyla GUI uyumluluğunu kontrol et. |
