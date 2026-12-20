@@ -1059,6 +1059,8 @@ struct Runner<'a> { j: Journal, c: &'a Ctx, rate: u64, ram: u64, ballast: Option
                     /// Interrupt rates of each phase's reference runs (the yardstick of `bench::disturbances`),
                     /// and runs disturbed by outside activity, per kind ("irq", "disk", "net", "gpu").
                     irq_ref: [Vec<f64>; 4], parasites: BTreeMap<&'static str, usize>,
+                    runtel: centurion_helpers::runtel::Monitor,
+                    run_history: [centurion_helpers::runtel::History; 4],
                     /// Bytes the storage suite wrote per day as older versions recorded them in the signature,
                     /// and the write ledger every storage run reserves in before it starts (None in tests: not saved).
                     io_legacy: BTreeMap<u64, u64>, io: calib::IoLedger, io_path: Option<&'static str>, io_runs: u64,
@@ -1101,6 +1103,7 @@ impl Runner<'_> {
     fn new<'a>(c: &'a Ctx, rate: u64, ram: u64) -> Runner<'a> {
         Runner { j: Journal::default(), c, rate, ram, ballast: None, restarts: 0, runs: 0, t0: Instant::now(), busy: 0, base: Vec::new(),
                  cool: [None; 4], last_hot: None, disp0: None, disp_off: 0, gate_s: 0.0, forced: 0, disk_hot: 0, slc: 0, irq_ref: Default::default(), parasites: BTreeMap::new(),
+                 runtel: if cfg!(test) { centurion_helpers::runtel::Monitor::disabled() } else { centurion_helpers::runtel::Monitor::new() }, run_history: Default::default(),
                  io_legacy: BTreeMap::new(), io: if cfg!(test) { calib::IoLedger::default() } else { calib::IoLedger::load(calib::IO_LEDGER) },
                  io_path: (!cfg!(test)).then_some(calib::IO_LEDGER), io_runs: 0,
                  ac0: centurion_helpers::power::on_ac_settled(), power_lost: false, power_waits: 0, unwritable: Vec::new(), dropped: 0, braked: Vec::new(), preflight_retries: 0, preflight_skips: 0, preflight_secs: 0.0, shifted: false, barren: 0, soak_s: 0.0,
@@ -1308,8 +1311,23 @@ impl Runner<'_> {
             self.io.reserve(id, day, io_est);
             if let Some(path) = self.io_path { self.io.save(path).map_err(|e| format!("storage suite stopped: the write budget could not be recorded ({e})"))?; }
         }
+        let tele0 = self.runtel.snapshot();
+        let tele_t = Instant::now();
         let (r, oom_seen) = match phase { Phase::Idle => (run_idle(b, self.c), bench::Oom::None), Phase::Load => run_load(b, self.c),
                                           Phase::Io => (run_io(self.c), bench::Oom::None), Phase::Dev => (run_dev(self.c), bench::Oom::None) };
+        let mut tele = self.runtel.finish(tele0, tele_t.elapsed().as_secs_f64());
+        let measured_at = now();
+        tele["t"] = json!(measured_at);
+        tele["run"] = json!(self.runs);
+        tele["reference"] = json!(cfg.is_empty());
+        tele["cfg_count"] = json!(cfg.len());
+        tele["cfg_preview"] = json!(cfg.iter().take(8).collect::<Vec<_>>());
+        if let Ok(s) = &r {
+            tele["cpu_single"] = json!(s.get(&Metric::CpuSingle));
+            tele["cpu_multi"] = json!(s.get(&Metric::CpuMulti));
+        }
+        let telemetry_weight = centurion_helpers::runtel::weight(&tele);
+        self.run_history[phase.idx()].push(tele);
         // Carried apart from the sample: every way out below (restore, power change, brake, interference,
         // a probe's error) still leaves it for `run` to see.
         self.last_oom = oom_seen;
@@ -1372,6 +1390,8 @@ impl Runner<'_> {
             self.forced += 1;
             if self.forced <= 2 || self.forced % 10 == 0 { eprintln!("\nthe firmware forced {forced} CPU(s) idle during the run (ACPI processor aggregator): run counted at 10 % ({} such run(s)) - check the power adapter and the firmware power limits", self.forced); }
         }
+        // Package/thermal limits can confound the CPU results; keep missing data neutral.
+        w *= telemetry_weight;
         // The drive reached its warning temperature: it may have throttled mid-suite.
         if let Some((t, lim)) = disk_hot {
             self.disk_hot += 1;
@@ -1409,7 +1429,7 @@ impl Runner<'_> {
         }
         // An OOM counter that could not be read: no measurement can say it ran without a kill.
         if oom_seen == bench::Oom::Unknown { self.dropped += 1; return Ok(None); }
-        match r { Ok(s) => Ok(Some(Done { s, oom, w, t: now(), temp })), Err(e) => { eprintln!("\n{e}"); self.dropped += 1; Ok(None) } }
+        match r { Ok(s) => Ok(Some(Done { s, oom, w, t: measured_at, temp })), Err(e) => { eprintln!("\n{e}"); self.dropped += 1; Ok(None) } }
     }
     /// Thermal conditions before a run. Hot: heat soak (every CPU busy; a top-up when the previous run
     /// was hot as well). Cool: wait until the die is back near the phase's cool start or has stopped
@@ -1983,6 +2003,7 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
     let sess = now() + phase.idx() as u64;
     let seed = design_seed(seed, explicit_seed, phase, sess);
     let mut rng = Rng::new(seed);
+    rn.run_history[phase.idx()].clear();
     let mut d = Design { phase, bs, fast_scan: fast_scan_ok(phase, calibrate_flag("CENTURION_FAST_SCAN"), if rn.c.battery { bench::battery_uw().is_some() } else { bench::rapl_available() }), sess, n_total, kernel, refs, runs: Vec::new(), oom_left: 12, t0: Instant::now(), secs: budget, spent: 0.0,
                          meta: Meta::new(cal, if phase == Phase::Dev || rn.c.battery { calib::PowerSrc::Battery } else { calib::PowerSrc::Rapl }, rn.c.cx.clone()),
                          strategy: dp.name, tries: 0, checked: false, soak0: rn.soak_s, q0: QualityBase::of(rn), seed,
@@ -2315,6 +2336,7 @@ fn session_quality(rows: &[Row], d: &Design, rn: &Runner) -> Value {
            "power_waits": rn.power_waits.saturating_sub(b.power_waits), "ended_early": rn.power_lost, "cx": d.meta.cx, "parasites": parasites,
            "preflight_retries": rn.preflight_retries, "preflight_skips": rn.preflight_skips, "preflight_secs": round3(rn.preflight_secs), "seed": d.seed,
            "oom_uncertain": rn.oom_uncertain.get(b.oom_uncertain..).unwrap_or_default()});
+    quality["run_telemetry"] = rn.run_history[d.phase.idx()].report();
     d.record_completion(&mut quality, rn);
     quality
 }
@@ -2340,6 +2362,14 @@ fn quality_line(q: &Value) -> String {
     if let Some(b) = q["baseline_shift"].as_array() {
         let l: Vec<String> = b.iter().map(|x| format!("{} {:+.1} %", x["metric"].as_str().unwrap_or("?"), x["rel"].as_f64().unwrap_or(0.0) * 100.0)).collect();
         s.push_str(&format!("; reference level off its history: {}", l.join(", ")));
+    }
+    if let Some(n) = q["run_telemetry"]["total"].as_u64().filter(|n|*n>0) {
+        s.push_str(&format!("; telemetry: {n} probe(s), {} capped/throttled, {} low-confidence clock", q["run_telemetry"]["limited"], q["run_telemetry"]["low_clock_confidence"]));
+        if let Some(last) = q["run_telemetry"]["samples"].as_array().and_then(|v|v.last()) {
+            if let Some(ratio) = last["clock_ratio"].as_f64() { s.push_str(&format!("; last clock/reference {ratio:.2}x")); }
+            else if let Some(khz) = last["endpoint_khz"].as_f64() { s.push_str(&format!("; last endpoint clock {:.0} MHz (low confidence)",khz/1000.0)); }
+            if let Some(w) = last["package_w"].as_f64() { s.push_str(&format!("; last package {w:.1} W")); }
+        }
     }
     if q["ended_early"] == true { s.push_str("; ended early: the power source did not come back"); }
     if let (Some(c), Some(n)) = (q["checks"].as_u64().filter(|c| *c > 0), q["surprises"].as_u64()) { s.push_str(&format!("; {n} of {c} confirmation(s) SURPRISE")); }
@@ -3493,6 +3523,7 @@ fn verify_main(cal: &mut Calibration, ctx: &Ctx, name: &str, rounds: usize, with
                            "decision_ci": if lo.is_finite() && hi.is_finite() { json!([lo, hi]) } else { Value::Null },
                            "passed": complete && verification_passes(blocks, &skipped, lo, oom_events),
                            "oom_kills": {"boot": ooms[0], "preset": ooms[1], "uncertain": oom_unknown},
+                           "run_telemetry": phases.iter().map(|p|(p.name(),rn.run_history[p.idx()].report())).collect::<BTreeMap<_,_>>(),
                            "sequential": sequential.then(|| json!({"looks": looks, "decided_at": decided_at})),
                            "gains": (!others.is_empty()).then(|| others.iter().map(|(g, p)| (g.key().to_owned(), p.as_ref().map_or(Value::Null, |p| json!([round3(p.mean), round3(p.se)])))).collect::<serde_json::Map<_, _>>()),
                            "predicted": pred.map(|p| json!([p.0, round3(p.1), round3(p.2)])), "cx": ctx.cx}));

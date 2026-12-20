@@ -49,6 +49,7 @@ pub mod firewall;
 pub mod flight;
 pub mod health_history;
 pub mod bench;
+pub mod runtel;
 pub mod isolate;
 pub mod ksnap;
 pub mod legion_wmi;

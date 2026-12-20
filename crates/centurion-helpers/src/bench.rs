@@ -662,11 +662,11 @@ pub fn battery_estimates_disagree(power_w: f64, energy_w: f64) -> bool {
 /// `intel-rapl-mmio:0` is the same package again and `psys` (platform) already contains
 /// it, so summing every top-level zone counted the CPU two or three times. The counters
 /// wrap (AMD: every ~10 min at 100 W), which is corrected per zone.
-struct Rapl { zones: Vec<(std::path::PathBuf, u64)> }
+pub(crate) struct Rapl { zones: Vec<(std::path::PathBuf, u64)> }
 
 impl Rapl {
     fn new() -> Rapl { Rapl::from_dir(std::path::Path::new("/sys/class/powercap")) }
-    fn from_dir(root: &std::path::Path) -> Rapl {
+    pub(crate) fn from_dir(root: &std::path::Path) -> Rapl {
         // Some sockets expose both MSR and MMIO, others only one. Choose
         // one counter per named package, with deterministic MSR preference.
         let mut packages = std::collections::BTreeMap::new();
@@ -687,11 +687,13 @@ impl Rapl {
             (p, range)
         }).collect() }
     }
-    fn read(&self) -> Option<Vec<u64>> {
+    pub(crate) fn read(&self) -> Option<Vec<u64>> {
+        if self.zones.is_empty() { return None; }
         self.zones.iter().map(|(p, _)| std::fs::read_to_string(p.join("energy_uj")).ok()?.trim().parse().ok()).collect()
     }
     /// Joules between two readings.
-    fn joules(&self, a: &[u64], b: &[u64]) -> Option<f64> {
+    pub(crate) fn joules(&self, a: &[u64], b: &[u64]) -> Option<f64> {
+        if self.zones.is_empty() || a.len()!=self.zones.len() || b.len()!=self.zones.len(){return None;}
         let mut uj = 0u64;
         for ((x, y), (_, range)) in a.iter().zip(b).zip(&self.zones) {
             uj += if y >= x { y - x } else if *range > *x { range - x + y } else { return None };
