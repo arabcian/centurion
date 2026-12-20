@@ -582,11 +582,11 @@ fn seen_dump() {
                 for v in &fct.values {
                     let a = [(fct.key.clone(), v.clone())];
                     let truth = sc.visible(&a.to_vec());
-                    for o in 0..4 {
+                    for (o, t) in truth.iter().enumerate() {
                         let old = j.eval_diff_obj(&a, &[], o);
                         let new = j.eval_seen_obj(&a, &[], o);
                         writeln!(out, "{}", json!({"run": name, "seed": seed, "key": fct.key, "val": v, "o": o, "null": nulls.contains(&fct.key),
-                            "truth": truth[o], "old": old.map(|(m, v)| [m, v]), "new": new.map(|(m, v)| [m, v])})).unwrap();
+                            "truth": t, "old": old.map(|(m, v)| [m, v]), "new": new.map(|(m, v)| [m, v])})).unwrap();
                     }
                 }
             }
