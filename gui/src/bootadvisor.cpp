@@ -556,10 +556,14 @@ void BootAdvisor::refresh() {
         it.status->setText(st == 1 ? tr("✓ active") : st == 0 ? tr("not set") : tr("unknown"));
         it.status->setStyleSheet(QStringLiteral("color: %1;").arg(st == 1 ? theme::OK : st == 0 ? theme::MUTED : theme::WARN));
         const QSignalBlocker b(it.box);
+        // A box that was disabled (already active) or never shown starts from the suggestion; the rest keep the user's choice.
+        const bool fresh = !primed_ || !it.box->isEnabled();
+        if (st == 1) it.box->setChecked(false);
+        else if (fresh) it.box->setChecked(it.suggest);
         it.box->setEnabled(st != 1);
-        it.box->setChecked(st != 1 && it.suggest);
         it.box->setToolTip(st == 1 ? tr("Already in effect") : tr("Include in the generated text below"));
     }
+    primed_ = true;
     updateOutput();
 }
 
