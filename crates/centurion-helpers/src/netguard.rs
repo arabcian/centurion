@@ -617,6 +617,11 @@ pub fn is_wine_loader(exe: &str) -> bool { basename(exe).starts_with("wine") }
 /// wineserver creates and connects every socket of the programs it serves, so holding one says nothing about who asked.
 fn is_wine_server(exe: &str) -> bool { basename(exe).starts_with("wineserver") }
 
+fn proc_ppid(pid: i32) -> Option<i32> {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    s[s.rfind(')')? + 1..].split_whitespace().nth(1)?.parse().ok()
+}
+
 fn comm(pid: i32) -> String {
     std::fs::read_to_string(format!("/proc/{pid}/comm")).map(|s| s.trim().to_owned()).unwrap_or_default()
 }
@@ -1166,8 +1171,22 @@ impl Guard {
 
     fn wine_offender(&mut self, s: &Sock) -> Option<(i32, String)> {
         if !self.cfg.guard { return None; }
-        let pid = self.owner(s)?;
+        let pid = match self.owner(s) { Some(p) => p, None => self.wine_parent(s)? };
         Some((pid, self.offender(pid)?))
+    }
+
+    /// A native program a Wine program started (`start /unix`, a script, curl …) holding the socket: it answers
+    /// for its nearest Wine ancestor, or a program that is not whitelisted could reach the network through a
+    /// child that is not a Wine binary. (A child that detaches to init escapes this; the guard is not a sandbox.)
+    fn wine_parent(&mut self, s: &Sock) -> Option<i32> {
+        if self.wine.is_empty() { return None; }  // no Wine program running: nothing to inherit from
+        let mut p = self.socket_owner(s)?;
+        for _ in 0..32 {
+            p = proc_ppid(p)?;
+            if p <= 1 { return None; }
+            if exe_of(p).is_some_and(|e| is_wine_loader(&e) && !is_wine_server(&e)) { return Some(p); }
+        }
+        None
     }
 
     /// The listed native program holding the socket. Wine programs are left to the Wine guard and its whitelist.

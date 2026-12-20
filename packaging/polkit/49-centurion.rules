@@ -46,10 +46,10 @@
  * chosen directory, / included. Like the firmware helper it always gets
  * AUTH_ADMIN: the password every time, no keep, at every level.
  *
- * Exception: sysadmin-helper (com.centurion.sysadmin) writes system configuration
- * files (/etc/fstab, sysctl, modprobe, udev) and runtime system settings for the
- * Health tools. A silent grant would let any program running as the user rewrite
- * them, so it never gets a silent grant: AUTH_ADMIN_KEEP (password, then polkit's cache window) for a
+ * Exception: sysadmin-helper (com.centurion.sysadmin) changes runtime system settings
+ * for the Health tools (the configuration files moved to sysadmin-config-helper, below).
+ * A silent grant would let any program running as the user change them, so it never
+ * gets a silent grant: AUTH_ADMIN_KEEP (password, then polkit's cache window) for a
  * wheel/sudo admin at the machine, AUTH_ADMIN (password every time) for everyone else.
  *
  * Exception: sysadmin-config-helper (com.centurion.sysadmin.config) writes the configuration files
