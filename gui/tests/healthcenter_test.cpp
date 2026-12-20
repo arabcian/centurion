@@ -18,8 +18,10 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -566,6 +568,68 @@ int main(int argc, char **argv) {
         CHECK(hc::addMaintenance(QStringLiteral("fans"), QStringLiteral("2026-11-01"), QStringLiteral("cleaned")).isEmpty());
         CHECK(!hc::addMaintenance(QStringLiteral("rocket"), QStringLiteral("2026-11-01"), QString()).isEmpty());
         CHECK(!hc::addMaintenance(QStringLiteral("fans"), QStringLiteral("yesterday"), QString()).isEmpty());
+    }
+
+    // WK-IO: each way a store can be unreadable, on its own. Missing reads "missing" and is created;
+    // a valid empty object is accepted; 1-2 corrupt bytes, a non-object, a file over 8 MiB, a
+    // symlink (even to a valid record), a directory and a FIFO read "invalid" and are never
+    // overwritten: neither by saveStore nor by a sampler that writes through it. (A file that
+    // changes while it is read also reads "invalid" (readRecord's before/after stat), but no
+    // fixture can time that race.)
+    {
+        const QString name = QStringLiteral("wk-io");
+        const QString path = hc::storePath(name);
+        const auto state = [&] { QString st; hc::loadStore(name, &st); return st; };
+        QFile::remove(path);
+        CHECK(state() == QStringLiteral("missing"));
+        CHECK(hc::saveStore(name, QJsonObject{{"a", 1}}).isEmpty());
+        CHECK(state() == QStringLiteral("valid") && hc::loadStore(name).value(QStringLiteral("a")).toInt() == 1);
+        put(QString(), path, "{}");
+        CHECK(state() == QStringLiteral("valid") && hc::loadStore(name).isEmpty());
+        CHECK(hc::saveStore(name, QJsonObject{{"a", 2}}).isEmpty());
+        // A wrong schema is still a readable object: kept as valid, its fields read as empty.
+        put(QString(), path, R"({"samples": 5, "schema": "x"})");
+        CHECK(state() == QStringLiteral("valid") && hc::loadStore(name).value(QStringLiteral("samples")).toArray().isEmpty());
+        const QString target = tmp.path() + QStringLiteral("/wk-io-target.json");
+        put(QString(), target, R"({"a": 3})");
+        const auto unchanged = [&](const char *what, const std::function<bool()> &make) {
+            QFile::remove(path);
+            QDir(path).removeRecursively();
+            if (!make()) { std::fprintf(stderr, "wk-io %s: fixture not made\n", what); return false; }
+            const QFileInfo before(path);
+            QByteArray bytes;
+            if (before.isFile() && !before.isSymLink()) { QFile f(path); if (f.open(QIODevice::ReadOnly)) bytes = f.readAll(); }
+            const bool invalid = state() == QStringLiteral("invalid");
+            const bool refused = !hc::saveStore(name, QJsonObject{{"a", 9}}).isEmpty();
+            const QFileInfo after(path);
+            bool same = after.exists() && after.isSymLink() == before.isSymLink() && after.isDir() == before.isDir();
+            if (same && before.isFile() && !before.isSymLink()) { QFile f(path); same = f.open(QIODevice::ReadOnly) && f.readAll() == bytes; }
+            if (!invalid || !refused || !same) std::fprintf(stderr, "wk-io %s: invalid=%d refused=%d same=%d\n", what, invalid, refused, same);
+            return invalid && refused && same;
+        };
+        CHECK(unchanged("one byte", [&] { put(QString(), path, "{"); return true; }));
+        CHECK(unchanged("two bytes", [&] { put(QString(), path, "{\""); return true; }));
+        CHECK(unchanged("array", [&] { put(QString(), path, "[1, 2]"); return true; }));
+        CHECK(unchanged("oversize", [&] { QFile f(path); return f.open(QIODevice::WriteOnly) && f.resize((8 << 20) + 1); }));
+        CHECK(unchanged("symlink", [&] { return QFile::link(target, path); }));
+        CHECK(unchanged("directory", [&] { return QDir().mkpath(path); }));
+        CHECK(unchanged("fifo", [&] { return ::mkfifo(QFile::encodeName(path).constData(), 0600) == 0; }));
+        {  // the symlink's target is not written through either
+            QFile f(target);
+            CHECK(f.open(QIODevice::ReadOnly) && f.readAll() == QByteArray(R"({"a": 3})"));
+        }
+        // A sampler that writes through saveStore leaves a corrupt history byte for byte.
+        const QString rss = hc::storePath(QStringLiteral("rss-history"));
+        const QByteArray old = [&] { QFile f(rss); return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray(); }();
+        put(QString(), rss, "{\"samp");
+        CHECK(!hc::sampleProcesses(QStringLiteral("wkioboot"), now + 999999, root));
+        {
+            QFile f(rss);
+            CHECK(f.open(QIODevice::ReadOnly) && f.readAll() == QByteArray("{\"samp"));
+        }
+        if (old.isEmpty()) QFile::remove(rss); else put(QString(), rss, old);
+        QFile::remove(path);
+        QDir(path).removeRecursively();
     }
 
     // Scan findings: one boot under its 8-digit (older health.log lines) and its full form is one boot.

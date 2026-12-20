@@ -3124,6 +3124,79 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// WK-IO: every way the signature can be unreadable, each on its own. Each one falls back to a
+    /// usable backup, and reads as Damaged (never Missing, which would start a new signature) when
+    /// the backup is absent, damaged or of other hardware. A missing file reads as Missing (or as
+    /// the old file), and a valid empty object is accepted. (Root only, as above.)
+    #[test]
+    fn load_handles_each_unreadable_case_on_its_own() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        if unsafe { libc::geteuid() } != 0 { return; }
+        let d = std::env::temp_dir().join(format!("centurion-sig-io-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let ps = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let me = Fingerprint { product: "Legion".into(), cpu: "X3D".into(), ram_mib: 32000, bios: String::new() };
+        let mut good = Calibration::new(me.clone());
+        good.refs.insert("vm.a".into(), "1".into());
+        let (o, b, other) = (d.join("old.json"), d.join("s.json.bak"), d.join("other.json"));
+        std::fs::write(&other, good.to_json().to_string()).unwrap();
+
+        // ENOENT: nothing, then only the old file name.
+        let missing = d.join("none.json");
+        assert!(matches!(Calibration::load_checked_at(&ps(&missing), &ps(&o), &ps(&b), &me), Loaded::Missing));
+        std::fs::write(&o, good.to_json().to_string()).unwrap();
+        assert!(matches!(Calibration::load_checked_at(&ps(&missing), &ps(&o), &ps(&b), &me), Loaded::Ok(x) if x.refs.contains_key("vm.a")));
+        std::fs::remove_file(&o).unwrap();
+        // A valid empty object is a signature, not damage.
+        let empty = d.join("empty.json");
+        std::fs::write(&empty, "{}").unwrap();
+        assert!(matches!(Calibration::load_checked_at(&ps(&empty), &ps(&o), &ps(&b), &me), Loaded::Ok(_)));
+
+        let notdir = d.join("plain");
+        std::fs::write(&notdir, "x").unwrap();
+        type Make = Box<dyn Fn(&std::path::Path)>;
+        let cases: Vec<(&str, Make)> = vec![
+            ("one byte", Box::new(|p| std::fs::write(p, "{").unwrap())),
+            ("two bytes", Box::new(|p| std::fs::write(p, "{\"").unwrap())),
+            ("empty file", Box::new(|p| std::fs::write(p, "").unwrap())),
+            ("not an object", Box::new(|p| std::fs::write(p, "[1, 2]").unwrap())),
+            ("not utf-8", Box::new(|p| std::fs::write(p, b"{\"a\": \"\xff\xfe\"}").unwrap())),
+            ("oversize", Box::new(|p| { let f = std::fs::File::create(p).unwrap(); f.set_len(MAX_FILE + 1).unwrap(); })),
+            ("not root's", Box::new(|p| { std::fs::write(p, "{}").unwrap(); std::os::unix::fs::chown(p, Some(1000), None).unwrap(); })),
+            ("world writable", Box::new(|p| { std::fs::write(p, "{}").unwrap(); std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o666)).unwrap(); })),
+            ("symlink", Box::new({ let other = other.clone(); move |p| symlink(&other, p).unwrap() })),
+            ("fifo", Box::new(|p| { let c = std::ffi::CString::new(p.to_string_lossy().into_owned()).unwrap(); assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o644) }, 0); })),
+        ];
+        let mut n = 0;
+        for (name, make) in &cases {
+            n += 1;
+            let f = d.join(format!("case{n}.json"));
+            make(&f);
+            let load = || Calibration::load_checked_at(&ps(&f), &ps(&o), &ps(&b), &me);
+            std::fs::write(&b, good.to_json().to_string()).unwrap();
+            match load() {
+                Loaded::FromBackup(x, why) => assert!(x.refs.contains_key("vm.a") && why.contains(&format!("case{n}.json")), "{name}: {why}"),
+                _ => panic!("{name}: an unreadable file must fall back to the backup"),
+            }
+            std::fs::remove_file(&b).unwrap();
+            assert!(matches!(load(), Loaded::Damaged(_)), "{name}: no backup");
+            std::fs::write(&b, "{").unwrap();
+            assert!(matches!(load(), Loaded::Damaged(_)), "{name}: damaged backup");
+            std::fs::write(&b, Calibration::new(Fingerprint { product: "ThinkPad".into(), ..me.clone() }).to_json().to_string()).unwrap();
+            assert!(matches!(load(), Loaded::Damaged(_)), "{name}: other hardware's backup");
+            std::fs::remove_file(&b).unwrap();
+        }
+        // A lookup error other than ENOENT (ENOTDIR here; EACCES takes the same branch, but root
+        // cannot be refused): damage, not a missing signature.
+        let below = notdir.join("s.json");
+        std::fs::write(&b, good.to_json().to_string()).unwrap();
+        assert!(matches!(Calibration::load_checked_at(&ps(&below), &ps(&o), &ps(&b), &me), Loaded::FromBackup(..)));
+        std::fs::remove_file(&b).unwrap();
+        assert!(matches!(Calibration::load_checked_at(&ps(&below), &ps(&o), &ps(&b), &me), Loaded::Damaged(_)));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn a_moved_reference_recodes_rows_instead_of_dropping_them() {
         let mut c = Calibration::default();
