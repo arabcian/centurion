@@ -62,9 +62,16 @@ def f14_a_blocked_source_change_is_applied_afterwards():
     apply = body(scenes, 'void SceneEngine::applyForSource(', 'deferred_ = false;\n    const QString n')
     assert 'sourcePending_ = true' in apply.split('if (loginAfterCalibration_) return;', 1)[0]
     catch = body(scenes, 'void SceneEngine::catchUpSource()', 'void SceneEngine::runQueued()')
-    assert 'onAc()' in catch and 'applyForSource(*ac_' in catch
-    assert 'QTimer::singleShot(0, this, &SceneEngine::catchUpSource)' in scenes
-    assert 'if (timerTick) catchUpSource();' in scenes
+    assert 'onAc()' in catch and 'applyForSource(*now' in catch
+    # 48h review 8: the catch-up goes through the normal poll/debounce path, never straight from a tick.
+    assert 'candidateClock_.elapsed() < (*now ? DEBOUNCE_TO_AC_MS : DEBOUNCE_TO_BATTERY_MS)' in catch
+    assert catch.index('candidateClock_.elapsed()') < catch.index('sourcePending_ = false;\n    applyForSource')
+    assert 'QTimer::singleShot(0, this, [this] { pollPower(false); });' in scenes
+    assert 'if (timerTick) catchUpSource();' not in scenes
+    poll = body(scenes, 'void SceneEngine::pollPower(bool timerTick)', 'void SceneEngine::catchUpSource()')
+    assert 'if (sourcePending_) { candidate_.reset(); debounce_->stop(); return; }' in poll  # unreadable keeps the pending flag
+    assert 'if (*now == *ac_ && !sourcePending_)' in poll
+    assert 'if (*now == *ac_) { catchUpSource(); return; }' in poll
     assert 'if (!autoApply_) sourcePending_ = false;' in scenes          # a manual pick is not overwritten
 
 

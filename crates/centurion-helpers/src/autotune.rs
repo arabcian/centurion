@@ -3171,6 +3171,29 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn active_or_unknown_sched_ext_drops_fair_class_tuning() {
+        assert!(LIVE_KEYS.contains(&"sched.ext"));
+        let fair = |v: &Value| v["preset"]["values"].as_object().unwrap().keys().filter(|k| crate::scx::fair_key(k)).count();
+        for goal in Goal::ALL {
+            // Disabled: fair-class tuning stays possible (the live map has no sched.ext entry then).
+            let disabled = autotune_with(goal, &legion());
+            assert!(disabled["preset"]["values"].get("sched.ext").is_none(), "{goal:?}: SCX is never chosen automatically");
+            // Active, recovery / unknown scheduler: no fair-class key, no SCX suggestion, and the plan passes the conflict check.
+            for state in ["scx_lavd", "unknown"] {
+                let mut p = legion();
+                p.current.insert("sched.ext".into(), state.into());
+                let v = autotune_with(goal, &p);
+                let values = v["preset"]["values"].as_object().unwrap();
+                assert_eq!(fair(&v), 0, "{goal:?}/{state}");
+                assert!(values.get("sched.ext").is_none(), "{goal:?}/{state}");
+                assert!(crate::scx::conflict(values, true).is_none(), "{goal:?}/{state}");
+                assert!(v.to_string().contains("sched_ext active: fair-class scheduler tuning omitted."), "{goal:?}/{state}");
+            }
+        }
+        assert!(fair(&autotune_with(Goal::Gaming, &legion())) > 0, "the fixture must have fair-class decisions to drop");
+    }
+
     pub(super) fn legion() -> Profile {
         Profile {
             vendor: tune::Vendor::Amd, model: "AMD Ryzen 9 9955HX3D 16-Core Processor".into(), logical: 32, cores: 16, smt_active: true,

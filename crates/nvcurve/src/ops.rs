@@ -484,6 +484,20 @@ mod reset_tests {
     }
 
     #[test]
+    fn partial_clock_offset_reset_is_never_unsupported() {
+        // Only the dedicated "nothing could be inspected" result counts as unsupported.
+        let f = Fake { offsets: Some("NVML clock offsets Not Supported".into()), ..fake() };
+        let r = reset_everything_with(&f);
+        assert!(r.ok()); assert_eq!(status(&r, "clock_offsets"), "unsupported");
+        // A mixed result whose text mentions an unsupported P-state is still a failure.
+        let f = Fake { offsets: Some("incomplete NVML reset: P0 memory: read-back 400 MHz; P2 core: NVML error 3: Not Supported; completed: none".into()), ..fake() };
+        let r = reset_everything_with(&f);
+        assert!(!r.ok()); assert_eq!(status(&r, "clock_offsets"), "failed");
+        let f = Fake { offsets: Some("incomplete NVML reset: cannot enumerate all memory/graphics P-states: not found; completed: none".into()), ..fake() };
+        assert_eq!(status(&reset_everything_with(&f), "clock_offsets"), "failed");
+    }
+
+    #[test]
     fn ambiguous_identity_writes_nothing() {
         let f = Fake { identity: Some("two GPUs".into()), ..fake() };
         let r = reset_everything_with(&f);

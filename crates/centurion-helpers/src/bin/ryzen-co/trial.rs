@@ -365,6 +365,15 @@ mod tests {
     }
 
     #[test]
+    fn legacy_trial_without_power_mode_fails_closed() {
+        // No recorded mode: refused before any read or write (no SMU access in this test).
+        let r = restore_advanced(&Setting::Ppt(75), Some(&Setting::Ppt(70)), None);
+        assert_eq!(r["state"], "unknown");
+        assert_eq!(r["rollback_verification"], "conflict");
+        assert_eq!(r["rollback_detail"], "Legacy trial has no recorded power mode");
+    }
+
+    #[test]
     fn rollback_unreadable_never_writes() {
         let (r, writes, checks, waits) = simulate_advanced(
             vec![Err("offline".into()); 3], Some(Setting::Ppt(70)), Ok(()), Ok(()));

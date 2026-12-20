@@ -687,6 +687,21 @@ mod tests {
     }
 
     #[test]
+    fn fan_peaks_need_every_baseline_fan_at_reference_speed() {
+        // A baseline fan that never reached a valid speed makes the whole baseline unusable.
+        assert!(check_fan_peaks(&peaks(&[("a", 4000.0), ("b", 0.0)]), &peaks(&[("a", 4000.0), ("b", 4000.0)])).is_none());
+        assert!(check_fan_peaks(&peaks(&[("a", 4000.0), ("b", f64::NAN)]), &peaks(&[("a", 4000.0), ("b", 4000.0)])).is_none());
+        assert!(check_fan_peaks(&peaks(&[]), &peaks(&[])).is_none());
+        // Against a valid reference, 0 rpm now is a real 100 % drop, not "nothing comparable".
+        let c = check_fan_peaks(&peaks(&[("a", 4000.0), ("b", 4000.0)]), &peaks(&[("a", 4100.0), ("b", 0.0)])).unwrap();
+        assert!(c.warn);
+        assert!((c.drops_pct["a"] + 2.5).abs() < 1e-9 && (c.drops_pct["b"] - 100.0).abs() < 1e-9);
+        // An invalid current reading is not compared.
+        assert!(check_fan_peaks(&peaks(&[("a", 4000.0)]), &peaks(&[("a", -1.0)])).is_none());
+        assert!(check_fan_peaks(&peaks(&[("a", 4000.0)]), &peaks(&[("a", f64::NAN)])).is_none());
+    }
+
+    #[test]
     fn fan_peak_baseline_is_kept_per_key() {
         let store = json!({"ctx-a": {"t": 1, "peaks": {"a": 4000.0, "b": 3900.0}}, "old": {"t": 1, "peaks": [4000.0]}});
         assert_eq!(fan_peak_baseline(&store, "ctx-a"), PeakBaseline::Fans(peaks(&[("a", 4000.0), ("b", 3900.0)])));

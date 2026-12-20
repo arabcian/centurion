@@ -540,6 +540,23 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_offset_is_not_taken_as_another_writer() {
+        // MSR EIO or a mailbox error before the return: ownership is unknown, so nothing is written
+        // and the result is an error (recovery kept), never NotOwner (which would clear the marker).
+        let mut writes = 0;
+        let r = restore_with(-60.0, -50.0, |_| Err(OwnershipError::Unreadable("core: mailbox status 0x01".into())), |_| { writes += 1; json!({"ok": true}) });
+        assert!(r.is_err());
+        assert_eq!(writes, 0);
+        // Written, but the readback cannot be read: not verified.
+        let mut reads = 0;
+        let r = restore_with(-60.0, -50.0, |_| { reads += 1; if reads == 1 { Ok(()) } else { Err(OwnershipError::Unreadable("cache: EIO".into())) } }, |_| json!({"ok": true}));
+        assert!(r.is_err());
+        // The good value is already in force (an outside writer put it back): not ours, left as it is.
+        let r = restore_with(-60.0, -50.0, |mv| if mv == -50.0 { Ok(()) } else { Err(OwnershipError::Different("core reads -50.00 mV".into())) }, |_| panic!("no write"));
+        assert!(matches!(r, Ok(Restore::NotOwner(_))));
+    }
+
+    #[test]
     fn an_unreadable_plane_stops_the_search_instead_of_being_zeroed() {
         let planes = [("gpu", 1u64), ("uncore", 3u64)];
         let raw = |t: i64| ((t & 0x7FF) as u64) << 21;

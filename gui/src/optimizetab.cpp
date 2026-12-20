@@ -3905,7 +3905,7 @@ static bool sameVerificationValues(const QJsonObject &a, const QJsonObject &b) {
     if (a.size() != b.size()) return false;
     for (auto it = a.begin(); it != a.end(); ++it) {
         if (!b.contains(it.key())) return false;
-        const auto x = it.value(), y = b.value(it.key());
+        const QJsonValue x = it.value(), y = b.value(it.key());
         if (x == y) continue;
         if ((x.isBool() && y.isString() && y.toString() == (x.toBool() ? "1" : "0"))
             || (y.isBool() && x.isString() && x.toString() == (y.toBool() ? "1" : "0"))) continue;

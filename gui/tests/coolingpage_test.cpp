@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
@@ -111,13 +112,13 @@ int main(int argc, char **argv) {
     {
         QFile f(script);
         CHECK(f.open(QIODevice::WriteOnly));
-        QByteArray s = "#!/bin/sh\ncase \"$1\" in\n status) cat <<'EOF'\n" + QByteArray(STATUS_WARN).simplified() + "\nEOF\n ;;\n"
+        QByteArray s = "#!/bin/sh\ncase \"$1\" in\n status) [ -f \"$(dirname \"$0\")/slowstatus\" ] && sleep 0.45; cat <<'EOF'\n" + QByteArray(STATUS_WARN).simplified() + "\nEOF\n ;;\n"
             " run) echo '{\"phase\":\"cooldown\",\"total\":120}'\n"
             "      echo '{\"phase\":\"load\",\"elapsed\":60.0,\"total\":240,\"temp\":81.0,\"fan\":4100.0,\"mhz\":4100.0}'\n"
             "      sleep 1\n"
             "      echo '{\"ok\":false,\"error\":\"stopped for safety: test\"}' ; exit 1 ;;\n"
             " forget|baseline) echo '{\"ok\":true}' ;;\n"
-            " fans) echo '{\"ok\":true,\"fans\":[{\"id\":\"a\",\"rpm\":2000}]}' ;;\n"
+            " fans) if [ -f \"$(dirname \"$0\")/fans.json\" ]; then cat \"$(dirname \"$0\")/fans.json\"; else echo '{\"ok\":true,\"fans\":[{\"id\":\"a\",\"rpm\":2000}]}'; fi ;;\n"
             " fanmax) echo \"$@\" >> \"$(dirname \"$0\")/fanmax.log\"; echo '{\"ok\":true,\"baseline\":true,\"peaks\":{\"a\":2000}}' ;;\nesac\n";
         f.write(s);
         f.setPermissions(f.permissions() | QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther);
@@ -160,11 +161,12 @@ int main(int argc, char **argv) {
     {
         const QString log = dir.filePath(QStringLiteral("fanmax.log"));
         struct Fake { bool grant = true, reach = false, requested = false; } fake;
+        int maxRequests = 0;
         FanControls fc{
             [] { return QList<QPair<QString, int>>{{QStringLiteral("fan1_target"), 0}}; },
             [&] { return fake.requested && fake.reach; },
             [] { return false; },
-            [&] { if (!fake.grant) return false; fake.requested = true; return true; },
+            [&] { ++maxRequests; if (!fake.grant) return false; fake.requested = true; return true; },
             [&] { return fake.requested && fake.reach; },
             [&] { fake.requested = false; },
             [](const QString &, int) {},
@@ -200,6 +202,42 @@ int main(int argc, char **argv) {
             CHECK(f.open(QIODevice::ReadOnly));
             const QByteArray args = f.readAll();
             CHECK(args.contains("--key k1") && args.contains("--peaks-json {\"a\":2000}"));
+
+            // 48h review 1: a status reply that arrives after Cancel belongs to the stopped run. It must not
+            // start the test (no maximum request) nor touch the page.
+            const auto logSize = [&] { return QFileInfo(log).size(); };
+            const qint64 before = logSize();
+            QPushButton *fanCancel = nullptr;
+            for (QPushButton *p : fanPage.findChildren<QPushButton *>()) if (p->text() == QStringLiteral("Cancel")) fanCancel = p;
+            QFile slow(dir.filePath(QStringLiteral("slowstatus")));
+            CHECK(slow.open(QIODevice::WriteOnly)); slow.close();
+            fake = {}; fake.reach = true; maxRequests = 0;
+            QTimer::singleShot(500, [&] { if (fanCancel) fanCancel->click(); });
+            CHECK(runFanTest(10000));
+            QElapsedTimer settle; settle.start();
+            while (settle.elapsed() < 7000) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+            CHECK(maxRequests == 0 && !fake.requested);
+            CHECK(!fanPage.operationActive() && fanBtn->isEnabled());
+            CHECK(logSize() == before);
+            QFile::remove(slow.fileName());
+
+            // Maximum confirmed, then lost during the measurement: no reference.
+            fake = {}; fake.reach = true;
+            QTimer::singleShot(9000, [&] { fake.reach = false; });
+            CHECK(runFanTest(60000));
+            CHECK(waitFor([&] { QLabel *x = banner(fanPage); return x && x->text().contains(QStringLiteral("Maximum fan target was lost")); }));
+            CHECK(logSize() == before);
+
+            // The fan sensors differ from the ones the status reported: no reference.
+            QFile fansJson(dir.filePath(QStringLiteral("fans.json")));
+            CHECK(fansJson.open(QIODevice::WriteOnly));
+            fansJson.write(R"({"ok":true,"fans":[{"id":"a","rpm":2000},{"id":"b","rpm":1900}]})");
+            fansJson.close();
+            fake = {}; fake.reach = true;
+            CHECK(runFanTest(30000));
+            CHECK(waitFor([&] { QLabel *x = banner(fanPage); return x && x->text().contains(QStringLiteral("fan sensors changed")); }));
+            CHECK(logSize() == before);
+            QFile::remove(fansJson.fileName());
         }
     }
     return failures ? 1 : 0;

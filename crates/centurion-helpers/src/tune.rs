@@ -4346,6 +4346,26 @@ pub fn clean_values(values: &Map<String, Value>) -> Result<(Map<String, Value>, 
 mod tests {
     use super::*;
     #[test]
+    fn same_preset_values_matches_integer_json_and_string() {
+        let m = |v: Value| v.as_object().unwrap().clone();
+        let saved = m(json!({"vm.min_free_kbytes": 262144, "kernel.sched_schedstats": true, "thp.enabled": "madvise"}));
+        // Integer JSON and the approved string are the same value, for Int and Bool.
+        assert!(same_preset_values(&saved, &m(json!({"vm.min_free_kbytes": "262144", "kernel.sched_schedstats": "1", "thp.enabled": "madvise"}))));
+        assert!(same_preset_values(&saved, &m(json!({"vm.min_free_kbytes": " 262144 ", "kernel.sched_schedstats": 1, "thp.enabled": " madvise"}))));
+        // A different value, a missing key, an extra key: no match.
+        assert!(!same_preset_values(&saved, &m(json!({"vm.min_free_kbytes": "262145", "kernel.sched_schedstats": "1", "thp.enabled": "madvise"}))));
+        assert!(!same_preset_values(&saved, &m(json!({"vm.min_free_kbytes": 262144, "thp.enabled": "madvise"}))));
+        assert!(!same_preset_values(&saved, &m(json!({"vm.min_free_kbytes": 262144, "kernel.sched_schedstats": true, "thp.enabled": "madvise", "mm.ksm_run": "0"}))));
+        assert!(!same_preset_values(&saved, &m(json!({"vm.min_free_kbytes": 262144, "kernel.sched_schedstats": false, "thp.enabled": "madvise"}))));
+        assert!(!same_preset_values(&saved, &m(json!({"vm.min_free_kbytes": 262144, "kernel.sched_schedstats": true, "thp.enabled": "always"}))));
+        // Invalid types, out-of-range and unknown keys never match, not even themselves.
+        for bad in [json!({"vm.min_free_kbytes": [262144]}), json!({"vm.min_free_kbytes": 262144.5}), json!({"vm.min_free_kbytes": "x"}),
+                    json!({"vm.min_free_kbytes": 1}), json!({"vm.min_free_kbytes": true}), json!({"thp.enabled": 1}), json!({"no.such.key": "1"})] {
+            assert!(!same_preset_values(&m(bad.clone()), &m(bad.clone())), "{bad}");
+        }
+        assert!(same_preset_values(&Map::new(), &Map::new()));
+    }
+    #[test]
     fn storage_stamp_detects_replaced_attribute() {
         let root = std::env::temp_dir().join(format!("centurion-stamp-{}", std::process::id()));
         let dir = root.join("nvme0n1/queue");
