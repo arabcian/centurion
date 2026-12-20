@@ -32,7 +32,7 @@
 //!
 //! Custom-mode fan table (Legion 16AFR10H, via acpi_call; see centurion_helpers::fan_table):
 //!   stdin:  {"fan_table": "get"} | {"fan_table": "set", "levels": [10 x 1..10, non-decreasing]}
-//!   stdout: {"ok": true, "levels": [..], "fans": [{fan, sensor, rpm[10], temp[10]}]}
+//!   stdout: {"ok": true, "levels": [..], "fans": [{fan, sensor, rpm[10], temp[10]}], "fan_limits"?: [{id, name, min_rpm, max_rpm}]}
 //!
 //! Memory SPD (read-only, any DDR5 machine; see centurion_helpers::memory_spd):
 //!   stdin:  {"memory": "spd"} | {"memory": "all"} (SPD + live UMC timings via ryzen_smu)

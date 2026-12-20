@@ -268,6 +268,8 @@ pub fn handle(op: &str, levels: Option<&Value>) -> Value {
         Ok(lv) => {
             let mut v = json!({"ok": true, "levels": lv, "method": method});
             match fan_data() { Ok(f) => v["fans"] = json!(f), Err(e) => v["fans_error"] = json!(e) }
+            // The firmware's RPM range per fan (WQAB): the editor marks a level whose RPM lies outside it.
+            if let Some(l) = crate::legion_wmi::fan_limits() { v["fan_limits"] = json!(l); }
             v
         }
         Err((unsupported, e)) => json!({"ok": false, "unsupported": unsupported, "error": e}),

@@ -63,5 +63,6 @@ private:
     QLabel *status_;
     QPushButton *reload_, *stock_, *apply_, *assist_ = nullptr;
     QVector<FanCurveFan> fans_;
+    QMap<int, QPair<int, int>> limits_;  // fan id -> firmware {min, max} RPM (WQAB)
     QVector<int> hw_;  // what the EC holds
 };

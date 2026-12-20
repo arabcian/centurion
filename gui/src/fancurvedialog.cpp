@@ -241,6 +241,14 @@ void FanCurveDialog::takeReply(const QJsonObject &j) {
             if (fc.rpm.size() == 10 && fc.temp.size() == 10) fans_ << fc;
         }
     }
+    if (j.contains("fan_limits")) {
+        limits_.clear();
+        for (const auto &x : j.value("fan_limits").toArray()) {
+            const QJsonObject o = x.toObject();
+            const int lo = o.value("min_rpm").toInt(), hi = o.value("max_rpm").toInt();
+            if (lo > 0 && hi >= lo) limits_.insert(o.value("id").toInt(), {lo, hi});
+        }
+    }
     refreshTable();
 }
 
@@ -365,9 +373,17 @@ void FanCurveDialog::refreshTable() {
     table_->setRowCount(10);
     table_->setColumnCount(2 + fans_.size());
     QStringList hdr{"Step", "Level"};
-    for (const FanCurveFan &f : fans_) hdr << QStringLiteral("Fan %1 (sensor %2)").arg(f.id).arg(f.sensor);
+    for (const FanCurveFan &f : fans_) {
+        QString h = QStringLiteral("Fan %1 (sensor %2)").arg(f.id).arg(f.sensor);
+        if (limits_.contains(f.id)) h += QStringLiteral("\n%1–%2 RPM").arg(limits_[f.id].first).arg(limits_[f.id].second);
+        hdr << h;
+    }
     table_->setHorizontalHeaderLabels(hdr);
-    const QColor dim(theme::MUTED), changed(theme::ACCENT);
+    for (int k = 0; k < fans_.size(); ++k)
+        if (limits_.contains(fans_[k].id))
+            table_->horizontalHeaderItem(2 + k)->setToolTip("The firmware's RPM range for this fan (WMI fan limits): the EC table's "
+                                                            "lowest and highest level should stay inside it.");
+    const QColor dim(theme::MUTED), changed(theme::ACCENT), warn(theme::WARN);
     for (int s = 0; s < 10; ++s) {
         auto put = [&](int col, const QString &t, const QColor *c = nullptr) {
             auto *it = new QTableWidgetItem(t);
@@ -381,10 +397,17 @@ void FanCurveDialog::refreshTable() {
         for (int k = 0; k < fans_.size(); ++k) {
             const FanCurveFan &f = fans_[k];
             const bool never = f.temp[s] >= 127;
-            put(2 + k, QStringLiteral("%1 RPM @ %2").arg(f.rpm[lv[s] - 1])
+            const int rpm = f.rpm[lv[s] - 1];
+            const auto lim = limits_.constFind(f.id);
+            const bool outside = lim != limits_.cend() && (rpm < lim->first || rpm > lim->second);
+            put(2 + k, QStringLiteral("%1 RPM @ %2").arg(rpm)
                            .arg(never ? QStringLiteral("—") : QStringLiteral("%1 °C").arg(f.temp[s])),
-                never ? &dim : nullptr);
-            if (never) table_->item(s, 2 + k)->setToolTip("This fan's sensor never reaches this step (127 °C).");
+                outside ? &warn : never ? &dim : nullptr);
+            if (outside)
+                table_->item(s, 2 + k)->setToolTip(QStringLiteral("%1 RPM is outside the firmware's range for this fan (%2–%3 RPM): "
+                                                                  "the table data may not match this machine.")
+                                                       .arg(rpm).arg(lim->first).arg(lim->second));
+            else if (never) table_->item(s, 2 + k)->setToolTip("This fan's sensor never reaches this step (127 °C).");
         }
     }
 }

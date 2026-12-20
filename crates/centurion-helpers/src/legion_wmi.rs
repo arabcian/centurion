@@ -1634,8 +1634,10 @@ fn oc_restored() -> Option<bool> {
 // ── Read-only firmware data for Device information (16AFR10H DSDT) ─────────
 
 /// Fan limits from WMI block B642801B-… (WQAB): {u32 n, n × fan id, n × max RPM,
-/// n × min RPM}. The ids are the EC_FANS ids (1 CPU, 2 GPU, 4 PCH).
-fn fan_limits() -> Option<Vec<Value>> {
+/// n × min RPM}. The ids are the EC_FANS ids (1 CPU, 2 GPU, 4 PCH) and the fan
+/// table's fan ids. Layout read from the 16AFR10H DSDT: verified firmware only.
+pub(crate) fn fan_limits() -> Option<Vec<Value>> {
+    if !crate::machine::verified_firmware() { return None; }
     parse_fan_limits(&parse_buf(&acpi_raw_read(&format!("{}.WQAB 0x0", wmi().dev)).ok()?))
 }
 fn parse_fan_limits(b: &[u8]) -> Option<Vec<Value>> {
