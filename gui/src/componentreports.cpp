@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QMap>
 #include <QRegularExpression>
+#include <QSet>
 
 #include <algorithm>
 #include <functional>
@@ -355,12 +356,20 @@ PowerState powerState() {
         }
         s.zones << t;
     }
-    // Intel: how often each core / package hit its thermal limit since boot (one counter per logical CPU).
+    // Intel: how often each core / package hit its thermal limit since boot. Every logical CPU shows its core's
+    // counter, so SMT siblings (the same core_cpus_list) are counted once.
+    QSet<QString> coresSeen;
     for (const QString &cpu : diagsrc::dir(QStringLiteral("/sys/devices/system/cpu"), {QStringLiteral("cpu[0-9]*")})) {
         const QString base = QStringLiteral("/sys/devices/system/cpu/%1/thermal_throttle/").arg(cpu);
         const qint64 core = number(diagsrc::read(base + QStringLiteral("core_throttle_count")));
         const qint64 pkg = number(diagsrc::read(base + QStringLiteral("package_throttle_count")));
-        if (core >= 0) s.coreThrottle = std::max<qint64>(s.coreThrottle, 0) + core;
+        QString siblings = diagsrc::read(QStringLiteral("/sys/devices/system/cpu/%1/topology/core_cpus_list").arg(cpu));
+        if (siblings.isEmpty()) siblings = diagsrc::read(QStringLiteral("/sys/devices/system/cpu/%1/topology/thread_siblings_list").arg(cpu));
+        if (siblings.isEmpty()) siblings = cpu;  // topology unknown: count this CPU on its own
+        if (core >= 0 && !coresSeen.contains(siblings)) {
+            coresSeen.insert(siblings);
+            s.coreThrottle = std::max<qint64>(s.coreThrottle, 0) + core;
+        }
         if (pkg >= 0) s.packageThrottle = std::max(s.packageThrottle, pkg);  // the same counter on every CPU of a package
     }
     return s;
