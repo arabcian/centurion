@@ -82,8 +82,9 @@ fn dmi_conflict(machine_type: &str, names: &[String]) -> bool {
     let record = gaming_record(code);
     let gaming_type = record.is_some();
     // A family conflict must not select another family's keyboard polarity.
-    if let Some((series, _)) = record {
+    if let Some((series, platform)) = record {
         for name in names {
+            if gaming_platform_conflict(series, platform, name) { return true; }
             if names_cn_model(name) || (series == Series::IdeaPadGaming && name.eq_ignore_ascii_case("IdeaPad")) { continue; }
             let lower = name.to_ascii_lowercase();
             if lower.contains("thinkpad") || lower.contains("thinkbook") || lower.contains("yoga")
@@ -330,6 +331,27 @@ const MACHINE_TYPES: &[(&str, Series, &str)] = &[
 fn gaming_record(product: &str) -> Option<(Series, &'static str)> {
     let code = machine_code(product.trim());
     MACHINE_TYPES.iter().find(|r| r.0.eq_ignore_ascii_case(code)).map(|r| (r.1, r.2))
+}
+
+/// Only compare explicit, catalogued platform codes. Family-only names, unknown
+/// platform spellings and regional aliases are not proof of a different machine.
+/// A shortened suffix (e.g. Y540-15IRH vs Y540-15IRH-PG0) may be an alias;
+/// reject that case only when the explicit series is also catalogued as different.
+fn gaming_platform_conflict(expected_series: Series, expected_platform: &str, name: &str) -> bool {
+    if names_cn_model(name) { return false; }
+    let upper = name.to_ascii_uppercase();
+    let expected = expected_platform.to_ascii_uppercase();
+    let observed_series = series_of(name, "");
+    upper.split(|c: char| !c.is_ascii_alphanumeric() && c != '-').any(|word| {
+        if !names_family(name) && upper.trim() != word { return false; }
+        if !MACHINE_TYPES.iter().any(|r| r.2.eq_ignore_ascii_case(word)) { return false; }
+        let definite_series_conflict = expected_series != Series::LegionLegacy
+            && observed_series != Series::LegionLegacy && observed_series != Series::Unknown
+            && observed_series != expected_series
+            && MACHINE_TYPES.iter().any(|r| r.1 == observed_series && r.2.eq_ignore_ascii_case(word));
+        let different_platform = !word.starts_with(&expected) && !expected.starts_with(word);
+        different_platform || definite_series_conflict
+    })
 }
 
 fn missing_name(name: &str) -> bool {
@@ -947,6 +969,50 @@ mod llt_handoff_tests {
             for name in ["Legion 5 15IRX10", "LOQ 15IRH8", "IdeaPad Gaming 3 15ACH6", "ThinkPad X1 Carbon Gen 11", "Y9000P IAX10"] {
                 assert!(!writable(&dmi("LENOVO", mt, name, "")), "{mt} + {name}");
             }
+        }
+    }
+
+    #[test]
+    fn confirmed_gaming_platform_conflicts_leave_inventory_only() {
+        let full = "Legion Pro 7 16AFR10H";
+        for (mt, name) in [
+            ("83RU", "Legion 5 15ARH05H"),
+            ("83ructo1ww", "legion 5 15arh05h"),
+            ("83RU", "Legion Pro 7 16IRX9H"),
+            ("83RU", "Legion Pro 5 16AFR10"),
+            ("83KY", "Legion 5 16IAX10"), // same platform code, catalogued different series
+            ("83RU", "15ARH05H"),
+        ] {
+            for (v, f) in [(name, "Legion"), ("Legion", name)] {
+                let d = dmi("LENOVO", mt, v, f);
+                assert!(check_at(&d.0).is_ok(), "{mt} {v}/{f}: inventory");
+                assert!(!known_at(&d.0), "{mt} {v}/{f}: writes");
+            }
+        }
+        let d = dmi("LENOVO", "83RU", full, "Legion 5 15ARH05H");
+        assert!(!mapped_83ru_at(&d.0));
+        let d = dmi("LENOVO", "83RU", "Legion 5 15ARH05H", full);
+        assert!(!mapped_83ru_at(&d.0));
+    }
+
+    #[test]
+    fn gaming_platform_aliases_and_catalog_are_preserved() {
+        for &(mt, series, platform) in MACHINE_TYPES {
+            let marketing = format!("{} {platform}", series.name());
+            assert!(!dmi_conflict(mt, &[marketing, series.name().into()]), "{mt}");
+            assert!(!dmi_conflict(mt, &[platform.into(), "Not Specified".into()]), "{mt}");
+        }
+        for (mt, v, f) in [
+            ("83RU", "Legion Pro 7 16AFR10H", "Legion"),
+            ("83RU", "Legion Pro 7", "Not Specified"),
+            ("83RU", "Legion Pro 7 16AFR10HX", ""),
+            ("83RU", "R9000K", ""),
+            ("81SY", "Legion Y540-15IRH", ""),
+            ("82RF", "Legion 5 Pro 16IAH7H", "Legion"),
+            ("83KY", "Legion 7 16IAX10", "Legion 7"),
+            ("83RU", "", ""),
+        ] {
+            assert!(writable(&dmi("LENOVO", mt, v, f)), "{mt} {v}/{f}");
         }
     }
 

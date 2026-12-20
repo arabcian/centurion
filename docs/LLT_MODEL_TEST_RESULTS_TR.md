@@ -85,7 +85,15 @@ alt kümesi ve seriler eşleşiyor. Spectrum 24 bölge ve tuş başına listeler
 | P2 özellik değerlendirmesi (profil, fan, pil, GPU, klavye, ekran) | Fiziksel cihaz yok. Durum: belirsiz. |
 | `lpm-collect.sh --share` çıktıları ve HID kimlikleri | Cihaz başına toplanmalı. Hiçbiri yok. |
 | Lenovo Slim serisi Fn Lock kutbu | `fn_lock_inverted` Yoga/ThinkBook/IdeaPad'i ters kabul ediyor, `LenovoSlim` (83D8) normal. Cihazla doğrulanmalı. |
-| Aynı oyun ailesinde alt seri çelişkisi | `83RU` + `Legion 5 15ARH05H` adı çelişki sayılmıyor: seri tipten (Legion Pro 7), nesil addan (5) geliyor. Yalnız ailelerarası çelişki yazmayı kapatıyor (`82XV` + `Legion LOQ 15IRH8` kapalı). |
+| Aynı oyun ailesinde alt seri çelişkisi | Kaynak düzeltildi: katalogda kesin tanınan çelişkili platform kodu veya aynı platformda katalogla doğrulanabilen farklı seri yazmayı engeller; genel adlar, bölgesel adlar ve belirsiz kısaltmalar korunur. Fiziksel cihazda doğrulama bekliyor. |
 | Legion ailesi adı taşıyan LOQ/IdeaPad Gaming DMI kayıtları | Gerçek cihazda ad `Legion` içeriyorsa yazma kapanır. Örnek DMI ile doğrulanmalı. |
 | LLT ZIP karşılaştırması | ZIP erişilemedi. Erişildiğinde iki dosya dev `20af9c85` ile karşılaştırılmalı. |
 | Devirdeki GUI komutu | `-DBUILD_TESTING=ON` yerine `-DCENTURION_BUILD_TESTS=ON` yazılmalı. |
+
+## 20 Aralık 2026 — DMI çelişki düzeltmesi
+
+`machine.rs` bilinen oyun cihazı tipiyle `product_version`/`product_family` içindeki katalogda tanınan platform ve seri çelişkilerini kontrol ediyor. 83RU + Legion 5 15ARH05H (iki DMI alanında da), 83RU + başka nesil, paylaşılan platform kodunda farklı seri ve 83RU BIOS/OC izin kontrolü için fixture eklendi. Kısaltılmış veya bilinmeyen platformlar ve genel/bölgesel adlar tek başına çelişki kanıtı sayılmıyor. 135 katalog kimliği için mevcut testler korunuyor.
+
+- İzole `machine.rs` Rust testleri (gerçek SMU yerine stub): 28/28 geçti. Yeni kontrol çıkarıldığında hedefli test başarısız oldu.
+- LLT model senkronizasyonu: 5/5 geçti.
+- Tam workspace/GUI ve fiziksel test yapılmadı. İzole Clippy'de iki mevcut `unnecessary_map_or` uyarısı var; bu uyarı hariç yeni lint hatası görülmedi.
