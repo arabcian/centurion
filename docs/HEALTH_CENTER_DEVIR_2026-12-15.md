@@ -1,58 +1,77 @@
 # Health Center — devir raporu ve kalan eksikler
 
 **Hedef:** `arabcian/centurion` / `experimental`.  
-**Tarih:** 15 Aralık 2026.  
+**İlk sürüm:** 15 Aralık 2026 (`33d2560`). **Güncelleme:** 20 Aralık 2026, `experimental` @ `3e79be6`.  
 **Kaynak belge:** "Centurion Health Center geliştirme önerileri" (`experimental` @ `e604b09`): 55 özellik ve B1–B10 kod bulguları.  
-**Özellik belgesi:** [HEALTH_CENTER_FEATURES.md](HEALTH_CENTER_FEATURES.md).
+**Güncel özellik belgesi:** [HEALTH_CENTER_FEATURES.md](HEALTH_CENTER_FEATURES.md). **Arayüz testi:** [HEALTH_CENTER_UI_TEST_RESULTS_TR.md](HEALTH_CENTER_UI_TEST_RESULTS_TR.md).
 
 ## 1. Durum
 
-| Commit | İçerik |
-| --- | --- |
-| `6c1406d` | 55 maddenin karşılığı: 50 HC raporu ve 5 arayüz davranışı (HC08, HC48, HC49, HC50, HC54). Ayrıca B1–B10 düzeltmeleri, arka plan örnekleyici, Türkçe çeviriler, belge ve CHANGELOG. |
-| `c944786` | Derin taramada bulunan hatalar: boot kimliği karışması, eşzamanlı kayıt kaybı, HC04/05/12/22/40/43/47/55 ve örnekleyici. 9 regresyon kontrolü. |
-| `881f976` | Açık kalan dört inceleme maddesi: HC17 power-profiles-daemon Bilgi düzeyinde, HC42 tek aykırı okuma, HC10 dilden bağımsız kayıt, HC28 MCE çift sayımı. |
+### Commit'ler
 
-Üç commit de `experimental` dalında; `claude/keen-brahmagupta-axjdce` dalı da aynı noktada.
+| Commit | Tarih | İçerik |
+| --- | --- | --- |
+| `6c1406d` | 12-15 | 55 maddenin karşılığı: 50 HC raporu ve 5 arayüz davranışı (HC08, HC48, HC49, HC50, HC54). Ayrıca B1–B10 düzeltmeleri, arka plan örnekleyici ve Türkçe çeviriler. |
+| `c944786` | 12-15 | Derin taramada bulunan hatalar: boot kimliği karışması, eşzamanlı kayıt kaybı, HC04/05/12/22/40/43/47/55 ve örnekleyici. |
+| `881f976` | 12-15 | HC17 power-profiles-daemon Bilgi düzeyinde, HC42 tek aykırı okuma, HC10 dilden bağımsız kayıt, HC28 MCE çift sayımı. |
+| `33d2560` | 12-15 | Bu raporun ilk sürümü. |
+| `53f4a2f` | 12-15 | Basınç, IRQ, profil ve dosya sistemi geçmişi boot guard zamanlayıcısında. HC43 USB/Thunderbolt gruplaması, HC34 PipeWire hata artışı, HC21 kullanıcı alanı OOM, HC17 systemd/OpenRC servis durumu, HC39/HC41 ortam sensörü. |
+| `ff54f36` | 12-15 | Geçmiş okumaları yalnız gerektiğinde. |
+| `de7e2a7` | 12-15 | HC23 PID yeniden kullanımı testleri ve `gui/tests/live/` dGPU çalıştırıcısı. |
+| `54b9ea3` | 12-15 | `centurion-health-collector`: HC23 süreç belleği pencere kapalıyken de örnekleniyor. |
+| `0297f08` | 12-16 | Basınç tazeliği (en yeni satır 30 s) ve uyku anlık görüntüsü GUI iş parçacığı dışında. |
+| `0f9f5f3`, `beaedff` | 12-17 | Basınç için hızlı tazelik yolu ve testleri, sınırlı açılış geçmişi temizliği. |
+| `5d52f93` | 12-18 | Health arayüzünün sadeleştirilmesi (bkz. bölüm 2) ve Claude arayüz test devri. |
+| `df27bbe`, `ac52a5b` | 12-18, 12-19 | HC18: adaptördeyken pil düşüşleri, tarih düzeltmesi, eksik ve bozuk `battery.json` ayrımı. |
+| `98a6bee` | 12-18 | Health Center komutları Konsol'da izleniyor. |
 
-**Bu ortamda doğrulananlar (Debug derleme, Linux konteyner):**
-- Derleme uyarısız.
-- `centurion-healthcenter-test` geçiyor.
-- `ctest` (`QT_QPA_PLATFORM=offscreen`): 137 testten 117'si geçiyor. Başarısız 20 test simulation-visual; `e604b09`'da da aynı 20 test başarısız.
-- `cargo test --lib`: 620 geçti, 4 yok sayıldı. Bu test `6c1406d`'de çalıştırıldı; Rust kodu o commit'ten sonra değişmedi.
-- `healthcenter` çeviri bağlamında çevrilmemiş metin yok.
+### Bu güncellemede doğrulananlar
 
-**Bu ortamda yapılmayanlar:**
+`experimental` @ `3e79be6`, Debug derleme, Linux bulut konteyneri, gerçek donanım yok.
+
+- Derleme: yalnız `centurion-healthcenter-test` hedefi derlendi, uyarı yok. Tam GUI derlemesi bu konteynerde çok yavaş olduğu için yarıda durduruldu.
+- `centurion-healthcenter-test`: tüm kontroller geçti. Basınç tazeliği hızlı yolu 445 durumda tam taramayla aynı sonucu verdi.
+- Tam `ctest` bu güncellemede çalıştırılmadı. Son kayıtlı sonuç 18 Aralık arayüz testindeki düzeltmeden sonra 144/144 (RelWithDebInfo).
+- CI'daki 47 Python kontrolü: 47'si geçti.
+- `cargo test --workspace --locked`: başarısız test yok, 11 test yok sayıldı.
+- Çeviri (`lupdate` geçici bir kopyada): `healthcenter` bağlamında 4 metin çevrilmemiş. Dördü de `ac52a5b` ile gelen HC18 metinleri (`gui/src/healthcenter_power.cpp:497–501`): `battery.json` okunamadı / henüz pil geçmişi yok iletileri ve açıklamaları.
+
+**Yapılmayanlar:**
+- `cargo clippy` ve `cargo-deny`.
 - Release, PGO veya sanitizer derlemesi.
-- CI.
-- Gerçek donanımda çalıştırma: raporlar yalnızca test fikstürleriyle sınandı.
+- Gerçek donanımda ve gerçek masaüstü oturumunda çalıştırma.
 
 ## 2. Verilen kararlar
 
-- **Arayüz yerleşimi:** Kaynak belgedeki "Overview" ve "System Tools" ayrı bölüm olarak yapılmadı. Kullanıcı mevcut düzenin kalmasına karar verdi (15 Aralık 2026). Kontroller Sağlık → Araştırmalar altında Olaylar, Tanılama, Donanım Sağlığı, Güç ve Uyku, Geçmiş ve Bakım başlıklarında duruyor. Genel Bakış'ta tek satırlık kapsam özeti var; sistem araçları kendi sayfalarında. Bunu yeniden açmayın.
-- **`origin/codex/verify-calibration-handover`:** Bu dalın `774103c` ve `a0e2ebc` commit'leri (CI'ı yalnızca Autotune işiyle değiştiriyorlar) kullanıcı kararıyla `experimental`'a alınmadı.
+- **Arayüz yerleşimi:**
+  - 15 Aralık'ta kaynak belgedeki "Overview" ve "System Tools" bölümlerinin ayrı sayfa yapılmamasına, mevcut düzenin kalmasına karar verildi.
+  - 18 Aralık'ta `5d52f93` Health arayüzünü yeniden düzenledi. Güncel yerleşim: **Sistem özeti**, dört sekmeli **Tanılama** (Adım adım tanılama, Bu açılış, Canlı ölçümler, Açılış geçmişi), **Olaylar ve uyarılar** ve aranabilir **Sistem araçları** kataloğu.
+  - HC raporları Tanılama → Adım adım tanılama altında, altı grupta duruyor. Ayrıntılar [HEALTH_CENTER_FEATURES.md](HEALTH_CENTER_FEATURES.md) içinde.
+- **`origin/codex/verify-calibration-handover`:** Bu dalın `774103c` ve `a0e2ebc` commit'leri (CI'ı yalnız Autotune işiyle değiştiriyorlar) kullanıcı kararıyla `experimental`'a alınmadı.
 
 ## 3. Öncelik 1 — gerçek donanımda doğrulanacaklar
 
-Aşağıdaki varsayımlar yalnızca fikstürle sınandı. Biri tutmazsa ilgili rapor "okunamadı" ya da boş sonuç verir. Yanlış bir "sorun yok" vermemesi gerekir; bu da ayrıca kontrol edilmeli.
+Hiçbir rapor gerçek bir cihazda çalıştırılmadı. Aşağıdaki varsayımlar yalnızca fikstürle sınandı. Biri tutmazsa ilgili rapor "okunamadı" ya da boş sonuç vermeli, yanlış bir "sorun yok" vermemeli; bu da ayrıca kontrol edilmeli.
 
 | Konu | Varsayım | Kod |
 | --- | --- | --- |
-| HC30 Wayland / görüntü | `kscreen-doctor -j` çıktısındaki `outputs[]` alanları (HDR, VRR, mod) | `gui/src/healthcenter_system.cpp:590` |
-| HC34 ses XRUN | `pw-top -b` iki blok basar, son blok alınır; sütunlar `S ID QUANT RATE WAIT BUSY W/Q B/Q ERR FORMAT NAME` | `gui/src/healthcenter_system.cpp:776` |
-| HC10 güç limitleri | Lenovo, ASUS ve Dell `firmware-attributes` adları (`ppt_pl1_spl`, `ppt_pl2_sppt` …) | `gui/src/healthcenter.cpp:491` |
-| HC18 adaptör | `/sys/class/typec/portN/power_operation_mode` ve `power_role` | `gui/src/healthcenter_power.cpp:458` |
-| HC17 çakışmalar | TLP, `/run/tlp/last_pwr` dosyası varsa etkin sayılır | `gui/src/healthcenter_power.cpp:382` |
-| HC40 fan tepkisi | hwmon `fan*_target` (çoğu dizüstü bunu sunmaz) | `gui/src/healthcenter_power.cpp:588` |
-| HC13 / HC43 uyku | logind `PrepareForSleep` sinyali ve uyku öncesi/sonrası örnek | `gui/src/healthsampler.cpp:121` |
-| B2 / B3 kernel taraması | 300 olay üzeri sayfalama, sıra boşluğu ve `EPIPE` sayımı gerçek `/dev/kmsg` ile | `crates/centurion-helpers/src/health.rs:242` |
-| Uyuyan dGPU | Hiçbir kontrol NVIDIA dGPU'yu uyandırmamalı | Çalışma zamanında doğrulanmalı (`runtime_status` önce/sonra) |
+| Uyuyan dGPU | Hiçbir kontrol NVIDIA dGPU'yu uyandırmamalı | `gui/tests/live/` her raporu tek tek çalıştırır, `runtime_status` ve `runtime_active_time` değerlerini izler |
+| HC30 Wayland / görüntü | `kscreen-doctor -j` çıktısındaki `outputs[]` alanları. Bir NVIDIA GPU uyanık değilse komut hiç çalıştırılmıyor; hibrit dizüstünde HDR/VRR durumu çoğu zaman "bilinmiyor" kalır | `gui/src/healthcenter_system.cpp:63`, `:717` |
+| HC34 ses | `pw-top -b -n 2` son bloğu; sütun düzeni | `gui/src/healthcenter_system.cpp:75`, `:1005` |
+| HC10 güç limitleri | Lenovo, ASUS ve Dell `firmware-attributes` adları (`ppt_pl1_spl`, `ppt_pl2_sppt` …) | `gui/src/healthcenter.cpp:547` |
+| HC18 adaptör | `/sys/class/typec/portN` alanları ve Pil sayfasının `battery.json` kaydı | `gui/src/healthcenter_power.cpp:483` |
+| HC43 uyku | `centurion-sleep-log` kancasının USB/Thunderbolt envanteri ve logind `PrepareForSleep` | `packaging/sleep/centurion-sleep-log`, `gui/src/healthsampler.cpp:153` |
+| HC17 çakışmalar | systemd/OpenRC servis durumu; servis durumu yoksa `/run/tlp/last_pwr` | `gui/src/healthcenter_power.cpp:416` |
+| HC40 fan tepkisi | hwmon `fan*_target` (çoğu dizüstü bunu sunmaz) | `gui/src/healthcenter_power.cpp:634` |
+| HC23 | `centurion-health-collector`'ın XDG autostart ile oturumda başlaması ve pencereyle kilitli ortak yazma | `gui/data/centurion-health-collector.desktop` |
+| B2 / B3 kernel taraması | 300 olay üzeri sayfalama, sıra boşluğu ve `EPIPE` sayımı gerçek `/dev/kmsg` ile | `crates/centurion-helpers/src/health.rs:251` |
 
-**Önerilen doğrulama:** NVIDIA dGPU'lu bir dizüstünde (Gentoo/KDE, OpenRC ve systemd) aşağıdakileri yapın:
-1. 50 raporu tek tek açın.
-2. Her raporda dGPU'nun `runtime_status` değerinin `suspended` kaldığını kontrol edin.
-3. Bir uyku/uyanma döngüsünden sonra HC13 ve HC43'ü okuyun.
-4. Adaptörü takıp çıkarın, sonra HC18'i okuyun.
+**Önerilen doğrulama (NVIDIA dGPU'lu Legion, Gentoo/KDE, OpenRC ve systemd):**
+1. `gui/tests/live/` çalıştırıcısıyla 50 raporu tek tek çalıştırın. dGPU'nun her raporda `suspended` kaldığını kontrol edin.
+2. Bir uyku/uyanma döngüsünden sonra HC13 ve HC43'ü okuyun.
+3. Adaptörü takıp çıkarın, sonra HC18'i okuyun.
+4. Gerçek oturumda HC30 (dGPU uyanıkken) ve HC34'ü okuyun.
+5. [HEALTH_CENTER_UI_TEST_RESULTS_TR.md](HEALTH_CENTER_UI_TEST_RESULTS_TR.md) içinde Engelli kalan 07 ve 11–16 satırlarını gerçek cihazda, health-reader ve pkexec ile tekrarlayın.
 
 ## 4. Kaynak belgeye göre kısmi kalan maddeler
 
@@ -68,43 +87,74 @@ Belgenin ilkeleri dGPU'nun uyandırılmamasını ve salt okunur, yerel çalışm
 | 16 CPU etkin frekans | APERF/MPERF ile etkin frekans | MSR için root gerekir; sürücünün bildirdiği frekans kullanılıyor |
 | 19 Sürücü bileşenleri | NVML sürümü çağrıyla okunmuyor | dGPU'yu uyandırır; kütüphane sürümü kullanılıyor |
 | 28 Bellek bağlamı | RAM hızı ve zamanlamaları | SMBIOS tabloları yalnızca root ile okunuyor |
+| 30 Wayland / görüntü | dGPU uyurken oturumun HDR/VRR durumu | `kscreen-doctor` dGPU'yu uyandırabileceği için çalıştırılmıyor |
 
 Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kararıdır: ayrıcalıklı okuma, dGPU uyanık değilken atlama ve kullanıcı onayı gerekir.
 
-### 4b. Geliştirilebilecek açıklar
+### 4b. İlk sürümden sonra kapatılanlar
 
-| Madde | Belgenin istediği | Şimdiki durum | Öneri |
-| --- | --- | --- | --- |
-| 43 Uyku tüketimi | Bağlı cihazlara göre gruplama | Uyku günlüğünde bağlı cihaz listesi yok; gruplama mod, dGPU, süre ve kernel ile | Uyku öncesi USB/Thunderbolt cihaz kimliklerini uyku kaydına ekle |
-| 34 Ses kesintisi | XRUN artışlarını zaman içinde eşleştirmek | XRUN sayaçları tek seferde okunuyor (düğüm başlangıcından beri toplam) | Örnekleyiciye düşük sıklıkta XRUN farkı ekle |
-| 21 OOM kapsamı | Tüm OOM olayları | systemd-oomd ve earlyoom öldürmeleri gösterilmiyor (journal'da, kernel günlüğünde değil) | journal okunabiliyorsa ekle; OpenRC'de earlyoom günlüğü |
-| 20 / 33 / 23 / 26 baskı, IRQ, sızıntı, doluluk | Uzun dönemli zaman çizelgesi | Örnekleyici yalnızca GUI açıkken çalışıyor; baskı halkası 1 saat | Örneklemeyi helper / boot-guard tarafına taşımak (ortak zamanlayıcı ilkesi) |
-| 39 / 41 soğutma ve termal direnç | Karşılaştırılabilir koşullar | Oda sıcaklığı ölçülmüyor; CPU sıcaklığı mutlak kullanılıyor | Benzer hava dönemleri uyarısı var; bir ortam sensörü varsa kullan |
-| 40 Fan tepkisi | Hedef ve gerçek RPM farkı | `fan*_target` yoksa yalnızca gerçek RPM | Lenovo/ASUS EC hedefini sunan sürücülerde ekle |
-| 17 Çakışmalar | Tüm güç yöneticileri | Süreç adıyla tanıma; farklı adla çalışan yönetici görülmüyor | Servis yöneticisi durumu (systemd/OpenRC) ile tamamla |
-| 1 İlişkilendirme | Güç profili değişiklikleri | Yalnızca örnekleyici çalışırken görünüyor | 20 / 33 satırındaki örnekleyici taşımasıyla birlikte çözülür |
+| Madde | Ne yapıldı | Commit |
+| --- | --- | --- |
+| 43 Uyku tüketimi | Uyku öncesi USB/Thunderbolt envanterine göre gruplama (eski kayıtlar cihaz gruplarına girmez) | `53f4a2f` |
+| 34 Ses kesintisi | PipeWire beş dakikada bir örnekleniyor; hata artışları CPU baskısı ve USB ses günlüğüyle yan yana | `53f4a2f` |
+| 21 OOM kapsamı | systemd-oomd ve earlyoom kayıtları (journal, earlyoom/syslog) | `53f4a2f` |
+| 17 Çakışmalar | systemd/OpenRC servis durumu | `53f4a2f` |
+| 20 / 33 / 26 / 1 | Basınç, IRQ, platform profili ve dosya sistemi örnekleri boot guard'da; pencere kapalıyken de sürüyor; basınç altı saat | `53f4a2f` |
+| 23 Sızıntı şüphesi | `centurion-health-collector` pencere kapalıyken de örnekliyor | `54b9ea3` |
+| 39 / 41 Soğutma ve termal direnç | Etiketli bir hwmon ortam/giriş sensörü varsa eşli örneklerle düzeltme | `53f4a2f` |
+| 18 Adaptör kararlılığı | Adaptördeyken pil düşüşleri USB-C olayı olmadan da raporlanıyor | `df27bbe`, `ac52a5b` |
 
-## 5. Health Center dışında, önceden var olan açıklar
+### 4c. Hâlâ açık olanlar
 
-Bunlar bu işte değiştirilmedi; `e604b09`'da da vardı.
-- **simulation-visual:** 20 test başarısız (bkz. [GUI-SIMULATION-VISUAL-TESTS.md](GUI-SIMULATION-VISUAL-TESTS.md)).
-- **Çevrilmemiş Türkçe metinler (`lupdate` sayımı):**
+| Madde | Şimdiki durum | Öneri |
+| --- | --- | --- |
+| 34 Ses kesintisi | PipeWire yalnız pencere açıkken örnekleniyor | Kullanıcı oturumundaki toplayıcıya taşınabilir (`centurion-health-collector`) |
+| 10 Etkin güç limitleri | Limit değişiklikleri yalnız Centurion çalışırken kaydediliyor | Boot guard örneğine eklenebilir |
+| 40 Fan tepkisi | `fan*_target` yoksa yalnız gerçek RPM | Lenovo/ASUS EC hedefini sunan sürücülerde eklenebilir |
+| 39 / 41 Soğutma | Ortam sensörü olmayan cihazda CPU sıcaklığı mutlak kullanılıyor | Donanım sınırı; rapor bunu söylüyor |
+| 21 OOM kapsamı | Yalnız okunabilen son journal kayıtları ve earlyoom iletileri | Gerçek cihazda kapsamı kontrol edin |
+| 18 Çeviri | 4 HC18 metni Türkçeye çevrilmemiş (bölüm 1) | `gui/i18n/centurion_tr.ts`, `healthcenter` bağlamı |
+
+## 5. Arayüz testi ve incelemelerden açık kalanlar
+
+[HEALTH_CENTER_UI_TEST_RESULTS_TR.md](HEALTH_CENTER_UI_TEST_RESULTS_TR.md) (18 Aralık, `5d52f93`, offscreen ve taklit kaynaklarla) ve [review-ecfc8ec/RAPOR.md](../review-ecfc8ec/RAPOR.md):
+
+- **Engelli satırlar:** 07 (Bu açılış), 11 (ön ayarlar, HC45/HC47), 12 (olay defteri), 13 (açılış geçmişi), 14 (ayrıcalıklı ek işlemler), 15 (gerçek oturum ve HiDPI), 16 (eski sürümle karşılaştırma). Hepsi health-reader, pkexec veya gerçek oturum istiyor.
+- **Karar bekleyen:** Sistem araçları kataloğunda seçili kategori yeniden başlatmada "Tüm kategoriler"e dönüyor (10). Kabul ölçütündeki "korunur" kalıcılık anlamına geliyorsa düzeltilmeli.
+- **Gözlemler:**
+  - Son kullanılan araçlar kullanım sırasına göre değil, kategori sırasına göre listeleniyor (10).
+  - Eski sonuç yalnız Sistem özeti başlığında işaretleniyor, kartlarda belirtilmiyor (03).
+  - Belirti raporunun geç gelen yanıtı denenmedi (06).
+- **Örnekleyici:**
+  - `healthsampler.cpp` içindeki disk, AER ve sürücü bağlama yolları için test yapısı yok.
+  - Saat geri alındığında, geleceğe tarihli eski AER girişleri temizlikte silinebilir; temizlik yalnız 30'dan fazla giriş olduğunda çalışıyor.
+- **Sağlık ölçümleri:** 1 MiB stdout sınırı kodda var. Büyük çıktı üreten bir araçla bellek kullanımı ölçülmedi.
+
+## 6. Health Center dışında açık olanlar
+
+- **Çevrilmemiş Türkçe metinler (`lupdate`, `3e79be6`):** toplam 424. Bunların 4'ü Health Center'da; kalan 420'nin bağlamlara dağılımı:
 
   | Bağlam | Metin |
   | --- | --- |
-  | `testingmodel` | 157 |
-  | `diagnostichistoryview` | 91 |
-  | `batterypage` | 4 |
-  | `reactivelighting` | 4 |
-  | `quickpanel` | 1 |
-  | `screenportal` | 1 |
+  | `Text` | 144 |
+  | `diagnostichistory` | 84 |
+  | `ScenesTab` | 72 |
+  | `SceneEngine` | 57 |
+  | `CoSearchDialog` | 11 |
+  | `ReactiveLighting` | 9 |
+  | `MemoryDialog` | 8 |
+  | Diğerleri | 35 |
 
-## 6. Önerilen sıra
+  `translation_tr_test.py` geçiyor; bu test `.ts` dosyasındaki girdileri denetliyor, kaynakta olup `.ts`'e hiç eklenmemiş metinleri saymıyor.
+- **simulation-visual:** 15 Aralık'ta bu konteynerde 20 test başarısızdı; aynı 20 test `e604b09`'da da başarısızdı. 18 Aralık arayüz testinde CTest 144/144 geçti. Bu güncellemede yeniden denenmedi.
 
-1. Bölüm 3'teki donanım doğrulaması. Önce dGPU'nun uyanmadığı ve HC30/HC34 çıktı biçimleri.
-2. HC43'e bağlı cihaz kimlikleri (belgede açıkça istenen tek eksik gruplama).
-3. Örneklemenin GUI'den bağımsız çalışması (20, 23, 26, 33 ve 1'i birlikte iyileştirir).
-4. HC34 XRUN eğilimi ve HC21 oomd/earlyoom.
-5. Release derlemesi ve CI'da `centurion-healthcenter-test`.
+## 7. Önerilen sıra
 
-Yeni çeviri metinleri `gui/i18n/centurion_tr.ts` içine `healthcenter` bağlamında eklenmeli. `lupdate` (`/usr/lib/qt6/bin/lupdate`) asıl dosyada çalıştırılmamalı; sonucu geçici bir kopyada kontrol edilmeli.
+1. Bölüm 3'teki donanım doğrulaması. Önce `gui/tests/live/` ile dGPU'nun uyanmadığı, sonra HC13/HC43/HC18 ve gerçek oturumda HC30/HC34.
+2. 4 HC18 metninin Türkçe çevirisi.
+3. Arayüz testinde Engelli kalan satırlar (07, 11–16) gerçek cihazda.
+4. Katalog kategorisinin kalıcılığı kararı.
+5. HC34 PipeWire ve HC10 limit değişikliklerinin pencere kapalıyken de kaydı.
+6. Örnekleyicinin disk, AER ve sürücü yolları için test yapısı.
+
+Yeni çeviri metinleri `gui/i18n/centurion_tr.ts` içine ilgili bağlamda eklenmeli. `lupdate` (`/usr/lib/qt6/bin/lupdate`) asıl dosyada çalıştırılmamalı; sonucu geçici bir kopyada kontrol edilmeli.
