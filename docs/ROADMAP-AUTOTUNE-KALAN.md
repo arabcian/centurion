@@ -84,7 +84,7 @@ nereden başlanacağı, nelere dikkat edileceği ve hangi kararın beklendiği v
 
 ## Açık bulgular (madde dışı, bilinmesi gereken)
 
-- **A3 kalanı:** 3σ gerçek etkilerin yalnızca %79'u "seen" (hedef ≥ %90). Hiçbir eşikle düzelmiyor; kaçanlar modelin büzdüğü
+- **A3 önceki bulgusu:** 3σ gerçek etkilerin yalnızca %79'u "seen" (hedef ≥ %90). Kaçanlar modelin büzdüğü
   etkiler (ör. gerçek −0.086, posterior −0.035 ± 0.021). Model tarafı (heredity / screening / prior ölçeği) incelemesi gerekir.
   Ölçüm: `cargo test --release -p centurion-helpers --bin centurion-calibrate seen_test_rates -- --ignored --nocapture`.
 - **Kazananın laneti:** simülatörde gaming optimumunun tahmini kazancı bazen %90 aralığının dışında, iyimser.
@@ -114,3 +114,7 @@ CPU-only koşu telemetrisi benchmark öncesi/sonrası örneklenir. Perf cycles/r
 ### A2 uygulama notu (20 Aralık 2026)
 
 AMD STAPM firmware ortalaması veya Intel RAPL long-term limit ve time-window ile zaman ağırlıklı EWMA, serin CPU koşusundan önce örneklenir. %90 üzerinde en fazla 10 s ek bekleme; eksik sayaçlar beklemeyi tetiklemez. Sınıra yakın kalan serin ölçümün ağırlığı azaltılır (A1 ile aynı cezayı iki kez uygulamaz). Başlangıç bütçesi aynı ısı durumunun medyanına göre merkezlenir, opsiyonel `budget` satır alanı eski imzalarla uyumludur. Modelde sıcaklıktan bağımsız rank-one nuisance kovaryatı (BUDGET_SD=0.10), model sürümü 7, fit fingerprint ve kernel cache anahtarı güncellendi. Simülatör gözlenen bütçeyi modele aktarır; hedef bias ve gerçek donanım zamanlama/overhead testleri açık.
+
+### A3 uygulama notu (20 Aralık 2026)
+
+Güncel model ile eski tespit oranı yeniden ölçüldü. Ana-etki önselini heredity ile genişletme denemesi elendi (tespit %85,2; yanlış pozitif %0,7/%2,4). Yeni `eval_seen_obj` yalnızca seen kanıtı için büzülme düzeltmesi uygular: bilgi oranı `1 - V_raw/V_prior` [0,5;1] aralığında tutulur, ortalama ve kalibre edilmiş varyans bu orana bölünür. Posterior tahmin, model fitleri, risk eşiği ve Bonferroni çoklu test eşiği değişmez. Aynı posterior altında 3σ gerçek etkiler kümesi sabit kalır. Senaryo 7, tohum 1–3: tespit %86,3 → %94,1; salt gürültü yanlış pozitif %0 → %1,4, gerçekçi null %0 → %4,8. Ayrı senaryo 19, tohum 4–6: tespit %80,3 → %86,4; yanlış pozitif sırasıyla %0 ve %2,4, değişmedi. İlk senaryoda ≥%90 hedefi sağlandı, ayrık senaryoda henüz sağlanmadı. B1 tam regresyon ve gerçek donanım kabulü açık; eşik gevşetilmedi.

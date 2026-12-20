@@ -1627,6 +1627,31 @@ impl Joint {
         }
         any.then_some((mu, var))
     }
+    /// Evidence-only contrast with bounded correction for shrinkage. Under the
+    /// Gaussian model posterior precision = prior precision + data precision.
+    /// For a scalar contrast the likelihood estimate is mu/information, with
+    /// variance V/information, where information = 1 - V_raw/V_prior.
+    /// Keep calibration of the variance and limit the correction to at most 2x
+    /// in variance/mean (no unbounded extrapolation with weak observations).
+    /// Predictions, risk checks and the normal posterior remain unchanged.
+    pub fn eval_seen_obj(&self, a: &[(String,String)], b: &[(String,String)], o:usize)->Option<(f64,f64)>{
+        let (mut mu,mut var,mut any)=(0.0,0.0,false);
+        for w in 0..4 {
+            let Some(m)=self.model(w) else{continue;};
+            if m.wts[o]==0.0{continue;}
+            let Some(fit)=m.fits[o].as_deref() else{continue;};
+            let f=sub(&self.feats(a,w),&self.feats(b,w));
+            let post=fit.var(&f);
+            let prior=fit.prior(&f,&f)*fit.var_scale;
+            let info=if prior.is_finite() && prior>0.0 && post.is_finite() && post>=0.0 {
+                (1.0-post/prior).clamp(0.5,1.0)
+            }else{1.0};
+            mu+=fit.mean(&f)/info;
+            var+=post/info;
+            any=true;
+        }
+        any.then_some((mu,var))
+    }
     fn pair_strength(&self) -> HashMap<(String, String), f64> {
         let mut out = HashMap::new();
         for w in 0..4 { if let Some(m) = self.model(w) { for (k, s) in m.pair_strength() { *out.entry(k).or_insert(0.0) += s; } } }
@@ -2690,6 +2715,12 @@ mod tests {
         let (mu, var) = j.eval_diff(&a, &[]);
         let (ml, vl) = j.eval_diff_obj(&a, &[], 0).unwrap();
         assert!(mu.abs() < 2.0 * var.sqrt() && ml > 5.0 * vl.sqrt(), "{mu} {var} {ml} {vl}");
+        let (em,ev)=j.eval_seen_obj(&a,&[],0).unwrap();
+        assert!(em>=ml && em<=2.0*ml+1e-12 && ev>=vl && ev<=2.0*vl+1e-12);
+        assert!((em/ml-ev/vl).abs()<1e-9, "coherent mean and variance correction");
+        assert_eq!(j.eval_diff_obj(&a,&[],0),Some((ml,vl)), "posterior unchanged");
+        assert!(j.eval_seen_obj(&a,&[],2).is_none(), "missing objective stays missing");
+        assert_eq!(j.eval_seen_obj(&a,&a,0),Some((0.0,0.0)));
         j.ctxs = vec![(0.5, Vec::new()), (0.5, vec![c("ctx.heat", "hot")])];
         let keys = vec!["cpu.a".to_string(), "cpu.b".to_string()];
         let cands = vec![vec![("0".to_string(), 0.0), ("1".to_string(), -0.02)]; 2];

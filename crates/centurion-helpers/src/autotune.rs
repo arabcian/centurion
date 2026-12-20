@@ -48,7 +48,7 @@ pub const MARGIN: f64 = 0.03;
 /// largest field-stability charge: a warning sign under artificial pressure, not a crash.
 const SOFT_UNSAFE_COST: f64 = -0.25;
 /// The benchmarks "see" a knob when one of its effects (value x objective this goal weighs)
-/// clears a Bonferroni-corrected z: Φ⁻¹(1 − SEEN_ALPHA / (2m)), m = values x weighted objectives - a
+/// clears a Bonferroni-corrected evidence z: Φ⁻¹(1 − SEEN_ALPHA / (2m)), m = values x weighted objectives - a
 /// 4-value knob has 16 chances to cross a fixed 2 sd by noise. Below it a measured "no effect" is
 /// the benchmark's blindness, not knowledge: the rule's estimate stays.
 const SEEN_ALPHA: f64 = 0.05;
@@ -1174,7 +1174,7 @@ impl<'a> Rules<'a> {
 
 fn round2(x: f64) -> f64 { (x * 100.0).round() / 100.0 }
 
-/// Largest |effect| / posterior sd of `key` over its values and the objectives this goal weighs,
+/// Largest shrinkage-adjusted evidence z of `key` over its values and the objectives this goal weighs,
 /// and how many such effects were tested. Judged per objective, not on the weighted utility: a knob
 /// that trades latency against throughput (or package power against clock) can sum to ~0 utility
 /// while every one of its effects is measured to a fraction of a percent - that is a measured
@@ -1185,7 +1185,7 @@ pub fn seen_z(j: &model::Joint, key: &str) -> (f64, usize) {
     for val in j.values(key) {
         let a = [(key.to_owned(), val.clone())];
         for &o in &weighed {
-            if let Some((mu, var)) = j.eval_diff_obj(&a, &[], o).filter(|(mu, v)| mu.is_finite() && v.is_finite() && *v > 0.0) {
+            if let Some((mu, var)) = j.eval_seen_obj(&a, &[], o).filter(|(mu, v)| mu.is_finite() && v.is_finite() && *v > 0.0) {
                 m += 1;
                 z = z.max(mu.abs() / var.sqrt());
             }

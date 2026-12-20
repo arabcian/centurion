@@ -381,38 +381,56 @@ fn scenarios_are_well_formed() {
 
 /// "Seen" verdicts against the truth: the share of no-effect knobs called seen, and the share of
 /// knobs with a visible effect of >= 3 posterior sd (one value alone, one objective) called seen.
-fn seen_rates(sc: &Scenario, seeds: &[u64]) -> (f64, f64) {
+#[derive(Debug)]
+struct SeenRates { false_seen: f64, detect: f64, old_false: f64, old_detect: f64 }
+
+fn seen_rates(sc: &Scenario, seeds: &[u64]) -> SeenRates {
     let nulls = sc.null_keys();
-    let (mut f, mut fn_, mut d, mut dn) = (0.0, 0.0, 0.0, 0.0);
+    let (mut f, mut old_f, mut fn_, mut d, mut old_d, mut dn) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     for &seed in seeds {
-        let Some((_, ps, fits)) = calibrate(sc, seed) else { continue };
-        let Some(model) = Model::new(ps.space.clone(), fits.clone(), [1.0; 4]) else { continue };
+        let (_, ps, fits) = calibrate(sc, seed).expect("simulation calibration failed");
+        let model = Model::new(ps.space.clone(), fits.clone(), [1.0; 4]).expect("simulation model failed");
         let j = Joint::new(None, Some(model), None, 1.0);
         for fct in &sc.factors {
             let seen = f64::from(centurion_helpers::autotune::seen_in(&j, &fct.key));
-            if nulls.contains(&fct.key) { f += seen; fn_ += 1.0; continue; }
+            // Same fits, same posterior-defined strong cohort, same multiplicity.
+            // Compare with the old posterior z without refitting or shifting truth.
+            let (mut z, mut n) = (0.0f64, 0usize);
+            for v in &fct.values {
+                let a = [(fct.key.clone(), v.clone())];
+                for o in 0..4 {
+                    if let Some((mu,var))=j.eval_diff_obj(&a,&[],o).filter(|(m,v)|m.is_finite()&&v.is_finite()&&*v>0.0){
+                        z=z.max(mu.abs()/var.sqrt());n+=1;
+                    }
+                }
+            }
+            let old=f64::from(n>0 && z>=centurion_helpers::autotune::seen_enter(n));
+            if nulls.contains(&fct.key) { f += seen; old_f += old; fn_ += 1.0; continue; }
             let strong = fct.values.iter().any(|v| {
                 let a = [(fct.key.clone(), v.clone())];
                 let truth = sc.visible(&a.to_vec());
                 (0..4).any(|o| j.eval_diff_obj(&a, &[], o).is_some_and(|(_, var)| var > 0.0 && truth[o].abs() >= 3.0 * var.sqrt()))
             });
-            if strong { d += seen; dn += 1.0; }
+            if strong { d += seen; old_d += old; dn += 1.0; }
         }
     }
-    (if fn_ > 0.0 { f / fn_ } else { f64::NAN }, if dn > 0.0 { d / dn } else { f64::NAN })
+    let frac=|x:f64,n:f64|if n>0.0{x/n}else{f64::NAN};
+    SeenRates{false_seen:frac(f,fn_),detect:frac(d,dn),old_false:frac(old_f,fn_),old_detect:frac(old_d,dn)}
 }
 
-/// A3: <= 5 % false "seen" (pure noise and among real effects). Detection of 3-sd effects is held
-/// at its measured level (0.79): the roadmap's 90 % is not reached with any threshold - the misses
-/// are effects the fit shrinks (true -0.086, posterior -0.035 ± 0.021), not a too strict test.
+/// A3: retain the <=5% false-seen guard and the original strong-effect cohort.
+/// The separate machine is a generalization guard, not a tuned acceptance set.
 #[test]
 #[ignore]
 fn seen_test_rates() {
-    let (noise_false, _) = seen_rates(&Scenario::noise(7), &[1, 2, 3]);
-    let (real_false, detect) = seen_rates(&Scenario::realistic(7), &[1, 2, 3]);
-    eprintln!("false seen: pure noise {noise_false:.3}, realistic {real_false:.3} | 3-sd effects seen {detect:.3}");
-    assert!(noise_false <= 0.05 && real_false <= 0.05, "false seen: noise {noise_false:.3}, realistic {real_false:.3}");
-    assert!(detect >= 0.75, "only {detect:.3} of the 3-sd effects seen");
+    for (scenario,seeds,target) in [(7u64,[1u64,2,3],Some(0.90)),(19,[4,5,6],None)] {
+        let noise=seen_rates(&Scenario::noise(scenario),&seeds);
+        let real=seen_rates(&Scenario::realistic(scenario),&seeds);
+        eprintln!("scenario {scenario}: noise false {:.3} -> {:.3}; realistic false {:.3} -> {:.3}; detection {:.3} -> {:.3}",noise.old_false,noise.false_seen,real.old_false,real.false_seen,real.old_detect,real.detect);
+        assert!(noise.false_seen<=0.05 && real.false_seen<=0.05,"{noise:?} {real:?}");
+        assert!(real.detect>=real.old_detect,"detection regressed: {real:?}");
+        if let Some(target)=target{assert!(real.detect>=target,"{real:?}");}
+    }
 }
 
 /// B2: row-wise leave-one-out against leave-one-session-out on a machine with large session
