@@ -30,11 +30,16 @@ alternative is tried only on an explicit RSMU unknown-command response
 the previous root-controlled /etc/centurion/verified-rsmu qualification.
 
 The mobile profile supports bounded changes in both directions.
-PPT, STAPM, slow PPT, TDC, EDC and Tctl can change by at most five
-units and 10% per trial. Tctl increases stop at 95 °C. Factory limits
-up to 105 °C can be read and restored. Fmax can change by 200 MHz,
-Scalar by one whole step, and iGPU CO and Shaper by five points per cell. The UI derives scalar ranges from the
-helper validator. Unchanged values are not writes. The older manually
+PPT, STAPM, slow PPT, TDC and EDC can change by at most 40 units per
+trial, below the PPT 230 W, TDC 180 A and EDC 240 A soft ceilings.
+Tctl stays within 79–100 °C and Scalar within 1–7; a factory value
+outside either window can be read, kept and lowered, never raised.
+Fmax can change by 200 MHz, but never above the stock boost clock
+(amd_pstate_max_freq) plus AMD's largest boost override of 200 MHz:
+with the BIOS override already applied (PBO on), the live Fmax is
+the ceiling. An unknown stock clock allows no increase. iGPU CO and
+Shaper move by five points per cell. The UI shows these windows as
+"Trial range", taken from the helper validator. Unchanged values are not writes. The older manually
 qualified profile retains its previous reduction-only policy. PM baselines
 accept a one-f32-ULP representation error (the captured 108.0000076 A TDC)
 but reject genuinely fractional values. Fused values remain informational;
