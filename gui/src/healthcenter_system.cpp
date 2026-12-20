@@ -954,26 +954,28 @@ static QString pipeWireSocketId() {
     return QStringLiteral("%1:%2:%3:%4").arg(info.st_dev).arg(info.st_ino).arg(info.st_ctim.tv_sec).arg(info.st_ctim.tv_nsec);
 }
 
-void sampleAudioErrors(const QString &boot) {
+bool sampleAudioErrors(const QString &boot, qint64 now) {
     const QString server = pipeWireSocketId();
-    if (server.isEmpty() || boot.isEmpty()) return;
-    bool complete = false;
-    const auto nodes = audioNodes(readPipeWireTop(), complete);
-    if (!complete || nodes.isEmpty() || nodes.size() > 256 || server != pipeWireSocketId()) return;
+    if (server.isEmpty() || boot.isEmpty()) return false;
 
     const QString storeName = QStringLiteral("audio-errors");
     const QString path = storePath(storeName);
-    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return;
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
+    // The Centurion window and the session collector both sample: one writer at a time, and a sample of the same
+    // graph the other one saved less than AUDIO_SAMPLE_SPACING_S ago is enough.
     QLockFile lock(path + QStringLiteral(".lock"));
-    if (!lock.tryLock()) return;
-    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    if (!lock.tryLock()) return false;
     QJsonObject store = loadStore(storeName);
     const QJsonObject last = store.value(QStringLiteral("last")).toObject();
     const qint64 previous = last.value(QStringLiteral("t")).toInteger();
+    const bool sameGraph = last.value(QStringLiteral("boot")).toString() == boot && last.value(QStringLiteral("server")).toString() == server;
+    if (sameGraph && now - previous >= 0 && now - previous < AUDIO_SAMPLE_SPACING_S) return false;
+    bool complete = false;
+    const auto nodes = audioNodes(readPipeWireTop(), complete);
+    if (!complete || nodes.isEmpty() || nodes.size() > 256 || server != pipeWireSocketId()) return false;
     const QJsonObject oldNodes = last.value(QStringLiteral("nodes")).toObject();
     // Compare the same node in the same running graph. A disappearance, reset, or long gap starts a new baseline.
-    const bool compare = last.value(QStringLiteral("boot")).toString() == boot && last.value(QStringLiteral("server")).toString() == server
-        && now - previous > 0 && now - previous <= 10 * 60;
+    const bool compare = sameGraph && now - previous > 0 && now - previous <= 10 * 60;
     QJsonObject current;
     QJsonArray changes;
     int matched = 0;
@@ -993,7 +995,7 @@ void sampleAudioErrors(const QString &boot) {
         appendBounded(store, QStringLiteral("samples"), QJsonObject{{"from", previous}, {"t", now}, {"boot", boot}, {"changes", changes}}, 288);
     store.insert(QStringLiteral("schema"), 1);
     store.insert(QStringLiteral("last"), QJsonObject{{"t", now}, {"boot", boot}, {"server", server}, {"nodes", current}});
-    saveStore(storeName, store);
+    return saveStore(storeName, store).isEmpty();
 }
 
 static Report audioDropouts(const Sources &src) {
@@ -1067,7 +1069,7 @@ static Report audioDropouts(const Sources &src) {
     else if (complete && !nodes.isEmpty()) r.add(Level::Ok, tr("No XRUN in the running PipeWire graph"));
     if (!windows)
         r.limits << tr("No two comparable PipeWire samples have been saved yet.");
-    r.limits << tr("Centurion samples PipeWire every five minutes while the window is open. Error increases are shown per node and may share the same cause.");
+    r.limits << tr("PipeWire is sampled every five minutes while you are logged in to a desktop session (centurion-health-collector) or the window is open. Error increases are shown per node and may share the same cause.");
     return r;
 }
 

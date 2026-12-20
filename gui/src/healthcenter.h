@@ -104,8 +104,11 @@ QJsonArray samplesBetween(const QJsonObject &ring, qint64 from, qint64 to);
 
 // ── Samplers (healthsampler.cpp calls these; pure over `root`) ─────────────────────────────────────────────
 
-/// Samples the user's PipeWire graph and keeps counter increases in a bounded local record.
-void sampleAudioErrors(const QString &boot);
+/// Samples the user's PipeWire graph and keeps counter increases in audio-errors (a bounded local record) under a
+/// lock shared by the window and centurion-health-collector. Skipped (false) when PipeWire is not reachable, the
+/// record is locked or unreadable, or the same graph was sampled less than AUDIO_SAMPLE_SPACING_S seconds ago.
+constexpr qint64 AUDIO_SAMPLE_SPACING_S = 270;
+bool sampleAudioErrors(const QString &boot, qint64 now);
 /// PSI, memory, swap, zram, reclaim, major faults, interrupt and softirq totals now.
 QJsonObject pressureSample(const QString &root = {});
 /// The largest processes by RSS: {pid, start (clock ticks after boot), comm, rss_kb}.
@@ -121,6 +124,10 @@ QJsonArray fsSample(const QString &root = {});
 QJsonArray driverBindings(const QString &root = {});
 /// What the firmware, the platform profile and the drivers report as power limits now (no dGPU wake-up).
 QJsonObject powerLimitsSample(const QString &root = {});
+/// Feature 10: keeps the last powerLimitsSample() in power-limits and adds {t, boot, what} for each change (the newest
+/// 200), under a lock shared by the window and centurion-health-collector. False when nothing was written (no change,
+/// locked or unreadable record).
+bool samplePowerLimits(const QString &boot, qint64 now, const QString &root = {});
 /// Per-device PCIe link and driver state, runtime PM, power limits and sensors: a sleep diff side.
 QJsonObject sleepSide(const QString &root = {});
 

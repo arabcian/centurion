@@ -10,11 +10,12 @@
 //   health-live --list
 //   health-live [--codes HC01,HC30] [--interval-ms 20] [--settle-s 120] [--retries 1] [--out file.jsonl]
 //   health-live --report-json HC34      the report's findings and tables as JSON (for HC30 / HC34 comparisons)
-//   health-live --audio-sample          one sampleAudioErrors() pass, as the GUI's five-minute sampler does
+//   health-live --audio-sample          one sampleAudioErrors() pass, as the five-minute samplers do
 #include "diagsources.h"
 #include "healthcenter.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
@@ -188,7 +189,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (args.contains(QStringLiteral("--audio-sample"))) {
-        healthcenter::sampleAudioErrors(diagsrc::bootId());
+        healthcenter::sampleAudioErrors(diagsrc::bootId(), QDateTime::currentSecsSinceEpoch());
         out << QJsonDocument(healthcenter::loadStore(QStringLiteral("audio-errors"))).toJson(QJsonDocument::Compact) << '\n';
         return 0;
     }

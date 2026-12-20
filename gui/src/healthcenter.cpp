@@ -588,6 +588,28 @@ QJsonObject powerLimitsSample(const QString &root) {
     return s;
 }
 
+bool samplePowerLimits(const QString &boot, qint64 now, const QString &root) {
+    const QString name = QStringLiteral("power-limits");
+    const QString path = storePath(name);
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) return false;
+    // The Centurion window and the session collector both write this record: one writer at a time.
+    QLockFile lock(path + QStringLiteral(".lock"));
+    if (!lock.tryLock()) return false;
+    QJsonObject limits = loadStore(name);
+    QJsonObject sample = powerLimitsSample(root);
+    sample.remove(QStringLiteral("t"));
+    const QJsonObject last = limits.value(QStringLiteral("last")).toObject();
+    if (!last.isEmpty() && last != sample) {
+        const QStringList diff = limitsDiff(last, sample);
+        if (!diff.isEmpty())
+            appendBounded(limits, QStringLiteral("changes"), QJsonObject{{"t", now}, {"boot", boot}, {"what", diff.join(QStringLiteral("; ")).left(400)}}, 200);
+    }
+    if (last == sample && limits.value(QStringLiteral("schema")).toInt() == 1) return false;
+    limits.insert(QStringLiteral("last"), sample);
+    limits.insert(QStringLiteral("schema"), 1);
+    return saveStore(name, limits).isEmpty();
+}
+
 QJsonObject sleepSide(const QString &root) {
     QJsonObject s;
     s.insert(QStringLiteral("t"), QDateTime::currentSecsSinceEpoch());

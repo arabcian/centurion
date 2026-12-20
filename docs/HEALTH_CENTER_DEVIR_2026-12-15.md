@@ -24,6 +24,8 @@
 | `5d52f93` | 12-18 | Health arayüzünün sadeleştirilmesi (bkz. bölüm 2) ve Claude arayüz test devri. |
 | `df27bbe`, `ac52a5b` | 12-18, 12-19 | HC18: adaptördeyken pil düşüşleri, tarih düzeltmesi, eksik ve bozuk `battery.json` ayrımı. |
 | `98a6bee` | 12-18 | Health Center komutları Konsol'da izleniyor. |
+| `b8673b5` | 12-20 | HC18 pil geçmişi iletilerinin Türkçe çevirisi. |
+| bu sürüm | 12-20 | `centurion-health-collector` HC10 güç limiti değişikliklerini ve HC34 PipeWire hata sayaçlarını da kaydediyor. |
 
 ### Bu güncellemede doğrulananlar
 
@@ -63,7 +65,7 @@ Hiçbir rapor gerçek bir cihazda çalıştırılmadı. Aşağıdaki varsayımla
 | HC43 uyku | `centurion-sleep-log` kancasının USB/Thunderbolt envanteri ve logind `PrepareForSleep` | `packaging/sleep/centurion-sleep-log`, `gui/src/healthsampler.cpp:153` |
 | HC17 çakışmalar | systemd/OpenRC servis durumu; servis durumu yoksa `/run/tlp/last_pwr` | `gui/src/healthcenter_power.cpp:416` |
 | HC40 fan tepkisi | hwmon `fan*_target` (çoğu dizüstü bunu sunmaz) | `gui/src/healthcenter_power.cpp:634` |
-| HC23 | `centurion-health-collector`'ın XDG autostart ile oturumda başlaması ve pencereyle kilitli ortak yazma | `gui/data/centurion-health-collector.desktop` |
+| HC23 / HC10 / HC34 | `centurion-health-collector`'ın XDG autostart ile oturumda başlaması, kullanıcı haklarıyla güç limiti dosyalarını ve PipeWire'ı okuyabilmesi, pencereyle kilitli ortak yazma | `gui/data/centurion-health-collector.desktop`, `gui/src/healthcollector.cpp` |
 | B2 / B3 kernel taraması | 300 olay üzeri sayfalama, sıra boşluğu ve `EPIPE` sayımı gerçek `/dev/kmsg` ile | `crates/centurion-helpers/src/health.rs:251` |
 
 **Önerilen doğrulama (NVIDIA dGPU'lu Legion, Gentoo/KDE, OpenRC ve systemd):**
@@ -101,16 +103,15 @@ Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kara
 | 17 Çakışmalar | systemd/OpenRC servis durumu | `53f4a2f` |
 | 20 / 33 / 26 / 1 | Basınç, IRQ, platform profili ve dosya sistemi örnekleri boot guard'da; pencere kapalıyken de sürüyor; basınç altı saat | `53f4a2f` |
 | 23 Sızıntı şüphesi | `centurion-health-collector` pencere kapalıyken de örnekliyor | `54b9ea3` |
+| 34 / 10 Pencere kapalıyken kayıt | Toplayıcı PipeWire hata sayaçlarını ve güç limiti değişikliklerini de beş dakikada bir kaydediyor; pencereyle kilitli ortak kayıt, aynı PipeWire grafiği için en çok 4,5 dakikada bir örnek | 12-20 (bu sürüm) |
 | 39 / 41 Soğutma ve termal direnç | Etiketli bir hwmon ortam/giriş sensörü varsa eşli örneklerle düzeltme | `53f4a2f` |
 | 18 Adaptör kararlılığı | Adaptördeyken pil düşüşleri USB-C olayı olmadan da raporlanıyor | `df27bbe`, `ac52a5b` |
-| 18 Çeviri | Eksik ve bozuk `battery.json` iletilerinin 4 Türkçe çevirisi | bu raporla aynı commit |
+| 18 Çeviri | Eksik ve bozuk `battery.json` iletilerinin 4 Türkçe çevirisi | `b8673b5` |
 
 ### 4c. Hâlâ açık olanlar
 
 | Madde | Şimdiki durum | Öneri |
 | --- | --- | --- |
-| 34 Ses kesintisi | PipeWire yalnız pencere açıkken örnekleniyor | Kullanıcı oturumundaki toplayıcıya taşınabilir (`centurion-health-collector`) |
-| 10 Etkin güç limitleri | Limit değişiklikleri yalnız Centurion çalışırken kaydediliyor | Boot guard örneğine eklenebilir |
 | 40 Fan tepkisi | `fan*_target` yoksa yalnız gerçek RPM | Lenovo/ASUS EC hedefini sunan sürücülerde eklenebilir |
 | 39 / 41 Soğutma | Ortam sensörü olmayan cihazda CPU sıcaklığı mutlak kullanılıyor | Donanım sınırı; rapor bunu söylüyor |
 | 21 OOM kapsamı | Yalnız okunabilen son journal kayıtları ve earlyoom iletileri | Gerçek cihazda kapsamı kontrol edin |
@@ -153,7 +154,6 @@ Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kara
 1. Bölüm 3'teki donanım doğrulaması. Önce `gui/tests/live/` ile dGPU'nun uyanmadığı, sonra HC13/HC43/HC18 ve gerçek oturumda HC30/HC34.
 2. Arayüz testinde Engelli kalan satırlar (07, 11–16) gerçek cihazda.
 3. Katalog kategorisinin kalıcılığı kararı.
-4. HC34 PipeWire ve HC10 limit değişikliklerinin pencere kapalıyken de kaydı.
-5. Örnekleyicinin disk, AER ve sürücü yolları için test yapısı.
+4. Örnekleyicinin disk, AER ve sürücü yolları için test yapısı.
 
 Yeni çeviri metinleri `gui/i18n/centurion_tr.ts` içine ilgili bağlamda eklenmeli. `lupdate` (`/usr/lib/qt6/bin/lupdate`) asıl dosyada çalıştırılmamalı; sonucu geçici bir kopyada kontrol edilmeli.

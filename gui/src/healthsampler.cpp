@@ -26,7 +26,8 @@ constexpr qint64 EVERY_HOUR = 360;
 
 struct Job { bool audio = false, processes = false, hourly = false, persist = false; QJsonArray ring; };
 
-/// The hourly and ten-minute work; runs on a worker. Each store is written only here (single writer).
+/// The hourly and ten-minute work; runs on a worker. rss-history, power-limits and audio-errors are also written by
+/// centurion-health-collector (under a lock); the other stores are written only here.
 void work(const Job &job) {
     namespace hc = healthcenter;
     const qint64 now = QDateTime::currentSecsSinceEpoch();
@@ -37,23 +38,9 @@ void work(const Job &job) {
     }
     if (job.processes) {
         hc::sampleProcesses(boot, now);
-        // Power limits: a change is recorded with what changed.
-        QJsonObject limits = hc::loadStore(QStringLiteral("power-limits"));
-        QJsonObject sample = hc::powerLimitsSample();
-        sample.remove(QStringLiteral("t"));
-        const QJsonObject last = limits.value(QStringLiteral("last")).toObject();
-        if (!last.isEmpty() && last != sample) {
-            const QStringList diff = hc::limitsDiff(last, sample);
-            if (!diff.isEmpty())
-                hc::appendBounded(limits, QStringLiteral("changes"), QJsonObject{{"t", now}, {"boot", boot}, {"what", diff.join(QStringLiteral("; ")).left(400)}}, 200);
-        }
-        if (last != sample || limits.value(QStringLiteral("schema")).toInt() != 1) {
-            limits.insert(QStringLiteral("last"), sample);
-            limits.insert(QStringLiteral("schema"), 1);
-            hc::saveStore(QStringLiteral("power-limits"), limits);
-        }
+        hc::samplePowerLimits(boot, now);  // a change is recorded with what changed
     }
-    if (job.audio) hc::sampleAudioErrors(boot);
+    if (job.audio) hc::sampleAudioErrors(boot, now);
     if (!job.hourly) return;
     // File systems every 6 hours (a forecast needs days, not minutes).
     if (!hc::systemFilesystemsFresh(now)) {

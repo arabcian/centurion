@@ -1,5 +1,6 @@
 // Health Center checks (HC01 … HC55) over fixtures: a fake sysfs / procfs tree and hand-made records.
-// No hardware, root or GPU is touched; no command runs (Sources.commands is filled by hand).
+// No hardware, root or GPU is touched; no real command runs (Sources.commands is filled by hand, and the PipeWire
+// sampler runs a fake pw-top).
 #include "../src/healthcenter.h"
 #include "../src/healthcenter_p.h"
 
@@ -16,6 +17,9 @@
 #include <QTemporaryDir>
 
 #include <algorithm>
+#include <cstring>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <unistd.h>
 
 #define CHECK(expr) do { if (!(expr)) { qCritical() << "FAILED" << #expr << "line" << __LINE__; return 1; } } while (false)
@@ -672,6 +676,83 @@ int main(int argc, char **argv) {
         m.events << line(now - 100, bootA, 3, QStringLiteral("error"), QStringLiteral("mce"), QStringLiteral("Machine check"), text);
         m.kernel << line(now - 100, bootA, 0, QStringLiteral("err"), QStringLiteral("kernel"), QString(), text);
         CHECK(has(hc::report(QStringLiteral("HC28"), m), Level::Review, QStringLiteral("1 machine check")));
+    }
+
+    // HC10: the window and centurion-health-collector share power-limits under a lock; only a change adds a row.
+    {
+        const QString lim = tmp.path() + QStringLiteral("/limits");
+        const QString profile = QStringLiteral("/sys/firmware/acpi/platform_profile");
+        put(lim, profile, "balanced\n");
+        const QString path = hc::storePath(QStringLiteral("power-limits"));
+        QFile::remove(path);
+        const auto store = [] { return hc::loadStore(QStringLiteral("power-limits")); };
+        const auto changes = [&] { return store().value(QStringLiteral("changes")).toArray(); };
+        CHECK(hc::samplePowerLimits(bootA, now, lim) && changes().isEmpty());  // the first sample is the baseline
+        CHECK(store().value(QStringLiteral("last")).toObject().value(QStringLiteral("profile")).toString() == QStringLiteral("balanced"));
+        CHECK(!hc::samplePowerLimits(bootA, now + 300, lim));                  // unchanged: nothing is written
+        put(lim, profile, "performance\n");
+        {
+            QLockFile held(path + QStringLiteral(".lock"));
+            CHECK(held.tryLock());
+            CHECK(!hc::samplePowerLimits(bootA, now + 600, lim) && changes().isEmpty());  // the other writer holds it
+        }
+        CHECK(hc::samplePowerLimits(bootA, now + 900, lim) && changes().size() == 1);
+        const QJsonObject c = changes().first().toObject();
+        CHECK(c.value(QStringLiteral("t")).toInteger() == now + 900 && c.value(QStringLiteral("boot")).toString() == bootA);
+        CHECK(c.value(QStringLiteral("what")).toString() == QStringLiteral("profile: balanced → performance"));
+        CHECK(!hc::samplePowerLimits(bootA, now + 1200, lim) && changes().size() == 1);
+        put(QString(), path, "{ not json");
+        put(lim, profile, "quiet\n");
+        CHECK(!hc::samplePowerLimits(bootA, now + 1500, lim));
+        QFile damaged(path);
+        CHECK(damaged.open(QIODevice::ReadOnly) && damaged.readAll() == "{ not json");
+        QFile::remove(path);
+    }
+    // HC34: the same for audio-errors, and one PipeWire sample per AUDIO_SAMPLE_SPACING_S for the same graph.
+    {
+        const QString pw = tmp.path() + QStringLiteral("/pw");
+        CHECK(QDir().mkpath(pw));
+        // A bound Unix socket stands for the PipeWire server, a script for pw-top.
+        const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        sockaddr_un addr{};
+        addr.sun_family = AF_UNIX;
+        const QByteArray socketPath = QFile::encodeName(pw + QStringLiteral("/pipewire-0"));
+        CHECK(fd >= 0 && size_t(socketPath.size()) < sizeof(addr.sun_path));
+        std::memcpy(addr.sun_path, socketPath.constData(), size_t(socketPath.size()));
+        CHECK(::bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof addr) == 0);
+        qputenv("PIPEWIRE_RUNTIME_DIR", pw.toUtf8());
+        qunsetenv("PIPEWIRE_REMOTE");
+        put(pw, QStringLiteral("/bin/pw-top"), "#!/bin/sh\nexec cat \"$(dirname \"$0\")/../top.txt\"\n");
+        CHECK(QFile::setPermissions(pw + QStringLiteral("/bin/pw-top"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        const QByteArray oldPath = qgetenv("PATH");
+        qputenv("PATH", QFile::encodeName(pw + QStringLiteral("/bin:")) + oldPath);
+        const auto top = [&](int errors) {
+            put(pw, QStringLiteral("/top.txt"), "S ID QUANT RATE WAIT BUSY W/Q B/Q ERR NAME\nR 30 1024 48000 10.0us 20.0us 0.01 0.02 "
+                                                    + QByteArray::number(errors) + " alsa_output.test\n");
+        };
+        const QString path = hc::storePath(QStringLiteral("audio-errors"));
+        QFile::remove(path);
+        const auto samples = [] { return hc::loadStore(QStringLiteral("audio-errors")).value(QStringLiteral("samples")).toArray(); };
+        top(3);
+        CHECK(hc::sampleAudioErrors(bootA, now) && samples().isEmpty());   // the first sample is the baseline
+        top(5);
+        CHECK(!hc::sampleAudioErrors(bootA, now + 100) && samples().isEmpty());  // the other writer sampled this graph
+        CHECK(hc::sampleAudioErrors(bootA, now + hc::AUDIO_SAMPLE_SPACING_S) && samples().size() == 1);
+        const QJsonObject s = samples().first().toObject();
+        const QJsonObject change = s.value(QStringLiteral("changes")).toArray().first().toObject();
+        CHECK(s.value(QStringLiteral("from")).toInteger() == now && s.value(QStringLiteral("t")).toInteger() == now + hc::AUDIO_SAMPLE_SPACING_S);
+        CHECK(change.value(QStringLiteral("name")).toString() == QStringLiteral("alsa_output.test") && change.value(QStringLiteral("errors")).toInteger() == 2);
+        {
+            QLockFile held(path + QStringLiteral(".lock"));
+            CHECK(held.tryLock());
+            CHECK(!hc::sampleAudioErrors(bootA, now + 600) && samples().size() == 1);
+        }
+        CHECK(hc::sampleAudioErrors(bootB, now + 300) && samples().size() == 1);  // a new boot: a new baseline, not "too soon"
+        CHECK(!hc::sampleAudioErrors(QString(), now + 900));
+        qputenv("PATH", oldPath);
+        qunsetenv("PIPEWIRE_RUNTIME_DIR");
+        ::close(fd);
+        QFile::remove(path);
     }
 
     qInfo() << "healthcenter: all checks passed";

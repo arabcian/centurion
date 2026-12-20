@@ -1,10 +1,14 @@
 // centurion-health-collector: started by the desktop session's XDG autostart
-// (/etc/xdg/autostart/centurion-health-collector.desktop). It keeps the Memory leak suspects check (HC23) supplied
-// with process samples while the user is logged in, whether or not the Centurion window or tray runs. User rights
-// only: it reads /proc/<pid>/stat (entries it cannot read are skipped) and writes the user's own Centurion data
-// folder. The window writes the same record; healthcenter::sampleProcesses() serialises the two.
+// (/etc/xdg/autostart/centurion-health-collector.desktop). While the user is logged in, whether or not the Centurion
+// window or tray runs, it keeps three records supplied: process samples for Memory leak suspects (HC23), power limit
+// changes for Effective power limits (HC10) and PipeWire error counters for Audio dropouts (HC34). User rights only:
+// it reads /proc/<pid>/stat (entries it cannot read are skipped), the same power limit files as the window (no dGPU
+// wake-up) and the user's own PipeWire graph (pw-top), and writes the user's own Centurion data folder. The window
+// writes the same records; healthcenter::sampleProcesses(), samplePowerLimits() and sampleAudioErrors() serialise the
+// two.
 //
-//   centurion-health-collector          sample now, then every five minutes (a sample needs 9 minutes' spacing)
+//   centurion-health-collector          sample now, then every five minutes (a process sample needs 9 minutes'
+//                                       spacing, a PipeWire sample 4.5 minutes)
 //   centurion-health-collector --once   one sample, then exit
 #include "diagsources.h"
 #include "healthcenter.h"
@@ -19,7 +23,13 @@
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
-    const auto sample = [] { healthcenter::sampleProcesses(diagsrc::bootId(), QDateTime::currentSecsSinceEpoch()); };
+    const auto sample = [] {
+        const QString boot = diagsrc::bootId();
+        const qint64 now = QDateTime::currentSecsSinceEpoch();
+        healthcenter::sampleProcesses(boot, now);
+        healthcenter::samplePowerLimits(boot, now);
+        healthcenter::sampleAudioErrors(boot, now);
+    };
     if (app.arguments().contains(QStringLiteral("--once"))) {
         sample();
         return 0;

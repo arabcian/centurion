@@ -103,7 +103,7 @@ static Report powerLimits(const Sources &src) {
     for (const QJsonValue &v : changes) if (src.now - v.toObject().value(QStringLiteral("t")).toInteger() < 7 * 86400) ++recent;
     if (recent) r.add(Level::Review, tr("%1 power limit change(s) in the last 7 days").arg(recent),
                       tr("A limit that changes on its own (firmware, a daemon) can explain a sudden drop in performance."));
-    if (changes.isEmpty()) r.limits << tr("Changes are recorded only while Centurion runs.");
+    if (changes.isEmpty()) r.limits << tr("Changes are recorded while you are logged in to a desktop session (centurion-health-collector) or Centurion runs.");
     return r;
 }
 

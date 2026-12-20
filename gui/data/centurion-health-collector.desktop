@@ -2,8 +2,8 @@
 Type=Application
 Name=Centurion health sampler
 Name[tr]=Centurion sağlık örnekleyicisi
-Comment=Records the largest processes' memory use every ten minutes for the memory leak check
-Comment[tr]=Bellek sızıntısı denetimi için en büyük süreçlerin bellek kullanımını on dakikada bir kaydeder
+Comment=Records process memory use, power limit changes and PipeWire errors for the Health Center checks
+Comment[tr]=Sağlık Merkezi denetimleri için süreç bellek kullanımını, güç limiti değişikliklerini ve PipeWire hatalarını kaydeder
 Exec=centurion-health-collector
 Icon=centurion
 Terminal=false

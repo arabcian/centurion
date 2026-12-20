@@ -208,6 +208,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   PCIe trends, kernel regressions, cooling trends and more), a background sampler with bounded local records, incident
   reports, per-incident and per-family review, grouped alerts, check presets and a coverage line on the Overview. The
   dGPU is never woken by these checks. Tested on fixtures, not on hardware.
+- Health Center: `centurion-health-collector` (XDG autostart, user rights) now also records power limit changes (HC10)
+  and PipeWire error counters (HC34) while the window is closed. The window and the collector share each record under a
+  lock; PipeWire is sampled at most once per 4.5 minutes.
 - Health → Runtime Diagnostics: storage and I/O (F2FS, diskstats, per-process writes), scheduler and IRQ placement (L3
   groups, PCI locality, suggested CPU lists), latency and wakeups, kernel capability baseline, USB reliability, Wi-Fi link
   and PipeWire XRUN reports with interval changes; privileged 4–10 s tracepoint captures in an isolated tracefs instance

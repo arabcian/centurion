@@ -39090,8 +39090,8 @@ Now: %2</source>
             <translation>Kendiliğinden değişen bir limit (firmware, bir servis) performanstaki ani bir düşüşü açıklayabilir.</translation>
         </message>
         <message>
-            <source>Changes are recorded only while Centurion runs.</source>
-            <translation>Değişiklikler yalnızca Centurion çalışırken kaydedilir.</translation>
+            <source>Changes are recorded while you are logged in to a desktop session (centurion-health-collector) or Centurion runs.</source>
+            <translation>Değişiklikler, bir masaüstü oturumunda oturum açıkken (centurion-health-collector) veya Centurion çalışırken kaydedilir.</translation>
         </message>
         <message>
             <source>What limits the CPU: temperature, power, current, a frequency cap or the platform profile, from the counters this hardware exposes and from the flight recorder.</source>
@@ -41488,8 +41488,8 @@ Now: %2</source>
             <translation>Henüz karşılaştırılabilir iki PipeWire örneği kaydedilmedi.</translation>
         </message>
         <message>
-            <source>Centurion samples PipeWire every five minutes while the window is open. Error increases are shown per node and may share the same cause.</source>
-            <translation>Centurion pencere açıkken beş dakikada bir PipeWire örneği alır. Her düğümün hata artışı ayrı gösterilir ve artışların nedeni ortak olabilir.</translation>
+            <source>PipeWire is sampled every five minutes while you are logged in to a desktop session (centurion-health-collector) or the window is open. Error increases are shown per node and may share the same cause.</source>
+            <translation>PipeWire, bir masaüstü oturumunda oturum açıkken (centurion-health-collector) veya pencere açıkken beş dakikada bir örneklenir. Her düğümün hata artışı ayrı gösterilir ve artışların nedeni ortak olabilir.</translation>
         </message>
     </context>
     <context>

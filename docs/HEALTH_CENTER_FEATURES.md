@@ -50,12 +50,14 @@ power-limits, aer-history (30 boots), driver-bindings (20 boots), sleep-diffs (3
 The existing boot-guard service samples pressure, IRQ and the platform profile every 10 seconds. It keeps six hours
 of pressure samples and 200 profile changes. It records space and inode usage on local filesystems every six hours
 and retains up to 240 snapshots. The GUI supplies pressure and filesystem samples if the service data is unavailable.
-PipeWire samples stay in the GUI session. Process RSS for HC23 is also sampled by
-`centurion-health-collector`, which XDG autostart starts in each desktop session with the user's rights, so the history
-continues while the window is closed. The window and the collector share `hc-rss-history.json` under a lock and save at
-most one sample per nine minutes; `/proc` entries the user cannot read (another user's processes under `hidepid`) are
-skipped, and a reused PID with a new start time is a new process. PipeWire is sampled every five minutes and HC34 shows
-counter increases with nearby CPU pressure and USB audio log messages when available.
+Process RSS for HC23, power limit changes for HC10 and PipeWire error counters for HC34 are also sampled by
+`centurion-health-collector`, which XDG autostart starts in each desktop session with the user's rights, so these
+histories continue while the window is closed. The window and the collector share `hc-rss-history.json`,
+`hc-power-limits.json` and `hc-audio-errors.json`, each under its own lock. Process samples are saved at most once per
+nine minutes; `/proc` entries the user cannot read (another user's processes under `hidepid`) are skipped, and a reused
+PID with a new start time is a new process. Power limits are read every five minutes and saved only when they change.
+PipeWire is sampled every five minutes (at most once per 4.5 minutes for the same graph), and HC34 shows counter
+increases with nearby CPU pressure and USB audio log messages when available.
 
 HC43 also uses the USB and Thunderbolt inventory taken before suspend by `centurion-sleep-log`. Device groups use
 bus IDs and ports, without device serial numbers. Older sleep records still contribute to mode, duration and GPU
