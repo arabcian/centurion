@@ -71,7 +71,9 @@ int main(int argc, char **argv) {
         const QString out = hc::command(big, {}, 20000);
         ::getrusage(RUSAGE_SELF, &after);
         CHECK(out.size() == (1 << 20) && out.count(QLatin1Char('x')) == out.size());
+#ifndef __SANITIZE_ADDRESS__  // ASan's quarantine keeps the freed read chunks resident: the peak says nothing there
         CHECK(after.ru_maxrss - before.ru_maxrss < 16 * 1024);  // KiB: the whole output would need about 96 MiB
+#endif
     }
     const QString root = tmp.path() + QStringLiteral("/root");
     const qint64 now = QDateTime(QDate(2026, 12, 1), QTime(12, 0)).toSecsSinceEpoch();
