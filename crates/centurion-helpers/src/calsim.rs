@@ -557,3 +557,39 @@ fn incumbent_head_start_steadies_decisions() {
     assert!(f1 < f0, "fewer flips: {f0} -> {f1}");
     assert!(r1 <= r0 + 0.01, "regret not worse by more than 1 %: {r0:.4} -> {r1:.4}");
 }
+
+/// A3 diagnosis: every value x objective effect of every knob, with the posterior and the
+/// shrinkage-adjusted evidence, to compare seen rules offline (scripts/seen_rules.py). CENTURION_SEEN_DUMP=<path>.
+#[test]
+#[ignore]
+fn seen_dump() {
+    use std::io::Write;
+    let path = std::env::var("CENTURION_SEEN_DUMP").expect("CENTURION_SEEN_DUMP");
+    let mut out = std::fs::File::create(path).unwrap();
+    let mut runs: Vec<(String, Scenario, Vec<u64>)> = vec![("classic".into(), Scenario::classic(), vec![100, 101, 102])];
+    for s in [7u64, 19, 43] {
+        let seeds: Vec<u64> = match s { 7 => vec![1, 2, 3], 19 => vec![4, 5, 6], _ => vec![10, 11, 12] };
+        runs.push((format!("realistic{s}"), Scenario::realistic(s), seeds.clone()));
+        runs.push((format!("noise{s}"), Scenario::noise(s), seeds));
+    }
+    for (name, sc, seeds) in &runs {
+        let nulls = sc.null_keys();
+        for &seed in seeds {
+            let Some((_, ps, fits)) = calibrate(sc, seed) else { writeln!(out, "{}", json!({"run": name, "seed": seed, "failed": true})).unwrap(); continue };
+            let Some(model) = Model::new(ps.space.clone(), fits.clone(), [1.0; 4]) else { continue };
+            let j = Joint::new(None, Some(model), None, 1.0);
+            for fct in &sc.factors {
+                for v in &fct.values {
+                    let a = [(fct.key.clone(), v.clone())];
+                    let truth = sc.visible(&a.to_vec());
+                    for o in 0..4 {
+                        let old = j.eval_diff_obj(&a, &[], o);
+                        let new = j.eval_seen_obj(&a, &[], o);
+                        writeln!(out, "{}", json!({"run": name, "seed": seed, "key": fct.key, "val": v, "o": o, "null": nulls.contains(&fct.key),
+                            "truth": truth[o], "old": old.map(|(m, v)| [m, v]), "new": new.map(|(m, v)| [m, v])})).unwrap();
+                    }
+                }
+            }
+        }
+    }
+}
