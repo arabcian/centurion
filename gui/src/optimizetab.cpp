@@ -683,7 +683,7 @@ void OptimizeTab::buildUi() {
         const auto doc=QJsonDocument::fromJson(bytes);
         if(bytes.size()>(8LL<<20) || f.error()!=QFileDevice::NoError || !doc.isObject()) { QMessageBox::warning(this,tr("Calibration Data"),tr("Invalid signature.")); return; }
         const auto sig=doc.object();
-        if(sig.value("version").toInt()!=10 || !sig.value("rows").isArray() || !sig.value("fingerprint").isObject()) { QMessageBox::warning(this,tr("Calibration Data"),tr("Unsupported signature format.")); return; }
+        if(!calibrationcoverage::supportedSignature(sig)) { QMessageBox::warning(this,tr("Calibration Data"),tr("Unsupported signature format.")); return; }
         if(sig.value("rows").toArray().size()>20000) { QMessageBox::warning(this,tr("Calibration Data"),tr("Signature exceeds the viewer limit of 20,000 rows.")); return; }
         QDialog dlg(this); dlg.setObjectName(QStringLiteral("calibrationData")); dlg.setWindowTitle(tr("Calibration Data")); dlg.resize(970,600);
         auto *layout=new QVBoxLayout(&dlg);
