@@ -37400,6 +37400,22 @@ ICMP süzme de yanıtların eksik görünmesine yol açabilir.</translation>
     <context>
         <name>healthcenter</name>
         <message>
+            <source>The battery history (battery.json) could not be read</source>
+            <translation>Pil geçmişi (battery.json) okunamadı</translation>
+        </message>
+        <message>
+            <source>The file is damaged or unreadable, so drops on the adapter cannot be checked. USB-C events above are listed on their own.</source>
+            <translation>Dosya bozuk veya okunamıyor, bu yüzden adaptör bağlıyken olan düşüşler kontrol edilemiyor. Yukarıdaki USB-C olayları ayrı listeleniyor.</translation>
+        </message>
+        <message>
+            <source>Not enough data: no battery history yet</source>
+            <translation>Yeterli veri yok: henüz pil geçmişi yok</translation>
+        </message>
+        <message>
+            <source>The Battery page records drops on the adapter while Centurion runs. USB-C events above are listed on their own.</source>
+            <translation>Pil sayfası, adaptör bağlıyken olan düşüşleri Centurion çalışırken kaydeder. Yukarıdaki USB-C olayları ayrı listeleniyor.</translation>
+        </message>
+        <message>
             <source>A setting another tool actually changed back is reported by Centurion&apos;s drift notification.</source>
             <translation>Başka bir aracın gerçekten geri değiştirdiği bir ayarı Centurion&apos;un sapma bildirimi bildirir.</translation>
         </message>

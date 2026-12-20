@@ -34,7 +34,7 @@
 - Tam `ctest` bu güncellemede çalıştırılmadı. Son kayıtlı sonuç 18 Aralık arayüz testindeki düzeltmeden sonra 144/144 (RelWithDebInfo).
 - CI'daki 47 Python kontrolü: 47'si geçti.
 - `cargo test --workspace --locked`: başarısız test yok, 11 test yok sayıldı.
-- Çeviri (`lupdate` geçici bir kopyada): `healthcenter` bağlamında 4 metin çevrilmemiş. Dördü de `ac52a5b` ile gelen HC18 metinleri (`gui/src/healthcenter_power.cpp:497–501`): `battery.json` okunamadı / henüz pil geçmişi yok iletileri ve açıklamaları.
+- Çeviri (`lupdate` geçici bir kopyada): `healthcenter` bağlamında çevrilmemiş metin yok. `ac52a5b` ile gelen 4 HC18 metninin çevirisi sonradan eklendi.
 
 **Yapılmayanlar:**
 - `cargo clippy` ve `cargo-deny`.
@@ -103,6 +103,7 @@ Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kara
 | 23 Sızıntı şüphesi | `centurion-health-collector` pencere kapalıyken de örnekliyor | `54b9ea3` |
 | 39 / 41 Soğutma ve termal direnç | Etiketli bir hwmon ortam/giriş sensörü varsa eşli örneklerle düzeltme | `53f4a2f` |
 | 18 Adaptör kararlılığı | Adaptördeyken pil düşüşleri USB-C olayı olmadan da raporlanıyor | `df27bbe`, `ac52a5b` |
+| 18 Çeviri | Eksik ve bozuk `battery.json` iletilerinin 4 Türkçe çevirisi | bu raporla aynı commit |
 
 ### 4c. Hâlâ açık olanlar
 
@@ -113,7 +114,6 @@ Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kara
 | 40 Fan tepkisi | `fan*_target` yoksa yalnız gerçek RPM | Lenovo/ASUS EC hedefini sunan sürücülerde eklenebilir |
 | 39 / 41 Soğutma | Ortam sensörü olmayan cihazda CPU sıcaklığı mutlak kullanılıyor | Donanım sınırı; rapor bunu söylüyor |
 | 21 OOM kapsamı | Yalnız okunabilen son journal kayıtları ve earlyoom iletileri | Gerçek cihazda kapsamı kontrol edin |
-| 18 Çeviri | 4 HC18 metni Türkçeye çevrilmemiş (bölüm 1) | `gui/i18n/centurion_tr.ts`, `healthcenter` bağlamı |
 
 ## 5. Arayüz testi ve incelemelerden açık kalanlar
 
@@ -132,7 +132,7 @@ Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kara
 
 ## 6. Health Center dışında açık olanlar
 
-- **Çevrilmemiş Türkçe metinler (`lupdate`, `3e79be6`):** toplam 424. Bunların 4'ü Health Center'da; kalan 420'nin bağlamlara dağılımı:
+- **Çevrilmemiş Türkçe metinler (`lupdate`, `3e79be6`):** toplam 424 idi. Bunların 4'ü Health Center'daydı ve çevrildi; kalan 420'nin bağlamlara dağılımı:
 
   | Bağlam | Metin |
   | --- | --- |
@@ -151,10 +151,9 @@ Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kara
 ## 7. Önerilen sıra
 
 1. Bölüm 3'teki donanım doğrulaması. Önce `gui/tests/live/` ile dGPU'nun uyanmadığı, sonra HC13/HC43/HC18 ve gerçek oturumda HC30/HC34.
-2. 4 HC18 metninin Türkçe çevirisi.
-3. Arayüz testinde Engelli kalan satırlar (07, 11–16) gerçek cihazda.
-4. Katalog kategorisinin kalıcılığı kararı.
-5. HC34 PipeWire ve HC10 limit değişikliklerinin pencere kapalıyken de kaydı.
-6. Örnekleyicinin disk, AER ve sürücü yolları için test yapısı.
+2. Arayüz testinde Engelli kalan satırlar (07, 11–16) gerçek cihazda.
+3. Katalog kategorisinin kalıcılığı kararı.
+4. HC34 PipeWire ve HC10 limit değişikliklerinin pencere kapalıyken de kaydı.
+5. Örnekleyicinin disk, AER ve sürücü yolları için test yapısı.
 
 Yeni çeviri metinleri `gui/i18n/centurion_tr.ts` içine ilgili bağlamda eklenmeli. `lupdate` (`/usr/lib/qt6/bin/lupdate`) asıl dosyada çalıştırılmamalı; sonucu geçici bir kopyada kontrol edilmeli.
