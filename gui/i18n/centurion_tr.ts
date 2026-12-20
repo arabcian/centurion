@@ -213,6 +213,22 @@ Pil değişimi bu kayıtlardan belirlenemez.</translation></message>
             <source>Since %1 (%2 days): &lt;b&gt;%3%&lt;/b&gt; of the full charge %4.</source>
             <translation>%1 tarihinden bu yana (%2 gün) tam şarj kapasitesinin &lt;b&gt;%%3&lt;/b&gt; kadarı %4.</translation>
         </message>
+        <message>
+            <source>Could not load battery.json. The original file is preserved. History changes will not be saved this session.</source>
+            <translation>battery.json yüklenemedi. Özgün dosya korundu. Geçmişte yapılan değişiklikler bu oturumda kaydedilmeyecek.</translation>
+        </message>
+        <message>
+            <source>Reading battery…</source>
+            <translation>Pil okunuyor…</translation>
+        </message>
+        <message>
+            <source>Battery reading unavailable.</source>
+            <translation>Pil okuması kullanılamıyor.</translation>
+        </message>
+        <message>
+            <source>Battery history could not be saved. Changes are in memory and will be retried.</source>
+            <translation>Pil geçmişi kaydedilemedi. Değişiklikler bellekte tutuluyor ve yeniden denenecek.</translation>
+        </message>
     </context>
     <context>
         <name>BootPage</name>
@@ -1413,6 +1429,18 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
         <message>
             <source> %</source>
             <translation> %</translation>
+        </message>
+        <message>
+            <source>The current settings could not be read; the fan test was not started.</source>
+            <translation>Geçerli ayarlar okunamadı; fan testi başlatılmadı.</translation>
+        </message>
+        <message>
+            <source>The fans could not be set to maximum (the fan controls are locked or the request was refused). No reference was stored.</source>
+            <translation>Fanlar azami hıza ayarlanamadı (fan denetimleri kilitli veya istek reddedildi). Referans kaydedilmedi.</translation>
+        </message>
+        <message>
+            <source>The fans did not reach their maximum target within %1 s (a write was delayed or refused). No reference was stored.</source>
+            <translation>Fanlar %1 sn içinde azami hedeflerine ulaşmadı (bir yazma gecikti veya reddedildi). Referans kaydedilmedi.</translation>
         </message>
     </context>
     <context>
@@ -4556,6 +4584,10 @@ Fan hedefleri genellikle yalnızca Özel profilde uygulanır.</translation>
         <message>
             <source>Compares the live CPU and GPU temperatures with the firmware's temperature targets and the CPU package power with its sustained limit (PL1). Firmware Attributes tab: the values.</source>
             <translation>Canlı CPU ve GPU sıcaklıklarını firmware sıcaklık hedefleriyle, CPU paket gücünü sürekli güç sınırıyla (PL1) karşılaştırır. Değerler: Firmware Öznitelikleri sekmesi.</translation>
+        </message>
+        <message>
+            <source>Set up backups, scenes, game launch and health alerts.</source>
+            <translation>Yedekleri, sahneleri, oyun başlatmayı ve sağlık uyarılarını ayarlayın.</translation>
         </message>
 </context>
     <context>
@@ -7769,6 +7801,10 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
             <source>Details for %1</source>
             <translation>%1 ayrıntıları</translation>
         </message>
+        <message>
+            <source>Not updated · result from %1</source>
+            <translation>Güncellenmedi · sonuç: %1</translation>
+        </message>
     </context>
     <context>
         <name>ReportPreview</name>
@@ -8514,6 +8550,294 @@ Hiçbir şey yazılmadı. Değerler şimdi okunur ve uygulama anında farklı ol
         <message>
             <source>No usable boot history. Inspect the recorded sessions.</source>
             <translation>Kullanılabilir açılış geçmişi yok. Kayıtlı oturumları inceleyin.</translation>
+        </message>
+        <message>
+            <source>Health &amp; conflicts…</source>
+            <translation>Sağlık ve çakışmalar…</translation>
+        </message>
+        <message>
+            <source>Push</source>
+            <translation>Üste ekle</translation>
+        </message>
+        <message>
+            <source>Return</source>
+            <translation>Geri dön</translation>
+        </message>
+        <message>
+            <source>Apply the selected saved scene temporarily</source>
+            <translation>Seçili kayıtlı sahneyi geçici olarak uygula</translation>
+        </message>
+        <message>
+            <source>Apply the previous scene from this session</source>
+            <translation>Bu oturumdaki önceki sahneyi uygula</translation>
+        </message>
+        <message>
+            <source>Advanced</source>
+            <translation>Gelişmiş</translation>
+        </message>
+        <message>
+            <source>Scene options…</source>
+            <translation>Sahne seçenekleri…</translation>
+        </message>
+        <message>
+            <source>Lock / unlock</source>
+            <translation>Kilitle / kilidi aç</translation>
+        </message>
+        <message>
+            <source>Layers, AMD GPU, live effects, display, automatic actions and card style</source>
+            <translation>Katmanlar, AMD GPU, canlı efektler, ekran, otomatik eylemler ve kart stili</translation>
+        </message>
+        <message>
+            <source>Unlock Centurion first.</source>
+            <translation>Önce Centurion'un kilidini açın.</translation>
+        </message>
+        <message>
+            <source>Save or discard edits first.</source>
+            <translation>Önce düzenlemeleri kaydedin veya atın.</translation>
+        </message>
+        <message>
+            <source>Scene dependencies</source>
+            <translation>Sahne bağımlılıkları</translation>
+        </message>
+        <message>
+            <source>This preview shows the requested order. Layers apply left to right, then local choices. Failed steps can leave partial changes. Optional recovery covers the power profile and brightness.</source>
+            <translation>Bu önizleme istenen sırayı gösterir. Katmanlar soldan sağa, ardından yerel seçimler uygulanır. Başarısız adımlar kısmi değişiklikler bırakabilir. İsteğe bağlı kurtarma güç profilini ve parlaklığı kapsar.</translation>
+        </message>
+        <message>
+            <source>Unlock this scene first.</source>
+            <translation>Önce bu sahnenin kilidini açın.</translation>
+        </message>
+        <message>
+            <source>%1 successful steps, %2 failed. See Execution Log for recovery results.</source>
+            <translation>%1 adım başarılı, %2 başarısız. Kurtarma sonuçları için Yürütme Günlüğü'ne bakın.</translation>
+        </message>
+        <message>
+            <source>Layers</source>
+            <translation>Katmanlar</translation>
+        </message>
+        <message>
+            <source>Adaptive</source>
+            <translation>Uyarlanabilir</translation>
+        </message>
+        <message>
+            <source>Scene options · %1</source>
+            <translation>Sahne seçenekleri · %1</translation>
+        </message>
+        <message>
+            <source>%1 (missing)</source>
+            <translation>%1 (bulunamadı)</translation>
+        </message>
+        <message>
+            <source>Card</source>
+            <translation>Kart</translation>
+        </message>
+        <message>
+            <source>Drag cards in the list to change their order. The overlay appears after desktop scene switches.</source>
+            <translation>Sırasını değiştirmek için listedeki kartları sürükleyin. Kaplama, masaüstü sahne geçişlerinden sonra görünür.</translation>
+        </message>
+        <message>
+            <source>Icon</source>
+            <translation>Simge</translation>
+        </message>
+        <message>
+            <source>Accent</source>
+            <translation>Vurgu</translation>
+        </message>
+        <message>
+            <source>Pick a color…</source>
+            <translation>Bir renk seç…</translation>
+        </message>
+        <message>
+            <source>Show scene overlay</source>
+            <translation>Sahne kaplamasını göster</translation>
+        </message>
+        <message>
+            <source>Overlay duration (s)</source>
+            <translation>Kaplama süresi (sn)</translation>
+        </message>
+        <message>
+            <source>Apply parent first, then layers in order. Local choices win. Unchanged inherits. Commands, shortcuts and rules stay local.</source>
+            <translation>Önce üst sahne, ardından katmanlar sırayla uygulanır. Yerel seçimler önceliklidir. Değiştirilmeyenler devralınır. Komutlar, kısayollar ve kurallar yerel kalır.</translation>
+        </message>
+        <message>
+            <source>Parent</source>
+            <translation>Üst sahne</translation>
+        </message>
+        <message>
+            <source>Scene names separated by commas</source>
+            <translation>Virgülle ayrılmış sahne adları</translation>
+        </message>
+        <message>
+            <source>Append layer…</source>
+            <translation>Katman ekle…</translation>
+        </message>
+        <message>
+            <source>Devices</source>
+            <translation>Aygıtlar</translation>
+        </message>
+        <message>
+            <source>AMD GPU requires manual Apply and confirmation on the AMD GPU page. Live effects use stream authorization. Keyboard brightness scales the live effect only. Mode overrides refresh rate.</source>
+            <translation>AMD GPU, AMD GPU sayfasında elle Uygula ve onay gerektirir. Canlı efektler akış yetkilendirmesini kullanır. Klavye parlaklığı yalnızca canlı efekti ölçekler. Mod, yenileme hızını geçersiz kılar.</translation>
+        </message>
+        <message>
+            <source>AMD GPU trial</source>
+            <translation>AMD GPU denemesi</translation>
+        </message>
+        <message>
+            <source>Live effect</source>
+            <translation>Canlı efekt</translation>
+        </message>
+        <message>
+            <source>Resolution and Hz</source>
+            <translation>Çözünürlük ve Hz</translation>
+        </message>
+        <message>
+            <source>Scale</source>
+            <translation>Ölçek</translation>
+        </message>
+        <message>
+            <source>Color source</source>
+            <translation>Renk kaynağı</translation>
+        </message>
+        <message>
+            <source>Actions</source>
+            <translation>Eylemler</translation>
+        </message>
+        <message>
+            <source>Launch as your user without a shell. Launch order does not imply completion. Exit requires prior approval. Restore runs after a stack or workload return. Deferred GPU changes are separate.</source>
+            <translation>Kabuk olmadan kendi kullanıcınız olarak başlatılır. Başlatma sırası tamamlanma anlamına gelmez. Çıkış için önceden onay gerekir. Geri yükleme, bir yığın veya iş yükü dönüşünden sonra çalışır. Ertelenmiş GPU değişiklikleri ayrıdır.</translation>
+        </message>
+        <message>
+            <source>Before apply</source>
+            <translation>Uygulamadan önce</translation>
+        </message>
+        <message>
+            <source>After success</source>
+            <translation>Başarıdan sonra</translation>
+        </message>
+        <message>
+            <source>On failure</source>
+            <translation>Başarısızlıkta</translation>
+        </message>
+        <message>
+            <source>On exit</source>
+            <translation>Çıkışta</translation>
+        </message>
+        <message>
+            <source>On restore</source>
+            <translation>Geri yüklemede</translation>
+        </message>
+        <message>
+            <source>Restore power profile and screen brightness on failure (except lighting errors)</source>
+            <translation>Başarısızlıkta güç profilini ve ekran parlaklığını geri yükle (aydınlatma hataları hariç)</translation>
+        </message>
+        <message>
+            <source>On AC, step from Performance or Balanced Performance to Balanced after 6 s above either limit. Restore after 60 s below both limits by 6 °C. Pausing Scenes also pauses these rules.</source>
+            <translation>Şarjdayken, iki limitten biri 6 sn aşılırsa Performans veya Dengeli Performans'tan Dengeli'ye düşülür. Her iki limitin de 6 °C altında 60 sn geçince geri yüklenir. Sahneleri duraklatmak bu kuralları da duraklatır.</translation>
+        </message>
+        <message>
+            <source>Enable temperature control</source>
+            <translation>Sıcaklık denetimini etkinleştir</translation>
+        </message>
+        <message>
+            <source>CPU limit (°C)</source>
+            <translation>CPU limiti (°C)</translation>
+        </message>
+        <message>
+            <source>GPU limit (°C)</source>
+            <translation>GPU limiti (°C)</translation>
+        </message>
+        <message>
+            <source>Optional workload rule on AC with battery above 20%. Enter after 15 s above 65% GPU load. Return after 60 s below 20% load or at low battery. Requires an active DRM GPU with gpu_busy_percent and explicit power profiles.</source>
+            <translation>Şarjdayken ve pil yüzde 20'nin üzerindeyken isteğe bağlı iş yükü kuralı. GPU yükü yüzde 65'in üzerinde 15 sn kalırsa girilir. Yük yüzde 20'nin altında 60 sn kalırsa veya pil azalırsa geri dönülür. gpu_busy_percent bulunan etkin bir DRM GPU'su ve açık güç profilleri gerekir.</translation>
+        </message>
+        <message>
+            <source>High load scene</source>
+            <translation>Yüksek yük sahnesi</translation>
+        </message>
+        <message>
+            <source>Choose a valid accent color.</source>
+            <translation>Geçerli bir vurgu rengi seçin.</translation>
+        </message>
+        <message>
+            <source>Minimum scale is 0.5.</source>
+            <translation>En düşük ölçek 0,5'tir.</translation>
+        </message>
+        <message>
+            <source>Use WIDTHxHEIGHT@HZ, for example 1920x1080@60.</source>
+            <translation>GENİŞLIKxYÜKSEKLIK@HZ biçimini kullanın, örneğin 1920x1080@60.</translation>
+        </message>
+        <message>
+            <source>Scene options</source>
+            <translation>Sahne seçenekleri</translation>
+        </message>
+        <message>
+            <source>Missing power-source scene · %1</source>
+            <translation>Eksik güç kaynağı sahnesi · %1</translation>
+        </message>
+        <message>
+            <source>Rule %1 · missing or incompatible scene %2</source>
+            <translation>Kural %1 · eksik veya uyumsuz sahne %2</translation>
+        </message>
+        <message>
+            <source>Rules %1 / %2 · %3 · %4 wins</source>
+            <translation>Kurallar %1 / %2 · %3 · %4 kazanır</translation>
+        </message>
+        <message>
+            <source>shadowed</source>
+            <translation>gölgelenmiş</translation>
+        </message>
+        <message>
+            <source>process and GameMode overlap</source>
+            <translation>işlem ve GameMode çakışıyor</translation>
+        </message>
+        <message>
+            <source> · unreadable scene</source>
+            <translation> · okunamayan sahne</translation>
+        </message>
+        <message>
+            <source>Shortcut conflicts with %1</source>
+            <translation>Kısayol %1 ile çakışıyor</translation>
+        </message>
+        <message>
+            <source>Unavailable power profile · %1</source>
+            <translation>Kullanılamayan güç profili · %1</translation>
+        </message>
+        <message>
+            <source>Display mode overrides refresh rate</source>
+            <translation>Ekran modu yenileme hızını geçersiz kılar</translation>
+        </message>
+        <message>
+            <source>Live effect follows static lighting</source>
+            <translation>Canlı efekt statik aydınlatmayı izler</translation>
+        </message>
+        <message>
+            <source>Adaptive control needs Performance or Balanced Performance</source>
+            <translation>Uyarlanabilir denetim için Performans veya Dengeli Performans gerekir</translation>
+        </message>
+        <message>
+            <source>Invalid workload target or manual AMD trial in route</source>
+            <translation>Geçersiz iş yükü hedefi veya rotada elle AMD denemesi var</translation>
+        </message>
+        <message>
+            <source>Process rules and load triggers may overlap. An owned override takes precedence.</source>
+            <translation>İşlem kuralları ve yük tetikleyicileri çakışabilir. Sahipli bir geçersiz kılma önceliklidir.</translation>
+        </message>
+        <message>
+            <source>Automatic switching skips AMD trials</source>
+            <translation>Otomatik geçiş AMD denemelerini atlar</translation>
+        </message>
+        <message>
+            <source>Health &amp; conflicts · saved scenes</source>
+            <translation>Sağlık ve çakışmalar · kayıtlı sahneler</translation>
+        </message>
+        <message>
+            <source>%1 scenes · %2 rules · %3 findings</source>
+            <translation>%1 sahne · %2 kural · %3 bulgu</translation>
+        </message>
+        <message>
+            <source>No known dependency or rule conflicts.</source>
+            <translation>Bilinen bir bağımlılık veya kural çakışması yok.</translation>
         </message>
     </context>
     <context>
@@ -11666,6 +11990,26 @@ Devam etmek için RESTORE yazın:</translation>
             <source>%1 near error %2 °C</source>
             <translation>%1 hata anında %2 °C</translation>
         </message>
+        <message>
+            <source>Built-in patterns alternate single and parallel workers and flush cache lines where supported. They use at most 8 GiB and half of available memory. Pages may be swapped.</source>
+            <translation>Yerleşik desenler tek ve paralel işçileri dönüşümlü kullanır ve desteklenen yerde önbellek satırlarını boşaltır. En fazla 8 GiB ve kullanılabilir belleğin yarısını kullanırlar. Sayfalar swap'a yazılabilir.</translation>
+        </message>
+        <message>
+            <source>Memory errors: %1 from the test, %2 machine check(s). The cause is not established.</source>
+            <translation>Bellek hataları: testten %1, %2 machine check. Neden belirlenemedi.</translation>
+        </message>
+        <message>
+            <source>Cache flush phases active.</source>
+            <translation>Önbellek boşaltma aşamaları etkin.</translation>
+        </message>
+        <message>
+            <source>Cache flush not confirmed.</source>
+            <translation>Önbellek boşaltma doğrulanamadı.</translation>
+        </message>
+        <message>
+            <source>Machine checks mentioning UMC: %1 · fabric/FCLK: %2. These are diagnostic clues.</source>
+            <translation>UMC'den söz eden machine check'ler: %1 · fabric/FCLK: %2. Bunlar tanı ipuçlarıdır.</translation>
+        </message>
     </context>
     <context>
         <name>CpuStressBox</name>
@@ -12493,6 +12837,10 @@ temel çarpan (turbo dışı) × %1</translation>
             <source>Counters reset; press Start counting.</source>
             <translation>Sayaçlar sıfırlandı. Sayımı başlat’a basın.</translation>
         </message>
+        <message>
+            <source>Trial revert dropped: a newer write replaced that trial.</source>
+            <translation>Deneme geri alınması atlandı: daha yeni bir yazma o denemenin yerini aldı.</translation>
+        </message>
 </context>
     <context>
         <name>NvidiaTab</name>
@@ -13219,6 +13567,14 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
         <message>
             <source>Projected on one base, before clock caps · %1 differences · maximum %2 MHz</source>
             <translation>Aynı temel eğride, frekans sınırlarından önce · %1 fark · en fazla %2 MHz</translation>
+        </message>
+        <message>
+            <source>N/A</source>
+            <translation>Yok</translation>
+        </message>
+        <message>
+            <source>Trial revert dropped: a newer write replaced that trial.</source>
+            <translation>Deneme geri alınması atlandı: daha yeni bir yazma o denemenin yerini aldı.</translation>
         </message>
     </context>
     <context>
@@ -15469,6 +15825,82 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <source> · %1 setting(s) omitted from the approved copy</source>
             <translation> · %1 ayar onaylı kopyaya alınmadı</translation>
         </message>
+        <message>
+            <source>Cannot read tune.json. Game settings were left unchanged.</source>
+            <translation>tune.json okunamadı. Oyun ayarları değiştirilmedi.</translation>
+        </message>
+        <message>
+            <source>Calibration status is stale — check recovery; start/stop rechecks the active run.</source>
+            <translation>Kalibrasyon durumu güncel değil — kurtarmayı denetleyin; başlat/durdur etkin çalışmayı yeniden denetler.</translation>
+        </message>
+        <message>
+            <source>Stopping calibration safely… waiting for restoration.</source>
+            <translation>Kalibrasyon güvenle durduruluyor… geri yükleme bekleniyor.</translation>
+        </message>
+        <message>
+            <source>Calibration: preparing session 1 of %1</source>
+            <translation>Kalibrasyon: 1/%1. oturum hazırlanıyor</translation>
+        </message>
+        <message>
+            <source>Calibration: session %1/%2 · %3</source>
+            <translation>Kalibrasyon: oturum %1/%2 · %3</translation>
+        </message>
+        <message>
+            <source>Calibration needs recovery: sudo centurion-calibrate --restore</source>
+            <translation>Kalibrasyonun kurtarılması gerekiyor: sudo centurion-calibrate --restore</translation>
+        </message>
+        <message>
+            <source>Calibration failed — see status details.</source>
+            <translation>Kalibrasyon başarısız — durum ayrıntılarına bakın.</translation>
+        </message>
+        <message>
+            <source>Calibration completed — recovery journals clear.</source>
+            <translation>Kalibrasyon tamamlandı — kurtarma günlükleri temiz.</translation>
+        </message>
+        <message>
+            <source>Calibration stopped — recovery journals clear.</source>
+            <translation>Kalibrasyon durduruldu — kurtarma günlükleri temiz.</translation>
+        </message>
+        <message>
+            <source>Another calibration is scheduled for the next boot.</source>
+            <translation>Bir sonraki açılış için başka bir kalibrasyon zamanlanmış.</translation>
+        </message>
+        <message>
+            <source>Calibration recovery</source>
+            <translation>Kalibrasyon kurtarma</translation>
+        </message>
+        <message>
+            <source>The previous run reported incomplete restoration. Run sudo centurion-calibrate --restore first. Start will recheck recovery.</source>
+            <translation>Önceki çalışma eksik geri yükleme bildirdi. Önce sudo centurion-calibrate --restore çalıştırın. Başlat, kurtarmayı yeniden denetler.</translation>
+        </message>
+        <message>
+            <source>Restore active Optimizations presets first. Calibration measures the selected power context, temporarily changes system settings and can take longer than its budget while restoring. Closing Centurion does not cancel it. Use Stop active calibration to stop safely.</source>
+            <translation>Önce etkin Optimizasyonlar ön ayarlarını geri yükleyin. Kalibrasyon seçili güç bağlamını ölçer, sistem ayarlarını geçici olarak değiştirir ve geri yüklerken bütçesinden uzun sürebilir. Centurion'u kapatmak onu iptal etmez. Güvenle durdurmak için Etkin kalibrasyonu durdur'u kullanın.</translation>
+        </message>
+        <message>
+            <source>Budget per session</source>
+            <translation>Oturum başına bütçe</translation>
+        </message>
+        <message>
+            <source>Current power context</source>
+            <translation>Geçerli güç bağlamı</translation>
+        </message>
+        <message>
+            <source>Uses only the scene's power context, never its Optimizations preset.</source>
+            <translation>Yalnızca sahnenin güç bağlamını kullanır, Optimizasyonlar ön ayarını asla kullanmaz.</translation>
+        </message>
+        <message>
+            <source>Start calibration</source>
+            <translation>Kalibrasyonu başlat</translation>
+        </message>
+        <message>
+            <source>Calibration launch registered — monitor its status.</source>
+            <translation>Kalibrasyon başlatma kaydedildi — durumunu izleyin.</translation>
+        </message>
+        <message>
+            <source>Calibration: %1</source>
+            <translation>Kalibrasyon: %1</translation>
+        </message>
 </context>
     <context>
         <name>RyzenTab</name>
@@ -16135,6 +16567,22 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
         <message><source>Restoring original values…</source><translation>Önceki değerler geri yükleniyor…</translation></message>
         <message><source>Starting temporary trial…</source><translation>Geçici deneme başlatılıyor…</translation></message>
         <message><source>Invalid advanced settings.</source><translation>Gelişmiş ayarlar geçersiz.</translation></message>
+        <message>
+            <source>Post-write readback (before any rollback):</source>
+            <translation>Yazma sonrası geri okuma (herhangi bir geri almadan önce):</translation>
+        </message>
+        <message>
+            <source>Requested all-core offset: %1</source>
+            <translation>İstenen tüm çekirdek ofseti: %1</translation>
+        </message>
+        <message>
+            <source>CCD%1/S%2: requested %3</source>
+            <translation>CCD%1/S%2: istenen %3</translation>
+        </message>
+        <message>
+            <source>Command CCD%1/S%2 -&gt; offset %3 (%4)</source>
+            <translation>Komut CCD%1/S%2 -&gt; ofset %3 (%4)</translation>
+        </message>
     </context>
     <context>
         <name>SmartPage</name>
@@ -19380,6 +19828,14 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
         <message>
             <source>Last read %1 MHz · difference %2 MHz</source>
             <translation>Son okuma %1 MHz · fark %2 MHz</translation>
+        </message>
+        <message>
+            <source>Frequency (MHz)</source>
+            <translation>Frekans (MHz)</translation>
+        </message>
+        <message>
+            <source>No curve loaded — press “Read Current Curve”.</source>
+            <translation>Eğri yüklenmedi — “Geçerli Eğriyi Oku”ya basın.</translation>
         </message>
     </context>
     <context>
@@ -23524,6 +23980,50 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
         <message>
             <source>          first wrong result: %1</source>
             <translation>          ilk hatalı sonuç: %1</translation>
+        </message>
+        <message>
+            <source>All-core starts here. Enable Refine by 1 to choose the initial step. Per-core uses each core's own Start in the table instead.</source>
+            <translation>Tüm çekirdek araması buradan başlar. Başlangıç adımını seçmek için 1 adım hassaslaştır'ı etkinleştirin. Çekirdek başına arama ise tablodaki her çekirdeğin kendi Başlangıç değerini kullanır.</translation>
+        </message>
+        <message>
+            <source>All-core uses the selected step until a failure, then probes individual points inside the safe bracket. Off keeps the original five-point walk.</source>
+            <translation>Tüm çekirdek araması, bir hata olana kadar seçilen adımı kullanır; sonra güvenli aralığın içindeki tek tek noktaları dener. Kapalıyken özgün beş noktalı yürüyüş korunur.</translation>
+        </message>
+        <message>
+            <source>Search controls:</source>
+            <translation>Arama denetimleri:</translation>
+        </message>
+        <message>
+            <source>Unexpected reboots: %1</source>
+            <translation>Beklenmeyen yeniden başlatmalar: %1</translation>
+        </message>
+        <message>
+            <source>Verification passed: %1</source>
+            <translation>Doğrulama geçti: %1</translation>
+        </message>
+        <message>
+            <source>No</source>
+            <translation>Hayır</translation>
+        </message>
+        <message>
+            <source>Stock reset confirmed: %1</source>
+            <translation>Varsayılana sıfırlama doğrulandı: %1</translation>
+        </message>
+        <message>
+            <source>Interrupted</source>
+            <translation>Kesildi</translation>
+        </message>
+        <message>
+            <source>Pass</source>
+            <translation>Geçti</translation>
+        </message>
+        <message>
+            <source>Fail</source>
+            <translation>Başarısız</translation>
+        </message>
+        <message>
+            <source>Restart with continuous verification enabled to record stock throughput.</source>
+            <translation>Varsayılan (stok) verimi kaydetmek için sürekli doğrulama etkinken yeniden başlatın.</translation>
         </message>
         </context>
     <context>
@@ -30374,6 +30874,14 @@ Satırlar sıralamadan bağımsız karşılaştırılır; değişen satırlar si
                 <numerusform>%n zamanlayıcı özellik biti</numerusform>
             </translation>
         </message>
+        <message>
+            <source>Scanning /sys… a full capture can take several seconds.</source>
+            <translation>/sys taranıyor… tam bir yakalama birkaç saniye sürebilir.</translation>
+        </message>
+        <message>
+            <source> · scan: %1 s</source>
+            <translation> · tarama: %1 sn</translation>
+        </message>
     </context>
     <context>
         <name>toolcatalog</name>
@@ -31501,6 +32009,34 @@ Performans — en yüksek güç sınırı ve 3B tam ekran profili kullanılır. 
             <source>Delete "%1"?</source>
             <translation>"%1" silinsin mi?</translation>
         </message>
+        <message>
+            <source>AMD GPU locked, busy or profile unavailable</source>
+            <translation>AMD GPU kilitli, meşgul veya profil kullanılamıyor</translation>
+        </message>
+        <message>
+            <source>Invalid profile or different PCI device</source>
+            <translation>Geçersiz profil veya farklı bir PCI aygıtı</translation>
+        </message>
+        <message>
+            <source>Already active</source>
+            <translation>Zaten etkin</translation>
+        </message>
+        <message>
+            <source>Missing trial deadline</source>
+            <translation>Deneme bitiş zamanı eksik</translation>
+        </message>
+        <message>
+            <source>AMD GPU recovery pending</source>
+            <translation>AMD GPU kurtarması bekliyor</translation>
+        </message>
+        <message>
+            <source>Trial kept</source>
+            <translation>Deneme korundu</translation>
+        </message>
+        <message>
+            <source>Trial reverted</source>
+            <translation>Deneme geri alındı</translation>
+        </message>
     </context>
     <context>
         <name>FwattrTab</name>
@@ -32447,6 +32983,234 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
         <message><source>Invalid advanced settings.</source><translation>Gelişmiş ayarlar geçersiz.</translation></message>
         <message><source> — advanced settings skipped because the power mode is unknown or did not switch</source><translation> — güç modu belirlenemediği veya istenen moda geçilemediği için gelişmiş ayarlar atlandı</translation></message>
         <message><source> — Custom leaves power and temperature limits to FW Attributes</source><translation> — Özel (Custom) modda güç ve sıcaklık sınırlarını FW Attributes yönetir</translation></message>
+        <message>
+            <source>Recovery withheld</source>
+            <translation>Kurtarma esirgendi</translation>
+        </message>
+        <message>
+            <source>Not needed</source>
+            <translation>Gerekmiyor</translation>
+        </message>
+        <message>
+            <source>Previous power profile is already active</source>
+            <translation>Önceki güç profili zaten etkin</translation>
+        </message>
+        <message>
+            <source>Game owns the power profile</source>
+            <translation>Güç profilini oyun yönetiyor</translation>
+        </message>
+        <message>
+            <source>Calibration is active</source>
+            <translation>Kalibrasyon etkin</translation>
+        </message>
+        <message>
+            <source>Curve search is active</source>
+            <translation>Eğri araması etkin</translation>
+        </message>
+        <message>
+            <source>Cannot read the current power profile</source>
+            <translation>Geçerli güç profili okunamıyor</translation>
+        </message>
+        <message>
+            <source>Profile changed externally to %1 (expected %2)</source>
+            <translation>Profil dışarıdan %1 olarak değiştirildi (beklenen: %2)</translation>
+        </message>
+        <message>
+            <source>TLP manages the power profile</source>
+            <translation>Güç profilini TLP yönetiyor</translation>
+        </message>
+        <message>
+            <source>Unrecognized previous profile: %1</source>
+            <translation>Tanınmayan önceki profil: %1</translation>
+        </message>
+        <message>
+            <source>No brightness restore point</source>
+            <translation>Parlaklık geri yükleme noktası yok</translation>
+        </message>
+        <message>
+            <source>Game is active</source>
+            <translation>Oyun etkin</translation>
+        </message>
+        <message>
+            <source>Another scene has taken over</source>
+            <translation>Başka bir sahne devraldı</translation>
+        </message>
+        <message>
+            <source>Cannot read screen brightness</source>
+            <translation>Ekran parlaklığı okunamıyor</translation>
+        </message>
+        <message>
+            <source>Backlight device changed</source>
+            <translation>Arka ışık aygıtı değişti</translation>
+        </message>
+        <message>
+            <source>Screen brightness changed externally</source>
+            <translation>Ekran parlaklığı dışarıdan değiştirildi</translation>
+        </message>
+        <message>
+            <source>Before</source>
+            <translation>Önce</translation>
+        </message>
+        <message>
+            <source>Approved user action</source>
+            <translation>Onaylanmış kullanıcı eylemi</translation>
+        </message>
+        <message>
+            <source>Launch only</source>
+            <translation>Yalnızca başlatma</translation>
+        </message>
+        <message>
+            <source>Stored keyboard settings require lighting access</source>
+            <translation>Kayıtlı klavye ayarları aydınlatma erişimi gerektiriyor</translation>
+        </message>
+        <message>
+            <source>Manual Apply · Keep or Revert</source>
+            <translation>Elle Uygula · Koru veya Geri Al</translation>
+        </message>
+        <message>
+            <source> · live brightness %1/9</source>
+            <translation> · canlı parlaklık %1/9</translation>
+        </message>
+        <message>
+            <source>Stream authorization only. Stored brightness stays unchanged.</source>
+            <translation>Yalnızca akış yetkilendirmesi. Kayıtlı parlaklık değişmez.</translation>
+        </message>
+        <message>
+            <source>Stop the live stream</source>
+            <translation>Canlı akışı durdur</translation>
+        </message>
+        <message>
+            <source>Desktop helper</source>
+            <translation>Masaüstü yardımcısı</translation>
+        </message>
+        <message>
+            <source>Conditional</source>
+            <translation>Koşullu</translation>
+        </message>
+        <message>
+            <source>GPU curve: %1 (%2 s after the scene; GPU availability checked before applying)</source>
+            <translation>GPU eğrisi: %1 (sahneden %2 sn sonra; uygulamadan önce GPU kullanılabilirliği denetlenir)</translation>
+        </message>
+        <message>
+            <source> — currently unavailable: %1</source>
+            <translation> — şu an kullanılamıyor: %1</translation>
+        </message>
+        <message>
+            <source>✗ GPU curve: skipped (%1)</source>
+            <translation>✗ GPU eğrisi: atlandı (%1)</translation>
+        </message>
+        <message>
+            <source>Scene '%1' not applied: another scene writer kept the lock for %2 s</source>
+            <translation>'%1' sahnesi uygulanmadı: başka bir sahne yazıcısı kilidi %2 sn boyunca tuttu</translation>
+        </message>
+        <message>
+            <source>Cannot acquire scene ownership</source>
+            <translation>Sahne sahipliği alınamıyor</translation>
+        </message>
+        <message>
+            <source>A newer scene replaced the pending GPU curve</source>
+            <translation>Daha yeni bir sahne bekleyen GPU eğrisinin yerini aldı</translation>
+        </message>
+        <message>
+            <source>Could not record scene ownership</source>
+            <translation>Sahne sahipliği kaydedilemedi</translation>
+        </message>
+        <message>
+            <source>; %1 GPU value(s) skipped (%2)</source>
+            <translation>; %1 GPU değeri atlandı (%2)</translation>
+        </message>
+        <message>
+            <source>skipped (an Intel trial apply is still running)</source>
+            <translation>atlandı (bir Intel deneme uygulaması hâlâ çalışıyor)</translation>
+        </message>
+        <message>
+            <source>No supported CPU tuning interface</source>
+            <translation>Desteklenen CPU ayar arayüzü yok</translation>
+        </message>
+        <message>
+            <source>CPU tuning: %1</source>
+            <translation>CPU ayarı: %1</translation>
+        </message>
+        <message>
+            <source>skipped (%1)</source>
+            <translation>atlandı (%1)</translation>
+        </message>
+        <message>
+            <source>skipped (the NVIDIA tab is busy)</source>
+            <translation>atlandı (NVIDIA sekmesi meşgul)</translation>
+        </message>
+        <message>
+            <source>skipped (a GPU trial apply is still running)</source>
+            <translation>atlandı (bir GPU deneme uygulaması hâlâ çalışıyor)</translation>
+        </message>
+        <message>
+            <source>Could not read the current power profile; fan curve not applied</source>
+            <translation>Geçerli güç profili okunamadı; fan eğrisi uygulanmadı</translation>
+        </message>
+        <message>
+            <source>This keyboard has no live lighting backend.</source>
+            <translation>Bu klavyenin canlı aydınlatma arka ucu yok.</translation>
+        </message>
+        <message>
+            <source>Live lighting stop requested</source>
+            <translation>Canlı aydınlatmayı durdurma istendi</translation>
+        </message>
+        <message>
+            <source>Scene ownership changed or is unavailable</source>
+            <translation>Sahne sahipliği değişti veya kullanılamıyor</translation>
+        </message>
+        <message>
+            <source>; remaining steps skipped</source>
+            <translation>; kalan adımlar atlandı</translation>
+        </message>
+        <message>
+            <source>A game started; the game owns further changes</source>
+            <translation>Bir oyun başladı; sonraki değişiklikler oyuna ait</translation>
+        </message>
+        <message>
+            <source>%1: %2</source>
+            <translation>%1: %2</translation>
+        </message>
+        <message>
+            <source>GPU curve '%1' skipped: %2</source>
+            <translation>'%1' GPU eğrisi atlandı: %2</translation>
+        </message>
+        <message>
+            <source>A game took ownership before the deferred GPU curve could be scheduled</source>
+            <translation>Ertelenmiş GPU eğrisi zamanlanamadan bir oyun sahipliği devraldı</translation>
+        </message>
+        <message>
+            <source>A prerequisite did not complete: %1</source>
+            <translation>Bir ön koşul tamamlanmadı: %1</translation>
+        </message>
+        <message>
+            <source>scene failed</source>
+            <translation>sahne başarısız</translation>
+        </message>
+        <message>
+            <source>Automatic process rule: requested power profile was not verified</source>
+            <translation>Otomatik işlem kuralı: istenen güç profili doğrulanmadı</translation>
+        </message>
+        <message>
+            <source>Could not publish this scene and its pending GPU curve as active</source>
+            <translation>Bu sahne ve bekleyen GPU eğrisi etkin olarak yayımlanamadı</translation>
+        </message>
+        <message>
+            <source>Could not acquire scene write lock</source>
+            <translation>Sahne yazma kilidi alınamadı</translation>
+        </message>
+        <message>
+            <source>Pending GPU curve ownership changed or could not be verified</source>
+            <translation>Bekleyen GPU eğrisi sahipliği değişti veya doğrulanamadı</translation>
+        </message>
+        <message>
+            <source>Deferred GPU curve '%1' of scene '%2': %3</source>
+            <translation>'%2' sahnesinin ertelenmiş '%1' GPU eğrisi: %3</translation>
+        </message>
+        <message>
+            <source>skipped (the NVIDIA tab is still busy after waiting)</source>
+            <translation>atlandı (NVIDIA sekmesi beklemeden sonra hâlâ meşgul)</translation>
+        </message>
     </context>
 <context>
     <name>FirewallDiff</name>
@@ -32623,6 +33387,278 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
       <source>Boot Service Inspector…</source>
       <translation>Önyükleme Hizmeti İnceleyicisi…</translation>
     </message>
+        <message>
+            <source>Fully preemptible kernel (PREEMPT_DYNAMIC kernels only): lower worst-case scheduling latency for the desktop, audio and games, at a small throughput cost.</source>
+            <translation>Tam kesilebilir çekirdek (yalnızca PREEMPT_DYNAMIC çekirdekleri): masaüstü, ses ve oyunlar için en kötü durum zamanlama gecikmesini düşürür; verimden küçük bir bedel alır.</translation>
+        </message>
+        <message>
+            <source>Disables the soft/hard lockup detectors (a periodic timer interrupt on every CPU). Less background jitter; the kernel no longer reports lockups by itself.</source>
+            <translation>Soft/hard lockup algılayıcılarını kapatır (her CPU'da periyodik bir zamanlayıcı kesmesi). Arka plan titreşimi azalır; çekirdek kilitlenmeleri artık kendiliğinden bildirmez.</translation>
+        </message>
+        <message>
+            <source>No NMI watchdog: frees one hardware performance counter per CPU (profilers, MangoHud) and removes its periodic NMI.</source>
+            <translation>NMI watchdog yok: CPU başına bir donanım performans sayacını (profil oluşturucular, MangoHud) serbest bırakır ve periyodik NMI'yi kaldırır.</translation>
+        </message>
+        <message>
+            <source>Stops the clocksource watchdog from periodically cross-checking the TSC against HPET: one less timer interrupt source, meant for tight latency requirements. Only on a stable TSC — if dmesg ever shows "Marking TSC unstable", leave this out.</source>
+            <translation>Clocksource watchdog'un TSC'yi periyodik olarak HPET ile karşılaştırmasını durdurur: bir zamanlayıcı kesme kaynağı daha az; sıkı gecikme gereksinimleri için. Yalnızca kararlı bir TSC'de kullanın — dmesg'de hiç "Marking TSC unstable" görürseniz bunu kullanmayın.</translation>
+        </message>
+        <message>
+            <source>Runs device interrupt handlers as kernel threads, so their priority can be set (rtirq, rtkit): the classic fix for audio crackle and input jitter under load. Slightly more overhead per interrupt.</source>
+            <translation>Aygıt kesme işleyicilerini çekirdek iş parçacıkları olarak çalıştırır; böylece öncelikleri ayarlanabilir (rtirq, rtkit): yük altında ses çıtırtısı ve girdi titreşimi için bilinen çözüm. Kesme başına biraz daha fazla yük getirir.</translation>
+        </message>
+        <message>
+            <source>Offsets each CPU's timer tick so they do not all fire at once and contend on the same kernel locks: smoother jitter on many-core CPUs. Costs a little power (CPUs wake at different moments).</source>
+            <translation>Her CPU'nun zamanlayıcı tikini kaydırır; hepsi aynı anda tetiklenip aynı çekirdek kilitleri için çekişmez: çok çekirdekli CPU'larda daha düzgün titreşim. Biraz güç harcar (CPU'lar farklı anlarda uyanır).</translation>
+        </message>
+        <message>
+            <source>Makes RCU grace periods expedited: kernel operations that wait for RCU (module load, network and cgroup changes, some driver paths) finish much sooner. Sends more IPIs; small power cost.</source>
+            <translation>RCU grace period'larını hızlandırır: RCU bekleyen çekirdek işlemleri (modül yükleme, ağ ve cgroup değişiklikleri, bazı sürücü yolları) çok daha çabuk biter. Daha fazla IPI gönderir; güç maliyeti küçüktür.</translation>
+        </message>
+        <message>
+            <source>Boot with the teo idle governor (CPU tab switches it at runtime): better C-state choices on CPUs with few idle states, like Zen.</source>
+            <translation>teo idle governor ile açılır (CPU sekmesi bunu çalışma anında değiştirir): Zen gibi az boşta durumu olan CPU'larda daha iyi C-state seçimleri.</translation>
+        </message>
+        <message>
+            <source>Offloads RCU callback processing from every CPU to rcuo kthreads the scheduler can move around: fewer softirq bursts on the CPU a game or audio thread is running on. Needs CONFIG_RCU_NOCB_CPU (no-op without it).</source>
+            <translation>RCU geri çağrı işlemeyi her CPU'dan, zamanlayıcının serbestçe taşıyabildiği rcuo kthread'lerine aktarır: bir oyun veya ses iş parçacığının çalıştığı CPU'da daha az softirq patlaması. CONFIG_RCU_NOCB_CPU gerekir (yoksa etkisizdir).</translation>
+        </message>
+        <message>
+            <source>Never autosuspend USB devices: no wake-up lag on the first move of a mouse / wireless dongle, and fixes devices that drop off after idle. A little idle power per device.</source>
+            <translation>USB aygıtlarını hiçbir zaman otomatik askıya almaz: farenin / kablosuz alıcının ilk hareketinde uyanma gecikmesi olmaz ve boşta kaldıktan sonra kopan aygıtlar düzelir. Aygıt başına küçük bir boşta güç maliyeti vardır.</translation>
+        </message>
+        <message>
+            <source>Ignores corrected machine-check errors: removes the periodic CMCI/MCE polling timer (a real-time tuning classic). Corrected cache / memory errors are then no longer logged — you lose the early warning of failing RAM.</source>
+            <translation>Düzeltilmiş machine-check hatalarını yok sayar: periyodik CMCI/MCE yoklama zamanlayıcısını kaldırır (gerçek zamanlı ayarlarda klasik bir yöntem). Düzeltilmiş önbellek / bellek hataları artık kaydedilmez — bozulan RAM için erken uyarıyı kaybedersiniz.</translation>
+        </message>
+        <message>
+            <source>Declares the TSC reliable: no clocksource watchdog and no fallback to HPET at runtime. Stronger than tsc=nowatchdog — only when the TSC has never been marked unstable on this machine.</source>
+            <translation>TSC'yi güvenilir ilan eder: clocksource watchdog yok ve çalışma anında HPET'e geri dönüş yok. tsc=nowatchdog'dan daha güçlüdür — yalnızca TSC bu makinede hiç kararsız işaretlenmediyse kullanın.</translation>
+        </message>
+        <message>
+            <source>Alternative idle-state predictor; compare wake latency and idle power with teo.</source>
+            <translation>Alternatif boşta durumu tahmincisi; uyanma gecikmesini ve boşta gücü teo ile karşılaştırın.</translation>
+        </message>
+        <message>
+            <source>Fewer preemption points for throughput-oriented workloads; may increase UI latency.</source>
+            <translation>Verim odaklı iş yükleri için daha az kesme noktası; arayüz gecikmesini artırabilir.</translation>
+        </message>
+        <message>
+            <source>Disable automatic scheduler task grouping; may help specialized scheduling tests but can worsen desktop responsiveness.</source>
+            <translation>Otomatik zamanlayıcı görev gruplamasını kapatır; özel zamanlama testlerine yardımcı olabilir ama masaüstü duyarlılığını kötüleştirebilir.</translation>
+        </message>
+        <message>
+            <source>Boot straight into the amd-pstate EPP driver (the mode the CPU tab's EPP / dynamic EPP settings need). The CPU tab can switch it at runtime too; this makes it the default from the first second.</source>
+            <translation>Doğrudan amd-pstate EPP sürücüsüyle açılır (CPU sekmesinin EPP / dinamik EPP ayarlarının gerektirdiği mod). CPU sekmesi bunu çalışma anında da değiştirebilir; bu seçenek ilk saniyeden itibaren varsayılan yapar.</translation>
+        </message>
+        <message>
+            <source>Games that do split-locked atomics (some Windows titles under Proton) get throttled by the kernel's split-/bus-lock mitigation, which shows as sudden stutter. off = never throttle them.</source>
+            <translation>Split-lock'lu atomik işlem yapan oyunlar (Proton altındaki bazı Windows oyunları) çekirdeğin split/bus-lock önleminin kısıtlamasına takılır; bu ani takılma olarak görünür. off = bunları hiç kısıtlama.</translation>
+        </message>
+        <message>
+            <source>THP only where programs ask for it — the low-stutter default for gaming (Memory tab has the runtime switch).</source>
+            <translation>THP yalnızca programlar istediğinde: oyun için düşük takılmalı varsayılan (çalışma anı anahtarı Bellek sekmesinde).</translation>
+        </message>
+        <message>
+            <source>Compressed cache in RAM in front of swap: much smoother behaviour under memory pressure than going straight to the swap device.</source>
+            <translation>Swap'ın önünde RAM'de sıkıştırılmış önbellek: bellek baskısı altında doğrudan swap aygıtına gitmekten çok daha akıcı davranış.</translation>
+        </message>
+        <message>
+            <source>IOMMU in pass-through for devices the host drives itself: no DMA address translation on NVMe / GPU / network I/O. VFIO passthrough still works; only matters if you do not rely on DMA isolation.</source>
+            <translation>Ana makinenin kendi sürdüğü aygıtlar için IOMMU pass-through: NVMe / GPU / ağ G/Ç'sinde DMA adres çevirisi yapılmaz. VFIO passthrough yine çalışır; yalnızca DMA yalıtımına güvenmiyorsanız anlamlıdır.</translation>
+        </message>
+        <message>
+            <source>Turns the kernel audit subsystem off: less overhead on every audited syscall. Only if nothing on the system uses auditd / SELinux audit logs.</source>
+            <translation>Çekirdek audit alt sistemini kapatır: denetlenen her sistem çağrısında daha az yük. Yalnızca sistemde hiçbir şey auditd / SELinux denetim günlüklerini kullanmıyorsa.</translation>
+        </message>
+        <message>
+            <source>Disables NVMe autonomous power states (APST): no wake-up delay on the first access after idle. Costs idle power on battery — the opposite of a battery setup.</source>
+            <translation>NVMe otonom güç durumlarını (APST) kapatır: boşta kaldıktan sonraki ilk erişimde uyanma gecikmesi olmaz. Pilde boşta güç harcar — pil ayarının tam tersi.</translation>
+        </message>
+        <message>
+            <source>Stops zeroing every page and slab object at allocation (hardened kernels turn it on): measurably faster allocation-heavy work. Leftover kernel data is no longer scrubbed.</source>
+            <translation>Ayırma sırasında her sayfayı ve slab nesnesini sıfırlamayı bırakır (sağlamlaştırılmış çekirdekler bunu açar): ayırma ağırlıklı işlerde ölçülebilir hız kazancı. Artakalan çekirdek verisi artık silinmez.</translation>
+        </message>
+        <message>
+            <source>Turns off every CPU vulnerability mitigation. A few percent more CPU performance in some workloads, but code in a browser or a game can then read other processes' memory. Not recommended on a daily machine.</source>
+            <translation>Tüm CPU güvenlik açığı önlemlerini kapatır. Bazı iş yüklerinde CPU performansı birkaç yüzde artar ama bir tarayıcıdaki veya oyundaki kod diğer işlemlerin belleğini okuyabilir. Günlük kullanılan makinede önerilmez.</translation>
+        </message>
+        <message>
+            <source>zstd for zswap: noticeably better compression than the lzo default, so more pages stay in RAM instead of hitting the swap device. Slightly more CPU per page.</source>
+            <translation>zswap için zstd: varsayılan lzo'dan belirgin biçimde daha iyi sıkıştırma; böylece daha çok sayfa swap aygıtına düşmek yerine RAM'de kalır. Sayfa başına biraz daha fazla CPU.</translation>
+        </message>
+        <message>
+            <source>lz4 for zswap: the fastest compressor (lowest decompression latency on a swap-in), at a worse ratio than zstd. Needs lz4 built in or in the initramfs.</source>
+            <translation>zswap için lz4: en hızlı sıkıştırıcı (swap-in sırasında en düşük açma gecikmesi), zstd'den daha kötü oranla. lz4'ün çekirdeğe gömülü olması veya initramfs içinde bulunması gerekir.</translation>
+        </message>
+        <message>
+            <source>Lets zswap write cold compressed pages back to swap under memory pressure instead of filling up and rejecting new pages (kernel 6.8+).</source>
+            <translation>Bellek baskısı altında zswap'in dolup yeni sayfaları reddetmesi yerine soğuk sıkıştırılmış sayfaları swap'a geri yazmasını sağlar (çekirdek 6.8+).</translation>
+        </message>
+        <message>
+            <source>Stops wiping pages and slab objects when they are freed (hardened kernels enable it): less work on every free. Freed kernel data lingers until reused.</source>
+            <translation>Serbest bırakılırken sayfaları ve slab nesnelerini silmeyi bırakır (sağlamlaştırılmış çekirdekler bunu açar): her serbest bırakmada daha az iş. Serbest bırakılan çekirdek verisi yeniden kullanılana kadar bellekte kalır.</translation>
+        </message>
+        <message>
+            <source>Only the SRSO (Inception) mitigation off instead of all of them: it is the one with the largest cost on Zen 3/4 (every return is affected), and the rest stay on. Same risk class as mitigations=off, narrower.</source>
+            <translation>Yalnızca SRSO (Inception) önlemi kapatılır, hepsi değil: Zen 3/4'te en büyük maliyeti olan odur (her return etkilenir); diğerleri açık kalır. mitigations=off ile aynı risk sınıfı, daha dar kapsamlı.</translation>
+        </message>
+        <message>
+            <source>Only the Transient Scheduler Attacks (TSA, AMD Zen 3/4/5) mitigation off, the rest stay on: it clears CPU buffers (VERW) on every return to user mode and from a guest. The mitigation needs a CPU microcode (BIOS) update that provides the VERW behaviour; until then the kernel reports "Vulnerable: No microcode" and this switch changes nothing. Same risk class as mitigations=off, narrower.</source>
+            <translation>Yalnızca Transient Scheduler Attacks (TSA, AMD Zen 3/4/5) önlemi kapatılır, diğerleri açık kalır: kullanıcı kipine her dönüşte ve konuktan çıkışta CPU tamponlarını temizler (VERW). Önlem, VERW davranışını sağlayan bir CPU mikro kodu (BIOS) güncellemesi gerektirir; o zamana kadar çekirdek "Vulnerable: No microcode" bildirir ve bu anahtar hiçbir şeyi değiştirmez. mitigations=off ile aynı risk sınıfı, daha dar kapsamlı.</translation>
+        </message>
+        <message>
+            <source>Only the VMSCAPE mitigation off (an IBPB when the CPU leaves a KVM guest for the host's user space): it costs something only while virtual machines run (QEMU, libvirt, Waydroid); on a machine without VMs it does nothing either way. Off lets a malicious guest read the host's user-space memory.</source>
+            <translation>Yalnızca VMSCAPE önlemi kapatılır (CPU bir KVM konuğundan ana makinenin kullanıcı alanına geçerken uygulanan IBPB): yalnızca sanal makineler çalışırken (QEMU, libvirt, Waydroid) bir maliyeti vardır; sanal makinesiz bir makinede iki durumda da etkisizdir. Kapalıyken kötü niyetli bir konuk, ana makinenin kullanıcı alanı belleğini okuyabilir.</translation>
+        </message>
+        <message>
+            <source>Proxy execution (kernel 6.17+, needs CONFIG_SCHED_PROXY_EXEC; ignored without it): when a task waits on a mutex held by a lower-priority task, the lock holder runs with the waiter's scheduling context, so a busy background task cannot hold up a game or audio thread through a lock. Experimental: whether it is already on depends on the kernel build, and it can cost some throughput under heavy lock contention. Compare frame times before keeping it.</source>
+            <translation>Proxy execution (çekirdek 6.17+, CONFIG_SCHED_PROXY_EXEC gerekir; yoksa yok sayılır): bir görev, daha düşük öncelikli bir görevin tuttuğu mutex'i beklerken kilidi tutan görev, bekleyenin zamanlama bağlamıyla çalışır; böylece meşgul bir arka plan görevi bir oyun veya ses iş parçacığını kilit yüzünden bekletemez. Deneysel: zaten açık olup olmadığı çekirdek yapısına bağlıdır ve yoğun kilit çekişmesinde biraz verim kaybettirebilir. Tutmadan önce kare sürelerini karşılaştırın.</translation>
+        </message>
+        <message>
+            <source>Randomize page allocator free lists; workload-dependent cache placement and less predictable allocation order.</source>
+            <translation>Sayfa ayırıcısının boş listelerini rastgele karıştırır; iş yüküne bağlı önbellek yerleşimi ve daha az öngörülebilir ayırma sırası.</translation>
+        </message>
+        <message>
+            <source>Use shared-memory huge pages only for advised regions; requires the shmem THP policy.</source>
+            <translation>Paylaşımlı bellek büyük sayfalarını yalnızca önerilen bölgeler için kullanır; shmem THP ilkesi gerekir.</translation>
+        </message>
+        <message>
+            <source>Disable shared-memory THP by default; compare fragmentation and latency in the actual workload.</source>
+            <translation>Paylaşımlı bellek THP'yi varsayılan olarak kapatır; parçalanmayı ve gecikmeyi gerçek iş yükünde karşılaştırın.</translation>
+        </message>
+        <message>
+            <source>Disable automatic NUMA page migration; may reduce scanning overhead for pinned workloads but worsen multi-node placement.</source>
+            <translation>Otomatik NUMA sayfa taşımayı kapatır; sabitlenmiş iş yüklerinde tarama yükünü azaltabilir ama çok düğümlü yerleşimi kötüleştirebilir.</translation>
+        </message>
+        <message>
+            <source>Enable automatic NUMA placement; useful for workloads spanning memory nodes, with sampling overhead.</source>
+            <translation>Otomatik NUMA yerleşimini açar; bellek düğümlerine yayılan iş yükleri için yararlıdır, örnekleme yükü getirir.</translation>
+        </message>
+        <message>
+            <source>Tune PCIe payload/read request sizes against the upstream bus; compare throughput and device stability.</source>
+            <translation>PCIe payload/okuma isteği boyutlarını üstteki veri yoluna göre ayarlar; verimi ve aygıt kararlılığını karşılaştırın.</translation>
+        </message>
+        <message>
+            <source>Synchronous DMA unmap invalidation; improves device isolation where supported, with possible throughput cost.</source>
+            <translation>Eşzamanlı DMA unmap geçersiz kılma; desteklenen yerde aygıt yalıtımını iyileştirir, verim maliyeti olabilir.</translation>
+        </message>
+        <message>
+            <source>Deferred DMA invalidation may reduce I/O overhead but weakens isolation; not for untrusted devices.</source>
+            <translation>Ertelenmiş DMA geçersiz kılma G/Ç yükünü azaltabilir ama yalıtımı zayıflatır; güvenilmeyen aygıtlar için değildir.</translation>
+        </message>
+        <message>
+            <source>Keeps the AMD iGPU's scanout buffer in VRAM instead of system memory: the known fix for white or flickering screens on Raphael / Phoenix iGPUs (Hybrid mode).</source>
+            <translation>AMD iGPU'nun tarama arabelleğini sistem belleği yerine VRAM'de tutar: Raphael / Phoenix iGPU'larda beyaz veya titreyen ekranlar için bilinen çözüm (Hybrid modu).</translation>
+        </message>
+        <message>
+            <source>Disables Panel Self Refresh on the AMD iGPU: fixes freezes, stale frames and artifacts on the internal panel when the desktop is idle or scrolling. Costs a little idle power.</source>
+            <translation>AMD iGPU'da Panel Self Refresh'i kapatır: masaüstü boştayken veya kaydırırken dahili panelde görülen donmaları, eski kareleri ve artefaktları giderir. Boşta biraz güç harcar.</translation>
+        </message>
+        <message>
+            <source>Stops Linux from changing ASPM. Firmware-configured link states can remain enabled. Use to investigate devices that drop out after idle.</source>
+            <translation>Linux'un ASPM'yi değiştirmesini engeller. Donanım yazılımının yapılandırdığı bağlantı durumları açık kalabilir. Boşta kaldıktan sonra kopan aygıtları incelemek için kullanın.</translation>
+        </message>
+        <message>
+            <source>Silences PCIe Advanced Error Reporting: stops a flood of corrected-error messages (and the interrupt load that comes with it). Hides real link problems too — fix the cause first if you can.</source>
+            <translation>PCIe Advanced Error Reporting'i susturur: düzeltilmiş hata iletisi yağmurunu (ve beraberindeki kesme yükünü) durdurur. Gerçek bağlantı sorunlarını da gizler — mümkünse önce nedeni giderin.</translation>
+        </message>
+        <message>
+            <source>Keeps idle CPUs out of deep C-states: the workaround for random idle freezes/reboots on some Ryzen systems and the lowest wake-up latency. Large idle power and heat cost on a laptop.</source>
+            <translation>Boştaki CPU'ları derin C-state'lerden uzak tutar: bazı Ryzen sistemlerindeki rastgele boşta donma/yeniden başlatmalar için geçici çözüm ve en düşük uyanma gecikmesi. Dizüstünde boşta güç tüketimi ve ısıyı çok artırır.</translation>
+        </message>
+        <message>
+            <source>No USB autosuspend for the Bluetooth adapter: fixes controllers, headsets and audio that drop out or reconnect slowly after idle.</source>
+            <translation>Bluetooth bağdaştırıcısı için USB otomatik askıya alma yok: boşta kaldıktan sonra kopan veya geç yeniden bağlanan denetleyicileri, kulaklıkları ve sesi düzeltir.</translation>
+        </message>
+        <message>
+            <source>Magic SysRq always on: Alt+SysRq+R/E/I/S/U/B syncs and reboots cleanly when the desktop or GPU is hung, instead of a hard power-off.</source>
+            <translation>Magic SysRq her zaman açık: masaüstü veya GPU kilitlendiğinde Alt+SysRq+R/E/I/S/U/B ile sert güç kesmek yerine temiz biçimde eşitleyip yeniden başlatır.</translation>
+        </message>
+        <message>
+            <source>Reboot 10 s after a kernel panic instead of hanging with a frozen screen (the log survives in pstore if the platform has it). Repeated panics can cause a reboot loop.</source>
+            <translation>Çekirdek panic'inden sonra donmuş ekranda takılmak yerine 10 sn sonra yeniden başlatır (platform destekliyorsa günlük pstore'da kalır). Tekrarlayan panic'ler yeniden başlatma döngüsüne yol açabilir.</translation>
+        </message>
+        <message>
+            <source>Increase the kernel log ring for long failure traces; reserves more memory.</source>
+            <translation>Uzun hata izleri için çekirdek günlüğü halkasını büyütür; daha fazla bellek ayırır.</translation>
+        </message>
+        <message>
+            <source>Include timing in kernel console messages to help diagnose boot and resume delays.</source>
+            <translation>Önyükleme ve uyanma gecikmelerini teşhis etmek için çekirdek konsol iletilerine zamanlama bilgisi ekler.</translation>
+        </message>
+        <message>
+            <source>Keep the console active during suspend troubleshooting; may affect sleep timing and power use.</source>
+            <translation>Uyku sorun gidermesi sırasında konsolu etkin tutar; uyku zamanlamasını ve güç kullanımını etkileyebilir.</translation>
+        </message>
+        <message>
+            <source>Serialize secondary CPU bring-up for boot/hotplug troubleshooting; may slow boot and has no effect without parallel hotplug support.</source>
+            <translation>Önyükleme/hotplug sorun gidermesi için ikincil CPU açılışını sıraya dizer; önyüklemeyi yavaşlatabilir, paralel hotplug desteği yoksa etkisizdir.</translation>
+        </message>
+        <message>
+            <source>Suspend to S3 instead of s2idle by default: far lower overnight drain, slower resume. (Devices tab: Suspend mode switches it at runtime.)</source>
+            <translation>Varsayılan olarak s2idle yerine S3'e uyur: gece boyunca çok daha az tüketir, uyanma daha yavaştır. (Aygıtlar sekmesi: Uyku modu bunu çalışma anında değiştirir.)</translation>
+        </message>
+        <message>
+            <source>Lazy RCU: batches RCU callbacks and delays them by seconds instead of waking idle CPUs for each one — a measurable idle-power saving on laptops (it is what ChromeOS and Android ship). Needs a kernel built with CONFIG_RCU_LAZY.</source>
+            <translation>Lazy RCU: RCU geri çağrılarını toplu işler ve her biri için boştaki CPU'ları uyandırmak yerine saniyelerce geciktirir — dizüstülerde ölçülebilir boşta güç tasarrufu (ChromeOS ve Android bunu kullanır). CONFIG_RCU_LAZY ile derlenmiş bir çekirdek gerekir.</translation>
+        </message>
+        <message>
+            <source>Boot with the deepest PCIe link power states (L1 substates) where devices allow them. The Devices tab switches the policy at runtime; this makes it the default.</source>
+            <translation>Aygıtların izin verdiği yerlerde en derin PCIe bağlantı güç durumlarıyla (L1 alt durumları) açılır. Aygıtlar sekmesi ilkeyi çalışma anında değiştirir; bu seçenek onu varsayılan yapar.</translation>
+        </message>
+        <message>
+            <source>Lets per-CPU kernel work run on whichever CPU is already awake instead of waking an idle one. Saves power; can move work away from the CPU that queued it.</source>
+            <translation>CPU başına çekirdek işini, boştaki bir CPU'yu uyandırmak yerine zaten uyanık olan CPU'da çalıştırır. Güç tasarrufu sağlar; işi kuyruğa alan CPU'dan uzağa taşıyabilir.</translation>
+        </message>
+        <message>
+            <source>Kernel command line — latency</source>
+            <translation>Çekirdek komut satırı — gecikme</translation>
+        </message>
+        <message>
+            <source>Kernel command line — performance</source>
+            <translation>Çekirdek komut satırı — performans</translation>
+        </message>
+        <message>
+            <source>Kernel command line — stability &amp;&amp; recovery</source>
+            <translation>Çekirdek komut satırı — kararlılık &amp;&amp; kurtarma</translation>
+        </message>
+        <message>
+            <source>Kernel command line — power saving</source>
+            <translation>Çekirdek komut satırı — güç tasarrufu</translation>
+        </message>
+        <message>
+            <source>✓ active</source>
+            <translation>✓ etkin</translation>
+        </message>
+        <message>
+            <source>Add to the kernel command line</source>
+            <translation>Çekirdek komut satırına ekle</translation>
+        </message>
+        <message>
+            <source>GRUB: append to GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub, then grub-mkconfig -o /boot/grub/grub.cfg.  systemd-boot / UKI (installkernel, dracut): /etc/kernel/cmdline, then reinstall the kernel.  Built-in: CONFIG_CMDLINE.  Only options not already active are listed.</source>
+            <translation>GRUB: /etc/default/grub içindeki GRUB_CMDLINE_LINUX_DEFAULT satırına ekleyin, ardından grub-mkconfig -o /boot/grub/grub.cfg çalıştırın.  systemd-boot / UKI (installkernel, dracut): /etc/kernel/cmdline, ardından çekirdeği yeniden kurun.  Gömülü: CONFIG_CMDLINE.  Yalnızca henüz etkin olmayan seçenekler listelenir.</translation>
+        </message>
+        <message>
+            <source>Current command line:  %1</source>
+            <translation>Geçerli komut satırı:  %1</translation>
+        </message>
+        <message>
+            <source>not set</source>
+            <translation>ayarlanmadı</translation>
+        </message>
+        <message>
+            <source>unknown</source>
+            <translation>bilinmiyor</translation>
+        </message>
+        <message>
+            <source>Already in effect</source>
+            <translation>Zaten yürürlükte</translation>
+        </message>
+        <message>
+            <source>Include in the generated text below</source>
+            <translation>Aşağıda oluşturulan metne ekle</translation>
+        </message>
   </context>
   <context>
     <name>BootServiceInspector</name>
@@ -35689,6 +36725,42 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
             <source>Applies to screen effects.</source>
             <translation>Ekran efektlerine uygulanır.</translation>
         </message>
+        <message>
+            <source>The last active effect resumes at launch. Screen effects use screen sharing. Your desktop may mute notifications while the screen is shared.</source>
+            <translation>Son etkin efekt açılışta devam eder. Ekran efektleri ekran paylaşımını kullanır. Ekran paylaşılırken masaüstünüz bildirimleri susturabilir.</translation>
+        </message>
+        <message>
+            <source>The bottom of the picture lights the hinge. Color changes send a wave toward the space bar.</source>
+            <translation>Görüntünün alt kısmı menteşeyi aydınlatır. Renk değişimleri boşluk tuşuna doğru bir dalga gönderir.</translation>
+        </message>
+        <message>
+            <source>Screen colors form vertical folds. A gold seam sweeps in from the brighter side on a scene change.</source>
+            <translation>Ekran renkleri dikey kıvrımlar oluşturur. Sahne değişiminde parlak taraftan altın bir dikiş süpürür.</translation>
+        </message>
+        <message>
+            <source>Bright objects glow amber. Turquoise outlines trace the dark side of silhouettes on per-key keyboards.</source>
+            <translation>Parlak nesneler kehribar renginde parlar. Tuş başına aydınlatmalı klavyelerde turkuaz konturlar siluetlerin karanlık tarafını izler.</translation>
+        </message>
+        <message>
+            <source>Live lighting is disabled in simulation or training.</source>
+            <translation>Canlı aydınlatma simülasyonda veya eğitimde devre dışıdır.</translation>
+        </message>
+        <message>
+            <source>Audio reactive lighting requires parec.</source>
+            <translation>Ses duyarlı aydınlatma için parec gerekir.</translation>
+        </message>
+        <message>
+            <source>Screen capture support is unavailable.</source>
+            <translation>Ekran yakalama desteği kullanılamıyor.</translation>
+        </message>
+        <message>
+            <source>Live lighting requires pkexec to authorize the keyboard stream.</source>
+            <translation>Canlı aydınlatma için klavye akışını yetkilendirmek üzere pkexec gerekir.</translation>
+        </message>
+        <message>
+            <source>Unknown live effect: %1</source>
+            <translation>Bilinmeyen canlı efekt: %1</translation>
+        </message>
 </context>
 <context>
     <name>ScreenPortal</name>
@@ -35728,6 +36800,10 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <source>The desktop did not provide a screen to capture.</source>
         <translation>Masaüstü yakalanacak bir ekran sağlamadı.</translation>
     </message>
+        <message>
+            <source>Could not start PipeWire screen capture.</source>
+            <translation>PipeWire ekran yakalama başlatılamadı.</translation>
+        </message>
 </context>
     <context>
         <name>GlobalShortcuts</name>
@@ -36464,6 +37540,38 @@ Etkin CPU eğrisi: </translation>
             <source>Compared %1 manual timing field(s) with the first memory channel.</source>
             <translation>%1 elle ayarlı zamanlama alanı ilk bellek kanalıyla karşılaştırıldı.</translation>
         </message>
+        <message>
+            <source>Recover timing backup…</source>
+            <translation>Zamanlama yedeğini kurtar…</translation>
+        </message>
+        <message>
+            <source>Restore BIOS memory timings</source>
+            <translation>BIOS bellek zamanlamalarını geri yükle</translation>
+        </message>
+        <message>
+            <source>Restore the most recent backup for this model and BIOS? This replaces the current memory settings on next boot. An unstable backup can prevent booting.</source>
+            <translation>Bu model ve BIOS için en son yedek geri yüklensin mi? Bu işlem, bir sonraki açılışta geçerli bellek ayarlarının yerine geçer. Kararsız bir yedek sistemin açılmasını engelleyebilir.</translation>
+        </message>
+        <message>
+            <source>Recovery failed</source>
+            <translation>Kurtarma başarısız</translation>
+        </message>
+        <message>
+            <source>Recovery</source>
+            <translation>Kurtarma</translation>
+        </message>
+        <message>
+            <source>Backup verified. Reboot to use the restored settings.</source>
+            <translation>Yedek doğrulandı. Geri yüklenen ayarları kullanmak için yeniden başlatın.</translation>
+        </message>
+        <message>
+            <source>FCLK %1 · UCLK %2 · MCLK %3 MHz · DDR %4 MT/s</source>
+            <translation>FCLK %1 · UCLK %2 · MCLK %3 MHz · DDR %4 MT/s</translation>
+        </message>
+        <message>
+            <source>UCLK/MCLK %1 · FCLK/MCLK %2 · FCLK/UCLK %3 · PM %4</source>
+            <translation>UCLK/MCLK %1 · FCLK/MCLK %2 · FCLK/UCLK %3 · PM %4</translation>
+        </message>
     </context>
     <context>
         <name>DeviceInfoDialog</name>
@@ -36482,6 +37590,18 @@ Etkin CPU eğrisi: </translation>
         <message>
             <source>Close</source>
             <translation>Kapat</translation>
+        </message>
+        <message>
+            <source>Device Information</source>
+            <translation>Aygıt Bilgisi</translation>
+        </message>
+        <message>
+            <source>Copy the text — e.g. to attach to a bug report for a model other than the developer's.</source>
+            <translation>Metni kopyalayın — örneğin geliştiricininkinden farklı bir model için hata raporuna eklemek üzere.</translation>
+        </message>
+        <message>
+            <source>Reading…</source>
+            <translation>Okunuyor…</translation>
         </message>
     </context>
     <context>
@@ -36789,6 +37909,10 @@ Etkin CPU eğrisi: </translation>
         <message>
             <source>Missing data means unknown, not normal. Incident history is local and no information is uploaded.</source>
             <translation>Veri eksikse durum bilinmiyor. Olay geçmişi yerel olarak saklanır ve hiçbir bilgi gönderilmez.</translation>
+        </message>
+        <message>
+            <source>PCI sysfs (aer_dev_correctable)</source>
+            <translation>PCI sysfs (aer_dev_correctable)</translation>
         </message>
     </context>
 <context>
@@ -37152,6 +38276,10 @@ Etkin CPU eğrisi: </translation>
         <message>
             <source>(none)</source>
             <translation>(yok)</translation>
+        </message>
+        <message>
+            <source>Battery</source>
+            <translation>Pil</translation>
         </message>
 </context>
 <context>
@@ -41541,6 +42669,30 @@ Now: %2</source>
             <source>PipeWire is sampled every five minutes while you are logged in to a desktop session (centurion-health-collector) or the window is open. Error increases are shown per node and may share the same cause.</source>
             <translation>PipeWire, bir masaüstü oturumunda oturum açıkken (centurion-health-collector) veya pencere açıkken beş dakikada bir örneklenir. Her düğümün hata artışı ayrı gösterilir ve artışların nedeni ortak olabilir.</translation>
         </message>
+        <message>
+            <source>Where ambient samples are missing, a cooler room can hide part of an increase.</source>
+            <translation>Ortam örneklerinin eksik olduğu yerlerde, daha serin bir oda artışın bir kısmını gizleyebilir.</translation>
+        </message>
+        <message>
+            <source>Measured from the CPU temperature, not above ambient: a change in room temperature shows here too.</source>
+            <translation>Ortamın üzerinden değil, CPU sıcaklığından ölçülür: oda sıcaklığındaki bir değişiklik burada da görünür.</translation>
+        </message>
+        <message>
+            <source>Userspace OOM managers could not be checked</source>
+            <translation>Kullanıcı alanı OOM yöneticileri denetlenemedi</translation>
+        </message>
+        <message>
+            <source>journalctl is not installed: systemd-oomd and earlyoom journal entries are not read.</source>
+            <translation>journalctl kurulu değil: systemd-oomd ve earlyoom günlük kayıtları okunmuyor.</translation>
+        </message>
+        <message>
+            <source>This user cannot read the system journal (not root and not in the systemd-journal, adm or wheel group): systemd-oomd and earlyoom entries are hidden.</source>
+            <translation>Bu kullanıcı sistem günlüğünü okuyamıyor (root değil ve systemd-journal, adm veya wheel grubunda değil): systemd-oomd ve earlyoom kayıtları gizli.</translation>
+        </message>
+        <message>
+            <source>The journal was not read.</source>
+            <translation>Günlük okunmadı.</translation>
+        </message>
     </context>
     <context>
         <name>CpuInventoryView</name>
@@ -41661,6 +42813,34 @@ Now: %2</source>
         <message><source>bytes</source><translation>bayt</translation></message>
         <message><source>iGPU Curve Optimizer write</source><translation>iGPU Curve Optimizer yazma</translation></message>
         <message><source>points</source><translation>puan</translation></message>
+        <message>
+            <source>Curve Shaper</source>
+            <translation>Curve Shaper</translation>
+        </message>
+        <message>
+            <source>iGPU Curve Optimizer</source>
+            <translation>iGPU Curve Optimizer</translation>
+        </message>
+        <message>
+            <source>PBO · PPT</source>
+            <translation>PBO · PPT</translation>
+        </message>
+        <message>
+            <source>PBO · TDC</source>
+            <translation>PBO · TDC</translation>
+        </message>
+        <message>
+            <source>PBO · EDC</source>
+            <translation>PBO · EDC</translation>
+        </message>
+        <message>
+            <source>ID: %1</source>
+            <translation>Kimlik: %1</translation>
+        </message>
+        <message>
+            <source>%1 – %2</source>
+            <translation>%1 – %2</translation>
+        </message>
     </context>
     <context>
         <name>RyzenAdvanced</name>
@@ -41881,5 +43061,1000 @@ Now: %2</source>
         <message><source>Weak</source><translation>Zayıf</translation></message>
         <message><source>Weighted historical effects (without posterior intervals): %1</source><translation>Ağırlıklı geçmiş etkiler (posterior aralık yok): %1</translation></message>
         <message><source>Yes</source><translation>Evet</translation></message>
+    </context>
+    <context>
+        <name>ryzenverification</name>
+        <message>
+            <source>Live CO values verified.</source>
+            <translation>Geçerli CO değerleri doğrulandı.</translation>
+        </message>
+        <message>
+            <source>Live CO values changed between reads; verification conflict.</source>
+            <translation>Geçerli CO değerleri okumalar arasında değişti; doğrulama çakışması.</translation>
+        </message>
+        <message>
+            <source>Live CO values did not match.</source>
+            <translation>Geçerli CO değerleri eşleşmedi.</translation>
+        </message>
+        <message>
+            <source>Possible firmware clamping; the cause is not confirmed.</source>
+            <translation>Olası donanım yazılımı kısıtlaması; neden doğrulanmadı.</translation>
+        </message>
+        <message>
+            <source>Three stable bounded readbacks support this inference.</source>
+            <translation>Sınırlı ve kararlı üç geri okuma bu çıkarımı destekliyor.</translation>
+        </message>
+        <message>
+            <source>The SMU acknowledged the write; live CO readback is not verified.</source>
+            <translation>SMU yazmayı onayladı; geçerli CO geri okuması doğrulanmadı.</translation>
+        </message>
+        <message>
+            <source>Live CO readback is not verified.</source>
+            <translation>Geçerli CO geri okuması doğrulanmadı.</translation>
+        </message>
+        <message>
+            <source>CCD%1/S%2: requested %3, observed %4</source>
+            <translation>CCD%1/S%2: istenen %3, gözlenen %4</translation>
+        </message>
+    </context>
+    <context>
+        <name>diagnostichistory</name>
+        <message>
+            <source>File absent</source>
+            <translation>Dosya yok</translation>
+        </message>
+        <message>
+            <source>Could not read safely</source>
+            <translation>Güvenli biçimde okunamadı</translation>
+        </message>
+        <message>
+            <source>Read</source>
+            <translation>Okundu</translation>
+        </message>
+        <message>
+            <source>%1 older bytes outside the scan limit</source>
+            <translation>%1 eski bayt tarama sınırının dışında</translation>
+        </message>
+        <message>
+            <source>%1 invalid or oversized lines omitted</source>
+            <translation>%1 geçersiz veya fazla uzun satır atlandı</translation>
+        </message>
+        <message>
+            <source>Incomplete final line omitted</source>
+            <translation>Tamamlanmamış son satır atlandı</translation>
+        </message>
+        <message>
+            <source>%1: %2</source>
+            <translation>%1: %2</translation>
+        </message>
+        <message>
+            <source>%1: %2 older records outside the display limit</source>
+            <translation>%1: %2 eski kayıt görüntüleme sınırının dışında</translation>
+        </message>
+        <message>
+            <source>Unsupported record format</source>
+            <translation>Desteklenmeyen kayıt biçimi</translation>
+        </message>
+        <message>
+            <source>Finding</source>
+            <translation>Bulgu</translation>
+        </message>
+        <message>
+            <source>Readings</source>
+            <translation>Okumalar</translation>
+        </message>
+        <message>
+            <source>Evidence limit</source>
+            <translation>Kanıt sınırı</translation>
+        </message>
+        <message>
+            <source>Unknown time</source>
+            <translation>Saat bilinmiyor</translation>
+        </message>
+        <message>
+            <source>%1 (time unverified)</source>
+            <translation>%1 (saat doğrulanamadı)</translation>
+        </message>
+        <message>
+            <source>%1 (UTC offset unknown)</source>
+            <translation>%1 (UTC farkı bilinmiyor)</translation>
+        </message>
+        <message>
+            <source>Report: %1
+Capture time: %2
+Capture boot: %3
+Locale: %4
+Note: %5
+
+</source>
+            <translation>Rapor: %1
+Yakalama zamanı: %2
+Yakalama açılışı: %3
+Dil: %4
+Not: %5
+
+</translation>
+        </message>
+        <message>
+            <source>Unknown / legacy</source>
+            <translation>Bilinmiyor / eski kayıt</translation>
+        </message>
+        <message>
+            <source>Source: Imported report archive</source>
+            <translation>Kaynak: İçe aktarılan rapor arşivi</translation>
+        </message>
+        <message>
+            <source>Source: Local report archive</source>
+            <translation>Kaynak: Yerel rapor arşivi</translation>
+        </message>
+        <message>
+            <source>Recorded boot label (not an identity): %1
+</source>
+            <translation>Kayıtlı açılış etiketi (kimlik değil): %1
+</translation>
+        </message>
+        <message>
+            <source>Display limit reached; archived snapshot is unchanged.</source>
+            <translation>Görüntüleme sınırına ulaşıldı; arşivlenmiş anlık görüntü değiştirilmedi.</translation>
+        </message>
+        <message>
+            <source>Choose two different snapshots with the same report code and language.</source>
+            <translation>Rapor kodu ve dili aynı olan iki farklı anlık görüntü seçin.</translation>
+        </message>
+        <message>
+            <source>Same report type; changed records are removed/added. Not a causal or device identity comparison.
+
+</source>
+            <translation>Aynı rapor türü; değişen kayıtlar çıkarılan/eklenen olarak gösterilir. Nedensellik veya aygıt kimliği karşılaştırması değildir.
+
+</translation>
+        </message>
+        <message>
+            <source>Same capture boot.
+</source>
+            <translation>Aynı yakalama açılışı.
+</translation>
+        </message>
+        <message>
+            <source>Different capture boots.
+</source>
+            <translation>Farklı yakalama açılışları.
+</translation>
+        </message>
+        <message>
+            <source>Capture boot relationship unknown.
+</source>
+            <translation>Yakalama açılışlarının ilişkisi bilinmiyor.
+</translation>
+        </message>
+        <message>
+            <source>Report verdict changed.
+</source>
+            <translation>Rapor değerlendirmesi değişti.
+</translation>
+        </message>
+        <message>
+            <source>No structured record differences.</source>
+            <translation>Yapılandırılmış kayıt farkı yok.</translation>
+        </message>
+        <message>
+            <source>Cross-Boot Diagnostic History</source>
+            <translation>Açılışlar Arası Tanı Geçmişi</translation>
+        </message>
+        <message>
+            <source>Local and imported report snapshots, and bounded saved kernel and health logs. Capture boot and event boot are different types of provenance. Sharing a boot does not prove a common device or cause. Wall-clock ordering is descriptive only.</source>
+            <translation>Yerel ve içe aktarılan raporlar ile sınırlı sayıda kayıtlı çekirdek ve Sağlık günlüğü. Raporun alındığı açılış ve olayın gerçekleştiği açılış ayrı kaynak bilgileridir. Aynı açılış, aygıtın veya nedenin ortak olduğunu kanıtlamaz. Saat sırası yalnızca gösterim amaçlıdır.</translation>
+        </message>
+        <message>
+            <source>%1 snapshots · %2 rejected records or files · %3 log entries in view</source>
+            <translation>%1 rapor kaydı · %2 reddedilen kayıt veya dosya · %3 görüntülenen günlük kaydı</translation>
+        </message>
+        <message>
+            <source>The imported log archive could not be read.</source>
+            <translation>İçe aktarılan günlük arşivi okunamadı.</translation>
+        </message>
+        <message>
+            <source>Log coverage</source>
+            <translation>Günlük kapsamı</translation>
+        </message>
+        <message>
+            <source>Events with a full boot identity are ordered by sequence within that boot.</source>
+            <translation>Tam açılış kimliği olan olaylar, aynı açılış içinde sıra numarasına göre gösterilir.</translation>
+        </message>
+        <message>
+            <source>Archive scan limit reached; some files were not read.</source>
+            <translation>Arşiv tarama sınırına ulaşıldı; bazı dosyalar okunmadı.</translation>
+        </message>
+        <message>
+            <source>Filter report, boot, source, time, event or note…</source>
+            <translation>Rapor, açılış, kaynak, zaman, olay veya notu filtrele…</translation>
+        </message>
+        <message>
+            <source>All sources</source>
+            <translation>Tüm kaynaklar</translation>
+        </message>
+        <message>
+            <source>Archived reports</source>
+            <translation>Arşivlenmiş raporlar</translation>
+        </message>
+        <message>
+            <source>Health log</source>
+            <translation>Sağlık günlüğü</translation>
+        </message>
+        <message>
+            <source>Kernel log</source>
+            <translation>Çekirdek günlüğü</translation>
+        </message>
+        <message>
+            <source>Any boot identity</source>
+            <translation>Tüm açılış kimlikleri</translation>
+        </message>
+        <message>
+            <source>Full boot identity</source>
+            <translation>Tam açılış kimliği</translation>
+        </message>
+        <message>
+            <source>Unresolved boot identity</source>
+            <translation>Belirlenemeyen açılış kimliği</translation>
+        </message>
+        <message>
+            <source>%1 (current boot)</source>
+            <translation>%1 (mevcut açılış)</translation>
+        </message>
+        <message>
+            <source>Source:</source>
+            <translation>Kaynak:</translation>
+        </message>
+        <message>
+            <source>Boot identity:</source>
+            <translation>Açılış kimliği:</translation>
+        </message>
+        <message>
+            <source>Boot / report / event</source>
+            <translation>Açılış / rapor / olay</translation>
+        </message>
+        <message>
+            <source>Relationship</source>
+            <translation>İlişki</translation>
+        </message>
+        <message>
+            <source>Compare snapshots</source>
+            <translation>Anlık görüntüleri karşılaştır</translation>
+        </message>
+        <message>
+            <source>First snapshot</source>
+            <translation>İlk anlık görüntü</translation>
+        </message>
+        <message>
+            <source>Second snapshot</source>
+            <translation>İkinci anlık görüntü</translation>
+        </message>
+        <message>
+            <source>No compatible snapshot</source>
+            <translation>Uyumlu anlık görüntü yok</translation>
+        </message>
+        <message>
+            <source>Unknown capture boot</source>
+            <translation>Yakalama açılışı bilinmiyor</translation>
+        </message>
+        <message>
+            <source>Unlinked capture</source>
+            <translation>Bağlantısız yakalama</translation>
+        </message>
+        <message>
+            <source>Imported report (capture boot)</source>
+            <translation>İçe aktarılan rapor (raporun alındığı açılış)</translation>
+        </message>
+        <message>
+            <source>Archived report (capture boot)</source>
+            <translation>Arşivlenmiş rapor (yakalama açılışı)</translation>
+        </message>
+        <message>
+            <source>Unresolved event boots (not one session)</source>
+            <translation>Çözümlenemeyen olay açılışları (tek oturum değil)</translation>
+        </message>
+        <message>
+            <source>No boot identity</source>
+            <translation>Açılış kimliği yok</translation>
+        </message>
+        <message>
+            <source>Imported log event</source>
+            <translation>İçe aktarılan günlük olayı</translation>
+        </message>
+        <message>
+            <source>Unlinked saved event</source>
+            <translation>Bağlantısız kayıtlı olay</translation>
+        </message>
+        <message>
+            <source>Recorded event boot</source>
+            <translation>Olayın kayıtlı açılışı</translation>
+        </message>
+        <message>
+            <source>Imported %1</source>
+            <translation>İçe aktarılan %1</translation>
+        </message>
+        <message>
+            <source>Source: %1
+Recorded time: %2
+Event boot: %3
+Sequence: %4
+Level: %5
+Record ID: %6
+
+%7
+%8</source>
+            <translation>Kaynak: %1
+Kayıt zamanı: %2
+Olay açılışı: %3
+Sıra: %4
+Düzey: %5
+Kayıt kimliği: %6
+
+%7
+%8</translation>
+        </message>
+        <message>
+            <source>Recorded boot label (not an identity): %1</source>
+            <translation>Kayıtlı açılış etiketi (kimlik değil): %1</translation>
+        </message>
+        <message>
+            <source>Select an archived report or saved event.</source>
+            <translation>Arşivlenmiş bir rapor veya kayıtlı olay seçin.</translation>
+        </message>
+        <message>
+            <source>Matching filters: %1 snapshots and %2 saved events.</source>
+            <translation>Filtrelerle eşleşen %1 anlık görüntü ve %2 kayıtlı olay.</translation>
+        </message>
+        <message>
+            <source>Import report archive…</source>
+            <translation>Rapor arşivini içe aktar…</translation>
+        </message>
+        <message>
+            <source>Import report archive</source>
+            <translation>Rapor arşivini içe aktar</translation>
+        </message>
+        <message>
+            <source>JSON files (*.json)</source>
+            <translation>JSON dosyaları (*.json)</translation>
+        </message>
+        <message>
+            <source>These snapshots are already in the archive.</source>
+            <translation>Bu kayıtlar zaten arşivde.</translation>
+        </message>
+        <message>
+            <source>Choose a valid version 1 report archive containing snapshots of one report.</source>
+            <translation>Tek bir rapora ait kayıtlar içeren geçerli bir sürüm 1 arşivi seçin.</translation>
+        </message>
+        <message>
+            <source>The import conflicts with a saved snapshot or a damaged archive.</source>
+            <translation>İçe aktarma bir kayıtla çakışıyor veya hedef arşiv bozuk.</translation>
+        </message>
+        <message>
+            <source>Archive full. Import leaves saved snapshots in place.</source>
+            <translation>Arşiv dolu. Mevcut kayıtlar korundu.</translation>
+        </message>
+        <message>
+            <source>The archive is currently in use.</source>
+            <translation>Arşiv şu anda kullanılıyor.</translation>
+        </message>
+        <message>
+            <source>Could not save the imported archive.</source>
+            <translation>İçe aktarılan arşiv kaydedilemedi.</translation>
+        </message>
+        <message>
+            <source>Import saved log…</source>
+            <translation>Kayıtlı günlüğü içe aktar…</translation>
+        </message>
+        <message>
+            <source>Centurion health.log and kernel.log files up to 4 MiB. The import archive holds up to 1000 entries per source and 1 MiB total.</source>
+            <translation>4 MiB’ye kadar Centurion health.log ve kernel.log dosyaları. İçe aktarma arşivi kaynak başına en fazla 1000 kayıt ve toplam 1 MiB tutar.</translation>
+        </message>
+        <message>
+            <source>Import saved log</source>
+            <translation>Kayıtlı günlüğü içe aktar</translation>
+        </message>
+        <message>
+            <source>%1 imported · %2 duplicates · %3 unreadable or incomplete lines</source>
+            <translation>%1 içe aktarıldı · %2 yinelenen kayıt · %3 okunamayan veya eksik satır</translation>
+        </message>
+        <message>
+            <source>Choose a Centurion saved log up to 4 MiB with at least one complete entry.</source>
+            <translation>En az bir tam kayıt içeren, 4 MiB’ye kadar bir Centurion günlük dosyası seçin.</translation>
+        </message>
+        <message>
+            <source>Imported log archive full. Delete imported entries or choose a smaller file.</source>
+            <translation>İçe aktarma arşivi dolu. İçe aktarılan kayıtları silin veya daha küçük bir dosya seçin.</translation>
+        </message>
+        <message>
+            <source>Delete imported record…</source>
+            <translation>İçe aktarılan kaydı sil…</translation>
+        </message>
+        <message>
+            <source>Delete this imported record from the local archive?</source>
+            <translation>Bu içe aktarılan kayıt yerel arşivden silinsin mi?</translation>
+        </message>
+        <message>
+            <source>Could not delete the imported record.</source>
+            <translation>İçe aktarılan kayıt silinemedi.</translation>
+        </message>
+    </context>
+    <context>
+        <name>Text</name>
+        <message>
+            <source>PCIe Link Experiment</source>
+            <translation>PCIe Bağlantı Deneyi</translation>
+        </message>
+        <message>
+            <source>Target register read unavailable</source>
+            <translation>Hedef hız yazmacı okunamadı</translation>
+        </message>
+        <message>
+            <source>PCIe Power State</source>
+            <translation>PCIe Güç Durumu</translation>
+        </message>
+        <message>
+            <source>PCI address</source>
+            <translation>PCI adresi</translation>
+        </message>
+        <message>
+            <source>Upstream port</source>
+            <translation>Üst port</translation>
+        </message>
+        <message>
+            <source>Runtime state</source>
+            <translation>Çalışma anı durumu</translation>
+        </message>
+        <message>
+            <source>PCI power state</source>
+            <translation>PCI güç durumu</translation>
+        </message>
+        <message>
+            <source>D3cold allowed</source>
+            <translation>D3cold'a izin verilir</translation>
+        </message>
+        <message>
+            <source>D3cold depends on the device, other functions and the upstream port. Width is shown in the link tables.</source>
+            <translation>D3cold, aygıta, diğer işlevlerine ve üst porta bağlıdır. Bağlantı genişliği, bağlantı tablolarında gösterilir.</translation>
+        </message>
+        <message>
+            <source>Capture both A and B to compare readings.</source>
+            <translation>Karşılaştırmak için A ve B ölçümlerini alın.</translation>
+        </message>
+        <message>
+            <source>Captured PCIe Settings</source>
+            <translation>Kaydedilen PCIe Ayarları</translation>
+        </message>
+        <message>
+            <source>Setting</source>
+            <translation>Ayar</translation>
+        </message>
+        <message>
+            <source>Value</source>
+            <translation>Değer</translation>
+        </message>
+        <message>
+            <source>Matching Endpoints</source>
+            <translation>Eşleşen Aygıtlar</translation>
+        </message>
+        <message>
+            <source>Endpoint</source>
+            <translation>Aygıt</translation>
+        </message>
+        <message>
+            <source>Link A</source>
+            <translation>A bağlantısı</translation>
+        </message>
+        <message>
+            <source>Link B</source>
+            <translation>B bağlantısı</translation>
+        </message>
+        <message>
+            <source>Target A → B</source>
+            <translation>Hedef A → B</translation>
+        </message>
+        <message>
+            <source>AER between captures (corr / non-fatal / fatal)</source>
+            <translation>Ölçümler arası AER (düzeltilebilir / ölümcül olmayan / ölümcül)</translation>
+        </message>
+        <message>
+            <source>PCIe Settings A/B</source>
+            <translation>PCIe Ayarları A/B</translation>
+        </message>
+        <message>
+            <source>Each column shows the value at the start and end of its capture when those readings differ.</source>
+            <translation>Değer değiştiğinde ilgili sütun ölçümün başındaki ve sonundaki değeri gösterir.</translation>
+        </message>
+        <message>
+            <source>AER Increase per Capture</source>
+            <translation>Ölçüm Başına AER Artışı</translation>
+        </message>
+        <message>
+            <source>Counter scope</source>
+            <translation>Sayaç kapsamı</translation>
+        </message>
+        <message>
+            <source>A (corr / non-fatal / fatal)</source>
+            <translation>A (düzeltilebilir / ölümcül olmayan / ölümcül)</translation>
+        </message>
+        <message>
+            <source>B (corr / non-fatal / fatal)</source>
+            <translation>B (düzeltilebilir / ölümcül olmayan / ölümcül)</translation>
+        </message>
+        <message>
+            <source>AER Error Types per Capture</source>
+            <translation>Ölçüm Başına AER Hata Türleri</translation>
+        </message>
+        <message>
+            <source>Device error counter</source>
+            <translation>Aygıt hata sayacı</translation>
+        </message>
+        <message>
+            <source>Runtime PM Time per Capture</source>
+            <translation>Ölçüm Başına Runtime PM Süresi</translation>
+        </message>
+        <message>
+            <source>A active / suspended (ms)</source>
+            <translation>A etkin / askıda (ms)</translation>
+        </message>
+        <message>
+            <source>B active / suspended (ms)</source>
+            <translation>B etkin / askıda (ms)</translation>
+        </message>
+        <message>
+            <source>Unknown</source>
+            <translation>Bilinmiyor</translation>
+        </message>
+        <message>
+            <source>Root port total</source>
+            <translation>Kök port toplamı</translation>
+        </message>
+        <message>
+            <source>Device</source>
+            <translation>Aygıt</translation>
+        </message>
+        <message>
+            <source>Capture durations A %1 s · B %2 s. Compare counts over similar durations.</source>
+            <translation>Ölçüm süreleri A %1 sn · B %2 sn. Sayaçları benzer sürelerle karşılaştırın.</translation>
+        </message>
+        <message>
+            <source>A fixed PCIe generation and width could not be verified for the changed setting.</source>
+            <translation>Değişen ayar için PCIe neslinin ve bağlantı genişliğinin sabit kaldığı doğrulanamadı.</translation>
+        </message>
+        <message>
+            <source>Power source, profile or boot differed or was unverified.</source>
+            <translation>Güç kaynağı, profil veya açılış farklıydı ya da doğrulanamadı.</translation>
+        </message>
+        <message>
+            <source>No PCIe setting change was verified on a matching device or link.</source>
+            <translation>Eşleşen aygıt veya bağlantıda PCIe ayarı değişikliği doğrulanamadı.</translation>
+        </message>
+        <message>
+            <source>More than one PCIe value changed, including any coupled ASPM states.</source>
+            <translation>Birden fazla PCIe değeri değişti (birlikte değişen ASPM durumları dahil).</translation>
+        </message>
+        <message>
+            <source>Some PCIe values changed during a capture, were unreadable or belonged to a different device.</source>
+            <translation>Bazı PCIe değerleri ölçüm sırasında değişti, okunamadı veya farklı bir aygıta aitti.</translation>
+        </message>
+        <message>
+            <source>One or more PCIe error counters increased in the observed interval.</source>
+            <translation>Gözlenen aralıkta en az bir PCIe hata sayacı yükseldi.</translation>
+        </message>
+        <message>
+            <source>Workload latency A %1 ms · B %2 ms · Δ %3 ms</source>
+            <translation>İş yükü gecikmesi A %1 ms · B %2 ms · Δ %3 ms</translation>
+        </message>
+        <message>
+            <source>Entered from an external workload measurement.</source>
+            <translation>Harici iş yükü ölçümünden girildi.</translation>
+        </message>
+        <message>
+            <source>Enter workload latency for both captures to compare it.</source>
+            <translation>Gecikmeyi karşılaştırmak için her iki ölçümün değerini girin.</translation>
+        </message>
+        <message>
+            <source>Attribution requires one verified PCIe setting change.</source>
+            <translation>Farkı bir ayarla ilişkilendirmek için tek bir PCIe ayarı değişikliği doğrulanmalıdır.</translation>
+        </message>
+        <message>
+            <source>The difference exceeds the observed variation. Repeat in B/A order under the same workload before drawing a conclusion.</source>
+            <translation>Fark gözlenen dalgalanmayı aşıyor. Sonuç çıkarmadan önce aynı iş yüküyle B/A sırasında tekrarlayın.</translation>
+        </message>
+        <message>
+            <source>The difference is within the observed variation or 0.5 W.</source>
+            <translation>Fark gözlenen dalgalanma veya 0,5 W sınırı içinde.</translation>
+        </message>
+        <message>
+            <source>Battery draw A %1 W · B %2 W · Δ %3 W</source>
+            <translation>Pil tüketimi A %1 W · B %2 W · Δ %3 W</translation>
+        </message>
+        <message>
+            <source>Comparable battery draw was unavailable.</source>
+            <translation>Karşılaştırılabilir pil tüketimi ölçülemedi.</translation>
+        </message>
+        <message>
+            <source>NVMe Thermal Experiment</source>
+            <translation>NVMe Isı Deneyi</translation>
+        </message>
+        <message>
+            <source>Controller Thermal Settings</source>
+            <translation>Denetleyici Isı Ayarları</translation>
+        </message>
+        <message>
+            <source>Controller</source>
+            <translation>Denetleyici</translation>
+        </message>
+        <message>
+            <source>HCTM</source>
+            <translation>HCTM</translation>
+        </message>
+        <message>
+            <source>Allowed range</source>
+            <translation>İzin verilen aralık</translation>
+        </message>
+        <message>
+            <source>Warning / critical</source>
+            <translation>Uyarı / kritik</translation>
+        </message>
+        <message>
+            <source>Active T1 / T2</source>
+            <translation>Etkin T1 / T2</translation>
+        </message>
+        <message>
+            <source>Temperature</source>
+            <translation>Sıcaklık</translation>
+        </message>
+        <message>
+            <source>Headroom</source>
+            <translation>Eşiğe kalan fark</translation>
+        </message>
+        <message>
+            <source>New T1 / T2 events</source>
+            <translation>Yeni T1 / T2 olayları</translation>
+        </message>
+        <message>
+            <source>Off</source>
+            <translation>Kapalı</translation>
+        </message>
+        <message>
+            <source>%1 °C</source>
+            <translation>%1 °C</translation>
+        </message>
+        <message>
+            <source>Supported</source>
+            <translation>Destekleniyor</translation>
+        </message>
+        <message>
+            <source>Unsupported</source>
+            <translation>Desteklenmiyor</translation>
+        </message>
+        <message>
+            <source>%1 reports unexpected active thermal thresholds.</source>
+            <translation>%1 beklenmeyen etkin sıcaklık eşikleri bildiriyor.</translation>
+        </message>
+        <message>
+            <source>Headroom uses the lowest readable enabled threshold or warning temperature. Counter deltas require the same controller and boot.</source>
+            <translation>Kalan fark, okunabilen en düşük etkin eşik veya uyarı sıcaklığına göre hesaplanır. Sayaç farkları için denetleyici ve açılış aynı olmalıdır.</translation>
+        </message>
+        <message>
+            <source>No NVMe controller was found.</source>
+            <translation>NVMe denetleyicisi bulunamadı.</translation>
+        </message>
+        <message>
+            <source>NVIDIA Driver Options</source>
+            <translation>NVIDIA Sürücü Seçenekleri</translation>
+        </message>
+        <message>
+            <source>Running Module Values</source>
+            <translation>Etkin Modül Değerleri</translation>
+        </message>
+        <message>
+            <source>Parameter</source>
+            <translation>Parametre</translation>
+        </message>
+        <message>
+            <source>Baseline</source>
+            <translation>Referans</translation>
+        </message>
+        <message>
+            <source>Running</source>
+            <translation>Çalışan</translation>
+        </message>
+        <message>
+            <source>Source</source>
+            <translation>Kaynak</translation>
+        </message>
+        <message>
+            <source>How to test</source>
+            <translation>Test yöntemi</translation>
+        </message>
+        <message>
+            <source>Unreadable</source>
+            <translation>Okunamadı</translation>
+        </message>
+        <message>
+            <source>Running NVIDIA module version unavailable.</source>
+            <translation>Yüklü NVIDIA modülünün sürümü okunamadı.</translation>
+        </message>
+        <message>
+            <source>Driver version changed from %1 to %2.</source>
+            <translation>Sürücü sürümü %1 → %2 olarak değişti.</translation>
+        </message>
+        <message>
+            <source>Running driver %1</source>
+            <translation>Etkin sürücü %1</translation>
+        </message>
+        <message>
+            <source>Baseline and current values were read in the same boot.</source>
+            <translation>Referans ve etkin değerler aynı açılışta okundu.</translation>
+        </message>
+        <message>
+            <source>S0ix is disabled. This run cannot evaluate its VRAM threshold.</source>
+            <translation>S0ix kapalı. Bu ölçümde VRAM eşiği değerlendirilemez.</translation>
+        </message>
+        <message>
+            <source>Firmware Limit Drift</source>
+            <translation>Firmware Limiti Değişimi</translation>
+        </message>
+        <message>
+            <source>Firmware Limit Coverage</source>
+            <translation>Ölçülen Firmware Limitleri</translation>
+        </message>
+        <message>
+            <source>Limit</source>
+            <translation>Sınır</translation>
+        </message>
+        <message>
+            <source>First (W)</source>
+            <translation>İlk ölçüm (W)</translation>
+        </message>
+        <message>
+            <source>Last (W)</source>
+            <translation>Son ölçüm (W)</translation>
+        </message>
+        <message>
+            <source>Min / max (W)</source>
+            <translation>En düşük / en yüksek (W)</translation>
+        </message>
+        <message>
+            <source>Readable samples</source>
+            <translation>Okunabilen örnekler</translation>
+        </message>
+        <message>
+            <source>Power Context Timeline</source>
+            <translation>Güç Profili ve Kaynak Zaman Çizelgesi</translation>
+        </message>
+        <message>
+            <source>Elapsed</source>
+            <translation>Geçen süre</translation>
+        </message>
+        <message>
+            <source>Profile</source>
+            <translation>Profil</translation>
+        </message>
+        <message>
+            <source>Power source</source>
+            <translation>Güç kaynağı</translation>
+        </message>
+        <message>
+            <source>Readable limits</source>
+            <translation>Okunabilen limitler</translation>
+        </message>
+        <message>
+            <source>%1 s</source>
+            <translation>%1 sn</translation>
+        </message>
+        <message>
+            <source>Visible Power Policy Interfaces</source>
+            <translation>Görünen Güç Politikası Arayüzleri</translation>
+        </message>
+        <message>
+            <source>Interface</source>
+            <translation>Arayüz</translation>
+        </message>
+        <message>
+            <source>Last reading</source>
+            <translation>Son ölçüm</translation>
+        </message>
+        <message>
+            <source>Changes That Persisted in a Second Sample</source>
+            <translation>İkinci Örnekte de Görülen Değişimler</translation>
+        </message>
+        <message>
+            <source>Sample</source>
+            <translation>Örnek</translation>
+        </message>
+        <message>
+            <source>Previous (W)</source>
+            <translation>Önceki (W)</translation>
+        </message>
+        <message>
+            <source>New (W)</source>
+            <translation>Yeni (W)</translation>
+        </message>
+        <message>
+            <source>Context</source>
+            <translation>Bağlam</translation>
+        </message>
+        <message>
+            <source>Same profile and power source</source>
+            <translation>Aynı profil ve güç kaynağı</translation>
+        </message>
+        <message>
+            <source>Profile or power source changed or is unknown</source>
+            <translation>Profil veya güç kaynağı değişti ya da bilinmiyor</translation>
+        </message>
+        <message>
+            <source>%1 persistent changes with the same profile and power source</source>
+            <translation>Aynı profil ve güç kaynağında %1 kalıcı değişim</translation>
+        </message>
+        <message>
+            <source>Compare the timestamps with the profile timeline. Repeat under the same workload to check whether the changes recur.</source>
+            <translation>Zaman damgalarını profil zaman çizelgesiyle karşılaştırın. Değişimlerin tekrarlanıp tekrarlanmadığını görmek için aynı iş yüküyle yeniden ölçün.</translation>
+        </message>
+        <message>
+            <source>Not enough readable samples.</source>
+            <translation>Yeterli sayıda örnek okunamadı.</translation>
+        </message>
+        <message>
+            <source>A limit needs at least three readable samples. Check firmware support and keep the power source steady.</source>
+            <translation>Her limit için en az üç okunabilir örnek gerekir. Firmware desteğini kontrol edin ve güç kaynağını sabit tutun.</translation>
+        </message>
+        <message>
+            <source>No persistent limit change observed.</source>
+            <translation>Kalıcı limit değişikliği gözlenmedi.</translation>
+        </message>
+        <message>
+            <source>Check the min and max columns for brief changes. Observed limits are firmware settings; measure CPU or GPU power separately.</source>
+            <translation>Kısa süreli değişimler için en düşük ve en yüksek değerleri inceleyin. Gözlenen limitler firmware ayarlarıdır. CPU veya GPU gücünü ayrı ölçün.</translation>
+        </message>
+        <message>
+            <source>Visible modules and D-Bus services are candidates. Samples do not identify which process or firmware changed a limit.</source>
+            <translation>Görünen modüller ve D-Bus hizmetleri adaydır. Ölçümler limiti hangi işlemin veya firmware bileşeninin değiştirdiğini göstermez.</translation>
+        </message>
+        <message>
+            <source>WMI Event Correlation</source>
+            <translation>WMI Olay Eşleştirmesi</translation>
+        </message>
+        <message>
+            <source>Capture Windows</source>
+            <translation>Kayıt Aralıkları</translation>
+        </message>
+        <message>
+            <source>Window</source>
+            <translation>Kayıt</translation>
+        </message>
+        <message>
+            <source>Distinct notifications</source>
+            <translation>Farklı bildirimler</translation>
+        </message>
+        <message>
+            <source>Observed capture gaps</source>
+            <translation>Gözlenen kayıt boşlukları</translation>
+        </message>
+        <message>
+            <source>Complete</source>
+            <translation>Tamamlandı</translation>
+        </message>
+        <message>
+            <source>Notifications by Window</source>
+            <translation>Kayıt Başına Bildirimler</translation>
+        </message>
+        <message>
+            <source>Class / bus ID</source>
+            <translation>Sınıf / veri yolu kimliği</translation>
+        </message>
+        <message>
+            <source>Type</source>
+            <translation>Tür</translation>
+        </message>
+        <message>
+            <source>Count</source>
+            <translation>Sayı</translation>
+        </message>
+        <message>
+            <source>First seen</source>
+            <translation>İlk görüldüğü an</translation>
+        </message>
+        <message>
+            <source>Yes</source>
+            <translation>Evet</translation>
+        </message>
+        <message>
+            <source>No</source>
+            <translation>Hayır</translation>
+        </message>
+        <message>
+            <source>Idle</source>
+            <translation>Boşta</translation>
+        </message>
+        <message>
+            <source>%1 · %2</source>
+            <translation>%1 · %2</translation>
+        </message>
+        <message>
+            <source>Action Notifications</source>
+            <translation>İşlem Bildirimleri</translation>
+        </message>
+        <message>
+            <source>Action windows</source>
+            <translation>İşlem kayıtları</translation>
+        </message>
+        <message>
+            <source>Idle count</source>
+            <translation>Boşta görülme sayısı</translation>
+        </message>
+        <message>
+            <source>Matching GUIDs</source>
+            <translation>Eşleşen GUID’ler</translation>
+        </message>
+        <message>
+            <source>Assessment</source>
+            <translation>Değerlendirme</translation>
+        </message>
+        <message>
+            <source>Also seen while idle</source>
+            <translation>Boştayken de görüldü</translation>
+        </message>
+        <message>
+            <source>Absent from some action windows</source>
+            <translation>Bazı işlem kayıtlarında görülmedi</translation>
+        </message>
+        <message>
+            <source>No firmware GUID for this code</source>
+            <translation>Bu kod için firmware GUID’i yok</translation>
+        </message>
+        <message>
+            <source>Capture criteria unmet</source>
+            <translation>Kayıt koşulları karşılanmadı</translation>
+        </message>
+        <message>
+            <source>Repeatable candidate</source>
+            <translation>Tekrarlanabilir aday</translation>
+        </message>
+        <message>
+            <source>Firmware Notification Inventory</source>
+            <translation>Firmware Bildirim Envanteri</translation>
+        </message>
+        <message>
+            <source>Notify ID</source>
+            <translation>Bildirim kimliği</translation>
+        </message>
+        <message>
+            <source>Advertised GUIDs</source>
+            <translation>Bildirilen GUID’ler</translation>
+        </message>
+        <message>
+            <source>A complete idle window and two complete action windows without capture gaps are required.</source>
+            <translation>Kesintisiz bir sessiz kayıt ve iki işlem kaydı gerekiyor.</translation>
+        </message>
+        <message>
+            <source>Record a new quiet window if it contains unrelated activity. Then repeat the same action once per window.</source>
+            <translation>İlgisiz etkinlik varsa yeni bir sessiz kayıt alın. Sonra aynı işlemi her kayıtta birer kez tekrarlayın.</translation>
+        </message>
+        <message>
+            <source>No ACPI WMI notifications were observed in the action windows.</source>
+            <translation>İşlem kayıtlarında ACPI WMI bildirimi gözlenmedi.</translation>
+        </message>
+        <message>
+            <source>Check the reported profile change and whether the action works. A driver can handle a hotkey without a visible ACPI notification.</source>
+            <translation>Profil değişimini ve işlemin çalışıp çalışmadığını kontrol edin. Sürücü, görünür bir ACPI bildirimi üretmeden kısayol tuşunu işleyebilir.</translation>
+        </message>
+        <message>
+            <source>Repeatable candidates: %1</source>
+            <translation>Tekrarlanabilir adaylar: %1</translation>
+        </message>
+        <message>
+            <source>No repeatable GUID candidate was isolated.</source>
+            <translation>Tekrarlanabilir bir GUID adayı ayrıştırılamadı.</translation>
+        </message>
+        <message>
+            <source>Use the assessment and per-window counts to see which notifications also occur in the background.</source>
+            <translation>Arka planda da görülen bildirimleri değerlendirme ve kayıt başına sayaçlardan belirleyin.</translation>
+        </message>
+        <message>
+            <source>A matching code is a candidate. Several GUIDs may share a code, and observations do not prove what caused a notification.</source>
+            <translation>Eşleşen kod bir adaydır. Birden çok GUID aynı kodu kullanabilir ve gözlemler bildirimin nedenini kanıtlamaz.</translation>
+        </message>
     </context>
 </TS>
