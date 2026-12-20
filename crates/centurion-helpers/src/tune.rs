@@ -3033,9 +3033,6 @@ fn sched_feature_state(raw: &str, name: &str) -> Option<&'static str> {
     raw.split_whitespace().find_map(|w| if w == name { Some("1") } else if w.strip_prefix("NO_") == Some(name) { Some("0") } else { None })
 }
 
-#[cfg(test)]
-pub fn sched_feature_state_for_test(raw: &str, name: &str) -> Option<&'static str> { sched_feature_state(raw, name) }
-
 /// These targets are plain sysfs attributes whose names can be reused after
 /// device removal. Do not generalize to command-backed or CPU-policy targets.
 pub fn scoped_storage(t: &Tunable) -> bool {
