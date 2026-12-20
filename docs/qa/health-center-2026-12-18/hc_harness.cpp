@@ -1,5 +1,7 @@
 // Offscreen QA harness for the Health Center handoff (docs/HEALTH_CENTER_UI_CLAUDE_TR.md).
 // Not part of the repository: linked against the centurion-hometab-test objects (CENTURION_HOME_TEST).
+// Row "06late" needs src/privileged.cpp compiled again with -DCENTURION_PRIVILEGED_FIXTURE and linked in
+// place of the test's privileged.cpp.o; run it with HC_FAKE_LOG=<file>. The other rows use the plain objects.
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -13,6 +15,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
@@ -61,6 +64,7 @@ qint64 testSuspend = 0;
 telemetry::Tick testClock{10000};
 std::function<PresentationReading(PresentationMetric)> testReader;
 }
+QString testFanHwmon;
 std::function<QString()> testCharge;
 std::function<QHash<QString, int>()> testFirmware;
 QString testDgpuPath;
@@ -488,6 +492,13 @@ static void row10() {
     QStringList recent; for (auto *c : t->toolCatalog_->findChildren<QFrame *>("healthCatalogTool")) recent << c->accessibleName().mid(5);
     note("recent filter shows: " + recent.join(", ") + " | settings: " + gs().value("health/recent_tools").toStringList().join(','));
     check(recent.size() == 2, "Recent lists the two opened tools");
+    QStringList keys;
+    for (auto *c : t->toolCatalog_->findChildren<QFrame *>("healthCatalogTool")) keys << c->accessibleName();
+    QStringList labels{t->tools_.value(2).label, t->tools_.value(1).label};
+    check(recent.size() == 2 && keys.at(0).contains(labels.at(0)) && keys.at(1).contains(labels.at(1)), "Recent lists the newest first: " + keys.join(" / "));
+    QStringList heads;
+    for (auto *l : t->toolCatalog_->findChildren<QLabel *>()) if (l->font().bold()) heads << l->text();
+    check(heads.contains("Recently used"), "Recent has its own heading: " + heads.join(", "));
     delete t;
 }
 
@@ -713,7 +724,116 @@ static void shots() {
     delete t;
 }
 
+
+// ---------------------------------------------------------------- row 06, late answers
+// Built with CENTURION_PRIVILEGED_FIXTURE: privileged::run starts this binary as
+// "pkexec <helper>"; main() answers as a fake health-reader after HC_FAKE_DELAY_MS
+// (HC_FAKE_SLOW_OP: only that op is slow). Each op is logged to HC_FAKE_LOG.
+static QStringList fakeLog() {
+    QFile f(qEnvironmentVariable("HC_FAKE_LOG"));
+    if (!f.open(QIODevice::ReadOnly)) return {};
+    return QString::fromUtf8(f.readAll()).split('\n', Qt::SkipEmptyParts);
+}
+static void clearFakeLog() { QFile::remove(qEnvironmentVariable("HC_FAKE_LOG")); }
+static QStringList triageOps(const QString &key) {
+    QStringList ops;
+    for (const auto &c : advanceddiagnostics::triageCategories())
+        if (c.key == key) for (const QString &code : c.checks) for (const QString &op : investigations::opsFor(code)) if (!ops.contains(op)) ops << op;
+    return ops;
+}
+static void row06late() {
+    note("ROW 06 (late answers): fake health-reader with delayed replies");
+    const auto cats = advanceddiagnostics::triageCategories();
+    QString first, second;
+    for (const auto &c : cats) if (!triageOps(c.key).isEmpty()) { if (first.isEmpty()) first = c.key; else if (second.isEmpty()) second = c.key; }
+    if (first.isEmpty() || second.isEmpty()) { check(false, "two symptoms that read through health-reader"); return; }
+    note("symptoms: " + first + " " + triageOps(first).join(',') + " / " + second + " " + triageOps(second).join(','));
+
+    // A: slow answers. The page waits, refuses a second symptom, then shows the first one's report.
+    resetSettings(); clearFakeLog();
+    qputenv("HC_FAKE_DELAY_MS", "1500"); qunsetenv("HC_FAKE_SLOW_OP");
+    HealthTab *t = makeTab();
+    t->showDiagnostics(DiagnosticsPage::Findings); spin(200);
+    auto *adv = t->findChild<AdvancedHealthPage *>();
+    if (!adv) { check(false, "Guided checks page built"); delete t; return; }
+    QElapsedTimer clock; clock.start();
+    adv->startTriage(first); spin(400);
+    check(adv->busy_ && adv->message_->text().contains("through health-reader"),
+          "A: waiting for the helper: busy=" + QString::number(adv->busy_) + " message '" + adv->message_->text() + "'");
+    adv->startTriage(second);
+    check(adv->category_->currentData().toString() == first && adv->message_->text().contains("still running"),
+          "A: second symptom refused while waiting: category '" + adv->category_->currentData().toString() + "'");
+    t->navigateTo("page:overview"); spin(50);
+    Q_EMIT t->overview_->triage(second); spin(100);
+    check(where(t) == "diagnostics/investigations" && adv->category_->currentData().toString() == first,
+          "A: symptom from Overview while waiting: at " + where(t) + ", category '" + adv->category_->currentData().toString() + "'");
+    until([adv] { return !adv->busy_; }, 20000); spin(50);
+    const int ms = clock.elapsed();
+    const QStringList ops = fakeLog();
+    check(!adv->busy_ && ops == triageOps(first) && ms >= 1500 * ops.size(),
+          QString("A: late answers used: ops %1 in %2 ms").arg(ops.join(',')).arg(ms));
+    check(adv->message_->text().isEmpty() && !adv->view_->report().toText().isEmpty()
+              && adv->category_->currentData().toString() == first,
+          "A: report shown for the first symptom, no failure message ('" + adv->message_->text() + "')");
+    // After the answer, a new symptom is accepted.
+    clearFakeLog(); qputenv("HC_FAKE_DELAY_MS", "0");
+    adv->startTriage(second);
+    until([adv] { return !adv->busy_; }, 20000); spin(50);
+    check(adv->category_->currentData().toString() == second && fakeLog() == triageOps(second),
+          "A: next symptom runs after the answer: " + fakeLog().join(','));
+
+    // B: answer arrives while another page is shown: the report is there on return.
+    clearFakeLog(); qputenv("HC_FAKE_DELAY_MS", "1200");
+    adv->startTriage(first); spin(100);
+    t->navigateTo("page:tools"); spin(50);
+    until([adv] { return !adv->busy_; }, 20000); spin(50);
+    t->showDiagnostics(DiagnosticsPage::Findings); spin(100);
+    check(!adv->busy_ && adv->category_->currentData().toString() == first && !adv->view_->report().toText().isEmpty()
+              && adv->message_->text().isEmpty(),
+          "B: answer that arrived on another page is shown on return, at " + where(t));
+
+    // C: the window goes away before the answer: no callback into a deleted page.
+    clearFakeLog(); qputenv("HC_FAKE_DELAY_MS", "1500");
+    adv->startTriage(second); spin(200);
+    QPointer<AdvancedHealthPage> gone(adv);
+    delete t;
+    spin(1500 * triageOps(second).size() + 1500);
+    check(!gone && fakeLog().size() == 1, "C: tab deleted while waiting: no crash, later ops not started (" + fakeLog().join(',') + ")");
+
+    // D: one op never answers in time. The page reports it as unavailable and the late exit changes nothing.
+    resetSettings(); clearFakeLog();
+    const QString slow = triageOps(first).value(0);
+    qputenv("HC_FAKE_DELAY_MS", "33000"); qputenv("HC_FAKE_SLOW_OP", slow.toUtf8());
+    t = makeTab();
+    t->showDiagnostics(DiagnosticsPage::Findings); spin(200);
+    adv = t->findChild<AdvancedHealthPage *>();
+    clock.restart();
+    adv->startTriage(first);
+    until([adv] { return !adv->busy_; }, 45000); spin(50);
+    const QString msg = adv->message_->text();
+    check(!adv->busy_ && clock.elapsed() >= 29000 && msg.contains(slow + ":") && msg.contains("did not finish in time") && !msg.contains(".."),
+          QString("D: timeout after %1 ms: '%2'").arg(clock.elapsed()).arg(msg.left(160)));
+    check(adv->view_->report().toText().contains("Unknown"), "D: report says Unknown where the slow op was needed");
+    const QString report = adv->view_->report().toText();
+    spin(6000);  // the fake helper exits ~33 s after start
+    check(!adv->busy_ && adv->message_->text() == msg && adv->view_->report().toText() == report,
+          "D: the helper's late exit does not change the page");
+    qunsetenv("HC_FAKE_SLOW_OP"); qputenv("HC_FAKE_DELAY_MS", "0");
+    delete t;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && QByteArray(argv[1]).endsWith("health-reader")) {  // fake health-reader
+        QByteArray in; char buf[4096]; size_t n;
+        while ((n = std::fread(buf, 1, sizeof buf, stdin)) > 0) in.append(buf, int(n));
+        const QString op = QJsonDocument::fromJson(in).object().value("op").toString();
+        QFile log(qEnvironmentVariable("HC_FAKE_LOG"));
+        if (log.open(QIODevice::Append)) { log.write(op.toUtf8() + "\n"); log.close(); }
+        const QString slowOp = qEnvironmentVariable("HC_FAKE_SLOW_OP");
+        if (slowOp.isEmpty() || slowOp == op) QThread::msleep(qEnvironmentVariableIntValue("HC_FAKE_DELAY_MS"));
+        std::printf("{\"ok\":true,\"helper_version\":\"fixture\",\"fake_op\":\"%s\"}\n", qPrintable(op));
+        return 0;
+    }
     Fixture fx;  // before QApplication: XDG paths
     if (!qEnvironmentVariable("HC_THEME").isEmpty()) { QSettings s = gs(); s.setValue("theme", qEnvironmentVariable("HC_THEME")); s.sync(); }
     QApplication app(argc, argv);
@@ -734,6 +854,7 @@ int main(int argc, char **argv) {
     if (want("08")) row08();
     if (want("06")) row06();
     if (what == "09b") row09b();
+    if (what == "06late") row06late();
     check(fx.dgpuStatus() == "suspended", "fake dGPU runtime_status still 'suspended'");
     std::printf("SUMMARY pass=%d fail=%d\n", passes, fails);
     return fails ? 1 : 0;

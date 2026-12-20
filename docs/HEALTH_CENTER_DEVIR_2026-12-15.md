@@ -1,7 +1,7 @@
 # Health Center — devir raporu ve kalan eksikler
 
 **Hedef:** `arabcian/centurion` / `experimental`.  
-**İlk sürüm:** 15 Aralık 2026 (`33d2560`). **Güncelleme:** 20 Aralık 2026, `experimental` @ `3e79be6`.  
+**İlk sürüm:** 15 Aralık 2026 (`33d2560`). **Güncelleme:** 20 Aralık 2026, `experimental` @ `4620235`.  
 **Kaynak belge:** "Centurion Health Center geliştirme önerileri" (`experimental` @ `e604b09`): 55 özellik ve B1–B10 kod bulguları.  
 **Güncel özellik belgesi:** [HEALTH_CENTER_FEATURES.md](HEALTH_CENTER_FEATURES.md). **Arayüz testi:** [HEALTH_CENTER_UI_TEST_RESULTS_TR.md](HEALTH_CENTER_UI_TEST_RESULTS_TR.md).
 
@@ -26,7 +26,8 @@
 | `98a6bee` | 12-18 | Health Center komutları Konsol'da izleniyor. |
 | `b8673b5` | 12-20 | HC18 pil geçmişi iletilerinin Türkçe çevirisi. |
 | `e3ff59e` | 12-20 | `centurion-health-collector` HC10 güç limiti değişikliklerini ve HC34 PipeWire hata sayaçlarını da kaydediyor. |
-| bu sürüm | 12-20 | HC27 çalışma süresi hatası, örnekleyici kayıtlarının testleri, 1 MiB çıktı sınırı testi, son kullanılan araçların sırası. |
+| `ec88024`, `4620235` | 12-20 | HC27 çalışma süresi hatası, örnekleyici kayıtlarının testleri, 1 MiB çıktı sınırı testi, son kullanılan araçların sırası. |
+| bu sürüm | 12-20 | Belirti raporunun geç yanıtı taklit health-reader ile test edildi (06). |
 
 ### Bu güncellemede doğrulananlar
 
@@ -127,11 +128,16 @@ Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kara
 - **Karara bağlananlar:** Katalog kategorisinin sıfırlanması ve geleceğe tarihli AER girişlerinin silinmesi olduğu gibi kalıyor (bölüm 2).
 - **Gözlemler:**
   - Eski sonuç yalnız Sistem özeti başlığında işaretleniyor, kartlarda belirtilmiyor (03).
-  - Belirti raporunun geç gelen yanıtı denenmedi (06); taklit bir health-reader gerekiyor.
 - **20 Aralık'ta kapatılanlar:**
   - **Son kullanılan araçlar:** artık kategoriye göre değil, en yenisi önce ve kendi başlığıyla listeleniyor. 12-18 harness'inin bir kopyasıyla offscreen doğrulandı: değişiklikle 20/20, değişiklik olmadan sıra ve başlık kontrolleri başarısız.
   - **Örnekleyici:** disk, AER ve sürücü bağlama kayıtları `sampleFilesystems()`, `sampleAer()` ve `sampleDriverBindings()` işlevlerine taşındı ve fikstürle test ediliyor (altı saat kuralı, boş örnek, saat geri alma, bozuk kayıt, 30/20 açılış sınırı).
   - **HC27 hatası:** Bu testler sırasında bulundu. Rapor bu açılışın çalışma süresini `/proc/uptime`'tan tek sayı gibi okuyordu; dosyada iki sayı olduğu için okuma başarısız oluyor ve süre 0 sayılıyordu. Bu açılışın düzeltilmiş hata oranı saatte 10 kat yüksek çıkıyor, bağlantı yanlışlıkla "önceki açılışlardan kötü" görünebiliyordu. Düzeltildi ve testle korunuyor.
+  - **Belirti raporunun geç yanıtı (06):** harness'e `06late` satırı eklendi. `privileged.cpp`, `CENTURION_PRIVILEGED_FIXTURE` ile yeniden derlenince pkexec yerine harness'in kendisini başlatıyor; harness de gecikmeli yanıt veren taklit bir health-reader gibi davranıyor. Dört durum denendi, 12/12 geçti ([late-answers-output.txt](qa/health-center-2026-12-18/late-answers-output.txt)):
+    - Yanıt 1,5 s gecikince sayfa bekliyor. İkinci belirti hem Tanılama'dan hem Sistem özeti'nden reddediliyor. Rapor ilk belirti için geliyor.
+    - Yanıt başka sayfadayken gelirse rapor geri dönüldüğünde görünüyor.
+    - Sekme yanıttan önce kapatılırsa çökme yok. Kalan okumalar başlamıyor.
+    - Yanıt 30 s içinde gelmezse okuma "kullanılamıyor" diye bildiriliyor ve rapor Unknown gösteriyor. Yardımcının daha sonra kapanması sayfayı değiştirmiyor.
+    - Karşı deneme: `startTriage` içindeki meşgul kontrolü kaldırılınca üç kontrol başarısız oldu.
   - **1 MiB çıktı sınırı:** 32 MiB çıktı üreten sahte bir araçla çıktı 1 MiB'de kesiliyor ve bellek artışı yaklaşık 5 MiB kalıyor; sınır kaldırılınca yaklaşık 98 MiB.
 
 ## 6. Health Center dışında açık olanlar
@@ -155,7 +161,6 @@ Bunlar için yeni bir izinli helper yolu açılacaksa bu ayrı bir tasarım kara
 ## 7. Önerilen sıra
 
 1. Bölüm 3'teki donanım doğrulaması. Önce `gui/tests/live/` ile dGPU'nun uyanmadığı, sonra HC13/HC43/HC18 ve gerçek oturumda HC30/HC34.
-2. Arayüz testinde Engelli kalan satırlar (07, 11–16) gerçek cihazda.
-3. Belirti raporunun geç yanıtı için taklit health-reader ile test.
+2. Arayüz testinde Engelli kalan satırlar (07, 11–16) gerçek cihazda. Bu satırlar bu konteynerde yapılamıyor: gerçek health-reader çıktısı, kayıtlı günlükler, pstore, pkexec, gerçek oturum, HiDPI ekran ve eski sürümün derlemesi gerekiyor. Taklit yardımcı yalnız yanıt zamanlamasını test ediyor; uydurma rapor verisiyle 07 ve 11–13'ü geçti saymak yanıltıcı olurdu.
 
 Yeni çeviri metinleri `gui/i18n/centurion_tr.ts` içine ilgili bağlamda eklenmeli. `lupdate` (`/usr/lib/qt6/bin/lupdate`) asıl dosyada çalıştırılmamalı; sonucu geçici bir kopyada kontrol edilmeli.

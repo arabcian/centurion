@@ -13,7 +13,7 @@ Devir: [HEALTH_CENTER_UI_CLAUDE_TR.md](HEALTH_CENTER_UI_CLAUDE_TR.md). Kanıtlar
 | 03 | **Geçti** (offscreen, taklit yardımcı) | Sıralama, açık/kapalı kartlar, önem derecesi, eski sonuç ve boş veri doğru davrandı. |
 | 04 | **Geçti** (offscreen) | Beş anahtar ve dört eski hedef doğru sekmeyi açtı. |
 | 05 | **Geçti** (offscreen) | Alt+Sol ve Alt+Sağ tam sırayla geri geldi. Sahte katalog kaydı yok. Filtre temizlendi. |
-| 06 | **Geçti** (kısmi, taklit) | Yedi belirtinin raporu iki girişte de aynı. Eksik kaynaklar görünür. İkinci seçim reddedildi. Geç yanıt test edilmedi. |
+| 06 | **Geçti** (offscreen, taklit) | Yedi belirtinin raporu iki girişte de aynı. Eksik kaynaklar görünür. İkinci seçim reddedildi. Geç yanıt 20 Aralık'ta taklit health-reader ile test edildi. |
 | 07 | **Engelli** | 13 rapor için health-reader fikstürü yok. Yalnız kod incelendi. |
 | 08 | **Geçti** (offscreen) | Seçim sorgu başlatmadı. Ölçüm aralığı 4,75–5,04 s. Geç yanıt yeni konuya yazılmadı. |
 | 09 | **Geçti** (offscreen, taklit) | Gezinme ve yıldızlama araç açmadı. Uyarı rozetleri ve CO Search kilidi çalıştı. |
@@ -95,13 +95,13 @@ Gerçek cihazda hiçbir satır doğrulanmadı. "Geçti" sonuçlarının tamamı 
 - Ray filtresi `zzzz-nothing` varken Alt+Sol hedefe ulaştı. Filtre temizlendi ve öğe görünür oldu.
 - Son sayfa araçken yeniden başlatma katalogla açıldı ve hiçbir araç kurulmadı.
 
-### 06 · Geçti (kısmi, taklit)
+### 06 · Geçti (offscreen, taklit)
 
 - Yedi belirtinin her biri hem Sistem özeti menüsünden hem Tanılama düğmesinden aynı raporu üretti (saatler hariç birebir). Sayfa `diagnostics/investigations` sekmesine geçti.
 - Yardımcı yokken okunamayan kaynaklar raporda `Unknown` olarak ve adıyla göründü, örneğin `H06 · The NVMe logs could not be read`.
 - İkinci belirti iş sürerken seçildiğinde reddedildi. Kategori `gpu` kaldı ve `A check is still running…` iletisi göründü.
 - PATH'te sahte `nvidia-smi` varken bile ECC sorgusu kendiliğinden başlamadı (`execve` 0). Yalnız `zcat`/`gzip` (çekirdek yapılandırması) çalıştı. `runtime_status` dosyaları yalnız okundu.
-- **Engelli kısım:** geç yanıt. Gecikmeli taklit health-reader kurulmadı.
+- **Geç yanıt (20 Aralık):** harness'in `06late` satırı, `CENTURION_PRIVILEGED_FIXTURE` ile derlenmiş `privileged.cpp` ve gecikmeli taklit health-reader ile çalıştırıldı: 12/12 ([late-answers-output.txt](qa/health-center-2026-12-18/late-answers-output.txt)). Ayrıntılar devir raporunun 5. bölümünde.
 - **Küçük bulgular (P2):**
   - İleti `…Install polkit (apt install pkexec).. The report says…` içinde çift nokta var.
   - Yardımcı hiç kurulu değilken bazı satırlar `The installed health-reader is older than this page; reinstall…` diyor. Bu ileti yanıltıcı.

@@ -1,0 +1,16 @@
+NOTE  ROW 06 (late answers): fake health-reader with delayed replies
+NOTE  symptoms: gpu diagnostics / cpu diagnostics,boots
+PASS  A: waiting for the helper: busy=1 message 'Reading diagnostics through health-reader (read-only)…'
+PASS  A: second symptom refused while waiting: category 'gpu'
+PASS  A: symptom from Overview while waiting: at diagnostics/investigations, category 'gpu'
+centurion: /usr/libexec/centurion/health-reader reports version 'fixture', the GUI is 2.0.0; reinstall so they match
+PASS  A: late answers used: ops diagnostics in 1626 ms
+PASS  A: report shown for the first symptom, no failure message ('')
+PASS  A: next symptom runs after the answer: diagnostics,boots
+PASS  B: answer that arrived on another page is shown on return, at diagnostics/investigations
+PASS  C: tab deleted while waiting: no crash, later ops not started (diagnostics)
+PASS  D: timeout after 30212 ms: 'Not available: diagnostics: the helper did not finish in time. If an authorization dialog is still open, close it and try again. Otherwise the helper may still '
+PASS  D: report says Unknown where the slow op was needed
+PASS  D: the helper's late exit does not change the page
+PASS  fake dGPU runtime_status still 'suspended'
+SUMMARY pass=12 fail=0
