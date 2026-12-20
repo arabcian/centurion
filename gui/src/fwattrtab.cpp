@@ -319,9 +319,13 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
             if (!spins->isEmpty()) ol->addWidget(btn);
             ol->addStretch(1);
             ol->addWidget(note);
-            note->setText(mode == 0 ? QStringLiteral("OC is disabled in BIOS setup — values are ignored")
-                                    : QStringLiteral("Takes effect after reboot"));
-            if (const QString check = pendingNextBootReport(t); !check.isEmpty()) note->setText(check);
+            QString status = mode == 0 ? QStringLiteral("OC is disabled in BIOS setup — values are ignored")
+                                       : QStringLiteral("Takes effect after reboot");
+            if (const QString check = pendingNextBootReport(t); !check.isEmpty()) status = check;
+            // NVS OCRT: the BIOS put its OC defaults back after a boot that did not complete.
+            if (r.json.value("oc_restored").toBool())
+                status = QStringLiteral("BIOS restored the OC settings after a failed boot — check the values. ") + status;
+            note->setText(status);
             oc->show();
         });
     }

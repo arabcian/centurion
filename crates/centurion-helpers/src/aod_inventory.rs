@@ -70,13 +70,10 @@ fn open()->Result<File,String> {
         .open("/dev/ryzen_smu").map_err(|e|e.to_string())
 }
 
-/// AOD "Set CCLK Fmax": the BIOS's signed Fmax offset in MHz (-1000..200 on
-/// the 16AFR10H). None if AOD or the parameter cannot be read.
-pub fn cclk_fmax_offset()->Option<i64> {
-    let raw=query(&open().ok()?,6,0x0002_0036)?;
-    let v=bounds(6,&raw)?;
-    let (cur,min,max)=(v["current"].as_i64()?,v["min"].as_i64()?,v["max"].as_i64()?);
-    (min..=max).contains(&cur).then_some(cur)
+/// Upper bound of an AOD range parameter (method 6), e.g. "Set PPT Limit"
+/// 0x50001 in mW. None if AOD or the parameter cannot be read.
+pub fn limit_max(id:u32)->Option<i64> {
+    bounds(6,&query(&open().ok()?,6,id)?)?["max"].as_i64()
 }
 
 pub fn read()->Result<Value,String> {

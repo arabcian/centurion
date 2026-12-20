@@ -19,7 +19,7 @@
 //! always changed (a boot preset) cannot be judged and are never charged.
 //!
 //! /var/lib/centurion/exposure.json (root-owned, world-readable):
-//!   {"boots": [{"boot", "start", "segs": [{"t", "cfg": {k: v}}], "end"?, "clean"?, "events"?: {kind: n}}]}
+//!   {"boots": [{"boot", "start", "segs": [{"t", "cfg": {k: v}}], "end"?, "clean"?, "events"?: {kind: n}, "versions"?, "fpdt"?}]}
 
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -68,6 +68,7 @@ fn this_boot(v: &mut Value) -> Option<&mut Value> {
     }
     let b = boots.iter_mut().find(|b| b["boot"] == json!(id))?;
     fill_versions(b, &versions());
+    if b["fpdt"].is_null() { if let Some(f) = crate::boothist::fpdt_now() { b["fpdt"] = f; } }
     Some(b)
 }
 

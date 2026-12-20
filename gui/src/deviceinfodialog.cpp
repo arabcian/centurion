@@ -91,8 +91,41 @@ void DeviceInfoDialog::load() {
                                 ? (j.value("fan_cooling_support").toInt() ? QStringLiteral("supported") : QStringLiteral("not supported")) : QString());
         line("Y-log changed", num("y_log_changed"));
         line("Power modes", strList(j.value("power_modes")).join(QStringLiteral(", ")));
+        if (j.value("oc_restored").isBool())  // NVS OCRT
+            line("BIOS OC restored", j.value("oc_restored").toBool()
+                                         ? QStringLiteral("yes — the BIOS put its OC defaults back after a boot that did not complete")
+                                         : QStringLiteral("no"));
+        if (const QJsonObject ad = j.value("power_adapter").toObject(); ad.value("class").isDouble()) {
+            // EC0.ACTY: only class 1 passes GameZone IsACFitForOC; SEPL lowers the limits on 2 and 3.
+            static const char *const names[] = {"none", "SPAC — the only class the firmware treats as fit for OC",
+                                                "SLAC — firmware may lower the power limits", "TSAC — firmware lowers the power limits"};
+            const int c = ad.value("class").toInt();
+            QString s = QStringLiteral("%1 (%2)").arg(c).arg(c >= 0 && c < 4 ? QLatin1String(names[c]) : QLatin1String("unknown"));
+            if (ad.value("apts").isDouble()) s += QStringLiteral(", APTS %1").arg(ad.value("apts").toInt());
+            if (ad.value("pdtt").isDouble()) s += QStringLiteral(", PDTT %1").arg(ad.value("pdtt").toInt());
+            line("Power adapter class", s);
+        }
+        QStringList fans;
+        for (const QJsonValue &fv : j.value("fan_limits").toArray()) {
+            const QJsonObject f = fv.toObject();
+            const QString name = f.value("name").isString() ? f.value("name").toString() : QStringLiteral("id %1").arg(f.value("id").toInt());
+            fans << QStringLiteral("%1 %2–%3 RPM").arg(name).arg(f.value("min_rpm").toInt()).arg(f.value("max_rpm").toInt());
+        }
+        line("Fan limits (firmware)", fans.join(QStringLiteral(", ")));
         line("Note", j.value("note").toString());
         line("Lighting", j.value("lighting_note").toString());
+        if (const QJsonObject bc = j.value("battery_counters").toObject(); !bc.isEmpty()) {
+            // LENOVO_OTHER_METHOD 0x13, id 0x08010002: EC fields under their DSDT names.
+            out << QString() << QStringLiteral("Battery counters (EC, raw — Lenovo does not document their units)");
+            QStringList row;
+            for (const char *k : {"TTCG", "TTRT", "HVTM", "HTTM", "HIHV", "NTCG", "BTSB", "LSSP", "BBA1", "BBB1", "BBC1",
+                                  "BBD1", "BBE1", "BBF1", "BBG1", "BBH1", "BB61", "BB62", "BB63", "BB64"}) {
+                if (!bc.value(QLatin1String(k)).isDouble()) continue;
+                row << QStringLiteral("%1 %2").arg(QLatin1String(k)).arg(qint64(bc.value(QLatin1String(k)).toDouble()), -10);
+                if (row.size() == 4) { out << QStringLiteral("  ") + row.join(QStringLiteral("  ")).trimmed(); row.clear(); }
+            }
+            if (!row.isEmpty()) out << QStringLiteral("  ") + row.join(QStringLiteral("  ")).trimmed();
+        }
         const QJsonArray caps = j.value("capabilities").toArray();
         out << QString();
         if (caps.isEmpty()) {

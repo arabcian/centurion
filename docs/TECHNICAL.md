@@ -313,6 +313,7 @@ kernel's `Documentation/wmi/devices/lenovo-wmi-{gamezone,other}.rst` and
 | GameZone `887B54E3-…` (WMAA) | 40/41/42 GSync (MUX), 49/50/51 Over Drive, 56 BIOS OC mode, 63/64/65 iGPU mode | K, LLL, HW |
 | | 21/23/22 Super-key lock, 24/26/25 touchpad lock (IsSupport / Get / Set; 1 = disabled) | K, LLL, LLT (semantics) |
 | | 43 SmartFan version, 55 thermal mode, 62 IsACFitForOC, 47 GetPowerChargeMode — read-only | K, LLL, LLT |
+| | 60 GetCpuFrequency (NVS `CMSP` in both 16-bit halves; 5450 = SMBIOS Max Speed on the 9955HX3D): stock Fmax for the PBO trial window — read-only, verified firmware only | HW |
 | Other method `DC2A8805-…` (WMAE) | 17 GetFeatureValue / 18 SetFeatureValue, `{u32 id, u32 value}` | K, LLL, HW |
 | | ids: 0x0101–0x0104 CPU limits, 0x0201/0x0202/0x020B GPU, 0x04020000 fan full speed, 0x0301000{1,2} instant boot, 0x00100000 Fn+Q custom, 0x05050000 GPU temp | LLT, K, LLL, HW |
 | | 0x00030000 flip to start, 0x001A0000 Over Drive, 0x0403000{1,2,4,5} fan RPM (5 = second system fan, read-only) — only when the capability list marks them valid | LLT, LLL |
@@ -326,6 +327,8 @@ kernel's `Documentation/wmi/devices/lenovo-wmi-{gamezone,other}.rst` and
 | UEFI `LBLDESP-871455d0-…` | 10 bytes: u8 enabled, u32 width, u32 height, u8 format mask (1 JPEG, 8 GIF, 0x10 BMP, 0x20 PNG) | LLT, HW (read) |
 | UEFI `LBLDVC-871455d1-…` | 40 bytes: u32 version, 32-byte digest, 4 pad; ≥ 0x00020003 SHA-256 of the logo file, older CRC-32 of its first 512 bytes | LLT, HW (read) |
 | CPU method (WMAC 0x0E), WQA6 | BIOS CPU OC tunes 0x414D4401–03 | LLT (ids), HW |
+| Device information, read-only, verified firmware only | NVS `\OCRT` (BIOS restored its OC values after a boot that did not complete; read directly, because GameZone 54 IsRestoreOCValue clears it); `EC0.ACTY` adapter class 0–3 (+ raw `APTS`, `PDTT`); WMI `B642801B-…` (WQAB) fan ids with max / min RPM; WMAE 0x13 id `0x08010002` modes 0x30 / 0x50 / 0x60 / 0x62 / 0x3E battery counters, shown raw under their DSDT names (units undocumented) | HW (DSDT only) |
+| ACPI FPDT (`/sys/firmware/acpi/fpdt/boot`) | firmware time to the OS loader's start and the loader's time to ExitBootServices, stored with the running boot's `exposure.json` entry (`fpdt`) and shown in Boot history | kernel `acpi_fpdt.c` |
 | Spectrum HID | 960-byte feature report id 7 | LLT, HW |
 | 4-zone HID | 33-byte feature report `CC 16 effect speed brightness 4×RGB 00 ltr rtl` | LLT |
 

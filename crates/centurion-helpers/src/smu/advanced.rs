@@ -227,47 +227,24 @@ fn soft_ceiling(s:&Setting)->i64 {
 /// AMD's largest Max CPU Boost Clock Override on Zen 4 and Zen 5 (the AOD
 /// "Set CCLK Fmax" range on the 16AFR10H ends at +200).
 const BOOST_OVERRIDE_MHZ:i64=200;
-const FMAX_BOOT_FILE:&str="/var/lib/centurion/fmax-boot.json";
 
-/// Highest Fmax the SMU accepts: stock + 200. The Fmax the SMU starts with
-/// already holds the BIOS override (PBO on: 5450 + 200 = 5650), so
-/// stock = boot Fmax - override. None (no increase) when either is unknown.
+/// Highest Fmax the SMU accepts: the stock boost clock plus the largest boost
+/// override. The stock clock is the firmware's GameZone GetCpuFrequency (5450
+/// on the 16AFR10H, the same as SMBIOS Max Speed); the live Fmax already holds
+/// the BIOS override and cpufreq's amd_pstate_max_freq is a CPPC estimate.
+/// None (no increase) off the verified firmware.
 fn fmax_ceiling()->Option<i64> {
-    fmax_from(fmax_boot()?,boost_override())
+    stock_ceiling(crate::legion_wmi::cpu_frequency_mhz()?)
 }
-fn fmax_from(boot:i64,boost:Option<i64>)->Option<i64> {
-    // A negative or larger-than-possible override does not fit this model.
-    let boost=boost.filter(|b|(0..=BOOST_OVERRIDE_MHZ).contains(b))?;
-    let stock=boot-boost;
-    (1000..=6500).contains(&stock).then_some(stock+BOOST_OVERRIDE_MHZ)
+fn stock_ceiling(mhz:u32)->Option<i64> {
+    (1000..=6500).contains(&mhz).then(|| i64::from(mhz)+BOOST_OVERRIDE_MHZ)
 }
 
-/// Fmax as the SMU started this boot, recorded on the first call of the boot.
-/// send() calls it before every Fmax write, so a kept lower Fmax cannot pull
-/// the ceiling down.
-fn fmax_boot()->Option<i64> {
-    let boot=crate::bootguard::boot_id();
-    if boot.is_empty() {return None}
-    let saved=crate::read_root_file(FMAX_BOOT_FILE,256)
-        .and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok());
-    if let Some(v)=saved.filter(|v|v["boot_id"]==boot.as_str()) {return v["fmax_mhz"].as_i64()}
-    let Ok(Setting::Fmax(live))=Setting::read("fmax") else {return None};
-    crate::secure_dir("/var/lib/centurion").ok()?;
-    crate::write_root_file(FMAX_BOOT_FILE,serde_json::json!({"boot_id":boot,"fmax_mhz":live}).to_string().as_bytes()).ok()?;
-    Some(live.into())
-}
-
-/// BIOS Fmax override in MHz: the Lenovo boost override (WQA6 1, ignored
-/// while BIOS OC mode is off) plus the AMD AOD CCLK Fmax offset. The Lenovo
-/// value is the stored one; a change waits for the next boot, so it is
-/// wrong until the reboot. None if either cannot be read.
-fn boost_override()->Option<i64> {
-    let fw=crate::legion_wmi::fw_oc_status();
-    let lenovo=match fw["bios_oc_mode"].as_u64()? {
-        0=>0,
-        _=>fw["tunes"]["boost_mhz"]["value"].as_i64()?,
-    };
-    Some(lenovo+crate::aod_inventory::cclk_fmax_offset()?)
+/// The BIOS's own upper bound for PPT, TDC and EDC (AOD "Set ... Limit" max:
+/// 195 W, 140 A, 176 A on the 16AFR10H), in W or A. None without AOD.
+fn aod_ceiling(s:&Setting)->Option<i64> {
+    let id=match s {Setting::Ppt(_)=>0x0005_0001, Setting::Tdc(_)=>0x0005_0002, Setting::Edc(_)=>0x0005_0003, _=>return None};
+    crate::aod_inventory::limit_max(id).map(|milli|milli/1000).filter(|&v|v>=10)
 }
 
 fn chiplet_trial(name:&str)->bool {
@@ -367,11 +344,16 @@ impl Setting {
         (min<=max).then_some((min,max))
     }
     fn bounds(&self,hx:bool)->Option<(i64,i64)> {
-        let ceiling=if hx && matches!(self,Self::Fmax(_)) {fmax_ceiling()} else {None};
-        self.bounds_at(hx,ceiling)
+        let firmware=match self {
+            _ if !hx=>None,
+            Self::Fmax(_)=>fmax_ceiling(),
+            _=>aod_ceiling(self),
+        };
+        self.bounds_at(hx,firmware)
     }
-    /// `fmax_ceiling`: the highest Fmax the SMU accepts, if known (see fmax_ceiling()).
-    fn bounds_at(&self,hx:bool,fmax_ceiling:Option<i64>)->Option<(i64,i64)> {
+    /// `firmware`: the firmware's ceiling for this setting, if known: Fmax from
+    /// fmax_ceiling() (unknown allows no increase), PPT/TDC/EDC from aod_ceiling().
+    fn bounds_at(&self,hx:bool,firmware:Option<i64>)->Option<(i64,i64)> {
         let n=self.scalar()?;
         // Mobile chiplets: power and current limits move up to 40 units per trial.
         let power=if hx {40} else {5.min(n/10)};
@@ -380,7 +362,7 @@ impl Setting {
                 else {((n-5).max(-15).min(n),(n+5).min(0).max(n))}),
             // An unknown ceiling allows no increase. A live value above the
             // ceiling can be kept or lowered, never raised.
-            Self::Fmax(_) if hx=>return Some(((n-200).max(1000),(n+200).min(6500).min(fmax_ceiling.unwrap_or(n).max(n)))),
+            Self::Fmax(_) if hx=>return Some(((n-200).max(1000),(n+200).min(6500).min(firmware.unwrap_or(n).max(n)))),
             // Fixed windows; a live value outside one can be kept, never pushed further out.
             Self::Tctl(_) if hx=>return Some((79.min(n),100.max(n))),
             Self::Scalar(_) if hx=>return Some((1,7.max(n))),
@@ -394,7 +376,8 @@ impl Setting {
             Self::Scalar(_)=>(1,10,1),
             Self::Shaper(_)=>return None,
         };
-        Some(((n-step).max(floor),if hx {(n+step).min(ceiling).min(soft_ceiling(self).max(n))} else {n}))
+        let firmware=firmware.map_or(i64::MAX,|c|c.max(n));
+        Some(((n-step).max(floor),if hx {(n+step).min(ceiling).min(soft_ceiling(self).max(n)).min(firmware)} else {n}))
     }
     pub fn read(name:&str)->Result<Self,String> {
         let mb=mailbox(name)?;
@@ -478,8 +461,6 @@ impl Setting {
     fn send(&self, restoring:bool)->Result<(),String> {
         if !self.valid() {return Err("Invalid advanced value".into());}
         if !restoring && !self.qualified() {return Err("Qualification missing".into())}
-        // Record the boot Fmax before Centurion changes it (see fmax_ceiling).
-        if matches!(self,Self::Fmax(_)) {let _=fmax_boot();}
         let mb=mailbox(self.name())?;
         if host_spec()?.family==Family::DragonRange {
             if let Some(op)=dragon_power(self.name()) {
@@ -783,20 +764,14 @@ mod range_unlock_tests {
     }
     #[test]
     fn fmax_window_stops_at_the_boost_override_ceiling() {
-        // 16AFR10H, PBO on: boot Fmax 5650, Lenovo boost override 200, AOD offset 0.
-        let ceiling=fmax_from(5650,Some(200));
+        // 16AFR10H: GetCpuFrequency 5450 + 200 = 5650.
+        let ceiling=stock_ceiling(5450);
         assert_eq!(ceiling,Some(5650));
-        // BIOS OC off: no override, stock 5450 has the full +200.
-        assert_eq!(fmax_from(5450,Some(0)),Some(5650));
-        assert_eq!(fmax_from(5600,Some(150)),Some(5650));
-        // Unknown or implausible override: no ceiling, so no increase.
-        assert_eq!(fmax_from(5650,None),None);
-        assert_eq!(fmax_from(5650,Some(-100)),None);
-        assert_eq!(fmax_from(5650,Some(225)),None);
-        assert_eq!(fmax_from(1100,Some(200)),None);
+        assert_eq!(stock_ceiling(0),None);
+        assert_eq!(stock_ceiling(6501),None);
         // PBO on in the BIOS: live 5650 already holds the override.
         assert_eq!(Fmax(5650).bounds_at(true,ceiling),Some((5450,5650)));
-        // A kept lower Fmax can return to the ceiling.
+        // A kept lower Fmax (or PBO off) can return to the ceiling.
         assert_eq!(Fmax(5450).bounds_at(true,ceiling),Some((5250,5650)));
         assert_eq!(Fmax(5550).bounds_at(true,ceiling),Some((5350,5650)));
         // Above the ceiling: keep or lower, never raise.
@@ -805,5 +780,20 @@ mod range_unlock_tests {
         assert_eq!(Fmax(5650).bounds_at(true,None),Some((5450,5650)));
         // The non-HX profile keeps its reduction-only 300 MHz step.
         assert_eq!(Fmax(5000).bounds_at(false,ceiling),Some((4700,5000)));
+    }
+    #[test]
+    fn power_window_stops_at_the_aod_maximum() {
+        // AOD on the 16AFR10H: PPT 195 W, TDC 140 A, EDC 176 A.
+        assert_eq!(Tdc(108).bounds_at(true,Some(140)),Some((68,140)));
+        assert_eq!(Edc(160).bounds_at(true,Some(176)),Some((120,176)));
+        assert_eq!(Ppt(75).bounds_at(true,Some(195)),Some((35,115)));
+        // The soft ceilings still apply under a higher AOD maximum.
+        assert_eq!(Tdc(170).bounds_at(true,Some(400)),Some((130,180)));
+        // A live value above the AOD maximum can be kept or lowered, never raised.
+        assert_eq!(Tdc(150).bounds_at(true,Some(140)),Some((110,150)));
+        // No AOD: the soft ceilings alone.
+        assert_eq!(Tdc(108).bounds_at(true,None),Some((68,148)));
+        // Reduction-only profile: unchanged.
+        assert_eq!(Tdc(108).bounds_at(false,Some(140)),Some((103,108)));
     }
 }

@@ -375,6 +375,18 @@ const FEAT_GMDM: u32 = 0x0021_0000;
 const PENDING_DIR: &str = "/var/lib/centurion";
 const PENDING_FILE: &str = "/var/lib/centurion/gpu-mode-pending.json";
 
+/// The CPU's stock boost clock in MHz as the firmware states it: GameZone
+/// GetCpuFrequency (WMAA 60) returns NVS CMSP in both 16-bit halves (5450 on the
+/// 16AFR10H, the same as SMBIOS Max Speed). The Fmax trial ceiling is built on
+/// it, so it is only read on the verified 16AFR10H firmware.
+pub fn cpu_frequency_mhz() -> Option<u32> {
+    if !crate::machine::verified_firmware() { return None; }
+    if !acpi_available() { modprobe_acpi_call(); }
+    let v = wmaa(0x3C, 0).ok()?;
+    let (hi, lo) = ((v >> 16) & 0xFFFF, v & 0xFFFF);
+    (v >> 32 == 0 && hi == lo).then_some(lo as u32)
+}
+
 fn wmaa(method: u8, arg: u64) -> Result<u64, String> {
     let out = acpi_raw(&format!("{} 0x0 0x{method:x} 0x{arg:x}", wmi().gamezone))?;
     parse_u64(&out).ok_or_else(|| format!("WMAA 0x{method:x}: unparseable reply '{out}'"))
@@ -852,6 +864,37 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fan_limits_from_wqab() {
+        // \_SB.GZFD.WQAB 0x0 on a 16AFR10H (SMCN19WW).
+        let words = [3u32, 1, 2, 4, 5200, 5400, 6500, 1700, 1700, 1500];
+        let b: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+        let r = parse_fan_limits(&b).unwrap();
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[0], json!({"id": 1, "name": "cpu", "max_rpm": 5200, "min_rpm": 1700}));
+        assert_eq!(r[2], json!({"id": 4, "name": "pch", "max_rpm": 6500, "min_rpm": 1500}));
+        assert!(parse_fan_limits(&b[..36]).is_none());
+        assert!(parse_fan_limits(&[0; 40]).is_none());
+        assert!(parse_fan_limits(&[]).is_none());
+    }
+
+    #[test]
+    fn battery_counters_follow_the_dsdt_layout() {
+        let es30 = vec![3, 0, 0, 0, 0x10, 0, 0x20, 0, 0x30, 0, 0x40, 0, 0x50, 0, 0, 0];
+        let mut es60 = 8u32.to_le_bytes().to_vec();
+        for v in 1..=8u32 { es60.extend(v.to_le_bytes()); }
+        let es3e = vec![1, 0, 0, 0, 0x05, 0x40, 0, 0];  // (BTSB 2 << 13) | LSSP 5
+        let r = parse_battery_counters([Some(es30), Some(vec![1, 0, 0, 0, 7, 0, 0, 0]), Some(es60), Some(vec![0; 20]), Some(es3e)]).unwrap();
+        assert_eq!(r["TTCG"], 0x10);
+        assert_eq!(r["HIHV"], 0x50);
+        assert_eq!(r["NTCG"], 7);
+        assert_eq!(r["BBA1"], 1);
+        assert_eq!(r["BBH1"], 8);
+        assert!(r.get("BB61").is_none(), "a reply without its count is not parsed");
+        assert_eq!((r["BTSB"].as_u64(), r["LSSP"].as_u64()), (Some(2), Some(5)));
+        assert!(parse_battery_counters([None, None, None, None, None]).is_none());
+    }
+
     #[test]
     fn power_limits_are_finite_and_from_one_gpu() {
         let limits = "GPU 00000000:01:00.0\n Min Power Limit : 50.00 W\n Max Power Limit : 175.00 W\n Current Power Limit : 125.50 W";
@@ -1572,7 +1615,75 @@ pub fn fw_oc_status() -> Value {
         tunes.insert((*k).into(), json!({"value": cur.round() as i64, "min": min.round() as i64, "max": max.round() as i64}));
     }
     if tunes.is_empty() { return json!({"ok": false, "error": format!("firmware has no CPU OC tunes (WQA6): {}", why.join("; "))}); }
-    json!({"ok": true, "bios_oc_mode": mode, "tunes": tunes})
+    json!({"ok": true, "bios_oc_mode": mode, "tunes": tunes, "oc_restored": oc_restored()})
+}
+
+/// NVS OCRT on the 16AFR10H: the BIOS sets it to 1 when it restored the CPU OC
+/// settings after a failed boot. GameZone 54 (IsRestoreOCValue) reports it and
+/// clears it, as Lenovo Vantage does; this plain read leaves it set. None when
+/// unknown (other firmware, no acpi_call).
+fn oc_restored() -> Option<bool> {
+    if acpi_fake().is_none() && !crate::machine::verified_firmware() { return None; }
+    match acpi_raw_read("\\OCRT").ok().and_then(|s| parse_u64(&s))? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
+// ── Read-only firmware data for Device information (16AFR10H DSDT) ─────────
+
+/// Fan limits from WMI block B642801B-… (WQAB): {u32 n, n × fan id, n × max RPM,
+/// n × min RPM}. The ids are the EC_FANS ids (1 CPU, 2 GPU, 4 PCH).
+fn fan_limits() -> Option<Vec<Value>> {
+    parse_fan_limits(&parse_buf(&acpi_raw_read(&format!("{}.WQAB 0x0", wmi().dev)).ok()?))
+}
+fn parse_fan_limits(b: &[u8]) -> Option<Vec<Value>> {
+    let w: Vec<u32> = b.chunks_exact(4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]])).collect();
+    let n = *w.first()? as usize;
+    if n == 0 || n > 8 || w.len() < 1 + 3 * n { return None; }
+    let name = |id: u32| EC_FANS.iter().find(|(_, f)| f & 0xFF == id).map(|(k, _)| *k);
+    Some((0..n).map(|i| json!({"id": w[1 + i], "name": name(w[1 + i]), "max_rpm": w[1 + n + i], "min_rpm": w[1 + 2 * n + i]})).collect())
+}
+
+/// The EC's adapter class, \_SB.PCI0.LPC0.EC0.ACTY: 0 none, 1 SPAC, 2 SLAC,
+/// 3 TSAC (the EC bit names). The firmware treats only class 1 as fit for OC
+/// (GameZone 62 IsACFitForOC is ACTY == 1); EC0.SEPL limits power on 3, and on
+/// 2 unless SILM is set with ADST >= 6. APTS and PDTT are the raw bits GameZone
+/// event 0xE9 reports.
+fn power_adapter() -> Option<Value> {
+    const EC: &str = "\\_SB.PCI0.LPC0.EC0";
+    let read = |field: &str| acpi_raw_read(&format!("{EC}.{field}")).ok().and_then(|s| parse_u64(&s));
+    Some(json!({"class": read("ACTY")?, "apts": read("APTS"), "pdtt": read("PDTT")}))
+}
+
+/// EC battery counters behind LENOVO_OTHER_METHOD 0x13 for id 0x08010002
+/// (modes 0x30, 0x50, 0x60, 0x62, 0x3E), under their DSDT field names. Lenovo
+/// does not document their units or meaning; they are shown raw.
+fn battery_counters() -> Option<Value> {
+    let get = |mode: u32| {
+        let args: Vec<String> = 0x0801_0002u32.to_le_bytes().iter().chain(mode.to_le_bytes().iter())
+            .map(|x| format!("0x{x:02x}")).collect();
+        acpi_raw_read(&format!("{} 0x0 0x13 {{{}}}", wmi().other, args.join(", "))).ok().map(|r| parse_buf(&r))
+    };
+    parse_battery_counters([get(0x30), get(0x50), get(0x60), get(0x62), get(0x3E)])
+}
+fn parse_battery_counters(r: [Option<Vec<u8>>; 5]) -> Option<Value> {
+    let word = |b: &[u8], o: usize| b.get(o..o + 2).map(|x| u64::from(u16::from_le_bytes([x[0], x[1]])));
+    let dword = |b: &[u8], o: usize| b.get(o..o + 4).map(|x| u64::from(u32::from_le_bytes([x[0], x[1], x[2], x[3]])));
+    let mut m = serde_json::Map::new();
+    let mut put = |k: &str, v: Option<u64>| if let Some(v) = v { m.insert(k.into(), json!(v)); };
+    let [es30, es50, es60, es62, es3e] = r;
+    if let Some(b) = es30 { for (i, k) in ["TTCG", "TTRT", "HVTM", "HTTM", "HIHV"].iter().enumerate() { put(k, word(&b, 4 + 2 * i)); } }
+    if let Some(b) = es50 { put("NTCG", b.get(4).map(|&x| u64::from(x))); }
+    if let Some(b) = es60.filter(|b| dword(b, 0) == Some(8)) {
+        for (i, k) in ["BBA1", "BBB1", "BBC1", "BBD1", "BBE1", "BBF1", "BBG1", "BBH1"].iter().enumerate() { put(k, dword(&b, 4 + 4 * i)); }
+    }
+    if let Some(b) = es62.filter(|b| dword(b, 0) == Some(4)) {
+        for (i, k) in ["BB61", "BB62", "BB63", "BB64"].iter().enumerate() { put(k, dword(&b, 4 + 4 * i)); }
+    }
+    if let Some(w) = es3e.and_then(|b| word(&b, 4)) { put("BTSB", Some(w >> 13)); put("LSSP", Some(w & 0x1FFF)); }
+    (!m.is_empty()).then_some(Value::Object(m))
 }
 
 fn fw_oc_write(id: u32, value: i64) -> Result<(), String> {
@@ -1715,6 +1826,13 @@ pub fn device_report() -> Value {
         out["fan_cooling_support"] = json!(wmaa(0x0C, 0).ok());       // 12 IsSupportFanCooling
         out["y_log_changed"] = json!(wmaa(0x43, 0).ok());             // 67 IsChangedYLog
         out["dgpu_hwid"] = json!(dgpu_hwid());                        // 68 GetDGPUHWId
+    }
+    // Paths and layouts read from the 16AFR10H DSDT; elsewhere they may mean something else.
+    if crate::machine::verified_firmware() {
+        out["oc_restored"] = json!(oc_restored());
+        out["power_adapter"] = json!(power_adapter());
+        out["fan_limits"] = json!(fan_limits());
+        out["battery_counters"] = json!(battery_counters());
     }
     if let Some(caps) = capabilities() {
         if cap_usable_in(Some(caps), 0x0007_0000, CAP_GET) {

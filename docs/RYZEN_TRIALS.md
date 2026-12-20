@@ -31,19 +31,20 @@ the previous root-controlled /etc/centurion/verified-rsmu qualification.
 
 The mobile profile supports bounded changes in both directions.
 PPT, STAPM, slow PPT, TDC and EDC can change by at most 40 units per
-trial, below the PPT 230 W, TDC 180 A and EDC 240 A soft ceilings.
+trial, below the PPT 230 W, TDC 180 A and EDC 240 A soft ceilings and,
+where ACPI AOD reports them, below the BIOS's own "Set PPT/TDC/EDC
+Limit" maxima (195 W, 140 A and 176 A on the 16AFR10H).
 Tctl stays within 79–100 °C and Scalar within 1–7; a factory value
-outside either window can be read, kept and lowered, never raised.
+outside any of these windows can be read, kept and lowered, never raised.
 Fmax can change by 200 MHz, but never above the stock boost clock plus
-AMD's largest boost override of 200 MHz. The helper records the Fmax
-the SMU starts each boot with (/var/lib/centurion/fmax-boot.json,
-before any Centurion Fmax write) and subtracts the BIOS override: the
-Lenovo boost override (WQA6 1, zero while BIOS OC mode is off) plus
-the AMD AOD "Set CCLK Fmax" offset. On the 16AFR10H with PBO on that
-is 5650 - 200 = 5450 stock, so 5650 is the ceiling. cpufreq's
-amd_pstate_max_freq is a CPPC estimate (5684.9 MHz there) and is not
-used. An unknown override allows no increase; a stored override that
-was changed without a reboot is wrong until the reboot. iGPU CO and
+AMD's largest boost override of 200 MHz. The stock clock is the
+firmware's GameZone GetCpuFrequency (5450 MHz on the 16AFR10H, equal to
+SMBIOS Max Speed), so 5650 MHz is the ceiling there whether or not the
+BIOS override is already applied. The live Fmax cannot serve (with PBO
+on it already holds the override) and neither can cpufreq's
+amd_pstate_max_freq, a CPPC estimate (5684.9 MHz there). Without the
+verified firmware the stock clock is unknown and Fmax can only be
+lowered. iGPU CO and
 Shaper move by five points per cell. The UI shows these windows as
 "Trial range", taken from the helper validator. Unchanged values are not writes. The older manually
 qualified profile retains its previous reduction-only policy. PM baselines

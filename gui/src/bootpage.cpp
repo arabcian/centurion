@@ -325,6 +325,14 @@ void BootPage::showDetail() {
     out += tr("Started: %1").arg(when(qint64(b.value(QStringLiteral("start")).toDouble())));
     if (b.contains(QStringLiteral("end"))) out += tr("   Last seen alive: %1").arg(when(qint64(b.value(QStringLiteral("end")).toDouble())));
     out += QLatin1String("\n");
+    // ACPI FPDT: the firmware's own timing of this boot (recorded only while the boot was running).
+    const QJsonObject fw = b.value(QStringLiteral("fpdt")).toObject();
+    if (fw.value(QStringLiteral("firmware_ms")).isDouble()) {
+        out += tr("Firmware (FPDT): %1 s until the OS loader started").arg(fw.value(QStringLiteral("firmware_ms")).toDouble() / 1000.0, 0, 'f', 1);
+        if (fw.value(QStringLiteral("loader_ms")).isDouble())
+            out += tr(", then %1 s in the loader").arg(fw.value(QStringLiteral("loader_ms")).toDouble() / 1000.0, 0, 'f', 1);
+        out += QLatin1String("\n");
+    }
     const QJsonObject ev = b.value(QStringLiteral("events")).toObject();
     if (!ev.isEmpty()) out += tr("Kernel events: %1\n").arg(eventsText(ev));
     const QJsonObject cv = b.value(QStringLiteral("curves")).toObject();
@@ -564,6 +572,8 @@ QString BootPage::compareBoots(const QJsonObject &before, const QJsonObject &aft
     const auto sa = before.value(QStringLiteral("state")).toString(), sb = after.value(QStringLiteral("state")).toString();
     out << QString() << tr("Boot state: %1 → %2").arg(stateText(sa), stateText(sb));
     out << tr("Recorded duration (seconds): %1 → %2").arg(text(before.value(QStringLiteral("duration"))), text(after.value(QStringLiteral("duration"))));
+    out << tr("Firmware time until the OS loader (ms, FPDT): %1 → %2").arg(text(before.value(QStringLiteral("fpdt")).toObject().value(QStringLiteral("firmware_ms"))),
+                                                                         text(after.value(QStringLiteral("fpdt")).toObject().value(QStringLiteral("firmware_ms"))));
     if (sa == QLatin1String("clean") && sb == QLatin1String("clean")) {
         out << tr("Recorded kernel event total: %1 → %2").arg(text(before.value(QStringLiteral("event_total"))), text(after.value(QStringLiteral("event_total"))));
         compareObject(tr("Recorded event categories"), before.value(QStringLiteral("events")).toObject(), after.value(QStringLiteral("events")).toObject());

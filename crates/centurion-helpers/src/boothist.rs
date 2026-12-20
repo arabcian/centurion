@@ -25,7 +25,32 @@ pub fn load() -> Value {
     let journal = crate::read_root_file(crate::ocjournal::FILE, JOURNAL_MAX).unwrap_or_default();
     let mut out = build(&crate::stability::load(), &journal, &crate::bootguard::boot_id(), now(), &crate::pstore::list());
     attach_flight(&mut out, &crate::flight::load_prev(FLIGHT_KEEP));
+    // The running boot's entry may predate its first FPDT record (written with the next exposure update).
+    if let Some(b) = out["boots"].as_array_mut().and_then(|b| b.iter_mut().find(|b| b["state"] == "running")) {
+        if b["fpdt"].is_null() { if let Some(f) = fpdt_now() { b["fpdt"] = f; } }
+    }
     out
+}
+
+const FPDT: &str = "/sys/firmware/acpi/fpdt/boot";
+/// Longer than any firmware or loader phase: a value past it is a broken record, not a slow boot.
+const FPDT_MAX_NS: u64 = 600_000_000_000;
+
+/// The firmware's own boot timing (ACPI FPDT boot record) of the running boot: "firmware_ms" from the
+/// platform timer's zero to the OS loader's start (what systemd-analyze calls firmware time), and
+/// "loader_ms" from there to the end of ExitBootServices. The kernel keeps only the running boot's
+/// record, so stability::this_boot stores it with the boot's entry.
+pub(crate) fn fpdt_now() -> Option<Value> {
+    fpdt_from(|k| std::fs::read_to_string(format!("{FPDT}/{k}_ns")).ok()?.trim().parse().ok())
+}
+
+fn fpdt_from(read: impl Fn(&str) -> Option<u64>) -> Option<Value> {
+    let launch = read("bootloader_launch").filter(|&l| l > read("firmware_start").unwrap_or(0) && l <= FPDT_MAX_NS)?;
+    let mut o = json!({"firmware_ms": launch / 1_000_000});
+    if let Some(d) = read("exitbootservice_end").and_then(|e| e.checked_sub(launch)).filter(|&d| d <= FPDT_MAX_NS) {
+        o["loader_ms"] = json!(d / 1_000_000);
+    }
+    Some(o)
 }
 
 /// The startup banner needs only the exit state of the immediately preceding boot.
@@ -129,7 +154,7 @@ fn curve_values(journal: &[JLine], boot: &str) -> Value {
 }
 
 /// {"ok", "current", "boots": [newest first], "previous_unclean": {"boot","end"}|null, "pstore": {"available", "entries"}}.
-/// boot: {"boot", "start", "end"?, "duration"?, "state", "events": {kind:level: n}, "event_total", "curves": {kind: states}, "pstore": [entry indexes], "versions"?: {kernel, bios, microcode, nvidia}}
+/// boot: {"boot", "start", "end"?, "duration"?, "state", "events": {kind:level: n}, "event_total", "curves": {kind: states}, "pstore": [entry indexes], "versions"?: {kernel, bios, microcode, nvidia}, "fpdt"?: {firmware_ms, loader_ms?}}
 /// (`load` adds "flight": [samples] to the previous boot, see `attach_flight`).
 /// Every pstore entry gains "boot" (the unclean boot it was attributed to) when there is one.
 pub fn build(exposure: &Value, journal: &str, current: &str, now: u64, pstore: &Value) -> Value {
@@ -160,6 +185,7 @@ pub fn build(exposure: &Value, journal: &str, current: &str, now: u64, pstore: &
                            "curves": curve_states(&jl, id),
                            "curve_values": curve_values(&jl, id), "pstore": []});
         if b["versions"].is_object() { o["versions"] = b["versions"].clone(); }
+        if b["fpdt"].is_object() { o["fpdt"] = b["fpdt"].clone(); }
         if let Some(e) = end { o["end"] = json!(e); o["duration"] = json!(e.saturating_sub(start)); }
         else if state == "running" { o["duration"] = json!(now.saturating_sub(start)); }
         if state == "unclean" {
@@ -216,6 +242,23 @@ mod tests {
         assert_eq!(out["boots"][0]["flight"].as_array().unwrap().len(),2);
         assert!(out["boots"][1].get("flight").is_none());
         assert!(out["boots"][1].get("flight_interval").is_none());
+    }
+
+    #[test]
+    fn fpdt_boot_record() {
+        let rec = |fs: u64, launch: u64, ebs: u64| move |k: &str| match k {
+            "firmware_start" => Some(fs), "bootloader_launch" => Some(launch), "exitbootservice_end" => Some(ebs), _ => None };
+        assert_eq!(fpdt_from(rec(2_000_000, 12_345_678_901, 13_600_000_000)), Some(json!({"firmware_ms": 12345, "loader_ms": 1254})));
+        assert_eq!(fpdt_from(rec(0, 9_000_000_000, 0)), Some(json!({"firmware_ms": 9000})));   // no ExitBootServices yet
+        assert_eq!(fpdt_from(rec(0, 0, 0)), None);                                             // an empty record
+        assert_eq!(fpdt_from(rec(5_000_000_000, 4_000_000_000, 6_000_000_000)), None);         // loader before reset end
+        assert_eq!(fpdt_from(rec(0, 700_000_000_000, 0)), None);
+        assert_eq!(fpdt_from(|_| None), None);
+        let mut ex = exposure();
+        ex["boots"][0]["fpdt"] = json!({"firmware_ms": 12345});
+        let r = build(&ex, "", "b5", 40600, &json!({}));
+        assert_eq!(r["boots"][4]["fpdt"]["firmware_ms"], 12345);
+        assert!(r["boots"][3].get("fpdt").is_none());
     }
 
     #[test]

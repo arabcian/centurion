@@ -419,6 +419,14 @@ Pil değişimi bu kayıtlardan belirlenemez.</translation></message>
             <translation>   Son canlı görülme: %1</translation>
         </message>
         <message>
+            <source>Firmware (FPDT): %1 s until the OS loader started</source>
+            <translation>Firmware (FPDT): işletim sistemi yükleyicisi başlayana kadar %1 sn</translation>
+        </message>
+        <message>
+            <source>, then %1 s in the loader</source>
+            <translation>, ardından yükleyicide %1 sn</translation>
+        </message>
+        <message>
             <location filename="work/gui/src/bootpage.cpp" line="190"/>
             <source>Kernel events: %1
 </source>
@@ -649,6 +657,10 @@ Silmek, kayıtların kapladığı EFI değişkenlerini serbest bırakır. Arşiv
         <message>
             <source>Recorded duration (seconds): %1 → %2</source>
             <translation>Kayıtlı süre (saniye): %1 → %2</translation>
+        </message>
+        <message>
+            <source>Firmware time until the OS loader (ms, FPDT): %1 → %2</source>
+            <translation>İşletim sistemi yükleyicisine kadar firmware süresi (ms, FPDT): %1 → %2</translation>
         </message>
         <message>
             <source>Recorded kernel event total: %1 → %2</source>
