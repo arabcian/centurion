@@ -336,7 +336,7 @@ QString OptimizeTab::configFile() {
 // Read the same root-owned record the apply helper uses. Older records
 // contain only the validated values; newer ones also record the submitted
 // values when validation adjusted them.
-bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &preset) {
+bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &preset, QByteArray *storeBytes) {
     const auto values = preset.value("values").toObject();
     if (!validPresetName(name) || values.isEmpty()) return false;
     const QString path = storeFile(name);
@@ -346,6 +346,7 @@ bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &preset) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() > MAX_PRESET_BYTES) return false;
     const QByteArray bytes = file.read(MAX_PRESET_BYTES + 1);
+    if (storeBytes) *storeBytes = bytes;
     // This version approves the copy's values differently (presetapprovals): it needs a new approval.
     if (presetapprovals::stale(name, bytes)) return false;
     const auto record = QJsonDocument::fromJson(bytes).object();
@@ -605,6 +606,10 @@ void OptimizeTab::buildUi() {
     bootLabel_ = muted({});
     bootLabel_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     pl->addWidget(bootLabel_, 1, 5, 1, 3);
+    presetApprovalCheck_ = new QPushButton(tr("Recheck preset approvals"));
+    presetApprovalCheck_->setObjectName(QStringLiteral("presetApprovalCheck"));
+    connect(presetApprovalCheck_, &QPushButton::clicked, this, &OptimizeTab::presetApprovalCheckRequested);
+    pl->addWidget(presetApprovalCheck_, 2, 0, 1, 8, Qt::AlignLeft);
 
     // Autotune: pick a base, the helper profiles the hardware and fills the rows.
     auto *autoRow = new QHBoxLayout;
@@ -1084,8 +1089,8 @@ void OptimizeTab::buildUi() {
     connect(diffAction, &QAction::triggered, presetDiff, &QPushButton::click);
     inspectMenu->setMenu(inspectActions); autoRow->addWidget(inspectMenu);
     autoRow->addStretch(1);
-    pl->addLayout(autoRow, 2, 0, 1, 8);
-    pl->addWidget(calLabel_, 3, 0, 1, 8);
+    pl->addLayout(autoRow, 3, 0, 1, 8);
+    pl->addWidget(calLabel_, 4, 0, 1, 8);
     refreshCalibrationStatus();
     if (theme::experimentalEnabled()) {
         // Two compact workflow rows, not two permanently open side-by-side
@@ -1098,7 +1103,7 @@ void OptimizeTab::buildUi() {
                            static_cast<QWidget *>(bDel), static_cast<QWidget *>(gameBtn_),
                            static_cast<QWidget *>(bootBtn_), static_cast<QWidget *>(bootClear_),
                            static_cast<QWidget *>(summary), static_cast<QWidget *>(bootLabel_),
-                           static_cast<QWidget *>(applySaved)})
+                           static_cast<QWidget *>(applySaved), static_cast<QWidget *>(presetApprovalCheck_)})
             pl->removeWidget(w);
         while (QLayoutItem *item = pl->takeAt(0)) delete item;
         // Everything now lives in column 0: let it, not the old column 4, take the width.
@@ -1144,6 +1149,7 @@ void OptimizeTab::buildUi() {
         presetInfo->addWidget(summary, 1);
         presetInfo->addWidget(bootLabel_);
         presetPage->addLayout(presetInfo);
+        presetPage->addWidget(presetApprovalCheck_, 0, Qt::AlignLeft);
 
         auto *autoPage = new QWidget;
         auto *autoLayout = new QVBoxLayout(autoPage);
@@ -2726,12 +2732,23 @@ QString OptimizeTab::presetDisplayName(const QString &name, bool *approved) cons
     if (builtin(name) && saved) label += QStringLiteral("  (edited)");
     bool fresh = false;
     if (storeHas(name)) {
-        fresh = storeFresh(name, presetObject(name));
-        if (fresh) label.prepend(QStringLiteral("[%1]  ").arg(tr("Approved")));
-        else label.prepend(QStringLiteral("[%1]  ").arg(tr("Approval needs review")));
+        QByteArray bytes;
+        fresh = storeFresh(name, presetObject(name), &bytes);
+        const auto status = presetapprovals::status(name, bytes);
+        const QString badge = status == presetapprovals::CopyStatus::Unknown ? tr("Approval status unknown")
+            : fresh && status == presetapprovals::CopyStatus::Current ? tr("Approved") : tr("Approval needs review");
+        label.prepend(QStringLiteral("[%1]  ").arg(badge));
     }
     if (approved) *approved = fresh;
     return saved ? presetstorage::label(label) : label;
+}
+
+void OptimizeTab::setPresetApprovalCheck(bool running, bool complete) {
+    presetApprovalCheck_->setEnabled(!running);
+    const QString text = running ? tr("Checking preset approvals…")
+        : complete ? tr("Recheck preset approvals") : tr("Approval status unknown. Recheck");
+    presetApprovalCheck_->setText(text);
+    if (!running) reloadPresets({}, true);
 }
 
 void OptimizeTab::reloadPresets(const QString &select, bool poll) {
@@ -3032,6 +3049,7 @@ void OptimizeTab::offerRadioRepairApproval() {
     if (presets.isEmpty()) { fixBoot(); return; }
     runOp({{"op", "preset_save"}, {"presets", presets}, {"preset_storage_targets", targets}}, tr("Approve repaired presets"), [this, fixBoot](const QJsonObject &res) {
         if (!res.value("ok").toBool()) return;
+        Q_EMIT presetApprovalCheckRequested();
         showStatus(tr("Repaired presets approved; Wi-Fi is no longer switched off by them."), theme::OK, 10000);
         // runOp has cleared busy_ before calling back: the boot preset can follow right away.
         fixBoot();
@@ -4778,6 +4796,7 @@ void OptimizeTab::approvePreset(const QString &name, const QJsonObject &preset, 
           [this, then](const QJsonObject &res) {
               if (!res.value(QStringLiteral("ok")).toBool()) return;
               reloadPresets();
+              Q_EMIT presetApprovalCheckRequested();
               if (then) then();
           });
 }

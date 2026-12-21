@@ -15842,6 +15842,22 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <translation>Onay gözden geçirilmeli</translation>
         </message>
         <message>
+            <source>Approval status unknown</source>
+            <translation>Onay durumu bilinmiyor</translation>
+        </message>
+        <message>
+            <source>Approval status unknown. Recheck</source>
+            <translation>Onay durumu bilinmiyor. Yeniden denetle</translation>
+        </message>
+        <message>
+            <source>Checking preset approvals…</source>
+            <translation>Ön ayar onayları denetleniyor…</translation>
+        </message>
+        <message>
+            <source>Recheck preset approvals</source>
+            <translation>Ön ayar onaylarını yeniden denetle</translation>
+        </message>
+        <message>
             <source>Could not remove '%1'.</source>
             <translation>“%1” kaldırılamadı.</translation>
         </message>

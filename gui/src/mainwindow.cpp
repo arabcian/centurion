@@ -304,13 +304,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     connect(home_, &HomeTab::dgpuRestored, this, &MainWindow::ensureNvidiaTab);
     connect(home_, &HomeTab::setupWizardRequested, this, [this] { FirstRunWizard::showFor(this); });
     connect(home_, &HomeTab::whatsNewRequested, this, [this] { whatsnew::show(this); });
-    // Approved presets this version would approve differently lose their mark (OptimizeTab::storeFresh).
-    QTimer::singleShot(0, this, [this] {
-        presetapprovals::check(this, [this] {
-            approvalsChecked_ = true;
-            showUpdateNotes();
-        });
-    });
+    connect(optimize_, &OptimizeTab::presetApprovalCheckRequested, this, &MainWindow::checkPresetApprovals);
+    QTimer::singleShot(0, this, &MainWindow::checkPresetApprovals);
 
     scenes_ = new SceneEngine(this);
     home_->setSceneEngine(scenes_);
@@ -1170,17 +1165,44 @@ void MainWindow::showEvent(QShowEvent *e) {
     // First time the window opens (not the tray-only start): the setup wizard, once per user.
     if (!wizardChecked_) {
         wizardChecked_ = true;
-        approvalListPending_ = whatsnew::takeVersionChange();
+        approvalListPending_ = whatsnew::approvalReviewPending();
         updateNotesPending_ = whatsnew::pending();
         QTimer::singleShot(0, this, [this] { FirstRunWizard::maybeShow(this); showUpdateNotes(); });
     }
 }
 
+void MainWindow::checkPresetApprovals() {
+    if (approvalsChecking_) {
+        approvalRecheckQueued_ = true;
+        return;
+    }
+    approvalsChecking_ = true;
+    approvalsChecked_ = false;
+    optimize_->setPresetApprovalCheck(true, false);
+    presetapprovals::check(this, [this](presetapprovals::CheckResult result) {
+        approvalsChecking_ = false;
+        if (approvalRecheckQueued_) {
+            approvalRecheckQueued_ = false;
+            checkPresetApprovals();
+            return;
+        }
+        approvalsChecked_ = result == presetapprovals::CheckResult::Complete;
+        optimize_->setPresetApprovalCheck(false, approvalsChecked_);
+        showUpdateNotes();
+    });
+}
+
 void MainWindow::showUpdateNotes() {
-    if (!(updateNotesPending_ || approvalListPending_) || !approvalsChecked_ || !isVisible()) return;
-    if (updateNotesPending_) whatsnew::show(this, true);
-    if (approvalListPending_) presetapprovals::showList(this, [this] { showTab(QStringLiteral("Optimizations")); });
-    updateNotesPending_ = approvalListPending_ = false;
+    if (!isVisible()) return;
+    if (updateNotesPending_) {
+        whatsnew::show(this, true);
+        updateNotesPending_ = false;
+    }
+    if (approvalListPending_ && approvalsChecked_) {
+        presetapprovals::showList(this, [this] { showTab(QStringLiteral("Optimizations")); });
+        whatsnew::approvalReviewShown();
+        approvalListPending_ = false;
+    }
 }
 
 void MainWindow::runSafeMode() {

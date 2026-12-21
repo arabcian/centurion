@@ -11,7 +11,6 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
-#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QTimer>
@@ -25,58 +24,102 @@
 namespace presetapprovals {
 namespace {
 struct Entry {
+    CopyStatus status;
     QString reason;
     QByteArray sha256;  // hex, of the copy that was checked
 };
-QHash<QString, Entry> &staleCopies() {
-    static QHash<QString, Entry> copies;
-    return copies;
+struct Scan {
+    QHash<QString, Entry> copies;
+    bool available = false;
+};
+Scan &lastScan() {
+    static Scan scan;
+    return scan;
+}
+
+CheckResult cacheReply(const QByteArray &out) {
+    auto &scan = lastScan();
+    scan.available = false;
+    const QJsonObject reply = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
+    const auto records = reply.value(QStringLiteral("presets"));
+    if (!reply.value(QStringLiteral("ok")).toBool() || !records.isObject()) return CheckResult::Failed;
+
+    QHash<QString, Entry> found;
+    auto result = CheckResult::Complete;
+    const auto presets = records.toObject();
+    for (auto it = presets.constBegin(); it != presets.constEnd(); ++it) {
+        const auto record = it.value().toObject();
+        const auto current = record.value(QStringLiteral("current"));
+        const auto digest = record.value(QStringLiteral("sha256")).toString().toLatin1();
+        if ((!current.isBool() && !current.isNull())
+            || (!digest.isEmpty() && (digest.size() != 64 || QByteArray::fromHex(digest).toHex() != digest))
+            || (current.toBool() && digest.isEmpty())) return CheckResult::Failed;
+
+        auto status = CopyStatus::Unknown;
+        if (current.isBool() && !digest.isEmpty())
+            status = current.toBool() ? CopyStatus::Current : CopyStatus::Stale;
+        if (status == CopyStatus::Unknown) result = CheckResult::Partial;
+        found.insert(it.key(), {status, record.value(QStringLiteral("reason")).toString(), digest});
+    }
+    scan.copies = std::move(found);
+    scan.available = true;
+    return result;
+}
+
+bool matches(const Entry &entry, const QByteArray &bytes) {
+    return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() == entry.sha256;
 }
 }  // namespace
 
-void check(QObject *context, std::function<void()> done) {
+void check(QObject *context, std::function<void(CheckResult)> done) {
     auto *p = new QProcess(context);
     consolelog::watch(p);
     auto finish = std::make_shared<bool>(false);
+    auto timedOut = std::make_shared<bool>(false);
     auto complete = [p, done, finish](const QByteArray &out) {
         if (std::exchange(*finish, true)) return;
         p->deleteLater();
-        const QJsonObject reply = QJsonDocument::fromJson(out.mid(out.lastIndexOf('\n') + 1)).object();
-        // A failed check keeps the previous result: no reply is no evidence either way.
-        if (reply.value(QStringLiteral("ok")).toBool()) {
-            QHash<QString, Entry> found;
-            const QJsonObject presets = reply.value(QStringLiteral("presets")).toObject();
-            for (auto it = presets.constBegin(); it != presets.constEnd(); ++it) {
-                const QJsonObject r = it.value().toObject();
-                if (r.value(QStringLiteral("current")).toBool()) continue;
-                found.insert(it.key(), {r.value(QStringLiteral("reason")).toString(),
-                                        r.value(QStringLiteral("sha256")).toString().toLatin1()});
-            }
-            staleCopies() = found;
-        }
-        if (done) done();
+        const auto result = cacheReply(out);
+        if (done) done(result);
     };
-    QObject::connect(p, &QProcess::finished, p, [p, complete](int, QProcess::ExitStatus) { complete(p->readAllStandardOutput().trimmed()); });
-    QObject::connect(p, &QProcess::errorOccurred, p, [complete](QProcess::ProcessError e) {
+    QObject::connect(p, &QProcess::finished, context, [p, complete, timedOut](int code, QProcess::ExitStatus status) {
+        const bool success = !*timedOut && code == 0 && status == QProcess::NormalExit;
+        complete(success ? p->readAllStandardOutput().trimmed() : QByteArray{});
+    });
+    QObject::connect(p, &QProcess::errorOccurred, context, [complete](QProcess::ProcessError e) {
         if (e == QProcess::FailedToStart) complete({});
     });
-    QPointer<QProcess> guard(p);
-    QTimer::singleShot(20000, p, [guard] { if (guard && guard->state() != QProcess::NotRunning) guard->kill(); });
+    QTimer::singleShot(20000, p, [p, timedOut] {
+        if (p->state() == QProcess::NotRunning) return;
+        *timedOut = true;
+        p->kill();
+    });
     p->start(privileged::helperPath(QStringLiteral("tune-helper")), {});
     p->write(R"({"op":"preset_check"})");
     p->closeWriteChannel();
 }
 
+CopyStatus status(const QString &name, const QByteArray &storeBytes) {
+    const auto &scan = lastScan();
+    if (!scan.available) return CopyStatus::Unknown;
+    const auto it = scan.copies.constFind(name);
+    return it != scan.copies.constEnd() && matches(*it, storeBytes) ? it->status : CopyStatus::Unknown;
+}
+
 bool stale(const QString &name, const QByteArray &storeBytes) {
-    const auto it = staleCopies().constFind(name);
-    if (it == staleCopies().constEnd()) return false;
-    // No digest (an unreadable copy): stale until the next check says otherwise.
-    return it->sha256.isEmpty() || QCryptographicHash::hash(storeBytes, QCryptographicHash::Sha256).toHex() == it->sha256;
+    const auto &copies = lastScan().copies;
+    const auto it = copies.constFind(name);
+    return it != copies.constEnd() && it->status != CopyStatus::Current
+        && (it->sha256.isEmpty() || matches(*it, storeBytes));
 }
 
 QList<Stale> list() {
     QList<Stale> out;
-    for (auto it = staleCopies().constBegin(); it != staleCopies().constEnd(); ++it) out.append({it.key(), it->reason});
+    const auto &scan = lastScan();
+    if (!scan.available) return out;
+    for (auto it = scan.copies.constBegin(); it != scan.copies.constEnd(); ++it) {
+        if (it->status == CopyStatus::Stale) out.append({it.key(), it->reason});
+    }
     std::sort(out.begin(), out.end(), [](const Stale &a, const Stale &b) { return a.name.localeAwareCompare(b.name) < 0; });
     return out;
 }

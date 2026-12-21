@@ -5,11 +5,11 @@
 class QWidget;
 
 namespace whatsnew {
-/// True once per version change: the first start of a newer (or older) version than the one that ran last.
-/// Records the running version. False for a first start with nothing set up yet (the setup wizard opens then).
-bool takeVersionChange();
+/// Records the running version and reports whether its preset approval review is still pending.
+bool approvalReviewPending();
+void approvalReviewShown();
 /// This version's notes are to be shown at start-up: "Don't show again" has not been checked for this
-/// version, and this is not a first start with nothing set up yet. Call after takeVersionChange().
+/// version, and this is not a first start with nothing set up yet. Call after approvalReviewPending().
 bool pending();
 /// Opens the window (non-modal; an open one is raised). With `offerHide`, a "Don't show again" box
 /// that, when checked, ends pending().

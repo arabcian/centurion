@@ -144,8 +144,8 @@ private:
     SmartWatch *smart_ = nullptr;
     LidWatch *lid_ = nullptr;
     bool forceQuit_ = false, hideOnClose_ = false, wizardChecked_ = false;
-    // When the start-up approval check has answered: What's New at each start until it is hidden
-    // (whatsnew::pending()), the presets to approve again once, after a version change.
+    bool approvalsChecking_ = false, approvalRecheckQueued_ = false;
     bool approvalsChecked_ = false, updateNotesPending_ = false, approvalListPending_ = false;
+    void checkPresetApprovals();
     void showUpdateNotes();
 };

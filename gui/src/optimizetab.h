@@ -69,7 +69,8 @@ public:
     static GameLaunch gameLaunch();
     bool saveGameLaunch(const GameLaunch &before, const GameLaunch &after, QString *error);
     /// The root-owned approved copy of `name` exists and still holds `values`.
-    static bool storeFresh(const QString &name, const QJsonObject &preset);
+    static bool storeFresh(const QString &name, const QJsonObject &preset, QByteArray *storeBytes = nullptr);
+    void setPresetApprovalCheck(bool running, bool complete);
 
     static QString presetsDir();
     static QString configFile();
@@ -77,6 +78,7 @@ public:
 Q_SIGNALS:
     /// Optimizations → Game launch "Detect games started from Heroic and Bottles" toggled.
     void detectLaunchersChanged(bool on);
+    void presetApprovalCheckRequested();
 
 protected:
     void showEvent(QShowEvent *e) override;
@@ -258,6 +260,7 @@ private:
     SceneEngine *scenes_ = nullptr;
     QPushButton *defaultsBtn_ = nullptr;
     QPushButton *presetSave_ = nullptr, *presetApply_ = nullptr;
+    QPushButton *presetApprovalCheck_ = nullptr;
     QPushButton *presetLoad_ = nullptr, *presetDelete_ = nullptr;
     QPushButton *restoreBtn_ = nullptr, *applyBtn_ = nullptr, *gameBtn_ = nullptr, *bootBtn_ = nullptr, *bootClear_ = nullptr;
     QComboBox *presetCombo_ = nullptr, *affinity_ = nullptr, *autoGoal_ = nullptr, *autoMode_ = nullptr;

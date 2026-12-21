@@ -13,7 +13,7 @@
 
 namespace whatsnew {
 namespace {
-bool freshStart = false;  // takeVersionChange() found a first start with nothing set up yet
+bool freshStart = false;  // First start with nothing set up yet.
 QSettings guiSettings() {
     return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
 }
@@ -24,15 +24,21 @@ QString page() {
 }
 }  // namespace
 
-bool takeVersionChange() {
+bool approvalReviewPending() {
     auto settings = guiSettings();
+    const QString version = QStringLiteral(CENTURION_VERSION);
     const QString last = settings.value(QStringLiteral("app/last_version")).toString();
-    if (last == QLatin1String(CENTURION_VERSION)) return false;
-    settings.setValue(QStringLiteral("app/last_version"), QStringLiteral(CENTURION_VERSION));
+    if (last == version) return settings.value(QStringLiteral("app/approval_review_pending")).toString() == version;
     // Versions before this one did not record themselves: an install that is already in use counts as an update.
     const bool update = !last.isEmpty() || settings.value(QStringLiteral("first_run/done")).toBool() || !scenes::names().isEmpty();
     freshStart = !update;
+    if (update) settings.setValue(QStringLiteral("app/approval_review_pending"), version);
+    settings.setValue(QStringLiteral("app/last_version"), version);
     return update;
+}
+
+void approvalReviewShown() {
+    guiSettings().remove(QStringLiteral("app/approval_review_pending"));
 }
 
 bool pending() {
