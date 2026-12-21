@@ -336,7 +336,6 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     addPage(general, monitor, tr("Events & Alerts"), QStringLiteral("monitor"));
     connect(diagnostics_, &DiagnosticsPage::sectionChanged, this, [this](const QString &key) {
         if (pages_->currentWidget() != diagnostics_) return;
-        guiSettings().setValue(QStringLiteral("health/page"), key);
         record(QStringLiteral("page:") + key);
     });
     connect(diagnostics_, &DiagnosticsPage::openTarget, this, [this](const QString &target) { navigateTo(target); });
@@ -573,8 +572,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
                 const QString key = it.key() == diagnostics_ ? diagnostics_->currentKey()
                                                              : item->data(0, Qt::UserRole).toString();
                 updateRelated(key);
-                guiSettings().setValue(QStringLiteral("health/page"), key);
-                const Tool *open = it.key() == toolDirectory_ && toolMode_->currentIndex() == 1 ? toolOf(toolPages_->currentWidget()) : nullptr;
+                        const Tool *open = it.key() == toolDirectory_ && toolMode_->currentIndex() == 1 ? toolOf(toolPages_->currentWidget()) : nullptr;
                 record(open ? QStringLiteral("tool:") + open->key : QStringLiteral("page:") + key);
                 break;
             }
@@ -589,15 +587,8 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
             showToolCatalog();  // clicking the currently selected rail item is also a navigation action
     });
     connect(navSearch, &QLineEdit::textChanged, this, &HealthTab::filterNavigation);
-    QString lastPage = guiSettings().value(QStringLiteral("health/page"), QStringLiteral("overview")).toString();
-    if (const int tab = DiagnosticsPage::tabForKey(lastPage); tab >= 0) {   // a page of an earlier version
-        diagnostics_->showTab(static_cast<DiagnosticsPage::Tab>(tab));
-        lastPage = QStringLiteral("diagnostics");
-    }
+    // The Health Center always opens on System Overview; the last page is not remembered.
     QTreeWidgetItem *initial = pageItems_.value(overview_);
-    for (auto it = pageItems_.cbegin(); it != pageItems_.cend(); ++it) {
-        if (it.value()->data(0, Qt::UserRole).toString() == lastPage) { initial = it.value(); break; }
-    }
     general->setExpanded(true);
     initial->parent()->setExpanded(true);
     navigation_->setCurrentItem(initial);
