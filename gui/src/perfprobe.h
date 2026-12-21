@@ -1,10 +1,12 @@
 #pragma once
 // Dev aid for tools/perf-measure.sh. Does nothing unless CENTURION_PERF_LOG names a file:
 // then startup marks, programs started, (with CENTURION_PERF_TABS=1) tab switch times and (with
-// CENTURION_PERF_MEM=1) a memory timeline for the first 30 s are appended to it as tab-separated lines. Times are CLOCK_REALTIME nanoseconds, so the script
+// CENTURION_PERF_MEM=1) a memory timeline for the first 30 s and (with CENTURION_PERF_WIDGETS=1) the widget tree
+// are appended to it as tab-separated lines. Times are CLOCK_REALTIME nanoseconds, so the script
 // can subtract the moment it launched the process; rss and pss are in KiB (-1: not read).
 #include <QString>
 #ifdef QT_WIDGETS_LIB  // the window parts below; consolelog.cpp is also built into Qt Core-only programs
+#include <QApplication>
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QEvent>
@@ -143,10 +145,38 @@ private:
     QWidget *win_;
 };
 
+inline int subtree(const QWidget *w) {
+    int n = 1;
+    for (const QWidget *c : w->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) n += subtree(c);
+    return n;
+}
+
+// CENTURION_PERF_WIDGETS=1: where the widgets are once the window is built and styled. Every
+// subtree of 20 or more widgets, then the widgets that carry their own style sheet (Qt re-styles
+// their whole subtree for each of them).
+inline void widgets(QWidget *root, int depth = 0) {
+    const int n = subtree(root);
+    if (n < 20 || depth > 14) return;
+    std::fprintf(out(), "wtree\t%d\t%d\t%s\t%s\t%d\n", depth, n, root->metaObject()->className(),
+                 qPrintable(root->objectName()), int(root->isHidden()));
+    for (QWidget *c : root->findChildren<QWidget *>(Qt::FindDirectChildrenOnly)) widgets(c, depth + 1);
+}
+
+inline void widgetReport() {
+    const QWidgetList all = QApplication::allWidgets();
+    std::fprintf(out(), "widgets\t%lld\n", (long long)all.size());
+    for (QWidget *top : QApplication::topLevelWidgets()) widgets(top);
+    for (QWidget *w : all)
+        if (!w->styleSheet().isEmpty())
+            std::fprintf(out(), "wsheet\t%d\t%s\t%s\n", subtree(w), w->metaObject()->className(), qPrintable(w->objectName()));
+    std::fflush(out());
+}
+
 // Also marks the memory when the program quits (the script ends each run with SIGTERM), and with
 // CENTURION_PERF_MEM samples it every 250 ms for 30 s, window or tray.
 inline void watchWindow(QWidget *win) {
     if (!out()) return;
+    if (std::getenv("CENTURION_PERF_WIDGETS")) widgetReport();
     new FirstPaint(win);
     QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] { mark("quit", true); memory(); });
     if (!std::getenv("CENTURION_PERF_MEM")) return;
