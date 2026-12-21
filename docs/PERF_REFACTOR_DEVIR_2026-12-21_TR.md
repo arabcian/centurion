@@ -26,6 +26,9 @@ Amaç: `experimental` dalında davranışı değiştirmeden açılış, bellek, 
 | cda8a21 | Gizli Resource Reactive sayfası sensörleri sürekli okutmuyor (ölçülen en büyük boşta CPU kazancı) |
 | c366567 | Aynı sayfanın 80 ms'lik önizleme zamanlayıcısı yalnızca sayfa açıkken çalışıyor |
 | 6dc3be5 | SMU Telemetry ve Raw PM sayfaları ilk gösterimde kuruluyor (kullanıcı onayladı: döşeme genişlikleri artık gerçek yazı tipiyle ölçülüyor) |
+| 589827c | Ekran efektleri renk başına tek HSV dönüşümü yapıyor (Screen Edge karesi 63 → 31 µs, Screen 83 → 79 µs; golden hash aynı) |
+| 4e7d85f | Portal hatası giderildi: açılışta (PIN girilemeden) iki bağlantıda `Register("centurion")`, cevaptan sonra (en çok 2 sn) dumpable kapanıyor (kullanıcı bu seçeneği seçti) |
+| 81bb29b | Pencere küçültülmüşken Home okumaları ve ışık önizlemesinin renk çözümü duruyor; geri açılınca hemen güncelleniyor (`gui/src/onscreen.h`) |
 
 ## Ölçümlerden öne çıkanlar
 
@@ -77,15 +80,14 @@ Testler 153/152 geçti. Kalan `appearance-layout` (dışa aktarma penceresi, `da
 
 ## Açık maddeler
 
-1. Ekran efektleri (Screen, Screen Edge): 5. turun profiline bakılmalı, darboğaz varsa giderilmeli.
-2. Boştaki yükün çoğu hâlâ bass-bloom'un 25 ms'lik karesi (`ReactiveLighting::renderAudio`), sessizken de çalışıyor. Davranış aynı kalacaksa geriye kalan seçenekler:
-   - kontrast `hsv()` için `QColor` dönüşümü,
-   - lamba başına `hypot` önbelleği.
-3. `HealthTab` sayfaları (klog, curves, diagnostics, backup, battery) arka planda iş yapıyor, bu yüzden tembel kurulmaları için iş mantığının arayüzden ayrılması gerekir.
-4. `RyzenTab`'in geri kalanı (Curve Optimizer sayfası, ccdCard'lar) açılışta kuruluyor.
+1. ~~Ekran efektleri~~: 589827c ve 81bb29b ile yapıldı. Kalan büyük pay `QImage::scaled` (PipeWire karesinin küçültülmesi); çıktıyı değiştirmeden ucuzlatılamaz. Kullanıcının makinesinde yeniden ölçülmeli.
+2. Bass-bloom: konteynerde ölçüldü. Sessizken 120 lamba için kare ~10 µs, `contrast()` dönüşümü ~4 µs, `hypot` ~0,6 µs. Kazanç en çok ~%0,02 CPU; Qt sürümleri arasında bayt bayt aynı çıktıyı garanti etmek zor olduğu için yapılmadı.
+3. `HealthTab` sayfalarının tembel kurulumu: iş mantığının arayüzden ayrılmasını gerektiriyor (büyük refactor), kullanıcı onayı bekleniyor.
+4. `RyzenTab` Curve Optimizer sayfası: `applyNamedProfile`/`applyReset` (sahneler) arayüz alanlarını kullanıyor; tembel kurulum için önce bunların arayüzden ayrılması gerekir. Kullanıcı onayı bekleniyor.
 5. Önceden var olan sorunlar:
-   - 8 Python testi başarısız.
-   - Açılışta uyarılar çıkıyor (pkexec destroyed, portal).
-   - Rust gamemode testi `/tmp/centurion-<test>-<pid>` dizinleri bırakıyor.
+   - Python testleri: konteynerde 69 testten 6'sı başarısız (advanced_17, gui_completion, health_catalog_redesign, health_ui, review_2026_12, six_features). Hepsi kaynakta artık olmayan dizgileri arayan eski statik testler; değişiklik öncesi `experimental`'da da başarısızlar.
+   - Portal uyarısı 4e7d85f ile gitmeli; "pkexec destroyed" uyarısı konteynerde üretilemedi.
+   - Rust gamemode testi konteynerde (20/20 geçti) `/tmp` altında dizin bırakmadı; kullanıcının makinesinde tekrar bakılmalı.
+6. Kullanıcının makinesinde doğrulanacak: KDE Wayland'da ekran efektleri ve genel kısayollar (4e7d85f), küçültülmüş pencerede CPU (81bb29b).
 
 Kural: her değişiklik davranışı değiştirmemeli, ctest (153/153) geçmeli. Görsel değişiklikler sekme ekran görüntüleriyle, ışık değişiklikleri golden hash ile doğrulanmalı.
