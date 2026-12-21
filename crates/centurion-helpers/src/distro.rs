@@ -450,6 +450,10 @@ mod tests {
         assert_eq!(family("ID=arch\nID=\nID_LIKE=\"ubuntu\tdebian\"\n"), "debian");
         assert_eq!(family("ID=\"ar\"\"ch\"\n"), "");
         assert_eq!(os_release_field("PRETTY_NAME=Linux\\ \r\n", "PRETTY_NAME"), "Linux ");
+        // A CR without an LF at the end of the file is data (escaped here), as in distroprofile.cpp.
+        assert_eq!(family("ID=Arch\\\r"), "arch");
+        assert_eq!(os_release_field("PRETTY_NAME=Linux\\\r", "PRETTY_NAME"), "Linux\r");
+        assert_eq!(os_release_field("PRETTY_NAME=Linux\\\r\n", "PRETTY_NAME"), "");
         assert_eq!(os_release_field(r#"PRETTY_NAME="Linus' \"Linux\" \$HOME C:\\Temp \q""#, "PRETTY_NAME"),
                    r#"Linus' "Linux" $HOME C:\Temp \q"#);
         assert_eq!(os_release_field(r#"PRETTY_NAME='A "quoted" path C:\Temp $HOME'"#, "PRETTY_NAME"),
