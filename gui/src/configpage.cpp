@@ -2,6 +2,7 @@
 #include "configpage.h"
 
 #include "sysadmin.h"
+#include "sysctltips.h"
 #include "theme.h"
 
 #include <QColor>
@@ -27,6 +28,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalBlocker>
+#include <QSysInfo>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTextBlock>
@@ -117,6 +119,21 @@ QStringList sysctlKeys() {
     while (it.hasNext()) keys << it.next().mid(10).replace(QLatin1Char('/'), QLatin1Char('.'));
     keys.sort();
     return keys;
+}
+
+sysctltips::Swap swapKind() {
+    const QStringList swaps = readText(QStringLiteral("/proc/swaps")).split(QLatin1Char('\n'), Qt::SkipEmptyParts).mid(1);
+    if (swaps.isEmpty()) return sysctltips::Swap::None;
+    for (const QString &s : swaps) if (s.startsWith(QLatin1String("/dev/zram"))) return sysctltips::Swap::Zram;
+    return readText(QStringLiteral("/sys/module/zswap/parameters/enabled")).trimmed() == QLatin1String("Y") ? sysctltips::Swap::Zswap : sysctltips::Swap::Disk;
+}
+
+/// BBR loaded, built in, or a module of the running kernel (setting the sysctl loads it), as tune::kmod_available.
+bool bbrAvailable() {
+    if (QFileInfo::exists(QStringLiteral("/sys/module/tcp_bbr")) ||
+        sysctlNow(QStringLiteral("net.ipv4.tcp_available_congestion_control")).split(QLatin1Char(' ')).contains(QLatin1String("bbr"))) return true;
+    const QString base = QStringLiteral("/lib/modules/") + QSysInfo::kernelVersion();
+    return !QDir(base + QStringLiteral("/kernel/net/ipv4")).entryList({QStringLiteral("tcp_bbr.ko*")}, QDir::Files).isEmpty();
 }
 
 QStringList moduleNames() {
@@ -258,6 +275,9 @@ ConfigPage::ConfigPage(QWidget *parent) : QWidget(parent) {
     auto *remove = new QPushButton(tr("Remove selected"));
     rowBar->addWidget(add);
     rowBar->addWidget(remove);
+    recommend_ = new QPushButton(tr("Recommended settings…"));
+    recommend_->setToolTip(tr("General performance and latency settings that fit this machine. You pick the rows; nothing changes before Save."));
+    rowBar->addWidget(recommend_);
     rowBar->addStretch(1);
     tv->addLayout(rowBar);
     tabs_->addTab(tableBox_, tr("Settings"));
@@ -282,6 +302,7 @@ ConfigPage::ConfigPage(QWidget *parent) : QWidget(parent) {
     connect(save_, &QPushButton::clicked, this, &ConfigPage::save);
     connect(restore_, &QPushButton::clicked, this, &ConfigPage::restore);
     connect(add, &QPushButton::clicked, this, &ConfigPage::addRow);
+    connect(recommend_, &QPushButton::clicked, this, &ConfigPage::addRecommended);
     connect(remove, &QPushButton::clicked, this, [this] {
         QList<int> rows;
         for (const QModelIndex &i : table_->selectionModel()->selectedRows()) rows << i.row();
@@ -331,6 +352,7 @@ void ConfigPage::load() {
         text_->setPlainText(disk_);
     }
     const bool table = structured(f.kind);
+    recommend_->setVisible(f.kind == Kind::Sysctl);
     tabs_->setTabEnabled(tabs_->indexOf(tableBox_), table);
     tabs_->setCurrentWidget(table ? static_cast<QWidget *>(tableBox_) : text_);
     textToTable();
@@ -494,6 +516,67 @@ void ConfigPage::addRow() {
         table_->resizeColumnToContents(0);
         table_->resizeColumnToContents(1);
     } else table_->resizeColumnsToContents();
+}
+
+// Recommended sysctl rows, picked in a dialog and put into the table; Save shows and writes them as any other edit.
+void ConfigPage::addRecommended() {
+    QHash<QString, int> rows;  // key → its last row, the one that takes effect
+    for (int r = 0; r < table_->rowCount(); ++r)
+        if (table_->item(r, 0)) rows.insert(sysctltips::normalKey(table_->item(r, 0)->text()), r);
+    const auto live = [](const QString &k) { const QString v = sysctlNow(k); return v == QLatin1String("—") ? QString() : v; };
+    const QList<sysctltips::Tip> tips = sysctltips::tips(live, rows.keys(), swapKind(), bbrAvailable());
+
+    QDialog d(this);
+    d.setObjectName(QStringLiteral("recommendedSysctls"));
+    d.setWindowTitle(tr("Recommended settings"));
+    d.resize(1100, 620);
+    auto *v = new QVBoxLayout(&d);
+    auto *intro = new QLabel(tr("General performance and latency settings for a desktop or gaming machine. Ticked rows are recommended here; "
+                                "rows marked Optional have a cost. A tuning preset applied at boot wins over this file."));
+    intro->setWordWrap(true);
+    v->addWidget(intro);
+    auto *t = new QTableWidget(int(tips.size()), 4);
+    t->setHorizontalHeaderLabels({tr("Key"), tr("Now"), tr("Recommended"), tr("Effect")});
+    t->verticalHeader()->setVisible(false);
+    t->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    t->setSelectionMode(QAbstractItemView::NoSelection);
+    t->setWordWrap(true);
+    for (int r = 0; r < tips.size(); ++r) {
+        const auto &tip = tips[r];
+        auto *key = new QTableWidgetItem(tip.key);
+        key->setFlags(tip.alreadyBetter ? Qt::NoItemFlags : Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        if (!tip.alreadyBetter) key->setCheckState(tip.ticked ? Qt::Checked : Qt::Unchecked);
+        t->setItem(r, 0, key);
+        t->setItem(r, 1, new QTableWidgetItem(tip.now));
+        t->setItem(r, 2, new QTableWidgetItem(tip.alreadyBetter ? tr("already fine") : tip.value));
+        t->setItem(r, 3, new QTableWidgetItem(tr(tip.why)));
+    }
+    for (int c = 0; c < 3; ++c) t->horizontalHeader()->setSectionResizeMode(c, QHeaderView::ResizeToContents);
+    t->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+    t->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    v->addWidget(t, 1);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    bb->addButton(tr("Add ticked"), QDialogButtonBox::AcceptRole);
+    connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    v->addWidget(bb);
+    if (d.exec() != QDialog::Accepted) return;
+
+    syncing_ = true;
+    for (int i = 0; i < tips.size(); ++i) {
+        if (t->item(i, 0)->checkState() != Qt::Checked) continue;
+        int r = rows.value(tips[i].key, -1);
+        if (r < 0) {
+            r = table_->rowCount();
+            table_->insertRow(r);
+            table_->setItem(r, 0, new QTableWidgetItem(tips[i].key));
+        }
+        table_->setItem(r, 1, new QTableWidgetItem(tips[i].value));
+    }
+    syncing_ = false;
+    tableToText();
+    fillLive();
+    table_->resizeColumnsToContents();
 }
 
 namespace {

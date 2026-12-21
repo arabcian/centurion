@@ -34561,6 +34561,106 @@ Yine de kaydedilsin mi?</translation>
             <source>Not saved: the fstab check found problems.</source>
             <translation>Kaydedilmedi: fstab denetimi sorun buldu.</translation>
         </message>
+        <message>
+            <source>Recommended settings…</source>
+            <translation>Önerilen ayarlar…</translation>
+        </message>
+        <message>
+            <source>General performance and latency settings that fit this machine. You pick the rows; nothing changes before Save.</source>
+            <translation>Bu makineye uyan genel performans ve gecikme ayarları. Satırları siz seçersiniz; Kaydet&apos;ten önce hiçbir şey değişmez.</translation>
+        </message>
+        <message>
+            <source>Recommended settings</source>
+            <translation>Önerilen ayarlar</translation>
+        </message>
+        <message>
+            <source>General performance and latency settings for a desktop or gaming machine. Ticked rows are recommended here; rows marked Optional have a cost. A tuning preset applied at boot wins over this file.</source>
+            <translation>Masaüstü veya oyun makinesi için genel performans ve gecikme ayarları. İşaretli satırlar burada önerilir; İsteğe bağlı yazan satırların bir bedeli vardır. Açılışta uygulanan bir ayar profili bu dosyadan önceliklidir.</translation>
+        </message>
+        <message>
+            <source>Recommended</source>
+            <translation>Önerilen</translation>
+        </message>
+        <message>
+            <source>Effect</source>
+            <translation>Etkisi</translation>
+        </message>
+        <message>
+            <source>already fine</source>
+            <translation>zaten iyi</translation>
+        </message>
+        <message>
+            <source>Add ticked</source>
+            <translation>İşaretlileri ekle</translation>
+        </message>
+        <message>
+            <source>Swap is compressed RAM (zram): moving idle memory there is cheaper than dropping file cache.</source>
+            <translation>Takas alanı sıkıştırılmış RAM (zram): boştaki belleği oraya taşımak dosya önbelleğini atmaktan ucuzdur.</translation>
+        </message>
+        <message>
+            <source>No swap read-ahead: RAM has no seek time, so a page returns with the least delay.</source>
+            <translation>Takasta ileri okuma yok: RAM&apos;de arama süresi olmadığından sayfa en az gecikmeyle geri gelir.</translation>
+        </message>
+        <message>
+            <source>zswap keeps swapped pages compressed in RAM: idle memory and file cache are weighed equally.</source>
+            <translation>zswap takas edilen sayfaları RAM&apos;de sıkıştırılmış tutar: boştaki bellek ve dosya önbelleği eşit değerlendirilir.</translation>
+        </message>
+        <message>
+            <source>Shorter swap read-ahead (2 pages instead of 8): lower delay for the first page.</source>
+            <translation>Daha kısa takas ileri okuması (8 yerine 2 sayfa): ilk sayfa daha az gecikir.</translation>
+        </message>
+        <message>
+            <source>Keeps directory and file metadata cached longer: file dialogs and game libraries reopen faster.</source>
+            <translation>Dizin ve dosya bilgilerini önbellekte daha uzun tutar: dosya pencereleri ve oyun kitaplıkları daha hızlı yeniden açılır.</translation>
+        </message>
+        <message>
+            <source>Starts writing to disk earlier, in small steady pieces instead of one large flush.</source>
+            <translation>Diske yazmaya daha erken başlar: tek büyük boşaltma yerine küçük, düzenli parçalar.</translation>
+        </message>
+        <message>
+            <source>Halves the unwritten data that can pile up: shorter stalls during large copies and downloads.</source>
+            <translation>Birikebilecek yazılmamış veriyi yarıya indirir: büyük kopyalama ve indirmelerde daha kısa takılmalar.</translation>
+        </message>
+        <message>
+            <source>Some Proton games need more memory mappings than the kernel&apos;s 65530 and crash without them.</source>
+            <translation>Bazı Proton oyunları çekirdeğin 65530 sınırından fazla bellek eşlemesi ister ve bulamazsa çöker.</translation>
+        </message>
+        <message>
+            <source>Fair queueing with pacing, made for BBR. Used by interfaces brought up from then on.</source>
+            <translation>BBR için yapılmış, tempolu adil kuyruklama. Bundan sonra açılan arayüzlerde kullanılır.</translation>
+        </message>
+        <message>
+            <source>Paces by measured bandwidth instead of waiting for loss: steadier latency on Wi-Fi and long routes. New connections only.</source>
+            <translation>Paket kaybını beklemek yerine ölçülen bant genişliğine göre gönderir: Wi-Fi ve uzun rotalarda daha kararlı gecikme. Yalnızca yeni bağlantılar.</translation>
+        </message>
+        <message>
+            <source>Limits unsent data waiting in a connection, so small urgent messages are not stuck behind it.</source>
+            <translation>Bir bağlantıda bekleyen gönderilmemiş veriyi sınırlar; küçük ve acil iletiler arkasında takılmaz.</translation>
+        </message>
+        <message>
+            <source>A connection keeps its speed after a pause instead of ramping up again.</source>
+            <translation>Bağlantı bir duraklamadan sonra yeniden hızlanmak yerine hızını korur.</translation>
+        </message>
+        <message>
+            <source>Rescues connections that hang on routes dropping large packets (VPN, mobile). Idle until needed.</source>
+            <translation>Büyük paketleri düşüren rotalarda (VPN, mobil) takılan bağlantıları kurtarır. Gerekene kadar devreye girmez.</translation>
+        </message>
+        <message>
+            <source>Longer receive queue: bursts on fast links are not dropped.</source>
+            <translation>Daha uzun alma kuyruğu: hızlı bağlantılardaki ani yoğunlukta paketler düşmez.</translation>
+        </message>
+        <message>
+            <source>Optional: no background memory compaction, less jitter. Costs: huge pages become harder to get, and a request for one can stall.</source>
+            <translation>İsteğe bağlı: arka planda bellek birleştirme (compaction) yapılmaz, dalgalanma azalır. Bedeli: büyük sayfa bulmak zorlaşır ve büyük sayfa isteği takılmaya yol açabilir.</translation>
+        </message>
+        <message>
+            <source>Optional: helps the few Windows games that use split locks. Costs: such a program can slow down the whole system.</source>
+            <translation>İsteğe bağlı: bölünmüş kilit (split lock) kullanan az sayıdaki Windows oyununa yardımcı olur. Bedeli: böyle bir program tüm sistemi yavaşlatabilir.</translation>
+        </message>
+        <message>
+            <source>Optional: fewer interrupts, slightly less power. Costs: a hard CPU lockup is no longer logged; keep it on while testing an undervolt.</source>
+            <translation>İsteğe bağlı: daha az kesme, biraz daha az güç. Bedeli: sert CPU kilitlenmesi artık günlüğe yazılmaz; düşük voltaj denerken açık bırakın.</translation>
+        </message>
     </context>
     <context>
         <name>PipewireConfig</name>

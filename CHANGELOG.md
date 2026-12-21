@@ -10,6 +10,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   in this section. The Arch `centurion-git` package and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over
   an installed 2.0.0.
 
+### Recommended sysctl settings
+- *Configuration files* → sysctl: **Recommended settings…** offers general performance and latency values (swap, writeback,
+  metadata cache, memory-map limit, BBR + fq, TCP latency, receive backlog) chosen for the machine's swap type and kernel.
+  A live value that already goes further is never lowered, a key already set in the file is not ticked, and the three
+  settings with a real cost are listed unticked. Nothing is written before *Save…*.
+
 ### Game scenes and live keyboard effects
 - `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also
   selects a live effect. Returning from a game scene to such a scene failed with "keyboard lighting needs the running

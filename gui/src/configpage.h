@@ -34,6 +34,7 @@ private:
     void writeConfig(const QString &id, const QString &text, bool confirmFstab);
     void restore();
     void addRow();
+    void addRecommended();       // sysctl files only (sysctltips.h)
     void fillLive();
 
     QComboBox *files_;
@@ -43,7 +44,7 @@ private:
     QWidget *tableBox_;
     QComboBox *addKind_ = nullptr;
     QPlainTextEdit *text_;
-    QPushButton *save_, *restore_;
+    QPushButton *save_, *restore_, *recommend_;
     QString disk_;               // the file as last read
     QStringList base_;           // the text the table rows point into (row UserRole = line index, -1 = new)
     struct Entry { int end; QStringList cells; };
