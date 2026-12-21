@@ -28,6 +28,7 @@
 #include <algorithm>
 #include <QDateTime>
 #include <QFile>
+#include <QHash>
 #include <QFileInfo>
 #include <QMenu>
 #include <QMessageBox>
@@ -58,6 +59,11 @@ QIcon appIcon(int size) {
         QFile f(QStringLiteral(":/centurion.svg"));
         return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
     }();
+    // Start-up asks for the same icon four times (application, window, rail, tray): render each
+    // colour pair and size once.
+    static QHash<QString, QIcon> rendered;
+    const QString key = QLatin1String(theme::ACCENT) + QLatin1String(theme::BG1) + QString::number(size);
+    if (const auto it = rendered.constFind(key); it != rendered.cend()) return *it;
     QByteArray svg = src;
     svg.replace("#eba55b", theme::ACCENT).replace("#191a1e", theme::BG1);
     QSvgRenderer r(svg);
@@ -72,6 +78,7 @@ QIcon appIcon(int size) {
         p.end();
         icon.addPixmap(pm);
     }
+    rendered.insert(key, icon);
     return icon;
 }
 
