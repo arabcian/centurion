@@ -61,3 +61,27 @@ Bu işten kaynaklanmıyor, düzeltilmedi.
   paneli puan satırını artık çevrilen "Scores" metninden değil, hücredeki veri işaretinden tanıyor.
 - Sonuç: `autotunereport` ve `insights` testleri, `translation_tr_test.py` ve `lrelease` geçti. `lupdate` ile değişen üç
   dosyada çevirisi eksik metin kalmadı.
+
+## CAL-S01 — Kalibrasyon kesintisinde geri yükleme
+
+- Karar: **Yaz**.
+- Durum: **yazılım PASS, donanım açık**.
+- Değişiklik (`centurion-calibrate.rs`): SIGHUP ve SIGQUIT de Ctrl-C gibi düzgün durduruyor, `nohup` korunuyor. Panikte
+  süreç kapanmadan diskteki journal'lardan ayarlar, fan ve sahne gücü geri yükleniyor. Doğrulanamayan kısmın journal'ı
+  kalıyor; `--restore` aynı işlevi kullanıyor.
+- Yöntem: konteynerde, geçici kopyada gerçek `Journal` koduyla `vm.swappiness` 60 → 77 yazılıp süreç kesildi. Bu düzenek
+  depoya eklenmedi.
+
+| Kesinti | Önce | Sonra |
+| --- | --- | --- |
+| SIGINT, SIGTERM | 60 | 60 |
+| SIGHUP | 77, journal var | 60, journal yok |
+| SIGQUIT | 77, journal var | 60, journal yok |
+| Kopuk çıktı borusu (panik) | 77, journal var | 60, journal yok |
+| Terminal kapandı | denenmedi | 60, journal yok |
+| İş parçacığında panik | denenmedi | 60, journal yok |
+| SIGKILL (yakalanamaz) | 77, `--restore` ile 60 | aynı |
+
+- Testler: calibrate 68 geçti (yeni sinyal testi dahil). Yazma, geri okuma ve journal silme hatalarını önceden var olan
+  `recovery_preserves_the_whole_batch_until_verified_and_unlinked` kapsıyor.
+- Kalan: fan kilidi ve sahne gücünün panikte geri yüklenmesi gerçek Legion'da denenmedi.

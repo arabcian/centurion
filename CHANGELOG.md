@@ -14,6 +14,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Sequential calibration batches keep two fifths of their runs for the knobs and values measured least, at the same total
   number of runs. Strong effects are missed less often (AT-A3); the independent acceptance simulation still fails on one
   of three machines.
+- Closing the terminal, Ctrl-\ or a crash (a broken output pipe is enough) no longer leaves a calibration's test values,
+  fan lock or scene power in effect: they are put back as after Ctrl-C (CAL-S01). A run started with `nohup` goes on.
 
 ### Distribution detection
 - The GUI and the helper read a carriage return at the very end of `os-release` (no line feed after it) the same way, so
