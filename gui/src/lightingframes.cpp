@@ -49,7 +49,8 @@ LampLayout streamLayout(const QJsonObject &status) {
             width > 0 && height > 0 ? width / height : 1.0, std::move(keys)};
 }
 
-static void appendRgb(QByteArray &out, QRgb color) {
+// Writes the six hex digits of `color` at `to` and returns the position after them.
+static char *writeRgb(char *to, QRgb color) {
     // Lift low LED drive levels while preserving hue ratios and true black.
     static const auto gain = [] {
         std::array<double, 256> table{};
@@ -63,13 +64,15 @@ static void appendRgb(QByteArray &out, QRgb color) {
     constexpr char hex[] = "0123456789abcdef";
     for (int channel : {qRed(color), qGreen(color), qBlue(color)}) {
         channel = std::min(255, int(std::lround(channel * scale)));
-        out.append(hex[channel >> 4]);
-        out.append(hex[channel & 15]);
+        *to++ = hex[channel >> 4];
+        *to++ = hex[channel & 15];
     }
+    return to;
 }
 
 // The hue wraps around the colour wheel; saturation and value are clamped.
 static QRgb hsv(double hue, double saturation, double value) {
+    if (value <= 0) return qRgb(0, 0, 0);  // what QColor gives for any hue and saturation, without the conversion
     return QColor::fromHsvF(float(hue - std::floor(hue)), float(std::clamp(saturation, 0.0, 1.0)),
                             float(std::clamp(value, 0.0, 1.0))).rgb();
 }
@@ -142,6 +145,20 @@ static Spectrum transform(const QByteArray &pcm, int channel) {
             values[i] = 0.5 * (1.0 - std::cos(2.0 * std::numbers::pi * i / (AudioSamples - 1)));
         return values;
     }();
+    // The twiddle factors of each stage: those of the stage of length `len` start at len / 2 - 1. Built by the
+    // same repeated rotation the butterflies applied before, so the spectrum stays the same to the last bit.
+    static const auto twiddles = [] {
+        std::array<std::complex<double>, AudioSamples - 1> values;
+        for (int len = 2; len <= AudioSamples; len *= 2) {
+            const auto rotation = std::polar(1.0, -2.0 * std::numbers::pi / len);
+            std::complex<double> phase = 1;
+            for (int k = 0; k < len / 2; ++k) {
+                values[len / 2 - 1 + k] = phase;
+                phase *= rotation;
+            }
+        }
+        return values;
+    }();
     Spectrum spectrum{};
     for (int i = 0, j = 0; i < AudioSamples; ++i) {
         spectrum[j] = qFromLittleEndian<qint16>(pcm.constData() + i * AudioSampleBytes + channel * sizeof(qint16)) / 32768.0 * window[i];
@@ -151,14 +168,13 @@ static Spectrum transform(const QByteArray &pcm, int channel) {
         }
     }
     for (int len = 2; len <= AudioSamples; len *= 2) {
-        const auto rotation = std::polar(1.0, -2.0 * std::numbers::pi / len);
+        const auto *phase = &twiddles[len / 2 - 1];
         for (int start = 0; start < AudioSamples; start += len) {
-            std::complex<double> phase = 1;
-            for (int j = start; j < start + len / 2; ++j) {
-                const auto odd = phase * spectrum[j + len / 2];
+            for (int k = 0; k < len / 2; ++k) {
+                const int j = start + k;
+                const auto odd = phase[k] * spectrum[j + len / 2];
                 spectrum[j + len / 2] = spectrum[j] - odd;
                 spectrum[j] += odd;
-                phase *= rotation;
             }
         }
     }
@@ -373,8 +389,8 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
         for (int ch = 0; ch < AudioChannels; ++ch)
             state.stereo[ch] = std::max(lit(channelPower[ch]), state.stereo[ch] * decay(0.84, ticks));
     }
-    QByteArray out;
-    out.reserve(layout.lamps.size() * 6 + 1);
+    QByteArray out(layout.lamps.size() * 6 + 1, Qt::Uninitialized);
+    char *to = out.data();
     for (int lamp = 0; lamp < layout.lamps.size(); ++lamp) {
         const QPointF &point = layout.lamps[lamp];
         QRgb color;
@@ -469,9 +485,9 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
                 color = add(hsv(hue, 1.0 - 0.18 * height * rise, body), hsv(hue + 0.5, 0.75, cap));
             }
         }
-        appendRgb(out, paletteColor(overAmbient(color, contrast(hue)), point, paletteTurns));
+        to = writeRgb(to, paletteColor(overAmbient(color, contrast(hue)), point, paletteTurns));
     }
-    out.append('\n');
+    *to = '\n';
     const double loudness = std::accumulate(brightness.begin(), brightness.begin() + columns, 0.0) / columns;
     state.hue = std::fmod(state.hue + (0.003 + 0.012 * loudness) * ticks, 1.0);
     state.clock += ticks;
@@ -887,8 +903,8 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
         state.focus = last + (focusTarget - last) * approach(0.38, ticks);
     }
     const QRgb ambient = mode == LiveMode::Screen || mode == LiveMode::PanCompass ? sceneAmbient(pixels) : qRgb(2, 1, 4);
-    QByteArray out;
-    out.reserve(layout.lamps.size() * 6 + 1);
+    QByteArray out(layout.lamps.size() * 6 + 1, Qt::Uninitialized);
+    char *to = out.data();
     for (const QPointF &p : layout.lamps) {
         const int x = std::min(int(p.x() * columns), columns - 1);
         const int y = std::min(int(p.y() * rows), rows - 1);
@@ -988,9 +1004,9 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             const QColor ink(color);
             color = hsv(std::max(0.0f, ink.hsvHueF()) + *paletteTurns, ink.hsvSaturationF(), ink.valueF());
         }
-        appendRgb(out, color);
+        to = writeRgb(to, color);
     }
-    out.append('\n');
+    *to = '\n';
     return out;
 }
 
@@ -1044,9 +1060,7 @@ void scaleFrame(const QByteArray &frame, int brightness, int full, QByteArray &o
 void overlay(QByteArray &frame, const QHash<int, QRgb> &colors) {
     for (auto it = colors.cbegin(); it != colors.cend(); ++it) {
         if (it.key() < 0 || (it.key() + 1) * 6 > frame.size() - 1) continue;
-        QByteArray lamp;
-        appendRgb(lamp, it.value());
-        frame.replace(it.key() * 6, 6, lamp);
+        writeRgb(frame.data() + it.key() * 6, it.value());
     }
 }
 
