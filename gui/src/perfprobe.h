@@ -1,7 +1,7 @@
 #pragma once
 // Dev aid for tools/perf-measure.sh. Does nothing unless CENTURION_PERF_LOG names a file:
-// then startup marks, programs started and (with CENTURION_PERF_TABS=1) tab switch times are
-// appended to it as tab-separated lines. Times are CLOCK_REALTIME nanoseconds, so the script
+// then startup marks, programs started, (with CENTURION_PERF_TABS=1) tab switch times and (with
+// CENTURION_PERF_MEM=1) a memory timeline for the first 30 s are appended to it as tab-separated lines. Times are CLOCK_REALTIME nanoseconds, so the script
 // can subtract the moment it launched the process; rss and pss are in KiB (-1: not read).
 #include <QString>
 #ifdef QT_WIDGETS_LIB  // the window parts below; consolelog.cpp is also built into Qt Core-only programs
@@ -16,6 +16,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <dirent.h>
+#include <malloc.h>
 #include <unistd.h>
 
 namespace perfprobe {
@@ -60,6 +62,26 @@ inline long pssKb() {
 inline void mark(const char *name, bool withPss = false) {
     if (std::FILE *f = out()) {
         std::fprintf(f, "mark\t%s\t%lld\t%ld\t%ld\n", name, nowNs(), rssKb(), withPss ? pssKb() : -1L);
+        std::fflush(f);
+    }
+}
+
+inline int threads() {
+    int n = 0;
+    if (DIR *d = opendir("/proc/self/task")) {
+        while (dirent *e = readdir(d)) n += e->d_name[0] != '.';
+        closedir(d);
+    }
+    return n;
+}
+
+// rss, then what malloc holds: in use, free inside its arenas (kept, still resident if touched),
+// and in separate mmaps; all KiB. Freed-but-kept memory shows as a large "free".
+inline void memory() {
+    if (std::FILE *f = out()) {
+        const struct mallinfo2 m = mallinfo2();
+        std::fprintf(f, "mem\t%lld\t%ld\t%zu\t%zu\t%zu\t%d\n", nowNs(), rssKb(), m.uordblks / 1024, m.fordblks / 1024,
+                     m.hblkhd / 1024, threads());
         std::fflush(f);
     }
 }
@@ -121,11 +143,21 @@ private:
     QWidget *win_;
 };
 
-// Also marks the memory when the program quits (the script ends each run with SIGTERM).
+// Also marks the memory when the program quits (the script ends each run with SIGTERM), and with
+// CENTURION_PERF_MEM samples it every 250 ms for 30 s, window or tray.
 inline void watchWindow(QWidget *win) {
     if (!out()) return;
     new FirstPaint(win);
-    QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] { mark("quit", true); });
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] { mark("quit", true); memory(); });
+    if (!std::getenv("CENTURION_PERF_MEM")) return;
+    memory();
+    auto *timer = new QTimer(win);
+    timer->setInterval(250);
+    QObject::connect(timer, &QTimer::timeout, timer, [timer, ticks = 0]() mutable {
+        memory();
+        if (++ticks == 120) timer->deleteLater();
+    });
+    timer->start();
 }
 
 #endif

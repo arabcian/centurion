@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Measures the Centurion window on this machine: startup time, memory, idle CPU use (window
-# open, tray only, after every tab was visited), tab switch times and the programs it starts.
+# open, tray only, after every tab was visited), tab switch times, the programs it starts and
+# how memory grows in the first 30 s.
 #
 #   tools/perf-measure.sh <centurion binary> <output dir> [startup runs=5] [idle seconds=60]
 #
@@ -85,7 +86,7 @@ idle_sample() {  # idle_sample <scenario>: settles 10 s, then measures for $idle
         "$(status VmRSS)" "$(status VmHWM)" "$(status Threads)" "$g0" "$(dgpu)" "$s0" "$s1" >>"$out/idle.tsv"
 }
 
-echo "1/4 startup, $runs runs"
+echo "1/5 startup, $runs runs"
 printf 'run\tmark\tms\trss_kb\tpss_kb\n' >"$out/startup.tsv"
 for r in $(seq "$runs"); do
     log="$out/startup-$r.log"
@@ -97,25 +98,35 @@ for r in $(seq "$runs"); do
 done
 
 printf 'scenario\tcpu_self_pct\tcpu_children_pct\trss_kb\thwm_kb\tthreads\tdgpu_before\tdgpu_after\tfrom_ns\tto_ns\n' >"$out/idle.tsv"
-echo "2/4 idle with the window open (~$((idle + 15)) s)"
+echo "2/5 idle with the window open (~$((idle + 15)) s)"
 launch "$out/window.log" -- --window
 wait_mark "$out/window.log" first_idle 60
 idle_sample window
 stop
 
-echo "3/4 idle in the tray (~$((idle + 15)) s)"
+echo "3/5 idle in the tray (~$((idle + 15)) s)"
 launch "$out/tray.log" --
 wait_mark "$out/tray.log" tray_ready 60
 idle_sample tray
 stop
 
-echo "4/4 every tab twice, then idle (a few minutes)"
+echo "4/5 every tab twice, then idle (a few minutes)"
 launch "$out/tabs.log" CENTURION_PERF_TABS=1 -- --window
 wait_mark "$out/tabs.log" walk_done 900
 idle_sample after_tabs
 stop
 printf 'round\ttab\tms\trss_kb\n' >"$out/tabs.tsv"
 awk -F'\t' '$1 == "tab" { print $2 "\t" $3 "\t" $4 "\t" $5 }' "$out/tabs.log" >>"$out/tabs.tsv"
+
+echo "5/5 memory over the first 30 s, window and tray (~70 s)"
+for mode in window tray; do
+    args=(); [[ $mode == window ]] && args=(--window)
+    launch "$out/mem-$mode.log" CENTURION_PERF_MEM=1 -- "${args[@]}"
+    wait_mark "$out/mem-$mode.log" tray_ready 60
+    sleep 32
+    stop
+    echo "$t0" >"$out/mem-$mode.t0"
+done
 
 python3 - "$out" <<'PY'
 import csv, statistics, sys, collections, os
@@ -160,6 +171,24 @@ for line in open(os.path.join(out, "startup-1.log")):
     if f[0] == "exec": startup_execs[f[1]] += 1
 md += ["", "## Programs started during the first startup run", "",
        ", ".join(f"{k}×{v}" for k, v in startup_execs.most_common()) or "none", ""]
+for mode in ("window", "tray"):
+    t0 = int(open(os.path.join(out, f"mem-{mode}.t0")).read())
+    md += ["", f"## Memory over time, {mode} (MiB; malloc free = freed but kept by malloc)", "",
+           "| s | RSS | malloc in use | malloc free | malloc mmap | threads | programs started since the last row |",
+           "|---|---|---|---|---|---|---|"]
+    execs, last = [], None
+    for line in open(os.path.join(out, f"mem-{mode}.log")):
+        f = line.rstrip("\n").split("\t")
+        if f[0] == "exec":
+            execs.append(f[1])
+        elif f[0] == "mem":
+            s = (int(f[1]) - t0) / 1e9
+            if last is not None and s - last < 1 and not execs:
+                continue
+            last = s
+            md.append(f"| {s:.1f} | {int(f[2]) / 1024:.0f} | {int(f[3]) / 1024:.0f} | {int(f[4]) / 1024:.0f} | "
+                      f"{int(f[5]) / 1024:.0f} | {f[6]} | {', '.join(execs)} |")
+            execs = []
 open(os.path.join(out, "summary.md"), "w").write("\n".join(md))
 PY
 echo "done: $out/summary.md"
