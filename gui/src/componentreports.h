@@ -9,11 +9,12 @@
 #include <QJsonObject>
 #include <QList>
 #include <QString>
+#include <optional>
 
 namespace componentreports {
 
 // H19 Kernel: lockups, oops / BUG / warnings, hung tasks, and the kernel's taint flags.
-struct KernelState { qint64 taint = -1; };
+struct KernelState { std::optional<quint64> taint; };
 KernelState kernelState();
 diag::Report kernel(const QJsonObject &scan, const KernelState &state);
 

@@ -110,7 +110,51 @@ static void okUnlessFound(Report &r, int events, const QString &ok) {
 
 // ── H19 Kernel ────────────────────────────────────────────────────────────────
 
-KernelState kernelState() { return {number(diagsrc::read(QStringLiteral("/proc/sys/kernel/tainted")))}; }
+KernelState kernelState() {
+    const QString raw = diagsrc::read(QStringLiteral("/proc/sys/kernel/tainted")).trimmed();
+    bool ok = false;
+    const quint64 mask = raw.toULongLong(&ok);
+    if (ok && !raw.startsWith(QLatin1Char('-'))) return {mask};
+    return {};
+}
+
+// Journal kinds group warnings with oops, and all watchdog/stall events
+// together. Match the narrower events that actually explain taint B, D or L.
+static constexpr int badPageBit = 5, oopsBit = 7, softLockupBit = 14;
+static quint64 taintBit(int bit) { return quint64{1} << bit; }
+
+static QJsonObject kernelLog(const QJsonObject &scan, quint64 &loggedTaints) {
+    if (scan.contains(QStringLiteral("components_error"))) return scan;
+    auto components = scan.value(QStringLiteral("components")).toObject();
+    auto rows = components.value(QStringLiteral("kernel")).toArray();
+    bool changed = false;
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        auto event = rows.at(i).toObject();
+        const auto kind = event.value(QStringLiteral("kind")).toString();
+        const auto text = event.value(QStringLiteral("text")).toString();
+        if (kind == QLatin1String("oops")) {
+            if (text.startsWith(QLatin1String("BUG: Bad page state"))
+                || text.startsWith(QLatin1String("BUG: Bad page map"))) {
+                loggedTaints |= taintBit(badPageBit);
+                event.insert(QStringLiteral("kind"), QStringLiteral("bad_page"));
+                event.insert(QStringLiteral("title"), tr("A bad memory page was referenced"));
+                rows.replace(i, event);
+                changed = true;
+            } else if (text.startsWith(QLatin1String("Oops:")) || text.startsWith(QLatin1String("kernel BUG at"))) {
+                loggedTaints |= taintBit(oopsBit);
+            }
+        } else if (kind == QLatin1String("lockup") &&
+                   (text.startsWith(QLatin1String("watchdog: BUG: soft lockup"))
+                    || text.startsWith(QLatin1String("BUG: soft lockup")))) {
+            loggedTaints |= taintBit(softLockupBit);
+        }
+    }
+    if (!changed) return scan;
+    components.insert(QStringLiteral("kernel"), rows);
+    QJsonObject normalized = scan;
+    normalized.insert(QStringLiteral("components"), components);
+    return normalized;
+}
 
 Report kernel(const QJsonObject &scan, const KernelState &s) {
     Report r;
@@ -120,7 +164,9 @@ Report kernel(const QJsonObject &scan, const KernelState &s) {
                  "damaged kernel data, and the taint flags the kernel keeps about what happened since boot.");
     r.limits << tr("Only this boot: a fault that crashed an earlier boot is in Boot History (crash records) or is gone.")
              << tr("A kernel warning names the code that complained, not necessarily the cause.");
-    const int n = ledger(r, scan, "kernel", {
+    quint64 loggedTaints = 0;
+    const auto events = kernelLog(scan, loggedTaints);
+    const int n = ledger(r, events, "kernel", {
         {"lockup", Level::Attention, QT_TRANSLATE_NOOP("componentreports", "CPU lockup / RCU stall"),
          QT_TRANSLATE_NOOP("componentreports", "A CPU stopped scheduling for many seconds, or RCU could not make progress: the system froze or nearly froze."),
          QT_TRANSLATE_NOOP("componentreports", "Usual causes: an undervolt or Curve Optimizer value that is too low, a driver bug, or firmware. Test at stock settings and note what ran at the time.")},
@@ -133,6 +179,9 @@ Report kernel(const QJsonObject &scan, const KernelState &s) {
         {"corruption", Level::Attention, QT_TRANSLATE_NOOP("componentreports", "Kernel data structure damaged"),
          QT_TRANSLATE_NOOP("componentreports", "The kernel found one of its own lists damaged: memory errors (RAM, unstable memory or CPU settings) or a kernel bug."),
          QT_TRANSLATE_NOOP("componentreports", "Reboot, then run a memory test (Health → System tools → Memory test).")},
+        {"bad_page", Level::Attention, QT_TRANSLATE_NOOP("componentreports", "A bad memory page was referenced"),
+         QT_TRANSLATE_NOOP("componentreports", "Memory the kernel used was damaged or in an impossible state: RAM errors or unstable memory settings are the usual cause."),
+         QT_TRANSLATE_NOOP("componentreports", "Run a memory test (Health → System tools → Memory test) and undo memory overclocks (EXPO / XMP).")},
         {"ubsan", Level::Info, QT_TRANSLATE_NOOP("componentreports", "Undefined behaviour caught in kernel code"),
          QT_TRANSLATE_NOOP("componentreports", "A sanitizer built into this kernel caught a programming error in kernel code. It is a bug report for the kernel developers and usually harmless for you."),
          ""}},
@@ -147,39 +196,53 @@ Report kernel(const QJsonObject &scan, const KernelState &s) {
         {2, 'S', Level::Review, QT_TRANSLATE_NOOP("componentreports", "The CPU runs outside its specification (SMP-unsafe)")},
         {3, 'R', Level::Info, QT_TRANSLATE_NOOP("componentreports", "A module was force-unloaded")},
         {4, 'M', Level::Review, QT_TRANSLATE_NOOP("componentreports", "A machine check occurred (see Machine Checks)")},
-        {5, 'B', Level::Attention, QT_TRANSLATE_NOOP("componentreports", "A bad memory page was referenced")},
+        {badPageBit, 'B', Level::Attention, QT_TRANSLATE_NOOP("componentreports", "A bad memory page was referenced")},
         {6, 'U', Level::Info, QT_TRANSLATE_NOOP("componentreports", "Tainted on request of user space")},
-        {7, 'D', Level::Review, QT_TRANSLATE_NOOP("componentreports", "The kernel oopsed or hit a BUG in this boot")},
+        {oopsBit, 'D', Level::Review, QT_TRANSLATE_NOOP("componentreports", "The kernel oopsed or hit a BUG in this boot")},
         {8, 'A', Level::Info, QT_TRANSLATE_NOOP("componentreports", "An ACPI table was overridden")},
         {9, 'W', Level::Info, QT_TRANSLATE_NOOP("componentreports", "The kernel issued a warning")},
         {10, 'C', Level::Info, QT_TRANSLATE_NOOP("componentreports", "A staging (not yet stable) driver is loaded")},
         {11, 'I', Level::Info, QT_TRANSLATE_NOOP("componentreports", "The kernel works around a platform firmware bug")},
         {12, 'O', Level::Info, QT_TRANSLATE_NOOP("componentreports", "An out-of-tree module is loaded")},
         {13, 'E', Level::Info, QT_TRANSLATE_NOOP("componentreports", "An unsigned module is loaded")},
-        {14, 'L', Level::Review, QT_TRANSLATE_NOOP("componentreports", "A soft lockup occurred in this boot")},
+        {softLockupBit, 'L', Level::Review, QT_TRANSLATE_NOOP("componentreports", "A soft lockup occurred in this boot")},
         {15, 'K', Level::Info, QT_TRANSLATE_NOOP("componentreports", "The kernel has been live-patched")},
         {16, 'X', Level::Info, QT_TRANSLATE_NOOP("componentreports", "Auxiliary taint (set by the distribution)")},
         {17, 'T', Level::Info, QT_TRANSLATE_NOOP("componentreports", "Built with structure randomisation")},
-        {18, 'N', Level::Info, QT_TRANSLATE_NOOP("componentreports", "A kernel test module is loaded")}};
-    if (s.taint < 0) {
+        {18, 'N', Level::Info, QT_TRANSLATE_NOOP("componentreports", "A kernel test module is loaded")},
+        {19, 'J', Level::Info, QT_TRANSLATE_NOOP("componentreports", "Userspace used a mutating fwctl debug operation")}};
+    if (!s.taint) {
         r.limits << tr("/proc/sys/kernel/tainted is not readable: the taint flags are not shown.");
     } else {
         Table t;
         t.title = tr("Kernel Taint Flags");
         t.headers = {tr("Flag"), tr("Meaning")};
+        quint64 unknown = *s.taint;
         for (const Flag &f : flags) {
-            if (!(s.taint >> f.bit & 1)) continue;
+            const auto bit = taintBit(f.bit);
+            if (!(*s.taint & bit)) continue;
+            unknown &= ~bit;
             t.add({QString(QLatin1Char(f.letter)), tr(f.meaning)}, f.level);
-            if (f.letter == 'B')
+            if (loggedTaints & bit) continue;
+            if (f.bit == badPageBit)
                 r.add(Level::Attention, tr("The kernel referenced a bad memory page in this boot (taint B)"),
                       tr("Memory the kernel used was damaged or in an impossible state: RAM errors or unstable memory settings are the usual cause."),
                       tr("Run a memory test (Health → System tools → Memory test) and undo memory overclocks (EXPO / XMP)."));
-            else if (f.level == Level::Review && !n)
+            else if (f.level == Level::Review)
                 r.add(Level::Review, tr("Taint %1: %2").arg(QLatin1Char(f.letter)).arg(tr(f.meaning)),
-                      tr("The kernel log of this boot no longer holds the record (it is limited in size), but the kernel remembers it until reboot."));
+                      tr("The kernel keeps this flag until reboot. The available log has no matching record."));
         }
-        t.note = s.taint ? tr("Taint value %1. P, O and E are normal with the NVIDIA driver; they only tell kernel developers which code was loaded.").arg(s.taint)
-                         : tr("The kernel is not tainted.");
+        if (unknown) {
+            QStringList bits;
+            for (int i = 0; i < 64; ++i) {
+                if (unknown & taintBit(i)) bits << QString::number(i);
+            }
+            const auto numbers = bits.join(QStringLiteral(", "));
+            t.add({numbers, tr("Unrecognized kernel taint flags")}, Level::Unknown);
+            r.add(Level::Unknown, tr("Unrecognized kernel taint bits (%1)").arg(numbers));
+        }
+        t.note = *s.taint ? tr("Taint value %1. P, O and E are normal with the NVIDIA driver; they only tell kernel developers which code was loaded.").arg(*s.taint)
+                          : tr("The kernel is not tainted.");
         if (t.rows.isEmpty()) t.add({QStringLiteral("—"), tr("none")}, Level::Ok);
         r.tables << t;
     }

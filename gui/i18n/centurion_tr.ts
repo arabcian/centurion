@@ -35645,6 +35645,18 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
             <translation>Bir çekirdek test modülü yüklü</translation>
         </message>
         <message>
+            <source>Userspace used a mutating fwctl debug operation</source>
+            <translation>Kullanıcı alanı, cihaz durumunu değiştiren bir fwctl hata ayıklama işlemi kullandı</translation>
+        </message>
+        <message>
+            <source>Unrecognized kernel taint flags</source>
+            <translation>Tanınmayan çekirdek taint bayrakları</translation>
+        </message>
+        <message>
+            <source>Unrecognized kernel taint bits (%1)</source>
+            <translation>Tanınmayan çekirdek taint bitleri (%1)</translation>
+        </message>
+        <message>
             <source>/proc/sys/kernel/tainted is not readable: the taint flags are not shown.</source>
             <translation>/proc/sys/kernel/tainted okunamıyor: taint bayrakları gösterilmiyor.</translation>
         </message>
@@ -35677,8 +35689,8 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
             <translation>Çekirdek taint işareti %1: %2</translation>
         </message>
         <message>
-            <source>The kernel log of this boot no longer holds the record (it is limited in size), but the kernel remembers it until reboot.</source>
-            <translation>Bu açılışın çekirdek günlüğü artık kaydı tutmuyor (boyutu sınırlıdır), ama çekirdek bunu yeniden başlatılana kadar hatırlar.</translation>
+            <source>The kernel keeps this flag until reboot. The available log has no matching record.</source>
+            <translation>Çekirdek bu bayrağı yeniden başlatılana kadar saklar. Erişilebilen günlükte eşleşen kayıt bulunamadı.</translation>
         </message>
         <message>
             <source>Taint value %1. P, O and E are normal with the NVIDIA driver; they only tell kernel developers which code was loaded.</source>

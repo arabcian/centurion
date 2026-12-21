@@ -422,6 +422,27 @@ int main(int argc, char **argv) {
         CHECK(has(cr::kernel(scanOf("kernel", {}), {1 << 5}), Level::Attention, QStringLiteral("bad memory page")));
         CHECK(cr::kernel(scanOf("kernel", {}), {(1 << 0) | (1 << 12)}).verdict() == Level::Ok);  // NVIDIA: P and O only
         CHECK(has(cr::kernel(scanOf("kernel", {}), {1 << 7}), Level::Review, QStringLiteral("Taint D")));
+        CHECK(has(cr::kernel(warn, {1 << 7}), Level::Review, QStringLiteral("Taint D")));
+        const auto oops = ev("oops", "error", "Kernel oops / bug", "", "Oops: 0000 [#1]");
+        const auto oopsAndTaint = cr::kernel(scanOf("kernel", {oops, oops}), {(1 << 7) | (1 << 4)});
+        CHECK(oopsAndTaint.count(Level::Attention) == 1);
+        CHECK(!has(oopsAndTaint, Level::Review, QStringLiteral("Taint D")));
+        CHECK(has(oopsAndTaint, Level::Review, QStringLiteral("Taint M")));
+        const auto stall = ev("lockup", "critical", "CPU lockup / RCU stall", "", "rcu: INFO: rcu_preempt detected stalls");
+        CHECK(has(cr::kernel(scanOf("kernel", {stall}), {1 << 14}), Level::Review, QStringLiteral("Taint L")));
+        const auto soft = ev("lockup", "critical", "CPU lockup / RCU stall", "", "watchdog: BUG: soft lockup - CPU#3 stuck");
+        CHECK(!has(cr::kernel(scanOf("kernel", {soft}), {1 << 14}), Level::Review, QStringLiteral("Taint L")));
+        const auto bad = ev("oops", "error", "Kernel oops / bug", "", "BUG: Bad page map in process test");
+        const auto badAndTaint = cr::kernel(scanOf("kernel", {bad}), {(1 << 5) | (1 << 7)});
+        CHECK(badAndTaint.count(Level::Attention) == 1);
+        CHECK(has(badAndTaint, Level::Attention, QStringLiteral("bad memory page")));
+        CHECK(has(badAndTaint, Level::Review, QStringLiteral("Taint D")));
+        auto unreadable = scanOf("kernel", {oops});
+        unreadable["components_error"] = QStringLiteral("EPERM");
+        CHECK(has(cr::kernel(unreadable, {1 << 7}), Level::Review, QStringLiteral("Taint D")));
+        const auto unknown = cr::kernel(scanOf("kernel", {}), {(quint64{1} << 63) | (quint64{1} << 20)});
+        CHECK(unknown.verdict() == Level::Unknown);
+        CHECK(has(unknown, Level::Unknown, QStringLiteral("20, 63")));
         // Storage: block I/O errors per disk, a degraded RAID array, failed commands counted by the disk.
         cr::StorageState st;
         st.disks << cr::Disk{"sda", "Samsung SSD 870", 500107862016, 4, false};
