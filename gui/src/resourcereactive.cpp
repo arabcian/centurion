@@ -865,7 +865,7 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
     // Cards are rebuilt when the list of indicators changes and only updated otherwise, so a spin box
     // being edited keeps its focus.
     auto structure = std::make_shared<QString>();
-    const auto refresh = [this, instant, smooth, background, add, cards, cardList, empty, editing, canvas, groupButtons,
+    const auto refresh = [this, page, instant, smooth, background, add, cards, cardList, empty, editing, canvas, groupButtons,
                           clear, structure] {
         const bool granted = access_.granted();
         for (QWidget *w : std::initializer_list<QWidget *>{instant, smooth, background, add, cards, clear}) w->setEnabled(granted);
@@ -1011,7 +1011,9 @@ QWidget *ResourceReactive::page(QWidget *parent, QWidget *header) {
         // one bold and numbered in the order its keys fill.
         canvas->setLampLayout(layout_);
         canvas->setInteractive(granted && !config_.indicators.isEmpty());
-        canvas->setColors(previewColors());
+        // Only while shown: a preview asks for new readings, and each reading changes the page again, so a
+        // hidden page kept the sensors sampling for good. The animation below repaints it once shown.
+        if (page->isVisible()) canvas->setColors(previewColors());
         QHash<int, LampCanvas::Mark> marks;
         QHash<int, int> keyOfLamp;
         for (const auto &cap : caps_)
