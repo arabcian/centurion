@@ -10,6 +10,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   in this section. The Arch `centurion-git` package and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over
   an installed 2.0.0.
 
+### Calibration
+- Sequential calibration batches keep two fifths of their runs for the knobs and values measured least, at the same total
+  number of runs. Strong effects are missed less often (AT-A3); the independent acceptance simulation still fails on one
+  of three machines.
+
+### Distribution detection
+- The GUI and the helper read a carriage return at the very end of `os-release` (no line feed after it) the same way, so
+  both always pick the same distribution family.
+
+### GUI
+- Health → This boot saves the report filter once typing pauses instead of on every key, and says when it cannot be saved.
+- The Autotune report's source, objective, table and score labels follow the interface language (Turkish added).
+
 ### Game scenes and live keyboard effects
 - `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also
   selects a live effect. Returning from a game scene to such a scene failed with "keyboard lighting needs the running

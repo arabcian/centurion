@@ -1,0 +1,63 @@
+# Kalan işler: kararlar ve sonuçlar (21 Aralık 2026)
+
+Temel: `7cef9b2` (`main` = `experimental`). Kabul testleri bulut konteynerinde çalıştı; gerçek cihaz yok.
+
+## AT-A3 — Bağımsız makinede güçlü etki tespiti
+
+- Karar: **Yaz**, ardından **tut ve FAIL olarak kaydet**.
+- Durum: **kodlandı, kabul FAIL**.
+- Neden: geliştirme makinelerindeki (7/19/43) 24 kaçışın yaklaşık yarısında, güçlü etkinin olduğu kontrastta veri
+  yetersizdi (bilgi payı < 0,25). Sıralı ölçümler yalnız hedef kararlarındaki şüpheye göre seçiliyordu.
+- Değişiklik: her sıralı grubun beşte ikisi `model::design()` ile en az ölçülmüş ayar ve değerlere gidiyor
+  (`with_coverage`, `centurion-calibrate.rs`). Toplam ölçüm sayısı, `SEEN_ALPHA`, eşikler, tohumlar, toleranslar ve
+  `sim-baseline.json` değişmedi.
+
+| Test | Önce | Sonra |
+| --- | --- | --- |
+| `seen_independent_holdout` | FAIL (71, 181) | **FAIL** (71) |
+| `seen_test_rates` | geçti | **FAIL**: makine 7'de yanlış alarm 4/42 = 0,095 (sınır 0,05). Test burada durdu, 19 ve 43 koşulmadı. |
+| `sim_regression` | geçti | **FAIL**: realistic `false_seen` 0,095 (baseline 0); gaming regret 0,074 (baseline 0,110; iyileşme, test iki yönlü) |
+| `optimism_sim_regression` | geçti | geçti |
+| `loso_against_loo` | geçti | geçti (oturum sapması 0,10'da LOSO kapsaması 0,72 → 0,71) |
+
+| Bağımsız makine | Tespit önce → sonra (hedef ≥ 0,90) | Gerçekçi yanlış alarm | Saf gürültü yanlış alarm |
+| --- | --- | --- | --- |
+| 71 | 0,859 → 0,886 | 0,028 | 0,016 |
+| 113 | 0,925 → 0,955 | 0,023 | 0,000 |
+| 181 | 0,859 → 0,905 | 0,031 | 0,010 |
+
+Ek ölçüm, testlerin parçası değil: geliştirme makinelerinde makine başına 8 yeni tohum (101–104, 201–204), geçici kopyada
+aynı yöntem. Tespit 0,86 → 0,93, yanlış alarm 8/320 → 5/320, ortalama regret 0,075 → 0,079. Bu, makine 7'deki 4/42'nin
+küçük örneklem etkisi olduğunu düşündürüyor ama sabit testlerin FAIL sonucunu değiştirmiyor.
+
+Kalan: üç kırmızı test ve gerçek donanımda kalibrasyon kabulü.
+
+Ayrı bulgu: `doc_consistency::constants_match_doc` temel SHA `7cef9b2`'de de FAIL (`SEEN_HYST 0.3 not in AUTOTUNE.md`).
+Bu işten kaynaklanmıyor, düzeltilmedi.
+
+## A15-18 — os-release Qt/Rust satır sonu
+
+- Karar: **Yaz**.
+- Durum: **PASS**.
+- Değişiklik: `osReleaseField()` (Qt) CR'yi artık yalnız LF'den önce siliyor, Rust `str::lines()` gibi. Rust kodu
+  değişmedi; iki tarafa da dosya sonunda CR testi eklendi.
+- Sonuç: tohum 18, 20.000 girdi, dört alan: 43 fark → **0 fark**. `ctest -R '^eventinfo$'` ve Rust `distro` testleri geçti.
+
+## A15-16 — Rapor filtresinin kaydı (Health > This Boot)
+
+- Karar: **Yaz**.
+- Durum: **PASS** (offscreen).
+- Değişiklik: filtre her tuşta uygulanıyor; `health/evidenceFocus` son tuştan 400 ms sonra bir kez yazılıyor. Değer aynıysa
+  ve sayfa açılırken yazılmıyor. Kapanışta bekleyen değer yazılıyor. Yazma hatasında durum satırında uyarı çıkıyor; sonraki
+  değişiklik veya kapanış yeniden deniyor. AER örneğinin kaydı aynı.
+- Sonuç: yeni `healthevidence` testi geçti. Aynı test eski sayfa koduyla beş kontrolde kırılıyor.
+
+## A15-21 — Autotune raporu etiketleri
+
+- Karar: **Yaz**.
+- Durum: **PASS** (metin düzeyinde); açık pencerenin ekran görüntüsüyle görsel kontrolü yapılmadı.
+- Değişiklik: rozetler, "unseen", "not set", "was", hedef ve ağırlık adları, tablo başlıkları ve pencerenin sabit İngilizce
+  satırları çeviriye alındı. JSON anahtarları, değerler, helper metinleri ve bilinmeyen kaynak adları aynen kalıyor. Ayrıntı
+  paneli puan satırını artık çevrilen "Scores" metninden değil, hücredeki veri işaretinden tanıyor.
+- Sonuç: `autotunereport` ve `insights` testleri, `translation_tr_test.py` ve `lrelease` geçti. `lupdate` ile değişen üç
+  dosyada çevirisi eksik metin kalmadı.
