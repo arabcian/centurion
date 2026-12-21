@@ -50,7 +50,6 @@ const auto collapsedKey = QStringLiteral("ryzen/smu_telemetry/collapsed_groups")
 const auto legacyHiddenKey = QStringLiteral("smu_telemetry/hidden");
 const auto legacyFoldedKey = QStringLiteral("smu_telemetry/folded");
 constexpr int gap = 8;
-constexpr int fontPx = 13;
 constexpr int rowHeight = 24;
 constexpr int slotsPerTable = 8;
 constexpr int rawWords = 0x994 / 4;
@@ -73,8 +72,8 @@ QString smuSheet() {
     return QStringLiteral(R"(
         QWidget#smuTelemetry QLabel, QWidget#smuTelemetry QCheckBox,
         QWidget#smuTelemetry QToolButton, QWidget#smuTelemetry QPushButton,
-        QWidget#smuTelemetry QTableWidget { font-size: %4px; }
-        QWidget#smuTelemetry QLabel[smuTitle="true"] { font-size: %5px; font-weight: 600; }
+        QWidget#smuTelemetry QTableWidget { font-size: %4pt; }
+        QWidget#smuTelemetry QLabel[smuTitle="true"] { font-size: %4pt; font-weight: 600; }
         QWidget#smuTelemetry QFrame[smuCard="true"] {
             background: %1; border: 1px solid %2; border-radius: 6px;
         }
@@ -82,15 +81,15 @@ QString smuSheet() {
         QWidget#smuTelemetry QToolButton[smuControl="true"] { padding: 0; }
         QWidget#smuTelemetry QTableView { padding: 0; }
         QWidget#smuTelemetry QTableView::item { padding: 0 4px; }
-        QWidget#smuTelemetry QTableView::item:disabled { color: %6; }
-        QWidget#smuTelemetry QHeaderView::section { font-size: %4px; padding: 0 4px; }
+        QWidget#smuTelemetry QTableView::item:disabled { color: %5; }
+        QWidget#smuTelemetry QHeaderView::section { font-size: %4pt; padding: 0 4px; }
         QFrame#smuLiveIndicator { background: %3; border-radius: 3px; }
-    )").arg(theme::BG1, theme::BORDER_SOFT, theme::OK).arg(fontPx).arg(fontPx + 2).arg(theme::MUTED);
+    )").arg(theme::BG1, theme::BORDER_SOFT, theme::OK).arg(theme::typographyPreference().points).arg(theme::MUTED);
 }
 
 QFont numberFont() {
     QFont font = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-    font.setPixelSize(fontPx);
+    font.setPointSize(theme::typographyPreference().points);
     return font;
 }
 
@@ -211,7 +210,7 @@ QTableWidget *table(const QStringList &rows, const QStringList &columns, const Q
     header->setMinimumSectionSize(0);
     header->setSectionResizeMode(QHeaderView::Fixed);
     QFont labelFont = view->font();
-    labelFont.setPixelSize(fontPx);
+    labelFont.setPointSize(theme::typographyPreference().points);
     const QFontMetrics labels(labelFont);
     labelFont.setBold(true);
     const QFontMetrics headings(labelFont);
