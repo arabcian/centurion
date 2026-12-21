@@ -19,6 +19,7 @@ int main(int argc, char **argv) {
     CHECK(t("Ctrl+Space") == QLatin1String("CTRL+space"));
     CHECK(t("Ctrl+,") == QLatin1String("CTRL+comma"));
     CHECK(t("Ctrl+Alt+1, Ctrl+Alt+2") == QLatin1String("CTRL+ALT+1"));  // only the first combination
+    CHECK(t("Meta+Shift+F1") == QLatin1String("SHIFT+LOGO+F1"));       // Copilot + F1
     CHECK(t("").isEmpty());
     CHECK(GlobalShortcuts::idFor("Gaming X3D") == QLatin1String("scene:Gaming X3D"));
 

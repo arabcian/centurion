@@ -1715,7 +1715,100 @@ fn flip_backend() -> Option<FlipBackend> {
     else { None }
 }
 
-/// {"ok":true,"toggles":{key:bool}} — only what this firmware reports.
+// Sub-levels and lights (DSDT of SMCN19WW; offered on that verified firmware only) ------
+//
+//   WMAE 0x001E0200 / 0x001E0300: power sub-level of Balanced / Performance, 0 = the profile's own
+//     limits, 1-5 = another CPU power table (the GPU driver is told to read its limits again too).
+//     The setter selects the table whatever profile runs and does not touch the EC's profile, so it
+//     is only called while GameZone 0x37 reports the matching mode. The capability list carries only
+//     0x001E0000 without get/set bits, so it cannot vouch for these ids.
+//   LENOVO_LIGHTING_METHOD (WMAF): 1 = get(id) -> {state, level}, 2 = set {id, state, level}.
+//     id 0: level 1-3. id 3: state 1 = on, anything else = off (the EC then holds 2).
+//     LenovoLegionToolkit calls them the white keyboard backlight and the lid logo.
+
+const LIGHTING_GUID: &str = "8C5B9127-ECD4-4657-980F-851019F99CA5";
+const LIGHT_KBD: u8 = 0;
+const LIGHT_LOGO: u8 = 3;
+const KEY_LOGO: &str = "panel_logo";
+const KEY_KBD_WHITE: &str = "kbd_white_level";
+const KEY_SUB_LEVEL: &str = "sub_level";
+
+fn mapped_dsdt() -> bool { acpi_fake().is_some() || crate::machine::verified_firmware() }
+
+fn light_path() -> Result<String, String> {
+    if acpi_fake().is_some() { return Ok(format!("{FALLBACK_DEV}.WMAF")); }
+    crate::fan_table::wmi_method_path(LIGHTING_GUID)
+}
+/// (state, level) of one light.
+fn light_get(id: u8) -> Result<(u8, u8), String> {
+    match parse_buf(&acpi_raw_read(&format!("{} 0x0 0x1 0x{id:x}", light_path()?))?)[..] {
+        [state, level, ..] => Ok((state, level)),
+        _ => Err("unexpected reply from the lighting method".into()),
+    }
+}
+fn light_set(id: u8, state: u8, level: u8) -> Result<(), String> {
+    acpi_raw(&format!("{} 0x0 0x2 {{0x{id:02x}, 0x{state:02x}, 0x{level:02x}}}", light_path()?)).map(|_| ())
+}
+fn logo_get() -> Option<bool> {
+    match light_get(LIGHT_LOGO).ok()?.0 { 1 => Some(true), 2 => Some(false), _ => None }
+}
+fn logo_set(on: bool) -> Result<(), String> {
+    if logo_get().is_none() { return Err(format!("{KEY_LOGO}: the firmware reports no such light")); }
+    light_set(LIGHT_LOGO, if on { 1 } else { 2 }, 0)?;
+    if logo_get() == Some(on) { return Ok(()); }
+    record_unsupported(KEY_LOGO);
+    Err("the firmware accepted the request but kept the old state; the switch will not be offered again".into())
+}
+fn kbd_white_get() -> Option<i64> {
+    light_get(LIGHT_KBD).ok().map(|(_, level)| i64::from(level)).filter(|l| (1..=3).contains(l))
+}
+
+/// The running profile and its sub-level feature id (only Balanced and Performance have one).
+fn sub_level_mode() -> Option<(&'static str, u32)> {
+    match wmaa(0x37, 0).ok()? { 2 => Some(("balanced", 0x001E_0200)), 3 => Some(("performance", 0x001E_0300)), _ => None }
+}
+
+fn levels_get(hidden: &[String]) -> serde_json::Map<String, Value> {
+    let mut m = serde_json::Map::new();
+    if !mapped_dsdt() { return m; }
+    // Listed without a value in the other profiles, so the GUI can say why it is off.
+    let sub = sub_level_mode().and_then(|(mode, id)| Some((mode, wmae_get(id).ok().filter(|v| (0..=5).contains(v))?)));
+    m.insert(KEY_SUB_LEVEL.into(), json!({"min": 0, "max": 5, "mode": sub.map(|s| s.0), "value": sub.map(|s| s.1)}));
+    if let Some(v) = kbd_white_get().filter(|_| !hidden.iter().any(|h| h == KEY_KBD_WHITE)) {
+        m.insert(KEY_KBD_WHITE.into(), json!({"min": 1, "max": 3, "value": v}));
+    }
+    m
+}
+
+/// `mode` (sub-level only): the profile the caller chose the level for.
+pub fn level_set(key: &str, value: i64, mode: Option<&str>) -> Value {
+    if !acpi_available() { modprobe_acpi_call(); }
+    if !acpi_available() { return json!({"ok": false, "error": "acpi_call is not loaded"}); }
+    if !mapped_dsdt() || unsupported_keys().iter().any(|k| k == key) {
+        return json!({"ok": false, "error": format!("{key}: not supported by this firmware")});
+    }
+    let r: Result<(), String> = (|| match key {
+        KEY_SUB_LEVEL => {
+            if !(0..=5).contains(&value) { return Err("the sub-level must be 0 to 5".into()); }
+            let (running, id) = sub_level_mode().ok_or("sub-levels exist only in the Balanced and Performance profiles")?;
+            if mode != Some(running) { return Err(format!("the profile is {running} now; nothing was changed")); }
+            wmae_set(id, value)?;
+            match wmae_get(id)? { v if v == value => Ok(()), v => Err(format!("read-back {v} instead of {value}")) }
+        }
+        KEY_KBD_WHITE => {
+            if !(1..=3).contains(&value) { return Err("the level must be 1 to 3".into()); }
+            if kbd_white_get().is_none() { return Err("the firmware reports no such light".into()); }
+            light_set(LIGHT_KBD, 0, value as u8)?;
+            if kbd_white_get() == Some(value) { return Ok(()); }
+            record_unsupported(KEY_KBD_WHITE);
+            Err("the firmware accepted the request but kept the old level; it will not be offered again".into())
+        }
+        _ => Err(format!("unknown level '{key}'")),
+    })();
+    match r { Ok(()) => json!({"ok": true, "key": key, "value": value}), Err(e) => json!({"ok": false, "error": e}) }
+}
+
+/// {"ok":true,"toggles":{key:bool},"levels":{key:{min,max,value}}} — only what this firmware reports.
 /// (Kept under the historical name: the Home tab asks with "wmae_toggle".)
 pub fn wmae_toggles_get() -> Value {
     if !acpi_available() { modprobe_acpi_call(); }
@@ -1735,6 +1828,7 @@ pub fn wmae_toggles_get() -> Value {
         if cap_usable(FEAT_POWER_LED, CAP_GET | CAP_SET) {
             if let Ok(v @ (0 | POWER_LED_SYNC_ON)) = wmae_get(FEAT_POWER_LED) { put(KEY_POWER_LED_SYNC, v != 0); }
         }
+        if mapped_dsdt() { if let Some(on) = logo_get() { put(KEY_LOGO, on); } }
     }
     match flip_backend() {
         Some(FlipBackend::Wmae) if acpi => { if let Ok(v @ (0 | 1)) = wmae_get(0x0003_0000) { put(KEY_FLIP, v == 1); } }
@@ -1742,7 +1836,7 @@ pub fn wmae_toggles_get() -> Value {
         _ => {}
     }
     if !acpi && m.is_empty() { return json!({"ok": false, "error": "acpi_call is not loaded"}); }
-    json!({"ok": true, "toggles": m})
+    json!({"ok": true, "toggles": m, "levels": if acpi { levels_get(&hidden) } else { Default::default() }})
 }
 
 fn wmae_switch(key: &str, id: u32, on: bool) -> Result<(), String> {
@@ -1770,6 +1864,8 @@ pub fn wmae_toggle_set(key: &str, on: bool) -> Value {
         }
     } else if key == KEY_USB_BATTERY {
         usb_battery_set(on)
+    } else if key == KEY_LOGO {
+        if mapped_dsdt() { logo_set(on) } else { Err(format!("{key}: not verified on this firmware")) }
     } else if key == KEY_POWER_LED_SYNC {
         if !cap_usable(FEAT_POWER_LED, CAP_GET | CAP_SET) { Err(format!("{key}: not in this firmware's capability list")) }
         else {
@@ -1835,7 +1931,34 @@ pub fn fw_oc_status() -> Value {
         tunes.insert((*k).into(), json!({"value": cur.round() as i64, "min": min.round() as i64, "max": max.round() as i64}));
     }
     if tunes.is_empty() { return json!({"ok": false, "error": format!("firmware has no CPU OC tunes (WQA6): {}", why.join("; "))}); }
-    json!({"ok": true, "bios_oc_mode": mode, "tunes": tunes, "oc_restored": oc_restored()})
+    let mut out = json!({"ok": true, "bios_oc_mode": mode, "tunes": tunes, "oc_restored": oc_restored()});
+    // Present but null: the firmware answers only on the full-power adapter.
+    if mapped_dsdt() { out["cpu_oc"] = json!(cpu_oc_get()); }
+    out
+}
+
+// CPU overclocking switch, WMAE 0x01080200 (DSDT of SMCN19WW: 0x01080300 and 0x0108FF00 are the same
+// switch). Set: SMI 0x0B on / 0x0C off, handled inside the BIOS. Get: 0x11 on, 0x10 off, 0 without the
+// full-power adapter. What the BIOS does with it beyond this state is not visible in the DSDT.
+const FEAT_CPU_OC: u32 = 0x0108_0200;
+
+fn cpu_oc_get() -> Option<bool> {
+    match wmae_get(FEAT_CPU_OC).ok()? { 0x11 => Some(true), 0x10 => Some(false), _ => None }
+}
+
+/// "verified": false = accepted, but the firmware still reports the old state.
+pub fn set_cpu_oc(on: bool) -> Value {
+    if !acpi_available() { modprobe_acpi_call(); }
+    if !acpi_available() { return json!({"ok": false, "error": "acpi_call is not loaded"}); }
+    if !mapped_dsdt() { return json!({"ok": false, "error": "the CPU overclocking switch is not verified on this firmware"}); }
+    match cpu_oc_get() {
+        None => return json!({"ok": false, "error": "the firmware answers only while the full-power adapter is connected; nothing was changed"}),
+        Some(now) if now == on => return json!({"ok": true, "cpu_oc": on, "changed": false, "verified": true}),
+        Some(_) => {}
+    }
+    if let Err(e) = wmae_set(FEAT_CPU_OC, on as i64) { return json!({"ok": false, "error": e}); }
+    let now = cpu_oc_get();
+    json!({"ok": true, "cpu_oc": now, "changed": true, "verified": now == Some(on)})
 }
 
 /// NVS OCRT on the 16AFR10H: the BIOS sets it to 1 when it restored the CPU OC

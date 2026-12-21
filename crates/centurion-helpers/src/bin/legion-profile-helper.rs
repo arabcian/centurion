@@ -21,6 +21,7 @@
 //!           kbd_backlight          white keyboard backlight (ideapad_laptop's LED
 //!                                  platform::kbd_backlight), 0 .. max_brightness
 //!   stdin:  {"wmae_toggle": "get"} | {"wmae_toggle": "set", "key": k, "on": bool}
+//!           | {"wmae_toggle": "set_level", "key": k, "value": n, "mode": profile the sub-level is for}
 //!           firmware switches, only those the machine reports (see legion_wmi):
 //!           instant_boot_ac, instant_boot_usbpd, fnq_custom, flip_to_start (Lenovo WMAE /
 //!           UEFI FBSWIF), super_key_lock, touchpad_lock, fan_cooling (GameZone), usb_charge_battery (VPC2004),
@@ -400,7 +401,7 @@ fn run() -> Value {
     // Writes wait for a running calibration (it measures under the power context it started with).
     let writes = obj.contains_key("device") || obj.contains_key("profile")
         || obj.get("fan_table").and_then(Value::as_str).is_some_and(|o| o != "get")
-        || obj.get("wmae_toggle").and_then(Value::as_str) == Some("set");
+        || matches!(obj.get("wmae_toggle").and_then(Value::as_str), Some("set" | "set_level"));
     // Cooling and firmware switches need the unlocked GUI (centurion_helpers::unlock): the fan table, a fan
     // target, the firmware toggles, and turning the camera back on (a privacy switch: another program must not
     // undo it). The platform profile, battery charge mode, Fn lock, camera off, USB charging, keyboard backlight
@@ -408,7 +409,7 @@ fn run() -> Value {
     let camera_on = obj.get("device").and_then(Value::as_str) == Some("camera_power")
         && obj.get("value").and_then(Value::as_str) != Some("0");
     let gated = obj.get("fan_table").and_then(Value::as_str).is_some_and(|o| o != "get")
-        || obj.get("wmae_toggle").and_then(Value::as_str) == Some("set")
+        || matches!(obj.get("wmae_toggle").and_then(Value::as_str), Some("set" | "set_level"))
         || obj.get("device").and_then(Value::as_str).is_some_and(|d| fan_index(d).is_some())
         || camera_on;
     if gated { if let Some(r) = centurion_helpers::unlock::refuse(&req) { return r; } }
@@ -434,7 +435,11 @@ fn run() -> Value {
                 (Some(k), Some(on)) => centurion_helpers::legion_wmi::wmae_toggle_set(k, on),
                 _ => json!({"ok": false, "error": "'key' (string) and 'on' (bool) required"}),
             },
-            _ => json!({"ok": false, "error": "'wmae_toggle' must be \"get\" or \"set\""}),
+            Some("set_level") => match (obj.get("key").and_then(Value::as_str), obj.get("value").and_then(Value::as_i64)) {
+                (Some(k), Some(v)) => centurion_helpers::legion_wmi::level_set(k, v, obj.get("mode").and_then(Value::as_str)),
+                _ => json!({"ok": false, "error": "'key' (string) and 'value' (integer) required"}),
+            },
+            _ => json!({"ok": false, "error": "'wmae_toggle' must be \"get\", \"set\" or \"set_level\""}),
         };
     }
     if let Some(op) = obj.get("fan_fullspeed") {

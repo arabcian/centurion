@@ -22,6 +22,7 @@ for part in re.split(r'(?=\bt\(\s*")', body)[1:]:
     key = re.match(r't\(\s*"([^"]+)"', part).group(1)
     found = []
     for m in re.finditer(r'Target::File\("([^"]+)"\)', part): found.append(m.group(1))
+    for m in re.finditer(r'Target::Column\("([^"]+)"', part): found.append(m.group(1))
     for m in re.finditer(r'Target::AnyFile\(&\[([^\]]*)\]\)', part): found += re.findall(pat, m.group(1))
     for m in re.finditer(r'Target::DirtyBytes\s*\{\s*bytes:\s*"([^"]+)",\s*ratio:\s*"([^"]+)"', part): found.append(m.group(1))
     if re.search(r'Target::SchedFeature\(', part): found.append('/sys/kernel/debug/sched/features')

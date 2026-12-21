@@ -46,7 +46,7 @@ set(CENTURION_GUI_SOURCES
     src/theme.cpp        src/theme.h
     src/privileged.cpp   src/privileged.h src/operationevents.h
     src/sysadmin.cpp     src/sysadmin.h
-    src/configpage.cpp   src/configpage.h
+    src/configpage.cpp   src/configpage.h   src/sysctltips.h
     src/pipewireconfig.cpp src/pipewireconfig.h
     src/panelcontrols.cpp src/panelcontrols.h
     src/platformprofile.cpp src/platformprofile.h
@@ -387,6 +387,10 @@ if(CENTURION_BUILD_TESTS)
     target_link_libraries(centurion-kernelparamsmodel-test PRIVATE Qt6::Core)
     target_compile_definitions(centurion-kernelparamsmodel-test PRIVATE QT_NO_KEYWORDS)
     add_test(NAME kernelparamsmodel COMMAND centurion-kernelparamsmodel-test)
+    add_executable(centurion-sysctltips-test tests/sysctltips_test.cpp src/sysctltips.h)
+    target_link_libraries(centurion-sysctltips-test PRIVATE Qt6::Core)
+    target_compile_definitions(centurion-sysctltips-test PRIVATE QT_NO_KEYWORDS)
+    add_test(NAME sysctltips COMMAND centurion-sysctltips-test)
     add_executable(centurion-tur29-ui-test tests/tur29_ui_test.cpp)
     target_link_libraries(centurion-tur29-ui-test PRIVATE Qt6::Widgets)
     target_compile_definitions(centurion-tur29-ui-test PRIVATE QT_NO_KEYWORDS)
