@@ -17,6 +17,7 @@ class QTimer;
 class QPushButton;
 class QScrollArea;
 class QFrame;
+class QFutureWatcherBase;
 class QResizeEvent;
 class QHideEvent;
 
@@ -24,6 +25,7 @@ class OverviewPage : public QWidget {
     Q_OBJECT
 public:
     explicit OverviewPage(QWidget *parent = nullptr);
+    ~OverviewPage() override;
     void setKernelAvailable(bool available);
     void refresh();          // coalesce refresh requests while the helper is running
     void scheduleRefresh();  // a kernel fault arrived: refresh once the burst is over
@@ -45,7 +47,9 @@ protected:
     void resizeEvent(QResizeEvent *e) override;
 
 private:
-    void requestCards(const QJsonObject &req);
+    void startRefresh();
+    void finishRefresh();
+    void requestCards(quint64 generation, const QJsonObject &req, const QString &coverage);
     void onReply(const QJsonObject &r);
     void updateCards();
     void markReviewed(QJsonObject card);
@@ -84,5 +88,9 @@ private:
     QTimer *debounce_;
     QJsonArray shown_;  // reviewed cards shared with the tray and D-Bus
     int worst_ = -1;
+    quint64 requestedRefresh_ = 0, activeRefresh_ = 0;
+    QFutureWatcherBase *discovery_ = nullptr;
+    std::unique_ptr<QObject> helperContext_;
+    bool foregroundRefresh_ = false;
     bool busy_ = false, refreshPending_ = false, reporting_ = false;
 };

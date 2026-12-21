@@ -22,6 +22,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
+#include <QFutureWatcher>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QJsonDocument>
@@ -39,11 +40,13 @@
 #include <QTimer>
 #include <QToolButton>
 #include <QPointer>
+#include <QPromise>
 #include <QThreadPool>
 #include <QVBoxLayout>
 
 #include <memory>
 #include <optional>
+#include <utility>
 
 static bool overviewGpuPresent() {
 #ifdef CENTURION_HOME_TEST
@@ -54,13 +57,13 @@ static bool overviewGpuPresent() {
 #endif
 }
 
-static void runOverview(const QJsonObject &req, OverviewPage *page, userhelper::Callback reply) {
+static void runOverview(const QJsonObject &req, QObject *context, userhelper::Callback reply) {
 #ifdef CENTURION_HOME_TEST
-    Q_UNUSED(page);
+    Q_UNUSED(context);
     extern std::function<void(QJsonObject, userhelper::Callback)> testOverviewHelper;
     testOverviewHelper(req, std::move(reply));
 #else
-    userhelper::run(req, page, std::move(reply));
+    userhelper::run(req, context, std::move(reply));
 #endif
 }
 
@@ -69,6 +72,11 @@ namespace {
 // The levels of overview.rs.
 enum { kNoData = -1, kOk = 0, kWatch = 1, kAttention = 2 };
 constexpr int DEBOUNCE_MS = 3000;  // a burst of kernel faults is one refresh
+
+struct OverviewInputs {
+    QJsonObject request;
+    QString coverage;
+};
 
 QSettings guiSettings() {
     return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"), QSettings::IniFormat);
@@ -303,6 +311,10 @@ OverviewPage::OverviewPage(QWidget *parent) : QWidget(parent) {
     counts_->setText(tr("Results will appear when the first check completes."));
 }
 
+OverviewPage::~OverviewPage() {
+    if (discovery_) discovery_->cancel();
+}
+
 void OverviewPage::showEvent(QShowEvent *e) {
     QWidget::showEvent(e);
     if (!sensorContext_) sensorContext_ = std::make_unique<QObject>();
@@ -317,6 +329,13 @@ void OverviewPage::hideEvent(QHideEvent *e) {
     sensorPending_ = false;
     lastCpuReading_.reset();
     sensorStatus_->clear();
+    // A visible check belongs to this visit. Requests made while hidden
+    // still refresh the tray and Home badge.
+    if (busy_ && foregroundRefresh_) {
+        ++requestedRefresh_;
+        if (discovery_) discovery_->cancel();
+        else if (helperContext_) finishRefresh();
+    }
 }
 
 void OverviewPage::scheduleRefresh() { if (!debounce_->isActive()) debounce_->start(); }
@@ -342,24 +361,43 @@ void OverviewPage::layoutCards() {
 QJsonArray OverviewPage::cards() const { return shown_; }
 
 void OverviewPage::refresh() {
+    ++requestedRefresh_;
+    debounce_->stop();
     if (busy_) {
         refreshPending_ = true;
+        if (discovery_) discovery_->cancel();
         return;
     }
-    debounce_->stop();
-    refreshButton_->setEnabled(false);
+    startRefresh();
+}
+
+void OverviewPage::startRefresh() {
+    activeRefresh_ = requestedRefresh_;
+    foregroundRefresh_ = isVisible();
     busy_ = true;
-    // This also serves the tray and Home badge while hidden. Keep the
-    // entire discovery + helper sequence under the same busy flag.
-    QPointer<OverviewPage> self(this);
+    refreshButton_->setEnabled(false);
+    auto *watcher = new QFutureWatcher<OverviewInputs>(this);
+    discovery_ = watcher;
+    connect(watcher, &QFutureWatcher<OverviewInputs>::finished, this, [this, watcher, generation = activeRefresh_] {
+        discovery_ = nullptr;
+        watcher->deleteLater();
+        if (watcher->isCanceled() || generation != requestedRefresh_) {
+            finishRefresh();
+            return;
+        }
+        const OverviewInputs inputs = watcher->result();
+        requestCards(generation, inputs.request, inputs.coverage);
+    });
+
     const QJsonObject monitor = monitorstatus::toJson();
-    QThreadPool::globalInstance()->start([self, monitor] {
-        if (self.isNull()) return;
-        // Features 5 and 47: what the checks can cover, and what changed since the last check.
-        const QString coverage = healthcenter::overviewLine(healthcenter::overviewSources(monitor));
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, coverage] {
-            if (self) self->coverage_->setText(coverage);
-        }, Qt::QueuedConnection);
+    auto result = std::make_shared<QPromise<OverviewInputs>>();
+    result->start();
+    watcher->setFuture(result->future());
+    QThreadPool::globalInstance()->start([monitor, result] {
+        if (result->isCanceled()) {
+            result->finish();
+            return;
+        }
         QSettings st = guiSettings();
         QJsonArray dirs;
         // The same folders the Backup page uses; the system image is not read from "/".
@@ -376,23 +414,33 @@ void OverviewPage::refresh() {
                               {QStringLiteral("backup_dirs"), dirs},
                               {QStringLiteral("kernel_seen"), st.value(QStringLiteral("health/seen_ms"), 0).toLongLong() / 1000},
                               {QStringLiteral("unclean_seen"), st.value(QStringLiteral("health/unclean_seen"), 0).toLongLong()}};
-        QMetaObject::invokeMethod(QCoreApplication::instance(), [self, req] {
-            if (self) self->requestCards(req);
-        }, Qt::QueuedConnection);
+        // Keep the coverage text and helper inputs in the same generation.
+        if (!result->isCanceled())
+            result->addResult(OverviewInputs{req, healthcenter::overviewLine(healthcenter::overviewSources(monitor))});
+        result->finish();
     });
 }
 
-void OverviewPage::requestCards(const QJsonObject &req) {
-    runOverview(req, this, [this](const QJsonObject &r) {
-        QPointer<OverviewPage> self(this);
-        onReply(r); // worstChanged may re-enter refresh() or destroy this page
-        if (!self) return;
-        busy_ = false;
-        refreshButton_->setEnabled(true);
-        if (refreshPending_) {
-            refreshPending_ = false;
-            refresh();
+void OverviewPage::finishRefresh() {
+    helperContext_.reset();
+    if (std::exchange(refreshPending_, false)) {
+        startRefresh();
+        return;
+    }
+    busy_ = false;
+    refreshButton_->setEnabled(true);
+}
+
+void OverviewPage::requestCards(quint64 generation, const QJsonObject &req, const QString &coverage) {
+    helperContext_ = std::make_unique<QObject>();
+    runOverview(req, helperContext_.get(), [self = QPointer<OverviewPage>(this), generation, coverage](const QJsonObject &r) {
+        if (!self || !self->busy_ || self->activeRefresh_ != generation) return;
+        if (generation == self->requestedRefresh_) {
+            self->coverage_->setText(coverage);
+            self->onReply(r);
         }
+        // worstChanged may hide or destroy the page, or request another refresh.
+        if (self && self->busy_ && self->activeRefresh_ == generation) self->finishRefresh();
     });
 }
 

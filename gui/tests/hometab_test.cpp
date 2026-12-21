@@ -191,14 +191,19 @@ static void overviewTest() {
         reply = std::move(cb);
     };
     page.refresh();
-    for (int i = 0; i < 20; ++i) page.refresh();
     until([&] { return bool(reply); });
     CHECK(responsive && scans == 1 && helpers == 1);
+    for (int i = 0; i < 20; ++i) page.refresh();
     QJsonArray cards{QJsonObject{{"id", "disk"}, {"level", 0}, {"disks", 1}}};
     std::exchange(reply, {})({{"ok", true}, {"cards", cards}});
+    CHECK(page.cards().isEmpty());
     until([&] { return bool(reply); });
-    CHECK(scans == 2 && helpers == 2 && page.cards() == cards);
-    std::exchange(reply, {})({{"ok", false}, {"error", "fixture"}});
+    CHECK(scans == 2 && helpers == 2);
+    std::exchange(reply, {})({{"ok", true}, {"cards", cards}});
+    CHECK(page.cards() == cards);
+    page.refresh();
+    until([&] { return bool(reply); });
+    std::exchange(reply, {})({{"ok", false}, {"error", "helper timed out"}});
     CHECK(page.cards() == cards);
     // HC-UI-03: a failed reading keeps the previous cards, and each of them says so; a good one clears it.
     const auto staleNotes = [&page] {
@@ -238,7 +243,30 @@ static void overviewTest() {
     page.setKernelAvailable(true);
     CHECK(grid->count() == 0 && page.cards() == cards && page.worst() == 2);
     filter->setCurrentIndex(0);
-    CHECK(grid->count() == 3 && scans == 6 && helpers == 6);
+    CHECK(grid->count() == 3 && scans == 7 && helpers == 7);
+
+    // A reply from an earlier visit cannot alter the cards or finish a newer check.
+    page.show();
+    until([&] { return bool(reply); });
+    auto late = std::exchange(reply, {});
+    page.hide();
+    page.show();
+    until([&] { return bool(reply); });
+    const QJsonArray different{QJsonObject{{"id", "disk"}, {"level", 0}, {"disks", 2}}};
+    late({{"ok", true}, {"cards", different}});
+    CHECK(page.cards() == cards);
+    std::exchange(reply, {})({{"ok", true}, {"cards", different}});
+    CHECK(page.cards() == different && scans == 9 && helpers == 9);
+    page.hide();
+
+    {
+        OverviewPage gone;
+        gone.refresh();
+        until([&] { return bool(reply); });
+    }
+    std::exchange(reply, {})({{"ok", true}, {"cards", different}});
+    CHECK(scans == 10 && helpers == 10);
+
     auto *pool = QThreadPool::globalInstance();
     pool->setMaxThreadCount(1);
     QSemaphore started, release;
@@ -251,7 +279,7 @@ static void overviewTest() {
     release.release();
     CHECK(pool->waitForDone(3000));
     QApplication::processEvents();
-    CHECK(scans == 6 && helpers == 6);
+    CHECK(scans == 10 && helpers == 10);
     testOverviewHelper = {};
     testOverviewGpu = {};
 }
