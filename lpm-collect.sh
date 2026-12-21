@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # lpm-collect — hardware and kernel interface discovery for Centurion.
-# Writes lpm-<product>.tar.gz without changing kernel settings or loading modules.
+# Writes lpm-hardware.tar.gz (or lpm-tuning.tar.gz) without changing kernel settings or loading modules.
 set -u
 export LC_ALL=C
 umask 077
@@ -23,7 +23,9 @@ Collects kernel, firmware and D-Bus interface discovery data.
   -o DIR        Output directory (default: current directory)
   --tuning-only Collect only tuning settings, memory, I/O and network counters
   --gpu-active  Query NVIDIA directly, which can wake the GPU
-Run as root to also dump the raw ACPI (BIOS) tables, dmidecode and already-exposed MSRs.
+Run as root to include locally disassembled, filtered ACPI methods and exposed MSRs.
+Requires python3; iasl (ACPICA) is optional. Never exports raw firmware.
+Best-effort privacy filtering: inspect the archive before sharing.
 EOF
 }
 while (( $# )); do
@@ -44,12 +46,13 @@ fi
 
 rd() { timeout -k 1 2 head -c 4096 -- "$1" 2>/dev/null; }
 have() { command -v "$1" >/dev/null 2>&1; }
+have python3 || { echo "python3 is required for privacy filtering" >&2; exit 1; }
 hdr() { printf '\n===== %s\n' "$*"; }
 # run CMD... : prints the command, then its output; notes a missing tool instead of failing
 run() {
     hdr "$*"
     if have "$1"; then
-        timeout -k 1 20 "$@" 2>&1 || printf '(exit %s)\n' "$?"
+        timeout -k 1 20 "$@" 2>/dev/null || printf '(exit %s)\n' "$?"
     else
         echo "($1 not installed)"
     fi
@@ -60,7 +63,7 @@ tree() {
     hdr "$1"
     find -H "$1" -maxdepth "${2:-3}" -type f -readable -print0 2>/dev/null | sort -z | while IFS= read -r -d '' f; do
         case ${f,,} in */uevent|*/modalias|*/power/*|*/subsystem/*|*/driver/*|*/firmware_node/*|*/config|*/rom|*/resource*|*/eeprom|*/edid|*/data|*/vpd|*/reset|*/remove|*/rescan|*/trace_pipe*|*/sched/debug|*/tables/*|*/dynamic/*|*password*|*serial*|*uuid*|*asset_tag*|*/subsysnqn|*/wwid|*/nguid|*/eui) continue ;; esac
-        case $f in */current_value|*/default_value) interface_status "$f" || continue ;; esac
+        interface_status "$f" || continue
         v=$(rd "$f" | head -c 2000 | tr '\0' ' ')
         printf '%s: %s\n' "$f" "${v//$'\n'/ | }"
     done
@@ -70,7 +73,7 @@ msr() {
     local c=$1; shift
     have rdmsr || { echo "(rdmsr not installed: msr-tools)"; return; }
     [[ -r /dev/cpu/$c/msr ]] || { echo "(/dev/cpu/$c/msr unavailable; no module loaded by collector)"; return; }
-    for r in "$@"; do printf 'cpu%s %s = %s\n' "$c" "$r" "$(timeout 2 rdmsr -p "$c" -0 "$r" 2>&1)"; done
+    for r in "$@"; do printf 'cpu%s %s = %s\n' "$c" "$r" "$(timeout 2 rdmsr -p "$c" -0 "$r" 2>/dev/null)"; done
 }
 
 # Preserve one record per line, including for multi-line enum values.
@@ -117,7 +120,7 @@ interface_status() {
             case $(rd "${1%/*}/type") in integer|enumeration) return 0 ;; *) return 1 ;; esac ;;
     esac
     case ${1##*/} in
-        modalias|hid|uid|adr|path|status|notify_id|setable|instance_count|object_id|guid|\
+        modalias|hid|adr|path|status|notify_id|setable|instance_count|object_id|guid|\
         type|display_name|display_name_language_code|possible_values|min_value|max_value|scalar_increment|\
         requires_reboot|is_read_only|name|profile|choices|platform_profile|platform_profile_choices|\
         power_state|control|runtime_status|autosuspend_delay_ms|wakeup|\
@@ -133,16 +136,15 @@ interface_status() {
         trip_point_[0-9]*_type|trip_point_[0-9]*_temp|trip_point_[0-9]*_hyst|\
         pwm[0-9]*_enable|bogomips|hw_sector_size|logical_block_size|physical_block_size|scheduler|\
         rotational|nr_requests|read_ahead_kb|write_cache|nomerges|rq_affinity|discard_granularity|\
-        lockdown|allow_writes) return 0 ;;
+        lockdown|allow_writes|version|smu_version|smu_fw_version|pm_table_version|highest_perf|lowest_perf|nominal_perf|lowest_nonlinear_perf|base_frequency|scaling_cur_freq|amd_pstate_prefcore_ranking|temp[0-9]*_input|fan[0-9]*_input|pwm[0-9]*|capacity|cycle_count|energy_full|energy_full_design|energy_now|power_now|voltage_now|current_now|manufacturer|model_name|technology|online) return 0 ;;
         *) return 1 ;;
     esac
 }
 
 interface_inventory() {
-    local depth=$1 root=$2 read_values=${3:-1} mode owner group file status value
+    local depth=$1 root=$2 read_values=${3:-1} mode file status value
     [[ -e $root ]] || return 0
-    while IFS= read -r -d '' mode && IFS= read -r -d '' owner &&
-          IFS= read -r -d '' group && IFS= read -r -d '' file; do
+    while IFS= read -r -d '' mode && IFS= read -r -d '' file; do
         if (( IF_COUNT >= IF_LIMIT )); then
             IF_TRUNCATED=1
             break
@@ -158,9 +160,9 @@ interface_inventory() {
                 value=
             fi
         fi
-        tsv "$file" "$mode" "$owner" "$group" "$status" "$value"
+        tsv "$file" "$mode" "-" "-" "$status" "$value"
         (( IF_COUNT+=1 ))
-    done < <(find -H "$root" -xdev -maxdepth "$depth" -type f -printf '%m\0%u\0%g\0%p\0' 2>/dev/null)
+    done < <(find -H "$root" -xdev -maxdepth "$depth" -type f -printf '%m\0%p\0' 2>/dev/null)
 }
 
 describe_device() {
@@ -226,7 +228,7 @@ discover_interfaces() {
         for path in /proc/acpi/call /dev/cpu/*/msr /dev/hidraw* /dev/i2c-* /dev/port /dev/mem \
                     /dev/dri/card* /dev/dri/renderD* /dev/nvidia* /dev/rfkill; do
             [[ -e $path ]] || continue
-            stat -Lc $'%n\t%a\t%U\t%G' -- "$path"
+            stat -Lc $'%n\t%a\t-\t-' -- "$path"
         done
     } > "$D/device-nodes.tsv"
     printf 'interface_records=%s\ninterface_limit=%s\ninterface_limit_reached=%s\n' \
@@ -241,8 +243,33 @@ dbus_interfaces() {
     while (( $# )); do
         service=$1 object=$2
         shift 2
-        run busctl "$scope" --no-pager --auto-start=no --allow-interactive-authorization=no --timeout=2 \
-            call "$service" "$object" org.freedesktop.DBus.Introspectable Introspect
+        hdr "$service $object"
+        if have busctl; then
+            # Export only API names/signatures, not XML annotations, child nodes,
+            # property values or service error messages.
+            timeout -k 1 4 busctl "$scope" --json=short --no-pager --auto-start=no --allow-interactive-authorization=no --timeout=2 \
+                call "$service" "$object" org.freedesktop.DBus.Introspectable Introspect 2>/dev/null |
+                python3 -c '
+import json,re,sys,xml.etree.ElementTree as ET
+try:
+    xml=json.load(sys.stdin)["data"]
+    if isinstance(xml,list) and len(xml)==1: xml=xml[0]
+    if not isinstance(xml,str) or len(xml)>1048576: raise ValueError()
+    root=ET.fromstring(xml)
+    for interface in root.findall("interface"):
+        name=interface.get("name","")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]*",name): continue
+        for member in interface:
+            if member.tag not in ("method","signal","property"): continue
+            member_name=member.get("name","")
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",member_name): continue
+            fields=[member.get("type","")] if member.tag=="property" else [a.get("type","") for a in member.findall("arg")]
+            if all(re.fullmatch(r"[ybnqiuxtdhsogav(){}]+",x) for x in fields):
+                print(name, member.tag, member_name, " ".join(fields))
+except (ValueError,KeyError,TypeError,ET.ParseError):
+    print("(API schema unavailable)")
+'
+        fi
     done
 }
 
@@ -331,7 +358,7 @@ collect_tuning() {
         hdr 'VM counters since boot'
         awk '/^(pswpin|pswpout|pgmajfault|oom_kill|compact_stall|compact_fail|allocstall_normal|workingset_refault_file) /' /proc/vmstat
         run zramctl --bytes --output ALGORITHM,DISKSIZE,DATA,COMPR,TOTAL,STREAMS
-        run lsblk -o KNAME,TYPE,SIZE,ROTA,SCHED,FSTYPE
+        run lsblk -d -o KNAME,TYPE,SIZE,ROTA,SCHED,FSTYPE
     } > "$D/tuning-system.txt"
     {
         hdr 'per-CPU softnet counters (hex, first three columns: processed, dropped, time_squeeze)'
@@ -342,11 +369,11 @@ collect_tuning() {
             (( n++ < 8 )) || { echo '(interface limit reached)'; break; }
             nic=$(basename -- "$d")
             [[ $nic =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] || continue
-            hdr "$nic driver=$(link_name "$d/device/driver")"
+            hdr "nic$((n-1)) driver=$(link_name "$d/device/driver")"
             if have ethtool; then
                 for q in -k -l -g; do
-                    hdr "ethtool $q $nic"
-                    timeout -k 1 3 ethtool "$q" "$nic" 2>&1 | head -c 8192
+                    hdr "ethtool $q nic$((n-1))"
+                    timeout -k 1 3 ethtool "$q" "$nic" 2>/dev/null | sed "s/^Features for .*/Features:/" | head -c 8192
                     rc=${PIPESTATUS[0]}
                     (( rc == 0 )) || printf '(exit %s)\n' "$rc"
                 done
@@ -370,10 +397,7 @@ ROOT=0; [[ $EUID -eq 0 ]] && ROOT=1
 if (( TUNING_ONLY )); then
     NAME=lpm-tuning
 else
-    PRODUCT=$(rd /sys/class/dmi/id/product_name | tr -c 'A-Za-z0-9._\n-' '_' | tr -d '\n')
-    VERSION=$(rd /sys/class/dmi/id/product_version | tr -c 'A-Za-z0-9._\n-' '_' | tr -d '\n')
-    NAME="lpm-${VERSION:-${PRODUCT:-unknown}}"
-    [[ $VERSION == *[Ss]ystem* || -z $VERSION ]] && NAME="lpm-${PRODUCT:-unknown}"
+    NAME=lpm-hardware
 fi
 WORK=$(mktemp -d) || exit 1
 D="$WORK/$NAME"
@@ -391,28 +415,23 @@ discover_interfaces
 {
     dbus_interfaces --system \
         org.freedesktop.UPower /org/freedesktop/UPower \
-        org.freedesktop.login1 /org/freedesktop/login1 \
         org.freedesktop.PowerProfiles /org/freedesktop/PowerProfiles \
         net.hadess.PowerProfiles /net/hadess/PowerProfiles \
         org.freedesktop.UPower.PowerProfiles /org/freedesktop/UPower/PowerProfiles
-    if (( !ROOT )); then
-        dbus_interfaces --user \
-            org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop \
-            org.kde.KWin /KWin org.kde.KWin /ColorCorrect \
-            com.feralinteractive.GameMode /com/feralinteractive/GameMode
-    fi
+
 } > "$D/dbus-interfaces.txt"
 cat > "$D/README.txt" <<'EOF'
 Centurion interface discovery archive
 
-interfaces.tsv     Kernel interfaces, mode/owner/group, and selected text values.
+interfaces.tsv     Kernel interfaces, mode and selected text values; owner/group omitted (-).
 devices.tsv        Device paths, resolved paths, bus/class, driver, module and modalias.
 device-nodes.tsv   Existing character-device and bridge endpoints, without opening them.
-hid-report-descriptors.tsv  HID report layouts exported by the kernel, as hex.
-dbus-interfaces.txt  Introspection replies for known session and system objects.
+hid-report-descriptors.tsv  HID report descriptor sizes only (no raw bytes).
+dbus-interfaces.txt  Introspection for selected system services.
 driver-interfaces.txt  Module versions, aliases and parameter descriptions.
 acpi-tables.tsv    Loaded ACPI table names and sizes.
-acpi/              Raw ACPI (BIOS) tables, all of them, when collected as root.
+acpi/              Filtered DSDT/SSDT ASL for inspection, not executable firmware.
+privacy.txt        Filtering status and limitations; no raw ACPI or SMBIOS bytes.
 collection.txt     Interface scan counts and the record limit.
 
 The TSV fields are tab-separated. Backslashes and embedded newlines, tabs and
@@ -429,19 +448,10 @@ EOF
     done
 } > "$D/acpi-tables.tsv"
 {
-    tsv device_path status descriptor_hex
+    tsv device_path descriptor_bytes
     for path in /sys/bus/hid/devices/*; do
-        descriptor="$path/report_descriptor"
-        [[ -e $descriptor ]] || continue
-        if hex=$(timeout 2 od -An -v -N 4097 -tx1 -- "$descriptor" 2>/dev/null | tr -d ' \n'; exit "${PIPESTATUS[0]}"); then
-            if (( ${#hex} > 8192 )); then
-                tsv "$path" truncated "${hex:0:8192}"
-            else
-                tsv "$path" read "$hex"
-            fi
-        else
-            tsv "$path" unavailable ''
-        fi
+        [[ -e $path/report_descriptor ]] || continue
+        tsv "$path" "$(stat -c %s -- "$path/report_descriptor" 2>/dev/null)"
     done
 } > "$D/hid-report-descriptors.tsv"
 {
@@ -457,7 +467,7 @@ EOF
             hdr "$module"
             for field in version alias parm; do
                 printf '[%s]\n' "$field"
-                timeout 2 modinfo -F "$field" "$module" 2>&1 || break
+                timeout 2 modinfo -F "$field" "$module" 2>/dev/null || break
             done
         done
     else
@@ -467,25 +477,25 @@ EOF
 
 # ── kernel ──────────────────────────────────────────────────────────────────
 {
-    hdr uname; uname -srvmo
-    hdr "selected kernel boot parameters"
-    rd /proc/cmdline | awk '{ for (i=1; i<=NF; i++)
-        if ($i ~ /^(amd_pstate|intel_pstate|cpufreq.default_governor|processor.max_cstate|intel_idle.max_cstate|mem_sleep_default|acpi_osi|acpi_backlight|pcie_aspm|iommu|amd_iommu|intel_iommu|nvidia_drm.modeset)(=|$)/) print $i }'
-    hdr os-release; rd /etc/os-release
+    hdr uname; uname -srm
+    hdr os-release; rd /etc/os-release | grep -E '^(ID|ID_LIKE|VERSION_ID|NAME)='
     hdr /proc/sys/kernel/tainted; rd /proc/sys/kernel/tainted
     hdr scheduler
     rd /sys/kernel/debug/sched/features 2>/dev/null
     ls /sys/kernel/sched_ext 2>/dev/null && tree /sys/kernel/sched_ext 1
-    for k in /proc/sys/kernel/sched_*; do [[ -f $k ]] && echo "$k: $(rd "$k")"; done
+    for k in /proc/sys/kernel/sched_*; do
+        [[ -f $k ]] || continue
+        value=$(rd "$k"); [[ $value =~ ^[0-9[:space:]-]+$ ]] && echo "$k: $value"
+    done
     # debugfs tunables (needs root): base_slice_ns, llc_balancing/* (cache-aware scheduling), ...
     tree /sys/kernel/debug/sched 2
     # resctrl: L3 cache / memory-bandwidth allocation and monitoring (cat_l3, mba, cqm_mbm_* CPU flags).
     # Not mounted by default: when it is not, only the mount state is shown.
-    hdr "resctrl mount"; grep -E ' resctrl ' /proc/mounts || echo "(not mounted: mount -t resctrl resctrl /sys/fs/resctrl)"
+    hdr "resctrl mount"; [[ -d /sys/fs/resctrl/info ]] && echo mounted || echo not-mounted
     [[ -d /sys/fs/resctrl/info ]] && tree /sys/fs/resctrl/info 3
     hdr "kernel config (selected)"
     { zcat /proc/config.gz 2>/dev/null || cat "/boot/config-$(uname -r)" 2>/dev/null; } |
-        grep -E '^(# )?CONFIG_([A-Z0-9_]*)(AMD|INTEL|X86_|PSTATE|CPU_FREQ|CPU_IDLE|HZ|PREEMPT|SCHED|LENOVO|IDEAPAD|ACPI|WMI|THINKPAD|HWMON|RAPL|POWERCAP|NTSYNC|DRM|TYPEC|THERMAL|NVME|HID|I2C|BACKLIGHT|SECURITY_LOCKDOWN|PCIE_BWCTRL|MITIGATION|RESCTRL|F2FS|ZRAM|ZSWAP|BLK_WBT|IOSCHED|TCP_CONG|NET_SCH|PSI|LRU_GEN|TRANSPARENT_HUGEPAGE)'
+        grep -E '^(# )?CONFIG_([A-Z0-9_]*)(AMD|INTEL|X86_|PSTATE|CPU_FREQ|CPU_IDLE|HZ|PREEMPT|SCHED|LENOVO|IDEAPAD|ACPI|WMI|THINKPAD|HWMON|RAPL|POWERCAP|NTSYNC|DRM|TYPEC|THERMAL|NVME|HID|I2C|BACKLIGHT|SECURITY_LOCKDOWN|PCIE_BWCTRL|MITIGATION|RESCTRL|F2FS|ZRAM|ZSWAP|BLK_WBT|IOSCHED|TCP_CONG|NET_SCH|PSI|LRU_GEN|TRANSPARENT_HUGEPAGE)' | grep -E '^(# CONFIG_[A-Z0-9_]+ is not set|CONFIG_[A-Z0-9_]+=(y|m|n|[0-9]+|0x[0-9a-fA-F]+))$'
     run lsmod
 } > "$D/kernel.txt"
 
@@ -493,7 +503,7 @@ EOF
 {
     run lscpu
     run lscpu -e
-    hdr "/proc/cpuinfo (cpu0)"; awk '/^$/{exit} {print}' /proc/cpuinfo
+    hdr "/proc/cpuinfo (cpu0)"; awk '/^$/{exit} /^(vendor_id|cpu family|model[[:space:]]*:|model name|stepping|microcode|cpu MHz|cache size|flags|bugs|bogomips|address sizes|cpu cores|siblings)[[:space:]]*:*/ {print}' /proc/cpuinfo
     hdr microcode; grep -m1 microcode /proc/cpuinfo; tree /sys/devices/system/cpu/cpu0/microcode 1
     tree /sys/devices/system/cpu/cpufreq 2
     tree /sys/devices/system/cpu/cpuidle 1
@@ -521,7 +531,7 @@ EOF
         for p in /sys/bus/platform/drivers/amd_x3d_vcache /sys/bus/platform/drivers/amd_pmf \
                  /sys/bus/platform/drivers/amd_pmc /sys/bus/platform/drivers/amd_hsmp \
                  /sys/bus/platform/drivers/amd-pmc; do
-            [[ -d $p ]] && { hdr "$p"; ls -l "$p"; for dev in "$p"/*:*/ "$p"/AMDI*/; do [[ -d $dev ]] && tree "$dev" 1; done; }
+            [[ -d $p ]] && { hdr "$p"; ls "$p"; for dev in "$p"/*:*/ "$p"/AMDI*/; do [[ -d $dev ]] && tree "$dev" 1; done; }
         done
         tree /sys/devices/platform/hsmp 2
         tree /sys/kernel/debug/amd_pmc 1
@@ -577,27 +587,29 @@ EOF
 {
     for h in /sys/class/hwmon/hwmon*; do
         hdr "$h ($(rd "$h/name")) -> $(readlink -f "$h/device" 2>/dev/null)"
-        for f in "$h"/*; do [[ -f $f && -r $f ]] && printf '%s: %s\n' "${f##*/}" "$(rd "$f" | tr '\n' ' ')"; done
+        for f in "$h"/*; do [[ -f $f && -r $f ]] && interface_status "$f" && printf '%s: %s\n' "${f##*/}" "$(rd "$f" | tr '\n' ' ')"; done
     done
-    run sensors
     tree /sys/class/thermal 2
 } > "$D/hwmon.txt"
 
 {
     run lspci -nnk
-    run lspci -vvv -nn
     run lsusb
     run lsusb -t
     hdr hidraw
-    for h in /sys/class/hidraw/hidraw*; do echo "${h##*/}: $(grep -E 'HID_ID|HID_NAME|HID_PHYS' "$h/device/uevent" 2>/dev/null | tr '\n' ' ')"; done
+    for h in /sys/class/hidraw/hidraw*; do echo "${h##*/}: $(grep -E '^HID_ID=' "$h/device/uevent" 2>/dev/null | tr '\n' ' ')"; done
 } > "$D/lspci.txt"
 
 {
     for p in /sys/class/power_supply/*; do tree "$p" 1; done
-    run upower -d
 } > "$D/charge.txt"
 
-tree /sys/class/dmi/id 1 > "$D/dmi.txt"
+{
+    for field in sys_vendor product_name product_version product_family product_sku board_vendor board_name board_version bios_vendor bios_version bios_date bios_release ec_firmware_release chassis_vendor chassis_type; do
+        value=$(rd "/sys/class/dmi/id/$field") || continue
+        printf '%s: %s\n' "$field" "$value"
+    done
+} > "$D/dmi.txt"
 
 {
     for p in /sys/bus/wmi/devices/*; do tree "$p" 1; done
@@ -617,36 +629,19 @@ tree /sys/class/dmi/id 1 > "$D/dmi.txt"
             [[ -r $dev/$f || -r $c/$f ]] && printf '%s:\n%s\n' "$f" "$(rd "$dev/$f" || rd "$c/$f")"
         done
     done
-    if (( GPU_ACTIVE )); then run nvidia-smi -q; fi
-    tree /proc/driver/nvidia 2
+    if (( GPU_ACTIVE )); then
+        run nvidia-smi --query-gpu=name,pci.bus_id,driver_version,vbios_version,memory.total,power.limit,power.default_limit,power.min_limit,power.max_limit,clocks.max.graphics,clocks.max.memory --format=csv,noheader
+    fi
 } > "$D/gpu.txt"
 
 {
-    run lsblk -o NAME,MODEL,SIZE,TRAN,ROTA,SCHED,FSTYPE
+    run lsblk -d -o KNAME,MODEL,SIZE,TRAN,ROTA,SCHED,FSTYPE
     for n in /sys/class/nvme/nvme*; do tree "$n" 1; done
     # Omit nvme list because its table exposes raw drive serials.
-    (( ROOT )) && for n in /dev/nvme[0-9]; do [[ -e $n ]] && run nvme id-ctrl "$n" -H; done
+
 } > "$D/storage.txt"
 
-# ── root-only raw firmware ─────────────────────────────────────────────────
-# Every ACPI table the BIOS loaded, for mapping firmware methods offline.
-if (( ROOT )); then
-    if have acpidump; then
-        (cd "$D/acpi" && acpidump -b >/dev/null 2>&1)
-    else
-        for t in /sys/firmware/acpi/tables/* /sys/firmware/acpi/tables/dynamic/*; do
-            [[ -f $t && -r $t ]] || continue
-            name=$(basename "$t" | tr 'A-Z' 'a-z')
-            [[ $t != */dynamic/* ]] || name="dynamic-$name"
-            cat -- "$t" > "$D/acpi/$name.dat"
-        done
-    fi
-    # MSDM / SLIC carry the Windows product key: never put them in an archive meant for sharing.
-    rm -f -- "$D"/acpi/[mM][sS][dD][mM]*.dat "$D"/acpi/[sS][lL][iI][cC]*.dat
-    run dmidecode > "$D/dmidecode.txt"
-else
-    echo "(not root)" > "$D/dmidecode.txt"
-fi
+# Raw firmware and dmidecode are never written into the archive.
 
 }
 
@@ -654,20 +649,248 @@ if (( !TUNING_ONLY )); then collect_full; fi
 echo "  collecting tuning settings and counters"
 collect_tuning || exit 1
 
-# ── mask identifiers ───────────────────────────────────────────────────────
-mask_identifiers() {
-    find "$D" \( -name '*.txt' -o -name '*.tsv' \) -exec sed -i -E \
-    -e 's/(Device Serial Number)[[:space:]]+.*/\1 <masked>/I' \
-    -e 's/((Serial Number|Asset Tag|UUID|serial|product_uuid)[^:]*: ).*/\1<masked>/I' \
-    -e 's/^([[:space:]]*(sn|subnqn|subsysnqn|nguid|eui64)[[:space:]]*:).*/\1 <masked>/I' \
-    -e 's/\b([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\b/xx:xx:xx:xx:xx:xx/g' {} +
-}
-mask_identifiers || exit 1
-# (WMI GUIDs are left as they are: they name firmware interfaces, not this machine)
+python3 - "$D" "$WORK" "$ROOT" <<'PY_PRIVACY' || exit 1
+import os
+import re
+import shutil
+import socket
+import struct
+import uuid
+import subprocess
+import sys
+from pathlib import Path
+
+# Never silently fall back to the original AML. The disassembly is an analysis
+# artifact, not a replacement firmware image.
+MAX_TABLE = 4 * 1024 * 1024
+MAX_TABLES = 128
+TOKEN = re.compile(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|[A-Za-z_][A-Za-z_0-9]*|0[xX][0-9a-fA-F]+|[0-9]+|\s+|.', re.S)
+GUID = r'[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}'
+MAC = r'(?i)(?<![0-9a-f])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![0-9a-f])'
+PRODUCT_KEY = r'(?i)\b(?:[A-Z0-9]{5}-){4}[A-Z0-9]{5}\b'
+HARDWARE_ID = re.compile(r'(?:[A-Z]{3}[0-9A-F]{4}|ACPI[0-9A-F]{4}|[A-Z]{4}[0-9A-F]{4})\Z')
+
+
+def read_small(path, limit=4096):
+    try:
+        with path.open('rb') as f:
+            return f.read(limit).decode('utf-8', errors='strict').strip()
+    except (OSError, UnicodeError):
+        return ''
+
+
+def local_identifiers():
+    # Read identifiers only into memory to reject occurrences elsewhere. Never
+    # write them to the archive, a manifest or a diagnostic message.
+    paths = [Path('/etc/machine-id'), Path('/var/lib/dbus/machine-id')]
+    dmi = Path('/sys/class/dmi/id')
+    paths += [dmi / field for field in ('product_serial', 'product_uuid', 'board_serial',
+              'chassis_serial', 'board_asset_tag', 'chassis_asset_tag')]
+    for pattern in ('/sys/class/net/*/address', '/sys/class/net/*/perm_address',
+                    '/sys/class/nvme/*/serial', '/sys/class/power_supply/*/serial_number',
+                    '/sys/block/*/device/serial', '/sys/block/*/device/wwid'):
+        paths.extend(Path('/').glob(pattern.lstrip('/')))
+    values = {read_small(p) for p in paths}
+    values.add(socket.gethostname())
+    values.update(os.getenv(k, '') for k in ('USER', 'LOGNAME', 'SUDO_USER', 'HOSTNAME'))
+    # Generic firmware placeholders are not actual identities.
+    return sorted({v for v in values if len(v) >= 3 and len(v) <= 512 and
+                   not v.lower().startswith(('to be filled', 'default string', 'not specified')) and
+                   v.lower() not in ('root', 'localhost', 'unknown', 'none', 'not applicable')},
+                  key=len, reverse=True)
+
+
+def scrub(text, identifiers, preserve_wmi=False):
+    text = re.sub(r'(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b', '[redacted]', text)
+    for value in identifiers:
+        text = re.sub(r'(?<![A-Za-z0-9])' + re.escape(value) + r'(?![A-Za-z0-9])',
+                      '[redacted]', text, flags=re.I)
+        # Covered common encodings as well as the literal value.
+        compact = re.sub(r'[:-]', '', value)
+        if len(compact) >= 12 and re.fullmatch(r'[0-9a-fA-F]+', compact):
+            text = re.sub(re.escape(compact), '[redacted]', text, flags=re.I)
+    text = re.sub(MAC, '[redacted]', text)
+    text = re.sub(PRODUCT_KEY, '[redacted]', text)
+    text = re.sub(r"(?i)\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b", "[redacted]", text)
+    if not preserve_wmi:
+        text = re.sub(GUID, '[redacted]', text)
+    text = re.sub(r'(?i)(?:/home/|/Users/|/run/user/|/media/|/mnt/)[^\s,;"\t]+', '[redacted-path]', text)
+    text = re.sub(r'(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b', '[redacted]', text)
+    text = re.sub(r'(?i)\b(?:serial(?:[ _-]?(?:number|no))?|asset[ _-]?tag|product_uuid|machine[ _-]?id|wwid|subsysnqn|subnqn|nguid|eui64|password|passwd|secret|token|hostname)\s*[:=]\s*[^\n\t]*', '[redacted-field]', text)
+    return text
+
+
+def filtered_asl(source, identifiers):
+    tokens = [t for t in TOKEN.findall(source) if not t.isspace() and
+              not t.startswith(('/*', '//'))]
+    # Reconstruct normalized ASL with whitespace only between tokens that
+    # originally need it. Keep the original formatting for readable method bodies.
+    raw = TOKEN.findall(source)
+    sig = [i for i,t in enumerate(raw) if not t.isspace() and not t.startswith(('/*','//'))]
+    def match(pos, op, close):
+        depth = 0
+        for j in range(pos, len(sig)):
+            token = raw[sig[j]]
+            if token == op:
+                depth += 1
+            elif token == close:
+                depth -= 1
+                if depth == 0:
+                    return j
+        raise ValueError('unbalanced ASL')
+    # Reject unexpected non-source / failed disassembly.
+    if not tokens or tokens[0] != 'DefinitionBlock':
+        raise ValueError('not a definition block')
+    prev = lambda j: raw[sig[j]] if j >= 0 else ''
+    i = 0
+    while i < len(sig):
+        idx = sig[i]
+        token = raw[idx]
+        if token in ('Buffer', 'ResourceTemplate') and i+1 < len(sig) and prev(i+1) == '(':
+            end = match(i+1, '(', ')')
+            if end+1 < len(sig) and prev(end+1) == '{':
+                stop = match(end+1, '{', '}')
+                body = [prev(j) for j in range(end+2, stop)]
+                # _WDG has a documented 20-byte record layout. Preserve only
+                # valid static literal entries; arbitrary buffers are removed.
+                wdg = (token == 'Buffer' and i >= 4 and
+                       [prev(j) for j in range(i-4, i)] == ['Name','(','_WDG',','])
+                vals = []
+                if wdg and all(b == ',' or re.fullmatch(r'0[xX][0-9a-fA-F]{1,2}|[0-9]{1,3}', b) for b in body):
+                    vals = [int(b, 16 if b.lower().startswith('0x') else 10) for b in body if b != ',']
+                private_guids = set()
+                for identity in identifiers:
+                    try:
+                        u = uuid.UUID(identity)
+                        private_guids.update((u.bytes,u.bytes_le))
+                    except ValueError:
+                        pass
+                if not (vals and len(vals)%20 == 0 and all(0 <= v <= 255 for v in vals)
+                        and all(vals[j+19] & ~0x0f == 0 and vals[j+18] > 0
+                                and (vals[j+17] == 0 if vals[j+19] & 8 else
+                                     re.fullmatch(rb'[A-Z0-9]{2}', bytes(vals[j+16:j+18])))
+                                and bytes(vals[j:j+16]) not in private_guids
+                                for j in range(0,len(vals),20))):
+                    for j in range(sig[end+1]+1, sig[stop]):
+                        raw[j] = ''
+                    raw[sig[end+1]] = '{ /* payload removed */ '
+                i = stop+1
+                continue
+        if token.startswith('"'):
+            content = token[1:-1]
+            # Preserve standard ACPI IDs and interface UUIDs used by _DSM.
+            if not ((prev(i-2) == 'ToUUID' and prev(i-1) == '(' and re.fullmatch(GUID,content))
+                    or (prev(i-2) == 'EisaId' and prev(i-1) == '(' and HARDWARE_ID.fullmatch(content))
+                    or (i >= 4 and [prev(j) for j in range(i-4,i)] in
+                        (['Name','(','_HID',','],['Name','(','_CID',',']) and HARDWARE_ID.fullmatch(content))):
+                raw[idx] = '"[redacted]"'
+        i += 1
+    # Strip all original comments, including iASL header/dump and source paths.
+    result = ''.join(t if not t.startswith(('/*','//')) else '\n' for t in raw)
+    return '// Filtered ASL for analysis only; not safe to compile or load.\n' + scrub(result, identifiers, preserve_wmi=True)
+
+
+def acpi_export(destination, scratch, root, identifiers, bases=None):
+    if not root:
+        return 'unavailable (not root)'
+    iasl = shutil.which('iasl')
+    if not iasl:
+        return 'unavailable (install ACPICA iasl)'
+    private = scratch / 'private-aml'
+    private.mkdir(mode=0o700)
+    files = []
+    count = 0
+    try:
+        for base in (bases if bases is not None else
+                     (Path('/sys/firmware/acpi/tables'), Path('/sys/firmware/acpi/tables/dynamic'))):
+            for path in sorted(base.glob('*')):
+                if not re.fullmatch(r'(?:DSDT|SSDT)[0-9]*', path.name):
+                    continue
+                if len(files) == MAX_TABLES:
+                    break
+                try:
+                    with path.open('rb') as f:
+                        data = f.read(MAX_TABLE+1)
+                    if (not 36 <= len(data) <= MAX_TABLE or data[:4] not in (b'DSDT',b'SSDT')
+                            or not path.name.startswith(data[:4].decode('ascii'))
+                            or struct.unpack_from('<I',data,4)[0] != len(data) or sum(data)%256):
+                        continue
+                    name = f'{data[:4].decode().lower()}-{len(files):03d}.aml'
+                    (private/name).write_bytes(data)
+                    files.append(name)
+                except OSError:
+                    continue
+        if not files:
+            return 'unavailable (no valid DSDT/SSDT)'
+        try:
+            r = subprocess.run([iasl,'-da','-db','-dl',*files], cwd=private,
+                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=90)
+            if r.returncode:
+                return 'disassembly failed; no AML exported'
+        except (OSError, subprocess.TimeoutExpired):
+            return 'disassembly failed; no AML exported'
+        for name in files:
+            dsl = private / Path(name).with_suffix('.dsl')
+            try:
+                if dsl.stat().st_size > MAX_TABLE*12:
+                    continue
+                filtered = filtered_asl(dsl.read_text(encoding='ascii'), identifiers)
+                (destination/dsl.name).write_text(filtered, encoding='utf-8')
+                count += 1
+            except (OSError, UnicodeError, ValueError, RecursionError):
+                continue
+        return f'{count}/{len(files)} validated tables exported as filtered ASL'
+    finally:
+        shutil.rmtree(private)
+
+
+def main():
+    destination, scratch = map(Path, sys.argv[1:3])
+    root = sys.argv[3] == '1'
+    ids = local_identifiers()
+    if (destination/'acpi').is_dir():
+        status = acpi_export(destination/'acpi', scratch, root, ids)
+    else:
+        status = 'not requested'
+    nic_names = {str(path): f'/sys/class/net/nic{idx}' for idx,path in
+                 enumerate(sorted(Path('/sys/class/net').glob('*')))}
+    for path in destination.rglob('*'):
+        if path.is_symlink():
+            raise ValueError('unexpected symlink')
+        if path.is_dir():
+            continue
+        if path.suffix == '.dsl' and path.parent == destination/'acpi':
+            continue
+        if path.suffix not in ('.txt','.tsv') or path.parent != destination:
+            raise ValueError('unexpected archive file')
+        text = path.read_text(encoding='utf-8', errors='replace')
+        text = re.sub(r'[\x00-\x08\x0b-\x1f\x7f]', '', text)
+        # Keep interface GUIDs only in records specifically concerning WMI.
+        lines = []
+        for line in text.splitlines():
+            for real, alias in nic_names.items():
+                line = re.sub(re.escape(real) + r'(?=/|[\t\s:]|$)', alias, line)
+            wmi = '/sys/bus/wmi/' in line or bool(re.search(r'(?i)\bwmi:' + GUID, line))
+            lines.append(scrub(line, ids, wmi))
+        path.write_text('\n'.join(lines)+'\n', encoding='utf-8')
+    (destination/'privacy.txt').write_text(
+        'Policy: balanced, best-effort data minimization.\n'
+        f'ACPI: {status}\n'
+        'No raw AML/SMBIOS, Windows license tables, arbitrary buffer payloads or unfiltered disassembler output.\n'
+        'Method logic, numeric constants, hardware model and interface GUIDs remain useful for diagnosis.\n'
+        'Unknown OEM identifiers or encoded data may remain; hardware combinations can fingerprint a device.\n'
+        'Review the archive before sharing. Filtered ASL is not suitable for compiling or loading.\n',
+        encoding='utf-8')
+
+
+if __name__ == '__main__':
+    main()
+PY_PRIVACY
 
 OUT="$OUTDIR/$NAME.tar.gz"
 ARCHIVE="$WORK/archive.tar.gz"
-tar -C "$WORK" -czf "$ARCHIVE" "$NAME" || exit 1
+set -o pipefail
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$WORK" -cf - "$NAME" | gzip -n > "$ARCHIVE" || exit 1
 if (( ROOT )) && [[ ${SUDO_UID:-} =~ ^[0-9]+$ && ${SUDO_GID:-} =~ ^[0-9]+$ ]]; then
     chown -- "$SUDO_UID:$SUDO_GID" "$ARCHIVE" || exit 1
 fi
