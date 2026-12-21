@@ -336,9 +336,8 @@ QString OptimizeTab::configFile() {
 // Read the same root-owned record the apply helper uses. Older records
 // contain only the validated values; newer ones also record the submitted
 // values when validation adjusted them.
-bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &preset, bool *partial) {
+bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &preset) {
     const auto values = preset.value("values").toObject();
-    if (partial) *partial = false;
     if (!validPresetName(name) || values.isEmpty()) return false;
     const QString path = storeFile(name);
     const QFileInfo info(path);
@@ -359,14 +358,7 @@ bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &preset, boo
     }
     const auto submitted = record.value(QStringLiteral("submitted_values_json"));
     if (submitted.isUndefined()) return approved.toObject() == values;
-    if (!submitted.isString() || QJsonDocument::fromJson(submitted.toString().toUtf8()).object() != values) return false;
-    if (partial) {
-        const auto stored = approved.toObject();
-        for (auto it = values.constBegin(); it != values.constEnd(); ++it) {
-            if (!stored.contains(it.key())) { *partial = true; break; }
-        }
-    }
-    return true;
+    return submitted.isString() && QJsonDocument::fromJson(submitted.toString().toUtf8()).object() == values;
 }
 
 QString OptimizeTab::gamePreset() const {
@@ -2734,9 +2726,8 @@ QString OptimizeTab::presetDisplayName(const QString &name, bool *approved) cons
     if (builtin(name) && saved) label += QStringLiteral("  (edited)");
     bool fresh = false;
     if (storeHas(name)) {
-        bool partial = false;
-        fresh = storeFresh(name, presetObject(name), &partial);
-        if (fresh) label.prepend(QStringLiteral("[%1]  ").arg(partial ? tr("Approved with omissions") : tr("Approved")));
+        fresh = storeFresh(name, presetObject(name));
+        if (fresh) label.prepend(QStringLiteral("[%1]  ").arg(tr("Approved")));
         else label.prepend(QStringLiteral("[%1]  ").arg(tr("Approval needs review")));
     }
     if (approved) *approved = fresh;

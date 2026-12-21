@@ -1170,16 +1170,17 @@ void MainWindow::showEvent(QShowEvent *e) {
     // First time the window opens (not the tray-only start): the setup wizard, once per user.
     if (!wizardChecked_) {
         wizardChecked_ = true;
-        updateNotesPending_ = whatsnew::takeVersionChange();
+        approvalListPending_ = whatsnew::takeVersionChange();
+        updateNotesPending_ = whatsnew::pending();
         QTimer::singleShot(0, this, [this] { FirstRunWizard::maybeShow(this); showUpdateNotes(); });
     }
 }
 
 void MainWindow::showUpdateNotes() {
-    if (!updateNotesPending_ || !approvalsChecked_ || !isVisible()) return;
-    updateNotesPending_ = false;
-    whatsnew::show(this);
-    presetapprovals::showList(this, [this] { showTab(QStringLiteral("Optimizations")); });
+    if (!(updateNotesPending_ || approvalListPending_) || !approvalsChecked_ || !isVisible()) return;
+    if (updateNotesPending_) whatsnew::show(this, true);
+    if (approvalListPending_) presetapprovals::showList(this, [this] { showTab(QStringLiteral("Optimizations")); });
+    updateNotesPending_ = approvalListPending_ = false;
 }
 
 void MainWindow::runSafeMode() {

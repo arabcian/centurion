@@ -69,7 +69,7 @@ public:
     static GameLaunch gameLaunch();
     bool saveGameLaunch(const GameLaunch &before, const GameLaunch &after, QString *error);
     /// The root-owned approved copy of `name` exists and still holds `values`.
-    static bool storeFresh(const QString &name, const QJsonObject &preset, bool *partial = nullptr);
+    static bool storeFresh(const QString &name, const QJsonObject &preset);
 
     static QString presetsDir();
     static QString configFile();

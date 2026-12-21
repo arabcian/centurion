@@ -15838,10 +15838,6 @@ Not: bu görüntü TLP ya da Centurion zaten çalıştıktan sonra alındı; bu 
             <translation>✓ Ön ayar kaydedildi. Onay, kaydedilen değerleri kapsar. Ayarların sistemde kullanılabilirliği uygulama sırasında denetlenir.</translation>
         </message>
         <message>
-            <source>Approved with omissions</source>
-            <translation>Bazı ayarlar hariç tutularak onaylandı</translation>
-        </message>
-        <message>
             <source>Approval needs review</source>
             <translation>Onay gözden geçirilmeli</translation>
         </message>
@@ -44130,6 +44126,10 @@ A scene that uses the preset can be approved the same way: apply it once from th
         <message>
             <source>What's new in Centurion %1</source>
             <translation>Centurion %1 yenilikleri</translation>
+        </message>
+        <message>
+            <source>Don't show again</source>
+            <translation>Bir daha gösterme</translation>
         </message>
     </context>
 </TS>
