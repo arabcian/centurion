@@ -677,6 +677,7 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
             toggle->setChecked(expanded_.contains(id));
         }
         auto *body = new QLabel(cardBody(c));
+        body->setObjectName(QStringLiteral("healthCardBody"));
         body->setWordWrap(true);
         body->setTextFormat(Qt::PlainText);
         body->setProperty("tone", "dim");
@@ -843,6 +844,12 @@ QString OverviewPage::cardBody(const QJsonObject &c) {
         if (id == QLatin1String("unclean")) return tr("No usable boot history. Inspect the recorded sessions.");
         return tr("No data yet.");
     }
+    const QString unknown = tr("Unknown");
+    const auto sampleDate = [&c, &unknown] {
+        const QString raw = c.value(QStringLiteral("date")).toString();
+        const QDate day = QDate::fromString(raw, Qt::ISODate);
+        return day.isValid() && day.toString(Qt::ISODate) == raw ? raw : unknown;
+    };
     if (id == QLatin1String("kernel")) {
         return tr("Last 24 h: %1 critical, %2 errors. Last 7 days: %3 critical, %4 errors.")
             .arg(c.value(QStringLiteral("crit24")).toInt()).arg(c.value(QStringLiteral("err24")).toInt())
@@ -858,10 +865,14 @@ QString OverviewPage::cardBody(const QJsonObject &c) {
         return tr("%1 % of design capacity (%2 Wh full, measured %3).")
             .arg(QString::number(c.value(QStringLiteral("health")).toDouble(), 'f', 0))
             .arg(QString::number(c.value(QStringLiteral("full_wh")).toDouble(), 'f', 1))
-            .arg(c.value(QStringLiteral("date")).toString());
+            .arg(sampleDate());
     }
     if (id == QLatin1String("cooling")) {
-        const QString when = QDateTime::fromSecsSinceEpoch(c.value(QStringLiteral("t")).toInteger()).toString(QStringLiteral("yyyy-MM-dd"));
+        const qint64 stamp = c.value(QStringLiteral("t")).toInteger();
+        // The helper uses zero when no cooling run time was recorded.
+        const QDate day = stamp > 0 && stamp <= QDateTime::currentSecsSinceEpoch()
+            ? QDateTime::fromSecsSinceEpoch(stamp).date() : QDate();
+        const QString when = day.isValid() ? day.toString(Qt::ISODate) : unknown;
         const QString verdict = c.value(QStringLiteral("verdict")).toString();
         if (verdict == QLatin1String("ok")) return tr("Last load test (%1): stable.").arg(when);
         if (verdict == QLatin1String("watch")) return tr("Last load test (%1): ran close to the limit.").arg(when);
@@ -871,7 +882,7 @@ QString OverviewPage::cardBody(const QJsonObject &c) {
     if (id == QLatin1String("disk")) {
         // From the recorded SMART samples (Drive health keeps one per day); nothing is read from the drives here.
         const int disks = c.value(QStringLiteral("disks")).toInt();
-        const QString date = c.value(QStringLiteral("date")).toString();
+        const QString date = sampleDate();
         const QString name = c.value(QStringLiteral("name")).toString();
         if (const int faulty = c.value(QStringLiteral("faulty")).toInt())
             return tr("%1 of %2 drive(s) report a SMART warning (%3; checked %4).").arg(faulty).arg(disks).arg(name, date);
@@ -881,11 +892,21 @@ QString OverviewPage::cardBody(const QJsonObject &c) {
     }
     if (id == QLatin1String("backup")) {
         // Feature 53: the newest archive, and the newest one whose verification still matches the file.
-        QString text = tr("Last backup %1 day(s) ago.").arg(c.value(QStringLiteral("age_days")).toInt());
+        const qint64 age = c.value(QStringLiteral("age_days")).toInteger(-1);
+        QString text = age >= 0 ? tr("Last backup %1 day(s) ago.").arg(age) : tr("Last backup date unknown.");
         const QJsonObject v = c.value(QStringLiteral("verified")).toObject();
-        const QString when = QDateTime::fromString(v.value(QStringLiteral("when")).toString(), Qt::ISODate).toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+        const QString rawWhen = v.value(QStringLiteral("when")).toString();
+        QString when = unknown;
+        if (rawWhen.size() == 10) {
+            const QDate day = QDate::fromString(rawWhen, Qt::ISODate);
+            if (day.isValid()) when = day.toString(Qt::ISODate);
+        } else {
+            const QDateTime checked = QDateTime::fromString(rawWhen, Qt::ISODate);
+            if (checked.isValid()) when = checked.toString(QStringLiteral("yyyy-MM-dd HH:mm"));
+        }
         if (c.value(QStringLiteral("newest_verified")).toBool())
-            text += QLatin1Char(' ') + tr("It was verified on %1.").arg(when);
+            text += QLatin1Char(' ') + (when == unknown ? tr("Archive verified. Verification date unknown.")
+                                                      : tr("It was verified on %1.").arg(when));
         else if (!v.isEmpty())
             text += QLatin1Char(' ') + (v.value(QStringLiteral("ok")).toBool()
                 ? tr("Not verified yet; the last verified archive is %1 (%2).").arg(v.value(QStringLiteral("name")).toString(), when)

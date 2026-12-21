@@ -7293,6 +7293,18 @@ Aralık tek bir grup olarak eklenir. Geri almak için Kurallar bölümünde grub
     <context>
         <name>OverviewPage</name>
         <message>
+            <source>Unknown</source>
+            <translation>Bilinmiyor</translation>
+        </message>
+        <message>
+            <source>Last backup date unknown.</source>
+            <translation>Son yedekleme tarihi bilinmiyor.</translation>
+        </message>
+        <message>
+            <source>Archive verified. Verification date unknown.</source>
+            <translation>Arşiv doğrulandı. Doğrulama tarihi bilinmiyor.</translation>
+        </message>
+        <message>
             <source>A valid shutdown event time is required to mark this warning as reviewed.</source>
             <translation>Bu uyarıyı incelendi olarak işaretlemek için geçerli bir kapanış olayı zamanı gerekiyor.</translation>
         </message>

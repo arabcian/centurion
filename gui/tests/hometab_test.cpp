@@ -327,6 +327,41 @@ static void overviewTest() {
     datedWarning.insert(QStringLiteral("newest"), now - 60);
     respond({datedWarning});
     CHECK(reviewButton()->isEnabled() && !page.cards().first().toObject()["acknowledged"].toBool());
+
+    const auto bodyFor = [&](const QJsonObject &card) {
+        respond({card});
+        const auto *label = grid->itemAt(0)->widget()->findChild<QLabel *>("healthCardBody");
+        CHECK(label);
+        return label->text();
+    };
+    QJsonObject cooling{{"id", "cooling"}, {"level", 0}, {"verdict", "ok"}};
+    CHECK(bodyFor(cooling).contains(QStringLiteral("(Unknown)")));
+    cooling["t"] = 0;
+    CHECK(bodyFor(cooling).contains(QStringLiteral("(Unknown)")));
+    cooling["t"] = 1.5;
+    CHECK(bodyFor(cooling).contains(QStringLiteral("(Unknown)")));
+    cooling["t"] = now - 3600;
+    CHECK(bodyFor(cooling).contains(QDateTime::fromSecsSinceEpoch(now - 3600).date().toString(Qt::ISODate)));
+
+    QJsonObject battery{{"id", "battery"}, {"level", 0}, {"health", 95}, {"full_wh", 58.0}};
+    CHECK(bodyFor(battery).contains(QStringLiteral("measured Unknown")));
+    battery["date"] = QStringLiteral("1970-01-01");
+    CHECK(bodyFor(battery).contains(QStringLiteral("measured 1970-01-01")));  // explicit date, not a timestamp sentinel
+    QJsonObject disk{{"id", "disk"}, {"level", 0}, {"disks", 1}, {"date", "2026-02-30"}};
+    CHECK(bodyFor(disk).contains(QStringLiteral("checked Unknown")));
+    disk["date"] = QStringLiteral("2026-02-28");
+    CHECK(bodyFor(disk).contains(QStringLiteral("checked 2026-02-28")));
+
+    QJsonObject backup{{"id", "backup"}, {"level", 0}, {"newest_verified", true}};
+    CHECK(bodyFor(backup).contains(QStringLiteral("Last backup date unknown. Archive verified. Verification date unknown.")));
+    backup["age_days"] = 0;
+    backup["verified"] = QJsonObject{{"when", "2026-01-02T12:34:56+03:00"}};
+    CHECK(bodyFor(backup).contains(QStringLiteral("Last backup 0 day(s) ago. It was verified on 2026-01-02 12:34.")));
+    backup["verified"] = QJsonObject{{"when", "2026-01-02"}};
+    CHECK(bodyFor(backup).endsWith(QStringLiteral("It was verified on 2026-01-02.")));
+    backup["newest_verified"] = false;
+    backup["verified"] = QJsonObject{{"name", "archive.tar.gz"}, {"when", "invalid"}, {"ok", false}};
+    CHECK(bodyFor(backup).contains(QStringLiteral("verification of archive.tar.gz FAILED (Unknown)")));
     testOverviewHelper = {};
     testOverviewGpu = {};
 }
