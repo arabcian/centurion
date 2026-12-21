@@ -1647,6 +1647,17 @@ fn analyse(models: Vec<(Goal, Model)>, phase: Phase, factors: &[Factor], bad: &[
     Some(Analysis { risk, doubt_pairs, optima, picks, r2, cover })
 }
 
+/// Two fifths of a sequential batch go to the knobs and values measured least so far. Doubt alone
+/// never returns to an effect that no goal's decision hangs on, and too few runs leave a strong
+/// one below what the "seen" test can resolve. The best doubt-driven picks keep the rest.
+fn with_coverage(mut picks: Vec<Cfg>, batch: usize, factors: &[Factor], mix: &Mix, mut seen: Vec<Cfg>, rng: &mut Rng) -> Vec<Cfg> {
+    let cover = batch * 2 / 5;
+    picks.truncate(batch - cover);
+    seen.extend(picks.iter().cloned());
+    picks.extend(model::design(factors, cover, rng, mix, &seen));
+    picks
+}
+
 /// Hot runs of a batch go last, so the cool ones are not measured right after a heat soak.
 fn cool_first(v: Vec<Cfg>) -> Vec<Cfg> {
     let (mut cool, hot): (Vec<Cfg>, Vec<Cfg>) = v.into_iter().partition(|c| !is_hot(c));
@@ -2092,13 +2103,14 @@ fn design_phase(cal: &mut Calibration, rn: &mut Runner, phase: Phase, its: &[&It
         let settled = an.risk < 0.35 && an.doubt_pairs == 0;
         if settled && !dp.explore { eprintln!("{name}: decisions are settled, stopping early"); break; }
         // Settled (progressive) or nothing to ask: the time goes to coverage the log still lacks.
+        let seen: Vec<Cfg> = prior.iter().cloned().chain(d.runs.iter().map(|r| r.cfg.clone())).collect();
+        let open = design_factors(&factors, &rn.unwritable);
         let picks = if settled || an.picks.is_empty() {
             if settled && !exploring { eprintln!("{name}: decisions are settled; the rest of the session fills gaps ({})", dp.name); exploring = true; }
-            let seen: Vec<Cfg> = prior.iter().cloned().chain(d.runs.iter().map(|r| r.cfg.clone())).collect();
-            model::design(&design_factors(&factors, &rn.unwritable), dp.batch, &mut rng, &dp.mix, &seen).into_iter().filter(|c| !cal.avoid_cfg(c)).collect()
+            model::design(&open, dp.batch, &mut rng, &dp.mix, &seen).into_iter().filter(|c| !cal.avoid_cfg(c)).collect()
         } else {
-            // Doubt-driven runs, heat-soaked where that state is worth its soak (`analyse`).
-            an.picks
+            // Doubt-driven runs, heat-soaked where that state is worth its soak (`analyse`), plus coverage.
+            with_coverage(an.picks, dp.batch, &open, &dp.mix, seen, &mut rng)
         };
         let mut attempted = false;
         for cfg in thermal_block(picks, batches) {
