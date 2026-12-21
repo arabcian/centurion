@@ -2,6 +2,7 @@
 #include "consolelog.h"
 #include "backuppage.h"
 #include "healthtab.h"
+#include "uinavigator.h"
 #include "lighting.h"
 #include "mainwindow.h"
 #include "mangohud.h"
@@ -622,7 +623,7 @@ static Page *reviewPage(MainWindow *win, const Sections &sections) {
         if (!id.isEmpty()) QTimer::singleShot(0, win, [win, id] {
             if (id.startsWith("page:")) {
                 win->showTab("Health");
-                if (win->health()->isVisible()) win->health()->openNavigationTarget(id);
+                if (!win->health()->isVisible() || !win->health()->openNavigationTarget(id)) uinavigator::showUnavailable(win);
             } else win->showTab(id);
         });
         return true;

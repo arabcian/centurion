@@ -62,6 +62,7 @@
 #include <QToolButton>
 #include "navigationtargets.h"
 #include "tuningnavigation.h"
+#include "toolcatalog.h"
 #include "experimentalui.h"
 #include <QApplication>
 #include <QProcess>
@@ -462,14 +463,18 @@ NvidiaTab *MainWindow::ensureNvidiaTab() {
 // We rearrange existing QTabWidget pages, never reparent or recreate them:
 // Home, Health and all vendor-specific operations keep their connections,
 // timers, system helpers and security guard rails.
+static const QStringList &navigationPageIds() {
+    static const QStringList names{QStringLiteral("Home"), QStringLiteral("Health"),
+        QStringLiteral("Ryzen Curve"), QStringLiteral("Intel Undervolt"),
+        QStringLiteral("NVIDIA Curve"), QStringLiteral("AMD GPU"), QStringLiteral("Firmware"),
+        QStringLiteral("Optimizations"), QStringLiteral("Scenes"), QStringLiteral("Lighting")};
+    return names;
+}
+
 void MainWindow::assignPageIds() {
     // The Scenes page is not SceneEngine; it is the remaining QTabWidget page.
     // Preserve every original tab, including fallback zone-lighting devices.
-    const QStringList originalNames{QStringLiteral("Home"), QStringLiteral("Health"),
-        QStringLiteral("Ryzen Curve"), QStringLiteral("Intel Undervolt"),
-        QStringLiteral("NVIDIA Curve"), QStringLiteral("AMD GPU"), QStringLiteral("Firmware"),
-        QStringLiteral("Optimizations"), QStringLiteral("Scenes"),
-        QStringLiteral("Lighting")};
+    const auto &originalNames = navigationPageIds();
     // Initial order at construction may differ; record their canonical IDs
     // once, before moving anything (Qt moves tabData along with the page).
     for (int i = 0; i < tabs_->count(); ++i) {
@@ -484,10 +489,7 @@ void MainWindow::assignPageIds() {
 
 void MainWindow::arrangeTabs() {
     assignPageIds();
-    const QStringList originalNames{QStringLiteral("Home"), QStringLiteral("Health"),
-        QStringLiteral("Ryzen Curve"), QStringLiteral("Intel Undervolt"),
-        QStringLiteral("NVIDIA Curve"), QStringLiteral("AMD GPU"), QStringLiteral("Firmware"),
-        QStringLiteral("Optimizations"), QStringLiteral("Scenes"), QStringLiteral("Lighting")};
+    const auto &originalNames = navigationPageIds();
     int target = 0;
     for (const QString &id : originalNames) {
         int from = -1;
@@ -861,18 +863,26 @@ void MainWindow::setExperimentalCollapsed(bool collapsed) {
 void MainWindow::showNavigationPreferences() {
     struct Target { QString id, label, healthTarget, pageId{}, controlId{}, settingKey{}; };
     QList<Target> targets;
+    QSet<QString> availablePages, availableHealth;
     for (int i = 0; i < tabs_->count(); ++i) {
         const QString id = tabs_->tabBar()->tabData(i).toString();
-        if (!id.isEmpty() && tabs_->isTabEnabled(i)) targets.append(Target{QStringLiteral("page/") + id, tabs_->tabText(i), {}});
-        if (tabs_->widget(i) == health_ && tabs_->isTabEnabled(i)) {
-            for (const auto &entry : health_->navigationEntries())
+        if (!tabs_->isTabEnabled(i)) continue;
+        if (!id.isEmpty()) {
+            availablePages.insert(id);
+            targets.append(Target{QStringLiteral("page/") + id, tabs_->tabText(i), {}});
+        }
+        if (tabs_->widget(i) == health_) {
+            for (const auto &entry : health_->navigationEntries()) {
+                availableHealth.insert(entry.target);
                 targets.append(Target{QStringLiteral("health/") + entry.target, tr("Health") + QStringLiteral(" / ") + entry.label, entry.target});
+            }
         }
     }
     QSettings st(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"));
     const QString key = QStringLiteral("ui/navigation_favorites_v1");
     QStringList favorites = st.value(key).toStringList();
     favorites.removeDuplicates();
+    QSet<QString> knownSettings;
     // Resolve explicitly pinned metadata without constructing a lazy page. A
     // temporarily unavailable device/control is retained, not silently unpinned.
     for (const auto &id : std::as_const(favorites)) {
@@ -880,10 +890,12 @@ void MainWindow::showNavigationPreferences() {
             for (const auto &entry : tuningnavigation::entries) {
                 const auto k = QString::fromLatin1(entry.key);
                 if (id.mid(8) != k) continue;
+                knownSettings.insert(k);
                 const auto home = QString::fromLatin1(entry.home);
                 const auto label = QCoreApplication::translate("OptimizationLabels",entry.label);
                 const auto healthTarget = home.isEmpty() ? QString() : QStringLiteral("tool:") + home.left(1).toUpper() + home.mid(1) + QStringLiteral(" tuning");
-                targets.append(Target{id, tr("Optimizations") + QStringLiteral(" / ") + label, healthTarget, QStringLiteral("Optimizations"), {}, k});
+                if (healthTarget.isEmpty() ? availablePages.contains(QStringLiteral("Optimizations")) : availableHealth.contains(healthTarget))
+                    targets.append(Target{id, tr("Optimizations") + QStringLiteral(" / ") + label, healthTarget, QStringLiteral("Optimizations"), {}, k});
                 break;
             }
         } else if (id.startsWith(QLatin1String("control/"))) {
@@ -904,34 +916,52 @@ void MainWindow::showNavigationPreferences() {
     }
     QSet<QString> valid;
     for (const auto &target : targets) valid.insert(target.id);
-    for (qsizetype i = favorites.size(); i > 0; --i) {
-        const auto &id = favorites.at(i-1);
-        if (!valid.contains(id) && !id.startsWith(QLatin1String("control/")) && !id.startsWith(QLatin1String("setting/"))) favorites.removeAt(i-1);
-    }
-    favorites.removeDuplicates();
-    st.setValue(key, favorites);
+    // Unknown dynamic controls under known pages may simply not be discovered yet.
+    // Never prune favorites just because a menu was opened.
+    const auto knownFavorite = [&](const QString &id) {
+        if (id.startsWith(QLatin1String("page/"))) return navigationPageIds().contains(id.mid(5));
+        if (id.startsWith(QLatin1String("setting/"))) return knownSettings.contains(id.mid(8));
+        if (id.startsWith(QLatin1String("health/page:"))) return !toolcatalog::pageKeywords(id.mid(12)).isEmpty();
+        if (id.startsWith(QLatin1String("health/tool:"))) return !toolcatalog::tool(id.mid(12)).keywords.isEmpty();
+        if (id.startsWith(QLatin1String("control/"))) {
+            const auto slash = id.indexOf(QLatin1Char('/'), 8);
+            return slash > 8 && slash + 1 < id.size() && navigationPageIds().contains(id.mid(8, slash - 8));
+        }
+        return false;
+    };
     QMenu menu(this);
+    menu.setObjectName(QStringLiteral("navigationFavoritesMenu"));
     if (favorites.isEmpty()) menu.addAction(tr("No navigation favorites"))->setEnabled(false);
-    for (const auto &id : std::as_const(favorites)) if (!valid.contains(id)) menu.addAction(tr("Unavailable favorite: %1").arg(id))->setEnabled(false);
+    for (const auto &id : std::as_const(favorites)) if (!valid.contains(id)) {
+        const QString label = knownFavorite(id) ? tr("Unavailable favorite: %1") : tr("Unrecognized favorite (possibly obsolete): %1");
+        menu.addAction(label.arg(id))->setEnabled(false);
+    }
     for (const auto &target : targets) {
         if (!favorites.contains(target.id)) continue;
         connect(menu.addAction(target.label), &QAction::triggered, this, [this, target] {
             if (!target.controlId.isEmpty()) {
                 for (int i=0;i<tabs_->count();++i) if (tabs_->isTabEnabled(i) && tabs_->tabBar()->tabData(i).toString()==target.pageId) {
                     tabs_->setCurrentIndex(i);
-                    if (!navigationtargets::reveal(tabs_->widget(i),target.controlId)) QMessageBox::information(this,tr("Navigation target unavailable"),tr("This control is not available in the current page state. No setting was applied."));
+                    if (!navigationtargets::reveal(tabs_->widget(i),target.controlId)) uinavigator::showUnavailable(this);
                     return;
                 }
             } else if (!target.healthTarget.isEmpty()) {
                 const int index = tabs_->indexOf(health_);
-                if (index >= 0 && tabs_->isTabEnabled(index)) { tabs_->setCurrentIndex(index); if (health_->openNavigationTarget(target.healthTarget) && !target.settingKey.isEmpty() && optimize_) optimize_->navigateSetting(target.settingKey); }
+                if (index >= 0 && tabs_->isTabEnabled(index)) {
+                    tabs_->setCurrentIndex(index);
+                    if (health_->openNavigationTarget(target.healthTarget)) {
+                        if (!target.settingKey.isEmpty() && optimize_) optimize_->navigateSetting(target.settingKey);
+                        return;
+                    }
+                }
             } else if (!target.settingKey.isEmpty()) {
                 const int index = tabs_->indexOf(optimize_);
-                if (index>=0 && tabs_->isTabEnabled(index)) { tabs_->setCurrentIndex(index); optimize_->navigateSetting(target.settingKey); }
+                if (index>=0 && tabs_->isTabEnabled(index)) { tabs_->setCurrentIndex(index); optimize_->navigateSetting(target.settingKey); return; }
             } else {
                 for (int i = 0; i < tabs_->count(); ++i)
-                    if (tabs_->isTabEnabled(i) && tabs_->tabBar()->tabData(i).toString() == target.id.mid(5)) { tabs_->setCurrentIndex(i); break; }
+                    if (tabs_->isTabEnabled(i) && tabs_->tabBar()->tabData(i).toString() == target.id.mid(5)) { tabs_->setCurrentIndex(i); return; }
             }
+            uinavigator::showUnavailable(this);
         });
     }
     auto *edit = menu.addMenu(tr("Manage navigation favorites"));

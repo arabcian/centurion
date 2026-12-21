@@ -68,6 +68,11 @@ private:
 };
 }
 
+void showUnavailable(QWidget *parent) {
+    QMessageBox::information(parent, QObject::tr("Navigation target unavailable"),
+        QObject::tr("This destination is not available in the current state. No setting was applied."));
+}
+
 void open(QTabWidget *tabs, QWidget *parent) {
     if (!tabs) return;
     // A command palette: no title bar, the search field on top, results below.
@@ -315,19 +320,18 @@ void open(QTabWidget *tabs, QWidget *parent) {
     };
     auto navigate = [&](const Destination &d) {
         const int pageIndex = d.page ? tabs->indexOf(d.page) : -1;
-        if (pageIndex < 0 || !tabs->isTabEnabled(pageIndex)) return;
+        if (pageIndex < 0 || !tabs->isTabEnabled(pageIndex)) { showUnavailable(parent); return; }
         tabs->setCurrentIndex(pageIndex);
         if (!d.stableTarget.isEmpty()) {
             // Firmware showEvent may rebuild the entire row list. Resolve the ID
             // only now; never keep a pointer to a stale firmware editor.
             if (!d.page || !navigationtargets::reveal(d.page.data(), d.stableTarget))
-                QMessageBox::information(parent, QObject::tr("Navigation target unavailable"),
-                    QObject::tr("This control is not available in the current page state. No setting was applied."));
+                showUnavailable(parent);
             return;
         }
         if (d.inner && d.innerIndex >= 0 && d.innerIndex < d.inner->count())
             d.inner->setCurrentIndex(d.innerIndex);
-        if (d.health && !d.health->openNavigationTarget(d.healthTarget)) return;
+        if (d.health && !d.health->openNavigationTarget(d.healthTarget)) { showUnavailable(parent); return; }
         if (d.optimize && !d.settingKey.isEmpty()) d.optimize->navigateSetting(d.settingKey);
         if (d.target) {
             // Find the nearest scroll area. Focus is purely navigational and

@@ -5645,6 +5645,10 @@ Centurion bunda test edilmedi; bazı donanım yazılımı özellikleri eksik ola
             <translation>Kullanılamayan favori: %1</translation>
         </message>
         <message>
+            <source>Unrecognized favorite (possibly obsolete): %1</source>
+            <translation>Tanınmayan favori (eski olabilir): %1</translation>
+        </message>
+        <message>
             <source>Set or change unlock PIN…</source>
             <translation>Kilit PIN'ini belirle veya değiştir…</translation>
         </message>
@@ -19999,6 +20003,10 @@ Ctrl+tekerlek: yakınlaştır; orta tuşla sürükle veya ok tuşlarıyla kaydı
     <message>
       <source>Navigation target unavailable</source>
       <translation>Gezinme Hedefi Kullanılamıyor</translation>
+    </message>
+    <message>
+      <source>This destination is not available in the current state. No setting was applied.</source>
+      <translation>Bu hedef mevcut durumda kullanılamıyor. Hiçbir ayar uygulanmadı.</translation>
     </message>
     <message>
       <source>This control is not available in the current page state. No setting was applied.</source>

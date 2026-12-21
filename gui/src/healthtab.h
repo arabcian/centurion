@@ -137,6 +137,7 @@ private:
     // "page:<key>" / "tool:<key>" targets: back / forward history and links from other pages.
     /// Opens a target; false when this system does not have it.
     bool navigateTo(const QString &target);
+    void followNavigationTarget(const QString &target);
     /// Translated name of a target, empty when this system does not have it.
     QString targetLabel(const QString &target) const;
     QWidget *pageByKey(const QString &key) const;

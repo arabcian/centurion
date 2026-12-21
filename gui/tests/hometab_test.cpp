@@ -50,6 +50,7 @@
 #include "../src/theme.h"
 #include <QLabel>
 #include <QMessageBox>
+#include <QMenu>
 #include <QSemaphore>
 #include <QTemporaryDir>
 #include <QFile>
@@ -2155,6 +2156,41 @@ static void setupWizardTest() {
     CHECK(scenes::saveAuto(initial));
     notifyprefs::save({{"heat","future"}, true, false});
     MainWindow win;
+    // Opening favorites is read-only, even with a disabled page and an old ID.
+    QSettings favorites(QSettings::IniFormat, QSettings::UserScope, "centurion", "gui");
+    const QString favoriteKey = QStringLiteral("ui/navigation_favorites_v1");
+    const QStringList savedIds{"page/Health", "health/page:overview", "page/Obsolete"};
+    favorites.setValue(favoriteKey, savedIds);
+    favorites.sync();
+    QTabWidget *tabs = nullptr;
+    for (auto *candidate : win.findChildren<QTabWidget *>())
+        if (candidate->indexOf(win.health()) >= 0) { tabs = candidate; break; }
+    CHECK(tabs);
+    const int healthIndex = tabs->indexOf(win.health());
+    const auto checkFavorites = [&](bool healthEnabled) {
+        tabs->setTabEnabled(healthIndex, healthEnabled);
+        QTimer::singleShot(0, &win, [&] {
+            auto *menu = win.findChild<QMenu *>("navigationFavoritesMenu");
+            CHECK(menu);
+            bool pageFound = false, obsoleteFound = false, healthFound = false;
+            for (const auto *action : menu->actions()) {
+                if (action->text().endsWith("page/Obsolete")) obsoleteFound = !action->isEnabled();
+                if (action->text().endsWith("health/page:overview")) healthFound = !action->isEnabled();
+                if (action->text().endsWith("page/Health") && !action->isEnabled()) pageFound = !healthEnabled;
+                if (action->text() == tabs->tabText(healthIndex) && action->isEnabled()) pageFound = healthEnabled;
+            }
+            CHECK(pageFound && obsoleteFound && (healthEnabled || healthFound));
+            menu->close();
+        });
+        Q_EMIT win.home()->navigationPreferencesRequested();
+        favorites.sync();
+        CHECK(favorites.value(favoriteKey).toStringList() == savedIds);
+    };
+    checkFavorites(false);
+    checkFavorites(true);
+    CHECK(!win.health()->openNavigationTarget("page:obsolete"));
+    favorites.remove(favoriteKey);
+
     const auto schedule = win.health()->backup()->schedule();
     const auto open = [&] {
         auto *wizard = new FirstRunWizard(&win);

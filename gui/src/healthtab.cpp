@@ -1,5 +1,6 @@
 #include "insights.h"
 #include "healthtab.h"
+#include "uinavigator.h"
 #include "pagerefresh.h"
 #include "i18n.h"
 #include "monitorstatus.h"
@@ -338,7 +339,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         if (pages_->currentWidget() != diagnostics_) return;
         record(QStringLiteral("page:") + key);
     });
-    connect(diagnostics_, &DiagnosticsPage::openTarget, this, [this](const QString &target) { navigateTo(target); });
+    connect(diagnostics_, &DiagnosticsPage::openTarget, this, [this](const QString &target) { followNavigationTarget(target); });
     connect(overview_, &OverviewPage::triage, this, [this](const QString &category) {
         showDiagnostics(DiagnosticsPage::Findings);
         diagnostics_->startTriage(category);
@@ -582,7 +583,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         if (!item->parent()) {
             item->setExpanded(!item->isExpanded());
         } else if (item->parent() == toolResults_) {
-            navigateTo(item->data(0, Qt::UserRole).toString());
+            followNavigationTarget(item->data(0, Qt::UserRole).toString());
         } else if (item == pageItems_.value(toolDirectory_) && toolMode_->currentIndex() != 0)
             showToolCatalog();  // clicking the currently selected rail item is also a navigation action
     });
@@ -602,7 +603,7 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     refreshCoSearchLock();
 
     connect(overview_, &OverviewPage::openPage, this, [this](const QString &target) {
-        navigateTo(QStringLiteral("page:") + target);
+        followNavigationTarget(QStringLiteral("page:") + target);
     });
     auto *root = new QVBoxLayout(monitor);
     root->setContentsMargins(8, 6, 8, 6);
@@ -1542,7 +1543,7 @@ void HealthTab::rebuildToolCatalog() {
                 || !toolcatalog::matches(query, entry.label, entry.keywords)) continue;
             auto *b = new QPushButton(QString(entry.label).replace(QLatin1Char('&'), QStringLiteral("&&")));
             b->setCursor(Qt::PointingHandCursor);
-            connect(b, &QPushButton::clicked, this, [this, target = entry.target] { navigateTo(target); });
+            connect(b, &QPushButton::clicked, this, [this, target = entry.target] { followNavigationTarget(target); });
             links->addWidget(b, count / toolFeaturedColumns_, count % toolFeaturedColumns_);
             ++count;
         }
@@ -1650,7 +1651,7 @@ bool HealthTab::eventFilter(QObject *watched, QEvent *event) {
         if (item && (key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Space)) {
             if (!item->parent()) { item->setExpanded(!item->isExpanded()); return true; }
             if (item->parent() == toolResults_) {
-                navigateTo(item->data(0, Qt::UserRole).toString());
+                followNavigationTarget(item->data(0, Qt::UserRole).toString());
                 return true;
             }
         }
@@ -1752,6 +1753,10 @@ QString HealthTab::targetLabel(const QString &target) const {
     return {};
 }
 
+void HealthTab::followNavigationTarget(const QString &target) {
+    if (!navigateTo(target)) uinavigator::showUnavailable(this);
+}
+
 bool HealthTab::navigateTo(const QString &target) {
     if (target.startsWith(QLatin1String("tool:"))) {
         const Tool *t = toolByKey(target.mid(5));
@@ -1793,11 +1798,17 @@ void HealthTab::record(const QString &target) {
 void HealthTab::stepHistory(int delta) {
     const int pos = historyPos_ + delta;
     if (pos < 0 || pos >= history_.size()) return;
-    historyPos_ = pos;
-    replaying_ = true;
-    navigateTo(history_.at(pos));
-    replaying_ = false;
-    record(history_.at(pos));  // only updates the buttons while replaying_ is off and the entry matches
+    // Skip stale links without moving the cursor away from the displayed page.
+    for (int i = pos; i >= 0 && i < history_.size(); i += delta) {
+        replaying_ = true;
+        const bool opened = navigateTo(history_.at(i));
+        replaying_ = false;
+        if (!opened) continue;
+        historyPos_ = i;
+        record(history_.at(i));
+        return;
+    }
+    uinavigator::showUnavailable(this);
 }
 
 void HealthTab::openDgpuPage() { showPage(pageByKey(QStringLiteral("dgpu"))); }
@@ -2042,7 +2053,7 @@ void HealthTab::updateRelated(const QString &pageKey) {
             if (!notes.isEmpty()) name += QStringLiteral(" · ") + notes.join(QStringLiteral(" · "));
         }
         menu->addAction(name.replace(QLatin1Char('&'), QStringLiteral("&&")), this, [this, target] {
-            QTimer::singleShot(0, this, [this, target] { navigateTo(target); });
+            QTimer::singleShot(0, this, [this, target] { followNavigationTarget(target); });
         });
     }
     button->setMenu(menu);
