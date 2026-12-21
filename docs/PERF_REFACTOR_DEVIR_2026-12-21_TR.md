@@ -33,6 +33,39 @@ Amaç: `experimental` dalında davranışı değiştirmeden açılış, bellek, 
 - 3. tur: ilk çizim 444 → 394 ms.
 - Son turun (5. tur) sonuçları ve ekran efektleri profili kullanıcının makinesinde, `~/centurion-perf-results/round5/summary.md` dosyasında.
 
+## Son tur (5. tur): 6dc3be5 ile 614787d karşılaştırması
+
+Medyan değerler. Her sürüm 3'er kez, dönüşümlü koşuldu. Bass-bloom açık, makine prizde ve low-power profilinde.
+
+| ölçü | eski | yeni |
+|---|---|---|
+| ilk çizim, ms | 421 | 326 (-%23) |
+| açılış, milyon döngü | 2708 | 1417 (-%48) |
+| boşta CPU, pencere / tepsi | %2,33 / %1,43 | %1,43 / %0,73 |
+| bellek 30. sn, pencere / tepsi, MiB | 267 / 249 | 153 / 135 |
+| ana iş parçacığının uyanma sayısı (saniyede), pencere / tepsi | 94,7 / 91,6 | 82,7 / 78,3 |
+
+Sekmeler (ilk ziyaret):
+- 39 sekmenin toplamı 626 → 575 ms.
+- Home 143 → 53 ms.
+- Optimize 29 → 71 ms, Scenes 60 → 72 ms: bunlara bakılmalı.
+
+Testler 153/152 geçti. Kalan `appearance-layout` (dışa aktarma penceresi, `days-visible.csv`) ac54cd6'da da kalıyor, yani yeni koddan gelmiyor gibi görünüyor; nedeni araştırılmadı.
+
+## HATA: ekran efektleri ve genel kısayollar KDE Wayland'da çalışmıyor
+
+- Neden: `gui/src/main.cpp` içinde `prctl(PR_SET_DUMPABLE, 0)` çağrılıyor (ab6e6c4). Bu yüzden xdg-desktop-portal süreci tanıyamıyor ve isteği "Portal operation not allowed" hatasıyla reddediyor.
+- Doğrulama: bu satır olmadan ekran efektleri çalıştı.
+- Satır PIN'i bellek okumasına karşı koruyor, o yüzden düz silmek çözüm değil. Seçenekler:
+  - dumpable'ı yalnızca PIN'in bellekte durduğu sürede kapatmak;
+  - portal oturumunu dumpable kapatılmadan önce açmak;
+  - PIN'i ayrı bir süreçte tutmak.
+- Ekran efektleri profili (test kopyası, 30 sn):
+  - Centurion %1,7-2,5 CPU kullanıyor.
+  - Payların %40-51'i `lighting::screenFrame`'de (en çok QColor dönüşümleri), %16-27'si `QImage::scaled`'da.
+  - Pencere küçültülmüşken de `QLabel::heightForWidth` (%8) ve `HomeTab::refreshLive` (%6) çalışıyor; bunlar da incelenmeli.
+- Ham veriler kullanıcının makinesinde, `~/centurion-perf-results/round5/` klasöründe (`summary.md`, `screenprof.txt`).
+
 ## Ölçüm nasıl alınır
 
 - Kullanıcının makinesinde: klon `~/centurion-perf`, sonuçlar `~/centurion-perf-results/roundN/`.
