@@ -3,7 +3,24 @@
 #include <QRegularExpression>
 
 #include <QLineEdit>
-#include <limits>
+
+namespace {
+
+bool integerPrefixCanReach(qint64 prefix, bool negative, qint64 min, qint64 max) {
+    if (negative ? min >= 0 : max < 0) return false;
+    qint64 first = negative ? min : qMax(qint64{0}, min);
+    qint64 last = negative ? qMin(qint64{0}, max) : max;
+    // The quotients are precisely the prefixes obtained by removing digits
+    // from the ends of integers in the range. Division also handles INT64_MIN.
+    while (first || last) {
+        first /= 10;
+        last /= 10;
+        if (first <= prefix && prefix <= last) return true;
+    }
+    return false;
+}
+
+}
 
 Int64SpinBox::Int64SpinBox(QWidget *parent) : QAbstractSpinBox(parent) {
     // Typed text becomes the value on Enter / focus-out (or per keystroke with keyboard tracking).
@@ -71,6 +88,13 @@ bool Int64SpinBox::parseEditor(const QString &text, qint64 *out) const {
     return true;
 }
 
+bool Int64SpinBox::parseInRange(const QString &text, qint64 *out) const {
+    qint64 n = 0;
+    if (!parseEditor(text, &n) || n < min_ || n > max_) return false;
+    if (out) *out = n;
+    return true;
+}
+
 qint64 Int64SpinBox::stepped(qint64 v, qint64 step, int steps, qint64 min, qint64 max) {
     qint64 d = 0, r = 0;
     if (__builtin_mul_overflow(step, qint64(steps), &d) || __builtin_add_overflow(v, d, &r))
@@ -93,47 +117,59 @@ QAbstractSpinBox::StepEnabled Int64SpinBox::stepEnabled() const {
 
 QValidator::State Int64SpinBox::validate(QString &input, int &) const {
     const QString t = input.trimmed();
-    if (t.isEmpty() || (t == QLatin1String("-") && min_ < 0)) return QValidator::Intermediate;
+    if (t.isEmpty()) return QValidator::Intermediate;
+    const bool negative = t.startsWith(QLatin1Char('-'));
+    static const QRegularExpression digits(QStringLiteral("^[0-9]+$"));
+    if (negative || !hasExplicitUnits()) {
+        if (negative && (min_ >= 0 || byteUnits_)) return QValidator::Invalid;
+        if (t == QLatin1String("-")) return QValidator::Intermediate;
+        for (qsizetype i = negative ? 1 : 0; i < t.size(); ++i)
+            if (!t.at(i).isDigit()) return QValidator::Invalid;
+        qint64 n = 0;
+        if (!parseEditor(t, &n)) return QValidator::Invalid;
+        if (n >= min_ && n <= max_) return QValidator::Acceptable;
+        return integerPrefixCanReach(n, negative, min_, max_) ? QValidator::Intermediate : QValidator::Invalid;
+    }
+
+    if (parseInRange(t)) return QValidator::Acceptable;
     if (timeUnit_ != integerunits::TimeUnit::None) {
-        if (t.size() > 128) return QValidator::Invalid;
-        qint64 n = 0;
-        if (parseEditor(t, &n) && n >= min_ && n <= max_) return QValidator::Acceptable;
-        // Allow incomplete numeric input even outside the canonical range: a
-        // later suffix can make it valid (e.g. 1000 ns in a 10 us editor).
-        static const QRegularExpression partial(QStringLiteral("^[0-9]+(?:\\.[0-9]*)?\\s*(?:[numµμ])?$"));
-        if (partial.match(t).hasMatch()) return QValidator::Intermediate;
-        return QValidator::Invalid;
+        if (t.size() > 128 || max_ < 0) return QValidator::Invalid;
+        static const QRegularExpression timePrefix(QStringLiteral("^([0-9]+)(?:\\.[0-9]*)?\\s*[numµμ]?$"));
+        const auto partial = timePrefix.match(t);
+        if (!partial.hasMatch()) return QValidator::Invalid;
+        // A unit suffix can scale down bare input (1000 ns is 1 us).
+        // Beyond the limit expressed in ns, even the smallest unit cannot help.
+        QStringView whole = partial.capturedView(1);
+        while (whole.startsWith(QLatin1Char('0'))) whole = whole.sliced(1);
+        const QString maxNs = max_ == 0 ? QStringLiteral("0")
+                                      : QString::number(max_) + QString(int(timeUnit_), QLatin1Char('0'));
+        if (whole.size() > maxNs.size() || (whole.size() == maxNs.size() && whole.compare(maxNs) > 0))
+            return QValidator::Invalid;
+        return QValidator::Intermediate;
     }
-    if (byteUnits_) {
-        qint64 n = 0;
-        if (parseEditor(t, &n)) {
-            if (n > max_) return QValidator::Invalid;
-            return n >= min_ ? QValidator::Acceptable : QValidator::Intermediate;
-        }
-        static const QRegularExpression partial(QStringLiteral("^[0-9]+\\s*(?:[KMGT](?:i)?)$"));
-        if (partial.match(t).hasMatch()) return QValidator::Intermediate;
-        return QValidator::Invalid;
+
+    static const QRegularExpression bytePrefix(QStringLiteral("^([0-9]+\\s*)([KMGT])i?$"));
+    const auto partial = bytePrefix.match(t);
+    if (partial.hasMatch()) {
+        const QString complete = partial.captured(1) + partial.captured(2) + QStringLiteral("iB");
+        return parseInRange(complete) ? QValidator::Intermediate : QValidator::Invalid;
     }
-    for (int i = 0; i < t.size(); ++i)
-        if (!t[i].isDigit() && !(i == 0 && t[i] == QLatin1Char('-') && min_ < 0)) return QValidator::Invalid;
     qint64 n = 0;
-    if (!parse(t, &n)) return QValidator::Invalid;  // beyond 64 bits
-    if (n > max_ && n >= 0) return QValidator::Invalid;  // more digits cannot bring it back
-    return n >= min_ && n <= max_ ? QValidator::Acceptable : QValidator::Intermediate;
+    if (!digits.match(t).hasMatch() || !parseEditor(t, &n) || n > max_) return QValidator::Invalid;
+    if (integerPrefixCanReach(n, false, min_, max_)) return QValidator::Intermediate;
+    for (const auto *unit : {"KiB", "MiB", "GiB", "TiB"})
+        if (parseInRange(t + QLatin1String(unit))) return QValidator::Intermediate;
+    return QValidator::Invalid;
 }
 
 void Int64SpinBox::fixup(QString &input) const {
-    qint64 n = value_;
-    if (parseEditor(input, &n)) {
-        if (hasExplicitUnits() && (n < min_ || n > max_)) n = value_;
-        else n = qBound(min_, n, max_);
-    }
-    input = QString::number(n);
+    qint64 n = 0;
+    input = QString::number(parseInRange(input, &n) ? n : value_);
 }
 
 void Int64SpinBox::commitText() {
     qint64 n = 0;
-    if (parseEditor(lineEdit()->text(), &n) && (!hasExplicitUnits() || (n >= min_ && n <= max_))) setValue(n);
+    if (parseInRange(lineEdit()->text(), &n)) setValue(n);
     else showValue();
 }
 

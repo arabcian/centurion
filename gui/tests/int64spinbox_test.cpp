@@ -4,6 +4,7 @@
 #include "../src/int64spinbox.h"
 
 #include <QApplication>
+#include <QClipboard>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
@@ -53,6 +54,48 @@ int main(int argc, char **argv) {
     CHECK(s.validate(t, pos) == QValidator::Intermediate);
     t = QStringLiteral("13175391846");
     CHECK(s.validate(t, pos) == QValidator::Acceptable);
+    auto state = [](const Int64SpinBox &box, QString text) {
+        int end = text.size();
+        return box.validate(text, end);
+    };
+    Int64SpinBox negative;
+    negative.setKeyboardTracking(false);
+    negative.setRange(-250, -120);
+    negative.setValue(-180);
+    CHECK(state(negative, "-") == QValidator::Intermediate);
+    CHECK(state(negative, "-2") == QValidator::Intermediate);
+    CHECK(state(negative, "-12") == QValidator::Intermediate);
+    CHECK(state(negative, "-3") == QValidator::Invalid);
+    CHECK(state(negative, "-251") == QValidator::Invalid);
+    CHECK(state(negative, "-250") == QValidator::Acceptable);
+    CHECK(state(negative, "-120") == QValidator::Acceptable);
+    CHECK(state(negative, "0") == QValidator::Invalid);
+
+    auto *negativeEdit = negative.findChild<QLineEdit *>();
+    const auto paste = [&](const QString &value) {
+        negativeEdit->selectAll();
+        app.clipboard()->setText(value);
+        negativeEdit->paste();
+    };
+    paste("-251");
+    CHECK(negativeEdit->text() == "-180");
+    paste("-2");
+    CHECK(negativeEdit->text() == "-2");
+    Q_EMIT negative.editingFinished();
+    CHECK(negative.value() == -180 && negative.text() == "-180");
+    paste("-249");
+    Q_EMIT negative.editingFinished();
+    CHECK(negative.value() == -249);
+    t = QStringLiteral("-999");
+    negative.fixup(t);
+    CHECK(t == "-249");
+
+    Int64SpinBox limits;
+    limits.setRange(std::numeric_limits<qint64>::min(), std::numeric_limits<qint64>::max());
+    CHECK(state(limits, "-9223372036854775808") == QValidator::Acceptable);
+    CHECK(state(limits, "-9223372036854775809") == QValidator::Invalid);
+    CHECK(state(limits, "9223372036854775807") == QValidator::Acceptable);
+    CHECK(state(limits, "9223372036854775808") == QValidator::Invalid);
 
     // The rest of the path: editor text -> preset JSON -> saved file -> loaded back.
     s.setValue(big);
@@ -74,6 +117,9 @@ int main(int argc, char **argv) {
     CHECK(s.validate(t, pos) == QValidator::Invalid);
     t = QStringLiteral("4 Mi");
     CHECK(s.validate(t, pos) == QValidator::Intermediate);
+    CHECK(state(s, "1 B") == QValidator::Invalid);
+    CHECK(state(s, "9999999999999999999 Gi") == QValidator::Invalid);
+    CHECK(state(s, "-") == QValidator::Invalid);
 
     // Real editor: suffixes produce canonical integer values; no write path is invoked.
     using U = integerunits::TimeUnit;
@@ -94,6 +140,9 @@ int main(int argc, char **argv) {
     CHECK(duration.value() == -1);
     enter(QStringLiteral("-1 ms"));
     CHECK(duration.value() == -1);
+    CHECK(state(duration, "-") == QValidator::Intermediate);
+    CHECK(state(duration, "-2") == QValidator::Invalid);
+    CHECK(state(duration, "-9223372036854775809") == QValidator::Invalid);
     enter(QStringLiteral("9223372036854775807 us"));
     CHECK(duration.value() == std::numeric_limits<qint64>::max());
     const auto full = QJsonDocument::fromJson(QJsonDocument(QJsonObject{{"time", QJsonValue(duration.value())}}).toJson()).object();
@@ -109,6 +158,8 @@ int main(int argc, char **argv) {
     CHECK(duration.value() == 1);
     t = QStringLiteral("1.5 m");
     CHECK(duration.validate(t, pos) == QValidator::Intermediate);
+    CHECK(state(duration, "1.5 ms") == QValidator::Invalid);
+    CHECK(state(duration, "99999999999999999999") == QValidator::Invalid);
     t = QStringLiteral("1 ns");
     CHECK(duration.validate(t, pos) == QValidator::Invalid);
     duration.enableByteUnits();

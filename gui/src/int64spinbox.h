@@ -38,6 +38,7 @@ protected:
 
 private:
     bool parseEditor(const QString &text, qint64 *out) const;
+    bool parseInRange(const QString &text, qint64 *out = nullptr) const;
     bool byteUnits_ = false;
     integerunits::TimeUnit timeUnit_ = integerunits::TimeUnit::None;
     void commitText();
