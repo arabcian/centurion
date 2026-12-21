@@ -3,6 +3,7 @@
 #include "unlock.h"
 #include "navigationtargets.h"
 #include "hometab.h"
+#include "onscreen.h"
 #include "smartwatch.h"
 #include "livetiles.h"
 
@@ -961,6 +962,11 @@ HomeTab::HomeTab(QWidget *parent) : QWidget(parent), handler_(pp::primaryHandler
     live_ = new QTimer(this);
     live_->setInterval(LIVE_POLL_MS);
     connect(live_, &QTimer::timeout, this, &HomeTab::refreshLive);
+    readWhenShown();
+}
+
+void HomeTab::readWhenShown() {
+    onscreen::whenShown(this, [this] { refreshLive(); });
 }
 
 // ── Hardware box ────────────────────────────────────────────────────────────
@@ -1141,8 +1147,8 @@ QGroupBox *HomeTab::buildLiveBox() {
 static QHash<QString, int> firmwareLimits();
 
 void HomeTab::refreshLive() {
-    // Not visible (hidden to tray / other tab) → no reads.
-    if (!isVisible() || !liveContext_) return;
+    // Not visible (hidden to tray / other tab / minimized) → no reads.
+    if (!onscreen::visible(this) || !liveContext_) return;
     const bool sensors = livePanel_ && livePanel_->isVisible();
     const bool chart = temperaturePlot_ && temperaturePlot_->isVisible();
 #ifndef CENTURION_HOME_TEST

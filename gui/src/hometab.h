@@ -96,10 +96,12 @@ private Q_SLOTS:
     void onCameraPrepareForSleep(bool sleeping);
 
 private:
+    /// A minimized window reads nothing; restored, it reads at once instead of at the next poll.
+    void readWhenShown();
 #ifdef CENTURION_HOME_TEST
     friend struct HomeTabTest;
     struct Isolated {};
-    explicit HomeTab(Isolated) {}
+    explicit HomeTab(Isolated) { readWhenShown(); }
 #endif
     QVector<std::function<void()>> onFirstShow_;  // helper reads deferred until the tab is first shown
     QLabel *healthBadge_ = nullptr;

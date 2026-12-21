@@ -1,4 +1,5 @@
 #include "reactivelighting.h"
+#include "onscreen.h"
 #include "lighting.h"
 #include "consolelog.h"
 #include "lampcanvas.h"
@@ -515,12 +516,13 @@ QWidget *ReactiveLighting::liveEffectsPage(QWidget *parent) {
     keyboardLayout->addWidget(preview, 1);
     root->addWidget(keyboard, 1);
     root->addStretch(0);
+    // The colours are decoded only while they can be seen; shown again, it catches up with the keyboard.
     const auto paint = [this, preview] {
         preview->setLampLayout(previewLayout_);
-        preview->setColors(lighting::frameColors(previousFrame_));
+        if (onscreen::visible(preview)) preview->setColors(lighting::frameColors(previousFrame_));
     };
     connect(this, &ReactiveLighting::frameShown, preview, paint);
-    paint();
+    onscreen::whenShown(preview, paint);
 
     const auto refresh = [this, rotate, off, tiles, soundBox, screenBox, areaChoice, letters, wasd, areaNote] {
         const QSignalBlocker blockRotation(rotate);
