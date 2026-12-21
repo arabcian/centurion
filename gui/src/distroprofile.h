@@ -9,6 +9,9 @@
 
 namespace distroprofile {
 
+/// The last well-formed assignment for `key` in os-release text.
+QString osReleaseField(const QString &osRelease, const QString &key);
+
 /// "gentoo", "arch", "debian", "fedora", "opensuse", "void", "alpine", or "" (unknown), from the
 /// ID and ID_LIKE lines of an os-release file.
 QString familyOf(const QString &osRelease);

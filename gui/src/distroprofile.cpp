@@ -3,7 +3,9 @@
 #include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
-#include <QHash>
+#include <QStringView>
+
+#include <optional>
 
 namespace distroprofile {
 namespace {
@@ -17,11 +19,50 @@ QString osRelease() {
     return QString::fromUtf8(f.read(64 << 10));
 }
 
-QString field(const QString &text, const QString &key) {
-    for (const QString &line : text.split(QLatin1Char('\n')))
-        if (line.startsWith(key + QLatin1Char('=')))
-            return line.mid(key.size() + 1).trimmed().remove(QLatin1Char('"')).remove(QLatin1Char('\''));
-    return {};
+bool isQuote(QChar c) {
+    return c == QLatin1Char('\'') || c == QLatin1Char('"');
+}
+
+QStringView trimStart(QStringView value) {
+    while (!value.isEmpty() && value.front().isSpace()) value = value.sliced(1);
+    return value;
+}
+
+bool assignmentEnds(QStringView tail) {
+    if (tail.isEmpty()) return true;
+    if (!tail.front().isSpace()) return false;
+    tail = trimStart(tail);
+    return tail.isEmpty() || tail.startsWith(QLatin1Char('#'));
+}
+
+std::optional<QString> assignmentValue(QStringView raw) {
+    raw = trimStart(raw);
+    if (raw.isEmpty()) return QString();
+    const QChar quote = isQuote(raw.front()) ? raw.front() : QChar();
+    QString result;
+    for (qsizetype i = quote.isNull() ? 0 : 1; i < raw.size(); ++i) {
+        const QChar c = raw.at(i);
+        if (quote.isNull() && c.isSpace()) {
+            if (assignmentEnds(raw.sliced(i))) return result;
+            return std::nullopt;
+        }
+        if (!quote.isNull() && c == quote) {
+            if (assignmentEnds(raw.sliced(i + 1))) return result;
+            return std::nullopt;
+        }
+        if (quote.isNull() && isQuote(c)) return std::nullopt;
+        if (c == QLatin1Char('\\') && quote != QLatin1Char('\'')) {
+            if (++i == raw.size()) return std::nullopt;
+            const QChar next = raw.at(i);
+            // Within double quotes only shell-special characters lose the backslash.
+            if (!quote.isNull() && !QStringView(u"\"\\$`").contains(next)) result += c;
+            result += next;
+        } else {
+            result += c;
+        }
+    }
+    if (!quote.isNull()) return std::nullopt;
+    return result;
 }
 
 // Same lists as distro.rs: COMMON_EXCLUDES and family_excludes().
@@ -33,9 +74,23 @@ const char *const DEBIAN[] = {"/var/lib/apt/lists/*", "/var/crash/*", "/var/lib/
 
 }  // namespace
 
+QString osReleaseField(const QString &text, const QString &key) {
+    const QString prefix = key + QLatin1Char('=');
+    QString last;
+    for (const QString &line : text.split(QLatin1Char('\n'))) {
+        auto assignment = trimStart(line);
+        if (assignment.endsWith(QLatin1Char('\r'))) assignment.chop(1);
+        if (!assignment.startsWith(prefix)) continue;
+        if (const auto value = assignmentValue(assignment.sliced(prefix.size()))) last = *value;
+    }
+    return last;
+}
+
 QString familyOf(const QString &text) {
-    QStringList ids = field(text, QStringLiteral("ID")).split(QLatin1Char(' '), Qt::SkipEmptyParts);
-    ids += field(text, QStringLiteral("ID_LIKE")).split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    const auto idsFor = [&text](const QString &key) {
+        return osReleaseField(text, key).simplified().toLower().split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    };
+    const QStringList ids = idsFor(QStringLiteral("ID")) + idsFor(QStringLiteral("ID_LIKE"));
     for (const QString &id : std::as_const(ids)) {
         if (id == QLatin1String("gentoo")) return id;
         if (id == QLatin1String("arch") || id == QLatin1String("archarm")) return QStringLiteral("arch");
@@ -54,7 +109,7 @@ QString family() {
 
 QString prettyName() {
     static const QString n = [] {
-        const QString p = field(osRelease(), QStringLiteral("PRETTY_NAME"));
+        const QString p = osReleaseField(osRelease(), QStringLiteral("PRETTY_NAME"));
         return p.isEmpty() ? familyLabel(family()) : p;
     }();
     return n;
@@ -199,7 +254,7 @@ QString systemConfigSummary(const QString &f) {
 
 QString imageCaveat() {
     const QString text = osRelease();
-    if (field(text, QStringLiteral("ID")) == QLatin1String("nixos"))
+    if (osReleaseField(text, QStringLiteral("ID")).compare(QLatin1String("nixos"), Qt::CaseInsensitive) == 0)
         return tr("NixOS: the system is rebuilt from configuration.nix; back up /etc/nixos and your data rather than relying on an image of /nix/store.");
     if (QFileInfo::exists(QStringLiteral("/run/ostree-booted")))
         return tr("Image-based (ostree) system: / is a read-only deployment. Back up /etc, /var and /home; the OS itself comes back with rpm-ostree / bootc.");

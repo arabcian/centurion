@@ -78,6 +78,20 @@ int main(int argc, char **argv) {
     CHECK(familyOf(QStringLiteral("ID=gentoo\n")) == QLatin1String("gentoo"));
     CHECK(familyOf(QStringLiteral("ID=nixos\n")) == QLatin1String("nixos"));  // its own family: /etc/nixos in the system profile
     CHECK(familyOf(QStringLiteral("ID=somethingelse\n")).isEmpty());
+    CHECK(familyOf(QStringLiteral("ID=arch\n  ID='Gentoo' # last assignment\r\n")) == QLatin1String("gentoo"));
+    CHECK(familyOf(QStringLiteral("ID=arch\nID=\"debian\n")) == QLatin1String("arch"));
+    CHECK(familyOf(QStringLiteral("ID=arch\nID=\nID_LIKE=\"ubuntu\tdebian\"\n")) == QLatin1String("debian"));
+    CHECK(familyOf(QStringLiteral("ID=\"ar\"\"ch\"\n")).isEmpty());
+    const auto pretty = [](const QString &s) { return osReleaseField(s, QStringLiteral("PRETTY_NAME")); };
+    CHECK(pretty(QStringLiteral(R"(PRETTY_NAME="Linus' \"Quoted\" Linux \$HOME \`tag\` C:\\Temp \q")"))
+          == QStringLiteral(R"(Linus' "Quoted" Linux $HOME `tag` C:\Temp \q)"));
+    CHECK(pretty(QStringLiteral(R"(PRETTY_NAME='A "quoted" path C:\Temp $HOME')"))
+          == QStringLiteral(R"(A "quoted" path C:\Temp $HOME)"));
+    CHECK(pretty(QStringLiteral(R"(PRETTY_NAME=A\ B\'\")")) == QStringLiteral("A B'\""));
+    CHECK(pretty(QStringLiteral("PRETTY_NAME=Linux\\ \r\n")) == QStringLiteral("Linux "));
+    CHECK(pretty(QStringLiteral("PRETTY_NAME=\"first\"\nPRETTY_NAME=\"second\" # note\nPRETTY_NAME=\"invalid\"junk\n"))
+          == QStringLiteral("second"));
+    CHECK(pretty(QStringLiteral("PRETTY_NAME=\"first\"\nPRETTY_NAME=\"\"\n")).isEmpty());
     for (const QString &f : families()) {
         const QStringList ex = imageExcludes(f);
         CHECK(ex.contains(QStringLiteral("/proc/*")) && ex.contains(QStringLiteral("/sys/*")) && ex.contains(QStringLiteral("/dev/*")));

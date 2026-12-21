@@ -9,18 +9,57 @@
 use std::fs;
 use std::path::Path;
 
+fn assignment_ends(tail: &str) -> bool {
+    if tail.is_empty() { return true; }
+    if !tail.starts_with(char::is_whitespace) { return false; }
+    let tail = tail.trim_start();
+    tail.is_empty() || tail.starts_with('#')
+}
+
+fn assignment_value(raw: &str) -> Option<String> {
+    let mut chars = raw.trim_start().chars();
+    let quote = match chars.as_str().chars().next() {
+        Some(c @ ('\'' | '"')) => { let _ = chars.next(); Some(c) }
+        _ => None,
+    };
+    let mut result = String::new();
+    while let Some(c) = chars.next() {
+        if quote == Some(c) {
+            return assignment_ends(chars.as_str()).then_some(result);
+        }
+        if quote.is_none() {
+            if c.is_whitespace() {
+                let tail = chars.as_str().trim_start();
+                return (tail.is_empty() || tail.starts_with('#')).then_some(result);
+            }
+            if matches!(c, '\'' | '"') { return None; }
+        }
+        if c == '\\' && quote != Some('\'') {
+            let next = chars.next()?;
+            if quote.is_some() && !matches!(next, '"' | '\\' | '$' | '`') { result.push(c); }
+            result.push(next);
+        } else {
+            result.push(c);
+        }
+    }
+    quote.is_none().then_some(result)
+}
+
+fn os_release_field(text: &str, key: &str) -> String {
+    text.lines().rev()
+        .filter_map(|line| line.trim_start().strip_prefix(key)?.strip_prefix('='))
+        .find_map(assignment_value)
+        .unwrap_or_default()
+}
+
 /// "gentoo", "arch", "debian", "fedora", "opensuse", "void", "alpine", "nixos", or "" for anything else.
 /// Derivatives are found through ID_LIKE (Manjaro, EndeavourOS, CachyOS → arch; Ubuntu, Mint,
 /// Pop!_OS → debian; RHEL, Rocky, Alma, CentOS → fedora; Leap, Tumbleweed, SLES → opensuse).
 /// ID wins over ID_LIKE whatever their order in the file.
 pub fn family(os_release: &str) -> &'static str {
-    let values = |key: &str| -> Vec<String> {
-        os_release.lines().filter_map(|l| l.trim().strip_prefix(key))
-            .flat_map(|v| v.trim().trim_matches(|c| c == '"' || c == '\'').split_whitespace().map(str::to_lowercase).collect::<Vec<_>>())
-            .collect()
-    };
-    let ids: Vec<String> = values("ID=").into_iter().chain(values("ID_LIKE=")).collect();
-    ids.iter().find_map(|id| match id.as_str() {
+    let id = os_release_field(os_release, "ID");
+    let like = os_release_field(os_release, "ID_LIKE");
+    id.split_whitespace().chain(like.split_whitespace()).find_map(|id| match id.to_ascii_lowercase().as_str() {
         "gentoo" => Some("gentoo"),
         "arch" | "archarm" => Some("arch"),
         "debian" | "ubuntu" => Some("debian"),
@@ -402,6 +441,19 @@ mod tests {
         assert_eq!(family("ID_LIKE=\"ubuntu debian\"\nID=arch\n"), "arch");
         assert_eq!(family("  ID=Gentoo\n"), "gentoo");
         assert_eq!(family("VERSION_ID=12\nID=debian\n"), "debian");
+    }
+
+    #[test]
+    fn os_release_preserves_literals_and_uses_the_last_valid_assignment() {
+        assert_eq!(family("ID=arch\n  ID='Gentoo' # last assignment\r\n"), "gentoo");
+        assert_eq!(family("ID=arch\nID=\"debian\n"), "arch");
+        assert_eq!(family("ID=arch\nID=\nID_LIKE=\"ubuntu\tdebian\"\n"), "debian");
+        assert_eq!(family("ID=\"ar\"\"ch\"\n"), "");
+        assert_eq!(os_release_field("PRETTY_NAME=Linux\\ \r\n", "PRETTY_NAME"), "Linux ");
+        assert_eq!(os_release_field(r#"PRETTY_NAME="Linus' \"Linux\" \$HOME C:\\Temp \q""#, "PRETTY_NAME"),
+                   r#"Linus' "Linux" $HOME C:\Temp \q"#);
+        assert_eq!(os_release_field(r#"PRETTY_NAME='A "quoted" path C:\Temp $HOME'"#, "PRETTY_NAME"),
+                   r#"A "quoted" path C:\Temp $HOME"#);
     }
 
     #[test]
