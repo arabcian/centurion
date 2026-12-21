@@ -2,6 +2,17 @@
 
 Amaç: `experimental` dalında davranışı değiştirmeden açılış, bellek, CPU ve tepki süresini iyileştirmek ve kodu sadeleştirmek. Ölçümler kullanıcının makinesinde (Ryzen 9 9955HX3D, Qt 6.12, KDE Wayland) bass-bloom ışık modu açıkken alındı.
 
+## Çalışma kuralları (kullanıcının kararları)
+
+- Repo `arabcian/centurion`, dal `experimental`. Sonuçlar PR açılmadan doğrudan `experimental`'a pushlanır.
+- Öncelik ölçüme göre belirlenir, ama hiçbir modül atlanmaz. Kullanıcıyla Türkçe yazışılır, maliyete duyarlıdır (kısa ve düşük efor tercih eder).
+- Davranış değişmez. Görünür bir fark doğuracak değişiklik için önce kullanıcıya sorulur.
+- Kullanıcının makinesinde:
+  - sudo kullanılmaz, paket kurulmaz, sistem ayarı değiştirilmez;
+  - açık bir Centurion öldürülmez, kullanıcıdan tepsiden kapatması istenir;
+  - `~/centurion` klasörüne dokunulmaz;
+  - makineden push yapılmaz.
+
 ## Yapılanlar (sırayla)
 
 | commit | ne |
