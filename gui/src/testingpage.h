@@ -7,6 +7,7 @@
 #include <chrono>
 
 class AcpiEvents;
+class LimitWatch;
 class LineChart;
 class NvmeLoad;
 class DiagReportView;
@@ -36,7 +37,7 @@ private:
         DiagReportView *view = nullptr;
     };
     enum Index { Pcie, Nvme, Nvidia, Limits, Wmi, TabCount };
-    enum class Capture { Idle, LinkA, LinkB, Limits, LinkRegisters, LinkState, Experiment, NvmeLoad };
+    enum class Capture { Idle, LinkA, LinkB, LinkRegisters, LinkState, Experiment, NvmeLoad };
     Pane &addTab(Index index, const QString &name, const QString &guide);
     void showReport(Index index, diag::Report report);
     void capture(Capture mode);
@@ -60,6 +61,7 @@ private:
     void readDrives();
     void startLoad();
     void showLoad();
+    void startWatch();
 
     Pane panes_[TabCount];
     QTabWidget *tabs_;
@@ -76,6 +78,7 @@ private:
     LineChart *nvmeTemperature_, *nvmeSpeed_;
     NvmeLoad *load_ = nullptr;
     QJsonArray loads_;
+    QComboBox *limitsLength_;
     QPushButton *limitsStart_, *limitsStop_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
     QTimer *timer_, *wmiTimer_;
     QComboBox *wmiAction_;
@@ -90,7 +93,8 @@ private:
     QJsonObject linkStart_;
     QString linkStartError_;
     std::chrono::steady_clock::time_point linkStartedAt_;
-    QList<healthtesting::LimitSample> limits_;
+    LimitWatch *watch_ = nullptr;
+    int watchChanges_ = 0;
     healthtesting::LinkRun linkRuns_[2];
     QJsonObject previousNvme_, nvidiaBaseline_, nvidiaNow_;
     QMap<uint, QStringList> wmiInventory_;

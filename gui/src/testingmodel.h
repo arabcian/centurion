@@ -1,5 +1,6 @@
 #pragma once
 #include "diagreport.h"
+#include <QDateTime>
 #include <QJsonArray>
 #include <QMap>
 #include <QSet>
@@ -68,12 +69,37 @@ diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now);
 
 struct LimitSample {
     PowerSample power;
-    QMap<QString, QString> limits;
+    QMap<QString, double> limits; // the name ends with the unit
     QMap<QString, QString> actors;
-    qint64 elapsedMs = -1;
 };
 LimitSample limitSample();
-diag::Report firmwareLimits(const QList<LimitSample> &samples);
+
+/// The limits over an observation (LimitWatch): each change that a second sample confirms, and the events near it.
+class LimitLog {
+public:
+    void event(const QDateTime &at, const QString &text);
+    void add(const LimitSample &sample, const QDateTime &at);
+    int samples() const { return samples_; }
+    int changes() const { return int(changes_.size()); }
+    diag::Report report() const;
+    QString effectiveError; // why the CPU's effective limits are missing; empty = read
+
+private:
+    struct Event { QDateTime at; QString text; };
+    struct Pending { QDateTime since, at; double value = 0; };
+    struct Change { QDateTime since, at; QString limit; double from = 0, to = 0; QString profile, supply; };
+    struct Range { double first = 0, last = 0, low = 0, high = 0; int count = 0; };
+    struct Context { QDateTime at; QString profile, supply; };
+    QList<Event> events_;
+    QList<Change> changes_;
+    QList<Context> contexts_;
+    QMap<QString, Range> ranges_;
+    QMap<QString, double> stable_;
+    QMap<QString, Pending> pending_;
+    QMap<QString, QString> actors_;
+    QDateTime last_;
+    int samples_ = 0;
+};
 
 struct WmiEvent {
     QString deviceClass, busId;

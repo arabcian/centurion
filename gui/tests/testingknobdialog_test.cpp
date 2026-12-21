@@ -1,5 +1,6 @@
-// TestingKnobDialog, TestingExperiment and NvmeLoad against a fake helper with one PCIe setting. The test binary is its own pkexec
+// TestingKnobDialog, TestingExperiment, NvmeLoad and LimitWatch against a fake helper with one PCIe setting. The test binary is its own pkexec
 // (CENTURION_PRIVILEGED_FIXTURE): started with one argument it plays the helper and keeps the "hardware" in $FAKE_HARDWARE.
+#include "../src/limitwatch.h"
 #include "../src/nvmeload.h"
 #include "../src/testingexperiment.h"
 #include "../src/testingknobdialog.h"
@@ -48,6 +49,17 @@ static int helper() {
         hw.insert("load_ended", true);
         setHardware(hw);
         say({{"ok", true}, {"stopped", "stopped"}, {"read_mb", 5000}, {"other_mb", 7}});
+        return 0;
+    }
+    if (op == "monitor_stream") {
+        if (!req.value("params").toObject().value("limits").toBool()) return 1;
+        const auto say = [&](double watts) {
+            out.write(QJsonDocument(QJsonObject{{"cores", QJsonArray{}}, {"pm", QJsonObject{{"limits", QJsonArray{QJsonObject{
+                {"name", "PPT fast"}, {"unit", "W"}, {"limit", watts}, {"value", 12.0}}}}}}}).toJson(QJsonDocument::Compact) + '\n');
+            out.flush();
+        };
+        say(75);
+        in.readAll();
         return 0;
     }
     if (op == "testing_knobs") {
@@ -122,6 +134,35 @@ static void loads() {
         CHECK(waitFor([&] { return done; }) && !refused.run().value("error").toString().isEmpty());
     }
     CHECK(ended == 1);
+}
+
+static void watches() {
+    using namespace healthtesting;
+    double pl1 = 60;
+    const LimitWatch::Sampler sampler = [&](auto done) {
+        QTimer::singleShot(0, [&pl1, done] { done(LimitSample{{"boot", "balanced", "AC", {}}, {{"PL1 (W)", pl1}}, {}}); });
+    };
+    const auto finished = [](LimitWatch &watch) {
+        auto count = std::make_shared<int>(0);
+        QObject::connect(&watch, &LimitWatch::finished, [count] { ++*count; });
+        return count;
+    };
+    LimitWatch watch(sampler, 60000, 50, nullptr);
+    const auto count = finished(watch);
+    watch.start(QCoreApplication::applicationFilePath());
+    CHECK(waitFor([&] { return watch.log().report().toText().contains("SMU PPT fast (W)"); }));
+    pl1 = 45;
+    CHECK(waitFor([&] { return watch.log().changes() == 1; }) && *count == 0);
+    watch.stop();
+    watch.stop();
+    CHECK(*count == 1 && !watch.log().report().toText().contains("effective limits were not read"));
+
+    // Without ryzen_smu it still watches, says so, and ends by itself.
+    LimitWatch firmware(sampler, 300, 50, nullptr);
+    const auto over = finished(firmware);
+    firmware.start({});
+    CHECK(waitFor([&] { return *over == 1; }) && firmware.log().samples() >= 3);
+    CHECK(firmware.log().report().toText().contains("effective limits were not read. ryzen_smu is not loaded."));
 }
 
 static void experiments(const QJsonObject &write) {
@@ -267,6 +308,7 @@ int main(int argc, char **argv) {
     setHardware(hw);
     experiments(write);
     loads();
+    watches();
 
     // Access revoked during a trial: the window goes, root's timer is left to end it.
     CHECK(change(2));

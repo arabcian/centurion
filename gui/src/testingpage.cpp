@@ -6,6 +6,7 @@
 #include "charts.h"
 #include "diagreportview.h"
 #include "diagsources.h"
+#include "limitwatch.h"
 #include "nvmeload.h"
 #include "privileged.h"
 #include "systemdiagnostics.h"
@@ -15,6 +16,7 @@
 #include <QMessageBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QGraphicsOpacityEffect>
 #include <QGridLayout>
@@ -36,7 +38,6 @@
 namespace {
 constexpr int SampleIntervalMs = 2000;
 constexpr int PcieSamples = 6;
-constexpr int LimitDurationMs = 60000;
 constexpr int WmiWindowMs = 5000;
 
 template <typename Work, typename Complete>
@@ -182,9 +183,13 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     if (!nvidiaBaseline_.isEmpty()) nvidia.status->setText(tr("A local NVIDIA baseline is saved."));
 
     auto &limits = addTab(Limits, tr("Power Limit Drift"),
-        tr("Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it."));
-    limitsStart_ = addButton(limits, tr("Start 60-second observation"), [this] { capture(Capture::Limits); });
-    limitsStop_ = addButton(limits, tr("Stop"), [this] { cancelSampling(); });
+        tr("Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it. For a change that comes rarely, observe for 30 or 60 minutes; the observation goes on while you use other pages."));
+    limitsLength_ = new QComboBox(limits.widget);
+    limitsLength_->setAccessibleName(tr("Length of the observation"));
+    for (int minutes : {1, 30, 60}) limitsLength_->addItem(tr("%1 min").arg(minutes), minutes);
+    limits.controls->insertWidget(0, limitsLength_);
+    limitsStart_ = addButton(limits, tr("Start observation"), [this] { startWatch(); });
+    limitsStop_ = addButton(limits, tr("Stop"), [this] { watch_->stop(); });
 
     for (const auto &[index, section] : QList<QPair<Index, QString>>{
             {Pcie, QStringLiteral("pcie")}, {Nvme, QStringLiteral("nvme")},
@@ -328,8 +333,9 @@ void TestingPage::updateControls() {
     journal_->setEnabled(!sampling);
     for (int i = 0; i < 2; ++i) linkLatency_[i]->setEnabled(!sampling && linkRuns_[i].captureOrder != 0);
     linkStop_->setEnabled(mode_ == Capture::LinkA || mode_ == Capture::LinkB || mode_ == Capture::LinkRegisters || mode_ == Capture::Experiment);
-    limitsStart_->setEnabled(!sampling);
-    limitsStop_->setEnabled(mode_ == Capture::Limits);
+    limitsLength_->setEnabled(!watch_);
+    limitsStart_->setEnabled(!watch_);
+    limitsStop_->setEnabled(watch_);
     nvmeRead_->setEnabled(!nvmeBusy_ && !sampling);
     nvmeDrive_->setEnabled(!sampling);
     nvmeLoadStart_->setEnabled(!sampling && !nvmeBusy_ && nvmeDrive_->count() > 0);
@@ -365,28 +371,13 @@ bool TestingPage::operationActive() const {
 void TestingPage::capture(Capture mode) {
     if (!unlock::Manager::instance().unlocked() || !isEnabled()) return;
     if (mode_ != Capture::Idle || samplingWorker_) return;
-    if (mode != Capture::Limits) {
-        power_.clear();
-        readLink(mode, true);
-        return;
-    }
-    mode_ = mode;
-    ++samplingGeneration_;
-    clock_.start();
-    limits_.clear();
-    panes_[Limits].status->setText(tr("Observing firmware limits…"));
-    updateControls();
-    timer_->start();
-    tick();
+    power_.clear();
+    readLink(mode, true);
 }
 
 void TestingPage::tick() {
     if (mode_ == Capture::Idle || mode_ == Capture::LinkRegisters) return;
-    if (mode_ == Capture::Limits && clock_.elapsed() >= LimitDurationMs) {
-        cancelSampling();
-        return;
-    }
-    if (mode_ != Capture::Limits && clock_.elapsed() >= 25000) {
+    if (clock_.elapsed() >= 25000) {
         cancelSampling();
         panes_[Pcie].status->setText(tr("Battery sampling timed out."));
         return;
@@ -394,27 +385,15 @@ void TestingPage::tick() {
     if (samplingWorker_) return;
     samplingWorker_ = true;
     const auto seq = samplingGeneration_;
-    if (mode_ == Capture::Limits) {
-        readInBackground(this, healthtesting::limitSample, [this, seq](healthtesting::LimitSample sample) {
-            samplingWorker_ = false;
-            if (seq == samplingGeneration_) {
-                sample.elapsedMs = clock_.elapsed();
-                limits_.append(std::move(sample));
-                panes_[Limits].status->setText(tr("%1 s elapsed · %2 samples").arg(clock_.elapsed() / 1000).arg(limits_.size()));
-            }
-            updateControls();
-        });
-    } else {
-        readInBackground(this, [] { return healthtesting::powerSample(); }, [this, seq](healthtesting::PowerSample sample) {
-            samplingWorker_ = false;
-            if (seq == samplingGeneration_) {
-                power_.append(std::move(sample));
-                panes_[Pcie].status->setText(tr("Battery readings %1 / %2").arg(power_.size()).arg(PcieSamples));
-                if (power_.size() == PcieSamples) readLink(mode_, false);
-            }
-            updateControls();
-        });
-    }
+    readInBackground(this, [] { return healthtesting::powerSample(); }, [this, seq](healthtesting::PowerSample sample) {
+        samplingWorker_ = false;
+        if (seq == samplingGeneration_) {
+            power_.append(std::move(sample));
+            panes_[Pcie].status->setText(tr("Battery readings %1 / %2").arg(power_.size()).arg(PcieSamples));
+            if (power_.size() == PcieSamples) readLink(mode_, false);
+        }
+        updateControls();
+    });
 }
 
 void TestingPage::readLink(Capture mode, bool start) {
@@ -541,15 +520,35 @@ void TestingPage::cancelSampling() {
     }
     if (load_) { load_->stop(); return; } // finished() ends it with what was measured
     timer_->stop();
-    const auto mode = std::exchange(mode_, Capture::Idle);
+    mode_ = Capture::Idle;
     ++samplingGeneration_;
-    if (mode == Capture::Limits) {
-        if (!limits_.isEmpty()) showReport(Limits, healthtesting::firmwareLimits(limits_));
-        panes_[Limits].status->setText(tr("Observation ended · %1 samples").arg(limits_.size()));
-    } else {
-        panes_[Pcie].status->setText(tr("Capture stopped. Previous results are available."));
-    }
+    panes_[Pcie].status->setText(tr("Capture stopped. Previous results are available."));
     updateControls();
+}
+
+// Reads only and can take an hour: it goes on while another page is open or the PIN lock has closed.
+void TestingPage::startWatch() {
+    if (!unlock::Manager::instance().unlocked() || !isEnabled() || watch_) return;
+    const int minutes = limitsLength_->currentData().toInt();
+    watch_ = new LimitWatch([this](auto done) { readInBackground(this, healthtesting::limitSample, std::move(done)); },
+                            minutes * 60000, minutes == 1 ? 2000 : 5000, this);
+    watchChanges_ = 0;
+    connect(watch_, &LimitWatch::sampled, this, [this, minutes] {
+        const auto &log = watch_->log();
+        panes_[Limits].status->setText(tr("Observing · %1 of %2 min · %3 samples · changes: %4")
+            .arg(watch_->elapsedMs() / 60000).arg(minutes).arg(log.samples()).arg(log.changes()));
+        if (std::exchange(watchChanges_, log.changes()) != log.changes()) showReport(Limits, log.report());
+    });
+    connect(watch_, &LimitWatch::finished, this, [this] {
+        const auto &log = watch_->log();
+        if (log.samples()) showReport(Limits, log.report());
+        panes_[Limits].status->setText(tr("Observation ended · %1 samples").arg(log.samples()));
+        std::exchange(watch_, nullptr)->deleteLater();
+        updateControls();
+    });
+    panes_[Limits].status->setText(tr("Observing power limits…"));
+    updateControls();
+    watch_->start(QFileInfo::exists(QStringLiteral("/sys/kernel/ryzen_smu_drv")) ? privileged::pkexecPath() : QString());
 }
 
 void TestingPage::readDrives() {

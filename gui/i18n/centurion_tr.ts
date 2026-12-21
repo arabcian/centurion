@@ -37087,6 +37087,12 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingPage</name>
+        <message><source>%1 min</source><translation>%1 dk</translation></message>
+        <message><source>Length of the observation</source><translation>Gözlem süresi</translation></message>
+        <message><source>Observing power limits…</source><translation>Güç limitleri izleniyor…</translation></message>
+        <message><source>Observing · %1 of %2 min · %3 samples · changes: %4</source><translation>İzleniyor · %1 / %2 dk · %3 örnek · değişim: %4</translation></message>
+        <message><source>Start observation</source><translation>Gözlemi başlat</translation></message>
+        <message><source>Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it. For a change that comes rarely, observe for 30 or 60 minutes; the observation goes on while you use other pages.</source><translation>İşlemci veya ekran kartı güç limitleri beklenmedik biçimde değişiyorsa bu testi kullanın. Önce şarj aletini ve profili değiştirmeden izleyin. Ardından birini değiştirip hangi limitlerin buna uyduğunu görün. Seyrek görülen değişimler için 30 veya 60 dakika izleyin. Siz başka sayfaları kullanırken gözlem sürer.</translation></message>
         <message><source>Drive to load</source><translation>Yük uygulanacak disk</translation></message>
         <message><source>Start load test</source><translation>Yük testini başlat</translation></message>
         <message><source>Read from the drive for three minutes and record its temperature, speed and throttling. It writes nothing and stops at the drive's warning temperature.</source><translation>Diskten üç dakika boyunca okur; sıcaklığını, hızını ve hız kısmasını kaydeder. Diske bir şey yazmaz ve diskin uyarı sıcaklığında durur.</translation></message>
@@ -37118,7 +37124,6 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>All original values are back.</source><translation>Tüm ilk değerler geri yüklendi.</translation></message>
         <message><source>These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. NVIDIA overrides can affect the next driver load. Save your work first. PCIe and NVMe changes return to the previous value after 15 seconds unless you keep them. Unlock the editors for this visit to Testing?</source><translation>Bu ayarlar hâlâ değerlendiriliyor. Çalışma sırasında PCIe, NVMe, PMF ve firmware ayarlarını değiştirmek aygıtların çalışmasını kesintiye uğratabilir veya sistemi kararsız hâle getirebilir. NVIDIA ayarları, sürücünün sonraki yüklenmesini etkileyebilir. Önce çalışmalarınızı kaydedin. PCIe ve NVMe değişiklikleri, korumayı seçmezseniz 15 saniye sonra önceki değerine döner. Test sayfasında kaldığınız süre boyunca ayar düzenlemeyi açmak istiyor musunuz?</translation></message>
         <message><source>Unlock Centurion with your PIN to use Testing.</source><translation>Test sayfasını kullanmak için Centurion’un kilidini PIN ile açın.</translation></message>
-        <message><source>Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it.</source><translation>CPU veya GPU güç limitleri beklenmedik şekilde değiştiğinde bu testi kullanın. Önce şarj durumu ve profil sabitken gözlemleyin. Ardından bunlardan birini değiştirerek hangi limitlerin buna bağlı olduğunu inceleyin.</translation></message>
         <message><source>Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events and any resulting profile change.</source><translation>Kısayol tuşu veya şarj bağlantısı bildirimini incelemek için bu testi kullanın. Önce sessiz bir kayıt alın. Ardından en az iki ayrı kayıtta seçili işlemi birer kez yapın. Olayları ve varsa profil değişimini karşılaştırın.</translation></message>
         <message><source>Experimental</source><translation>Deneysel</translation></message>
         <message><source>Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit.</source><translation>Deneyler salt okunur modda başlar. Tekrarlanabilir testlerde yararı görülen özellikler kalıcı bölümlerine taşınır.</translation></message>
@@ -37146,7 +37151,6 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>A local NVIDIA baseline is saved.</source><translation>Yerel bir NVIDIA referansı kayıtlı.</translation></message>
         <message><source>Power Limit Drift</source><translation>Güç Limiti Değişimi</translation></message>
         <message><source>Sample firmware limits for one minute with the profile and charger steady. Repeat while deliberately changing the profile or charger to see expected transitions separately from unexplained drift.</source><translation>Profil ve şarj durumu sabitken firmware limitlerini bir dakika izleyin. Beklenen geçişleri görmek için profili veya şarj durumunu bilerek değiştirirken ölçümü tekrarlayın.</translation></message>
-        <message><source>Start 60-second observation</source><translation>60 saniyelik gözlemi başlat</translation></message>
         <message><source>WMI Events</source><translation>WMI Olayları</translation></message>
         <message><source>Capture a quiet window first. Then trigger the selected action once per window, in at least two separate windows. Candidates must recur in each action window and be absent from the quiet window.</source><translation>Önce sessiz bir kayıt alın. Sonra seçilen işlemi en az iki ayrı kayıtta, kayıt başına bir kez yapın. Aday olay her işlem kaydında görülmeli ve sessiz kayıtta bulunmamalıdır.</translation></message>
         <message><source>Action to correlate</source><translation>Eşleştirilecek işlem</translation></message>
@@ -37157,9 +37161,7 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Capture action window</source><translation>İşlem kaydı al</translation></message>
         <message><source>Ready to capture.</source><translation>Ölçüme hazır.</translation></message>
         <message><source>Experimental evidence. Readings require confirmation before the feature is promoted.</source><translation>Deneysel bulgular. Özellik kalıcı bölüme taşınmadan önce ölçümler doğrulanmalıdır.</translation></message>
-        <message><source>Observing firmware limits…</source><translation>Firmware limitleri izleniyor…</translation></message>
         <message><source>Battery sampling timed out.</source><translation>Pil ölçümü zaman aşımına uğradı.</translation></message>
-        <message><source>%1 s elapsed · %2 samples</source><translation>%1 sn geçti · %2 örnek</translation></message>
         <message><source>Battery readings %1 / %2</source><translation>Pil ölçümleri %1 / %2</translation></message>
         <message><source>Reading PCIe settings and state…</source><translation>PCIe ayarları ve durumu okunuyor…</translation></message>
         <message><source>PCIe state read complete.</source><translation>PCIe durumu okundu.</translation></message>
@@ -37270,14 +37272,45 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>The helper timed out and is still finishing. Refresh before retrying.</source><translation>Yardımcı işlem zaman aşımına uğradı ve hâlâ çalışıyor. Tekrar denemeden önce değerleri yenileyin.</translation></message>
     </context>
     <context>
+        <name>HelperStream</name>
+        <message><source>This reading is not available in this session.</source><translation>Bu okuma bu oturumda kullanılamıyor.</translation></message>
+        <message><source>The reading was not authorized.</source><translation>Okumaya izin verilmedi.</translation></message>
+        <message><source>The helper ended (exit code %1).</source><translation>Yardımcı işlem sona erdi (çıkış kodu %1).</translation></message>
+    </context>
+    <context>
+        <name>LimitWatch</name>
+        <message><source>ryzen_smu is not loaded.</source><translation>ryzen_smu yüklü değil.</translation></message>
+        <message><source>Suspend and resume</source><translation>Uyku ve uyanma</translation></message>
+    </context>
+    <context>
         <name>NvmeLoad</name>
-        <message><source>The load test is not available in this session.</source><translation>Yük testi bu oturumda kullanılamıyor.</translation></message>
-        <message><source>The load test was not authorized.</source><translation>Yük testine izin verilmedi.</translation></message>
-        <message><source>The load test ended without a result (exit code %1).</source><translation>Yük testi sonuç vermeden bitti (çıkış kodu %1).</translation></message>
         <message><source>The load test failed.</source><translation>Yük testi başarısız oldu.</translation></message>
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>Power Limit Changes</source><translation>Güç Limiti Değişimleri</translation></message>
+        <message><source>Limit Changes</source><translation>Limit Değişimleri</translation></message>
+        <message><source>Time</source><translation>Saat</translation></message>
+        <message><source>Before</source><translation>Önce</translation></message>
+        <message><source>After</source><translation>Sonra</translation></message>
+        <message><source>At the same time</source><translation>Aynı sırada</translation></message>
+        <message><source>At the same time lists events from five seconds before the last old value to five seconds after the first new one. Near does not mean cause.</source><translation>“Aynı sırada” sütunu, eski değerin son okunmasından beş saniye öncesi ile yeni değerin ilk okunmasından beş saniye sonrası arasındaki olayları listeler. Yakın olması neden olduğu anlamına gelmez.</translation></message>
+        <message><source>Nothing seen</source><translation>Bir şey görülmedi</translation></message>
+        <message><source>%1 of %2 limit changes had no visible trigger.</source><translation>%2 limit değişiminden %1 tanesinin görünür bir tetikleyicisi yok.</translation></message>
+        <message><source>No profile or power source change, ACPI event, suspend or Centurion helper run was seen near them. The firmware or another program changed the limit.</source><translation>Yakınlarında profil veya güç kaynağı değişimi, ACPI olayı, uyku ya da çalışan bir Centurion yardımcısı görülmedi. Limiti firmware veya başka bir program değiştirdi.</translation></message>
+        <message><source>Check the visible power policy interfaces, stop one of them and observe again.</source><translation>Görünen güç yönetimi arayüzlerini inceleyin, birini durdurup yeniden izleyin.</translation></message>
+        <message><source>Each of the %1 limit changes has an event near it.</source><translation>%1 limit değişiminin her birinin yakınında bir olay var.</translation></message>
+        <message><source>The same event before every change of a limit is the likely trigger.</source><translation>Bir limitin her değişiminden önce aynı olay görülüyorsa olası tetikleyici odur.</translation></message>
+        <message><source>Check the min and max columns for brief changes.</source><translation>Kısa süreli değişimler için en düşük ve en yüksek sütununa bakın.</translation></message>
+        <message><source>A limit needs at least three readable samples. Check whether the firmware or ryzen_smu exports one.</source><translation>Bir limit için en az üç okunabilir örnek gerekir. Firmware’in veya ryzen_smu’nun limit bildirip bildirmediğini denetleyin.</translation></message>
+        <message><source>Observed Limits</source><translation>İzlenen Limitler</translation></message>
+        <message><source>First</source><translation>İlk</translation></message>
+        <message><source>Last</source><translation>Son</translation></message>
+        <message><source>Min / max</source><translation>En düşük / en yüksek</translation></message>
+        <message><source>SMU rows are the limits the CPU applies now. The others are the settings the firmware reports.</source><translation>SMU satırları işlemcinin o anda uyguladığı limitlerdir. Diğerleri firmware’in bildirdiği ayarlardır.</translation></message>
+        <message><source>Profile and Power Source</source><translation>Profil ve Güç Kaynağı</translation></message>
+        <message><source>Since</source><translation>Başlangıç</translation></message>
+        <message><source>The CPU's effective limits were not read. %1</source><translation>İşlemcinin etkin limitleri okunmadı. %1</translation></message>
         <message><source>NVMe Load Test</source><translation>NVMe Yük Testi</translation></message>
         <message><source>%1 MB/s</source><translation>%1 MB/s</translation></message>
         <message><source>Load Tests on This Visit</source><translation>Bu Ziyaretteki Yük Testleri</translation></message>
@@ -37382,21 +37415,11 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>B used %1 more than A.</source><translation>B, A’dan %1 daha fazla tüketti.</translation></message>
         <message><source>Measured difference %1 W. Repeats of the same value varied by up to %2 W.</source><translation>Ölçülen fark %1 W. Aynı değerin tekrarları arasında %2 W’a varan oynama görüldü.</translation></message>
         <message><source>If you expect a small effect, close background programs and run it again.</source><translation>Küçük bir etki bekliyorsanız arka plandaki programları kapatıp deneyi tekrarlayın.</translation></message>
-        <message><source>Firmware Limit Coverage</source><translation>Ölçülen Firmware Limitleri</translation></message>
-        <message><source>First (W)</source><translation>İlk ölçüm (W)</translation></message>
-        <message><source>Last (W)</source><translation>Son ölçüm (W)</translation></message>
-        <message><source>Min / max (W)</source><translation>En düşük / en yüksek (W)</translation></message>
         <message><source>Readable samples</source><translation>Okunabilen örnekler</translation></message>
-        <message><source>Power Context Timeline</source><translation>Güç Profili ve Kaynak Zaman Çizelgesi</translation></message>
         <message><source>Elapsed</source><translation>Geçen süre</translation></message>
         <message><source>Profile</source><translation>Profil</translation></message>
         <message><source>Power source</source><translation>Güç kaynağı</translation></message>
-        <message><source>Readable limits</source><translation>Okunabilen limitler</translation></message>
         <message><source>%1 s</source><translation>%1 sn</translation></message>
-        <message><source>%1 persistent changes with the same profile and power source</source><translation>Aynı profil ve güç kaynağında %1 kalıcı değişim</translation></message>
-        <message><source>Compare the timestamps with the profile timeline. Repeat under the same workload to check whether the changes recur.</source><translation>Zaman damgalarını profil zaman çizelgesiyle karşılaştırın. Değişimlerin tekrarlanıp tekrarlanmadığını görmek için aynı iş yüküyle yeniden ölçün.</translation></message>
-        <message><source>A limit needs at least three readable samples. Check firmware support and keep the power source steady.</source><translation>Her limit için en az üç okunabilir örnek gerekir. Firmware desteğini kontrol edin ve güç kaynağını sabit tutun.</translation></message>
-        <message><source>Check the min and max columns for brief changes. Observed limits are firmware settings; measure CPU or GPU power separately.</source><translation>Kısa süreli değişimler için en düşük ve en yüksek değerleri inceleyin. Gözlenen limitler firmware ayarlarıdır. CPU veya GPU gücünü ayrı ölçün.</translation></message>
         <message><source>Notifications by Window</source><translation>Kayıt Başına Bildirimler</translation></message>
         <message><source>Count</source><translation>Sayı</translation></message>
         <message><source>First seen</source><translation>İlk görüldüğü an</translation></message>
@@ -37500,20 +37523,12 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>Module present</source><translation>Modül mevcut</translation></message>
         <message><source>D-Bus service present</source><translation>D-Bus hizmeti mevcut</translation></message>
         <message><source>D-Bus service absent</source><translation>D-Bus hizmeti görülmedi</translation></message>
-        <message><source>Firmware Limit Drift</source><translation>Firmware Limiti Değişimi</translation></message>
         <message><source>Last Readable Firmware Limits</source><translation>Son Okunabilen Firmware Limitleri</translation></message>
         <message><source>Limit</source><translation>Sınır</translation></message>
         <message><source>Last reading (W)</source><translation>Son ölçüm (W)</translation></message>
         <message><source>Visible Power Policy Interfaces</source><translation>Görünen Güç Politikası Arayüzleri</translation></message>
         <message><source>Interface</source><translation>Arayüz</translation></message>
         <message><source>Last reading</source><translation>Son ölçüm</translation></message>
-        <message><source>Changes That Persisted in a Second Sample</source><translation>İkinci Örnekte de Görülen Değişimler</translation></message>
-        <message><source>Sample</source><translation>Örnek</translation></message>
-        <message><source>Previous (W)</source><translation>Önceki (W)</translation></message>
-        <message><source>New (W)</source><translation>Yeni (W)</translation></message>
-        <message><source>Context</source><translation>Koşullar</translation></message>
-        <message><source>Same profile and power source</source><translation>Aynı profil ve güç kaynağı</translation></message>
-        <message><source>Profile or power source changed or is unknown</source><translation>Profil veya güç kaynağı değişti ya da bilinmiyor</translation></message>
         <message><source>Not enough readable samples.</source><translation>Yeterli sayıda örnek okunamadı.</translation></message>
         <message><source>No persistent limit change observed.</source><translation>Kalıcı limit değişikliği gözlenmedi.</translation></message>
         <message><source>Visible modules and D-Bus services are candidates. Samples do not identify which process or firmware changed a limit.</source><translation>Görünen modüller ve D-Bus hizmetleri adaydır. Ölçümler limiti hangi işlemin veya firmware bileşeninin değiştirdiğini göstermez.</translation></message>

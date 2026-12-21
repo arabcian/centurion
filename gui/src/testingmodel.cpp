@@ -6,7 +6,6 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusReply>
-#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -1038,7 +1037,7 @@ LimitSample limitSample() {
             const QString path = base + id + QStringLiteral("/attributes/") + QLatin1String(key) + QStringLiteral("/current_value");
             bool ok = false;
             const auto watts = diagsrc::read(path, 80).toInt(&ok);
-            if (ok && watts >= 0) out.limits.insert(id + QLatin1Char('/') + QLatin1String(key), QString::number(watts));
+            if (ok && watts >= 0) out.limits.insert(id + QLatin1Char('/') + QLatin1String(key) + QStringLiteral(" (W)"), watts);
         }
     }
     if (!samePower(out.power, powerSample())) out.power.supply.clear();
@@ -1062,72 +1061,89 @@ LimitSample limitSample() {
     return out;
 }
 
-diag::Report firmwareLimits(const QList<LimitSample> &samples) {
-    auto out = report(QStringLiteral("limits"), Text::tr("Firmware Limit Drift"));
-    if (samples.isEmpty()) return out;
-    diag::Table actors, changes, limits, timeline;
-    limits.title = Text::tr("Firmware Limit Coverage");
-    limits.headers = {Text::tr("Limit"), Text::tr("First (W)"), Text::tr("Last (W)"), Text::tr("Min / max (W)"), Text::tr("Readable samples")};
-    timeline.title = Text::tr("Power Context Timeline");
-    timeline.headers = {Text::tr("Elapsed"), Text::tr("Profile"), Text::tr("Power source"), Text::tr("Readable limits")};
-    struct Range { int first, last, low, high, count; };
-    QMap<QString, Range> range;
-    for (const auto &sample : samples) {
-        timeline.add({sample.elapsedMs < 0 ? Text::tr("Unknown") : Text::tr("%1 s").arg(sample.elapsedMs / 1000., 0, 'f', 1),
-                      shown(sample.power.profile), shown(sample.power.supply), QString::number(sample.limits.size())});
-        for (auto it = sample.limits.cbegin(); it != sample.limits.cend(); ++it) {
-            bool valid = false;
-            const int watts = it.value().toInt(&valid);
-            if (!valid) continue;
-            if (!range.contains(it.key())) range.insert(it.key(), {watts, watts, watts, watts, 1});
-            else {
-                auto &r = range[it.key()];
-                r.last = watts;
-                r.low = qMin(r.low, watts);
-                r.high = qMax(r.high, watts);
-                ++r.count;
-            }
-        }
+void LimitLog::event(const QDateTime &at, const QString &text) {
+    if (events_.size() < 5000) events_.append({at, text});
+}
+
+void LimitLog::add(const LimitSample &sample, const QDateTime &at) {
+    ++samples_;
+    actors_ = sample.actors;
+    const auto &[boot, profile, supply, watts] = sample.power;
+    if (contexts_.isEmpty()) contexts_.append({at, profile, supply});
+    else {
+        auto next = contexts_.last();
+        next.at = at;
+        const auto changed = [&](QString &known, const QString &now, const QString &name) {
+            if (now.isEmpty() || now == known) return false;
+            if (!known.isEmpty()) event(at, QStringLiteral("%1 %2 → %3").arg(name, known, now));
+            known = now;
+            return true;
+        };
+        if (changed(next.profile, profile, Text::tr("Profile")) | changed(next.supply, supply, Text::tr("Power source"))) contexts_.append(next);
     }
-    for (auto it = range.cbegin(); it != range.cend(); ++it) {
-        const auto &r = it.value();
-        limits.add({it.key(), QString::number(r.first), QString::number(r.last),
-                    QStringLiteral("%1 / %2").arg(r.low).arg(r.high), QStringLiteral("%1 / %2").arg(r.count).arg(samples.size())});
+    for (auto it = sample.limits.cbegin(); it != sample.limits.cend(); ++it) {
+        const double value = it.value();
+        auto &range = ranges_[it.key()];
+        if (!range.count++) range = {value, value, value, value, 1};
+        range.last = value;
+        range.low = std::min(range.low, value);
+        range.high = std::max(range.high, value);
+        if (!stable_.contains(it.key())) { stable_.insert(it.key(), value); continue; }
+        const auto same = [value](double other) { return std::abs(value - other) < 1; };
+        auto &stable = stable_[it.key()];
+        const auto pending = pending_.take(it.key());
+        if (same(stable)) continue;
+        if (pending.at.isValid() && same(pending.value)) {
+            if (changes_.size() < 500) changes_.append({pending.since, pending.at, it.key(), stable, value, contexts_.last().profile, contexts_.last().supply});
+            stable = value;
+        } else pending_.insert(it.key(), {last_, at, value});
     }
+    last_ = at;
+}
+
+diag::Report LimitLog::report() const {
+    auto out = healthtesting::report(QStringLiteral("limits"), Text::tr("Power Limit Changes"));
+    const auto time = [](const QDateTime &at) { return at.toString(QStringLiteral("HH:mm:ss")); };
+    const auto number = [](double value) { return QString::number(std::round(value * 10) / 10); };
+    diag::Table changes, limits, contexts, actors;
+    changes.title = Text::tr("Limit Changes");
+    changes.headers = {Text::tr("Time"), Text::tr("Limit"), Text::tr("Before"), Text::tr("After"), Text::tr("Profile"), Text::tr("Power source"), Text::tr("At the same time")};
+    changes.note = Text::tr("At the same time lists events from five seconds before the last old value to five seconds after the first new one. Near does not mean cause.");
+    int unexplained = 0;
+    for (const auto &change : changes_) {
+        QStringList near;
+        for (const auto &event : events_)
+            if (event.at >= change.since.addSecs(-5) && event.at <= change.at.addSecs(5) && !near.contains(event.text)) near << event.text;
+        unexplained += near.isEmpty();
+        changes.add({time(change.at), change.limit, number(change.from), number(change.to), shown(change.profile), shown(change.supply),
+                     near.isEmpty() ? Text::tr("Nothing seen") : near.join(QStringLiteral("; "))}, near.isEmpty() ? diag::Level::Review : diag::Level::Info);
+    }
+    const bool enough = std::any_of(ranges_.cbegin(), ranges_.cend(), [](const Range &range) { return range.count >= 3; });
+    if (unexplained)
+        out.add(diag::Level::Review, Text::tr("%1 of %2 limit changes had no visible trigger.").arg(unexplained).arg(changes_.size()),
+                Text::tr("No profile or power source change, ACPI event, suspend or Centurion helper run was seen near them. The firmware or another program changed the limit."),
+                Text::tr("Check the visible power policy interfaces, stop one of them and observe again."));
+    else if (!changes_.isEmpty())
+        out.add(diag::Level::Info, Text::tr("Each of the %1 limit changes has an event near it.").arg(changes_.size()),
+                Text::tr("The same event before every change of a limit is the likely trigger."));
+    else if (enough)
+        out.add(diag::Level::Info, Text::tr("No persistent limit change observed."), Text::tr("Check the min and max columns for brief changes."));
+    else
+        out.add(diag::Level::Unknown, Text::tr("Not enough readable samples."), Text::tr("A limit needs at least three readable samples. Check whether the firmware or ryzen_smu exports one."));
+    limits.title = Text::tr("Observed Limits");
+    limits.headers = {Text::tr("Limit"), Text::tr("First"), Text::tr("Last"), Text::tr("Min / max"), Text::tr("Readable samples")};
+    limits.note = Text::tr("SMU rows are the limits the CPU applies now. The others are the settings the firmware reports.");
+    for (auto it = ranges_.cbegin(); it != ranges_.cend(); ++it)
+        limits.add({it.key(), number(it->first), number(it->last), QStringLiteral("%1 / %2").arg(number(it->low), number(it->high)),
+                    QStringLiteral("%1 / %2").arg(it->count).arg(samples_)});
+    contexts.title = Text::tr("Profile and Power Source");
+    contexts.headers = {Text::tr("Since"), Text::tr("Profile"), Text::tr("Power source")};
+    for (const auto &context : contexts_) contexts.add({time(context.at), shown(context.profile), shown(context.supply)});
     actors.title = Text::tr("Visible Power Policy Interfaces");
     actors.headers = {Text::tr("Interface"), Text::tr("Last reading")};
-    const auto &last = samples.last();
-    for (auto it = last.actors.cbegin(); it != last.actors.cend(); ++it) actors.add({it.key(), shown(it.value())});
-    changes.title = Text::tr("Changes That Persisted in a Second Sample");
-    changes.headers = {Text::tr("Sample"), Text::tr("Limit"), Text::tr("Previous (W)"), Text::tr("New (W)"), Text::tr("Context")};
-    int stableChanges = 0;
-    for (qsizetype i = 1; i + 1 < samples.size(); ++i) {
-        const auto &a = samples.at(i - 1), &b = samples.at(i), &c = samples.at(i + 1);
-        if (b.power.boot.isEmpty() || b.power.boot != a.power.boot || b.power.boot != c.power.boot) continue;
-        for (auto it = b.limits.cbegin(); it != b.limits.cend(); ++it) {
-            const QString prev = a.limits.value(it.key());
-            if (prev.isEmpty() || prev == it.value() || c.limits.value(it.key()) != it.value()) continue;
-            const bool stable = samePower(a.power, b.power) && samePower(b.power, c.power);
-            stableChanges += int(stable);
-            changes.add({b.elapsedMs < 0 ? QString::number(i + 1) : Text::tr("%1 s").arg(b.elapsedMs / 1000., 0, 'f', 1), it.key(), prev, it.value(),
-                         stable ? Text::tr("Same profile and power source") : Text::tr("Profile or power source changed or is unknown")},
-                        stable ? diag::Level::Review : diag::Level::Info);
-        }
-    }
-    if (!changes.rows.isEmpty()) {
-        out.tables << changes;
-        out.add(stableChanges ? diag::Level::Review : diag::Level::Info,
-                Text::tr("%1 persistent changes with the same profile and power source").arg(stableChanges),
-                Text::tr("Compare the timestamps with the profile timeline. Repeat under the same workload to check whether the changes recur."));
-    } else if (std::none_of(range.cbegin(), range.cend(), [](const Range &r) { return r.count >= 3; })) {
-        out.add(diag::Level::Unknown, Text::tr("Not enough readable samples."),
-                Text::tr("A limit needs at least three readable samples. Check firmware support and keep the power source steady."));
-    } else {
-        out.add(diag::Level::Info, Text::tr("No persistent limit change observed."),
-                Text::tr("Check the min and max columns for brief changes. Observed limits are firmware settings; measure CPU or GPU power separately."));
-    }
-    if (!limits.rows.isEmpty()) out.tables << limits;
-    out.tables << timeline << actors;
+    for (auto it = actors_.cbegin(); it != actors_.cend(); ++it) actors.add({it.key(), shown(it.value())});
+    for (const auto &table : {changes, limits, contexts, actors}) if (!table.rows.isEmpty()) out.tables << table;
+    if (!effectiveError.isEmpty()) out.limits << Text::tr("The CPU's effective limits were not read. %1").arg(effectiveError);
     out.limits << Text::tr("Visible modules and D-Bus services are candidates. Samples do not identify which process or firmware changed a limit.");
     return out;
 }

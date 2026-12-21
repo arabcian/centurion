@@ -35,6 +35,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - It writes nothing. It stops at the warning temperature the drive reports, when the temperature cannot be read, on **Stop**, and
   when the tab, the page or the app closes. Earlier tests of the visit stay in the table, to compare HCTM thresholds.
 
+### Testing: power limits for up to an hour
+- **Start observation** on the Limits tab watches for 1, 30 or 60 minutes. It goes on while other pages are open and after the
+  PIN lock closes; it ends on **Stop** or when the app closes.
+- Every lasting change is listed with its time, profile and power source, and with what else happened then: a profile or adapter
+  change, an ACPI event, a suspend or a run of one of Centurion's own helpers.
+- With `ryzen_smu` loaded, it also reads the limits the CPU applies (PPT, TDC, EDC, temperature), not only the firmware's settings.
+
 ### Game scenes and live keyboard effects
 - `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also
   selects a live effect. Returning from a game scene to such a scene failed with "keyboard lighting needs the running

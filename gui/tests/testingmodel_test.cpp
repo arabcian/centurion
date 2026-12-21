@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
+#include <functional>
 
 using namespace healthtesting;
 
@@ -182,15 +183,37 @@ int main(int argc, char **argv) {
     CHECK(nvidia.at(2).value(2) == "1");
     CHECK(nvidia.at(3).value(2) == "2" && nvidia.at(3).value(3) == "sysfs");
 
-    LimitSample p1{power, {{"PL1", "60"}}, {}}, p2{power, {{"PL1", "75"}}, {}}, p3 = p2;
-    p2.elapsedMs = 2000;
-    const auto drift = firmwareLimits({p1, p2, p3});
-    CHECK(contains(drift, "Same profile and power source"));
-    CHECK(contains(drift, "Firmware Limit Coverage") && contains(drift, "60 / 75"));
-    CHECK(contains(drift, "Power Context Timeline") && contains(drift, "2.0 s"));
-    CHECK(!contains(firmwareLimits({p1, p2, p1}), "Same profile and power source"));
-    p3.power.supply = "AC";
-    CHECK(contains(firmwareLimits({p1, p2, p3}), "Profile or power source changed"));
+    // Limits every 5 s; PL1 changes at 20 s.
+    const QDateTime begin(QDate(2026, 12, 21), QTime(12, 0));
+    const auto watch = [&](const QList<double> &values, const std::function<void(LimitLog &, int, LimitSample &)> &during = {}) {
+        LimitLog log;
+        for (int i = 0; i < values.size(); ++i) {
+            LimitSample sample{power, {{"PL1 (W)", values.at(i)}}, {}};
+            if (during) during(log, i, sample);
+            log.add(sample, begin.addSecs(5 * i));
+        }
+        return log;
+    };
+    const QList<double> step{60, 60, 60, 60, 75, 75, 75, 75};
+    auto drift = watch(step).report();
+    CHECK(contains(drift, "1 of 1 limit changes had no visible trigger") && drift.tables.first().rows.size() == 1);
+    CHECK((drift.tables.first().rows.first() == QStringList{"12:00:20", "PL1 (W)", "60", "75", "balanced", "battery", "Nothing seen"}));
+    CHECK(contains(drift, "60 / 75") && contains(drift, "8 / 8"));
+    // One reading that does not last, and noise under 1 W, are no changes.
+    CHECK(contains(watch({60, 60, 75, 60, 60, 60.6, 60, 60}).report(), "No persistent limit change observed"));
+    CHECK(contains(watch({60, 60}).report(), "Not enough readable samples"));
+    CHECK(watch({60, 60, 75, 75, 60, 60, 90, 90}).changes() == 3);
+    // The adapter was plugged in; the other event is too far away.
+    drift = watch(step, [&](LimitLog &log, int i, LimitSample &sample) {
+        if (i == 1) log.event(begin.addSecs(5), "far");
+        if (i >= 4) sample.power.supply = "AC";
+        if (i == 4) { log.event(begin.addSecs(17), "ACPI ac_adapter"); log.event(begin.addSecs(18), "ACPI ac_adapter"); }
+    }).report();
+    CHECK(contains(drift, "Each of the 1 limit changes has an event near it"));
+    CHECK(drift.tables.first().rows.first().last() == "ACPI ac_adapter; Power source battery → AC");
+    CHECK(drift.tables.at(2).rows.size() == 2 && drift.tables.at(2).rows.last().first() == "12:00:20");
+    // A profile that could not be read once did not change.
+    CHECK(!contains(watch(step, [](LimitLog &, int i, LimitSample &sample) { if (i == 4) sample.power.profile.clear(); }).report(), "Profile balanced"));
 
     const QString guid = QStringLiteral("12345678-90AB-CDEF-1234-567890ABCDEF");
     put(root, QStringLiteral("/sys/bus/wmi/devices/") + guid + QStringLiteral("/notify_id"), "E3");
