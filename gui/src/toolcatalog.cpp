@@ -218,7 +218,12 @@ QStringList relatedForPage(const QString &pageKey) {
 }
 
 QString explainTerms(const QString &text) {
-    struct Term { const char *name, *about; };
+    struct Term {
+        const char *name, *about;
+        QRegularExpression pattern;
+        Term(const char *n, const char *a)
+            : name(n), about(a), pattern(QStringLiteral("\\b%1\\b").arg(QLatin1String(n)), QRegularExpression::CaseInsensitiveOption) {}
+    };
     static const Term TERMS[] = {
         {"AER", QT_TRANSLATE_NOOP("toolcatalog", "PCIe Advanced Error Reporting: the link's own error counters. A few corrected errors are common; a growing count or uncorrected errors are not.")},
         {"ASPM", QT_TRANSLATE_NOOP("toolcatalog", "PCIe Active State Power Management: lets a link drop to a low-power state when idle. Saves power; on some devices it causes errors or stalls.")},
@@ -237,8 +242,7 @@ QString explainTerms(const QString &text) {
     };
     QStringList out;
     for (const Term &t : TERMS) {
-        const QRegularExpression re(QStringLiteral("\\b%1\\b").arg(QLatin1String(t.name)), QRegularExpression::CaseInsensitiveOption);
-        if (re.match(text).hasMatch()) out << QStringLiteral("%1 — %2").arg(QLatin1String(t.name), tx(t.about));
+        if (t.pattern.match(text).hasMatch()) out << QStringLiteral("%1 — %2").arg(QLatin1String(t.name), tx(t.about));
     }
     return out.join(QLatin1Char('\n'));
 }

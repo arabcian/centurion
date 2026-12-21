@@ -8,9 +8,9 @@ namespace {
 
 QString tr(const char *s) { return QCoreApplication::translate("eventinfo", s); }
 
-QString cap(const QString &text, const char *pattern, int group = 1) {
-    const QRegularExpressionMatch m = QRegularExpression(QLatin1String(pattern)).match(text);
-    return m.hasMatch() ? m.captured(group).trimmed() : QString();
+QString cap(const QString &text, const QRegularExpression &pattern) {
+    const auto m = pattern.match(text);
+    return m.hasMatch() ? m.captured(1).trimmed() : QString();
 }
 
 // NVIDIA's Xid catalog, grouped by what the user can do about them.
@@ -31,7 +31,10 @@ XidGroup xidGroup(int code) {
 }
 
 void xid(int code, const QString &text, Info &i) {
-    const QString name = cap(text, R"(name=([^,]+))"), pid = cap(text, R"(pid=(\d+))"), pci = cap(text, R"(PCI:([0-9a-fA-F:.]+))");
+    static const QRegularExpression nameRe(QStringLiteral(R"(name=([^,]+))"));
+    static const QRegularExpression pidRe(QStringLiteral(R"(pid=(\d+))"));
+    static const QRegularExpression pciRe(QStringLiteral(R"(PCI:([0-9a-fA-F:.]+))"));
+    const QString name = cap(text, nameRe), pid = cap(text, pidRe), pci = cap(text, pciRe);
     if (!name.isEmpty() && name != QLatin1String("<unknown>"))
         i.facts << tr("Process using the GPU: %1%2").arg(name, pid.isEmpty() ? QString() : tr(" (pid %1)").arg(pid));
     if (!pci.isEmpty()) i.facts << tr("GPU address: %1").arg(pci);
@@ -127,7 +130,8 @@ Info explain(const QJsonObject &e) {
     const QString title = e.value(QStringLiteral("title")).toString();
     Info i;
     if (kind == QLatin1String("xid")) {
-        xid(code ? code : cap(title, R"(Xid (\d+))").toInt(), text, i);
+        static const QRegularExpression xidTitleRe(QStringLiteral(R"(Xid (\d+))"));
+        xid(code ? code : cap(title, xidTitleRe).toInt(), text, i);
     } else if (kind == QLatin1String("gsp")) {
         i.meaning = tr("The NVIDIA GPU's GSP firmware stopped answering the driver (heartbeat timeout).");
         i.causes = {tr("A driver / GSP firmware bug"), tr("The dGPU waking from a power-saving state"), tr("An unstable GPU curve")};
@@ -147,11 +151,13 @@ Info explain(const QJsonObject &e) {
                    tr("If the RAM runs an XMP/EXPO profile or tuned timings, test at stock and run a memory test."),
                    tr("Check CPU temperatures under load."),
                    tr("rasdaemon (ras-mc-ctl --summary) decodes machine checks in more detail.")};
-        if (const QString bank = cap(text, R"(Bank (\d+))"); !bank.isEmpty()) {
+        static const QRegularExpression bankRe(QStringLiteral(R"(Bank (\d+))"));
+        if (const QString bank = cap(text, bankRe); !bank.isEmpty()) {
             i.facts << tr("MCA bank: %1").arg(bank);
             i.facts << tr("On AMD Zen the low banks are core units (sensitive to the curve), higher ones are L3, fabric and memory controllers (RAM).");
         }
-        if (const QString cpu = cap(text, R"(CPU (\d+))"); !cpu.isEmpty()) i.facts << tr("Reported by CPU %1").arg(cpu);
+        static const QRegularExpression cpuRe(QStringLiteral(R"(CPU (\d+))"));
+        if (const QString cpu = cap(text, cpuRe); !cpu.isEmpty()) i.facts << tr("Reported by CPU %1").arg(cpu);
         i.urgency = corrected ? tr("Not immediately dangerous; repeats mean the system is not fully stable.")
                               : tr("Serious: data in flight may have been lost.");
     } else if (kind == QLatin1String("aer")) {
@@ -166,10 +172,13 @@ Info explain(const QJsonObject &e) {
                    tr("For a test, boot with pcie_aspm.policy=performance (or pcie_aspm=off); if the errors stop, ASPM is the cause."),
                    tr("pci=noaer only hides the reports; it does not fix the link.")};
         // "pcieport <root port>: AER: … received from <device>": the device that erred is the one after "from".
-        QString dev = cap(text, R"(from ([0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]))");
-        if (dev.isEmpty()) dev = cap(text, R"(([0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]))");
+        static const QRegularExpression fromRe(QStringLiteral(R"(from ([0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]))"));
+        QString dev = cap(text, fromRe);
+        static const QRegularExpression deviceRe(QStringLiteral(R"(([0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-7]))"));
+        if (dev.isEmpty()) dev = cap(text, deviceRe);
         if (!dev.isEmpty()) i.facts << tr("PCIe device: %1").arg(dev);
-        if (const QString type = cap(text, R"(type=([A-Za-z ]+?)[,)])"); !type.isEmpty()) i.facts << tr("Error layer: %1").arg(type);
+        static const QRegularExpression typeRe(QStringLiteral(R"(type=([A-Za-z ]+?)[,)])"));
+        if (const QString type = cap(text, typeRe); !type.isEmpty()) i.facts << tr("Error layer: %1").arg(type);
         i.urgency = corrected ? tr("Low, unless it floods.") : tr("Serious for the affected device.");
     } else if (kind == QLatin1String("lockup")) {
         i.meaning = text.contains(QLatin1String("rcu"), Qt::CaseInsensitive)
@@ -181,10 +190,13 @@ Info explain(const QJsonObject &e) {
                    tr("If a CPU curve is active, back it off."),
                    tr("If it happens around suspend/resume, see Sleep & wake."),
                    tr("Update the kernel.")};
-        const QString proc = cap(text, R"(stuck for \d+s! \[([^:\]]+))");
+        static const QRegularExpression processRe(QStringLiteral(R"(stuck for \d+s! \[([^:\]]+))"));
+        const QString proc = cap(text, processRe);
         if (!proc.isEmpty()) i.facts << tr("Task running at the time: %1").arg(proc);
-        if (const QString cpu = cap(text, R"(CPU#?(\d+))"); !cpu.isEmpty()) i.facts << tr("CPU: %1").arg(cpu);
-        if (const QString secs = cap(text, R"(stuck for (\d+)s)"); !secs.isEmpty()) i.facts << tr("Stuck for: %1 s").arg(secs);
+        static const QRegularExpression cpuRe(QStringLiteral(R"(CPU#?(\d+))"));
+        if (const QString cpu = cap(text, cpuRe); !cpu.isEmpty()) i.facts << tr("CPU: %1").arg(cpu);
+        static const QRegularExpression durationRe(QStringLiteral(R"(stuck for (\d+)s)"));
+        if (const QString secs = cap(text, durationRe); !secs.isEmpty()) i.facts << tr("Stuck for: %1 s").arg(secs);
         i.urgency = tr("Serious: the system may have frozen briefly or completely.");
     } else if (kind == QLatin1String("nvme")) {
         i.meaning = tr("An NVMe drive did not answer in time and the kernel aborted the request or reset the controller.");
@@ -194,7 +206,8 @@ Info explain(const QJsonObject &e) {
                    tr("Open Drive health and check media errors, temperature and the error log."),
                    tr("Update the drive firmware (fwupdmgr, or the vendor's tool)."),
                    tr("For a test, boot with nvme_core.default_ps_max_latency_us=0 (disables APST); if the timeouts stop, power saving is the cause.")};
-        if (const QString dev = cap(text, R"(^nvme (nvme\d+))"); !dev.isEmpty()) i.facts << tr("Drive: %1").arg(dev);
+        static const QRegularExpression driveRe(QStringLiteral(R"(^nvme (nvme\d+))"));
+        if (const QString dev = cap(text, driveRe); !dev.isEmpty()) i.facts << tr("Drive: %1").arg(dev);
         i.urgency = title.contains(QLatin1String("down")) ? tr("Critical: the drive is not reachable; writes may be lost.")
                                                           : tr("Serious if it repeats.");
     } else if (kind == QLatin1String("f2fs")) {
@@ -233,8 +246,10 @@ Info explain(const QJsonObject &e) {
                     amd ? tr("Waking from suspend") : tr("Panel Self Refresh (display power saving)")};
         i.steps = {tr("Update the kernel, Mesa and linux-firmware."), tr("Note which program was running (see below)."),
                    amd ? tr("If it follows suspend, check Sleep & wake.") : tr("If the screen flickers or freezes, test i915.enable_psr=0.")};
-        QString proc = cap(text, R"(GPU HANG: [^,]*, in ([^\s\[]+) \[\d+\])");
-        if (proc.isEmpty()) proc = cap(text, R"(process ([^\s]+) pid)");
+        static const QRegularExpression hangRe(QStringLiteral(R"(GPU HANG: [^,]*, in ([^\s\[]+) \[\d+\])"));
+        QString proc = cap(text, hangRe);
+        static const QRegularExpression processRe(QStringLiteral(R"(process ([^\s]+) pid)"));
+        if (proc.isEmpty()) proc = cap(text, processRe);
         if (!proc.isEmpty()) i.facts << tr("Program: %1").arg(proc);
         i.urgency = tr("Annoying rather than dangerous, unless it repeats.");
     } else if (kind == QLatin1String("wifi")) {
@@ -246,7 +261,8 @@ Info explain(const QJsonObject &e) {
         if (text.contains(QLatin1String("mt79"))) steps << tr("MediaTek MT7921/7922: mt7921e.disable_aspm=1 helps on many laptops.");
         if (text.contains(QLatin1String("iwlwifi"))) steps << tr("Intel: iwlwifi.power_save=0 and iwlmvm.power_scheme=1 disable its power saving.");
         i.steps = steps;
-        if (const QString drv = cap(text, R"(^(\w+))"); !drv.isEmpty()) i.facts << tr("Driver: %1").arg(drv);
+        static const QRegularExpression driverRe(QStringLiteral(R"(^(\w+))"));
+        if (const QString drv = cap(text, driverRe); !drv.isEmpty()) i.facts << tr("Driver: %1").arg(drv);
         i.urgency = tr("Not dangerous; costs connectivity.");
     } else if (kind == QLatin1String("bluetooth")) {
         i.meaning = tr("Bluetooth firmware failed to load, its controller timed out, or the controller reported a hardware error.");
@@ -264,7 +280,8 @@ Info explain(const QJsonObject &e) {
                     tr("Power limits higher than the cooling can handle")};
         i.steps = {tr("Open Cooling: check fan speeds and temperatures under load."), tr("Lower the power limit or the performance profile."),
                    tr("Clean the fans and heatsink; consider new thermal paste.")};
-        if (const QString cpu = cap(text, R"(CPU(\d+))"); !cpu.isEmpty()) i.facts << tr("CPU: %1").arg(cpu);
+        static const QRegularExpression cpuRe(QStringLiteral(R"(CPU(\d+))"));
+        if (const QString cpu = cap(text, cpuRe); !cpu.isEmpty()) i.facts << tr("CPU: %1").arg(cpu);
         i.urgency = critical ? tr("Critical.") : tr("Costs performance; harmless to the hardware.");
     } else if (kind == QLatin1String("oom")) {
         i.meaning = tr("Memory (RAM plus swap) ran out and the kernel killed a process to free some.");
@@ -274,10 +291,13 @@ Info explain(const QJsonObject &e) {
                    tr("Add zram or a swap file so the system slows down instead of killing programs."),
                    tr("Limit parallel build jobs (Gentoo: MAKEOPTS; Arch: MAKEFLAGS in makepkg.conf)."),
                    tr("systemd-oomd or earlyoom act earlier and pick the culprit more predictably.")};
-        const QString name = cap(text, R"(Killed process \d+ \(([^)]+)\))");
-        const QString pid = cap(text, R"(Killed process (\d+))");
+        static const QRegularExpression nameRe(QStringLiteral(R"(Killed process \d+ \(([^)]+)\))"));
+        const QString name = cap(text, nameRe);
+        static const QRegularExpression pidRe(QStringLiteral(R"(Killed process (\d+))"));
+        const QString pid = cap(text, pidRe);
         if (!name.isEmpty()) i.facts << tr("Killed: %1 (pid %2)").arg(name, pid);
-        if (const QString rss = cap(text, R"(anon-rss:(\d+)kB)"); !rss.isEmpty())
+        static const QRegularExpression rssRe(QStringLiteral(R"(anon-rss:(\d+)kB)"));
+        if (const QString rss = cap(text, rssRe); !rss.isEmpty())
             i.facts << tr("Its memory: %1 MiB").arg(rss.toLongLong() / 1024);
         i.urgency = tr("Unsaved work in the killed program is lost.");
     } else if (kind == QLatin1String("oops")) {
@@ -292,10 +312,14 @@ Info explain(const QJsonObject &e) {
                    tr("Update the kernel or the module named; rebuild out-of-tree modules after a kernel update."),
                    warning ? tr("A one-off warning can be ignored; report repeats to the module's bug tracker with the trace.")
                            : tr("Save your work and reboot soon.")};
-        if (const QString mod = cap(title, R"( in (\S+)$)"); !mod.isEmpty()) i.facts << tr("Module: %1").arg(mod);
-        if (const QString at = cap(text, R"( at ([\w/.-]+:\d+))"); !at.isEmpty()) i.facts << tr("Source location: %1").arg(at);
-        if (const QString fn = cap(text, R"(:\d+ ([A-Za-z_][\w.]*)\+0x)"); !fn.isEmpty()) i.facts << tr("Function: %1").arg(fn);
-        if (const QString what = cap(text, R"(^BUG: ([^,]+))"); !what.isEmpty()) i.facts << tr("Bug type: %1").arg(what);
+        static const QRegularExpression moduleRe(QStringLiteral(R"( in (\S+)$)"));
+        if (const QString mod = cap(title, moduleRe); !mod.isEmpty()) i.facts << tr("Module: %1").arg(mod);
+        static const QRegularExpression locationRe(QStringLiteral(R"( at ([\w/.-]+:\d+))"));
+        if (const QString at = cap(text, locationRe); !at.isEmpty()) i.facts << tr("Source location: %1").arg(at);
+        static const QRegularExpression functionRe(QStringLiteral(R"(:\d+ ([A-Za-z_][\w.]*)\+0x)"));
+        if (const QString fn = cap(text, functionRe); !fn.isEmpty()) i.facts << tr("Function: %1").arg(fn);
+        static const QRegularExpression bugRe(QStringLiteral(R"(^BUG: ([^,]+))"));
+        if (const QString what = cap(text, bugRe); !what.isEmpty()) i.facts << tr("Bug type: %1").arg(what);
         i.urgency = warning ? tr("Usually harmless once.") : tr("Serious: reboot soon.");
     } else if (kind == QLatin1String("d3cold")) {
         i.meaning = tr("A device (usually the laptop's dGPU) could not be woken from its deepest power-saving state. A hang often follows.");
@@ -339,7 +363,8 @@ QJsonObject classifyLine(const QString &m) {
         return o;
     };
     auto has = [&m](const char *s) { return m.contains(QLatin1String(s)); };
-    if (const QRegularExpressionMatch x = QRegularExpression(QStringLiteral(R"(NVRM: Xid \([^)]*\): (\d+))")).match(m); x.hasMatch())
+    static const QRegularExpression xidRe(QStringLiteral(R"(NVRM: Xid \([^)]*\): (\d+))"));
+    if (const auto x = xidRe.match(m); x.hasMatch())
         return ev("xid", "error", QStringLiteral("Xid %1").arg(x.captured(1)), x.captured(1).toInt());
     if (has("NVRM") && (has("heartbeat timed out") || has("GSP Timeout"))) return ev("gsp", "critical", QStringLiteral("GSP timeout"));
     if (has("[Hardware Error]") || has("Machine check events logged") || has("Machine Check Exception") || has("Machine Check:"))
@@ -389,7 +414,8 @@ QJsonObject classifyLine(const QString &m) {
         return ev("thermal", "warn", QStringLiteral("Temperature above threshold"));
     if (has("Out of memory:") && has("Kill")) return ev("oom", "warn", QStringLiteral("Out of memory"));
     if (m.startsWith(QLatin1String("WARNING: CPU:"))) {
-        const QString mod = cap(m, R"(\[([\w-]+)\]\s*$)");
+        static const QRegularExpression warningModuleRe(QStringLiteral(R"(\[([\w-]+)\]\s*$)"));
+        const QString mod = cap(m, warningModuleRe);
         return ev("oops", "error", mod.isEmpty() ? QStringLiteral("Kernel warning") : QStringLiteral("Kernel warning in %1").arg(mod));
     }
     if (m.startsWith(QLatin1String("Oops:")) || m.startsWith(QLatin1String("BUG:"))) return ev("oops", "error", QStringLiteral("Kernel oops / bug"));
@@ -398,7 +424,12 @@ QJsonObject classifyLine(const QString &m) {
 
 FsRef fsOfMessage(const QString &m) {
     // Each file system driver's own prefix; "dev" is the kernel's name of the block device.
-    struct Rule { const char *pattern, *fstype; };
+    struct Rule {
+        QRegularExpression pattern;
+        const char *fstype;
+        Rule(const char *p, const char *fs)
+            : pattern(QLatin1String(p), QRegularExpression::CaseInsensitiveOption), fstype(fs) {}
+    };
     static const Rule rules[] = {
         {R"(^EXT([234])-fs (?:error |warning )?\((?:device )?(?<dev>[^)\s,:]+))", nullptr},
         {R"(^Aborting journal on device (?<dev>\S+?)-\d+)", "ext4"},
@@ -418,7 +449,7 @@ FsRef fsOfMessage(const QString &m) {
         {R"(^bcachefs \((?<dev>[^)]+)\))", "bcachefs"},
     };
     for (const Rule &r : rules) {
-        const QRegularExpressionMatch x = QRegularExpression(QLatin1String(r.pattern), QRegularExpression::CaseInsensitiveOption).match(m);
+        const QRegularExpressionMatch x = r.pattern.match(m);
         if (!x.hasMatch()) continue;
         return {r.fstype ? QString::fromLatin1(r.fstype) : QStringLiteral("ext") + x.captured(1), x.captured(QStringLiteral("dev"))};
     }

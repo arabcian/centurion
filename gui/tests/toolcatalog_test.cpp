@@ -63,6 +63,12 @@ int main() {
     CHECK(tc::explainTerms(QStringLiteral("GSP timeout, D3cold")).split(QLatin1Char('\n')).size() == 2);
     CHECK(tc::explainTerms(QStringLiteral("GASPMX")).isEmpty());
     CHECK(tc::explainTerms(QString()).isEmpty());
+    const QString terms = tc::explainTerms(QStringLiteral("gsp ASPM GSP"));
+    CHECK(terms.startsWith(QStringLiteral("ASPM — ")));
+    CHECK(terms.split(QLatin1Char('\n')).size() == 2);
+    CHECK(tc::explainTerms(QStringLiteral("GSPX _ASPM AER_")).isEmpty());
+    CHECK(tc::explainTerms(QString(32768, QLatin1Char('x'))).isEmpty());
+    CHECK(tc::explainTerms(QStringLiteral("gsp ASPM GSP")) == terms);
 
     CHECK(tc::navigationScore(QStringLiteral("governer"),QStringLiteral("Scaling governor")) >= 0);
     CHECK(tc::navigationScore(QStringLiteral("işlemci"),QStringLiteral("CPU"),{QStringLiteral("İşlemci")}) >= 0);

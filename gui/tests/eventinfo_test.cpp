@@ -23,6 +23,7 @@ int main(int argc, char **argv) {
     Info i = explain(x);
     CHECK(anyContains(i.facts, "game.exe") && anyContains(i.facts, "4242") && anyContains(i.facts, "0000:01:00"));
     CHECK(!i.steps.isEmpty() && !i.causes.isEmpty() && !i.meaning.isEmpty());
+    const auto xidFacts = i.facts;
     // Xid 79 is a bus problem, Xid 154 a consequence.
     CHECK(explain(QJsonObject{{"kind", "xid"}, {"code", 79}}).meaning.contains(QLatin1String("PCIe")));
     CHECK(explain(QJsonObject{{"kind", "xid"}, {"code", 154}}).meaning.contains(QLatin1String("consequence")));
@@ -63,6 +64,20 @@ int main(int argc, char **argv) {
     CHECK(anyContains(explain(classifyLine(QStringLiteral("BTRFS error (device nvme0n1p3): bdev /dev/nvme0n1p3 errs: wr 0, rd 0, flush 0, corrupt 1"))).steps, "scrub"));
     CHECK(anyContains(explain(classifyLine(QStringLiteral("EXT4-fs error (device sda2): ext4_find_entry:1455: inode #2"))).facts, "sda2"));
     CHECK(anyContains(explain(classifyLine(QStringLiteral("watchdog: BUG: soft lockup - CPU#5 stuck for 22s! [kworker/5:1:123]"))).facts, "kworker/5"));
+
+    // Reused matchers must not retain captures from earlier inputs.
+    for (int n = 0; n < 3; ++n) {
+        const auto ext = fsOfMessage(QStringLiteral("ext3-FS error (device sdb2): failed"));
+        CHECK(ext.fstype == "ext3" && ext.dev == "sdb2");
+        const auto btrfs = fsOfMessage(QStringLiteral("BTRFS error (device nvme1n1p2): failed"));
+        CHECK(btrfs.fstype == "btrfs" && btrfs.dev == "nvme1n1p2");
+        const auto bare = fsOfMessage(QStringLiteral("BTRFS critical: no device listed"));
+        CHECK(bare.fstype == "btrfs" && bare.dev.isEmpty());
+        CHECK(fsOfMessage(QStringLiteral("unrelated")).fstype.isEmpty());
+        CHECK(classifyLine(QString(32768, QLatin1Char('x'))).isEmpty());
+        CHECK(classifyLine(x.value(QStringLiteral("text")).toString()) == x);
+        CHECK(explain(x).facts == xidFacts);
+    }
 
     // Ordinary lines are not events; unknown kinds still get a generic answer.
     CHECK(classifyLine(QStringLiteral("usb 1-2: new high-speed USB device number 3")).isEmpty());
