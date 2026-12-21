@@ -12,7 +12,14 @@
 #include <QRegularExpression>
 #include <QWidget>
 
+#include <sys/prctl.h>
+
 namespace unlock {
+
+void sealProcess() {
+    static const bool sealed = [] { ::prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); return true; }();
+    (void)sealed;
+}
 
 namespace {
 bool pinShape(const QString &p) { return QRegularExpression(QStringLiteral("^[0-9]{4}$")).match(p).hasMatch(); }
@@ -65,6 +72,7 @@ void Manager::setUnlocked(bool on) {
 
 void Manager::requestUnlock(QWidget *parent) {
     if (busy_ || revoking_) return;
+    sealProcess();
     busy_ = true;
     hiddenDuringUnlock_ = false;
     QPointer<QWidget> guard(parent);
@@ -145,6 +153,7 @@ void Manager::revokeGrant(bool keepScenes) {
 
 void Manager::changePin(QWidget *parent) {
     if (busy_ || revoking_) return;
+    sealProcess();
     busy_ = true;
     hiddenDuringUnlock_ = false;
     setNewPin(parent);

@@ -18,12 +18,14 @@
 #include "dialogsizes.h"
 #include "i18n.h"
 #include "mainwindow.h"
+#include "screenportal.h"
 #include "sysinfo.h"
 #include "simulation.h"
 #include "simulation_shell.h"
 #include "simulationguard.h"
 #include "theme.h"
 #include "tray.h"
+#include "unlock.h"
 #include <QApplication>
 #include <QAbstractSpinBox>
 #include <QComboBox>
@@ -63,7 +65,6 @@
 #include <cstdio>
 #include <unistd.h>
 #include <sys/stat.h>
-#include <sys/prctl.h>
 
 static constexpr int TRAY_RETRY_MS = 400, TRAY_MAX_RETRIES = 15;
 // The panel can appear after login. Alert delivery is independent of icon availability.
@@ -357,11 +358,11 @@ protected:
 
 int main(int argc, char **argv) {
     perfprobe::mark("main");
-    // The unlocked window holds the PIN grant (unlock.rs): other programs of the same user must not attach to it
-    // (ptrace) or read its memory, and no core dump may keep what was typed.
-    ::prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+    // The unlocked window holds the PIN grant (unlock.rs): unlock::sealProcess(). The other entries below seal at
+    // once; the live GUI right after the desktop portal has identified it (ScreenPortal::registerEarly).
     // Internal launcher entry, never fall through to a live GUI on failure.
     for (int i=1; i<argc; ++i) if (std::strcmp(argv[i], "--simulate-shell") == 0) {
+        unlock::sealProcess();
         if (argc != 2 || !simulationguard::enter()) {
             std::fputs("centurion: real-shell simulation isolation unavailable; refusing to start.\n", stderr);
             return 2;
@@ -387,6 +388,7 @@ int main(int argc, char **argv) {
     bool simulated = false;
     for (int i = 1; i < argc; ++i) if (QByteArray(argv[i]) == "--simulate") simulated = true;
     if (simulated) {
+        unlock::sealProcess();
         QTemporaryDir sandbox;
         if (!sandbox.isValid()) return 1;
         for (const char *var : {"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"})
@@ -398,14 +400,19 @@ int main(int argc, char **argv) {
         theme::load(); i18n::install(app);
         return simulation::run(app);
     }
-    if (argc == 3 && std::strcmp(argv[1], "--vf-clock-probe") == 0)
+    if (argc == 3 && std::strcmp(argv[1], "--vf-clock-probe") == 0) {
+        unlock::sealProcess();
         return vfprobe::run(argv[2]);
+    }
     QApplication app(argc, argv);
     perfprobe::mark("qapp");
     app.setApplicationName("Centurion");
     app.setApplicationVersion(CENTURION_VERSION);
     consolelog::installMessageHandler();  // Health → Console shows the messages too; they still reach the terminal
     app.setDesktopFileName("centurion");
+    // xdg-desktop-portal refuses a process that is not dumpable ("Portal operation not allowed": it cannot open
+    // /proc/<pid>/root) and identifies a connection only once, at its first call. No PIN can be typed yet.
+    ScreenPortal::registerEarly(&app, [] { unlock::sealProcess(); });
     theme::load();  // palette tokens first: the icon below is drawn in them
     i18n::install(app);  // before any widget or dialog text exists
     app.setWindowIcon(appIcon(128));

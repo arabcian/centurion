@@ -14,6 +14,12 @@ class QWidget;
 
 namespace unlock {
 
+/// Other programs of the same user can no longer attach to this process (ptrace) or read its memory, and no
+/// core dump keeps what was typed: the unlocked window holds the PIN grant (unlock.rs). Idempotent. main()
+/// calls it once the desktop portal has identified the process (ScreenPortal::registerEarly), which the
+/// portal cannot do afterwards; the PIN prompts call it too, so it is in force before any PIN is typed.
+void sealProcess();
+
 class Manager : public QObject {
     Q_OBJECT
 public:

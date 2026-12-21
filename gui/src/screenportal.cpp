@@ -16,10 +16,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QStandardPaths>
 #include <QTimer>
 #include <algorithm>
 #include <cstring>
+#include <memory>
 #include <fcntl.h>
 #include <utility>
 
@@ -97,9 +99,50 @@ QString refusal(uint code, const QVariantMap &results) {
 
 Q_DECLARE_METATYPE(PortalStream)
 
+// One connection for screen capture, opened at startup by registerEarly() and kept until exit.
+static const QString ScreenBus = QStringLiteral("centurion-screen-portal");
+// registerEarly() sent Register first on ScreenBus: a later Register there is refused and needs no note.
+static bool screenRegistered = false;
+
+static void noteRegisterRefused(const QDBusError &error) {
+    consolelog::append(consolelog::Kind::Note, QStringLiteral("screen portal"),
+                       ScreenPortal::tr("app id not registered (%1): the desktop keeps the screen choice under the id it "
+                                        "detects for this launch")
+                           .arg(error.message()));
+}
+
+void ScreenPortal::registerEarly(QObject *context, std::function<void()> done) {
+    auto left = std::make_shared<int>(0);
+    auto finish = std::make_shared<std::function<void()>>(std::move(done));
+    const auto answered = [left, finish] {
+        if (--*left == 0 && *finish) std::exchange(*finish, nullptr)();
+    };
+    QList<QDBusConnection> buses{QDBusConnection::sessionBus()};
+    // X11 grabs the screen without the portal.
+    if (QGuiApplication::platformName() != QStringLiteral("xcb"))
+        buses << QDBusConnection::connectToBus(QDBusConnection::SessionBus, ScreenBus);
+    for (const QDBusConnection &bus : std::as_const(buses)) {
+        if (!bus.isConnected()) continue;
+        ++*left;
+        const bool screen = bus.name() == ScreenBus;
+        if (screen) screenRegistered = true;
+        QDBusMessage reg = QDBusMessage::createMethodCall(Service, Object, QStringLiteral("org.freedesktop.host.portal.Registry"),
+                                                          QStringLiteral("Register"));
+        reg << QStringLiteral("centurion") << QVariantMap();
+        auto *w = new QDBusPendingCallWatcher(bus.asyncCall(reg, 2000), context);
+        QObject::connect(w, &QDBusPendingCallWatcher::finished, context, [answered, screen](QDBusPendingCallWatcher *w) {
+            w->deleteLater();
+            if (screen && w->isError() && w->error().type() != QDBusError::ServiceUnknown) noteRegisterRefused(w->error());
+            answered();
+        });
+    }
+    ++*left;
+    answered();  // nothing was sent: done at once
+}
+
 ScreenPortal::ScreenPortal(QObject *parent)
-    : QObject(parent), busName_(QStringLiteral("centurion-screen-portal-%1").arg(quintptr(this), 0, 16)),
-      bus_(QDBusConnection::connectToBus(QDBusConnection::SessionBus, busName_)) {
+    : QObject(parent), busName_(ScreenBus),
+      bus_(QDBusConnection::connectToBus(QDBusConnection::SessionBus, busName_)), registerAnswered_(screenRegistered) {
     qDBusRegisterMetaType<PortalStream>();
     qDBusRegisterMetaType<PortalStreams>();
     consolelog::watch(&process_);
@@ -199,11 +242,7 @@ void ScreenPortal::start() {
         // No portal at all is reported by CreateSession. Any other refusal of the first Register on this connection
         // (a portal older than 1.19, no centurion.desktop) is noted once: the choice may then not be remembered.
         const bool noPortal = w->isError() && w->error().type() == QDBusError::ServiceUnknown;
-        if (!noPortal && !std::exchange(registerAnswered_, true) && w->isError())
-            consolelog::append(consolelog::Kind::Note, QStringLiteral("screen portal"),
-                               tr("app id not registered (%1): the desktop keeps the screen choice under the id it "
-                                  "detects for this launch")
-                                   .arg(w->error().message()));
+        if (!noPortal && !std::exchange(registerAnswered_, true) && w->isError()) noteRegisterRefused(w->error());
         if (epoch != epoch_) return;
         request(QStringLiteral("CreateSession"), {},
                 {{QStringLiteral("session_handle_token"), QStringLiteral("centurionscreen%1").arg(++serial)}},

@@ -16,7 +16,8 @@
 // the portal detects from the process (another id, or none, depending on how Centurion was started:
 // menu, login autostart, terminal). Qt and other parts of the GUI talk to the portal on the shared
 // connection before a screen effect starts, so a Register sent there was refused and a token saved
-// under one id was not found under the other: the chooser came back.
+// under one id was not found under the other: the chooser came back. The connection is opened and
+// registered at startup (registerEarly) and kept for the application's lifetime.
 #include <QDBusConnection>
 #include <QDBusContext>
 #include <QDBusUnixFileDescriptor>
@@ -44,6 +45,11 @@ public:
     static void checkPlugin(QObject *context, std::function<void(bool)> done);
     /// Where the restore token is kept: <config>/centurion/screen-restore-token, owner-only.
     static QString tokenPath();
+    /// Sends Register("centurion") as the first portal call on the application's shared connection and on the
+    /// screen capture connection, and calls `done` in `context`'s thread once both answered (at most 2 s).
+    /// The portal identifies a connection's process at its first call and keeps that for the connection;
+    /// it cannot once the process is no longer dumpable (unlock::sealProcess), so this runs before.
+    static void registerEarly(QObject *context, std::function<void()> done);
 
     bool running() const { return state_ != State::Idle; }
     /// Asks the portal for a monitor and starts streaming it; frame() follows, or failed().
