@@ -149,6 +149,7 @@ private:
         QString chargeLimitFile, chargeBehaviourFile;
     };
     DevicePaths devicePaths() const;
+    void addFirmwareLevels(class QGridLayout *grid, const QJsonObject &levels);
     static DeviceSnap readDevice(const DevicePaths &p);
     bool hasDeviceRows() const { return charge_ || chargeLimit_ || chargeBehaviour_ || !toggles_.isEmpty() || !fans_.isEmpty() || fullSpeed_ || kbdBl_; }
     void refreshDevice();                          // synchronous read + apply (after a user action)

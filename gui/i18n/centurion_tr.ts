@@ -3222,6 +3222,46 @@ Kernel uptime: %2
     <context>
         <name>HomeTab</name>
         <message>
+            <source>Logo light (firmware)</source>
+            <translation>Logo ışığı (firmware)</translation>
+        </message>
+        <message>
+            <source>The light the firmware lists as the lid logo. On models whose logo is part of the
+RGB lighting, the Lighting page controls it and this switch may do nothing visible.</source>
+            <translation>Firmware'in kapak logosu olarak listelediği ışık. Logosu RGB aydınlatmanın
+parçası olan modellerde onu Aydınlatma sayfası yönetir; bu anahtarın görünür bir etkisi olmayabilir.</translation>
+        </message>
+        <message>
+            <source>Power sub-level</source>
+            <translation>Güç alt seviyesi</translation>
+        </message>
+        <message>
+            <source>A finer CPU power limit inside the Balanced or Performance profile (sustained watts, read from the
+firmware's tables; not measured). The firmware may move the GPU limit as well.
+Changing the profile or restarting returns to the normal limits. Off in the other profiles.</source>
+            <translation>Dengeli veya Performans profilinde daha ince CPU güç sınırı (sürekli watt değerleri
+firmware tablolarından okundu, ölçülmedi). Firmware GPU sınırını da değiştirebilir.
+Profil değişince veya yeniden başlatınca normal sınırlara dönülür. Diğer profillerde kapalıdır.</translation>
+        </message>
+        <message>
+            <source>Balanced / Performance only</source>
+            <translation>Yalnızca Dengeli / Performans</translation>
+        </message>
+        <message>
+            <source>Normal</source>
+            <translation>Normal</translation>
+        </message>
+        <message>
+            <source>White backlight level</source>
+            <translation>Beyaz aydınlatma seviyesi</translation>
+        </message>
+        <message>
+            <source>Brightness of the light the firmware lists as the white keyboard backlight.
+On RGB keyboards the Lighting page controls the brightness and this may do nothing visible.</source>
+            <translation>Firmware'in beyaz klavye aydınlatması olarak listelediği ışığın parlaklığı.
+RGB klavyelerde parlaklığı Aydınlatma sayfası yönetir; bunun görünür bir etkisi olmayabilir.</translation>
+        </message>
+        <message>
             <source>What's new…</source>
             <translation>Yenilikler…</translation>
         </message>
@@ -16911,6 +16951,138 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
     <context>
         <name>OptimizationBackend</name>
         <message>
+            <source>The third value of tcp_rmem: how far TCP may grow the receive buffer of one connection by itself (stock 6291456). It caps download speed on fast links with a long round trip: ceiling / round-trip time, about 250 Mbit/s at 200 ms with the stock value. Raise it for distant servers on a fast line; more memory per busy connection. The minimum and default values stay as they are. Not the same as net.rmem_max, which only limits programs that set a size themselves.</source>
+            <translation>tcp_rmem'in üçüncü değeri: TCP'nin tek bir bağlantının alım tamponunu kendiliğinden en çok ne kadar büyütebileceği (stok 6291456). Gidiş dönüş süresi uzun olan hızlı hatlarda indirme hızını sınırlar: üst sınır / gidiş dönüş süresi; stok değerle 200 ms'de yaklaşık 250 Mbit/sn. Hızlı hatta uzak sunucular için yükseltin; yoğun bağlantı başına daha çok bellek kullanılır. En küçük ve varsayılan değerler olduğu gibi kalır. Yalnızca boyutu kendisi isteyen programları sınırlayan net.rmem_max ile aynı şey değildir.</translation>
+        </message>
+        <message>
+            <source>The third value of tcp_wmem: how far TCP may grow the send buffer of one connection by itself (stock 4194304). The upload counterpart of the receive ceiling. The minimum and default values stay as they are.</source>
+            <translation>tcp_wmem'in üçüncü değeri: TCP'nin tek bir bağlantının gönderim tamponunu kendiliğinden en çok ne kadar büyütebileceği (stok 4194304). Alım üst sınırının yükleme tarafındaki karşılığıdır. En küçük ve varsayılan değerler olduğu gibi kalır.</translation>
+        </message>
+        <message>
+            <source>Shortest time TCP waits for an acknowledgement before it sends a packet again (stock 200000 = 200 ms). Lower recovers faster from a lost last packet on a low-latency network; too low resends packets that were only delayed (Wi-Fi power save, delayed acknowledgements). A route with its own rto_min keeps it.</source>
+            <translation>TCP'nin bir paketi yeniden göndermeden önce onay için beklediği en kısa süre (stok 200000 = 200 ms). Düşük değer, gecikmesi az bir ağda kaybolan son paketi daha çabuk telafi eder; fazla düşükse yalnızca gecikmiş paketler de yeniden gönderilir (Wi-Fi güç tasarrufu, geciktirilmiş onaylar). Kendi rto_min değeri olan bir rota onu korur.</translation>
+        </message>
+        <message>
+            <source>Longest time TCP holds back a selective acknowledgement to merge several into one (stock 1000000 = 1 ms). Fewer acknowledgements save CPU and Wi-Fi air time; shorter tells the sender about a loss sooner.</source>
+            <translation>TCP'nin birkaç seçmeli onayı birleştirmek için birini en çok ne kadar beklettiği (stok 1000000 = 1 ms). Daha az onay, CPU ve Wi-Fi yayın süresinden kazandırır; kısa süre ise kaybı göndericiye daha erken bildirir.</translation>
+        </message>
+        <message>
+            <source>How much later than planned the SACK compression timer may fire, so it can share a wake-up with other timers (stock 100000 or 10000, depending on the kernel).</source>
+            <translation>SACK birleştirme zamanlayıcısının, başka zamanlayıcılarla aynı uyanmayı paylaşabilmek için planlanandan ne kadar geç çalışabileceği (çekirdeğe göre stok 100000 veya 10000).</translation>
+        </message>
+        <message>
+            <source>How many selective acknowledgements may be merged into one (stock 44). 0 turns the compression off.</source>
+            <translation>En çok kaç seçmeli onayın tek onayda birleştirilebileceği (stok 44). 0 birleştirmeyi kapatır.</translation>
+        </message>
+        <message>
+            <source>Upper bound of the SACK compression delay as a percentage of the round-trip time. The shorter of this and the delay above is used. Present only on recent kernels.</source>
+            <translation>SACK birleştirme gecikmesinin, gidiş dönüş süresinin yüzdesi olarak üst sınırı. Bununla yukarıdaki gecikmeden kısa olanı kullanılır. Yalnızca yeni çekirdeklerde bulunur.</translation>
+        </message>
+        <message>
+            <source>How long a closed connection waits for the other side's last packet before the kernel drops it (stock 60). Lower frees memory sooner on a machine that opens very many connections; no effect on speed.</source>
+            <translation>Kapatılmış bir bağlantının, çekirdek onu bırakmadan önce karşı tarafın son paketini ne kadar beklediği (stok 60). Düşük değer, çok sayıda bağlantı açan bir makinede belleği daha erken boşaltır; hıza etkisi yoktur.</translation>
+        </message>
+        <message>
+            <source>Idle time before the first keepalive probe (stock 7200 = 2 hours). Only for programs that turn keepalive on without their own times. Lower keeps long idle connections alive behind a router that forgets them; every probe wakes the network device.</source>
+            <translation>İlk keepalive yoklamasından önceki boşta kalma süresi (stok 7200 = 2 saat). Yalnızca keepalive'ı kendi süresini vermeden açan programlar için geçerlidir. Düşük değer, uzun süre boşta kalan bağlantıları onları unutan bir yönlendiricinin arkasında canlı tutar; her yoklama ağ aygıtını uyandırır.</translation>
+        </message>
+        <message>
+            <source>Time between keepalive probes that got no answer (stock 75).</source>
+            <translation>Yanıt alınamayan keepalive yoklamaları arasındaki süre (stok 75).</translation>
+        </message>
+        <message>
+            <source>Unanswered keepalive probes before the connection is closed (stock 9).</source>
+            <translation>Bağlantı kapatılmadan önce yanıtsız kalabilecek keepalive yoklaması sayısı (stok 9).</translation>
+        </message>
+        <message>
+            <source>How many packet buffers a CPU may hand back to the CPU that allocated them before that one is interrupted to free them (stock 64 or 128). Larger batches mean fewer interrupts between CPUs. 0 turns the deferral off.</source>
+            <translation>Bir CPU'nun, paket tamponlarını onları ayıran CPU'ya geri verirken o CPU kesilmeden önce kaç tane biriktirebileceği (stok 64 veya 128). Büyük gruplar CPU'lar arasında daha az kesme demektir. 0 ertelemeyi kapatır.</translation>
+        </message>
+        <message>
+            <source>Size of the table that remembers on which CPU each connection's program runs, so packets are processed there (RFS). 0 = off (stock). Needs the per-queue row below too. Mostly useful for network cards with few receive queues, such as Wi-Fi, on a chip with several CCDs.</source>
+            <translation>Her bağlantının programının hangi CPU'da çalıştığını tutan tablonun boyutu; paketler o CPU'da işlenir (RFS). 0 = kapalı (stok). Aşağıdaki kuyruk başına satır da gerekir. En çok, birden çok CCD'li bir işlemcide Wi-Fi gibi az alım kuyruğu olan ağ kartlarında işe yarar.</translation>
+        </message>
+        <message>
+            <source>RFS table size of every receive queue of every physical network interface (stock 0 = off). Usually the total above divided by the number of receive queues. Without the total row this has no effect.</source>
+            <translation>Her fiziksel ağ arayüzünün her alım kuyruğunun RFS tablo boyutu (stok 0 = kapalı). Genellikle yukarıdaki toplamın alım kuyruğu sayısına bölümüdür. Toplam satırı ayarlanmadan etkisi yoktur.</translation>
+        </message>
+        <message>
+            <source>How the kernel scales the EEVDF base slice with the number of CPUs: 0 = not at all, 1 = logarithmic (stock), 2 = linear. The running slice does not change at once: it is computed again only when a CPU goes on or offline. Set the base slice row below for an immediate, exact value.</source>
+            <translation>Çekirdeğin EEVDF temel dilimini CPU sayısına göre nasıl ölçeklediği: 0 = hiç, 1 = logaritmik (stok), 2 = doğrusal. Kullanılan dilim hemen değişmez; yalnızca bir CPU çevrimiçi veya çevrimdışı olduğunda yeniden hesaplanır. Hemen geçerli, kesin bir değer için aşağıdaki temel dilim satırını kullanın.</translation>
+        </message>
+        <message>
+            <source>Seconds without progress before the kernel reports a hard lockup; soft lockups are reported after twice this time (stock 10). 0 turns both detectors off. Only matters while the watchdog rows are on; a higher value also makes their periodic checks rarer.</source>
+            <translation>Çekirdeğin sert kilitlenme bildirmeden önce ilerleme olmadan beklediği saniye; yumuşak kilitlenme bunun iki katı süreden sonra bildirilir (stok 10). 0 iki algılayıcıyı da kapatır. Yalnızca gözcü satırları açıkken önemlidir; yüksek değer düzenli denetimlerini de seyrekleştirir.</translation>
+        </message>
+        <message>
+            <source>How the kernel answers requests for more memory than there is. 0 = a rough check, refuses only absurd requests (stock); 1 = never refuse (some databases and emulators want it); 2 = strict: total commitments may not exceed swap plus overcommit_ratio % of RAM. With 2, games, browsers and Wine that reserve large address ranges can fail to start or crash although memory is free.</source>
+            <translation>Çekirdeğin var olandan çok bellek isteğine nasıl yanıt verdiği. 0 = kaba denetim, yalnızca anlamsız büyüklükteki istekleri reddeder (stok); 1 = hiç reddetmez (bazı veritabanları ve emülatörler ister); 2 = katı: toplam taahhüt, takas ile RAM'in overcommit_ratio yüzdesinin toplamını aşamaz. 2'de, büyük adres aralıkları ayıran oyunlar, tarayıcılar ve Wine boş bellek olsa bile açılmayabilir veya çökebilir.</translation>
+        </message>
+        <message>
+            <source>Share of RAM that may be committed with vm.overcommit_memory = 2 (stock 50); no effect in modes 0 and 1. Not offered while vm.overcommit_kbytes is set, because the kernel uses only one of the two.</source>
+            <translation>vm.overcommit_memory = 2 iken taahhüt edilebilecek RAM payı (stok 50); 0 ve 1 kiplerinde etkisi yoktur. vm.overcommit_kbytes ayarlıyken sunulmaz, çünkü çekirdek ikisinden yalnızca birini kullanır.</translation>
+        </message>
+        <message>
+            <source>Memory kept back so an administrator can still log in and stop a program when memory is committed (stock 8192). Raise it to 131072 before you use vm.overcommit_memory = 2.</source>
+            <translation>Bellek tamamen taahhüt edildiğinde yöneticinin oturum açıp bir programı durdurabilmesi için ayrılan bellek (stok 8192). vm.overcommit_memory = 2 kullanmadan önce 131072'ye yükseltin.</translation>
+        </message>
+        <message>
+            <source>With vm.overcommit_memory = 2, memory a single program must leave free so its user can still act (stock: 3 % of the program's size, at most 131072). No effect in modes 0 and 1.</source>
+            <translation>vm.overcommit_memory = 2 iken, kullanıcısının işlem yapabilmesi için tek bir programın boş bırakması gereken bellek (stok: programın boyutunun yüzde 3'ü, en çok 131072). 0 ve 1 kiplerinde etkisi yoktur.</translation>
+        </message>
+        <message>
+            <source>Keeps part of the memory below 4 GB free for devices that can only reach that range. This is a divisor: a lower number reserves more (stock 256). Low values leave less memory for programs. The other zones of vm.lowmem_reserve_ratio stay as they are.</source>
+            <translation>4 GB'ın altındaki belleğin bir bölümünü, yalnızca bu aralığa erişebilen aygıtlar için boş tutar. Bu bir bölendir: küçük sayı daha çok yer ayırır (stok 256). Düşük değerler programlara daha az bellek bırakır. vm.lowmem_reserve_ratio'nun diğer bölgeleri olduğu gibi kalır.</translation>
+        </message>
+        <message>
+            <source>Number of huge pages (2 MB each on x86) taken out of normal memory for programs that ask for hugetlb memory: virtual machines, some databases, DPDK. Everything else, games included, uses transparent huge pages instead and simply loses this memory: 1024 pages = 2 GB. If memory is too fragmented the kernel reserves fewer and the row reports the difference.</source>
+            <translation>hugetlb belleği isteyen programlar (sanal makineler, bazı veritabanları, DPDK) için normal bellekten ayrılan büyük sayfa sayısı (x86'da her biri 2 MB). Oyunlar dahil diğer her şey saydam büyük sayfa kullanır ve bu belleği yalnızca kaybeder: 1024 sayfa = 2 GB. Bellek çok parçalıysa çekirdek daha azını ayırır ve satır farkı bildirir.</translation>
+        </message>
+        <message>
+            <source>Largest read or write a FUSE file system may use, in 4 KB pages (stock 256 = 1 MB). Larger requests can speed up big sequential copies on FUSE mounts such as rclone or mergerfs, if the program asks for them. Applies to file systems mounted afterwards.</source>
+            <translation>Bir FUSE dosya sisteminin kullanabileceği en büyük okuma veya yazma, 4 KB'lık sayfalarla (stok 256 = 1 MB). Büyük istekler, program bunu isterse rclone veya mergerfs gibi FUSE bağlamalarında büyük ardışık kopyaları hızlandırabilir. Daha sonra bağlanan dosya sistemlerinde geçerli olur.</translation>
+        </message>
+        <message>
+            <source>1 (stock) = the kernel writes unsaved file data to disk before every suspend. 0 = skips that step, so suspend starts sooner after heavy writing; if the battery runs out or the laptop does not wake up again, data that was not written yet is lost.</source>
+            <translation>1 (stok) = çekirdek her uykudan önce kaydedilmemiş dosya verisini diske yazar. 0 = bu adımı atlar, yoğun yazmadan sonra uykuya daha çabuk geçilir; pil biterse veya dizüstü uyanmazsa henüz yazılmamış veri kaybolur.</translation>
+        </message>
+        <message>
+            <source>1 (stock) = devices suspend and resume in parallel where their drivers allow it. 0 = one after the other: slower, but a useful test when suspend or resume hangs.</source>
+            <translation>1 (stok) = sürücüleri izin veren aygıtlar paralel uyur ve uyanır. 0 = sırayla: daha yavaştır, ancak uyku veya uyanma takıldığında yararlı bir denemedir.</translation>
+        </message>
+        <message>
+            <source>Size the kernel tries to stay under for the hibernation image (stock: about 2/5 of RAM). 0 = as small as possible: least swap needed, but caches are dropped and the desktop is slow right after waking. Larger keeps more caches. Hibernation only.</source>
+            <translation>Çekirdeğin hazırda bekletme imajını altında tutmaya çalıştığı boyut (stok: RAM'in yaklaşık 2/5'i). 0 = olabildiğince küçük: en az takas alanı gerekir, ancak önbellekler bırakılır ve masaüstü uyandıktan hemen sonra yavaştır. Büyük değer daha çok önbellek saklar. Yalnızca hazırda bekletme için.</translation>
+        </message>
+        <message>
+            <source>Threads that compress and decompress the hibernation image (stock 3). More can shorten hibernation on a fast SSD, at the cost of more memory and power during it. Hibernation only; present on recent kernels.</source>
+            <translation>Hazırda bekletme imajını sıkıştıran ve açan iş parçacığı sayısı (stok 3). Fazlası hızlı bir SSD'de işlemi kısaltabilir, bu sırada daha çok bellek ve güç kullanır. Yalnızca hazırda bekletme için; yeni çekirdeklerde bulunur.</translation>
+        </message>
+        <message>
+            <source>Hardware gain of the built-in digital microphones on AMD laptops, 0 to 3 (stock 3 = loudest). Lower it if the recording clips or hisses. Takes effect the next time a program starts recording.</source>
+            <translation>AMD dizüstülerde dahili dijital mikrofonların donanım kazancı, 0–3 (stok 3 = en yüksek). Kayıtta kırpılma veya tıslama varsa düşürün. Bir program sonraki kez kayda başladığında geçerli olur.</translation>
+        </message>
+        <message>
+            <source>Temperature at which every NVMe drive reports a warning to the system (hwmon temp1_max). It only moves the alarm: the drive's own thermal throttling and shutdown limits do not change. Drives round to a whole kelvin and forget it when powered off.</source>
+            <translation>Her NVMe diskin sisteme uyarı bildirdiği sıcaklık (hwmon temp1_max). Yalnızca alarmı değiştirir: diskin kendi ısıl kısma ve kapanma sınırları değişmez. Diskler değeri tam kelvine yuvarlar ve güç kesilince unutur.</translation>
+        </message>
+        <message>
+            <source>How many of the queue's requests writes and other background I/O may use, so that reads always find room (recent kernels only). Lower protects read latency during heavy writing; higher gives writes more throughput. At most nr_requests. Refused with the scheduler 'none', which has no such limit; changing the scheduler resets it.</source>
+            <translation>Okumalara her zaman yer kalması için, yazmaların ve diğer arka plan G/Ç işlerinin kuyruktaki isteklerin kaçını kullanabileceği (yalnızca yeni çekirdekler). Düşük değer yoğun yazma sırasında okuma gecikmesini korur; yüksek değer yazmalara daha çok hız verir. En çok nr_requests kadar olur. Böyle bir sınırı olmayan 'none' zamanlayıcısında reddedilir; zamanlayıcıyı değiştirmek bunu sıfırlar.</translation>
+        </message>
+        <message>
+            <source>How long the kernel waits for a disk to answer a request before it aborts the request and resets the controller (stock 30000). Too low resets a healthy but busy drive, for example during a long discard. Higher only delays error handling.</source>
+            <translation>Çekirdeğin, isteği iptal edip denetleyiciyi sıfırlamadan önce diskin yanıtını ne kadar beklediği (stok 30000). Fazla düşük değer, örneğin uzun bir discard sırasında sağlıklı ama meşgul bir diski sıfırlar. Yüksek değer yalnızca hata işlemeyi geciktirir.</translation>
+        </message>
+        <message>
+            <source>Upper size of one TRIM request. Some SSDs stall other I/O while they work on a very large discard: a limit such as 67108864 (64 MB) splits it up. 0 turns discard off, so fstrim and the discard mount option stop working. Must be a multiple of the drive's discard granularity and at most its hardware limit.</source>
+            <translation>Tek bir TRIM isteğinin üst boyutu. Bazı SSD'ler çok büyük bir discard üzerinde çalışırken diğer G/Ç'yi durdurur: 67108864 (64 MB) gibi bir sınır isteği böler. 0 discard'ı kapatır; fstrim ve discard bağlama seçeneği çalışmaz olur. Diskin discard birim boyutunun katı olmalı ve donanım sınırını aşmamalıdır.</translation>
+        </message>
+        <message>
+            <source>What the kernel assumes about the drive's write cache. back = the drive may lose its cache on power loss, so the kernel sends flushes (correct for almost every consumer SSD). through = the kernel stops sending flushes: fsync gets faster, but a power cut or a crash of the drive can destroy recent files or the whole file system. Use through only for a drive with power-loss protection.</source>
+            <translation>Çekirdeğin diskin yazma önbelleği hakkında ne varsaydığı. back = disk güç kesilince önbelleğini kaybedebilir, bu yüzden çekirdek boşaltma komutları gönderir (neredeyse her tüketici SSD'si için doğrusu). through = çekirdek boşaltma göndermez: fsync hızlanır, ancak elektrik kesintisi veya diskin çökmesi son dosyaları ya da tüm dosya sistemini bozabilir. through'u yalnızca güç kaybı korumalı bir diskte kullanın.</translation>
+        </message>
+        <message>
             <source>Cap individual I/O requests on this NVMe queue. Smaller requests can reduce long transfers but increase CPU work. The drive limit and logical block alignment apply. Uncheck the global request size first.</source>
             <translation>Bu NVMe kuyruğunda tek bir G/Ç isteğinin boyutunu sınırlayın. Küçük istekler aktarım süresini kısaltabilir ancak işlemci yükünü artırabilir. Diskin üst sınırı ve mantıksal blok hizası geçerlidir. Önce genel istek boyutu seçimini kaldırın.</translation>
         </message>
@@ -18117,6 +18289,138 @@ Tüm çekirdekler aynı sırayı bildiriyor.</translation>
     </context>
     <context>
         <name>OptimizationLabels</name>
+        <message>
+            <source>TCP receive auto-tuning ceiling (bytes)</source>
+            <translation>TCP alım otomatik ayarının üst sınırı (bayt)</translation>
+        </message>
+        <message>
+            <source>TCP send auto-tuning ceiling (bytes)</source>
+            <translation>TCP gönderim otomatik ayarının üst sınırı (bayt)</translation>
+        </message>
+        <message>
+            <source>TCP minimum retransmission timeout (µs)</source>
+            <translation>TCP en kısa yeniden gönderim süresi (µs)</translation>
+        </message>
+        <message>
+            <source>TCP SACK compression delay (ns)</source>
+            <translation>TCP SACK birleştirme gecikmesi (ns)</translation>
+        </message>
+        <message>
+            <source>TCP SACK compression timer slack (ns)</source>
+            <translation>TCP SACK birleştirme zamanlayıcı payı (ns)</translation>
+        </message>
+        <message>
+            <source>TCP SACK compression limit</source>
+            <translation>TCP SACK birleştirme sınırı</translation>
+        </message>
+        <message>
+            <source>TCP SACK compression (% of round trip)</source>
+            <translation>TCP SACK birleştirme (gidiş dönüş süresinin %'si)</translation>
+        </message>
+        <message>
+            <source>TCP FIN timeout (s)</source>
+            <translation>TCP FIN zaman aşımı (sn)</translation>
+        </message>
+        <message>
+            <source>TCP keepalive: idle time (s)</source>
+            <translation>TCP keepalive: boşta kalma süresi (sn)</translation>
+        </message>
+        <message>
+            <source>TCP keepalive: probe interval (s)</source>
+            <translation>TCP keepalive: yoklama aralığı (sn)</translation>
+        </message>
+        <message>
+            <source>TCP keepalive: probes</source>
+            <translation>TCP keepalive: yoklama sayısı</translation>
+        </message>
+        <message>
+            <source>Deferred packet-buffer frees</source>
+            <translation>Ertelenen paket tamponu serbest bırakmaları</translation>
+        </message>
+        <message>
+            <source>Receive flow steering: total flows</source>
+            <translation>Alım akışı yönlendirme (RFS): toplam akış</translation>
+        </message>
+        <message>
+            <source>Receive flow steering: flows per queue</source>
+            <translation>Alım akışı yönlendirme (RFS): kuyruk başına akış</translation>
+        </message>
+        <message>
+            <source>Slice scaling by CPU count (debugfs)</source>
+            <translation>CPU sayısına göre dilim ölçekleme (debugfs)</translation>
+        </message>
+        <message>
+            <source>Lockup watchdog threshold (s)</source>
+            <translation>Kilitlenme gözcüsü eşiği (sn)</translation>
+        </message>
+        <message>
+            <source>vm.overcommit_memory</source>
+            <translation>vm.overcommit_memory</translation>
+        </message>
+        <message>
+            <source>vm.overcommit_ratio (%)</source>
+            <translation>vm.overcommit_ratio (%)</translation>
+        </message>
+        <message>
+            <source>vm.admin_reserve_kbytes</source>
+            <translation>vm.admin_reserve_kbytes</translation>
+        </message>
+        <message>
+            <source>vm.user_reserve_kbytes</source>
+            <translation>vm.user_reserve_kbytes</translation>
+        </message>
+        <message>
+            <source>Low-memory reserve ratio (DMA32)</source>
+            <translation>Düşük bellek ayırma oranı (DMA32)</translation>
+        </message>
+        <message>
+            <source>Reserved huge pages (hugetlb)</source>
+            <translation>Ayrılmış büyük sayfalar (hugetlb)</translation>
+        </message>
+        <message>
+            <source>FUSE largest request (pages)</source>
+            <translation>FUSE en büyük istek (sayfa)</translation>
+        </message>
+        <message>
+            <source>Write out files before suspend</source>
+            <translation>Uykudan önce dosyaları diske yaz</translation>
+        </message>
+        <message>
+            <source>Suspend devices in parallel</source>
+            <translation>Aygıtları paralel uyut</translation>
+        </message>
+        <message>
+            <source>Hibernation image target (bytes)</source>
+            <translation>Hazırda bekletme imajı hedefi (bayt)</translation>
+        </message>
+        <message>
+            <source>Hibernation compression threads</source>
+            <translation>Hazırda bekletme sıkıştırma iş parçacıkları</translation>
+        </message>
+        <message>
+            <source>Built-in microphone gain (AMD ACP)</source>
+            <translation>Dahili mikrofon kazancı (AMD ACP)</translation>
+        </message>
+        <message>
+            <source>NVMe temperature warning (°C)</source>
+            <translation>NVMe sıcaklık uyarısı (°C)</translation>
+        </message>
+        <message>
+            <source>Asynchronous queue depth</source>
+            <translation>Zaman uyumsuz kuyruk derinliği</translation>
+        </message>
+        <message>
+            <source>Request timeout (ms)</source>
+            <translation>İstek zaman aşımı (ms)</translation>
+        </message>
+        <message>
+            <source>Largest discard request (bytes)</source>
+            <translation>En büyük discard isteği (bayt)</translation>
+        </message>
+        <message>
+            <source>Volatile write cache handling</source>
+            <translation>Geçici yazma önbelleği davranışı</translation>
+        </message>
         <message>
             <source>NVMe 1 · Max request size (KiB)</source>
             <translation>NVMe 1 · En büyük istek boyutu (KiB)</translation>
@@ -32137,6 +32441,48 @@ Performans — en yüksek güç sınırı ve 3B tam ekran profili kullanılır. 
     <context>
         <name>FwattrTab</name>
         <message>
+            <source>CPU overclocking switch</source>
+            <translation>CPU hız aşırtma anahtarı</translation>
+        </message>
+        <message>
+            <source>The BIOS's own switch for CPU overclocking (firmware feature 0x01080200). Its state is read back,
+but what the BIOS changes with it has not been tested. Asks for the administrator password.</source>
+            <translation>BIOS'un kendi CPU hız aşırtma anahtarı (firmware özelliği 0x01080200). Durumu geri okunur,
+ancak BIOS'un bununla neyi değiştirdiği denenmedi. Yönetici parolası ister.</translation>
+        </message>
+        <message>
+            <source>The firmware answers only while the full-power adapter is connected.</source>
+            <translation>Firmware yalnızca tam güçlü adaptör bağlıyken yanıt verir.</translation>
+        </message>
+        <message>
+            <source>Turn the BIOS's CPU overclocking switch %1?
+
+This was read from the firmware code and has not been tested on hardware. If the laptop does not start afterwards, load the BIOS defaults.</source>
+            <translation>BIOS'un CPU hız aşırtma anahtarı şu duruma getirilsin mi: %1?
+
+Bu, firmware kodundan okundu ve donanımda denenmedi. Dizüstü sonrasında açılmazsa BIOS varsayılanlarını yükleyin.</translation>
+        </message>
+        <message>
+            <source>on</source>
+            <translation>açık</translation>
+        </message>
+        <message>
+            <source>off</source>
+            <translation>kapalı</translation>
+        </message>
+        <message>
+            <source>Failed: %1</source>
+            <translation>Başarısız: %1</translation>
+        </message>
+        <message>
+            <source>CPU overclocking switch saved</source>
+            <translation>CPU hız aşırtma anahtarı kaydedildi</translation>
+        </message>
+        <message>
+            <source>Request sent, but the firmware still reports the old state — check again after a restart</source>
+            <translation>İstek gönderildi, ancak firmware hâlâ eski durumu bildiriyor — yeniden başlattıktan sonra denetleyin</translation>
+        </message>
+        <message>
             <source>Firmware returned 0. Rescan to check again.</source>
             <translation>Donanım yazılımı 0 döndürdü. Tekrar kontrol etmek için yeniden tara.</translation>
         </message>
@@ -33474,6 +33820,14 @@ Yüklemek için: modprobe acpi_call (kurulum: %1).</translation>
   </context>
   <context>
     <name>BootAdvisor</name>
+        <message>
+            <source>Lenovo fan driver: show every fan the firmware answers for, even when its capability list does not name it. Only for a fan that is missing from the sensors; an extra entry may show wrong values.</source>
+            <translation>Lenovo fan sürücüsü: yetenek listesinde adı geçmese bile firmware'in yanıt verdiği her fanı gösterir. Yalnızca algılayıcılarda eksik olan bir fan için; fazladan bir girdi yanlış değer gösterebilir.</translation>
+        </message>
+        <message>
+            <source>Lenovo fan driver: accept fan targets outside the firmware's own minimum and maximum. Not recommended: the driver warns that a target that is too low stops the fan, and the machine can overheat.</source>
+            <translation>Lenovo fan sürücüsü: firmware'in kendi alt ve üst sınırı dışındaki fan hedeflerini kabul eder. Önerilmez: sürücü, fazla düşük bir hedefin fanı durdurduğu konusunda uyarır ve makine aşırı ısınabilir.</translation>
+        </message>
     <message><source>Let supported AMD CPUs select performance within the limits requested by the operating system.</source><translation>Desteklenen AMD işlemcilerin, işletim sisteminin istediği sınırlar içinde performans düzeyi seçmesine izin verir.</translation></message>
     <message><source>Let the CPU scaling governor request a desired performance level on supported AMD systems.</source><translation>Desteklenen AMD sistemlerinde işlemci ölçekleme yöneticisinin istenen performans düzeyini belirlemesine izin verir.</translation></message>
     <message><source>Use caution with options marked ! in red. Test one change at a time and keep a known-good boot entry. Replace conflicting values already in the boot entry.</source><translation>Kırmızı ! işaretli seçenekleri dikkatli kullanın. Her seferinde tek bir değişiklik deneyin ve çalıştığı doğrulanmış bir açılış girdisini saklayın. Açılış girdisindeki çakışan değerleri değiştirin.</translation></message>

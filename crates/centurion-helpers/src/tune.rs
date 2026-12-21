@@ -198,6 +198,12 @@ pub enum Target {
     PciRuntimePm,
     /// power/control of every USB device except HID and audio devices.
     UsbRuntimePm,
+    /// One whitespace-separated number of a /proc/sys vector (0-based); the others are written back as read.
+    Column(&'static str, usize),
+    /// temp1_max (warning threshold) of every NVMe controller's hwmon, in °C.
+    NvmeTempWarn,
+    /// Same attribute on every RX or TX queue of every physical NIC.
+    NetQueueAttr(&'static str),
     /// Same attribute on every SCSI/ATA host (SATA link power management).
     ScsiHost(&'static str),
     /// power/pm_qos_latency_tolerance_us of every NVMe controller (APST ceiling).
@@ -638,6 +644,9 @@ pub const TUNABLES: &[Tunable] = &[
     t("kernel.nmi_watchdog", "Scheduler", "NMI watchdog (hard-lockup detector)",
       "The hard-lockup half of the kernel watchdog: a performance counter per CPU raises an NMI when that CPU has not taken a timer interrupt for the watchdog period, which is how a CPU stuck with interrupts off still gets a stack trace into the log. 0 turns only this half off (the soft-lockup detector of the row above keeps running): one hardware counter per CPU is freed and its NMIs stop - a small idle-power saving, and it is what TLP and powertop set by default. The price: a hard lockup then leaves nothing in the log. Keep it on while you chase freezes, a Curve Optimizer or undervolt offset; centurion-calibrate measures its idle power on this machine.",
       int(0, 1), NO, Target::File("/proc/sys/kernel/nmi_watchdog")),
+    t("kernel.watchdog_thresh", "Scheduler", "Lockup watchdog threshold (s)",
+      "Seconds without progress before the kernel reports a hard lockup; soft lockups are reported after twice this time (stock 10). 0 turns both detectors off. Only matters while the watchdog rows are on; a higher value also makes their periodic checks rarer.",
+      int(0, 60), NO, Target::File("/proc/sys/kernel/watchdog_thresh")),
     t("kernel.numa_balancing", "Scheduler", "kernel.numa_balancing",
       "Background NUMA balancing periodically unmaps and re-faults pages to measure and improve node locality. On a single-node system (this laptop) there is no second node to migrate toward, so this is pure page-fault sampling overhead with zero possible benefit - 0 is correct here and in every preset. Only meaningful to leave non-zero on an actual multi-socket/multi-node machine.",
       int(0, 3), NO, Target::File("/proc/sys/kernel/numa_balancing")),
@@ -665,6 +674,9 @@ pub const TUNABLES: &[Tunable] = &[
     dbg(t("sched.preempt", "Scheduler", "Preemption model (debugfs)",
       "Live-switchable preemption model on PREEMPT_DYNAMIC kernels (shows 'root only' if the kernel was not built with it, or debugfs is not mounted - the row still activates, root just cannot read the current value from an unprivileged describe). full = a running task can be preempted almost anywhere: lowest latency, right for desktop/gaming and what the gaming presets set. voluntary = only at explicit preemption points: slightly higher latency, slightly higher throughput, a good middle ground. none = cooperative-style, maximum throughput minimum latency guarantees, essentially never wanted on a desktop. lazy (6.13+) = full's latency behaviour with some of voluntary's throughput via deferred preemption; use it for compile-heavy presets if your kernel supports it, otherwise voluntary is the fallback (see the Compile throughput preset).",
       Kind::Choice, Options::Fixed(&["none", "voluntary", "full", "lazy"]), Target::File("/sys/kernel/debug/sched/preempt"))),
+    dbg(t("sched.tunable_scaling", "Scheduler", "Slice scaling by CPU count (debugfs)",
+      "How the kernel scales the EEVDF base slice with the number of CPUs: 0 = not at all, 1 = logarithmic (stock), 2 = linear. The running slice does not change at once: it is computed again only when a CPU goes on or offline. Set the base slice row below for an immediate, exact value.",
+      Kind::Choice, Options::Fixed(&["0", "1", "2"]), Target::File("/sys/kernel/debug/sched/tunable_scaling"))),
     dbg(t("sched.base_slice_ns", "Scheduler", "EEVDF base slice (debugfs)",
       "Hidden on BORE kernels (CachyOS), where this file is read-only: use 'min_base_slice_ns' below there. EEVDF scheduler's base time slice in nanoseconds - roughly, how long a task runs before it becomes fair game for preemption by an equally-important task. Kernel default scales as ~3 ms times log2(CPU count), capped. Smaller (e.g. 1000000 = 1 ms, what the gaming presets use) means the scheduler re-evaluates fairness more often: lower worst-case latency for anything waiting its turn, at a small throughput cost from more frequent context switches. Larger (e.g. 3000000 = 3 ms, the Compile throughput preset) favours throughput: fewer switches, slightly higher latency for anything waiting.",
       int(100_000, 100_000_000), NO, Target::File("/sys/kernel/debug/sched/base_slice_ns"))),
@@ -842,6 +854,27 @@ pub const TUNABLES: &[Tunable] = &[
     t("vm.oom_kill_allocating_task", "Memory", "vm.oom_kill_allocating_task",
       "When memory runs out: 0 = the OOM killer scans every task and kills the one with the worst score, 1 = it kills the task that triggered the allocation without scanning. 1 is quicker on machines with very many tasks but can kill an innocent small process. Behaviour, not performance: never part of a calibration.",
       Kind::Bool, NO, Target::File("/proc/sys/vm/oom_kill_allocating_task")),
+    warn(t("vm.overcommit_memory", "Memory", "vm.overcommit_memory",
+      "How the kernel answers requests for more memory than there is. 0 = a rough check, refuses only absurd requests (stock); 1 = never refuse (some databases and emulators want it); 2 = strict: total commitments may not exceed swap plus overcommit_ratio % of RAM. With 2, games, browsers and Wine that reserve large address ranges can fail to start or crash although memory is free.",
+      Kind::Choice, Options::Fixed(&["0", "1", "2"]), Target::File("/proc/sys/vm/overcommit_memory"))),
+    t("vm.overcommit_ratio", "Memory", "vm.overcommit_ratio (%)",
+      "Share of RAM that may be committed with vm.overcommit_memory = 2 (stock 50); no effect in modes 0 and 1. Not offered while vm.overcommit_kbytes is set, because the kernel uses only one of the two.",
+      int(10, 200), NO, Target::File("/proc/sys/vm/overcommit_ratio")),
+    t("vm.admin_reserve_kbytes", "Memory", "vm.admin_reserve_kbytes",
+      "Memory kept back so an administrator can still log in and stop a program when memory is committed (stock 8192). Raise it to 131072 before you use vm.overcommit_memory = 2.",
+      int(1_024, 1_048_576), NO, Target::File("/proc/sys/vm/admin_reserve_kbytes")),
+    t("vm.user_reserve_kbytes", "Memory", "vm.user_reserve_kbytes",
+      "With vm.overcommit_memory = 2, memory a single program must leave free so its user can still act (stock: 3 % of the program's size, at most 131072). No effect in modes 0 and 1.",
+      int(0, 4_194_304), NO, Target::File("/proc/sys/vm/user_reserve_kbytes")),
+    warn(t("vm.lowmem_reserve_ratio_dma32", "Memory", "Low-memory reserve ratio (DMA32)",
+      "Keeps part of the memory below 4 GB free for devices that can only reach that range. This is a divisor: a lower number reserves more (stock 256). Low values leave less memory for programs. The other zones of vm.lowmem_reserve_ratio stay as they are.",
+      int(16, 1024), NO, Target::Column("/proc/sys/vm/lowmem_reserve_ratio", 1))),
+    warn(t("vm.nr_hugepages", "Memory", "Reserved huge pages (hugetlb)",
+      "Number of huge pages (2 MB each on x86) taken out of normal memory for programs that ask for hugetlb memory: virtual machines, some databases, DPDK. Everything else, games included, uses transparent huge pages instead and simply loses this memory: 1024 pages = 2 GB. If memory is too fragmented the kernel reserves fewer and the row reports the difference.",
+      int(0, 65_536), NO, Target::File("/proc/sys/vm/nr_hugepages"))),
+    t("fs.fuse_max_pages_limit", "Memory", "FUSE largest request (pages)",
+      "Largest read or write a FUSE file system may use, in 4 KB pages (stock 256 = 1 MB). Larger requests can speed up big sequential copies on FUSE mounts such as rclone or mergerfs, if the program asks for them. Applies to file systems mounted afterwards.",
+      int(32, 65_535), NO, Target::File("/proc/sys/fs/fuse/max_pages_limit")),
     t("fs.inotify.max_queued_events", "Memory", "inotify event queue limit",
       "Maximum queued events per newly created inotify instance. Raising this may help file watchers during large builds, but permits more kernel memory use. Restart the watcher to use the new limit.",
       int(1024, 262_144), NO, Target::File("/proc/sys/fs/inotify/max_queued_events")),
@@ -956,6 +989,48 @@ pub const TUNABLES: &[Tunable] = &[
     t("net.tcp_ecn", "Network", "TCP ECN",
       "Explicit Congestion Notification: 0 = off, 1 = request ECN on outgoing connections and accept it on incoming ones, 2 = accept it only when the peer asks (stock). With 1, routers that support ECN can signal congestion by marking packets instead of dropping them, which helps latency on queue-managed links; a few old middleboxes mishandle it, so connections to those hosts can stall until the kernel falls back.",
       int(0, 2), NO, Target::File("/proc/sys/net/ipv4/tcp_ecn")),
+    t("net.tcp_rmem_max", "Network", "TCP receive auto-tuning ceiling (bytes)",
+      "The third value of tcp_rmem: how far TCP may grow the receive buffer of one connection by itself (stock 6291456). It caps download speed on fast links with a long round trip: ceiling / round-trip time, about 250 Mbit/s at 200 ms with the stock value. Raise it for distant servers on a fast line; more memory per busy connection. The minimum and default values stay as they are. Not the same as net.rmem_max, which only limits programs that set a size themselves.",
+      int(131_072, 1_073_741_824), NO, Target::Column("/proc/sys/net/ipv4/tcp_rmem", 2)),
+    t("net.tcp_wmem_max", "Network", "TCP send auto-tuning ceiling (bytes)",
+      "The third value of tcp_wmem: how far TCP may grow the send buffer of one connection by itself (stock 4194304). The upload counterpart of the receive ceiling. The minimum and default values stay as they are.",
+      int(65_536, 1_073_741_824), NO, Target::Column("/proc/sys/net/ipv4/tcp_wmem", 2)),
+    t("net.tcp_rto_min_us", "Network", "TCP minimum retransmission timeout (µs)",
+      "Shortest time TCP waits for an acknowledgement before it sends a packet again (stock 200000 = 200 ms). Lower recovers faster from a lost last packet on a low-latency network; too low resends packets that were only delayed (Wi-Fi power save, delayed acknowledgements). A route with its own rto_min keeps it.",
+      int(5_000, 1_000_000), NO, Target::File("/proc/sys/net/ipv4/tcp_rto_min_us")),
+    t("net.tcp_comp_sack_delay_ns", "Network", "TCP SACK compression delay (ns)",
+      "Longest time TCP holds back a selective acknowledgement to merge several into one (stock 1000000 = 1 ms). Fewer acknowledgements save CPU and Wi-Fi air time; shorter tells the sender about a loss sooner.",
+      int(0, 100_000_000), NO, Target::File("/proc/sys/net/ipv4/tcp_comp_sack_delay_ns")),
+    t("net.tcp_comp_sack_slack_ns", "Network", "TCP SACK compression timer slack (ns)",
+      "How much later than planned the SACK compression timer may fire, so it can share a wake-up with other timers (stock 100000 or 10000, depending on the kernel).",
+      int(0, 100_000_000), NO, Target::File("/proc/sys/net/ipv4/tcp_comp_sack_slack_ns")),
+    t("net.tcp_comp_sack_nr", "Network", "TCP SACK compression limit",
+      "How many selective acknowledgements may be merged into one (stock 44). 0 turns the compression off.",
+      int(0, 255), NO, Target::File("/proc/sys/net/ipv4/tcp_comp_sack_nr")),
+    t("net.tcp_comp_sack_rtt_percent", "Network", "TCP SACK compression (% of round trip)",
+      "Upper bound of the SACK compression delay as a percentage of the round-trip time. The shorter of this and the delay above is used. Present only on recent kernels.",
+      int(1, 1000), NO, Target::File("/proc/sys/net/ipv4/tcp_comp_sack_rtt_percent")),
+    t("net.tcp_fin_timeout", "Network", "TCP FIN timeout (s)",
+      "How long a closed connection waits for the other side's last packet before the kernel drops it (stock 60). Lower frees memory sooner on a machine that opens very many connections; no effect on speed.",
+      int(5, 300), NO, Target::File("/proc/sys/net/ipv4/tcp_fin_timeout")),
+    t("net.tcp_keepalive_time", "Network", "TCP keepalive: idle time (s)",
+      "Idle time before the first keepalive probe (stock 7200 = 2 hours). Only for programs that turn keepalive on without their own times. Lower keeps long idle connections alive behind a router that forgets them; every probe wakes the network device.",
+      int(10, 32_767), NO, Target::File("/proc/sys/net/ipv4/tcp_keepalive_time")),
+    t("net.tcp_keepalive_intvl", "Network", "TCP keepalive: probe interval (s)",
+      "Time between keepalive probes that got no answer (stock 75).",
+      int(1, 32_767), NO, Target::File("/proc/sys/net/ipv4/tcp_keepalive_intvl")),
+    t("net.tcp_keepalive_probes", "Network", "TCP keepalive: probes",
+      "Unanswered keepalive probes before the connection is closed (stock 9).",
+      int(1, 127), NO, Target::File("/proc/sys/net/ipv4/tcp_keepalive_probes")),
+    t("net.skb_defer_max", "Network", "Deferred packet-buffer frees",
+      "How many packet buffers a CPU may hand back to the CPU that allocated them before that one is interrupted to free them (stock 64 or 128). Larger batches mean fewer interrupts between CPUs. 0 turns the deferral off.",
+      int(0, 1024), NO, Target::File("/proc/sys/net/core/skb_defer_max")),
+    t("net.rfs_flow_entries", "Network", "Receive flow steering: total flows",
+      "Size of the table that remembers on which CPU each connection's program runs, so packets are processed there (RFS). 0 = off (stock). Needs the per-queue row below too. Mostly useful for network cards with few receive queues, such as Wi-Fi, on a chip with several CCDs.",
+      Kind::Choice, Options::Fixed(&["0", "1024", "2048", "4096", "8192", "16384", "32768", "65536"]), Target::File("/proc/sys/net/core/rps_sock_flow_entries")),
+    t("net.rfs_flow_cnt", "Network", "Receive flow steering: flows per queue",
+      "RFS table size of every receive queue of every physical network interface (stock 0 = off). Usually the total above divided by the number of receive queues. Without the total row this has no effect.",
+      Kind::Choice, Options::Fixed(&["0", "256", "512", "1024", "2048", "4096", "8192", "16384", "32768"]), Target::NetQueueAttr("rps_flow_cnt")),
     t("net.rmem_max", "Network", "Socket receive buffer ceiling (bytes)",
       "The largest receive buffer a program may request for one socket with SO_RCVBUF (stock 4194304 here). Programs that ask for big UDP buffers (QUIC and game-streaming clients, capture tools) are silently capped by this; raising it lets them absorb bursts without dropping packets, at the cost of more kernel memory per such socket. Does not change what ordinary programs get by default.",
       int(4096, 1_073_741_824), NO, Target::File("/proc/sys/net/core/rmem_max")),
@@ -1035,6 +1110,18 @@ pub const TUNABLES: &[Tunable] = &[
     t("blk.nr_requests", "Storage", "Queue depth (nr_requests)",
       "How many requests may be allocated in the block layer per queue. Lower = shorter queues, less queuing delay behind a big write burst; higher = more requests in flight for sustained throughput. The kernel refuses values above what the device's tag set can hold, which is reported as a failure for this row only. Stock is a device-dependent value; change it only to chase latency under heavy parallel I/O.",
       int(4, 65_536), NO, Target::PerBlock("nr_requests")),
+    t("blk.async_depth", "Storage", "Asynchronous queue depth",
+      "How many of the queue's requests writes and other background I/O may use, so that reads always find room (recent kernels only). Lower protects read latency during heavy writing; higher gives writes more throughput. At most nr_requests. Refused with the scheduler 'none', which has no such limit; changing the scheduler resets it.",
+      int(1, 65_536), NO, Target::PerBlock("async_depth")),
+    warn(t("blk.io_timeout_ms", "Storage", "Request timeout (ms)",
+      "How long the kernel waits for a disk to answer a request before it aborts the request and resets the controller (stock 30000). Too low resets a healthy but busy drive, for example during a long discard. Higher only delays error handling.",
+      int(5_000, 600_000), NO, Target::PerBlock("io_timeout"))),
+    t("blk.discard_max_bytes", "Storage", "Largest discard request (bytes)",
+      "Upper size of one TRIM request. Some SSDs stall other I/O while they work on a very large discard: a limit such as 67108864 (64 MB) splits it up. 0 turns discard off, so fstrim and the discard mount option stop working. Must be a multiple of the drive's discard granularity and at most its hardware limit.",
+      int(0, 1_099_511_627_776_000), NO, Target::PerBlock("discard_max_bytes")),
+    warn(t("blk.write_cache", "Storage", "Volatile write cache handling",
+      "What the kernel assumes about the drive's write cache. back = the drive may lose its cache on power loss, so the kernel sends flushes (correct for almost every consumer SSD). through = the kernel stops sending flushes: fsync gets faster, but a power cut or a crash of the drive can destroy recent files or the whole file system. Use through only for a drive with power-loss protection.",
+      Kind::Choice, Options::Special, Target::PerBlock("write_cache"))),
     t("blk.max_sectors_kb", "Storage", "Max request size (KiB)",
       "Largest single request the block layer builds for every whole disk (the drive's own limit, max_hw_sectors_kb, is the ceiling: a larger value is refused for that disk only). Larger requests = fewer of them for sequential reads and writeback: least overhead, best streaming throughput. Smaller = a big write is cut into more pieces, so a small read waits behind less data per request: a shorter read tail while something writes, at a throughput cost. Pairs with read-ahead (a 128 KiB read-ahead never builds a bigger request anyway). centurion-calibrate measures it in the IO phase together with the other Storage rows.",
       int(4, 1_048_576), NO, Target::PerBlock("max_sectors_kb")),
@@ -1189,12 +1276,30 @@ pub const TUNABLES: &[Tunable] = &[
     t("pm.freeze_filesystems", "Devices", "Freeze file systems before suspend",
       "1 = before suspend or hibernation the kernel freezes every mounted file system, so no write is in flight when the devices power down. Helps when suspend fails or hangs because a task is stuck in a file system (FUSE, network shares); costs a little time on every suspend. Stock 0. Present only on kernels that have /sys/power/freeze_filesystems.",
       Kind::Bool, NO, Target::File("/sys/power/freeze_filesystems")),
+    t("pm.sync_on_suspend", "Devices", "Write out files before suspend",
+      "1 (stock) = the kernel writes unsaved file data to disk before every suspend. 0 = skips that step, so suspend starts sooner after heavy writing; if the battery runs out or the laptop does not wake up again, data that was not written yet is lost.",
+      Kind::Bool, NO, Target::File("/sys/power/sync_on_suspend")),
+    t("pm.async", "Devices", "Suspend devices in parallel",
+      "1 (stock) = devices suspend and resume in parallel where their drivers allow it. 0 = one after the other: slower, but a useful test when suspend or resume hangs.",
+      Kind::Bool, NO, Target::File("/sys/power/pm_async")),
+    t("pm.image_size", "Devices", "Hibernation image target (bytes)",
+      "Size the kernel tries to stay under for the hibernation image (stock: about 2/5 of RAM). 0 = as small as possible: least swap needed, but caches are dropped and the desktop is slow right after waking. Larger keeps more caches. Hibernation only.",
+      int(0, 1_099_511_627_776), NO, Target::File("/sys/power/image_size")),
+    t("pm.hibernate_threads", "Devices", "Hibernation compression threads",
+      "Threads that compress and decompress the hibernation image (stock 3). More can shorten hibernation on a fast SSD, at the cost of more memory and power during it. Hibernation only; present on recent kernels.",
+      int(1, 64), NO, Target::File("/sys/power/hibernate_compression_threads")),
     t("pm.disk_events_poll_ms", "Devices", "Removable-disk polling interval (ms)",
       "How often (ms) the kernel polls removable disks that cannot report a media change by themselves (USB card readers, optical drives) to see whether a card or disc was inserted; systemd sets 2000 at boot. Every poll wakes the reader, which keeps it (and its USB port) out of autosuspend: 0 stops the polling and saves that idle power. With 0, a card put into such a reader may not show up until something opens the device or it is replugged. Applies at once to every disk that uses the default interval.",
       int(0, 60_000), NO, Target::File("/sys/module/block/parameters/events_dfl_poll_msecs")),
     t("pci.latency_timer", "Devices", "PCI latency timers",
       "Sets the legacy PCI latency-timer register (config offset 0x0D) on every PCI function: 0x00 on the host bridge, 0x80 on PCI-to-PCI bridges, 0x20 on everything else - the same values lutris-game-tune's setpci calls used, written with a direct single-byte pwrite instead of shelling out. In practice this has close to zero effect on a modern system: PCIe functions hardwire this register to 0 and ignore writes, so a 'stock' vs 'tuned' difference on an all-PCIe laptop is expected and not a sign anything is wrong. Kept for completeness and the rare legacy-PCI device where it does matter.",
       Kind::Choice, Options::Special, Target::PciLatency),
+    t("snd.acp_pdm_gain", "Devices", "Built-in microphone gain (AMD ACP)",
+      "Hardware gain of the built-in digital microphones on AMD laptops, 0 to 3 (stock 3 = loudest). Lower it if the recording clips or hisses. Takes effect the next time a program starts recording.",
+      int(0, 3), NO, Target::File("/sys/module/snd_acp6x_pdm_dma/parameters/pdm_gain")),
+    t("nvme.temp_warn_c", "Devices", "NVMe temperature warning (°C)",
+      "Temperature at which every NVMe drive reports a warning to the system (hwmon temp1_max). It only moves the alarm: the drive's own thermal throttling and shutdown limits do not change. Drives round to a whole kelvin and forget it when powered off.",
+      int(40, 95), NO, Target::NvmeTempWarn),
     t("snd.hda_power_save", "Devices", "HDA power_save (s)",
       "Idle timeout (s) before the HDA audio codec may power down. 0 = never power it down: removes both the power-up pop some codecs make and the wake latency before the next sound plays. Worth 0 whenever audio glitches/pops are a complaint; a positive number is the idle delay in seconds.",
       int(0, 3600), NO, Target::File("/sys/module/snd_hda_intel/parameters/power_save")),
@@ -2244,6 +2349,10 @@ pub fn user_switch(t: &Tunable) -> bool { matches!(t.target, Target::Rfkill(_)) 
 /// preset sets: the Optimizations tab leaves them out and the Health → System tools pages show them
 /// (network, storage and kernel tuning). Same keys, same presets, same apply/restore - only the page differs.
 pub const HOME_NETWORK: &[&str] = &[
+    "net.tcp_rmem_max", "net.tcp_wmem_max", "net.tcp_rto_min_us", "net.tcp_comp_sack_delay_ns",
+    "net.tcp_comp_sack_slack_ns", "net.tcp_comp_sack_nr", "net.tcp_comp_sack_rtt_percent", "net.tcp_fin_timeout",
+    "net.tcp_keepalive_time", "net.tcp_keepalive_intvl", "net.tcp_keepalive_probes", "net.skb_defer_max",
+    "net.rfs_flow_entries", "net.rfs_flow_cnt",
     "net.tx_queue_len",
     "net.dev_weight_rx_bias",
     "net.dev_weight_tx_bias",
@@ -2263,6 +2372,7 @@ pub const HOME_NETWORK: &[&str] = &[
     "net.tcp_pacing_ca_ratio", "net.tcp_ecn", "net.rmem_max", "net.wmem_max",
 ];
 pub const HOME_STORAGE: &[&str] = &[
+    "blk.async_depth", "blk.io_timeout_ms", "blk.discard_max_bytes", "blk.write_cache",
     "f2fs.fs1.gc_max_sleep_time",
     "f2fs.fs2.gc_max_sleep_time",
     "f2fs.fs1.readdir_ra",
@@ -2276,6 +2386,9 @@ pub const HOME_STORAGE: &[&str] = &[
     "btrfs.discard_iops_limit", "btrfs.discard_kbps_limit", "btrfs.discard_max_size",
 ];
 pub const HOME_KERNEL: &[&str] = &[
+    "vm.overcommit_memory", "vm.overcommit_ratio", "vm.admin_reserve_kbytes", "vm.user_reserve_kbytes",
+    "vm.lowmem_reserve_ratio_dma32", "vm.nr_hugepages", "fs.fuse_max_pages_limit", "kernel.watchdog_thresh",
+    "sched.tunable_scaling",
     "vm.numa_stat",
     "vm.min_slab_ratio",
     "vm.min_unmapped_ratio",
@@ -2946,7 +3059,7 @@ fn nic_queue_files(attr: &str) -> Vec<PathBuf> {
 /// ENOENT to every read and write of xps_cpus, although the file exists.
 fn nic_queue_attrs(net: &Path, attr: &str) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let expected = if attr == "rps_cpus" { "rx-" } else { "tx-" };
+    let expected = if attr.starts_with("rps_") { "rx-" } else { "tx-" };
     for e in std::fs::read_dir(net).into_iter().flatten().flatten() {
         let n = e.path();
         if !n.join("device").exists() { continue; }  // skip lo, veth, tun, bridges
@@ -2957,6 +3070,35 @@ fn nic_queue_attrs(net: &Path, attr: &str) -> Vec<PathBuf> {
         out.extend(queues.into_iter().map(|q| q.join(attr)).filter(|p| p.is_file()));
     }
     out
+}
+
+/// hwmon temp1_max of every NVMe controller; read-only on drives whose threshold must not be changed.
+fn nvme_temp_warn_files(class: &Path) -> Vec<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut v: Vec<PathBuf> = numbered(class, "nvme").into_iter()
+        .flat_map(|(_, c)| numbered(&c, "hwmon"))
+        .map(|(_, h)| h.join("temp1_max"))
+        .filter(|p| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o222 != 0))
+        .collect();
+    v.sort();
+    v
+}
+
+/// `raw` with its `col`th number replaced.
+fn with_column(raw: &str, col: usize, value: &str) -> Option<String> {
+    let mut v: Vec<&str> = raw.split_whitespace().collect();
+    *v.get_mut(col)? = value;
+    Some(v.join(" "))
+}
+
+/// A discard size the block layer takes as is: it rejects a size off the granularity and clamps one above the hardware's.
+fn check_discard(file: &Path, bytes: i64) -> Result<(), String> {
+    let attr = |a: &str| read(&file.with_file_name(a)).and_then(|s| s.parse::<i64>().ok());
+    let hw = attr("discard_max_hw_bytes").ok_or("discard limit unreadable")?;
+    let step = attr("discard_granularity").unwrap_or(0).max(1);
+    if bytes > hw { return Err(format!("{bytes} is above this drive's discard limit of {hw} bytes")); }
+    if bytes % step != 0 { return Err(format!("{bytes} is not a multiple of this drive's discard granularity ({step} bytes)")); }
+    Ok(())
 }
 
 fn nvme_latency_files() -> Vec<PathBuf> {
@@ -3004,11 +3146,13 @@ const INFINITY_NEW_DEAD_FEATS: &[&str] = &["RUN_TO_PARITY", "PREEMPT_SHORT", "NE
 fn file_usable(p: &str) -> bool {
     match p {
         // The Infinity rewrite never reads sysctl_sched_base_slice (both files feed it): writes do nothing.
-        "/sys/kernel/debug/sched/base_slice_ns" | "/sys/kernel/debug/sched/min_base_slice_ns" if infinity_new() => false,
+        "/sys/kernel/debug/sched/base_slice_ns" | "/sys/kernel/debug/sched/min_base_slice_ns"
+            | "/sys/kernel/debug/sched/tunable_scaling" if infinity_new() => false,
         // Ratio rows only while the system is in ratio mode (the bytes twin reads 0):
         // restoring a ratio of 0 over a bytes configuration would zero both.
         "/proc/sys/vm/dirty_ratio" => read(Path::new("/proc/sys/vm/dirty_bytes")).as_deref() == Some("0"),
         "/proc/sys/vm/dirty_background_ratio" => read(Path::new("/proc/sys/vm/dirty_background_bytes")).as_deref() == Some("0"),
+        "/proc/sys/vm/overcommit_ratio" => read(Path::new("/proc/sys/vm/overcommit_kbytes")).as_deref() == Some("0"),
         // Present but empty (and not writable) where EAS cannot run.
         "/proc/sys/kernel/sched_energy_aware" => read(Path::new(p)).is_some_and(|v| !v.is_empty()),
         // BORE kernels (CachyOS) export base_slice_ns read-only and derive it from min_base_slice_ns:
@@ -3242,6 +3386,9 @@ pub fn files(t: &Tunable) -> Vec<PathBuf> {
             if matches!(read(Path::new(p)).as_deref(), Some("on") | Some("off")) { vec![PathBuf::from(p)] } else { vec![] },
         Target::File(p) if !file_usable(p) => vec![],
         Target::File(p) => existing(PathBuf::from(p)),
+        Target::Column(p, _) => existing(PathBuf::from(p)),
+        Target::NvmeTempWarn => nvme_temp_warn_files(Path::new("/sys/class/nvme")),
+        Target::NetQueueAttr(attr) => nic_queue_files(attr),
         Target::AnyFile(list) => list.iter().map(PathBuf::from).find(|p| p.is_file()).into_iter().collect(),
         Target::PciRuntimePm => pci_runtime_files(),
         Target::UsbRuntimePm => usb_runtime_files(),
@@ -3366,6 +3513,8 @@ pub fn options(t: &Tunable) -> Vec<(String, String)> {
             v.extend(crate::scx::available().into_iter().map(|n| (n.to_string(), format!("scx_{n}"))));
             v
         }
+        (Options::Special, Target::PerBlock("write_cache")) =>
+            vec![("back".into(), "back (send flushes)".into()), ("through".into(), "through (no flushes)".into())],
         (Options::Special, Target::File(p)) if p.ends_with("default_qdisc") => {
             // pfifo_fast is part of the core; the others are sch_* modules.
             let mut v = vec!["pfifo_fast".to_string()];
@@ -3592,6 +3741,17 @@ fn current_with(t: &Tunable, fs: &[PathBuf]) -> Option<String> {
             return Some(if on("l1_aspm") && on("l1_1_aspm") && on("l1_2_aspm") { "l1ss".into() }
                         else if on("l1_aspm") { "l1".into() } else { "stock (per driver)".into() });
         }
+        Target::Column(_, col) => return read(fs.first()?)?.split_whitespace().nth(col).map(str::to_owned),
+        Target::NvmeTempWarn => {
+            let mut c = fs.iter().filter_map(|p| read(p)).filter_map(|r| parse_int(&r)).map(|mc| ((mc + 500) / 1000).to_string());
+            let first = c.next()?;
+            return Some(if c.all(|v| v == first) { first } else { "mixed".into() });
+        }
+        Target::PerBlock("write_cache") => {
+            let mut c = fs.iter().filter_map(|p| read(p)).map(|r| r.trim_start_matches("write ").to_owned());
+            let first = c.next()?;
+            return Some(if c.all(|v| v == first) { first } else { "mixed".into() });
+        }
         Target::RaplWatts(_) => {
             let mut w = fs.iter().filter_map(|p| read(p)).filter_map(|r| parse_int(&r)).map(|uw| (uw / 1_000_000).to_string());
             let first = w.next()?;
@@ -3670,6 +3830,21 @@ pub fn plan_with(t: &Tunable, value: &str, fs: Vec<PathBuf>) -> Result<Vec<(Path
                 return Err(format!("NVMe request must be a multiple of {step} KiB in {}..={ceiling} KiB", step.max(4)));
             }
             vec![(fs[0].clone(), kib.to_string())]
+        }
+        Target::Column(p, col) => {
+            let raw = read(&fs[0]).ok_or_else(|| format!("{p}: unreadable"))?;
+            // tcp_rmem / tcp_wmem: a ceiling below the default would shrink every new connection.
+            if p.contains("/tcp_") && raw.split_whitespace().nth(1).and_then(|d| d.parse::<i64>().ok()) > value.parse().ok() {
+                return Err(format!("{value} is below the default buffer size (second value of {p})"));
+            }
+            vec![(fs[0].clone(), with_column(&raw, col, value).ok_or_else(|| format!("{p}: unexpected format"))?)]
+        }
+        Target::NvmeTempWarn => fs.into_iter().map(|f| (f, format!("{value}000"))).collect(),
+        Target::PerBlock("write_cache") => fs.into_iter().map(|f| (f, format!("write {value}"))).collect(),
+        Target::PerBlock("discard_max_bytes") => {
+            let n = value.parse().map_err(|_| "expected a size in bytes")?;
+            for f in &fs { check_discard(f, n)?; }
+            fs.into_iter().map(|f| (f, value.to_owned())).collect()
         }
         Target::SchedFeature(n) => vec![(fs[0].clone(), if value == "1" { n.to_owned() } else { format!("NO_{n}") })],
         Target::MinFreq | Target::FloorFreq => fs.iter().map(|f| {
@@ -3807,6 +3982,9 @@ pub fn same_value(t: &Tunable, orig: &str, data: &str) -> bool {
         Target::SchedExt | Target::SchedExtMode => crate::scx::same(orig, data),
         Target::WqCpumask => parse_cpumask(orig) == parse_cpumask(data),
         Target::Irq | Target::DeviceIrq(_) => cpu_list(orig) == cpu_list(data),
+        Target::Column(..) => orig.split_whitespace().eq(data.split_whitespace()),
+        // The drive stores whole kelvins: 80000 reads back as 79850.
+        Target::NvmeTempWarn => matches!((parse_int(orig), parse_int(data)), (Some(a), Some(b)) if (a - b).abs() <= 500),
         Target::NetQueueMask(_) => parse_cpumask(orig) == parse_cpumask(data),
         _ => t.kind == Kind::Bool && bool_norm(orig).is_some() && bool_norm(orig) == bool_norm(data),
     }
@@ -3845,7 +4023,7 @@ fn write_checked_inner(f: &Path, data: &str) -> Result<(), String> {
     if s.starts_with("/proc/") {
         let ok = is_irq_file(f)
             || (s.starts_with("/proc/sys/") && TUNABLES.iter().any(|t| match t.target {
-                Target::File(p) => p == s,
+                Target::File(p) | Target::Column(p, _) => p == s,
                 Target::AnyFile(list) => list.contains(&s.as_ref()),
                 Target::DirtyBytes { bytes, ratio } => bytes == s || ratio == s,
                 _ => false,
@@ -4461,6 +4639,10 @@ mod tests {
             ("net.tcp_moderate_rcvbuf", "network", 0, 1),
             ("net.tcp_min_tso_segs", "network", 1, 64),
             ("net.tcp_tso_win_divisor", "network", 1, 64),
+            ("net.tcp_rmem_max", "network", 131_072, 1_073_741_824),
+            ("net.tcp_wmem_max", "network", 65_536, 1_073_741_824),
+            ("vm.lowmem_reserve_ratio_dma32", "kernel", 16, 1024),
+            ("nvme.temp_warn_c", "", 40, 95),
         ] {
             let t = find(key).unwrap();
             assert_eq!(home(key), page);
@@ -4913,6 +5095,42 @@ mod tests {
         std::fs::write(handler.join("name"), "amd-pstate-epp-cpu1\n").unwrap();
         assert_eq!(baseline_value(epp, &paths[1]).as_deref(), Some("dynamic"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn column_and_nvme_rows_change_only_their_number() {
+        assert_eq!(with_column("4096\t131072\t6291456", 2, "16777216").unwrap(), "4096 131072 16777216");
+        assert_eq!(with_column("256 256 32 0 0", 1, "64").unwrap(), "256 64 32 0 0");
+        assert!(with_column("4096", 2, "1").is_none());
+        let col = find("net.tcp_rmem_max").unwrap();
+        assert!(same_value(col, "4096\t131072\t6291456", "4096 131072 6291456"));
+        assert!(!same_value(col, "4096\t131072\t6291456", "4096 131072 6291457"));
+        let warn = find("nvme.temp_warn_c").unwrap();
+        assert!(same_value(warn, "79850", "80000") && !same_value(warn, "79850", "81000"));
+
+        let root = std::env::temp_dir().join(format!("centurion-newrows-{}", std::process::id()));
+        let write = |rel: &str, v: &str| {
+            let f = root.join(rel);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, v).unwrap();
+            f
+        };
+        let rw = write("nvme/nvme0/hwmon3/temp1_max", "79850");
+        let ro = write("nvme/nvme1/hwmon4/temp1_max", "79850");
+        write("nvme/nvme-subsys0/hwmon5/temp1_max", "79850");
+        std::fs::set_permissions(&ro, std::os::unix::fs::PermissionsExt::from_mode(0o444)).unwrap();
+        assert_eq!(nvme_temp_warn_files(&root.join("nvme")), [rw]);
+
+        let q = write("queue/discard_max_bytes", "2199023255040");
+        assert!(check_discard(&q, 0).is_err(), "no hardware limit to compare with");
+        write("queue/discard_max_hw_bytes", "134217728");
+        write("queue/discard_granularity", "4096");
+        for (bytes, ok) in [(0, true), (67_108_864, true), (134_217_728, true), (134_221_824, false), (67_108_865, false)] {
+            assert_eq!(check_discard(&q, bytes).is_ok(), ok, "{bytes}");
+        }
+
+        for f in ["net/wlan0/device/x", "net/wlan0/queues/rx-0/rps_flow_cnt", "net/wlan0/queues/tx-0/rps_flow_cnt", "net/lo/queues/rx-0/rps_flow_cnt"] { write(f, "0"); }
+        assert_eq!(nic_queue_attrs(&root.join("net"), "rps_flow_cnt"), [root.join("net/wlan0/queues/rx-0/rps_flow_cnt")]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
     #[test]
     fn same_values() {

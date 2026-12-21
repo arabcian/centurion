@@ -10,6 +10,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   in this section. The Arch `centurion-git` package and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over
   an installed 2.0.0.
 
+### More kernel and firmware settings
+- 33 more manual rows: TCP buffer ceilings, retransmit, SACK compression, keepalive and FIN times, RFS and deferred
+  buffer frees (Network Tuning); async depth, request timeout, largest discard and write cache (Storage Tuning);
+  overcommit, reserves, huge pages, FUSE request size, watchdog threshold and slice scaling (Kernel Tuning); suspend,
+  hibernation, built-in microphone gain and NVMe temperature warning (Devices). Built-in presets, calibration and
+  Autotune do not pick them. A row that owns one number of a sysctl list leaves the others as they are.
+- On the verified 83RU firmware only: power sub-level of Balanced and Performance, the firmware's logo light and white
+  backlight level (Home), and the BIOS's CPU overclocking switch (Firmware tab, administrator password). These come from
+  the firmware's code, are read back after every write and **have not been tested on hardware yet**.
+- Boot advisor: `lenovo_wmi_other.expose_all_fans` and `relax_fan_constraint`.
+
 ### Game scenes and live keyboard effects
 - `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also
   selects a live effect. Returning from a game scene to such a scene failed with "keyboard lighting needs the running

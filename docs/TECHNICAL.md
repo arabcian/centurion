@@ -322,6 +322,9 @@ kernel's `Documentation/wmi/devices/lenovo-wmi-{gamezone,other}.rst` and
 | | ids: 0x0101–0x0104 CPU limits, 0x0201/0x0202/0x020B GPU, 0x04020000 fan full speed, 0x0301000{1,2} instant boot, 0x00100000 Fn+Q custom, 0x05050000 GPU temp | LLT, K, LLL, HW |
 | | 0x00030000 flip to start, 0x001A0000 Over Drive, 0x0403000{1,2,4,5} fan RPM (5 = second system fan, read-only) — only when the capability list marks them valid | LLT, LLL |
 | | 0x06040000 power-button light sync with the keyboard, values 0 / 2 (not 0 / 1), read back after the write — only when listed readable and writable | LLT only |
+| | 0x001E0200 / 0x001E0300 power sub-level of Balanced / Performance, 0 = normal, 1–5 = another CPU power table; written only while GameZone 0x37 reports that profile, read back — verified firmware only, no hardware test yet | HW (DSDT only) |
+| | 0x01080200 CPU overclocking switch, set 1 / 0, get 0x11 on / 0x10 off / 0 without the full-power adapter; administrator password — verified firmware only, no hardware test yet | HW (DSDT only) |
+| Lighting method `8C5B9127-…` (WMAF) | 1 get(id) → `{state, level}`, 2 set `{id, state, level}`: id 0 white backlight level 1–3, id 3 lid logo 1 = on / 2 = off; read back, a light that ignores the write is not offered again — verified firmware only, no hardware test yet | HW (DSDT only), LLT / LLL (ids) |
 | Capability data 00 `362A3AFE-…` | `{u32 id, u32 flags, u32 default}`; flags bit0 valid, bit1 get, bit2 set | K |
 | Fan method `92549549-…` (WMAB) | 5 Fan_Get_Table, 6 Fan_Set_Table (`FSTM, FSID, FSTL, 10×u16`) | LLL, LLT, HW |
 | Fan table data `87FB2A6D-…` (WQA3, 15 instances) | Custom-mode (0xFF) rows `{mode, fan, 10, rpm[10], sensor, 10, temp[10]}` scanned from the DSDT; the firmware picks a set at run time (16AFR10H: NVS `GPTY` 7 / 9 / other, level-9 RPM 4000 / 4400 on fan 1, 4200 / 4500 on fan 2), so each instance is read live and the DSDT row with the served RPMs is shown (temperatures from that row: acpi_call cuts the reply near byte 42). Flagged expensive, like WQA6, WQA9 (capability data 00) and WQAD (battery info): an expensive block is queried only when no loaded ACPI table names its `WC<id>` enable method, as the kernel's `wmi.c` does (the 16AFR10H tables name none) | HW |
@@ -346,8 +349,9 @@ Notes:
   command without changing the bit is remembered (per machine + BIOS) and the
   switch is not offered again.
 - Deliberately **not** implemented because the references disagree or the
-  address could not be confirmed: lid-logo / port lights through
-  `LENOVO_LIGHTING_METHOD` (LLT writes state 0 for "off", LLL writes 2) and the
+  address could not be confirmed: port lights through
+  `LENOVO_LIGHTING_METHOD` and the lid logo outside the verified firmware (LLT
+  writes state 0 for "off", LLL writes 2; the SMCN19WW DSDT stores 2 for both), the
   power-button light's brightness through the same method (lighting id 4; only its
   WMAE sync switch is offered),
   battery night charge (Windows driver IOCTL only), first-generation Custom
