@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # lpm-collect — hardware and kernel interface discovery for Centurion.
-# Writes lpm-hardware.tar.gz (or lpm-tuning.tar.gz) without changing kernel settings or loading modules.
+# Writes lpm-hardware.tar.gz (or lpm-tuning.tar.gz) without changing kernel settings or loading modules. Gentoo dependency installation is opt-in.
 set -u
 export LC_ALL=C
 umask 077
@@ -14,15 +14,21 @@ esac
 OUTDIR=.
 GPU_ACTIVE=0
 TUNING_ONLY=0
+DEPS_MODE=auto
 usage() {
     cat <<'EOF'
-Usage: lpm-collect.sh [-o DIR] [--tuning-only] [--gpu-active]
+Usage: lpm-collect.sh [-o DIR] [--tuning-only] [--gpu-active] [--install-deps|--no-install-deps]
   lpm-collect.sh --monitor [--interval SECONDS]   Record hardware history until Ctrl-C
   lpm-collect.sh --share [-o DIR]                 Export shareable capabilities only
 Collects kernel, firmware and D-Bus interface discovery data.
   -o DIR        Output directory (default: current directory)
   --tuning-only Collect only tuning settings, memory, I/O and network counters
   --gpu-active  Query NVIDIA directly, which can wake the GPU
+  --install-deps  Gentoo only: install missing packages without another prompt (requires root)
+  --no-install-deps  Do not offer dependency installation
+On Gentoo, an interactive root run offers installation of missing tools with emerge --ask.
+Non-interactive runs do not install unless --install-deps is supplied.
+No systemd or NVIDIA driver package is installed by this script.
 Run as root to include locally disassembled, filtered ACPI methods and exposed MSRs.
 Requires python3; iasl (ACPICA) is optional. Never exports raw firmware.
 Best-effort privacy filtering: inspect the archive before sharing.
@@ -33,6 +39,8 @@ while (( $# )); do
         -o) [[ -n ${2:-} ]] || { usage >&2; exit 2; }; OUTDIR=$2; shift ;;
         --tuning-only) TUNING_ONLY=1 ;;
         --gpu-active) GPU_ACTIVE=1 ;;
+        --install-deps) [[ $DEPS_MODE != skip ]] || { echo "Conflicting dependency options" >&2; exit 2; }; DEPS_MODE=yes ;;
+        --no-install-deps) [[ $DEPS_MODE != yes ]] || { echo "Conflicting dependency options" >&2; exit 2; }; DEPS_MODE=skip ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -46,7 +54,125 @@ fi
 
 rd() { timeout -k 1 2 head -c 4096 -- "$1" 2>/dev/null; }
 have() { command -v "$1" >/dev/null 2>&1; }
+# BEGIN GENTOO DEPS
+# Detect Gentoo without executing /etc/os-release as a shell script.
+is_gentoo() {
+    local line
+    [[ -r /etc/os-release ]] || return 1
+    while IFS= read -r line; do
+        case "$line" in ID=gentoo|ID='"gentoo"'|ID="'gentoo'") return 0 ;; esac
+    done < /etc/os-release
+    return 1
+}
+
+# Map executable names to official Gentoo package atoms. No overlay,
+# autounmask, driver installation, kernel changes or world update.
+gentoo_missing_packages() {
+    local package tool
+    local -A added=()
+    while (( $# )); do
+        package=$1; tool=$2; shift 2
+        if ! have "$tool" && [[ ! ${added[$package]+x} ]]; then
+            printf '%s\n' "$package"
+            added[$package]=1
+        fi
+    done
+}
+
+gentoo_dependency_plan() {
+    local vendor=$1 tuning=$2
+    local -a pairs=(
+        dev-lang/python python3
+        sys-apps/coreutils timeout sys-apps/coreutils head
+        sys-apps/coreutils stat sys-apps/coreutils sort
+        sys-apps/coreutils mktemp sys-apps/coreutils readlink
+        sys-apps/coreutils tr sys-apps/coreutils mv
+        sys-apps/coreutils basename sys-apps/coreutils cat
+        sys-apps/coreutils ls sys-apps/coreutils du
+        sys-apps/coreutils chown sys-apps/coreutils mkdir sys-apps/coreutils rm
+        sys-apps/findutils find sys-apps/gawk awk
+        sys-apps/grep grep sys-apps/sed sed
+        app-arch/tar tar app-arch/gzip gzip app-arch/gzip zcat
+        sys-apps/util-linux lsblk sys-apps/util-linux zramctl
+        sys-apps/iproute2 nstat sys-apps/ethtool ethtool
+    )
+    if (( ! tuning )); then
+        pairs+=(
+            sys-apps/util-linux lscpu sys-apps/pciutils lspci
+            sys-apps/usbutils lsusb sys-apps/kmod lsmod sys-apps/kmod modinfo
+            sys-power/iasl iasl
+        )
+        case "$vendor" in
+            AuthenticAMD) pairs+=(sys-apps/msr-tools rdmsr sys-power/RyzenAdj ryzenadj) ;;
+            GenuineIntel) pairs+=(sys-apps/msr-tools rdmsr) ;;
+        esac
+    fi
+    gentoo_missing_packages "${pairs[@]}"
+}
+
+collector_is_root() { (( EUID == 0 )); }
+collector_is_interactive() { [[ -t 0 && -t 1 ]]; }
+
+gentoo_dependencies() {
+    local mode=$1 tuning=$2 vendor='' line
+    local -a missing=() remaining=() cmd=()
+    if [[ $mode == skip ]]; then return 0; fi
+    if ! is_gentoo; then
+        [[ $mode != yes ]] || echo "  --install-deps applies only to Gentoo; no packages installed" >&2
+        return 0
+    fi
+    if ! have emerge; then
+        echo "  Gentoo detected but emerge is unavailable; skipping package installation" >&2
+        return 0
+    fi
+    while IFS= read -r line; do
+        case "$line" in
+            vendor_id*AuthenticAMD) vendor=AuthenticAMD; break ;;
+            vendor_id*GenuineIntel) vendor=GenuineIntel; break ;;
+        esac
+    done < /proc/cpuinfo
+    mapfile -t missing < <(gentoo_dependency_plan "$vendor" "$tuning")
+    (( ${#missing[@]} )) || return 0
+    printf '  Missing Gentoo packages:' >&2
+    printf ' %s' "${missing[@]}" >&2
+    printf '\n' >&2
+    cmd=(emerge --ignore-default-opts --oneshot --noreplace --autounmask=n --ask)
+    # Never invoke sudo or silently change the machine. On a normal root TTY
+    # Portage shows its planned changes and asks for consent.
+    if ! collector_is_root; then
+        printf '  To install, run as root:' >&2; printf ' %q' "${cmd[@]}" "${missing[@]}" >&2; printf '\n' >&2
+        [[ $mode != yes ]] || return 1
+        return 0
+    fi
+    if [[ $mode == yes ]]; then
+        cmd=(emerge --ignore-default-opts --oneshot --noreplace --autounmask=n --ask=n)
+    elif ! collector_is_interactive; then
+        echo "  Non-interactive session: skipping installation (use --install-deps to opt in)" >&2
+        return 0
+    fi
+    # Run before collection starts, with no output redirected into the archive.
+    # If Portage is refused, blocked or fails, optional sections remain usable.
+    if ! "${cmd[@]}" "${missing[@]}"; then
+        echo "  Dependency installation was declined or failed; continuing with available tools" >&2
+        [[ $mode != yes ]] || return 1
+        return 0
+    fi
+    hash -r
+    mapfile -t remaining < <(gentoo_dependency_plan "$vendor" "$tuning")
+    if (( ${#remaining[@]} )); then
+        printf '  Tools still missing after installation (check PATH/USE flags):' >&2
+        printf ' %s' "${remaining[@]}" >&2; printf '\n' >&2
+        [[ $mode != yes ]] || return 1
+    fi
+}
+# END GENTOO DEPS
+
+[[ -d $OUTDIR ]] || { echo "Output directory does not exist: $OUTDIR" >&2; exit 2; }
+gentoo_dependencies "$DEPS_MODE" "$TUNING_ONLY" || exit 1
 have python3 || { echo "python3 is required for privacy filtering" >&2; exit 1; }
+for required in timeout head stat sort mktemp readlink tr mv basename cat ls du mkdir rm find awk grep sed tar gzip; do
+    have "$required" || { echo "$required is required for collection" >&2; exit 1; }
+done
 hdr() { printf '\n===== %s\n' "$*"; }
 # run CMD... : prints the command, then its output; notes a missing tool instead of failing
 run() {
@@ -393,7 +519,6 @@ INFO
 }
 
 ROOT=0; [[ $EUID -eq 0 ]] && ROOT=1
-[[ -d $OUTDIR ]] || { echo "Output directory does not exist: $OUTDIR" >&2; exit 2; }
 if (( TUNING_ONLY )); then
     NAME=lpm-tuning
 else
