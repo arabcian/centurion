@@ -63,7 +63,9 @@ static char *writeRgb(char *to, QRgb color) {
     const double scale = gain[std::max({qRed(color), qGreen(color), qBlue(color)})];
     constexpr char hex[] = "0123456789abcdef";
     for (int channel : {qRed(color), qGreen(color), qBlue(color)}) {
-        channel = std::min(255, int(std::lround(channel * scale)));
+        // Rounds like std::lround for every channel and scale this can see (checked for all 256 x 256 pairs,
+        // with and without fused multiply-add), without the library call.
+        channel = std::min(255, int(channel * scale + 0.5));
         *to++ = hex[channel >> 4];
         *to++ = hex[channel & 15];
     }
@@ -459,7 +461,7 @@ QByteArray audioFrame(const LampLayout &layout, const QByteArray &pcm, bool *has
             const double radius = std::hypot(2.0 * point.x() - 1.0, (2.0 * point.y() - 1.0) / layout.aspect);
             const double glow = bass * std::clamp(1.0 + bass - radius, 0.0, 1.0);
             hue = state.hue + 0.92 - 0.35 * radius + 0.15 * (brightness[1] + brightness[2]);
-            color = hsv(hue, 1.0 - 0.4 * glow * glow, std::pow(glow, 0.75));
+            color = hsv(hue, 1.0 - 0.4 * glow * glow, glow > 0 ? std::pow(glow, 0.75) : 0.0);  // unlit: black, without the pow
             if (sparkle(lamp, unsigned(state.clock)) < 0.35 * brightness[3]) color = add(color, hsv(hue + 0.5, 0.35, brightness[3]));
         } else {
             // A rainbow runs across the bars and turns with the music.
