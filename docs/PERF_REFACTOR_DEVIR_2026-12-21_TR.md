@@ -29,6 +29,7 @@ Amaç: `experimental` dalında davranışı değiştirmeden açılış, bellek, 
 | 589827c | Ekran efektleri renk başına tek HSV dönüşümü yapıyor (Screen Edge karesi 63 → 31 µs, Screen 83 → 79 µs; golden hash aynı) |
 | 4e7d85f | Portal hatası giderildi: açılışta (PIN girilemeden) iki bağlantıda `Register("centurion")`, cevaptan sonra (en çok 2 sn) dumpable kapanıyor (kullanıcı bu seçeneği seçti) |
 | 81bb29b | Pencere küçültülmüşken Home okumaları ve ışık önizlemesinin renk çözümü duruyor; geri açılınca hemen güncelleniyor (`gui/src/onscreen.h`) |
+| 92de0d8 | Ryzen Curve: CCD kartları Curve Optimizer sayfası ilk gösterildiğinde (ya da bir profil/sahne alanlara dokunduğunda) kuruluyor; arama için her slotun gizli bir çapası var. Konteynerde pencere kurulumu 1,10 → 0,77 milyar komut, 10 ekran görüntüsü piksel piksel aynı |
 
 ## Ölçümlerden öne çıkanlar
 
@@ -83,7 +84,7 @@ Testler 153/152 geçti. Kalan `appearance-layout` (dışa aktarma penceresi, `da
 1. ~~Ekran efektleri~~: 589827c ve 81bb29b ile yapıldı. Kalan büyük pay `QImage::scaled` (PipeWire karesinin küçültülmesi); çıktıyı değiştirmeden ucuzlatılamaz. Kullanıcının makinesinde yeniden ölçülmeli.
 2. Bass-bloom: konteynerde ölçüldü. Sessizken 120 lamba için kare ~10 µs, `contrast()` dönüşümü ~4 µs, `hypot` ~0,6 µs. Kazanç en çok ~%0,02 CPU; Qt sürümleri arasında bayt bayt aynı çıktıyı garanti etmek zor olduğu için yapılmadı.
 3. `HealthTab` sayfalarının tembel kurulumu: iş mantığının arayüzden ayrılmasını gerektiriyor (büyük refactor), kullanıcı onayı bekleniyor.
-4. `RyzenTab` Curve Optimizer sayfası: `applyNamedProfile`/`applyReset` (sahneler) arayüz alanlarını kullanıyor; tembel kurulum için önce bunların arayüzden ayrılması gerekir. Kullanıcı onayı bekleniyor.
+4. ~~`RyzenTab`~~: 92de0d8 ile yapıldı (CCD kartları). Sayfanın geri kalanı (profil kutusu, tüm çekirdek ve izleme kutuları) hâlâ açılışta kuruluyor; bunlar küçük ve diğer sekmelerden de kullanılıyor.
 5. Önceden var olan sorunlar:
    - Python testleri: konteynerde 69 testten 6'sı başarısız (advanced_17, gui_completion, health_catalog_redesign, health_ui, review_2026_12, six_features). Hepsi kaynakta artık olmayan dizgileri arayan eski statik testler; değişiklik öncesi `experimental`'da da başarısızlar.
    - Portal uyarısı 4e7d85f ile gitmeli; "pkexec destroyed" uyarısı konteynerde üretilemedi.
