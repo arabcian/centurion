@@ -355,26 +355,35 @@ int main(int argc, char **argv) {
     }
 
     // H05: F2FS's own need-fsck flag (superblock bit 2) and checkpoint error flag.
+    const auto fsScan = [](const er::FsVolume &v) {
+        return QJsonObject{{"ok", true}, {"boot_id", "b1"}, {"fs_log_complete", true}, {"fs_events", QJsonArray{}},
+                           {"fs_mounts_complete", true},
+                           {"fs_mounts", QJsonArray{QJsonObject{{"source", v.source}, {"fstype", v.fstype},
+                                                              {"mount", v.mounts.value(0)}, {"options", v.options}}}}};
+    };
     {
-        er::FsVolume v{"/dev/nvme0n1p3", "f2fs", "rw,lazytime", "nvme0n1p3", {"/"}, {{"sb_status", "0x4"}, {"cp_status", "0x1"}}};
+        er::FsVolume v{"/dev/nvme0n1p3", "f2fs", "rw,lazytime", "nvme0n1p3", {"/"}, {{"sb_status", "0x4"}, {"cp_status", "0x1"}}, 1000, 900};
         CHECK(has(er::fsGuard({}, {v}, {}), Level::Attention, QStringLiteral("needing fsck")));
         v.sys = {{"sb_status", "0x0"}, {"cp_status", "0x8"}};
         CHECK(er::fsGuard({}, {v}, {}).verdict() == Level::Attention);
         v.sys = {{"sb_status", "0x0"}, {"cp_status", "0x81"}, {"errors", "0x0"}};
-        CHECK(er::fsGuard({}, {v}, {}).verdict() == Level::Ok);
+        CHECK(er::fsGuard(fsScan(v), {v}, {}).verdict() == Level::Ok);
         // The kernel writes the flags in hex without "0x": "42" is CRC_RECOVERY|ORPHAN_PRESENT, not decimal 42 (0x2A, error bit set).
         v.sys = {{"sb_status", "1"}, {"cp_status", "42"}};
-        CHECK(er::fsGuard({}, {v}, {}).verdict() == Level::Ok);
+        CHECK(er::fsGuard(fsScan(v), {v}, {}).verdict() == Level::Ok);
+        v.sys = {{"sb_status", "0"}};
+        CHECK(er::fsGuard(fsScan(v), {v}, {}).verdict() == Level::Unknown);
         v.sys = {{"sb_status", "1"}, {"cp_status", "c8"}};
         CHECK(has(er::fsGuard({}, {v}, {}), Level::Attention, QStringLiteral("needing fsck")));
     }
 
     // H05: every disk file system, each judged by the error state it keeps itself.
     {
-        er::FsVolume ext{"/dev/sda1", "ext4", "rw,relatime", "sda1", {"/home"}, {{"errors_count", "3"}, {"first_error_func", "ext4_lookup"}, {"first_error_time", "1700000000"}}};
+        er::FsVolume ext{"/dev/sda1", "ext4", "rw,relatime", "sda1", {"/home"},
+                         {{"errors_count", "3"}, {"first_error_func", "ext4_lookup"}, {"first_error_time", "1700000000"}}, 1000, 900};
         CHECK(has(er::fsGuard({}, {ext}, {}), Level::Attention, QStringLiteral("3 error(s)")));
         ext.sys = {{"errors_count", "0"}};
-        CHECK(er::fsGuard({}, {ext}, {}).verdict() == Level::Ok);
+        CHECK(er::fsGuard(fsScan(ext), {ext}, {}).verdict() == Level::Ok);
         er::FsVolume btrfs{"/dev/nvme0n1p2", "btrfs", "rw,subvol=/@", "nvme0n1p2", {"/", "/home"}, {{"devices", "1"}, {"missing", "0"}, {"write_errs", "0"},
                                                                                                        {"read_errs", "0"}, {"corruption_errs", "7"}}};
         CHECK(has(er::fsGuard({}, {btrfs}, {}), Level::Attention, QStringLiteral("corruption 7")));
@@ -384,7 +393,7 @@ int main(int argc, char **argv) {
         CHECK(has(er::fsGuard({}, {zfs}, {}), Level::Attention, QStringLiteral("rpool is DEGRADED")));
         // A file system that keeps no error state is judged by its kernel log; nearly full is worth a look.
         er::FsVolume fat{"/dev/nvme0n1p1", "vfat", "rw,fmask=0077", "nvme0n1p1", {"/boot/efi"}, {}, 1000, 900};
-        CHECK(er::fsGuard({}, {fat}, {}).verdict() == Level::Ok);
+        CHECK(er::fsGuard(fsScan(fat), {fat}, {}).verdict() == Level::Ok);
         fat.avail = 20;
         CHECK(has(er::fsGuard({}, {fat}, {}), Level::Review, QStringLiteral("98% full")));
         // This boot's errors name the file system and device; a volume read-only after them needs attention.
@@ -400,6 +409,41 @@ int main(int argc, char **argv) {
         diagsrc::LogLine old;
         old.boot = QStringLiteral("b0"); old.kind = QStringLiteral("fs"); old.text = QStringLiteral("exFAT-fs (sdc1): error, invalid access to FAT");
         CHECK(has(er::fsGuard(QJsonObject{{"boot_id", "b1"}}, {fat}, {old}), Level::Review, QStringLiteral("1 earlier boot")));
+        old.boot = QStringLiteral("b1");
+        CHECK(er::fsGuard(fsScan(ext), {ext}, {old}).verdict() == Level::Attention);
+    }
+
+    // An empty or partial data source is insufficient for an OK verdict.
+    {
+        er::FsVolume healthy{"/dev/sda1", "ext4", "rw", "sda1", {"/home"}, {{"errors_count", "0"}}, 1000, 900};
+        er::FsVolume unreadable{"/dev/sdb1", "btrfs", "rw", "sdb1", {"/data"},
+                                {{"devices", "2"}, {"missing", "0"}, {"write_errs", "0"}, {"stats_complete", "0"}}, 1000, 950};
+        const auto full = fsScan(healthy);
+        CHECK(er::fsGuard({}, {}, {}).verdict() == Level::Unknown);  // timeout / empty helper reply
+        CHECK(er::fsGuard(QJsonObject{{"ok", false}, {"error", "EPERM"}}, {}, {}).verdict() == Level::Unknown);
+        CHECK(er::fsGuard(fsScan(unreadable), {unreadable}, {}).verdict() == Level::Unknown);
+        auto mixed = full;
+        mixed["fs_mounts"] = QJsonArray{full.value("fs_mounts").toArray().at(0),
+                                        fsScan(unreadable).value("fs_mounts").toArray().at(0)};
+        const auto partial = er::fsGuard(mixed, {healthy, unreadable}, {});
+        CHECK(partial.verdict() == Level::Unknown && partial.count(Level::Ok) == 0);
+        CHECK(partial.tables.first().levels == QList<Level>({Level::Ok, Level::Unknown}));
+
+        auto noLog = full;
+        noLog["fs_log_complete"] = false;
+        CHECK(er::fsGuard(noLog, {healthy}, {}).verdict() == Level::Unknown);
+        auto noMounts = full;
+        noMounts["fs_mounts_complete"] = false;
+        CHECK(er::fsGuard(noMounts, {healthy}, {}).verdict() == Level::Unknown);
+        auto malformed = full;
+        malformed["fs_mounts"] = QJsonArray{QJsonObject{{"mount", "/home"}}};
+        CHECK(er::fsVolumes(malformed).isEmpty());
+        CHECK(er::fsGuard(malformed, {}, {}).verdict() == Level::Unknown);
+
+        healthy.avail = -1;
+        CHECK(er::fsGuard(full, {healthy}, {}).verdict() == Level::Unknown);
+        healthy.sys["errors_count"] = QStringLiteral("1");
+        CHECK(er::fsGuard(noLog, {healthy}, {}).verdict() == Level::Attention);
     }
 
     // H19–H26: this boot's kernel log per component, and the sysfs state that explains it.

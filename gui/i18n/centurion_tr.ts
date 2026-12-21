@@ -26752,8 +26752,8 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
             <translation>%1 TB</translation>
         </message>
         <message>
-            <source>status flags not exposed</source>
-            <translation>durum bayrakları gösterilmiyor</translation>
+            <source>status flags unavailable or incomplete</source>
+            <translation>durum bayrakları okunamadı veya eksik</translation>
         </message>
         <message>
             <source>checkpoint error</source>
@@ -26832,8 +26832,8 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
             <translation>btrfs, sayaçlar sıfırlanana kadar (btrfs device stats -z) her başarısız yazma, okuma ve flush işlemini ve karşılaştığı her sağlama toplamı (bozulma) ya da nesil uyuşmazlığını sayar. Sağlıklı bir diskte bozulma RAM'i işaret eder.</translation>
         </message>
         <message>
-            <source>no error counters (kernel older than 5.14)</source>
-            <translation>hata sayacı yok (çekirdek 5.14'ten eski)</translation>
+            <source>device statistics unavailable or incomplete</source>
+            <translation>aygıt istatistikleri okunamadı veya eksik</translation>
         </message>
         <message>
             <source>no device errors</source>
@@ -26878,6 +26878,30 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
         <message>
             <source>No disk file system is mounted</source>
             <translation>Bağlı disk dosya sistemi yok</translation>
+        </message>
+        <message>
+            <source>Disk mount inventory unavailable or incomplete</source>
+            <translation>Bağlı disk birimlerinin listesi okunamadı veya eksik</translation>
+        </message>
+        <message>
+            <source>This boot's file system log coverage is incomplete or unavailable</source>
+            <translation>Bu açılışın dosya sistemi günlüğü okunamadı veya eksik</translation>
+        </message>
+        <message>
+            <source>requires a complete kernel log check</source>
+            <translation>çekirdek günlüğünün eksiksiz denetlenmesi gerekiyor</translation>
+        </message>
+        <message>
+            <source>Unknown</source>
+            <translation>Bilinmiyor</translation>
+        </message>
+        <message>
+            <source>Verification incomplete for %1 of %2 volume(s)</source>
+            <translation>%2 birimin %1 tanesi doğrulanamadı</translation>
+        </message>
+        <message>
+            <source>See the volume table for unavailable free space, error state or log evidence.</source>
+            <translation>Boş alan, hata durumu veya günlük bilgisi eksik olan birimleri tabloda görebilirsiniz.</translation>
         </message>
         <message>
             <source>Mounted Disk File Systems</source>

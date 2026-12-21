@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
 #include <QFileInfo>
 #include <QMap>
 #include <QRegularExpression>
@@ -271,6 +272,10 @@ Report xidCases(const QJsonObject &scan) {
 
 // ── H05 File System Integrity Guard ─────────────────────────────────────────
 
+static const QStringList btrfsCounters{QStringLiteral("write_errs"), QStringLiteral("read_errs"),
+                                      QStringLiteral("flush_errs"), QStringLiteral("corruption_errs"),
+                                      QStringLiteral("generation_errs")};
+
 // The error state each file system keeps where the kernel shows it (sysfs / procfs). File systems that keep
 // none (xfs, vfat, exfat, ntfs3, …) are judged by the kernel log alone.
 static void readFsState(FsVolume &f) {
@@ -293,22 +298,38 @@ static void readFsState(FsVolume &f) {
         for (const QString &fsid : diagsrc::dir(QStringLiteral("/sys/fs/btrfs"))) {
             const QString base = QStringLiteral("/sys/fs/btrfs/") + fsid;
             if (!QFileInfo::exists(base + QStringLiteral("/devices/") + f.dev)) continue;
-            qint64 devices = 0, missing = 0;
+            const QString devinfo = base + QStringLiteral("/devinfo");
+            constexpr int deviceLimit = 512;
+            const auto ids = diagsrc::dir(devinfo, {QStringLiteral("*")}, deviceLimit + 1);
+            bool complete = !ids.isEmpty() && ids.size() <= deviceLimit;
+            qint64 missing = 0;
             QHash<QString, qint64> sum;
-            bool stats = false;
-            for (const QString &id : diagsrc::dir(base + QStringLiteral("/devinfo"))) {
-                ++devices;
-                if (diagsrc::read(base + QStringLiteral("/devinfo/%1/missing").arg(id)) == QStringLiteral("1")) ++missing;
-                const QString text = diagsrc::read(base + QStringLiteral("/devinfo/%1/error_stats").arg(id));
+            for (qsizetype i = 0; i < std::min<qsizetype>(ids.size(), deviceLimit); ++i) {
+                const QString dev = devinfo + QLatin1Char('/') + ids.at(i);
+                const QString state = diagsrc::read(dev + QStringLiteral("/missing"));
+                if (state == QLatin1String("1")) ++missing;
+                else if (state != QLatin1String("0")) complete = false;
+                const QString text = diagsrc::read(dev + QStringLiteral("/error_stats"));
+                QSet<QString> counters;
                 for (const QString &line : text.split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+                    const QString row = line.simplified();
+                    const QString key = row.section(QLatin1Char(' '), 0, 0);
+                    if (!btrfsCounters.contains(key)) continue;
                     bool ok = false;
-                    const qint64 n = line.section(QLatin1Char(' '), -1).toLongLong(&ok);
-                    if (ok) { sum[line.section(QLatin1Char(' '), 0, 0)] += n; stats = true; }
+                    const int n = row.section(QLatin1Char(' '), 1).toInt(&ok);
+                    if (!ok || n < 0 || counters.contains(key)) {
+                        complete = false;
+                        continue;
+                    }
+                    counters.insert(key);
+                    sum[key] += n;
                 }
+                complete &= counters.size() == btrfsCounters.size();
             }
-            f.sys.insert(QStringLiteral("devices"), QString::number(devices));
+            f.sys.insert(QStringLiteral("devices"), QString::number(ids.size()));
             f.sys.insert(QStringLiteral("missing"), QString::number(missing));
-            if (stats) for (auto it = sum.cbegin(); it != sum.cend(); ++it) f.sys.insert(it.key(), QString::number(it.value()));
+            f.sys.insert(QStringLiteral("stats_complete"), complete ? QStringLiteral("1") : QStringLiteral("0"));
+            for (auto it = sum.cbegin(); it != sum.cend(); ++it) f.sys.insert(it.key(), QString::number(it.value()));
             break;
         }
     } else if (f.fstype == QStringLiteral("zfs")) {
@@ -317,11 +338,21 @@ static void readFsState(FsVolume &f) {
     }
 }
 
+static bool validMountRecord(const QJsonValue &v) {
+    const auto mount = v.toObject();
+    const auto mode = mount.value(QStringLiteral("options")).toString().section(QLatin1Char(','), 0, 0);
+    return !mount.value(QStringLiteral("source")).toString().isEmpty()
+        && !mount.value(QStringLiteral("fstype")).toString().isEmpty()
+        && mount.value(QStringLiteral("mount")).toString().startsWith(QLatin1Char('/'))
+        && (mode == QLatin1String("ro") || mode == QLatin1String("rw"));
+}
+
 QList<FsVolume> fsVolumes(const QJsonObject &scan) {
     // One volume per device: btrfs subvolumes and bind mounts mount the same device several times.
     QList<FsVolume> out;
     QHash<QString, int> index;
     for (const QJsonValue &v : scan.value(QStringLiteral("fs_mounts")).toArray()) {
+        if (!validMountRecord(v)) continue;
         const QJsonObject m = v.toObject();
         const QString source = m.value(QStringLiteral("source")).toString(), type = m.value(QStringLiteral("fstype")).toString();
         const QString key = type + QLatin1Char('|') + source;
@@ -335,7 +366,10 @@ QList<FsVolume> fsVolumes(const QJsonObject &scan) {
         if (f.dev.isEmpty()) f.dev = QFileInfo(f.source).fileName();
         readFsState(f);
         const QStorageInfo st(f.mounts.first());
-        if (st.isValid() && st.isReady()) { f.total = st.bytesTotal(); f.avail = st.bytesAvailable(); }
+        if (st.isValid() && st.isReady() && QDir::cleanPath(st.rootPath()) == QDir::cleanPath(f.mounts.first())) {
+            f.total = st.bytesTotal();
+            f.avail = st.bytesAvailable();
+        }
         index.insert(key, int(out.size()));
         out << f;
     }
@@ -374,7 +408,6 @@ static FsState f2fsState(const FsVolume &v) {
     const bool hasErr = hexValue(v.sys.value(QStringLiteral("errors")), &err);
     // f2fs.h: SBI_NEED_FSCK is bit 2 of the superblock flags; f2fs_fs.h: CP_ERROR_FLAG 0x8, CP_FSCK_FLAG 0x10.
     const bool needFsck = hasSb && (sb & 0x4), cpError = hasCp && (cp & 0x8), cpFsck = hasCp && (cp & 0x10);
-    if (!hasSb && !hasCp) { s.text = tr("status flags not exposed"); s.level = Level::Unknown; return s; }
     if (needFsck || cpError) {
         s.level = Level::Attention;
         s.text = cpError ? tr("checkpoint error") : tr("needs fsck");
@@ -390,6 +423,9 @@ static FsState f2fsState(const FsVolume &v) {
         s.level = Level::Review;
         s.text = tr("fsck requested");
         s.finding = tr("an fsck is requested at the next check");
+    } else if (!hasSb || !hasCp || (v.sys.contains(QStringLiteral("errors")) && !hasErr)) {
+        s.level = Level::Unknown;
+        s.text = tr("status flags unavailable or incomplete");
     } else {
         s.level = Level::Ok;
         s.text = tr("clean");
@@ -401,7 +437,7 @@ static FsState extState(const FsVolume &v) {
     FsState s;
     bool ok = false;
     const qint64 n = v.sys.value(QStringLiteral("errors_count")).toLongLong(&ok);
-    if (!ok) { s.text = tr("error count not exposed"); s.level = Level::Unknown; return s; }
+    if (!ok || n < 0) { s.text = tr("error count not exposed"); s.level = Level::Unknown; return s; }
     if (!n) { s.text = tr("no errors recorded"); s.level = Level::Ok; return s; }
     s.level = Level::Attention;
     s.text = tr("%1 error(s) recorded").arg(n);
@@ -420,8 +456,8 @@ static FsState btrfsState(const FsVolume &v) {
     if (!v.sys.contains(QStringLiteral("devices"))) { s.text = tr("device statistics not exposed"); s.level = Level::Unknown; return s; }
     const qint64 missing = v.sys.value(QStringLiteral("missing")).toLongLong();
     QStringList errs;
-    for (const char *k : {"write_errs", "read_errs", "flush_errs", "corruption_errs", "generation_errs"})
-        if (v.sys.value(QLatin1String(k)).toLongLong() > 0) errs << QStringLiteral("%1 %2").arg(QString::fromLatin1(k).section(QLatin1Char('_'), 0, 0), v.sys.value(QLatin1String(k)));
+    for (const QString &key : btrfsCounters)
+        if (v.sys.value(key).toLongLong() > 0) errs << QStringLiteral("%1 %2").arg(key.section(QLatin1Char('_'), 0, 0), v.sys.value(key));
     if (missing > 0) {
         s.level = Level::Attention;
         s.text = tr("%1 device(s) missing").arg(missing);
@@ -433,9 +469,9 @@ static FsState btrfsState(const FsVolume &v) {
         s.finding = tr("btrfs device statistics show errors (%1)").arg(errs.join(QStringLiteral(", ")));
         s.detail = tr("btrfs counts every failed write, read and flush and every checksum (corruption) or generation mismatch it met, "
                       "until the counters are reset (btrfs device stats -z). Corruption on a healthy drive points at RAM.");
-    } else if (!v.sys.contains(QStringLiteral("write_errs"))) {
+    } else if (v.sys.value(QStringLiteral("stats_complete")) != QLatin1String("1")) {
         s.level = Level::Unknown;
-        s.text = tr("no error counters (kernel older than 5.14)");
+        s.text = tr("device statistics unavailable or incomplete");
     } else {
         s.level = Level::Ok;
         s.text = tr("no device errors");
@@ -479,24 +515,49 @@ Report fsGuard(const QJsonObject &scan, const QList<FsVolume> &volumes, const QL
              << tr("Network and in-memory file systems (NFS, tmpfs, overlay) are not disk volumes and are not checked.");
     QStringList supported;
     for (const QJsonValue &v : scan.value(QStringLiteral("fs_supported")).toArray()) supported << v.toString();
-    if (volumes.isEmpty()) r.add(Level::Info, tr("No disk file system is mounted"));
+    const auto mounts = scan.value(QStringLiteral("fs_mounts"));
+    const auto mountRows = mounts.toArray();
+    const bool scanOk = scan.value(QStringLiteral("ok")).toBool();
+    const bool mountsComplete = scanOk && scan.value(QStringLiteral("fs_mounts_complete")).toBool() && mounts.isArray()
+        && std::all_of(mountRows.cbegin(), mountRows.cend(), validMountRecord);
+    if (!mountsComplete) r.add(Level::Unknown, tr("Disk mount inventory unavailable or incomplete"));
+    else if (volumes.isEmpty()) r.add(Level::Info, tr("No disk file system is mounted"));
+
+    const auto eventList = scan.value(QStringLiteral("fs_events"));
+    const auto events = eventList.toArray();
+    const auto eventText = [](const QJsonValue &event) { return event.toObject().value(QStringLiteral("text")).toString(); };
+    const auto boot = scan.value(QStringLiteral("boot_id")).toString().left(8);
+    const bool logComplete = scanOk && scan.value(QStringLiteral("fs_log_complete")).toBool() && eventList.isArray() && !boot.isEmpty()
+        && std::all_of(events.cbegin(), events.cend(), [&](const QJsonValue &event) { return !eventText(event).isEmpty(); });
+    if (!logComplete) r.add(Level::Unknown, tr("This boot's file system log coverage is incomplete or unavailable"));
     // This boot's logged errors, by kernel device, to tell a volume that went read-only after errors.
-    const QString boot = scan.value(QStringLiteral("boot_id")).toString().left(8);
     QHash<QString, int> nowByDev;
-    for (const QJsonValue &v : scan.value(QStringLiteral("fs_events")).toArray())
-        ++nowByDev[eventinfo::fsOfMessage(v.toObject().value(QStringLiteral("text")).toString()).dev];
+    for (const QJsonValue &v : events) {
+        const QString dev = eventinfo::fsOfMessage(eventText(v)).dev;
+        if (!dev.isEmpty()) ++nowByDev[dev];
+    }
     Table t;
     t.title = tr("Mounted Disk File Systems");
     t.headers = {tr("Volume"), tr("Type"), tr("Mounted at"), tr("Mode"), tr("Free"), tr("File system's own state"), tr("Written (lifetime)")};
     t.privateColumns = {2};
     QSet<QString> types;
+    qsizetype incompleteVolumes = 0;
     for (const FsVolume &v : volumes) {
         types.insert(v.fstype);
         r.privatePaths << v.mounts;
         if (v.source.startsWith(QStringLiteral("/dev/disk/by-"))) r.privatePaths << v.source;
-        const QString name = QStringLiteral("%1 (%2)").arg(v.source, v.mounts.first());
+        const QString name = QStringLiteral("%1 (%2)").arg(v.source, v.mounts.value(0));
         const bool ro = v.options.section(QLatin1Char(','), 0, 0) == QStringLiteral("ro");
         FsState s = fsState(v);
+        if (s.level == Level::Info && !logComplete) {
+            s.level = Level::Unknown;
+            s.text = tr("requires a complete kernel log check");
+        }
+        const bool spaceKnown = v.total > 0 && v.avail >= 0 && v.avail <= v.total;
+        if (!spaceKnown || s.level == Level::Unknown) {
+            ++incompleteVolumes;
+            s.level = std::max(s.level, Level::Unknown);
+        }
         if (!s.finding.isEmpty())
             r.add(s.level, tr("%1: %2").arg(name, s.finding), s.detail, s.level == Level::Attention ? eventinfo::fsRepairAction(v.fstype) : QString());
         if (ro && !readOnlyImage(v.fstype) && nowByDev.value(v.dev)) {
@@ -505,8 +566,8 @@ Report fsGuard(const QJsonObject &scan, const QList<FsVolume> &volumes, const QL
                   tr("File systems switch to read-only when they stop trusting their metadata, so that damage does not spread. Writes fail until it is repaired."),
                   eventinfo::fsRepairAction(v.fstype));
         }
-        QString free = QStringLiteral("—");
-        if (v.total > 0 && v.avail >= 0) {
+        QString free = tr("Unknown");
+        if (spaceKnown) {
             const double pct = 100.0 * double(v.avail) / double(v.total);
             free = tr("%1 (%2%)").arg(size(v.avail)).arg(pct, 0, 'f', 0);
             if (pct < 5 && !ro && !readOnlyImage(v.fstype)) {
@@ -523,6 +584,9 @@ Report fsGuard(const QJsonObject &scan, const QList<FsVolume> &volumes, const QL
         if (v.sys.contains(QStringLiteral("stop_reason")) && v.sys.value(QStringLiteral("stop_reason")).remove(QRegularExpression(QStringLiteral("[0x ,\\n]"))).size())
             r.raw += tr("%1 stop_reason: %2\n").arg(v.source, v.sys.value(QStringLiteral("stop_reason")));
     }
+    if (incompleteVolumes)
+        r.add(Level::Unknown, tr("Verification incomplete for %1 of %2 volume(s)").arg(incompleteVolumes).arg(volumes.size()),
+              tr("See the volume table for unavailable free space, error state or log evidence."));
     if (!supported.isEmpty()) t.note = tr("Disk file systems this kernel supports: %1.").arg(supported.join(QStringLiteral(", ")));
     if (!volumes.isEmpty()) r.tables << t;
     // Kernel log: this boot's classified errors, then the saved ones of earlier boots.
@@ -533,22 +597,28 @@ Report fsGuard(const QJsonObject &scan, const QList<FsVolume> &volumes, const QL
     struct Group { QString fstype, dev; int n = 0; };
     QMap<QString, Group> now;
     QSet<QString> seen;
-    for (const QJsonValue &v : scan.value(QStringLiteral("fs_events")).toArray()) {
-        const QString text = v.toObject().value(QStringLiteral("text")).toString();
+    auto addCurrent = [&now](const eventinfo::FsRef &fs) {
+        Group &g = now[fs.fstype + QLatin1Char('|') + fs.dev];
+        g.fstype = fs.fstype; g.dev = fs.dev; ++g.n;
+    };
+    for (const QJsonValue &v : events) {
+        const QString text = eventText(v);
+        if (text.isEmpty()) continue;
         const eventinfo::FsRef fs = eventinfo::fsOfMessage(text);
         e.add({boot, uptime(v.toObject().value(QStringLiteral("ts_us"))), fs.fstype.isEmpty() ? QStringLiteral("—") : fs.fstype,
                fs.dev.isEmpty() ? QStringLiteral("—") : fs.dev, text}, Level::Attention);
-        Group &g = now[fs.fstype + QLatin1Char('|') + fs.dev];
-        g.fstype = fs.fstype; g.dev = fs.dev; ++g.n;
+        addCurrent(fs);
         seen.insert(text);
     }
     QSet<QString> earlier;
     for (const diagsrc::LogLine &l : history) {
         if ((l.kind != QStringLiteral("f2fs") && l.kind != QStringLiteral("fs")) || seen.contains(l.text)) continue;
         const eventinfo::FsRef fs = eventinfo::fsOfMessage(l.text);
+        const bool thisBoot = !boot.isEmpty() && l.boot == boot;
         e.add({l.boot, l.time, fs.fstype.isEmpty() ? QStringLiteral("—") : fs.fstype, fs.dev.isEmpty() ? QStringLiteral("—") : fs.dev, l.text},
-              l.boot == boot ? Level::Attention : Level::Review);
-        if (l.boot != boot) earlier.insert(l.boot);
+              thisBoot ? Level::Attention : Level::Review);
+        if (thisBoot) addCurrent(fs);
+        else earlier.insert(l.boot);
     }
     if (!e.rows.isEmpty()) {
         r.tables << e;
@@ -560,7 +630,7 @@ Report fsGuard(const QJsonObject &scan, const QList<FsVolume> &volumes, const QL
         if (!earlier.isEmpty()) r.add(Level::Review, tr("File system errors in %1 earlier boot(s)").arg(earlier.size()),
                                       tr("If the volume has been checked since, these are history; if not, it may still be inconsistent."));
     }
-    if (!r.count(Level::Attention) && !r.count(Level::Review) && !volumes.isEmpty()) {
+    if (!r.count(Level::Attention) && !r.count(Level::Review) && !r.count(Level::Unknown) && !volumes.isEmpty()) {
         QStringList list = types.values();
         std::sort(list.begin(), list.end());
         r.add(Level::Ok, tr("No file system flag or logged error"), tr("%1 volume(s) checked (%2).").arg(volumes.size()).arg(list.join(QStringLiteral(", "))));

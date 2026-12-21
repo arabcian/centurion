@@ -51,18 +51,27 @@ fn disk_fs_types(filesystems: &str) -> BTreeSet<String> {
 
 /// Every mounted disk file system (ext4, btrfs, xfs, f2fs, vfat, exfat, ntfs3, bcachefs, zfs, …) of
 /// /proc/mounts. Pseudo and network file systems (proc, tmpfs, overlay, nfs) are not disk volumes and are left out.
-fn fs_mounts(content: &str, types: &BTreeSet<String>) -> Vec<Value> {
+fn fs_mounts(content: &str, types: &BTreeSet<String>) -> (Vec<Value>, bool) {
     let mut mounts = Vec::new();
+    let mut complete = !content.trim().is_empty();
     for line in content.lines() {
         let fields: Vec<_> = line.split_whitespace().collect();
-        if fields.len() >= 4 && types.contains(fields[2]) {
+        if fields.is_empty() { continue; }
+        if fields.len() < 4 {
+            complete = false;
+            continue;
+        }
+        if types.contains(fields[2]) {
+            if mounts.len() == 128 {
+                complete = false;
+                break;
+            }
             // /proc/mounts escapes spaces and tabs in paths as octal (\040, \011).
             let unescape = |s: &str| s.replace("\\040", " ").replace("\\011", "\t").replace("\\134", "\\");
             mounts.push(json!({"source":unescape(fields[0]),"mount":unescape(fields[1]),"fstype":fields[2],"options":fields[3]}));
         }
-        if mounts.len() >= 128 { break; }
     }
-    mounts
+    (mounts, complete)
 }
 
 /// The component a kernel log record belongs to, for the This Boot tabs that have no event kind of their own:
@@ -281,9 +290,13 @@ pub fn report() -> Value {
     let events = scan["events"].as_array().cloned().unwrap_or_default();
     let aer = scan["aer"].as_array().cloned().unwrap_or_default();
     let root = Path::new("/");
-    let types = disk_fs_types(&read(&root.join("proc/filesystems")));
-    let mut result = build(&events, &cpu_topology(root), &aer, &fs_mounts(&read(&root.join("proc/mounts")), &types));
+    let filesystems = read(&root.join("proc/filesystems"));
+    let types = disk_fs_types(&filesystems);
+    let (mounts, mounts_complete) = fs_mounts(&read(&root.join("proc/mounts")), &types);
+    let mut result = build(&events, &cpu_topology(root), &aer, &mounts);
     result["fs_supported"] = json!(types);
+    result["fs_mounts_complete"] = json!(mounts_complete && !filesystems.is_empty());
+    result["fs_log_complete"] = json!(scan["more"] == false && scan["overrun"] == false && scan["lost"].as_u64() == Some(0));
     let klog = crate::health::klog(0);
     result["components"] = components(klog["records"].as_array().map_or(&[][..], |v| v.as_slice()));
     if klog["ok"] != true { result["components_error"] = klog["error"].clone(); }
@@ -379,13 +392,30 @@ mod tests {
     fn every_disk_file_system_is_a_volume() {
         let types = disk_fs_types("nodev\tsysfs\nnodev\ttmpfs\n\text4\n\tbtrfs\n\tvfat\n\tf2fs\nnodev\tzfs\n");
         assert!(types.contains("ext4") && types.contains("zfs") && !types.contains("tmpfs"));
-        let m = fs_mounts("/dev/nvme0n1p2 / btrfs rw,subvol=/@ 0 0\n/dev/nvme0n1p2 /home btrfs rw,subvol=/@home 0 0\n\
+        let (m, complete) = fs_mounts("/dev/nvme0n1p2 / btrfs rw,subvol=/@ 0 0\n/dev/nvme0n1p2 /home btrfs rw,subvol=/@home 0 0\n\
             tmpfs /tmp tmpfs rw 0 0\n/dev/nvme0n1p1 /boot/efi vfat rw 0 0\n/dev/sda1 /mnt/My\\040Disk ext4 rw 0 0\nrpool/data /data zfs rw 0 0\n", &types);
+        assert!(complete);
         let got: Vec<_> = m.iter().map(|v| (v["fstype"].as_str().unwrap(), v["mount"].as_str().unwrap())).collect();
         assert_eq!(got, [("btrfs", "/"), ("btrfs", "/home"), ("vfat", "/boot/efi"), ("ext4", "/mnt/My Disk"), ("zfs", "/data")]);
         let r = build(&[json!({"kind":"fs","text":"EXT4-fs error (device sda1): x"}), json!({"kind":"f2fs","text":"F2FS-fs (dm-0): corrupt"})], &[], &[], &m);
         assert_eq!(r["fs_events"].as_array().unwrap().len(), 2);
         assert_eq!(r["fs_mounts"].as_array().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn mount_inventory_marks_unreadable_malformed_and_truncated_input() {
+        let types = disk_fs_types("nodev\ttmpfs\n\text4\n");
+        assert_eq!(fs_mounts("", &types), (Vec::new(), false));
+        assert_eq!(fs_mounts("tmpfs /tmp tmpfs rw 0 0\n", &types), (Vec::new(), true));
+        let entry = "/dev/sda1 /data ext4 rw 0 0\n";
+        let (rows, complete) = fs_mounts(&format!("{entry}incomplete\n"), &types);
+        assert_eq!(rows.len(), 1);
+        assert!(!complete);
+        for count in [128, 129] {
+            let (rows, complete) = fs_mounts(&entry.repeat(count), &types);
+            assert_eq!(rows.len(), 128);
+            assert_eq!(complete, count == 128);
+        }
     }
     #[test]
     fn silent_data_stays_unknown() {
