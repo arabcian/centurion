@@ -86,6 +86,11 @@ QString reviewKey(const QString &id) {
     return QStringLiteral("health/overview_reviewed/") + id;
 }
 
+qint64 uncleanReviewTime(const QJsonObject &card) {
+    const qint64 start = card.value(QStringLiteral("newest")).toInteger();
+    return start > 0 && start <= QDateTime::currentSecsSinceEpoch() ? start : 0;
+}
+
 QByteArray reviewEvidence(QJsonObject card) {
     const QString id = card.value(QStringLiteral("id")).toString();
     if (id == QLatin1String("kernel") && card.value(QStringLiteral("newest")).toInteger() > 0) {
@@ -496,7 +501,7 @@ void OverviewPage::updateCards() {
         }
         bool seen = false;
         if (level > kOk && id == QLatin1String("unclean")) {
-            const qint64 newest = card.value(QStringLiteral("newest")).toInteger();
+            const qint64 newest = uncleanReviewTime(card);
             seen = newest > 0 && newest <= uncleanSeen;
             if (seen) {
                 card.insert(QStringLiteral("reviewed"), card.value(QStringLiteral("reviewed")).toInt()
@@ -680,6 +685,17 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
         buttons->addStretch(1);
         if (level > kOk && !acknowledged) {
             auto *reviewed = new QPushButton(tr("Mark reviewed"));
+            reviewed->setObjectName(QStringLiteral("healthMarkReviewed"));
+            if (id == QLatin1String("unclean") && !uncleanReviewTime(c)) {
+                const QString text = tr("A valid shutdown event time is required to mark this warning as reviewed.");
+                auto *reason = new QLabel(text);
+                reason->setObjectName(QStringLiteral("healthReviewUnavailable"));
+                reason->setWordWrap(true);
+                reason->setProperty("tone", "muted");
+                detailLayout->addWidget(reason);
+                reviewed->setAccessibleDescription(text);
+                reviewed->setEnabled(false);
+            }
             connect(reviewed, &QPushButton::clicked, this, [this, c] { markReviewed(c); });
             buttons->addWidget(reviewed);
         }
@@ -696,6 +712,8 @@ void OverviewPage::rebuildCards(const QJsonArray &cards) {
 void OverviewPage::markReviewed(QJsonObject card) {
     if (card.value(QStringLiteral("level")).toInt(kNoData) <= kOk) return;
     const QString id = card.value(QStringLiteral("id")).toString();
+    const bool unclean = id == QLatin1String("unclean");
+    if (unclean && !uncleanReviewTime(card)) return;
     QMessageBox confirm(QMessageBox::Question, tr("Mark reviewed"),
                         tr("Are you sure you want to mark this warning as reviewed?\n%1").arg(cardTitle(id)),
                         QMessageBox::Yes | QMessageBox::No, this);
@@ -704,10 +722,11 @@ void OverviewPage::markReviewed(QJsonObject card) {
     if (confirm.exec() != QMessageBox::Yes) return;
 
     QSettings settings = guiSettings();
-    if (id == QLatin1String("unclean")) {
+    if (unclean) {
+        const qint64 newest = uncleanReviewTime(card);
+        if (!newest) return;
         const QString key = QStringLiteral("health/unclean_seen");
-        settings.setValue(key, std::max(settings.value(key).toLongLong(),
-                                       card.value(QStringLiteral("newest")).toInteger()));
+        settings.setValue(key, std::max(settings.value(key).toLongLong(), newest));
     } else {
         settings.setValue(reviewKey(id), reviewEvidence(card));
     }

@@ -49,6 +49,7 @@
 #include <QListWidget>
 #include "../src/theme.h"
 #include <QLabel>
+#include <QMessageBox>
 #include <QSemaphore>
 #include <QTemporaryDir>
 #include <QFile>
@@ -280,6 +281,52 @@ static void overviewTest() {
     CHECK(pool->waitForDone(3000));
     QApplication::processEvents();
     CHECK(scans == 10 && helpers == 10);
+
+    const QString marker = QStringLiteral("health/unclean_seen");
+    const auto readMarker = [&] {
+        return QSettings(root.filePath("centurion/gui.ini"), QSettings::IniFormat).value(marker);
+    };
+    const auto reviewButton = [&] {
+        return grid->itemAt(0)->widget()->findChild<QPushButton *>("healthMarkReviewed");
+    };
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    const QJsonObject warning{{"id", "unclean"}, {"level", 1}, {"unclean", 1}};
+    const QList<QJsonValue> invalidTimes{QJsonValue(QJsonValue::Undefined), QJsonValue(0), QJsonValue(-1),
+                                        QJsonValue(1000.5), QJsonValue(now + 3600)};
+    for (const auto &stamp : invalidTimes) {
+        auto card = warning;
+        if (!stamp.isUndefined()) card.insert(QStringLiteral("newest"), stamp);
+        respond({card});
+        auto *button = reviewButton();
+        CHECK(button && !button->isEnabled());
+        CHECK(grid->itemAt(0)->widget()->findChild<QLabel *>("healthReviewUnavailable"));
+        button->click();
+        CHECK(!readMarker().isValid() && !page.cards().first().toObject()["acknowledged"].toBool());
+    }
+
+    auto datedWarning = warning;
+    datedWarning.insert(QStringLiteral("newest"), now - 120);
+    respond({datedWarning});
+    auto *button = reviewButton();
+    CHECK(button && button->isEnabled());
+    QTimer::singleShot(0, &page, [] {
+        auto *confirm = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+        CHECK(confirm && confirm->button(QMessageBox::Yes));
+        confirm->button(QMessageBox::Yes)->click();
+    });
+    button->click();
+    CHECK(readMarker().toLongLong() == now - 120);
+    CHECK(page.cards().first().toObject()["acknowledged"].toBool());
+    {
+        OverviewPage reopened;
+        reopened.refresh();
+        until([&] { return bool(reply); });
+        std::exchange(reply, {})({{"ok", true}, {"cards", QJsonArray{datedWarning}}});
+        CHECK(reopened.cards().first().toObject()["acknowledged"].toBool());
+    }
+    datedWarning.insert(QStringLiteral("newest"), now - 60);
+    respond({datedWarning});
+    CHECK(reviewButton()->isEnabled() && !page.cards().first().toObject()["acknowledged"].toBool());
     testOverviewHelper = {};
     testOverviewGpu = {};
 }

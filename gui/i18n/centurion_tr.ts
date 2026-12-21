@@ -7293,6 +7293,10 @@ Aralık tek bir grup olarak eklenir. Geri almak için Kurallar bölümünde grub
     <context>
         <name>OverviewPage</name>
         <message>
+            <source>A valid shutdown event time is required to mark this warning as reviewed.</source>
+            <translation>Bu uyarıyı incelendi olarak işaretlemek için geçerli bir kapanış olayı zamanı gerekiyor.</translation>
+        </message>
+        <message>
             <source>Reviewed</source>
             <translation>İncelendi</translation>
         </message>
