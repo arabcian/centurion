@@ -43,9 +43,12 @@ struct AbRun {
     QString setting, valueA, valueB;
     QList<QList<PowerSample>> blocks;  // A, B, B, A
     LinkRun a, b;                      // link readings around the first A block and around both B blocks
+    QJsonArray latencyA, latencyB;     // health-reader disk_latency; empty when no NVMe drive is behind the setting
+    QString latencyError;
     QString error;                     // why it ended early; empty = complete
 };
 diag::Report abReport(const AbRun &run);
+diag::Report latencyReport(const QJsonArray &disks);
 diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now);
 QJsonObject nvidiaSnapshot(const QString &root = {});
 diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now);

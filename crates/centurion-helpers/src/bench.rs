@@ -434,7 +434,7 @@ fn busy_cpu_us() -> Option<f64> {
 
 /// 4 KiB O_DIRECT reads at random page offsets of `fd` (queue depth 1) until `max_n` reads,
 /// `until` or `stop`: latency of each in µs.
-fn rand_reads(fd: i32, pages: u64, max_n: usize, until: Instant, seed: u64, stop: Option<&AtomicBool>) -> Vec<f64> {
+pub(crate) fn rand_reads(fd: i32, pages: u64, max_n: usize, until: Instant, seed: u64, stop: Option<&AtomicBool>) -> Vec<f64> {
     let layout = std::alloc::Layout::from_size_align(4096, 4096).unwrap();
     let p = unsafe { std::alloc::alloc(layout) };
     if p.is_null() || pages == 0 { return Vec::new(); }

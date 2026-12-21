@@ -12,8 +12,8 @@ TestingExperiment::TestingExperiment(const QJsonObject &write, const QString &va
     : QObject(parent), write_(write), readers_(std::move(readers)), timing_(timing) {
     run_.valueA = valueA;
     run_.valueB = valueB;
-    // B's two blocks plus time for the link readings around them.
-    write_.insert(QStringLiteral("trial_s"), (timing_.settleMs + 2 * timing_.blockMs) / 1000 + 40);
+    // B's two blocks and its latency (at most 30 s) plus time for the link readings around them.
+    write_.insert(QStringLiteral("trial_s"), (timing_.settleMs + 2 * timing_.blockMs) / 1000 + 75);
     timer_.setInterval(timing_.intervalMs);
     connect(&timer_, &QTimer::timeout, this, &TestingExperiment::tick);
 }
@@ -30,7 +30,7 @@ void TestingExperiment::start() {
                     run_.a.snapshot = link.snapshot;
                     run_.a.targetsError = link.targetsError;
                     run_.a.windowMs = clock_.elapsed();
-                    write();
+                    readLatency(run_.latencyA, [this] { write(); });
                 });
             });
         });
@@ -52,6 +52,19 @@ void TestingExperiment::readLink(std::function<void(LinkRun)> next) {
     readers_.link([this, self = QPointer(this), epoch = epoch_, next = std::move(next)](LinkRun link) {
         if (self && epoch == epoch_) next(std::move(link));
     });
+}
+
+// Outside the power blocks: these reads wake the drive.
+void TestingExperiment::readLatency(QJsonArray &into, std::function<void()> next) {
+    Q_EMIT progress(tr("Measuring drive latency · %1…").arg(trial_.isEmpty() ? QStringLiteral("A · ") + run_.valueA : QStringLiteral("B · ") + run_.valueB));
+    privileged::run(privileged::helperPath(QStringLiteral("health-reader")),
+                    QJsonObject{{"op", "disk_latency"}, {"target", write_.value("id")}}, this,
+                    [this, &into, epoch = epoch_, next = std::move(next)](const privileged::Result &result) {
+        if (epoch != epoch_) return;
+        if (result.ok()) into = result.json.value("disks").toArray();
+        else run_.latencyError = result.message();
+        next();
+    }, 40000);
 }
 
 void TestingExperiment::measure(int blocks, std::function<void()> next) {
@@ -112,7 +125,7 @@ void TestingExperiment::write() {
                     run_.b.snapshot = link.snapshot;
                     run_.b.targetsError = link.targetsError;
                     run_.b.windowMs = clock_.elapsed();
-                    revert();
+                    readLatency(run_.latencyB, [this] { revert(); });
                 });
             });
         });

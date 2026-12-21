@@ -5,9 +5,9 @@
 #include <QTimer>
 #include <functional>
 
-/// One automatic A-B-B-A battery comparison of a PCIe setting. A is the running value, so the whole run needs one
-/// write (one password): A is measured, B is written as a trial, and ending the trial brings A back. Root's timer does
-/// that even if this process is gone.
+/// One automatic A-B-B-A battery comparison of a PCIe setting, with the latency of the NVMe drives behind it. A is the
+/// running value, so the whole run needs one write (one password): A is measured, B is written as a trial, and ending
+/// the trial brings A back. Root's timer does that even if this process is gone.
 class TestingExperiment : public QObject {
     Q_OBJECT
 public:
@@ -30,6 +30,7 @@ Q_SIGNALS:
 
 private:
     void readLink(std::function<void(healthtesting::LinkRun)> next);
+    void readLatency(QJsonArray &into, std::function<void()> next);
     void measure(int blocks, std::function<void()> next);
     void tick();
     void write();

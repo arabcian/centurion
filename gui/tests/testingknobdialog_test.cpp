@@ -45,6 +45,11 @@ static int helper() {
         if (hw.contains("original")) row.insert("original", QJsonArray{hw.value("original")});
         reply.insert("items", QJsonArray{row});
         reply.insert("trial", hw.value("trial"));
+    } else if (op == "disk_latency") {
+        if (req.value("target") != "0000:00:01.1") return 1;
+        // Generation 1 answers 2 ms later after a long pause.
+        const double slow = hw.value("value") == 1 ? 2100 : 100;
+        reply.insert("disks", QJsonArray{QJsonObject{{"name", "nvme0n1"}, {"short", QJsonArray{90, 91, 92, 93}}, {"long", QJsonArray{slow, slow + 1, slow + 2, slow + 3}}}});
     } else if (op == "testing_write") {
         if (!hw.contains("original")) hw.insert("original", hw.value("value"));
         hw.insert("before", hw.value("value"));
@@ -106,7 +111,9 @@ static void experiments(const QJsonObject &write) {
         CHECK(result.blocks[i].size() >= 3);
         for (const auto &sample : result.blocks[i]) CHECK((*sample.watts < 9) == (i == 1 || i == 2));
     }
-    CHECK(hardware().value("value") == 4 && !hardware().contains("trial") && hardware().value("trial_s") == 40);
+    CHECK(hardware().value("value") == 4 && !hardware().contains("trial") && hardware().value("trial_s") == 75);
+    const auto text = abReport(result).toText();
+    CHECK(result.latencyError.isEmpty() && text.contains("nvme0n1 took 2.00 ms longer to answer with B after a 3 s pause"));
 
     // Stopped while B is on, and while B is being written: A comes back both times.
     result = run([&](TestingExperiment &e) { CHECK(onB()); e.stop("stopped"); });

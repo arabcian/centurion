@@ -37087,6 +37087,10 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingPage</name>
+        <message><source>Measure drive latency</source><translation>Disk gecikmesini ölç</translation></message>
+        <message><source>Time small reads after short and long pauses on every NVMe drive. Takes up to 30 seconds and writes nothing.</source><translation>Tüm NVMe disklerde kısa ve uzun duraklamalardan sonraki küçük okumaların süresini ölçer. En fazla 30 saniye sürer ve diske hiçbir şey yazmaz.</translation></message>
+        <message><source>Measuring drive latency. Leave the machine idle for about 30 seconds…</source><translation>Disk gecikmesi ölçülüyor. Bilgisayarı yaklaşık 30 saniye boşta bırakın…</translation></message>
+        <message><source>Drive latency read complete.</source><translation>Disk gecikmesi ölçümü tamamlandı.</translation></message>
         <message><source>A/B experiment complete. A · %1 is active again.</source><translation>A/B deneyi tamamlandı. A · %1 yeniden etkin.</translation></message>
         <message><source>A/B experiment stopped. %1</source><translation>A/B deneyi durdu. %1</translation></message>
         <message><source>Stopped before completion.</source><translation>Tamamlanmadan durduruldu.</translation></message>
@@ -37165,6 +37169,7 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingExperiment</name>
+        <message><source>Measuring drive latency · %1…</source><translation>Disk gecikmesi ölçülüyor · %1…</translation></message>
         <message><source>Run this experiment on battery. No discharge reading is available.</source><translation>Bu deneyi pilde çalıştırın. Pilin boşalma hızı okunamıyor.</translation></message>
         <message><source>Reading PCIe settings and state…</source><translation>PCIe ayarları ve durumu okunuyor…</translation></message>
         <message><source>Stopping after the current step…</source><translation>Geçerli adım bitince durdurulacak…</translation></message>
@@ -37186,14 +37191,14 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>A · %1
 B · %2
 
-Centurion measures battery draw in A-B-B-A order and then returns to A. It takes about three minutes. Your password is needed once, after the first minute.
+Centurion measures battery draw in A-B-B-A order and then returns to A. It also times the NVMe drives behind the setting. The run takes three to four minutes. Your password is needed once, after about a minute.
 
-Run on battery. Keep the workload, profile and screen brightness the same, and stop the screen from dimming. If B causes a problem, A returns by itself within two minutes.</source><translation>A · %1
+Run on battery. Keep the workload, profile and screen brightness the same, and stop the screen from dimming. If B causes a problem, A returns by itself within three minutes.</source><translation>A · %1
 B · %2
 
-Centurion pil tüketimini A-B-B-A sırasıyla ölçer ve sonunda A değerine döner. Yaklaşık üç dakika sürer. İlk dakikadan sonra bir kez parolanız istenir.
+Centurion pil tüketimini A-B-B-A sırasıyla ölçer ve sonunda A değerine döner. Ayarın bağlı olduğu NVMe disklerin yanıt süresini de ölçer. Üç dört dakika sürer. Yaklaşık bir dakika sonra bir kez parolanız istenir.
 
-Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını değiştirmeyin, ekranın kararmasını engelleyin. B sorun çıkarırsa A en geç iki dakika içinde kendiliğinden geri gelir.</translation></message>
+Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını değiştirmeyin, ekranın kararmasını engelleyin. B sorun çıkarırsa A en geç üç dakika içinde kendiliğinden geri gelir.</translation></message>
         <message><source>Restore original value</source><translation>İlk değeri geri yükle</translation></message>
         <message><source>The value before the first change in Testing. All L1 states of a PCIe link are restored together.</source><translation>Test sayfasındaki ilk değişiklikten önceki değer. Bir PCIe bağlantısının tüm L1 durumları birlikte geri yüklenir.</translation></message>
         <message><source>Keep</source><translation>Koru</translation></message>
@@ -37252,8 +37257,34 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>Latency was not measured because no NVMe drive is behind this setting. Deeper link sleep can save power and still make the first access after idle slower.</source><translation>Bu ayar bir NVMe diske bağlı olmadığı için gecikme ölçülmedi. Daha derin bağlantı uykusu güç tasarrufu sağlarken boşta kalma sonrası ilk erişimi yavaşlatabilir.</translation></message>
+        <message><source>%1 µs</source><translation>%1 µs</translation></message>
+        <message><source>%1 ms</source><translation>%1 ms</translation></message>
+        <message><source>3 s</source><translation>3 sn</translation></message>
+        <message><source>0.1 s</source><translation>0,1 sn</translation></message>
+        <message><source>Median and 95th percentile of single 4 KiB reads, each after a pause in which nothing else used the drive.</source><translation>Tek tek yapılan 4 KiB okumaların ortancası ve 95. yüzdelik dilimi. Her okuma, diski başka hiçbir şeyin kullanmadığı bir duraklamadan sonra yapılır.</translation></message>
+        <message><source>Drive Latency After a Pause</source><translation>Duraklama Sonrası Disk Gecikmesi</translation></message>
+        <message><source>Drive</source><translation>Disk</translation></message>
+        <message><source>Pause</source><translation>Duraklama</translation></message>
+        <message><source>A median / p95</source><translation>A ortanca / p95</translation></message>
+        <message><source>B median / p95</source><translation>B ortanca / p95</translation></message>
+        <message><source>Median / p95</source><translation>Ortanca / p95</translation></message>
+        <message><source>%1 took %2 longer to answer with B after a %3 pause.</source><translation>%1, %3 duraklamadan sonra B ile %2 daha geç yanıt verdi.</translation></message>
+        <message><source>%1 answered %2 sooner with B after a %3 pause.</source><translation>%1, %3 duraklamadan sonra B ile %2 daha erken yanıt verdi.</translation></message>
+        <message><source>Median read time A %1 · B %2.</source><translation>Ortanca okuma süresi A %1 · B %2.</translation></message>
+        <message><source>Drive latency could not be compared completely.</source><translation>Disk gecikmesi tam olarak karşılaştırılamadı.</translation></message>
+        <message><source>The drive was in use or could not be read.</source><translation>Disk kullanımdaydı veya okunamadı.</translation></message>
+        <message><source>No clear difference in drive latency between A and B.</source><translation>A ile B arasında disk gecikmesinde belirgin bir fark yok.</translation></message>
+        <message><source>Reads</source><translation>Okuma</translation></message>
+        <message><source>Skipped, drive in use</source><translation>Atlanan (disk kullanımda)</translation></message>
+        <message><source>%1 could not be read.</source><translation>%1 okunamadı.</translation></message>
+        <message><source>%1 was in use too often to measure its latency.</source><translation>%1 çok sık kullanıldığı için gecikmesi ölçülemedi.</translation></message>
+        <message><source>Close programs that use the drive and measure again.</source><translation>Diski kullanan programları kapatıp yeniden ölçün.</translation></message>
+        <message><source>No NVMe drive was found.</source><translation>NVMe disk bulunamadı.</translation></message>
+        <message><source>Drive latency was measured.</source><translation>Disk gecikmesi ölçüldü.</translation></message>
+        <message><source>To see what a setting changes, run A/B in Edit settings.</source><translation>Bir ayarın etkisini görmek için Ayarları düzenle içinden A/B deneyini çalıştırın.</translation></message>
+        <message><source>Drive latency could not be measured.</source><translation>Disk gecikmesi ölçülemedi.</translation></message>
         <message><source>Automatic A/B Experiment</source><translation>Otomatik A/B Deneyi</translation></message>
-        <message><source>Latency is not measured. Deeper link sleep can save power and still make the first access after idle slower.</source><translation>Gecikme ölçülmez. Daha derin bağlantı uykusu güç tasarrufu sağlarken boşta kalma sonrası ilk erişimi yavaşlatabilir.</translation></message>
         <message><source>Battery Draw in A-B-B-A Order</source><translation>A-B-B-A Sırasıyla Pil Tüketimi</translation></message>
         <message><source>Step</source><translation>Adım</translation></message>
         <message><source>Average</source><translation>Ortalama</translation></message>

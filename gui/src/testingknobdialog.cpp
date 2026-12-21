@@ -371,7 +371,7 @@ void TestingKnobDialog::compare() {
     };
     const auto a = shown(selected_.value("values").toArray().at(0)), b = shown(values.at(0));
     if (QMessageBox::question(this, tr("A/B Experiment"),
-        tr("A · %1\nB · %2\n\nCenturion measures battery draw in A-B-B-A order and then returns to A. It takes about three minutes. Your password is needed once, after the first minute.\n\nRun on battery. Keep the workload, profile and screen brightness the same, and stop the screen from dimming. If B causes a problem, A returns by itself within two minutes.").arg(a, b),
+        tr("A · %1\nB · %2\n\nCenturion measures battery draw in A-B-B-A order and then returns to A. It also times the NVMe drives behind the setting. The run takes three to four minutes. Your password is needed once, after about a minute.\n\nRun on battery. Keep the workload, profile and screen brightness the same, and stop the screen from dimming. If B causes a problem, A returns by itself within three minutes.").arg(a, b),
         QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
     if (!compare_->isEnabled()) return; // access can end while the question is open
     Q_EMIT compareRequested(writeRequest(values), selected_.value("label").toString(), a, b);

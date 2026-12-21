@@ -45,6 +45,11 @@
 //! stdin:  {"op": "testing_knobs", "section": "pcie" | "nvme" | "nvidia" | "limits"}
 //!                               Health → Advanced → Testing: discover the current values and
 //!                               ranges of the supported editors. Applies no settings.
+//!
+//! stdin:  {"op": "disk_latency", "target": "0000:01:00.0/l1_aspm"?}
+//!                               Health → Advanced → Testing: the time of single 4 KiB reads after idle gaps, for every
+//!                               NVMe drive or those behind a Testing row. Returns times, never data. At most ~30 s.
+//!                               See centurion_helpers::testing_latency.
 
 fn main() {
     centurion_helpers::init();
@@ -72,6 +77,10 @@ fn main() {
         centurion_helpers::watchdog(50);
         let section = req["section"].as_str().unwrap_or("");
         std::process::exit(centurion_helpers::finish(centurion_helpers::testing_knobs::describe(section)));
+    }
+    if req["op"].as_str() == Some("disk_latency") {
+        centurion_helpers::watchdog(45);
+        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_latency::run(&req)));
     }
     if req["op"].as_str() == Some("nvme_thermal") {
         centurion_helpers::watchdog(105);

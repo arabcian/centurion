@@ -53,6 +53,7 @@ private:
     void openKnobs(const QString &section);
     void readChanges();
     void restoreAll();
+    void measureLatency();
 
     Pane panes_[TabCount];
     QTabWidget *tabs_;
@@ -62,7 +63,7 @@ private:
     QLabel *notice_;
     healthtesting::ChangeLog changes_;
     bool restoring_ = false;
-    QPushButton *linkRead_, *linkA_, *linkB_, *linkStop_, *nvmeRead_, *nvidiaRead_, *nvidiaBaselineButton_;
+    QPushButton *linkRead_, *linkA_, *linkB_, *latency_, *linkStop_, *nvmeRead_, *nvidiaRead_, *nvidiaBaselineButton_;
     QDoubleSpinBox *linkLatency_[2];
     QPushButton *limitsStart_, *limitsStop_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
     QTimer *timer_, *wmiTimer_;

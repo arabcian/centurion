@@ -461,6 +461,100 @@ diag::Report pcieComparison(const LinkRun &a, const LinkRun &b, bool judgePower)
     return out;
 }
 
+namespace {
+struct Latency {
+    double low = 0, median = 0, high = 0, p95 = 0; // µs; low and high are the quartiles
+    bool enough = false;
+};
+
+Latency latency(const QJsonObject &disk, const QString &gap) {
+    QList<double> times;
+    for (const auto &value : disk.value(gap).toArray()) times << value.toDouble();
+    if (times.size() < 4) return {};
+    std::sort(times.begin(), times.end());
+    const auto rank = [&](double q) { return times.at(qsizetype(std::ceil(q * double(times.size()))) - 1); };
+    return {rank(0.25), rank(0.5), rank(0.75), rank(0.95), true};
+}
+
+QString duration(double us) {
+    return us < 1000 ? Text::tr("%1 µs").arg(us, 0, 'f', 0) : Text::tr("%1 ms").arg(us / 1000, 0, 'f', 2);
+}
+QString shownLatency(const Latency &value) {
+    return value.enough ? QStringLiteral("%1 / %2").arg(duration(value.median), duration(value.p95)) : Text::tr("Unknown");
+}
+QString gapText(const QString &gap) { return gap == QLatin1String("long") ? Text::tr("3 s") : Text::tr("0.1 s"); }
+const QString latencyGaps[] = {QStringLiteral("long"), QStringLiteral("short")};
+
+QString latencyNote() {
+    return Text::tr("Median and 95th percentile of single 4 KiB reads, each after a pause in which nothing else used the drive.");
+}
+
+/// A and B differ only when their middle halves do not overlap.
+void compareLatency(const AbRun &run, diag::Report &out) {
+    diag::Table table;
+    table.title = Text::tr("Drive Latency After a Pause");
+    table.headers = {Text::tr("Drive"), Text::tr("Pause"), Text::tr("A median / p95"), Text::tr("B median / p95")};
+    table.note = latencyNote();
+    QList<diag::Finding> findings;
+    bool unknown = false;
+    for (const auto &item : run.latencyA) {
+        const auto a = item.toObject();
+        const auto name = a.value("name").toString();
+        QJsonObject b;
+        for (const auto &other : run.latencyB) if (other.toObject().value("name") == name) b = other.toObject();
+        for (const auto &gap : latencyGaps) {
+            const auto first = latency(a, gap), second = latency(b, gap);
+            table.add({name, gapText(gap), shownLatency(first), shownLatency(second)});
+            if (!first.enough || !second.enough) { unknown = true; continue; }
+            const bool slower = second.low > first.high;
+            if (!slower && second.high >= first.low) continue;
+            diag::Finding finding;
+            finding.level = slower ? diag::Level::Review : diag::Level::Info;
+            finding.title = (slower ? Text::tr("%1 took %2 longer to answer with B after a %3 pause.")
+                                    : Text::tr("%1 answered %2 sooner with B after a %3 pause."))
+                .arg(name, duration(std::abs(second.median - first.median)), gapText(gap));
+            finding.detail = Text::tr("Median read time A %1 · B %2.").arg(duration(first.median), duration(second.median));
+            findings << finding;
+        }
+    }
+    if (unknown) findings << diag::Finding{diag::Level::Unknown, Text::tr("Drive latency could not be compared completely."),
+                                           Text::tr("The drive was in use or could not be read."), {}, {}, {}, {}};
+    else if (findings.isEmpty()) findings << diag::Finding{diag::Level::Info, Text::tr("No clear difference in drive latency between A and B."), {}, {}, {}, {}, {}};
+    out.findings = findings + out.findings;
+    out.tables.prepend(table);
+}
+}
+
+diag::Report latencyReport(const QJsonArray &disks) {
+    auto out = report(QStringLiteral("latency"), Text::tr("Drive Latency After a Pause"));
+    diag::Table table;
+    table.title = out.title;
+    table.headers = {Text::tr("Drive"), Text::tr("Pause"), Text::tr("Median / p95"), Text::tr("Reads"), Text::tr("Skipped, drive in use")};
+    table.note = latencyNote();
+    for (const auto &item : disks) {
+        const auto disk = item.toObject();
+        const auto name = disk.value("name").toString();
+        if (const auto error = disk.value("error").toString(); !error.isEmpty()) {
+            out.add(diag::Level::Unknown, Text::tr("%1 could not be read.").arg(name), error);
+            continue;
+        }
+        bool enough = true;
+        for (const auto &gap : latencyGaps) {
+            const auto value = latency(disk, gap);
+            enough &= value.enough;
+            table.add({name, gapText(gap), shownLatency(value), QString::number(disk.value(gap).toArray().size()),
+                       QString::number(disk.value("busy").toInt())});
+        }
+        if (!enough) out.add(diag::Level::Unknown, Text::tr("%1 was in use too often to measure its latency.").arg(name), {},
+                             Text::tr("Close programs that use the drive and measure again."));
+    }
+    if (!table.rows.isEmpty()) out.tables << table;
+    if (disks.isEmpty()) out.add(diag::Level::Info, Text::tr("No NVMe drive was found."));
+    else if (out.findings.isEmpty()) out.add(diag::Level::Info, Text::tr("Drive latency was measured."), {},
+        Text::tr("To see what a setting changes, run A/B in Edit settings."));
+    return out;
+}
+
 diag::Report abReport(const AbRun &run) {
     struct Block { double mean = 0, low = 0, high = 0, variance = 0; int fresh = 0; };
     QList<Block> blocks;
@@ -491,7 +585,9 @@ diag::Report abReport(const AbRun &run) {
     b.power = run.blocks.value(1) + run.blocks.value(2);
     auto out = pcieComparison(a, b, false);
     out.title = Text::tr("Automatic A/B Experiment");
-    out.limits << Text::tr("Latency is not measured. Deeper link sleep can save power and still make the first access after idle slower.");
+    if (!run.latencyError.isEmpty()) out.findings.prepend({diag::Level::Unknown, Text::tr("Drive latency could not be measured."), run.latencyError, {}, {}, {}, {}});
+    else if (!run.latencyA.isEmpty()) compareLatency(run, out);
+    else out.limits << Text::tr("Latency was not measured because no NVMe drive is behind this setting. Deeper link sleep can save power and still make the first access after idle slower.");
     if (blocks.size() != 4) return out;
 
     diag::Table table;

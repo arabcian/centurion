@@ -75,6 +75,28 @@ int main(int argc, char **argv) {
     ab.blocks = {block(10, 7), block(8, 2), block(8, 7), block(10, 7)};
     CHECK(contains(abReport(ab), "too few new readings"));
 
+    const auto disk = [](QJsonArray shortGap, QJsonArray longGap) {
+        return QJsonArray{QJsonObject{{"name", "nvme0n1"}, {"short", shortGap}, {"long", longGap}, {"busy", 3}}};
+    };
+    const QJsonArray fast{80, 82, 84, 90}, similar{81, 83, 85, 200}, late{2000, 2100, 2200, 2300};
+    CHECK(contains(abReport(ab), "no NVMe drive is behind this setting"));
+    ab.latencyA = disk(fast, fast);
+    ab.latencyB = disk(similar, similar);
+    CHECK(contains(abReport(ab), "No clear difference in drive latency"));
+    ab.latencyB = disk(similar, late);
+    CHECK(contains(abReport(ab), "nvme0n1 took 2.02 ms longer to answer with B after a 3 s pause"));
+    CHECK(!contains(abReport(ab), "after a 0.1 s pause"));
+    std::swap(ab.latencyA, ab.latencyB);
+    CHECK(contains(abReport(ab), "nvme0n1 answered 2.02 ms sooner"));
+    ab.latencyB = disk(fast, {80, 82});
+    CHECK(contains(abReport(ab), "could not be compared completely"));
+    ab.latencyB = {};
+    CHECK(contains(abReport(ab), "could not be compared completely"));
+    CHECK(contains(latencyReport(disk(fast, late)), "2.10 ms / 2.30 ms"));
+    CHECK(contains(latencyReport(disk(fast, {})), "in use too often"));
+    CHECK(contains(latencyReport({}), "No NVMe drive was found"));
+    CHECK(contains(latencyReport({QJsonObject{{"name", "nvme1n1"}, {"error", "gone"}}}), "nvme1n1 could not be read"));
+
     LinkRun a, b;
     a.power = QList<PowerSample>(6, power);
     b.power = a.power;

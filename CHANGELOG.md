@@ -20,10 +20,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ### Testing: automatic A/B experiment
 - **Run A/B…** in the PCIe settings editor measures battery draw with the running value (A) and a chosen value (B) in
-  A-B-B-A order, about three minutes, and returns to A. It needs one password prompt. B is a trial of at most two
+  A-B-B-A order, three to four minutes, and returns to A. It needs one password prompt. B is a trial of at most three
   minutes, so A also comes back after a hang of the app.
 - The result compares the difference with how far repeats of the same value varied, and counts only new battery readings.
   A changed profile or power source ends the experiment.
+- It also shows what the saving costs: the time of single 4 KiB reads after 0.1 s and 3 s pauses on the NVMe drives behind
+  the setting. **Measure drive latency** does the same for every NVMe drive. The test only reads.
 
 ### Game scenes and live keyboard effects
 - `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also

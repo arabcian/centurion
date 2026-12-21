@@ -32,6 +32,7 @@ pub mod health_diagnostics;
 pub mod health_nvme;
 mod testing_journal;
 pub mod testing_knobs;
+pub mod testing_latency;
 mod testing_nvme;
 mod testing_pcie_trace;
 pub mod aod_inventory;

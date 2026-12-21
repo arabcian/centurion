@@ -114,6 +114,8 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     linkRead_ = addButton(pcie, tr("Read PCIe state"), [this] { readLink(Capture::LinkState, false); });
     linkA_ = addButton(pcie, tr("Capture A"), [this] { capture(Capture::LinkA); });
     linkB_ = addButton(pcie, tr("Capture B"), [this] { capture(Capture::LinkB); });
+    latency_ = addButton(pcie, tr("Measure drive latency"), [this] { measureLatency(); });
+    latency_->setToolTip(tr("Time small reads after short and long pauses on every NVMe drive. Takes up to 30 seconds and writes nothing."));
     linkStop_ = addButton(pcie, tr("Stop"), [this] { cancelSampling(); });
     linkA_->setToolTip(tr("Take six battery readings and read PCIe settings and AER counters at both ends of the sample."));
     linkB_->setToolTip(linkA_->toolTip());
@@ -291,6 +293,7 @@ void TestingPage::updateControls() {
     linkRead_->setEnabled(!sampling);
     linkA_->setEnabled(!sampling);
     linkB_->setEnabled(!sampling);
+    latency_->setEnabled(!sampling);
     for (int i = 0; i < 2; ++i) linkLatency_[i]->setEnabled(!sampling && linkRuns_[i].captureOrder != 0);
     linkStop_->setEnabled(mode_ == Capture::LinkA || mode_ == Capture::LinkB || mode_ == Capture::LinkRegisters || mode_ == Capture::Experiment);
     limitsStart_->setEnabled(!sampling);
@@ -423,6 +426,25 @@ void TestingPage::readLink(Capture mode, bool start) {
         }
         updateControls();
     });
+}
+
+void TestingPage::measureLatency() {
+    if (!unlock::Manager::instance().unlocked() || !isEnabled() || mode_ != Capture::Idle || samplingWorker_) return;
+    mode_ = Capture::LinkRegisters;
+    const auto seq = ++samplingGeneration_;
+    samplingWorker_ = true;
+    updateControls();
+    panes_[Pcie].status->setText(tr("Measuring drive latency. Leave the machine idle for about 30 seconds…"));
+    privileged::run(privileged::helperPath(QStringLiteral("health-reader")), QJsonObject{{"op", "disk_latency"}}, this,
+                    [this, seq](const privileged::Result &result) {
+        samplingWorker_ = false;
+        if (seq == samplingGeneration_) {
+            mode_ = Capture::Idle;
+            if (result.ok()) showReport(Pcie, healthtesting::latencyReport(result.json.value(QStringLiteral("disks")).toArray()));
+            panes_[Pcie].status->setText(result.ok() ? tr("Drive latency read complete.") : result.message());
+        }
+        updateControls();
+    }, 40000);
 }
 
 void TestingPage::snapshotLink(bool power, std::function<void(healthtesting::LinkRun, std::chrono::steady_clock::time_point)> done) {
