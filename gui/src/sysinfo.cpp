@@ -944,21 +944,6 @@ Opt gpuMode() {
     return std::nullopt;
 }
 
-Opt parseGpuName(const QByteArray &out) {
-    const QString first = QString::fromUtf8(out).trimmed().section('\n', 0, 0).trimmed();
-    return first.isEmpty() ? Opt() : Opt(first);
-}
-
-Opt parseGpuLive(const QByteArray &out) {
-    const QStringList parts = QString::fromUtf8(out).trimmed().section('\n', 0, 0).split(',');
-    if (parts.size() < 4) return std::nullopt;
-    const char *suffix[] = {"°C", "W", "MHz", "% util"};
-    QStringList b;
-    for (int i = 0; i < 4; ++i)
-        if (const QString v = parts[i].trimmed(); !v.isEmpty() && !v.contains("N/A")) b << v + QString::fromUtf8(suffix[i]);
-    return joined(b);
-}
-
 
 static QString trimmed(const QString &p) { return rd(p).value_or(QString()).trimmed(); }
 

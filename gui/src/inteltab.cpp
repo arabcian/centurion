@@ -1563,12 +1563,6 @@ void IntelTab::revertTrial(quint64 id) {
 
 void IntelTab::applyReset() { runOp({{"op", "reset"}}, [this](const QJsonObject &) { readStatus(); }); }
 
-bool IntelTab::applyNamedProfile(const QString &name) {
-    if (busy_ || !loadProfile(name)) return false;
-    runOp({{"op", "apply"}, {"profile", currentProfile()}}, [this](const QJsonObject &) { readStatus(); });
-    return true;
-}
-
 // ── profiles ────────────────────────────────────────────────────────────────
 
 QStringList IntelTab::savedProfileNames() const {

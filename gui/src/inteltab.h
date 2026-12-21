@@ -31,8 +31,6 @@ public:
     bool operationActive() const { return busy_; }
 
     QStringList savedProfileNames() const;
-    /// Load + apply in one step (tray / game mode).
-    bool applyNamedProfile(const QString &name);
     void applyReset();
     bool trialActive() const;
 
