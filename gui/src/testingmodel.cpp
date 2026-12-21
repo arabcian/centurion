@@ -166,6 +166,46 @@ bool matchesDevice(const QJsonObject &first, const QJsonObject &last) {
 }
 }
 
+static QString changeText(const QJsonObject &change) {
+    const auto before = change.value("original"), after = change.value("applied");
+    const auto joined = [](const QJsonArray &values) {
+        QStringList out;
+        for (const auto &value : values) out << value.toVariant().toString();
+        const auto text = out.join(QStringLiteral(", "));
+        return text.isEmpty() ? QStringLiteral("—") : text;
+    };
+    QStringList parts;
+    if (before.isObject()) { // the L1 states of a PCIe link, changed together
+        const auto old = before.toObject(), now = after.toObject();
+        for (auto it = old.begin(); it != old.end(); ++it)
+            if (now.value(it.key()) != it.value())
+                parts << QStringLiteral("%1 %2 → %3").arg(it.key(), it.value().toString(), now.value(it.key()).toString());
+    } else parts << QStringLiteral("%1 → %2").arg(joined(before.toArray()), joined(after.toArray()));
+    return change.value("label").toString() + QStringLiteral(" · ") + parts.join(QStringLiteral(", "));
+}
+
+ChangeLog changeLog(const QString &root) {
+    ChangeLog out;
+    const auto journal = diagsrc::loadJson(root + QStringLiteral("/var/lib/centurion/testing-changes.json"));
+    const auto boot = journal.value("boot").toString();
+    const bool thisBoot = boot == rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"));
+    bool unclean = false;
+    if (!thisBoot) {
+        const auto exposure = diagsrc::loadJson(root + QStringLiteral("/var/lib/centurion/exposure.json"), 8 << 20);
+        for (const auto &entry : exposure.value("boots").toArray())
+            if (entry.toObject().value("boot") == boot) unclean = entry.toObject().value("clean") == QJsonValue(false);
+    }
+    for (const auto &entry : journal.value("changes").toArray()) {
+        const auto change = entry.toObject();
+        // Saved NVIDIA overrides outlive a restart. Everything else is reset by it.
+        const bool saved = change.value("kind") == QLatin1String("nvidia");
+        if (thisBoot || saved) out.active.prepend(changeText(change));
+        else if (unclean) out.crashed.prepend(changeText(change));
+    }
+    if (!out.crashed.isEmpty()) out.crashedBoot = boot;
+    return out;
+}
+
 PowerSample powerSample(const QString &root) {
     PowerSample out;
     out.boot = rd(root, QStringLiteral("/proc/sys/kernel/random/boot_id"));

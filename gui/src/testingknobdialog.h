@@ -1,6 +1,5 @@
 #pragma once
 #include <QDialog>
-#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -10,18 +9,12 @@ class QFormLayout;
 class QLabel;
 class QPushButton;
 class QPlainTextEdit;
+class QTimer;
 
 class TestingKnobDialog : public QDialog {
     Q_OBJECT
 public:
-    struct Undo {
-        QJsonArray original;
-        QJsonArray applied;
-        QJsonObject aspmOriginal;
-        QJsonObject aspmApplied;
-    };
-    using UndoLog = QHash<QString, Undo>;
-    TestingKnobDialog(const QString &section, UndoLog &undoLog, QWidget *parent);
+    TestingKnobDialog(const QString &section, QWidget *parent);
     void revoke();
     bool operationActive() const { return writing_; }
 
@@ -34,7 +27,11 @@ private:
     void showFields();
     void syncButtons();
     QJsonArray editedValues() const;
-    void apply(bool restore);
+    void apply();
+    /// testing_keep, testing_revert or testing_restore; the values come from root's journal.
+    void control(const QString &op);
+    void setTrial(const QJsonObject &trial);
+    void updateTrial();
     void showPcieChange(const QJsonObject &operation);
     void showAspmChange(const QJsonObject &before, const QJsonObject &after);
 
@@ -51,7 +48,13 @@ private:
     QPlainTextEdit *details_ = nullptr;
     QList<QWidget *> inputs_;
     QJsonObject selected_;
-    UndoLog &undoLog_;
+    // The running trial. Root's own timer reverts it even without this window.
+    QWidget *trialRow_;
+    QLabel *trialText_;
+    QPushButton *keep_, *revert_;
+    QTimer *trialTimer_;
+    QString trialId_;
+    qint64 trialDeadline_ = 0;
     bool reading_ = false;
     bool writing_ = false;
     bool stale_ = false;

@@ -2,11 +2,13 @@
 
 #include "privileged.h"
 #include "operationevents.h"
+#include "trialbar.h"
 
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QDoubleSpinBox>
 #include <QtMath>
 #include <QLabel>
@@ -15,6 +17,7 @@
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSpinBox>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 
@@ -46,9 +49,10 @@ bool equalValues(const QJsonArray &a, const QJsonArray &b) {
 }
 }
 
-TestingKnobDialog::TestingKnobDialog(const QString &section, UndoLog &undoLog, QWidget *parent)
+TestingKnobDialog::TestingKnobDialog(const QString &section, QWidget *parent)
     : QDialog(parent), section_(section), target_(new QComboBox(this)), status_(label({}, this)),
-      hint_(label({}, this)), form_(new QFormLayout), undoLog_(undoLog) {
+      hint_(label({}, this)), form_(new QFormLayout), trialRow_(new QWidget(this)),
+      trialText_(label({}, trialRow_)), trialTimer_(new QTimer(this)) {
     setWindowTitle(tr("Experimental Settings"));
     resize(580, 330);
     auto *outer = new QVBoxLayout(this);
@@ -80,16 +84,30 @@ TestingKnobDialog::TestingKnobDialog(const QString &section, UndoLog &undoLog, Q
         });
     }
     outer->addStretch(1);
+    auto *trial = new QHBoxLayout(trialRow_);
+    trial->setContentsMargins(0, 0, 0, 0);
+    keep_ = new QPushButton(tr("Keep"), trialRow_);
+    revert_ = new QPushButton(tr("Revert now"), trialRow_);
+    trial->addWidget(trialText_, 1);
+    trial->addWidget(revert_);
+    trial->addWidget(keep_);
+    trialRow_->hide();
+    outer->addWidget(trialRow_);
+    trialTimer_->setInterval(250);
+    connect(trialTimer_, &QTimer::timeout, this, &TestingKnobDialog::updateTrial);
+    connect(keep_, &QPushButton::clicked, this, [this] { control(QStringLiteral("testing_keep")); });
+    connect(revert_, &QPushButton::clicked, this, [this] { control(QStringLiteral("testing_revert")); });
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     refresh_ = buttons->addButton(tr("Refresh"), QDialogButtonBox::ActionRole);
-    undo_ = buttons->addButton(tr("Restore previous value"), QDialogButtonBox::ActionRole);
+    undo_ = buttons->addButton(tr("Restore original value"), QDialogButtonBox::ActionRole);
+    undo_->setToolTip(tr("The value before the first change in Testing. All L1 states of a PCIe link are restored together."));
     apply_ = buttons->addButton(tr("Apply"), QDialogButtonBox::ApplyRole);
     outer->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, this, &TestingKnobDialog::reject);
     connect(refresh_, &QPushButton::clicked, this, [this] { refresh(token(selected_)); });
-    connect(apply_, &QPushButton::clicked, this, [this] { apply(false); });
-    connect(undo_, &QPushButton::clicked, this, [this] { apply(true); });
+    connect(apply_, &QPushButton::clicked, this, &TestingKnobDialog::apply);
+    connect(undo_, &QPushButton::clicked, this, [this] { control(QStringLiteral("testing_restore")); });
     connect(target_, &QComboBox::currentIndexChanged, this, [this] { showFields(); });
     connect(&operations::events(), &operations::Events::changed, this, [this] {
         syncButtons();
@@ -99,7 +117,8 @@ TestingKnobDialog::TestingKnobDialog(const QString &section, UndoLog &undoLog, Q
 }
 
 void TestingKnobDialog::reject() {
-    if (!writing_) QDialog::reject();
+    // A trial needs an answer first. Once access is revoked, root's timer ends it.
+    if (!writing_ && (trialId_.isEmpty() || !allowed_)) QDialog::reject();
 }
 
 void TestingKnobDialog::revoke() {
@@ -121,6 +140,7 @@ void TestingKnobDialog::refresh(const QString &selected, const QString &confirme
                 target_->clear();
                 if (result.ok()) {
                     stale_ = false;
+                    setTrial(result.json.value("trial").toObject());
                     const auto items = result.json.value("items").toArray();
                     for (const auto &entry : items) {
                         const auto row = entry.toObject();
@@ -271,27 +291,69 @@ QJsonArray TestingKnobDialog::editedValues() const {
 }
 
 void TestingKnobDialog::syncButtons() {
-    const bool locked = !allowed_ || writing_ || reading_ || privileged::coSearchActive();
+    const bool locked = !allowed_ || writing_ || reading_ || !trialId_.isEmpty() || privileged::coSearchActive();
     const auto now = selected_.value("values").toArray();
     const auto edit = editedValues();
-    const auto previous = undoLog_.value(token(selected_));
     target_->setEnabled(!locked && target_->count() > 0);
     for (auto *input : inputs_) input->setEnabled(!locked && !stale_);
     if (observeTrace_) observeTrace_->setEnabled(!locked && !stale_);
     refresh_->setEnabled(!locked);
     apply_->setEnabled(!locked && !stale_ && !edit.isEmpty() && edit.size() == now.size() && !equalValues(edit, now));
-    undo_->setEnabled(!locked && !stale_ && !previous.original.isEmpty() && equalValues(previous.applied, now));
+    undo_->setEnabled(!locked && !stale_ && selected_.contains("original"));
+    keep_->setEnabled(allowed_ && !writing_ && !reading_);
+    revert_->setEnabled(keep_->isEnabled());
 }
 
-void TestingKnobDialog::apply(bool restore) {
+void TestingKnobDialog::setTrial(const QJsonObject &trial) {
+    trialId_ = trial.value("id").toString();
+    trialDeadline_ = trial.value("deadline_ms").toInteger();
+    // Already over: root's timer is restoring the value or has done it.
+    if (trialDeadline_ <= TrialBar::nowMs()) trialId_.clear();
+    const bool active = !trialId_.isEmpty();
+    trialRow_->setVisible(active);
+    if (!active) { trialTimer_->stop(); return; }
+    trialTimer_->start();
+    updateTrial();
+}
+
+void TestingKnobDialog::updateTrial() {
+    const qint64 left = trialDeadline_ - TrialBar::nowMs();
+    trialText_->setText(tr("Keep this change? The previous value returns in %1 s.").arg(qMax<qint64>(0, (left + 999) / 1000)));
+    if (left <= 0) control(QStringLiteral("testing_revert"));
+}
+
+void TestingKnobDialog::control(const QString &op) {
+    const bool restore = op == QLatin1String("testing_restore");
+    if (restore && privileged::coSearchActive()) { status_->setText(privileged::coSearchUnavailable()); return; }
+    if (!allowed_ || reading_ || writing_) return;
+    QJsonObject request{{"op", op}};
+    if (restore) for (const auto &key : {"kind", "id", "identity"}) request.insert(QLatin1String(key), selected_.value(QLatin1String(key)));
+    else request.insert(QStringLiteral("trial"), trialId_);
+    setTrial({});
+    writing_ = true;
+    status_->setText(op == QLatin1String("testing_keep") ? tr("Keeping the change…") : tr("Restoring the value…"));
+    syncButtons();
+    privileged::runUntilExit(privileged::helperPath(QStringLiteral("tune-helper")), request, this,
+        [this, op, restore](const privileged::Result &result) {
+            writing_ = false;
+            if (!allowed_) { reject(); return; }
+            refresh(token(selected_), !result.ok() ? result.message()
+                : op == QLatin1String("testing_keep") ? tr("Kept. The original value can still be restored.")
+                : restore ? tr("The original value is back.")
+                : result.json.value("already_ended").toBool() ? tr("The trial has ended. The running value is shown.")
+                : tr("The previous value is back."));
+        }, 65000, [this] {
+            status_->setText(tr("The helper timed out and is still finishing. Refresh before retrying."));
+        });
+}
+
+void TestingKnobDialog::apply() {
     if (privileged::coSearchActive()) { status_->setText(privileged::coSearchUnavailable()); return; }
     if (!allowed_ || reading_ || writing_ || stale_ || selected_.isEmpty()) return;
     const QString key = token(selected_);
     const QString kind = selected_.value("kind").toString();
     const auto original = selected_.value("values").toArray();
-    const auto previous = undoLog_.value(key);
-    if (restore && !equalValues(original, previous.applied)) return;
-    const auto values = restore ? previous.original : editedValues();
+    const auto values = editedValues();
     if (values.isEmpty() || values.size() != original.size() || equalValues(values, original)) return;
 
     const auto id = selected_.value("id");
@@ -300,39 +362,24 @@ void TestingKnobDialog::apply(bool restore) {
                        {"identity", selected_.value("identity")}, {"expected", original}, {"values", values}};
     if (kind == QLatin1String("pcie") && observeTrace_ && observeTrace_->isChecked() && selected_.value("trace_available").toBool())
         request.insert(QStringLiteral("observe_trace"), true);
-    if (restore && kind == QLatin1String("pcie-aspm") && !previous.aspmOriginal.isEmpty()) {
-        request.insert(QStringLiteral("aspm_restore"), previous.aspmOriginal);
-        request.insert(QStringLiteral("aspm_expected"), previous.aspmApplied);
-    }
     if (kind == QLatin1String("firmware")) {
         helper = QStringLiteral("fwattr-helper");
-        request = QJsonObject{{"batch", QJsonArray{QJsonObject{{"path", id}, {"value", values.at(0)}, {"expected", original.at(0)}}}}};
+        request = QJsonObject{{"testing", true},
+            {"batch", QJsonArray{QJsonObject{{"path", id}, {"value", values.at(0)}, {"expected", original.at(0)}}}}};
     }
 
     writing_ = true;
     status_->setText(kind == QLatin1String("pcie") ? tr("Applying and observing the PCIe link…")
                                                     : tr("Applying and checking the value…"));
     syncButtons();
-    privileged::runUntilExit(privileged::helperPath(helper), request, this, [this, key, kind, original, values, restore](const privileged::Result &result) {
+    privileged::runUntilExit(privileged::helperPath(helper), request, this, [this, key, kind](const privileged::Result &result) {
         writing_ = false;
         const auto operation = result.json.value("pcie_change").toObject();
-        if (!operation.isEmpty()) {
-            const auto samples = operation.value("samples").toArray();
-            const auto last = samples.isEmpty() ? QJsonObject{} : samples.last().toObject();
-            const auto actual = last.value("target");
-            if (restore && actual == values.at(0))
-                undoLog_.remove(key);
-            else if (const auto fallback = operation.value("restore_value"); fallback.isDouble())
-                undoLog_.insert(key, Undo{restore ? values : original, QJsonArray{fallback}, {}, {}});
-        } else if (result.ok()) {
-            if (restore) undoLog_.remove(key);
-            else undoLog_.insert(key, Undo{original, values, result.json.value("aspm_original").toObject(),
-                                            result.json.value("aspm_applied").toObject()});
-        }
         if (!allowed_) {
             reject();
             return;
         }
+        setTrial(result.json.value("trial").toObject());
         const auto aspmBefore = result.json.value("aspm_original").toObject();
         const auto aspmAfter = result.json.value("aspm_applied").toObject();
         if (!aspmBefore.isEmpty() && !aspmAfter.isEmpty()) showAspmChange(aspmBefore, aspmAfter);

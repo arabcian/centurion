@@ -71,10 +71,29 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     layout->addWidget(heading);
     layout->addWidget(note(tr("Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit."), this));
     enableWrites_ = new QCheckBox(tr("Unlock experimental settings"), this);
-    layout->addWidget(enableWrites_);
+    restoreAll_ = new QPushButton(tr("Restore all original values"), this);
+    auto *writes = new QHBoxLayout;
+    writes->addWidget(enableWrites_);
+    writes->addStretch(1);
+    writes->addWidget(restoreAll_);
+    layout->addLayout(writes);
+    notice_ = note({}, this);
+    dismissCrash_ = new QPushButton(tr("Dismiss"), this);
+    auto *notices = new QHBoxLayout;
+    notices->addWidget(notice_, 1);
+    notices->addWidget(dismissCrash_);
+    layout->addLayout(notices);
+    notice_->hide();
+    dismissCrash_->hide();
+    connect(restoreAll_, &QPushButton::clicked, this, &TestingPage::restoreAll);
+    connect(dismissCrash_, &QPushButton::clicked, this, [this] {
+        testingSettings().setValue(QStringLiteral("healthTesting/dismissedCrash"), changes_.crashedBoot);
+        notice_->hide();
+        dismissCrash_->hide();
+    });
     connect(enableWrites_, &QCheckBox::toggled, this, [this](bool on) {
         if (on && QMessageBox::warning(this, tr("Experimental Settings"),
-            tr("These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. NVIDIA overrides can affect the next driver load. Save your work first and keep a record of the original values. Unlock the editors for this visit to Testing?"),
+            tr("These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. NVIDIA overrides can affect the next driver load. Save your work first. PCIe and NVMe changes return to the previous value after 15 seconds unless you keep them. Unlock the editors for this visit to Testing?"),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
             enableWrites_->setChecked(false);
         }
@@ -200,6 +219,42 @@ void TestingPage::showReport(Index index, diag::Report report) {
     panes_[index].view->setReport(report);
 }
 
+void TestingPage::showEvent(QShowEvent *event) {
+    QWidget::showEvent(event);
+    readChanges();
+    const bool crash = !changes_.crashed.isEmpty()
+        && testingSettings().value(QStringLiteral("healthTesting/dismissedCrash")).toString() != changes_.crashedBoot;
+    notice_->setVisible(crash);
+    dismissCrash_->setVisible(crash);
+    if (!crash) return;
+    QStringList lines{tr("An earlier session ended unexpectedly while Testing changes were in effect. The restart reset them."),
+                      tr("Last change: %1").arg(changes_.crashed.first())};
+    if (changes_.crashed.size() > 1) lines << tr("Also in effect: %1").arg(changes_.crashed.mid(1).join(QStringLiteral("; ")));
+    notice_->setText(lines.join(QLatin1Char('\n')));
+}
+
+void TestingPage::readChanges() {
+    changes_ = healthtesting::changeLog();
+    restoreAll_->setToolTip(changes_.active.isEmpty() ? tr("Testing has changed nothing that is still in effect.")
+                                                      : changes_.active.join(QLatin1Char('\n')));
+    updateControls();
+}
+
+void TestingPage::restoreAll() {
+    if (restoring_ || privileged::coSearchActive()) return;
+    restoring_ = true;
+    dismissCrash_->hide();
+    notice_->setText(tr("Restoring the original values…"));
+    notice_->show();
+    updateControls();
+    privileged::runUntilExit(privileged::helperPath(QStringLiteral("tune-helper")),
+        QJsonObject{{"op", "testing_restore"}, {"all", true}}, this, [this](const privileged::Result &result) {
+            restoring_ = false;
+            notice_->setText(result.ok() ? tr("All original values are back.") : result.message());
+            readChanges();
+        }, 175000);
+}
+
 void TestingPage::hideEvent(QHideEvent *event) {
     cancelSampling();
     if (receiver_) stopWmi(false);
@@ -230,7 +285,8 @@ void TestingPage::setUnlocked(bool unlocked) {
 
 void TestingPage::updateControls() {
     const bool sampling = mode_ != Capture::Idle || samplingWorker_;
-    for (auto *button : editButtons_) button->setEnabled(enableWrites_->isChecked() && !sampling && !nvmeBusy_ && !nvidiaBusy_ && !receiver_);
+    restoreAll_->setEnabled(!changes_.active.isEmpty() && !sampling && !restoring_);
+    for (auto *button : editButtons_) button->setEnabled(enableWrites_->isChecked() && !restoring_ && !sampling && !nvmeBusy_ && !nvidiaBusy_ && !receiver_);
     linkRead_->setEnabled(!sampling);
     linkA_->setEnabled(!sampling);
     linkB_->setEnabled(!sampling);
@@ -250,8 +306,9 @@ void TestingPage::updateControls() {
 void TestingPage::openKnobs(const QString &section) {
     if (!unlock::Manager::instance().unlocked() || !isEnabled()) return;
     if (!enableWrites_->isChecked() || mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || nvidiaBusy_ || receiver_) return;
-    auto *dialog = new TestingKnobDialog(section, knobUndo_, this);
+    auto *dialog = new TestingKnobDialog(section, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &QDialog::finished, this, &TestingPage::readChanges);
     connect(enableWrites_, &QCheckBox::toggled, dialog, [dialog](bool unlocked) {
         if (!unlocked) dialog->revoke();
     });
@@ -259,7 +316,7 @@ void TestingPage::openKnobs(const QString &section) {
 }
 
 bool TestingPage::operationActive() const {
-    if (mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || nvidiaBusy_ || receiver_) return true;
+    if (mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_ || nvidiaBusy_ || receiver_ || restoring_) return true;
     for (auto *dialog : findChildren<TestingKnobDialog *>())
         if (dialog->operationActive()) return true;
     return false;

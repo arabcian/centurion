@@ -22,6 +22,7 @@ public:
     explicit TestingPage(QWidget *parent = nullptr);
     bool operationActive() const;
 protected:
+    void showEvent(QShowEvent *event) override;
     void hideEvent(QHideEvent *event) override;
 private:
     struct Pane {
@@ -47,12 +48,17 @@ private:
     void setUnlocked(bool unlocked);
     void updateControls();
     void openKnobs(const QString &section);
+    void readChanges();
+    void restoreAll();
 
     Pane panes_[TabCount];
     QTabWidget *tabs_;
     QCheckBox *enableWrites_;
     QList<QPushButton *> editButtons_;
-    TestingKnobDialog::UndoLog knobUndo_;
+    QPushButton *restoreAll_, *dismissCrash_;
+    QLabel *notice_;
+    healthtesting::ChangeLog changes_;
+    bool restoring_ = false;
     QPushButton *linkRead_, *linkA_, *linkB_, *linkStop_, *nvmeRead_, *nvidiaRead_, *nvidiaBaselineButton_;
     QDoubleSpinBox *linkLatency_[2];
     QPushButton *limitsStart_, *limitsStop_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;

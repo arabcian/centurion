@@ -37087,6 +37087,15 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingPage</name>
+        <message><source>Restore all original values</source><translation>Tümünü başlangıca döndür</translation></message>
+        <message><source>Dismiss</source><translation>Kapat</translation></message>
+        <message><source>An earlier session ended unexpectedly while Testing changes were in effect. The restart reset them.</source><translation>Test değişiklikleri etkinken önceki bir oturum beklenmedik şekilde sona erdi. Yeniden başlatma bu değişiklikleri sıfırladı.</translation></message>
+        <message><source>Last change: %1</source><translation>Son değişiklik: %1</translation></message>
+        <message><source>Also in effect: %1</source><translation>Etkin olan diğer değişiklikler: %1</translation></message>
+        <message><source>Testing has changed nothing that is still in effect.</source><translation>Test sayfasında yapılmış ve hâlâ etkin olan bir değişiklik yok.</translation></message>
+        <message><source>Restoring the original values…</source><translation>İlk değerler geri yükleniyor…</translation></message>
+        <message><source>All original values are back.</source><translation>Tüm ilk değerler geri yüklendi.</translation></message>
+        <message><source>These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. NVIDIA overrides can affect the next driver load. Save your work first. PCIe and NVMe changes return to the previous value after 15 seconds unless you keep them. Unlock the editors for this visit to Testing?</source><translation>Bu ayarlar hâlâ değerlendiriliyor. Çalışma sırasında PCIe, NVMe, PMF ve firmware ayarlarını değiştirmek aygıtların çalışmasını kesintiye uğratabilir veya sistemi kararsız hâle getirebilir. NVIDIA ayarları, sürücünün sonraki yüklenmesini etkileyebilir. Önce çalışmalarınızı kaydedin. PCIe ve NVMe değişiklikleri, korumayı seçmezseniz 15 saniye sonra önceki değerine döner. Test sayfasında kaldığınız süre boyunca ayar düzenlemeyi açmak istiyor musunuz?</translation></message>
         <message><source>Unlock Centurion with your PIN to use Testing.</source><translation>Test sayfasını kullanmak için Centurion’un kilidini PIN ile açın.</translation></message>
         <message><source>Use this test when CPU or GPU power limits change unexpectedly. First observe with the charger and profile steady. Repeat while changing one of them to see which limits follow it.</source><translation>CPU veya GPU güç limitleri beklenmedik şekilde değiştiğinde bu testi kullanın. Önce şarj durumu ve profil sabitken gözlemleyin. Ardından bunlardan birini değiştirerek hangi limitlerin buna bağlı olduğunu inceleyin.</translation></message>
         <message><source>Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events and any resulting profile change.</source><translation>Kısayol tuşu veya şarj bağlantısı bildirimini incelemek için bu testi kullanın. Önce sessiz bir kayıt alın. Ardından en az iki ayrı kayıtta seçili işlemi birer kez yapın. Olayları ve varsa profil değişimini karşılaştırın.</translation></message>
@@ -37094,7 +37103,6 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Experiments start in read-only mode. Features move to their permanent sections once repeatable tests show a benefit.</source><translation>Deneyler salt okunur modda başlar. Tekrarlanabilir testlerde yararı görülen özellikler kalıcı bölümlerine taşınır.</translation></message>
         <message><source>Unlock experimental settings</source><translation>Deneysel ayarların kilidini aç</translation></message>
         <message><source>Experimental Settings</source><translation>Deneysel Ayarlar</translation></message>
-        <message><source>These settings are still being evaluated. Live PCIe, NVMe, PMF and firmware changes can interrupt devices or make the system unstable. NVIDIA overrides can affect the next driver load. Save your work first and keep a record of the original values. Unlock the editors for this visit to Testing?</source><translation>Bu ayarlar hâlâ değerlendiriliyor. Çalışma sırasında PCIe, NVMe, PMF ve firmware ayarlarını değiştirmek aygıtların çalışmasını kesintiye uğratabilir veya sistemi kararsız hâle getirebilir. NVIDIA ayarları, sürücünün sonraki yüklenmesini etkileyebilir. Önce çalışmalarınızı kaydedin ve ilk değerleri not edin. Test sayfasında kaldığınız süre boyunca ayar düzenlemeyi açmak istiyor musunuz?</translation></message>
         <message><source>Edit settings…</source><translation>Ayarları düzenle…</translation></message>
         <message><source>PCIe</source><translation>PCIe</translation></message>
         <message><source>Capture A and B on battery with the same profile and workload. Change one PCIe setting between captures. For ASPM or Runtime PM, keep the generation fixed. Repeat in reverse order.</source><translation>A ve B ölçümlerini pilde, aynı profil ve iş yüküyle alın. Ölçümler arasında tek bir PCIe ayarını değiştirin. ASPM veya Runtime PM ölçerken PCIe neslini sabit tutun. Ölçümleri ters sırayla tekrarlayın.</translation></message>
@@ -37154,6 +37162,17 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingKnobDialog</name>
+        <message><source>Restore original value</source><translation>İlk değeri geri yükle</translation></message>
+        <message><source>The value before the first change in Testing. All L1 states of a PCIe link are restored together.</source><translation>Test sayfasındaki ilk değişiklikten önceki değer. Bir PCIe bağlantısının tüm L1 durumları birlikte geri yüklenir.</translation></message>
+        <message><source>Keep</source><translation>Koru</translation></message>
+        <message><source>Revert now</source><translation>Şimdi geri al</translation></message>
+        <message><source>Keep this change? The previous value returns in %1 s.</source><translation>Bu değişiklik korunsun mu? Önceki değer %1 sn içinde geri gelir.</translation></message>
+        <message><source>Keeping the change…</source><translation>Değişiklik korunuyor…</translation></message>
+        <message><source>Restoring the value…</source><translation>Değer geri yükleniyor…</translation></message>
+        <message><source>Kept. The original value can still be restored.</source><translation>Korundu. İlk değer daha sonra da geri yüklenebilir.</translation></message>
+        <message><source>The original value is back.</source><translation>İlk değer geri yüklendi.</translation></message>
+        <message><source>The previous value is back.</source><translation>Önceki değer geri yüklendi.</translation></message>
+        <message><source>The trial has ended. The running value is shown.</source><translation>Deneme süresi doldu. Şu an geçerli olan değer gösteriliyor.</translation></message>
         <message><source>Temperatures are in Celsius. Select Off at the bottom of the range to disable a threshold. T1 must be below T2 when both are active.</source><translation>Sıcaklıklar santigrat cinsindendir. Eşiği devre dışı bırakmak için aralığın en altındaki Kapalı seçeneğini kullanın. İkisi de etkinse T1, T2’den düşük olmalıdır.</translation></message>
         <message><source>Off</source><translation>Kapalı</translation></message>
         <message><source>Record kernel PCIe link events for this change</source><translation>Bu değişiklik için çekirdeğin PCIe bağlantı olaylarını kaydet</translation></message>
@@ -37177,7 +37196,6 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Experimental Settings</source><translation>Deneysel Ayarlar</translation></message>
         <message><source>Setting or device</source><translation>Ayar veya aygıt</translation></message>
         <message><source>Refresh</source><translation>Yenile</translation></message>
-        <message><source>Restore previous value</source><translation>Önceki değeri geri yükle</translation></message>
         <message><source>Apply</source><translation>Uygula</translation></message>
         <message><source>Checking writable settings…</source><translation>Yazılabilir ayarlar kontrol ediliyor…</translation></message>
         <message><source>No writable settings in this section are available on the running device.</source><translation>Bu bölümde, çalışan aygıtta yazılabilir bir ayar bulunamadı.</translation></message>

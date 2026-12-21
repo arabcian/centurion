@@ -1,5 +1,6 @@
 //! Fixed Testing hardware targets. The GUI never supplies sysfs paths or
 //! NVMe command data to this writer; each operation reconstructs its target.
+use crate::testing_journal::{self as journal, Change, Hardware, Journal};
 use crate::testing_nvme::Controller;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
@@ -18,6 +19,10 @@ const INDEPENDENT_ASPM: &[&str] = &["l0s_aspm", "clkpm"];
 // L1 must be restored before any enabled substates. Linux also clears PCI-PM
 // substates when disabling L1, so keep their readbacks for restoration.
 const L1_STATES: &[&str] = &["l1_aspm", "l1_1_aspm", "l1_2_aspm", "l1_1_pcipm", "l1_2_pcipm"];
+
+pub(crate) const LOCK: &str = "testing-knobs";
+/// Journal kind for a link's L1 states (see L1_STATES): they are recorded and restored together.
+const L1_GROUP: &str = "pcie-l1";
 
 fn read(p: &Path) -> Option<String> { crate::read_trimmed(p).ok() }
 fn number(p: &Path) -> Option<i64> { read(p)?.parse().ok() }
@@ -200,19 +205,6 @@ fn l1_states(device: &Path) -> Result<Map<String, Value>, String> {
     Ok(states)
 }
 
-fn valid_aspm_restore(key: &str, current: &Map<String, Value>, restore: &Map<String, Value>) -> bool {
-    let l1 = |states: &Map<String, Value>| states.get("l1_aspm").and_then(Value::as_str) == Some("1");
-    current.keys().eq(restore.keys()) && restore.iter().all(|(state, value)| {
-        let Some(value) = value.as_str().filter(|v| matches!(*v, "0" | "1")) else { return false };
-        if current.get(state).and_then(Value::as_str) == Some(value) || state == key { return true; }
-        // A write can clear related substates by disabling L1, or enable L1
-        // while enabling a substate. Restore only those coupled transitions.
-        if state == "l1_aspm" { return value == "0" && l1(current); }
-        if !l1(restore) { return value == "0" && l1(current); }
-        key == "l1_aspm" && !l1(current) && value == "1"
-    })
-}
-
 fn write_pcie_power(attr: &Attribute, old: &str, new: &str) -> Result<(), String> {
     let mut handle = attr.open()?;
     let mut current = String::new();
@@ -247,34 +239,21 @@ fn set_pcie_power(req: &Value, kind: &str) -> Result<Value, String> {
     if before.get(key).and_then(Value::as_str) != Some(old) {
         return Err("ASPM state changed. Refresh before applying.".into());
     }
-    if let Some(restore) = req.get("aspm_restore") {
-        let expected = req["aspm_expected"].as_object().filter(|states| **states == before)
-            .ok_or("Related ASPM states changed. Refresh before restoring.")?;
-        let restore = restore.as_object().filter(|states| valid_aspm_restore(key, expected, states)
-            && states.get(key).and_then(Value::as_str) == Some(new))
-            .ok_or("Invalid ASPM restore values")?;
-        // Preflight every target before applying any writes. Disabling L1 clears
-        // the substates by itself, so read each effective value before writing it.
-        let targets: Vec<_> = L1_STATES.iter().filter_map(|&state| {
-            let value = restore.get(state)?.as_str()?;
-            (expected.get(state).and_then(Value::as_str) != Some(value)).then(|| {
-                let attr = pcie_power_attribute(&device, kind, state).ok_or("Related ASPM state is no longer writable")?;
-                Ok::<_, &str>((attr, value))
-            })
-        }).collect::<Result<_, _>>()?;
-        for (target, value) in targets {
-            let current = read(&target.path).ok_or("Related ASPM state could not be read")?;
-            write_pcie_power(&target, &current, value)?;
-        }
-        if &l1_states(&device)? != restore {
-            return Err("The kernel did not restore all ASPM values. Refresh to inspect the effective values.".into());
-        }
-        return Ok(json!({"ok":true,"aspm_original":before,"aspm_applied":restore}));
-    }
     let write = write_pcie_power(&attr, old, new);
     let after = l1_states(&device);
     let error = write.err().or_else(|| after.as_ref().err().cloned());
     Ok(json!({"ok":error.is_none(),"error":error,"aspm_original":before,"aspm_applied":after.ok()}))
+}
+
+/// Puts back all L1 states of a link. Disabling L1 clears the substates by itself, so each value is read before it is written.
+fn restore_l1_states(device: &Path, restore: &Value) -> Result<(), String> {
+    for &state in L1_STATES {
+        let Some(value) = restore[state].as_str() else { continue };
+        let attr = pcie_power_attribute(device, "pcie-aspm", state).ok_or("Related ASPM state is no longer writable")?;
+        let current = read(&attr.path).ok_or("Related ASPM state could not be read")?;
+        write_pcie_power(&attr, &current, value)?;
+    }
+    Ok(())
 }
 
 struct Port {
@@ -394,7 +373,11 @@ fn discover(section: &str) -> Result<Vec<Value>, String> {
 
 pub fn describe(section: &str) -> Value {
     match discover(section) {
-        Ok(items) => json!({"ok":true,"items":items}),
+        Ok(mut items) => {
+            let journal = Journal::load();
+            for item in &mut items { if let Some(original) = restorable(&journal, item) { item["original"] = original; } }
+            json!({"ok":true,"items":items,"trial":journal.trial.as_ref().map(journal::trial_json)})
+        }
         Err(e) => json!({"ok":false,"error":e}),
     }
 }
@@ -417,6 +400,73 @@ fn pmf_value(key: &str, text: &str) -> Option<i64> {
         ("smart_pc_support", "Y") => Some(1),
         ("smart_pc_support", "N") => Some(0),
         (_, value) => value.parse().ok(),
+    }
+}
+
+/// The journal target of a row or a request: kind, id and identity, no values yet.
+fn target(req: &Value) -> Result<Change, String> {
+    let text = |key: &str| req[key].as_str().map(str::to_owned).ok_or("Missing setting identity");
+    let mut out = Change { kind: text("kind")?, id: text("id")?, identity: text("identity")?,
+        label: String::new(), original: Value::Null, applied: Value::Null };
+    let l1 = out.id.split_once('/').filter(|(_, key)| out.kind == "pcie-aspm" && L1_STATES.contains(key))
+        .map(|(bdf, _)| bdf.to_owned());
+    if let Some(bdf) = l1 {
+        let device = pcie_device(&bdf).ok_or("PCIe device is no longer available")?;
+        out.identity = link_stamp(&device).ok_or("PCIe link is no longer available")?;
+        out.kind = L1_GROUP.into();
+        out.id = bdf;
+    }
+    Ok(out)
+}
+
+fn link_stamp(device: &Path) -> Option<String> { signature(&device.join("link").metadata().ok()?) }
+
+/// The row's original value, while the hardware still holds what Testing wrote.
+fn restorable(journal: &Journal, item: &Value) -> Option<Value> {
+    let change = journal.find(&target(item).ok()?)?;
+    if change.kind != L1_GROUP { return (change.applied == item["values"]).then(|| change.original.clone()); }
+    let key = item["id"].as_str()?.split_once('/')?.1;
+    (Sysfs.live(change)? == change.applied).then(|| json!([change.original[key]]))
+}
+
+fn section(kind: &str) -> &'static str {
+    match kind {
+        "nvme" => "nvme",
+        "nvidia" => "nvidia",
+        "pmf" | "wmae" | "firmware" => "limits",
+        _ => "pcie",
+    }
+}
+
+fn find_row(kind: &str, id: &str, identity: &str) -> Option<Value> {
+    discover(section(kind)).ok()?.into_iter().find(|r| r["kind"] == kind && r["id"] == id && r["identity"] == identity)
+}
+
+pub struct Sysfs;
+
+impl Hardware for Sysfs {
+    fn live(&self, change: &Change) -> Option<Value> {
+        if change.kind == L1_GROUP {
+            let device = pcie_device(&change.id).filter(|d| link_stamp(d).as_ref() == Some(&change.identity))?;
+            return l1_states(&device).ok().map(Value::Object);
+        }
+        find_row(&change.kind, &change.id, &change.identity).map(|row| row["values"].clone())
+    }
+
+    fn write(&self, change: &Change, from: &Value, to: &Value) -> Result<(), String> {
+        let reply = match change.kind.as_str() {
+            L1_GROUP => {
+                let device = pcie_device(&change.id).ok_or("PCIe device is no longer available")?;
+                return restore_l1_states(&device, to);
+            }
+            // The firmware attributes have their own writer (range checks, write order, read-back).
+            "firmware" => crate::calctx::run_helper("fwattr-helper",
+                &json!({"batch":[{"path":change.id,"value":to[0],"expected":from[0]}]}))?,
+            kind => write(&json!({"kind":kind,"id":change.id,"identity":change.identity,"expected":from,"values":to}))?,
+        };
+        if reply["ok"] == true { return Ok(()); }
+        let detail = reply["results"][0]["error"].as_str().or(reply["error"].as_str());
+        Err(detail.unwrap_or("The write failed").to_owned())
     }
 }
 
@@ -476,19 +526,14 @@ fn port_sample(port: &Port, elapsed_ms: u128) -> Value {
     json!({"elapsed_ms":elapsed_ms,"target":port.target,"speed":speed,"width":width})
 }
 
-fn pcie_change_outcome(
-    write: std::io::Result<()>, observed: Option<i64>, previous: i64, requested: i64, generations: &[i64],
-) -> (String, Option<i32>, Option<i64>) {
+fn pcie_change_outcome(write: std::io::Result<()>, observed: Option<i64>, requested: i64) -> (String, Option<i32>) {
     let errno = write.as_ref().err().and_then(|error| error.raw_os_error());
     let error = match write {
         Err(error) => error.to_string(),
         Ok(()) if observed == Some(requested) => String::new(),
         Ok(()) => "The port did not retain or confirm the requested target".into(),
     };
-    // A failed retrain can leave Link Control 2 changed. Offer restore when
-    // the caller could still identify the port and verified its running target.
-    let restore_value = observed.filter(|&value| value != previous && generations.contains(&previous));
-    (error, errno, restore_value)
+    (error, errno)
 }
 
 fn set_pcie_generation(req: &Value) -> Result<Value, String> {
@@ -530,27 +575,107 @@ fn set_pcie_generation(req: &Value) -> Result<Value, String> {
         Err(error) => json!({"error":error.to_string()}),
     });
     let observed = samples.last().and_then(|value| value["target"].as_i64());
-    let (error, errno, restore_value) = pcie_change_outcome(write, observed, expected, new, &port.generations);
+    let (error, errno) = pcie_change_outcome(write, observed, new);
     Ok(json!({"ok":error.is_empty(),"error":error,"pcie_change":{
         "port":id,"functions":functions,"policy":read(Path::new("/sys/module/pcie_aspm/parameters/policy")),
-        "before":before,"requested":new,"samples":samples,"errno":errno,"restore_value":restore_value,"trace":trace
+        "before":before,"requested":new,"samples":samples,"errno":errno,"trace":trace
     }}))
 }
+
+fn write(req: &Value) -> Result<Value, String> {
+    match req["kind"].as_str() {
+        Some(kind @ ("pcie-aspm" | "pcie-runtime")) => set_pcie_power(req, kind),
+        Some(kind @ ("pcie-delay" | "nvme-apst")) => set_pcie_tolerance(req, kind),
+        Some("pcie") => set_pcie_generation(req),
+        _ => set(req).map(|()| json!({"ok":true})),
+    }
+}
+
+/// Writes one setting with its way back on disk first. PCIe and NVMe changes can take away the drive or the GPU the
+/// session runs on: they are trials, reverted by a detached timer unless `testing_keep` follows.
+fn recorded(req: &Value, write: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
+    let _lock = crate::helper_lock(LOCK)?;
+    let mut change = target(req)?;
+    let field = |key: &str| req[key].as_str().unwrap_or("");
+    let row = find_row(field("kind"), field("id"), field("identity")).ok_or("Setting is no longer writable or changed")?;
+    change.original = Sysfs.live(&change).ok_or("The running value could not be read")?;
+    change.label = row["label"].as_str().unwrap_or("").to_owned();
+    if change.kind == "nvme" { change.label += " · HCTM (K)"; }
+    change.applied = if change.kind == L1_GROUP {
+        let mut states = change.original.clone();
+        if let Some((_, key)) = field("id").split_once('/') { states[key] = req["values"][0].clone(); }
+        states
+    } else { req["values"].clone() };
+
+    let mut journal = Journal::load();
+    if let Some(trial) = &journal.trial {
+        if trial.deadline_ms > journal::boot_ms() { return Err("Keep or revert the previous change first".into()); }
+        let result = journal.revert_trial(&Sysfs);
+        journal.save()?;
+        result?;
+        return Err("The previous change was not kept and has been reverted. Refresh before applying.".into());
+    }
+    let trial = if section(&change.kind) == "pcie" || change.kind == "nvme" {
+        let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid").map_err(|e| format!("Cannot generate a trial ID: {e}"))?;
+        journal::spawn_worker(id.trim())?;
+        Some(id.trim().to_owned())
+    } else { None };
+    journal.begin(change.clone(), trial);
+    journal.save()?;
+    let reply = write();
+    journal.settle(Sysfs.live(&change));
+    if let Err(e) = journal.save() { crate::wlog::log("Testing change", &format!("{}: {e}", change.label)); }
+    let mut reply = reply.unwrap_or_else(|e| json!({"ok":false,"error":e}));
+    if let Some(trial) = &journal.trial { reply["trial"] = journal::trial_json(trial); }
+    Ok(reply)
+}
+
+pub use journal::WORKER_ARG;
+
+pub fn trial_worker(id: &str) -> i32 {
+    match journal::worker(id, &Sysfs) {
+        Ok(()) => 0,
+        Err(e) => { crate::wlog::log("Testing trial", &e); 1 }
+    }
+}
+
+fn failed(error: String) -> Value { json!({"ok":false,"error":error}) }
 
 pub fn apply(req: &Value) -> Value {
     if let Some(reply) = crate::unlock::refuse(&Value::Null) { return reply; }
     if let Some(reply) = crate::refuse_during_calibration() { return reply; }
     crate::watchdog(50);
-    let result = crate::helper_lock("testing-knobs").and_then(|_lock| match req["kind"].as_str() {
-        Some(kind @ ("pcie-aspm" | "pcie-runtime")) => set_pcie_power(req, kind),
-        Some(kind @ ("pcie-delay" | "nvme-apst")) => set_pcie_tolerance(req, kind),
-        Some("pcie") => set_pcie_generation(req),
-        _ => set(req).map(|()| json!({"ok":true})),
-    });
-    match result {
-        Ok(reply) => reply,
-        Err(e) => json!({"ok":false,"error":e}),
-    }
+    recorded(req, || write(req)).unwrap_or_else(failed)
+}
+
+/// fwattr-helper: one firmware attribute changed from Testing. The caller checked the path and holds no lock yet.
+pub fn apply_firmware(path: &str, value: &Value, write: impl FnOnce() -> Value) -> Value {
+    recorded(&json!({"kind":"firmware","id":path,"identity":"","values":[value]}), || Ok(write())).unwrap_or_else(failed)
+}
+
+/// tune-helper, behind the unlock PIN: every value written here comes from the journal, none from the request.
+///   testing_keep / testing_revert  {"trial": id}
+///   testing_restore                {"kind", "id", "identity"} for one setting, {"all": true} for every change
+pub fn control(req: &Value) -> Value {
+    let op = req["op"].as_str().unwrap_or("");
+    if op == "testing_restore" { if let Some(reply) = crate::refuse_during_calibration() { return reply; } }
+    crate::watchdog(170);
+    let run = || {
+        let _lock = crate::helper_lock(LOCK)?;
+        let mut journal = Journal::load();
+        let running = journal.trial.as_ref().filter(|t| req["trial"] == t.id).map(|t| t.deadline_ms > journal::boot_ms());
+        let result = match (op, running) {
+            ("testing_keep", Some(true)) => { journal.trial = None; Ok(()) }
+            ("testing_keep", _) => return Err("The trial has already ended".into()),
+            ("testing_revert", Some(_)) => journal.revert_trial(&Sysfs),
+            ("testing_revert", None) => return Ok(json!({"ok":true,"already_ended":true})), // the timer was first
+            _ if req["all"] == true => journal.restore(&Sysfs, None),
+            _ => journal.restore(&Sysfs, Some(&target(req)?)),
+        };
+        journal.save()?;
+        result.map(|()| json!({"ok":true}))
+    };
+    run().unwrap_or_else(failed)
 }
 
 #[cfg(test)]
@@ -566,16 +691,13 @@ mod tests {
     }
 
     #[test]
-    fn pcie_partial_retrain_keeps_the_observed_restore_value() {
-        let result = pcie_change_outcome(Err(std::io::Error::from_raw_os_error(libc::EAGAIN)),
-            Some(1), 4, 1, &[1, 2, 3, 4]);
-        assert!(!result.0.is_empty());
-        assert_eq!(result.1, Some(libc::EAGAIN));
-        assert_eq!(result.2, Some(1));
-
-        assert_eq!(pcie_change_outcome(Ok(()), Some(4), 4, 1, &[1, 4]).2, None);
-        assert_eq!(pcie_change_outcome(Ok(()), None, 4, 1, &[1, 4]).2, None);
-        assert_eq!(pcie_change_outcome(Ok(()), Some(1), 5, 1, &[1, 4]).2, None);
+    fn pcie_change_reports_errors_and_unconfirmed_targets() {
+        let (error, errno) = pcie_change_outcome(Err(std::io::Error::from_raw_os_error(libc::EAGAIN)), Some(1), 1);
+        assert!(!error.is_empty());
+        assert_eq!(errno, Some(libc::EAGAIN));
+        assert_eq!(pcie_change_outcome(Ok(()), Some(1), 1), (String::new(), None));
+        assert!(!pcie_change_outcome(Ok(()), Some(4), 1).0.is_empty());
+        assert!(!pcie_change_outcome(Ok(()), None, 1).0.is_empty());
     }
 
     #[test]
@@ -590,21 +712,22 @@ mod tests {
     }
 
     #[test]
-    fn pcie_runtime_and_coupled_aspm_restore_are_scoped() {
+    fn pcie_runtime_pm_is_scoped() {
         assert!(runtime_pm_class("0x010802"));
         assert!(runtime_pm_class("0x028000"));
         assert!(runtime_pm_class("0x020000"));
         assert!(!runtime_pm_class("0x030000"));
         assert!(!runtime_pm_class("0x060400"));
         assert!(pcie_device("0000:02:00.0/../03:00.0").is_none());
+    }
 
-        let states = |l1, l11, pci_pm| json!({"l1_aspm":l1,"l1_1_aspm":l11,"l1_1_pcipm":pci_pm})
-            .as_object().unwrap().clone();
-        let all_off = states("0", "0", "0");
-        let all_on = states("1", "1", "1");
-        assert!(valid_aspm_restore("l1_aspm", &all_off, &all_on));
-        assert!(valid_aspm_restore("l1_1_aspm", &states("1", "1", "0"), &all_off));
-        assert!(!valid_aspm_restore("l1_1_aspm", &states("1", "0", "0"), &all_on));
-        assert!(!valid_aspm_restore("l1_aspm", &all_off, &states("1", "2", "0")));
+    #[test]
+    fn a_row_offers_its_original_only_while_testing_owns_the_value() {
+        let item = |v: i64| json!({"kind":"nvme","id":"nvme0","identity":"x","values":[v, 350]});
+        let mut journal = Journal::default();
+        journal.begin(Change { original: json!([330, 350]), applied: json!([340, 350]), ..target(&item(340)).unwrap() }, None);
+        assert_eq!(restorable(&journal, &item(340)), Some(json!([330, 350])));
+        assert_eq!(restorable(&journal, &item(335)), None);
+        assert!(target(&json!({"kind":"nvme","id":"nvme0"})).is_err());
     }
 }

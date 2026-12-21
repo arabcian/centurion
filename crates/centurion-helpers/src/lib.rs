@@ -30,6 +30,7 @@ pub mod fan_table;
 pub mod health;
 pub mod health_diagnostics;
 pub mod health_nvme;
+mod testing_journal;
 pub mod testing_knobs;
 mod testing_nvme;
 mod testing_pcie_trace;

@@ -13,6 +13,14 @@ struct PowerSample {
 
 PowerSample powerSample(const QString &root = {});
 
+/// What Testing changed, from root's journal (centurion_helpers::testing_journal). Newest change first.
+struct ChangeLog {
+    QStringList active;    // can be restored now
+    QStringList crashed;   // in effect when an earlier session ended unexpectedly
+    QString crashedBoot;
+};
+ChangeLog changeLog(const QString &root = {});
+
 struct LinkRun {
     quint64 captureOrder = 0;
     QList<PowerSample> power;

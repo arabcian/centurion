@@ -10,6 +10,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   in this section. The Arch `centurion-git` package and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over
   an installed 2.0.0.
 
+### Testing: way back and trials
+- **Restore original value** returns to the value before the first change, not only one step back, and still works after
+  the window or the app was closed. **Restore all original values** does it for every setting changed in Testing.
+- A live PCIe or NVMe change is a trial: it returns to the previous value after 15 seconds unless it is kept. The timer
+  runs as root on its own, so it also works when the display or the app is gone.
+- Each change is on disk before the hardware is written. After an unexpected end of the session, Testing names the changes
+  that were in effect, the last one first. The stability history no longer charges such a crash to tuning settings.
+
 ### Game scenes and live keyboard effects
 - `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also
   selects a live effect. Returning from a game scene to such a scene failed with "keyboard lighting needs the running

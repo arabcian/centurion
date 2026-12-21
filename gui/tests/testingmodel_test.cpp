@@ -37,6 +37,23 @@ int main(int argc, char **argv) {
     const auto power = powerSample(root);
     CHECK(power.supply == "battery" && power.profile == "balanced" && power.watts == 12.0);
 
+    CHECK(changeLog(root).active.isEmpty() && changeLog(root).crashedBoot.isEmpty());
+    const auto journal = [&](const QByteArray &boot) {
+        put(root, "/var/lib/centurion/testing-changes.json", R"({"boot":")" + boot + R"(","changes":[
+            {"kind":"nvidia","id":"n","label":"NVreg","original":[""],"applied":["1"]},
+            {"kind":"pcie","id":"p","label":"Port","original":[4],"applied":[1]},
+            {"kind":"pcie-l1","id":"l","label":"Link","original":{"l1_1_aspm":"1","l1_aspm":"1"},"applied":{"l1_1_aspm":"0","l1_aspm":"1"}}]})");
+    };
+    journal("test-boot");
+    CHECK((changeLog(root).active == QStringList{"Link · l1_1_aspm 1 → 0", "Port · 4 → 1", "NVreg · — → 1"}));
+    CHECK(changeLog(root).crashed.isEmpty());
+    journal("old-boot");
+    put(root, "/var/lib/centurion/exposure.json", R"({"boots":[{"boot":"old-boot","clean":true}]})");
+    CHECK((changeLog(root).active == QStringList{"NVreg · — → 1"}) && changeLog(root).crashed.isEmpty());
+    put(root, "/var/lib/centurion/exposure.json", R"({"boots":[{"boot":"old-boot","clean":false},{"boot":"test-boot"}]})");
+    CHECK((changeLog(root).crashed == QStringList{"Link · l1_1_aspm 1 → 0", "Port · 4 → 1"}));
+    CHECK(changeLog(root).crashedBoot == "old-boot");
+
     const auto link = [](const char *target, const char *aer, const char *identity) {
         return QJsonObject{{"links", QJsonObject{{"0000:01:00.0", QJsonObject{{"identity", identity},
             {"port", "0000:00:01.1"}, {"link", "8 GT/s ×16"}, {"target_speed", target}, {"aer", aer}}}}}};

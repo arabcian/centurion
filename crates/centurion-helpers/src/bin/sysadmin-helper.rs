@@ -19,6 +19,11 @@ fn config_role() -> bool { env!("CARGO_BIN_NAME") == "sysadmin-config-helper" }
 
 pub(crate) fn main() {
     init();
+    // The rollback timer of a Testing trial, started by testing_write itself (never through pkexec).
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let [arg, id] = args.as_slice() {
+        if config_role() && arg == testing_knobs::WORKER_ARG { std::process::exit(testing_knobs::trial_worker(id)); }
+    }
     // fstrim over every filesystem may take minutes; everything else returns in seconds.
     watchdog(1000);
     let reply = match read_request(MAX_STDIN_BYTES) {

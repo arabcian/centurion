@@ -114,6 +114,13 @@ Calibration and its records: `/var/lib/centurion/{signature.json,exposure.json,c
 `calibrating.json` names a live process, the hardware helpers (profile, firmware attributes,
 GPU WMI, Curve Optimizer, Intel undervolt) refuse writes from anyone but that calibration and
 the scene engine defers automatic switches (docs/AUTOTUNE.md, *Measurement conditions*).
+Health → Advanced → Testing: `/var/lib/centurion/testing-changes.json` (root-owned, 0644) holds the first
+original and the last written value of every setting changed there. It is written before the hardware, so after
+a hang it names what was being tried. A live PCIe or NVMe change is a 15-second trial: a detached root process
+(`sysadmin-config-helper --testing-trial-worker`, refused through pkexec) puts the previous value back unless
+`tune-helper {"op":"testing_keep"}` arrives. `testing_revert` and `testing_restore` (one setting or all) also take
+their values from that file only. None of the three asks for a password; all need the unlock PIN. A value changed
+by something else is never overwritten. A restart resets everything except the saved NVIDIA overrides.
 
 ## Supported machines
 
