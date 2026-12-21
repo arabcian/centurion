@@ -125,10 +125,7 @@ static QSettings guiSettings() {
 static QStringList collapsedToolGroups() {
     const auto settings = guiSettings();
     const QString key = QStringLiteral("health/catalog_collapsed_groups");
-    if (settings.contains(key)) return settings.value(key).toStringList();
-    QStringList ids;
-    for (const auto area : toolcatalog::areas()) ids << QString::number(int(area));
-    return ids;
+    return settings.value(key).toStringList();  // nothing stored: every group is expanded
 }
 
 static QString uptime(quint64 us) {
@@ -210,6 +207,8 @@ static QString pageAbout(const QString &key) {
 
 HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     sampler_ = new HealthSampler(this);
+    // Collapsed groups last only for the running session; a fresh start shows every group open.
+    guiSettings().remove(QStringLiteral("health/catalog_collapsed_groups"));
     // A single, searchable navigation tree replaces nested tab bars. All original
     // functional pages remain; tool commands stay lazy until their page is opened.
     auto *outer = new QVBoxLayout(this);
