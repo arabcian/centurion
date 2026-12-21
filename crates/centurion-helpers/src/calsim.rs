@@ -398,17 +398,22 @@ fn scenarios_are_well_formed() {
 /// "Seen" verdicts against the truth: the share of no-effect knobs called seen, and the share of
 /// knobs with a visible effect of >= 3 posterior sd (one value alone, one objective) called seen.
 #[derive(Debug)]
-struct SeenRates { false_seen: f64, detect: f64, old_false: f64, old_detect: f64 }
+struct SeenRates {
+    false_seen: f64, detect: f64, old_false: f64, old_detect: f64,
+    null_count: usize, strong_count: usize, unknown_null: usize, unknown_strong: usize,
+}
 
 fn seen_rates(sc: &Scenario, seeds: &[u64]) -> SeenRates {
     let nulls = sc.null_keys();
     let (mut f, mut old_f, mut fn_, mut d, mut old_d, mut dn) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    let (mut unknown_null, mut unknown_strong) = (0, 0);
     for &seed in seeds {
         let (_, ps, fits) = calibrate(sc, seed).expect("simulation calibration failed");
         let model = Model::new(ps.space.clone(), fits.clone(), [1.0; 4]).expect("simulation model failed");
         let j = Joint::new(None, Some(model), None, 1.0);
         for fct in &sc.factors {
-            let seen = f64::from(centurion_helpers::autotune::seen_in(&j, &fct.key));
+            let verdict = centurion_helpers::autotune::assess_seen(&j, &fct.key).verdict();
+            let seen = f64::from(verdict == Some(true));
             // Same fits, same posterior-defined strong cohort, same multiplicity.
             // Compare with the old posterior z without refitting or shifting truth.
             let (mut z, mut n) = (0.0f64, 0usize);
@@ -421,17 +426,25 @@ fn seen_rates(sc: &Scenario, seeds: &[u64]) -> SeenRates {
                 }
             }
             let old=f64::from(n>0 && z>=centurion_helpers::autotune::seen_enter_at(n,0.05)); // the old method at its own 5 %
-            if nulls.contains(&fct.key) { f += seen; old_f += old; fn_ += 1.0; continue; }
+            if nulls.contains(&fct.key) {
+                f += seen; old_f += old; fn_ += 1.0;
+                unknown_null += verdict.is_none() as usize;
+                continue;
+            }
             let strong = fct.values.iter().any(|v| {
                 let a = [(fct.key.clone(), v.clone())];
                 let truth = sc.visible(&a.to_vec());
                 (0..4).any(|o| j.eval_diff_obj(&a, &[], o).is_some_and(|(_, var)| var > 0.0 && truth[o].abs() >= 3.0 * var.sqrt()))
             });
-            if strong { d += seen; old_d += old; dn += 1.0; }
+            if strong {
+                d += seen; old_d += old; dn += 1.0;
+                unknown_strong += verdict.is_none() as usize;
+            }
         }
     }
     let frac=|x:f64,n:f64|if n>0.0{x/n}else{f64::NAN};
-    SeenRates{false_seen:frac(f,fn_),detect:frac(d,dn),old_false:frac(old_f,fn_),old_detect:frac(old_d,dn)}
+    SeenRates { false_seen: frac(f, fn_), detect: frac(d, dn), old_false: frac(old_f, fn_), old_detect: frac(old_d, dn),
+                null_count: fn_ as usize, strong_count: dn as usize, unknown_null, unknown_strong }
 }
 
 /// A3: retain the <=5% false-seen guard and the original strong-effect cohort.
@@ -448,6 +461,26 @@ fn seen_test_rates() {
         assert!(real.detect>=real.old_detect,"detection regressed: {real:?}");
         if let Some(target)=target{assert!(real.detect>=target,"{real:?}");}
     }
+}
+
+/// Independent from the development runs on machines 7, 19 and 43. Keep
+/// these machines and run seeds fixed before measuring the new rule.
+#[test]
+#[ignore]
+fn seen_independent_holdout() {
+    let holdout = [(71, [1011, 1012, 1013, 1014]), (113, [2011, 2012, 2013, 2014]), (181, [3011, 3012, 3013, 3014])];
+    let mut failed = Vec::new();
+    for (scenario, seeds) in holdout {
+        let noise = seen_rates(&Scenario::noise(scenario), &seeds);
+        let real = seen_rates(&Scenario::realistic(scenario), &seeds);
+        eprintln!("machine {scenario}: noise FPR {:.3} ({} null, {} unknown); realistic FPR {:.3} ({} null, {} unknown), detection {:.3} ({} strong, {} unknown)",
+                  noise.false_seen, noise.null_count, noise.unknown_null, real.false_seen, real.null_count,
+                  real.unknown_null, real.detect, real.strong_count, real.unknown_strong);
+        if !(noise.false_seen <= 0.05 && real.false_seen <= 0.05 && real.detect >= 0.90) {
+            failed.push(scenario);
+        }
+    }
+    assert!(failed.is_empty(), "independent seen acceptance failed on machines {failed:?}");
 }
 
 /// B2: row-wise leave-one-out against leave-one-session-out on a machine with large session

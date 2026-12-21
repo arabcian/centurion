@@ -1,5 +1,6 @@
 #include "autotunereport.h"
 
+#include <QCoreApplication>
 #include <QStringList>
 #include <cmath>
 #include <optional>
@@ -31,7 +32,10 @@ QString confidence(const QJsonObject &d) {
     if (!valid(g)) g = d.value(QStringLiteral("alone")).toArray();
     if (valid(g)) p << QStringLiteral("%1 ± %2").arg(g[0].toDouble(), 0, 'f', 3).arg(g[1].toDouble(), 0, 'f', 3).prepend(g[0].toDouble() >= 0 ? QStringLiteral("+") : QString());
     if (const double n = d.value(QStringLiteral("n")).toDouble(); std::isfinite(n) && n > 0 && std::trunc(n) == n) p << QStringLiteral("n %1").arg(n, 0, 'g', 3);
-    if (d.value(QStringLiteral("seen")).isBool() && !d.value(QStringLiteral("seen")).toBool()) p << QStringLiteral("unseen");
+    if (d.value(QStringLiteral("seen_unknown")).toBool())
+        p << QCoreApplication::translate("AutotuneReport", "Observability unknown");
+    else if (d.value(QStringLiteral("seen")).isBool() && !d.value(QStringLiteral("seen")).toBool())
+        p << QStringLiteral("unseen");
     return p.join(QStringLiteral(" · "));
 }
 

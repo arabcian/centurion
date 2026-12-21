@@ -29,6 +29,7 @@ int main(int argc, char **argv) {
     CHECK(confidence(d["blk.read_ahead_kb"]) == "+0.120 ± 0.040 · n 5");
     CHECK(confidence(d["cpu.epp_boost"]).isEmpty());
     CHECK(confidence(d["vm.swappiness"]) == "unseen");
+    CHECK(confidence(QJsonObject{{"seen_unknown", true}}) == "Observability unknown");
     CHECK(confidence(QJsonObject{{"alone", QJsonArray{-0.05, 0.01}}}) == "-0.050 ± 0.010");
     CHECK(confidence(QJsonObject{{"alone", QJsonArray{QJsonValue(), 0.01}}}).isEmpty());
     CHECK(confidence(QJsonObject{{"alone", QJsonArray{0.2, -0.01}}}).isEmpty());

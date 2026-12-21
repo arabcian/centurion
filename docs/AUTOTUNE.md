@@ -40,16 +40,19 @@ A rule's choice is prior knowledge (kernel documentation plus this machine's
 evidence); a calibration run is a measurement with a field of view. Two things
 keep a benchmark that cannot see a knob from voting on it:
 
-- **Seen or not.** A knob counts as *seen* when at least one of its values moves
+- **Benchmark observability.** A knob counts as *seen* when at least one of its values moves
   one of the objectives this goal weighs in the joint model by a Bonferroni-corrected z: with m
   such effects (values x weighted objectives), z ≥ Φ⁻¹(1 − α/(2m)), α = 0.03 (2.17 for one
   effect, 3.11 for a 4-value knob over 4 objectives; a fixed 2 sd gave noise 16 chances).
-  Judged per objective, not on the weighted utility: a measured trade-off - latency up,
-  throughput down - can sum to nothing and is still measured, not blindness. A knob seen
-  in the goal's previous run stays seen down to 0.3 below the threshold (hysteresis, so the
-  verdict does not flicker between runs; kept in `autotune-seen.json` beside the history).
-  On the historical B1 simulator (α = 0.05) this cut false "seen" among no-effect knobs from 7 % to 2 % for 2
-  points of detection. Only
+  Each objective is assessed separately. The score uses the fitted sampling variance
+  of the posterior mean conditional on a zero contrast, `V × (1 − V/P)`, where
+  `P` and `V` are the target contrast's prior and calibrated posterior variances.
+  The context mixture and the covariance within each phase enter both variances.
+  A contrast needs at least 25 % of its prior variance resolved. Weak modelled
+  contrasts still count toward the threshold, and the verdict is unknown when
+  they prevent a conclusion. Complete evidence can retain a previous seen verdict
+  up to 0.3 below the entry threshold, with matching method, target context and
+  weights in `autotune-seen.json`. Only
   then do measured effects replace the rule's estimates (in proportion to the
   evidence, as before). For a knob the benchmarks do not see, "measured: no
   effect" is the benchmark's blindness: the estimate stays. The same holds for the knobs a
@@ -1220,9 +1223,10 @@ Do not use the report to authorize writes.
   `{mean,sd,lo90,hi90}` using the actual model posterior variance and
   mean ± 1.64485362695 SD; null means no objective fit. These are neither
   observed FPS changes nor ABBA confidence intervals. `seen_z`,
-  `seen_threshold`, `seen_tests` and `seen` use the shrinkage-adjusted
+  `seen_threshold`, `seen_tests` and `seen` use the conditional contrast
   seen test for the phase at the reference, without goal-specific context
-  or historical hysteresis. Hard and soft unsafe flags are separate.
+  or historical hysteresis. A null verdict indicates incomplete evidence.
+  Hard and soft unsafe flags are separate.
   `effect_total` makes the per-phase 2,000 value display cap explicit.
 - `progress` in a report is descriptive for **historically observed model
   factors**, not proof of complete coverage of today's available settings.

@@ -47,15 +47,12 @@ pub const MARGIN: f64 = 0.03;
 /// calibration's memory brake stopped its load twice under it (`calib::Calibration::note_brake`). Half the
 /// largest field-stability charge: a warning sign under artificial pressure, not a crash.
 const SOFT_UNSAFE_COST: f64 = -0.25;
-/// The benchmarks "see" a knob when one of its effects (value x objective this goal weighs)
-/// clears a Bonferroni-corrected evidence z: Φ⁻¹(1 − SEEN_ALPHA / (2m)), m = values x weighted objectives - a
-/// 4-value knob has 16 chances to cross a fixed 2 sd by noise. Below it a measured "no effect" is
-/// the benchmark's blindness, not knowledge: the rule's estimate stays. 3 %, not 5 %: the shrinkage-adjusted
-/// z (`model::Joint::eval_seen_obj`) called up to 7 % of no-effect knobs seen at 5 % on the realistic simulation
-/// (docs/AT-A3_SEEN_TESHIS_2026-12-20_TR.md); 3 % keeps it under 5 % there and on a held-out machine.
+/// Family-wise entry threshold for the value × objective contrasts of one knob.
+/// Keep the existing 3 % level and count insufficient modelled contrasts in the family.
 const SEEN_ALPHA: f64 = 0.03;
-/// A knob seen last time stays seen down to SEEN_HYST below the threshold (no flicker between runs).
+/// A well-supported knob can retain a matching previous verdict just below the entry threshold.
 const SEEN_HYST: f64 = 0.3;
+const SEEN_METHOD: &str = "conditional_contrast_v1";
 /// Head start of a change in effect in the joint pass (`model::favour_incumbent`): it does not pay
 /// the margin again on every run.
 const INCUMBENT: f64 = MARGIN;
@@ -966,7 +963,7 @@ const MTHP: [(&str, u32); 7] = [("thp.mthp_16k", 16), ("thp.mthp_32k", 32), ("th
                                 ("thp.mthp_256k", 256), ("thp.mthp_512k", 512), ("thp.mthp_1m", 1024)];
 
 /// One rule outcome. `source`: how it was decided (structural, estimate, measured, joint,
-/// pinned, evidence, audit, retired); `seen`: whether the benchmarks can see the key (None: not modelled);
+/// pinned, evidence, audit, retired); `seen`: whether the benchmarks can see the key (None: no verdict);
 /// `alone` / `in_context`: joint-model gain [mean, sd] alone and next to the other choices;
 /// `n`: measurement evidence behind the value; `risk`: stability cost a rule priced in (<= 0).
 #[derive(Clone, Debug, PartialEq)]
@@ -991,8 +988,8 @@ struct Rules<'a> {
     /// The signature's joint model for this goal's weights (None: no design rows yet).
     joint: Option<model::Joint>,
     jkeys: BTreeSet<String>,
-    /// key -> (seen, largest z, threshold to enter).
-    seen: RefCell<BTreeMap<String, (bool, f64, f64)>>,
+    /// key -> (verdict, whether it was retained by hysteresis).
+    seen: RefCell<BTreeMap<String, (Option<bool>, bool)>>,
     /// Keys no rule knows, decided from the measurements alone (signature pass).
     measured_only: BTreeSet<&'static str>,
     /// Stability cost a rule gave a candidate, (key, value) -> risk (<= 0), relative to the
@@ -1013,7 +1010,7 @@ fn vstr(v: &Value) -> String { match v { Value::String(s) => s.clone(), x => x.t
 impl<'a> Rules<'a> {
     fn set(&mut self, key: &'static str, value: impl Into<Value>, why: impl Into<String>) {
         self.out.retain(|d| d.key != key);
-        let seen = self.jkeys.contains(key).then(|| self.seen(key));
+        let seen = self.seen_verdict(key);
         self.out.push(Decision { seen, ..Decision::new(key, value.into(), why.into(), self.src) });
     }
     /// Like `set`, but skipped when the live value already matches. Only for a preset meant for the
@@ -1028,12 +1025,14 @@ impl<'a> Rules<'a> {
     /// Whether the benchmarks can see `key` on this machine at all (see SEEN_ALPHA, SEEN_HYST). Keys
     /// the joint model does not hold (one-at-a-time records only) count as seen, as before.
     fn seen(&self, key: &str) -> bool {
+        !self.jkeys.contains(key) || self.seen_verdict(key) == Some(true)
+    }
+    fn seen_verdict(&self, key: &str) -> Option<bool> {
         if let Some(v) = self.seen.borrow().get(key) { return v.0; }
-        let Some(j) = self.joint.as_ref().filter(|_| self.jkeys.contains(key)) else { return true };
-        let (z, m) = seen_z(j, key);
-        let enter = seen_enter(m);
-        let v = m > 0 && seen_state(self.p.seen_prev.get(key).copied(), z, enter);
-        self.seen.borrow_mut().insert(key.to_owned(), (v, z, enter));
+        let j = self.joint.as_ref().filter(|_| self.jkeys.contains(key))?;
+        let assessment = assess_seen(j, key);
+        let v = assessment.with_previous(self.p.seen_prev.get(key).copied());
+        self.seen.borrow_mut().insert(key.to_owned(), (v, v == Some(true) && assessment.verdict() != v));
         v
     }
     /// How this goal combines the calibration phases (load share, storage weight).
@@ -1180,24 +1179,45 @@ impl<'a> Rules<'a> {
 
 fn round2(x: f64) -> f64 { (x * 100.0).round() / 100.0 }
 
-/// Largest shrinkage-adjusted evidence z of `key` over its values and the objectives this goal weighs,
-/// and how many such effects were tested. Judged per objective, not on the weighted utility: a knob
-/// that trades latency against throughput (or package power against clock) can sum to ~0 utility
-/// while every one of its effects is measured to a fraction of a percent - that is a measured
-/// trade-off, not blindness, and the measurements must replace the rule's estimates.
-pub fn seen_z(j: &model::Joint, key: &str) -> (f64, usize) {
-    let weighed: Vec<usize> = (0..4).filter(|o| (0..4).any(|w| j.model(w).is_some_and(|m| m.wts[*o] > 0.0))).collect();
-    let (mut z, mut m) = (0.0f64, 0usize);
+pub struct SeenAssessment {
+    pub z: Option<f64>,
+    pub tests: usize,
+    pub threshold: f64,
+    incomplete: bool,
+}
+
+impl SeenAssessment {
+    pub fn verdict(&self) -> Option<bool> { self.with_previous(None) }
+
+    fn with_previous(&self, previous: Option<bool>) -> Option<bool> {
+        let z = self.z?;
+        if z >= self.threshold { return Some(true); }
+        if self.incomplete { return None; }
+        Some(seen_state(previous, z, self.threshold))
+    }
+}
+
+/// Assess values separately on each weighted objective so a trade-off across
+/// objectives remains observable even if its net utility is zero.
+pub fn assess_seen(j: &model::Joint, key: &str) -> SeenAssessment {
+    let (mut z, mut tests, mut incomplete) = (None::<f64>, 0, false);
     for val in j.values(key) {
-        let a = [(key.to_owned(), val.clone())];
-        for &o in &weighed {
-            if let Some((mu, var)) = j.eval_seen_obj(&a, &[], o).filter(|(mu, v)| mu.is_finite() && v.is_finite() && *v > 0.0) {
-                m += 1;
-                z = z.max(mu.abs() / var.sqrt());
+        let alternative = (key.to_owned(), val);
+        for objective in 0..4 {
+            match j.seen_contrast(&alternative, objective) {
+                model::SeenContrast::Score(score) => {
+                    tests += 1;
+                    z = Some(z.map_or(score, |best| best.max(score)));
+                }
+                model::SeenContrast::Insufficient => {
+                    tests += 1;
+                    incomplete = true;
+                }
+                model::SeenContrast::Unmodelled => {}
             }
         }
     }
-    (z, m)
+    SeenAssessment { z, tests, threshold: seen_enter(tests), incomplete }
 }
 
 /// Bonferroni-corrected threshold for `m` tests: Φ⁻¹(1 − SEEN_ALPHA / (2m)) (Šidák's exact
@@ -1216,7 +1236,7 @@ pub fn seen_enter_at(m: usize, alpha: f64) -> f64 {
 fn seen_state(prev: Option<bool>, z: f64, enter: f64) -> bool { z >= if prev == Some(true) { enter - SEEN_HYST } else { enter } }
 
 /// Whether the benchmarks see `key` (no history).
-pub fn seen_in(j: &model::Joint, key: &str) -> bool { let (z, m) = seen_z(j, key); m > 0 && z >= seen_enter(m) }
+pub fn seen_in(j: &model::Joint, key: &str) -> bool { assess_seen(j, key).verdict() == Some(true) }
 
 /// Stability-objective cost of a value whose real price no calibration run can see (<= 0).
 ///
@@ -1319,11 +1339,13 @@ fn decide_full(goal: Goal, p: &Profile, w: Weights) -> Decided {
         r.notes.push("sched_ext active: fair-class scheduler tuning omitted.".into());
     }
     let mut notes = std::mem::take(&mut r.notes);
-    let seen: BTreeMap<String, bool> = r.seen.borrow().iter().map(|(k, v)| (k.clone(), v.0)).collect();
+    let seen: BTreeMap<String, Option<bool>> = r.seen.borrow().iter().map(|(k, v)| (k.clone(), v.0)).collect();
     if !seen.is_empty() {
-        let held = r.seen.borrow().values().filter(|v| v.0 && v.1 < v.2).count();
-        notes.push(format!("Seen: the benchmarks see {} of {} measured knob(s){}.", seen.values().filter(|v| **v).count(), seen.len(),
-                           if held > 0 { format!(", {held} only just (kept from the last run, below the threshold to enter)") } else { String::new() }));
+        let held = r.seen.borrow().values().filter(|v| v.1).count();
+        let unknown = seen.values().filter(|v| v.is_none()).count();
+        notes.push(format!("Seen: the benchmarks see {} of {} modelled knob(s){}; {unknown} unknown.",
+                           seen.values().filter(|v| **v == Some(true)).count(), seen.len(),
+                           if held > 0 { format!(" ({held} kept from the last matching run)") } else { String::new() }));
     }
     let constraints = enforce(&mut r.out, p);
     let share = r.blend();
@@ -2674,11 +2696,11 @@ pub fn autotune_req(goal: Goal, weights: &Value, opts: &Value) -> Value {
     p.live_profile = resolve_live_profile(&p.target_profile, crate::calctx::current_profile);
     let seen_path = crate::overview::state_dir().join("autotune-seen.json");
     let mut seen_all: Value = std::fs::read_to_string(&seen_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}));
-    if p.target_profile.is_none() {
-        p.seen_prev = seen_all[goal.key()].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_bool()?))).collect();
-    }
     let (w, notes) = effective_weights(goal, &p.evidence);
     let w = w.with_overrides(weights);
+    if p.target_profile.is_none() {
+        p.seen_prev = seen_history(&seen_all[goal.key()], &target_context(goal, &p), &w.to_json());
+    }
     let inputs_ms = total_started.elapsed().as_millis();
     let want_explore = mode != "fast" && opts["explore"] != false && p.calibration.as_ref().is_some_and(|c| !c.rows.is_empty());
     if report_progress {
@@ -2862,6 +2884,14 @@ fn history_last(path: &std::path::Path, goal: Goal) -> Option<Value> {
         .filter_map(|l| serde_json::from_str::<Value>(l).ok()).find(|v| v["goal"] == goal.key() && v["invalid"].is_null())
 }
 
+fn seen_history(saved: &Value, context: &Value, weights: &Value) -> BTreeMap<String, bool> {
+    if saved["method"] != SEEN_METHOD || saved["context"] != *context || saved["weights"] != *weights {
+        return BTreeMap::new();
+    }
+    saved["verdicts"].as_object().into_iter().flatten()
+        .filter_map(|(key, value)| Some((key.clone(), value.as_bool()?))).collect()
+}
+
 /// Stores a finished run. A run whose context changed while it decided (`valid` false) stays in the
 /// history for the audit trail, marked `"invalid": "context_changed"`, but it is never the previous run
 /// a later decision is compared with and it never updates the "seen" hysteresis.
@@ -2870,7 +2900,8 @@ fn persist_run(history: &std::path::Path, seen_path: &std::path::Path, goal: Goa
     if !valid { entry["invalid"] = json!("context_changed"); }
     history_push(history, &entry);
     if valid && seen.as_object().is_some_and(|m| !m.is_empty()) && seen_all.is_object() {
-        seen_all[goal.key()] = seen.clone();
+        seen_all[goal.key()] = json!({"method": SEEN_METHOD, "context": entry["context"],
+                                      "weights": entry["weights"], "verdicts": seen});
         // Replaced whole (tmp + rename), like the history: a torn write left a file that did not
         // parse, and every goal's hysteresis was lost with it.
         write_replace(seen_path, seen_all.to_string().as_bytes());
@@ -2945,7 +2976,7 @@ struct Decided {
     scores: Map<String, Value>,
     notes: Vec<String>,
     constraints: Vec<String>,
-    seen: BTreeMap<String, bool>,
+    seen: BTreeMap<String, Option<bool>>,
 }
 
 struct Explored {
@@ -3045,8 +3076,9 @@ fn explore_with(goal: Goal, p: &Profile, w: Weights, sensitivity: bool) -> (Deci
         let t0 = std::time::Instant::now();
         let source = template.lock().ok()?;
         let t1 = std::time::Instant::now();
-        let q = share(&source);
+        let mut q = share(&source);
         drop(source);
+        if i != main_index { q.seen_prev.clear(); }
         lock_wait.fetch_add((t1 - t0).as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
         clone_t.fetch_add(t1.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
         let d = decide_full(goal, &q, unique[i]);
@@ -3109,6 +3141,7 @@ fn assemble(goal: Goal, p: &Profile, w: Weights, Decided { decisions, scores, no
             Ok(v) => {
                 let jv = match t.kind { tune::Kind::Int { .. } => v.parse::<i64>().map(Value::from).unwrap_or(Value::String(v)), _ => Value::String(v) };
                 structured.push(json!({"key": d.key, "value": jv.clone(), "source": d.source, "seen": d.seen,
+                                       "seen_unknown": seen.get(d.key).is_some_and(|verdict| verdict.is_none()),
                                        "alone": d.alone, "in_context": d.in_context, "n": d.n.map(round2), "risk": round2(d.risk)}));
                 values.insert(d.key.to_owned(), jv);
                 why.insert(d.key.to_owned(), Value::String(d.why));
@@ -3627,6 +3660,19 @@ mod tests {
     }
 
     #[test]
+    fn incomplete_seen_evidence_cannot_keep_a_previous_verdict() {
+        let mut assessment = SeenAssessment { z: Some(2.8), tests: 4, threshold: 3.0, incomplete: true };
+        assert_eq!(assessment.with_previous(Some(true)), None);
+        assert_eq!(assessment.verdict(), None);
+        assessment.incomplete = false;
+        assert_eq!(assessment.with_previous(Some(true)), Some(true));
+        assert_eq!(assessment.verdict(), Some(false));
+        assessment.incomplete = true;
+        assessment.z = Some(3.2);
+        assert_eq!(assessment.verdict(), Some(true), "one clear effect establishes observability");
+    }
+
+    #[test]
     fn project_c_is_detected_from_a_fake_proc_tree() {
         let root = std::env::temp_dir().join(format!("centurion-pc-{}", std::process::id()));
         std::fs::create_dir_all(root.join("proc/sys/kernel")).unwrap();
@@ -4089,7 +4135,7 @@ mod tests {
         let key = "vm.page_lock_unfairness";
         let p = gaining_signature(&[(key, "5", "3"), ("vm.swappiness", "60", "150")], 0.0);
         let Decided { seen, .. } = decide_full(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
-        assert_eq!(seen.get(key), Some(&false));
+        assert!(seen.get(key).is_some_and(|verdict| *verdict != Some(true)));
     }
 
     #[test]
@@ -4338,7 +4384,7 @@ mod tests {
         cal.put_session(calib::Phase::Load, 1, rows);
         for f in &facs { cal.refs.insert(f.key.clone(), f.reference.clone()); }
         let joint = cal.joint([1.0; 4], calib::Blend { load: 0.5, io: 1.0 }).unwrap();
-        assert_eq!(seen_z(&joint, "vm.swappiness").1, 1, "only latency has observations");
+        assert_eq!(assess_seen(&joint, "vm.swappiness").tests, 1, "only latency has observations");
         p.calibration = Some(cal);
         let (d, _, notes) = decide_weighted(Goal::Gaming, &p, Weights::for_goal(Goal::Gaming));
         assert_eq!((get(&d, "vm.swappiness").map(vstr), get(&d, "vm.page_cluster").map(vstr)), (Some("100".into()), Some("1".into())), "synergy kept: {d:?}");
@@ -4581,6 +4627,18 @@ mod perf_bench {
 mod persist_tests {
     use super::*;
 
+    #[test]
+    fn seen_history_requires_the_same_method_context_and_weights() {
+        let context = json!({"profile": "quiet", "power": "ac"});
+        let weights = Weights::for_goal(Goal::Gaming).to_json();
+        let saved = json!({"method": SEEN_METHOD, "context": context, "weights": weights,
+                           "verdicts": {"seen": true, "unknown": null}});
+        assert_eq!(seen_history(&saved, &context, &weights), BTreeMap::from([("seen".to_owned(), true)]));
+        assert!(seen_history(&saved, &json!({"profile": "custom"}), &weights).is_empty());
+        assert!(seen_history(&saved, &context, &Weights::for_goal(Goal::Desktop).to_json()).is_empty());
+        assert!(seen_history(&json!({"seen": true}), &context, &weights).is_empty());
+    }
+
     /// Review 98a6bee, finding 19: started under profile A, finished under B.
     #[test]
     fn a_run_whose_context_changed_does_not_feed_the_next_decision() {
@@ -4597,14 +4655,14 @@ mod persist_tests {
         // The profile changed during the decision: audit line only.
         persist_run(&hist, &seen_path, Goal::Gaming, entry(2), &json!({"k": false}), &mut seen_all, false);
         assert_eq!(std::fs::read_to_string(&seen_path).unwrap(), seen_before);
-        assert_eq!(seen_all[Goal::Gaming.key()]["k"], true);
+        assert_eq!(seen_all[Goal::Gaming.key()]["verdicts"]["k"], true);
         assert_eq!(history_last(&hist, Goal::Gaming).unwrap()["t"], 1);
         let text = std::fs::read_to_string(&hist).unwrap();
         assert!(text.lines().any(|l| l.contains("\"invalid\":\"context_changed\"")));
         // The next steady run is compared with the last valid one and recorded.
         persist_run(&hist, &seen_path, Goal::Gaming, entry(3), &json!({"k": false}), &mut seen_all, true);
         assert_eq!(history_last(&hist, Goal::Gaming).unwrap()["t"], 3);
-        assert_eq!(seen_all[Goal::Gaming.key()]["k"], false);
+        assert_eq!(seen_all[Goal::Gaming.key()]["verdicts"]["k"], false);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

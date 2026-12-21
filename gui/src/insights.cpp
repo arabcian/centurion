@@ -85,7 +85,7 @@ QStringList confidence(const QJsonObject &report) {
         if (ci.size() == 2) e.uncertainty = std::abs(ci.at(1).toDouble());
         const QString source = d.value("source").toString();
         const bool noSamples = d.value("n").toDouble() <= 0;
-        e.unknown = (d.value("seen").isBool() && !d.value("seen").toBool()) ||
+        e.unknown = d.value("seen_unknown").toBool() || (d.value("seen").isBool() && !d.value("seen").toBool()) ||
                     (noSamples && (source == "estimate" || source == "joint" || source == "measured"));
         e.recommendation = e.unknown ? Insights::tr("PRIORITY: validate in this workload")
               : (ci.size() == 2 && e.uncertainty > std::abs(ci.at(0).toDouble())

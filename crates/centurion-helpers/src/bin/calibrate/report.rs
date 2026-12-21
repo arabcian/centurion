@@ -90,7 +90,7 @@ fn phase_report(c: &Calibration, ph: Phase) -> Value {
                "variance_scale":finite(f.var_scale),"sd_multiplier":finite(f.var_scale.sqrt())}))).collect();
     result["model"] = json!({"rows":pf.set.nrows(),"order":m.space.order,"objectives":fits,
                             "reference_context":"phase_reference", "interval":"posterior_90", "units":"model_log_ratio"});
-    // Apply the same shrinkage-adjusted seen test as autotune, to this single
+    // Apply the same conditional contrast test as autotune, to this single
     // phase at its reference context. No goal or historical hysteresis is implied.
     let mut joint = Joint::new(None, None, None, 0.5);
     match ph {
@@ -102,8 +102,7 @@ fn phase_report(c: &Calibration, ph: Phase) -> Value {
     let mut effects = Vec::new();
     let mut total = 0usize;
     for f in &factors {
-        let (z, tests) = centurion_helpers::autotune::seen_z(&joint, &f.key);
-        let threshold = centurion_helpers::autotune::seen_enter(tests);
+        let seen = centurion_helpers::autotune::assess_seen(&joint, &f.key);
         for val in &f.values {
             let Some(p) = m.space.parse(&[(f.key.clone(), val.clone())], true) else {
                 continue;
@@ -122,8 +121,9 @@ fn phase_report(c: &Calibration, ph: Phase) -> Value {
                 })
                 .collect();
             effects.push(json!({"key":f.key,"reference":f.reference,"value":val,"objectives":objectives,
-                "seen":(tests>0).then_some(z>=threshold),"seen_z":(tests>0).then(||finite(z)).flatten(),"seen_tests":tests,
-                "seen_threshold":(tests>0).then_some(threshold),"unsafe":c.unsafe_cfg(&[(f.key.clone(),val.clone())]),"soft_unsafe":c.soft_unsafe_cfg(&[(f.key.clone(),val.clone())])}));
+                "seen":seen.verdict(),"seen_z":seen.z,"seen_tests":seen.tests,
+                "seen_threshold":(seen.tests>0).then_some(seen.threshold),
+                "unsafe":c.unsafe_cfg(&[(f.key.clone(),val.clone())]),"soft_unsafe":c.soft_unsafe_cfg(&[(f.key.clone(),val.clone())])}));
         }
     }
     result["effects"] = json!(effects);

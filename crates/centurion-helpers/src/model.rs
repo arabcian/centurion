@@ -1548,6 +1548,30 @@ pub struct Joint { pub idle: Option<Model>, pub load: Option<Model>, pub io: Opt
 /// A measurement-context pseudo-knob (never a decision).
 pub fn is_ctx(key: &str) -> bool { key.starts_with("ctx.") }
 
+/// A contrast may have no fitted objective, or a fit with too little information for a verdict.
+pub(crate) enum SeenContrast {
+    Unmodelled,
+    Insufficient,
+    Score(f64),
+}
+
+/// Under a fixed Gaussian fit, the sampling variance of the posterior mean
+/// conditional on the true contrast being zero is V * (1 - V/P),
+/// where P is the contrast prior variance and V its posterior variance.
+fn seen_contrast(mean: f64, prior: f64, posterior: f64) -> SeenContrast {
+    if prior == 0.0 && posterior == 0.0 && mean == 0.0 { return SeenContrast::Unmodelled; }
+    if !mean.is_finite() || !prior.is_finite() || !posterior.is_finite()
+        || prior <= 0.0 || posterior <= 0.0 {
+        return SeenContrast::Insufficient;
+    }
+    let information = 1.0 - posterior / prior;
+    // Require at least a quarter of the prior contrast variance to be resolved.
+    // This also caps the correction to the posterior z at 2x.
+    if information < 0.25 { return SeenContrast::Insufficient; }
+    let score = mean.abs() / (posterior * information).sqrt();
+    if score.is_finite() { SeenContrast::Score(score) } else { SeenContrast::Insufficient }
+}
+
 impl Joint {
     pub fn new(idle: Option<Model>, load: Option<Model>, io: Option<Model>, share: f64) -> Joint {
         Joint { idle, load, io, dev: None, share, ctxs: Vec::new() }
@@ -1640,6 +1664,28 @@ impl Joint {
         }
         any.then_some((mu, var))
     }
+
+    /// Evidence for one target-context contrast on one objective. Build the
+    /// functional first so correlated terms within a phase are evaluated together.
+    /// Aggregate the phase variances using the same independent-phase model as
+    /// predictions before correcting for shrinkage of the combined contrast.
+    pub(crate) fn seen_contrast(&self, alternative: &(String, String), objective: usize) -> SeenContrast {
+        let (mut mean, mut prior, mut posterior) = (0.0, 0.0, 0.0);
+        for phase in 0..4 {
+            let Some(model) = self.model(phase) else { continue };
+            if model.wts[objective] <= 0.0 { continue; }
+            let Some(fit) = model.fits[objective].as_deref() else { continue };
+            let Some(index) = model.space.fidx(&alternative.0) else { continue };
+            if !model.space.factors[index].values.contains(&alternative.1) { continue; }
+            // feats is already relative to the reference in each target context.
+            let f = self.feats(std::slice::from_ref(alternative), phase);
+            mean += fit.mean(&f);
+            prior += fit.prior(&f, &f) * fit.var_scale;
+            posterior += fit.var(&f);
+        }
+        seen_contrast(mean, prior, posterior)
+    }
+
     /// Evidence-only contrast with bounded correction for shrinkage. Under the
     /// Gaussian model posterior precision = prior precision + data precision.
     /// For a scalar contrast the likelihood estimate is mu/information, with
@@ -2117,6 +2163,17 @@ pub fn initial_design(factors: &[Factor], n: usize, rng: &mut Rng) -> Vec<Cfg> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seen_contrast_requires_information_and_keeps_the_calibrated_scale() {
+        assert!(matches!(seen_contrast(0.0, 0.0, 0.0), SeenContrast::Unmodelled));
+        assert!(matches!(seen_contrast(1.0, 4.0, 3.5), SeenContrast::Insufficient));
+        assert!(matches!(seen_contrast(1.0, 4.0, f64::NAN), SeenContrast::Insufficient));
+        let SeenContrast::Score(score) = seen_contrast(3.0, 4.0, 3.0) else { panic!("enough information") };
+        let SeenContrast::Score(wide) = seen_contrast(3.0, 16.0, 12.0) else { panic!("same information") };
+        assert!((score - 3.0 / 0.75_f64.sqrt()).abs() < 1e-12);
+        assert!((wide - score / 2.0).abs() < 1e-12);
+    }
 
     #[test]
     fn optimism_requires_independent_consistent_errors_and_is_bounded() {

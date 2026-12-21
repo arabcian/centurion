@@ -42976,6 +42976,13 @@ Now: %2</source>
         <message><source>All selected targets are managed by firmware in Custom.</source><translation>Seçilen hedeflerin tümünü Özel (Custom) modda sistem yazılımı yönetir.</translation></message>
     </context>
     <context>
+        <name>AutotuneReport</name>
+        <message>
+            <source>Observability unknown</source>
+            <translation>Ölçülebilirlik bilinmiyor</translation>
+        </message>
+    </context>
+    <context>
         <name>CalibrationReportPage</name>
         <message><source>%1 · session %2 · median %3 ± %4</source><translation>%1 · oturum %2 · medyan %3 ± %4</translation></message>
         <message><source>%1 · session %2 · noise %3%</source><translation>%1 · oturum %2 · gürültü %3%</translation></message>

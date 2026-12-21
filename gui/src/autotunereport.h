@@ -11,7 +11,7 @@ namespace autotunereport {
 QHash<QString, QJsonObject> decisionsByKey(const QJsonObject &report);
 // "Rule", "Estimate", "Measured", "Joint", "Pinned", "Evidence", "Audit", "Retired".
 QString badge(const QString &source);
-// "+0.120 ± 0.040" (in context, else alone), "n 5" and "unseen" when the benchmarks cannot see it.
+// Gain with uncertainty, evidence count and observability when the report provides them.
 QString confidence(const QJsonObject &decision);
 // key -> "was 512 (new data)" for the keys that changed since the last run ("diff_vs_last").
 QHash<QString, QString> changedSinceLast(const QJsonObject &report);
