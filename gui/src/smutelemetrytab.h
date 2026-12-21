@@ -62,6 +62,7 @@ private:
         int decimals;
     };
 
+    void build();
     bool viewed() const;
     void updateStream();
     void startStream();
@@ -93,6 +94,7 @@ private:
     QPushButton *retry_, *rawRetry_;
     QTimer *freshness_;
     QProcess *stream_ = nullptr;
+    bool built_ = false;
     bool closing_ = false;
     bool renew_ = false;
     QJsonObject lastSample_;

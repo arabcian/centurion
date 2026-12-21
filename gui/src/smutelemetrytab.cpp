@@ -265,6 +265,23 @@ QLabel *mutedLabel(const QString &text) {
 SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
     setObjectName(QStringLiteral("smuTelemetry"));
     theme::setLiveSheet(this, smuSheet);
+    // The raw table is a separate page; see rawView().
+    rawView_ = new QWidget(this);
+    rawView_->hide();
+    rawView_->setObjectName(QStringLiteral("smuTelemetry"));
+    theme::setLiveSheet(rawView_, smuSheet);
+    rawView_->installEventFilter(this);
+    freshness_ = new QTimer(this);
+    freshness_->setSingleShot(true);
+    freshness_->setInterval(3500);
+    connect(freshness_, &QTimer::timeout, this, [this] { showStatus(tr("No new SMU sample received.")); });
+}
+
+// The pages' widgets are made when one of them is first shown: a monitor nobody opens costs nothing at
+// start-up (about a fifth of the window's styling work).
+void SmuTelemetryTab::build() {
+    if (built_) return;
+    built_ = true;
 
     auto *root = new QVBoxLayout(this);
     root->setContentsMargins(gap, 6, gap, 6);
@@ -558,11 +575,6 @@ SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
     }
 
     // The raw table is a separate page; see rawView().
-    rawView_ = new QWidget(this);
-    rawView_->hide();
-    rawView_->setObjectName(QStringLiteral("smuTelemetry"));
-    theme::setLiveSheet(rawView_, smuSheet);
-    rawView_->installEventFilter(this);
     auto *rawLayout = new QVBoxLayout(rawView_);
     rawLayout->setContentsMargins(gap, 6, gap, 6);
     rawLayout->setSpacing(gap);
@@ -609,18 +621,16 @@ SmuTelemetryTab::SmuTelemetryTab(QWidget *parent) : QWidget(parent) {
         for (auto *frame : groups_[id].cards) widest = std::max(widest, frame->minimumSizeHint().width());
     content->setMinimumWidth(widest);
 
-    freshness_ = new QTimer(this);
-    freshness_->setSingleShot(true);
-    freshness_->setInterval(3500);
-    connect(freshness_, &QTimer::timeout, this, [this] { showStatus(tr("No new SMU sample received.")); });
     updateGroups();
     showStatus(tr("Waiting for an SMU sample…"));
 }
+
 SmuTelemetryTab::~SmuTelemetryTab() { stopStream(); }
 
 bool SmuTelemetryTab::viewed() const { return isVisible() || rawView_->isVisible(); }
 
 void SmuTelemetryTab::showEvent(QShowEvent *event) {
+    build();
     QWidget::showEvent(event);
     QTimer::singleShot(0, this, &SmuTelemetryTab::updateStream);
 }
@@ -633,12 +643,13 @@ void SmuTelemetryTab::hideEvent(QHideEvent *event) {
 bool SmuTelemetryTab::eventFilter(QObject *watched, QEvent *event) {
     if (watched == rawView_) {
         if (event->type() == QEvent::Show) {
+            build();
             reflowRaw();
             renderRaw();
         }
         if (event->type() == QEvent::Show || event->type() == QEvent::Hide)
             QTimer::singleShot(0, this, &SmuTelemetryTab::updateStream);
-        if (event->type() == QEvent::Resize) reflowRaw();
+        if (event->type() == QEvent::Resize && built_) reflowRaw();
     }
     return QWidget::eventFilter(watched, event);
 }
@@ -646,6 +657,7 @@ bool SmuTelemetryTab::eventFilter(QObject *watched, QEvent *event) {
 // Switching between the two pages hides one and shows the other; deciding
 // after both events keeps the stream running across the switch.
 void SmuTelemetryTab::updateStream() {
+    if (!built_) return;  // neither page has been shown yet
     if (viewed()) {
         if (closing_) showStatus(tr("Waiting for an SMU sample…"));
         startStream();
@@ -657,7 +669,7 @@ void SmuTelemetryTab::updateStream() {
 
 void SmuTelemetryTab::resizeEvent(QResizeEvent *event) {
     QWidget::resizeEvent(event);
-    reflow();
+    if (built_) reflow();  // a resize before the first show comes before build()
 }
 
 void SmuTelemetryTab::reflow() {
