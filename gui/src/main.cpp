@@ -11,6 +11,7 @@
 // raises the running one, without it exits quietly; if the lock cannot be
 // taken for any other reason the program refuses to start.
 #include "operationevents.h"
+#include "perfprobe.h"
 #include "consolelog.h"
 #include "combopopupdefer.h"
 #include "dbusapi.h"
@@ -355,6 +356,7 @@ protected:
 };
 
 int main(int argc, char **argv) {
+    perfprobe::mark("main");
     // The unlocked window holds the PIN grant (unlock.rs): other programs of the same user must not attach to it
     // (ptrace) or read its memory, and no core dump may keep what was typed.
     ::prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
@@ -399,6 +401,7 @@ int main(int argc, char **argv) {
     if (argc == 3 && std::strcmp(argv[1], "--vf-clock-probe") == 0)
         return vfprobe::run(argv[2]);
     QApplication app(argc, argv);
+    perfprobe::mark("qapp");
     app.setApplicationName("Centurion");
     app.setApplicationVersion(CENTURION_VERSION);
     consolelog::installMessageHandler();  // Health → Console shows the messages too; they still reach the terminal
@@ -479,6 +482,7 @@ int main(int argc, char **argv) {
 
     theme::applyBase(app);
     MainWindow win;
+    perfprobe::mark("window_built");
     installQuitSignals(app, win);
     theme::applySheet(app);  // after the build: see theme.h
     if (!qEnvironmentVariableIsSet("CENTURION_PGO_TRAIN") && !sysinfo::knownModel()) warnUnknownModel();
@@ -491,6 +495,8 @@ int main(int argc, char **argv) {
     // showing the icon and enabling hide-on-close depend on the panel.
     installTray(&win, new Tray(&win));
     instanceWindow = &win;
+    perfprobe::mark("tray_ready");
+    perfprobe::watchWindow(&win);
     if (withWindow || raisePending) win.show();
 
     if (auto *t = win.findChild<QTabWidget *>(); t && qEnvironmentVariableIsSet("CENTURION_TAB"))

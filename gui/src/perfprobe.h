@@ -1,0 +1,133 @@
+#pragma once
+// Dev aid for tools/perf-measure.sh. Does nothing unless CENTURION_PERF_LOG names a file:
+// then startup marks, programs started and (with CENTURION_PERF_TABS=1) tab switch times are
+// appended to it as tab-separated lines. Times are CLOCK_REALTIME nanoseconds, so the script
+// can subtract the moment it launched the process; rss and pss are in KiB (-1: not read).
+#include <QString>
+#ifdef QT_WIDGETS_LIB  // the window parts below; consolelog.cpp is also built into Qt Core-only programs
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QEvent>
+#include <QStackedWidget>
+#include <QTabWidget>
+#include <QTimer>
+#include <QWidget>
+#endif
+#include <cstdio>
+#include <cstdlib>
+#include <ctime>
+#include <unistd.h>
+
+namespace perfprobe {
+
+inline std::FILE *out() {
+    static std::FILE *f = [] {
+        const char *p = std::getenv("CENTURION_PERF_LOG");
+        return p && *p ? std::fopen(p, "ae") : nullptr;
+    }();
+    return f;
+}
+
+inline long long nowNs() {
+    timespec ts{};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+inline long rssKb() {
+    long pages = 0, resident = 0;
+    if (std::FILE *f = std::fopen("/proc/self/statm", "re")) {
+        if (std::fscanf(f, "%ld %ld", &pages, &resident) != 2) resident = 0;
+        std::fclose(f);
+    }
+    return resident * (sysconf(_SC_PAGESIZE) / 1024);
+}
+
+// Proportional set size in KiB. Read here because the process is not dumpable (main.cpp), so
+// other programs of the same user cannot read its smaps.
+inline long pssKb() {
+    long kb = 0;
+    if (std::FILE *f = std::fopen("/proc/self/smaps_rollup", "re")) {
+        char line[256];
+        while (std::fgets(line, sizeof line, f))
+            if (std::sscanf(line, "Pss: %ld kB", &kb) == 1) break;
+        std::fclose(f);
+    }
+    return kb;
+}
+
+// pss costs a walk of the page tables, so only the marks after startup ask for it.
+inline void mark(const char *name, bool withPss = false) {
+    if (std::FILE *f = out()) {
+        std::fprintf(f, "mark\t%s\t%lld\t%ld\t%ld\n", name, nowNs(), rssKb(), withPss ? pssKb() : -1L);
+        std::fflush(f);
+    }
+}
+
+inline void exec(const QString &program) {
+    if (std::FILE *f = out()) { std::fprintf(f, "exec\t%s\t%lld\n", qPrintable(program), nowNs()); std::fflush(f); }
+}
+
+#ifdef QT_WIDGETS_LIB
+
+// "Health/Monitor" for a page inside nested tab widgets.
+inline QString tabPath(QTabWidget *t, int i) {
+    QString path = t->tabText(i).remove(QLatin1Char('&'));
+    for (QWidget *w = t; w && w->parentWidget(); w = w->parentWidget()) {
+        auto *stack = qobject_cast<QStackedWidget *>(w->parentWidget());
+        auto *outer = stack ? qobject_cast<QTabWidget *>(stack->parentWidget()) : nullptr;
+        if (outer) path.prepend(outer->tabText(outer->indexOf(w)).remove(QLatin1Char('&')) + QLatin1Char('/'));
+    }
+    return path;
+}
+
+// Walks every tab twice (first visit builds lazy pages, the second is a plain switch) and logs
+// how long each switch took until it was painted. Returns to the first tab, then marks walk_done.
+inline void walkTabs(QWidget *win) {
+    if (!out()) return;
+    for (int round = 1; round <= 2; ++round)
+        for (QTabWidget *t : win->findChildren<QTabWidget *>())
+            for (int i = 0; i < t->count(); ++i) {
+                QElapsedTimer clock;
+                clock.start();
+                t->setCurrentIndex(i);
+                QCoreApplication::processEvents();
+                (void)win->grab();
+                std::fprintf(out(), "tab\t%d\t%s\t%.2f\t%ld\n", round, qPrintable(tabPath(t, i)),
+                             double(clock.nsecsElapsed()) / 1e6, rssKb());
+            }
+    for (QTabWidget *t : win->findChildren<QTabWidget *>()) t->setCurrentIndex(0);
+    QCoreApplication::processEvents();
+    mark("walk_done", true);
+}
+
+// Marks the window's first paint and the moment the event loop is idle after it. With
+// CENTURION_PERF_TABS set, walks the tabs 3 s later.
+class FirstPaint : public QObject {
+public:
+    explicit FirstPaint(QWidget *win) : QObject(win), win_(win) { win->installEventFilter(this); }
+    bool eventFilter(QObject *, QEvent *e) override {
+        if (e->type() != QEvent::Paint) return false;
+        win_->removeEventFilter(this);
+        mark("first_paint");
+        QWidget *win = win_;
+        QTimer::singleShot(0, win, [win] {
+            mark("first_idle", true);
+            if (std::getenv("CENTURION_PERF_TABS")) QTimer::singleShot(3000, win, [win] { walkTabs(win); });
+        });
+        return false;
+    }
+private:
+    QWidget *win_;
+};
+
+// Also marks the memory when the program quits (the script ends each run with SIGTERM).
+inline void watchWindow(QWidget *win) {
+    if (!out()) return;
+    new FirstPaint(win);
+    QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] { mark("quit", true); });
+}
+
+#endif
+
+}  // namespace perfprobe

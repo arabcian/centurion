@@ -1,4 +1,5 @@
 #include "consolelog.h"
+#include "perfprobe.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -113,6 +114,7 @@ void head(QProcess *p, Watch &w) {
     if (w.headed) return;
     w.headed = true;
     w.tag = QStringLiteral("#%1 %2").arg(++programs).arg(shortName(p->program(), p->arguments()));
+    perfprobe::exec(shortName(p->program(), p->arguments()));
     w.clock.start();
     append(Kind::Command, w.tag, commandLine(p->program(), p->arguments()));
     for (const QByteArray &line : w.input.trimmed().split('\n'))

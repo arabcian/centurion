@@ -121,7 +121,7 @@ set(CENTURION_GUI_SOURCES
     src/distroprofile.cpp src/distroprofile.h
     src/eventinfo.cpp    src/eventinfo.h
     src/klogpage.cpp     src/klogpage.h
-    src/consolelog.cpp   src/consolelog.h
+    src/consolelog.cpp   src/consolelog.h src/perfprobe.h
     src/consolepage.cpp  src/consolepage.h
     src/klogview.cpp     src/klogview.h
     src/notifyprefs.cpp  src/notifyprefs.h
