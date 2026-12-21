@@ -4237,12 +4237,12 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     {
         QStringList w;
         const QJsonObject wo = d.value(QStringLiteral("weights")).toObject();
-        for (const char *k : WEIGHT_KEYS) w << QStringLiteral("%1 %2").arg(QLatin1String(k)).arg(wo.value(k).toDouble(), 0, 'f', 2);
+        for (const char *k : WEIGHT_KEYS) w << QStringLiteral("%1 %2").arg(autotunereport::objectiveName(QLatin1String(k))).arg(wo.value(k).toDouble(), 0, 'f', 2);
         QStringList extra;
-        for (const auto &c : d.value(QStringLiteral("constraints")).toArray()) extra << QStringLiteral("constraint: ") + c.toString();
+        for (const auto &c : d.value(QStringLiteral("constraints")).toArray()) extra << tr("constraint: %1").arg(c.toString());
         for (const auto &i : d.value(QStringLiteral("live_issues")).toArray()) {
             const QJsonObject o = i.toObject();
-            extra << QStringLiteral("live %1: %2").arg(o.value("key").toString(), o.value("message").toString());
+            extra << tr("live %1: %2").arg(o.value("key").toString(), o.value("message").toString());
         }
         auto *wl = new QLabel(QCoreApplication::translate("OptimizeTab", "<b>Weights</b>&nbsp; %1%2").arg(w.join(QStringLiteral(" · ")).toHtmlEscaped(),
             extra.isEmpty() ? QString() : QStringLiteral("<br>") + extra.join(QStringLiteral("<br>")).toHtmlEscaped()));
@@ -4255,7 +4255,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             QStringList nl;
             for (const auto &n : notes) nl << n.toString().toHtmlEscaped();
             auto *btn = new QToolButton;
-            btn->setText(QStringLiteral("Notes / Evidence (%1)").arg(notes.size()));
+            btn->setText(tr("Notes / Evidence (%1)").arg(notes.size()));
             btn->setCheckable(true);
             btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
             btn->setArrowType(Qt::RightArrow);
@@ -4290,8 +4290,8 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
     filters->addWidget(search, 1);
     v->addLayout(filters);
     auto *table = new QTableWidget(0, rich ? 6 : 4);
-    if (rich) table->setHorizontalHeaderLabels({QStringLiteral("Group"), QStringLiteral("Setting"), QStringLiteral("Value"), QStringLiteral("Source"), QStringLiteral("Confidence"), QStringLiteral("Why (for this machine)")});
-    else table->setHorizontalHeaderLabels({QStringLiteral("Group"), QStringLiteral("Setting"), QStringLiteral("Value"), QStringLiteral("Why (for this machine)")});
+    if (rich) table->setHorizontalHeaderLabels({tr("Group"), tr("Setting"), tr("Value"), tr("Source"), tr("Confidence"), tr("Why (for this machine)")});
+    else table->setHorizontalHeaderLabels({tr("Group"), tr("Setting"), tr("Value"), tr("Why (for this machine)")});
     table->verticalHeader()->hide();
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionMode(exploreOnly ? QAbstractItemView::SingleSelection : QAbstractItemView::ExtendedSelection);
@@ -4322,7 +4322,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         auto *k = new QTableWidgetItem(autotunereport::confidence(o));
         const QJsonArray traceArr = scores.value(key).toArray();
         const QString trace = autotunereport::scoreTrace(traceArr);
-        QString tip = trace.isEmpty() ? reason : QStringLiteral("Scores (value → U): ") + trace;
+        QString tip = trace.isEmpty() ? reason : tr("Scores (value → U): %1").arg(trace);
         // One row per candidate: what it does to latency, throughput and power (before weighting).
         for (const auto &cv : traceArr) {
             const QJsonObject co = cv.toObject();
@@ -4336,11 +4336,11 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             const QString by = autotunereport::decidingObjective(traceArr, reportWeights, nowWeights);
             if (w >= 0 && !by.isEmpty()) {
                 const QJsonValue v = traceArr.at(w).toObject().value(QStringLiteral("value"));
-                tip += QStringLiteral("\nWith your current weights: %1 would win (decided by the %2 weight).")
-                           .arg(v.isString() ? v.toString() : QString::number(v.toDouble(), 'g', 12), by);
+                tip += QLatin1Char('\n') + tr("With your current weights: %1 would win (decided by the %2 weight).")
+                           .arg(v.isString() ? v.toString() : QString::number(v.toDouble(), 'g', 12), autotunereport::objectiveName(by));
             }
         }
-        for (auto *it : {s, k}) it->setToolTip(tip);
+        for (auto *it : {s, k}) { it->setToolTip(tip); it->setData(Qt::UserRole, !trace.isEmpty()); }
         table->setItem(r, 3, s); table->setItem(r, 4, k); table->setItem(r, 5, e);
     };
     int changing = 0;
@@ -4354,15 +4354,15 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             changing += ch;
             const QString was = since.value(r.key);
             add(r.key, r.group, r.label, shown + (!known ? tr(" (live unverified)") : ch ? QString() : QStringLiteral("  (=)")) + (was.isEmpty() ? QString() : QStringLiteral("  ↻")),
-                was.isEmpty() ? why.value(r.key).toString() : QStringLiteral("Changed since the last autotune: %1. %2").arg(was, why.value(r.key).toString()), ch);
+                was.isEmpty() ? why.value(r.key).toString() : tr("Changed since the last autotune: %1. %2").arg(was, why.value(r.key).toString()), ch);
         }
     }
     const QJsonObject run = preset.value("run").toObject();
     if (why.contains("run"))
-        add(QStringLiteral("run"), QStringLiteral("Launch"), QStringLiteral("Game launch boost"),
+        add(QStringLiteral("run"), tr("Launch"), tr("Game launch boost"),
             QStringLiteral("nice %1 · %2%3").arg(run.value("nice").toInt()).arg(run.value("affinity").toString(),
-                run.value("timerslack_ns").toInt(0) > 0 ? QStringLiteral(" · precise timers") : QString())
-                + (run.value("slice_us").toInt(0) > 0 ? QStringLiteral(" · slice %1 µs").arg(run.value("slice_us").toInt()) : QString()), why.value("run").toString(), true);
+                run.value("timerslack_ns").toInt(0) > 0 ? tr(" · precise timers") : QString())
+                + (run.value("slice_us").toInt(0) > 0 ? tr(" · slice %1 µs").arg(run.value("slice_us").toInt()) : QString()), why.value("run").toString(), true);
     table->resizeRowsToContents();
     onlyChanges->setText(tr("Changes or unverified"));
     auto *count = new QLabel;
@@ -4399,7 +4399,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             const auto *item = table->item(r, c);
             if (!item) continue;
             lines << table->horizontalHeaderItem(c)->text() + QStringLiteral(": ") + item->text();
-            if (item->toolTip().startsWith(QStringLiteral("Scores"))) lines << item->toolTip();
+            if (c >= 3 && item->data(Qt::UserRole).toBool()) lines << item->toolTip();
         }
         detail->setPlainText(lines.join(QStringLiteral("\n")));
     });
@@ -4445,7 +4445,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
         QStringList p;
         for (const char *k : {"latency", "throughput", "power", "memory"}) {
             const QJsonArray a = o.value(QLatin1String(k)).toArray();
-            if (a.size() == 2 && a[0].isDouble() && a[1].isDouble() && std::isfinite(a[0].toDouble()) && std::isfinite(a[1].toDouble()) && a[1].toDouble() >= 0) p << QStringLiteral("%1 %2 % ± %3").arg(QLatin1String(k)).arg(a[0].toDouble() * 100.0, 0, 'f', 1).arg(a[1].toDouble() * 100.0, 0, 'f', 1);
+            if (a.size() == 2 && a[0].isDouble() && a[1].isDouble() && std::isfinite(a[0].toDouble()) && std::isfinite(a[1].toDouble()) && a[1].toDouble() >= 0) p << QStringLiteral("%1 %2 % ± %3").arg(autotunereport::objectiveName(QLatin1String(k))).arg(a[0].toDouble() * 100.0, 0, 'f', 1).arg(a[1].toDouble() * 100.0, 0, 'f', 1);
         }
         return p.join(QStringLiteral(" · "));
     };
@@ -4506,7 +4506,7 @@ void OptimizeTab::showAutotuneReport(const QJsonObject &d, const QStringList &no
             for (const auto &y : o.value(QStringLiteral("flips")).toArray()) f << y.toString();
             lines << QStringLiteral("%1 = %2: %3").arg(o.value("key").toString(), o.value("value").toString(QStringLiteral("(leave)")), f.join(QStringLiteral("; ")));
         }
-        auto *l = muted(QStringLiteral("Close calls (a weight 30 % lower / higher changes them):\n") + lines.join(QLatin1Char('\n')));
+        auto *l = muted(tr("Close calls (a weight 30 % lower / higher changes them):") + QLatin1Char('\n') + lines.join(QLatin1Char('\n')));
         l->setWordWrap(true);
         l->setTextInteractionFlags(Qt::TextSelectableByMouse);
         v->addWidget(l);

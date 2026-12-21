@@ -16,8 +16,11 @@
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QSignalBlocker>
+#include <QTimer>
 #include <QVBoxLayout>
 
+static const QString FOCUS_KEY = QStringLiteral("health/evidenceFocus");
+static QSettings guiIni() { return QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui")); }
 static QString samplePath() { return diagsrc::dataDir() + QStringLiteral("/aer-last-sample.json"); }
 
 // Reports, one per component, in the order a reader looks for a fault: CPU and memory, buses and disks,
@@ -101,13 +104,36 @@ HealthEvidencePage::HealthEvidencePage(QWidget *parent) : QWidget(parent) {
         }
     });
     connect(scan_, &QPushButton::clicked, this, [this] { collect(); });
-    connect(focus_, &QComboBox::currentTextChanged, this, [this](const QString &t) {
+    // The filter applies at once; the setting is written when typing pauses, and on close.
+    saveTimer_ = new QTimer(this);
+    saveTimer_->setSingleShot(true);
+    saveTimer_->setInterval(400);
+    connect(saveTimer_, &QTimer::timeout, this, &HealthEvidencePage::saveFocus);
+    savedFocus_ = guiIni().value(FOCUS_KEY).toString();
+    focus_->setEditText(savedFocus_);
+    applyFocus();
+    connect(focus_, &QComboBox::currentTextChanged, this, [this] {
         applyFocus();
-        QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-            .setValue(QStringLiteral("health/evidenceFocus"), t.trimmed());
+        saveTimer_->start();
     });
-    focus_->setEditText(QSettings(QSettings::IniFormat, QSettings::UserScope, QStringLiteral("centurion"), QStringLiteral("gui"))
-                            .value(QStringLiteral("health/evidenceFocus")).toString());
+}
+
+HealthEvidencePage::~HealthEvidencePage() { saveFocus(); }
+
+void HealthEvidencePage::saveFocus() {
+    saveTimer_->stop();
+    const QString focus = focus_->currentText().trimmed();
+    if (focus == savedFocus_) return;
+    QSettings st = guiIni();
+    st.setValue(FOCUS_KEY, focus);
+    st.sync();
+    if (st.status() == QSettings::NoError) {
+        savedFocus_ = focus;
+        return;
+    }
+    // Other QSettings objects share the pending write: put the stored value back. The next edit or closing the page retries.
+    st.setValue(FOCUS_KEY, savedFocus_);
+    status_->setText(tr("The report filter could not be saved. Check the configuration file permissions or free disk space."));
 }
 
 void HealthEvidencePage::applyFocus() {

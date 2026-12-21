@@ -16,13 +16,26 @@ QHash<QString, QJsonObject> decisionsByKey(const QJsonObject &report) {
     return out;
 }
 
+static QString label(const char *text) { return QCoreApplication::translate("AutotuneReport", text); }
+
 QString badge(const QString &source) {
-    static const QHash<QString, QString> names{
-        {QStringLiteral("structural"), QStringLiteral("Rule")}, {QStringLiteral("estimate"), QStringLiteral("Estimate")},
-        {QStringLiteral("measured"), QStringLiteral("Measured")}, {QStringLiteral("joint"), QStringLiteral("Joint")},
-        {QStringLiteral("pinned"), QStringLiteral("Pinned")}, {QStringLiteral("evidence"), QStringLiteral("Evidence")},
-        {QStringLiteral("audit"), QStringLiteral("Audit")}, {QStringLiteral("retired"), QStringLiteral("Retired")}};
-    return names.value(source, source);
+    static const QHash<QString, const char *> names{
+        {QStringLiteral("structural"), QT_TRANSLATE_NOOP("AutotuneReport", "Rule")}, {QStringLiteral("estimate"), QT_TRANSLATE_NOOP("AutotuneReport", "Estimate")},
+        {QStringLiteral("measured"), QT_TRANSLATE_NOOP("AutotuneReport", "Measured")}, {QStringLiteral("joint"), QT_TRANSLATE_NOOP("AutotuneReport", "Joint")},
+        {QStringLiteral("pinned"), QT_TRANSLATE_NOOP("AutotuneReport", "Pinned")}, {QStringLiteral("evidence"), QT_TRANSLATE_NOOP("AutotuneReport", "Evidence")},
+        {QStringLiteral("audit"), QT_TRANSLATE_NOOP("AutotuneReport", "Audit")}, {QStringLiteral("retired"), QT_TRANSLATE_NOOP("AutotuneReport", "Retired")}};
+    const char *name = names.value(source);
+    return name ? label(name) : source;
+}
+
+QString objectiveName(const QString &key) {
+    static const char *const names[] = {
+        QT_TRANSLATE_NOOP("AutotuneReport", "latency"), QT_TRANSLATE_NOOP("AutotuneReport", "throughput"), QT_TRANSLATE_NOOP("AutotuneReport", "power"),
+        QT_TRANSLATE_NOOP("AutotuneReport", "footprint"), QT_TRANSLATE_NOOP("AutotuneReport", "memory"), QT_TRANSLATE_NOOP("AutotuneReport", "stability"),
+        QT_TRANSLATE_NOOP("AutotuneReport", "storage"), QT_TRANSLATE_NOOP("AutotuneReport", "load"), QT_TRANSLATE_NOOP("AutotuneReport", "heat"),
+        QT_TRANSLATE_NOOP("AutotuneReport", "budget")};
+    for (const char *name : names) if (key == QLatin1String(name)) return label(name);
+    return key;
 }
 
 QString confidence(const QJsonObject &d) {
@@ -35,7 +48,7 @@ QString confidence(const QJsonObject &d) {
     if (d.value(QStringLiteral("seen_unknown")).toBool())
         p << QCoreApplication::translate("AutotuneReport", "Observability unknown");
     else if (d.value(QStringLiteral("seen")).isBool() && !d.value(QStringLiteral("seen")).toBool())
-        p << QStringLiteral("unseen");
+        p << QCoreApplication::translate("AutotuneReport", "unseen");
     return p.join(QStringLiteral(" · "));
 }
 
@@ -44,8 +57,8 @@ QHash<QString, QString> changedSinceLast(const QJsonObject &report) {
     for (const auto &v : report.value(QStringLiteral("diff_vs_last")).toArray()) {
         const QJsonObject o = v.toObject();
         const QJsonValue from = o.value(QStringLiteral("from"));
-        const QString was = from.isNull() || from.isUndefined() ? QStringLiteral("not set") : from.isString() ? from.toString() : QString::number(from.toDouble(), 'g', 12);
-        out.insert(o.value(QStringLiteral("key")).toString(), QStringLiteral("was %1 (%2)").arg(was, o.value(QStringLiteral("why")).toString()));
+        const QString was = from.isNull() || from.isUndefined() ? QCoreApplication::translate("AutotuneReport", "not set") : from.isString() ? from.toString() : QString::number(from.toDouble(), 'g', 12);
+        out.insert(o.value(QStringLiteral("key")).toString(), QCoreApplication::translate("AutotuneReport", "was %1 (%2)").arg(was, o.value(QStringLiteral("why")).toString()));
     }
     return out;
 }
@@ -72,7 +85,7 @@ QString tradeoff(const QJsonObject &candidate) {
     for (const char *k : OBJECTIVES) {
         const QJsonValue v = fx.value(QLatin1String(k));
         if (v.isDouble() && std::isfinite(v.toDouble()) && std::abs(v.toDouble()) >= 0.005)
-            p << QStringLiteral("%1 %2").arg(QLatin1String(k)).arg(QString::asprintf("%+.2f", v.toDouble()));
+            p << QStringLiteral("%1 %2").arg(objectiveName(QLatin1String(k))).arg(QString::asprintf("%+.2f", v.toDouble()));
     }
     return p.join(QStringLiteral(" · "));
 }

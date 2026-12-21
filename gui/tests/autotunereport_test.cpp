@@ -3,12 +3,21 @@
 
 #include <QCoreApplication>
 #include <QJsonDocument>
+#include <QTranslator>
 #include <cstdio>
 
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
 
 using namespace autotunereport;
+
+// Marks every translated text, so data that must stay as it is shows up unmarked.
+struct Marker : QTranslator {
+    QString translate(const char *context, const char *source, const char *, int) const override {
+        return qstrcmp(context, "AutotuneReport") ? QString() : QLatin1Char('~') + QString::fromUtf8(source);
+    }
+    bool isEmpty() const override { return false; }
+};
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
@@ -45,6 +54,19 @@ int main(int argc, char **argv) {
     CHECK(changedSinceLast(rep).isEmpty());
     // A report from before the field: no decisions, the dialog keeps its old layout.
     CHECK(decisionsByKey(QJsonObject{{"rationale", QJsonObject{}}}).isEmpty());
+
+    // Labels are translated at call time; keys, values, reasons and unknown sources are not.
+    CHECK(objectiveName("power") == "power" && objectiveName("other") == "other");
+    Marker marker;
+    app.installTranslator(&marker);
+    CHECK(badge("joint") == "~Joint" && badge("future") == "future");
+    CHECK(confidence(d["vm.swappiness"]) == "~unseen");
+    CHECK(changedSinceLast(withDiff).value("vm.swappiness") == "~was 60 (new data)");
+    CHECK(changedSinceLast(withDiff).value("blk.nomerges") == "~was ~not set (weights, context)");
+    CHECK(objectiveName("power") == "~power" && objectiveName("other") == "other");
+    const QJsonArray fx{QJsonObject{{"value", 1}, {"fx", QJsonObject{{"power", 0.5}}}}, QJsonObject{{"value", 2}, {"fx", QJsonObject{{"latency", 0.4}}}}};
+    CHECK(tradeoff(fx[0].toObject()) == "~power +0.50");
+    CHECK(decidingObjective(fx, QJsonObject{{"power", 1}}, QJsonObject{{"latency", 1}}) == "power");  // a key, not a label
 
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     else std::puts("autotunereport: ok");

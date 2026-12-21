@@ -13635,6 +13635,21 @@ P2/P5'te bırakabilir), çekirdek ve VRAM saat kilitleri, güç sınırı, Power
     </context>
     <context>
         <name>OptimizeTab</name>
+        <message><source>constraint: %1</source><translation>kısıt: %1</translation></message>
+        <message><source>live %1: %2</source><translation>canlı %1: %2</translation></message>
+        <message><source>Notes / Evidence (%1)</source><translation>Notlar / Kanıt (%1)</translation></message>
+        <message><source>Group</source><translation>Grup</translation></message>
+        <message><source>Value</source><translation>Değer</translation></message>
+        <message><source>Confidence</source><translation>Güven</translation></message>
+        <message><source>Why (for this machine)</source><translation>Neden (bu makine için)</translation></message>
+        <message><source>Scores (value → U): %1</source><translation>Puanlar (değer → U): %1</translation></message>
+        <message><source>With your current weights: %1 would win (decided by the %2 weight).</source><translation>Geçerli ağırlıklarınızla %1 kazanırdı (belirleyen ağırlık: %2).</translation></message>
+        <message><source>Changed since the last autotune: %1. %2</source><translation>Son Autotune çalıştırmasından beri değişti: %1. %2</translation></message>
+        <message><source>Launch</source><translation>Başlatma</translation></message>
+        <message><source>Game launch boost</source><translation>Oyun başlatma desteği</translation></message>
+        <message><source> · precise timers</source><translation> · hassas zamanlayıcılar</translation></message>
+        <message><source> · slice %1 µs</source><translation> · dilim %1 µs</translation></message>
+        <message><source>Close calls (a weight 30 % lower / higher changes them):</source><translation>Sınırda kararlar (ağırlığın % 30 azalması / artması sonucu değiştirir):</translation></message>
         <message><source>Start independent calibration or verification, view results, stop safely, or schedule calibration for the next boot.</source><translation>Bağımsız kalibrasyonu veya doğrulamayı başlatın, sonuçları görün, güvenle durdurun ya da sonraki açılış için kalibrasyon planlayın.</translation></message>
         <message><source>Approved preset</source><translation>Onaylı ön ayar</translation></message>
         <message><source>Verify saved preset</source><translation>Kayıtlı ön ayarı doğrula</translation></message>
@@ -24131,6 +24146,10 @@ Günlük okunamıyor, bu yüzden onu tutmak hiçbir şeyi korumaz ve yalnızca b
     </context>
     <context>
         <name>HealthEvidencePage</name>
+        <message>
+            <source>The report filter could not be saved. Check the configuration file permissions or free disk space.</source>
+            <translation>Rapor filtresi kaydedilemedi. Yapılandırma dosyasının izinlerini veya boş disk alanını kontrol edin.</translation>
+        </message>
         <message>
             <source>Scan</source>
             <translation>Tara</translation>
@@ -43045,6 +43064,27 @@ Now: %2</source>
     </context>
     <context>
         <name>AutotuneReport</name>
+        <message><source>Rule</source><translation>Kural</translation></message>
+        <message><source>Estimate</source><translation>Tahmin</translation></message>
+        <message><source>Measured</source><translation>Ölçülen</translation></message>
+        <message><source>Joint</source><translation>Ortak model</translation></message>
+        <message><source>Pinned</source><translation>Sabitlenmiş</translation></message>
+        <message><source>Evidence</source><translation>Kanıt</translation></message>
+        <message><source>Audit</source><translation>Denetim</translation></message>
+        <message><source>Retired</source><translation>Kullanımdan kalktı</translation></message>
+        <message><source>unseen</source><translation>etkisi ölçülemiyor</translation></message>
+        <message><source>not set</source><translation>ayarlanmadı</translation></message>
+        <message><source>was %1 (%2)</source><translation>önceki %1 (%2)</translation></message>
+        <message><source>latency</source><translation>gecikme</translation></message>
+        <message><source>throughput</source><translation>iş hacmi</translation></message>
+        <message><source>power</source><translation>güç</translation></message>
+        <message><source>footprint</source><translation>bellek kullanımı</translation></message>
+        <message><source>memory</source><translation>bellek</translation></message>
+        <message><source>stability</source><translation>kararlılık</translation></message>
+        <message><source>storage</source><translation>depolama</translation></message>
+        <message><source>load</source><translation>yük payı</translation></message>
+        <message><source>heat</source><translation>ısı payı</translation></message>
+        <message><source>budget</source><translation>GPU bütçesi</translation></message>
         <message>
             <source>Observability unknown</source>
             <translation>Ölçülebilirlik bilinmiyor</translation>
