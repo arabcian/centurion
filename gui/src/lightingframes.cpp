@@ -733,15 +733,17 @@ static QRgb stageColor(const QImage &pixels, int left, int right, int top, int b
     for (int y = top; y < bottom; ++y) {
         const auto *line = reinterpret_cast<const QRgb *>(pixels.constScanLine(y));
         for (int x = left; x < right; ++x) {
-            const QColor c(line[x]);
+            // One HSV conversion: each of QColor's HSV getters converts again.
+            int hue, saturation, value;
+            QColor(line[x]).getHsv(&hue, &saturation, &value);
             light += qGray(line[x]);
-            if (c.value() < 12 || c.hsvSaturation() < 36) continue;
-            auto &bin = bins[((c.hsvHue() + 15) / 30) % 12];
-            const int weight = c.value() * c.hsvSaturation() / 255;
+            if (value < 12 || saturation < 36) continue;
+            auto &bin = bins[((hue + 15) / 30) % 12];
+            const int weight = value * saturation / 255;
             bin.weight += weight;
-            bin.red += weight * c.red();
-            bin.green += weight * c.green();
-            bin.blue += weight * c.blue();
+            bin.red += weight * qRed(line[x]);
+            bin.green += weight * qGreen(line[x]);
+            bin.blue += weight * qBlue(line[x]);
         }
     }
     const int count = (right - left) * (bottom - top);
@@ -749,8 +751,9 @@ static QRgb stageColor(const QImage &pixels, int left, int right, int top, int b
         [](const Pigment &a, const Pigment &b) { return a.weight < b.weight; });
     if (best.weight < count * 3)
         return hsv(0.60, 0.32, std::sqrt(light / (255.0 * count)));
-    const QColor c(best.red / best.weight, best.green / best.weight, best.blue / best.weight);
-    return hsv(c.hsvHueF(), 1 - std::pow(1 - c.hsvSaturationF(), 3), std::sqrt(c.valueF()));
+    float hue, saturation, value;
+    QColor(best.red / best.weight, best.green / best.weight, best.blue / best.weight).getHsvF(&hue, &saturation, &value);
+    return hsv(hue, 1 - std::pow(1 - saturation, 3), std::sqrt(value));
 }
 
 static void trackEdge(const QImage &pixels, int columns, MotionHistory &state) {
@@ -780,11 +783,12 @@ static void trackEdge(const QImage &pixels, int columns, MotionHistory &state) {
 }
 
 static QRgb edgeGlow(const MotionHistory &state, int x, double depth) {
-    const QColor source(state.edgeColors[x]);
-    const double hue = source.hsvHueF() < 0 ? 0.60 : source.hsvHueF();
-    const double reach = 1.0 - depth * (0.95 - 0.21 * source.valueF());
-    const QRgb body = hsv(hue + depth * 0.12, source.hsvSaturationF(),
-                          std::min(1.0, source.valueF() * 1.25) * reach);
+    float sourceHue, saturation, value;
+    QColor(state.edgeColors[x]).getHsvF(&sourceHue, &saturation, &value);
+    const double hue = sourceHue < 0 ? 0.60 : sourceHue;
+    const double reach = 1.0 - depth * (0.95 - 0.21 * value);
+    const QRgb body = hsv(hue + depth * 0.12, saturation,
+                          std::min(1.0, value * 1.25) * reach);
     const double offset = (state.waveAge[x] - depth * 0.40) / 0.095;
     const double wave = state.wavePower[x] * std::exp(-offset * offset);
     return overAmbient(mix(body, hsv(hue + 0.44, 0.68, 1), wave), qRgb(3, 1, 10));
@@ -920,10 +924,11 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
                 const QRgb local = keySample(pixels, p);
                 color = mix(color, local, 0.48 + 0.50 * colorDistance(local, color) / 255.0);
             }
-            const QColor sample(color);
-            const double v = sample.valueF();
+            float hue, saturation, value;
+            QColor(color).getHsvF(&hue, &saturation, &value);
+            const double v = value;
             const double contrast = v + 0.8 * v * (1 - v) * (2 * v - 1);
-            color = overAmbient(hsv(std::max(0.0f, sample.hsvHueF()), sample.hsvSaturationF(), contrast), ambient);
+            color = overAmbient(hsv(std::max(0.0f, hue), saturation, contrast), ambient);
             break;
         }
         case LiveMode::ScreenEdge:
@@ -936,11 +941,12 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             const double bend = fourZones ? 0 : 0.10 * (p.y() * p.y() - 0.5);
             const double progress = state.curtain * state.curtain * (3 - 2 * state.curtain);
             const double front = 1.72 * progress - 0.36 - position - bend;
-            const QColor cloth(front < 0 ? state.drapesFrom[x] : state.drapes[x]);
+            float clothHue, saturation, value;
+            QColor(front < 0 ? state.drapesFrom[x] : state.drapes[x]).getHsvF(&clothHue, &saturation, &value);
             const double pleat = fourZones ? 0 : 0.5 - 0.5 * std::cos(2 * std::numbers::pi * (5 * p.x() + 0.10 * p.y() * p.y()));
-            const double hue = cloth.hsvHueF() < 0 ? 0.63 : cloth.hsvHueF();
-            color = hsv(hue - 0.09 * pleat, cloth.hsvSaturationF(),
-                        std::min(1.0, 1.45 * cloth.valueF()) * (1 - 0.85 * pleat));
+            const double hue = clothHue < 0 ? 0.63 : clothHue;
+            color = hsv(hue - 0.09 * pleat, saturation,
+                        std::min(1.0, 1.45 * value) * (1 - 0.85 * pleat));
             const double fold = std::clamp(1 - std::abs(front + 0.14) / 0.10, 0.0, 1.0);
             const double fringe = std::clamp(1 - std::abs(front + 0.23) / 0.08, 0.0, 1.0);
             const double hem = std::clamp(1 - std::abs(front) / 0.14, 0.0, 1.0);
@@ -992,8 +998,9 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             const QPointF offset = p - state.focus.value_or(p);
             const double distance = 20.0 * offset.x() * offset.x() + 4.0 * offset.y() * offset.y();
             const double focus = std::exp(-distance) * std::min(1.0, sharpest / 28.0);
-            const QColor subject(fourZones ? tile.color : keySample(pixels, p));
-            const QRgb sharp = hsv(std::max(0.0f, subject.hsvHueF()), subject.hsvSaturationF(), std::sqrt(subject.valueF()));
+            float hue, saturation, value;
+            QColor(fourZones ? tile.color : keySample(pixels, p)).getHsvF(&hue, &saturation, &value);
+            const QRgb sharp = hsv(std::max(0.0f, hue), saturation, std::sqrt(value));
             color = mix(mix(qRgb(3, 3, 12), tile.color, 0.10), sharp, focus);
             break;
         }
@@ -1003,8 +1010,9 @@ QByteArray screenFrame(const LampLayout &layout, const QImage &image, LiveMode m
             color = paletteColor(color, p, paletteTurns);
         else if (paletteTurns) {
             // Rotate each designed palette together, keeping its hue intervals and neutral highlights.
-            const QColor ink(color);
-            color = hsv(std::max(0.0f, ink.hsvHueF()) + *paletteTurns, ink.hsvSaturationF(), ink.valueF());
+            float hue, saturation, value;
+            QColor(color).getHsvF(&hue, &saturation, &value);
+            color = hsv(std::max(0.0f, hue) + *paletteTurns, saturation, value);
         }
         to = writeRgb(to, color);
     }
