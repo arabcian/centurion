@@ -1,0 +1,20 @@
+--- a/gui/tests/advanceddiagnostics_test.cpp
++++ b/gui/tests/advanceddiagnostics_test.cpp
+@@ -444,6 +444,17 @@
+         CHECK(er::fsGuard(full, {healthy}, {}).verdict() == Level::Unknown);
+         healthy.sys["errors_count"] = QStringLiteral("1");
+         CHECK(er::fsGuard(noLog, {healthy}, {}).verdict() == Level::Attention);
++        // CLAUDE-TMP: verified empty inventory -> Info; complete scan + nearly full -> Review; verified error -> Attention.
++        {
++            auto empty = full;
++            empty["fs_mounts"] = QJsonArray{};
++            CHECK(er::fsGuard(empty, {}, {}).verdict() == Level::Info);
++            er::FsVolume nearly{"/dev/sda1", "ext4", "rw", "sda1", {"/home"}, {{"errors_count", "0"}}, 1000, 20};
++            CHECK(er::fsGuard(fsScan(nearly), {nearly}, {}).verdict() == Level::Review);
++            nearly.avail = 900; nearly.sys["errors_count"] = QStringLiteral("2");
++            CHECK(er::fsGuard(fsScan(nearly), {nearly}, {}).verdict() == Level::Attention);
++            std::fprintf(stderr, "CLAUDE-TMP H05 extra checks done\n");
++        }
+     }
+ 
+     // H19–H26: this boot's kernel log per component, and the sysfs state that explains it.

@@ -1,0 +1,38 @@
+--- a/gui/tests/hometab_test.cpp
++++ b/gui/tests/hometab_test.cpp
+@@ -362,6 +362,35 @@
+     backup["newest_verified"] = false;
+     backup["verified"] = QJsonObject{{"name", "archive.tar.gz"}, {"when", "invalid"}, {"ok", false}};
+     CHECK(bodyFor(backup).contains(QStringLiteral("verification of archive.tar.gz FAILED (Unknown)")));
++    // CLAUDE-TMP: worstChanged re-entrancy (refresh from the slot, then destroy the page from the slot).
++    {
++        int fired = 0;
++        auto conn = QObject::connect(&page, &OverviewPage::worstChanged, &page, [&](int) { if (++fired == 1) page.refresh(); });
++        page.refresh();
++        until([&] { return bool(reply); });
++        std::exchange(reply, {})({{"ok", true}, {"cards", cards}});
++        until([&] { return bool(reply); });  // the slot's refresh started a newer generation
++        std::exchange(reply, {})({{"ok", true}, {"cards", different}});
++        CHECK(fired == 2 && page.cards() == different);
++        QObject::disconnect(conn);
++        auto *heap = new OverviewPage;
++        QPointer<OverviewPage> guard(heap);
++        QObject::connect(heap, &OverviewPage::worstChanged, heap, [heap](int) { delete heap; });
++        heap->refresh();
++        until([&] { return bool(reply); });
++        std::exchange(reply, {})({{"ok", true}, {"cards", cards}});
++        CHECK(!guard);
++        auto *queuedHeap = new OverviewPage;
++        queuedHeap->refresh();
++        until([&] { return bool(reply); });
++        auto pending = std::exchange(reply, {});
++        queuedHeap->refresh();  // queued behind the running one
++        delete queuedHeap;
++        pending({{"ok", true}, {"cards", cards}});
++        QApplication::processEvents();
++        CHECK(!reply);
++        std::fprintf(stderr, "CLAUDE-TMP overview extra checks done\n");
++    }
+     testOverviewHelper = {};
+     testOverviewGpu = {};
+ }
