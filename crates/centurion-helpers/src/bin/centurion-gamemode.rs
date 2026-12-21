@@ -931,7 +931,7 @@ struct SceneParts { cpu: bool, gpu: bool, tuning: bool }
 
 // Firmware attributes the kernel rejects through sysfs, written by the GPU
 // helper over WMI instead (same table as fwattrtab.cpp).
-const WMI_KNOBS: &[(&str, &str)] = &[("gpu_nv_ctgp", "ctgp"), ("gpu_nv_ppab", "boost_up"), ("gpu_nv_cpu_boost", "boost_down")];
+// GPU WMAE keys come from legion_wmi::gpu_wmae_key, shared with the root helper.
 
 /// The handler the GUI uses (platformprofile.cpp primaryHandler): Custom-capable first, then the
 /// richer choice list, then the lowest node. Alphabetical order alone picked e.g. an amd-pmf handler
@@ -1155,15 +1155,15 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
                 let dir = dirs.last();
                 if let Some(dir) = dir {
                     let num = |f: &str| std::fs::read_to_string(dir.join(f)).ok().and_then(|x| x.trim().parse::<i64>().ok());
-                    if let (Some(min), Some(max), Some(step)) = (num("min_value"), num("max_value"), num("scalar_increment")) {
-                        if (min, max, step) != (0, 0, 0) {
+                    if let (Some(min), Some(max), Some(_step)) = (num("min_value"), num("max_value"), num("scalar_increment")) {
+                        if !centurion_helpers::legion_wmi::zero_firmware_range(min, max) {
                             batch.push(json!({"path": dir.join("current_value"), "value": v}));
                             continue;
                         }
                     }
                 }
-                if let Some((_, key)) = WMI_KNOBS.iter().find(|(a, _)| a == attr) {
-                    wmi.insert((*key).into(), json!(v)); continue;
+                if let Some(key) = centurion_helpers::legion_wmi::gpu_wmae_key(attr) {
+                    wmi.insert(key.into(), json!(v)); continue;
                 }
                 // Match the GUI's verified CPU fallback routing. The cache only
                 // selects the route; the privileged helper independently verifies

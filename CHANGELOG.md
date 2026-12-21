@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Linux 7.4 zero-range firmware routing
+- Confirmed the 83RU SMCN19WW DSDT implements `gpu_nv_ctgp` (0x02020000, GPL2), `gpu_nv_ppab` (0x02010000, GPL1), and `gpu_nv_cpu_boost` (0x020B0000, G1PL) through Lenovo Other Method WMAE 0x11/0x12. For both zero bounds use WMAE regardless of scalar increment. Keep the seven ranged attributes on sysfs.
+- Legacy path-based requests for the three zero-range limits now convert to the same WMAE transaction; mixed direct batches reject before writing and must be split by transport as the GUI and scenes already do. Unknown zero-range attributes are refused, never sent to sysfs or an unverified ACPI method.
+- For this verified BIOS and the registered CAPDATA01 attribute, use positive WMAE readback as the baseline even if the zero-range sysfs value is stale. Keep explicit capability denials, exact approval, Custom profile, GPU power envelope, and rollback protection. Test the actual little-endian WMAE payload for all three keys without writing physical hardware.
+
 ### Firmware power limits and scene notifications
 - On verified Lenovo 83RU firmware, accept kernel CAPDATA01-backed GPU power attributes with matching positive WMAE readback when CAPDATA00 has no corresponding record. Explicit capability denials, hardware bounds and readback checks remain enforced.
 - Validate cTGP against live NVIDIA power data first, with a root-owned fallback tied to the exact PCI device, GPU UUID, video BIOS and system BIOS. Legacy unkeyed caches are never used to authorize writes.

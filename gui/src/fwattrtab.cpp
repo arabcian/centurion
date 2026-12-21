@@ -189,8 +189,9 @@ QList<FwAttr> FwattrTab::discover() {
             f.device = dev; f.name = name; f.path = a + "current_value"; f.displayName = *disp;
             f.capturedAt = QDateTime::currentDateTime().toString(Qt::ISODate);
             f.current = *cur; f.def = *def; f.min = *mn; f.max = *mx; f.step = std::max(*st, 1);
-            // Some BIOS revisions report min=max=step=0 (gpu_nv_ctgp etc.): no usable range.
-            f.ranged = !(*mn == 0 && *mx == 0 && *st == 0);
+            // Linux 7.4 refuses every positive value if both bounds are zero,
+            // even if a future driver supplies a nonzero scalar increment.
+            f.ranged = !(*mn == 0 && *mx == 0);
             if (readOnlyAttr(name)) { f.readOnly = true; f.ranged = false; out.append(f); continue; }
             if (!f.ranged)
                 for (const WmiKnob &k : WMI_KNOBS)

@@ -125,6 +125,25 @@ pub const FEATURES: &[Feat] = &[
 
 pub fn feat(key: &str) -> Option<&'static Feat> { FEATURES.iter().find(|f| f.key == key) }
 
+/// The three numeric GPU limits implemented by SMCN19WW/20WW WMAE.
+/// A missing kernel range must never make an arbitrary attribute writable.
+pub fn gpu_wmae_key(attr: &str) -> Option<&'static str> {
+    FEATURES.iter().find(|f| f.via_acpi && f.attr == attr).map(|f| f.key)
+}
+
+pub fn zero_firmware_range(min: i64, max: i64) -> bool { min == 0 && max == 0 }
+
+/// Validate the exact kernel attribute before converting legacy sysfs requests
+/// to the same WMAE key used by scenes and the Firmware Attributes editor.
+pub fn unranged_gpu_path(path: &Path, attr: &str) -> Option<&'static str> {
+    let key = gpu_wmae_key(attr)?;
+    let dir = attr_dir(attr)?;
+    let real = crate::canonical_in_sysfs(&dir.join("current_value"))?;
+    if crate::canonical_in_sysfs(path)? != real { return None; }
+    if !zero_firmware_range(read_i64(&dir.join("min_value"))?, read_i64(&dir.join("max_value"))?) { return None; }
+    Some(key)
+}
+
 /// Current value of one firmware knob through its owning channel (sysfs, or WMAE for the
 /// unranged GPU knobs). Root. The GPU knobs must only be read while the dGPU is usable
 /// (`crate::dgpu_usable`): in iGPU-only mode a WMI GPU call can hang in the kernel.
@@ -156,7 +175,7 @@ fn sysfs_read(attr: &str) -> Option<SysRange> {
     let max = read_i64(&d.join("max_value")).unwrap_or(0);
     let step = read_i64(&d.join("scalar_increment")).unwrap_or(0);
     let def = read_i64(&d.join("default_value"));
-    Some(SysRange { cur, min, max, def, step, ranged: !(min == 0 && max == 0 && step == 0) })
+    Some(SysRange { cur, min, max, def, step, ranged: !zero_firmware_range(min, max) })
 }
 
 /// Write a ranged attribute through fwattr-helper's own path — but we are the
@@ -173,14 +192,8 @@ fn sysfs_write(attr: &str, value: i64) -> Result<(), String> {
         if r.step > 1 && (value - r.min) % r.step != 0 {
             return Err(format!("{value} is not on the firmware's {}-step grid from {}", r.step, r.min));
         }
-    } else if let Some(f) = FEATURES.iter().find(|f| f.attr == attr) {
-        // No firmware range published: fall back to the feature's own
-        // envelope instead of writing an unchecked integer to the EC.
-        if value < f.lo || value > f.hi {
-            return Err(format!("{value} outside {}..{} {} (firmware publishes no range)", f.lo, f.hi, f.unit));
-        }
     } else {
-        return Err(format!("{attr}: no range known; refusing"));
+        return Err(format!("{attr}: kernel range is zero; sysfs cannot accept a nonzero value"));
     }
     crate::sysfs_write(&d.join("current_value"), value.to_string().as_bytes())
         .map_err(|e| format!("{attr}: {e}"))
@@ -304,10 +317,13 @@ fn parse_u64(s: &str) -> Option<u64> {
     if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) { u64::from_str_radix(h, 16).ok() } else { s.parse().ok() }
 }
 
-fn wmae_get(id: u32) -> Result<i64, String> {
+fn wmae_get_expr(path: &str, id: u32) -> String {
     let b = id.to_le_bytes();
-    let expr = format!("{} 0x0 0x11 {{0x{:02x}, 0x{:02x}, 0x{:02x}, 0x{:02x}}}", wmi().other, b[0], b[1], b[2], b[3]);
-    parse_u64(&acpi_raw(&expr)?).map(|v| v as i64).ok_or_else(|| "WMAE get: unparseable".into())
+    format!("{path} 0x0 0x11 {{0x{:02x}, 0x{:02x}, 0x{:02x}, 0x{:02x}}}", b[0], b[1], b[2], b[3])
+}
+
+fn wmae_get(id: u32) -> Result<i64, String> {
+    parse_u64(&acpi_raw(&wmae_get_expr(&wmi().other, id))?).map(|v| v as i64).ok_or_else(|| "WMAE get: unparseable".into())
 }
 
 /// dGPU temperature as the EC measures it (WMAE GPUCurrentTemperature,
@@ -376,12 +392,15 @@ pub fn charger_weak() -> Option<bool> {
     Some(!(fit == 1 && mode == 1))
 }
 
-fn wmae_set(id: u32, value: i64) -> Result<(), String> {
+fn wmae_set_expr(path: &str, id: u32, value: i64) -> String {
     let a = id.to_le_bytes();
     let v = (value as u32).to_le_bytes();
-    let expr = format!("{} 0x0 0x12 {{0x{:02x},0x{:02x},0x{:02x},0x{:02x},0x{:02x},0x{:02x},0x{:02x},0x{:02x}}}",
-                       wmi().other, a[0], a[1], a[2], a[3], v[0], v[1], v[2], v[3]);
-    acpi_raw(&expr).map(|_| ())
+    format!("{path} 0x0 0x12 {{0x{:02x},0x{:02x},0x{:02x},0x{:02x},0x{:02x},0x{:02x},0x{:02x},0x{:02x}}}",
+            a[0], a[1], a[2], a[3], v[0], v[1], v[2], v[3])
+}
+
+fn wmae_set(id: u32, value: i64) -> Result<(), String> {
+    acpi_raw(&wmae_set_expr(&wmi().other, id, value)).map(|_| ())
 }
 
 // ── GPU mode (MUX) ──────────────────────────────────────────────────────────
@@ -526,7 +545,7 @@ pub fn set_gpu_mode(mode: &str, force: bool) -> Value {
 // ── platform profile ────────────────────────────────────────────────────────
 
 pub fn platform_profile() -> Option<String> {
-    std::fs::read_to_string("/sys/firmware/acpi/platform_profile").ok().map(|s| s.trim().to_owned())
+    crate::calctx::current_profile()
 }
 fn in_custom() -> bool { platform_profile().as_deref() == Some("custom") }
 
@@ -672,7 +691,7 @@ pub(crate) fn testing_gpu_set(key: &str, expected: i64, value: i64) -> Result<()
         && kernel_gpu_power_confirmed(f);
     if !power_capability(caps.as_deref(), f.id, kernel_confirmed) { return Err("Firmware marks this WMAE limit as unavailable for writing".into()); }
     let values = serde_json::Map::from_iter([(f.key.to_owned(), json!(value))]);
-    let result = apply_locked(&values, Some(expected));
+    let result = apply_locked(&values, Some(expected), None);
     if result["ok"] == true { return Ok(()); }
     let detail = result["results"][0]["message"].as_str().or_else(|| result["error"].as_str());
     Err(detail.unwrap_or("Could not verify WMAE GPU limit").to_owned())
@@ -698,15 +717,20 @@ fn power_capability(caps: Option<&[Cap]>, id: u32, kernel_confirmed: bool) -> bo
 fn kernel_gpu_power_confirmed(f: &Feat) -> bool {
     if !f.via_acpi || !crate::machine::verified_firmware() { return false; }
     let Some(dir) = attr_dir(f.attr) else { return false };
-    // The kernel creates these tunable attributes only after CAPDATA01
-    // support and a successful GetFeatureValue probe. Require an actual
-    // Lenovo class device, all metadata, and matching positive live values.
+    // The kernel creates these tunable attributes after CAPDATA01 support
+    // and a successful GetFeatureValue probe. The verified SMCN DSDT has
+    // explicit WMAE 0x11/0x12 handlers for all three fixed IDs. Zero bounds
+    // block sysfs writes but do not block that firmware method.
     let Some(device) = dir.parent().and_then(|p| p.parent()).and_then(|p| p.file_name()).and_then(|n| n.to_str()) else { return false };
     if !device.starts_with("lenovo-wmi-other-") { return false; }
     if crate::fan_table::wmi_node("7A8F5407-CB67-4D6E-B547-39B3BE018154").is_err() { return false; }
-    if ["min_value", "max_value", "scalar_increment", "default_value"].iter().any(|n| read_i64(&dir.join(n)).is_none()) { return false; }
-    let Some(cur) = read_i64(&dir.join("current_value")).filter(|&v| v > 0) else { return false };
-    wmae_get(f.id).ok() == Some(cur)
+    if !wmi().has_other || wmi().other != "\\_SB.GZFD.WMAE" { return false; }
+    let (Some(min), Some(max)) = (read_i64(&dir.join("min_value")), read_i64(&dir.join("max_value"))) else { return false };
+    let Ok(live) = wmae_get(f.id) else { return false };
+    if !(f.lo..=f.hi).contains(&live) { return false; }
+    // The zero-range kernel value may be stale. On this mapped BIOS use
+    // the actual WMAE value as the baseline and verify every write via WMAE.
+    zero_firmware_range(min, max) || read_i64(&dir.join("current_value")) == Some(live)
 }
 
 fn power_wmae_access(f: &Feat) -> bool {
@@ -799,14 +823,21 @@ pub fn status(want_envelope: bool) -> Value {
 
 /// Apply pre-validated integer values by key.
 pub fn apply(values: &serde_json::Map<String, Value>) -> Value {
+    apply_with_expected(values, &serde_json::Map::new())
+}
+
+/// Also used by legacy fwattr-helper requests. Check expected WMAE originals
+/// under the same power-limit lease as the actual write.
+pub fn apply_with_expected(values: &serde_json::Map<String, Value>, expected: &serde_json::Map<String, Value>) -> Value {
     match crate::helper_lock("legion-power-limits") {
-        Ok(_lock) => apply_locked(values, None),
+        Ok(_lock) => apply_locked(values, None, Some(expected)),
         Err(error) => json!({"ok": false, "error": error}),
     }
 }
 
 // The Testing path sends an expected value for its single WMAE GPU limit.
-fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i64>) -> Value {
+fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i64>, expected_map: Option<&serde_json::Map<String, Value>>) -> Value {
+    if !in_custom() { return json!({"ok":false,"error":"Firmware limits require the Custom platform profile"}); }
     let mut results = Vec::new();
     let mut all = true;
     let need_acpi = values.keys().any(|k| feat(k).map(use_wmae).unwrap_or(false));
@@ -879,6 +910,14 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
     // Keys arrive alphabetically (fppt, spl, sppt): write the CPU limits in firmware-safe order.
     let keys: Vec<(&str, Option<i64>, i64)> = plan.iter()
         .map(|(_, f, v, wmae, cur)| (f.attr, if *wmae { wmae_get(f.id).ok() } else { *cur }, *v)).collect();
+    if let Some(expected) = expected_map {
+        for (key, value) in expected {
+            let original = feat(key).and_then(|f| keys.iter().find(|(attr, _, _)| *attr == f.attr)).and_then(|(_, old, _)| *old);
+            if value.as_i64().is_none() || value.as_i64() != original {
+                return json!({"ok":false,"error":format!("{key}: WMAE value changed. Refresh before applying.")});
+            }
+        }
+    }
     let missing: Vec<_> = keys.iter().filter(|(_,old,_)| !old.is_some_and(|v| v > 0)).map(|(attr,_,_)|
         json!({"what":attr,"ok":false,"message":"Original value zero or unavailable; safe rollback impossible"})).collect();
     if !missing.is_empty() {
@@ -916,7 +955,11 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
                 if Some(before)!=original {return Err("WMAE ownership changed".into());}
                 attempted.push((f,wmae,v,original));
                 wmae_set(f.id, v)?;
-                let back = wmae_get(f.id)?;
+                let mut back = wmae_get(f.id)?;
+                if back != v {
+                    std::thread::sleep(std::time::Duration::from_millis(150));
+                    back = wmae_get(f.id)?;
+                }
                 if back != v { return Err(format!("readback {back} ≠ {v}")); }
                 Ok(format!("{} = {} {} (WMAE)", f.label, back, f.unit))
             } else {
@@ -983,6 +1026,27 @@ mod tests {
         assert!(r.get("BB61").is_none(), "a reply without its count is not parsed");
         assert_eq!((r["BTSB"].as_u64(), r["LSSP"].as_u64()), (Some(2), Some(5)));
         assert!(parse_battery_counters([None, None, None, None, None]).is_none());
+    }
+
+    #[test]
+    fn kernel_74_zero_bounds_route_only_the_confirmed_gpu_attributes() {
+        assert!(zero_firmware_range(0, 0));
+        assert!(!zero_firmware_range(0, 25));
+        assert!(!zero_firmware_range(50, 140));
+        let path = "\\_SB.GZFD.WMAE";
+        for (attr, key, id, value, get_tail, set_tail) in [
+            ("gpu_nv_ctgp", "ctgp", 0x0202_0000, 135, "{0x00, 0x00, 0x02, 0x02}", "{0x00,0x00,0x02,0x02,0x87,0x00,0x00,0x00}"),
+            ("gpu_nv_ppab", "boost_up", 0x0201_0000, 15, "{0x00, 0x00, 0x01, 0x02}", "{0x00,0x00,0x01,0x02,0x0f,0x00,0x00,0x00}"),
+            ("gpu_nv_cpu_boost", "boost_down", 0x020b_0000, 1, "{0x00, 0x00, 0x0b, 0x02}", "{0x00,0x00,0x0b,0x02,0x01,0x00,0x00,0x00}"),
+        ] {
+            assert_eq!(gpu_wmae_key(attr), Some(key));
+            assert_eq!(feat(key).unwrap().id, id);
+            assert_eq!(wmae_get_expr(path, id), format!("{path} 0x0 0x11 {get_tail}"));
+            assert_eq!(wmae_set_expr(path, id, value), format!("{path} 0x0 0x12 {set_tail}"));
+        }
+        assert_eq!(gpu_wmae_key("ppt_pl1_spl"), None);
+        assert_eq!(gpu_wmae_key("gpu_temp"), None);
+        assert_eq!(gpu_wmae_key("dgpu_enable"), None);
     }
 
     #[test]
