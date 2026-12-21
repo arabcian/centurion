@@ -1198,12 +1198,23 @@ private:
 void applySheet(QApplication &app) {
     const QString sheet = stylesheet();
     if (app.styleSheet() != sheet) {
+        // A new application sheet also re-applies the sheet of every polished widget below a widget with
+        // a sheet of its own, and each of those re-styles its whole subtree: a subtree is styled once per
+        // level. Take the own sheets off such parents while the application sheet changes and put them
+        // back after, so each subtree is styled a fixed number of times. The result is the same.
+        QList<std::pair<QPointer<QWidget>, QString>> own;
+        for (QWidget *w : QApplication::allWidgets())
+            if (w->testAttribute(Qt::WA_WState_Polished) && !w->styleSheet().isEmpty() && w->findChild<QWidget *>())
+                own.append({w, w->styleSheet()});
+        for (const auto &[w, css] : own) w->setStyleSheet(QString());
         // Replacing a non-empty application QSS in place recursively repolishes
         // descendants for each cached ancestor on Qt 6. Drop the old wrapper
         // first so Qt walks the widget set a bounded number of times. Keep the
-        // two calls synchronous: never paint or dispatch input between them.
+        // calls synchronous: never paint or dispatch input between them.
         if (!app.styleSheet().isEmpty()) app.setStyleSheet(QString());
         app.setStyleSheet(sheet);
+        for (const auto &[w, css] : own)
+            if (w) w->setStyleSheet(css);
     }
     g_sheetCurrent = true;
     static QPointer<PlasmaWatcher> watcher;
