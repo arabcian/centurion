@@ -1,0 +1,81 @@
+<html>
+<body>
+<h2>What's new in Centurion 0.9.0</h2>
+<p>Improvements from 14 to 21 December 2026.</p>
+
+<h3>New version number</h3>
+<p>Centurion now counts from <b>0.9.0</b>. Earlier builds were labelled 2.0.0. Nothing was removed:
+0.9.0 contains everything 2.0.0 had, plus the changes below. Packages carry an epoch, so the update is
+still offered as an upgrade.</p>
+
+<h3>After updating from an older version: approvals</h3>
+<p>Centurion writes new values to your hardware only after you have approved them in the window unlocked
+with your PIN. An approval covers exactly the values Centurion sent at that moment. When an update changes
+how a setting is checked or sent, the old approval no longer covers it and you approve it once more.
+Nothing is ever applied without you.</p>
+<ol>
+<li><b>Presets (Optimizations).</b> At every start Centurion checks your approved presets. If this version
+would approve one differently, its <i>[Approved]</i> mark changes to <i>[Approval needs review]</i>, and after an
+update a window lists it. To approve it again: unlock Centurion with your PIN (the lock button at the top), open
+<b>Optimizations</b>, pick the preset, press <b>Apply preset</b> and answer <b>Yes</b>.</li>
+<li><b>Scenes.</b> If a scene says it <i>needs approval</i> or has <i>values that were not approved yet</i>,
+unlock Centurion and apply the scene once from the <b>Scenes</b> tab. Automatic switches (charger, login,
+resume, game launch, shortcuts) use that approval from then on.</li>
+<li><b>Game preset (★).</b> Game launches apply the approved copy of the game preset. If it is in the list,
+approve it as in step 1.</li>
+<li><b>CPU profiles</b> (Ryzen Curve Optimizer, Intel undervolt). New or changed offsets need a one-time
+approval: apply the profile once while unlocked, from its page or from a scene.</li>
+<li><b>Keyboard lighting.</b> Stored keyboard settings (built-in profiles, brightness without a live effect,
+4-zone colours) still need <b>Enable administrator rights</b> in Lighting. A live effect chosen by a scene does not.</li>
+</ol>
+
+<h3>Fixed in this version</h3>
+<ul>
+<li>Returning from a game scene to a scene with a live keyboard effect no longer fails with
+<i>"keyboard lighting needs the running Centurion app with administrator rights enabled"</i>. The game hook now
+uses the scene's keyboard brightness to dim the live effect, as the app does, instead of writing it to the
+keyboard's stored settings.</li>
+<li>A preset whose approval this version no longer accepts is no longer shown as approved.</li>
+</ul>
+
+<h3>Highlights of the week</h3>
+<p><b>Keyboard lighting</b></p>
+<ul>
+<li>Scenes switch or stop live effects without unlocking the lighting editor; the scene's brightness dims the stream.</li>
+<li>Screen effects work again on KDE Wayland, resume with the saved screen permission and read the screen through PipeWire directly.
+New looks: edge waves, scene curtain and silhouette rim lighting.</li>
+<li>Resource Reactive: palettes and fill modes per sensor, a key preview, and no sampling while its page is hidden.</li>
+<li>Audio and screen effects need less CPU for the same picture.</li>
+</ul>
+<p><b>Scenes and game launch</b></p>
+<ul>
+<li>Scenes can build on a parent scene and layers, with device controls, readback, recovery and adaptive switching.</li>
+<li>The Execution Log opens without waiting; a step is marked confirmed only when a readback checked it.</li>
+<li>A game scene stays active without a starred preset, and its result notification always arrives.</li>
+<li>Deferred GPU curve fixes; a lighting error no longer triggers power recovery.</li>
+</ul>
+<p><b>Ryzen, power and fans</b></p>
+<ul>
+<li>Advanced Ryzen settings (Curve Shaper, iGPU Curve Optimizer, Fmax, Scalar, TDC/EDC) in profiles and in Custom mode.
+Wider PBO trial windows on Dragon and Fire Range; Fmax capped at the BIOS boost override.</li>
+<li>Firmware power limits: verified routing for the Linux 7.4 zero-range attributes; cTGP is checked against the exact GPU and BIOS.</li>
+<li>The fan table and fan curve editor show the RPM range the firmware really serves.</li>
+</ul>
+<p><b>Optimizations and calibration</b></p>
+<ul>
+<li>16 new manual NVMe, F2FS, NUMA and network controls, tied to the storage device you reviewed.</li>
+<li>A Calibration diagnostics tab, independent ABBA verification of presets, and a managed sched_ext scheduler.</li>
+<li>NVIDIA driver options: only the options you changed are written.</li>
+</ul>
+<p><b>Health Center</b></p>
+<ul>
+<li>A simpler overview, live measurements in Diagnostics, new checks, and history recorded while the window is closed.</li>
+</ul>
+<p><b>Interface and speed</b></p>
+<ul>
+<li>Pages are built when first opened and nothing is drawn while the window is minimized: a faster start and less CPU at idle.</li>
+<li>The remaining Turkish translations, softer palettes, six new cool themes, and even card rows on Home and Optimizations.</li>
+<li>The findings of a security audit are closed.</li>
+</ul>
+</body>
+</html>

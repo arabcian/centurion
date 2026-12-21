@@ -1308,7 +1308,9 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
     if superseded() { return false; }
     // 6. Keyboard lighting uses the running app's administrator session.
     // A machine without the keyboard skips the step (as the GUI does); it is not a failed scene.
-    let light = lighting::scene_request(&s["lighting"]);
+    // A scene with a live effect uses its brightness for the stream only (as the GUI does): no stored write.
+    let live_effect = s["studio"]["effect"].as_str().is_some_and(|id| !id.is_empty() && id != "off");
+    let light = lighting::scene_request(&s["lighting"], live_effect);
     if light.is_some() && !centurion_spectrum::present() {
         line("lighting", Ok("no Spectrum keyboard here; skipped".into()));
     } else if let Some(req) = light {

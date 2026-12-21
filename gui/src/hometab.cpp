@@ -1018,6 +1018,10 @@ QGroupBox *HomeTab::buildHardwareBox() {
             wiz->setToolTip(tr("Set up backups, scenes, game launch and health alerts."));
             connect(wiz, &QPushButton::clicked, this, &HomeTab::setupWizardRequested);
             h->addWidget(wiz);
+            auto *news = new QPushButton(tr("What's new…"));
+            news->setToolTip(tr("Recent improvements, and the approvals to renew after an update."));
+            connect(news, &QPushButton::clicked, this, &HomeTab::whatsNewRequested);
+            h->addWidget(news);
             g->addWidget(w, row - 1, 1);
         }
     }

@@ -83,6 +83,8 @@ Q_SIGNALS:
     void dgpuRestored();
     /// *Setup wizard…* next to Device info.
     void setupWizardRequested();
+    /// *What's new…* next to Setup wizard.
+    void whatsNewRequested();
     /// Navigation request only; never applies tuning or changes device state.
     void openPageRequested(const QString &page);
     /// Something the user must hear about even with the window hidden (tray notification).

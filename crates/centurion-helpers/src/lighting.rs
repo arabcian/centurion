@@ -510,11 +510,14 @@ fn drop_stream_privileges() -> std::io::Result<bool> {
 
 /// A scene's "lighting" object: {"profile"?, "brightness"?, "logo"?}.
 /// Returns the request to send (op "set"), or None when it changes nothing.
-pub fn scene_request(v: &Value) -> Option<Value> {
+/// `live_effect`: the scene also selects a live effect. Its brightness then only dims that stream (the GUI's
+/// usesLiveLighting); it is no stored Spectrum write and needs no unlocked lighting session.
+pub fn scene_request(v: &Value, live_effect: bool) -> Option<Value> {
     let o = v.as_object()?;
     let mut req = Map::new();
     req.insert("op".into(), json!("set"));
     for k in ["profile", "brightness", "logo"] {
+        if live_effect && k == "brightness" { continue; }
         if let Some(x) = o.get(k).filter(|x| !x.is_null()) { req.insert(k.into(), x.clone()); }
     }
     (req.len() > 1).then_some(Value::Object(req))
@@ -604,8 +607,12 @@ mod tests {
 
     #[test]
     fn scene() {
-        assert_eq!(scene_request(&json!({})), None);
-        assert_eq!(scene_request(&json!({"profile": 3, "brightness": null})),
+        assert_eq!(scene_request(&json!({}), false), None);
+        assert_eq!(scene_request(&json!({"profile": 3, "brightness": null}), false),
                    Some(json!({"op": "set", "profile": 3})));
+        assert_eq!(scene_request(&json!({"brightness": 9}), false), Some(json!({"op": "set", "brightness": 9})));
+        // With a live effect the brightness only dims the stream: nothing is left to store.
+        assert_eq!(scene_request(&json!({"brightness": 9}), true), None);
+        assert_eq!(scene_request(&json!({"profile": 2, "brightness": 4}), true), Some(json!({"op": "set", "profile": 2})));
     }
 }

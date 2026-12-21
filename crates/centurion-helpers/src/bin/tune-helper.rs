@@ -12,6 +12,8 @@
 //!       ({"keys": Weights::KEYS, "goals": {goal: [weight per key]}, "adapted": {goal: {"weights": [..], "why": {key: note}}}};
 //!       the GUI's weight editor reads them; "adapted" = leaned towards this machine's history, as autotune uses them)
 //!   {"op":"audit"}                                     any user: safety audit of the root preset store + boot preset
+//!   {"op":"preset_check"}                              any user: whether each approved preset copy is still what
+//!                                                      this version approves ({"presets":{name:{current,sha256,reason}}})
 //!   {"op":"capture_defaults"}                          tune-helper only: boot-default snapshot (normally done at boot)
 //!   {"op":"io_probe"}                                  tune-helper only: bounded write-rate probe for autotune
 //!       (<= 512 MiB O_DIRECT into an unlinked O_TMPFILE on /var/tmp; result in /var/lib/centurion/io-probe.json)
@@ -1916,27 +1918,20 @@ fn op_preset_save(req: &Value) -> Value {
     for (n, m) in &items {
         let Some(file) = preset_file(n) else { return json!({"ok": false, "error": format!("invalid preset name '{n}'")}) };
         if m.len() > TUNABLES.len() { return json!({"ok": false, "error": format!("{n}: too many values")}); }
-        match clean_values(m) {
-            Ok((mut c, d)) => {
-                let bindings = if req["presets"].is_object() { &req["preset_storage_targets"][n] } else { &req["storage_targets"] };
-                let (_, omitted) = match storage_preflight(&mut c, bindings, StorageReview::Preset) {
-                    Ok(bound) => bound,
-                    Err(error) => return json!({"ok": false, "error": error, "preset": n}),
-                };
-                dropped.extend(omitted.into_iter().map(|key| json!({"key": key, "preset": n, "error": "storage target needs review"})));
+        let bindings = if req["presets"].is_object() { &req["preset_storage_targets"][n] } else { &req["storage_targets"] };
+        match approval_record(m, bindings) {
+            Ok(Approval { record, dropped: d, .. }) => {
                 dropped.extend(d.into_iter().map(|mut x| { x["preset"] = json!(n); x }));
-                let targets = storage_targets_for(&c, bindings);
-                let mut record = json!({"values": c, "storage_targets": targets});
-                if record["values"].as_object() != Some(*m) {
-                    record["submitted_values_json"] = json!(serde_json::to_string(m).unwrap());
-                }
                 let body = serde_json::to_vec_pretty(&record).unwrap();
                 if body.len() > 256 * 1024 {
                     return json!({"ok": false, "error": format!("{n}: approval record exceeds the preset size limit")});
                 }
                 prepared.push((file, body));
             }
-            Err(rej) => return json!({"ok": false, "error": "invalid values", "preset": n, "results": rej}),
+            Err(mut refusal) => {
+                refusal["preset"] = json!(n);
+                return refusal;
+            }
         }
     }
     if let Err(e) = secure_dir(ETC_DIR).and_then(|_| secure_dir(PRESET_DIR)) { return json!({"ok": false, "error": e}); }
@@ -1946,6 +1941,94 @@ fn op_preset_save(req: &Value) -> Value {
     let mut out = json!({"ok": true, "saved": prepared.len()});
     if !dropped.is_empty() { out["dropped"] = Value::Array(dropped); }
     out
+}
+
+struct Approval {
+    record: Value,
+    dropped: Vec<Value>,
+    /// Keys left out by the storage review (unbound, retired or expired targets).
+    omitted: Vec<String>,
+}
+
+/// The approval record preset_save stores for these submitted values and storage bindings, as this version
+/// builds it: validation, safety audit and storage review. Err is the refusal sent back.
+fn approval_record(submitted: &Map<String, Value>, bindings: &Value) -> Result<Approval, Value> {
+    let (mut c, d) = clean_values(submitted).map_err(|rej| json!({"ok": false, "error": "invalid values", "results": rej}))?;
+    let (_, omitted) = storage_preflight(&mut c, bindings, StorageReview::Preset)
+        .map_err(|error| json!({"ok": false, "error": error}))?;
+    let mut dropped: Vec<Value> = omitted.iter().map(|key| json!({"key": key, "error": "storage target needs review"})).collect();
+    dropped.extend(d);
+    let targets = storage_targets_for(&c, bindings);
+    let mut record = json!({"values": c, "storage_targets": targets});
+    if record["values"].as_object() != Some(submitted) {
+        record["submitted_values_json"] = json!(serde_json::to_string(submitted).unwrap());
+    }
+    Ok(Approval { record, dropped, omitted })
+}
+
+/// Why an approved copy is no longer what this version approves from the same submitted values (None: it still is).
+/// An update that changes validation, the safety audit or the storage identity makes an earlier approval stale.
+/// A session-bound storage target that expired with its boot is no change: apply leaves that key out by design.
+fn stale_approval(record: &Value) -> Option<String> {
+    let Some(stored) = record["values"].as_object() else { return Some("the approved copy has no values".into()) };
+    let submitted = match record.get("submitted_values_json") {
+        None => stored.clone(),
+        Some(text) => match text.as_str().and_then(|t| serde_json::from_str::<Map<String, Value>>(t).ok()) {
+            Some(values) => values,
+            None => return Some("the approved copy cannot be read".into()),
+        },
+    };
+    if submitted.len() > TUNABLES.len() { return Some("too many values".into()); }
+    let stored_targets = record["storage_targets"].as_object().cloned().unwrap_or_default();
+    let now = match approval_record(&submitted, &record["storage_targets"]) {
+        Ok(now) => now,
+        Err(refusal) => {
+            let keys: Vec<&str> = refusal["results"].as_array().into_iter().flatten().filter_map(|r| r["key"].as_str()).collect();
+            let error = refusal["error"].as_str().unwrap_or("refused");
+            return Some(if keys.is_empty() { error.to_owned() } else { format!("{error}: {}", keys.join(", ")) });
+        }
+    };
+    let expired: Vec<String> = now.omitted.iter()
+        .filter(|key| stored_targets.get(*key).and_then(Value::as_str).is_some_and(|t| t.starts_with("session-")))
+        .cloned().collect();
+    let mut was = stored.clone();
+    let mut was_targets = stored_targets;
+    was.retain(|key, _| !expired.contains(key));
+    was_targets.retain(|key, _| !expired.contains(key));
+    let values = now.record["values"].as_object().cloned().unwrap_or_default();
+    let targets = now.record["storage_targets"].as_object().cloned().unwrap_or_default();
+    let mut changed: Vec<&str> = was.keys().chain(values.keys())
+        .filter(|key| was.get(*key) != values.get(*key) || was_targets.get(*key) != targets.get(*key))
+        .map(String::as_str).collect();
+    changed.sort_unstable();
+    changed.dedup();
+    (!changed.is_empty()).then(|| format!("this version approves different values for: {}", changed.join(", ")))
+}
+
+/// Any user, read-only: whether each approved copy in the preset store is still current (stale_approval).
+/// "sha256" names the exact copy checked, so a later approval is not taken for this one.
+fn op_preset_check() -> Value {
+    let mut files: Vec<PathBuf> = fs::read_dir(PRESET_DIR).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+    files.sort();
+    let mut presets = Map::new();
+    for path in files {
+        let Some(name) = path.file_stem().and_then(|s| s.to_str()).filter(|n| preset_name(n).as_deref() == Some(*n)) else { continue };
+        let Some(text) = read_root_file(&path.to_string_lossy(), 256 * 1024) else {
+            presets.insert(name.to_owned(), json!({"current": false, "reason": "the approved copy cannot be read"}));
+            continue;
+        };
+        let digest: String = centurion_helpers::bootlogo::sha256(text.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+        let reason = match serde_json::from_str::<Value>(&text) {
+            Ok(record) => stale_approval(&record),
+            Err(_) => Some("the approved copy cannot be read".into()),
+        };
+        presets.insert(name.to_owned(), match reason {
+            None => json!({"current": true, "sha256": digest}),
+            Some(reason) => json!({"current": false, "sha256": digest, "reason": reason}),
+        });
+    }
+    json!({"ok": true, "presets": presets})
 }
 
 /// Safety audit of every stored preset and the boot preset (read-only).
@@ -2215,6 +2298,7 @@ fn run() -> Value {
         },
         "autotune_defaults" => return autotune_defaults(),
         "audit" => return op_audit(),
+        "preset_check" => return op_preset_check(),
         "profile" => {
             let p = centurion_helpers::autotune::Profile::gather();
             return json!({"ok": true, "profile": p.to_json(), "summary": p.summary()});
@@ -2593,6 +2677,28 @@ mod tests {
         // Outside the row's range: still left out, now reported instead of vanishing.
         assert!(!clean.contains_key("cpu.max_freq_ccd1"));
         assert!(dropped.iter().any(|d| d["key"] == "cpu.max_freq_ccd1"));
+    }
+    #[test]
+    fn approval_check_flags_only_what_this_version_approves_differently() {
+        for k in ["cpu.max_freq_ccd0", "cpu.epp_ccd0"] { if !tune::files(tune::find(k).unwrap()).is_empty() { return; } }
+        let submitted: Map<String, Value> = serde_json::from_value(json!({
+            "cpu.max_freq_ccd0": "4000000", "cpu.epp_ccd0": "balance_performance"})).unwrap();
+        // What preset_save stores now is current, with or without an empty target map (older records).
+        let record = approval_record(&submitted, &Value::Null).unwrap().record;
+        assert_eq!(stale_approval(&record), None);
+        let mut legacy = record.clone();
+        legacy.as_object_mut().unwrap().remove("storage_targets");
+        assert_eq!(stale_approval(&legacy), None);
+        // An approved value this version stores differently (normalised, clamped or dropped) needs a new approval.
+        let mut changed = record.clone();
+        changed["values"]["cpu.max_freq_ccd0"] = json!(4000000);
+        assert!(stale_approval(&changed).unwrap().contains("cpu.max_freq_ccd0"));
+        // So does a key this version no longer knows.
+        let mut unknown = record.clone();
+        unknown["values"]["no.such.key"] = json!("1");
+        assert!(stale_approval(&unknown).unwrap().contains("no.such.key"));
+        assert!(stale_approval(&json!({"storage_targets": {}})).is_some());
+        assert!(stale_approval(&json!({"values": {}, "submitted_values_json": 7})).is_some());
     }
     #[test]
     fn guard_request_round_trips_and_is_bounded() {

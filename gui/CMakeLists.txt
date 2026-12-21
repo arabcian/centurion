@@ -165,6 +165,8 @@ set(CENTURION_GUI_SOURCES
     src/fanassist.cpp    src/fanassist.h
     src/notify.cpp       src/notify.h
     src/firstrunwizard.cpp src/firstrunwizard.h
+    src/whatsnew.cpp     src/whatsnew.h
+    src/presetapprovals.cpp src/presetapprovals.h
 )
 add_executable(centurion src/main.cpp ${CENTURION_GUI_SOURCES})
 if(CENTURION_RUN_CLANG_TIDY)
@@ -194,6 +196,11 @@ qt_add_resources(centurion theme
         data/theme/chev-up.png data/theme/chev-up@2x.png
         data/theme/chev-down-off.png data/theme/chev-down-off@2x.png
         data/theme/chev-up-off.png data/theme/chev-up-off@2x.png)
+# What's New page, one per language (whatsnew.cpp picks the UI language's).
+qt_add_resources(centurion whatsnew
+    PREFIX /whatsnew
+    BASE data/whatsnew
+    FILES data/whatsnew/whatsnew-en.html data/whatsnew/whatsnew-tr.html)
 # App icon (window, tray, header mark): the same SVG that is installed to hicolor.
 qt_add_resources(centurion appicon
     PREFIX /

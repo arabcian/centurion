@@ -1,4 +1,5 @@
 #include "operationevents.h"
+#include "presetapprovals.h"
 #include "presetstorage.h"
 #include "unlock.h"
 #include <QUuid>
@@ -345,7 +346,10 @@ bool OptimizeTab::storeFresh(const QString &name, const QJsonObject &preset, boo
         || (info.permissions() & (QFileDevice::WriteGroup | QFileDevice::WriteOther))) return false;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly) || file.size() > MAX_PRESET_BYTES) return false;
-    const auto record = QJsonDocument::fromJson(file.read(MAX_PRESET_BYTES + 1)).object();
+    const QByteArray bytes = file.read(MAX_PRESET_BYTES + 1);
+    // This version approves the copy's values differently (presetapprovals): it needs a new approval.
+    if (presetapprovals::stale(name, bytes)) return false;
+    const auto record = QJsonDocument::fromJson(bytes).object();
     const auto approved = record.value(QStringLiteral("values"));
     if (!approved.isObject()) return false;
     const auto storedTargets = record.value("storage_targets").toObject();

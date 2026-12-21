@@ -1,0 +1,81 @@
+<html>
+<body>
+<h2>Centurion 0.9.0'da neler yeni</h2>
+<p>14–21 Aralık 2026 arasındaki iyileştirmeler.</p>
+
+<h3>Yeni sürüm numarası</h3>
+<p>Centurion artık <b>0.9.0</b>'dan sayıyor. Önceki derlemeler 2.0.0 olarak etiketlenmişti. Hiçbir şey
+çıkarılmadı: 0.9.0, 2.0.0'daki her şeyi ve aşağıdaki değişiklikleri içerir. Paketler bir "epoch" taşır;
+böylece güncelleme yine yükseltme olarak sunulur.</p>
+
+<h3>Eski bir sürümden güncelledikten sonra: onaylar</h3>
+<p>Centurion donanımınıza yeni bir değeri yalnızca siz o değeri PIN ile kilidi açılmış pencerede onayladıktan
+sonra yazar. Bir onay, Centurion'un o an gönderdiği değerleri birebir kapsar. Bir güncelleme bir ayarın nasıl
+denetlendiğini ya da gönderildiğini değiştirirse eski onay onu artık kapsamaz ve bir kez daha onaylarsınız.
+Sizin onayınız olmadan hiçbir şey uygulanmaz.</p>
+<ol>
+<li><b>Ön ayarlar (Optimizasyonlar).</b> Centurion her açılışta onaylı ön ayarlarınızı denetler. Bu sürüm bir ön ayarı
+farklı onaylayacaksa adının başındaki <i>[Onaylı]</i> işareti <i>[Onay gözden geçirilmeli]</i> olur ve güncellemeden
+sonra bir pencere onu listeler. Yeniden onaylamak için: Centurion'un kilidini PIN'inizle açın (üstteki kilit
+düğmesi), <b>Optimizasyonlar</b>'ı açın, ön ayarı seçin, <b>Ön ayarı uygula</b>'ya basın ve <b>Evet</b> deyin.</li>
+<li><b>Sahneler.</b> Bir sahne <i>onay gerektiğini</i> ya da <i>henüz onaylanmamış değerler</i> olduğunu
+söylüyorsa Centurion'un kilidini açın ve sahneyi <b>Sahneler</b> sekmesinden bir kez uygulayın. Otomatik geçişler
+(şarj, oturum açma, uykudan dönüş, oyun başlatma, kısayollar) bundan sonra bu onayı kullanır.</li>
+<li><b>Oyun ön ayarı (★).</b> Oyun başlatmaları oyun ön ayarının onaylı kopyasını uygular. Listede görünüyorsa
+1. adımdaki gibi onaylayın.</li>
+<li><b>CPU profilleri</b> (Ryzen Curve Optimizer, Intel undervolt). Yeni ya da değişmiş ofsetler bir kerelik
+onay ister: profili kilit açıkken kendi sayfasından ya da bir sahneden bir kez uygulayın.</li>
+<li><b>Klavye aydınlatması.</b> Klavyede saklanan ayarlar (yerleşik profiller, canlı efekt olmadan parlaklık,
+4 bölgeli renkler) Aydınlatma'da yine <b>Yönetici haklarını etkinleştir</b> ister. Bir sahnenin seçtiği canlı efekt istemez.</li>
+</ol>
+
+<h3>Bu sürümde düzeltilenler</h3>
+<ul>
+<li>Bir oyun sahnesinden canlı klavye efekti olan bir sahneye dönüş artık
+<i>"keyboard lighting needs the running Centurion app with administrator rights enabled"</i> hatasıyla
+başarısız olmuyor. Oyun kancası sahnenin klavye parlaklığını, uygulamanın yaptığı gibi canlı efekti
+kısmak için kullanıyor; klavyenin saklanan ayarlarına yazmıyor.</li>
+<li>Onayını bu sürümün artık kabul etmediği bir ön ayar onaylı görünmüyor.</li>
+</ul>
+
+<h3>Haftanın öne çıkanları</h3>
+<p><b>Klavye aydınlatması</b></p>
+<ul>
+<li>Sahneler aydınlatma düzenleyicisinin kilidini açmadan canlı efekti değiştirip durdurabiliyor; sahnenin parlaklığı akışı kısıyor.</li>
+<li>Ekran efektleri KDE Wayland'de yeniden çalışıyor, kayıtlı ekran izniyle sürüyor ve ekranı doğrudan PipeWire ile okuyor.
+Yeni görünümler: kenar dalgaları, sahne perdesi ve siluet kenar ışığı.</li>
+<li>Resource Reactive: sensör başına palet ve dolum biçimi, tuş önizlemesi; sayfası gizliyken örnekleme yok.</li>
+<li>Ses ve ekran efektleri aynı görüntü için daha az CPU harcıyor.</li>
+</ul>
+<p><b>Sahneler ve oyun başlatma</b></p>
+<ul>
+<li>Sahneler bir üst sahne ve katmanlar üzerine kurulabiliyor; cihaz denetimleri, geri okuma, kurtarma ve uyarlanır geçiş eklendi.</li>
+<li>Execution Log beklemeden açılıyor; bir adım yalnızca geri okuma onu denetlediyse doğrulandı sayılıyor.</li>
+<li>Bir oyun sahnesi yıldızlı ön ayar olmadan da etkin kalıyor ve sonuç bildirimi her zaman geliyor.</li>
+<li>Ertelenmiş GPU eğrisi düzeltmeleri; bir aydınlatma hatası artık güç kurtarmasını tetiklemiyor.</li>
+</ul>
+<p><b>Ryzen, güç ve fanlar</b></p>
+<ul>
+<li>Gelişmiş Ryzen ayarları (Curve Shaper, iGPU Curve Optimizer, Fmax, Scalar, TDC/EDC) profillerde ve Custom modunda.
+Dragon ve Fire Range'de daha geniş PBO deneme aralıkları; Fmax BIOS boost sınırıyla kısıtlı.</li>
+<li>Firmware güç sınırları: Linux 7.4'ün sıfır aralıklı öznitelikleri için doğrulanmış yönlendirme; cTGP tam olarak o GPU ve BIOS'a göre denetleniyor.</li>
+<li>Fan tablosu ve fan eğrisi düzenleyicisi firmware'in gerçekten sunduğu RPM aralığını gösteriyor.</li>
+</ul>
+<p><b>Optimizasyonlar ve kalibrasyon</b></p>
+<ul>
+<li>16 yeni elle ayarlanan NVMe, F2FS, NUMA ve ağ denetimi; gözden geçirdiğiniz depolama aygıtına bağlı.</li>
+<li>Kalibrasyon tanılama sekmesi, ön ayarların bağımsız ABBA doğrulaması ve yönetilen sched_ext zamanlayıcısı.</li>
+<li>NVIDIA sürücü seçenekleri: yalnızca değiştirdiğiniz seçenekler yazılıyor.</li>
+</ul>
+<p><b>Sağlık Merkezi</b></p>
+<ul>
+<li>Daha sade bir genel bakış, Tanılama'da canlı ölçümler, yeni denetimler ve pencere kapalıyken de kaydedilen geçmiş.</li>
+</ul>
+<p><b>Arayüz ve hız</b></p>
+<ul>
+<li>Sayfalar ilk açıldıklarında kuruluyor ve pencere simge durumundayken hiçbir şey çizilmiyor: daha hızlı açılış, boşta daha az CPU.</li>
+<li>Kalan Türkçe çeviriler, daha yumuşak paletler, altı yeni soğuk tema; Ana sayfa ve Optimizasyonlar'da eşit kart satırları.</li>
+<li>Bir güvenlik denetiminin bulguları kapatıldı.</li>
+</ul>
+</body>
+</html>

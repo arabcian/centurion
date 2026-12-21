@@ -3218,6 +3218,14 @@ Kernel uptime: %2
     <context>
         <name>HomeTab</name>
         <message>
+            <source>What's new…</source>
+            <translation>Yenilikler…</translation>
+        </message>
+        <message>
+            <source>Recent improvements, and the approvals to renew after an update.</source>
+            <translation>Son iyileştirmeler ve bir güncellemeden sonra yenilenecek onaylar.</translation>
+        </message>
+        <message>
             <source>Scene · %1</source>
             <translation>Sahne · %1</translation>
         </message>
@@ -44080,6 +44088,48 @@ Kayıt kimliği: %6
         <message>
             <source>A matching code is a candidate. Several GUIDs may share a code, and observations do not prove what caused a notification.</source>
             <translation>Eşleşen kod bir adaydır. Birden çok GUID aynı kodu kullanabilir ve gözlemler bildirimin nedenini kanıtlamaz.</translation>
+        </message>
+    </context>
+    <context>
+        <name>PresetApprovals</name>
+        <message>
+            <source>Presets to approve again</source>
+            <translation>Yeniden onaylanacak ön ayarlar</translation>
+        </message>
+        <message>
+            <source>This version of Centurion checks some settings differently, so the earlier approval of these presets no longer covers them. They are no longer marked as approved. Until you approve them again, applying them (also from a scene or a game launch) can be refused or leave settings out.</source>
+            <translation>Centurion'un bu sürümü bazı ayarları farklı denetliyor; bu yüzden bu ön ayarların önceki onayı onları artık kapsamıyor. Artık onaylı olarak işaretlenmiyorlar. Siz yeniden onaylayana kadar uygulanmaları (bir sahneden ya da oyun başlatmadan da) reddedilebilir veya bazı ayarlar atlanabilir.</translation>
+        </message>
+        <message>
+            <source>Preset</source>
+            <translation>Ön ayar</translation>
+        </message>
+        <message>
+            <source>What changed</source>
+            <translation>Ne değişti</translation>
+        </message>
+        <message>
+            <source>To approve a preset again:
+1. Unlock Centurion with your PIN (the lock button at the top).
+2. Open Optimizations and pick the preset marked "Approval needs review".
+3. Press Apply preset and answer Yes. Centurion approves the values this version accepts and applies them.
+A scene that uses the preset can be approved the same way: apply it once from the Scenes tab while unlocked.</source>
+            <translation>Bir ön ayarı yeniden onaylamak için:
+1. Centurion'un kilidini PIN'inizle açın (üstteki kilit düğmesi).
+2. Optimizasyonlar'ı açın ve "Onay gözden geçirilmeli" işaretli ön ayarı seçin.
+3. Ön ayarı uygula'ya basın ve Evet deyin. Centurion bu sürümün kabul ettiği değerleri onaylar ve uygular.
+Ön ayarı kullanan bir sahne de aynı şekilde onaylanır: kilit açıkken onu Sahneler sekmesinden bir kez uygulayın.</translation>
+        </message>
+        <message>
+            <source>Open Optimizations</source>
+            <translation>Optimizasyonlar'ı aç</translation>
+        </message>
+    </context>
+    <context>
+        <name>WhatsNew</name>
+        <message>
+            <source>What's new in Centurion %1</source>
+            <translation>Centurion %1 yenilikleri</translation>
         </message>
     </context>
 </TS>

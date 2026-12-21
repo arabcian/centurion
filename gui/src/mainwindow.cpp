@@ -40,6 +40,8 @@
 #include "coolingpage.h"
 #include "lidwatch.h"
 #include "firstrunwizard.h"
+#include "presetapprovals.h"
+#include "whatsnew.h"
 #include "mangohud.h"
 #include "platformprofile.h"
 #include "trialbar.h"
@@ -301,6 +303,14 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent) {
     // The dGPU can come back after start-up (iGPU-only → Default, "Bring NVIDIA back").
     connect(home_, &HomeTab::dgpuRestored, this, &MainWindow::ensureNvidiaTab);
     connect(home_, &HomeTab::setupWizardRequested, this, [this] { FirstRunWizard::showFor(this); });
+    connect(home_, &HomeTab::whatsNewRequested, this, [this] { whatsnew::show(this); });
+    // Approved presets this version would approve differently lose their mark (OptimizeTab::storeFresh).
+    QTimer::singleShot(0, this, [this] {
+        presetapprovals::check(this, [this] {
+            approvalsChecked_ = true;
+            showUpdateNotes();
+        });
+    });
 
     scenes_ = new SceneEngine(this);
     home_->setSceneEngine(scenes_);
@@ -1158,7 +1168,18 @@ void MainWindow::showEvent(QShowEvent *e) {
     }
     placeHeaderControls();
     // First time the window opens (not the tray-only start): the setup wizard, once per user.
-    if (!wizardChecked_) { wizardChecked_ = true; QTimer::singleShot(0, this, [this] { FirstRunWizard::maybeShow(this); }); }
+    if (!wizardChecked_) {
+        wizardChecked_ = true;
+        updateNotesPending_ = whatsnew::takeVersionChange();
+        QTimer::singleShot(0, this, [this] { FirstRunWizard::maybeShow(this); showUpdateNotes(); });
+    }
+}
+
+void MainWindow::showUpdateNotes() {
+    if (!updateNotesPending_ || !approvalsChecked_ || !isVisible()) return;
+    updateNotesPending_ = false;
+    whatsnew::show(this);
+    presetapprovals::showList(this, [this] { showTab(QStringLiteral("Optimizations")); });
 }
 
 void MainWindow::runSafeMode() {

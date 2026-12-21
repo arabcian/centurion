@@ -14,7 +14,9 @@
 %global units centurion-boot-guard.service nvcurve-autoload.service centurion-tune.service centurion-netguard.service centurion-intel-uv.service centurion-intel-uv-daemon.service centurion-calibrate-boot.service
 
 Name:           centurion
-Version:        2.0.0
+# Versions were renumbered from 2.0.0 down to 0.9.0: the epoch keeps 0.9.x an upgrade over 2.0.0.
+Epoch:          1
+Version:        0.9.0
 Release:        1%{?dist}
 Summary:        Power profile, firmware attribute and CPU/GPU curve tuning for Lenovo Legion laptops
 License:        GPL-3.0-or-later AND (Apache-2.0 OR MIT) AND Unicode-3.0
@@ -145,5 +147,8 @@ fi
 %dir %{_sysconfdir}/nvcurve/profiles
 
 %changelog
+* Mon Dec 21 2026 Cihan <arabcian@users.noreply.github.com> - 1:0.9.0-1
+- Renumber to 0.9.0 (Epoch 1 keeps it an upgrade over 2.0.0)
+
 * Sat Oct 24 2026 Cihan <arabcian@users.noreply.github.com> - 2.0.0-1
 - First package

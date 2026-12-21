@@ -3,7 +3,26 @@
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow the
 `[workspace.package] version` in `Cargo.toml`, which the GUI and every crate share.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-21
+
+### Version numbering
+- Versions are renumbered: this release is 0.9.0 and later ones continue from it. It contains 2.0.0 and every change
+  in this section. The Arch `centurion-git` package and the Fedora spec carry epoch 1, so 0.9.x stays an upgrade over
+  an installed 2.0.0.
+
+### Game scenes and live keyboard effects
+- `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also
+  selects a live effect. Returning from a game scene to such a scene failed with "keyboard lighting needs the running
+  Centurion app with administrator rights enabled" while keyboard lighting was locked. The brightness only dims the
+  live stream, as in the GUI; a stored profile, or brightness without a live effect, still needs the unlocked session.
+
+### Approvals after an update
+- `tune-helper` `preset_check` (any user, read-only) reports each approved preset copy this version would approve
+  differently from the same submitted values (validation, safety audit, storage identity). An expired session storage
+  target is not a change. `preset_save` builds its record through the same function.
+- The GUI runs the check at start-up. A stale copy loses its **[Approved]** mark and is not applied as approved until it is
+  approved again. The first start after a version change opens **What's New** and lists the presets to approve again.
+- **What's New** (Home → *What's new…*): the last week's improvements and plain-language approval steps, in English and Turkish.
 
 ### Linux 7.4 zero-range firmware routing
 - Confirmed the 83RU SMCN19WW DSDT implements `gpu_nv_ctgp` (0x02020000, GPL2), `gpu_nv_ppab` (0x02010000, GPL1), and `gpu_nv_cpu_boost` (0x020B0000, G1PL) through Lenovo Other Method WMAE 0x11/0x12. For both zero bounds use WMAE regardless of scalar increment. Keep the seven ranged attributes on sysfs.

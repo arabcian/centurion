@@ -47,6 +47,7 @@ Use the tray for daily switching; use the tabs when you tune.
 - **Live box** — temps, fans, power, battery (with draw and time left / to full). Updates only while the Home tab is visible (saves power). The dGPU row shows *asleep* or its temperature without waking it.
 - **Device box** — battery charge mode, GPU mode (Hybrid / dGPU only, takes effect next boot), iGPU-only mode, Panel Overdrive, Fn lock, camera, USB charging when off / on battery, keyboard backlight level (white keyboards), Instant Boot, Custom in Fn+Q, Flip to start, Super-key lock, touchpad lock, power light sync (the power-button light follows the keyboard backlight). A switch your firmware does not report is simply not shown.
   - **Device info…** (Hardware box) lists what the firmware reports: series, BIOS, interfaces, capability list. Use *Copy report* when filing a bug for another model.
+  - **What's new…** (Hardware box) shows the recent improvements and, after an update, the approvals to renew. It also opens by itself at the first start of a new version.
   - **Boot logo…** (Hardware box, only where the firmware supports it) puts your own picture at power-on. Pick any image; it is fitted to the screen on black and saved on the EFI partition (admin password; shows from the next boot). *Restore Lenovo logo* undoes it.
   - **iGPU-only mode** unloads the NVIDIA driver. If the dGPU does not return, press **Bring NVIDIA back**.
 - **Fans** — per fan: *Auto*, *Max*, or set a value and press *Set*. **Turbo fan** = EC full speed. **Fan curve…** edits the table used in Custom mode (AC power). **Assistant…** sets the firmware's CPU limit (85–100 °C, `cpu_temp`) and GPU limit (`gpu_temp`, the firmware's own range) — the chip throttles there instead of running hotter — and proposes a table for a noise preset, shaped on the firmware's temperature steps. Presets are built into the program; to use your own, copy `fan-presets.json.example` from the program's root folder to `~/.config/centurion/fan-presets.json`, edit it and reopen the assistant: each has a `name`, the fan `level` at the CPU limit (1–10), the CPU limits it offers (`cpu_min`–`cpu_max`) and `ramp_from` (a temperature step, 0–9 as in the editor; steps up to it stay at level 1) — or, instead of `level` / `ramp_from`, its own `curve`: 10 levels, one per temperature step as in the editor (never going down, last three at least 3 / 5 / 7). Stock presets: Quiet / Balanced / Performance / Max, each with its own `curve`, CPU 85–89 / 92 / 95 / 100 °C. An invalid file (including an old `ramp_from` in °C) is reported and the stock presets are used. The limits are set when the proposal goes into the editor (Custom profile) — press *Apply* there to keep the curve.
@@ -111,6 +112,12 @@ manual change left behind, and a preset you save holds the whole state. (Rows th
 value while Centurion has not changed them; the status line says how many rows came from where.)
 **Save as…** keeps your own preset. **Restore originals** undoes everything applied this session.
 **↺ Return to boot-guard defaults** pauses Scenes and rewrites all knobs to the values captured at boot — use it as a clean baseline.
+
+**[Approved]** in front of a preset means root keeps an approved copy that scenes, the tray and game launches apply while the window is locked.
+At every start Centurion checks those copies (`tune-helper` `preset_check`, read-only, no password). When an update makes this
+version approve a preset's values differently (a renamed or retired setting, a new limit, a new storage identity), the mark
+changes to **[Approval needs review]**, and the first start after the update lists those presets in a window. Unlock, pick the
+preset and press **Apply preset** → *Yes* to approve it again.
 
 Rows are grouped: **CPU · Memory · Scheduler · Storage · Network · Devices · Power · Stability**. The number on each sub-tab is how many rows your machine supports.
 
