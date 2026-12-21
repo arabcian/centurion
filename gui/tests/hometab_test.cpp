@@ -4,6 +4,7 @@
 #include "../src/healthtab.h"
 #include "../src/backuppage.h"
 #include <QKeySequenceEdit>
+#include <QLineEdit>
 #include "../src/notifyprefs.h"
 #include "../src/optimizetab.h"
 #include "../src/launcherwatch.h"
@@ -2154,9 +2155,79 @@ static void setupWizardTest() {
     QThreadPool::globalInstance()->waitForDone();
 }
 
+// Optimize builds a page's row widgets when the page is first shown. A row on a page nobody opened
+// has no widgets; the selector buttons and the setting search, which check or find rows on every
+// page, build all pages first.
+static void optimizeLazyTest() {
+    QTemporaryDir root;
+    CHECK(root.isValid());
+    qputenv("XDG_CONFIG_HOME", root.path().toLocal8Bit());
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.path());
+    QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, root.path());
+    qputenv("CENTURION_UI", "experimental");
+    theme::load();
+    theme::apply(*qApp);
+    const QString describe = root.filePath(QStringLiteral("describe.json"));
+    QFile f(describe);
+    CHECK(f.open(QIODevice::WriteOnly));
+    f.write(R"({"ok":true,"state":{},"boot":{},"tunables":[
+        {"key":"cpu.governor","group":"CPU","home":"","label":"Governor","kind":"choice","available":true,"current":"powersave",
+         "options":[{"value":"powersave","label":"powersave"},{"value":"performance","label":"performance"}]},
+        {"key":"vm.swappiness","group":"Memory","home":"","label":"Swappiness","kind":"int","available":true,"current":"60","min":0,"max":200},
+        {"key":"vm.max_map_count","group":"Memory","home":"","label":"Max map count","kind":"int","available":true,"current":"","min":0,"max":100},
+        {"key":"net.somaxconn","group":"Network","home":"network","label":"somaxconn","kind":"int","available":true,"current":"4096","min":1,"max":65535}]})");
+    f.close();
+    qputenv("CENTURION_TUNE_FAKE", describe.toLocal8Bit());
+    const auto includes = [] {
+        int n = 0;
+        for (QWidget *w : QApplication::allWidgets())
+            if (qobject_cast<QCheckBox *>(w) && w->toolTip() == QStringLiteral("Include in Apply, Save and boot preset")) ++n;
+        return n;
+    };
+    {
+        OptimizeTab tab;
+        CHECK(includes() == 0);  // nothing shown yet
+        tab.resize(900, 700);
+        tab.show();
+        QCoreApplication::processEvents();
+        CHECK(includes() == 1);  // the current page: CPU
+        auto *groups = tab.findChild<QTabWidget *>();
+        CHECK(groups);
+        for (int i = 0; i < groups->count(); ++i)
+            if (groups->tabText(i).startsWith(QStringLiteral("Memory"))) {
+                CHECK(groups->tabText(i) == QStringLiteral("Memory  2"));  // counted before the page exists
+                groups->setCurrentIndex(i);
+            }
+        QCoreApplication::processEvents();
+        CHECK(includes() == 3);
+        QPushButton *changed = nullptr;
+        for (auto *b : tab.findChildren<QPushButton *>()) if (b->text() == QStringLiteral("Changed")) changed = b;
+        CHECK(changed);
+        changed->click();  // every page, the Network tools page too
+        CHECK(includes() == 4);
+        // System tools pages live in Health in the window; here nobody owns them.
+        for (const char *home : {"network", "storage", "kernel"}) delete tab.homePage(QString::fromLatin1(home));
+    }
+    {
+        OptimizeTab tab;
+        tab.show();
+        QCoreApplication::processEvents();
+        auto *search = tab.findChild<QLineEdit *>(QStringLiteral("optimizeSettingSearch"));
+        CHECK(search && includes() == 1);
+        search->setText(QStringLiteral("swappiness"));
+        Q_EMIT search->returnPressed();
+        QCoreApplication::processEvents();
+        CHECK(tab.findChild<QTabWidget *>()->tabText(tab.findChild<QTabWidget *>()->currentIndex()).startsWith(QStringLiteral("Memory")));
+        CHECK(includes() == 4);
+        for (const char *home : {"network", "storage", "kernel"}) delete tab.homePage(QString::fromLatin1(home));
+    }
+    qunsetenv("CENTURION_TUNE_FAKE");
+}
+
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     if (app.arguments().contains("--setup-wizard")) setupWizardTest();
+    else if (app.arguments().contains("--optimize-lazy")) optimizeLazyTest();
     else if (app.arguments().contains("--dashboard")) HomeTabTest::dashboard();
     else if (app.arguments().contains("--drive-dialog")) historyDialogTest();
     else if (app.arguments().contains("--overview")) overviewTest();

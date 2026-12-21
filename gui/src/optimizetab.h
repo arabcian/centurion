@@ -107,6 +107,17 @@ private:
         QComboBox *combo = nullptr;
         Int64SpinBox *spin = nullptr;  // 64-bit: dirty limits exceed INT_MAX
         QPushButton *revert = nullptr;
+        // The widgets above exist once the row's page was built (buildSection): a row on a page
+        // nobody opened has none, and is never checked or edited until it is built.
+        int section = -1;
+        QJsonObject last;  // latest describe entry, for building the widgets later
+    };
+    // One page of rows: an Optimize group tab, or a System tools page (home).
+    struct RowSection {
+        QString group, home;
+        QWidget *page = nullptr;
+        QGridLayout *grid = nullptr;
+        bool built = false;
     };
 
     void buildUi();
@@ -116,6 +127,9 @@ private:
     bool debugfsRefreshing_ = false;
     void onDescribe(const QJsonObject &d, bool light = false);
     void buildRows(const QJsonArray &rows);
+    void buildSection(int index);
+    void buildAllRows();
+    QString includeTip(const Row &r) const;
     void jumpToSetting(const QString &query);
     bool focusSettingKey(const QString &key);
     QString pendingNavigationKey_;
@@ -226,6 +240,7 @@ private:
     void showStatus(const QString &msg, const char *color = nullptr, int ms = 6000);
 
     QList<Row> rows_;
+    QList<RowSection> sections_;
     QJsonObject topology_, state_, boot_, isolation_, baselineValues_;
     bool readbackStale_ = true;
     QJsonArray discovered_;  // scheduler entries the helper's table does not know (read-only)
