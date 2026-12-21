@@ -2,6 +2,7 @@
 
 #include <QSettings>
 #include <QStandardPaths>
+#include <QVariantMap>
 
 namespace notifyprefs {
 
@@ -19,11 +20,30 @@ Prefs load() {
     return p;
 }
 
-void save(const Prefs &p) {
+bool save(const Prefs &p) {
     QSettings st = guiIni();
-    st.setValue(QStringLiteral("notify/off"), p.off);
-    st.setValue(QStringLiteral("notify/critical_only"), p.criticalOnly);
-    st.setValue(QStringLiteral("notify/defer_game"), p.deferGame);
+    st.sync();
+    if (st.status() != QSettings::NoError) return false;
+
+    const QVariantMap next{{QStringLiteral("notify/off"), p.off},
+                           {QStringLiteral("notify/critical_only"), p.criticalOnly},
+                           {QStringLiteral("notify/defer_game"), p.deferGame}};
+    QVariantMap previous;
+    for (auto it = next.cbegin(); it != next.cend(); ++it) {
+        previous.insert(it.key(), st.value(it.key()));
+        st.setValue(it.key(), it.value());
+    }
+    st.sync();
+    if (st.status() == QSettings::NoError) return true;
+
+    // QSettings shares pending writes with other instances. Undo them as well
+    // as relying on its default atomic INI writes to preserve the disk state.
+    for (auto it = previous.cbegin(); it != previous.cend(); ++it) {
+        if (it.value().isValid()) st.setValue(it.key(), it.value());
+        else st.remove(it.key());
+    }
+    st.sync();
+    return false;
 }
 
 Verdict decide(const Prefs &p, const QString &category, const QString &severity, bool gameRunning) {

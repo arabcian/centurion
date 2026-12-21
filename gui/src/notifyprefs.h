@@ -32,7 +32,8 @@ struct Prefs {
 };
 
 Prefs load();
-void save(const Prefs &p);
+// Returns false on a persistence error; restores the previous settings on failure.
+bool save(const Prefs &p);
 
 enum class Verdict { Show, Hide, Defer };
 

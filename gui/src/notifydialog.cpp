@@ -5,6 +5,7 @@
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QLabel>
+#include <QMessageBox>
 #include <QVBoxLayout>
 
 NotifyDialog::NotifyDialog(QWidget *parent) : QDialog(parent) {
@@ -32,17 +33,23 @@ NotifyDialog::NotifyDialog(QWidget *parent) : QDialog(parent) {
     v->addWidget(deferGame_);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    connect(buttons, &QDialogButtonBox::accepted, this, [this] { save(); accept(); });
+    connect(buttons, &QDialogButtonBox::accepted, this, &NotifyDialog::save);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     v->addWidget(buttons);
 }
 
 void NotifyDialog::save() {
-    notifyprefs::Prefs p;
-    for (int i = 0; i < 7; ++i) if (!categories_[i]->isChecked()) p.off << notifyprefs::ALL_CATEGORIES.at(i);
+    auto p = notifyprefs::load();
+    for (int i = 0; i < 7; ++i) {
+        const auto &key = notifyprefs::ALL_CATEGORIES.at(i);
+        p.off.removeAll(key);
+        if (!categories_[i]->isChecked()) p.off << key;
+    }
     p.criticalOnly = criticalOnly_->isChecked();
     p.deferGame = deferGame_->isChecked();
-    notifyprefs::save(p);
+    if (notifyprefs::save(p)) accept();
+    else QMessageBox::warning(this, tr("Notifications"),
+        tr("Could not save notification settings. Check the configuration file permissions or free disk space, then try again."));
 }
 
 QStringList NotifyDialog::categoryLabels() {

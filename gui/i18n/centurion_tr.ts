@@ -1634,6 +1634,10 @@ Bir adım geri alınamadı; "Lenovo logosuna dön" varsayılanı geri getirir.</
     <context>
         <name>FirstRunWizard</name>
         <message>
+            <source>Could not save notification settings. Check the configuration file permissions or free disk space, then try again.</source>
+            <translation>Bildirim ayarları kaydedilemedi. Yapılandırma dosyasının izinlerini veya boş disk alanını kontrol edip tekrar deneyin.</translation>
+        </message>
+        <message>
             <location filename="work/gui/src/firstrunwizard.cpp" line="66"/>
             <source>Your machine</source>
             <translation>Makineniz</translation>
@@ -7086,6 +7090,10 @@ Aralık tek bir grup olarak eklenir. Geri almak için Kurallar bölümünde grub
 </context>
     <context>
         <name>NotifyDialog</name>
+        <message>
+            <source>Could not save notification settings. Check the configuration file permissions or free disk space, then try again.</source>
+            <translation>Bildirim ayarları kaydedilemedi. Yapılandırma dosyasının izinlerini veya boş disk alanını kontrol edip tekrar deneyin.</translation>
+        </message>
         <message>
             <location filename="work/gui/src/notifydialog.cpp" line="11"/>
             <source>Notifications</source>

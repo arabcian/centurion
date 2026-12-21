@@ -546,7 +546,7 @@ static Page *healthPage(Sections &sections) {
         if (old.criticalOnly != critical->isChecked()) list << choice(critical);
         if (old.deferGame != defer->isChecked()) list << choice(defer);
         return list;
-    }, [=](QString *) {
+    }, [=](QString *error) {
         auto next = notifyprefs::load();
         for (int i = 0; i < boxes.size(); ++i) {
             const QString key = notifyprefs::ALL_CATEGORIES.at(i);
@@ -555,8 +555,9 @@ static Page *healthPage(Sections &sections) {
         }
         next.criticalOnly = critical->isChecked();
         next.deferGame = defer->isChecked();
-        notifyprefs::save(next);
-        return true;
+        if (notifyprefs::save(next)) return true;
+        *error = FirstRunWizard::tr("Could not save notification settings. Check the configuration file permissions or free disk space, then try again.");
+        return false;
     }});
     sections.append({[=] { return smartBox->isChecked() == smart::automaticSamplingEnabled() ? QStringList{} : QStringList{choice(smartBox)}; },
                      [=](QString *) { SmartWatch::setAutomaticSampling(smartBox->isChecked()); return true; }});

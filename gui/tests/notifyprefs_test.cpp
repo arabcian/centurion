@@ -1,5 +1,9 @@
-// Unit test for the notification gate (notifyprefs.cpp decide()). Plain asserts, like sleepadvice_test.cpp.
+// Unit tests for the notification gate and preference persistence.
 #include "../src/notifyprefs.h"
+
+#include <QCoreApplication>
+#include <QFile>
+#include <QTemporaryDir>
 
 #include <cstdio>
 
@@ -8,7 +12,8 @@ static int failures = 0;
 
 using namespace notifyprefs;
 
-int main() {
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
     const QString none;
     Prefs p;  // defaults: everything shown, nothing deferred
 
@@ -38,6 +43,26 @@ int main() {
     // Switched off wins over deferral.
     p.off = {HEAT};
     CHECK(decide(p, HEAT, none, true) == Verdict::Hide);
+
+    // A file in place of the configuration directory blocks writes even as root.
+    QTemporaryDir config;
+    CHECK(config.isValid());
+    if (config.isValid()) {
+        qputenv("XDG_CONFIG_HOME", QFile::encodeName(config.path()));
+        QFile blocker(config.filePath("centurion"));
+        if (blocker.open(QIODevice::WriteOnly)) {
+            blocker.close();
+            CHECK(!save({{BACKUP}, true, true}));
+            const auto unchanged = load();
+            CHECK(unchanged.off.isEmpty() && !unchanged.criticalOnly && !unchanged.deferGame);
+            CHECK(blocker.remove());
+            CHECK(save({{BACKUP}, true, true}));
+            const auto persisted = load();
+            CHECK(persisted.off == QStringList{BACKUP} && persisted.criticalOnly && persisted.deferGame);
+        } else {
+            CHECK(false);
+        }
+    }
 
     if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     std::printf("notifyprefs: all checks passed\n");
