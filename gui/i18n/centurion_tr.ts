@@ -8029,6 +8029,40 @@ Seçilen dosyalar önizlemeyle eşleşti. Otomatik anonimleştirme kesin sonuç 
 </context>
     <context>
         <name>ScenesTab</name>
+        <message>
+            <source>Copilot key</source>
+            <translation>Copilot tuşu</translation>
+        </message>
+        <message>
+            <source>Uses the keyboard's Copilot key for this scene. The key sends Meta+Shift+F23, which the field
+usually cannot record. Only one scene can use it.</source>
+            <translation>Bu sahne için klavyenin Copilot tuşunu kullanır. Tuş Meta+Shift+F23 gönderir; alan bunu
+çoğu zaman kaydedemez. Yalnızca bir sahne kullanabilir.</translation>
+        </message>
+        <message>
+            <source>Current keyboard maps rename this key to one that KDE cannot use in a shortcut. Keep it as F23?
+
+This writes your own keymap files in %1 and takes effect after you log out and in again. No other key changes.</source>
+            <translation>Güncel klavye haritaları bu tuşu KDE'nin kısayolda kullanamadığı bir tuşa çeviriyor. Tuş F23 olarak kalsın mı?
+
+Bu işlem %1 içine kendi klavye haritası dosyalarını yazar ve oturumu kapatıp açınca geçerli olur. Başka hiçbir tuş değişmez.</translation>
+        </message>
+        <message>
+            <source>You already have your own rules file, so it was not changed. Add these lines to the end of %1:
+
+%2</source>
+            <translation>Zaten kendi kural dosyan var, bu yüzden değiştirilmedi. Şu satırları %1 dosyasının sonuna ekle:
+
+%2</translation>
+        </message>
+        <message>
+            <source>Save the scene, then log out and in again to use the Copilot key.</source>
+            <translation>Copilot tuşunu kullanmak için sahneyi kaydet, sonra oturumu kapatıp aç.</translation>
+        </message>
+        <message>
+            <source>Failed: %1</source>
+            <translation>Başarısız: %1</translation>
+        </message>
         <message><source>Scene '%1' cannot be deleted: these scenes are built on it and could no longer be applied. Choose another parent or layer for them first.</source><translation>'%1' sahnesi silinemez: aşağıdaki sahneler onun üzerine kurulu ve sahne silinirse uygulanamaz. Önce bu sahneler için başka bir üst sahne veya katman seçin.</translation></message>
         <message><source>These settings use it and will no longer refer to it:</source><translation>Şu ayarlar bu sahneyi kullanıyor; silindikten sonra artık ona başvurmayacak:</translation></message>
         <message><source>Process rule: %1</source><translation>İşlem kuralı: %1</translation></message>

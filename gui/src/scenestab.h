@@ -103,6 +103,7 @@ private:
     class QKeySequenceEdit *shortcut_;
     QLabel *shortcutNote_;
     QPushButton *shortcutConfigure_;
+    void useCopilotKey();
     void updateShortcutNote();
     QPushButton *save_, *preview_, *apply_, *dup_, *del_;
     QCheckBox *auto_;
