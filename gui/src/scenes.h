@@ -186,6 +186,7 @@ Q_SIGNALS:
     /// The active scene was changed from outside the GUI (centurion-gamemode PRE/POST/SCENE): `game` = it is a game scene.
     void activeSceneChanged(const QString &name, bool game);
     void activeScenePartialChanged();
+    void externalSceneFinished(const QString &name, bool game, bool ok, const QString &detail);
 
 private:
     using Done = std::function<void(bool ok, const QString &msg)>;
@@ -326,6 +327,7 @@ private:
     QTimer *stateTimer_ = nullptr;
     QString seenActive_;                        // last active scene this engine knows about (own applies and external ones)
     bool seenPartial_ = false;
+    QString seenExternalResult_;
     int uevFd_ = -1;  // uevent socket; -1 → poll at the fast cadence as before
     QTimer *resumeTick_ = nullptr, *resumePass_ = nullptr;  // suspend detector / reapply passes after a wake
     // Wall-clock-set notification (timerfd): the kernel raises it on every resume, so the detector

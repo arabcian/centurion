@@ -204,25 +204,32 @@ Tray::Tray(MainWindow *win) : QSystemTrayIcon(appIcon(), win), win_(win), menu_(
         connect(lw, &LidWatch::warm, this, [this](const QString &m) { gatedNotify(notifyprefs::HEAT, QString(), tr("Laptop awake with the lid closed"), m); });
     }
 
-    // Scene results: a notification when nobody is looking at the Scenes tab
-    // (tray pick, charger plugged/pulled); the tab shows its own status line.
+    // Scene results reach the desktop even with the Scenes editor open.
+    // External game hooks report the terminal receipt, not just a name change.
     SceneEngine *eng = win_->scenes();
     connect(eng, &SceneEngine::finished, this, [this](const QString &n, bool ok, const QStringList &log) {
-        if (win_->viewingScenes()) return;
-        // Informational messages stay silent, except the ones that say automatic switching is NOT doing its job
-        // (power source flapping, login apply skipped): nobody is looking at the tab when those happen.
+        const auto outcome = win_->scenes()->lastOutcome();
+        const bool partial = outcome == QLatin1String("partial") || outcome == QLatin1String("interrupted");
+        if (n.isEmpty() && ok) return;
         const QList<NotifyAction> details{{tr("Details"), [this] { win_->showTab(QStringLiteral("Scenes")); }}};
         if (n.isEmpty()) { if (!ok && !log.isEmpty()) notify(tr("Scenes"), log.join('\n'), details); return; }
         QStringList bad;
         for (const QString &l : log) if (l.startsWith(QStringLiteral("✗"))) bad << l.mid(2);
-        notify(tr("Scene: %1").arg(n), ok ? tr("Applied.") : bad.join('\n'), ok ? QList<NotifyAction>() : details);
+        if (bad.isEmpty() && (!ok || partial)) bad = log;
+        const bool success = ok && !partial;
+        const QString successText = outcome == QLatin1String("deferred_pending")
+            ? tr("Scene applied; GPU curve pending.") : tr("Scene apply finished.");
+        notify(tr("Scene: %1").arg(n), success ? successText : (bad.isEmpty() ? tr("Scene incomplete.") : bad.join('\n')), success ? QList<NotifyAction>() : details);
     });
     connect(eng, &SceneEngine::activeSceneChanged, this, [this](const QString &n, bool game) {
         setToolTip(tr("Centurion — scene: %1").arg(n));
         if (!game) flushDeferred();
-        if (win_->viewingScenes()) return;
+    });
+    connect(eng, &SceneEngine::externalSceneFinished, this, [this](const QString &n, bool game, bool ok, const QString &detail) {
+        const QList<NotifyAction> actions{{tr("Details"), [this] { win_->showTab(QStringLiteral("Scenes")); }}};
         notify(game ? tr("Game scene: %1").arg(n) : tr("Scene: %1").arg(n),
-               game ? tr("Game started — scene switched.") : tr("Scene switched."));
+               detail.isEmpty() ? (ok ? tr("Scene apply finished.") : tr("Scene incomplete.")) : detail,
+               ok ? QList<NotifyAction>() : actions);
     });
     connect(win_, &MainWindow::safeModeFinished, this, [this](bool ok, const QString &log) {
         notify(ok ? tr("Safe mode: done") : tr("Safe mode: some steps failed"), log);
@@ -290,7 +297,7 @@ bool Tray::claimCooldown() {
 
 void Tray::notify(const QString &t, const QString &m, const QList<NotifyAction> &actions) {
     // The title is the topic: a newer message with the same title replaces the older one.
-    notifier_->notify(t, t, m, actions, 2500, [this, t, m] { if (supportsMessages()) showMessage(t, m, icon(), 2500); });
+    notifier_->notify(t, t, m, actions, 2500, [this, t, m] { if (supportsMessages()) showMessage(t, m, icon(), 2500); else qWarning("Centurion notification: tray fallback unavailable"); });
 }
 
 void Tray::gatedNotify(const QString &category, const QString &severity, const QString &t, const QString &m, const QList<NotifyAction> &actions) {

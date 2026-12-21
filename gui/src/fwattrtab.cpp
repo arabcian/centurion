@@ -687,8 +687,11 @@ void FwattrTab::refreshOnEntry() {
 int FwattrTab::snapped(const Row &r) const {
     const int v = r.spin->value();
     if (r.info.viaWmi() || !r.info.ranged || r.info.step <= 1) return v;
-    const int k = qRound(double(v - r.info.min) / r.info.step);
-    return std::clamp(r.info.min + k * r.info.step, r.info.min, r.info.max);
+    const int first = std::max(0, (1 - r.info.min + r.info.step - 1) / r.info.step);
+    const int last = (r.info.max - r.info.min) / r.info.step;
+    if (first > last) return v; // helper will refuse an invalid firmware range
+    const int k = std::clamp(qRound(double(v - r.info.min) / r.info.step), first, last);
+    return r.info.min + k * r.info.step;
 }
 
 bool FwattrTab::confirmChanges(const QList<int> &indices) {
@@ -701,13 +704,20 @@ bool FwattrTab::confirmChanges(const QList<int> &indices) {
         if (i < 0 || i >= rows_.size()) return false;
         const auto &row = rows_.at(i); const auto &a = row.info;
         if (a.readOnly || (!a.ranged && !a.viaWmi())) return false;
-        if (a.viaWmi() && (!wmiReady_ || wmiStale_ || !row.wmiKnown)) return false;
+        if (a.viaWmi() && (!wmiReady_ || wmiStale_ || !row.wmiKnown || !row.wmiWritable)) return false;
         // Firmware sysfs reads are direct, never display-cache evidence. A
         // change since the last scan requires another explicit rescan/review.
         const auto current = a.viaWmi() ? std::optional<int>(a.current) : readInt(a.path);
         if (!current || *current != a.current) {
             QMessageBox::warning(this, tr("Firmware changes"), tr("A parameter changed or cannot be read. Rescan and review the draft before applying."));
             return false;
+        }
+        if (*current <= 0) {
+            if (indices.size() != 1 || a.viaWmi()) {
+                QMessageBox::warning(this, tr("Firmware changes"), tr("This parameter has no recoverable original value. Apply a single sysfs parameter separately; automatic or WMI batch writes are refused."));
+                return false;
+            }
+            lines << tr("Warning: %1 has no recoverable original value. If this write fails, rollback is not guaranteed.").arg(a.name);
         }
         const int value = snapped(row);
         captured.append(Change{i, a.path, a.wmiKey, *current, value});
@@ -730,7 +740,7 @@ bool FwattrTab::confirmChanges(const QList<int> &indices) {
         if (!row.info.viaWmi() && readInt(change.path) != std::optional<int>(change.oldValue)) {
             QMessageBox::warning(this, tr("Firmware changes"), tr("A parameter changed during confirmation. Nothing was sent.")); return false;
         }
-        if (row.info.viaWmi() && (!wmiReady_ || wmiStale_ || !row.wmiKnown)) return false;
+        if (row.info.viaWmi() && (!wmiReady_ || wmiStale_ || !row.wmiKnown || !row.wmiWritable)) return false;
     }
     return true;
 }
@@ -744,7 +754,8 @@ void FwattrTab::applyRow(int index) {
     rows_[index].spin->setValue(value);
     const QString name = rows_[index].info.name, path = rows_[index].info.path;
     setBusy(true);
-    privileged::run(helperPath(), QJsonObject{{"path", path}, {"value", value}}, this,
+    privileged::run(helperPath(), QJsonObject{{"path", path}, {"value", value},
+        {"expected", rows_[index].info.current}, {"allow_unrecoverable", rows_[index].info.current <= 0}}, this,
         [this, index, value, name](const privileged::Result &r) {
             setBusy(false);
             if (!r.reached) { QMessageBox::critical(this, "Authorization failed", r.error); return; }
@@ -770,14 +781,21 @@ void FwattrTab::applyAll() {
     for (int i = 0; i < rows_.size(); ++i) {
         Row &r = rows_[i];
         if (r.info.readOnly) continue;
-        if (r.info.viaWmi()) { if (wmiReady_ && !wmiStale_ && r.wmiKnown && r.spin->value() != r.info.current) wmiChanged << i; continue; }
+        if (r.info.viaWmi()) { if (wmiReady_ && !wmiStale_ && r.wmiKnown && r.wmiWritable && r.spin->value() != r.info.current) wmiChanged << i; continue; }
         if (!r.info.ranged) continue;
         const int v = snapped(r);
         if (v == r.info.current) continue;
         changed << i;
-        items.append(QJsonObject{{"path", r.info.path}, {"value", v}});
+        items.append(QJsonObject{{"path", r.info.path}, {"value", v}, {"expected", r.info.current}});
     }
     if (changed.isEmpty() && wmiChanged.isEmpty()) { QMessageBox::information(this, "Apply All", "No changes to apply."); return; }
+    for (int i : changed) {
+        if (rows_[i].info.current <= 0) {
+            QMessageBox::warning(this, tr("Firmware changes"),
+                tr("%1 has no recoverable original value. Use its individual Apply button and review the rollback warning. No batch was sent.").arg(rows_[i].info.name));
+            return;
+        }
+    }
     if (!confirmChanges(changed + wmiChanged)) return;
     if (changed.isEmpty()) { applyWmi(wmiChanged); return; }
     for (int i : changed) rows_[i].spin->setValue(snapped(rows_[i]));
@@ -798,6 +816,7 @@ void FwattrTab::applyAll() {
                 if (res.value("ok").toBool() && res.value("path").toString() == row.info.path && actual && *actual == requested) ++applied;
                 else failures << row.info.name + ": " + res.value("error").toString(tr("Write or direct readback not verified"));
             }
+            if (!r.ok() && !r.json.contains("results")) failures = {r.firmwareMessage()};
             if (failures.isEmpty()) showStatus(QStringLiteral("Applied %1 attribute(s)").arg(applied));
             else QMessageBox::warning(this, "Some writes failed",
                 QStringLiteral("%1/%2 attribute(s) applied.\n\nFailures:\n").arg(applied).arg(changed.size()) + failures.join('\n'));
@@ -817,7 +836,7 @@ void FwattrTab::applyWmi(const QList<int> &indices) {
     }
     QJsonObject vals;
     for (int i : indices) {
-        if (i < 0 || i >= rows_.size() || rows_[i].info.readOnly || !rows_[i].info.viaWmi() || !rows_[i].wmiKnown || wmiStale_) return;
+        if (i < 0 || i >= rows_.size() || rows_[i].info.readOnly || !rows_[i].info.viaWmi() || !rows_[i].wmiKnown || !rows_[i].wmiWritable || wmiStale_) return;
         vals[rows_[i].info.wmiKey] = rows_[i].spin->value();
     }
     if (comparison_->isVisible()) {
@@ -839,7 +858,8 @@ void FwattrTab::applyWmi(const QList<int> &indices) {
                 const QJsonObject o = x.toObject();
                 (o.value("ok").toBool() ? oks : fails) << o.value("message").toString();
             }
-            if (!fails.isEmpty()) QMessageBox::warning(this, "WMI write failed", fails.join('\n'));
+            if (!r.ok()) QMessageBox::warning(this, "WMI write failed", r.firmwareMessage());
+            else if (!fails.isEmpty()) QMessageBox::warning(this, "WMI write failed", fails.join('\n'));
             if (!oks.isEmpty()) showStatus(tr("WMI write returned; refreshing hardware values.") + QStringLiteral(" · ") + oks.join(" · "), 5000);
             wmiStale_ = true;
             readWmi();  // show what the EC holds now
@@ -895,6 +915,7 @@ void FwattrTab::readWmi() {
             const bool have = wmiReady_ && o.value("value").isDouble();
             const bool wasKnown = row.wmiKnown;
             row.wmiKnown = have;
+            row.wmiWritable = have && o.value("writable").toBool(true);
             if (have) {
                 const auto key = row.info.device + '/' + row.info.name;
                 const int draft = entryWmiDrafts_.contains(key) ? entryWmiDrafts_.take(key)
@@ -912,11 +933,11 @@ void FwattrTab::readWmi() {
                 }
                 row.spin->setValue(draft >= row.spin->minimum() && draft <= row.spin->maximum() ? draft : v);
             }
-            row.spin->setEnabled(have);
-            if (row.slider) row.slider->setEnabled(have);
-            if (row.apply) row.apply->setEnabled(have);
-            if (row.def) row.def->setEnabled(have);
-            if (!have) row.spin->setToolTip(wmiReady_ ? o.value("error").toString() : tr("acpi_call not loaded"));
+            row.spin->setEnabled(row.wmiWritable);
+            if (row.slider) row.slider->setEnabled(row.wmiWritable);
+            if (row.apply) row.apply->setEnabled(row.wmiWritable);
+            if (row.def) row.def->setEnabled(row.wmiWritable);
+            row.spin->setToolTip(row.wmiWritable ? QString() : (wmiReady_ ? o.value("error").toString() : tr("acpi_call not loaded")));
         }
         if (!wmiReady_ && r.reached) showStatus("acpi_call not loaded — the three WMI-handled GPU attributes are read-only (modprobe acpi_call).", 8000);
     });
@@ -937,6 +958,6 @@ void FwattrTab::showTau() {
 QMap<QString, int> FwattrTab::wmiValues() const {
     QMap<QString, int> out;
     if (!wmiReady_ || wmiStale_ || wmiReading_) return out;
-    for (const Row &r : rows_) if (r.info.viaWmi() && r.wmiKnown) out.insert(r.info.name, r.info.current);
+    for (const Row &r : rows_) if (r.info.viaWmi() && r.wmiKnown && r.wmiWritable && r.info.current > 0) out.insert(r.info.name, r.info.current);
     return out;
 }

@@ -39,28 +39,61 @@ const ACPI_CALL: &str = "/proc/acpi/call";
 pub const CTGP_MIN: i64 = 5;
 pub const CTGP_FALLBACK_MAX: i64 = 150;
 const DYN_BOOST_MAX: i64 = 25;
-const CTGP_CACHE: &str = "/var/cache/centurion/ctgp_max";
+const CTGP_CACHE: &str = "/var/cache/centurion/ctgp_max_v2.json";
 
-fn ctgp_cap() -> i64 {
-    cached_ctgp_cap().unwrap_or_else(|| probe_ctgp_cap(true))
+fn ctgp_identity() -> Option<String> {
+    // A single NVIDIA display controller, exact PCI identity and current system BIOS.
+    let mut cards = Vec::new();
+    for e in std::fs::read_dir("/sys/bus/pci/devices").ok()?.flatten() {
+        let d = e.path();
+        let rd = |f: &str| std::fs::read_to_string(d.join(f)).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+        if rd("vendor").as_deref() != Some("0x10de") || !rd("class").is_some_and(|v| v.starts_with("0x03")) { continue; }
+        let slot = e.file_name().into_string().ok()?;
+        let info = std::fs::read_to_string(format!("/proc/driver/nvidia/gpus/{slot}/information")).ok()?;
+        let uuid = info.lines().find_map(|line| line.strip_prefix("GPU UUID:")).map(str::trim).filter(|v| v.starts_with("GPU-"))?;
+        let vbios = info.lines().find_map(|line| line.strip_prefix("Video BIOS:")).map(str::trim).filter(|v| !v.is_empty() && *v != "N/A")?;
+        cards.push(format!("{slot}|{}|{}|{}|{}|{uuid}|{vbios}", rd("device")?, rd("subsystem_vendor")?, rd("subsystem_device")?, rd("revision")?));
+    }
+    if cards.len() != 1 { return None; }
+    let bios = std::fs::read_to_string("/sys/class/dmi/id/bios_version").ok()?;
+    let model = std::fs::read_to_string("/sys/class/dmi/id/product_name").ok()?;
+    if bios.trim().is_empty() || model.trim().is_empty() { return None; }
+    Some(format!("{}|{}|{}", model.trim(), bios.trim(), cards[0]))
+}
+
+fn ctgp_cap() -> Option<i64> {
+    cached_ctgp_cap().or_else(|| live_ctgp_cap(true))
+}
+
+fn cache_cap_for(v: &Value, identity: &str) -> Option<i64> {
+    if v["identity"].as_str()? != identity { return None; }
+    v["cap"].as_i64().filter(|&c| c == 0 || (CTGP_MIN..=CTGP_FALLBACK_MAX).contains(&c))
 }
 
 fn cached_ctgp_cap() -> Option<i64> {
-    // The GPU's maximum power limit is a property of the card: once probed, the cached value is used.
-    // status() / apply used to run nvidia-smi on every call while the dGPU was awake, which reset its
-    // idle timer each time (the GPU never reached D3cold with the Firmware tab polling).
-    crate::read_root_file(CTGP_CACHE, 64).and_then(|t| t.trim().parse::<i64>().ok())
-        .filter(|&c| (CTGP_MIN..=300).contains(&c))
+    let identity = ctgp_identity()?;
+    let v: Value = serde_json::from_str(&crate::read_root_file(CTGP_CACHE, 4096)?).ok()?;
+    cache_cap_for(&v, &identity)
 }
 
-fn probe_ctgp_cap(cache: bool) -> i64 {
-    if let Some((_, maxp, _)) = nvidia_power_limits().filter(|&(_, m, _)| m > DYN_BOOST_MAX) {
-        let cap = (maxp - DYN_BOOST_MAX).max(CTGP_MIN);
-        // Root-owned dir + atomic O_EXCL/O_NOFOLLOW write: never through a symlink someone planted there.
-        if cache && crate::secure_dir("/var/cache/centurion").is_ok() { let _ = crate::write_root_file(CTGP_CACHE, cap.to_string().as_bytes()); }
-        return cap;
+fn live_ctgp_cap(cache: bool) -> Option<i64> {
+    let (_, maxp, _) = nvidia_power_limits()?;
+    let cap = if maxp < CTGP_MIN + DYN_BOOST_MAX { 0 } else { (maxp - DYN_BOOST_MAX).min(CTGP_FALLBACK_MAX) };
+    if cache {
+        if let Some(identity) = ctgp_identity() {
+            let record = json!({"identity": identity, "cap": cap});
+            if crate::secure_dir("/var/cache/centurion").is_ok() {
+                let _ = crate::write_root_file(CTGP_CACHE, record.to_string().as_bytes());
+            }
+        }
     }
-    CTGP_FALLBACK_MAX
+    Some(cap)
+}
+
+fn write_ctgp_cap() -> Option<i64> {
+    // A successful live probe always wins, including a lower budget. Never use
+    // the old unkeyed cache or the display-only default for a hardware write.
+    live_ctgp_cap(true).or_else(cached_ctgp_cap)
 }
 
 pub struct Feat {
@@ -534,8 +567,9 @@ pub fn check_power_attribute(attr: &str, value: i64) -> Result<(),String> {
     let Some(f) = FEATURES.iter().find(|f| f.attr == attr) else { return Ok(()) };
     if !(f.lo..=f.hi).contains(&value) { return Err(format!("{attr}: outside hardware safety range")); }
     if f.key == "ctgp" {
-        let (_, max, _) = nvidia_power_limits().ok_or("cannot verify live GPU power limit")?;
-        if value > max - DYN_BOOST_MAX { return Err("cTGP exceeds GPU budget".into()); }
+        if !crate::dgpu_usable() { return Err("NVIDIA dGPU is unavailable".into()); }
+        let cap = write_ctgp_cap().ok_or("cannot verify live GPU power limit and no matching verified cache")?;
+        if value > cap { return Err(format!("cTGP exceeds GPU budget ({cap} W)")); }
     }
     Ok(())
 }
@@ -617,9 +651,13 @@ fn testing_gpu_feature(key: &str) -> Option<&'static Feat> {
 pub(crate) fn testing_gpu_limits() -> Vec<(&'static Feat, i64, i64)> {
     if !acpi_available() || !crate::dgpu_usable() { return Vec::new(); }
     let caps = cached_capabilities().or_else(|| read_capdata00(false));
-    FEATURES.iter().filter(|f| f.via_acpi && testing_gpu_access(caps.as_deref(), f.id)).filter_map(|f| {
+    FEATURES.iter().filter(|f| f.via_acpi && (
+        if caps.as_ref().is_some_and(|list| list.iter().any(|c| c.id == f.id)) {
+            power_capability(caps.as_deref(), f.id, false)
+        } else { kernel_gpu_power_confirmed(f) }
+    )).filter_map(|f| {
         let current = read_value(f).ok()?;
-        let max = if f.key == "ctgp" { cached_ctgp_cap().unwrap_or_else(|| probe_ctgp_cap(false)) } else { f.hi };
+        let max = if f.key == "ctgp" { ctgp_cap()? } else { f.hi };
         (f.lo..=max).contains(&current).then_some((f, current, max))
     }).collect()
 }
@@ -630,7 +668,9 @@ pub(crate) fn testing_gpu_set(key: &str, expected: i64, value: i64) -> Result<()
     let _lock = crate::helper_lock("legion-power-limits")?;
     if !acpi_available() || !crate::dgpu_usable() { return Err("WMAE GPU limit is no longer available".into()); }
     let caps = cached_capabilities().or_else(|| read_capdata00(false));
-    if !testing_gpu_access(caps.as_deref(), f.id) { return Err("Firmware marks this WMAE limit as unavailable for writing".into()); }
+    let kernel_confirmed = !caps.as_ref().is_some_and(|list| list.iter().any(|c| c.id == f.id))
+        && kernel_gpu_power_confirmed(f);
+    if !power_capability(caps.as_deref(), f.id, kernel_confirmed) { return Err("Firmware marks this WMAE limit as unavailable for writing".into()); }
     let values = serde_json::Map::from_iter([(f.key.to_owned(), json!(value))]);
     let result = apply_locked(&values, Some(expected));
     if result["ok"] == true { return Ok(()); }
@@ -642,6 +682,46 @@ fn testing_gpu_access(caps: Option<&[Cap]>, id: u32) -> bool {
     // Older firmware may omit the list. In that case the existing Legion
     // writer still requires a successful read of the fixed feature ID.
     caps.map_or(true, |list| cap_usable_in(Some(list), id, CAP_GET | CAP_SET))
+}
+
+// Numeric power attributes are registered by lenovo-wmi-other from CAPDATA01,
+// not CAPDATA00. On the mapped 83RU BIOS, use the kernel's positive support
+// evidence for those fixed three GPU IDs if CAPDATA00 has no entry. An explicit
+// denial in CAPDATA00 is still binding. Never infer support from WMAE alone.
+fn power_capability(caps: Option<&[Cap]>, id: u32, kernel_confirmed: bool) -> bool {
+    if caps.is_some_and(|list| list.iter().any(|c| c.id == id)) {
+        return cap_usable_in(caps, id, CAP_GET | CAP_SET);
+    }
+    kernel_confirmed
+}
+
+fn kernel_gpu_power_confirmed(f: &Feat) -> bool {
+    if !f.via_acpi || !crate::machine::verified_firmware() { return false; }
+    let Some(dir) = attr_dir(f.attr) else { return false };
+    // The kernel creates these tunable attributes only after CAPDATA01
+    // support and a successful GetFeatureValue probe. Require an actual
+    // Lenovo class device, all metadata, and matching positive live values.
+    let Some(device) = dir.parent().and_then(|p| p.parent()).and_then(|p| p.file_name()).and_then(|n| n.to_str()) else { return false };
+    if !device.starts_with("lenovo-wmi-other-") { return false; }
+    if crate::fan_table::wmi_node("7A8F5407-CB67-4D6E-B547-39B3BE018154").is_err() { return false; }
+    if ["min_value", "max_value", "scalar_increment", "default_value"].iter().any(|n| read_i64(&dir.join(n)).is_none()) { return false; }
+    let Some(cur) = read_i64(&dir.join("current_value")).filter(|&v| v > 0) else { return false };
+    wmae_get(f.id).ok() == Some(cur)
+}
+
+fn power_wmae_access(f: &Feat) -> bool {
+    let caps = capabilities();
+    if f.via_acpi {
+        // Do not touch WMI merely to check a capability explicitly listed in
+        // CAPDATA00, nor a sleeping/off GPU. For absent records, verify the
+        // kernel-exposed CAPDATA01 attribute and readback on the mapped BIOS.
+        if caps.is_some_and(|list| list.iter().any(|c| c.id == f.id)) {
+            return power_capability(caps, f.id, false);
+        }
+        return crate::dgpu_usable() && kernel_gpu_power_confirmed(f);
+    }
+    testing_gpu_access(caps, f.id)
+        && (crate::machine::verified_firmware() || cap_usable(f.id, CAP_GET | CAP_SET))
 }
 
 // ── operations ──────────────────────────────────────────────────────────────
@@ -678,13 +758,23 @@ pub fn status(want_envelope: bool) -> Value {
             Ok(v) => { o["value"] = json!(v); }
             Err(e) => { o["error"] = json!(e); }
         }
+        let gpu_cap = if f.key == "ctgp" && gpu_ok { ctgp_cap() } else { None };
+        if f.via_acpi {
+            let within_budget = f.key != "ctgp" || gpu_cap.is_some_and(|cap| cap >= CTGP_MIN);
+            let writable = gpu_ok && within_budget && o["value"].as_i64().is_some_and(|v| v > 0) && power_wmae_access(f);
+            o["writable"] = json!(writable);
+            if !writable && o.get("error").is_none() {
+                o["error"] = json!(if within_budget { "Firmware write capability or recoverable baseline unavailable" }
+                                  else { "Cannot verify live GPU power limit and no usable matching cache" });
+            }
+        }
         // Range: firmware's when it exposes one, else the feature's GUI hint.
         if let Some(s) = &sys {
             if s.ranged { o["min"] = json!(s.min); o["max"] = json!(s.max); o["step"] = json!(s.step.max(1)); o["ranged"] = json!(true); }
             if let Some(d) = s.def { o["default"] = json!(d); }
         }
         if o.get("ranged").is_none() {
-            let hi = if f.key == "ctgp" { ctgp_cap() } else { f.hi };
+            let hi = if f.key == "ctgp" { gpu_cap.unwrap_or(CTGP_FALLBACK_MAX) } else { f.hi };
             o["min"] = json!(f.lo); o["max"] = json!(hi); o["step"] = json!(1); o["ranged"] = json!(false);
         }
         vals.insert(f.key.into(), o);
@@ -741,8 +831,7 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
                     against it on this machine/BIOS; refusing", f.label));
             }
             if wmae {
-                if !testing_gpu_access(capabilities(), f.id) ||
-                    (!crate::machine::verified_firmware() && !cap_usable(f.id, CAP_GET | CAP_SET)) {
+                if !power_wmae_access(f) {
                     return Err(format!("{key}: firmware write capability unavailable"));
                 }
                 if f.via_acpi {
@@ -761,8 +850,7 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
                 // board is designed to deliver is never a valid target — else
                 // the wide sanity ceiling.
                 let cap = if f.key == "ctgp" {
-                    let (_, max, _) = nvidia_power_limits().ok_or("cannot verify live GPU power limit")?;
-                    (max - DYN_BOOST_MAX).min(f.hi)
+                    write_ctgp_cap().ok_or("cannot verify live GPU power limit and no matching verified cache")?.min(f.hi)
                 } else { f.hi };
                 if v < f.lo || v > cap { return Err(format!("{} must be {}..{cap} {}", f.label, f.lo, f.unit)); }
             } else {
@@ -781,7 +869,7 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
         })();
         match checked {
             Ok((f, v, wmae, cur)) => plan.push((key, f, v, wmae, cur)),
-            Err(m) => { all = false; results.push(json!({"what": key, "ok": false, "message": m})); }
+            Err(m) => { all = false; results.push(json!({"what": key, "requested": jv, "ok": false, "message": m})); }
         }
     }
     if !all {
@@ -791,8 +879,10 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
     // Keys arrive alphabetically (fppt, spl, sppt): write the CPU limits in firmware-safe order.
     let keys: Vec<(&str, Option<i64>, i64)> = plan.iter()
         .map(|(_, f, v, wmae, cur)| (f.attr, if *wmae { wmae_get(f.id).ok() } else { *cur }, *v)).collect();
-    if keys.iter().any(|(_,old,_)|old.is_none()) {
-        return json!({"ok":false,"state":"original","error":"Cannot establish the complete power baseline"});
+    let missing: Vec<_> = keys.iter().filter(|(_,old,_)| !old.is_some_and(|v| v > 0)).map(|(attr,_,_)|
+        json!({"what":attr,"ok":false,"message":"Original value zero or unavailable; safe rollback impossible"})).collect();
+    if !missing.is_empty() {
+        return json!({"ok":false,"state":"original","error":"Cannot establish the complete power baseline","results":missing});
     }
     if values.contains_key("boost_up") || values.contains_key("boost_down") {
         let effective=|k:&str| values.get(k).and_then(Value::as_i64).or_else(||wmae_get(feat(k)?.id).ok());
@@ -893,6 +983,27 @@ mod tests {
         assert!(r.get("BB61").is_none(), "a reply without its count is not parsed");
         assert_eq!((r["BTSB"].as_u64(), r["LSSP"].as_u64()), (Some(2), Some(5)));
         assert!(parse_battery_counters([None, None, None, None, None]).is_none());
+    }
+
+    #[test]
+    fn numeric_power_capability_uses_kernel_evidence_only_for_missing_records() {
+        let id = 0x0202_0000;
+        let unrelated = Cap { id: 0x10000, flags: 7, default: 0 };
+        let denied = Cap { id, flags: CAP_VALID | CAP_GET, default: 0 };
+        let allowed = Cap { id, flags: CAP_VALID | CAP_GET | CAP_SET, default: 0 };
+        assert!(power_capability(Some(&[unrelated]), id, true));
+        assert!(!power_capability(Some(&[unrelated]), id, false));
+        assert!(!power_capability(Some(&[denied]), id, true));
+        assert!(power_capability(Some(&[allowed]), id, false));
+    }
+
+    #[test]
+    fn ctgp_cache_requires_matching_identity_and_safe_cap() {
+        let v = json!({"identity":"83RU|SMCN19WW|GPU-A","cap":150});
+        assert_eq!(cache_cap_for(&v, "83RU|SMCN19WW|GPU-A"), Some(150));
+        assert_eq!(cache_cap_for(&v, "83RU|SMCN20WW|GPU-A"), None);
+        assert_eq!(cache_cap_for(&v, "83RU|SMCN19WW|GPU-B"), None);
+        assert_eq!(cache_cap_for(&json!({"identity":"x","cap":151}),"x"), None);
     }
 
     #[test]

@@ -185,13 +185,22 @@ fn write_verified(targets: &[&Target]) -> Vec<Option<String>> {
     out
 }
 
-fn write_one(path_v: Option<&Value>, value_v: Option<&Value>) -> Value {
+fn write_one(path_v: Option<&Value>, value_v: Option<&Value>, expected: Option<&Value>, allow_unrecoverable: bool) -> Value {
     let path_json = path_v.cloned().unwrap_or(Value::Null);
     match check_one(path_v, value_v) {
         Err(m) => json!({"path": path_json, "ok": false, "error": m}),
-        Ok(t) => match write_verified(&[&t]).pop().flatten() {
-            None => json!({"path": path_json, "ok": true}),
-            Some(m) => json!({"path": path_json, "ok": false, "error": m}),
+        Ok(t) => {
+            let original = read_i64(&t.real);
+            if expected.is_some() && (parse_value(expected).is_none() || parse_value(expected) != original) {
+                return json!({"path": path_json, "ok": false, "error": "Firmware value changed. Refresh before applying."});
+            }
+            if !original.is_some_and(|v| v > 0) && !allow_unrecoverable {
+                return json!({"path": path_json, "ok": false, "error": "Original value unavailable or zero; explicit individual rollback warning required"});
+            }
+            match write_verified(&[&t]).pop().flatten() {
+                None => json!({"path": path_json, "ok": true}),
+                Some(m) => json!({"path": path_json, "ok": false, "error": m}),
+            }
         },
     }
 }
@@ -267,7 +276,8 @@ fn run() -> Value {
             }).collect();
             json!({"ok": false, "results": results, "rolled_back": rollbacks.iter().all(Option::is_none)})
         }
-        Value::Object(o) => write_one(o.get("path"), o.get("value")),
+        Value::Object(o) => write_one(o.get("path"), o.get("value"), o.get("expected"),
+                                     o.get("scene") != Some(&Value::Bool(true)) && o.get("allow_unrecoverable") == Some(&Value::Bool(true))),
         _ => json!({"ok": false, "error": "malformed request"}),
     }
 }

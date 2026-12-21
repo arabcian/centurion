@@ -1480,7 +1480,7 @@ QMap<QString, int> ScenesTab::firmwareSnapshot(MainWindow *win, bool *wmiUnread)
     bool hasWmi = false;
     for (const FwAttr &a : FwattrTab::discover()) {
         if (a.viaWmi()) { hasWmi = true; continue; }
-        if (a.ranged) fw.insert(a.name, a.current);
+        if (a.ranged && !a.readOnly && a.current > 0) fw.insert(a.name, a.current);
     }
     const QMap<QString, int> wmi = win->fwattr() ? win->fwattr()->wmiValues() : QMap<QString, int>();
     for (auto it = wmi.cbegin(); it != wmi.cend(); ++it) fw.insert(it.key(), it.value());

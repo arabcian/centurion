@@ -1,5 +1,6 @@
 #include "notify.h"
 #include <QDBusConnection>
+#include <QDebug>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
@@ -76,11 +77,12 @@ void Notifier::notify(const QString &topic, const QString &title, const QString 
 
 void Notifier::post(const QDBusMessage &message, Reply reply) {
     auto bus = QDBusConnection::sessionBus();
-    if (!bus.isConnected()) { reply({}, 0); return; }
+    if (!bus.isConnected()) { qWarning() << "Centurion notification: session D-Bus unavailable" << bus.lastError().message(); reply({}, 0); return; }
     auto *w = new QDBusPendingCallWatcher(bus.asyncCall(message), this);
     connect(w, &QDBusPendingCallWatcher::finished, this, [w, reply] {
         w->deleteLater();
         const QDBusPendingReply<uint> r = *w;
+        if (r.isError()) qWarning() << "Centurion notification: Notify failed" << r.error().name() << r.error().message();
         reply(w->reply().service(), r.isError() ? 0u : r.value());
     });
 }

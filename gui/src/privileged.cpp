@@ -192,6 +192,24 @@ QString Result::message() const {
     return e.isEmpty() ? json.value(QStringLiteral("message")).toString() : e;
 }
 
+QString Result::firmwareMessage() const {
+    QStringList lines;
+    if (!message().isEmpty()) lines << message();
+    for (const auto &entry : json.value("results").toArray()) {
+        const auto item = entry.toObject();
+        if (item.value("ok").toBool()) continue;
+        QString key = item.value("what").toString();
+        if (key.isEmpty()) key = QFileInfo(item.value("path").toString()).dir().dirName();
+        if (item.value("requested").isDouble()) key += QStringLiteral(" = %1").arg(item.value("requested").toInt());
+        QString detail = item.value("error").toString();
+        if (detail.isEmpty()) detail = item.value("message").toString();
+        const QString undo = item.value("rollback_error").toString();
+        if (!undo.isEmpty()) detail += QStringLiteral(" (rollback: %1)").arg(undo);
+        if (!detail.isEmpty()) lines << (key.isEmpty() ? detail : key + ": " + detail);
+    }
+    return lines.join(QStringLiteral("; "));
+}
+
 void run(const QString &helper, const QJsonObject &payload, QObject *ctx, Callback cb, int timeoutMs) {
     run(helper, QJsonDocument(payload).toJson(QJsonDocument::Compact), ctx, std::move(cb), timeoutMs);
 }

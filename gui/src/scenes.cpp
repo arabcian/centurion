@@ -14,6 +14,7 @@
 #include "profileverify.h"
 #include "scenerules.h"
 #include "sceneoutcome.h"
+#include "sceneexternal.h"
 #include "tuneoutcome.h"
 #include "sceneplanfields.h"
 #include "fwattrtab.h"
@@ -448,6 +449,8 @@ static bool beginScene(const QString &id, QString &previous, const QString &expe
     const auto active = o.value("active").toString();
     previous = validName(active) ? active : QString();
     o["scene_generation"] = id;
+    o.remove("external_pending");
+    o.remove("external_result");
     o["gpu_pending"] = QJsonValue::Null;
     o["gpu_running"] = QJsonValue::Null;
     return writeObject(stateFile(), o, nullptr);
@@ -1181,6 +1184,7 @@ void SceneEngine::watchSceneState() {
     QDir().mkpath(dir);
     seenActive_ = activeScene();
     seenPartial_ = activeScenePartial();
+    seenExternalResult_ = readObject(stateFile()).value("external_result").toObject().value("receipt").toString();
     stateTimer_ = new QTimer(this);
     stateTimer_->setSingleShot(true);
     connect(stateTimer_, &QTimer::timeout, this, &SceneEngine::externalStateChanged);
@@ -1191,7 +1195,7 @@ void SceneEngine::watchSceneState() {
 
 static void sceneToast(const QString &, const QJsonObject &, bool);
 void SceneEngine::externalStateChanged() {
-    if (busy_) return;  // our own apply reports through started()/finished()
+    if (busy_) return;  // finish() schedules a fresh read even when our own apply published successfully
     const auto state = readObject(stateFile());
     const QString active = state.value("active").toString();
     const QString now = validName(active) ? active : QString();
@@ -1207,12 +1211,24 @@ void SceneEngine::externalStateChanged() {
         workloadBase_.clear();
         adaptiveProfile_.clear();
         stack_.clear();
-        if (!sameScene) {
-            if (auto scene = load(now)) sceneToast(now, scene->studio, !partial);
-        }
+        // External OSD is emitted on the terminal receipt below, never on the
+        // intermediate game ownership publication.
     }
-    if (!sameScene) Q_EMIT activeSceneChanged(now, !now.isEmpty() && !state.value("game_scene").toString().isEmpty());
+    const bool game = !now.isEmpty() && !state.value("game_scene").toString().isEmpty();
+    if (!sameScene) Q_EMIT activeSceneChanged(now, game);
     else if (changedPartial) Q_EMIT activeScenePartialChanged();
+    const auto result = state.value("external_result").toObject();
+    const auto receipt = result.value("receipt").toString();
+    const auto notice = sceneexternal::notice(state, seenExternalResult_, !now.isEmpty(), sameScene, changedPartial);
+    if (notice == sceneexternal::Notice::TerminalReceipt) {
+        seenExternalResult_ = receipt;
+        if (auto scene = load(now)) sceneToast(now, scene->studio, result.value("ok").toBool());
+        Q_EMIT externalSceneFinished(now, game, result.value("ok").toBool(), result.value("detail").toString());
+    } else if (notice == sceneexternal::Notice::LegacyChange) {
+        // Compatibility with older external scene writers.
+        if (auto scene = load(now)) sceneToast(now, scene->studio, !partial);
+        Q_EMIT externalSceneFinished(now, game, !partial, {});
+    }
 }
 
 void SceneEngine::pollPower(bool timerTick) {
@@ -1540,9 +1556,12 @@ void SceneEngine::addLightingStep(const QString &what, Step step) {
 
 void SceneEngine::helper(const QString &name, const QJsonObject &req, Done done,
                          std::function<QString(const QJsonObject &)> describe, std::uint64_t cpuLease) {
-    auto callback = [this, done, describe](const privileged::Result &r) {
+    auto callback = [this, done, describe, name](const privileged::Result &r) {
         if (r.json.value("scene_approval_required").toBool()) stepDisposition_ = QStringLiteral("approval_required");
-        if (!r.ok()) { done(false, r.message().isEmpty() ? QStringLiteral("failed") : r.message()); return; }
+        if (!r.ok()) {
+            const auto msg = name == QLatin1String("legion-gpu-helper") ? r.firmwareMessage() : r.message();
+            done(false, msg.isEmpty() ? QStringLiteral("failed") : msg); return;
+        }
         // The helper read its own write back (ryzen-co-helper's live CO check).
         if (stepDisposition_.isEmpty() && r.json.value("verification").toString() == QLatin1String("verified"))
             stepDisposition_ = QStringLiteral("verified");
@@ -1858,6 +1877,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             busy_ = true;
             QTimer::singleShot(250, this, [this, s, expectedGeneration, automatic, trigger] {
                 busy_ = false;
+                if (stateTimer_) stateTimer_->start(0);
                 if (lockWait_.hasExpired(LOCK_WAIT_MAX_MS)) {
                     // Another writer keeps the lock: give up instead of keeping the page busy forever.
                     lockWait_.invalidate();
@@ -2052,7 +2072,9 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
                 const QString msg = sysfsOk ? QStringLiteral("%1 sysfs value(s)").arg(n)
                                             : QStringLiteral("sysfs: ") + error;
                 if (wmi.isEmpty()) { done(sysfsOk, msg + note); return; }
-                const auto unavailable = nvidiaUnavailableReason();
+                if (!sysfsOk) { done(false, msg + tr("; WMI phase not sent because sysfs did not verify") + note); return; }
+                const bool hasGpu = wmi.contains("ctgp") || wmi.contains("boost_up") || wmi.contains("boost_down");
+                const auto unavailable = hasGpu ? nvidiaUnavailableReason() : QString();
                 if (!unavailable.isEmpty()) {
                     incomplete_ = true;
                     stepDisposition_ = QStringLiteral("partial");
@@ -2067,10 +2089,7 @@ void SceneEngine::start(const Scene &s, const QString &expectedGeneration) {
             privileged::runUntilExit(privileged::helperPath("fwattr-helper"), QJsonObject{{"scene", true}, {"approve", approveSteps_}, {"batch", batch}}, this,
                                 [afterSysfs](const privileged::Result &r) {
                                     if (r.ok()) { afterSysfs(true, {}); return; }
-                                    QStringList bad;
-                                    for (const auto &x : r.json.value("results").toArray())
-                                        if (!x.toObject().value("ok").toBool()) bad << x.toObject().value("error").toString();
-                                    afterSysfs(false, bad.isEmpty() ? r.message() : bad.join("; "));
+                                    afterSysfs(false, r.firmwareMessage());
                                 }, 120000);
         });
     }
@@ -2496,7 +2515,7 @@ void SceneEngine::finish() {
     if (tracked) tracked(outcomeReceipt, ok_);
     busy_ = false;
     operations::notifyChanged();
-    if (!published && stateTimer_) stateTimer_->start(0);
+    if (stateTimer_) stateTimer_->start(0);
     if (gameOwns) {
         pending_.clear();
         pendingTrigger_.clear();

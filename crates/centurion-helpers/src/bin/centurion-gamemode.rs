@@ -1004,6 +1004,21 @@ fn apply_keyboard_lighting(req: &Value) -> Result<String, String> {
     }
 }
 
+fn firmware_error(v: &Value) -> String {
+    let mut details = Vec::new();
+    if let Some(e) = v["error"].as_str() { details.push(e.to_owned()); }
+    for item in v["results"].as_array().into_iter().flatten().filter(|r| r["ok"] != true) {
+        let key = item["what"].as_str().or_else(|| item["path"].as_str()
+            .and_then(|p| Path::new(p).parent()?.file_name()?.to_str())).unwrap_or("firmware");
+        let key = item["requested"].as_i64().map_or_else(|| key.to_owned(), |v| format!("{key} = {v}"));
+        if let Some(e) = item["error"].as_str().or_else(|| item["message"].as_str()) {
+            details.push(format!("{key}: {e}"));
+        }
+        if let Some(e) = item["rollback_error"].as_str() { details.push(format!("{key}: rollback: {e}")); }
+    }
+    if details.is_empty() { "firmware request failed".into() } else { details.join("; ") }
+}
+
 /// Applies a saved scene in dependency order, printing one line per part.
 /// A failing part is reported and the rest still runs. Returns overall ok.
 fn apply_scene(name: &str, parts: SceneParts, entering_game: bool, restore_generation: Option<&str>) -> bool {
@@ -1034,6 +1049,8 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
             }
         }
         st["scene_generation"] = json!(id);
+        st["external_pending"] = json!(id);
+        st["external_result"] = Value::Null;
         st["gpu_pending"] = Value::Null;
         st["gpu_running"] = Value::Null;
         if entering_game {
@@ -1054,12 +1071,17 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
     }
     let superseded = || read_scene_state()["scene_generation"].as_str() != Some(id.as_str());
     let mut ok = true;
+    let mut failures = Vec::new();
     let trace = entering_game || restore_generation.is_some();
     let mut line = |what: &str, r: Result<String, String>| {
         let success = r.is_ok();
         let msg = r.unwrap_or_else(|e| e);
         ok &= success;
         log!("centurion-gamemode: scene {name}: {}{what}: {msg}", if success { "" } else { "✗ " });
+        if !success {
+            let detail = if what == "command" { String::new() } else { msg.chars().take(512).collect::<String>() };
+            failures.push(format!("{what}: {detail}"));
+        }
         if !trace { return; }
         // Command arguments and their output do not belong in persistent history.
         let detail = if what == "command" { String::new() } else { msg.chars().take(512).collect() };
@@ -1125,13 +1147,38 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
                 // Never written (the GUI skips them the same way): an older scene that captured one used to
                 // fail this whole step here, and the GPU (WMI) limits below were then not applied either.
                 if centurion_helpers::FW_READ_ONLY.contains(&attr.as_str()) { unknown += 1; continue; }
-                if let Some((_, key)) = WMI_KNOBS.iter().find(|(a, _)| a == attr) { wmi.insert((*key).into(), json!(v)); continue; }
-                let dir = std::fs::read_dir("/sys/class/firmware-attributes").into_iter().flatten().flatten()
-                    .map(|d| d.path().join("attributes").join(attr)).find(|d| d.join("current_value").is_file());
-                let Some(dir) = dir else { unknown += 1; continue };
-                let num = |f: &str| std::fs::read_to_string(dir.join(f)).ok().and_then(|x| x.trim().parse::<i64>().ok());
-                if num("max_value").unwrap_or(0) <= num("min_value").unwrap_or(0) { unknown += 1; continue; }
-                batch.push(json!({"path": dir.join("current_value"), "value": v}));
+                // Match GUI discovery: prefer valid kernel ranges, use the same WMI keys
+                // for unranged GPU attributes. Canonical device order is important for approval digests.
+                let mut dirs: Vec<_> = std::fs::read_dir("/sys/class/firmware-attributes").into_iter().flatten().flatten()
+                    .map(|d| d.path().join("attributes").join(attr)).filter(|d| d.join("current_value").is_file()).collect();
+                dirs.sort();
+                let dir = dirs.last();
+                if let Some(dir) = dir {
+                    let num = |f: &str| std::fs::read_to_string(dir.join(f)).ok().and_then(|x| x.trim().parse::<i64>().ok());
+                    if let (Some(min), Some(max), Some(step)) = (num("min_value"), num("max_value"), num("scalar_increment")) {
+                        if (min, max, step) != (0, 0, 0) {
+                            batch.push(json!({"path": dir.join("current_value"), "value": v}));
+                            continue;
+                        }
+                    }
+                }
+                if let Some((_, key)) = WMI_KNOBS.iter().find(|(a, _)| a == attr) {
+                    wmi.insert((*key).into(), json!(v)); continue;
+                }
+                // Match the GUI's verified CPU fallback routing. The cache only
+                // selects the route; the privileged helper independently verifies
+                // the feature ID on the exact machine and BIOS.
+                let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from).filter(|p| p.is_absolute())
+                    .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join(".cache")));
+                let fallback = [("ppt_pl1_spl", "spl"), ("ppt_pl2_sppt", "sppt"), ("ppt_pl3_fppt", "fppt"), ("cpu_temp", "cpu_temp")];
+                if dir.is_none() {
+                    if let Some((_, key)) = fallback.iter().find(|(a, _)| *a == attr) {
+                        if cache.and_then(|c| read_json(&c.join("centurion/fwattr-ranges.json"))).is_some_and(|v| v[attr.as_str()]["wmae_verified"] == true) {
+                            wmi.insert((*key).into(), json!(v)); continue;
+                        }
+                    }
+                }
+                unknown += 1;
             }
             let note = if unknown > 0 { format!(" ({unknown} not present here)") } else { String::new() };
             let mut details = Vec::new();
@@ -1139,24 +1186,24 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
                 if batch.is_empty() { return Ok(()); }
                 let v = pkexec_helper(&format!("{HELPER_DIR}/fwattr-helper"), &json!({"scene": true, "batch": batch}))?;
                 if v["ok"] == true { return Ok(()); }
-                let bad: Vec<&str> = v["results"].as_array().into_iter().flatten()
-                    .filter(|x| x["ok"] != true).filter_map(|x| x["error"].as_str()).collect();
-                Err(if bad.is_empty() { v["error"].as_str().unwrap_or("failed").into() } else { bad.join("; ") })
+                Err(firmware_error(&v))
             })();
             match &sysfs {
                 Ok(()) => details.push(format!("{} sysfs value(s)", batch.len())),
                 Err(e) => details.push(format!("sysfs: {e}")),
             }
             let gpu = || -> Result<String, String> {
-                if !nvidia_usable() {
-                    return Ok(format!("{} GPU value(s) skipped (NVIDIA dGPU is off)", wmi.len()));
+                if wmi.keys().any(|k| matches!(k.as_str(), "ctgp" | "boost_up" | "boost_down")) && !nvidia_usable() {
+                    return Err(format!("{} WMI value(s) skipped (NVIDIA dGPU is off)", wmi.len()));
                 }
                 let v = pkexec_helper(&format!("{HELPER_DIR}/legion-gpu-helper"), &json!({"op": "apply", "values": wmi, "scene": true}))?;
-                if v["ok"] != true { return Err(v["error"].as_str().unwrap_or("failed").into()); }
+                if v["ok"] != true { return Err(firmware_error(&v)); }
                 Ok(format!("{} GPU value(s) (WMI)", wmi.len()))
             };
-            let mut ok = sysfs.is_ok();
-            if !wmi.is_empty() {
+            let mut ok = sysfs.is_ok() && unknown == 0;
+            if !wmi.is_empty() && !sysfs.is_ok() {
+                details.push("WMI phase not sent because sysfs did not verify".into());
+            } else if !wmi.is_empty() {
                 match gpu() {
                     Ok(msg) => details.push(msg),
                     Err(e) => { ok = false; details.push(format!("GPU (WMI): {e}")); }
@@ -1320,6 +1367,10 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
         if st["scene_generation"].as_str() != Some(id.as_str()) { return false; }
         st["active"] = json!(name);
         st["partial"] = json!(!ok);
+        st["external_pending"] = Value::Null;
+        st["external_result"] = json!({"generation": id, "receipt": format!("{id}:apply"), "ok": ok,
+                                      "detail": if ok && deferred_gpu.is_some() { "Scene applied; GPU curve pending.".to_owned() }
+                                                else { failures.join("\n").chars().take(2048).collect::<String>() }});
         st["gpu_pending"] = if deferred_gpu.is_some() { json!(id) } else { Value::Null };
         true
     });
@@ -1349,6 +1400,8 @@ fn apply_scene_traced(name: &str, parts: SceneParts, entering_game: bool, restor
                     }
                     st["gpu_pending"] = Value::Null;
                     st["partial"] = json!(true);
+                    st["external_result"] = json!({"generation": id, "receipt": format!("{id}:gpu-schedule"),
+                                                  "ok": false, "detail": "Deferred GPU curve could not be scheduled"});
                     true
                 });
                 return false;
@@ -1418,7 +1471,14 @@ fn gpu_deferred(name: &str, token: &str) -> i32 {
             return false;
         }
         st["gpu_running"] = Value::Null;
-        if partial { st["partial"] = json!(true); }
+        if partial {
+            st["partial"] = json!(true);
+            st["external_result"] = json!({"generation": token, "receipt": format!("{token}:gpu"),
+                                          "ok": false, "detail": "Deferred GPU curve was not applied; see GPU deferred log"});
+        } else if st["partial"] != true {
+            st["external_result"] = json!({"generation": token, "receipt": format!("{token}:gpu"),
+                                          "ok": true, "detail": "Deferred GPU curve applied."});
+        }
         true
     });
     code
@@ -2241,6 +2301,18 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn firmware_rejection_reports_attribute_and_requested_value() {
+        let v = serde_json::json!({"ok":false,"error":"request rejected","results":[
+            {"what":"ctgp","requested":135,"ok":false,"message":"firmware capability unavailable"},
+            {"path":"/sys/class/firmware-attributes/lenovo-wmi-other-0/attributes/ppt_pl1_spl/current_value",
+             "ok":false,"error":"write failed","rollback_error":"readback mismatch"}]});
+        let message = super::firmware_error(&v);
+        assert!(message.contains("ctgp = 135: firmware capability unavailable"));
+        assert!(message.contains("ppt_pl1_spl: write failed"));
+        assert!(message.contains("rollback: readback mismatch"));
+    }
+
     #[test]
     fn scene_lease_wait_is_bounded() {
         use std::os::unix::io::AsRawFd;

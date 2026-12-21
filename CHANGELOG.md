@@ -5,6 +5,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 
 ## [Unreleased]
 
+### Firmware power limits and scene notifications
+- On verified Lenovo 83RU firmware, accept kernel CAPDATA01-backed GPU power attributes with matching positive WMAE readback when CAPDATA00 has no corresponding record. Explicit capability denials, hardware bounds and readback checks remain enforced.
+- Validate cTGP against live NVIDIA power data first, with a root-owned fallback tied to the exact PCI device, GPU UUID, video BIOS and system BIOS. Legacy unkeyed caches are never used to authorize writes.
+- Preserve batch rollback requirements. A zero or unavailable original can only be handled by a separately confirmed manual sysfs write; automatic scenes do not bypass approval or baseline validation.
+- Report per-attribute rejection and rollback errors, align scene firmware routing, and notify on game scene completion receipts even when the scene name is unchanged or its editor is visible. Log D-Bus notification delivery errors.
+
 ### Independent preset verification (AT-C4)
 - Verify exact approved snapshots under the shared detached calibration supervisor and run-ID-scoped graceful stop; fixed four-block ABBA without automatic Apply.
 - Add read-only verification history JSON, per-objective paired confidence intervals, prediction comparison and run-linked result details; preserve legacy mean/SE and existing authorization checks.

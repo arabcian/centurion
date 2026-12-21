@@ -31,6 +31,7 @@ struct Result {
     QString error;
     bool ok() const { return reached && json.value(QStringLiteral("ok")).toBool(); }
     QString message() const;  // error text for either failure kind
+    QString firmwareMessage() const;  // includes per-attribute failure/rollback details
 };
 
 // Real process lifetime; a timed-out root process may still be running.
