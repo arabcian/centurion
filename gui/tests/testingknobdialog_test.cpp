@@ -1,5 +1,6 @@
-// TestingKnobDialog against a fake helper with one PCIe setting. The test binary is its own pkexec
+// TestingKnobDialog and TestingExperiment against a fake helper with one PCIe setting. The test binary is its own pkexec
 // (CENTURION_PRIVILEGED_FIXTURE): started with one argument it plays the helper and keeps the "hardware" in $FAKE_HARDWARE.
+#include "../src/testingexperiment.h"
 #include "../src/testingknobdialog.h"
 #include "../src/trialbar.h"
 
@@ -9,8 +10,10 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <cstdio>
 #include <functional>
 
@@ -45,6 +48,7 @@ static int helper() {
     } else if (op == "testing_write") {
         if (!hw.contains("original")) hw.insert("original", hw.value("value"));
         hw.insert("before", hw.value("value"));
+        hw.insert("trial_s", req.value("trial_s"));
         hw.insert("value", req.value("values").toArray().at(0));
         const QJsonObject trial{{"id", "t"}, {"deadline_ms", TrialBar::nowMs() + hw.value("trial_ms").toInteger()}};
         hw.insert("trial", trial);
@@ -54,6 +58,7 @@ static int helper() {
         hw.insert("value", hw.take("original"));
     } else {
         if (req.value("trial") != "t") return 1;
+        if (!hw.contains("trial")) reply.insert("already_ended", true);
         hw.remove("trial");
         if (op == "testing_revert") hw.insert("value", hw.value("before"));
         else if (op != "testing_keep") return 1;
@@ -68,6 +73,71 @@ static bool waitFor(const std::function<bool()> &done, int ms = 15000) {
     t.start();
     while (!done() && t.elapsed() < ms) QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
     return done();
+}
+
+static void experiments(const QJsonObject &write) {
+    using namespace healthtesting;
+    PowerSample now{"boot", "balanced", "battery", 0.0};
+    int reading = 0;
+    std::function<void()> onSample = [] {};
+    const TestingExperiment::Readers readers{
+        [&](auto done) {
+            // Generation 1 saves 2 W. Every reading is new.
+            onSample();
+            auto sample = now;
+            if (sample.watts) sample.watts = (hardware().value("value") == 1 ? 8.0 : 10.0) + 0.01 * (reading++ % 5);
+            done(sample);
+        },
+        [](auto done) { QTimer::singleShot(0, [done] { done(LinkRun{}); }); }};
+    const auto run = [&](const std::function<void(TestingExperiment &)> &during = {}) {
+        TestingExperiment experiment(write, "Gen 4", "Gen 1", readers, {100, 400, 40}, nullptr);
+        std::optional<AbRun> result;
+        QObject::connect(&experiment, &TestingExperiment::finished, [&](const AbRun &r) { CHECK(!result); result = r; });
+        experiment.start();
+        if (during) during(experiment);
+        CHECK(waitFor([&] { return result.has_value(); }));
+        return result.value_or(AbRun{});
+    };
+    const auto onB = [] { return waitFor([] { return hardware().value("value") == 1; }); };
+
+    auto result = run();
+    CHECK(result.error.isEmpty() && result.blocks.size() == 4);
+    for (int i = 0; i < 4 && result.blocks.size() == 4; ++i) {
+        CHECK(result.blocks[i].size() >= 3);
+        for (const auto &sample : result.blocks[i]) CHECK((*sample.watts < 9) == (i == 1 || i == 2));
+    }
+    CHECK(hardware().value("value") == 4 && !hardware().contains("trial") && hardware().value("trial_s") == 40);
+
+    // Stopped while B is on, and while B is being written: A comes back both times.
+    result = run([&](TestingExperiment &e) { CHECK(onB()); e.stop("stopped"); });
+    CHECK(result.error == "stopped" && hardware().value("value") == 4);
+    bool writing = false;
+    result = run([&](TestingExperiment &e) {
+        QObject::connect(&e, &TestingExperiment::progress, [&](const QString &text) { writing |= text.contains("password"); });
+        CHECK(waitFor([&] { return writing; }));
+        e.stop("stopped");
+    });
+    CHECK(result.error == "stopped" && hardware().value("value") == 4 && !hardware().contains("trial"));
+
+    // The profile changes during B.
+    onSample = [&] { if (hardware().value("value") == 1) now.profile = "performance"; };
+    result = run();
+    CHECK(!result.error.isEmpty() && hardware().value("value") == 4);
+    onSample = [] {};
+    now.profile = "balanced";
+
+    // Root's timer was first: B's blocks cannot be trusted.
+    result = run([&](TestingExperiment &) { CHECK(onB()); auto hw = hardware(); hw.remove("trial"); setHardware(hw); });
+    CHECK(result.error.contains("ended before"));
+
+    // On the charger nothing is written.
+    now.supply = "AC";
+    now.watts.reset();
+    auto hw = hardware();
+    hw.insert("trial_s", 0);
+    setHardware(hw);
+    result = run();
+    CHECK(result.error.contains("battery") && hardware().value("trial_s") == 0);
 }
 
 int main(int argc, char **argv) {
@@ -120,6 +190,31 @@ int main(int argc, char **argv) {
     setHardware(hw);
     CHECK(change(2) && hardware().value("value") == 2);
     CHECK(idle() && hardware().value("value") == 4 && !keep->isVisible());
+
+    // A/B hands the write for the edited value over and closes; nothing is written here.
+    QJsonObject write;
+    {
+        TestingKnobDialog other(QStringLiteral("pcie"), nullptr);
+        other.open();
+        QObject::connect(&other, &TestingKnobDialog::compareRequested, [&](const QJsonObject &w, const QString &setting, const QString &a, const QString &b) {
+            write = w;
+            CHECK(setting == "Port" && a == "Gen 4" && b == "Gen 1");
+        });
+        QPushButton *compare = nullptr;
+        QComboBox *box = nullptr;
+        CHECK(waitFor([&] { for (auto *c : other.findChildren<QComboBox *>()) if (c->count() == 4 && c->isEnabled()) box = c; return box; }));
+        for (auto *b : other.findChildren<QPushButton *>()) if (b->text() == "Run A/B…") compare = b;
+        CHECK(compare && !compare->isEnabled());
+        box->setCurrentText("Gen 1");
+        CHECK(compare->isEnabled());
+        QTimer::singleShot(0, [&] { for (auto *w : QApplication::topLevelWidgets()) if (auto *m = qobject_cast<QMessageBox *>(w)) m->button(QMessageBox::Ok)->click(); });
+        compare->click();
+        CHECK(!other.isVisible() && write.value("values") == QJsonArray{1} && write.value("expected") == QJsonArray{4} && hardware().value("value") == 4);
+    }
+    hw = hardware();
+    hw.insert("trial_ms", 60000);
+    setHardware(hw);
+    experiments(write);
 
     // Access revoked during a trial: the window goes, root's timer is left to end it.
     CHECK(change(2));

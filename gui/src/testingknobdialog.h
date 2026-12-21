@@ -18,6 +18,10 @@ public:
     void revoke();
     bool operationActive() const { return writing_; }
 
+Q_SIGNALS:
+    /// Compare the running value (A) with the edited one (B). `write` is the testing_write request for B.
+    void compareRequested(const QJsonObject &write, const QString &setting, const QString &valueA, const QString &valueB);
+
 protected:
     void reject() override;
 
@@ -28,6 +32,8 @@ private:
     void syncButtons();
     QJsonArray editedValues() const;
     void apply();
+    void compare();
+    QJsonObject writeRequest(const QJsonArray &values) const;
     /// testing_keep, testing_revert or testing_restore; the values come from root's journal.
     void control(const QString &op);
     void setTrial(const QJsonObject &trial);
@@ -40,6 +46,7 @@ private:
     QLabel *status_;
     QLabel *hint_;
     QPushButton *apply_;
+    QPushButton *compare_ = nullptr;
     QPushButton *undo_;
     QPushButton *refresh_;
     QFormLayout *form_;

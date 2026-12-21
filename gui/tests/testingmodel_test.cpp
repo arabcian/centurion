@@ -58,6 +58,23 @@ int main(int argc, char **argv) {
         return QJsonObject{{"links", QJsonObject{{"0000:01:00.0", QJsonObject{{"identity", identity},
             {"port", "0000:00:01.1"}, {"link", "8 GT/s ×16"}, {"target_speed", target}, {"aer", aer}}}}}};
     };
+    AbRun ab{"Port", "Gen 4", "Gen 1", {}, {}, {}, {}};
+    const auto block = [&](double watts, int fresh) {
+        QList<PowerSample> out;
+        for (int i = 0; i < 30; ++i) { out << power; out.last().watts = watts + (i * fresh / 30 - fresh / 2) * 0.1; }
+        return out;
+    };
+    ab.blocks = {block(10.2, 7), block(8, 7), block(8.1, 7), block(10, 7)};
+    CHECK(contains(abReport(ab), "B used 2.05 W (20.3%) less than A"));
+    // A steady fall over the run is no effect of B.
+    ab.blocks = {block(12, 7), block(11, 7), block(10, 7), block(9, 7)};
+    CHECK(contains(abReport(ab), "No clear difference"));
+    // Matching repeats do not hide the noise inside the blocks.
+    ab.blocks = {block(10, 7), block(10.1, 7), block(10.1, 7), block(10, 7)};
+    CHECK(contains(abReport(ab), "No clear difference"));
+    ab.blocks = {block(10, 7), block(8, 2), block(8, 7), block(10, 7)};
+    CHECK(contains(abReport(ab), "too few new readings"));
+
     LinkRun a, b;
     a.power = QList<PowerSample>(6, power);
     b.power = a.power;

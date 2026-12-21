@@ -118,7 +118,8 @@ Health → Advanced → Testing: `/var/lib/centurion/testing-changes.json` (root
 original and the last written value of every setting changed there. It is written before the hardware, so after
 a hang it names what was being tried. A live PCIe or NVMe change is a 15-second trial: a detached root process
 (`sysadmin-config-helper --testing-trial-worker`, refused through pkexec) puts the previous value back unless
-`tune-helper {"op":"testing_keep"}` arrives. `testing_revert` and `testing_restore` (one setting or all) also take
+`tune-helper {"op":"testing_keep"}` arrives. `testing_write` takes `"trial_s"` (15 to 180) for the automatic A-B-B-A
+experiment (`gui/src/testingexperiment.cpp`), which measures B during such a trial and ends it with `testing_revert`. `testing_revert` and `testing_restore` (one setting or all) also take
 their values from that file only. None of the three asks for a password; all need the unlock PIN. A value changed
 by something else is never overwritten. A restart resets everything except the saved NVIDIA overrides.
 

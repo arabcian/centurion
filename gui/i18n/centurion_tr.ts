@@ -37087,6 +37087,9 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingPage</name>
+        <message><source>A/B experiment complete. A · %1 is active again.</source><translation>A/B deneyi tamamlandı. A · %1 yeniden etkin.</translation></message>
+        <message><source>A/B experiment stopped. %1</source><translation>A/B deneyi durdu. %1</translation></message>
+        <message><source>Stopped before completion.</source><translation>Tamamlanmadan durduruldu.</translation></message>
         <message><source>Restore all original values</source><translation>Tümünü başlangıca döndür</translation></message>
         <message><source>Dismiss</source><translation>Kapat</translation></message>
         <message><source>An earlier session ended unexpectedly while Testing changes were in effect. The restart reset them.</source><translation>Test değişiklikleri etkinken önceki bir oturum beklenmedik şekilde sona erdi. Yeniden başlatma bu değişiklikleri sıfırladı.</translation></message>
@@ -37105,7 +37108,7 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Experimental Settings</source><translation>Deneysel Ayarlar</translation></message>
         <message><source>Edit settings…</source><translation>Ayarları düzenle…</translation></message>
         <message><source>PCIe</source><translation>PCIe</translation></message>
-        <message><source>Capture A and B on battery with the same profile and workload. Change one PCIe setting between captures. For ASPM or Runtime PM, keep the generation fixed. Repeat in reverse order.</source><translation>A ve B ölçümlerini pilde, aynı profil ve iş yüküyle alın. Ölçümler arasında tek bir PCIe ayarını değiştirin. ASPM veya Runtime PM ölçerken PCIe neslini sabit tutun. Ölçümleri ters sırayla tekrarlayın.</translation></message>
+        <message><source>Capture A and B on battery with the same profile and workload. Change one PCIe setting between captures. For ASPM or Runtime PM, keep the generation fixed. Repeat in reverse order. Run A/B in Edit settings does the whole sequence for one setting.</source><translation>A ve B ölçümlerini pilde, aynı profil ve iş yüküyle alın. Ölçümler arasında tek bir PCIe ayarını değiştirin. ASPM veya Runtime PM ölçerken PCIe neslini sabit tutun. Ölçümleri ters sırayla tekrarlayın. Ayarları düzenle içindeki A/B deneyi, tek bir ayar için tüm sırayı kendisi yürütür.</translation></message>
         <message><source>Read PCIe state</source><translation>PCIe durumunu oku</translation></message>
         <message><source>Capture A</source><translation>A ölçümünü al</translation></message>
         <message><source>Capture B</source><translation>B ölçümünü al</translation></message>
@@ -37161,7 +37164,36 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Capture window cancelled.</source><translation>Kayıt iptal edildi.</translation></message>
     </context>
     <context>
+        <name>TestingExperiment</name>
+        <message><source>Run this experiment on battery. No discharge reading is available.</source><translation>Bu deneyi pilde çalıştırın. Pilin boşalma hızı okunamıyor.</translation></message>
+        <message><source>Reading PCIe settings and state…</source><translation>PCIe ayarları ve durumu okunuyor…</translation></message>
+        <message><source>Stopping after the current step…</source><translation>Geçerli adım bitince durdurulacak…</translation></message>
+        <message><source>Step %1 of 4 · %2</source><translation>Adım %1 / 4 · %2</translation></message>
+        <message><source>%1 · settling, %2 s</source><translation>%1 · durulması bekleniyor, %2 sn</translation></message>
+        <message><source>%1 · measuring, %2 s</source><translation>%1 · ölçülüyor, %2 sn</translation></message>
+        <message><source>The power source, profile or battery reading changed during the experiment.</source><translation>Deney sırasında güç kaynağı, profil veya pil okuması değişti.</translation></message>
+        <message><source>Applying B · %1. Enter your password to continue.</source><translation>B · %1 uygulanıyor. Devam etmek için parolanızı girin.</translation></message>
+        <message><source>The setting did not change.</source><translation>Ayar değişmedi.</translation></message>
+        <message><source>Restoring A · %1…</source><translation>A · %1 geri yükleniyor…</translation></message>
+        <message><source>A was not restored on request (%1). It returns when the trial time ends.</source><translation>A hemen geri yüklenemedi (%1). Deneme süresi dolunca kendiliğinden geri gelir.</translation></message>
+        <message><source>The trial time ended before B was fully measured.</source><translation>B tam ölçülemeden deneme süresi doldu.</translation></message>
+    </context>
+    <context>
         <name>TestingKnobDialog</name>
+        <message><source>Run A/B…</source><translation>A/B deneyi…</translation></message>
+        <message><source>Measure battery draw with the running value (A) and the selected value (B), then return to A.</source><translation>Pil tüketimini şu anki değerle (A) ve seçilen değerle (B) ölçer, sonra A değerine döner.</translation></message>
+        <message><source>A/B Experiment</source><translation>A/B Deneyi</translation></message>
+        <message><source>A · %1
+B · %2
+
+Centurion measures battery draw in A-B-B-A order and then returns to A. It takes about three minutes. Your password is needed once, after the first minute.
+
+Run on battery. Keep the workload, profile and screen brightness the same, and stop the screen from dimming. If B causes a problem, A returns by itself within two minutes.</source><translation>A · %1
+B · %2
+
+Centurion pil tüketimini A-B-B-A sırasıyla ölçer ve sonunda A değerine döner. Yaklaşık üç dakika sürer. İlk dakikadan sonra bir kez parolanız istenir.
+
+Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını değiştirmeyin, ekranın kararmasını engelleyin. B sorun çıkarırsa A en geç iki dakika içinde kendiliğinden geri gelir.</translation></message>
         <message><source>Restore original value</source><translation>İlk değeri geri yükle</translation></message>
         <message><source>The value before the first change in Testing. All L1 states of a PCIe link are restored together.</source><translation>Test sayfasındaki ilk değişiklikten önceki değer. Bir PCIe bağlantısının tüm L1 durumları birlikte geri yüklenir.</translation></message>
         <message><source>Keep</source><translation>Koru</translation></message>
@@ -37220,6 +37252,24 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>Automatic A/B Experiment</source><translation>Otomatik A/B Deneyi</translation></message>
+        <message><source>Latency is not measured. Deeper link sleep can save power and still make the first access after idle slower.</source><translation>Gecikme ölçülmez. Daha derin bağlantı uykusu güç tasarrufu sağlarken boşta kalma sonrası ilk erişimi yavaşlatabilir.</translation></message>
+        <message><source>Battery Draw in A-B-B-A Order</source><translation>A-B-B-A Sırasıyla Pil Tüketimi</translation></message>
+        <message><source>Step</source><translation>Adım</translation></message>
+        <message><source>Average</source><translation>Ortalama</translation></message>
+        <message><source>Lowest to highest</source><translation>En düşük ve en yüksek</translation></message>
+        <message><source>New battery readings</source><translation>Yeni pil okuması</translation></message>
+        <message><source>Measuring A before and after B cancels a steady drift, such as a machine that is cooling down.</source><translation>A değerini B’den önce ve sonra ölçmek, örneğin makine soğurken oluşan düzenli kaymayı dengeler.</translation></message>
+        <message><source>%1 W</source><translation>%1 W</translation></message>
+        <message><source>%1 to %2 W</source><translation>%1 – %2 W</translation></message>
+        <message><source>The battery reported too few new readings to compare A and B.</source><translation>Pil, A ile B’yi karşılaştırmaya yetecek kadar yeni okuma vermedi.</translation></message>
+        <message><source>%1 W (%2%)</source><translation>%1 W (%%2)</translation></message>
+        <message><source>No clear difference in battery draw between A and B.</source><translation>A ile B arasında pil tüketiminde belirgin bir fark yok.</translation></message>
+        <message><source>B used %1 less than A.</source><translation>B, A’dan %1 daha az tüketti.</translation></message>
+        <message><source>B used %1 more than A.</source><translation>B, A’dan %1 daha fazla tüketti.</translation></message>
+        <message><source>Measured difference %1 W. Repeats of the same value varied by up to %2 W.</source><translation>Ölçülen fark %1 W. Aynı değerin tekrarları arasında %2 W’a varan oynama görüldü.</translation></message>
+        <message><source>Run it again. A real effect shows the same direction every time.</source><translation>Deneyi tekrarlayın. Gerçek bir etki her seferinde aynı yönde çıkar.</translation></message>
+        <message><source>If you expect a small effect, close background programs and run it again.</source><translation>Küçük bir etki bekliyorsanız arka plandaki programları kapatıp deneyi tekrarlayın.</translation></message>
         <message><source>Firmware Limit Coverage</source><translation>Ölçülen Firmware Limitleri</translation></message>
         <message><source>First (W)</source><translation>İlk ölçüm (W)</translation></message>
         <message><source>Last (W)</source><translation>Son ölçüm (W)</translation></message>

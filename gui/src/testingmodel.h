@@ -11,6 +11,8 @@ struct PowerSample {
     std::optional<double> watts;
 };
 
+/// Same boot, power source and profile, all of them known.
+bool samePower(const PowerSample &a, const PowerSample &b);
 PowerSample powerSample(const QString &root = {});
 
 /// What Testing changed, from root's journal (centurion_helpers::testing_journal). Newest change first.
@@ -34,7 +36,16 @@ struct LinkRun {
 };
 
 diag::Report pcieState(const LinkRun &run);
-diag::Report pcieComparison(const LinkRun &a, const LinkRun &b);
+/// `judgePower` false leaves out the battery finding, for a caller with its own.
+diag::Report pcieComparison(const LinkRun &a, const LinkRun &b, bool judgePower = true);
+/// One automatic A-B-B-A run (TestingExperiment).
+struct AbRun {
+    QString setting, valueA, valueB;
+    QList<QList<PowerSample>> blocks;  // A, B, B, A
+    LinkRun a, b;                      // link readings around the first A block and around both B blocks
+    QString error;                     // why it ended early; empty = complete
+};
+diag::Report abReport(const AbRun &run);
 diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now);
 QJsonObject nvidiaSnapshot(const QString &root = {});
 diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now);

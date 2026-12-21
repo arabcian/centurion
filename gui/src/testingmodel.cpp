@@ -15,6 +15,11 @@
 #include <tuple>
 
 namespace healthtesting {
+bool samePower(const PowerSample &a, const PowerSample &b) {
+    return !a.boot.isEmpty() && a.boot == b.boot && !a.supply.isEmpty() && a.supply == b.supply
+        && !a.profile.isEmpty() && a.profile == b.profile;
+}
+
 namespace {
 class Text { Q_DECLARE_TR_FUNCTIONS(HealthTesting) };
 
@@ -26,11 +31,6 @@ diag::Report report(const QString &code, const QString &title) {
     out.code = QStringLiteral("testing-") + code;
     out.title = title;
     return out;
-}
-
-bool samePower(const PowerSample &a, const PowerSample &b) {
-    return !a.boot.isEmpty() && a.boot == b.boot && !a.supply.isEmpty() && a.supply == b.supply
-        && !a.profile.isEmpty() && a.profile == b.profile;
 }
 
 std::optional<double> number(const QJsonValue &v) {
@@ -277,7 +277,7 @@ diag::Report pcieState(const LinkRun &run) {
     return out;
 }
 
-diag::Report pcieComparison(const LinkRun &a, const LinkRun &b) {
+diag::Report pcieComparison(const LinkRun &a, const LinkRun &b, bool judgePower) {
     const auto &latest = a.captureOrder > b.captureOrder ? a : b;
     auto out = pcieState(latest);
     const QString error = b.targetsError.isEmpty() ? a.targetsError : b.targetsError;
@@ -445,6 +445,7 @@ diag::Report pcieComparison(const LinkRun &a, const LinkRun &b) {
     } else if (a.latencyMs || b.latencyMs) {
         out.add(diag::Level::Unknown, Text::tr("Enter workload latency for both captures to compare it."));
     }
+    if (!judgePower) return out;
     if (context && valuesA && valuesB) {
         const double delta = valuesB->median - valuesA->median;
         const double noise = std::max({0.5, valuesA->spread, valuesB->spread});
@@ -457,6 +458,75 @@ diag::Report pcieComparison(const LinkRun &a, const LinkRun &b) {
         out.add(diag::Level::Info, Text::tr("Battery draw A %1 W · B %2 W · Δ %3 W")
             .arg(valuesA->median, 0, 'f', 1).arg(valuesB->median, 0, 'f', 1).arg(delta, 0, 'f', 1), conclusion);
     } else out.add(diag::Level::Unknown, Text::tr("Comparable battery draw was unavailable."));
+    return out;
+}
+
+diag::Report abReport(const AbRun &run) {
+    struct Block { double mean = 0, low = 0, high = 0, variance = 0; int fresh = 0; };
+    QList<Block> blocks;
+    for (const auto &samples : run.blocks) {
+        // The battery repeats a reading until its controller has a new one: only changes count as evidence.
+        QList<double> fresh;
+        double sum = 0;
+        for (const auto &sample : samples) {
+            const double watts = sample.watts.value_or(0);
+            sum += watts;
+            if (fresh.isEmpty() || fresh.last() != watts) fresh << watts;
+        }
+        Block block;
+        block.fresh = int(fresh.size());
+        if (!samples.isEmpty()) {
+            block.mean = sum / double(samples.size());
+            block.low = *std::min_element(fresh.cbegin(), fresh.cend());
+            block.high = *std::max_element(fresh.cbegin(), fresh.cend());
+            for (double w : fresh) block.variance += (w - block.mean) * (w - block.mean);
+            block.variance /= std::max(1, block.fresh - 1);
+        }
+        blocks << block;
+    }
+    LinkRun a = run.a, b = run.b;
+    a.captureOrder = 1;
+    b.captureOrder = 2;
+    a.power = run.blocks.value(0);
+    b.power = run.blocks.value(1) + run.blocks.value(2);
+    auto out = pcieComparison(a, b, false);
+    out.title = Text::tr("Automatic A/B Experiment");
+    out.limits << Text::tr("Latency is not measured. Deeper link sleep can save power and still make the first access after idle slower.");
+    if (blocks.size() != 4) return out;
+
+    diag::Table table;
+    table.title = Text::tr("Battery Draw in A-B-B-A Order");
+    table.headers = {Text::tr("Step"), run.setting, Text::tr("Average"), Text::tr("Lowest to highest"), Text::tr("New battery readings")};
+    table.note = Text::tr("Measuring A before and after B cancels a steady drift, such as a machine that is cooling down.");
+    for (int i = 0; i < 4; ++i) {
+        const bool second = i == 1 || i == 2;
+        const auto &block = blocks.at(i);
+        table.add({QStringLiteral("%1 · %2").arg(i + 1).arg(second ? QLatin1Char('B') : QLatin1Char('A')), second ? run.valueB : run.valueA,
+                   Text::tr("%1 W").arg(block.mean, 0, 'f', 2),
+                   Text::tr("%1 to %2 W").arg(block.low, 0, 'f', 2).arg(block.high, 0, 'f', 2), QString::number(block.fresh)});
+    }
+    out.tables.prepend(table);
+
+    diag::Finding power;
+    if (std::any_of(blocks.cbegin(), blocks.cend(), [](const Block &block) { return block.fresh < 3; })) {
+        power.level = diag::Level::Unknown;
+        power.title = Text::tr("The battery reported too few new readings to compare A and B.");
+    } else {
+        const double first = (blocks[0].mean + blocks[3].mean) / 2, second = (blocks[1].mean + blocks[2].mean) / 2;
+        const double delta = second - first;
+        double error = 0;
+        for (const auto &block : blocks) error += block.variance / block.fresh / 4;
+        const double noise = std::max({std::abs(blocks[0].mean - blocks[3].mean), std::abs(blocks[1].mean - blocks[2].mean), 2 * std::sqrt(error)});
+        const bool clear = std::abs(delta) > noise;
+        const auto amount = Text::tr("%1 W (%2%)").arg(std::abs(delta), 0, 'f', 2).arg(first > 0 ? 100 * std::abs(delta) / first : 0, 0, 'f', 1);
+        power.title = !clear ? Text::tr("No clear difference in battery draw between A and B.")
+            : delta < 0 ? Text::tr("B used %1 less than A.").arg(amount) : Text::tr("B used %1 more than A.").arg(amount);
+        power.detail = Text::tr("Measured difference %1 W. Repeats of the same value varied by up to %2 W.")
+            .arg(delta, 0, 'f', 2).arg(noise, 0, 'f', 2);
+        power.action = clear ? Text::tr("Run it again. A real effect shows the same direction every time.")
+                             : Text::tr("If you expect a small effect, close background programs and run it again.");
+    }
+    out.findings.prepend(power);
     return out;
 }
 

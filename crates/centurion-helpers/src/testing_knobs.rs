@@ -591,6 +591,12 @@ fn write(req: &Value) -> Result<Value, String> {
     }
 }
 
+/// The A/B experiment measures B for longer than the usual trial, but never open-ended.
+fn trial_ms(seconds: &Value) -> Result<i64, String> {
+    if seconds.is_null() { return Ok(journal::TRIAL_MS); }
+    seconds.as_i64().filter(|s| (15..=180).contains(s)).map(|s| s * 1000).ok_or_else(|| "Trial duration out of range".into())
+}
+
 /// Writes one setting with its way back on disk first. PCIe and NVMe changes can take away the drive or the GPU the
 /// session runs on: they are trials, reverted by a detached timer unless `testing_keep` follows.
 fn recorded(req: &Value, write: impl FnOnce() -> Result<Value, String>) -> Result<Value, String> {
@@ -615,10 +621,11 @@ fn recorded(req: &Value, write: impl FnOnce() -> Result<Value, String>) -> Resul
         result?;
         return Err("The previous change was not kept and has been reverted. Refresh before applying.".into());
     }
+    let trial_ms = trial_ms(&req["trial_s"])?;
     let trial = if section(&change.kind) == "pcie" || change.kind == "nvme" {
         let id = std::fs::read_to_string("/proc/sys/kernel/random/uuid").map_err(|e| format!("Cannot generate a trial ID: {e}"))?;
         journal::spawn_worker(id.trim())?;
-        Some(id.trim().to_owned())
+        Some((id.trim().to_owned(), trial_ms))
     } else { None };
     journal.begin(change.clone(), trial);
     journal.save()?;
@@ -719,6 +726,13 @@ mod tests {
         assert!(!runtime_pm_class("0x030000"));
         assert!(!runtime_pm_class("0x060400"));
         assert!(pcie_device("0000:02:00.0/../03:00.0").is_none());
+    }
+
+    #[test]
+    fn a_trial_has_a_bounded_duration() {
+        assert_eq!(trial_ms(&Value::Null), Ok(15_000));
+        assert_eq!(trial_ms(&json!(115)), Ok(115_000));
+        for bad in [json!(0), json!(-1), json!(181), json!("60"), json!(30.5)] { assert!(trial_ms(&bad).is_err()); }
     }
 
     #[test]

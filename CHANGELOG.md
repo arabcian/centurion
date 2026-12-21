@@ -18,6 +18,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Each change is on disk before the hardware is written. After an unexpected end of the session, Testing names the changes
   that were in effect, the last one first. The stability history no longer charges such a crash to tuning settings.
 
+### Testing: automatic A/B experiment
+- **Run A/B…** in the PCIe settings editor measures battery draw with the running value (A) and a chosen value (B) in
+  A-B-B-A order, about three minutes, and returns to A. It needs one password prompt. B is a trial of at most two
+  minutes, so A also comes back after a hang of the app.
+- The result compares the difference with how far repeats of the same value varied, and counts only new battery readings.
+  A changed profile or power source ends the experiment.
+
 ### Game scenes and live keyboard effects
 - `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also
   selects a live effect. Returning from a game scene to such a scene failed with "keyboard lighting needs the running

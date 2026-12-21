@@ -1,7 +1,7 @@
 //! What Health → Advanced → Testing changed, kept by root so that the way back survives the window.
 //!
 //! /var/lib/centurion/testing-changes.json (root-owned, world-readable):
-//!   {"boot", "changes": [{"kind", "id", "identity", "label", "original", "applied"}], "trial"?: {"id", "deadline_ms", "before"}}
+//!   {"boot", "changes": [{"kind", "id", "identity", "label", "original", "applied"}], "trial"?: {"id", "deadline_ms", "ms", "before"}}
 //!
 //! * `original` is the value before the first Testing change, however many follow. A change back to it drops the entry.
 //! * The file is on disk before the hardware is written: after a hang it names what was being tried.
@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use std::io;
 
 const FILE: &str = "/var/lib/centurion/testing-changes.json";
-const TRIAL_MS: i64 = 15_000;
+pub const TRIAL_MS: i64 = 15_000;
 /// Saved for the next driver load: in effect only after it, and kept across reboots.
 const PERSISTENT: &str = "nvidia";
 
@@ -36,7 +36,7 @@ impl Change {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Trial { pub id: String, pub deadline_ms: i64, before: Value }
+pub struct Trial { pub id: String, pub deadline_ms: i64, ms: i64, before: Value }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Journal {
@@ -86,9 +86,9 @@ impl Journal {
 
     pub fn find(&self, target: &Change) -> Option<&Change> { self.changes.iter().find(|c| c.same_target(target)) }
 
-    /// Notes a change about to be written; `change.original` is the running value.
-    pub fn begin(&mut self, mut change: Change, trial: Option<String>) {
-        self.trial = trial.map(|id| Trial { id, deadline_ms: boot_ms() + TRIAL_MS, before: change.original.clone() });
+    /// Notes a change about to be written; `change.original` is the running value, `trial` an ID and a duration in ms.
+    pub fn begin(&mut self, mut change: Change, trial: Option<(String, i64)>) {
+        self.trial = trial.map(|(id, ms)| Trial { id, deadline_ms: boot_ms() + ms, ms, before: change.original.clone() });
         if let Some(i) = self.changes.iter().position(|c| c.same_target(&change)) {
             let earlier = self.changes.remove(i);
             // Set by something else since: that value is what Testing replaces now.
@@ -99,7 +99,7 @@ impl Journal {
 
     /// After the write, successful or not: keeps what the hardware reports. Unreadable counts as written.
     pub fn settle(&mut self, live: Option<Value>) {
-        if let Some(trial) = &mut self.trial { trial.deadline_ms = boot_ms() + TRIAL_MS; }
+        if let Some(trial) = &mut self.trial { trial.deadline_ms = boot_ms() + trial.ms; }
         let Some(live) = live else { return };
         if self.trial.as_ref().is_some_and(|t| t.before == live) { self.trial = None; }
         self.set_last(live);
@@ -219,7 +219,7 @@ mod tests {
         fn get(&self, id: &str) -> Value { self.values.borrow()[id].clone() }
         /// One Testing write, as testing_knobs does it.
         fn change(&self, j: &mut Journal, id: &str, v: i64, trial: bool) {
-            j.begin(change(id, self.get(id), json!([v])), trial.then(|| "t".into()));
+            j.begin(change(id, self.get(id), json!([v])), trial.then(|| ("t".into(), TRIAL_MS)));
             self.set(id, v);
             j.settle(Some(self.get(id)));
         }
@@ -267,12 +267,12 @@ mod tests {
     #[test]
     fn a_write_that_changed_nothing_leaves_no_trial() {
         let mut j = Journal::default();
-        j.begin(change("a", json!([4]), json!([1])), Some("t".into()));
+        j.begin(change("a", json!([4]), json!([1])), Some(("t".into(), TRIAL_MS)));
         j.settle(Some(json!([4])));
         assert_eq!((j.trial, j.changes.len()), (None, 0));
         // Unreadable afterwards: assume it was written, the trial stays armed.
         let mut j = Journal::default();
-        j.begin(change("a", json!([4]), json!([1])), Some("t".into()));
+        j.begin(change("a", json!([4]), json!([1])), Some(("t".into(), TRIAL_MS)));
         j.settle(None);
         assert!(j.trial.is_some() && j.changes[0].applied == json!([1]));
     }
@@ -319,9 +319,9 @@ mod tests {
     #[test]
     fn a_reboot_keeps_only_saved_overrides() {
         let mut j = Journal { boot: "old".into(), ..Default::default() };
-        j.begin(change("a", json!([4]), json!([1])), Some("t".into()));
+        j.begin(change("a", json!([4]), json!([1])), Some(("t".into(), TRIAL_MS)));
         j.begin(Change { kind: PERSISTENT.into(), ..change("n", json!([""]), json!(["1"])) }, None);
-        j.trial = Some(Trial { id: "t".into(), deadline_ms: 0, before: json!([4]) });
+        j.trial = Some(Trial { id: "t".into(), deadline_ms: 0, ms: 0, before: json!([4]) });
         assert!(j.in_effect());
         let same = Journal::for_boot(j.clone(), "old".into());
         assert_eq!(same, j);

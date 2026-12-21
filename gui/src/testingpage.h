@@ -1,6 +1,7 @@
 #pragma once
 #include "testingknobdialog.h"
 #include "testingmodel.h"
+#include "testingexperiment.h"
 #include <QElapsedTimer>
 #include <QWidget>
 #include <chrono>
@@ -33,12 +34,14 @@ private:
         DiagReportView *view = nullptr;
     };
     enum Index { Pcie, Nvme, Nvidia, Limits, Wmi, TabCount };
-    enum class Capture { Idle, LinkA, LinkB, Limits, LinkRegisters, LinkState };
+    enum class Capture { Idle, LinkA, LinkB, Limits, LinkRegisters, LinkState, Experiment };
     Pane &addTab(Index index, const QString &name, const QString &guide);
     void showReport(Index index, diag::Report report);
     void capture(Capture mode);
     void tick();
     void readLink(Capture mode, bool start);
+    void snapshotLink(bool power, std::function<void(healthtesting::LinkRun, std::chrono::steady_clock::time_point)> done);
+    void startExperiment(const QJsonObject &write, const QString &setting, const QString &valueA, const QString &valueB);
     void cancelSampling();
     void readNvme();
     void readNvidia(bool baseline);
@@ -66,6 +69,7 @@ private:
     QComboBox *wmiAction_;
     AcpiEvents *receiver_ = nullptr;
     Capture mode_ = Capture::Idle;
+    TestingExperiment *experiment_ = nullptr;
     quint64 samplingGeneration_ = 0;
     bool samplingWorker_ = false, nvmeBusy_ = false, nvidiaBusy_ = false;
     QElapsedTimer clock_, wmiClock_;

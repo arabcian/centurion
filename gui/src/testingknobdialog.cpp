@@ -13,6 +13,7 @@
 #include <QtMath>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -46,6 +47,13 @@ bool equalValues(const QJsonArray &a, const QJsonArray &b) {
     bool aOk = false, bOk = false;
     const auto left = parse(a.at(0).toString(), &aOk), right = parse(b.at(0).toString(), &bOk);
     return aOk && bOk && left == right;
+}
+
+QString choiceText(const QJsonValue &value) {
+    const auto text = value.toString();
+    return value.isDouble() ? QStringLiteral("Gen %1").arg(value.toInt())
+        : text == QLatin1String("0") ? TestingKnobDialog::tr("Disabled")
+        : text == QLatin1String("1") ? TestingKnobDialog::tr("Enabled") : text;
 }
 }
 
@@ -102,6 +110,11 @@ TestingKnobDialog::TestingKnobDialog(const QString &section, QWidget *parent)
     refresh_ = buttons->addButton(tr("Refresh"), QDialogButtonBox::ActionRole);
     undo_ = buttons->addButton(tr("Restore original value"), QDialogButtonBox::ActionRole);
     undo_->setToolTip(tr("The value before the first change in Testing. All L1 states of a PCIe link are restored together."));
+    if (section_ == QLatin1String("pcie")) {
+        compare_ = buttons->addButton(tr("Run A/B…"), QDialogButtonBox::ActionRole);
+        compare_->setToolTip(tr("Measure battery draw with the running value (A) and the selected value (B), then return to A."));
+        connect(compare_, &QPushButton::clicked, this, &TestingKnobDialog::compare);
+    }
     apply_ = buttons->addButton(tr("Apply"), QDialogButtonBox::ApplyRole);
     outer->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, this, &TestingKnobDialog::reject);
@@ -192,13 +205,7 @@ void TestingKnobDialog::showFields() {
         const auto choices = field.value("choices").toArray();
         if (!choices.isEmpty()) {
             auto *input = new QComboBox(this);
-            for (const auto &choice : choices) {
-                const auto value = choice.toVariant();
-                const auto text = choice.toString();
-                const QString display = choice.isDouble() ? QStringLiteral("Gen %1").arg(choice.toInt()) :
-                    text == QLatin1String("0") ? tr("Disabled") : text == QLatin1String("1") ? tr("Enabled") : text;
-                input->addItem(display, value);
-            }
+            for (const auto &choice : choices) input->addItem(choiceText(choice), choice.toVariant());
             const auto running = current.at(i);
             const int index = input->findData(running.toVariant());
             input->setCurrentIndex(index);
@@ -299,6 +306,7 @@ void TestingKnobDialog::syncButtons() {
     if (observeTrace_) observeTrace_->setEnabled(!locked && !stale_);
     refresh_->setEnabled(!locked);
     apply_->setEnabled(!locked && !stale_ && !edit.isEmpty() && edit.size() == now.size() && !equalValues(edit, now));
+    if (compare_) compare_->setEnabled(apply_->isEnabled());
     undo_->setEnabled(!locked && !stale_ && selected_.contains("original"));
     keep_->setEnabled(allowed_ && !writing_ && !reading_);
     revert_->setEnabled(keep_->isEnabled());
@@ -347,6 +355,29 @@ void TestingKnobDialog::control(const QString &op) {
         });
 }
 
+QJsonObject TestingKnobDialog::writeRequest(const QJsonArray &values) const {
+    return {{"op", "testing_write"}, {"kind", selected_.value("kind")}, {"id", selected_.value("id")},
+            {"identity", selected_.value("identity")}, {"expected", selected_.value("values")}, {"values", values}};
+}
+
+void TestingKnobDialog::compare() {
+    const auto values = editedValues();
+    if (!compare_->isEnabled() || values.size() != 1) return;
+    const auto field = selected_.value("fields").toArray().at(0).toObject();
+    const auto shown = [&](const QJsonValue &value) {
+        if (!field.value("choices").toArray().isEmpty()) return choiceText(value);
+        const auto unit = field.value("unit").toString();
+        return value.toVariant().toString() + (unit.isEmpty() ? QString() : QLatin1Char(' ') + unit);
+    };
+    const auto a = shown(selected_.value("values").toArray().at(0)), b = shown(values.at(0));
+    if (QMessageBox::question(this, tr("A/B Experiment"),
+        tr("A · %1\nB · %2\n\nCenturion measures battery draw in A-B-B-A order and then returns to A. It takes about three minutes. Your password is needed once, after the first minute.\n\nRun on battery. Keep the workload, profile and screen brightness the same, and stop the screen from dimming. If B causes a problem, A returns by itself within two minutes.").arg(a, b),
+        QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok) return;
+    if (!compare_->isEnabled()) return; // access can end while the question is open
+    Q_EMIT compareRequested(writeRequest(values), selected_.value("label").toString(), a, b);
+    reject();
+}
+
 void TestingKnobDialog::apply() {
     if (privileged::coSearchActive()) { status_->setText(privileged::coSearchUnavailable()); return; }
     if (!allowed_ || reading_ || writing_ || stale_ || selected_.isEmpty()) return;
@@ -358,8 +389,7 @@ void TestingKnobDialog::apply() {
 
     const auto id = selected_.value("id");
     QString helper = QStringLiteral("sysadmin-config-helper");
-    QJsonObject request{{"op", "testing_write"}, {"kind", kind}, {"id", id},
-                       {"identity", selected_.value("identity")}, {"expected", original}, {"values", values}};
+    QJsonObject request = writeRequest(values);
     if (kind == QLatin1String("pcie") && observeTrace_ && observeTrace_->isChecked() && selected_.value("trace_available").toBool())
         request.insert(QStringLiteral("observe_trace"), true);
     if (kind == QLatin1String("firmware")) {
