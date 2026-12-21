@@ -364,10 +364,13 @@ FwattrTab::FwattrTab(QWidget *parent) : QWidget(parent) {
             const bool known = !wmi || (row.wmiKnown && wmiReady_ && !wmiStale_ && !busy_ && !wmiReading_);
             const QString range = wmi ? QStringLiteral("%1 … %2 (WMI)").arg(a.wmiMin).arg(a.wmiMax)
                 : a.ranged ? QStringLiteral("%1 … %2; %3 %4").arg(a.min).arg(a.max).arg(tr("step")).arg(a.step) : QStringLiteral("—");
-            const QString access = a.readOnly ? tr("Read-only") : (!a.ranged && !wmi) ? tr("No valid range")
+            const QString baseline = row.baselineNote && !row.baselineNote->isHidden() ? row.baselineNote->text() : QString();
+            const QString access = !baseline.isEmpty() ? baseline
+                : a.readOnly ? tr("Read-only") : (!a.ranged && !wmi) ? tr("No valid range")
                 : busy_ ? tr("Operation in progress") : locked_ ? tr("Profile locked") : !known ? tr("WMI not verified") : tr("Reported available");
             const QStringList cells{a.displayName + QStringLiteral(" [") + a.name + QStringLiteral("]"), a.device,
-                known ? QString::number(a.current) : QStringLiteral("—"), QString::number(row.spin->value()), range,
+                known ? QString::number(a.current) : QStringLiteral("—"),
+                baseline.isEmpty() ? QString::number(row.spin->value()) : QStringLiteral("—"), range,
                 a.ranged && !wmi ? QString::number(a.def) : QStringLiteral("—"), access,
                 wmi ? tr("WMI readback") : tr("sysfs snapshot"), known && !a.capturedAt.isEmpty() ? a.capturedAt : tr("Unknown")};
             for (int c = 0; c < cells.size(); ++c) { auto *item = new QTableWidgetItem(cells[c]); item->setToolTip(cells[c]); table->setItem(i, c, item); }
@@ -585,8 +588,21 @@ void FwattrTab::rebuild() {
                 g->addWidget(def, r, 4);
                 // No authoritative range → nothing safe to offer: whole row disabled.
                 if (!a.ranged && !a.viaWmi()) { spin->setEnabled(false); apply->setEnabled(false); def->setEnabled(false); }
-                if (a.viaWmi()) { spin->setEnabled(false); if (slider) slider->setEnabled(false); apply->setEnabled(false); }  // until readWmi confirms acpi_call
-                rows_.append({a, slider, spin, apply, def});
+                QLabel *baselineNote = nullptr;
+                if (a.viaWmi()) {
+                    spin->setEnabled(false);
+                    slider->setEnabled(false);
+                    apply->setEnabled(false);
+                    def->setEnabled(false);
+                    baselineNote = new QLabel;
+                    baselineNote->setTextFormat(Qt::PlainText);
+                    baselineNote->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+                    baselineNote->setProperty("tone", "warn");
+                    baselineNote->setWordWrap(true);
+                    baselineNote->hide();
+                    g->addWidget(baselineNote, r, 1, 1, 2);
+                }
+                rows_.append({a, slider, spin, apply, def, baselineNote});
                 ++r;
             }
             if (group == QLatin1String("CPU") && !tauSlider_) {
@@ -859,7 +875,9 @@ void FwattrTab::applyWmi(const QList<int> &indices) {
                 const QJsonObject o = x.toObject();
                 (o.value("ok").toBool() ? oks : fails) << o.value("message").toString();
             }
-            if (!r.ok()) QMessageBox::warning(this, "WMI write failed", r.firmwareMessage());
+            if (r.json.value("code").toString() == QLatin1String("power_baseline_unavailable"))
+                showStatus(tr("Firmware values were not changed. The original power limit could not be verified."), 10000);
+            else if (!r.ok()) QMessageBox::warning(this, "WMI write failed", r.firmwareMessage());
             else if (!fails.isEmpty()) QMessageBox::warning(this, "WMI write failed", fails.join('\n'));
             if (!oks.isEmpty()) showStatus(tr("WMI write returned; refreshing hardware values.") + QStringLiteral(" · ") + oks.join(" · "), 5000);
             wmiStale_ = true;
@@ -913,7 +931,14 @@ void FwattrTab::readWmi() {
         for (Row &row : rows_) {
             if (!row.info.viaWmi()) continue;
             const QJsonObject o = vals.value(row.info.wmiKey).toObject();
-            const bool have = wmiReady_ && o.value("value").isDouble();
+            const auto value = o.value("value");
+            const QString issue = o.value("baseline_issue").toString();
+            QString note;
+            if (wmiReady_ && (issue == QLatin1String("zero") || (value.isDouble() && value.toInt() == 0)))
+                note = tr("Firmware returned 0. Rescan to check again.");
+            else if (wmiReady_ && (issue == QLatin1String("unreadable") || issue == QLatin1String("invalid")))
+                note = tr("Original limit unavailable. Rescan to check again.");
+            const bool have = wmiReady_ && value.isDouble() && value.toInt() > 0;
             const bool wasKnown = row.wmiKnown;
             row.wmiKnown = have;
             row.wmiWritable = have && o.value("writable").toBool(true);
@@ -921,7 +946,7 @@ void FwattrTab::readWmi() {
                 const auto key = row.info.device + '/' + row.info.name;
                 const int draft = entryWmiDrafts_.contains(key) ? entryWmiDrafts_.take(key)
                     : row.spin->value() != row.info.current && wasKnown ? row.spin->value() : 0;
-                const int v = o.value("value").toInt();
+                const int v = value.toInt();
                 row.info.current = v;
                 row.info.capturedAt = QDateTime::currentDateTime().toString(Qt::ISODate);
                 // Range from the helper: for cTGP it follows the GPU model (vBIOS
@@ -939,6 +964,11 @@ void FwattrTab::readWmi() {
             if (row.apply) row.apply->setEnabled(row.wmiWritable);
             if (row.def) row.def->setEnabled(row.wmiWritable);
             row.spin->setToolTip(row.wmiWritable ? QString() : (wmiReady_ ? o.value("error").toString() : tr("acpi_call not loaded")));
+            row.baselineNote->setText(note);
+            row.baselineNote->setToolTip(note);
+            row.baselineNote->setVisible(!note.isEmpty());
+            row.spin->setVisible(note.isEmpty());
+            row.slider->setVisible(note.isEmpty());
         }
         if (!wmiReady_ && r.reached) showStatus("acpi_call not loaded — the three WMI-handled GPU attributes are read-only (modprobe acpi_call).", 8000);
     });

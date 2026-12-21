@@ -663,6 +663,27 @@ fn read_value(f: &Feat) -> Result<i64, String> {
 const ZERO_REFUSED: &str = "0 is refused: the firmware treats it as \"feature off\" and the attribute disappears from sysfs";
 const GPU_OFF: &str = "skipped: the NVIDIA dGPU is off (iGPU-only mode or driver unloaded), its WMI limits are not touched";
 
+fn power_baseline_issue(value: Option<i64>) -> Option<&'static str> {
+    match value {
+        Some(v) if v > 0 => None,
+        Some(0) => Some("zero"),
+        Some(_) => Some("invalid"),
+        None => Some("unreadable"),
+    }
+}
+
+fn power_baseline_refusal(keys: &[(&str, Option<i64>, i64)]) -> Option<Value> {
+    let results: Vec<_> = keys.iter().filter_map(|&(attr, current, _)| {
+        let issue = power_baseline_issue(current)?;
+        Some(json!({"what": attr, "ok": false, "baseline_issue": issue,
+                    "message": "No usable original value; safe rollback impossible"}))
+    }).collect();
+    (!results.is_empty()).then(|| json!({
+        "ok": false, "state": "original", "written": false, "code": "power_baseline_unavailable",
+        "error": "Cannot establish the complete power baseline", "results": results
+    }))
+}
+
 fn testing_gpu_feature(key: &str) -> Option<&'static Feat> {
     feat(key).filter(|f| f.via_acpi)
 }
@@ -782,10 +803,20 @@ pub fn status(want_envelope: bool) -> Value {
             Ok(v) => { o["value"] = json!(v); }
             Err(e) => { o["error"] = json!(e); }
         }
+        // A default, stale sysfs value or NVIDIA's aggregate power limit
+        // cannot establish the rollback value of an individual WMAE limit.
+        let wmae_channel = f.via_acpi || (f.id != 0 && sys.is_none());
+        let baseline_issue = power_baseline_issue(o["value"].as_i64());
+        if wmae_channel && acpi_available() && (!f.via_acpi || gpu_ok) {
+            if let Some(issue) = baseline_issue {
+                o["baseline_issue"] = json!(issue);
+                o["writable"] = json!(false);
+            }
+        }
         let gpu_cap = if f.key == "ctgp" && gpu_ok { ctgp_cap() } else { None };
         if f.via_acpi {
             let within_budget = f.key != "ctgp" || gpu_cap.is_some_and(|cap| cap >= CTGP_MIN);
-            let writable = gpu_ok && within_budget && o["value"].as_i64().is_some_and(|v| v > 0) && power_wmae_access(f);
+            let writable = gpu_ok && within_budget && baseline_issue.is_none() && power_wmae_access(f);
             o["writable"] = json!(writable);
             if !writable && o.get("error").is_none() {
                 o["error"] = json!(if within_budget { "Firmware write capability or recoverable baseline unavailable" }
@@ -910,6 +941,7 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
     // Keys arrive alphabetically (fppt, spl, sppt): write the CPU limits in firmware-safe order.
     let keys: Vec<(&str, Option<i64>, i64)> = plan.iter()
         .map(|(_, f, v, wmae, cur)| (f.attr, if *wmae { wmae_get(f.id).ok() } else { *cur }, *v)).collect();
+    if let Some(refusal) = power_baseline_refusal(&keys) { return refusal; }
     if let Some(expected) = expected_map {
         for (key, value) in expected {
             let original = feat(key).and_then(|f| keys.iter().find(|(attr, _, _)| *attr == f.attr)).and_then(|(_, old, _)| *old);
@@ -917,11 +949,6 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
                 return json!({"ok":false,"error":format!("{key}: WMAE value changed. Refresh before applying.")});
             }
         }
-    }
-    let missing: Vec<_> = keys.iter().filter(|(_,old,_)| !old.is_some_and(|v| v > 0)).map(|(attr,_,_)|
-        json!({"what":attr,"ok":false,"message":"Original value zero or unavailable; safe rollback impossible"})).collect();
-    if !missing.is_empty() {
-        return json!({"ok":false,"state":"original","error":"Cannot establish the complete power baseline","results":missing});
     }
     if values.contains_key("boost_up") || values.contains_key("boost_down") {
         let effective=|k:&str| values.get(k).and_then(Value::as_i64).or_else(||wmae_get(feat(k)?.id).ok());
@@ -997,6 +1024,24 @@ fn apply_locked(values: &serde_json::Map<String, Value>, expected_wmae: Option<i
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn power_baseline_refuses_the_entire_batch_if_any_original_is_unusable() {
+        let baseline = [("gpu_nv_ctgp", Some(80), 90), ("gpu_nv_ppab", Some(20), 25)];
+        assert!(power_baseline_refusal(&baseline).is_none());
+        for (value, issue) in [(Some(0), "zero"), (Some(-1), "invalid"), (None, "unreadable")] {
+            let mut batch = baseline;
+            batch[1].1 = value;
+            let refused = power_baseline_refusal(&batch).unwrap();
+            assert_eq!(refused["written"], false);
+            assert_eq!(refused["state"], "original");
+            assert_eq!(refused["code"], "power_baseline_unavailable");
+            let results = refused["results"].as_array().unwrap();
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0]["what"], "gpu_nv_ppab");
+            assert_eq!(results[0]["baseline_issue"], issue);
+        }
+    }
     #[test]
     fn fan_limits_from_wqab() {
         // \_SB.GZFD.WQAB 0x0 on a 16AFR10H (SMCN19WW).

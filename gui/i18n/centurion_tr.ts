@@ -32081,6 +32081,18 @@ Performans — en yüksek güç sınırı ve 3B tam ekran profili kullanılır. 
     <context>
         <name>FwattrTab</name>
         <message>
+            <source>Firmware returned 0. Rescan to check again.</source>
+            <translation>Donanım yazılımı 0 döndürdü. Tekrar kontrol etmek için yeniden tara.</translation>
+        </message>
+        <message>
+            <source>Original limit unavailable. Rescan to check again.</source>
+            <translation>Önceki güç limiti okunamadı. Tekrar kontrol etmek için yeniden tara.</translation>
+        </message>
+        <message>
+            <source>Firmware values were not changed. The original power limit could not be verified.</source>
+            <translation>Donanım yazılımındaki değerler değiştirilmedi. Önceki güç limiti doğrulanamadı.</translation>
+        </message>
+        <message>
             <source>Parameter inspector…</source>
             <translation>Parametre inceleyici…</translation>
         </message>

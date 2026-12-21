@@ -32,8 +32,12 @@ Implementation details, design decisions and the full tuning reference. For inst
   `gpu_nv_ctgp`, `gpu_nv_ppab` and `gpu_nv_cpu_boost` are listed by
   lenovo-wmi-other with min = max = 0, so the kernel rejects sysfs writes. The
   tab writes these three through the Lenovo WMI method (\_SB.GZFD.WMAE) with
-  acpi_call instead and reads them back from it (boost limits 0–25 W, cTGP
-  unclamped for testing). Needs the acpi_call module.
+  acpi_call and verifies the result through the same method. Dynamic Boost
+  limits are 1–25 W. The cTGP ceiling follows the GPU's power budget.
+  If WMAE returns zero or its original value is unavailable, the affected
+  row shows the reason and can be checked again with **Rescan**. Writes
+  require a usable live value for rollback. The reported default and NVIDIA's
+  aggregate power limit cannot establish a per-knob rollback value.
 - **System tuning (Optimizations tab).** Pick a built-in preset (top dropdown),
   *Load*, review the checked rows, *Apply checked*. ★ *Use for games* wires it
   into Lutris/Steam (see the Game launch sub-tab for the exact hooks); ⏻ *Apply

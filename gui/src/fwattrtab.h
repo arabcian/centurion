@@ -44,7 +44,15 @@ public Q_SLOTS:
     void rebuild();
 
 private:
-    struct Row { FwAttr info; QSlider *slider; QSpinBox *spin; QPushButton *apply = nullptr; QPushButton *def = nullptr; bool wmiKnown = false; bool wmiWritable = false; };
+    struct Row {
+        FwAttr info;
+        QSlider *slider;
+        QSpinBox *spin;
+        QPushButton *apply = nullptr;
+        QPushButton *def = nullptr;
+        QLabel *baselineNote = nullptr;
+        bool wmiKnown = false, wmiWritable = false;
+    };
     bool confirmChanges(const QList<int> &indices);
     void applyRow(int index);
     void applyAll();
