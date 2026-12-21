@@ -14,6 +14,7 @@
 //!   {"op": "aod_restore"}                            write the newest AodSetupRpl backup back
 //!   {"op": "set_fw_oc", "key": "pbo_scalar"|"boost_mhz"|"curve_optimizer", "value": n}
 //!   {"op": "set_fw_oc_many", "values": {"pbo_scalar": n, ...}}
+//!   {"op": "set_cpu_oc", "on": bool}                 the BIOS's CPU overclocking switch
 //!   {"op": "set_gpu_mode", "mode": "hybrid"|"dgpu", "force": bool}   MUX, next boot
 //!   {"op": "set_igpu_mode", "mode": 0|1|2, "force": true}             only the forced override;
 //!                                                   the guarded path stays in legion-gpu-helper
@@ -46,7 +47,7 @@ fn run() -> Value {
             .is_some_and(|v|!v.is_empty() && v.keys().all(|k|machine::oc_allowed(k))),
         _=>true,
     };
-    let needs_layout = matches!(op, Some("aod_set"))
+    let needs_layout = matches!(op, Some("aod_set" | "set_cpu_oc"))
         || (force && matches!(op, Some("set_gpu_mode" | "set_igpu_mode")));
     if !oc_ok || (needs_layout && !machine::verified_firmware()) {
         return json!({"ok":false,"error":"Persistent changes require an exact verified model and BIOS","state":"original"});
@@ -100,6 +101,10 @@ fn run() -> Value {
                 json!({"ok": false, "error": errs.join("; "), "state": if clean { "original" } else { "unknown" }, "fields": fields, "rollback": rolled, "reboot_required": !clean})
             }
             _ => json!({"ok": false, "error": "'values' object required"}),
+        },
+        Some("set_cpu_oc") => match o.get("on").and_then(Value::as_bool) {
+            Some(on) => legion_wmi::set_cpu_oc(on),
+            None => json!({"ok": false, "error": "'on' (bool) required"}),
         },
         Some("set_gpu_mode") => legion_wmi::set_gpu_mode(o.get("mode").and_then(Value::as_str).unwrap_or(""), force),
         Some("boot_logo_set") => match o.get("jpeg_hex").and_then(Value::as_str) {

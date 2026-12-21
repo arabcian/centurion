@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 /// A fresh fake root per test.
@@ -228,6 +229,35 @@ fn fake_ec(expr: &str) -> String {
     }
 }
 
+/// Fake firmware for the sub-level, lights and CPU OC switch: [GameZone 0x37, balanced level, performance level,
+/// CPU OC, white level, logo state]. LOG collects the writes.
+static FW: Mutex<[u8; 6]> = Mutex::new([2, 0, 0, 0x10, 2, 1]);
+static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
+fn fake_firmware(expr: &str) -> String {
+    let mut fw = FW.lock().unwrap();
+    let args: Vec<u8> = expr.split(['{', '}']).nth(1).unwrap_or("").split(',')
+        .filter_map(|b| u8::from_str_radix(b.trim().trim_start_matches("0x"), 16).ok()).collect();
+    if expr.contains(".WMAA 0x0 0x37 ") { return format!("0x{:x}", fw[0]); }
+    if expr.contains(".WMAF 0x0 0x1 ") {
+        return if expr.ends_with("0x0") { format!("{{0x00, 0x{:02x}}}", fw[4]) }
+               else if expr.ends_with("0x3") { format!("{{0x{:02x}, 0x00}}", fw[5]) }
+               else { "Error: AE_NOT_FOUND".into() };
+    }
+    if args.is_empty() { return "Error: AE_NOT_FOUND".into(); }   // the other GameZone reads: not on this fake
+    let slot = |a: &[u8]| match a[..4] { [0, 2, 0x1E, 0] => Some(1), [0, 3, 0x1E, 0] => Some(2), [0, 2, 8, 1] => Some(3), _ => None };
+    if expr.contains(".WMAE 0x0 0x11 ") {
+        return slot(&args).map_or("Error: AE_NOT_FOUND".into(), |i| format!("0x{:x}", fw[i]));
+    }
+    LOG.lock().unwrap().push(expr.rsplit_once('.').unwrap().1.to_owned());
+    if expr.contains(".WMAF 0x0 0x2 ") {
+        match args[..] { [0, _, level] => fw[4] = level, [3, state, _] => fw[5] = state, _ => panic!("{expr}") }
+    } else {
+        let i = slot(&args).unwrap_or_else(|| panic!("unexpected write {expr}"));
+        fw[i] = if i == 3 { 0x10 | args[4] } else { args[4] };
+    }
+    "0x0".into()
+}
+
 /// One test for everything behind the fake: it replaces acpi_call for the whole process.
 #[test]
 fn wmi_ec_scenarios() {
@@ -254,5 +284,41 @@ fn wmi_ec_scenarios() {
     assert_eq!(gpu[0], json!(65));
     assert_eq!(gpu[5], json!(65));
     assert!(gpu[1..5].iter().chain(&gpu[6..]).all(Value::is_null));
+
+    // Power sub-level, firmware lights and the BIOS's CPU OC switch.
+    legion_wmi::set_acpi_fake(Some(fake_firmware));
+    let sent = || std::mem::take(&mut *LOG.lock().unwrap());
+    let ok = |v: Value| v["ok"] == json!(true);
+    let got = legion_wmi::wmae_toggles_get();
+    assert_eq!(got["levels"]["sub_level"], json!({"min": 0, "max": 5, "mode": "balanced", "value": 0}));
+    assert_eq!(got["levels"]["kbd_white_level"]["value"], json!(2));
+    assert_eq!(got["toggles"]["panel_logo"], json!(true));
+    assert!(sent().is_empty(), "reading writes nothing");
+
+    for (value, mode) in [(6, Some("balanced")), (-1, Some("balanced")), (1, Some("performance")), (1, None)] {
+        assert!(!ok(legion_wmi::level_set("sub_level", value, mode)), "{value} {mode:?}");
+    }
+    assert!(!ok(legion_wmi::level_set("kbd_white_level", 0, None)) && !ok(legion_wmi::level_set("kbd_white_level", 4, None)));
+    assert!(!ok(legion_wmi::level_set("other", 1, None)));
+    FW.lock().unwrap()[0] = 1;
+    assert!(!ok(legion_wmi::level_set("sub_level", 1, Some("quiet"))), "no sub-levels in Quiet");
+    assert_eq!(legion_wmi::wmae_toggles_get()["levels"]["sub_level"]["mode"], Value::Null);
+    assert!(sent().is_empty(), "a refused request writes nothing");
+
+    FW.lock().unwrap()[0] = 3;
+    assert!(ok(legion_wmi::level_set("sub_level", 2, Some("performance"))));
+    assert_eq!(sent(), ["WMAE 0x0 0x12 {0x00,0x03,0x1e,0x00,0x02,0x00,0x00,0x00}"]);
+    assert!(ok(legion_wmi::level_set("kbd_white_level", 3, None)));
+    assert_eq!(sent(), ["WMAF 0x0 0x2 {0x00, 0x00, 0x03}"]);
+    assert!(ok(legion_wmi::wmae_toggle_set("panel_logo", false)));
+    assert_eq!(sent(), ["WMAF 0x0 0x2 {0x03, 0x02, 0x00}"]);
+
+    assert_eq!(legion_wmi::set_cpu_oc(false)["changed"], json!(false));
+    assert!(sent().is_empty(), "already off");
+    assert_eq!(legion_wmi::set_cpu_oc(true), json!({"ok": true, "cpu_oc": true, "changed": true, "verified": true}));
+    assert_eq!(sent(), ["WMAE 0x0 0x12 {0x00,0x02,0x08,0x01,0x01,0x00,0x00,0x00}"]);
+    FW.lock().unwrap()[3] = 0;
+    assert!(!ok(legion_wmi::set_cpu_oc(true)), "no answer without the full-power adapter");
+    assert!(sent().is_empty());
     legion_wmi::set_acpi_fake(None);
 }

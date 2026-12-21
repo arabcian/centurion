@@ -2075,6 +2075,9 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 {"power_led_sync", QT_TRANSLATE_NOOP("HomeTab", "Power light sync"),
                  QT_TRANSLATE_NOOP("HomeTab", "The power-button light follows the keyboard backlight (on/off and level).\n"
                  "Off: it no longer follows the keyboard; its own brightness cannot be set from here.")},
+                {"panel_logo", QT_TRANSLATE_NOOP("HomeTab", "Logo light (firmware)"),
+                 QT_TRANSLATE_NOOP("HomeTab", "The light the firmware lists as the lid logo. On models whose logo is part of the\n"
+                 "RGB lighting, the Lighting page controls it and this switch may do nothing visible.")},
             };
             for (const auto &d : DEFS) {
                 if (!t.contains(d.key)) continue;
@@ -2100,6 +2103,7 @@ QGroupBox *HomeTab::buildDeviceBox() {
                 });
                 wl->addWidget(cb, wl->count() / 3, wl->count() % 3);
             }
+            addFirmwareLevels(wl, r.json.value("levels").toObject());
             if (wl->count()) { wl->setColumnStretch(3, 1); wrap->show(); wLabel->show(); }
         }); });
     }
@@ -2112,6 +2116,76 @@ QGroupBox *HomeTab::buildDeviceBox() {
     g->setColumnStretch(1, 1);
     refreshDevice();
     return box;
+}
+
+// Firmware settings with more than two states: the profile's power sub-level and the white backlight level.
+void HomeTab::addFirmwareLevels(QGridLayout *grid, const QJsonObject &levels) {
+    const auto add = [this, grid](const QString &text, const QString &tip) {
+        auto *cell = new QWidget;
+        auto *h = new QHBoxLayout(cell);
+        h->setContentsMargins(0, 0, 0, 0);
+        auto *box = new QComboBox;
+        box->setToolTip(tip);
+        h->addWidget(new QLabel(text));
+        h->addWidget(box, 1);
+        grid->addWidget(cell, grid->count() / 3, grid->count() % 3);
+        return box;
+    };
+    // Reads the state back after every write, refused or not; `show` puts it into the box.
+    const auto wire = [this](QComboBox *box, const QString &key, std::function<void(const QJsonObject &)> show) {
+        const auto lock = [box] { box->setEnabled(unlock::Manager::instance().unlocked() && box->property("usable").toBool()); };
+        const auto reload = [this, box, key, show, lock] {
+            privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "get"}}, box, [key, show, lock](const privileged::Result &r) {
+                if (r.ok()) show(r.json.value("levels").toObject().value(key).toObject());
+                lock();
+            });
+        };
+        connect(&unlock::Manager::instance(), &unlock::Manager::changed, box, lock);
+        connect(box, &QComboBox::activated, this, [this, box, key, reload] {
+            box->setEnabled(false);
+            const QString choice = box->currentText();
+            privileged::run(helperPath(), QJsonObject{{"wmae_toggle", "set_level"}, {"key", key}, {"value", box->currentData().toInt()},
+                                                      {"mode", box->property("mode").toString()}}, box,
+                            [this, key, choice, reload](const privileged::Result &r) {
+                showStatus(r.ok() ? tr("%1 → %2").arg(key, choice) : tr("%1 failed: %2").arg(key, r.message()), r.ok() ? 4000 : 8000);
+                reload();
+            });
+        });
+        return std::pair(lock, reload);
+    };
+    if (levels.contains("sub_level")) {
+        auto *box = add(tr("Power sub-level"),
+                        tr("A finer CPU power limit inside the Balanced or Performance profile (sustained watts, read from the\n"
+                           "firmware's tables; not measured). The firmware may move the GPU limit as well.\n"
+                           "Changing the profile or restarting returns to the normal limits. Off in the other profiles."));
+        const auto show = [box](const QJsonObject &o) {
+            const QString mode = o.value("mode").toString();
+            QStringList watts;
+            if (mode == QLatin1String("balanced")) watts = {"55 W", "60 W", "65 W", "70 W", "40 W"};
+            if (mode == QLatin1String("performance")) watts = {"100 W", "100–105 W", "90 W", "80–85 W", "75 W"};
+            box->clear();
+            box->addItem(watts.isEmpty() ? tr("Balanced / Performance only") : tr("Normal"), 0);
+            for (int i = 0; i < watts.size(); ++i) box->addItem(QStringLiteral("%1 · %2").arg(i + 1).arg(watts[i]), i + 1);
+            box->setCurrentIndex(std::max(0, box->findData(o.value("value").toInt())));
+            box->setProperty("mode", mode);
+            box->setProperty("usable", !watts.isEmpty());
+        };
+        const auto [lock, reload] = wire(box, QStringLiteral("sub_level"), show);
+        show(levels.value("sub_level").toObject());
+        lock();
+        connect(&pp::Watcher::instance(), &pp::Watcher::changed, box, reload);
+    }
+    if (levels.contains("kbd_white_level")) {
+        auto *box = add(tr("White backlight level"),
+                        tr("Brightness of the light the firmware lists as the white keyboard backlight.\n"
+                           "On RGB keyboards the Lighting page controls the brightness and this may do nothing visible."));
+        for (int i = 1; i <= 3; ++i) box->addItem(QString::number(i), i);
+        box->setProperty("usable", true);
+        const auto show = [box](const QJsonObject &o) { box->setCurrentIndex(box->findData(o.value("value").toInt())); };
+        const auto [lock, reload] = wire(box, QStringLiteral("kbd_white_level"), show);
+        show(levels.value("kbd_white_level").toObject());
+        lock();
+    }
 }
 
 HomeTab::DevicePaths HomeTab::devicePaths() const {
