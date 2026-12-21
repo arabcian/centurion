@@ -17,7 +17,7 @@ const PLAN: [(&str, Duration, usize); 2] = [("short", Duration::from_millis(100)
 const BUDGET: Duration = Duration::from_secs(30);
 
 /// nvme0n1 → nvme0. Partitions (nvme0n1p1) and multipath legs (nvme0c0n1) are not whole drives.
-fn controller_of(disk: &str) -> Option<&str> {
+pub(crate) fn controller_of(disk: &str) -> Option<&str> {
     let (controller, namespace) = disk.split_at(disk.rfind('n').filter(|&i| i > 0)?);
     let digits = |s: &str| !s.is_empty() && s.len() <= 3 && s.bytes().all(|b| b.is_ascii_digit());
     (crate::health_nvme::controller(controller) && digits(&namespace[1..])).then_some(controller)
@@ -37,7 +37,7 @@ fn completed(stat: &str) -> u64 {
     [0, 4, 11, 15].iter().filter_map(|&i| fields.get(i)).sum()
 }
 
-fn open(disk: &str, sysfs: &Path) -> Result<File, String> {
+pub(crate) fn open(disk: &str, sysfs: &Path) -> Result<File, String> {
     let file = OpenOptions::new().read(true).custom_flags(libc::O_DIRECT | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(format!("/dev/{disk}")).map_err(|e| e.to_string())?;
     let meta = file.metadata().map_err(|e| e.to_string())?;

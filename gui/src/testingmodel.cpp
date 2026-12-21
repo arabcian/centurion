@@ -800,6 +800,111 @@ diag::Report runJournal(const QJsonArray &runs, bool readable) {
     return out;
 }
 
+namespace {
+struct LoadResult {
+    double seconds = 0, startTemp = 0, peakTemp = 0;
+    double startSpeed = 0, endSpeed = 0; // MB/s, medians of the first and last ten seconds; 0 = too short
+    double slow = 0;                     // seconds under 85% of the start speed
+    std::optional<double> light, heavy;  // seconds of host-managed throttling, as the drive counts them
+    int events = 0;                      // throttling transitions
+    std::optional<double> throttledAt;
+};
+
+LoadResult loadResult(const QJsonArray &samples) {
+    LoadResult out;
+    const auto first = samples.first().toObject(), last = samples.last().toObject();
+    const auto grown = [](const QJsonObject &from, const QJsonObject &to, const char *key) -> std::optional<double> {
+        const auto a = number(from.value(QLatin1String(key))), b = number(to.value(QLatin1String(key)));
+        if (!a || !b || *b < *a) return {};
+        return *b - *a;
+    };
+    const auto median = [](QList<double> values) {
+        std::sort(values.begin(), values.end());
+        return values.at(values.size() / 2);
+    };
+    out.seconds = last.value("t").toDouble();
+    out.startTemp = out.peakTemp = first.value("temp_c").toDouble();
+    out.light = grown(first, last, "throttle_light_s");
+    out.heavy = grown(first, last, "throttle_heavy_s");
+    out.events = int(grown(first, last, "throttle_light").value_or(0) + grown(first, last, "throttle_heavy").value_or(0));
+    QList<double> speeds;
+    for (const auto &item : samples) {
+        const auto sample = item.toObject();
+        out.peakTemp = std::max(out.peakTemp, sample.value("temp_c").toDouble());
+        if (sample.contains("mbs")) speeds << sample.value("mbs").toDouble();
+        if (out.throttledAt) continue;
+        for (const auto *key : {"throttle_light_s", "throttle_heavy_s", "throttle_light", "throttle_heavy"})
+            if (grown(first, sample, key).value_or(0) > 0) out.throttledAt = sample.value("t").toDouble();
+    }
+    if (speeds.size() < 20) return out;
+    out.startSpeed = median(speeds.first(10));
+    out.endSpeed = median(speeds.last(10));
+    double previous = 0;
+    for (const auto &item : samples) {
+        const auto sample = item.toObject();
+        const double t = sample.value("t").toDouble();
+        if (sample.contains("mbs") && sample.value("mbs").toDouble() < 0.85 * out.startSpeed) out.slow += t - previous;
+        previous = t;
+    }
+    return out;
+}
+}
+
+diag::Report nvmeLoad(const QJsonArray &runs) {
+    auto out = report(QStringLiteral("nvme-load"), Text::tr("NVMe Load Test"));
+    const auto seconds = [](double value) { return Text::tr("%1 s").arg(value, 0, 'f', 0); };
+    const auto celsius = [](double value) { return Text::tr("%1 °C").arg(value, 0, 'f', 0); };
+    const auto speed = [](double value) { return value > 0 ? Text::tr("%1 MB/s").arg(value, 0, 'f', 0) : Text::tr("Unknown"); };
+    diag::Table table;
+    table.title = Text::tr("Load Tests on This Visit");
+    table.headers = {Text::tr("Test"), Text::tr("Drive"), Text::tr("T1 / T2"), Text::tr("Length"), Text::tr("Temperature, start to peak"),
+                     Text::tr("Speed, start to end"), Text::tr("Slower than at the start"), Text::tr("T1 / T2 throttling")};
+    table.note = Text::tr("Slower means under 85% of the median speed in the first ten seconds. The drive itself counts the time of T1 (light) and T2 (heavy) throttling.");
+    for (qsizetype i = runs.size(); i-- > 0;) {
+        const auto run = runs.at(i).toObject();
+        const auto samples = run.value("samples").toArray();
+        if (samples.isEmpty()) continue;
+        const auto thermal = run.value("thermal").toObject();
+        const auto name = run.value("name").toString();
+        const auto threshold = [&](const char *key) {
+            const auto kelvin = number(thermal.value(QLatin1String(key)));
+            return !kelvin ? Text::tr("Unknown") : *kelvin == 0 ? Text::tr("Off") : celsius(*kelvin - 273);
+        };
+        const auto r = loadResult(samples);
+        table.add({QString::number(i + 1), name, QStringLiteral("%1 / %2").arg(threshold("tmt1_k"), threshold("tmt2_k")), seconds(r.seconds),
+                   QStringLiteral("%1 → %2").arg(celsius(r.startTemp), celsius(r.peakTemp)),
+                   QStringLiteral("%1 → %2").arg(speed(r.startSpeed), speed(r.endSpeed)), r.startSpeed > 0 ? seconds(r.slow) : Text::tr("Unknown"),
+                   QStringLiteral("%1 / %2").arg(r.light ? seconds(*r.light) : Text::tr("Unknown"), r.heavy ? seconds(*r.heavy) : Text::tr("Unknown"))});
+        if (i != runs.size() - 1) continue;
+
+        const auto stopped = run.value("stopped").toString();
+        const double throttled = r.light.value_or(0) + r.heavy.value_or(0);
+        if (stopped == QLatin1String("limit"))
+            out.add(diag::Level::Review, Text::tr("%1 reached its limit of %2 after %3. The load stopped there.").arg(name, celsius(run.value("limit_c").toDouble()), seconds(r.seconds)),
+                    Text::tr("The limit is the drive's warning temperature, or 80 °C when it reports none."), Text::tr("Check the airflow and the contact between the drive and its heatsink."));
+        if (throttled > 0 || r.events > 0)
+            out.add(diag::Level::Review, throttled > 0 ? Text::tr("%1 throttled for %2 of %3.").arg(name, seconds(throttled), seconds(r.seconds))
+                                                        : Text::tr("%1 throttled for less than a second.").arg(name),
+                    Text::tr("Light throttling %1, heavy %2. It started after %3.").arg(seconds(r.light.value_or(0)), seconds(r.heavy.value_or(0)), seconds(r.throttledAt.value_or(0))));
+        const bool slower = r.slow >= 5;
+        if (slower)
+            out.add(diag::Level::Review, Text::tr("%1 read slower than at the start for %2 of %3.").arg(name, seconds(r.slow), seconds(r.seconds)),
+                    Text::tr("Speed %1 at the start, %2 at the end.").arg(speed(r.startSpeed), speed(r.endSpeed))
+                        + (throttled > 0 || r.events > 0 ? QString() : QLatin1Char(' ') + Text::tr("The drive counted no T1 or T2 throttling. Its own firmware limits or other programs can also slow it down.")));
+        if (r.startSpeed <= 0)
+            out.add(diag::Level::Unknown, Text::tr("The test was too short to compare speeds."), Text::tr("It needs at least 20 seconds."));
+        else if (!slower && throttled <= 0 && !r.events)
+            out.add(diag::Level::Info, Text::tr("%1 kept its speed for %2. The peak was %3.").arg(name, seconds(r.seconds), celsius(r.peakTemp)));
+        if (stopped == QLatin1String("read")) out.add(diag::Level::Review, Text::tr("A read from %1 failed and ended the test.").arg(name), {}, Text::tr("Check the drive in Drive health."));
+        if (stopped == QLatin1String("temperature")) out.add(diag::Level::Unknown, Text::tr("The temperature could no longer be read, so the load stopped."));
+        if (const double other = run.value("other_mb").toDouble(); other > 0.05 * run.value("read_mb").toDouble())
+            out.add(diag::Level::Info, Text::tr("Other programs used the drive during the test."), Text::tr("They moved %1 MB. Close them and run the test again for a clean result.").arg(other, 0, 'f', 0));
+    }
+    if (table.rows.isEmpty()) out.add(diag::Level::Unknown, Text::tr("The load test gave no readings."));
+    else out.tables << table;
+    return out;
+}
+
 diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now) {
     auto out = report(QStringLiteral("nvme"), Text::tr("NVMe Thermal Experiment"));
     diag::Table table;

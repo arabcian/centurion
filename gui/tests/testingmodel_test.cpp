@@ -270,5 +270,35 @@ int main(int argc, char **argv) {
     CHECK(savedRuns(&readable).isEmpty() && !readable && contains(runJournal({}, false), "could not be read"));
     QFile damaged(journalPath);
     CHECK(damaged.open(QIODevice::ReadOnly) && damaged.readAll() == "{");
+
+    // NVMe load test: 180 s, throttling and a slower drive from second 60 on.
+    const auto loadRun = [](double slowMbs, double throttle, int seconds, const char *stopped, double other) {
+        QJsonArray samples;
+        for (int t = 0; t <= seconds; ++t) {
+            const double late = std::max(0, t - 60);
+            QJsonObject sample{{"t", t}, {"temp_c", std::min(40 + t / 2, 80)}, {"throttle_light", 5 + (late > 0 && throttle > 0)},
+                               {"throttle_heavy", 0}, {"throttle_light_s", 100 + throttle * late}, {"throttle_heavy_s", 0}};
+            if (t) sample.insert("mbs", late > 0 ? slowMbs : 7000 + t % 3);
+            samples << sample;
+        }
+        return QJsonObject{{"name", "nvme0"}, {"samples", samples}, {"thermal", QJsonObject{{"tmt1_k", 353}, {"tmt2_k", 0}}},
+                           {"limit_c", 82}, {"stopped", stopped}, {"read_mb", 100000}, {"other_mb", other}};
+    };
+    const auto throttled = loadRun(3000, 1, 180, "time", 100), steady = loadRun(6900, 0, 180, "time", 100);
+    auto loadReport = nvmeLoad({throttled});
+    CHECK(contains(loadReport, "nvme0 throttled for 120 s of 180 s") && contains(loadReport, "It started after 61 s"));
+    CHECK(contains(loadReport, "read slower than at the start for 120 s of 180 s") && contains(loadReport, "Speed 7001 MB/s at the start, 3000 MB/s at the end"));
+    CHECK(!contains(loadReport, "counted no T1") && !contains(loadReport, "Other programs used the drive"));
+    // The findings are about the last run, the table has both.
+    loadReport = nvmeLoad({throttled, steady});
+    CHECK(loadReport.findings.size() == 1 && contains(loadReport, "nvme0 kept its speed for 180 s. The peak was 80 °C."));
+    CHECK(loadReport.tables.first().rows.size() == 2 && loadReport.tables.first().rows.last().contains("120 s / 0 s"));
+    CHECK(loadReport.tables.first().rows.first().contains("80 °C / Off"));
+    // Slower without host-managed throttling: no cause is claimed.
+    CHECK(contains(nvmeLoad({loadRun(3000, 0, 180, "time", 100)}), "The drive counted no T1 or T2 throttling"));
+    CHECK(contains(nvmeLoad({loadRun(6900, 0, 90, "limit", 9000)}), "reached its limit of 82 °C after 90 s"));
+    CHECK(contains(nvmeLoad({loadRun(6900, 0, 90, "limit", 9000)}), "Other programs used the drive"));
+    CHECK(contains(nvmeLoad({loadRun(6900, 0, 10, "stopped", 0)}), "too short to compare"));
+    CHECK(contains(nvmeLoad({}), "gave no readings"));
     return 0;
 }

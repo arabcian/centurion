@@ -37087,6 +37087,16 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingPage</name>
+        <message><source>Drive to load</source><translation>Yük uygulanacak disk</translation></message>
+        <message><source>Start load test</source><translation>Yük testini başlat</translation></message>
+        <message><source>Read from the drive for three minutes and record its temperature, speed and throttling. It writes nothing and stops at the drive's warning temperature.</source><translation>Diskten üç dakika boyunca okur; sıcaklığını, hızını ve hız kısmasını kaydeder. Diske bir şey yazmaz ve diskin uyarı sıcaklığında durur.</translation></message>
+        <message><source>Temperature</source><translation>Sıcaklık</translation></message>
+        <message><source>Read speed</source><translation>Okuma hızı</translation></message>
+        <message><source>The drive is already at its temperature limit or reports no temperature. No load was started.</source><translation>Disk zaten sıcaklık sınırında ya da sıcaklık bildirmiyor. Yük başlatılmadı.</translation></message>
+        <message><source>Load test ended. Let the drive cool down before the next one.</source><translation>Yük testi bitti. Yeni testten önce diskin soğumasını bekleyin.</translation></message>
+        <message><source>Starting the load test…</source><translation>Yük testi başlatılıyor…</translation></message>
+        <message><source>%1 s</source><translation>%1 sn</translation></message>
+        <message><source>Reading from %1 · %2 of %3 s · %4 °C, stops at %5 °C</source><translation>%1 okunuyor · %2 / %3 sn · %4 °C, %5 °C’de durur</translation></message>
         <message><source>Experiment journal</source><translation>Deney günlüğü</translation></message>
         <message><source>Show every finished A/B experiment and how often repeats agreed.</source><translation>Tamamlanan tüm A/B deneylerini ve tekrarların ne sıklıkla aynı sonucu verdiğini gösterir.</translation></message>
         <message><source>Saved experiments: %1</source><translation>Kayıtlı deney: %1</translation></message>
@@ -37127,7 +37137,7 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
         <message><source>Workload latency</source><translation>İş yükü gecikmesi</translation></message>
         <message><source>Workload latency %1</source><translation>İş yükü gecikmesi %1</translation></message>
         <message><source>NVMe Thermal</source><translation>NVMe Isı Yönetimi</translation></message>
-        <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds.</source><translation>Önce boşta, sonra depolama iş yükünün ardından ölçün. Eşiğe kalan sıcaklık farkını ve yeni hız kısma olaylarını karşılaştırın. HCTM eşiklerini değiştirirseniz aynı iş yükünü yeni eşiklerle tekrarlayın.</translation></message>
+        <message><source>Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds. The load test runs the same reads every time and shows temperature and speed as it goes.</source><translation>Önce boşta, sonra depolama iş yükünün ardından ölçün. Eşiğe kalan sıcaklık farkını ve yeni hız kısma olaylarını karşılaştırın. HCTM eşiklerini değiştirirseniz aynı iş yükünü yeni eşiklerle tekrarlayın. Yük testi her seferinde aynı okumaları yapar, sıcaklığı ve hızı canlı gösterir.</translation></message>
         <message><source>Read controllers</source><translation>Denetleyicileri oku</translation></message>
         <message><source>NVIDIA Options</source><translation>NVIDIA Seçenekleri</translation></message>
         <message><source>Save a baseline before a driver or module-option change. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events.</source><translation>Sürücüyü veya bir modül seçeneğini değiştirmeden önce referansı kaydedin. Açılıştan sonra tekrar okuyun. Her deneyde tek değişkeni değiştirip uykudan dönüşü, profil oluşturucu erişimini veya çekirdek olaylarını karşılaştırın.</translation></message>
@@ -37260,7 +37270,43 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>The helper timed out and is still finishing. Refresh before retrying.</source><translation>Yardımcı işlem zaman aşımına uğradı ve hâlâ çalışıyor. Tekrar denemeden önce değerleri yenileyin.</translation></message>
     </context>
     <context>
+        <name>NvmeLoad</name>
+        <message><source>The load test is not available in this session.</source><translation>Yük testi bu oturumda kullanılamıyor.</translation></message>
+        <message><source>The load test was not authorized.</source><translation>Yük testine izin verilmedi.</translation></message>
+        <message><source>The load test ended without a result (exit code %1).</source><translation>Yük testi sonuç vermeden bitti (çıkış kodu %1).</translation></message>
+        <message><source>The load test failed.</source><translation>Yük testi başarısız oldu.</translation></message>
+    </context>
+    <context>
         <name>HealthTesting</name>
+        <message><source>NVMe Load Test</source><translation>NVMe Yük Testi</translation></message>
+        <message><source>%1 MB/s</source><translation>%1 MB/s</translation></message>
+        <message><source>Load Tests on This Visit</source><translation>Bu Ziyaretteki Yük Testleri</translation></message>
+        <message><source>Test</source><translation>Test</translation></message>
+        <message><source>T1 / T2</source><translation>T1 / T2</translation></message>
+        <message><source>Length</source><translation>Süre</translation></message>
+        <message><source>Temperature, start to peak</source><translation>Sıcaklık (başlangıç → tepe)</translation></message>
+        <message><source>Speed, start to end</source><translation>Hız (baş → son)</translation></message>
+        <message><source>Slower than at the start</source><translation>Baştan yavaş geçen süre</translation></message>
+        <message><source>T1 / T2 throttling</source><translation>T1 / T2 kısma süresi</translation></message>
+        <message><source>Slower means under 85% of the median speed in the first ten seconds. The drive itself counts the time of T1 (light) and T2 (heavy) throttling.</source><translation>Yavaş, ilk on saniyedeki ortanca hızın yüzde 85’inin altı demektir. T1 (hafif) ve T2 (ağır) kısma süresini diskin kendisi sayar.</translation></message>
+        <message><source>%1 reached its limit of %2 after %3. The load stopped there.</source><translation>%1, %3 sonra %2 sınırına ulaştı. Yük orada durdu.</translation></message>
+        <message><source>The limit is the drive's warning temperature, or 80 °C when it reports none.</source><translation>Sınır, diskin uyarı sıcaklığıdır. Disk bir değer bildirmiyorsa 80 °C kullanılır.</translation></message>
+        <message><source>Check the airflow and the contact between the drive and its heatsink.</source><translation>Hava akışını ve diskin soğutucuya temasını denetleyin.</translation></message>
+        <message><source>%1 throttled for %2 of %3.</source><translation>%1, %3 içinde %2 boyunca hız kıstı.</translation></message>
+        <message><source>%1 throttled for less than a second.</source><translation>%1 bir saniyeden kısa süre hız kıstı.</translation></message>
+        <message><source>Light throttling %1, heavy %2. It started after %3.</source><translation>Hafif kısma %1, ağır kısma %2. Kısma %3 sonra başladı.</translation></message>
+        <message><source>%1 read slower than at the start for %2 of %3.</source><translation>%1, %3 içinde %2 boyunca baştakinden yavaş okudu.</translation></message>
+        <message><source>Speed %1 at the start, %2 at the end.</source><translation>Hız başta %1, sonda %2.</translation></message>
+        <message><source>The drive counted no T1 or T2 throttling. Its own firmware limits or other programs can also slow it down.</source><translation>Disk T1 veya T2 kısması saymadı. Kendi firmware sınırları ya da başka programlar da onu yavaşlatabilir.</translation></message>
+        <message><source>The test was too short to compare speeds.</source><translation>Test hızları karşılaştırmak için çok kısaydı.</translation></message>
+        <message><source>It needs at least 20 seconds.</source><translation>En az 20 saniye gerekir.</translation></message>
+        <message><source>%1 kept its speed for %2. The peak was %3.</source><translation>%1, %2 boyunca hızını korudu. En yüksek sıcaklık %3.</translation></message>
+        <message><source>A read from %1 failed and ended the test.</source><translation>%1 üzerinde bir okuma başarısız oldu ve testi bitirdi.</translation></message>
+        <message><source>Check the drive in Drive health.</source><translation>Diski Disk sağlığı bölümünde denetleyin.</translation></message>
+        <message><source>The temperature could no longer be read, so the load stopped.</source><translation>Sıcaklık artık okunamadığı için yük durduruldu.</translation></message>
+        <message><source>Other programs used the drive during the test.</source><translation>Test sırasında diski başka programlar da kullandı.</translation></message>
+        <message><source>They moved %1 MB. Close them and run the test again for a clean result.</source><translation>%1 MB veri aktardılar. Temiz bir sonuç için onları kapatıp testi tekrarlayın.</translation></message>
+        <message><source>The load test gave no readings.</source><translation>Yük testi hiçbir ölçüm vermedi.</translation></message>
         <message><source>The experiment journal is unreadable and was not overwritten: %1</source><translation>Deney günlüğü okunamıyor, üzerine yazılmadı: %1</translation></message>
         <message><source>A %1 · B %2 · profile %3.</source><translation>A %1 · B %2 · profil %3.</translation></message>
         <message><source>no run had enough battery readings</source><translation>hiçbir deneyde yeterli pil okuması yok</translation></message>

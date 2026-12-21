@@ -29,6 +29,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - **Experiment journal** keeps every finished run with its profile, kernel, BIOS and NVIDIA driver, and says in how many
   runs of the same comparison the result agreed. The report after a run says the same.
 
+### Testing: NVMe load test
+- **Start load test** on the NVMe Thermal tab reads from one drive for up to three minutes and draws its temperature and speed
+  live. The report says for how long the drive throttled, not only how often, and for how long it was slower than at the start.
+- It writes nothing. It stops at the warning temperature the drive reports, when the temperature cannot be read, on **Stop**, and
+  when the tab, the page or the app closes. Earlier tests of the visit stay in the table, to compare HCTM thresholds.
+
 ### Game scenes and live keyboard effects
 - `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also
   selects a live effect. Returning from a game scene to such a scene failed with "keyboard lighting needs the running

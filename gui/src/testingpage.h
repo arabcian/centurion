@@ -7,6 +7,8 @@
 #include <chrono>
 
 class AcpiEvents;
+class LineChart;
+class NvmeLoad;
 class DiagReportView;
 class QComboBox;
 class QCheckBox;
@@ -34,7 +36,7 @@ private:
         DiagReportView *view = nullptr;
     };
     enum Index { Pcie, Nvme, Nvidia, Limits, Wmi, TabCount };
-    enum class Capture { Idle, LinkA, LinkB, Limits, LinkRegisters, LinkState, Experiment };
+    enum class Capture { Idle, LinkA, LinkB, Limits, LinkRegisters, LinkState, Experiment, NvmeLoad };
     Pane &addTab(Index index, const QString &name, const QString &guide);
     void showReport(Index index, diag::Report report);
     void capture(Capture mode);
@@ -55,6 +57,9 @@ private:
     void restoreAll();
     void measureLatency();
     void showJournal();
+    void readDrives();
+    void startLoad();
+    void showLoad();
 
     Pane panes_[TabCount];
     QTabWidget *tabs_;
@@ -64,8 +69,13 @@ private:
     QLabel *notice_;
     healthtesting::ChangeLog changes_;
     bool restoring_ = false;
-    QPushButton *linkRead_, *linkA_, *linkB_, *latency_, *linkStop_, *journal_, *nvmeRead_, *nvidiaRead_, *nvidiaBaselineButton_;
+    QPushButton *linkRead_, *linkA_, *linkB_, *latency_, *linkStop_, *journal_, *nvmeRead_, *nvmeLoadStart_, *nvmeLoadStop_, *nvidiaRead_, *nvidiaBaselineButton_;
     QDoubleSpinBox *linkLatency_[2];
+    QComboBox *nvmeDrive_;
+    QWidget *nvmeCharts_;
+    LineChart *nvmeTemperature_, *nvmeSpeed_;
+    NvmeLoad *load_ = nullptr;
+    QJsonArray loads_;
     QPushButton *limitsStart_, *limitsStop_, *wmiIdleButton_, *wmiActionButton_, *wmiStop_;
     QTimer *timer_, *wmiTimer_;
     QComboBox *wmiAction_;

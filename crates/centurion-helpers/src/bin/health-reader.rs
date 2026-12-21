@@ -50,10 +50,15 @@
 //!                               Health → Advanced → Testing: the time of single 4 KiB reads after idle gaps, for every
 //!                               NVMe drive or those behind a Testing row. Returns times, never data. At most ~30 s.
 //!                               See centurion_helpers::testing_latency.
+//!
+//! stdin:  {"op": "nvme_load", "controller": "nvme0"}\n, then kept open
+//!                               Health → Advanced → Testing: three minutes of reads from one drive; one JSON line per second
+//!                               with its temperature, speed and throttling. Closing stdin ends it. Needs the unlocked session.
+//!                               See centurion_helpers::testing_nvme_load.
 
 fn main() {
     centurion_helpers::init();
-    let req = centurion_helpers::read_request(4096).unwrap_or(serde_json::Value::Null);
+    let req = centurion_helpers::stream::read_request_line(4096).unwrap_or(serde_json::Value::Null);
     if req["op"].as_str() == Some("ksnap") {
         // Only the interactive grant applies to kernel snapshots.
         let interactive = serde_json::Value::Null;
@@ -81,6 +86,10 @@ fn main() {
     if req["op"].as_str() == Some("disk_latency") {
         centurion_helpers::watchdog(45);
         std::process::exit(centurion_helpers::finish(centurion_helpers::testing_latency::run(&req)));
+    }
+    if req["op"].as_str() == Some("nvme_load") {
+        centurion_helpers::watchdog(225);
+        std::process::exit(centurion_helpers::finish(centurion_helpers::testing_nvme_load::run(&req)));
     }
     if req["op"].as_str() == Some("nvme_thermal") {
         centurion_helpers::watchdog(105);

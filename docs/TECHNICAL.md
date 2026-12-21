@@ -122,7 +122,9 @@ a hang it names what was being tried. A live PCIe or NVMe change is a 15-second 
 experiment (`gui/src/testingexperiment.cpp`), which measures B during such a trial and ends it with `testing_revert`. Its latency part is
 `health-reader {"op":"disk_latency"}` (`testing_latency.rs`): `O_DIRECT` reads of random 4 KiB blocks after idle gaps, times only.
 Finished experiments are saved in `~/.local/share/centurion/testing-experiments.json` (owner-only, newest 200; delete the file to
-start over). Repeats are matched by setting, PCI address and vendor:device, both values and profile. `testing_revert` and `testing_restore` (one setting or all) also take
+start over). Repeats are matched by setting, PCI address and vendor:device, both values and profile. The NVMe load
+test is `health-reader {"op":"nvme_load"}` (`testing_nvme_load.rs`): eight readers of random 1 MiB `O_DIRECT` blocks, SMART once a
+second, at most 180 s, ended by stdin EOF or the drive's warning temperature (80 °C if it reports none). `testing_revert` and `testing_restore` (one setting or all) also take
 their values from that file only. None of the three asks for a password; all need the unlock PIN. A value changed
 by something else is never overwritten. A restart resets everything except the saved NVIDIA overrides.
 

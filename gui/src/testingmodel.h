@@ -60,6 +60,8 @@ QString saveRun(const QJsonObject &record, QJsonArray &runs);
 diag::Finding repeatFinding(const QJsonArray &runs, const QJsonObject &record);
 diag::Report runJournal(const QJsonArray &runs, bool readable = true);
 diag::Report latencyReport(const QJsonArray &disks);
+/// NvmeLoad runs of this visit, oldest first; the findings are about the last one.
+diag::Report nvmeLoad(const QJsonArray &runs);
 diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now);
 QJsonObject nvidiaSnapshot(const QString &root = {});
 diag::Report nvidiaOptions(const QJsonObject &before, const QJsonObject &now);

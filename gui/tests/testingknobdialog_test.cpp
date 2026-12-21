@@ -1,5 +1,6 @@
-// TestingKnobDialog and TestingExperiment against a fake helper with one PCIe setting. The test binary is its own pkexec
+// TestingKnobDialog, TestingExperiment and NvmeLoad against a fake helper with one PCIe setting. The test binary is its own pkexec
 // (CENTURION_PRIVILEGED_FIXTURE): started with one argument it plays the helper and keeps the "hardware" in $FAKE_HARDWARE.
+#include "../src/nvmeload.h"
 #include "../src/testingexperiment.h"
 #include "../src/testingknobdialog.h"
 #include "../src/trialbar.h"
@@ -34,10 +35,21 @@ static void setHardware(const QJsonObject &hw) {
 static int helper() {
     QFile in, out;
     if (!in.open(stdin, QIODevice::ReadOnly) || !out.open(stdout, QIODevice::WriteOnly)) return 1;
-    const auto req = QJsonDocument::fromJson(in.readAll()).object();
+    const auto req = QJsonDocument::fromJson(in.readLine()).object();
     const auto op = req.value("op").toString();
     auto hw = hardware();
     QJsonObject reply{{"ok", true}};
+    if (op == "nvme_load") {
+        const auto say = [&](const QJsonObject &line) { out.write(QJsonDocument(line).toJson(QJsonDocument::Compact) + '\n'); out.flush(); };
+        if (req.value("controller") != "nvme0") { say({{"ok", false}, {"error", "The controller is not live"}}); return 1; }
+        say({{"thermal", QJsonObject{{"warning_k", 355}}}, {"limit_c", 82}, {"seconds", 180}});
+        for (int t = 0; t < 3; ++t) say({{"t", t}, {"temp_c", 40 + t}});
+        in.readAll(); // until stdin closes
+        hw.insert("load_ended", true);
+        setHardware(hw);
+        say({{"ok", true}, {"stopped", "stopped"}, {"read_mb", 5000}, {"other_mb", 7}});
+        return 0;
+    }
     if (op == "testing_knobs") {
         QJsonObject row{{"kind", "pcie"}, {"id", "0000:00:01.1"}, {"identity", "x"}, {"label", "Port"},
             {"values", QJsonArray{hw.value("value")}},
@@ -78,6 +90,38 @@ static bool waitFor(const std::function<bool()> &done, int ms = 15000) {
     t.start();
     while (!done() && t.elapsed() < ms) QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
     return done();
+}
+
+static void loads() {
+    const auto program = QCoreApplication::applicationFilePath();
+    NvmeLoad load("nvme0");
+    int ended = 0;
+    QObject::connect(&load, &NvmeLoad::finished, [&] { ++ended; });
+    load.start(program);
+    CHECK(waitFor([&] { return load.run().value("samples").toArray().size() == 3; }));
+    CHECK(!ended && load.run().value("limit_c") == 82 && load.run().value("thermal").toObject().value("warning_k") == 355);
+    load.stop();
+    CHECK(waitFor([&] { return ended > 0; }));
+    CHECK(load.run().value("stopped") == "stopped" && load.run().value("other_mb") == 7 && !load.run().contains("error"));
+
+    // Nobody is left to stop it: the load still ends.
+    auto hw = hardware();
+    hw.remove("load_ended");
+    setHardware(hw);
+    auto *orphan = new NvmeLoad("nvme0");
+    orphan->start(program);
+    CHECK(waitFor([&] { return orphan->run().contains("samples"); }));
+    delete orphan;
+    CHECK(waitFor([] { return hardware().value("load_ended").toBool(); }));
+
+    for (const QString drive : {"nvme9", ""}) {
+        NvmeLoad refused(drive);
+        bool done = false;
+        QObject::connect(&refused, &NvmeLoad::finished, [&] { done = true; });
+        refused.start(drive.isEmpty() ? QString() : program);
+        CHECK(waitFor([&] { return done; }) && !refused.run().value("error").toString().isEmpty());
+    }
+    CHECK(ended == 1);
 }
 
 static void experiments(const QJsonObject &write) {
@@ -222,6 +266,7 @@ int main(int argc, char **argv) {
     hw.insert("trial_ms", 60000);
     setHardware(hw);
     experiments(write);
+    loads();
 
     // Access revoked during a trial: the window goes, root's timer is left to end it.
     CHECK(change(2));

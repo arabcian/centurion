@@ -3,7 +3,10 @@
 #include "unlock.h"
 
 #include "acpievents.h"
+#include "charts.h"
 #include "diagreportview.h"
+#include "diagsources.h"
+#include "nvmeload.h"
 #include "privileged.h"
 #include "systemdiagnostics.h"
 
@@ -14,6 +17,7 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QGraphicsOpacityEffect>
+#include <QGridLayout>
 #include <QHideEvent>
 #include <QHBoxLayout>
 #include <QJsonDocument>
@@ -144,8 +148,30 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
     qobject_cast<QVBoxLayout *>(pcie.widget->layout())->insertLayout(1, latencyForm);
 
     auto &nvme = addTab(Nvme, tr("NVMe Thermal"),
-        tr("Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds."));
+        tr("Read once at idle and again after the same storage workload. Compare thermal headroom and new throttling transitions. If you adjust HCTM, repeat the workload with the new thresholds. The load test runs the same reads every time and shows temperature and speed as it goes."));
+    nvmeDrive_ = new QComboBox(nvme.widget);
+    nvmeDrive_->setAccessibleName(tr("Drive to load"));
+    nvme.controls->insertWidget(0, nvmeDrive_);
+    nvmeLoadStart_ = addButton(nvme, tr("Start load test"), [this] { startLoad(); });
+    nvmeLoadStart_->setToolTip(tr("Read from the drive for three minutes and record its temperature, speed and throttling. It writes nothing and stops at the drive's warning temperature."));
+    nvmeLoadStop_ = addButton(nvme, tr("Stop"), [this] { cancelSampling(); });
     nvmeRead_ = addButton(nvme, tr("Read controllers"), [this] { readNvme(); });
+    nvmeCharts_ = new QWidget(nvme.widget);
+    auto *charts = new QGridLayout(nvmeCharts_);
+    charts->setContentsMargins(0, 0, 0, 0);
+    charts->setHorizontalSpacing(16);
+    int column = 0;
+    for (auto [chart, name] : {std::pair{&nvmeTemperature_, tr("Temperature")}, std::pair{&nvmeSpeed_, tr("Read speed")}}) {
+        *chart = new LineChart(nvmeCharts_);
+        (*chart)->setAccessibleName(name);
+        (*chart)->setFixedHeight(130);
+        charts->addWidget(new QLabel(name, nvmeCharts_), 0, column);
+        charts->addWidget(*chart, 1, column);
+        charts->setColumnStretch(column++, 1);
+    }
+    nvmeCharts_->hide();
+    auto *nvmeLayout = qobject_cast<QVBoxLayout *>(nvme.widget->layout());
+    nvmeLayout->insertWidget(nvmeLayout->indexOf(nvme.view), nvmeCharts_);
 
     auto &nvidia = addTab(Nvidia, tr("NVIDIA Options"),
         tr("Save a baseline before a driver or module-option change. Read again after boot, change one variable per experiment, and compare the relevant resume behavior, profiling access, or kernel events."));
@@ -229,6 +255,7 @@ void TestingPage::showReport(Index index, diag::Report report) {
 void TestingPage::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
     readChanges();
+    readDrives();
     const bool crash = !changes_.crashed.isEmpty()
         && testingSettings().value(QStringLiteral("healthTesting/dismissedCrash")).toString() != changes_.crashedBoot;
     notice_->setVisible(crash);
@@ -303,7 +330,10 @@ void TestingPage::updateControls() {
     linkStop_->setEnabled(mode_ == Capture::LinkA || mode_ == Capture::LinkB || mode_ == Capture::LinkRegisters || mode_ == Capture::Experiment);
     limitsStart_->setEnabled(!sampling);
     limitsStop_->setEnabled(mode_ == Capture::Limits);
-    nvmeRead_->setEnabled(!nvmeBusy_);
+    nvmeRead_->setEnabled(!nvmeBusy_ && !sampling);
+    nvmeDrive_->setEnabled(!sampling);
+    nvmeLoadStart_->setEnabled(!sampling && !nvmeBusy_ && nvmeDrive_->count() > 0);
+    nvmeLoadStop_->setEnabled(mode_ == Capture::NvmeLoad);
     nvidiaRead_->setEnabled(!nvidiaBusy_);
     nvidiaBaselineButton_->setEnabled(!nvidiaBusy_);
     wmiIdleButton_->setEnabled(!receiver_);
@@ -509,6 +539,7 @@ void TestingPage::cancelSampling() {
         experiment_->stop(tr("Stopped before completion."));
         return;
     }
+    if (load_) { load_->stop(); return; } // finished() ends it with what was measured
     timer_->stop();
     const auto mode = std::exchange(mode_, Capture::Idle);
     ++samplingGeneration_;
@@ -519,6 +550,61 @@ void TestingPage::cancelSampling() {
         panes_[Pcie].status->setText(tr("Capture stopped. Previous results are available."));
     }
     updateControls();
+}
+
+void TestingPage::readDrives() {
+    if (load_) return;
+    const auto selected = nvmeDrive_->currentData();
+    nvmeDrive_->clear();
+    const auto root = QStringLiteral("/sys/class/nvme/");
+    for (const auto &name : diagsrc::dir(root))
+        if (diagsrc::read(root + name + QStringLiteral("/transport")) == QLatin1String("pcie"))
+            nvmeDrive_->addItem(QStringLiteral("%1 · %2").arg(name, diagsrc::read(root + name + QStringLiteral("/model"))), name);
+    nvmeDrive_->setCurrentIndex(std::max(0, nvmeDrive_->findData(selected)));
+    updateControls();
+}
+
+void TestingPage::startLoad() {
+    if (!unlock::Manager::instance().unlocked() || !isEnabled() || mode_ != Capture::Idle || samplingWorker_ || nvmeBusy_) return;
+    if (privileged::coSearchActive()) { panes_[Nvme].status->setText(privileged::coSearchUnavailable()); return; }
+    mode_ = Capture::NvmeLoad;
+    load_ = new NvmeLoad(nvmeDrive_->currentData().toString(), this);
+    connect(load_, &NvmeLoad::sampled, this, &TestingPage::showLoad);
+    connect(load_, &NvmeLoad::finished, this, [this] {
+        const auto run = load_->run();
+        std::exchange(load_, nullptr)->deleteLater();
+        mode_ = Capture::Idle;
+        if (!run.value("samples").toArray().isEmpty()) {
+            if (loads_.size() == 10) loads_.removeFirst();
+            loads_.append(run);
+            showReport(Nvme, healthtesting::nvmeLoad(loads_));
+        }
+        const auto error = run.value("error").toString();
+        panes_[Nvme].status->setText(!error.isEmpty() ? error
+            : run.value("samples").toArray().isEmpty() ? tr("The drive is already at its temperature limit or reports no temperature. No load was started.")
+                                                      : tr("Load test ended. Let the drive cool down before the next one."));
+        updateControls();
+    });
+    panes_[Nvme].status->setText(tr("Starting the load test…"));
+    updateControls();
+    load_->start(privileged::pkexecPath());
+}
+
+void TestingPage::showLoad() {
+    const auto &run = load_->run();
+    QVector<LineChart::Point> temperature, speed;
+    for (const auto &item : run.value("samples").toArray()) {
+        const auto sample = item.toObject();
+        const double t = sample.value("t").toDouble();
+        const auto label = tr("%1 s").arg(t, 0, 'f', 0);
+        temperature.append({t, sample.value("temp_c").toDouble(), label});
+        if (sample.contains("mbs")) speed.append({t, sample.value("mbs").toDouble(), label});
+    }
+    nvmeTemperature_->setPoints(temperature, QStringLiteral(" °C"), QStringLiteral("celsius"));
+    nvmeSpeed_->setPoints(speed, QStringLiteral(" MB/s"), QStringLiteral("mb_per_s"));
+    nvmeCharts_->show();
+    panes_[Nvme].status->setText(tr("Reading from %1 · %2 of %3 s · %4 °C, stops at %5 °C").arg(run.value("name").toString())
+        .arg(temperature.last().x, 0, 'f', 0).arg(run.value("seconds").toInt()).arg(temperature.last().y, 0, 'f', 0).arg(run.value("limit_c").toDouble(), 0, 'f', 0));
 }
 
 void TestingPage::readNvme() {
