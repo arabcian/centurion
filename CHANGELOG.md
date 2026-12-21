@@ -22,9 +22,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 - Boot advisor: `lenovo_wmi_other.expose_all_fans` and `relax_fan_constraint`.
 
 ### Copilot key for scenes
-- Scenes → Shortcut → **Copilot key** binds the scene to the key's Meta+Shift+F23. Current keymaps rename that key to one KDE
-  cannot use in a shortcut (KDE bug 502639), so on Wayland Centurion offers, after asking, to write a user keymap override
-  in `~/.config/xkb` that keeps it F23; it applies after the next login. An existing rules file is never changed.
+- Scenes → Shortcut → **Copilot + F…** gives a scene one of Copilot+F1 to F12. The keyboard sends a held Copilot key as
+  Meta+Shift, so the saved shortcut is Meta+Shift+F1 and so on; keys used by another scene are listed with its name.
 
 ### Game scenes and live keyboard effects
 - `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also

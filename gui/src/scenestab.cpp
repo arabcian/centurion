@@ -26,7 +26,6 @@
 #include "ryzentab.h"
 #include "ryzenadvanced.h"
 #include "shortcuts.h"
-#include "copilotkey.h"
 #include "theme.h"
 #include "experimentalui.h"
 #include <QJsonArray>
@@ -70,7 +69,7 @@
 #include <QSignalBlocker>
 #include <QSet>
 #include <QListWidget>
-#include <QGuiApplication>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QShowEvent>
@@ -466,11 +465,27 @@ ScenesTab::ScenesTab(MainWindow *win, SceneTabState *state) : win_(win), eng_(wi
 
     // Global shortcut: not a step — the desktop's GlobalShortcuts portal applies the scene when it is pressed.
     shortcut_ = new QKeySequenceEdit;
-    auto *scCopilot = new QPushButton(tr("Copilot key"));
+    // Held down, the Copilot key is Meta+Shift (plus F23, which nothing binds): with F1 the desktop sees Meta+Shift+F1.
+    auto *scCopilot = new QPushButton(tr("Copilot + F…"));
     scCopilot->setObjectName("btnMini");
-    scCopilot->setToolTip(tr("Uses the keyboard's Copilot key for this scene. The key sends Meta+Shift+F23, which the field\n"
-                             "usually cannot record. Only one scene can use it."));
-    connect(scCopilot, &QPushButton::clicked, this, &ScenesTab::useCopilotKey);
+    scCopilot->setToolTip(tr("Hold the keyboard's Copilot key and press F1–F12 to apply this scene.\n"
+                             "The keyboard sends the Copilot key as Meta+Shift, so the field shows Meta+Shift+F1."));
+    auto *copilotMenu = new QMenu(scCopilot);
+    scCopilot->setMenu(copilotMenu);
+    connect(copilotMenu, &QMenu::aboutToShow, this, [this, copilotMenu] {
+        copilotMenu->clear();
+        QHash<QString, QString> used;
+        for (const QString &name : scenes::names())
+            if (const auto s = scenes::load(name); s && name != loaded_.name) used.insert(s->shortcut, name);
+        for (int n = 1; n <= 12; ++n) {
+            const QString keys = QStringLiteral("Meta+Shift+F%1").arg(n), owner = used.value(keys);
+            QAction *a = copilotMenu->addAction(QStringLiteral("Copilot + F%1").arg(n) + (owner.isEmpty() ? QString() : QStringLiteral(" — ") + owner));
+            a->setEnabled(owner.isEmpty());
+            connect(a, &QAction::triggered, this, [this, keys] {
+                shortcut_->setKeySequence(QKeySequence::fromString(keys, QKeySequence::PortableText));
+            });
+        }
+    });
     auto *scClear = new QPushButton(tr("Clear"));
     scClear->setObjectName("btnMini");
     shortcutNote_ = muted(QString());
@@ -1154,25 +1169,6 @@ void ScenesTab::setEditor(const Scene &s) {
     updateFirmwareLabel();
     updateShortcutNote();
     updateDirty();
-}
-
-void ScenesTab::useCopilotKey() {
-    shortcut_->setKeySequence(QKeySequence::fromString(QLatin1String(copilotkey::SEQUENCE), QKeySequence::PortableText));
-    if (!QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) return;  // X11 does not read the user's keymap files
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/xkb");
-    const copilotkey::Keymap state = copilotkey::keymap(dir);
-    if (state == copilotkey::Keymap::Ready) return;
-    const QString title = tr("Copilot key");
-    if (QMessageBox::question(this, title,
-            tr("Current keyboard maps rename this key to one that KDE cannot use in a shortcut. Keep it as F23?\n\n"
-               "This writes your own keymap files in %1 and takes effect after you log out and in again. "
-               "No other key changes.").arg(dir)) != QMessageBox::Yes) return;
-    QString error;
-    if (!copilotkey::install(dir, &error)) { QMessageBox::warning(this, title, tr("Failed: %1").arg(error)); return; }
-    if (state == copilotkey::Keymap::OtherRules)
-        QMessageBox::information(this, title, tr("You already have your own rules file, so it was not changed. Add these lines to the end of %1:\n\n%2")
-                                 .arg(copilotkey::rulesFile(dir), QLatin1String(copilotkey::RULE)));
-    else setStatus(tr("Save the scene, then log out and in again to use the Copilot key."), theme::OK);
 }
 
 void ScenesTab::updateShortcutNote() {

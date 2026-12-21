@@ -161,7 +161,7 @@ set(CENTURION_GUI_SOURCES
     src/flightrec.cpp    src/flightrec.h
     src/mangohud.cpp     src/mangohud.h
     src/dbusapi.cpp      src/dbusapi.h
-    src/shortcuts.cpp    src/shortcuts.h src/copilotkey.h
+    src/shortcuts.cpp    src/shortcuts.h
     src/fanassist.cpp    src/fanassist.h
     src/notify.cpp       src/notify.h
     src/firstrunwizard.cpp src/firstrunwizard.h
