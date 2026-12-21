@@ -4617,8 +4617,7 @@ void OptimizeTab::applySelected(const QString &home) {
         for (const Row &r : rows_) if (!r.home.isEmpty()) values.remove(r.key);
     if (values.isEmpty()) { QMessageBox::information(this, tr("Apply"), tr("No row is checked.")); return; }
     const QJsonObject instances = selectedStorage(values, true);
-    QStringList risky;
-    for (const Row &r : rows_) if (values.contains(r.key) && r.caution && differs(r)) risky << "• " + r.label + " → " + (r.combo ? r.combo->currentText() : editorValue(r));
+    const QStringList risky = riskyChanges(values);
     QString summary = tr("Apply %1 selected setting(s) to the running system? This does not save a boot preset.").arg(values.size());
     if (!risky.isEmpty()) summary += tr("\n\nThese changes can cost stability, heat or idle power:\n") + risky.join(QLatin1Char('\n'));
     QMessageBox preview(risky.isEmpty() ? QMessageBox::Question : QMessageBox::Warning,
@@ -4627,43 +4626,55 @@ void OptimizeTab::applySelected(const QString &home) {
     preview.setDetailedText(changePreview(values, false));
     preview.setDefaultButton(QMessageBox::No);
     if (preview.exec() != QMessageBox::Yes) return;
-    // An autotuned preset with potentially destabilizing changes must be
-    // proved against the *current boot baseline* before Apply. For ordinary
-    // manual presets the legacy explicit caution confirmation still applies.
-    const QJsonObject preset = presetObject(loadedPreset_);
-    const bool autoPreset = home.isEmpty() && preset.value(QStringLiteral("autotune")).isObject();
+    bool requireVerified = false;
+    if (home.isEmpty() && !confirmAutotuneRisk(loadedPreset_, values, &requireVerified)) return;
+    applyValues(values, loadedPreset_, requireVerified, false, instances);
+}
+
+QStringList OptimizeTab::riskyChanges(const QJsonObject &values) const {
+    QStringList risky;
+    for (const Row &r : rows_) if (values.contains(r.key) && r.caution && differs(r)) risky << "• " + r.label + " → " + (r.combo ? r.combo->currentText() : editorValue(r));
+    return risky;
+}
+
+// An autotuned preset with potentially destabilizing changes must be
+// proved against the *current boot baseline* before Apply. For ordinary
+// manual presets the legacy explicit caution confirmation still applies.
+bool OptimizeTab::confirmAutotuneRisk(const QString &name, const QJsonObject &values, bool *requireVerified) {
+    const QJsonObject preset = presetObject(name);
+    if (!preset.value(QStringLiteral("autotune")).isObject()) return true;
     // Extensive = many rows that actually change something (an autotuned preset checks every row,
     // most of them already at their live value).
     int changed = 0;
     for (const Row &r : rows_) if (values.contains(r.key) && differs(r)) ++changed;
-    const bool highRisk = !risky.isEmpty() || changed >= 12;
+    const QStringList risky = riskyChanges(values);
+    // No rows yet (tray, before the first describe): the risk is unknown, so ask.
+    if (!rows_.isEmpty() && risky.isEmpty() && changed < 12) return true;
+    // The proof holds only from the boot settings; the helper refuses it while other tuning is active.
+    bool clean = state_.value("refcount").toInt() == 0;
+    for (const auto &key : state_.value("keys").toArray()) clean &= key.toString() == QLatin1String("pci.latency_timer");
     const QJsonObject criteria = preset.value(QStringLiteral("autotune")).toObject();
-    if (autoPreset && highRisk && !verifiedAutotunePreset(loadedPreset_, values, criteria)) {
-        if (!validPresetName(loadedPreset_) || !storeHas(loadedPreset_) ||
-            preset.value(QStringLiteral("values")).toObject() != values) {
-            QMessageBox::warning(this, tr("Verify before apply"),
-                tr("Save these exact settings as a preset and approve its root-owned copy first. "
-                   "Any changed value invalidates the previous ABBA verification."));
-            return;
-        }
-        auto *question = new QMessageBox(QMessageBox::Warning, tr("ABBA verification required"),
-            tr("This autotuned preset contains high-risk or extensive changes. "
-               "Run a paired ABBA benchmark against your boot settings before applying it? "
-               "The test temporarily changes settings, journals originals, and restores them.\n\n"
-               "Some settings (SMT, power limits, TCC offset, IRQ affinity, radios…) cannot be measured by ABBA; "
-               "a preset containing them never passes and can only be applied without verification."),
-            QMessageBox::Cancel, this);
-        QPushButton *verify = question->addButton(tr("Verify now"), QMessageBox::AcceptRole);
-        QPushButton *anyway = question->addButton(tr("Apply without verification"), QMessageBox::DestructiveRole);
-        question->exec();
-        const QAbstractButton *clicked = question->clickedButton();
-        question->deleteLater();
-        if (clicked == anyway) { applyValues(values, loadedPreset_, false, false, instances); return; }
-        if (clicked != verify) return;
-        startPresetVerification(loadedPreset_, values, criteria);
-        return;
+    if (clean && verifiedAutotunePreset(name, values, criteria)) { *requireVerified = true; return true; }
+    if (!validPresetName(name) || !storeHas(name) || preset.value(QStringLiteral("values")).toObject() != values) {
+        QMessageBox::warning(this, tr("Verify before apply"),
+            tr("Save these exact settings as a preset and approve its root-owned copy first. "
+               "Any changed value invalidates the previous ABBA verification."));
+        return false;
     }
-    applyValues(values, loadedPreset_, autoPreset && highRisk, false, instances);
+    QMessageBox question(QMessageBox::Warning, tr("ABBA verification required"),
+        tr("This autotuned preset contains high-risk or extensive changes. "
+           "Run a paired ABBA benchmark against your boot settings before applying it? "
+           "The test temporarily changes settings, journals originals, and restores them.\n\n"
+           "Some settings (SMT, power limits, TCC offset, IRQ affinity, radios…) cannot be measured by ABBA; "
+           "a preset containing them never passes and can only be applied without verification."),
+        QMessageBox::Cancel, this);
+    question.setTextFormat(Qt::PlainText);
+    if (!risky.isEmpty()) question.setInformativeText((tr("\n\nThese changes can cost stability, heat or idle power:\n") + risky.join(QLatin1Char('\n'))).trimmed());
+    QPushButton *verify = question.addButton(tr("Verify now"), QMessageBox::AcceptRole);
+    QPushButton *anyway = question.addButton(tr("Apply without verification"), QMessageBox::DestructiveRole);
+    question.exec();
+    if (question.clickedButton() == verify) startPresetVerification(name, values, criteria);
+    return question.clickedButton() == anyway;
 }
 
 void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, bool requireVerified, bool approvedPreset,
@@ -4674,6 +4685,14 @@ void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, 
     if (requireVerified) req["require_verified"] = true;
     runOp(req, tr("Apply"), [this, values](const QJsonObject &res) {
         const auto result = tuneoutcome::applied(res, values);
+        if (res.contains(QStringLiteral("rolled_back"))) {
+            const bool complete = res.value("rolled_back").toBool();
+            const QString text = complete ? tr("Apply failed; the previous values were restored.")
+                : tr("Apply failed and not every previous value could be restored. Check the live values, then use Restore originals.");
+            showStatus(text, complete ? theme::WARN : theme::DANGER, 15000);
+            QMessageBox::warning(this, tr("Apply"), text + QStringLiteral("\n\n") + (result.errors + result.mismatches).join('\n'));
+            return;
+        }
         QString msg = tr("Applied: %1 file(s) written").arg(result.written);
         if (result.skipped) msg += tr(", %1 not available").arg(result.skipped);
         const auto omitted = res.value("approval_omitted_keys").toArray();
@@ -4696,19 +4715,21 @@ void OptimizeTab::applyValues(const QJsonObject &values, const QString &preset, 
     });
 }
 
-bool OptimizeTab::applyNamedPreset(const QString &name) {
-    if (busy_) return false;
+OptimizeTab::NamedApply OptimizeTab::applyNamedPreset(const QString &name, bool confirmRisk) {
+    if (busy_) return NamedApply::Unavailable;
     const QJsonObject p = presetObject(name);
-    if (p.isEmpty()) return false;
+    if (p.isEmpty()) return NamedApply::Unavailable;
     const auto all = p.value("values").toObject();
     if (all.isEmpty() || !storeFresh(name, p)) {
         showStatus(tr("The saved preset needs approval before it can be applied."), theme::WARN);
-        return false;
+        return NamedApply::Unavailable;
     }
     loadPresetObject(p, nullptr);
     loadedPreset_ = name;
-    applyValues(all, name, false, true);
-    return true;
+    bool requireVerified = false;
+    if (confirmRisk && !confirmAutotuneRisk(name, all, &requireVerified)) return NamedApply::Declined;
+    applyValues(all, name, requireVerified, true);
+    return NamedApply::Started;
 }
 
 void OptimizeTab::revertRow(const QString &key) {
@@ -4906,6 +4927,7 @@ void OptimizeTab::runOp(const QJsonObject &req, const QString &what, std::functi
                     if (row.isObject()) receipts.append(tunejournal::receipt(row.toObject()));
             }
             if (op == "restore_defaults") for (const auto &v : r.json.value("applied").toArray()) if (v.isObject()) receipts.append(tunejournal::receipt(v.toObject()));
+            for (const auto &v : r.json.value("rollback_per_key").toArray()) receipts.append(tunejournal::receipt(v.toObject()));
             tx.insert("receipts",receipts);
             tx.insert("finished",QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
             tx.insert("reply",!r.reached ? "unknown" : r.ok() ? "reported_ok" : "reported_failure");

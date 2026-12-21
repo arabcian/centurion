@@ -46,8 +46,10 @@ public:
     QJsonObject presetObject(const QString &name) const;
     /// A scene was deleted: drop it as the game scene (tune.json), so centurion-gamemode is not sent to a missing scene.
     void forgetGameScene(const QString &name);
-    /// Load + apply as a manual change (tray). false if busy or unknown.
-    bool applyNamedPreset(const QString &name);
+    enum class NamedApply { Started, Unavailable, Declined };
+    /// Load + apply as a manual change. Unavailable if busy or unknown; Declined if the user did not accept a
+    /// high-risk Autotune preset. confirmRisk=false: put back a preset that was already applied (drift watch).
+    NamedApply applyNamedPreset(const QString &name, bool confirmRisk = true);
     /// tune-helper, run as the user for "describe" (DriftWatch).
     static QString helperPathForDescribe();
     /// A built-in preset's values for this CPU's vendor ("CO validation" for the CPU test); {} if there is none.
@@ -229,6 +231,9 @@ private:
     void importFieldData();
 
     void applySelected(const QString &home = {});  // home: only that page's checked rows
+    QStringList riskyChanges(const QJsonObject &values) const;  // caution rows that would change
+    /// High-risk Autotune changes need a current ABBA proof or an explicit override. false: do not apply.
+    bool confirmAutotuneRisk(const QString &name, const QJsonObject &values, bool *requireVerified);
     void applyValues(const QJsonObject &values, const QString &preset, bool requireVerified = false, bool approvedPreset = false,
                      const QJsonObject &storageInstances = {});
     void revertRow(const QString &key);

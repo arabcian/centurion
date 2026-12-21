@@ -1156,7 +1156,11 @@ process refuses the user's signals); it stops and restores on its own. A failed
 verification never automatically applies the preset; run
 `sudo centurion-calibrate --restore` if the interrupted runner reports an
 unrestored journal. Ordinary manual presets retain their previous warning
-and apply workflow.
+and apply workflow. **Apply preset** and the tray menu pass the same check; scenes, game mode,
+the boot preset and the drift watch's re-apply do not ask.
+
+An Apply authorized by such a record is all or nothing: if a value is refused or reads back
+differently, the helper writes the previous values back and reports whether that was complete.
 
 The GUI passes the goal and objective weights saved with the autotuned preset, including
 when the preset has a custom name. A verification record matches those criteria and the exact

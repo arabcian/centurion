@@ -573,7 +573,7 @@ fn rollback_replace(st: &mut State, before: State, saved: &ReplaceSnapshot, mut 
         st.preset = None;
         st.source = Some("manual".into());
         out["rollback_errors"] = Value::Array(report.errors);
-        out["error"] = json!("preset replacement failed and rollback was incomplete; inspect live hardware values");
+        out["error"] = json!("preset apply failed and rollback was incomplete; inspect live hardware values");
     }
     out
 }
@@ -1333,8 +1333,9 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
     if replace && mode != "manual" { return json!({"ok": false, "error": "replace is only valid in manual mode"}); }
     let owner = if mode == "game" { session_owner(req) } else { (None, None) };
     let base = autotune::Pressure::sample();
+    let verified = req["require_verified"].as_bool() == Some(true);
     let mut out = locked(|st| claim_guard((|| {
-        if req["require_verified"].as_bool() == Some(true) {
+        if verified {
             if mode != "manual" || replace || st.refcount() != 0 || st.game.is_some() || st.baseline.iter().any(|(k, _, _)| k != "pci.latency_timer") {
                 return json!({"ok":false,"applied":false,"error":"verified Apply requires the same clean baseline and no game session"});
             }
@@ -1379,9 +1380,12 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
                 return apply_scene_values(st, values, preset.clone(), restore_obsolete,
                     |st, values| apply_values_checked(st, values, false, None, &approved_storage));
             }
+        }
+        // A verified preset was measured as a whole: like a replacement, it holds entirely or not at all.
+        if replace || verified {
             let plan = match preflight_replace(values) {
                 Ok(p) => p,
-                Err(errors) => return json!({"ok": false, "applied": false, "error": "replacement preflight rejected values; previous preset unchanged", "results": errors}),
+                Err(errors) => return json!({"ok": false, "applied": false, "error": "preflight rejected values; nothing changed", "results": errors}),
             };
             saved = match snapshot_replace(st, &plan) {
                 Ok(s) => s,
@@ -1392,7 +1396,7 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
                               "error": "storage target changed during replacement preflight"});
             }
             before = Some(st.clone());
-            restored = restore_obsolete(st, values);
+            if replace { restored = restore_obsolete(st, values); }
             if !obsolete_restore_ok(&restored) {
                 return rollback_replace(st, before.take().unwrap(), &saved, json!({
                     "ok": false, "applied": false, "error": "could not restore obsolete settings before replacement",
@@ -1415,7 +1419,7 @@ fn apply_with(values: &Map<String, Value>, req: &Value, scene_apply: bool,
             if !replace { st.preset = preset.clone().or(st.preset.take()); }
             st.source = Some(mode.to_owned());
         }
-        let (results, mut ok) = apply_values_checked(st, values, mode == "game", replace.then_some(&saved), &approved_storage);
+        let (results, mut ok) = apply_values_checked(st, values, mode == "game", before.is_some().then_some(&saved), &approved_storage);
         // Best-effort per-device refusals (managed IRQs, suspended PCI/USB devices) stay "refused" in
         // the results but do not fail a replace: the kernel refuses them on every attempt, so a scene
         // switch would always roll back, while the same preset applied by hand succeeds.

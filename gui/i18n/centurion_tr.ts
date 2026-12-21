@@ -14709,6 +14709,14 @@ Bazı ayarlar (SMT, güç sınırları, TCC ofseti, IRQ yakınlığı, kablosuz 
             <translation>Doğrulamadan uygula</translation>
         </message>
         <message>
+            <source>Apply failed; the previous values were restored.</source>
+            <translation>Uygulama başarısız oldu; önceki değerler geri yüklendi.</translation>
+        </message>
+        <message>
+            <source>Apply failed and not every previous value could be restored. Check the live values, then use Restore originals.</source>
+            <translation>Uygulama başarısız oldu ve önceki değerlerin tümü geri yüklenemedi. Canlı değerleri denetleyin, ardından Orijinalleri geri yükle'yi kullanın.</translation>
+        </message>
+        <message>
             <source>ABBA verification</source>
             <translation>ABBA doğrulaması</translation>
         </message>

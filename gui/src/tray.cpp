@@ -631,8 +631,9 @@ void Tray::rebuild() {
         action->setEnabled(approved);
         connect(action, &QAction::triggered, this, [this, opt, n] {
             if (!claimCooldown()) return;
-            if (opt->applyNamedPreset(n)) notify(tr("Optimizations"), tr("Applying preset '%1'…").arg(n));
-            else notify(tr("Optimizations"), tr("Preset '%1' has nothing applicable here.").arg(n));
+            const auto applied = opt->applyNamedPreset(n);
+            if (applied == OptimizeTab::NamedApply::Started) notify(tr("Optimizations"), tr("Applying preset '%1'…").arg(n));
+            else if (applied == OptimizeTab::NamedApply::Unavailable) notify(tr("Optimizations"), tr("Preset '%1' has nothing applicable here.").arg(n));
         });
     }
     om->addSeparator();

@@ -25,6 +25,11 @@ static void applyEvidence() {
         const auto result = tuneoutcome::applied(reply,values);
         check(!result.verified && result.confirmed==QSet<QString>{"vm.swappiness"});
     }
+    auto rejected = mismatch;  // a rolled-back row: failed by its readback only
+    rejected["ok"]=false;
+    reply["results"]=QJsonArray{rejected,b};
+    const auto failed = tuneoutcome::applied(reply,values);
+    check(failed.errors.isEmpty() && failed.mismatches==QStringList{"cpu.epp: clamped"});
     reply["results"]=QJsonArray{a,b};
     reply["approval_omitted_keys"]=QJsonArray{"cpu.epp"};
     check(tuneoutcome::applied(reply,values).confirmed==QSet<QString>{"vm.swappiness"});

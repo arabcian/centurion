@@ -85,3 +85,29 @@ Bu işten kaynaklanmıyor, düzeltilmedi.
 - Testler: calibrate 68 geçti (yeni sinyal testi dahil). Yazma, geri okuma ve journal silme hatalarını önceden var olan
   `recovery_preserves_the_whole_batch_until_verified_and_unlinked` kapsıyor.
 - Kalan: fan kilidi ve sahne gücünün panikte geri yüklenmesi gerçek Legion'da denenmedi.
+
+## CAL-A06 — Riskli Autotune preset'inde onay, doğrulama ve geri dönüş
+
+- Karar: **Yaz (A + B)**.
+- Durum: **yazılım PASS, donanım açık**.
+- Zaten vardı: "Apply checked" yolunda risk uyarısı ve ABBA kanıtı; helper kanıtı kendisi de denetliyor.
+- A (`tune-helper.rs`): kanıtla yapılan uygulama, preset değiştirmenin snapshot + rollback yolunu kullanıyor. Yazma veya
+  geri okuma hatasında önceki değerlere dönülüyor; GUI sonucu bildiriyor.
+- B (`optimizetab.cpp`): "Apply preset" ve tepsi aynı kapıdan geçiyor. Ayar listesi henüz yüklenmemişse de soruyor. Başka
+  ayar etkinken kanıt geçersiz olduğundan hata yerine aynı soru çıkıyor. Sahne, oyun, açılış ve drift yolu değişmedi.
+
+Gerçek helper, sahte DMI/adaptör/kanıt kaydıyla (başlangıç swappiness 60, page-cluster 3; istenen 10 ve 0):
+
+| Durum | Önce | Sonra |
+| --- | --- | --- |
+| Sorunsuz | 10 / 0, ok | 10 / 0, ok |
+| page-cluster başka süreçce geri yazılıyor | 10 / 3, **ok=true** | 60 / 3, ok=false, rolled_back |
+| page-cluster yazılamıyor | 10 / 3, ok=false | 60 / 3, ok=false, rolled_back |
+| Elle uygulama (kanıtsız) | değişmedi | değişmedi |
+
+- GUI kapısı gerçek `OptimizeTab` ile, pkexec taklidiyle denendi: iptalde ve "Verify now" sonrası vazgeçmede istek gitmiyor;
+  kanıt varken `require_verified` gidiyor.
+- Testler: ctest 156 geçti (son küçük GUI düzeltmesinden sonra ilgili 11 test yeniden geçti), tune-helper 27 geçti,
+  Python statik testlerinde önceden var olan aynı 8 hata.
+- Kalan: gerçek Legion'da ABBA + uygulama denenmedi. Rollback'in kendisinin başarısız olduğu durum denenmedi. "Apply
+  without verification" ile uygulamada otomatik rollback yok; Restore originals kullanılır.
