@@ -37087,6 +37087,10 @@ Set a 4-digit PIN now? The administrator password is asked once to store it.</so
     </context>
     <context>
         <name>TestingPage</name>
+        <message><source>Experiment journal</source><translation>Deney günlüğü</translation></message>
+        <message><source>Show every finished A/B experiment and how often repeats agreed.</source><translation>Tamamlanan tüm A/B deneylerini ve tekrarların ne sıklıkla aynı sonucu verdiğini gösterir.</translation></message>
+        <message><source>Saved experiments: %1</source><translation>Kayıtlı deney: %1</translation></message>
+        <message><source>The run was not saved. %1</source><translation>Deney kaydedilemedi. %1</translation></message>
         <message><source>Measure drive latency</source><translation>Disk gecikmesini ölç</translation></message>
         <message><source>Time small reads after short and long pauses on every NVMe drive. Takes up to 30 seconds and writes nothing.</source><translation>Tüm NVMe disklerde kısa ve uzun duraklamalardan sonraki küçük okumaların süresini ölçer. En fazla 30 saniye sürer ve diske hiçbir şey yazmaz.</translation></message>
         <message><source>Measuring drive latency. Leave the machine idle for about 30 seconds…</source><translation>Disk gecikmesi ölçülüyor. Bilgisayarı yaklaşık 30 saniye boşta bırakın…</translation></message>
@@ -37257,6 +37261,38 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
     </context>
     <context>
         <name>HealthTesting</name>
+        <message><source>The experiment journal is unreadable and was not overwritten: %1</source><translation>Deney günlüğü okunamıyor, üzerine yazılmadı: %1</translation></message>
+        <message><source>A %1 · B %2 · profile %3.</source><translation>A %1 · B %2 · profil %3.</translation></message>
+        <message><source>no run had enough battery readings</source><translation>hiçbir deneyde yeterli pil okuması yok</translation></message>
+        <message><source>repeats disagree, B used less power in %1 and more in %2 of %3 runs</source><translation>tekrarlar çelişiyor, %3 deneyin %1 tanesinde B daha az, %2 tanesinde daha çok güç tüketti</translation></message>
+        <message><source>B used less power in %1 of %2 runs</source><translation>%2 deneyin %1 tanesinde B daha az güç tüketti</translation></message>
+        <message><source>B used more power in %1 of %2 runs</source><translation>%2 deneyin %1 tanesinde B daha çok güç tüketti</translation></message>
+        <message><source>no clear difference in battery draw in %1 of %2 runs</source><translation>%2 deneyin %1 tanesinde pil tüketiminde belirgin fark yok</translation></message>
+        <message><source>Average difference %1.</source><translation>Ortalama fark %1.</translation></message>
+        <message><source>After a %1 pause a drive answered later with B in %2 of %3 runs.</source><translation>%1 duraklamadan sonra disk, %3 deneyin %2 tanesinde B ile daha geç yanıt verdi.</translation></message>
+        <message><source>After a %1 pause a drive answered sooner with B in %2 of %3 runs.</source><translation>%1 duraklamadan sonra disk, %3 deneyin %2 tanesinde B ile daha erken yanıt verdi.</translation></message>
+        <message><source>The kernel, BIOS or NVIDIA driver changed between these runs.</source><translation>Bu deneyler arasında çekirdek, BIOS veya NVIDIA sürücüsü değişti.</translation></message>
+        <message><source>Collect at least three runs. A real effect shows the same direction every time.</source><translation>En az üç deney yapın. Gerçek bir etki her seferinde aynı yönde çıkar.</translation></message>
+        <message><source>Runs differ. Keep the workload and screen brightness the same and run it again.</source><translation>Deneyler farklı sonuç verdi. İş yükünü ve ekran parlaklığını sabit tutup deneyi tekrarlayın.</translation></message>
+        <message><source>Experiment Journal</source><translation>Deney Günlüğü</translation></message>
+        <message><source>The experiment journal could not be read.</source><translation>Deney günlüğü okunamadı.</translation></message>
+        <message><source>No A/B experiment has been saved yet.</source><translation>Henüz kayıtlı bir A/B deneyi yok.</translation></message>
+        <message><source>Run A/B in Edit settings. Each finished run is saved here.</source><translation>Ayarları düzenle içinden A/B deneyini çalıştırın. Tamamlanan her deney burada saklanır.</translation></message>
+        <message><source>Saved A/B Experiments</source><translation>Kayıtlı A/B Deneyleri</translation></message>
+        <message><source>Date</source><translation>Tarih</translation></message>
+        <message><source>A</source><translation>A</translation></message>
+        <message><source>B</source><translation>B</translation></message>
+        <message><source>Battery A</source><translation>Pil A</translation></message>
+        <message><source>Battery B</source><translation>Pil B</translation></message>
+        <message><source>Difference</source><translation>Fark</translation></message>
+        <message><source>Drive latency</source><translation>Disk gecikmesi</translation></message>
+        <message><source>Kernel</source><translation>Çekirdek</translation></message>
+        <message><source>BIOS</source><translation>BIOS</translation></message>
+        <message><source>NVIDIA driver</source><translation>NVIDIA sürücüsü</translation></message>
+        <message><source>The newest %1 runs are kept on this computer.</source><translation>En yeni %1 deney bu bilgisayarda saklanır.</translation></message>
+        <message><source>Not clear</source><translation>Belirgin değil</translation></message>
+        <message><source>Not measured</source><translation>Ölçülmedi</translation></message>
+        <message><source>Not loaded</source><translation>Yüklü değil</translation></message>
         <message><source>Latency was not measured because no NVMe drive is behind this setting. Deeper link sleep can save power and still make the first access after idle slower.</source><translation>Bu ayar bir NVMe diske bağlı olmadığı için gecikme ölçülmedi. Daha derin bağlantı uykusu güç tasarrufu sağlarken boşta kalma sonrası ilk erişimi yavaşlatabilir.</translation></message>
         <message><source>%1 µs</source><translation>%1 µs</translation></message>
         <message><source>%1 ms</source><translation>%1 ms</translation></message>
@@ -37299,7 +37335,6 @@ Deneyi pilde çalıştırın. İş yükünü, profili ve ekran parlaklığını 
         <message><source>B used %1 less than A.</source><translation>B, A’dan %1 daha az tüketti.</translation></message>
         <message><source>B used %1 more than A.</source><translation>B, A’dan %1 daha fazla tüketti.</translation></message>
         <message><source>Measured difference %1 W. Repeats of the same value varied by up to %2 W.</source><translation>Ölçülen fark %1 W. Aynı değerin tekrarları arasında %2 W’a varan oynama görüldü.</translation></message>
-        <message><source>Run it again. A real effect shows the same direction every time.</source><translation>Deneyi tekrarlayın. Gerçek bir etki her seferinde aynı yönde çıkar.</translation></message>
         <message><source>If you expect a small effect, close background programs and run it again.</source><translation>Küçük bir etki bekliyorsanız arka plandaki programları kapatıp deneyi tekrarlayın.</translation></message>
         <message><source>Firmware Limit Coverage</source><translation>Ölçülen Firmware Limitleri</translation></message>
         <message><source>First (W)</source><translation>İlk ölçüm (W)</translation></message>

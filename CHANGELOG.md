@@ -26,6 +26,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
   A changed profile or power source ends the experiment.
 - It also shows what the saving costs: the time of single 4 KiB reads after 0.1 s and 3 s pauses on the NVMe drives behind
   the setting. **Measure drive latency** does the same for every NVMe drive. The test only reads.
+- **Experiment journal** keeps every finished run with its profile, kernel, BIOS and NVIDIA driver, and says in how many
+  runs of the same comparison the result agreed. The report after a run says the same.
 
 ### Game scenes and live keyboard effects
 - `centurion-gamemode` no longer sends a scene's keyboard brightness as a stored Spectrum write when the scene also

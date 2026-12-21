@@ -48,6 +48,17 @@ struct AbRun {
     QString error;                     // why it ended early; empty = complete
 };
 diag::Report abReport(const AbRun &run);
+
+/// The experiment journal: one record per finished A/B run, in the user's data directory. `write` is the run's
+/// testing_write request. Runs with the same setting, values and profile are repeats of each other.
+QJsonObject abRecord(const AbRun &run, const QJsonObject &write, const QString &root = {});
+/// Every saved run, oldest first. `readable` false = the file exists but cannot be used.
+QJsonArray savedRuns(bool *readable = nullptr);
+/// Adds the record to `runs` and saves them. Empty = saved, else the reason; `runs` holds the record either way.
+QString saveRun(const QJsonObject &record, QJsonArray &runs);
+/// What the repeats of `record` in `runs` say together.
+diag::Finding repeatFinding(const QJsonArray &runs, const QJsonObject &record);
+diag::Report runJournal(const QJsonArray &runs, bool readable = true);
 diag::Report latencyReport(const QJsonArray &disks);
 diag::Report nvmeThermal(const QJsonObject &before, const QJsonObject &now);
 QJsonObject nvidiaSnapshot(const QString &root = {});

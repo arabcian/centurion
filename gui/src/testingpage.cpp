@@ -165,6 +165,10 @@ TestingPage::TestingPage(QWidget *parent) : QWidget(parent), tabs_(new QTabWidge
             {Nvidia, QStringLiteral("nvidia")}, {Limits, QStringLiteral("limits")}}) {
         editButtons_ << addButton(panes_[index], tr("Edit settings…"), [this, section] { openKnobs(section); });
     }
+    journal_ = new QPushButton(tr("Experiment journal"), pcie.widget);
+    journal_->setToolTip(tr("Show every finished A/B experiment and how often repeats agreed."));
+    pcie.controls->addWidget(journal_);
+    connect(journal_, &QPushButton::clicked, this, &TestingPage::showJournal);
 
     auto &wmi = addTab(Wmi, tr("WMI Events"),
         tr("Use this test to troubleshoot a hotkey or a charger notification. Capture a quiet window first, then trigger the selected action once in each of at least two action windows. Compare the events and any resulting profile change."));
@@ -294,6 +298,7 @@ void TestingPage::updateControls() {
     linkA_->setEnabled(!sampling);
     linkB_->setEnabled(!sampling);
     latency_->setEnabled(!sampling);
+    journal_->setEnabled(!sampling);
     for (int i = 0; i < 2; ++i) linkLatency_[i]->setEnabled(!sampling && linkRuns_[i].captureOrder != 0);
     linkStop_->setEnabled(mode_ == Capture::LinkA || mode_ == Capture::LinkB || mode_ == Capture::LinkRegisters || mode_ == Capture::Experiment);
     limitsStart_->setEnabled(!sampling);
@@ -447,6 +452,13 @@ void TestingPage::measureLatency() {
     }, 40000);
 }
 
+void TestingPage::showJournal() {
+    bool readable = false;
+    const auto runs = healthtesting::savedRuns(&readable);
+    showReport(Pcie, healthtesting::runJournal(runs, readable));
+    panes_[Pcie].status->setText(tr("Saved experiments: %1").arg(runs.size()));
+}
+
 void TestingPage::snapshotLink(bool power, std::function<void(healthtesting::LinkRun, std::chrono::steady_clock::time_point)> done) {
     privileged::run(privileged::helperPath(QStringLiteral("health-reader")), QJsonObject{{"op", "pcie_targets"}}, this,
                     [this, power, done = std::move(done)](const privileged::Result &result) {
@@ -471,13 +483,19 @@ void TestingPage::startExperiment(const QJsonObject &write, const QString &setti
     readers.link = [this](auto done) { snapshotLink(false, [done](healthtesting::LinkRun run, auto) { done(std::move(run)); }); };
     experiment_ = new TestingExperiment(write, valueA, valueB, std::move(readers), {}, this);
     connect(experiment_, &TestingExperiment::progress, panes_[Pcie].status, &QLabel::setText);
-    connect(experiment_, &TestingExperiment::finished, this, [this, setting](healthtesting::AbRun run) {
+    connect(experiment_, &TestingExperiment::finished, this, [this, setting, write](healthtesting::AbRun run) {
         std::exchange(experiment_, nullptr)->deleteLater();
         mode_ = Capture::Idle;
         if (run.error.isEmpty()) {
             run.setting = setting;
-            showReport(Pcie, healthtesting::abReport(run));
-            panes_[Pcie].status->setText(tr("A/B experiment complete. A · %1 is active again.").arg(run.valueA));
+            const auto record = healthtesting::abRecord(run, write);
+            QJsonArray runs;
+            const auto unsaved = healthtesting::saveRun(record, runs);
+            auto report = healthtesting::abReport(run);
+            report.findings.insert(1, healthtesting::repeatFinding(runs, record));
+            showReport(Pcie, std::move(report));
+            panes_[Pcie].status->setText(tr("A/B experiment complete. A · %1 is active again.").arg(run.valueA)
+                + (unsaved.isEmpty() ? QString() : QLatin1Char('\n') + tr("The run was not saved. %1").arg(unsaved)));
         } else panes_[Pcie].status->setText(tr("A/B experiment stopped. %1").arg(run.error));
         readChanges();
     });

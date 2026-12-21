@@ -120,7 +120,9 @@ a hang it names what was being tried. A live PCIe or NVMe change is a 15-second 
 (`sysadmin-config-helper --testing-trial-worker`, refused through pkexec) puts the previous value back unless
 `tune-helper {"op":"testing_keep"}` arrives. `testing_write` takes `"trial_s"` (15 to 180) for the automatic A-B-B-A
 experiment (`gui/src/testingexperiment.cpp`), which measures B during such a trial and ends it with `testing_revert`. Its latency part is
-`health-reader {"op":"disk_latency"}` (`testing_latency.rs`): `O_DIRECT` reads of random 4 KiB blocks after idle gaps, times only. `testing_revert` and `testing_restore` (one setting or all) also take
+`health-reader {"op":"disk_latency"}` (`testing_latency.rs`): `O_DIRECT` reads of random 4 KiB blocks after idle gaps, times only.
+Finished experiments are saved in `~/.local/share/centurion/testing-experiments.json` (owner-only, newest 200; delete the file to
+start over). Repeats are matched by setting, PCI address and vendor:device, both values and profile. `testing_revert` and `testing_restore` (one setting or all) also take
 their values from that file only. None of the three asks for a password; all need the unlock PIN. A value changed
 by something else is never overwritten. A restart resets everything except the saved NVIDIA overrides.
 

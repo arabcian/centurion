@@ -214,5 +214,61 @@ int main(int argc, char **argv) {
     quiet.counts.clear();
     trial.gaps = 1;
     CHECK(!contains(wmiReport(inventory, quiet, {trial, trial}, "Fn+Q"), "Repeatable candidates: 1"));
+
+    // The experiment journal: repeats are found again after a restart, even when nvme0 and nvme1 have swapped.
+    qputenv("XDG_DATA_HOME", (root + "/data").toUtf8());
+    const auto journalPath = root + "/data/centurion/testing-experiments.json";
+    for (const QString boot : {"/one", "/two"}) {
+        put(root + boot, "/proc/sys/kernel/osrelease", boot == "/one" ? "7.3.0" : "7.4.0");
+        put(root + boot, boot == "/one" ? "/sys/class/nvme/nvme0/address" : "/sys/class/nvme/nvme1/address", "0000:01:00.0");
+        put(root + boot, boot == "/one" ? "/sys/class/nvme/nvme1/address" : "/sys/class/nvme/nvme0/address", "0000:02:00.0");
+        for (const QString bdf : {"0000:01:00.0", "0000:02:00.0"}) {
+            put(root + boot, "/sys/bus/pci/devices/" + bdf + "/vendor", "0x144d");
+            put(root + boot, "/sys/bus/pci/devices/" + bdf + "/device", "0xa80c");
+        }
+    }
+    const auto request = [](const char *id) {
+        return QJsonObject{{"kind", "nvme-apst"}, {"id", id}, {"identity", "boot"}, {"expected", QJsonArray{"100000"}}, {"values", QJsonArray{"0"}}};
+    };
+    bool readable = false;
+    CHECK(savedRuns(&readable).isEmpty() && readable && contains(runJournal({}), "No A/B experiment has been saved yet"));
+    ab.latencyError.clear();
+    ab.latencyA = ab.latencyB = {};
+    QJsonArray runs;
+    const auto finish = [&](double b, const char *id, const char *boot) {
+        ab.blocks = {block(10, 7), block(b, 7), block(b, 7), block(10, 7)};
+        const auto record = abRecord(ab, request(id), root + boot);
+        CHECK(saveRun(record, runs).isEmpty() && savedRuns() == runs);
+        return 0;
+    };
+    const auto together = [&] { return repeatFinding(runs, runs.last().toObject()); };
+    CHECK(!finish(8, "nvme0", "/one") && !finish(8, "nvme0", "/one"));
+    CHECK(together().title.contains("B used less power in 2 of 2 runs") && together().action.contains("at least three"));
+    CHECK(!together().detail.contains("changed between"));
+    CHECK(!finish(8, "nvme0", "/two"));                    // the other drive
+    CHECK(together().title.contains("in 1 of 1 runs"));
+    CHECK(!finish(8, "nvme1", "/two"));
+    CHECK(together().title.contains("in 3 of 3 runs") && together().action.isEmpty());
+    CHECK(together().detail.contains("Average difference -2.00 W") && together().detail.contains("changed between"));
+    CHECK(!finish(12, "nvme1", "/two"));
+    CHECK(together().title.contains("less power in 3 and more in 1 of 4 runs") && together().action.contains("Runs differ"));
+    ab.latencyA = disk({80, 80, 80, 80}, {80, 80, 80, 80});
+    ab.latencyB = disk({80, 80, 80, 80}, {2100, 2100, 2100, 2100});
+    ab.blocks[0].first().profile = "quiet";                // another profile is another comparison
+    runs.append(abRecord(ab, request("nvme1"), root + "/two"));
+    CHECK(together().title.contains("in 1 of 1 runs") && together().detail.contains("After a 3 s pause a drive answered later with B in 1 of 1 runs"));
+    CHECK(!together().detail.contains("0.1 s pause"));
+    const auto journalReport = runJournal(runs);
+    CHECK(journalReport.findings.size() == 3 && journalReport.tables.first().rows.size() == 6);
+    CHECK(journalReport.tables.first().rows.first().contains("nvme0n1, 3 s: 80 µs → 2.10 ms"));
+
+    for (int i = 0; i < 200; ++i) CHECK(saveRun(runs.last().toObject(), runs).isEmpty());
+    CHECK(savedRuns().size() == 200);
+    // A damaged file is reported and kept.
+    put({}, journalPath, "{");
+    CHECK(!saveRun(QJsonObject{{"key", "x"}}, runs).isEmpty() && runs.size() == 1);
+    CHECK(savedRuns(&readable).isEmpty() && !readable && contains(runJournal({}, false), "could not be read"));
+    QFile damaged(journalPath);
+    CHECK(damaged.open(QIODevice::ReadOnly) && damaged.readAll() == "{");
     return 0;
 }

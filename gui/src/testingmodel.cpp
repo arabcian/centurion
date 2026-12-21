@@ -6,8 +6,10 @@
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusReply>
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QJsonDocument>
 #include <QJsonValue>
 #include <QRegularExpression>
 #include <algorithm>
@@ -489,7 +491,14 @@ QString latencyNote() {
     return Text::tr("Median and 95th percentile of single 4 KiB reads, each after a pause in which nothing else used the drive.");
 }
 
-/// A and B differ only when their middle halves do not overlap.
+/// -1 = B is sooner, 1 = B is slower. A and B differ only when their middle halves do not overlap.
+int latencyChange(const Latency &a, const Latency &b) { return b.low > a.high ? 1 : b.high < a.low ? -1 : 0; }
+
+QJsonObject diskNamed(const QJsonArray &disks, const QJsonValue &name) {
+    for (const auto &disk : disks) if (disk.toObject().value("name") == name) return disk.toObject();
+    return {};
+}
+
 void compareLatency(const AbRun &run, diag::Report &out) {
     diag::Table table;
     table.title = Text::tr("Drive Latency After a Pause");
@@ -500,14 +509,14 @@ void compareLatency(const AbRun &run, diag::Report &out) {
     for (const auto &item : run.latencyA) {
         const auto a = item.toObject();
         const auto name = a.value("name").toString();
-        QJsonObject b;
-        for (const auto &other : run.latencyB) if (other.toObject().value("name") == name) b = other.toObject();
+        const auto b = diskNamed(run.latencyB, name);
         for (const auto &gap : latencyGaps) {
             const auto first = latency(a, gap), second = latency(b, gap);
             table.add({name, gapText(gap), shownLatency(first), shownLatency(second)});
             if (!first.enough || !second.enough) { unknown = true; continue; }
-            const bool slower = second.low > first.high;
-            if (!slower && second.high >= first.low) continue;
+            const int change = latencyChange(first, second);
+            if (!change) continue;
+            const bool slower = change > 0;
             diag::Finding finding;
             finding.level = slower ? diag::Level::Review : diag::Level::Info;
             finding.title = (slower ? Text::tr("%1 took %2 longer to answer with B after a %3 pause.")
@@ -555,9 +564,17 @@ diag::Report latencyReport(const QJsonArray &disks) {
     return out;
 }
 
-diag::Report abReport(const AbRun &run) {
-    struct Block { double mean = 0, low = 0, high = 0, variance = 0; int fresh = 0; };
+namespace {
+struct Block { double mean = 0, low = 0, high = 0, variance = 0; int fresh = 0; };
+struct AbPower {
     QList<Block> blocks;
+    double a = 0, b = 0, noise = 0; // W
+    bool enough = false;
+    int change = 0; // -1 = B uses less, 1 = B uses more, 0 = within the noise
+};
+
+AbPower abPower(const AbRun &run) {
+    AbPower out;
     for (const auto &samples : run.blocks) {
         // The battery repeats a reading until its controller has a new one: only changes count as evidence.
         QList<double> fresh;
@@ -576,8 +593,24 @@ diag::Report abReport(const AbRun &run) {
             for (double w : fresh) block.variance += (w - block.mean) * (w - block.mean);
             block.variance /= std::max(1, block.fresh - 1);
         }
-        blocks << block;
+        out.blocks << block;
     }
+    const auto &blocks = out.blocks;
+    out.enough = blocks.size() == 4 && std::all_of(blocks.cbegin(), blocks.cend(), [](const Block &block) { return block.fresh >= 3; });
+    if (!out.enough) return out;
+    out.a = (blocks[0].mean + blocks[3].mean) / 2;
+    out.b = (blocks[1].mean + blocks[2].mean) / 2;
+    double error = 0;
+    for (const auto &block : blocks) error += block.variance / block.fresh / 4;
+    out.noise = std::max({std::abs(blocks[0].mean - blocks[3].mean), std::abs(blocks[1].mean - blocks[2].mean), 2 * std::sqrt(error)});
+    if (std::abs(out.b - out.a) > out.noise) out.change = out.b < out.a ? -1 : 1;
+    return out;
+}
+}
+
+diag::Report abReport(const AbRun &run) {
+    const auto measured = abPower(run);
+    const auto &blocks = measured.blocks;
     LinkRun a = run.a, b = run.b;
     a.captureOrder = 1;
     b.captureOrder = 2;
@@ -604,25 +637,166 @@ diag::Report abReport(const AbRun &run) {
     out.tables.prepend(table);
 
     diag::Finding power;
-    if (std::any_of(blocks.cbegin(), blocks.cend(), [](const Block &block) { return block.fresh < 3; })) {
+    if (!measured.enough) {
         power.level = diag::Level::Unknown;
         power.title = Text::tr("The battery reported too few new readings to compare A and B.");
     } else {
-        const double first = (blocks[0].mean + blocks[3].mean) / 2, second = (blocks[1].mean + blocks[2].mean) / 2;
-        const double delta = second - first;
-        double error = 0;
-        for (const auto &block : blocks) error += block.variance / block.fresh / 4;
-        const double noise = std::max({std::abs(blocks[0].mean - blocks[3].mean), std::abs(blocks[1].mean - blocks[2].mean), 2 * std::sqrt(error)});
-        const bool clear = std::abs(delta) > noise;
-        const auto amount = Text::tr("%1 W (%2%)").arg(std::abs(delta), 0, 'f', 2).arg(first > 0 ? 100 * std::abs(delta) / first : 0, 0, 'f', 1);
-        power.title = !clear ? Text::tr("No clear difference in battery draw between A and B.")
-            : delta < 0 ? Text::tr("B used %1 less than A.").arg(amount) : Text::tr("B used %1 more than A.").arg(amount);
+        const double delta = measured.b - measured.a;
+        const auto amount = Text::tr("%1 W (%2%)").arg(std::abs(delta), 0, 'f', 2)
+            .arg(measured.a > 0 ? 100 * std::abs(delta) / measured.a : 0, 0, 'f', 1);
+        power.title = !measured.change ? Text::tr("No clear difference in battery draw between A and B.")
+            : measured.change < 0 ? Text::tr("B used %1 less than A.").arg(amount) : Text::tr("B used %1 more than A.").arg(amount);
         power.detail = Text::tr("Measured difference %1 W. Repeats of the same value varied by up to %2 W.")
-            .arg(delta, 0, 'f', 2).arg(noise, 0, 'f', 2);
-        power.action = clear ? Text::tr("Run it again. A real effect shows the same direction every time.")
-                             : Text::tr("If you expect a small effect, close background programs and run it again.");
+            .arg(delta, 0, 'f', 2).arg(measured.noise, 0, 'f', 2);
+        if (!measured.change) power.action = Text::tr("If you expect a small effect, close background programs and run it again.");
     }
     out.findings.prepend(power);
+    return out;
+}
+
+namespace {
+constexpr int MaxRuns = 200;
+QString runsPath() { return diagsrc::dataDir() + QStringLiteral("/testing-experiments.json"); }
+
+/// The device a row ID names, without what changes over a restart: nvme0 and nvme1 can swap.
+QString stableTarget(const QString &id, const QString &root) {
+    const auto device = id.section(QLatin1Char('/'), 0, 0), setting = id.section(QLatin1Char('/'), 1);
+    const auto address = device.startsWith(QLatin1String("nvme")) ? rd(root, QStringLiteral("/sys/class/nvme/%1/address").arg(device)) : device;
+    const auto pci = QStringLiteral("/sys/bus/pci/devices/%1/").arg(address);
+    return QStringLiteral("%1 %2:%3 %4").arg(address, rd(root, pci + QLatin1String("vendor")), rd(root, pci + QLatin1String("device")), setting);
+}
+
+QString signedWatts(double watts) { return Text::tr("%1 W").arg((watts > 0 ? QStringLiteral("+") : QString()) + QString::number(watts, 'f', 2)); }
+}
+
+QJsonObject abRecord(const AbRun &run, const QJsonObject &write, const QString &root) {
+    const auto power = abPower(run);
+    QJsonArray latencies;
+    for (const auto &item : run.latencyA) {
+        const auto a = item.toObject(), b = diskNamed(run.latencyB, a.value("name"));
+        for (const auto &gap : latencyGaps) {
+            const auto first = latency(a, gap), second = latency(b, gap);
+            if (first.enough && second.enough)
+                latencies << QJsonObject{{"disk", a.value("name")}, {"gap", gap}, {"a_us", first.median}, {"b_us", second.median},
+                                         {"change", latencyChange(first, second)}};
+        }
+    }
+    const auto profile = run.blocks.value(0).value(0).profile;
+    const auto values = QJsonDocument(QJsonArray{write.value("expected"), write.value("values")}).toJson(QJsonDocument::Compact);
+    return {{"key", QStringList{write.value("kind").toString(), stableTarget(write.value("id").toString(), root), QString::fromUtf8(values), profile}
+                        .join(QLatin1Char('|'))},
+            {"time", QDateTime::currentSecsSinceEpoch()}, {"setting", run.setting}, {"a", run.valueA}, {"b", run.valueB},
+            {"enough", power.enough}, {"a_w", power.a}, {"b_w", power.b}, {"change", power.change}, {"latency", latencies},
+            {"profile", profile}, {"kernel", rd(root, QStringLiteral("/proc/sys/kernel/osrelease"))},
+            {"bios", rd(root, QStringLiteral("/sys/class/dmi/id/bios_version"))},
+            {"nvidia", rd(root, QStringLiteral("/sys/module/nvidia/version"))}};
+}
+
+QJsonArray savedRuns(bool *readable) {
+    bool missing = false;
+    const auto runs = diagsrc::loadJson(runsPath(), 1 << 20, &missing).value("runs");
+    if (readable) *readable = missing || runs.isArray();
+    return runs.toArray();
+}
+
+QString saveRun(const QJsonObject &record, QJsonArray &runs) {
+    bool readable = false;
+    runs = savedRuns(&readable);
+    while (runs.size() >= MaxRuns) runs.removeFirst();
+    runs.append(record);
+    if (!readable) return Text::tr("The experiment journal is unreadable and was not overwritten: %1").arg(runsPath());
+    return diagsrc::saveJson(runsPath(), {{"runs", runs}});
+}
+
+diag::Finding repeatFinding(const QJsonArray &runs, const QJsonObject &record) {
+    int total = 0, less = 0, more = 0;
+    double sum = 0;
+    QMap<QString, int> timed, slower, sooner; // by pause
+    QSet<QString> systems;
+    for (const auto &item : runs) {
+        const auto run = item.toObject();
+        if (run.value("key") != record.value("key")) continue;
+        systems << QStringList{run.value("kernel").toString(), run.value("bios").toString(), run.value("nvidia").toString()}.join(QLatin1Char('|'));
+        QMap<QString, QSet<int>> changes;
+        for (const auto &entry : run.value("latency").toArray())
+            changes[entry.toObject().value("gap").toString()] << entry.toObject().value("change").toInt();
+        for (auto it = changes.cbegin(); it != changes.cend(); ++it) {
+            ++timed[it.key()];
+            slower[it.key()] += it.value().contains(1);
+            sooner[it.key()] += it.value().contains(-1);
+        }
+        if (!run.value("enough").toBool()) continue;
+        ++total;
+        sum += run.value("b_w").toDouble() - run.value("a_w").toDouble();
+        less += run.value("change").toInt() < 0;
+        more += run.value("change").toInt() > 0;
+    }
+    diag::Finding out;
+    QStringList detail{Text::tr("A %1 · B %2 · profile %3.").arg(record.value("a").toString(), record.value("b").toString(), shown(record.value("profile").toString()))};
+    QString result;
+    if (!total) {
+        out.level = diag::Level::Unknown;
+        result = Text::tr("no run had enough battery readings");
+    } else {
+        result = less && more ? Text::tr("repeats disagree, B used less power in %1 and more in %2 of %3 runs").arg(less).arg(more).arg(total)
+            : less ? Text::tr("B used less power in %1 of %2 runs").arg(less).arg(total)
+            : more ? Text::tr("B used more power in %1 of %2 runs").arg(more).arg(total)
+                   : Text::tr("no clear difference in battery draw in %1 of %2 runs").arg(total).arg(total);
+        detail << Text::tr("Average difference %1.").arg(signedWatts(sum / total));
+    }
+    for (const auto &gap : latencyGaps) {
+        if (slower.value(gap)) detail << Text::tr("After a %1 pause a drive answered later with B in %2 of %3 runs.").arg(gapText(gap)).arg(slower[gap]).arg(timed[gap]);
+        if (sooner.value(gap)) detail << Text::tr("After a %1 pause a drive answered sooner with B in %2 of %3 runs.").arg(gapText(gap)).arg(sooner[gap]).arg(timed[gap]);
+    }
+    if (systems.size() > 1) detail << Text::tr("The kernel, BIOS or NVIDIA driver changed between these runs.");
+    out.title = QStringLiteral("%1: %2.").arg(record.value("setting").toString(), result);
+    out.detail = detail.join(QLatin1Char(' '));
+    const bool agree = less == total || more == total || (!less && !more);
+    if (total < 3) out.action = Text::tr("Collect at least three runs. A real effect shows the same direction every time.");
+    else if (!agree) out.action = Text::tr("Runs differ. Keep the workload and screen brightness the same and run it again.");
+    return out;
+}
+
+diag::Report runJournal(const QJsonArray &runs, bool readable) {
+    auto out = report(QStringLiteral("journal"), Text::tr("Experiment Journal"));
+    if (!readable) {
+        out.add(diag::Level::Unknown, Text::tr("The experiment journal could not be read."), runsPath());
+        return out;
+    }
+    if (runs.isEmpty()) {
+        out.add(diag::Level::Info, Text::tr("No A/B experiment has been saved yet."), {}, Text::tr("Run A/B in Edit settings. Each finished run is saved here."));
+        return out;
+    }
+    diag::Table table;
+    table.title = Text::tr("Saved A/B Experiments");
+    table.headers = {Text::tr("Date"), Text::tr("Setting"), Text::tr("A"), Text::tr("B"), Text::tr("Battery A"), Text::tr("Battery B"), Text::tr("Difference"),
+                     Text::tr("Drive latency"), Text::tr("Profile"), Text::tr("Kernel"), Text::tr("BIOS"), Text::tr("NVIDIA driver")};
+    table.note = Text::tr("The newest %1 runs are kept on this computer.").arg(MaxRuns);
+    QSet<QString> seen;
+    for (qsizetype i = runs.size(); i-- > 0;) {
+        const auto run = runs.at(i).toObject();
+        if (const auto key = run.value("key").toString(); !seen.contains(key)) {
+            seen << key;
+            out.findings << repeatFinding(runs, run);
+        }
+        const bool enough = run.value("enough").toBool();
+        const double a = run.value("a_w").toDouble(), b = run.value("b_w").toDouble();
+        const auto entries = run.value("latency").toArray();
+        QStringList changed;
+        for (const auto &item : entries) {
+            const auto entry = item.toObject();
+            if (entry.value("change").toInt())
+                changed << QStringLiteral("%1, %2: %3 → %4").arg(entry.value("disk").toString(), gapText(entry.value("gap").toString()),
+                    duration(entry.value("a_us").toDouble()), duration(entry.value("b_us").toDouble()));
+        }
+        table.add({diagsrc::when(run.value("time").toInteger()), run.value("setting").toString(), run.value("a").toString(), run.value("b").toString(),
+                   enough ? Text::tr("%1 W").arg(a, 0, 'f', 2) : Text::tr("Unknown"), enough ? Text::tr("%1 W").arg(b, 0, 'f', 2) : Text::tr("Unknown"),
+                   !enough ? Text::tr("Unknown") : run.value("change").toInt() ? signedWatts(b - a) : Text::tr("Not clear"),
+                   entries.isEmpty() ? Text::tr("Not measured") : changed.isEmpty() ? Text::tr("Not clear") : changed.join(QStringLiteral("; ")),
+                   shown(run.value("profile").toString()), shown(run.value("kernel").toString()), shown(run.value("bios").toString()),
+                   run.value("nvidia").toString().isEmpty() ? Text::tr("Not loaded") : run.value("nvidia").toString()});
+    }
+    out.tables << table;
     return out;
 }
 
