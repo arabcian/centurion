@@ -27,6 +27,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follo
 ### GUI
 - Health → This boot saves the report filter once typing pauses instead of on every key, and says when it cannot be saved.
 - The Autotune report's source, objective, table and score labels follow the interface language (Turkish added).
+- The Scenes tab opens faster the first time (PERF-01): its page is built in place, so each part is styled once.
 
 ### Recommended sysctl settings
 - *Configuration files* → sysctl: **Recommended settings…** offers general performance and latency values (swap, writeback,

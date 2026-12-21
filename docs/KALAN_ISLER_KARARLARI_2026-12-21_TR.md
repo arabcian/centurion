@@ -111,3 +111,23 @@ Gerçek helper, sahte DMI/adaptör/kanıt kaydıyla (başlangıç swappiness 60,
   Python statik testlerinde önceden var olan aynı 8 hata.
 - Kalan: gerçek Legion'da ABBA + uygulama denenmedi. Rollback'in kendisinin başarısız olduğu durum denenmedi. "Apply
   without verification" ile uygulamada otomatik rollback yok; Restore originals kullanılır.
+
+## PERF-01 — Optimize ve Scenes ilk açılışı
+
+- Karar: **Yaz** (yalnız Scenes). Optimize için değişiklik önerilmedi.
+- Durum: **yazılım PASS, kullanıcı makinesinde ölçüm bekliyor**.
+- Ölçüm: konteyner, offscreen Qt 6.4, -O3, LTO yok, 8 sahne, sürüm başına 15 taze süreç, dönüşümlü. Tıklamadan çizime:
+
+| Sekme | Önce p50 / p95 (ms) | Sonra p50 / p95 (ms) |
+| --- | --- | --- |
+| Scenes, ilk açılış | 113 / 150 | 75 / 95 |
+| Optimize, ilk açılış | 124 / 157 | 121 / 168 (kod aynı, ölçüm gürültüsü) |
+
+- Ayrım (callgrind): Scenes kurucusunda sahne ve liste mantığı en çok yaklaşık %3; %80'den fazlası hazır parçaların yeni
+  ebeveyne bağlanırken yeniden stillenmesi. Optimize'da ayar verisinin işlenmesi ~7 ms; gerisi satırların kurulumu, stili,
+  yerleşimi ve çizimi. Satırlar 57552d2 ile bilerek ilk gösterime ertelenmişti.
+- Değişiklik (`scenestab.cpp`): önce sayfa çerçevesi kuruluyor, parçalar onun içinde oluşturuluyor.
+- Eşlik: iki arayüz modunda ekran görüntüsü piksel piksel aynı, Tab sırası aynı. İlk açılıştaki RSS artışı aynı (~7 MiB).
+- Testler: ctest 156 geçti. Python statik testlerinde önceki 8 hataya ek olarak `tests/test_lpm_collect.py` kalıyor; neden bu
+  değişiklik değil, bc79c6a / 3bf747c (25fedd2'de geçiyor, 008f17a'da kalıyor).
+- Kalan: gerçek ekran, Qt 6.12 ve LTO ile ölçüm yapılmadı (`tools/perf-measure.sh`).
