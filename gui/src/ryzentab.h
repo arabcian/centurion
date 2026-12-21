@@ -70,6 +70,7 @@ protected:
 
 private:
     void updateCurveMonitor();
+    void ensureCores();
     void fitCoreScroll();
     void fitOffsetRow();
     QWidget *curveControls_;
@@ -119,6 +120,10 @@ private:
     QList<Slot> slots_;
     QSet<int> activeCcds_;
     QMap<int, QWidget *> ccdColumns_;
+    QBoxLayout *coreCards_ = nullptr;
+    bool coresBuilt_ = false;
+    QList<QWidget *> slotAnchors_;  // search targets of the slots until the cards exist
+    std::function<void(bool unlocked)> refreshLock_;
     QMap<int, QLineEdit *> fillEntries_;
     QList<QPushButton *> applyButtons_;
     QLineEdit *coall_ = nullptr;

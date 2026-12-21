@@ -10,6 +10,7 @@
 #include <QFontMetrics>
 #include "cosearchdialog.h"
 #include "ryzentab.h"
+#include "onscreen.h"
 #include "smutelemetrytab.h"
 #include "slotmap.h"
 #include "profilediff.h"
@@ -81,6 +82,16 @@ static constexpr double LIMIT_PCT = 95.0;  // a limit counts as holding the CPU 
 static constexpr int COLS = 7;  // Slot, Offset, Disable, CPPC, MHz, V, W
 
 static QString helperPath() { return privileged::helperPath(QStringLiteral("ryzen-co-helper")); }
+
+// The OS CPUs behind SMU slot `slot` of CCD `ccd`, for tooltips and the setting search.
+static QString slotHint(const ryzen::Layout &layout, int ccd, int slot) {
+    const auto detected = layout.cores.value(ccd);
+    const ryzen::PhysCore *pc = slot < detected.size() ? &detected[slot] : nullptr;
+    QStringList cpus;
+    if (pc) for (int c : pc->cpus) cpus << QString::number(c);
+    return pc ? QStringLiteral("OS CPU%1 %2").arg(cpus.size() == 1 ? "" : "s", cpus.join(", "))
+              : QStringLiteral("OS CPU mapping unknown (topology mismatch)");
+}
 
 bool ryzen::confirmExtreme(QWidget *parent, int mostNegative) {
     if (mostNegative >= ExtremeThreshold) return true;
@@ -607,7 +618,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
     applySaved->setProperty("savedProfileAction", true);
     bDel->setProperty("savedProfileAction", true);
     for (auto *button : {bAll, bCores, coSearch, bDel}) button->setProperty("requiresUnlock", true);
-    auto refreshLock = [this, acBox, coreBox, bSave, coSearch, profileCombo = profileCombo_](bool unlocked) {
+    refreshLock_ = [this, acBox, coreBox, bSave, coSearch, profileCombo = profileCombo_](bool unlocked) {
         const bool searching = privileged::coSearchActive();
         acBox->setEnabled(unlocked || searching);
         coall_->setEnabled(unlocked && !searching);
@@ -625,18 +636,95 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         coSearch->setEnabled(searching || (!busy_ && unlocked));
         refreshWriteButtons();
     };
-    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, refreshLock);
+    connect(&unlock::Manager::instance(), &unlock::Manager::changed, this, [this](bool unlocked) { refreshLock_(unlocked); });
     connect(&operations::events(), &operations::Events::changed, this,
-            [refreshLock] { refreshLock(unlock::Manager::instance().unlocked()); });
-    refreshLock(unlock::Manager::instance().unlocked());
+            [this] { refreshLock_(unlock::Manager::instance().unlocked()); });
+    refreshLock_(unlock::Manager::instance().unlocked());
 
-    const char *const accents[] = {theme::OK, theme::ACCENT, theme::PURPLE, theme::INFO};
-    auto *cards = new QHBoxLayout;
+    auto *cards = coreCards_ = new QHBoxLayout;
     cards->setSpacing(8);
+    // The CCD cards (about 150 widgets with their own style sheets) are made when the Curve Optimizer page is
+    // first shown, or when something reads or fills the slots first: ensureCores(). Until then the slots stay
+    // findable in the setting search through bare anchors with the same ids.
+    for (int ccd = 0; ccd < ccdCount_; ++ccd)
+        for (int s = 0; s < SLOTS_PER_CCD; ++s) {
+            auto *anchor = new QWidget;
+            anchor->hide();
+            navigationtargets::mark(anchor, QStringLiteral("ryzen.ccd.%1.slot.%2").arg(ccd).arg(s),
+                tr("CCD %1 / SMU slot %2").arg(ccd).arg(s), slotHint(layout_, ccd, s) + QStringLiteral(" CO per-core çekirdek ofset"));
+            cards->addWidget(anchor);
+            slotAnchors_.append(anchor);
+        }
+
+    auto *gridHost = new QWidget;
+    gridHost->setObjectName("ryzenGrid");
+    gridHost->setStyleSheet("#ryzenGrid { background: transparent; }");
+    gridHost->setLayout(cards);
+    auto *scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidget(gridHost);
+    coreScroll_ = scroll;
+    coreGrid_ = gridHost;
+    fitCoreScroll();
+    cl->addWidget(scroll, 1);
+    root->addWidget(coreBox, 1);
+
+    auto *logBox = box("Output / Log", "box_grey");
+    auto *ll = new QVBoxLayout(logBox);
+    log_ = new QPlainTextEdit;
+    log_->setReadOnly(true);
+    log_->setObjectName("terminal");
+    log_->setMaximumBlockCount(2000);
+    ll->addWidget(log_);
+    log_->setMinimumHeight(54);
+    log_->setMaximumHeight(90);
+    if (theme::experimentalEnabled()) {
+        root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  Diagnostics"), logBox));
+    }
+    root->addWidget(logBox, 0);
+
+    monTimer_ = new QTimer(this);
+    monTimer_->setInterval(MONITOR_MS);
+    connect(monTimer_, &QTimer::timeout, this, &RyzenTab::monitorTick);
+    connect(tabs, &QTabWidget::currentChanged, this, &RyzenTab::updateCurveMonitor);
+
+    onscreen::whenShown(curveControls_, [this] { ensureCores(); });
+
+    reloadProfiles();
+    refreshLock_(unlock::Manager::instance().unlocked());
+    for (int c = 0; c < ccdCount_; ++c) activeCcds_.insert(c);
+    updateParked();
+
+    log(tr("%1 CCD(s), %2 fixed SMU slots each (%3 total).").arg(ccdCount_).arg(SLOTS_PER_CCD).arg(ccdCount_ * SLOTS_PER_CCD));
+    if (!layout_.ccdCount) log(tr("CCD topology could not be read from sysfs — assuming %1 CCDs. Verify before applying.").arg(CCD_FALLBACK), "err");
+    if (!mismatch.isEmpty()) log(tr("Partially-populated CCD detected — see the notice above about SMU slot IDs vs. OS core IDs."), "cmd");
+    bool cppc = false;
+    for (const auto &l : std::as_const(layout_.cores)) for (const auto &c : l) cppc |= c.highestPerf.has_value();
+    for (auto it = layout_.cores.cbegin(); it != layout_.cores.cend(); ++it) {
+        QStringList c;
+        for (const auto &pc : it.value()) c << QStringLiteral("%1").arg(pc.cpus.first());
+        log(tr("%1 = CPUs (first thread per core): %2").arg(ccdName(it.key()), c.join(' ')), "info");
+    }
+    log(cppc ? tr("CPPC highest_perf read per core from sysfs — shown in the 'cppc' column.")
+             : tr("CPPC highest_perf not available from sysfs on this system — cppc column shows '–'."), cppc ? "info" : "cmd");
+    if (!profilesReady_) log(tr("Profile directory is not writable: %1").arg(ryzen::profilesDir()), "err");
+}
+
+// Builds the CCD cards once (see the constructor): the slot rows replace their search anchors, then the cards
+// take the lock, parking and CPPC state the rest of the page already shows.
+void RyzenTab::ensureCores() {
+    if (coresBuilt_) return;
+    coresBuilt_ = true;
+    for (QWidget *anchor : std::as_const(slotAnchors_)) {
+        navigationtargets::forget(anchor);
+        delete anchor;
+    }
+    slotAnchors_.clear();
+    const char *const accents[] = {theme::OK, theme::ACCENT, theme::PURPLE, theme::INFO};
     slots_.reserve(ccdCount_ * SLOTS_PER_CCD);
     for (int ccd = 0; ccd < ccdCount_; ++ccd) {
         const char *accent = accents[ccd % 4];
-        const auto detected = layout_.cores.value(ccd);
 
         auto *card = new QFrame;
         card->setObjectName("ccdCard");
@@ -712,11 +800,7 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         g->addWidget(line, 2, 0, 1, COLS);
 
         for (int s = 0; s < SLOTS_PER_CCD; ++s) {
-            const ryzen::PhysCore *pc = s < detected.size() ? &detected[s] : nullptr;
-            QStringList cpus;
-            if (pc) for (int c : pc->cpus) cpus << QString::number(c);
-            const QString cpuHint = pc ? QStringLiteral("OS CPU%1 %2").arg(cpus.size() == 1 ? "" : "s", cpus.join(", "))
-                                       : QStringLiteral("OS CPU mapping unknown (topology mismatch)");
+            const QString cpuHint = slotHint(layout_, ccd, s);
             const int r = 3 + s;
 
             auto *id = new QLabel(QStringLiteral("S%1").arg(s));
@@ -768,60 +852,12 @@ RyzenTab::RyzenTab(QWidget *parent) : QWidget(parent), layout_(ryzen::detect()) 
         for (int c = 0; c < COLS; ++c) g->setColumnStretch(c, 1);
         g->setRowStretch(3 + SLOTS_PER_CCD, 1);
         ccdColumns_[ccd] = card;
-        cards->addWidget(card, 1);
+        coreCards_->addWidget(card, 1);
     }
 
-    auto *gridHost = new QWidget;
-    gridHost->setObjectName("ryzenGrid");
-    gridHost->setStyleSheet("#ryzenGrid { background: transparent; }");
-    gridHost->setLayout(cards);
-    auto *scroll = new QScrollArea;
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setWidget(gridHost);
-    coreScroll_ = scroll;
-    coreGrid_ = gridHost;
     fitCoreScroll();
-    cl->addWidget(scroll, 1);
-    root->addWidget(coreBox, 1);
-
-    auto *logBox = box("Output / Log", "box_grey");
-    auto *ll = new QVBoxLayout(logBox);
-    log_ = new QPlainTextEdit;
-    log_->setReadOnly(true);
-    log_->setObjectName("terminal");
-    log_->setMaximumBlockCount(2000);
-    ll->addWidget(log_);
-    log_->setMinimumHeight(54);
-    log_->setMaximumHeight(90);
-    if (theme::experimentalEnabled()) {
-        root->addWidget(experimentalui::disclosure(tr("ACTIVITY LOG  ·  Diagnostics"), logBox));
-    }
-    root->addWidget(logBox, 0);
-
-    monTimer_ = new QTimer(this);
-    monTimer_->setInterval(MONITOR_MS);
-    connect(monTimer_, &QTimer::timeout, this, &RyzenTab::monitorTick);
-    connect(tabs, &QTabWidget::currentChanged, this, &RyzenTab::updateCurveMonitor);
-
-    reloadProfiles();
-    refreshLock(unlock::Manager::instance().unlocked());
-    for (int c = 0; c < ccdCount_; ++c) activeCcds_.insert(c);
+    refreshLock_(unlock::Manager::instance().unlocked());
     updateParked();
-
-    log(tr("%1 CCD(s), %2 fixed SMU slots each (%3 total).").arg(ccdCount_).arg(SLOTS_PER_CCD).arg(ccdCount_ * SLOTS_PER_CCD));
-    if (!layout_.ccdCount) log(tr("CCD topology could not be read from sysfs — assuming %1 CCDs. Verify before applying.").arg(CCD_FALLBACK), "err");
-    if (!mismatch.isEmpty()) log(tr("Partially-populated CCD detected — see the notice above about SMU slot IDs vs. OS core IDs."), "cmd");
-    bool cppc = false;
-    for (const auto &l : std::as_const(layout_.cores)) for (const auto &c : l) cppc |= c.highestPerf.has_value();
-    for (auto it = layout_.cores.cbegin(); it != layout_.cores.cend(); ++it) {
-        QStringList c;
-        for (const auto &pc : it.value()) c << QStringLiteral("%1").arg(pc.cpus.first());
-        log(tr("%1 = CPUs (first thread per core): %2").arg(ccdName(it.key()), c.join(' ')), "info");
-    }
-    log(cppc ? tr("CPPC highest_perf read per core from sysfs — shown in the 'cppc' column.")
-             : tr("CPPC highest_perf not available from sysfs on this system — cppc column shows '–'."), cppc ? "info" : "cmd");
-    if (!profilesReady_) log(tr("Profile directory is not writable: %1").arg(ryzen::profilesDir()), "err");
 }
 
 void RyzenTab::log(const QString &msg, const QString &level) {
@@ -845,12 +881,14 @@ std::pair<RyzenTab::Parse, int> RyzenTab::parse(const Slot &s) const {
 }
 
 QList<RyzenTab::Slot *> RyzenTab::activeSlots() {
+    ensureCores();
     QList<Slot *> out;
     for (Slot &s : slots_) if (activeCcds_.contains(s.ccd)) out << &s;
     return out;
 }
 
 void RyzenTab::setCoreMode(bool all) {
+    ensureCores();
     activeCcds_.clear();
     for (int c = 0; c < (all ? ccdCount_ : 1); ++c) activeCcds_.insert(c);
     for (auto it = ccdColumns_.cbegin(); it != ccdColumns_.cend(); ++it) {
@@ -871,6 +909,7 @@ void RyzenTab::clearCores() {
 }
 
 void RyzenTab::fillCcd(int ccd) {
+    ensureCores();
     const QString t = fillEntries_.value(ccd)->text().trimmed();
     bool ok = false;
     const int v = t.toInt(&ok);
@@ -1199,6 +1238,7 @@ bool RyzenTab::loadProfile() {
         QMessageBox::critical(this,tr("Load Error"),tr("Invalid advanced settings."));
         return false;
     }
+    ensureCores();
     liveReadPending_ = false;
     advanced_->load(d.value("advanced").toObject(),d.value("coall").isDouble() || !d.value("cores").toArray().isEmpty());
     ++coFieldRevision_;
@@ -1358,6 +1398,7 @@ bool RyzenTab::liveOffsetsCurrent() const {
 }
 
 void RyzenTab::refreshLiveOffsets() {
+    ensureCores();
     if (!liveReadPending_ || liveReadInFlight_ || busy_ || !curveControls_->isVisible()) return;
     liveReadPending_ = false;
     // Expire values from the previous read while preserving any manual edits.
