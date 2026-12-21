@@ -36,7 +36,7 @@ checks = {
     'filtered directory remains two column': has_all('width / 480, 1, 2', 'healthCatalogSection', 'healthToolCategory'),
     'real tool safety badges and filters preserved': has_all('toolcatalog::badges(info.flags)', 'toolFilter_ == QLatin1String("changes")', 'toolFilter_ == QLatin1String("safe")'),
     'areas, recent items and pins remain filterable': has_all('healthToolAreaFilter', 'health/recent_tools', 'health/pinned_tools'),
-    'collapse group settings still use stable area IDs': has_all('static_cast<int>(area)', 'health/catalog_collapsed_groups'),
+    'collapse groups use stable area IDs and are never persisted': has_all('static_cast<int>(area)') and 'catalog_collapsed_groups' not in health,
     'catalog swaps do not delete a clicked widget immediately': has_all('takeWidget()', 'old->deleteLater()'),
     'Health navigation still links to System Tools': 'Browse System Tools' in overview and 'openPage(QStringLiteral("tools"))' in overview,
     'shortcut does not override global Ctrl+K': 'Qt::CTRL | Qt::SHIFT | Qt::Key_F' in health,

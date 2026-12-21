@@ -122,10 +122,15 @@ static QSettings guiSettings() {
     return QSettings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/centurion/gui.ini"), QSettings::IniFormat);
 }
 
-static QStringList collapsedToolGroups() {
-    const auto settings = guiSettings();
-    const QString key = QStringLiteral("health/catalog_collapsed_groups");
-    return settings.value(key).toStringList();  // nothing stored: every group is expanded
+// Collapsed System Tools groups live only for the running session: every start begins with all
+// groups collapsed and nothing is written to disk.
+static QStringList &collapsedToolGroups() {
+    static QStringList ids = [] {
+        QStringList all;
+        for (const auto area : toolcatalog::areas()) all << QString::number(int(area));
+        return all;
+    }();
+    return ids;
 }
 
 static QString uptime(quint64 us) {
@@ -207,8 +212,6 @@ static QString pageAbout(const QString &key) {
 
 HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
     sampler_ = new HealthSampler(this);
-    // Collapsed groups last only for the running session; a fresh start shows every group open.
-    guiSettings().remove(QStringLiteral("health/catalog_collapsed_groups"));
     // A single, searchable navigation tree replaces nested tab bars. All original
     // functional pages remain; tool commands stay lazy until their page is opened.
     auto *outer = new QVBoxLayout(this);
@@ -450,10 +453,10 @@ HealthTab::HealthTab(QWidget *parent) : QWidget(parent) {
         toolSearch_->setFocus();
     });
     connect(groupsButton_, &QPushButton::clicked, this, [this] {
-        QStringList ids;
-        if (collapsedToolGroups().isEmpty())
+        QStringList &ids = collapsedToolGroups();
+        if (ids.isEmpty())
             for (const auto area : toolcatalog::areas()) ids << QString::number(int(area));
-        guiSettings().setValue(QStringLiteral("health/catalog_collapsed_groups"), ids);
+        else ids.clear();
         rebuildToolCatalog();
         toolScroll_->verticalScrollBar()->setValue(0);
     });
@@ -1617,10 +1620,9 @@ void HealthTab::rebuildToolCatalog() {
         theme::setLiveSheet(itemCount, [] { return QStringLiteral("color:%1;font-size:8pt;").arg(theme::FG_DIM); });
         groupLayout->addWidget(itemCount);
         if (browsing) connect(group, &QPushButton::clicked, this, [this, areaId] {
-            QStringList hidden = collapsedToolGroups();
+            QStringList &hidden = collapsedToolGroups();
             if (hidden.contains(areaId)) hidden.removeAll(areaId);
             else hidden << areaId;
-            guiSettings().setValue(QStringLiteral("health/catalog_collapsed_groups"), hidden);
             rebuildToolCatalog();
         });
         sectionLayout->addWidget(groupRow);
